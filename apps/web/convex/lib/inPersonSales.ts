@@ -36,6 +36,30 @@ export const MAX_OPEN_PENDING = 20;
 /** How long an unconfirmed sale waits before it lapses (D5: 24 hours). */
 export const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 
+// ── order number ────────────────────────────────────────────────────────────
+
+/** Order-number alphabet: no 0/O, 1/I/L (read aloud and off a phone screen). 31 characters. */
+const ORDER_NO_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+export const ORDER_NO_RE = /^[ABCDEFGHJKMNPQRSTUVWXYZ2-9]{6}$/;
+
+/**
+ * A fresh six-character order number, minted on the server (never from the
+ * buyer's cart id, which the buyer chose and can copy). Bytes past the largest
+ * multiple of the alphabet are redrawn so every character is equally likely.
+ */
+export function newOrderNo(): string {
+  const limit = 256 - (256 % ORDER_NO_ALPHABET.length);
+  let out = "";
+  while (out.length < 6) {
+    const bytes = new Uint8Array(6);
+    crypto.getRandomValues(bytes);
+    for (const b of bytes) {
+      if (out.length < 6 && b < limit) out += ORDER_NO_ALPHABET[b % ORDER_NO_ALPHABET.length];
+    }
+  }
+  return out;
+}
+
 // ── shapes ──────────────────────────────────────────────────────────────────
 
 /** A buyer's cart id: 16 random bytes, 22 base64url characters. */

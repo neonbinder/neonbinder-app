@@ -5991,6 +5991,7 @@ describe("NEO-831: the buyer's side of an in-person sale is public by intent; th
       }),
     );
     await expect(t.query(api.inPersonSales.pending, {})).rejects.toThrow(/Not authenticated/);
+    await expect(t.query(api.inPersonSales.pending, { withGone: true })).rejects.toThrow(/Not authenticated/);
     await expect(t.mutation(api.inPersonSales.confirm, { saleId, expectedLastUpdated: 1 })).rejects.toThrow(/Not authenticated/);
     await expect(t.mutation(api.inPersonSales.cancel, { saleId })).rejects.toThrow(/Not authenticated/);
     await expect(t.mutation(api.saleStickers.mint, { copyIds: [] })).rejects.toThrow(/Not authenticated/);

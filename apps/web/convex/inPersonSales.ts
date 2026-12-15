@@ -39,6 +39,7 @@ import {
   MAX_COPIES_PER_CART,
   MAX_OPEN_PENDING,
   MAX_STICKERS_PER_CART,
+  newOrderNo,
   PENDING_TTL_MS,
   spreadAgreedCents,
   STICKER_TOKEN_RE,
@@ -452,9 +453,13 @@ export const record = mutation({
       return { state: self ? ("paid" as const) : ("pending" as const), orderNo: existing.orderNo };
     }
 
-    if (!self && (await livePending(ctx, ownerId, now)).length >= MAX_OPEN_PENDING) return refuse("too_many_waiting");
+    const waiting = await livePending(ctx, ownerId, now);
+    if (!self && waiting.length >= MAX_OPEN_PENDING) return refuse("too_many_waiting");
 
-    const orderNo = args.cartId.slice(0, 6).toUpperCase();
+    // NEO-831: the server mints the code (never the buyer's cart id); redraw while it matches a live waiting sale of this seller's.
+    const taken = new Set(waiting.map((row) => row.orderNo));
+    let orderNo = newOrderNo();
+    while (taken.has(orderNo)) orderNo = newOrderNo();
     const expiresAt = now + PENDING_TTL_MS;
     const saleId = await ctx.db.insert("marketplaceSales", {
       ownerId,

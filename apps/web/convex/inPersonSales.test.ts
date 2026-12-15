@@ -8,7 +8,7 @@ import { convexTest } from "convex-test";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
-import { MAX_COPIES_PER_CART, MAX_OPEN_PENDING, PENDING_TTL_MS } from "./lib/inPersonSales";
+import { MAX_COPIES_PER_CART, MAX_OPEN_PENDING, ORDER_NO_RE, PENDING_TTL_MS } from "./lib/inPersonSales";
 import {
   addCopy,
   cartId,
@@ -235,7 +235,10 @@ describe("record: a buyer's tap", () => {
     const a = await stickered(w, { quantity: 3, priceCents: 250 });
     const b = await stickered(w, { card: "cardB", priceCents: 1000 });
     const out = await record(w, { lines: [{ token: a, quantity: 2 }, { token: b, quantity: 1 }], expected: 2 * 300 + 1000, method: "venmo" });
-    expect(out).toEqual({ state: "pending", orderNo: cartId(1).slice(0, 6).toUpperCase() });
+    expect(out.state).toBe("pending");
+    // The server mints the code: six unambiguous characters, never the buyer's cart prefix.
+    expect(out.orderNo).toMatch(ORDER_NO_RE);
+    expect(out.orderNo).not.toBe(cartId(1).slice(0, 6).toUpperCase());
 
     const [row] = await sales(w);
     expect(row).toMatchObject({
@@ -308,6 +311,25 @@ describe("record: a buyer's tap", () => {
     const out = await record(w, { lines: [{ token, quantity: 1 }], expected: 500, method: "venmo" });
     expect(out).toEqual({ state: "paid", orderNo: row.orderNo });
     expect(await sales(w)).toEqual(before);
+  });
+
+  test("re-draws an order number that matches a live waiting sale of this seller's", async () => {
+    const w = await world();
+    const token = await stickered(w, { quantity: 3 });
+    // Draws: all-zero bytes ("AAAAAA") twice, then all-one bytes ("BBBBBB").
+    let call = 0;
+    const spy = vi.spyOn(crypto, "getRandomValues").mockImplementation(((arr: Uint8Array) => {
+      if (arr.length === 6) arr.fill(call++ < 2 ? 0 : 1);
+      return arr;
+    }) as typeof crypto.getRandomValues);
+    try {
+      const first = await record(w, { lines: [{ token, quantity: 1 }], expected: 500, cart: 1 });
+      const second = await record(w, { lines: [{ token, quantity: 1 }], expected: 500, cart: 2 });
+      expect(first).toEqual({ state: "pending", orderNo: "AAAAAA" });
+      expect(second).toEqual({ state: "pending", orderNo: "BBBBBB" });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test("refuses a price that changed since the buyer saw it, and more copies than the seller holds", async () => {
