@@ -142,19 +142,23 @@ export const SETTINGS_PATH = "/profile/settings";
 const SETTINGS_WORDS = "Profile → Settings";
 
 /**
- * NEO-844 — why the inventory checklist's counts are held when the checklist
- * has no common price and the collector does not sync: there is no marketplace
- * to blame, only the price tag.
+ * NEO-844 — why the inventory checklist's counts are held when only the common
+ * price is missing. A box takes a card only with its checklist's common price,
+ * whether or not the collector syncs, so this line names no marketplace.
  */
 export const NO_COMMON_PRICE_LINE = "Price tag first! Set a common price above before you stock this checklist.";
 
-/** Why the inventory checklist's counts are held, and where to fix it. */
+/**
+ * Why the inventory checklist's counts are held, and where to fix it. A
+ * marketplace is named only when the condition is what's missing: that rule is
+ * about listing, and only a collector who syncs is held to it.
+ */
 export function checklistGateLine(homeName: string, missing: Pick<ListingReadiness, "needsPrice" | "needsCondition">): string {
-  const fixes = [
-    missing.needsPrice ? "set a common price above" : null,
-    missing.needsCondition ? `pick a default condition in ${SETTINGS_WORDS}` : null,
-  ].filter(Boolean);
-  return `${lead(missing)} ${homeName} sells on your marketplaces, so ${fixes.join(" and ")} before you stock it.`;
+  if (missing.needsPrice && !missing.needsCondition) return NO_COMMON_PRICE_LINE;
+  if (missing.needsPrice) {
+    return `${lead(missing)} Set a common price above, and since ${homeName} sells on your marketplaces, pick a default condition in ${SETTINGS_WORDS} before you stock it.`;
+  }
+  return `${lead(missing)} ${homeName} sells on your marketplaces, so pick a default condition in ${SETTINGS_WORDS} before you stock it.`;
 }
 
 /**
@@ -186,9 +190,11 @@ export function ChecklistGateText({
 }
 
 /**
- * Why photo intake is held, and where to fix it. While the run still takes
- * photos they go up once it's fixed; once it doesn't, the same price is still
- * what its saves need.
+ * Why photo intake is held. While the run still takes photos they go up once
+ * it's fixed; once it doesn't, the same price is still what its saves need.
+ * The price is fixed right beside the note (the common price choices), the
+ * condition in Defaults. A marketplace is named only for the condition, as in
+ * `checklistGateLine`.
  */
 export function intakeGateLine(
   homeName: string,
@@ -196,12 +202,15 @@ export function intakeGateLine(
   missing: Pick<ListingReadiness, "needsPrice" | "needsCondition">,
   { collecting = true }: { collecting?: boolean } = {},
 ): string {
-  const sells = missing.needsPrice
-    ? `${homeName} sells on your marketplaces and ${setName ?? "this set"} has no price yet.`
-    : `${homeName} sells on your marketplaces.`;
-  const what = missing.needsPrice && missing.needsCondition ? "Set both" : missing.needsPrice ? "Set one" : "Pick one";
   const then = collecting ? "and your photos go up." : "before you save these cards.";
-  return `${lead(missing)} ${sells} ${what} in Defaults ${then}`;
+  const set = setName ?? "This set";
+  if (missing.needsPrice && !missing.needsCondition) {
+    return `${lead(missing)} ${set} has no common price yet. Set one ${then}`;
+  }
+  if (missing.needsPrice) {
+    return `${lead(missing)} ${set} has no common price yet, and ${homeName} sells on your marketplaces. Set a price here and a condition in Defaults ${then}`;
+  }
+  return `${lead(missing)} ${homeName} sells on your marketplaces. Pick one in Defaults ${then}`;
 }
 
 /**

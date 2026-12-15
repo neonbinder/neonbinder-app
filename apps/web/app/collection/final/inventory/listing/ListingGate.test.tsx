@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import {
   ChecklistGateText,
+  NO_COMMON_PRICE_LINE,
   SETTINGS_PATH,
   SYNC_STATUS_LINK,
   SyncStatusLink,
@@ -116,31 +117,71 @@ describe("useListingLock", () => {
 describe("the gate's lines", () => {
   it("say what is missing and where to fix it, on each screen", () => {
     expect(checklistGateLine("Show box", { needsPrice: true, needsCondition: true })).toBe(
-      "Price and condition first! Show box sells on your marketplaces, so set a common price above and pick a default condition in Profile → Settings before you stock it.",
+      "Price and condition first! Set a common price above, and since Show box sells on your marketplaces, pick a default condition in Profile → Settings before you stock it.",
     );
     expect(checklistGateLine("Show box", { needsPrice: false, needsCondition: true })).toBe(
       "Condition first! Show box sells on your marketplaces, so pick a default condition in Profile → Settings before you stock it.",
     );
   });
 
+  it("a missing price is the plain line, syncing or not: no marketplace is named for it (NEO-844)", () => {
+    expect(checklistGateLine("Unsorted", { needsPrice: true, needsCondition: false })).toBe(
+      "Price tag first! Set a common price above before you stock this checklist.",
+    );
+    expect(checklistGateLine("Unsorted", { needsPrice: true, needsCondition: false })).toBe(NO_COMMON_PRICE_LINE);
+    expect(intakeGateLine("Unsorted", "1988 Topps Base", { needsPrice: true, needsCondition: false })).not.toMatch(/marketplace/i);
+  });
+
+  it("a non-syncing lock as the server returns it (applies false, price required, none set) reads the plain price line", () => {
+    const lock = lockWith({ syncing: false, applies: false, commonPriceRequired: true, commonPriceCents: null, variantHasCards: true });
+    expect(lock).toMatchObject({ locked: true, needsPrice: true, needsCondition: false, syncing: false });
+    expect(checklistGateLine("Unsorted", lock)).toBe("Price tag first! Set a common price above before you stock this checklist.");
+    const run = renderHook(
+      () => useIntakeRunLock({ homeId: "box1", variantId: "v1", condition: undefined }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <CollectionStoreContext.Provider
+            value={
+              {
+                kind: "convex",
+                capabilities: REAL_CAPABILITIES,
+                data: {} as CollectionData,
+                actions: {},
+                listing: stubListing({
+                  useGate: () => ({ syncing: false, applies: false, commonPriceRequired: true, commonPriceCents: null, variantHasCards: true }),
+                }),
+              } as CollectionStoreValue
+            }
+          >
+            {children}
+          </CollectionStoreContext.Provider>
+        ),
+      },
+    ).result.current;
+    expect(run).toMatchObject({ locked: true, needsPrice: true, needsCondition: false });
+    expect(intakeGateLine("Unsorted", "1988 Topps Base", run)).toBe(
+      "Price tag first! 1988 Topps Base has no common price yet. Set one and your photos go up.",
+    );
+  });
+
   it("intake: a price is asked for in the set's name, a condition alone is not", () => {
     expect(intakeGateLine("Show box", "1988 Topps Base", { needsPrice: true, needsCondition: false })).toBe(
-      "Price tag first! Show box sells on your marketplaces and 1988 Topps Base has no price yet. Set one in Defaults and your photos go up.",
+      "Price tag first! 1988 Topps Base has no common price yet. Set one and your photos go up.",
     );
     expect(intakeGateLine("Show box", "1988 Topps Base", { needsPrice: false, needsCondition: true })).toBe(
       "Condition first! Show box sells on your marketplaces. Pick one in Defaults and your photos go up.",
     );
     expect(intakeGateLine("Show box", "1988 Topps Base", { needsPrice: true, needsCondition: true })).toBe(
-      "Price and condition first! Show box sells on your marketplaces and 1988 Topps Base has no price yet. Set both in Defaults and your photos go up.",
+      "Price and condition first! 1988 Topps Base has no common price yet, and Show box sells on your marketplaces. Set a price here and a condition in Defaults and your photos go up.",
     );
   });
 
   it("intake: a set with no known title is still named, and a run that stopped taking photos talks about saving", () => {
     expect(intakeGateLine("Show box", null, { needsPrice: true, needsCondition: false })).toBe(
-      "Price tag first! Show box sells on your marketplaces and this set has no price yet. Set one in Defaults and your photos go up.",
+      "Price tag first! This set has no common price yet. Set one and your photos go up.",
     );
     expect(intakeGateLine("Show box", "1988 Topps Base", { needsPrice: true, needsCondition: false }, { collecting: false })).toBe(
-      "Price tag first! Show box sells on your marketplaces and 1988 Topps Base has no price yet. Set one in Defaults before you save these cards.",
+      "Price tag first! 1988 Topps Base has no common price yet. Set one before you save these cards.",
     );
     expect(intakeGateLine("Show box", null, { needsPrice: false, needsCondition: true }, { collecting: false })).toBe(
       "Condition first! Show box sells on your marketplaces. Pick one in Defaults before you save these cards.",

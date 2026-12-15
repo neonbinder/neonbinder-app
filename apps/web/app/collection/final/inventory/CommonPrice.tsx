@@ -158,27 +158,36 @@ export default function CommonPrice({ variantId, title }: { variantId: VariantId
   if (price === undefined) return <p className="h-5 text-sm text-ink-3">Common price…</p>;
 
   if (!editing) {
+    const changeButton = (
+      <button
+        ref={changeRef}
+        type="button"
+        onClick={open}
+        className={`${QUIET_BUTTON} max-sm:min-h-11`}
+        aria-label={typeof price === "number" ? `Change the common price for ${title}` : `Set a common price for ${title}`}
+      >
+        {typeof price === "number" ? "Change" : "Other"}
+      </button>
+    );
     return (
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-ink-2">
         {typeof price === "number" ? (
-          <span>
-            Common price <span className="font-semibold tabular-nums text-ink">${price.toFixed(2)}</span>
-          </span>
+          <>
+            <span>
+              Common price <span className="font-semibold tabular-nums text-ink">${price.toFixed(2)}</span>
+            </span>
+            {changeButton}
+          </>
         ) : (
           <>
             <span>No common price yet</span>
-            <CommonPriceChoices title={title} price={price} onPick={commit} disabled={saving} />
+            {/* One row of its own below sm: the three prices and Other stay together under the words. */}
+            <div className="flex items-center gap-1.5 max-sm:basis-full">
+              <CommonPriceChoices title={title} price={price} onPick={commit} disabled={saving} />
+              {changeButton}
+            </div>
           </>
         )}
-        <button
-          ref={changeRef}
-          type="button"
-          onClick={open}
-          className={`${QUIET_BUTTON} max-sm:min-h-11`}
-          aria-label={typeof price === "number" ? `Change the common price for ${title}` : `Set a common price for ${title}`}
-        >
-          {typeof price === "number" ? "Change" : "Other"}
-        </button>
       </div>
     );
   }

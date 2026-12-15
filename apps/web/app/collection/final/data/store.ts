@@ -1207,6 +1207,17 @@ export function writeErrorMessage(error: unknown): string {
   return error instanceof Error && error.message ? error.message : "Something went wrong.";
 }
 
+/**
+ * NEO-844 — the server refused an add into a box for want of the owner's
+ * common price for the card's variant (`COMMON_PRICE_NEEDED`,
+ * `convex/listingGate.ts`). The screens that can say so offer the common price
+ * right there, so the collector sets it and carries on.
+ */
+export function isCommonPriceRefusal(error: unknown): boolean {
+  const data = (error as { data?: unknown } | null)?.data;
+  return !!data && typeof data === "object" && (data as { code?: unknown }).code === "COMMON_PRICE_NEEDED";
+}
+
 /** Today in the viewer's own calendar, `YYYY-MM-DD`. */
 export function todayIso(): string {
   const d = new Date();

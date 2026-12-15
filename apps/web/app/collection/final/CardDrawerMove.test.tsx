@@ -202,10 +202,18 @@ describe("the drawer's Move, Sell and Take off sale", () => {
     fireEvent.change(within(panel).getByRole("combobox", { name: "Into which box" }), { target: { value: "box-show" } });
     const go = () => within(panel).getByRole("button", { name: /^Put \d+ up for sale$/ });
     fireEvent.change(within(panel).getByRole("spinbutton", { name: "Quantity to sell" }), { target: { value: "2" } });
-    // No common price for this card: the field is blank and the sale waits for one.
+    // No common price for this card: the field is blank and the sale waits for one (NEO-844).
     expect((within(panel).getByRole("textbox", { name: "Price" }) as HTMLInputElement).value).toBe("");
     expect(go().getAttribute("aria-disabled")).toBe("true");
+    // A price typed here goes on just this card, and does not lift the hold.
     fireEvent.change(within(panel).getByRole("textbox", { name: "Price" }), { target: { value: "1.5" } });
+    expect(go().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(go());
+    expect(status(/^2 of #.+ are up for sale/)).toBe(false);
+    // The common price is set right there, and what was typed stays.
+    fireEvent.click(within(panel).getByRole("button", { name: /^Set the common price for .* to 25¢$/ }));
+    await waitFor(() => expect(go().getAttribute("aria-disabled")).not.toBe("true"));
+    expect((within(panel).getByRole("textbox", { name: "Price" }) as HTMLInputElement).value).toBe("1.5");
     fireEvent.click(go());
     await waitFor(() => expect(status(/^2 of #.+ are up for sale in Show box at \$1\.50\.$/)).toBe(true));
     await frames();

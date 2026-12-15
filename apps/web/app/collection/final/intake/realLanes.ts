@@ -1,10 +1,6 @@
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "@/convex/_generated/api";
-import {
-  INTAKE_NEEDS_PRICE,
-  intakeSavePriceCents,
-  type IntakeReason,
-} from "@/convex/lib/intakeMatch";
+import type { IntakeReason } from "@/convex/lib/intakeMatch";
 import {
   ENTRY_TOO_MANY_PIXELS,
   ENTRY_UNDECODABLE,
@@ -741,36 +737,12 @@ export function parseMinPrice(text: string): number | undefined | "invalid" {
 /**
  * NEO-481 — what a box-run tile's price starts at: the run's Min price, else
  * the collector's common price for the set (in dollars, as the store answers
- * it). Null when there is neither.
+ * it). Null when there is neither. NEO-844: only what the field shows; a
+ * price of its own never lets a card into a box without the common price.
  */
 export function pricePrefill(runMinCents: number | undefined, commonDollars: number | null | undefined): number | null {
   if (runMinCents !== undefined) return runMinCents;
   return typeof commonDollars === "number" ? Math.round(commonDollars * 100) : null;
-}
-
-/**
- * NEO-481 (Jason, 2026-11-10) — a box card's save needs a price: `ownCents`
- * (typed at the save, else kept on the tile), else the run's Min price, else
- * the common price for the run's set. True when it has none, so the save
- * waits. The server holds the same rule (`intakeRuns.saveIntakeMatch`).
- */
-export function waitsForPrice(
-  ownCents: number | undefined,
-  runMinCents: number | undefined,
-  commonDollars: number | null | undefined,
-): boolean {
-  return intakeSavePriceCents(ownCents, runMinCents, pricePrefill(undefined, commonDollars)) === null;
-}
-
-/** The server refused a save for want of a price (`INTAKE_NEEDS_PRICE`). */
-export function isNeedsPriceRefusal(error: unknown): boolean {
-  const data = (error as { data?: unknown } | null)?.data;
-  return !!data && typeof data === "object" && (data as { code?: unknown }).code === INTAKE_NEEDS_PRICE;
-}
-
-/** "Save N matched" left cards behind for want of a price. */
-export function waitingForPriceLine(n: number): string {
-  return `${n === 1 ? "1 card waits" : `${n} cards wait`} for a price. Type one on the card, or set a common price.`;
 }
 
 /** A price that doesn't parse. */

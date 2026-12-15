@@ -82,6 +82,18 @@ describe("the common price line", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Set a common price for Base" }));
   });
 
+  it("keeps the three quick prices and Other together on one row, so a phone never wraps Other alone (NEO-844)", () => {
+    setup({});
+    const row = screen.getByRole("button", { name: "Set a common price for Base" }).parentElement!;
+    expect(within(row).getAllByRole("button")).toHaveLength(4);
+    expect(within(row).getByRole("button", { name: "Set the common price for Base to 18¢" })).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "Set the common price for Base to 25¢" })).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "Set the common price for Base to 99¢" })).toBeTruthy();
+    // Below sm the row takes a line of its own under "No common price yet".
+    expect(row.className).toContain("max-sm:basis-full");
+    expect(row.contains(screen.getByText("No common price yet"))).toBe(false);
+  });
+
   it("shows the price, and a blank field clears it", async () => {
     const { setCommonPrice, messages } = setup({ base1: 0.18 });
     expect(screen.getByText("$0.18")).toBeTruthy();

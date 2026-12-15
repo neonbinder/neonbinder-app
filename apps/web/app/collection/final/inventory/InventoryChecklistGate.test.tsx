@@ -86,7 +86,7 @@ const STOCK: Copy[] = [
 ];
 
 /** Syncing, the box lists, no common price: held. */
-const HELD: ListingGateView = { syncing: true, applies: true, commonPriceCents: null };
+const HELD: ListingGateView = { syncing: true, applies: true, commonPriceRequired: true, commonPriceCents: null, variantHasCards: true };
 
 /**
  * `price`: the checklist's common price in dollars, `null` for none, or
@@ -167,7 +167,8 @@ afterEach(cleanup);
 describe("the inventory checklist's listing gate (NEO-370)", () => {
   it("holds every raise and the range, each pointing at the reason; the fields stay editable", () => {
     setup(HELD);
-    expect(LINE).toBe("Price tag first! Unsorted sells on your marketplaces, so set a common price above before you stock it.");
+    // A missing price never names a marketplace, syncing or not (NEO-844).
+    expect(LINE).toBe(NO_SYNC_LINE);
     const note = screen.getByText(LINE).closest("p")!;
     expect(note.id).toBeTruthy();
     for (const f of fields()) {
@@ -241,8 +242,8 @@ describe("the inventory checklist's listing gate (NEO-370)", () => {
   it("a common price, or a box that does not list: nothing held, whoever the collector is", async () => {
     for (const gate of [
       { ...HELD, commonPriceCents: 25 },
-      { syncing: true, applies: false, commonPriceCents: 25 },
-      { syncing: false, applies: false, commonPriceCents: 25 },
+      { syncing: true, applies: false, commonPriceRequired: true, commonPriceCents: 25, variantHasCards: true },
+      { syncing: false, applies: false, commonPriceRequired: true, commonPriceCents: 25, variantHasCards: true },
       undefined,
     ]) {
       const { setBoxQuantity } = setup(gate, STOCK, 0.25);
@@ -261,8 +262,8 @@ describe("the inventory checklist's listing gate (NEO-370)", () => {
 
   describe("NEO-844: a common price is required to add, whether or not the collector syncs", () => {
     const NO_SYNC = [
-      { syncing: false, applies: false, commonPriceCents: null } as ListingGateView,
-      { syncing: true, applies: false, commonPriceCents: null } as ListingGateView,
+      { syncing: false, applies: false, commonPriceRequired: true, commonPriceCents: null, variantHasCards: true } as ListingGateView,
+      { syncing: true, applies: false, commonPriceRequired: true, commonPriceCents: null, variantHasCards: true } as ListingGateView,
       undefined,
     ];
 
@@ -312,10 +313,10 @@ describe("the inventory checklist's listing gate (NEO-370)", () => {
       expect(setBoxQuantity.mock.calls.map((c) => c[2])).toEqual([1, 0]);
     });
 
-    it("a syncing collector's own note leads, so it still names the marketplaces", () => {
+    it("a syncing collector missing only the price reads the same plain line, naming no marketplace", () => {
       setup(HELD);
-      expect(screen.getByText(LINE)).toBeTruthy();
-      expect(screen.queryByText(NO_SYNC_LINE)).toBeNull();
+      expect(screen.getByText(NO_SYNC_LINE)).toBeTruthy();
+      expect(document.body.textContent).not.toMatch(/marketplace|sells on/i);
     });
 
     it("setting the price frees every raise", async () => {

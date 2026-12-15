@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import NeonButton from "@/components/modules/NeonButton";
 import Overlay from "../../prototypes/p1/Overlay";
 import {
@@ -16,6 +16,8 @@ import CardPhotoViewer from "@/components/modules/CardPhotoViewer/CardPhotoViewe
 import { numbersOnlySide } from "@/components/modules/CardPhotoViewer/sources";
 import type { PhotoSideSource, PhotoSource } from "@/components/modules/CardPhotoViewer/types";
 import { PHOTO_OPENER_ATTR, photoOpenerProps, usePhotoViewer } from "@/components/modules/CardPhotoViewer/usePhotoViewer";
+import { CommonPriceChoices } from "../inventory/CommonPrice";
+import { ListingGateNote } from "../inventory/listing/ListingGate";
 import { usePageApi } from "../pageApi";
 import LoosePile from "./loose";
 import { pressEnterIn } from "./realLanes";
@@ -170,6 +172,17 @@ export default function AddCardsTab() {
 
   const sim = useIntakeSim({ setChosen: setPick !== null, homeId, hadOf });
 
+  // NEO-844 — the demo has no server, so the rule is held here: a box takes a card
+  // only with a common price for its set (a price of the card's own is no stand-in).
+  // The note's choices set it; a press on Save before then says why and goes there.
+  const heldVariant = side === "inventory" && setup.variant && (setup.commonPrices[setup.variant] ?? null) === null ? setup.variant : null;
+  const holdRef = useRef<HTMLDivElement>(null);
+  const holdNoteId = useId();
+  const holdPress = () => {
+    notify(`Set a common price for ${heldVariant} first.`);
+    holdRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+  };
+
   // --- Saving: a card saves when you say yes, enter a quantity, or save the batch.
   const written = useRef(new Set<string>());
   const write = (list: Item[]) => {
@@ -188,16 +201,19 @@ export default function AddCardsTab() {
     actions: {
       ...sim.actions,
       confirm: (id) => {
+        if (heldVariant) return holdPress();
         const item = find(id);
         sim.actions.confirm(id);
         if (item?.stage === "review" && item.match.cardId) write([item]);
       },
       setQty: (id, qty) => {
+        if (heldVariant && qty > 0) return holdPress();
         const item = find(id);
         sim.actions.setQty(id, qty);
         if (item?.stage === "review" && item.match.cardId) write([{ ...item, qty: Math.max(0, qty) }]);
       },
       saveAllConfident: () => {
+        if (heldVariant) return holdPress();
         const ready = sim.items.filter((i) => i.stage === "review" && bandOf(i) === "matched");
         sim.actions.saveAllConfident();
         write(ready);
@@ -260,6 +276,7 @@ export default function AddCardsTab() {
 
   /** Enter in a price: that price kept, the card saved, on to the next. */
   const savePriced = (id: string, priceCents: number | null) => {
+    if (heldVariant) return holdPress();
     const item = find(id);
     sim.actions.setDetails(id, { priceCents });
     sim.actions.confirm(id);
@@ -411,6 +428,33 @@ export default function AddCardsTab() {
         <div className="ml-auto min-w-[18rem] flex-1">
           <StageCounters sim={sim} compact />
         </div>
+        {heldVariant && (
+          <div ref={holdRef} className="w-full">
+            <ListingGateNote
+              id={holdNoteId}
+              line={`Price tag first! ${heldVariant} has no common price yet. Set one before you save these cards.`}
+            >
+              <CommonPriceChoices
+                title={heldVariant}
+                price={null}
+                onPick={(dollars) => {
+                  const cents = Math.round(dollars * 100);
+                  setSetup({
+                    ...setup,
+                    commonPrices: { ...setup.commonPrices, [heldVariant]: cents },
+                    defaults: { ...setup.defaults, priceCents: cents },
+                  });
+                  notify(`Common price for ${heldVariant} is $${dollars.toFixed(2)}`);
+                  requestAnimationFrame(() => {
+                    if (!document.activeElement || document.activeElement === document.body) {
+                      document.querySelector<HTMLElement>(`[${TILE_ATTR}] button:not(:disabled)`)?.focus();
+                    }
+                  });
+                }}
+              />
+            </ListingGateNote>
+          </div>
+        )}
         {panel === "defaults" && (
           <div id="intake-defaults-panel" className="w-full space-y-3 border-t border-rule pt-3">
             {kind === "box" && <CommonPrice setup={setup} onChange={setSetup} />}
