@@ -7,6 +7,7 @@ import {
   leftOutOfTitle,
   readsAsGeneratedDescription,
   rookieAsRc,
+  titleSurnames,
   titleDescription,
   withoutFirstName,
   type ListingCardInputs,
@@ -2346,5 +2347,33 @@ describe("NEO-606 a team gives up its location before it goes", () => {
       const inputs = cardOf(["Oregon Ducks baseball"], [DUCKS]);
       expect(leftOutOfTitle(inputs, "2024 Topps Ducks Shohei Ohtani #17")).toEqual([]);
     });
+  });
+});
+
+describe("NEO-831 titleSurnames: the last names a sticker caption says", () => {
+  const of = (playerNames: string[]): ListingCardInputs => ({
+    cardNumber: "17",
+    playerNames,
+    year: "2024",
+    manufacturer: "Topps",
+    setName: "Topps",
+    teamNames: [],
+    sport: "Baseball",
+  });
+
+  test("one player gives that player's surname", () => {
+    expect(titleSurnames(of(["Shohei Ohtani"]))).toEqual(["Ohtani"]);
+  });
+
+  test("two players give two surnames, in order", () => {
+    expect(titleSurnames(of(["Shohei Ohtani", "Mike Trout"]))).toEqual(["Ohtani", "Trout"]);
+  });
+
+  test("a hyphenated surname stays whole", () => {
+    expect(titleSurnames(of(["Mary Smith-Jones"]))).toEqual(["Smith-Jones"]);
+  });
+
+  test("a generational suffix is dropped", () => {
+    expect(titleSurnames(of(["Ken Griffey Jr."]))).toEqual(["Griffey"]);
   });
 });

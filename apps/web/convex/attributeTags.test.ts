@@ -276,6 +276,19 @@ describe("the open card and the leaf's other cards", () => {
     expect(run).toEqual({ retitled: 0, done: true });
   });
 
+  test("the retitle page rebuilds a generated card's title but leaves its stored sticker caption untouched", async () => {
+    const t = newT();
+    const s = await setup(t);
+    // A caption that differs from what the generator would write now, so a
+    // rebuild that kept it in the patch would overwrite it.
+    await t.run((ctx) => ctx.db.patch(s.generated, { stickerCaption: "Stored Caption Kept" }));
+    await define(t, s);
+    await drainScheduled(t);
+    const after = (await card(t, s.generated))!;
+    expect(after.listingTitle).not.toContain("xyz");
+    expect(after.stickerCaption).toBe("Stored Caption Kept");
+  });
+
   test("a forget ends a chain that has not run yet, and rewrites no stored text", async () => {
     const t = newT();
     const s = await setup(t);
