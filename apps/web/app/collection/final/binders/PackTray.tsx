@@ -208,8 +208,21 @@ export default function PackTray(props: PackTrayProps) {
   useEffect(() => {
     if (priceHold) {
       holdCardId.current = priceHold.card.id;
-      holdRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
-      return;
+      const hold = holdRef.current;
+      const toChoices = () => {
+        const first = hold?.querySelector<HTMLElement>("button:not(:disabled)");
+        first?.focus();
+        return Boolean(first);
+      };
+      if (!hold || toChoices()) return;
+      // The choices draw once the note's own price read lands: go to them then,
+      // unless the collector has moved on in the meantime.
+      const from = document.activeElement;
+      const watch = new MutationObserver(() => {
+        if (document.activeElement !== from || toChoices()) watch.disconnect();
+      });
+      watch.observe(hold, { childList: true, subtree: true });
+      return () => watch.disconnect();
     }
     const id = holdCardId.current;
     holdCardId.current = null;
