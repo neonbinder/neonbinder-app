@@ -19,6 +19,7 @@ import {
   footballSyncPassValidator,
   syncLastRunValidator,
 } from "./lib/footballSync/state";
+import { npbSyncPassValidator } from "./lib/npbSync/state";
 import { tidyLookupEnrichmentValidator } from "./lib/tidyLookupEnrichment";
 
 /**
@@ -3708,6 +3709,11 @@ export default defineSchema({
       // rows, so `by_cfbd_team_id` can return several and the caller picks by
       // season, exactly as with `mlbamId`.
       cfbdTeamId: v.optional(v.number()),
+      // NEO-827: npb.jp's team code (seven digits: a year plus a sequence),
+      // kept as text, a link only (guard: lib/sourceSlots.ts isNpbTeamCode).
+      // NOT unique: a club spans NB era rows, so `by_npb_team_code` can return
+      // several and the caller picks by season, exactly as with `cfbdTeamId`.
+      npbTeamCode: v.optional(v.string()),
     })),
     lastUpdated: v.number(),
   })
@@ -3733,6 +3739,9 @@ export default defineSchema({
     // NEO-772: every NB era row carrying one CFBD team id (college roster and
     // coach rows find their school by id + season; the link script fills it).
     .index("by_cfbd_team_id", ["externalIds.cfbdTeamId"])
+    // NEO-827: every NB era row carrying one npb.jp team code (the nightly
+    // finds its club by code + season; the load script fills it).
+    .index("by_npb_team_code", ["externalIds.npbTeamCode"])
     // NEO-212: mirrors players.search_name. The entity-review wizard's team
     // pickers (and the team editor's) were the same 500-row fetch + client-side
     // `.includes()` filter that NEO-147 removed from the player typeahead —
@@ -4059,6 +4068,22 @@ export default defineSchema({
     // NEO-772 (P2): the run's staged CFBD blob in file storage, so the next
     // run deletes an orphan; only the collegeRosters row (the college lease).
     cfbdStagedBlob: v.optional(cfbdStagedBlobValidator),
+    lease: v.optional(v.object({ runId: v.string(), expiresAt: v.number() })),
+  })
+    // The one read: a pass's row at the start of a run (cursor + lease) and at the end.
+    .index("by_pass", ["pass"]),
+
+  /**
+   * NEO-827 — the npb.jp nightly's ops state, one row per pass, with its own
+   * lease. A sibling of `footballSyncState`, not a pass on it (that table is
+   * football's, with four football-only fields). Its `lastRun` carries the
+   * `season` the night read, so the take-off undoes that season. Internal only,
+   * NOT drained by the set-builder reset, and holding no NB-catalogue id.
+   */
+  npbSyncState: defineTable({
+    pass: npbSyncPassValidator,
+    lastSuccessStartedAt: v.optional(v.number()),
+    lastRun: v.optional(syncLastRunValidator),
     lease: v.optional(v.object({ runId: v.string(), expiresAt: v.number() })),
   })
     // The one read: a pass's row at the start of a run (cursor + lease) and at the end.

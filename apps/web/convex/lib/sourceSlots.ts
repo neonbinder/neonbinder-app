@@ -26,6 +26,9 @@ export const playerSourceSlotValidator = v.union(
   // NEO-772: CFBD's head-coach id, a number at the source, stored as its
   // decimal text so the table keeps one `value` type.
   v.literal("cfbdCoachId"),
+  // NEO-827: npb.jp's player id, the eight-digit URL path segment, kept as
+  // text (a leading zero stays). One id per person.
+  v.literal("npbPlayerId"),
 );
 export type PlayerSourceSlot = Infer<typeof playerSourceSlotValidator>;
 export const PLAYER_SOURCE_SLOTS = [
@@ -34,6 +37,7 @@ export const PLAYER_SOURCE_SLOTS = [
   "nflverseCoach",
   "cfbdAthleteId",
   "cfbdCoachId",
+  "npbPlayerId",
 ] as const;
 
 /**
@@ -65,12 +69,17 @@ export const SOURCE_SLOT_WORDS: Record<PlayerSourceSlot, string> = {
   nflverseCoach: "NFL coach link",
   cfbdAthleteId: "college player id",
   cfbdCoachId: "college coach link",
+  npbPlayerId: "NPB player id",
 };
 
-/** Which sync raised a suggestion. Absent on a row = MLB. "cfbd" = the college nightly (NEO-772). */
-export const syncSourceValidator = v.union(v.literal("nflverse"), v.literal("cfbd"));
+/** Which sync raised a suggestion. Absent on a row = MLB. "cfbd" = the college nightly (NEO-772). "npb" = the npb.jp nightly (NEO-827). */
+export const syncSourceValidator = v.union(
+  v.literal("nflverse"),
+  v.literal("cfbd"),
+  v.literal("npb"),
+);
 export type SyncSource = Infer<typeof syncSourceValidator>;
-export const SYNC_SOURCES = ["nflverse", "cfbd"] as const;
+export const SYNC_SOURCES = ["nflverse", "cfbd", "npb"] as const;
 
 /** nflverse's gsis id: two digits, a dash, seven digits ("00-0033873"). */
 export function isGsisId(x: unknown): x is string {
@@ -128,6 +137,20 @@ export function isCfbdTeamId(x: unknown): x is number {
   return typeof x === "number" && Number.isSafeInteger(x) && x > 0;
 }
 
+/** An npb.jp player id: the eight-digit URL path segment, kept as text. */
+export function isNpbPlayerId(x: unknown): x is string {
+  return typeof x === "string" && /^\d{8}$/.test(x);
+}
+
+/**
+ * An npb.jp team code: the seven-digit URL path segment (a year plus a
+ * sequence), a link only, stored as text on `teams.externalIds.npbTeamCode`.
+ * It is never used in arithmetic, so it stays a string.
+ */
+export function isNpbTeamCode(x: unknown): x is string {
+  return typeof x === "string" && /^\d{7}$/.test(x);
+}
+
 /** The guard for one player slot. */
 export function isPlayerSourceValue(slot: PlayerSourceSlot, x: unknown): x is string {
   switch (slot) {
@@ -141,5 +164,7 @@ export function isPlayerSourceValue(slot: PlayerSourceSlot, x: unknown): x is st
       return isCfbdAthleteId(x);
     case "cfbdCoachId":
       return isCfbdCoachId(x);
+    case "npbPlayerId":
+      return isNpbPlayerId(x);
   }
 }

@@ -211,3 +211,4 @@
 - [Rest-spread public read](patterns_rest_spread_public_read.md) — new owner-only field + strict returns on a `...rest` public read = throws, not leak; omit + test
 - [Print srcdoc is an XSS sink](print-srcdoc-sink.md) — lib/print bodyHtml goes into a same-origin unsandboxed srcdoc; escape every external value
 - [Neo822 many-value source slot](patterns_neo822_many_value_source_slot.md) — one-player-per-value lives only in linkPlayerSourceId; collect bound is data-driven
+- [Neo827 npb scrape sync](patterns_neo827_npb_scrape_sync.md) — HTML-scrape nightly: lazy-regex quadratic, redirect follow, real ids in tests; what held

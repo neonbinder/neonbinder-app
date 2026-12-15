@@ -184,6 +184,55 @@ describe("nflverse identity questions", () => {
     expect(await slotsOf(t, w.quill)).toEqual([]);
   });
 
+  test("a holder outside football: 'same as' adds football to him, never baseball", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const { hockey, baseball } = await t.run(async (ctx) => {
+      const make = (value: string) =>
+        ctx.db.insert("selectorOptions", {
+          level: "sport",
+          value,
+          platformData: {},
+          children: [],
+          lastUpdated: 1_700_000_000_000,
+        });
+      // A baseball row exists too: a wrong pick would find it.
+      return { hockey: await make("Hockey"), baseball: await make("Baseball") };
+    });
+    const holder = await t.run(async (ctx) =>
+      ctx.db.insert("players", {
+        name: "Quill Skater",
+        nameNormalized: normalizePlayerName("Quill Skater"),
+        sportId: hockey,
+        lastUpdated: 1_700_000_000_000,
+      }),
+    );
+    await t.run(async (ctx) => {
+      await linkPlayerSourceId(ctx, holder, "gsisId", "00-0090009");
+    });
+    await t.withIdentity(ADMIN).mutation(api.testing.seedMyTestFootballSuggestion, {
+      kind: "playerIdentity",
+      targetName: "Quill Skater",
+      season: S,
+      reason: "holderOutsideSport",
+      sourceName: "Quill Skater",
+      gsisId: "00-0090009",
+    });
+    const [row] = await rows(t);
+    const res = await t
+      .withIdentity(ADMIN)
+      .mutation(api.mlbSyncSuggestions.approve, { suggestionId: row._id, choice: holder });
+    expect(res).toMatchObject({ status: "approved", playerId: holder });
+    const sports = await t.run(async (ctx) =>
+      (await ctx.db.query("playerSports").collect())
+        .filter((r) => r.playerId === holder)
+        .map((r) => r.sportId),
+    );
+    expect(sports).toContain(w.sportId);
+    expect(sports).not.toContain(baseball);
+    expect(await rows(t)).toHaveLength(0);
+  });
+
   test("a question whose gsis id another player now holds is stale, and the sweep clears it", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
@@ -260,6 +309,24 @@ describe("removeSyncLinks: football links (NEO-771)", () => {
   test("the gsis id takes the ESPN id and its data with it, and asks who the roster person is", async () => {
     const t = convexTest(schema, modules);
     const w = await linked(t);
+    // A same-name football player is a choice; a same-name baseball player is not.
+    const { twin, decoy } = await t.run(async (ctx) => {
+      const baseball = await ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Baseball",
+        platformData: {},
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      });
+      const make = (sportId: Id<"selectorOptions">) =>
+        ctx.db.insert("players", {
+          name: "Quill Ferrent",
+          nameNormalized: normalizePlayerName("Quill Ferrent"),
+          sportId,
+          lastUpdated: 1_700_000_000_000,
+        });
+      return { twin: await make(w.sportId), decoy: await make(baseball) };
+    });
     const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, {
       playerId: w.quill,
       expect: { birthDate: "1999-03-14", stints: [{ teamId: w.team, fromYear: S, toYear: S }] },
@@ -279,6 +346,8 @@ describe("removeSyncLinks: football links (NEO-771)", () => {
       sourceId: { slot: "gsisId", value: "00-0090001" },
       rosterTeamId: w.team,
     });
+    expect(q.otherPlayerIds).toContain(twin);
+    expect(q.otherPlayerIds).not.toContain(decoy);
   });
 
   test("takes back the season the night last read, not the calendar's (F3)", async () => {

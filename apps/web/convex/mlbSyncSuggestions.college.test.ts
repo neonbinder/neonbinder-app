@@ -212,6 +212,56 @@ describe("cfbd identity questions", () => {
     expect(quill?.teamYears).toEqual([{ teamId: w.team, fromYear: S, toYear: S, role: "manager" }]);
   });
 
+  test("a holder outside football: 'same as' adds football to him, never baseball", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const { hockey, baseball } = await t.run(async (ctx) => {
+      const make = (value: string) =>
+        ctx.db.insert("selectorOptions", {
+          level: "sport",
+          value,
+          platformData: {},
+          children: [],
+          lastUpdated: 1_700_000_000_000,
+        });
+      // A baseball row exists too: a wrong pick would find it.
+      return { hockey: await make("Hockey"), baseball: await make("Baseball") };
+    });
+    const holder = await t.run(async (ctx) =>
+      ctx.db.insert("players", {
+        name: "Quill Skater",
+        nameNormalized: normalizePlayerName("Quill Skater"),
+        sportId: hockey,
+        lastUpdated: 1_700_000_000_000,
+      }),
+    );
+    await t.run(async (ctx) => {
+      await linkPlayerSourceId(ctx, holder, "cfbdAthleteId", "9000009");
+    });
+    await t.withIdentity(ADMIN).mutation(api.testing.seedMyTestFootballSuggestion, {
+      kind: "playerIdentity",
+      targetName: "Quill Skater",
+      season: S,
+      syncSource: "cfbd",
+      reason: "holderOutsideSport",
+      sourceName: "Quill Skater",
+      cfbdAthleteId: "9000009",
+    });
+    const [row] = await rows(t);
+    const res = await t
+      .withIdentity(ADMIN)
+      .mutation(api.mlbSyncSuggestions.approve, { suggestionId: row._id, choice: holder });
+    expect(res).toMatchObject({ status: "approved", playerId: holder });
+    const sports = await t.run(async (ctx) =>
+      (await ctx.db.query("playerSports").collect())
+        .filter((r) => r.playerId === holder)
+        .map((r) => r.sportId),
+    );
+    expect(sports).toContain(w.sportId);
+    expect(sports).not.toContain(baseball);
+    expect(await rows(t)).toHaveLength(0);
+  });
+
   test("a second CFBD id links beside the first (NEO-822)", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);

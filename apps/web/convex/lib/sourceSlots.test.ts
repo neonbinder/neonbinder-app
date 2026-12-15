@@ -11,6 +11,8 @@ import {
   isGsisId,
   isNflverseCoachKey,
   isNflverseTeamCode,
+  isNpbPlayerId,
+  isNpbTeamCode,
   isPlayerSourceValue,
 } from "./sourceSlots";
 
@@ -113,6 +115,30 @@ describe("isCfbdTeamId (NEO-772: a number, like mlbamId)", () => {
   );
 });
 
+describe("isNpbPlayerId (NEO-827: eight digits of text, a leading zero stays)", () => {
+  test.each(["12345678", "01234567", "00000001", "99999999"])("accepts %s", (x) => {
+    expect(isNpbPlayerId(x)).toBe(true);
+  });
+  test.each(["", "1234567", "123456789", " 12345678", "12345678 ", "1234567a", "１２３４５６７８", "12345678\n", 12345678, null])(
+    "refuses %j",
+    (x) => {
+      expect(isNpbPlayerId(x)).toBe(false);
+    },
+  );
+});
+
+describe("isNpbTeamCode (NEO-827: seven digits of text, never a number)", () => {
+  test.each(["1947001", "1954001", "0000001", "9999999"])("accepts %s", (x) => {
+    expect(isNpbTeamCode(x)).toBe(true);
+  });
+  test.each(["", "194700", "19470011", " 1947001", "1947001 ", "194700a", "1947001\n", 1947001, null])(
+    "refuses %j",
+    (x) => {
+      expect(isNpbTeamCode(x)).toBe(false);
+    },
+  );
+});
+
 describe("isPlayerSourceValue", () => {
   test("dispatches to each slot's guard", () => {
     expect(isPlayerSourceValue("gsisId", "00-0033873")).toBe(true);
@@ -125,6 +151,9 @@ describe("isPlayerSourceValue", () => {
     expect(isPlayerSourceValue("cfbdAthleteId", "4431611.0")).toBe(false);
     expect(isPlayerSourceValue("cfbdCoachId", "4528")).toBe(true);
     expect(isPlayerSourceValue("cfbdCoachId", "Bill Callahan")).toBe(false);
+    expect(isPlayerSourceValue("npbPlayerId", "12345678")).toBe(true);
+    expect(isPlayerSourceValue("npbPlayerId", "1234567")).toBe(false);
+    expect(isPlayerSourceValue("npbPlayerId", "Quill Ferrent")).toBe(false);
   });
 
   test("the slot list matches the guard's cases", () => {
@@ -134,18 +163,20 @@ describe("isPlayerSourceValue", () => {
       "espnAthleteId",
       "gsisId",
       "nflverseCoach",
+      "npbPlayerId",
     ]);
   });
 
   test("NEO-772: every slot has operator words", () => {
     expect(SOURCE_SLOT_WORDS.cfbdAthleteId).toBe("college player id");
     expect(SOURCE_SLOT_WORDS.cfbdCoachId).toBe("college coach link");
+    expect(SOURCE_SLOT_WORDS.npbPlayerId).toBe("NPB player id");
     expect(Object.keys(SOURCE_SLOT_WORDS).sort()).toEqual([...PLAYER_SOURCE_SLOTS].sort());
   });
 });
 
 describe("SYNC_SOURCES", () => {
-  test("NEO-772: cfbd joins nflverse", () => {
-    expect([...SYNC_SOURCES]).toEqual(["nflverse", "cfbd"]);
+  test("NEO-772: cfbd joins nflverse; NEO-827: npb joins them", () => {
+    expect([...SYNC_SOURCES]).toEqual(["nflverse", "cfbd", "npb"]);
   });
 });

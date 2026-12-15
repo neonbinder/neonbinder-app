@@ -24,9 +24,10 @@
 //   added), the third column "Set cards only (1)" holding only the card BSC does not list, as a
 //   "Select #19 <name> · No Team" radio with no Keep control and no "Checklist only" column; the one pair
 //   whose numbers differ (NB's NNO against BSC's 1, names agree) carries "Numbers differ".
-// - Confirm: the row is built with nothing left to link (the Base's and the insert's untidied players hold
-//   Done: "2 still need you."), and back on the Set Builder the Base still lists exactly its 19 cards, #NNO still Colin
-//   Baustad (BSC's 1 never overwrote NB's number), #18 Garry Unger, and the NB-only #19.
+// - Confirm: the row is built with nothing left to link (untidied players hold Done: "2 still need
+//   you.", the Base and the checklist-only insert both carrying names no catalogue player answers to),
+//   and back on the Set Builder the Base still lists exactly its 19 cards, #NNO still Colin Baustad
+//   (BSC's 1 never overwrote NB's number), #18 Garry Unger, and the NB-only #19.
 // - The door is gone ("Set up this set", "Continue set up" and "Link remaining cards" all absent,
 //   paired with the set's Variant Types listing its Base). The door reads the Base's BSC variant,
 //   not the cards, so it is not the linking proof: no per-card BSC link is shown anywhere in the
@@ -60,7 +61,9 @@
 // so it never syncs again. The set is then built as a brand-new set from a pasted checklist: BSC's 18
 // players (the fake's recording, numbered 1-18) with #1 Colin Baustad printed "NNO" instead, plus one
 // card BSC does not list, `tos<token>` as #19, every row "No Team", then the `PLAQUE AUTOGRAPHS`
-// section (#PA-1..3, three of BSC's own Base players, so no new name reaches a lookup, "No Team").
+// section (#PA-1..3, three of BSC's own Base players, so no new name reaches a lookup, "No Team"; two
+// of the three are names no Hockey catalogue player carries, so the insert's row stays pink like the
+// Base's and both rows need you after the link run).
 // The fake records BSC's Tulsa set with a Base only (no Insert or Parallel), so the BSC sync adds no
 // type and gives the checklist's insert no id; Reconcile parallels stays "Not in this set".
 //
@@ -336,11 +339,15 @@ test(
     await expect(dialog).toBeHidden();
 
     // ══ 6. BUILT: the row lands, nothing is left to link, and the admin goes back to the Set Builder ══
-    // The unknown players still leave cards to tidy on both rows (as after the first build; this spec
-    // does not walk them), so the Base and the insert both need you and Done stays held (production's Build footer); the linking itself
-    // is finished: no "Some cards still need linking." and no "Link remaining cards". NEO-828: the
-    // checklist-only insert's row is built too, its cards still holding no BSC id (it has none to
-    // take), and it does not keep the run linking.
+    // The unknown players still leave cards to tidy (as after the first build; this spec does not walk
+    // them) on BOTH rows: the Base's 17 (16 unknown BSC players and the NB-only card) and the
+    // checklist-only insert's 2 (its unknown players). So both rows need you and Done stays
+    // held at "2 still need you." (production's Build footer: one count per row in the ledger; "1" is
+    // only the instant before the insert row's cards load). The linking itself is finished: no "Some
+    // cards still need linking." and no "Link remaining cards". NEO-828: the checklist-only insert's
+    // row is built too, its cards still holding no BSC id (it has none to take), and it does not keep
+    // the run linking (the NEO-828 plant reds at the held Done below: the footer reads "Link remaining
+    // cards" instead).
     await expect(buildResults(page).getByRole("listitem").filter({ hasText: /^Base: / })).toHaveText(/^Base: Built\b/);
     await expect(insertRow).toHaveText(new RegExp(`^${INSERT}: Built\\b`));
     await expect(matchBase).toHaveCount(0);
