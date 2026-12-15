@@ -13,10 +13,13 @@ import type { Card, CardId, EbaySetupView, ListingPlatform, Sale, SaleItem, Sale
 import {
   BSC_NAME,
   PLATFORM_NAME,
+  IN_PERSON_CLAIMED_METHOD_NAME,
   IN_PERSON_METHOD_NAME,
   SALE_VENUE_NAME,
   inPersonCancelWords,
   inPersonConfirmWords,
+  inPersonGoneLine,
+  inPersonGoneSentence,
   dollars,
   BSC_ORDER_DETAIL_URL,
   ebayOrderUrl,
@@ -45,6 +48,9 @@ const SEEK_PAGES = 10;
 
 /** A store without eBay has no setup to read. */
 const noEbaySetup = (): EbaySetupView | undefined => undefined;
+
+/** A store that can't say how many copies of a waiting sale are gone shows no count. */
+const noInPersonGone = (): ReadonlyMap<string, { gone: number; copies: number }> | undefined => undefined;
 
 /** "BuySportsCards", "BuySportsCards or eBay". */
 function either(platforms: ListingPlatform[]): string {
@@ -104,6 +110,7 @@ function Sales({ listing }: { listing: ListingExtension }) {
   const settings = listing.useSettings();
   const useEbaySetup = listing.useEbaySetup ?? noEbaySetup;
   const sandbox = useEbaySetup()?.sandbox ?? false;
+  const goneBy = (listing.useInPersonGone ?? noInPersonGone)();
   const listHeadingId = useId();
   // The platforms in play: connected ones, and any a sale came from.
   const platforms = useMemo(() => {
@@ -252,6 +259,8 @@ function Sales({ listing }: { listing: ListingExtension }) {
     }
   };
 
+  const askedGone = asking === null ? undefined : goneBy?.get(asking.sale.id);
+
   const showMore = () => {
     if (page.loadingMore) return;
     asked.current = { from: shown, sawLoading: false };
@@ -327,6 +336,7 @@ function Sales({ listing }: { listing: ListingExtension }) {
                 onConfirm={onConfirm}
                 onCancel={onCancel}
                 working={working}
+                gone={goneBy?.get(sale.id)}
               />
             ))}
           </ol>
@@ -354,7 +364,7 @@ function Sales({ listing }: { listing: ListingExtension }) {
           title={asking.kind === "confirm" ? `Mark order ${asking.sale.orderNo} paid?` : `Drop order ${asking.sale.orderNo}?`}
           description={
             asking.kind === "confirm"
-              ? "The cards in this order come out of your boxes and come down from every listing. This can't be undone."
+              ? `${askedGone !== undefined && askedGone.gone > 0 ? `${inPersonGoneSentence(askedGone.gone, askedGone.copies)} ` : ""}The cards in this order come out of your boxes and come down from every listing. This can't be undone.`
               : "Nothing comes off your boxes. The buyer's order is deleted. This can't be undone."
           }
           confirmLabel={asking.kind === "confirm" ? "Yes, I got paid" : "Yes, remove it"}
@@ -401,6 +411,7 @@ function Order({
   onConfirm,
   onCancel,
   working,
+  gone,
 }: {
   sale: Sale;
   cards: ReadonlyMap<CardId, Card>;
@@ -414,6 +425,8 @@ function Order({
   onCancel?: (sale: Sale) => void;
   /** The in-person sale being confirmed or dropped right now, if any. */
   working: string | null;
+  /** A waiting in-person sale: its copies the boxes no longer hold, of those it asks for. */
+  gone?: { gone: number; copies: number };
 }) {
   const titleId = useId();
   const printFailedId = useId();
@@ -459,7 +472,7 @@ function Order({
           </span>
           {inPerson && (
             <span className="rounded-full border border-rule-strong px-2 py-0.5 text-xs font-medium text-ink-2">
-              {IN_PERSON_METHOD_NAME[inPerson.method]}
+              {(inPerson.pending ? IN_PERSON_CLAIMED_METHOD_NAME : IN_PERSON_METHOD_NAME)[inPerson.method]}
             </span>
           )}
           <span className="text-sm text-ink-3">{orderDay(sale.orderDate)}</span>
@@ -492,6 +505,9 @@ function Order({
               <PrinterIcon aria-hidden="true" className="h-4 w-4" />
               Print QR sticker
             </NeonButton>
+          )}
+          {inPerson?.pending && gone !== undefined && gone.gone > 0 && (
+            <p className="basis-full text-sm text-neon-yellow-text">{inPersonGoneLine(gone.gone, gone.copies)}</p>
           )}
           {inPerson?.pending && (onConfirm || onCancel) && (
             <div className="flex basis-full flex-wrap gap-2">

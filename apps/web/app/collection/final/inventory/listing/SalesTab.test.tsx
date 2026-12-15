@@ -63,6 +63,7 @@ function setup(
     orderSticker?: ListingExtension["orderSticker"];
     confirmInPersonSale?: ListingExtension["confirmInPersonSale"];
     cancelInPersonSale?: ListingExtension["cancelInPersonSale"];
+    useInPersonGone?: ListingExtension["useInPersonGone"];
   } = {},
 ) {
   // What the stub store answers; change it and call `rerender()`.
@@ -74,6 +75,7 @@ function setup(
     ...(opts.orderSticker ? { orderSticker: opts.orderSticker } : {}),
     ...(opts.confirmInPersonSale ? { confirmInPersonSale: opts.confirmInPersonSale } : {}),
     ...(opts.cancelInPersonSale ? { cancelInPersonSale: opts.cancelInPersonSale } : {}),
+    ...(opts.useInPersonGone ? { useInPersonGone: opts.useInPersonGone } : {}),
     ...(opts.sandbox !== undefined
       ? { useEbaySetup: () => ({ connected: true, setupComplete: true, sandbox: opts.sandbox! }) }
       : {}),
@@ -574,9 +576,38 @@ describe("In-person sales", () => {
     setup({ sales: [waiting] }, { confirmInPersonSale: ok(), cancelInPersonSale: dropped() });
     const row = screen.getByRole("article", { name: "In person order AB12CD" });
     expect(within(row).getByText("Waiting for you")).toBeTruthy();
-    expect(within(row).getByText("Venmo")).toBeTruthy();
+    // Waiting, the method is the buyer's word, not a fact.
+    expect(within(row).getByText("Buyer says Venmo")).toBeTruthy();
+    expect(within(row).queryByText("Venmo")).toBeNull();
     expect(row.textContent).toContain("2 cards, agreed $8.00 (list $10.00)");
     expect(within(row).getByText(/Dwight Gooden/)).toBeTruthy();
+  });
+
+  it("a waiting cash sale reads Buyer says cash, never Paid cash", () => {
+    const cash = sale({ ...waiting, id: "ip3", orderNo: "ZZ99YY", inPerson: { ...waiting.inPerson!, method: "cash" } });
+    setup({ sales: [cash] }, { confirmInPersonSale: ok() });
+    const row = screen.getByRole("article", { name: "In person order ZZ99YY" });
+    expect(within(row).getByText("Buyer says cash")).toBeTruthy();
+    expect(within(row).queryByText("Paid cash")).toBeNull();
+  });
+
+  it("a waiting row says how many of its cards are already sold, and so does its Confirm dialog", () => {
+    const gone = new Map([["ip1", { gone: 5, copies: 6 }]]);
+    setup({ sales: [waiting] }, { confirmInPersonSale: ok(), cancelInPersonSale: dropped(), useInPersonGone: () => gone });
+    const row = screen.getByRole("article", { name: "In person order AB12CD" });
+    expect(within(row).getByText("5 of 6 already sold")).toBeTruthy();
+    press(CONFIRM);
+    const dialog = screen.getByRole("dialog", { name: "Mark order AB12CD paid?" });
+    expect(dialog.textContent).toContain("5 of 6 cards in this order are already sold.");
+  });
+
+  it("a waiting row with nothing gone, or a store that can't say, shows no count", () => {
+    const none = new Map([["ip1", { gone: 0, copies: 2 }]]);
+    setup({ sales: [waiting] }, { confirmInPersonSale: ok(), useInPersonGone: () => none });
+    expect(screen.queryByText(/already sold/)).toBeNull();
+    cleanup();
+    setup({ sales: [waiting] }, { confirmInPersonSale: ok() });
+    expect(screen.queryByText(/already sold/)).toBeNull();
   });
 
   it("a paid row at its list total reads Paid and the method, with no 'agreed' and no buttons", () => {

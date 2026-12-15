@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import {
+  findOpenStack,
   formatDollars,
   offerTooLow,
   parseDollarsToCents,
@@ -110,11 +111,47 @@ describe("useSaleStack", () => {
 
   it("writes the answer to the receipt of the same cart only", () => {
     const { result } = renderHook(() => useSaleStack("ace"));
-    act(() => result.current.setReceipt({ method: "cash", cents: 500, lines: [], answer: "sending" }));
+    act(() => result.current.setReceipt({ cartId: result.current.cartId, method: "cash", cents: 500, lines: [], answer: "sending" }));
     act(() => result.current.setReceiptAnswer("some-other-cart", "paid"));
     expect(result.current.receipt?.answer).toBe("sending");
-    act(() => result.current.setReceiptAnswer(result.current.cartId, "pending"));
-    expect(result.current.receipt?.answer).toBe("pending");
+    act(() => result.current.setReceiptAnswer(result.current.cartId, "prices_changed"));
+    expect(result.current.receipt?.answer).toBe("prices_changed");
+  });
+
+  it("a recorded sale starts the stack over: no rows, no changed total, a new cart; the receipt keeps the old one", () => {
+    const { result } = renderHook(() => useSaleStack("ace"));
+    act(() => void result.current.addSticker("AAAAAAAAAAAA"));
+    act(() => result.current.setChangedCents(300));
+    const was = result.current.cartId;
+    act(() => result.current.setReceipt({ cartId: was, method: "cash", cents: 300, lines: [], answer: "sending" }));
+    act(() => result.current.setReceiptAnswer(was, "pending", "ABC123"));
+    expect(result.current.rows).toEqual([]);
+    expect(result.current.changedCents).toBeNull();
+    expect(result.current.cartId).not.toBe(was);
+    expect(result.current.receipt).toMatchObject({ cartId: was, answer: "pending", orderNo: "ABC123" });
+  });
+
+  it("a refused or failed answer leaves the stack as it was, so the buyer can fix it", () => {
+    const { result } = renderHook(() => useSaleStack("ace"));
+    act(() => void result.current.addSticker("AAAAAAAAAAAA"));
+    const was = result.current.cartId;
+    act(() => result.current.setReceipt({ cartId: was, method: "cash", cents: 500, lines: [], answer: "sending" }));
+    act(() => result.current.setReceiptAnswer(was, "failed"));
+    expect(result.current.rows).toHaveLength(1);
+    expect(result.current.cartId).toBe(was);
+  });
+});
+
+describe("findOpenStack", () => {
+  it("is the seller whose stored stack holds cards, the latest scan first; null when none does", () => {
+    expect(findOpenStack()).toBeNull();
+    const put = (name: string, rows: unknown[]) =>
+      localStorage.setItem(stackStorageKey(name), JSON.stringify({ cartId: "c".repeat(22), changedCents: null, receipt: null, rows }));
+    put("empty", []);
+    expect(findOpenStack()).toBeNull();
+    put("old", [{ kind: "sticker", token: "AAAAAAAAAAAA", quantity: 1, addedAt: 5 }]);
+    put("new", [{ kind: "sticker", token: "BBBBBBBBBBBB", quantity: 1, addedAt: 9 }]);
+    expect(findOpenStack()).toBe("new");
   });
 });
 

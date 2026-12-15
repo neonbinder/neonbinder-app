@@ -3448,6 +3448,15 @@ function useEbaySetupQuery(): EbaySetupView | undefined {
   );
 }
 
+/** NEO-831 — each waiting in-person sale's copies already gone (`inPersonSales.pending`, at most 21 sales; a few reads each). */
+function useInPersonGoneQuery(): ReadonlyMap<string, { gone: number; copies: number }> | undefined {
+  const raw = useQuery(api.inPersonSales.pending, { withGone: true });
+  return useMemo(
+    () => (raw === undefined ? undefined : new Map(raw.sales.map((s) => [s.saleId, { gone: s.gone, copies: s.copies }]))),
+    [raw],
+  );
+}
+
 function useSyncStatusQuery(): SyncStatus | undefined {
   const raw = useQuery(api.listingSync.syncStatus, {});
   return useMemo(() => (raw === undefined ? undefined : toSyncStatus(raw)), [raw]);
@@ -3500,6 +3509,7 @@ function useConvexListing(): ListingExtension {
       useSettings: useListingSettings,
       useSyncStatus: useSyncStatusQuery,
       useSales: useSalesPage,
+      useInPersonGone: useInPersonGoneQuery,
       useGate: useListingGateQuery,
       useEbaySetup: useEbaySetupQuery,
       useCardListedOn: useCardListedOnQuery,

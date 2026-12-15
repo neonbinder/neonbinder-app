@@ -168,7 +168,11 @@ function SaleStack({ username, profile }: { username: string; profile: Profile }
       const known = byTokenRef.current.get(token);
       const held = known?.state === "card" ? known.available : undefined;
       const outcome = addSticker(token, held);
-      if (outcome === "none_left") say("That's all the seller has of this card.");
+      if (outcome === "none_left") {
+        const players = known?.state === "card" ? playerNames(known.card) : "";
+        const name = known?.state === "card" ? `${players ? `${players} ` : ""}#${known.card.cardNumber}` : "this card";
+        say(`That's all the seller has of ${name}.`);
+      }
       else if (outcome === "full") say("Your stack is full.");
       else setScanNote(null);
     },
@@ -339,12 +343,13 @@ function SaleStack({ username, profile }: { username: string; profile: Profile }
                 ? result.reason
                 : "failed"
               : result.state,
+            result.state === "refused" ? undefined : result.orderNo,
           ),
         () => stack.setReceiptAnswer(cartId, "failed"),
       );
     }
     if (href) window.open(href, "_blank", "noopener,noreferrer");
-    const receipt: ReceiptData = { method, cents: totals.totalCents, lines: receiptLines(), answer };
+    const receipt: ReceiptData = { cartId, method, cents: totals.totalCents, lines: receiptLines(), answer };
     stack.setReceipt(receipt);
     setSheetOpen(false);
     navigate({ pathname: location.pathname, search: "?view=paid" });
@@ -355,9 +360,15 @@ function SaleStack({ username, profile }: { username: string; profile: Profile }
   const live = useQuery(
     api.inPersonSales.cartStatus,
     showReceipt && receipt && (receipt.answer === "pending" || receipt.answer === "paid")
-      ? { username, cartId: stack.cartId }
+      ? { username, cartId: receipt.cartId }
       : "skip",
   );
+  // A new view starts without the last view's toast ("Undone." must not follow the buyer onto the receipt).
+  const [noticeView, setNoticeView] = useState(showReceipt);
+  if (noticeView !== showReceipt) {
+    setNoticeView(showReceipt);
+    setNotice(null);
+  }
   // No receipt to show (a pasted link, a cleared stack): back to the stack.
   useEffect(() => {
     if (showReceipt && !receipt) navigate(stackPath, { replace: true });

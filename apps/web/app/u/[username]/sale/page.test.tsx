@@ -174,6 +174,22 @@ describe("the sale page's stack", () => {
     expect(within(screen.getByRole("region", { name: "Your total" })).getByRole("status").textContent).toBe("Total$5");
   });
 
+  it("names the card when the seller has no more of it", () => {
+    state.answers["inPersonSales:stack"] = (args: unknown) =>
+      (args as { tokens: string[] }).tokens.map((t) => cardEntry(t, { available: 1 }));
+    localStorage.setItem(
+      stackStorageKey("ace"),
+      JSON.stringify({
+        cartId: "c".repeat(22),
+        changedCents: null,
+        receipt: null,
+        rows: [{ kind: "sticker", token: TOKEN, quantity: 1, addedAt: 1 }],
+      }),
+    );
+    renderPage(`/u/ace/sale?sku=${TOKEN}`);
+    expect(screen.getByText("That's all the seller has of Ken Griffey Jr. #38.")).toBeTruthy();
+  });
+
   it("shows an empty stack with a way to scan", () => {
     renderPage("/u/ace/sale");
     expect(screen.getByText("Nothing in the stack yet.")).toBeTruthy();
@@ -319,6 +335,50 @@ describe("paying", () => {
     expect(screen.getByText("Show the seller this screen")).toBeTruthy();
   });
 
+  it("a recorded sale clears the stack: Back from the receipt lands on an empty stack, and the receipt keeps its items and code", async () => {
+    vi.spyOn(window, "open").mockReturnValue(null);
+    state.record.mockResolvedValue({ state: "pending", orderNo: "ABC123" });
+    state.answers["inPersonSales:cartStatus"] = "pending";
+    renderPage(`/u/ace/sale?sku=${TOKEN}`);
+    const was = JSON.parse(localStorage.getItem(stackStorageKey("ace"))!).cartId as string;
+    payFlow("Paid cash")();
+    await act(async () => {});
+    // The receipt still names the card and shows the seller's code, large.
+    expect(screen.getByText("Ken Griffey Jr. #38")).toBeTruthy();
+    expect(screen.getByText("ABC123")).toBeTruthy();
+    const kept = JSON.parse(localStorage.getItem(stackStorageKey("ace"))!);
+    expect(kept.rows).toEqual([]);
+    expect(kept.cartId).not.toBe(was);
+    expect(kept.receipt).toMatchObject({ cartId: was, orderNo: "ABC123", answer: "pending" });
+    // Back lands on a stack with nothing to pay.
+    cleanup();
+    renderPage("/u/ace/sale");
+    expect(screen.getByText("Nothing in the stack yet.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Pay / })).toBeNull();
+  });
+
+  it("with no payment handles the sheet says cash only, not instructions for the seller", () => {
+    state.answers["publicProfile:getPublicProfileByUsername"] = { ...PROFILE, venmoUsername: undefined, cashAppUsername: undefined };
+    renderPage(`/u/ace/sale?sku=${TOKEN}`);
+    fireEvent.click(screen.getByRole("button", { name: "Pay $5" }));
+    const sheet = within(screen.getByRole("dialog", { name: "How are you paying?" }));
+    expect(sheet.getByText("Cash only at this table.")).toBeTruthy();
+    expect(sheet.queryByText(/No payment methods configured/)).toBeNull();
+    expect(sheet.queryByRole("link")).toBeNull();
+    expect(sheet.getByRole("button", { name: "Paid cash" })).toBeTruthy();
+  });
+
+  it("the Undone. toast does not follow the buyer onto the receipt", () => {
+    vi.spyOn(window, "open").mockReturnValue(null);
+    renderPage(`/u/ace/sale?sku=${TOKEN}`);
+    fireEvent.click(screen.getByRole("button", { name: "Remove 1989 Upper Deck #38 Ken Griffey Jr." }));
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.getByText("Undone.")).toBeTruthy();
+    payFlow("Paid cash")();
+    expect(screen.getByRole("heading", { name: "Paid $5" })).toBeTruthy();
+    expect(screen.queryByText("Undone.")).toBeNull();
+  });
+
   it("sends the buyer back to the stack when prices changed", async () => {
     state.record.mockResolvedValue({ state: "refused", reason: "prices_changed" });
     renderPage(`/u/ace/sale?sku=${TOKEN}`);
@@ -333,6 +393,7 @@ describe("paying", () => {
 
 describe("the receipt view", () => {
   const receipt = {
+    cartId: "c".repeat(22),
     method: "cash",
     cents: 3500,
     lines: [{ key: TOKEN, label: "Ken Griffey Jr. #38", detail: "1989 Upper Deck", quantity: 2, cents: 3500 }],

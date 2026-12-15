@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, type KeyboardEvent, type RefObject } from "react";
-import { Link } from "react-router";
 import DialogFrame, { trapTab } from "@/components/modules/DialogFrame";
 import NeonButton from "@/components/modules/NeonButton";
 import { inertBackground } from "@/lib/dom/inert-background";
@@ -65,13 +64,7 @@ export default function PaySheet({
       </h2>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 pb-3">
         {links.length === 0 && (
-          <div className="rounded-lg bg-ink/10 p-4 text-sm text-ink-2">
-            No payment methods configured. Visit{" "}
-            <Link to="/profile/public" className="underline text-ink hover:opacity-80">
-              your profile
-            </Link>{" "}
-            to add payment information.
-          </div>
+          <div className="rounded-lg bg-ink/10 p-4 text-sm text-ink-2">Cash only at this table.</div>
         )}
         {links.map((link, i) => (
           <NeonButton

@@ -486,13 +486,62 @@ async function settle(ctx: MutationCtx, ownerId: string, saleId: Id<"marketplace
 
 // ── owner only ──────────────────────────────────────────────────────────────
 
-/** How many sales wait for the caller (capped at the open-sale cap plus one), for the dashboard's action. */
+/**
+ * Copies already gone from each waiting sale, read live: per sale, how many of
+ * its copies the boxes no longer hold (`gone`) of how many it asks for
+ * (`copies`). A line counts per sticker's group, the same copies `confirm`
+ * lowers, so this matches the "already gone" the confirm will report. A sticker
+ * is read once however many sales name it (and a card once across its stickers,
+ * `StickerMemo`). At most `MAX_OPEN_PENDING + 1` sales of at most
+ * `MAX_COPIES_PER_CART` copies each.
+ */
+async function goneCounts(
+  ctx: QueryCtx,
+  ownerId: string,
+  sales: readonly Sale[],
+): Promise<{ saleId: Id<"marketplaceSales">; gone: number; copies: number }[]> {
+  const memo = new StickerMemo();
+  const held = new Map<string, number>();
+  const heldOf = async (token: string): Promise<number> => {
+    const known = held.get(token);
+    if (known !== undefined) return known;
+    const sticker = await stickerByToken(ctx, token);
+    const resolved = sticker !== null && sticker.ownerId === ownerId ? await resolveSticker(ctx, sticker, memo) : null;
+    const quantity = resolved?.quantity ?? 0;
+    held.set(token, quantity);
+    return quantity;
+  };
+  const out: { saleId: Id<"marketplaceSales">; gone: number; copies: number }[] = [];
+  for (const sale of sales) {
+    // A sticker can sit on two lines (a changed total folds into two prices): its copies add up.
+    const wanted = new Map<string, number>();
+    for (const item of sale.items) wanted.set(item.platformCardId, (wanted.get(item.platformCardId) ?? 0) + item.quantity);
+    let gone = 0;
+    let copies = 0;
+    for (const [token, quantity] of wanted) {
+      copies += quantity;
+      gone += Math.max(0, quantity - (await heldOf(token)));
+    }
+    out.push({ saleId: sale._id, gone, copies });
+  }
+  return out;
+}
+
+/**
+ * How many sales wait for the caller (capped at the open-sale cap plus one),
+ * for the dashboard's action. The Sales tab asks `withGone` too: each waiting
+ * sale's copies already gone, so the seller sees it before they confirm.
+ */
 export const pending = query({
-  args: {},
-  returns: v.object({ count: v.number() }),
-  handler: async (ctx) => {
+  args: { withGone: v.optional(v.boolean()) },
+  returns: v.object({
+    count: v.number(),
+    sales: v.array(v.object({ saleId: v.id("marketplaceSales"), gone: v.number(), copies: v.number() })),
+  }),
+  handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
-    return { count: (await livePending(ctx, ownerId, Date.now())).length };
+    const waiting = await livePending(ctx, ownerId, Date.now());
+    return { count: waiting.length, sales: args.withGone === true ? await goneCounts(ctx, ownerId, waiting) : [] };
   },
 });
 

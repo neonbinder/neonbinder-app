@@ -670,6 +670,13 @@ export interface ListingExtension {
   /** NEO-831 — "Not paid": the seller drops a waiting in-person sale. Optional, like `confirmInPersonSale`. */
   cancelInPersonSale?(saleId: string): Promise<{ result: "cancelled" | "already_paid" | "gone" }>;
   /**
+   * NEO-831 — per waiting in-person sale (by sale id), how many of its copies the
+   * boxes no longer hold (`gone`) of how many it asks for (`copies`), read live;
+   * `undefined` while loading. Call it every render, like a hook. Optional: a
+   * store without it shows no count.
+   */
+  useInPersonGone?(): ReadonlyMap<string, { gone: number; copies: number }> | undefined;
+  /**
    * The listing gate for adds into `homeId` (a variant's common price
    * included), and whether the collector syncs at all; `undefined` while
    * loading. Call it every render, like a hook.

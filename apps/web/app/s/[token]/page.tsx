@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import { useQuery } from "convex/react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { api } from "@/convex/_generated/api";
+import { findOpenStack } from "@/app/u/[username]/sale/useSaleStack";
 import { STICKER_TOKEN_RE } from "@/lib/sale/sticker-link";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 
@@ -29,9 +30,22 @@ export default function StickerLinkPage() {
   }, [valid, owner, token, navigate]);
 
   if (missed) {
+    // A buyer holding a stack is never left at a dead end: the way back is their stack.
+    const stackOwner = findOpenStack();
     return (
-      <div data-theme="dark" className="flex min-h-screen items-center justify-center bg-surface px-6 text-center text-ink">
+      <div
+        data-theme="dark"
+        className="flex min-h-screen flex-col items-center justify-center gap-4 bg-surface px-6 text-center text-ink"
+      >
         <h1 className="text-xl font-semibold">No longer for sale</h1>
+        {stackOwner && (
+          <Link
+            to={`/u/${stackOwner}/sale`}
+            className="inline-flex min-h-11 items-center text-neon-blue-text underline underline-offset-4 focus-outline"
+          >
+            Back to your stack
+          </Link>
+        )}
       </div>
     );
   }

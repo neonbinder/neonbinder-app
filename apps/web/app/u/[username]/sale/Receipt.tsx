@@ -59,6 +59,14 @@ export default function Receipt({
         <h1 ref={headingRef} tabIndex={-1} className="text-4xl text-ink outline-none" style={NEON}>
           Paid {formatDollars(receipt.cents)}
         </h1>
+        {receipt.orderNo && (
+          <p className="text-ink-2">
+            Order code
+            <span className="block text-5xl tracking-widest text-ink" style={NEON}>
+              {receipt.orderNo}
+            </span>
+          </p>
+        )}
         {/* Always mounted, so a change of words is announced. */}
         <p role="status" className="min-h-6 text-ink-2">
           {status?.text}

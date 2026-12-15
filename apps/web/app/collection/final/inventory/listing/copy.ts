@@ -38,6 +38,29 @@ export const IN_PERSON_METHOD_NAME: Record<NonNullable<Sale["inPerson"]>["method
 };
 
 /**
+ * NEO-831 — the method pill of a WAITING in-person sale: the buyer's word, not a
+ * fact ("Buyer says Venmo"). Once the seller confirms, the pill is the plain
+ * `IN_PERSON_METHOD_NAME`.
+ */
+export const IN_PERSON_CLAIMED_METHOD_NAME: Record<NonNullable<Sale["inPerson"]>["method"], string> = {
+  paypal_ff: "Buyer says PayPal (F&F)",
+  paypal_gs: "Buyer says PayPal (G&S)",
+  venmo: "Buyer says Venmo",
+  cashapp: "Buyer says Cash App",
+  cash: "Buyer says cash",
+};
+
+/** NEO-831 — a waiting in-person sale's row line: how many of its copies are already sold elsewhere. */
+export function inPersonGoneLine(gone: number, copies: number): string {
+  return `${gone} of ${copies} already sold`;
+}
+
+/** NEO-831 — the same, in the Confirm dialog's description. */
+export function inPersonGoneSentence(gone: number, copies: number): string {
+  return `${gone} of ${copies} cards in this order are already sold.`;
+}
+
+/**
  * NEO-500 — the Sales tab's one-order link (`?tab=sales&sorder=<sale id>`):
  * the tab brings that order into view and marks it. Not `sale`, which the
  * page retired (it redirects to the Inventory list).

@@ -43,6 +43,10 @@ export interface ReceiptLine {
 }
 
 export interface Receipt {
+  /** The cart the sale was recorded under: the receipt reads its status by this, since the stack itself starts over once the sale is recorded. */
+  cartId: string;
+  /** The short code the seller's Sales list shows, once the sale is recorded. */
+  orderNo?: string;
   method: PayMethod;
   cents: number;
   lines: ReceiptLine[];
@@ -58,7 +62,8 @@ export interface SaleStackState {
   receipt: Receipt | null;
 }
 
-export const stackStorageKey = (username: string) => `nb_sale_stack_${username}`;
+const STACK_PREFIX = "nb_sale_stack_";
+export const stackStorageKey = (username: string) => `${STACK_PREFIX}${username}`;
 /** The running total the page kept before the stack (an amount in dollars). */
 const OLD_TOTAL_KEY = (username: string) => `sale_total_${username}`;
 
@@ -213,12 +218,23 @@ export function useSaleStack(username: string) {
 
   const setReceipt = useCallback((receipt: Receipt | null) => commit({ ...latest.current, receipt }), [commit]);
 
-  /** The answer `record` gave, written to the receipt it belongs to (the same cart). */
+  /**
+   * The answer `record` gave, written to the receipt it belongs to (the same cart).
+   * Once the sale is recorded (waiting or confirmed) the stack is a new cart: Back from
+   * the receipt lands on an empty stack, so the same cards are never paid for twice. The
+   * receipt keeps its own copy of the items and its own cart id.
+   */
   const setReceiptAnswer = useCallback(
-    (cartId: string, answer: ReceiptAnswer) => {
+    (cartId: string, answer: ReceiptAnswer, orderNo?: string) => {
       const cur = latest.current;
-      if (cur.cartId !== cartId || !cur.receipt) return;
-      commit({ ...cur, receipt: { ...cur.receipt, answer } });
+      if (cur.receipt?.cartId !== cartId) return;
+      const receipt = { ...cur.receipt, answer, ...(orderNo !== undefined ? { orderNo } : {}) };
+      const recorded = answer === "pending" || answer === "paid";
+      if (recorded && cur.cartId === cartId) {
+        commit({ cartId: newCartId(), rows: [], changedCents: null, receipt });
+      } else {
+        commit({ ...cur, receipt });
+      }
     },
     [commit],
   );
@@ -335,4 +351,27 @@ export function parseDollarsToCents(text: string): number | null {
   if (!m) return null;
   const cents = Number(m[1]) * 100 + (m[2] ? Number(m[2].padEnd(2, "0")) : 0);
   return cents >= 1 ? cents : null;
+}
+
+/**
+ * The seller whose stack a buyer is still holding, for a link that has lost its
+ * seller (a sticker that is no longer for sale): the stored stack with cards in
+ * it, the most recently scanned first. Null when none holds anything.
+ */
+export function findOpenStack(): string | null {
+  let best: { username: string; at: number } | null = null;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(STACK_PREFIX)) continue;
+      const username = key.slice(STACK_PREFIX.length);
+      const state = readState(username);
+      if (state.rows.length === 0) continue;
+      const at = Math.max(0, ...state.rows.map((r) => (r.kind === "sticker" ? Number(r.addedAt) || 0 : 0)));
+      if (best === null || at > best.at) best = { username, at };
+    }
+  } catch {
+    // storage blocked: no stack to go back to
+  }
+  return best?.username ?? null;
 }
