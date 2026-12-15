@@ -46,3 +46,4 @@
 - [In-envelope QR buyer page checks](in-envelope-qr-buyer-page-checks.md) — reader already holds the cards; bulk print; scan density; /track pinned dark; print stub stays busy
 - [Browser shared between agents](browser-is-shared-between-concurrent-agents.md) — one Chrome profile for all agents; check for another driver before writing; never sign out
 - [Local workers collapse to one account](local-test-workers-collapse-to-one-account.md) — worker=N without TEST_EMAIL_N = E2E's user; check ps for a live run first
+- [Show-table buyer cart checks](show-table-buyer-cart-checks.md) — Back after pay re-offers Pay; oversell only after Confirm; receipt needs order code; seller copy on buyer sheet
