@@ -42,6 +42,8 @@
 // (`<token>e` and `<token>h` titled, `<token>k` titled with no year, `<token>m` a
 // graded slab's title, `<token>g` with a 150-character unspaced title, `<token>f`
 // untitled), all shipped by the end.
+// The checklist's common price is set to $0.25 when it has none (nothing goes in a
+// box without one, NEO-844) and stays: a price already there is left alone.
 // Self-cleaning: #215's copy is typed back to 0 and the box deleted; on a
 // failure the finally block ships whatever order is still open, on a second
 // page so the failing one stays as the screenshot saw it (the bootstrap's
@@ -51,11 +53,15 @@
 import type { Page } from "@playwright/test";
 import {
   backToBoxes,
+  baseChecklistTitle,
   createBox,
   deleteOpenBox,
   drillToCollectorBase,
+  ensureCommonPrice,
   inventoryTabs,
   quantityField,
+  quantityList,
+  TOPPS_CHROME_2024,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { escapeRe } from "../../support/set-builder";
@@ -147,7 +153,9 @@ test(
       await adding.selectOption({ label: boxName });
       await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
       const checklist = await drillToCollectorBase(page);
-      const field = quantityField(checklist.getByRole("list", { name: `Quantities in ${boxName}` }), CARD.short, boxName);
+      // NEO-844: no card goes in a box before its checklist has a common price.
+      await ensureCommonPrice(page, checklist, baseChecklistTitle(TOPPS_CHROME_2024));
+      const field = quantityField(quantityList(checklist), CARD.short);
       await expect(field).toHaveValue("0");
       await field.fill("1");
       await page.keyboard.press(advance);
@@ -383,7 +391,7 @@ test(
       await expect(page).toHaveURL(/[?&]tab=checklists/);
       await adding.selectOption({ label: boxName });
       const again = await drillToCollectorBase(page);
-      const left = quantityField(again.getByRole("list", { name: `Quantities in ${boxName}` }), CARD.short, boxName);
+      const left = quantityField(quantityList(again), CARD.short);
       await expect(left).toHaveValue("1");
       await left.fill("0");
       await page.keyboard.press(advance);

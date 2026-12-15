@@ -37,9 +37,11 @@
 //      scan pair read and matched, the card picked by hand, Save; the tile says
 //      "Photos are in!", the scans ride on the saved copy with no further
 //      action), the SECOND gets a photo by hand in its drawer, the third none.
-//      A photo alone sets no line apart (NEO-431): the quick count counts photo
-//      lines and no field names another line beside its number, so the first
-//      card reads 2 (plain + scanned), the second 1 and the third 1. They press
+//      A photo alone sets no line apart (NEO-431): the count counts photo
+//      lines as one record with the plain ones, so the first card reads 2
+//      (plain + scanned) and its count is still typed in place (two records
+//      would make it read-only and send a click to Details, NEO-844), the
+//      second reads 1 and the third 1. They press
 //      Sync, follow "See what's syncing" (Back returns), and Sync status reads
 //      the set "Synced, 2 listed" on eBay, the eBay tile the baseline plus 2,
 //      and NOTHING about the third card: a card held back for a photo is the
@@ -211,10 +213,11 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
-import { backToBoxes, cardsWord, checklistTitle, clearChecklistCommonPrice, confirmRemoved, createBox, deleteOpenBox, drillToCollectorChecklist, emptyBoxCards, expectNothingSent, finishedRun, followRunToEnd, followRunToRest, inventoryTabs, listedNowCount, nameOf, openAdminSyncStatus, openBoxSettings, pickIntakeSet, pressSync, putOtherBoxesInPerson, quantityField, queueSettled, syncRun, syncStatusTab, TOPPS_CHROME_2024_FUTURE_STARS, walkForCleanup, type FinishedRun } from "../../support/collection";
+import { backToBoxes, cardsWord, checklistTitle, clearChecklistCommonPrice, confirmRemoved, createBox, deleteOpenBox, drillToCollectorChecklist, emptyBoxCards, expectNothingSent, finishedRun, followRunToEnd, followRunToRest, inventoryTabs, listedNowCount, nameOf, openAdminSyncStatus, openBoxSettings, pickIntakeSet, pressSync, putOtherBoxesInPerson, quantityField, quantityList, queueSettled, syncRun, syncStatusTab, TOPPS_CHROME_2024_FUTURE_STARS, walkForCleanup, type FinishedRun } from "../../support/collection";
 import { connectEbayAndFinishSetup, EBAY_TEST_MODE_LINE, expectEbayHookedUp, removeEbayConnection, saveEbayConnection } from "../../support/credentials";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { EDIT_LANDED, EDIT_LANDS, photoViewer } from "../../support/photo-viewer";
+import { clearCommonPriceIfSet, setCommonPrice } from "./common-price-steps";
 
 const EBAY = "eBay";
 const FUTURE_STARS = TOPPS_CHROME_2024_FUTURE_STARS;
@@ -277,7 +280,15 @@ const HELD_OR_SKIPPED = /held back|skipped/;
 const WHY_SALES = "NeonBinder didn't list this one. Boxes untouched. Pull it by hand.";
 
 /** What the failing run needs undone, filled as the flow goes. */
-const written: { connected?: boolean; disconnected?: boolean; priced?: boolean; runUrl?: string } = {};
+const written: {
+  connected?: boolean;
+  disconnected?: boolean;
+  priced?: boolean;
+  /** The box, and the cards that may be in it. */
+  box?: string;
+  cards?: readonly string[];
+  runUrl?: string;
+} = {};
 
 /** The key that leaves a quantity field: Tab on a desktop, Enter on a phone. */
 const leaveKey = (isMobile: boolean) => (isMobile ? "Enter" : "Tab");
@@ -298,11 +309,12 @@ async function onAdmin(page: Page, collector: string, check: (run: FinishedRun, 
   await admin.close();
 }
 
-// Pass or fail, the account ends with eBay NOT connected. On a failure the
-// common price the run set is cleared first, and the disconnect takes down
+// Pass or fail, the account ends with eBay NOT connected. On a failure the box
+// is emptied first, then the common price the run set is cleared (the app
+// refuses a clear while a box holds a card of the checklist), and the disconnect takes down
 // anything already up on eBay (the same product action the steps end with).
 // Idempotent: it does only what the run got far enough to need.
-test.afterEach(async ({ context }, testInfo) => {
+test.afterEach(async ({ context, isMobile }, testInfo) => {
   const failed = testInfo.status !== testInfo.expectedStatus;
   const clean = await context.newPage();
   try {
@@ -318,8 +330,11 @@ test.afterEach(async ({ context }, testInfo) => {
       if (failed && written.priced) {
         await clean.goto("/inventory?tab=checklists");
         await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
-        const checklist = await drillToCollectorChecklist(clean, FUTURE_STARS);
-        await clearChecklistCommonPrice(clean, checklist, TITLE, COMMON_PRICE);
+        const checklist =
+          written.box && written.cards
+            ? await emptyBoxCards(clean, FUTURE_STARS, written.box, written.cards, isMobile, "fresh")
+            : await drillToCollectorChecklist(clean, FUTURE_STARS);
+        await clearCommonPriceIfSet(clean, checklist, TITLE);
         written.priced = false;
       }
     } finally {
@@ -346,6 +361,8 @@ test(
     written.connected = false;
     written.disconnected = false;
     written.priced = false;
+    written.box = undefined;
+    written.cards = undefined;
     written.runUrl = undefined;
     const boxName = `Ebay${env.ATTEMPT_TOKEN}`;
     const said = (text: string | RegExp) => page.getByRole("status").filter({ hasText: text });
@@ -415,6 +432,7 @@ test(
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
     await expect(page).toHaveURL(/[?&]tab=boxes/);
     await createBox(page, boxName);
+    written.box = boxName;
     await backToBoxes(page);
     await expect(boxSpine(0)).toBeVisible();
     await putOtherBoxesInPerson(page, boxName);
@@ -457,7 +475,7 @@ test(
     const sync = checklist.getByRole("button", { name: `Sync ${TITLE}`, exact: true });
     await adding.selectOption({ label: boxName });
     await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
-    const boxList = checklist.getByRole("list", { name: `Quantities in ${boxName}` });
+    const boxList = quantityList(checklist);
     await expect(boxList.getByRole("textbox").nth(1)).toBeVisible();
     // Connected and set up: Sync is usable.
     await expect(sync).toBeVisible();
@@ -467,8 +485,8 @@ test(
     // one that gets NO photo (below); see the note at the Sync.
     const shortOf = async (n: number) => {
       const name = await nameOf(boxList.getByRole("textbox").nth(n));
-      const m = new RegExp(`^Quantity of (.+) in ${escapeRegExp(boxName)}$`).exec(name);
-      expect(m, `a quantity field named "Quantity of <card> in ${boxName}" (read: ${name})`).not.toBeNull();
+      const m = /^Quantity of (.+)$/.exec(name);
+      expect(m, `a quantity field named "Quantity of <card>" (read: ${name})`).not.toBeNull();
       return m![1];
     };
     const a = await shortOf(0);
@@ -476,23 +494,32 @@ test(
     const c = await shortOf(2);
     expect(new Set([a, b, c]).size, "three different cards").toBe(3);
 
-    // A common price: a listed box is held until its cards have one.
-    await checklist.getByRole("button", { name: `Set a common price for ${TITLE}`, exact: true }).click();
-    const priceField = checklist.getByRole("textbox", { name: "Common price", exact: true });
-    await expect(priceField).toBeFocused();
+    // A common price: nothing goes in a box until its checklist has one (NEO-844).
     written.priced = true;
-    await priceField.fill(COMMON_PRICE);
-    await page.keyboard.press("Enter");
-    await expect(said(`Common price for ${TITLE} is $${COMMON_PRICE}`)).toBeVisible();
+    await setCommonPrice(page, checklist, TITLE, COMMON_PRICE);
     await expect(checklist.getByText(`$${COMMON_PRICE}`, { exact: true })).toBeVisible();
     await expect(checklist.getByRole("button", { name: `Add one ${a} to ${boxName}`, exact: true })).toBeEnabled();
 
-    const fieldA = quantityField(boxList, a, boxName);
-    const fieldB = quantityField(boxList, b, boxName);
+    written.cards = [a, b, c];
+    const fieldA = quantityField(boxList, a);
+    const fieldB = quantityField(boxList, b);
     await expect(fieldA).toHaveValue("0");
     await expect(fieldB).toHaveValue("0");
-    const fieldC = quantityField(boxList, c, boxName);
+    const fieldC = quantityField(boxList, c);
     await expect(fieldC).toHaveValue("0");
+
+    /**
+     * The card's raw copies read `count`, as one record: the field is typed in place
+     * and the + adds to the box. Copies in two records or more would make the field
+     * read-only and the + "Open details to add one <card>" (NEO-844), which is what a
+     * photo must never do to a line (NEO-431).
+     */
+    const expectOneRecord = async (short: string, count: string) => {
+      const field = quantityField(boxList, short);
+      await expect(field).toHaveValue(count);
+      await expect(field).toBeEditable();
+      await expect(checklist.getByRole("button", { name: `Add one ${short} to ${boxName}`, exact: true })).toBeEnabled();
+    };
 
     // --- The first card gets a plain copy first (NEO-427: oldest copy WITH photos) ---
     // One quick-count copy of the first card, no photo, before the scan run. The
@@ -502,15 +529,11 @@ test(
     // card and condition at the group's quantity (both copies, 2); no screen
     // shows that number, so the proof is that the card still lists, and the
     // box's count below (copies, not cards).
-    const rowOf = (short: string) =>
-      boxList
-        .getByRole("listitem")
-        .filter({ has: page.getByRole("textbox", { name: `Quantity of ${short} in ${boxName}`, exact: true }) });
     await fieldA.fill("1");
     await page.keyboard.press(leaveKey(isMobile));
     await expect(fieldB).toBeFocused();
-    await expect(rowOf(a).getByText("Saved")).toBeVisible();
-    await expect(said(new RegExp(`^Boxed 1 more of ${escapeRegExp(a)}\\.`))).toBeVisible();
+    await expect(said(`Boxed 1 more of ${a}. 1 in ${boxName}.`)).toBeVisible();
+    await expect(fieldA).toHaveValue("1");
 
     // --- The first card then comes from a scanned pair (NEO-427) --------------------
     // Add cards, into this box, in this set: the pair is read and matched, the
@@ -566,30 +589,27 @@ test(
     await expect(checklist.getByRole("heading", { level: 3, name: TITLE })).toBeVisible();
     await adding.selectOption({ label: boxName });
     // The scanned copy is a second line in the box, with its photos. A photo
-    // alone sets no line apart (NEO-431), so the quick count counts it with the
-    // plain copy (1 + 1) and no other line is named beside the number.
-    await expect(fieldA).toHaveValue("2");
-    await expect(fieldA).not.toHaveAccessibleDescription(/also here/);
+    // alone sets no line apart (NEO-431), so the count holds it with the plain
+    // copy (1 + 1) as ONE record: still typed in place.
+    await expectOneRecord(a, "2");
 
     // --- The other two: one copy each by quick count --------------------------------
-    // Once a card's copy has its photo the field still counts it, and names no
-    // other line ("also here: ...", the field's description, no longer exists):
-    // the first card reads 2 (plain + scanned), the second 1 once its hand-added
-    // photo is on, the third 1 without one.
+    // Once a card's copy has its photo the field still counts it, in the same
+    // record as the rest: the first card reads 2 (plain + scanned), the second 1
+    // once its hand-added photo is on, the third 1 without one.
     const expectPhotoCopiesCounted = async () => {
-      for (const [field, count] of [[fieldA, "2"], [fieldB, "1"], [fieldC, "1"]] as const) {
-        await expect(field).toHaveValue(count);
-        await expect(field).not.toHaveAccessibleDescription(/also here/);
-      }
+      for (const [short, count] of [[a, "2"], [b, "1"], [c, "1"]] as const) await expectOneRecord(short, count);
     };
     await fieldB.fill("1");
     await page.keyboard.press(leaveKey(isMobile));
     await expect(fieldC).toBeFocused();
     await fieldC.fill("1");
     await page.keyboard.press(leaveKey(isMobile));
-    await expect(rowOf(b).getByText("Saved")).toBeVisible();
-    await expect(rowOf(c).getByText("Saved")).toBeVisible();
-    await expect(said(new RegExp(`^Boxed 1 more of ${escapeRegExp(c)}\\.`))).toBeVisible();
+    // The writes go in the order the fields were left, so once the third is boxed the
+    // second has been answered too: a refused one would have put its 0 back.
+    await expect(said(`Boxed 1 more of ${c}. 1 in ${boxName}.`)).toBeVisible();
+    await expect(fieldB).toHaveValue("1");
+    await expect(fieldC).toHaveValue("1");
 
     // A photo on the second copy by hand (the first has the scan's): NB lists on eBay
     // only with one, and uploads it with the listing. The third copy gets none, on purpose: a card without a photo must be held back, with
@@ -638,10 +658,8 @@ test(
       if (axe) await expectAccessible(page, { within: drawer, label: "Card drawer, its only copy removed" });
       await drawer.getByRole("button", { name: "Close card detail" }).click();
       await expect(drawer).toBeHidden();
-      // Out of the box: nothing counted, nothing named beside the number.
-      const field = quantityField(boxList, short, boxName);
-      await expect(field).toHaveValue("0");
-      await expect(field).not.toHaveAccessibleDescription(/also here/);
+      // Out of the box: nothing counted, and no other copy anywhere behind the number.
+      await expectOneRecord(short, "0");
     };
     await attachPhoto(b, HAND_PHOTO, "Card drawer, a boxed copy with its front photo");
 
