@@ -391,6 +391,14 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   ("arrived while the call was still out") is staged on cue, not by timing.
   The server has run the action already; only the page's answer waits.
   `holding()` says the answer arrived and is held.
+- `support/dashboard.ts` (NEO-845): the signed-in `/dashboard` greets at once and
+  its sections fill in one by one, so the greeting proves only that the page is
+  mounted. `expectDashboardLoaded(page, { gate? })` waits for the greeting (within
+  `gate`, `LAUNCH_GATE` after `signIn` or a full load) and then for the "Loading
+  your dashboard." status to clear: use it before a negative, a `count()` or
+  `isVisible()` branch, a `boundingBox()`, or leaving a page whose visit must have
+  been stamped. `holdOneOffReads(page)` holds the page's one-off reads
+  (`POST /api/query`) until `release()`, to stand in the loading state on cue.
 - `support/cards.ts`: hand-made card helpers for a worker's own subtree
   (`addCustomCard`, `addCardViaForm`, `openVariant`, `ensureAndSelect`,
   edit/delete button locators).

@@ -31,6 +31,7 @@
 // account holds.) The seeded batch still reads "running" and holds a cap slot, so
 // `afterEach` discards it through /print/placeholders.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { expectDashboardLoaded } from "../../support/dashboard";
 import { addCardViaForm } from "../../support/cards";
 import { customSport, drillToCustom, escapeRe, selectOrCreate, setBuilderReady } from "../../support/set-builder";
 import { discardIfStillOpen } from "../../support/placeholder-intake";
@@ -85,8 +86,8 @@ test("Dashboard shows the collector's own binder shelf", { tag: ["@smoke", "@das
 
   await page.goto("/dashboard");
 
-  // Gate on the dashboard's own greeting (its one h1), not the shared header.
-  await expect(page.getByRole("heading", { level: 1, name: "Welcome back, slugger." })).toBeVisible({ timeout: LAUNCH_GATE });
+  // Every section has answered (NEO-845), so the sections looked for below and not found are really absent.
+  await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
   await expect(page.getByRole("heading", { name: "Your binders" })).toBeVisible();
 
   // Main is every collector's binder, so it always stands on the shelf. Its

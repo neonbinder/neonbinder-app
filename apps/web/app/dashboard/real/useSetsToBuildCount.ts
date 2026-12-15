@@ -3,15 +3,28 @@
  * (`../screen/setsToBuild`): `convex/setsToBuild.ts`, admin-only, read once on
  * mount (it walks the catalogue). Anyone else reads nothing. Kept apart from
  * the screen so the demo never loads Convex.
+ *
+ * NEO-845: the read goes over the one-off lane (`useOneOffQuery`), not the
+ * shared socket, so its walk holds nothing else on the page back; the tile
+ * says it is loading until the answer (or a failure) lands.
  */
 
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
+import { api } from "@/convex/_generated/api";
 import { useIsAdmin } from "@/src/hooks/useIsAdmin";
-import { useSetsToBuild } from "@/src/hooks/useSetsToBuild";
-import type { SetsToBuildCount } from "../screen/setsToBuild";
+import { useOneOffQuery } from "@/src/hooks/useOneOffQuery";
+import { useSetsToBuildWith, type ReadSetsToBuild } from "@/src/hooks/useSetsToBuild";
+import type { SetsToBuildCount, SetsToBuildLoading } from "../screen/setsToBuild";
 
-export function useRealSetsToBuildCount(): SetsToBuildCount | null {
+const LOADING: SetsToBuildLoading = { loading: true };
+
+export function useRealSetsToBuildCount(): SetsToBuildCount | SetsToBuildLoading | null {
   const { isAdmin } = useIsAdmin();
-  const { list } = useSetsToBuild(isAdmin);
-  return useMemo(() => (list ? { count: list.total, truncated: list.truncated } : null), [list]);
+  const { query, ready } = useOneOffQuery();
+  const read = useCallback<ReadSetsToBuild>((args) => query(api.setsToBuild.setsToBuild, args), [query]);
+  const { list, failed } = useSetsToBuildWith(read, isAdmin && ready);
+  return useMemo(() => {
+    if (!isAdmin || failed) return null;
+    return list ? { count: list.total, truncated: list.truncated } : LOADING;
+  }, [isAdmin, list, failed]);
 }

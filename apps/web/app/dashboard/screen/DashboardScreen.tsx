@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useSearchParams } from "react-router";
-import type { DashboardData } from "../fake-data";
+import type { DashboardData, DashSection } from "../fake-data";
 import { BlockHeading, count } from "./bits";
 import Hopper, { hopperShows } from "./Hopper";
 import Boards, { boardItems } from "./Boards";
@@ -13,9 +13,13 @@ import PocketPage, { PocketTitle, WaitingTitle } from "./PocketPage";
 import { Chase, FreshPulls } from "./Pulls";
 import { FillingUp, OddsAndEnds } from "./Rail";
 import Shelf from "./Shelf";
+import { Pending, PendingLine, PendingSpines } from "./Skeleton";
 import CrewDesk from "./CrewDesk";
+import { useCrew } from "./crew";
 import MlbReviewTiles from "./MlbReviewTiles";
 import SetsToBuildTile from "./SetsToBuildTile";
+import { useMlbReviewCounts } from "./mlbReview";
+import { useSetsToBuildCount } from "./setsToBuild";
 import UsageCounts from "./UsageCounts";
 import { CollectionStarter, InventoryStarter } from "./Starters";
 import SyncStatus from "./SyncStatus";
@@ -67,6 +71,14 @@ import "./combined.css";
  *      and Odds and Ends.
  *   6. New on NeonBinder, the catalog's newest sets. Shown to everyone: it
  *      leads instead (right under the greeting) when nothing else is up top.
+ *
+ * NEO-845: on the signed-in page each section fills in on its own. `data.loading`
+ * names the sections still waiting on their data; each draws a quiet skeleton
+ * (`./Skeleton`) until it leaves the set, then its content, or nothing when its
+ * answer is empty. The greeting draws at once. While the lead (an order to ship,
+ * else the boards) cannot be decided, one lead skeleton holds the band's place;
+ * New on NeonBinder waits for the same decision before it picks its place. The
+ * demo has no `loading`, so it draws as it always has.
  *
  * View state lives in the URL, set functionally so other params survive:
  * - `binder=<id>`: the open binder. Opening and closing one is going
@@ -206,20 +218,38 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
     }
   }, [openId, page]);
 
+  // A section still loading draws its skeleton and nothing of its data (NEO-845); none loads in the demo.
+  // Sync status also waits for what is open with the crew, so a set already reported never offers Report again.
+  const crew = useCrew();
+  const crewLoading = data.loading !== undefined && crew !== null && crew.desk === undefined;
+  const waiting = (section: DashSection) => (data.loading?.has(section) ?? false) || (section === "sync" && crewLoading);
+  // The page's one status also covers the admin tiles, which load outside `data` (a non-admin's never do).
+  const mlbLoading = useMlbReviewCounts()?.loading ?? false;
+  const setsToBuild = useSetsToBuildCount();
+  const setsLoading = setsToBuild !== null && "loading" in setsToBuild;
+  const pageLoading = (data.loading?.size ?? 0) > 0 || crewLoading || mlbLoading || setsLoading;
+
   // Each section only when the data fills it.
   const scoreboard =
-    boards.length > 0 ? (
+    !waiting("boards") && boards.length > 0 ? (
       <Boards items={boards} wanted={wanted} justCompleted={data.justCompleted} onOpenBinder={openBinder} />
     ) : null;
-  const ship = data.sales ? <OutTheDoor sales={data.sales} /> : null;
-  const hopper = hopperShows(data.intake) ? <Hopper intake={data.intake} wanted={wanted} /> : null;
-  const look = needsALook(data) ? <NeedsALook data={data} /> : null;
+  const ship = !waiting("sales") && data.sales ? <OutTheDoor sales={data.sales} /> : null;
+  const hopper = waiting("hopper") ? (
+    <Pending className="h-28" />
+  ) : hopperShows(data.intake) ? (
+    <Hopper intake={data.intake} wanted={wanted} />
+  ) : null;
+  const look = waiting("look") ? <Pending className="h-20" /> : needsALook(data) ? <NeedsALook data={data} /> : null;
   const closest = boards[0] ? { label: boards[0].label, need: boards[0].need } : null;
 
-  // The one ordering rule: an order waiting to ship leads; else the boards do.
-  const shipLeads = (data.sales?.unshipped.length ?? 0) > 0 || !scoreboard;
-  const lead = shipLeads ? ship : scoreboard;
-  const after = shipLeads ? scoreboard : ship;
+  // The one ordering rule: an order waiting to ship leads; else the boards do. Until it can be decided
+  // (the sales, and the boards when no order waits, have answered) one lead skeleton holds the place.
+  const ordersToShip = !waiting("sales") && (data.sales?.unshipped.length ?? 0) > 0;
+  const leadKnown = !waiting("sales") && (ordersToShip || !waiting("boards"));
+  const shipLeads = ordersToShip || !scoreboard;
+  const lead = !leadKnown ? <Pending className="h-64" /> : shipLeads ? ship : scoreboard;
+  const after = !leadKnown ? null : shipLeads ? (waiting("boards") ? <Pending className="h-64" /> : scoreboard) : ship;
   const side =
     hopper || look ? (
       <div className="flex min-w-0 flex-col gap-8">
@@ -227,10 +257,11 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
         {look}
       </div>
     ) : null;
-  const sync = data.syncStatus ? <SyncStatus status={data.syncStatus} /> : null;
-  // The catalog's news shows for everyone; with nothing else up top, it leads.
-  const news = <NewOnNeonBinder sets={data.newSets} />;
-  const newsLeads = !lead && !side && !sync;
+  const sync = waiting("sync") ? <Pending className="h-14 max-w-2xl" /> : data.syncStatus ? <SyncStatus status={data.syncStatus} /> : null;
+  // The catalog's news shows for everyone; with nothing else up top, it leads, once everything up top has answered.
+  const news = waiting("news") ? <Pending className="h-44" /> : <NewOnNeonBinder sets={data.newSets} />;
+  const topKnown = !(["sync", "sales", "boards", "hopper", "look"] as const).some(waiting);
+  const newsLeads = topKnown && !lead && !side && !sync;
 
   // The third shelf is the boxes' once one is in use. An empty shelf carries a way in: shelf 2 to
   // Collection's Add cards while it holds no binder, shelf 3 to Inventory's until there is a box.
@@ -248,9 +279,19 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
 
   return (
     <div ref={rootRef} className="space-y-12">
+      {/* The page's one loading status (NEO-845): always mounted on the signed-in page, so it is announced once. */}
+      {data.loading && (
+        <p role="status" className="sr-only">
+          {pageLoading ? "Loading your dashboard." : ""}
+        </p>
+      )}
       <header>
         <h1 className="text-3xl font-extrabold tracking-tight text-ink sm:text-4xl">Welcome back, slugger.</h1>
-        <p className="mt-2 max-w-prose text-base text-ink-2">{summary(data, binders, closest)}</p>
+        {waiting("summary") ? (
+          <PendingLine className="mt-3 h-5 w-96 max-w-full" />
+        ) : (
+          <p className="mt-2 max-w-prose text-base text-ink-2">{summary(data, binders, closest)}</p>
+        )}
       </header>
 
       {sync}
@@ -272,55 +313,72 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
       {/* An admin's usage counts (NEO-787), right below anything that needs action: the signed-in page's only. */}
       <UsageCounts />
 
-      {binders.length > 0 && (
-        <section aria-labelledby="cb-binders-heading">
-          {/* Beside xl, a grid: the heading and the open binder's title share the top row; the shelves and the
-              page share the row below and stretch to its height, so the page ends level with the bottom shelf.
-              Stacked, the source order reads top to bottom: heading, shelves, title, page. */}
-          <div className="grid gap-x-8 gap-y-4 xl:grid-cols-[minmax(0,1fr)_29rem] xl:items-stretch">
-            <div className="min-w-0 xl:col-start-1 xl:row-start-1">
-              <BlockHeading id="cb-binders-heading">
-                {boxes.length > 0 ? "Your binders and boxes" : "Your binders"}
-              </BlockHeading>
+      {/* One <section> for loading and loaded (NEO-845), so the region and its heading are not unmounted when the data arrives. An account with no binders draws nothing once loaded. */}
+      {(waiting("binders") || binders.length > 0) && (
+        <section aria-labelledby="cb-binders-heading" aria-busy={waiting("binders") ? "true" : undefined}>
+          {waiting("binders") ? (
+            <div className="grid gap-x-8 gap-y-4 xl:grid-cols-[minmax(0,1fr)_29rem]">
+              <div className="min-w-0 space-y-4">
+                <BlockHeading id="cb-binders-heading">{boxes.length > 0 ? "Your binders and boxes" : "Your binders"}</BlockHeading>
+                <PendingSpines />
+              </div>
+              <Pending className="hidden h-72 xl:block" />
             </div>
-            <div className="dash-shelves min-w-0 xl:col-start-1 xl:row-start-2">
-              <Shelf
-                binders={binders}
-                openId={openId}
-                pocketId={POCKET_ID}
-                onOpen={openBinder}
-                onClose={closeBinder}
-                starter={starter}
-                boxes={boxes}
-              />
+          ) : (
+            <div className="grid gap-x-8 gap-y-4 xl:grid-cols-[minmax(0,1fr)_29rem] xl:items-stretch">
+              {/* Beside xl, a grid: the heading and the open binder's title share the top row; the shelves and the
+                  page share the row below and stretch to its height, so the page ends level with the bottom shelf.
+                  Stacked, the source order reads top to bottom: heading, shelves, title, page. */}
+              <div className="min-w-0 xl:col-start-1 xl:row-start-1">
+                <BlockHeading id="cb-binders-heading">
+                  {boxes.length > 0 ? "Your binders and boxes" : "Your binders"}
+                </BlockHeading>
+              </div>
+              <div className="dash-shelves min-w-0 xl:col-start-1 xl:row-start-2">
+                <Shelf
+                  binders={binders}
+                  openId={openId}
+                  pocketId={POCKET_ID}
+                  onOpen={openBinder}
+                  onClose={closeBinder}
+                  starter={starter}
+                  boxes={boxes}
+                />
+              </div>
+              <div className="min-w-0 xl:col-start-2 xl:row-start-1">
+                {open ? <PocketTitle binder={open} headingRef={headingRef} /> : <WaitingTitle />}
+              </div>
+              <div id={POCKET_ID} className="flex min-w-0 scroll-mt-24 flex-col xl:col-start-2 xl:row-start-2">
+                {!open ? (
+                  <ClosedCover binder={binders[0]} onOpen={openBinder} />
+                ) : openEmpty ? (
+                  <EmptyCover key={open.id} binder={open} />
+                ) : (
+                  <PocketPage key={open.id} binder={open} page={page} onPage={turnPage} />
+                )}
+              </div>
             </div>
-            <div className="min-w-0 xl:col-start-2 xl:row-start-1">
-              {open ? <PocketTitle binder={open} headingRef={headingRef} /> : <WaitingTitle />}
-            </div>
-            <div id={POCKET_ID} className="flex min-w-0 scroll-mt-24 flex-col xl:col-start-2 xl:row-start-2">
-              {!open ? (
-                <ClosedCover binder={binders[0]} onOpen={openBinder} />
-              ) : openEmpty ? (
-                <EmptyCover key={open.id} binder={open} />
-              ) : (
-                <PocketPage key={open.id} binder={open} page={page} onPage={turnPage} />
-              )}
-            </div>
-          </div>
+          )}
         </section>
       )}
 
-      <CouldFit binders={binders} wanted={wanted} />
+      {waiting("couldFit") ? <Pending className="h-24" /> : <CouldFit binders={binders} wanted={wanted} />}
 
       <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-8">
         <div className="min-w-0 space-y-10">
-          <Chase wants={data.wantList} />
-          <FreshPulls batches={data.additions} wanted={wanted} />
-          <NewListings listings={data.newListings} />
+          {waiting("chase") ? <Pending className="h-40" /> : <Chase wants={data.wantList} />}
+          {waiting("pulls") ? <Pending className="h-32" /> : <FreshPulls batches={data.additions} wanted={wanted} />}
+          {waiting("listings") ? <Pending className="h-28" /> : <NewListings listings={data.newListings} />}
         </div>
         <div className="min-w-0 space-y-5">
-          <FillingUp binders={binders} wanted={wanted} onOpen={openBinder} />
-          <OddsAndEnds boxes={data.unlistedBoxes} trade={data.tradePile} />
+          {waiting("rail") ? (
+            <Pending className="h-40" />
+          ) : (
+            <>
+              <FillingUp binders={binders} wanted={wanted} onOpen={openBinder} />
+              <OddsAndEnds boxes={data.unlistedBoxes} trade={data.tradePile} />
+            </>
+          )}
         </div>
       </div>
 

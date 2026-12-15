@@ -85,6 +85,7 @@ import type {
   BuildingSet,
   CompletedSet,
   DashboardData,
+  DashSection,
   IntakeInProgress,
   IntakeUpload,
   NewListing,
@@ -939,6 +940,8 @@ export interface DashboardExtras {
   newSets?: NewSet[];
   /** How many boxes the collector has (Unsorted counts once it exists); absent reads as none. */
   boxes?: number;
+  /** The sections still loading (NEO-845); absent: none. */
+  loading?: ReadonlySet<DashSection>;
 }
 
 /** The whole page from the shelf, the summary and the extras. Pure: the hook below only gathers its inputs. */
@@ -960,33 +963,63 @@ export function realDashboardData(input: { binders: ShelfBinder[]; summary: Coll
     tradePile: input.tradePile ?? NO_TRADE,
     totals: { cards: summary.cards, binders: binders.length, boxes: input.boxes ?? 0, exact: summary.exact },
     binders,
+    ...(input.loading ? { loading: input.loading } : {}),
   };
 }
 
+/** What the totals say until the summary answers; nothing on the page reads them but the box count. */
+const NO_SUMMARY: CollectionSummary = { copies: 0, cards: 0, exact: true, offBuild: 0 };
+
 /**
- * The signed-in dashboard. `undefined` while the shelf, the summary or the
- * chase (the newest wants and their cards) loads, so the Want List never
- * reads as empty while it is only loading; and until the sales read answers
- * (with the cards its orders name), so the sales section never pops in late
- * nor says "All shipped" while loading. The open binder's pockets fill in
- * when its copies and cards arrive; until then its page stands empty. The
- * trade pile's count is on the shelf; its few cards fill in when they arrive.
- * The boards, the cheer, the smart binders' percents and the news since the
- * last visit fill in as their reads answer.
+ * The last answer a section had (NEO-845): `undefined` only until the section
+ * has answered once, then the latest answer stays up while a read it depends
+ * on starts over (a want starred re-reads the chase's cards), so a filled
+ * section never goes back to a skeleton and the card panel open over it
+ * never drops. Kept in state, written only by a render that has a value, as
+ * `useCardMap`'s hold is, so a render thrown away is harmless.
+ */
+function useHeld<T>(value: T | undefined): T | undefined {
+  const [last] = useState(() => ({ value: undefined as T | undefined }));
+  if (value !== undefined) last.value = value;
+  return value ?? last.value;
+}
+
+/**
+ * The signed-in dashboard (NEO-845). It is never `undefined`: each section
+ * fills in on its own, and `loading` names the ones still waiting on their
+ * own data (hydrated cards included), so the page draws a skeleton for each of
+ * those and nothing else. A section never reads as empty, "All shipped" or 0
+ * while it is only loading. An answer a section has had is kept while a read
+ * it depends on starts over (`useHeld`).
+ *
+ * What each section waits on:
+ * - `sync`: the sync status and the cards it names;
+ * - `sales`: the sales read and the cards its orders name;
+ * - `binders`: the shelf, and the lines new since the last visit (with their
+ *   cards). The spines' checklist percent and the could-fit strips fill in as
+ *   their reads answer. The open binder's pockets fill in when its copies and
+ *   cards arrive; until then its page stands empty;
+ * - `boards`: the building sets, each set's base checklist, the completions,
+ *   the smart binders' checklist counts and the cards those name, with the chase
+ *   (it stars the Want List's cards);
+ * - `couldFit`, `hopper`, `chase`, `pulls`, `listings`, `news`: their own read
+ *   and the cards it names (the hopper, could fit and the rail also star the chase);
+ * - `look`: the sales and the shelf; `rail`: the binders, the chase and the trade pile;
+ * - `summary`: the sales, the binders and the boards (the line says all three).
  *
  * Every read here is bounded. Subscribed: the shelf, the summary, the wants
  * (the Want List's own cap), the building sets, at most `CHASE_CAP` want
  * cards, the first `TRADE_PREVIEW` trade copies and their cards, the open
  * binder's copies, the lines new since the last visit (at most 100), and
- * the cards the boards, the cheer and the news draw (a few each). Read once
- * on mount: the completions, at most `BOARD_SETS` base checklists,
- * `SMART_CHECKLISTS` binder fits counted and as many could-fit reads, the
- * intake summary and the sales. Subscribed for them: the cards the orders
- * to ship name (at most 10 orders of 12 lines), each could-fit strip's
- * first `COULD_FIT_PREVIEW` cards and the hopper's few guesses (with the
- * extras' hydration).
+ * the cards the sections draw (a few each). Read once on mount, on the
+ * one-off lane (`useDashboardServer`): the completions, at most `BOARD_SETS`
+ * base checklists, `SMART_CHECKLISTS` binder fits counted and as many
+ * could-fit reads, the intake summary, the sales, the sync status and New on
+ * NeonBinder. Subscribed for them: the cards the orders to ship name (at most
+ * 10 orders of 12 lines), each could-fit strip's first `COULD_FIT_PREVIEW`
+ * cards and the hopper's few guesses.
  */
-export function useRealDashboard(): DashboardData | undefined {
+export function useRealDashboard(): DashboardData {
   const containers = useContainers();
   const summary = useSummary();
   const wants = useWants();
@@ -1022,12 +1055,19 @@ export function useRealDashboard(): DashboardData | undefined {
   // Since the last visit: stamped on mount, then the lines touched since.
   const since = useVisitSince();
   const fresh = useNewSince(since);
+  const freshIds = useMemo(() => {
+    const ids = (fresh?.lines ?? []).map((line) => line.cardId);
+    return ids.length > 0 ? ids : null;
+  }, [fresh]);
+  const freshCards = useCardMap(freshIds);
   // Fresh Pulls: the last two weeks' filings, subscribed, so an add shows at once.
   const pulls = useFreshPullLines(useMemo(() => freshPullsWindowStart(now), [now]));
-  const pullCards = useCardMap(useMemo(() => freshPullIds(pulls?.lines), [pulls]));
+  const pullIds = useMemo(() => freshPullIds(pulls?.lines), [pulls]);
+  const pullCards = useCardMap(pullIds);
   // New Listings: the last two weeks' cards into a box, subscribed, so a card put up for sale shows at once.
   const listingLines = useNewListingLines(useMemo(() => freshPullsWindowStart(now), [now]));
-  const listingCards = useCardMap(useMemo(() => newListingIds(listingLines?.lines), [listingLines]));
+  const listingIds = useMemo(() => newListingIds(listingLines?.lines), [listingLines]);
+  const listingCards = useCardMap(listingIds);
   // The sync status at the top, and the cards it names (their own hydration, so it settles once).
   const syncRaw = useSyncAlertsRaw();
   const readSetProblems = useSetProblemsReader();
@@ -1058,102 +1098,178 @@ export function useRealDashboard(): DashboardData | undefined {
   const saleIds = useMemo(() => saleCardIdsOf(salesRaw), [salesRaw]);
   const saleCards = useCardMap(saleIds);
 
-  // One hydration for what the extras draw: each board's named needs, the cheers' cards, the news.
-  const extraIds = useMemo(() => {
+  // What each section draws is hydrated on its own, so a slow one never holds another back: the boards'
+  // named needs and the cheers' cards, each could-fit strip's preview, the hopper's guesses.
+  const boardIds = useMemo(() => {
     const ids: CardId[] = [];
     if (boards) for (const board of boards.values()) if (board) ids.push(...namedNeedsOf(board, wanted));
     for (const done of completions ?? []) ids.push(done.lastCardId, ...done.cardIds);
-    for (const line of fresh?.lines ?? []) ids.push(line.cardId);
-    ids.push(...couldFitPreviewIds(couldFitRaw));
-    for (const run of intakeRaw?.runs ?? []) ids.push(...run.guesses);
     return ids.length > 0 ? ids : null;
-  }, [boards, wanted, completions, fresh, couldFitRaw, intakeRaw]);
-  const extraCards = useCardMap(extraIds);
+  }, [boards, wanted, completions]);
+  const boardCards = useCardMap(boardIds);
+  const fitIds = useMemo(() => {
+    const ids = couldFitPreviewIds(couldFitRaw);
+    return ids.length > 0 ? ids : null;
+  }, [couldFitRaw]);
+  const fitCards = useCardMap(fitIds);
+  const intakeIds = useMemo(() => {
+    const ids = (intakeRaw?.runs ?? []).flatMap((run) => run.guesses);
+    return ids.length > 0 ? ids : null;
+  }, [intakeRaw]);
+  const intakeCards = useCardMap(intakeIds);
 
-  const newByHome = useMemo(() => newCardsByHome(fresh?.lines ?? [], extraCards), [fresh, extraCards]);
-  const fitByBinder = useMemo(() => couldFitByBinder(couldFitRaw, extraCards), [couldFitRaw, extraCards]);
+  // Each section's answer, `undefined` until everything it waits on has answered, then held (`useHeld`).
+  const syncOut = useHeld(
+    useMemo(
+      () => (syncRaw && (!syncIds || syncCards) ? syncStatusOf(syncRaw, syncCards, readSetProblems) : undefined),
+      [syncRaw, syncIds, syncCards, readSetProblems],
+    ),
+  );
+  const salesOut = useHeld(
+    useMemo(() => (salesRaw && (!saleIds || saleCards) ? salesDataOf(salesRaw, saleCards, now) : undefined), [salesRaw, saleIds, saleCards, now]),
+  );
+  // The lines new since the last visit, by binder. A first visit has none (the read is skipped).
+  const newByHomeOut = useHeld(
+    useMemo(
+      () =>
+        since !== undefined && (since === null || fresh) && (!freshIds || freshCards)
+          ? newCardsByHome(fresh?.lines ?? [], freshCards)
+          : undefined,
+      [since, fresh, freshIds, freshCards],
+    ),
+  );
+  const smartOut = useHeld(smartCounts);
+  const fitOut = useHeld(
+    useMemo(() => (couldFitRaw && (!fitIds || fitCards) ? couldFitByBinder(couldFitRaw, fitCards) : undefined), [couldFitRaw, fitIds, fitCards]),
+  );
 
   const openPockets = useMemo(() => {
     if (!openId || !listed || !cards) return null;
-    const freshIds = new Set((newByHome.get(openId) ?? []).map((c) => c.id));
-    return pocketsOfPages(binderPages({ binderId: openId, copies: listed.copies, cards, followed: null }), freshIds);
-  }, [openId, listed, cards, newByHome]);
+    const freshOpen = new Set((newByHomeOut?.get(openId) ?? []).map((c) => c.id));
+    return pocketsOfPages(binderPages({ binderId: openId, copies: listed.copies, cards, followed: null }), freshOpen);
+  }, [openId, listed, cards, newByHomeOut]);
+
+  // The shelf: its checklist percents and could-fit strips fill in as their reads answer.
+  const bindersOut = useHeld(
+    useMemo(
+      () =>
+        shelf && newByHomeOut
+          ? shelf.map((c) =>
+              shelfBinderOf(c, c.id === openId && openPockets ? openPockets : [], {
+                newCards: newByHomeOut.get(c.id),
+                checklist: smartOut?.get(c.id) ?? null,
+                couldFit: fitOut?.get(c.id),
+              }),
+            )
+          : undefined,
+      [shelf, openId, openPockets, newByHomeOut, smartOut, fitOut],
+    ),
+  );
+  const wantOut = useHeld(
+    useMemo(() => (containers && chase && chaseCards ? wantCardsOf(chase, containers, chaseCards) : undefined), [containers, chase, chaseCards]),
+  );
+  const boardsOut = useHeld(
+    useMemo(() => {
+      if (!boardSets || !boards || !completions || !chase || (boardIds && !boardCards)) return undefined;
+      const sets = boardSets.flatMap((set) => {
+        const made = buildingSetOf(set, boards.get(set.id) ?? null, boardCards, wanted);
+        return made ? [made] : [];
+      });
+      const done = boardCards
+        ? completions.flatMap((raw) => {
+            const made = completedChecklistOf(raw, boardCards);
+            return made ? [made] : [];
+          })
+        : [];
+      return { building: sets, justCompleted: justCompletedOf(done, localDay(now)) };
+    }, [boardSets, boards, completions, chase, boardIds, boardCards, wanted, now]),
+  );
+  const intakeOut = useHeld(
+    useMemo(() => (intakeRaw && (!intakeIds || intakeCards) ? intakeOf(intakeRaw, intakeCards, now) : undefined), [intakeRaw, intakeIds, intakeCards, now]),
+  );
+  const tradeOut = useHeld(
+    useMemo(
+      () =>
+        containers && (tradeCount === 0 || (tradeListed && (!tradeIds || tradeCards)))
+          ? tradePileOf(trade, tradeListed, tradeCards)
+          : undefined,
+      [containers, tradeCount, tradeListed, tradeIds, tradeCards, trade],
+    ),
+  );
+  const pullsOut = useHeld(
+    useMemo(
+      () =>
+        containers && shelf && pulls && (!pullIds || pullCards)
+          ? freshPullsOf(pulls.lines, pullCards, new Map(shelf.map((c) => [c.id, c.name])), since, now)
+          : undefined,
+      [containers, shelf, pulls, pullIds, pullCards, since, now],
+    ),
+  );
+  const listingsOut = useHeld(
+    useMemo(
+      () =>
+        containers && listingLines && (!listingIds || listingCards)
+          ? newListingsOf(listingLines.lines, listingCards, new Map(boxesOf(containers).map((b) => [b.id, b.name])), now)
+          : undefined,
+      [containers, listingLines, listingIds, listingCards, now],
+    ),
+  );
+  const newsOut = useHeld(useMemo(() => (newSetsRaw && (!coverIds || coverCards) ? newSetsOf(newSetsRaw, coverCards) : undefined), [newSetsRaw, coverIds, coverCards]));
 
   return useMemo(() => {
-    if (!containers || !shelf || !summary || !chase || !chaseCards) return undefined;
-    if (!salesRaw || (saleIds && !saleCards)) return undefined;
-    // The sync status leads the page: wait for it, so it never pops in above everything.
-    if (!syncRaw || (syncIds && !syncCards)) return undefined;
-    const boxes = boxesOf(containers);
-    const binders = shelf.map((c) =>
-      shelfBinderOf(c, c.id === openId && openPockets ? openPockets : [], {
-        newCards: newByHome.get(c.id),
-        checklist: smartCounts?.get(c.id) ?? null,
-        couldFit: fitByBinder.get(c.id),
-      }),
-    );
-    const sets = (boardSets ?? []).flatMap((set) => {
-      const made = buildingSetOf(set, boards?.get(set.id) ?? null, extraCards, wanted);
-      return made ? [made] : [];
-    });
-    const done = extraCards
-      ? (completions ?? []).flatMap((raw) => {
-          const made = completedChecklistOf(raw, extraCards);
-          return made ? [made] : [];
-        })
-      : [];
+    // A section is loading until everything it draws from has answered once.
+    const loading = new Set<DashSection>();
+    const wait = (section: DashSection, pending: boolean) => {
+      if (pending) loading.add(section);
+    };
+    wait("sync", syncOut === undefined);
+    wait("sales", salesOut === undefined);
+    wait("binders", !bindersOut);
+    wait("boards", !boardsOut || !bindersOut || !smartOut || !wantOut);
+    wait("hopper", !intakeOut || !wantOut);
+    wait("look", salesOut === undefined || !containers);
+    wait("couldFit", !bindersOut || !fitOut || !wantOut);
+    wait("chase", !wantOut);
+    wait("pulls", !pullsOut);
+    wait("listings", !listingsOut);
+    wait("rail", !bindersOut || !tradeOut || !wantOut);
+    wait("news", !newsOut);
+    wait("summary", salesOut === undefined || !bindersOut || !boardsOut || !smartOut);
+
+    const binders = bindersOut ?? [];
     return realDashboardData({
       binders,
-      summary,
-      wantList: wantCardsOf(chase, containers, chaseCards),
-      tradePile: tradePileOf(trade, tradeListed, tradeCards),
-      unlistedBoxes: unlistedBoxesOf(containers),
-      boxes: boxesInUseOf(containers),
-      justCompleted: justCompletedOf(done, localDay(now)),
-      building: sets,
+      summary: summary ?? NO_SUMMARY,
+      wantList: wantOut,
+      tradePile: tradeOut,
+      unlistedBoxes: containers ? unlistedBoxesOf(containers) : [],
+      boxes: containers ? boxesInUseOf(containers) : 0,
+      justCompleted: boardsOut?.justCompleted ?? null,
+      building: boardsOut?.building,
       smartBinders: smartBindersOf(binders),
-      sales: salesDataOf(salesRaw, saleCards, now),
-      intake: intakeOf(intakeRaw, extraCards, now),
-      additions: freshPullsOf(pulls?.lines ?? [], pullCards, new Map(shelf.map((c) => [c.id, c.name])), since, now),
-      newSets: newSetsOf(newSetsRaw, coverCards),
-      newListings: newListingsOf(listingLines?.lines ?? [], listingCards, new Map(boxes.map((b) => [b.id, b.name])), now),
-      syncStatus: syncStatusOf(syncRaw, syncCards, readSetProblems),
-      shelfBoxes: shelfBoxesOf(containers),
+      sales: salesOut ?? null,
+      intake: intakeOut,
+      additions: pullsOut,
+      newSets: newsOut,
+      newListings: listingsOut,
+      syncStatus: syncOut ?? null,
+      shelfBoxes: containers ? shelfBoxesOf(containers) : [],
+      loading,
     });
   }, [
-    listingLines,
-    listingCards,
-    syncRaw,
-    readSetProblems,
-    syncIds,
-    syncCards,
-    pulls,
-    pullCards,
-    since,
-    newSetsRaw,
-    coverCards,
+    syncOut,
+    salesOut,
+    bindersOut,
+    boardsOut,
+    smartOut,
+    wantOut,
+    intakeOut,
     containers,
-    shelf,
+    fitOut,
+    pullsOut,
+    listingsOut,
+    tradeOut,
+    newsOut,
     summary,
-    chase,
-    chaseCards,
-    openId,
-    openPockets,
-    trade,
-    tradeListed,
-    tradeCards,
-    newByHome,
-    smartCounts,
-    boardSets,
-    boards,
-    extraCards,
-    wanted,
-    completions,
-    now,
-    salesRaw,
-    saleIds,
-    saleCards,
-    fitByBinder,
-    intakeRaw,
   ]);
 }

@@ -1,5 +1,6 @@
 // Origin: .maestro/flows/auth/sign-in.yaml (Maestro suite retired in NEO-341; see git history)
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { expectDashboardLoaded } from "../../support/dashboard";
 
 test("Sign In", { tag: ["@smoke", "@auth"] }, async ({ page, signIn }) => {
   await signIn("/dashboard");
@@ -11,9 +12,9 @@ test("Sign In", { tag: ["@smoke", "@auth"] }, async ({ page, signIn }) => {
   const signedIn = page.getByRole("button", { name: "Sign out" });
   await expect(signedIn).toBeVisible({ timeout: LAUNCH_GATE });
   await expect(page.getByRole("banner").getByText("Neon Binder", { exact: true })).toBeVisible();
-  // NEO-464: the header draws before the dashboard's data lands, so wait for the
-  // dashboard itself (its one h1; the loading skeleton has none). Otherwise axe can
-  // measure the shelf's spines mid fade-in, before settle() has seen the animation.
-  await expect(page.getByRole("heading", { level: 1, name: "Welcome back, slugger." })).toBeVisible({ timeout: LAUNCH_GATE });
+  // NEO-464/845: the header and the greeting draw before the dashboard's data lands, so
+  // wait until every section has answered. Otherwise axe can measure the shelf's spines
+  // mid fade-in, before settle() has seen the animation.
+  await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
   await expectAccessible(page, { label: "Dashboard, signed in" });
 });

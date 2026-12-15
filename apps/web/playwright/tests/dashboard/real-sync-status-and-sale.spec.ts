@@ -46,6 +46,7 @@ import {
   syncStatusTab,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { expectDashboardLoaded } from "../../support/dashboard";
 import type { Page } from "@playwright/test";
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -148,7 +149,8 @@ test(
     // --- Seed a sale, a card waiting to sync and a failed sync, then the dashboard ---
     await page.goto("/testing/seed-dashboard?sale=1&syncPending=1&syncError=1");
     await expect(page).toHaveURL(/\/dashboard$/);
-    await expect(greeting).toBeVisible();
+    // Loaded, not just greeted (NEO-845): the boxes measured below do not move under the measure.
+    await expectDashboardLoaded(page);
 
     const sync = page.getByRole("region", { name: "Sync status" });
     await expect(sync).toBeVisible();
@@ -252,7 +254,7 @@ test(
     // still waiting for the next sync and the order to ship are not that set's, so they stay.
     await page.goto("/testing/seed-dashboard?syncRecovered=1");
     await expect(page).toHaveURL(/\/dashboard$/);
-    await expect(greeting).toBeVisible();
+    await expectDashboardLoaded(page);
     await expect(sync).toBeVisible();
     await expect(sync.getByText(/^\d+\+? cards? waiting for the next sync\.$/).first()).toBeVisible();
     await expect(outTheDoor.getByRole("heading", { level: 3, name: / order #TEST-[0-9A-F]+$/ })).toBeVisible();
@@ -264,7 +266,7 @@ test(
     // --- Clear the seeds: the order and the sync problems are gone -----------
     await page.goto("/testing/seed-dashboard?clear=1");
     await expect(page).toHaveURL(/\/dashboard$/);
-    await expect(greeting).toBeVisible();
+    await expectDashboardLoaded(page);
     await expect(page.getByText(TEST_FAILURE)).toHaveCount(0);
     await expect(page.getByRole("heading", { level: 3, name: / order #TEST-[0-9A-F]+$/ })).toHaveCount(0);
 

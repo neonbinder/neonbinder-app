@@ -15,6 +15,8 @@ export interface MlbReviewCounts {
   /** Undefined while the read settles, and for anyone who is not an admin. */
   players: MlbReviewCount | undefined;
   teams: MlbReviewCount | undefined;
+  /** An admin's counts are still being read (NEO-845): the tiles hold their place. */
+  loading?: boolean;
 }
 
 const MlbReviewContext = createContext<MlbReviewCounts | null>(null);

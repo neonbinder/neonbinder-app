@@ -1,0 +1,210 @@
+/**
+ * NEO-845 — the dashboard fills in section by section. `data.loading` names
+ * the sections still waiting on their data; each draws a quiet skeleton and
+ * nothing of its content (never "Nothing to ship.", "All shipped" or a count of
+ * 0), the greeting draws at once, one lead skeleton holds the band's place
+ * until the lead rule can be decided, and an empty answer simply removes the
+ * skeleton. The demo has no `loading`, so it is untouched (`DashboardScreen.test.tsx`).
+ */
+
+import { cleanup, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router";
+import { afterEach, describe, expect, it } from "vitest";
+import { getDashboard, type DashboardData, type DashSection } from "../fake-data";
+import { CrewProvider, type Crew } from "./crew";
+import DashboardScreen from "./DashboardScreen";
+import { MlbReviewProvider, type MlbReviewCounts } from "./mlbReview";
+import { SetsToBuildProvider } from "./setsToBuild";
+
+function wrapper({ children }: { children: ReactNode }) {
+  return <MemoryRouter initialEntries={["/dashboard"]}>{children}</MemoryRouter>;
+}
+
+function draw(loading: DashSection[], over: Partial<DashboardData> = {}) {
+  return render(<DashboardScreen data={{ ...getDashboard(), ...over, loading: new Set(loading) }} />, { wrapper });
+}
+
+const heading = (name: string) => screen.queryByRole("heading", { name, level: 2 });
+const ALL: DashSection[] = [
+  "summary",
+  "sync",
+  "sales",
+  "boards",
+  "hopper",
+  "look",
+  "binders",
+  "couldFit",
+  "chase",
+  "pulls",
+  "listings",
+  "rail",
+  "news",
+];
+
+afterEach(cleanup);
+
+describe("DashboardScreen while sections load", () => {
+  it("draws the greeting at once, one polite status for the page, and no section's content", () => {
+    draw(ALL);
+    expect(screen.getByRole("heading", { level: 1, name: "Welcome back, slugger." })).toBeTruthy();
+    const status = screen.getAllByRole("status");
+    expect(status).toHaveLength(1);
+    expect(status[0]!.textContent).toBe("Loading your dashboard.");
+    for (const name of ["Out the Door", "On the Bubble", "The Chase", "Fresh Pulls", "New Listings", "Odds and Ends", "New on NeonBinder", "Sync status"]) {
+      expect(heading(name), name).toBeNull();
+    }
+    // The binders are certain to show, so their own heading stands over the blank spines, the section marked busy.
+    expect(heading("Your binders and boxes")).not.toBeNull();
+    expect(screen.getByRole("region", { name: "Your binders and boxes" }).getAttribute("aria-busy")).toBe("true");
+  });
+
+  it("never reads as empty while it loads: no 'Nothing to ship.', 'All shipped' or 0 for the sales, the boards or the summary", () => {
+    const { container } = draw(ALL, { sales: null, building: [], wantList: [], binders: [] });
+    const text = container.textContent ?? "";
+    expect(text).not.toMatch(/Nothing to ship/);
+    expect(text).not.toMatch(/All shipped/);
+    expect(text).not.toMatch(/right where you left them/);
+  });
+
+  it("the status line says it once while anything loads, and goes quiet when nothing does", () => {
+    draw(["chase"]);
+    expect(screen.getAllByText("Loading your dashboard.")).toHaveLength(1);
+    cleanup();
+    draw([]);
+    expect(screen.queryByText("Loading your dashboard.")).toBeNull();
+  });
+
+  it("one slow section leaves every other filled: the chase pending, the rest drawn", () => {
+    draw(["chase"]);
+    expect(heading("The Chase")).toBeNull();
+    for (const name of ["Out the Door", "On the Bubble", "Fresh Pulls", "New Listings", "Odds and Ends", "New on NeonBinder", "Your binders and boxes"]) {
+      expect(heading(name), name).not.toBeNull();
+    }
+  });
+
+  it("each of the other sections held pending alone leaves the rest drawn", () => {
+    const names: Array<[DashSection, string]> = [
+      ["pulls", "Fresh Pulls"],
+      ["listings", "New Listings"],
+      ["rail", "Odds and Ends"],
+      ["news", "New on NeonBinder"],
+      ["sync", "Sync status"],
+      ["boards", "On the Bubble"],
+      ["hopper", "In the Hopper"],
+    ];
+    for (const [section, own] of names) {
+      const { unmount } = draw([section]);
+      expect(heading(own), `${section} hides ${own}`).toBeNull();
+      expect(heading("The Chase"), `${section} keeps the chase`).not.toBeNull();
+      expect(heading("Your binders and boxes"), `${section} keeps the binders`).not.toBeNull();
+      unmount();
+    }
+  });
+
+  it("sales pending shows neither 'Nothing to ship.' nor Out the Door, only a lead skeleton; the summary waits too", () => {
+    const { container } = draw(["sales", "summary", "look"], { sales: { unshipped: [] } });
+    expect(heading("Out the Door")).toBeNull();
+    expect(container.textContent).not.toMatch(/Nothing to ship/);
+    expect(heading("On the Bubble")).toBeNull();
+  });
+
+  it("an answer of nothing removes the skeleton and draws nothing in its place", () => {
+    const { container } = draw([], { newListings: [], additions: [], sales: null });
+    expect(container.querySelector("[aria-hidden='true'].bg-raised")).toBeNull();
+    expect(heading("New Listings")).toBeNull();
+    expect(heading("Fresh Pulls")).toBeNull();
+    expect(heading("Out the Door")).toBeNull();
+  });
+
+  it("with orders to ship the sales lead once they have answered, the boards still loading below", () => {
+    draw(["boards"]);
+    expect(heading("Out the Door")).not.toBeNull();
+    expect(heading("On the Bubble")).toBeNull();
+  });
+
+  it("New on NeonBinder does not lead until everything up top has answered", () => {
+    const empty: Partial<DashboardData> = {
+      sales: null,
+      building: [],
+      syncStatus: null,
+      intake: { total: 0, needsYou: 0, unidentified: 0, uploads: [], sortedThisWeek: 0 },
+      unlistedBoxes: [],
+      // No board either: a smart binder's checklist is a board.
+      binders: (getDashboard().binders ?? []).map((b) => ({ ...b, checklist: null })),
+    };
+    const waiting = draw(["sales"], empty);
+    expect(heading("New on NeonBinder")).not.toBeNull();
+    const news = heading("New on NeonBinder")!;
+    const binders = heading("Your binders and boxes")!;
+    // Undecided: the news keeps its place below, never above the binders, so nothing drawn swaps places.
+    expect(news.compareDocumentPosition(binders) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    waiting.unmount();
+    draw([], empty);
+    const leading = heading("New on NeonBinder")!;
+    expect(leading.compareDocumentPosition(heading("Your binders and boxes")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("the one status also counts an admin's tiles: it stays until the MLB review counts and the sets-to-build count have answered", () => {
+    const mlb = (loading: boolean): MlbReviewCounts => ({ players: undefined, teams: undefined, loading });
+    const tree = (m: MlbReviewCounts, sets: { loading: true } | { count: number; truncated: boolean }) => (
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <MlbReviewProvider value={m}>
+          <SetsToBuildProvider value={sets}>
+            <DashboardScreen data={{ ...getDashboard(), loading: new Set<DashSection>() }} />
+          </SetsToBuildProvider>
+        </MlbReviewProvider>
+      </MemoryRouter>
+    );
+    const { rerender } = render(tree(mlb(true), { loading: true }));
+    expect(screen.getAllByRole("status").filter((el) => el.textContent === "Loading your dashboard.")).toHaveLength(1);
+    // The MLB counts answered, the sets-to-build count has not.
+    rerender(tree(mlb(false), { loading: true }));
+    expect(screen.getAllByText("Loading your dashboard.")).toHaveLength(1);
+    // The sets-to-build count answered, the MLB counts have not.
+    rerender(tree(mlb(true), { count: 3, truncated: false }));
+    expect(screen.getAllByText("Loading your dashboard.")).toHaveLength(1);
+    rerender(tree(mlb(false), { count: 3, truncated: false }));
+    expect(screen.queryByText("Loading your dashboard.")).toBeNull();
+  });
+
+  it("the binders region is the same element before and after the load: aria-busy goes, the heading stays", () => {
+    const { rerender } = render(<DashboardScreen data={{ ...getDashboard(), loading: new Set<DashSection>(["binders"]) }} />, { wrapper });
+    const before = screen.getByRole("region", { name: "Your binders and boxes" });
+    const headingBefore = heading("Your binders and boxes");
+    expect(before.getAttribute("aria-busy")).toBe("true");
+    rerender(<DashboardScreen data={{ ...getDashboard(), loading: new Set<DashSection>() }} />);
+    const after = screen.getByRole("region", { name: "Your binders and boxes" });
+    expect(after).toBe(before);
+    expect(after.hasAttribute("aria-busy")).toBe(false);
+    expect(heading("Your binders and boxes")).toBe(headingBefore);
+  });
+
+  it("Sync status waits for what is open with the crew, so a set already reported never offers the report again", () => {
+    const crew = (desk: Crew["desk"]): Crew => ({
+      desk,
+      openReportOf: () => null,
+      awaitingOf: () => null,
+      report: async () => ({ error: "" }),
+      withdraw: async () => null,
+    });
+    const tree = (c: Crew) => (
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <CrewProvider value={c}>
+          <DashboardScreen data={{ ...getDashboard(), loading: new Set<DashSection>() }} />
+        </CrewProvider>
+      </MemoryRouter>
+    );
+    const { rerender } = render(tree(crew(undefined)));
+    expect(heading("Sync status")).toBeNull();
+    expect(screen.getAllByText("Loading your dashboard.")).toHaveLength(1);
+    rerender(tree(crew({ mine: [], mineOpen: 0, mineMore: 0, waiting: null, waitingMore: false })));
+    expect(heading("Sync status")).not.toBeNull();
+    expect(screen.queryByText("Loading your dashboard.")).toBeNull();
+  });
+
+  it("an account with no binders draws no binders region once loaded", () => {
+    draw([], { binders: [] });
+    expect(screen.queryByRole("region", { name: /Your binders/ })).toBeNull();
+  });
+});

@@ -67,6 +67,7 @@ import {
 } from "../../support/collection";
 import { addCardViaForm, escapeRe } from "../../support/cards";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { expectDashboardLoaded } from "../../support/dashboard";
 import { drillToCustom } from "../../support/set-builder";
 import type { Page } from "@playwright/test";
 
@@ -147,7 +148,8 @@ test.afterEach(async ({ context }, testInfo) => {
     if (written.reported && setName) {
       await attempt(async () => {
         await clean.goto("/dashboard");
-        await expect(clean.getByRole("heading", { level: 1, name: GREETING })).toBeVisible();
+        // Loaded (NEO-845): the crew's rows are in before the branch below picks a side.
+        await expectDashboardLoaded(clean);
         const withdraw = crewRow(clean, setName).getByRole("button", { name: /^Withdraw report for .+ on eBay$/ });
         const reportAgain = ebaySetOnDashboard(clean, setName).getByRole("button", { name: /^Report to our crew about .+ on eBay$/ });
         // The set settles on one of two: still reported (withdraw it), or never sent (the set offers Report).

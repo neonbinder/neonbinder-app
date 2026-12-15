@@ -39,6 +39,7 @@
 //
 // Every wait is 7 s (R5) after the sign-in gate (R4).
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { expectDashboardLoaded } from "../../support/dashboard";
 import type { Page } from "@playwright/test";
 
 const NONE_YET = "Counts arrive after tonight's run.";
@@ -143,7 +144,8 @@ test(
     // --- The nightly count, with an order to ship leading the band ---------------
     await page.goto("/testing/seed-dashboard?usageSnapshot=1&sale=1");
     await expect(page).toHaveURL(/\/dashboard$/);
-    await expect(greeting).toBeVisible();
+    // Loaded, not just greeted (NEO-845): the boxes measured below do not move under the measure.
+    await expectDashboardLoaded(page);
     // Each label with its own total and its last-7-days line, in reading order.
     await expect(usage.getByRole("term")).toHaveText(TERMS);
     await expect(usage.getByRole("definition")).toHaveText(DEFINITIONS);
@@ -250,6 +252,7 @@ test(
     // --- Clean up: the sale off, the usage row gone (back to the line) ------------
     await page.goto("/testing/seed-dashboard?clear=1");
     await expect(page).toHaveURL(/\/dashboard$/);
+    await expectDashboardLoaded(page);
     await expect(outTheDoor.getByRole("heading", { level: 3, name: / order #TEST-[0-9A-F]+$/ })).toHaveCount(0);
     await page.goto("/testing/seed-dashboard?usageSnapshot=0");
     await expect(page).toHaveURL(/\/dashboard$/);
