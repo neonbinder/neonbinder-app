@@ -324,6 +324,18 @@ export const start = internalAction({
 /** Thrown by `finish` for a real run that failed (the record is already written). */
 class RosterHistoryRunFailed extends Error {}
 
+/**
+ * The stop switch: a real run's writes refuse without `BASKETBALL_SYNC_ENABLED`,
+ * so a real run that finds it off ends as failed at once (a dry run writes
+ * nothing and is not stopped by it). Checked at the start of every step, before
+ * each team, and again before a season is closed or the cursor moves, so a
+ * season the flag cut short is never recorded as done: the cursor stays at the
+ * last season actually written and the run resumes from there.
+ */
+const SWITCHED_OFF = "BASKETBALL_SYNC_ENABLED is not true: the run was stopped. The cursor is at the last season written.";
+const switchedOff = (run: { dryRun: boolean }): string | undefined =>
+  !run.dryRun && !basketballFlagOn() ? SWITCHED_OFF : undefined;
+
 /** One link of the chain. Not for callers: `start` schedules it. */
 export const step = internalAction({
   args: { run: runValidator, pos: posValidator, state: v.any() },
@@ -346,6 +358,11 @@ export const step = internalAction({
         assertBulkLoadArmed("BULK_LOAD");
       } catch (e) {
         await finish(ctx, run, state, "failed", messageOf(e));
+        return null;
+      }
+      const off = switchedOff(run);
+      if (off) {
+        await finish(ctx, run, state, "failed", off);
         return null;
       }
     }
@@ -487,11 +504,16 @@ async function work(ctx: ActionCtx, run: RosterHistoryRun, pos: Pos, state: Rost
   const cur = state.current as NonNullable<RosterHistoryState["current"]>;
 
   let at = pos.offset;
-  while (at < cur.eligible.length && !cur.halted && Date.now() - t0 < HISTORY_STEP_BUDGET_MS) {
+  while (at < cur.eligible.length && !cur.halted && !switchedOff(run) && Date.now() - t0 < HISTORY_STEP_BUDGET_MS) {
     await doUnit(ctx, run, pos.season, cur.eligible[at], cur);
     at += 1;
   }
 
+  const off = switchedOff(run);
+  if (off) {
+    await finish(ctx, run, state, "failed", off);
+    return;
+  }
   if (cur.halted) {
     pushHistoryFailure(state, `${pos.season}: ${cur.halted}`);
     await endSeason(ctx, run, pos.season, state, [cur.halted], true);

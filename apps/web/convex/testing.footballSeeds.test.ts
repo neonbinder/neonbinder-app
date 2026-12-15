@@ -285,7 +285,7 @@ describe("testing.seedMyTestFootballLinks", () => {
     const w = await world();
     const cases = [
       [{ player: { name: "Quill Ferrent", gsisId: "00-0033873" } }, /00-009 range/],
-      [{ player: { name: "Quill Ferrent", espnAthleteId: "4430807" } }, /9000000 or higher/],
+      [{ player: { name: "Quill Ferrent", espnAthleteId: "8999999" } }, /9000000 or higher/],
       [{ player: { name: "Quill Ferrent", espnAthleteId: "09000001" } }, /9000000 or higher/],
       [{ team: { name: "Akron Gridders", nflverseTeam: "CHI" } }, /starting ZZ/],
       [{ team: { name: "Akron Gridders", nflverseTeam: "ZZZZZ" } }, /starting ZZ/],
@@ -476,7 +476,7 @@ describe("testing: the basketball seeds", () => {
       const w = await basketballWorld();
       const identity = { ...base, kind: "playerIdentity" } as const;
       const cases = [
-        [{ syncSource: "hoopr", espnNbaAthleteId: "4430807" }, /9000000 or higher/],
+        [{ syncSource: "hoopr", espnNbaAthleteId: "8999999" }, /9000000 or higher/],
         [{ syncSource: "hoopr", espnNbaAthleteId: "8999999" }, /9000000 or higher/],
         [{ syncSource: "wehoop", espnWnbaAthleteId: "09000001" }, /9000000 or higher/],
         [{ syncSource: "espnBasketball", espnNbaCoachId: "132052" }, /9000000 or higher/],
@@ -501,7 +501,7 @@ describe("testing: the basketball seeds", () => {
     test("the overlap kind never writes to a player holding a real ESPN basketball id", async () => {
       const w = await basketballWorld();
       await w.t.run(async (ctx) => {
-        await ctx.db.insert("playerSourceIds", { playerId: w.playerId, slot: "espnNbaCoachId", value: "4430807" });
+        await ctx.db.insert("playerSourceIds", { playerId: w.playerId, slot: "espnNbaCoachId", value: "8999999" });
       });
       await expect(
         w.admin.mutation(api.testing.seedMyTestFootballSuggestion, {
@@ -593,7 +593,7 @@ describe("testing: the basketball seeds", () => {
     test("refuses an id below the fixture range and a stint without both ids in its league; writes nothing", async () => {
       const w = await basketballWorld();
       const cases = [
-        [{ player: { name: "Quill Ferrent", espnNbaAthleteId: "4430807" } }, /9000000 or higher/],
+        [{ player: { name: "Quill Ferrent", espnNbaAthleteId: "8999999" } }, /9000000 or higher/],
         [{ player: { name: "Quill Ferrent", espnWnbaCoachId: "8999999" } }, /9000000 or higher/],
         [{ team: { name: "Lakeside Herons", espnNbaTeamId: "132052" } }, /team id must be 9000000 or higher/],
         [{ team: { name: "Lakeside Herons", espnWnbaTeamId: "09000001" } }, /team id must be 9000000 or higher/],
@@ -632,7 +632,7 @@ describe("testing: the basketball seeds", () => {
     test("never writes to a row holding a real basketball id", async () => {
       const w = await basketballWorld();
       await w.t.run(async (ctx) => {
-        await ctx.db.insert("playerSourceIds", { playerId: w.otherId, slot: "espnNbaAthleteId", value: "4430807" });
+        await ctx.db.insert("playerSourceIds", { playerId: w.otherId, slot: "espnNbaAthleteId", value: "8999999" });
         await ctx.db.patch(w.otherTeamId, { externalIds: { espnNbaTeamId: "13" } });
       });
       const before = await slotsOf(w.t);

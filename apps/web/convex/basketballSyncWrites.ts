@@ -65,6 +65,7 @@ import {
 import { planBasketballPlayerLinks } from "./lib/basketballSync/identity";
 import { planBasketballPerson } from "./lib/basketballSync/people";
 import { detectNflTeam } from "./lib/footballSync/teams";
+import { teamsActiveInYear } from "../lib/teams/team-era";
 import { lastRunCounts, emptyCounts, type SyncCounts } from "./lib/mlbSync/runCounts";
 import { truncateSyncError } from "./lib/mlbSyncSuggestion";
 import {
@@ -224,7 +225,10 @@ export const detectTeams = internalQuery({
 /**
  * Every ESPN team id of the league that an NB team of this sport holds, each
  * detected in `season`: the teams the coach pass asks ESPN about. One id spans
- * a franchise's era rows, so the season picks the row.
+ * a franchise's era rows, so the season picks the row. An id none of whose rows
+ * is active in the season (a club that folded years ago, or began later) is left
+ * out: it has nothing to wait for. An id with two or more covering rows still
+ * comes back `ambiguous`.
  */
 export const linkedTeams = internalQuery({
   args: { league: leagueValidator, season: v.number() },
@@ -252,7 +256,10 @@ export const linkedTeams = internalQuery({
       list.push(row);
       byId.set(id, list);
     }
-    return [...byId.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([id, list]) => detect(id, args.season, list));
+    return [...byId.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .filter(([, list]) => teamsActiveInYear(list, args.season).length > 0)
+      .map(([id, list]) => detect(id, args.season, list));
   },
 });
 

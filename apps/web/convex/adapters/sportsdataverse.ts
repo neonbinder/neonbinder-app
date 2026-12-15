@@ -32,6 +32,7 @@
 
 import { cleanseExternalName } from "../../lib/entities/cleanse-name";
 import { csvInt, csvMatch } from "../lib/footballSync/csv";
+import { isEspnLeagueId, isEspnTeamId } from "../lib/sourceSlots";
 import {
   DEFAULT_TIMEOUT_MS,
   MB,
@@ -89,10 +90,15 @@ export const MAX_BYTES = {
   gameRosters: 4 * MB,
 } as const;
 
-/** ESPN athlete ids are plain digits (4 to 7 today). */
-const ESPN_ID = /^\d{1,12}$/;
-/** ESPN team ids are plain digits (1 to 6 today). */
-const ESPN_TEAM_ID = /^\d{1,9}$/;
+/**
+ * ESPN athlete and team ids are read with the slot guards (`isEspnLeagueId`,
+ * `isEspnTeamId`): exactly what a slot accepts, so a "0" or a leading-zero id
+ * is skipped here and counted, never carried to a write that would refuse it.
+ */
+const idIf = (guard: (x: unknown) => boolean, value: string): string | undefined =>
+  guard(value) ? value : undefined;
+/** A college id in player_core keeps its own rule: plain digits (not a slot). */
+const COLLEGE_ID = /^\d{1,9}$/;
 
 /** One row of a league's roster file: a player on a team in that label. */
 export type SdvRosterRow = {
@@ -202,8 +208,8 @@ export async function getRoster(
     `${LEAGUES[league].tag}_rosters_${label}.csv`,
     ROSTER_COLUMNS,
     (r) => {
-      const athleteId = csvMatch(r.athlete_id, ESPN_ID);
-      const teamId = csvMatch(r.team_id, ESPN_TEAM_ID);
+      const athleteId = idIf(isEspnLeagueId, r.athlete_id);
+      const teamId = idIf(isEspnTeamId, r.team_id);
       const fullName = nameOf(r.full_name);
       if (csvInt(r.season) !== label || !athleteId || !teamId || !fullName) return null;
       const birthDate = birthDateOf(r.date_of_birth);
@@ -241,11 +247,11 @@ export async function getPlayerCore(
     `${LEAGUES[league].tag}_player_core_${label}.csv`,
     PLAYER_CORE_COLUMNS,
     (r) => {
-      const athleteId = csvMatch(r.athlete_id, ESPN_ID);
+      const athleteId = idIf(isEspnLeagueId, r.athlete_id);
       const fullName = nameOf(r.full_name);
       if (csvInt(r.season) !== label || !athleteId || !fullName) return null;
       const birthDate = birthDateOf(r.date_of_birth);
-      const collegeId = csvMatch(r.college_id, ESPN_TEAM_ID);
+      const collegeId = csvMatch(r.college_id, COLLEGE_ID);
       const draftYear = csvInt(r.draft_year);
       return {
         label,
@@ -291,8 +297,8 @@ export async function getWnbaGameRosterPairs(
     `espn_wnba_game_rosters_${label}.csv`,
     GAME_ROSTER_COLUMNS,
     (r) => {
-      const athleteId = csvMatch(r.athlete_id, ESPN_ID);
-      const teamId = csvMatch(r.team_id, ESPN_TEAM_ID);
+      const athleteId = idIf(isEspnLeagueId, r.athlete_id);
+      const teamId = idIf(isEspnTeamId, r.team_id);
       const fullName = nameOf(r.athlete_display_name);
       if (csvInt(r.season) !== label || !athleteId || !teamId || !fullName) return null;
       if (r.did_not_play.trim().toLowerCase() === "true") {

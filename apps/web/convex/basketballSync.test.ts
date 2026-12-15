@@ -502,6 +502,100 @@ describe("basketballSync: rosters on rows NB already holds", () => {
     expect(asked.map((r) => [r.kind, r.syncSource])).toEqual([["playerBirthDate", "wehoop"]]);
   });
 
+  test("a hoopR name and birth date question changes the player only when approved; the night does not re-ask once he agrees", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const dex = await seedPlayer(t, w.sportId, "Dalt Quillmere", {
+      slot: ["espnNbaAthleteId", "9000002"],
+      birthDate: "1998-09-03",
+      birthYear: 1998,
+      teamYears: [{ teamId: w.foxes, fromYear: 2024, toYear: S - 1 }],
+    });
+    installEspn(standardWorld());
+    await night(t);
+    const asked = (await questions(t)).filter((r) => r.targetId === dex);
+    expect(asked.map((r) => [r.kind, r.syncSource, r.mlbName ?? r.mlbBirthDate])).toEqual(
+      expect.arrayContaining([
+        ["playerName", "hoopr", "Dalton Quillmere"],
+        ["playerBirthDate", "hoopr", "1998-09-02"],
+      ]),
+    );
+    // Asking changed nothing.
+    expect(await t.run((ctx) => ctx.db.get(dex))).toMatchObject({ name: "Dalt Quillmere", birthDate: "1998-09-03" });
+
+    const admin = t.withIdentity(ADMIN);
+    const birth = asked.find((r) => r.kind === "playerBirthDate")!;
+    expect(await admin.mutation(api.mlbSyncSuggestions.approve, { suggestionId: birth._id })).toEqual({ status: "approved" });
+    expect(await t.run((ctx) => ctx.db.get(dex))).toMatchObject({ name: "Dalt Quillmere", birthDate: "1998-09-02", birthYear: 1998 });
+    const name = asked.find((r) => r.kind === "playerName")!;
+    expect(await admin.mutation(api.mlbSyncSuggestions.approve, { suggestionId: name._id })).toEqual({ status: "approved" });
+    const after = await t.run((ctx) => ctx.db.get(dex));
+    expect(after).toMatchObject({ name: "Dalton Quillmere", birthDate: "1998-09-02" });
+    expect(after?.aliases).toEqual(["Dalt Quillmere"]);
+
+    await night(t);
+    expect((await questions(t)).filter((r) => r.targetId === dex)).toEqual([]);
+  });
+
+  test("dismissing a hoopR name question leaves the player alone and keeps the name as an alias, so it is not asked again; a dismissed birth date is asked again, as in football", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const dex = await seedPlayer(t, w.sportId, "Dalt Quillmere", {
+      slot: ["espnNbaAthleteId", "9000002"],
+      birthDate: "1998-09-03",
+      birthYear: 1998,
+      teamYears: [{ teamId: w.foxes, fromYear: 2024, toYear: S - 1 }],
+    });
+    installEspn(standardWorld());
+    await night(t);
+    const admin = t.withIdentity(ADMIN);
+    for (const q of (await questions(t)).filter((r) => r.targetId === dex)) {
+      expect(await admin.mutation(api.mlbSyncSuggestions.dismiss, { suggestionId: q._id })).toEqual({ status: "dismissed" });
+    }
+    const kept = await t.run((ctx) => ctx.db.get(dex));
+    expect(kept).toMatchObject({ name: "Dalt Quillmere", birthDate: "1998-09-03", birthYear: 1998 });
+    expect(kept?.aliases).toEqual(["Dalton Quillmere"]);
+    await night(t);
+    expect((await questions(t)).filter((r) => r.targetId === dex).map((r) => [r.kind, r.syncSource])).toEqual([
+      ["playerBirthDate", "hoopr"],
+    ]);
+    expect(await t.run((ctx) => ctx.db.get(dex))).toMatchObject({ name: "Dalt Quillmere", birthDate: "1998-09-03" });
+  });
+
+  test("a wehoop name question renames the WNBA player only when approved; dismissing leaves him alone, aliased, and the night does not ask again", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const approved = await seedPlayer(t, w.sportId, "Junie Kestrelby", {
+      slot: ["espnWnbaAthleteId", "9000101"],
+      birthDate: "2000-06-12",
+      birthYear: 2000,
+    });
+    const dismissed = await seedPlayer(t, w.sportId, "Kes Vandermere", {
+      slot: ["espnWnbaAthleteId", "9000102"],
+      birthDate: "1997-12-25",
+      birthYear: 1997,
+    });
+    installEspn(standardWorld());
+    await night(t);
+    const asked = (await questions(t)).filter((r) => r.targetId === approved || r.targetId === dismissed);
+    expect(asked.map((r) => [r.kind, r.syncSource]).sort()).toEqual([
+      ["playerName", "wehoop"],
+      ["playerName", "wehoop"],
+    ]);
+    expect(await t.run((ctx) => ctx.db.get(approved))).toMatchObject({ name: "Junie Kestrelby" });
+    const admin = t.withIdentity(ADMIN);
+    const yes = asked.find((r) => r.targetId === approved)!;
+    const no = asked.find((r) => r.targetId === dismissed)!;
+    expect(await admin.mutation(api.mlbSyncSuggestions.approve, { suggestionId: yes._id })).toEqual({ status: "approved" });
+    expect(await admin.mutation(api.mlbSyncSuggestions.dismiss, { suggestionId: no._id })).toEqual({ status: "dismissed" });
+    expect(await t.run((ctx) => ctx.db.get(approved))).toMatchObject({ name: "Juniper Kestrelby" });
+    const left = await t.run((ctx) => ctx.db.get(dismissed));
+    expect(left).toMatchObject({ name: "Kes Vandermere" });
+    expect(left?.aliases).toEqual(["Kestrel Vandermere"]);
+    await night(t);
+    expect(await questions(t)).toEqual([]);
+  });
+
   test("a player traded within the season gets both teams", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
@@ -593,6 +687,58 @@ describe("basketballSync: what waits and what fails", () => {
     // 9000102 is linked (and has no coach); 9000101 is not linked, so it was never asked.
     expect(siteCalls(calls).some((c) => c.endsWith("/nba/teams/9000101/roster"))).toBe(false);
     expect(siteCalls(calls).some((c) => c.endsWith("/nba/teams/9000102/roster"))).toBe(true);
+  });
+
+  test("a club that folded years ago is not reported as waiting: the coach pass leaves it out, and asks about no one for it", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("teams", {
+        name: "Old Quay Gulls",
+        nameNormalized: normalizeTeamName("Old Quay Gulls"),
+        sportId: w.sportId,
+        yearsActive: { from: 1990, to: 2000 },
+        externalIds: { espnNbaTeamId: "9000170" },
+        lastUpdated: 1_700_000_000_000,
+      });
+    });
+    const world = standardWorld();
+    world.coaches["nba:9000170"] = [{ id: "9100040", first: "Ansel", last: "Brightwater" }];
+    const { calls } = installEspn(world);
+    await night(t);
+    expect(siteCalls(calls).some((c) => c.includes("/teams/9000170/"))).toBe(false);
+    expect(await holderOf(t, "espnNbaCoachId", "9100040")).toBeNull();
+    const r = (await state(t)).nbaCoaches.lastRun;
+    expect(r?.detail?.counts.teamsWaiting ?? 0).toBe(0);
+    expect((r?.detail?.failures ?? []).join(" ")).not.toContain("9000170");
+    // The linked, active clubs are still read.
+    expect((await holderOf(t, "espnNbaCoachId", "9100001"))?.name).toBe("Rowena Thistledown");
+  });
+
+  test("a club two NB rows cover that season still waits: the coach pass counts and lists it, and asks about no one for it", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run(async (ctx) => {
+      for (const name of ["Twin Quay Gulls", "Quay Twin Gulls"]) {
+        await ctx.db.insert("teams", {
+          name,
+          nameNormalized: normalizeTeamName(name),
+          sportId: w.sportId,
+          yearsActive: { from: 2010 },
+          externalIds: { espnNbaTeamId: "9000171" },
+          lastUpdated: 1_700_000_000_000,
+        });
+      }
+    });
+    const world = standardWorld();
+    world.coaches["nba:9000171"] = [{ id: "9100041", first: "Ansel", last: "Brightwater" }];
+    const { calls } = installEspn(world);
+    await night(t);
+    expect(siteCalls(calls).some((c) => c.includes("/teams/9000171/"))).toBe(false);
+    expect(await holderOf(t, "espnNbaCoachId", "9100041")).toBeNull();
+    const r = (await state(t)).nbaCoaches.lastRun;
+    expect(r?.detail?.counts.teamsWaiting).toBe(1);
+    expect((r?.detail?.failures ?? []).join(" ")).toContain("9000171");
   });
 
   test("one league's file failing leaves the other league applied", async () => {

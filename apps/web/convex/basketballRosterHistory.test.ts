@@ -53,12 +53,13 @@ const coreCsv = (season: number, rows: CoreRow[]) =>
     ...rows.map((r) => `${season},${r.id},${r.name},${r.dob ?? ""},,`),
   ].join("\n") + "\n";
 
-function installFiles(world: World) {
+function installFiles(world: World, onRequest?: (pathname: string) => void) {
   const calls: string[] = [];
   const fake = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     const method = init?.method ?? "GET";
     calls.push(`${method} ${url.pathname}`);
+    onRequest?.(url.pathname);
     const csv = (body: string) => new Response(body, { status: 200, headers: { "content-type": "text/csv" } });
 
     const file = /\/espn_wnba_rosters\/rosters_(\d+)\.csv$/.exec(url.pathname);
@@ -458,6 +459,69 @@ describe("basketballRosterHistory: a run", () => {
     expect(r?.lastRun?.outcome).toBe("failed");
     expect(r?.history?.seasons[0].failures[0]).toContain("more than one step's arguments carry");
     expect(await t.run(async (ctx) => (await ctx.db.query("players").collect()).length)).toBe(0);
+  });
+
+  test("the sync flag cleared in the middle of a season stops the run: that season does not close, the cursor stays, and a resume writes the missed seasons", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const world = wnbaWorld();
+    world.games[2005] = [{ team: "9000101", id: "9000101", name: "Juniper Kestrelby" }];
+    world.core[2005] = [{ id: "9000101", name: "Juniper Kestrelby", dob: "1980-06-12T07:00Z" }];
+    // The flag goes off while season 2004's files are being read.
+    let cut = false;
+    const { calls } = installFiles(world, (path) => {
+      if (!cut && path.includes("_2004.csv")) {
+        cut = true;
+        vi.stubEnv("BASKETBALL_SYNC_ENABLED", "");
+      }
+    });
+    await run(t, { fromSeason: 2003, toSeason: 2005 });
+    const stopped = await record(t);
+    expect(stopped?.lastRun?.outcome).toBe("failed");
+    expect(stopped?.lastRun?.error).toMatch(/BASKETBALL_SYNC_ENABLED is not true/);
+    expect(stopped?.history).toMatchObject({ done: true, cursor: 2003 });
+    expect(stopped?.history?.seasons.map((s) => [s.season, s.outcome])).toEqual([[2003, "ok"]]);
+    expect(stopped?.leaseHeldUntil).toBeUndefined();
+    expect(calls.some((c) => c.includes("_2005.csv"))).toBe(false);
+    expect((await holderOf(t, "espnWnbaAthleteId", "9000101"))?.teamYears).toEqual([
+      { teamId: w.wrens, fromYear: 2003, toYear: 2003 },
+    ]);
+
+    vi.stubEnv("BASKETBALL_SYNC_ENABLED", "true");
+    const loadStartedAt = stopped!.history!.loadStartedAt;
+    await run(t, { fromSeason: stopped!.history!.cursor! + 1, toSeason: 2005, loadStartedAt });
+    const resumed = await record(t);
+    expect(resumed?.history).toMatchObject({ fromSeason: 2004, cursor: 2005, done: true, loadStartedAt });
+    expect(resumed?.history?.seasons.map((s) => [s.season, s.outcome])).toEqual([[2004, "ok"], [2005, "ok"]]);
+    expect((await holderOf(t, "espnWnbaAthleteId", "9000101"))?.teamYears).toEqual([
+      { teamId: w.wrens, fromYear: 2003, toYear: 2005 },
+    ]);
+  });
+
+  test("the sync flag cleared before a step runs ends the chain at once: no season file is read, no cursor, and a resume starts from the beginning", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const { calls } = installFiles(wnbaWorld());
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const started = await t.action(internal.basketballRosterHistory.start, { confirm: "BULK_LOAD", fromSeason: 2003, toSeason: 2004 });
+    expect(started.started).toBe(true);
+    const askedAtStart = calls.length;
+    vi.stubEnv("BASKETBALL_SYNC_ENABLED", "");
+    await settle(t);
+    expect(calls).toHaveLength(askedAtStart);
+    const stopped = await record(t);
+    expect(stopped?.lastRun?.outcome).toBe("failed");
+    expect(stopped?.history?.done).toBe(true);
+    expect(stopped?.history?.cursor).toBeUndefined();
+    expect(stopped?.history?.seasons).toEqual([]);
+    expect(stopped?.leaseHeldUntil).toBeUndefined();
+    expect(await holderOf(t, "espnWnbaAthleteId", "9000101")).toBeNull();
+
+    vi.stubEnv("BASKETBALL_SYNC_ENABLED", "true");
+    await run(t, { fromSeason: 2003, toSeason: 2004, loadStartedAt: stopped!.history!.loadStartedAt });
+    expect((await holderOf(t, "espnWnbaAthleteId", "9000101"))?.teamYears).toEqual([
+      { teamId: w.wrens, fromYear: 2003, toYear: 2004 },
+    ]);
   });
 
   test("a step resumed at a team offset walks only the teams from there", async () => {

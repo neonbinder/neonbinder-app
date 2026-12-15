@@ -295,6 +295,73 @@ describe("getWnbaGameRosterPairs", () => {
   });
 });
 
+describe("ids are read with the slot guards", () => {
+  const served = (body: string) => fakeFetch(() => csv(body));
+
+  test("a roster row with id 0 or a leading zero is skipped and counted; the rest of the file still reads", async () => {
+    const f = served(
+      [
+        "season,team_id,athlete_id,full_name,date_of_birth",
+        "2027,9000101,0,Zero Athlete,2000-01-01T07:00Z",
+        "2027,9000101,0012,Padded Athlete,2000-01-01T07:00Z",
+        "2027,0,9000001,Zero Team,2000-01-01T07:00Z",
+        "2027,09000101,9000002,Padded Team,2000-01-01T07:00Z",
+        "2027,9000101,9000003,Fine Athlete,2000-01-01T07:00Z",
+        "",
+      ].join("\n"),
+    );
+    const r = await getRoster("nba", 2027, opts(f));
+    if (!r.ok) throw new Error(r.error);
+    expect(r.data.rows.map((x) => [x.athleteId, x.teamId])).toEqual([["9000003", "9000101"]]);
+    expect(r.data.skipped).toBe(4);
+  });
+
+  test("a player_core row with id 0 or a leading zero is skipped; a college id keeps its own plain-digits rule", async () => {
+    const f = served(
+      [
+        "season,athlete_id,full_name,date_of_birth,college_id,draft_year",
+        "2027,0,Zero Athlete,2000-01-01T07:00Z,,",
+        "2027,0012,Padded Athlete,2000-01-01T07:00Z,,",
+        "2027,9000003,Fine Athlete,2000-01-01T07:00Z,0450,2020",
+        "",
+      ].join("\n"),
+    );
+    const r = await getPlayerCore("nba", 2027, opts(f));
+    if (!r.ok) throw new Error(r.error);
+    expect(r.data.rows.map((x) => [x.athleteId, x.collegeId])).toEqual([["9000003", "0450"]]);
+    expect(r.data.skipped).toBe(2);
+  });
+
+  test("a game_rosters row with id 0 or a leading zero is skipped and counted; the rest of the file still reads", async () => {
+    const f = served(
+      [
+        "season,team_id,athlete_id,athlete_display_name,did_not_play",
+        "2003,9000101,0,Zero Athlete,false",
+        "2003,0,9000001,Zero Team,false",
+        "2003,07,9000002,Padded Team,false",
+        "2003,9000101,9000003,Fine Athlete,false",
+        "",
+      ].join("\n"),
+    );
+    const r = await getWnbaGameRosterPairs(2003, opts(f));
+    if (!r.ok) throw new Error(r.error);
+    expect(r.data.rows.map((x) => [x.athleteId, x.teamId])).toEqual([["9000003", "9000101"]]);
+    expect(r.data.skipped).toBe(3);
+  });
+});
+
+describe("redirects: GitHub release downloads still follow theirs", () => {
+  test("an answer from another host is accepted for a release file", async () => {
+    const f = fakeFetch(() => {
+      const response = csv(fixture("nba_rosters_2027.csv"));
+      Object.defineProperty(response, "url", { value: "https://release-assets.example.invalid/file.csv" });
+      return response;
+    });
+    const r = await getRoster("nba", 2027, opts(f));
+    expect(r.ok).toBe(true);
+  });
+});
+
 describe("birthDateOf", () => {
   test.each([
     ["1998-09-02T07:00Z", "1998-09-02"],

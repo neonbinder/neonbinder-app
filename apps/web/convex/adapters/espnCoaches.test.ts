@@ -15,6 +15,7 @@ import {
   getTeamSeasonCoachIds,
   type EspnCoachOptions,
 } from "./espnCoaches";
+import { getLatestAssetYear, getResponse } from "./releaseFiles";
 
 const fixture = (name: string): string =>
   fs.readFileSync(path.join(__dirname, "..", "lib", "basketballSync", "__fixtures__", name), "utf8");
@@ -82,6 +83,82 @@ describe("URLs: fixed hosts, ids only", () => {
     expect((await getTeamSeasonCoachIds("nba", 15.5, "9", opts(f))).ok).toBe(false);
     expect((await getCoachDetail("nba", 2015, "425/../x", opts(f))).ok).toBe(false);
     expect(f.calls).toHaveLength(0);
+  });
+});
+
+describe("ids are read with the slot guards", () => {
+  test("a coach $ref with id 0 or a leading zero is skipped and counted; the rest of the list still reads", async () => {
+    const ref = (id: string) => ({
+      $ref: `http://sports.core.api.espn.com/v2/sports/basketball/leagues/wnba/seasons/2026/coaches/${id}?lang=en`,
+    });
+    const f = fakeFetch(() => json(JSON.stringify({ count: 4, items: [ref("0"), ref("0012"), ref("9100004"), ref("9100005")] })));
+    const r = await getTeamSeasonCoachIds("wnba", 2026, "9000103", opts(f));
+    expect(r).toEqual({ ok: true, data: { ids: ["9100004", "9100005"], skipped: 2 } });
+  });
+
+  test("a current coach with id 0 or a leading zero is skipped and counted", async () => {
+    const body = JSON.stringify({
+      coach: [
+        { id: "0", firstName: "Zero", lastName: "Coach" },
+        { id: "0042", firstName: "Padded", lastName: "Coach" },
+        { id: 9100002, firstName: "Fine", lastName: "Coach" },
+      ],
+    });
+    const r = await getCurrentCoaches("nba", "9000102", opts(fakeFetch(() => json(body))));
+    if (!r.ok) throw new Error(r.error);
+    expect(r.data.coaches.map((c) => c.id)).toEqual(["9100002"]);
+    expect(r.data.skipped).toBe(2);
+  });
+
+  test("a team or coach id of 0 or with a leading zero makes no call", async () => {
+    const f = serving("site-roster-coach.json");
+    expect((await getCurrentCoaches("nba", "0", opts(f))).ok).toBe(false);
+    expect((await getCurrentCoaches("nba", "07", opts(f))).ok).toBe(false);
+    expect((await getTeamSeasonCoachIds("nba", 2015, "0", opts(f))).ok).toBe(false);
+    expect((await getCoachDetail("nba", 2015, "0", opts(f))).ok).toBe(false);
+    expect((await getCoachDetail("nba", 2015, "0425", opts(f))).ok).toBe(false);
+    expect(f.calls).toHaveLength(0);
+  });
+});
+
+/** A response that says it was served from another host (what a followed redirect leaves in `url`). */
+const answeredFrom = (url: string, body: string, status = 200): Response => {
+  const response = json(body, status);
+  Object.defineProperty(response, "url", { value: url });
+  return response;
+};
+
+describe("redirects: an ESPN answer from another host is refused", () => {
+  const coachesUrl = ESPN_COACH_URLS.teamSeasonCoaches("nba", 2015, "9000101");
+
+  test("every ESPN read refuses an answer whose final URL is on another host, and says so", async () => {
+    const f = fakeFetch(() => answeredFrom("https://elsewhere.invalid/x", fixture("core-team-9000103-2026.json")));
+    const r = await getTeamSeasonCoachIds("nba", 2015, "9000101", opts(f));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toContain("redirected to another host");
+    expect((await getCurrentCoaches("nba", "9000101", opts(f))).ok).toBe(false);
+    expect((await getCoachDetail("nba", 2015, "9100001", opts(f))).ok).toBe(false);
+    expect((await getRegularSeasonWindow("nba", 2027, opts(f))).ok).toBe(false);
+  });
+
+  test("an answer from the other ESPN host is refused too: each request stays on the host it asked", async () => {
+    const f = fakeFetch(() => answeredFrom(ESPN_COACH_URLS.siteRoster("nba", "9000101"), fixture("core-team-9000103-2026.json")));
+    expect((await getTeamSeasonCoachIds("nba", 2015, "9000101", opts(f))).ok).toBe(false);
+  });
+
+  test("an answer from the asked host reads as before", async () => {
+    const f = fakeFetch(() => answeredFrom(coachesUrl, fixture("core-team-9000103-2026.json")));
+    expect((await getTeamSeasonCoachIds("nba", 2015, "9000101", opts(f))).ok).toBe(true);
+  });
+
+  test("the shared transport follows redirects unless asked not to: off by default, on for the ESPN reads", async () => {
+    const away = () => answeredFrom("https://objects.example.invalid/file", "a,b\n");
+    const url = "https://github.com/x/releases/download/t/file.csv";
+    expect((await getResponse("src", url, "label", "text/csv", 1000, opts(fakeFetch(away)))).ok).toBe(true);
+    expect((await getResponse("src", url, "label", "text/csv", 1000, opts(fakeFetch(away)), "GET", true)).ok).toBe(false);
+    // The latest-file HEAD checks (release downloads) also follow.
+    const head = fakeFetch(away);
+    expect(await getLatestAssetYear("src", [2027], () => url, () => "label", 1000, opts(head), "none")).toEqual({ ok: true, data: 2027 });
   });
 });
 

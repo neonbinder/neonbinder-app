@@ -165,6 +165,34 @@ describe("removeSyncLinks: NBA and WNBA links (NEO-834)", () => {
     expect(preview?.stints).toEqual([expect.objectContaining({ fromYear: 2025, toYear: 2025 })]);
   });
 
+  test("with no roster run on record the undo takes the current calendar year's stint and leaves a past one", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const now = new Date().getUTCFullYear();
+    const past = now - 3;
+    await t.run(async (ctx) => {
+      await ctx.db.patch(w.quill, {
+        teamYears: [
+          { teamId: w.nbaTeam, fromYear: past, toYear: past },
+          { teamId: w.nbaTeam, fromYear: now, toYear: now },
+        ],
+      });
+    });
+    await link(t, w.quill, "espnNbaAthleteId", "9000001");
+    // No basketballSyncState row at all.
+    expect(await t.run(async (ctx) => (await ctx.db.query("basketballSyncState").collect()).length)).toBe(0);
+    const preview = await t
+      .withIdentity(ADMIN)
+      .query(api.mlbSyncSuggestions.removeSyncLinksPreview, { playerId: w.quill });
+    expect(preview?.stints).toEqual([expect.objectContaining({ fromYear: now, toYear: now })]);
+    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.removeSyncLinks, {
+      playerId: w.quill,
+      expect: { birthDate: "1999-03-14", stints: [{ teamId: w.nbaTeam, fromYear: now, toYear: now }] },
+    });
+    expect(res).toEqual({ status: "removed", asked: true });
+    expect((await playerOf(t, w.quill))?.teamYears).toEqual([{ teamId: w.nbaTeam, fromYear: past, toYear: past }]);
+  });
+
   test("a player linked in both leagues loses both stints in one write and is asked both ways", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);

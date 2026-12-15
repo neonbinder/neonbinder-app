@@ -24,8 +24,10 @@
  *    regular season has started, so nobody gets a season he never coached).
  *  - A team ESPN lists no coach for is recorded in `skipped` and nothing is
  *    guessed. (ESPN has none for the WNBA before 2012, and holes elsewhere.)
- *  - A linked team no single NB era row covers for the stint year is not asked
- *    (it has nowhere to write); it is counted as `teamsWaiting`, not listed.
+ *  - A linked team two or more NB era rows cover for the stint year is not asked
+ *    (it has nowhere to write); it is counted as `teamsWaiting` and listed in
+ *    `skipped` with reason `ambiguous`. An id none of whose rows is active that
+ *    year (a club that folded, or began later) is not a linked team that year.
  *  - Seasons ascend, each as a plan phase then an apply phase over all its
  *    teams.
  *  - The night's safety thresholds are not applied (`override`), but the apply
@@ -360,6 +362,18 @@ export const start = internalAction({
 /** Thrown by `finish` for a real run that failed (the record is already written). */
 class CoachHistoryRunFailed extends Error {}
 
+/**
+ * The stop switch: a real run's writes refuse without `BASKETBALL_SYNC_ENABLED`,
+ * so a real run that finds it off ends as failed at once (a dry run writes
+ * nothing and is not stopped by it). Checked at the start of every step, before
+ * each team, and again before a season is closed or the cursor moves, so a
+ * season the flag cut short is never recorded as done: the cursor stays at the
+ * last season actually written and the run resumes from there.
+ */
+const SWITCHED_OFF = "BASKETBALL_SYNC_ENABLED is not true: the run was stopped. The cursor is at the last season written.";
+const switchedOff = (run: { dryRun: boolean }): string | undefined =>
+  !run.dryRun && !basketballFlagOn() ? SWITCHED_OFF : undefined;
+
 /** One link of the chain. Not for callers: `start` schedules it. */
 export const step = internalAction({
   args: { run: runValidator, pos: posValidator, state: v.any() },
@@ -382,6 +396,11 @@ export const step = internalAction({
         assertBulkLoadArmed("BULK_LOAD");
       } catch (e) {
         await finish(ctx, run, state, "failed", messageOf(e));
+        return null;
+      }
+      const off = switchedOff(run);
+      if (off) {
+        await finish(ctx, run, state, "failed", off);
         return null;
       }
     }
@@ -432,6 +451,14 @@ async function prepareSeason(
     if (n !== 0) prep[key] = (prep[key] ?? 0) + n;
   };
   bump("teamsWaiting", detected.length - present.length);
+  // An id two or more NB rows cover (football's "ambiguous") is listed as skipped, as football lists it.
+  for (const d of detected) {
+    if (d.state === "present") continue;
+    state.skippedTotal += 1;
+    if (state.skipped.length < SKIPPED_LISTED_MAX) {
+      state.skipped.push({ season, espnTeamId: d.code, coach: "", reason: d.state });
+    }
+  }
   const failures: string[] = [];
 
   const read = await mapLimit(present, MAX_IN_FLIGHT, async (team) => {
@@ -501,7 +528,7 @@ async function work(ctx: ActionCtx, run: CoachHistoryRun, pos: Pos, state: Coach
   const tally = makeTally(carry, true);
 
   let at = pos.offset;
-  while (at < eligible.length && !carry.halted && Date.now() - t0 < HISTORY_STEP_BUDGET_MS) {
+  while (at < eligible.length && !carry.halted && !switchedOff(run) && Date.now() - t0 < HISTORY_STEP_BUDGET_MS) {
     const team = eligible[at];
     try {
       await writeChunks(carry, tally, plan, team.entries, false, new Set<string>(), pass, (part) =>
@@ -522,6 +549,11 @@ async function work(ctx: ActionCtx, run: CoachHistoryRun, pos: Pos, state: Coach
     at += 1;
   }
 
+  const off = switchedOff(run);
+  if (off) {
+    await finish(ctx, run, state, "failed", off);
+    return;
+  }
   if (carry.halted) {
     pushHistoryFailure(state, `${pos.season}: ${carry.halted}`);
     await endSeason(ctx, run, pos.season, state, [carry.halted], true);

@@ -34,6 +34,7 @@
  */
 
 import { cleanseExternalName } from "../../lib/entities/cleanse-name";
+import { isEspnLeagueId, isEspnTeamId } from "../lib/sourceSlots";
 import { birthDateOf, type BasketballLeague } from "./sportsdataverse";
 import {
   getResponse,
@@ -57,9 +58,11 @@ export const MAX_BYTES = {
   core: 256 * 1024,
 } as const;
 
-/** ESPN ids (coach, team) are plain digits. */
-const ESPN_ID = /^\d{1,12}$/;
-/** The coach id at the end of a coach `$ref`, before an optional query. */
+/**
+ * The coach id at the end of a coach `$ref`, before an optional query. Any digits
+ * are captured; `isEspnLeagueId` (the slot guard) then decides, so a "0" or a
+ * leading-zero id is skipped and counted like any other unusable entry.
+ */
 const COACH_REF_ID = /\/coaches\/(\d{1,12})(?:\?[^#]*)?$/;
 
 export const ESPN_COACH_URLS = {
@@ -93,7 +96,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 /** An id as a digit string, whether ESPN wrote it as a string or a number. */
 function idOf(value: unknown): string | undefined {
   const text = typeof value === "number" && Number.isSafeInteger(value) ? String(value) : value;
-  return typeof text === "string" && ESPN_ID.test(text) ? text : undefined;
+  return isEspnLeagueId(text) ? text : undefined;
 }
 
 function cleanName(value: unknown): string | undefined {
@@ -114,7 +117,8 @@ async function getJson(
   maxBytes: number,
   opts: EspnCoachOptions,
 ): Promise<EspnCoachResult<unknown>> {
-  const got = await getResponse(SOURCE, url, label, "application/json", FETCH_TIMEOUT_MS, opts);
+  // Both ESPN hosts answer in place: an answer from another host is refused.
+  const got = await getResponse(SOURCE, url, label, "application/json", FETCH_TIMEOUT_MS, opts, "GET", true);
   if (!got.ok) return got;
   const parts: string[] = [];
   let read: "done" | "over" | "stopped";
@@ -142,8 +146,9 @@ async function getJson(
 function checkId(
   value: string,
   what: string,
+  guard: (x: unknown) => boolean,
 ): { ok: false; error: string } | null {
-  return ESPN_ID.test(value) ? null : { ok: false, error: `${SOURCE} ${what} is not an id` };
+  return guard(value) ? null : { ok: false, error: `${SOURCE} ${what} is not an id` };
 }
 
 function checkLabel(label: number): { ok: false; error: string } | null {
@@ -166,7 +171,7 @@ export async function getCurrentCoaches(
   teamId: string,
   opts: EspnCoachOptions = {},
 ): Promise<EspnCoachResult<{ coaches: EspnCurrentCoach[]; skipped: number }>> {
-  const badId = checkId(teamId, "team id");
+  const badId = checkId(teamId, "team id", isEspnTeamId);
   if (badId) return badId;
   const label = `${league} team ${teamId} roster`;
   const res = await getJson(ESPN_COACH_URLS.siteRoster(league, teamId), label, MAX_BYTES.siteRoster, opts);
@@ -268,7 +273,7 @@ export async function getTeamSeasonCoachIds(
   teamId: string,
   opts: EspnCoachOptions = {},
 ): Promise<EspnCoachResult<{ ids: string[]; skipped: number }>> {
-  const bad = checkLabel(label) ?? checkId(teamId, "team id");
+  const bad = checkLabel(label) ?? checkId(teamId, "team id", isEspnTeamId);
   if (bad) return bad;
   const what = `${league} ${label} team ${teamId} coaches`;
   const res = await getJson(ESPN_COACH_URLS.teamSeasonCoaches(league, label, teamId), what, MAX_BYTES.core, opts);
@@ -282,7 +287,7 @@ export async function getTeamSeasonCoachIds(
   for (const item of items) {
     const ref = isRecord(item) ? item.$ref : undefined;
     const id = typeof ref === "string" ? COACH_REF_ID.exec(ref)?.[1] : undefined;
-    if (!id) {
+    if (!isEspnLeagueId(id)) {
       skipped += 1;
       continue;
     }
@@ -301,7 +306,7 @@ export async function getCoachDetail(
   coachId: string,
   opts: EspnCoachOptions = {},
 ): Promise<EspnCoachResult<EspnCoachDetail>> {
-  const bad = checkLabel(label) ?? checkId(coachId, "coach id");
+  const bad = checkLabel(label) ?? checkId(coachId, "coach id", isEspnLeagueId);
   if (bad) return bad;
   const what = `${league} ${label} coach ${coachId}`;
   const res = await getJson(ESPN_COACH_URLS.coach(league, label, coachId), what, MAX_BYTES.core, opts);

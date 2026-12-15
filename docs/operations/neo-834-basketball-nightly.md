@@ -49,7 +49,12 @@ reach NB; headshots, heights and the like are dropped at the adapter.
   or two era rows the year cannot pick between, **waits**: nothing of it is
   written, nobody is created for it, and the id is listed in
   `lastRun.detail.failures` as `Waiting: no single NB team holds ESPN NBA team
-  id(s) ... for the season`. The night never creates a team.
+  id(s) ... for the season`. The night never creates a team. The coach pass asks
+  only about teams NB has linked, and `teamsWaiting` there means an id two or
+  more NB era rows cover for the year (ambiguous): an id none of whose rows is
+  active that year (a club that folded years ago, or began later) is left out
+  and counted nowhere. On the roster passes `teamsWaiting` means an ambiguous or
+  an unlinked team (an id no NB team holds).
 - **Head coaches only inside the regular season.** ESPN's team page names
   today's coach, which outside a season can be a coach hired for the next one.
   The night reads the label's regular-season dates (season type 2) and runs a
@@ -267,9 +272,12 @@ season has started (`regular season starts <date>` otherwise, with the
 `toSeason` to use instead). On 2026-12-14 that is 2026 for both leagues.
 
 In the record, per season: `teamsRead`, `coachTeamSeasons` and `counts`
-(`teamsWaiting` is the linked teams whose NB era rows do not cover the season: not
-asked, only counted). `history.skipped` lists each team ESPN lists **no coach**
-for that season (`reason: "no coach"`): nothing is guessed for it. A failed team
+(`teamsWaiting` is the linked ids two or more NB era rows cover for the season,
+which the run cannot pick between: not asked, counted, and listed in
+`history.skipped` with `reason: "ambiguous"`; an id none of whose rows is active
+that season is not a linked team that year and is neither counted nor listed).
+`history.skipped` also lists each team ESPN lists **no coach** for that season
+(`reason: "no coach"`): nothing is guessed for it. A failed team
 or coach read fails that team only; the season ends `partial`, the others are
 written, and a rerun of the season reads it again.
 
@@ -291,8 +299,35 @@ npx convex run basketballCoachHistory:start \
 ```
 
 A rerun of a finished season writes nothing, so a resume never doubles a stint.
-To stop a run, remove `BASKETBALL_SYNC_ENABLED` (each apply write asserts it);
-nothing already written is undone.
+
+**Stopping a history run.** Remove either flag:
+
+```bash
+npx convex env remove BASKETBALL_SYNC_ENABLED
+# or
+npx convex env remove ALLOW_BULK_LOAD
+```
+
+A real run checks both at the start of every step, before each team, and again
+before it closes a season, so it ends at the next step (not instantly: a step
+works for a few minutes). It ends `failed`, releases the lease, and leaves
+`history.cursor` at the last season actually written. A season the flag cut short
+is never recorded as done and never moves the cursor, so a resume starts at
+`cursor + 1` and writes it again (a rerun writes nothing twice). Nothing already
+written is undone. To resume, set the flag back and start with `fromSeason: cursor
++ 1`, the same `toSeason` and the first run's `loadStartedAt`, as above. A dry run
+writes nothing and is not stopped by either flag.
+
+**When the runs are done, remove `ALLOW_BULK_LOAD`** from the deployment
+(`npx convex env remove ALLOW_BULK_LOAD`). The history runs are the only reason
+it is set for this work, and while it is set a bulk-load action needs only the
+`"confirm"` word.
+
+**A dry run overwrites the record.** The record is one row per pass, and a dry
+run writes its own `cursor`, `loadStartedAt` and `lastRun` over the last real
+run's. Before a dry run of a pass that a real run has started, read
+`readHistory` and note `history.cursor` and `history.loadStartedAt`; a resume
+needs both. (A dry run's record has `dryRun: true`.)
 
 ### 8.4 Size and time (estimates, not measured)
 
@@ -304,3 +339,39 @@ nothing already written is undone.
   (about 500): about 2,200 ESPN calls, four at a time; roughly 15 to 30 minutes.
 - WNBA coaches, 2012 to the current season: 15 seasons, about 180 list calls and
   about 40 detail calls; a few minutes.
+
+### 8.5 After the runs: rerun once the questions are answered
+
+A person who is held back by an open question is skipped for that season, and
+approving a question writes only the one season it was raised for. So once the
+operators have answered the history's questions, rerun to fill the seasons that
+were skipped:
+
+- **ESPN coach questions.** A coach whose name an NB player carries is a question
+  in every season he is listed; while it is open that coach is skipped, and
+  approving it gives the coach the manager stint for the one season it was
+  raised in. After the questions are answered, rerun **both** coach histories
+  (NBA from 1946, WNBA from 2012) over the full range. The coaches are now linked
+  or created, so the rerun adds every other season, and a season already written
+  writes nothing.
+- **WNBA roster-history ties.** A player two or more NB players answer to is a
+  question and is held back the same way. After those are answered, rerun the
+  WNBA roster history over the full range (2003 to the season before the newest
+  label).
+
+Start each rerun as a new run (leave `loadStartedAt` out), not as a resume.
+
+## 9. Calendar check: the NBA file around July 1
+
+The newest NBA roster label is the season, and the file is rewritten by its
+publisher until the next label appears. Around July 1 free agents sign with new
+teams, and the file still carrying the finished season's label can start listing
+them on their new teams. A night then writes the finished season's stint
+(`{S, S}`, for the label minus one) on a team that player never played for that
+season. Check it by hand around July 1, and again when the next label's file
+appears: read `nbaRosters.lastRun` (`season` and `sourceSeason` say which label
+the night read) and look at the new stints the night added in the days after
+July 1 for a player whose team differs from last season's. If next season's
+signings are being written under the finished season's label, remove
+`BASKETBALL_SYNC_ENABLED` until the next label's file appears (nothing written is
+undone; this runbook has no automatic guard).

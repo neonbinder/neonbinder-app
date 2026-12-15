@@ -50,12 +50,13 @@ const emptyWorld = (): World => ({
   coaches: {},
 });
 
-function installEspn(world: World) {
+function installEspn(world: World, onRequest?: (pathname: string) => void) {
   const calls: string[] = [];
   const fake = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     const method = init?.method ?? "GET";
     calls.push(`${method} ${url.pathname}`);
+    onRequest?.(url.pathname);
     const json = (body: unknown) =>
       new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
 
@@ -395,7 +396,7 @@ describe("basketballCoachHistory: a run", () => {
     expect(herons).toEqual([]);
   });
 
-  test("a team no single NB era row holds for the season is not asked, and is counted as waiting", async () => {
+  test("a club none of whose rows is active that season is not a linked team that year: not asked, not waiting, not listed", async () => {
     const t = convexTest(schema, modules);
     await seedWorld(t);
     const world = nbaWorld();
@@ -406,9 +407,45 @@ describe("basketballCoachHistory: a run", () => {
     await run(t, { league: "nba", fromSeason: 2013, toSeason: 2013 });
     expect(calls.some((c) => c.includes("/teams/9000104/"))).toBe(false);
     expect(await holderOf(t, "espnNbaCoachId", "9100003")).toBeNull();
-    const season = (await record(t, "nba"))?.history?.seasons[0];
-    expect(season?.counts.teamsWaiting).toBe(1);
+    const r = await record(t, "nba");
+    const season = r?.history?.seasons[0];
+    expect(season?.counts.teamsWaiting ?? 0).toBe(0);
     expect(season?.teamsRead).toBe(2);
+    expect(r?.history?.skipped.map((s) => s.espnTeamId)).toEqual(["9000102"]);
+  });
+
+  test("an id two NB rows cover that season still waits: not asked, counted as waiting, listed as skipped", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run(async (ctx) => {
+      for (const [name, yearsActive] of [
+        ["Ridge Twins A", { from: 2005 }],
+        ["Ridge Twins B", { from: 2010 }],
+      ] as const) {
+        await ctx.db.insert("teams", {
+          name,
+          nameNormalized: normalizeTeamName(name),
+          sportId: w.sportId,
+          externalIds: { espnNbaTeamId: "9000105" },
+          yearsActive,
+          lastUpdated: 1_700_000_000_000,
+        });
+      }
+    });
+    const world = nbaWorld();
+    world.lists["nba:2014:9000105"] = ["9100003"];
+    world.coaches["9100003"] = { first: "Dara", last: "Quillfeather" };
+    const { calls } = installEspn(world);
+    await run(t, { league: "nba", fromSeason: 2013, toSeason: 2013 });
+    expect(calls.some((c) => c.includes("/teams/9000105/"))).toBe(false);
+    expect(await holderOf(t, "espnNbaCoachId", "9100003")).toBeNull();
+    const r = await record(t, "nba");
+    expect(r?.history?.seasons[0].counts.teamsWaiting).toBe(1);
+    expect(r?.history?.skipped).toEqual([
+      { season: 2013, espnTeamId: "9000105", coach: "", reason: "ambiguous" },
+      { season: 2013, espnTeamId: "9000102", coach: "", reason: "no coach" },
+    ]);
+    expect(r?.history?.skippedTotal).toBe(2);
   });
 
   test("a coach named like an existing player is asked about, never linked by name", async () => {
@@ -491,6 +528,74 @@ describe("basketballCoachHistory: a run", () => {
       (await ctx.db.query("playerSourceIds").collect()).filter((r) => r.slot === "espnNbaCoachId"),
     );
     expect(coaches).toHaveLength(3);
+  });
+
+  test("the sync flag cleared in the middle of a season stops the run: that season does not close, the cursor stays, and a resume writes the missed seasons", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const world = nbaWorld();
+    world.lists["nba:2016:9000101"] = ["9100001"];
+    // The flag goes off when season 2014 (label 2015) is first asked about.
+    let cut = false;
+    const { calls } = installEspn(world, (path) => {
+      if (!cut && path.includes("/seasons/2015/")) {
+        cut = true;
+        vi.stubEnv("BASKETBALL_SYNC_ENABLED", "");
+      }
+    });
+    await run(t, { league: "nba", fromSeason: 2013, toSeason: 2015 });
+    const stopped = await record(t, "nba");
+    expect(stopped?.lastRun?.outcome).toBe("failed");
+    expect(stopped?.lastRun?.error).toMatch(/BASKETBALL_SYNC_ENABLED is not true/);
+    expect(stopped?.history).toMatchObject({ done: true, cursor: 2013 });
+    expect(stopped?.history?.seasons.map((s) => [s.season, s.outcome])).toEqual([[2013, "ok"]]);
+    expect(stopped?.leaseHeldUntil).toBeUndefined();
+    // Nothing of the cut-short season was written, and no season after it was asked about.
+    expect(calls.some((c) => c.includes("/seasons/2016/"))).toBe(false);
+    expect(await holderOf(t, "espnNbaCoachId", "9100002")).toBeNull();
+    expect((await holderOf(t, "espnNbaCoachId", "9100001"))?.teamYears).toEqual([
+      { teamId: w.foxes, fromYear: 2013, toYear: 2013, role: "manager" },
+    ]);
+
+    vi.stubEnv("BASKETBALL_SYNC_ENABLED", "true");
+    const loadStartedAt = stopped!.history!.loadStartedAt;
+    await run(t, { league: "nba", fromSeason: stopped!.history!.cursor! + 1, toSeason: 2015, loadStartedAt });
+    const resumed = await record(t, "nba");
+    expect(resumed?.history).toMatchObject({ fromSeason: 2014, cursor: 2015, done: true, loadStartedAt });
+    expect(resumed?.history?.seasons.map((s) => [s.season, s.outcome])).toEqual([[2014, "ok"], [2015, "ok"]]);
+    expect((await holderOf(t, "espnNbaCoachId", "9100001"))?.teamYears).toEqual([
+      { teamId: w.foxes, fromYear: 2013, toYear: 2015, role: "manager" },
+    ]);
+    expect((await holderOf(t, "espnNbaCoachId", "9100002"))?.teamYears).toEqual([
+      { teamId: w.herons, fromYear: 2014, toYear: 2014, role: "manager" },
+    ]);
+  });
+
+  test("the sync flag cleared before a step runs ends the chain at once: no fetch, no cursor, and a resume starts from the beginning", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const { calls } = installEspn(nbaWorld());
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const started = await t.action(internal.basketballCoachHistory.start, { confirm: "BULK_LOAD", league: "nba", fromSeason: 2013, toSeason: 2014 });
+    expect(started.started).toBe(true);
+    const askedAtStart = calls.length;
+    vi.stubEnv("BASKETBALL_SYNC_ENABLED", "");
+    await settle(t);
+    expect(calls).toHaveLength(askedAtStart);
+    const stopped = await record(t, "nba");
+    expect(stopped?.lastRun?.outcome).toBe("failed");
+    expect(stopped?.history?.done).toBe(true);
+    expect(stopped?.history?.cursor).toBeUndefined();
+    expect(stopped?.history?.seasons).toEqual([]);
+    expect(stopped?.leaseHeldUntil).toBeUndefined();
+    expect(await holderOf(t, "espnNbaCoachId", "9100001")).toBeNull();
+
+    vi.stubEnv("BASKETBALL_SYNC_ENABLED", "true");
+    await run(t, { league: "nba", fromSeason: 2013, toSeason: 2014, loadStartedAt: stopped!.history!.loadStartedAt });
+    expect((await holderOf(t, "espnNbaCoachId", "9100001"))?.teamYears).toEqual([
+      { teamId: w.foxes, fromYear: 2013, toYear: 2014, role: "manager" },
+    ]);
+    expect((await record(t, "nba"))?.history).toMatchObject({ cursor: 2014, done: true });
   });
 
   test("a step resumed at a team offset walks only the teams from there", async () => {

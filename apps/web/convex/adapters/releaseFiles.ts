@@ -53,10 +53,27 @@ const failure = (source: string, label: string, detail: string): { ok: false; er
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** True when the answer's final URL is on another host than the asked one. */
+function leftTheHost(asked: string, response: Response): boolean {
+  if (!response.url) return false;
+  try {
+    return new URL(response.url).host !== new URL(asked).host;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * One request (GET unless told otherwise) with a timeout and a single retry on
  * 429 / 5xx. Never throws. A refusal carries its HTTP status, for the one
  * caller that reads a 404 as an answer (the latest-file check).
+ *
+ * `sameHostOnly` (default off: GitHub's release downloads redirect to their
+ * storage host and must be followed) refuses an answer whose final URL is on a
+ * different host than the one asked. The Convex runtime's docs do not say that
+ * `fetch`'s `redirect` option is supported, so the answer's own `response.url`
+ * is checked instead; a response with no URL (a test double) counts as the
+ * same host. The body of a refused answer is cancelled unread.
  */
 export async function getResponse(
   source: string,
@@ -66,6 +83,7 @@ export async function getResponse(
   defaultTimeoutMs: number,
   opts: ReleaseOptions,
   method: "GET" | "HEAD" = "GET",
+  sameHostOnly = false,
 ): Promise<{ ok: true; response: Response } | { ok: false; error: string; status?: number }> {
   const doFetch = opts.fetch ?? fetch;
   const timeoutMs = opts.timeoutMs ?? defaultTimeoutMs;
@@ -84,6 +102,10 @@ export async function getResponse(
       });
     } catch (error) {
       return failure(source, label, message(error));
+    }
+    if (sameHostOnly && leftTheHost(url, response)) {
+      await response.body?.cancel().catch(() => undefined);
+      return failure(source, label, "the request was redirected to another host");
     }
     if (!response.ok) {
       if (attempt === 0 && retryable(response.status)) {
