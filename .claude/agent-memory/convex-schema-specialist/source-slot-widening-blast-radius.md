@@ -28,6 +28,15 @@ widening:
   with the slot. The client pin (`lib/mlbamClientPin.ts`) takes slot names, never
   a bare source word that is also client copy.
 
+**Team slots (`teams.externalIds.*`), NEO-827 review:** also `teams.ts`
+`teamDocValidator` (strict returns, runtime-only failure), the `testing.ts` links
+fixture, and `bulkLoad.rowTeamCareer`, whose two-way ternary silently treats any
+third slot as nflverse (typecheck does not catch it). A source that keys a code
+per name-era while NB keeps one row per name: hold ONE value (the latest code),
+because Convex cannot index array members; the driver maps old codes privately
+and sends held codes as career values. A source "world" for the NEO-701 team test
+cannot be a league level that other leagues share (`international`).
+
 **Why:** a "C1 schema only" unit that owns just `schema.ts`/`sourceSlots.ts`
 cannot hand back a green typecheck without touching `bulkLoad.ts`.
 **How to apply:** when planning a slot/source widening, give the schema unit the

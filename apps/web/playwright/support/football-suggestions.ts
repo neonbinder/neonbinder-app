@@ -1,6 +1,7 @@
 /**
  * NEO-771: plant one nflverse (football sync) suggestion (NEO-772: or, with
- * `syncSource: "cfbd"`, the college nightly's) on a player the spec
+ * `syncSource: "cfbd"`, the college nightly's; NEO-827: with `syncSource:
+ * "npb"`, the npb.jp nightly's, a baseball source on the same hop) on a player the spec
  * made through the UI, the football twin of `seedMlbSuggestion`
  * (`support/mlb-suggestions.ts`), so Player Management has an nflverse
  * question to review without fetching nflverse.
@@ -54,6 +55,34 @@ export function syntheticCfbdId(token: string): number {
   return 9_000_000 + (h % 1_000_000);
 }
 
+/** FNV-1a of `token`, the mint every synthetic id here shares. */
+function fnv1a(token: string): number {
+  let h = 0x811c9dc5;
+  for (const ch of token) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h;
+}
+
+/**
+ * NEO-827: a synthetic npb.jp player id, eight digits starting "99" (the only
+ * range the seeds accept), for `token`: mint it from `env.ATTEMPT_TOKEN` plus a
+ * suffix per id.
+ */
+export function syntheticNpbPlayerId(token: string): string {
+  return `99${String(fnv1a(token) % 1_000_000).padStart(6, "0")}`;
+}
+
+/**
+ * NEO-827: a synthetic npb.jp team code, seven digits starting "99" (the only
+ * range the seeds accept), for `token`: mint it from `env.ATTEMPT_TOKEN` plus a
+ * suffix per code.
+ */
+export function syntheticNpbTeamCode(token: string): string {
+  return `99${String(fnv1a(token) % 100_000).padStart(5, "0")}`;
+}
+
 /** `api.testing.seedMyTestFootballSuggestion`'s arguments (convex/testing.ts). */
 export type FootballSuggestionSeed = {
   kind: "playerName" | "playerBirthDate" | "playerIdentity" | "managerPlayingOverlap";
@@ -75,8 +104,10 @@ export type FootballSuggestionSeed = {
   source?: "manager";
   /** A coach question: the first and last week he led the team (nflverse only; a CFBD row has none). */
   weeks?: { first: number; last: number };
-  /** NEO-772: the college nightly's row instead of nflverse's (absent = nflverse). */
-  syncSource?: "cfbd";
+  /** NEO-772: the college nightly's row instead of nflverse's (absent = nflverse); NEO-827: "npb", the npb.jp nightly's. */
+  syncSource?: "cfbd" | "npb";
+  /** `syncSource: "npb"`, `playerIdentity`: eight digits starting "99" (`syntheticNpbPlayerId`); no weeks, no coach. */
+  npbPlayerId?: string;
   /** `syncSource: "cfbd"`, `playerIdentity`, a roster person: decimal text, 9000000 or more (`syntheticCfbdId`). */
   cfbdAthleteId?: string;
   /** `syncSource: "cfbd"`, `playerIdentity`, a head coach: decimal text, 9000000 or more; pair with `source: "manager"`. */
@@ -161,9 +192,15 @@ export type FootballLinksSeed = {
     cfbdAthleteId?: string;
     /** NEO-772: CFBD head-coach id, decimal text, 9000000 or more. */
     cfbdCoachId?: string;
+    /** NEO-827: npb.jp player id, eight digits starting "99" (`syntheticNpbPlayerId`). */
+    npbPlayerId?: string;
   };
-  /** A team by exact full name, given an nflverse team code starting "ZZ" and/or (NEO-772) a CFBD team id of 9000000 or more. */
-  team?: { name: string; nflverseTeam?: string; cfbdTeamId?: number };
+  /**
+   * A team by exact full name, given an nflverse team code starting "ZZ" and/or (NEO-772) a CFBD
+   * team id of 9000000 or more and/or (NEO-827) an npb.jp team code, seven digits starting "99"
+   * (`syntheticNpbTeamCode`).
+   */
+  team?: { name: string; nflverseTeam?: string; cfbdTeamId?: number; npbTeamCode?: string };
 };
 
 const LINKS_STATUS = /^\[testing-seed-football-links\] /;

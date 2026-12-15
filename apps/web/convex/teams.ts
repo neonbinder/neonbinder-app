@@ -166,6 +166,8 @@ const teamDocValidator = v.object({
     nflverseTeam: v.optional(v.string()),
     // NEO-772: CFBD's team id; linkage only.
     cfbdTeamId: v.optional(v.number()),
+    // NEO-827: npb.jp's team code; linkage only.
+    npbTeamCode: v.optional(v.string()),
   })),
   lastUpdated: v.number(),
 });
