@@ -1155,7 +1155,7 @@ describe("RealAddCardsTab listing gate (NEO-370, NEO-452, NEO-844)", () => {
     expect(document.activeElement).toBe(first);
     expect(screen.getByRole("button", { name: "Set the common price for 1988 Topps Base to 25¢" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Set the common price for 1988 Topps Base to 99¢" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Set a common price for 1988 Topps Base" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Other common price for 1988 Topps Base" })).toBeTruthy();
     // Nothing opened and no Min price route: the Min price is only an optional price of its own.
     expect(noMinPrice()).toBeNull();
     expect(screen.queryByRole("button", { name: "Set a Min price" })).toBeNull();

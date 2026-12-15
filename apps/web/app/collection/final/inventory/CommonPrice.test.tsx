@@ -74,7 +74,7 @@ describe("the common price line", () => {
   it("says when there is none yet, and sets one with Enter", async () => {
     const { setCommonPrice, messages } = setup({});
     expect(screen.getByText("No common price yet")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Set a common price for Base" }));
+    fireEvent.click(screen.getByRole("button", { name: "Other common price for Base" }));
     const field = screen.getByRole("textbox", { name: "Common price" });
     fireEvent.change(field, { target: { value: "0.25" } });
     fireEvent.keyDown(field, { key: "Enter" });
@@ -82,12 +82,12 @@ describe("the common price line", () => {
     expect(setCommonPrice).toHaveBeenCalledWith("base1", 0.25);
     expect(messages).toEqual(["Common price for Base is $0.25"]);
     expect(screen.queryByRole("textbox", { name: "Common price" })).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Set a common price for Base" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Other common price for Base" }));
   });
 
   it("keeps the three quick prices and Other together on one row, so a phone never wraps Other alone (NEO-844)", () => {
     setup({});
-    const row = screen.getByRole("button", { name: "Set a common price for Base" }).parentElement!;
+    const row = screen.getByRole("button", { name: "Other common price for Base" }).parentElement!;
     expect(within(row).getAllByRole("button")).toHaveLength(4);
     expect(within(row).getByRole("button", { name: "Set the common price for Base to 18¢" })).toBeTruthy();
     expect(within(row).getByRole("button", { name: "Set the common price for Base to 25¢" })).toBeTruthy();
@@ -110,7 +110,7 @@ describe("the common price line", () => {
     expect(note.parentElement!.contains(choices)).toBe(true);
     expect(note.contains(choices)).toBe(false);
     expect(choices.closest("div.flex-wrap")).not.toBe(note.parentElement);
-    expect(screen.getByRole("button", { name: "Set a common price for Base" }).textContent).toBe("Other");
+    expect(screen.getByRole("button", { name: "Other common price for Base" }).textContent).toBe("Other");
     expect(within(choices).getAllByRole("button").map((b) => b.textContent)).toEqual(["18¢", "25¢", "99¢"]);
   });
 
@@ -178,7 +178,7 @@ describe("the common price line", () => {
 
   it("refuses what is not a price without writing, and Escape cancels", async () => {
     const { setCommonPrice } = setup({});
-    fireEvent.click(screen.getByRole("button", { name: "Set a common price for Base" }));
+    fireEvent.click(screen.getByRole("button", { name: "Other common price for Base" }));
     const field = screen.getByRole("textbox", { name: "Common price" });
     fireEvent.change(field, { target: { value: "cheap" } });
     fireEvent.keyDown(field, { key: "Enter" });
@@ -203,14 +203,14 @@ describe("the quick price choices on the line (NEO-844)", () => {
     const { setCommonPrice, messages } = setup({});
     const group = screen.getByRole("group", { name: "Quick common prices for Base" });
     expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual(["18¢", "25¢", "99¢"]);
-    expect(screen.getByRole("button", { name: "Set a common price for Base" }).textContent).toBe("Other");
+    expect(screen.getByRole("button", { name: "Other common price for Base" }).textContent).toBe("Other");
     fireEvent.click(pick("18¢"));
     await flush();
     expect(setCommonPrice).toHaveBeenCalledTimes(1);
     expect(setCommonPrice).toHaveBeenCalledWith("base1", 0.18);
     expect(messages).toEqual(["Common price for Base is $0.18"]);
     // Focus returns to the line's one button once the choices are done.
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Set a common price for Base" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Other common price for Base" }));
   });
 
   it("99¢ writes 0.99", async () => {
@@ -228,9 +228,9 @@ describe("the quick price choices on the line (NEO-844)", () => {
     fireEvent.click(pick("99¢"));
     await flush();
     expect(setCommonPrice).toHaveBeenCalledTimes(1);
-    for (const cents of ["18¢", "25¢", "99¢"]) expect((pick(cents) as HTMLButtonElement).disabled).toBe(true);
+    for (const cents of ["18¢", "25¢", "99¢"]) expect(pick(cents).getAttribute("aria-disabled")).toBe("true");
     await act(async () => finish({ undo: async () => {} }));
-    expect((pick("18¢") as HTMLButtonElement).disabled).toBe(false);
+    expect(pick("18¢").getAttribute("aria-disabled")).toBeNull();
   });
 
   it("with a price set the line shows no choices; Change opens the field with the three beside it", async () => {
@@ -259,16 +259,115 @@ describe("the quick price choices on the line (NEO-844)", () => {
 
   it("Other still opens the typed field, which saves with Enter and cancels with Escape", async () => {
     const { setCommonPrice } = setup({});
-    fireEvent.click(screen.getByRole("button", { name: "Set a common price for Base" }));
+    fireEvent.click(screen.getByRole("button", { name: "Other common price for Base" }));
     const field = screen.getByRole("textbox", { name: "Common price" });
     fireEvent.keyDown(field, { key: "Escape" });
     expect(screen.queryByRole("textbox", { name: "Common price" })).toBeNull();
     expect(setCommonPrice).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Set a common price for Base" }));
+    fireEvent.click(screen.getByRole("button", { name: "Other common price for Base" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Common price" }), { target: { value: "0.40" } });
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Common price" }), { key: "Enter" });
     await flush();
     expect(setCommonPrice).toHaveBeenCalledWith("base1", 0.4);
+  });
+});
+
+describe("keeping the keyboard (NEO-844)", () => {
+  it("Other names itself by its visible word: Other common price for <title>", () => {
+    setup({});
+    const other = screen.getByRole("button", { name: "Other common price for Base" });
+    expect(other.textContent).toBe("Other");
+    expect(screen.queryByRole("button", { name: "Set a common price for Base" })).toBeNull();
+  });
+
+  it("a pick that fails leaves the keyboard on the pressed choice, held while it saved and free after", async () => {
+    let fail: (e: Error) => void = () => {};
+    const { messages } = setup({}, () => new Promise((_, reject) => (fail = reject)));
+    const choice = pick("25¢");
+    act(() => choice.focus());
+    fireEvent.click(choice);
+    await flush();
+    // Held by aria-disabled: still a button the keyboard is on, never a disabled one that drops focus.
+    expect(choice.getAttribute("aria-disabled")).toBe("true");
+    expect((choice as HTMLButtonElement).disabled).toBe(false);
+    expect(document.activeElement).toBe(choice);
+    await act(async () => fail(new Error("offline")));
+    expect(messages.length).toBe(1);
+    expect(choice.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(choice);
+  });
+
+  it("Save price that fails keeps the keyboard on Save price", async () => {
+    let fail: (e: Error) => void = () => {};
+    setup({ base1: 0.25 }, () => new Promise((_, reject) => (fail = reject)));
+    fireEvent.click(screen.getByRole("button", { name: "Change the common price for Base" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Common price" }), { target: { value: "0.40" } });
+    const save = screen.getByRole("button", { name: "Save price" });
+    act(() => save.focus());
+    fireEvent.click(save);
+    fireEvent.click(save);
+    await flush();
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(save);
+    await act(async () => fail(new Error("offline")));
+    expect(save.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(save);
+    expect(screen.getByRole("textbox", { name: "Common price" })).toBeTruthy();
+  });
+
+  it("Escape cancels the edit from a quick price, Save price and Cancel, and goes no further", () => {
+    const outer = vi.fn();
+    setup({ base1: 0.25 }, undefined, (price) => <div onKeyDown={outer}>{price}</div>);
+    for (const target of [() => pick("99¢"), () => screen.getByRole("button", { name: "Save price" }), () => screen.getByRole("button", { name: "Cancel" })]) {
+      fireEvent.click(screen.getByRole("button", { name: "Change the common price for Base" }));
+      expect(screen.getByRole("textbox", { name: "Common price" })).toBeTruthy();
+      fireEvent.keyDown(target(), { key: "Escape" });
+      expect(screen.queryByRole("textbox", { name: "Common price" })).toBeNull();
+    }
+    // From the field too, as before.
+    fireEvent.click(screen.getByRole("button", { name: "Change the common price for Base" }));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Common price" }), { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Common price" })).toBeNull();
+    expect(outer).not.toHaveBeenCalled();
+  });
+
+  it("an Escape with the line closed is nobody's to take", () => {
+    const outer = vi.fn();
+    setup({ base1: 0.25 }, undefined, (price) => <div onKeyDown={outer}>{price}</div>);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Change the common price for Base" }), { key: "Escape" });
+    expect(outer).toHaveBeenCalledTimes(1);
+  });
+
+  it("the choices are read with the words that ask for them: the note's, or the id a caller names", () => {
+    setup({}, undefined, (price) => (
+      <ListingGateNote id="why" line="Price tag first! Base has no common price yet.">
+        {price}
+      </ListingGateNote>
+    ));
+    expect(screen.getByRole("group", { name: "Quick common prices for Base" }).getAttribute("aria-describedby")).toBe("why");
+    cleanup();
+    setup({}, undefined, (price) => <div>{price}</div>);
+    expect(screen.getByRole("group", { name: "Quick common prices for Base" }).hasAttribute("aria-describedby")).toBe(false);
+    cleanup();
+    render(
+      <Theme>
+        <CommonPriceChoices title="Base" price={null} onPick={() => {}} describedBy="sentence" />
+      </Theme>,
+    );
+    expect(screen.getByRole("group", { name: "Quick common prices for Base" }).getAttribute("aria-describedby")).toBe("sentence");
+  });
+});
+
+describe("a held note is a named group", () => {
+  it("is Price tag first by default, and a caller's own name when it asks for another", () => {
+    render(
+      <Theme>
+        <ListingGateNote id="a" line="Price tag first! Base has no common price yet." />
+        <ListingGateNote id="b" line="Condition first! Pick one." label="Condition first" />
+      </Theme>,
+    );
+    expect(screen.getByRole("group", { name: "Price tag first" }).textContent).toContain("Base has no common price yet");
+    expect(screen.getByRole("group", { name: "Condition first" })).toBeTruthy();
   });
 });
 

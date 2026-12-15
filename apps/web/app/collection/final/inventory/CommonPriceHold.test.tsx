@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
 import { useRef, useState } from "react";
+import CommonPrice from "./CommonPrice";
 import CommonPriceHold from "./CommonPriceHold";
 import { PageApiContext, type PageApi } from "../pageApi";
 import { CollectionStoreContext, type CollectionActions, type CollectionData, type CollectionStoreValue } from "../data/store";
@@ -21,7 +22,7 @@ const TITLE = "2024 Topps Chrome Base";
 let release: () => void = () => {};
 const submitted = vi.fn();
 
-function Harness({ inForm = true }: { inForm?: boolean }) {
+function Harness({ inForm = true, line = false }: { inForm?: boolean; line?: boolean }) {
   const [price, setPrice] = useState<number | null>(null);
   const holdRef = useRef<HTMLDivElement>(null);
   const pageApi: PageApi = {
@@ -50,7 +51,11 @@ function Harness({ inForm = true }: { inForm?: boolean }) {
   const body = (
     <>
       <button type="button">Elsewhere</button>
-      {price === null && <CommonPriceHold variantId="base1" title={TITLE} holdRef={holdRef} />}
+      {line ? (
+        <CommonPrice variantId="base1" title={TITLE} />
+      ) : (
+        price === null && <CommonPriceHold variantId="base1" title={TITLE} holdRef={holdRef} />
+      )}
       <button type="submit">Add to inventory</button>
     </>
   );
@@ -98,7 +103,7 @@ describe("CommonPriceHold focus", () => {
 
   it("a typed amount: Enter in the field sets it, and focus returns to the submit button", async () => {
     render(<Harness />);
-    const other = screen.getByRole("button", { name: `Set a common price for ${TITLE}` });
+    const other = screen.getByRole("button", { name: `Other common price for ${TITLE}` });
     fireEvent.click(other);
     const field = screen.getByRole("textbox", { name: "Common price" });
     act(() => field.focus());
@@ -142,5 +147,26 @@ describe("CommonPriceHold focus", () => {
       await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
     });
     expect(document.activeElement).toBe(document.body);
+  });
+
+  it("on the checklist's own line, where the price stays, a quick pick lands the keyboard on Change", async () => {
+    render(<Harness line />);
+    const choice = screen.getByRole("button", { name: `Set the common price for ${TITLE} to 25¢` });
+    act(() => choice.focus());
+    fireEvent.click(choice);
+    await landed();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: `Change the common price for ${TITLE}` })),
+    );
+    expect(submitted).not.toHaveBeenCalled();
+  });
+
+  it("the note is a named group that holds the choices, and the choices are read with its words", () => {
+    render(<Harness />);
+    const note = screen.getByRole("group", { name: "Price tag first" });
+    const choices = screen.getByRole("group", { name: `Quick common prices for ${TITLE}` });
+    expect(note.contains(choices)).toBe(true);
+    const words = document.getElementById(choices.getAttribute("aria-describedby") ?? "");
+    expect(words?.textContent).toBe(`Price tag first! ${TITLE} has no common price yet. Set one to put it in a box.`);
   });
 });

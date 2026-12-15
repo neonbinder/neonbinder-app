@@ -1245,6 +1245,15 @@ describe("the row at a glance (NEO-844)", () => {
       ]);
     });
 
+    it("each chip is a target of at least 24px from sm up, and 44px on a phone (WCAG 2.5.8)", () => {
+      setup([{ card: ELLY, copies: [line({ id: "a", graded: SLAB })] }]);
+      const [chip] = chipsOf();
+      expect(chip.className).toContain("min-h-6");
+      expect(chip.className).toContain("min-w-6");
+      expect(chip.className).toContain("max-sm:min-h-11");
+      expect(chip.className).toContain("max-sm:min-w-11");
+    });
+
     it("a card with no graded copy has none, and an emptied graded line draws none", () => {
       setup([{ card: ELLY, copies: [line(), line({ id: "gone", graded: SLAB, quantity: 0 })] }]);
       expect(chipsOf()).toHaveLength(0);

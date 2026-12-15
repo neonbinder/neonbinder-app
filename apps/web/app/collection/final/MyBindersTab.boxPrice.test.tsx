@@ -103,10 +103,19 @@ describe("a box add held for want of a common price (NEO-844)", () => {
     expect(screen.getByText(/^Price tag first! .* has no common price yet\. Set one to put it in a box\.$/)).toBeTruthy();
     expect(statusSays(/^Set a common price for .* first\.$/)).toBe(true);
     expect(statusSays(/^Added /)).toBe(false);
+    // The note is a named group, and the choices are read with its words.
+    const note = screen.getByRole("group", { name: "Price tag first" });
+    expect(note.contains(group)).toBe(true);
+    const reason = document.getElementById(group.getAttribute("aria-describedby") ?? "");
+    expect(reason?.textContent).toMatch(/^Price tag first! .* has no common price yet/);
+    // A 320 x 256 screen scrolls the tray inside itself instead of losing the controls under it.
+    const scroller = group.closest(".overflow-y-auto");
+    expect(scroller?.className).toContain("max-h-[60dvh]");
+    expect(scroller?.closest("section")?.getAttribute("aria-label")).toBe("Card hunt");
     // The three quick prices and Other, the keyboard on the first, and what was typed stays.
     const picks = within(group).getAllByRole("button");
     expect(picks.map((b) => b.textContent)).toEqual(["18¢", "25¢", "99¢"]);
-    expect(screen.getByRole("button", { name: /^Set a common price for / }).textContent).toBe("Other");
+    expect(screen.getByRole("button", { name: /^Other common price for / }).textContent).toBe("Other");
     await waitFor(() => expect(document.activeElement).toBe(picks[0]));
     expect(hunt().value).toBe(query(card));
 

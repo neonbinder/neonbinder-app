@@ -254,6 +254,23 @@ describe("the inventory's checklist", () => {
     expect(screen.getByRole("button", { name: `Add one ${name} to Unsorted` })).toBeTruthy();
   });
 
+  it("a change of the Show filter is announced through the count line, with no visible text added", async () => {
+    renderChecklist();
+    const b = qty()[1];
+    fireEvent.change(b, { target: { value: "1" } });
+    fireEvent.blur(b);
+    await flush();
+    const show = screen.getByRole("radiogroup", { name: "Show" });
+    const count = () => screen.getAllByRole("status").find((s) => /\d+ (of \d+ )?cards/.test(s.textContent ?? ""))!;
+    expect(count().textContent).not.toMatch(/ of /);
+    fireEvent.click(within(show).getByRole("radio", { name: "In stock" }));
+    expect(count().textContent).toMatch(/^1 of \d+ cards/);
+    // The same region, so a reader hears the new number, and it is the line that was already on screen.
+    expect(count().className).not.toContain("sr-only");
+    fireEvent.click(within(show).getByRole("radio", { name: "All" }));
+    expect(count().textContent).not.toMatch(/ of /);
+  });
+
   it("says what an empty chip means, instead of an empty list", () => {
     renderChecklist();
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Show" })).getByRole("radio", { name: "In stock" }));

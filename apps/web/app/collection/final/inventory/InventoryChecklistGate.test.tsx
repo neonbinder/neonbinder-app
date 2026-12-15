@@ -187,7 +187,7 @@ describe("the inventory checklist's listing gate (NEO-370)", () => {
     expect(range().readOnly).toBe(true);
     expect(describedBy(range())).toContain(note.id);
     // The fix sits right above: the common price.
-    expect(screen.getByRole("button", { name: "Set a common price for 1988 Topps Base" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Other common price for 1988 Topps Base" })).toBeTruthy();
   });
 
   it("a held raise writes nothing, typed or with +, says why, and puts the number back; a range adds nothing", async () => {
@@ -283,7 +283,7 @@ describe("the inventory checklist's listing gate (NEO-370)", () => {
         }
         expect(range().readOnly).toBe(true);
         expect(describedBy(range())).toContain(note.id);
-        expect(screen.getByRole("button", { name: "Set a common price for 1988 Topps Base" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Other common price for 1988 Topps Base" })).toBeTruthy();
         cleanup();
       }
     });

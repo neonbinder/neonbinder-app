@@ -5,7 +5,7 @@ import { FOCUS, QUIET_BUTTON } from "../../prototypes/p1/ui";
 import { isCommonPriceInUseRefusal, useCollectionActions, useCommonPrices, writeErrorMessage } from "../data/store";
 import type { VariantId } from "../data/types";
 import { startWrite, usePageApi } from "../pageApi";
-import { useInGateNote } from "./listing/ListingGate";
+import { useGateNoteId } from "./listing/ListingGate";
 
 /** Blank is `null` (clear); anything else must be a dollar amount of zero or more, to the cent. */
 export function parsePrice(text: string): number | null | "invalid" {
@@ -35,15 +35,26 @@ export function CommonPriceChoices({
   price,
   onPick,
   disabled = false,
+  describedBy,
 }: {
   /** What the price is for; names each button ("Set the common price for <title> to 18¢"). */
   title: string;
   price: number | null | undefined;
   onPick: (dollars: number) => void;
   disabled?: boolean;
+  /** The id of the words that say why the price is asked for (a held note); read with the first choice. */
+  describedBy?: string;
 }) {
+  // Inside a held note the note's own words are the reason, with no caller to pass them.
+  const noteId = useGateNoteId();
+  const reason = describedBy ?? noteId ?? undefined;
   return (
-    <div role="group" aria-label={`Quick common prices for ${title}`} className="flex flex-wrap gap-1.5">
+    <div
+      role="group"
+      aria-label={`Quick common prices for ${title}`}
+      aria-describedby={reason}
+      className="flex flex-wrap gap-1.5"
+    >
       {QUICK_PRICES.map((dollars) => {
         const on = price === dollars;
         return (
@@ -52,10 +63,13 @@ export function CommonPriceChoices({
             type="button"
             variant="secondary"
             outline={!on}
-            disabled={disabled}
+            // aria-disabled, not disabled: the pressed choice keeps the keyboard while it saves, and after a refusal.
+            aria-disabled={disabled || undefined}
             aria-pressed={on}
             aria-label={`Set the common price for ${title} to ${centsLabel(dollars)}`}
-            onClick={() => onPick(dollars)}
+            onClick={() => {
+              if (!disabled) onPick(dollars);
+            }}
             className={`${FOCUS} tabular-nums max-sm:min-h-11 max-sm:min-w-11`}
           >
             {centsLabel(dollars)}
@@ -83,11 +97,21 @@ export function CommonPriceChoices({
  * pick included, goes through the status line with Undo, and only one is in
  * flight at a time.
  */
-export default function CommonPrice({ variantId, title }: { variantId: VariantId; title: string }) {
+export default function CommonPrice({
+  variantId,
+  title,
+  describedBy,
+}: {
+  variantId: VariantId;
+  title: string;
+  /** The id of the words that say why the price is asked for, when they sit beside the line and not around it. */
+  describedBy?: string;
+}) {
   const api = usePageApi();
   const writes = useCollectionActions();
   // Inside a yellow note the sentence above says it is missing: only the choices show here.
-  const inNote = useInGateNote();
+  const noteId = useGateNoteId();
+  const inNote = noteId !== null;
   const prices = useCommonPrices([variantId]);
   const price = prices === undefined ? undefined : (prices[variantId] ?? null);
   const [editing, setEditing] = useState(false);
@@ -151,7 +175,7 @@ export default function CommonPrice({ variantId, title }: { variantId: VariantId
             // Said under the field, not on the status line; the price is unchanged.
             ticket.refusedElsewhere();
             setRefusal(writeErrorMessage(failure));
-            // The Save button is disabled while the write ran, so focus may have left: back to the field.
+            // The refusal is about the amount typed: the keyboard goes back to the field, whatever it was on.
             requestAnimationFrame(() => inputRef.current?.focus());
           } else {
             ticket.refused(writeErrorMessage(failure));
@@ -176,11 +200,6 @@ export default function CommonPrice({ variantId, title }: { variantId: VariantId
       e.preventDefault();
       save();
     }
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-    }
   };
 
   if (price === undefined) return <p className="h-5 text-sm text-ink-3">Common price…</p>;
@@ -192,7 +211,7 @@ export default function CommonPrice({ variantId, title }: { variantId: VariantId
         type="button"
         onClick={open}
         className={`${QUIET_BUTTON} max-sm:min-h-11`}
-        aria-label={typeof price === "number" ? `Change the common price for ${title}` : `Set a common price for ${title}`}
+        aria-label={typeof price === "number" ? `Change the common price for ${title}` : `Other common price for ${title}`}
       >
         {typeof price === "number" ? "Change" : "Other"}
       </button>
@@ -211,7 +230,7 @@ export default function CommonPrice({ variantId, title }: { variantId: VariantId
             {!inNote && <span>No common price yet</span>}
             {/* One row of its own below sm: the three prices and Other stay together under the words. */}
             <div className="flex items-center gap-1.5 max-sm:basis-full">
-              <CommonPriceChoices title={title} price={price} onPick={commit} disabled={saving} />
+              <CommonPriceChoices title={title} price={price} onPick={commit} disabled={saving} describedBy={describedBy} />
               {changeButton}
             </div>
           </>
@@ -221,7 +240,16 @@ export default function CommonPrice({ variantId, title }: { variantId: VariantId
   }
 
   return (
-    <div className="flex flex-wrap items-end gap-2">
+    <div
+      className="flex flex-wrap items-end gap-2"
+      onKeyDown={(e) => {
+        // Escape cancels from anywhere in the edit (the field, a quick price, Save, Cancel), and only the edit.
+        if (e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }}
+    >
       <div className="w-40">
         <Input
           ref={inputRef}
@@ -242,8 +270,16 @@ export default function CommonPrice({ variantId, title }: { variantId: VariantId
           aria-describedby={error ? errorId : refusal !== null ? refusalId : helpId}
         />
       </div>
-      <CommonPriceChoices title={title} price={price} onPick={commit} disabled={saving} />
-      <NeonButton type="button" variant="primary" onClick={save} disabled={saving} className={`${FOCUS} max-sm:min-h-11`}>
+      <CommonPriceChoices title={title} price={price} onPick={commit} disabled={saving} describedBy={describedBy} />
+      <NeonButton
+        type="button"
+        variant="primary"
+        onClick={() => {
+          if (!saving) save();
+        }}
+        aria-disabled={saving || undefined}
+        className={`${FOCUS} max-sm:min-h-11`}
+      >
         Save price
       </NeonButton>
       <NeonButton type="button" variant="negative" outline onClick={close} className={`${FOCUS} max-sm:min-h-11`}>

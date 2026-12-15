@@ -58,7 +58,7 @@ import {
 import { setLabel, variantLabel } from "../data/labels";
 import type { CopyPhotos } from "../data/types";
 import CommonPrice from "../inventory/CommonPrice";
-import { intakeGateLine, ListingGateNote, SyncStatusLink, useIntakeRunLock } from "../inventory/listing/ListingGate";
+import { gateNoteLabel, intakeGateLine, ListingGateNote, SyncStatusLink, useIntakeRunLock } from "../inventory/listing/ListingGate";
 import { usePageApi } from "../pageApi";
 import {
   EMPTY_LANES,
@@ -1107,7 +1107,7 @@ function AddCardsScreen({
       {/* In the bar, right above the panel: on a phone it would fall below a tall panel otherwise. */}
       {lock.locked && (
         <div ref={noteRef} className="w-full">
-          <ListingGateNote id={gateNoteId} line={gateLine}>
+          <ListingGateNote id={gateNoteId} line={gateLine} label={gateNoteLabel(lock)}>
             {/* A box takes a card only with its checklist's common price: set it right here. */}
             {lock.needsPrice && targetVariantId && <CommonPrice variantId={targetVariantId} title={targetTitle ?? "this set"} />}
             {lock.needsCondition && (

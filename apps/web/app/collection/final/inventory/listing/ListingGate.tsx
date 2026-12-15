@@ -133,8 +133,13 @@ export function useIntakeRunLock(input: {
 
 /** The note's lead: what is missing, as a shout. */
 function lead(missing: Pick<ListingReadiness, "needsPrice" | "needsCondition">): string {
-  if (missing.needsPrice && missing.needsCondition) return "Price and condition first!";
-  return missing.needsPrice ? "Price tag first!" : "Condition first!";
+  return `${gateNoteLabel(missing)}!`;
+}
+
+/** The note's name as a group, the lead without its shout ("Price tag first"). */
+export function gateNoteLabel(missing: Pick<ListingReadiness, "needsPrice" | "needsCondition">): string {
+  if (missing.needsPrice && missing.needsCondition) return "Price and condition first";
+  return missing.needsPrice ? "Price tag first" : "Condition first";
 }
 
 /** Where a collector sets their default condition. */
@@ -213,9 +218,14 @@ export function intakeGateLine(
   return `${lead(missing)} ${homeName} sells on your marketplaces. Pick one in Defaults ${then}`;
 }
 
-/** True inside a `ListingGateNote`: the note's own words already say what is missing, so its fix need not. */
-const InGateNote = createContext(false);
-export const useInGateNote = () => useContext(InGateNote);
+/** The id of the enclosing `ListingGateNote`'s words, or null outside one. */
+const InGateNote = createContext<string | null>(null);
+/**
+ * The enclosing `ListingGateNote`'s id, or null outside one. Inside, the note's
+ * own words already say what is missing, so its fix need not; and the fix points
+ * at them with `aria-describedby`, so the reason is read with the control.
+ */
+export const useGateNoteId = () => useContext(InGateNote);
 
 /**
  * The held add's reason, near the control it concerns (that control points
@@ -224,15 +234,26 @@ export const useInGateNote = () => useContext(InGateNote);
  * (the common price choices, a button that opens the field), on a row of its
  * own beneath.
  */
-export function ListingGateNote({ id, line, children }: { id: string; line: ReactNode; children?: ReactNode }) {
+export function ListingGateNote({
+  id,
+  line,
+  children,
+  label = "Price tag first",
+}: {
+  id: string;
+  line: ReactNode;
+  children?: ReactNode;
+  /** The note as a named group: two notes (or a note and a checklist) never carry identically named buttons unnamed. */
+  label?: string;
+}) {
   return (
-    <div className="rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 text-sm text-notice-warn-ink">
+    <div role="group" aria-label={label} className="rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 text-sm text-notice-warn-ink">
       <p id={id} className="m-0 flex min-w-0 items-start gap-2">
         <TagIcon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
         <span className="min-w-0">{line}</span>
       </p>
       {Children.toArray(children).length > 0 && (
-        <InGateNote.Provider value>
+        <InGateNote.Provider value={id}>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">{children}</div>
         </InGateNote.Provider>
       )}

@@ -158,6 +158,10 @@ describe("AddCardsChecklist", () => {
       const region = screen.getByRole("region", { name: `Checklist, ${TITLE}` });
       // The standalone line, with its label and the choices.
       expect(within(region).getByText("No common price yet")).toBeTruthy();
+      // Named for the set, not for the region heading: the same words as the Inventory tab.
+      expect(within(region).getByRole("button", { name: `Other common price for ${TITLE}` })).toBeTruthy();
+      expect(within(region).getByRole("group", { name: `Quick common prices for ${TITLE}` })).toBeTruthy();
+      expect(within(region).queryByRole("button", { name: /common price for Checklist, / })).toBeNull();
       expect(within(region).getByRole("button", { name: `Set the common price for ${TITLE} to 25¢` })).toBeTruthy();
       // No visible note: the words are for a screen reader only, and the held controls point at them.
       const note = within(region).getByText(NOTE);

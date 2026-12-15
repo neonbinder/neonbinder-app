@@ -568,7 +568,7 @@ export default function QuantityRow({
                   onKeyDown={onControlKey}
                   onClick={stop(() => onOpen(copy.id, "copy"))}
                   aria-label={`${grade}, open details for this copy of ${name}`}
-                  className={`inline-flex items-center rounded-sm max-sm:min-h-11 max-sm:min-w-11 max-sm:justify-center ${FOCUS}`}
+                  className={`inline-flex items-center justify-center rounded-sm min-h-6 min-w-6 max-sm:min-h-11 max-sm:min-w-11 ${FOCUS}`}
                 >
                   <span aria-hidden="true" className={`${GRADE_CHIP} hover:brightness-110`}>
                     {grade}

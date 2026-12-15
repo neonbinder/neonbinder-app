@@ -7,7 +7,7 @@ import type { ChecklistProps } from "../Checklist";
 import ChipGroup from "../ChipGroup";
 import CommonPrice from "./CommonPrice";
 import SyncButton from "./listing/SyncButton";
-import { checklistGateLine, ChecklistGateText, ListingGateNote, NO_COMMON_PRICE_LINE, useListingLock } from "./listing/ListingGate";
+import { checklistGateLine, ChecklistGateText, gateNoteLabel, ListingGateNote, NO_COMMON_PRICE_LINE, useListingLock } from "./listing/ListingGate";
 import { checklistCount, isComplete, totalKnown } from "../catalog/format";
 import { copiesByCard, fold } from "../catalog/home";
 import { SkeletonBars, SkeletonPips } from "../catalog/Skeleton";
@@ -234,7 +234,7 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
         ) : (
           <SkeletonBars rows={1} className="w-48" />
         )}
-        <CommonPrice variantId={variantId} title={priceTitle ?? title} />
+        <CommonPrice variantId={variantId} title={priceTitle ?? title} describedBy={showNote ? gateNoteId : undefined} />
         {showNote &&
           box &&
           (noteInHost ? (
@@ -245,6 +245,7 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
           ) : (
             <ListingGateNote
               id={gateNoteId}
+              label={lock.locked ? gateNoteLabel(lock) : undefined}
               line={lock.locked ? <ChecklistGateText homeName={box.name} missing={lock} /> : NO_COMMON_PRICE_LINE}
             />
           ))}
