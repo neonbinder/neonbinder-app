@@ -396,6 +396,38 @@ describe("setsToBuild: the cap", () => {
   });
 });
 
+describe("setsToBuild: past the bounded read width (NEO-845)", () => {
+  test("more than 16 sets across two brands list exactly the unlinked and no-Base ones, newest first", async () => {
+    const t = makeT();
+    const { year, brand: topps } = await world(t);
+    const panini = await row(t, "manufacturer", "Panini", year);
+    const COUNT = 21;
+    // Kinds cycle: 0 Base-linked (not listed), 1 Base-unlinked, 2 no Base.
+    const listed: { setId: Id<"selectorOptions">; label: string }[] = [];
+    for (let i = 0; i < COUNT; i++) {
+      const [brand, brandName] = i % 2 === 0 ? [topps, "Topps"] : [panini, "Panini"];
+      const kind = i % 3;
+      const name = `Set ${i}`;
+      const { setId } =
+        kind === 0
+          ? await seedSet(t, brand, name, { cards: [{ number: "1", bsc: "ref-1" }] })
+          : kind === 1
+            ? await seedSet(t, brand, name, { cards: [{ number: "1" }] })
+            : await seedSet(t, brand, name, { cards: null });
+      if (kind !== 0) listed.push({ setId, label: `${THIS_YEAR} ${brandName} ${name}` });
+    }
+
+    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    expect(out.sets).toEqual(
+      listed.reverse().map(({ setId, label }) => ({ setId, label, sportLabel: "Baseball" })),
+    );
+    expect(out.sets).toHaveLength(14);
+    expect(out.total).toBe(14);
+    expect(out.capped).toBe(false);
+    expect(out.truncated).toBe(false);
+  });
+});
+
 describe("setsToBuild: access", () => {
   test.each([
     ["no identity", undefined, /Not authenticated/],
