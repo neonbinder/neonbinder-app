@@ -55,7 +55,7 @@ import {
 } from "./adapters/espnCoaches";
 import { getLatestRosterLabel, sourceLabel, stintYear } from "./adapters/sportsdataverse";
 import { basketballSyncIo } from "./basketballSync";
-import { basketballFlagOn, basketballPassRow, BASKETBALL_LEASE_PASS } from "./basketballSyncWrites";
+import { basketballFlagOn, basketballPassRow, BASKETBALL_LEASE_PASS, isBasketballSyncOffRefusal } from "./basketballSyncWrites";
 import { assertBulkLoadArmed } from "./bulkLoad";
 import { freshNightCarry, makeTally, writeChunks, type NightCarry } from "./footballSync";
 import { LEAGUE_FACTS, type BasketballLeague } from "./lib/basketballSync/leagues";
@@ -409,6 +409,11 @@ export const step = internalAction({
       await work(ctx, run, pos, state);
     } catch (e) {
       if (e instanceof CoachHistoryRunFailed) throw e;
+      // An apply refused because the flag went off after this action started: stop, never a team failure.
+      if (isBasketballSyncOffRefusal(e)) {
+        await finish(ctx, run, state, "failed", SWITCHED_OFF);
+        return null;
+      }
       pushHistoryFailure(state, `${pos.season}: ${messageOf(e)}`);
       await endSeason(ctx, run, pos.season, state, [messageOf(e)]);
     }
@@ -544,6 +549,8 @@ async function work(ctx: ActionCtx, run: CoachHistoryRun, pos: Pos, state: Coach
         }),
       );
     } catch (e) {
+      // The mutation read the flag fresh and it is off: the step's catch stops the run.
+      if (isBasketballSyncOffRefusal(e)) throw e;
       carry.failures.push({ pass, message: messageOf(e) });
     }
     at += 1;
@@ -580,6 +587,11 @@ async function endSeason(
   failures: string[],
   stop = false,
 ): Promise<void> {
+  // A refused apply never closes a season: the cursor stays at the last season written.
+  if (!run.dryRun && failures.some((m) => isBasketballSyncOffRefusal(m))) {
+    await finish(ctx, run, state, "failed", SWITCHED_OFF);
+    return;
+  }
   const current = state.current;
   const pass = LEAGUE_FACTS[run.league].coachPass;
   const counts: Record<string, number> = current ? { ...current.carry.counts[pass] } : {};

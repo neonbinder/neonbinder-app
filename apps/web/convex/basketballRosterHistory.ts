@@ -52,6 +52,7 @@ import { basketballSyncIo } from "./basketballSync";
 import {
   basketballFlagOn,
   basketballPassRow,
+  isBasketballSyncOffRefusal,
   BASKETBALL_DETECT_CHUNK,
   BASKETBALL_LEASE_PASS,
 } from "./basketballSyncWrites";
@@ -371,6 +372,11 @@ export const step = internalAction({
       await work(ctx, run, pos, state);
     } catch (e) {
       if (e instanceof RosterHistoryRunFailed) throw e;
+      // An apply refused because the flag went off after this action started: stop, never a team failure.
+      if (isBasketballSyncOffRefusal(e)) {
+        await finish(ctx, run, state, "failed", SWITCHED_OFF);
+        return null;
+      }
       pushHistoryFailure(state, `${pos.season}: ${messageOf(e)}`);
       await endSeason(ctx, run, pos.season, state, [messageOf(e)]);
     }
@@ -555,6 +561,8 @@ async function doUnit(
         }),
       );
     } catch (e) {
+      // The mutation read the flag fresh and it is off: the step's catch stops the run.
+      if (isBasketballSyncOffRefusal(e)) throw e;
       carry.failures.push({ pass, message: messageOf(e) });
     }
   };
@@ -586,6 +594,11 @@ async function endSeason(
   failures: string[],
   stop = false,
 ): Promise<void> {
+  // A refused apply never closes a season: the cursor stays at the last season written.
+  if (!run.dryRun && failures.some((m) => isBasketballSyncOffRefusal(m))) {
+    await finish(ctx, run, state, "failed", SWITCHED_OFF);
+    return;
+  }
   const current = state.current;
   const counts: Record<string, number> = current ? { ...current.counts } : {};
   const outcome: Outcome = failures.length === 0 ? "ok" : stop ? "failed" : "partial";

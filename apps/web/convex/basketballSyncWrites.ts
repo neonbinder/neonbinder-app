@@ -91,6 +91,15 @@ const LEAGUE_TEAM_READ_LIMIT = 1000;
 
 export const basketballFlagOn = (): boolean => process.env.BASKETBALL_SYNC_ENABLED === "true";
 
+/** What an apply mutation throws when the flag is off (a mutation reads the env fresh; an action keeps the one it started with). */
+export const BASKETBALL_SYNC_OFF_MESSAGE = "The basketball sync is off (BASKETBALL_SYNC_ENABLED is not true).";
+
+/** True when a caught error is that refusal, whether it arrives as the ConvexError itself or wrapped in an Error's message. */
+export const isBasketballSyncOffRefusal = (e: unknown): boolean => {
+  const text = e instanceof ConvexError ? (typeof e.data === "string" ? e.data : "") : e instanceof Error ? e.message : String(e);
+  return text.includes(BASKETBALL_SYNC_OFF_MESSAGE);
+};
+
 const leagueValidator = v.union(v.literal("nba"), v.literal("wnba"));
 
 // ---------------------------------------------------------------------------
@@ -103,7 +112,7 @@ async function planOrApply(
   run: (write: boolean) => Promise<FootballChunkResult>,
 ): Promise<FootballChunkResult> {
   if (!plan && !basketballFlagOn()) {
-    throw new ConvexError("The basketball sync is off (BASKETBALL_SYNC_ENABLED is not true).");
+    throw new ConvexError(BASKETBALL_SYNC_OFF_MESSAGE);
   }
   const out = await run(!plan);
   // The key football's `callChunk` unwraps, so `writeChunks` is shared as it is.

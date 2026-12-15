@@ -477,7 +477,6 @@ describe("testing: the basketball seeds", () => {
       const identity = { ...base, kind: "playerIdentity" } as const;
       const cases = [
         [{ syncSource: "hoopr", espnNbaAthleteId: "8999999" }, /9000000 or higher/],
-        [{ syncSource: "hoopr", espnNbaAthleteId: "8999999" }, /9000000 or higher/],
         [{ syncSource: "wehoop", espnWnbaAthleteId: "09000001" }, /9000000 or higher/],
         [{ syncSource: "espnBasketball", espnNbaCoachId: "132052" }, /9000000 or higher/],
         [{ syncSource: "hoopr", espnWnbaAthleteId: "9000001" }, /hoopr row takes espnNbaAthleteId only/],

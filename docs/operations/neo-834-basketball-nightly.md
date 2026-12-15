@@ -308,14 +308,18 @@ npx convex env remove BASKETBALL_SYNC_ENABLED
 npx convex env remove ALLOW_BULK_LOAD
 ```
 
-A real run checks both at the start of every step, before each team, and again
-before it closes a season, so it ends at the next step (not instantly: a step
-works for a few minutes). It ends `failed`, releases the lease, and leaves
-`history.cursor` at the last season actually written. A season the flag cut short
-is never recorded as done and never moves the cursor, so a resume starts at
-`cursor + 1` and writes it again (a rerun writes nothing twice). Nothing already
-written is undone. To resume, set the flag back and start with `fromSeason: cursor
-+ 1`, the same `toSeason` and the first run's `loadStartedAt`, as above. A dry run
+`ALLOW_BULK_LOAD` is checked only at the start of a step, so removing it ends the
+run at the next step (not instantly: a step works for a few minutes).
+`BASKETBALL_SYNC_ENABLED` stops it sooner: it is checked at the start of every step,
+before each team, before a season is closed, and a write the apply refuses because
+it is off ends the run the same way. Either way the run ends `failed`, releases the
+lease, and leaves `history.cursor` at the last season actually written. A season the
+flag cut short is never recorded as done and never moves the cursor, so a resume
+starts at `cursor + 1` and writes it again (a rerun writes nothing twice). A run
+stopped in its first season has no cursor: restart from that run's `fromSeason`.
+Nothing already written is undone. To resume, set the flag back and start with
+`fromSeason: cursor + 1`, the same `toSeason` and the first run's `loadStartedAt`,
+as above. A dry run
 writes nothing and is not stopped by either flag.
 
 **When the runs are done, remove `ALLOW_BULK_LOAD`** from the deployment

@@ -25,6 +25,15 @@ const modules = (
   }
 ).glob("./**/*.*s");
 
+// The action keeps the env it started with while each mutation reads it fresh: `actionFlag`
+// is what the history action sees (undefined = the real env), so a test can leave it ON while
+// the apply mutations, which read process.env themselves, find it off.
+const flagView = vi.hoisted(() => ({ actionFlag: undefined as boolean | undefined }));
+vi.mock("./basketballSyncWrites", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./basketballSyncWrites")>();
+  return { ...real, basketballFlagOn: () => flagView.actionFlag ?? real.basketballFlagOn() };
+});
+
 type T = ReturnType<typeof convexTest>;
 
 /** 2026-12-14: the WNBA's newest roster label is 2026, so the history ends at 2025. */
@@ -94,6 +103,7 @@ beforeEach(() => {
   basketballSyncIo.now = () => NOW;
 });
 afterEach(() => {
+  flagView.actionFlag = undefined;
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   basketballSyncIo.now = () => Date.now();
@@ -487,6 +497,45 @@ describe("basketballRosterHistory: a run", () => {
       { teamId: w.wrens, fromYear: 2003, toYear: 2003 },
     ]);
 
+    vi.stubEnv("BASKETBALL_SYNC_ENABLED", "true");
+    const loadStartedAt = stopped!.history!.loadStartedAt;
+    await run(t, { fromSeason: stopped!.history!.cursor! + 1, toSeason: 2005, loadStartedAt });
+    const resumed = await record(t);
+    expect(resumed?.history).toMatchObject({ fromSeason: 2004, cursor: 2005, done: true, loadStartedAt });
+    expect(resumed?.history?.seasons.map((s) => [s.season, s.outcome])).toEqual([[2004, "ok"], [2005, "ok"]]);
+    expect((await holderOf(t, "espnWnbaAthleteId", "9000101"))?.teamYears).toEqual([
+      { teamId: w.wrens, fromYear: 2003, toYear: 2005 },
+    ]);
+  });
+
+  test("an apply refused because the flag went off after the action read it stops the run: that season is not recorded, the cursor stays, the lease is released, and a resume writes every team once", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const world = wnbaWorld();
+    world.games[2005] = [{ team: "9000101", id: "9000101", name: "Juniper Kestrelby" }];
+    world.core[2005] = [{ id: "9000101", name: "Juniper Kestrelby", dob: "1980-06-12T07:00Z" }];
+    // The action still sees the flag ON; only the mutations read it as off once season 2004's files are read.
+    flagView.actionFlag = true;
+    let cut = false;
+    installFiles(world, (path) => {
+      if (!cut && path.includes("_2004.csv")) {
+        cut = true;
+        vi.stubEnv("BASKETBALL_SYNC_ENABLED", "");
+      }
+    });
+    await run(t, { fromSeason: 2003, toSeason: 2005 });
+    const stopped = await record(t);
+    expect(stopped?.lastRun?.outcome).toBe("failed");
+    expect(stopped?.lastRun?.error).toMatch(/BASKETBALL_SYNC_ENABLED is not true: the run was stopped/);
+    expect(stopped?.history).toMatchObject({ done: true, cursor: 2003 });
+    expect(stopped?.history?.seasons.map((s) => [s.season, s.outcome])).toEqual([[2003, "ok"]]);
+    expect(stopped?.history?.failures ?? []).toEqual([]);
+    expect(stopped?.leaseHeldUntil).toBeUndefined();
+    expect((await holderOf(t, "espnWnbaAthleteId", "9000101"))?.teamYears).toEqual([
+      { teamId: w.wrens, fromYear: 2003, toYear: 2003 },
+    ]);
+
+    flagView.actionFlag = undefined;
     vi.stubEnv("BASKETBALL_SYNC_ENABLED", "true");
     const loadStartedAt = stopped!.history!.loadStartedAt;
     await run(t, { fromSeason: stopped!.history!.cursor! + 1, toSeason: 2005, loadStartedAt });
