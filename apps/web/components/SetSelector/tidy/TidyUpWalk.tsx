@@ -30,7 +30,7 @@ import {
 } from "../card-attention";
 import type { CardChecklistRow } from "../card-checklist-row";
 import { AnsweredProvider, type AnsweredOptions } from "./answered";
-import { BeforeSaveProvider, createBeforeSaveRegistry } from "./before-save";
+import { BeforeSaveProvider, createBeforeSaveRegistry, gapKey } from "./before-save";
 import { InlineStackProvider, useCloseTopInlinePart, useInlineStackOpen } from "./inline-stack";
 import type { VariantKind } from "../../../app/collection/final/data/types";
 import TidyCardFace from "./TidyCardFace";
@@ -621,7 +621,8 @@ function WalkDialog({
     setSaveFailed(false);
     const cardId = current._id;
     // The career gaps shown take the default stint (main's); with none shown
-    // there is nothing to write.
+    // there is nothing to write. NEO-842: a gap whose form the operator emptied
+    // (Clear, or by hand) is not named: the card keeps its team, no stint.
     const shown = (attention?.items ?? []).flatMap((i) =>
       i.kind === "careerGap"
         ? [{ playerId: i.playerId as Id<"players">, teamId: i.teamId as Id<"teams"> }]
@@ -630,11 +631,14 @@ function WalkDialog({
     let gaps = shown;
     const wrote = new Set<string>();
     try {
-      // A tile's open form writes first. A player it wrote a stint to (an
-      // edited form that misses the set year, say) is not also given the
-      // default stint: main's hook wrote only the form.
+      // A tile's open form writes first. A gap it wrote a stint for (an edited
+      // form that misses the set year, say) is not also given the default
+      // stint: main's hook wrote only the form. The key is the gap (player and
+      // team), so a player's other gap still gets its own.
       if (!(await beforeSave.run(wrote))) throw new Error("A tile could not write its form");
-      gaps = shown.filter((g) => !wrote.has(g.playerId));
+      gaps = shown.filter(
+        (g) => !wrote.has(gapKey(g.playerId, g.teamId)) && !memory.gapCleared(cardId, g.playerId, g.teamId),
+      );
       if (gaps.length > 0) await saveCard({ cardId, gaps });
     } catch {
       setDeleteFailed(null);
@@ -645,7 +649,7 @@ function WalkDialog({
     // A stint written for this card's player can settle other cards of theirs
     // too, so the walk moves on only once the cards and the career gaps have
     // been read again (`afterSave` below): `order` here is from before the write.
-    if (shown.length > 0 || wrote.size > 0) {
+    if (gaps.length > 0 || wrote.size > 0) {
       memory.noteWrite();
       setAfterSave(cardId);
       return;

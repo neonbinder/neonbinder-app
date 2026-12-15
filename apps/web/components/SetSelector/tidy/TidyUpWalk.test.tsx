@@ -189,13 +189,25 @@ vi.mock("./tiles/CardNameTile", async () => {
   };
 });
 // NEO-657: a tile's before-save hook, when a test sets one (the open "+ Add stint" form's).
-let careerBeforeSave: ((wrote: (playerId: string) => void) => Promise<boolean>) | null = null;
+let careerBeforeSave: ((wrote: (playerId: string, teamId: string) => void) => Promise<boolean>) | null = null;
 vi.mock("./tiles/CareerTile", async () => {
   const { useBeforeSave } = await import("./before-save");
+  const { useWalkMemory } = await import("./walk-memory");
   return {
-    default: function CareerTile() {
+    default: function CareerTile({ row }: { row: { _id: string } }) {
       useBeforeSave(careerBeforeSave !== null, (wrote) => careerBeforeSave!(wrote));
-      return <div data-testid="tile-career" />;
+      // NEO-842: what the career form tells the walk when the operator empties it (Clear, or by hand).
+      const memory = useWalkMemory();
+      return (
+        <div data-testid="tile-career">
+          <button type="button" onClick={() => memory.setGapCleared(row._id, "p1", "t1", true)}>
+            Clear gap t1 stub
+          </button>
+          <button type="button" onClick={() => memory.setGapCleared(row._id, "p1", "t2", true)}>
+            Clear gap t2 stub
+          </button>
+        </div>
+      );
     },
   };
 });
@@ -810,10 +822,10 @@ describe("the footer", () => {
     expect(order).toEqual(["hook", "saveCard"]);
   });
 
-  it("NEO-657: a gap player the before-save hook wrote a stint to is not given the default stint on top of it", async () => {
+  it("NEO-657: a gap the before-save hook wrote a stint for is not given the default stint on top of it", async () => {
     // The open form was edited to another team: its stint is the one written.
     careerBeforeSave = vi.fn(async (wrote) => {
-      wrote(GAP.playerId);
+      wrote(GAP.playerId, GAP.teamId);
       return true;
     });
     mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
@@ -825,7 +837,7 @@ describe("the footer", () => {
 
   it("NEO-657: a hook that wrote for one player leaves the other gaps' default stints to saveCard", async () => {
     careerBeforeSave = vi.fn(async (wrote) => {
-      wrote("other-player");
+      wrote("other-player", GAP.teamId);
       return true;
     });
     mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
@@ -833,6 +845,77 @@ describe("the footer", () => {
     fireEvent.click(button("Save & next (Enter)"));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
     expect(saveCard).toHaveBeenCalledWith({ cardId: "a", gaps: [GAP] });
+  });
+
+  describe("NEO-842: one gap is one (player, team)", () => {
+    const GAP2 = { playerId: "p1", teamId: "t2" };
+    const twoGaps = () => new Map([["a", [GAP, GAP2]]]);
+    // A card that prints both teams (a gap is only live for a team the card carries).
+    const twoTeamCard = () => ({ ...gapCard("a", "1"), teamOnCardIds: ["t1", "t2"] }) as unknown as CardChecklistRow;
+
+    it("a hook that wrote for one of a player's two teams leaves the other team's default to saveCard", async () => {
+      careerBeforeSave = vi.fn(async (wrote) => {
+        wrote("p1", "t1");
+        return true;
+      });
+      mount([twoTeamCard(), pink("b", "2")], { careerGaps: twoGaps() });
+      await screen.findByTestId("tile-team");
+      fireEvent.click(button("Save & next (Enter)"));
+      await waitFor(() => expect(url()).toBe("?tidy=b"));
+      expect(saveCard).toHaveBeenCalledWith({ cardId: "a", gaps: [GAP2] });
+    });
+
+    it("a gap whose form was cleared is not named to saveCard, and no stint is written: the card moves on", async () => {
+      mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+      await screen.findByTestId("tile-team");
+      fireEvent.click(await screen.findByRole("button", { name: "Clear gap t1 stub" }));
+      fireEvent.click(button("Save & next (Enter)"));
+      await waitFor(() => expect(url()).toBe("?tidy=b"));
+      expect(saveCard).not.toHaveBeenCalled();
+    });
+
+    it("clearing one team's gap names only the other team's gap", async () => {
+      mount([twoTeamCard(), pink("b", "2")], { careerGaps: twoGaps() });
+      await screen.findByTestId("tile-team");
+      fireEvent.click(await screen.findByRole("button", { name: "Clear gap t1 stub" }));
+      fireEvent.click(button("Save & next (Enter)"));
+      await waitFor(() => expect(url()).toBe("?tidy=b"));
+      expect(saveCard).toHaveBeenCalledWith({ cardId: "a", gaps: [GAP2] });
+    });
+
+    it("both gaps cleared: nothing is named", async () => {
+      mount([twoTeamCard(), pink("b", "2")], { careerGaps: twoGaps() });
+      await screen.findByTestId("tile-team");
+      fireEvent.click(await screen.findByRole("button", { name: "Clear gap t1 stub" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Clear gap t2 stub" }));
+      fireEvent.click(button("Save & next (Enter)"));
+      await waitFor(() => expect(url()).toBe("?tidy=b"));
+      expect(saveCard).not.toHaveBeenCalled();
+    });
+
+    it("Back to the cleared card in the same sitting: Save & next still names no gap", async () => {
+      mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+      await screen.findByTestId("tile-team");
+      fireEvent.click(await screen.findByRole("button", { name: "Clear gap t1 stub" }));
+      fireEvent.click(button("Save & next (Enter)"));
+      await waitFor(() => expect(url()).toBe("?tidy=b"));
+      fireEvent.click(button("Back"));
+      await waitFor(() => expect(url()).toBe("?tidy=a"));
+      await screen.findByTestId("tile-team");
+      fireEvent.click(button("Save & next (Enter)"));
+      await waitFor(() => expect(url()).toBe("?tidy=b"));
+      expect(saveCard).not.toHaveBeenCalled();
+    });
+
+    it("a clear for one team never silences another team's gap on the card", async () => {
+      mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+      await screen.findByTestId("tile-team");
+      fireEvent.click(await screen.findByRole("button", { name: "Clear gap t2 stub" }));
+      fireEvent.click(button("Save & next (Enter)"));
+      await waitFor(() => expect(url()).toBe("?tidy=b"));
+      // The clear is for t2; this card's gap is t1.
+      expect(saveCard).toHaveBeenCalledWith({ cardId: "a", gaps: [GAP] });
+    });
   });
 
   it("NEO-657: a before-save hook that reports false holds the card, with the save-failed line, and writes nothing", async () => {

@@ -29,7 +29,18 @@ const prefill = { teamId: PADRES, name: "San Diego Padres", fromYear: 2024, toYe
 
 const GROUP = "New stint for Jackson Merrill, prefilled from the card";
 
-function element(onAdd: () => Promise<boolean>, onDraft: () => void, opts: { prefill?: typeof prefill }) {
+type Opts = {
+  prefill?: typeof prefill;
+  cleared?: boolean;
+  addToCareer?: { prefill: typeof prefill; multi: boolean; describedBy?: string; onPress?: () => void };
+};
+
+function element(
+  onAdd: () => Promise<boolean>,
+  onDraft: () => void,
+  onEmptyChange: (empty: boolean) => void,
+  opts: Opts,
+) {
   return (
     <AddStintEntry
       playerName="Jackson Merrill"
@@ -38,21 +49,26 @@ function element(onAdd: () => Promise<boolean>, onDraft: () => void, opts: { pre
       disabled={false}
       onAdd={onAdd}
       onDraft={onDraft}
+      onEmptyChange={onEmptyChange}
       {...opts}
     />
   );
 }
 
-function mount(opts: { prefill?: typeof prefill } = {}) {
+function mount(opts: Opts = {}) {
   const onAdd = vi.fn(async () => true);
   const onDraft = vi.fn();
-  const view = render(element(onAdd, onDraft, opts));
+  const onEmptyChange = vi.fn();
+  const view = render(element(onAdd, onDraft, onEmptyChange, opts));
   return {
     onAdd,
     onDraft,
+    onEmptyChange,
+    /** Re-render the same instance with other props (no remount). */
+    rerender: (next: Opts) => view.rerender(element(onAdd, onDraft, onEmptyChange, next)),
     /** Re-render the same instance with a different prefill (no remount). */
     setPrefill: (next: typeof prefill | undefined) =>
-      view.rerender(element(onAdd, onDraft, { prefill: next })),
+      view.rerender(element(onAdd, onDraft, onEmptyChange, { prefill: next })),
   };
 }
 
@@ -206,5 +222,148 @@ describe("AddStintEntry (NEO-657)", () => {
     });
     expect(screen.queryByLabelText(/^From year/)).toBeNull();
     expect(screen.queryByRole("group", { name: GROUP })).toBeNull();
+  });
+
+  describe("Add to career and Clear (NEO-842)", () => {
+    const gap = { prefill, multi: false };
+    const addToCareerButton = () => screen.getByRole("button", { name: "Add to career" });
+
+    it("'Add to career' opens the form prefilled with the gap's stint, and writes nothing", async () => {
+      const { onAdd } = mount({ addToCareer: gap });
+      expect(screen.queryByRole("button", { name: /\+ Add stint/ })).toBeNull();
+      await act(async () => {
+        fireEvent.click(addToCareerButton());
+      });
+      expect(onAdd).not.toHaveBeenCalled();
+      expect((screen.getByLabelText(/^From year/) as HTMLInputElement).value).toBe("2024");
+      expect((screen.getByLabelText(/^To year/) as HTMLInputElement).value).toBe("2024");
+      expect((screen.getByLabelText(/^Career team name/) as HTMLInputElement).value).toBe("San Diego Padres");
+      expect(screen.getByRole("group", { name: GROUP })).toBeTruthy();
+      expect(document.activeElement).toBe(screen.getByLabelText(/^From year/));
+    });
+
+    it("an open-ended default (a current-year set) opens with To year empty", async () => {
+      mount({ addToCareer: { ...gap, prefill: { teamId: PADRES, name: "San Diego Padres", fromYear: 2026 } } });
+      await act(async () => {
+        fireEvent.click(addToCareerButton());
+      });
+      expect((screen.getByLabelText(/^From year/) as HTMLInputElement).value).toBe("2026");
+      expect((screen.getByLabelText(/^To year/) as HTMLInputElement).value).toBe("");
+    });
+
+    it("is not rendered while the form is open, and the form's + Add reports the stint", async () => {
+      const { onAdd, onDraft } = mount({ addToCareer: gap });
+      await act(async () => {
+        fireEvent.click(addToCareerButton());
+      });
+      expect(screen.queryByRole("button", { name: "Add to career" })).toBeNull();
+      expect(onDraft).toHaveBeenLastCalledWith({ name: "San Diego Padres", fromYear: 2024, toYear: 2024, teamId: PADRES });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Add career team for Jackson Merrill" }));
+      });
+      expect(onAdd).toHaveBeenCalledTimes(1);
+    });
+
+    it("names the player when more than one gap is on the card, and carries the hint's id", () => {
+      mount({ addToCareer: { ...gap, multi: true, describedBy: "hint-1" } });
+      const button = screen.getByRole("button", { name: "Add to career for Jackson Merrill" });
+      expect(button.getAttribute("aria-describedby")).toBe("hint-1");
+    });
+
+    it("pressing it tells the host, so a remembered clear is forgotten", async () => {
+      const onPress = vi.fn();
+      mount({ addToCareer: { ...gap, onPress } });
+      await act(async () => {
+        fireEvent.click(addToCareerButton());
+      });
+      expect(onPress).toHaveBeenCalledTimes(1);
+    });
+
+    it("without a gap the closed button is '+ Add stint', as before", () => {
+      mount();
+      expect(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Add to career" })).toBeNull();
+    });
+
+    it("Esc (Enter on an empty form) closes the form with focus on the button that replaced it", async () => {
+      vi.stubGlobal("requestAnimationFrame", (cb: () => void) => setTimeout(cb, 0));
+      mount({ addToCareer: gap });
+      await act(async () => {
+        fireEvent.click(addToCareerButton());
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Clear career team for Jackson Merrill" }));
+      });
+      await act(async () => {
+        fireEvent.keyDown(screen.getByLabelText(/^From year/), { key: "Enter" });
+      });
+      await waitFor(() => expect(document.activeElement).toBe(addToCareerButton()));
+    });
+
+    it("Clear empties team, both years and Manager, keeps the form open, and focuses the team box", async () => {
+      const { onDraft, onEmptyChange } = mount({ prefill: { ...prefill, role: "manager" } as typeof prefill });
+      const clear = screen.getByRole("button", { name: "Clear career team for Jackson Merrill" }) as HTMLButtonElement;
+      expect(clear.disabled).toBe(false);
+      expect(onEmptyChange).toHaveBeenLastCalledWith(false);
+      await act(async () => {
+        fireEvent.click(clear);
+      });
+      expect((screen.getByLabelText(/^Career team name/) as HTMLInputElement).value).toBe("");
+      expect((screen.getByLabelText(/^From year/) as HTMLInputElement).value).toBe("");
+      expect((screen.getByLabelText(/^To year/) as HTMLInputElement).value).toBe("");
+      expect((screen.getByRole("checkbox", { name: "Manager for Jackson Merrill" }) as HTMLInputElement).checked).toBe(false);
+      expect(document.activeElement).toBe(screen.getByLabelText(/^Career team name/));
+      expect(onDraft).toHaveBeenLastCalledWith(null);
+      expect(onEmptyChange).toHaveBeenLastCalledWith(true);
+      expect(screen.getByRole("group", { name: GROUP })).toBeTruthy();
+      expect(clear.disabled).toBe(true);
+    });
+
+    it("a form emptied by hand reads empty to the host, exactly like Clear", async () => {
+      const { onDraft, onEmptyChange } = mount({ prefill });
+      fireEvent.change(screen.getByLabelText(/^Career team name/), { target: { value: "" } });
+      fireEvent.change(screen.getByLabelText(/^From year/), { target: { value: "" } });
+      expect(onEmptyChange).not.toHaveBeenLastCalledWith(true);
+      fireEvent.change(screen.getByLabelText(/^To year/), { target: { value: "" } });
+      expect(onEmptyChange).toHaveBeenLastCalledWith(true);
+      expect(onDraft).toHaveBeenLastCalledWith(null);
+      expect((screen.getByRole("button", { name: "Clear career team for Jackson Merrill" }) as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it("refilling a cleared form reports it non-empty and addable again", async () => {
+      const { onDraft, onEmptyChange } = mount({ prefill });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Clear career team for Jackson Merrill" }));
+      });
+      fireEvent.change(screen.getByLabelText(/^From year/), { target: { value: "2020" } });
+      expect(onEmptyChange).toHaveBeenLastCalledWith(false);
+      expect((screen.getByRole("button", { name: "Clear career team for Jackson Merrill" }) as HTMLButtonElement).disabled).toBe(false);
+      expect(onDraft).toHaveBeenLastCalledWith(null);
+    });
+
+    it("a hand-opened plain form has Clear, disabled while empty, and reports nothing", async () => {
+      const { onEmptyChange } = mount();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" }));
+      });
+      expect((screen.getByRole("button", { name: "Clear career team for Jackson Merrill" }) as HTMLButtonElement).disabled).toBe(true);
+      expect(onEmptyChange).not.toHaveBeenCalled();
+    });
+
+    it("a remembered clear keeps the form from opening by itself: '+ Add stint' is what shows", async () => {
+      const { onEmptyChange } = mount({ prefill, cleared: true });
+      expect(screen.queryByLabelText(/^From year/)).toBeNull();
+      expect(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" })).toBeTruthy();
+      expect(onEmptyChange).not.toHaveBeenCalled();
+    });
+
+    it("a remembered clear also stops a prefill that arrives later from opening the form", async () => {
+      const view = mount({ cleared: true });
+      await act(async () => {
+        view.rerender({ prefill, cleared: true });
+      });
+      expect(screen.queryByLabelText(/^From year/)).toBeNull();
+      expect(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" })).toBeTruthy();
+    });
   });
 });

@@ -22,11 +22,13 @@ import { useWalkMemory } from "../walk-memory";
  * only, so a card with two made players shows the prefill here, at level
  * "check", for each one that has no gap item. Nothing is stored.
  *
- * Stints live on the PLAYER (`players.teamYears`), never on a card: "Add to
- * career" and "+ Add stint" write to the player through `players.addStint`. A
+ * Stints live on the PLAYER (`players.teamYears`), never on a card: "+ Add" in
+ * the career form writes to the player through `players.addStint`. NEO-842:
+ * "Add to career" opens that form prefilled, and writes nothing itself. A
  * career gap's default is main's: Save & next with the gap still open adds the
- * stint from the set's year (`tidyCards.saveCard`). A wrong team on the card is
- * Change on the Team tile.
+ * stint from the set's year (`tidyCards.saveCard`), unless the operator emptied
+ * the gap's form (Clear): then the card keeps its team and no stint is added.
+ * A wrong team on the card is Change on the Team tile.
  */
 export default function CareerTile({ row, context, attention, leafId }: TidyTileProps) {
   const write = useTidyWrite();

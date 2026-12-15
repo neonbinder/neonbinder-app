@@ -1043,9 +1043,11 @@ const PINKABLE: readonly TidyTileName[] = ["Sources disagree", "Player", "Card n
  * no "Keep as is" any more (B23). `career: "add"` presses Save & next over the
  * gaps, so it writes them: never on a catalogue player.
  * A new player made on the card (Add as new player) whose card names one NB team
- * has that team's stint for the set's year prefilled in an open "+ Add stint"
- * form (NEO-657): Save & next adds it as shown, so `career: "add"` writes it to
- * the walk's own player, never a shared catalogue row.
+ * has that team's default stint (`defaultGapStint`: the set's year, open-ended
+ * for a set from this year, NEO-842) prefilled in an open career form (NEO-657):
+ * Save & next adds it as shown, so `career: "add"` writes it to the walk's own
+ * player, never a shared catalogue row. An operator who emptied that form
+ * (Clear, NEO-842) leaves the career as it is: Save & next writes nothing.
  *
  * Contract: ENTRY the walk is open. EXIT the end screen is up. Returns the
  * tally. `maxCards` is a runaway guard (the seed's Base is 335 cards).

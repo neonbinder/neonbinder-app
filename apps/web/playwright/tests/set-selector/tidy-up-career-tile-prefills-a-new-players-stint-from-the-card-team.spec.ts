@@ -1,11 +1,12 @@
 // ONE FEATURE (NEO-657, the Tidy Up walk's Career tile): after "Add as new player" on a card that
-// names exactly one team NeonBinder holds, in a set with a year, the Career tile opens "+ Add stint"
-// already filled with that team and the set's year as From and To (Jason, 2026-11-23: "When adding
+// names exactly one team NeonBinder holds, in a set with a year, the Career tile opens its career
+// form already filled with that team and the set's year as From and To (Jason, 2026-11-23: "When adding
 // a new player IF we know the team on the card we should automatically create a new stint for the
 // player for the year of the card. It should be open and editable so that if that is not the right
 // years the admin can fix it."). "+ Add", or Enter on a year, adds it at once; Save & next with the
 // form still open adds what it shows (years the operator edited included); Esc closes it and adds
-// nothing. A card with no team opens no form. The stint form's team suggestions name each saved
+// nothing, and "Add to career" (NEO-842: it replaces "+ Add stint" on a gap row, and opens the same
+// form prefilled; Clear empties it) brings it back. A card with no team opens no form. The stint form's team suggestions name each saved
 // team's era ("Use <full name> <from>–<to|present>"). Players admin reads every career back.
 // NEO-656: the Career tile is the live career gap, so it is up only while the new player's career
 // lacks the card's team, and it is gone the moment "+ Add" (or Enter, or Save & next) writes the
@@ -97,7 +98,7 @@ async function openPlayer(page: Page, name: string): Promise<Locator> {
 }
 
 test(
-  "Tidy Up — a new player's Career tile opens + Add stint prefilled with the card's one team and the set's year: + Add or Enter adds it, Save & next adds it as edited, Esc adds nothing, a manager stint on the card's team closes the gap, no team opens nothing",
+  "Tidy Up — a new player's Career tile opens its stint form prefilled with the card's one team and the set's year: + Add or Enter adds it, Save & next adds it as edited, Esc adds nothing, a manager stint on the card's team closes the gap, no team opens nothing",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env, isMobile }) => {
     const SET = `tcs${env.ATTEMPT_TOKEN}`;
@@ -131,6 +132,9 @@ test(
         to: row.getByRole("spinbutton", { name: `To year (optional) for ${who}`, exact: true }),
         add: row.getByRole("button", { name: `Add career team for ${who}`, exact: true }),
         addStint: row.getByRole("button", { name: `+ Add stint for ${who}`, exact: true }),
+        /** NEO-842: the closed form's one button on a gap row: it opens the form prefilled. */
+        addToCareer: row.getByRole("button", { name: "Add to career", exact: true }),
+        clear: row.getByRole("button", { name: `Clear career team for ${who}`, exact: true }),
         /** The auto-opened form, named for where its values came from (the plain form is unnamed). */
         prefilled: row.getByRole("group", { name: `New stint for ${who}, prefilled from the card`, exact: true }),
       };
@@ -161,7 +165,7 @@ test(
       await expect(stint(k).row.getByText(NO_CAREER, { exact: true })).toBeVisible();
     }
 
-    /** The prefilled form is open: the card's team, the set's year as From and To, no "+ Add stint". */
+    /** The prefilled form is open: the card's team, the set's year as From and To, no "Add to career". */
     async function expectPrefilled(k: CardKey) {
       const f = stint(k);
       await expect(f.prefilled).toBeVisible();
@@ -169,7 +173,9 @@ test(
       await expect(f.from).toHaveValue(YEAR);
       await expect(f.to).toHaveValue(YEAR);
       await expect(f.add).toBeEnabled();
-      await expect(f.addStint, "the form stands in for + Add stint while it is open").toHaveCount(0);
+      await expect(f.addToCareer, "the form stands in for Add to career while it is open").toHaveCount(0);
+      await expect(f.addStint).toHaveCount(0);
+      await expect(f.clear).toBeEnabled();
       // Blue never holds the card.
       await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
     }
@@ -179,10 +185,10 @@ test(
       await expect(career, "the stint covers the card's team, so the card has no career question left").toHaveCount(0);
     }
 
-    /** The form closed without writing; the gap stays, and the plain "+ Add stint" is back, empty-handed. */
+    /** The form closed without writing; the gap stays, and "Add to career" is back, empty-handed. */
     async function expectFormClosed(k: CardKey) {
       const f = stint(k);
-      await expect(f.addStint).toBeVisible();
+      await expect(f.addToCareer).toBeVisible();
       await expect(f.prefilled).toHaveCount(0);
       await expect(f.teamName).toHaveCount(0);
       await expect(f.from).toHaveCount(0);
@@ -237,10 +243,16 @@ test(
       await expectFormClosed("escaped");
       await expect(header("escaped"), "Esc closed the form, never the card").toBeVisible();
 
-      // The plain form: a saved team's suggestion carries its era in its name and on screen.
-      await f.addStint.click();
+      // "Add to career" brings the prefilled form back (NEO-842); Clear empties it, and the form stays
+      // open with focus on the team box. A saved team's suggestion carries its era in its name and on screen.
+      await f.addToCareer.click();
+      await expect(f.prefilled).toBeVisible();
+      await expect(f.teamName).toHaveValue(CARDS.escaped.team);
+      await expect(f.from).toHaveValue(YEAR);
+      await f.clear.click();
+      await expect(f.prefilled, "Clear leaves the form open").toBeVisible();
       await expect(f.teamName).toHaveValue("");
-      await expect(f.prefilled, "a reopened form is the plain one, prefilled no more").toHaveCount(0);
+      await expect(f.teamName, "focus is on the team box").toBeFocused();
       await expect(f.from).toHaveValue("");
       // Part of the name: a box that already holds a team's whole name offers no list.
       await f.teamName.fill("Seattle Mar");
@@ -270,7 +282,9 @@ test(
       const managerBox = f.row.getByRole("checkbox", { name: `Manager for ${who}`, exact: true });
       const addCareerTeam = f.row.getByRole("button", { name: `Add career team for ${who}`, exact: true, disabled: false });
       await expect(f.row.getByText(NO_CAREER, { exact: true }), "R2 precondition: an empty career").toBeVisible();
-      await f.addStint.click();
+      await f.addToCareer.click();
+      await f.clear.click();
+      await expect(f.from).toHaveValue("");
       // The Mariners by their saved era's suggestion (above), so the stint names that one row.
       await f.teamName.fill("Seattle Mar");
       await suggestion.click();
@@ -297,10 +311,11 @@ test(
 
       // Then a manager stint on the card's own team for the set's year: it covers the card like a
       // playing stint would, so the gap, and the Career tile with it, are gone; the card stays up.
-      await f.addStint.click();
-      await f.teamName.fill(CARDS.escaped.team);
-      await f.from.fill(YEAR);
-      await f.to.fill(YEAR);
+      await f.addToCareer.click();
+      await expect(f.teamName, "Add to career holds the card's own team").toHaveValue(CARDS.escaped.team);
+      await expect(f.from).toHaveValue(YEAR);
+      await expect(f.to).toHaveValue(YEAR);
+      await expect(managerBox, "a playing card: Manager starts unticked").not.toBeChecked();
       await managerBox.check();
       await expect(managerBox).toBeChecked();
       // The catalogue's one San Diego Padres: the typed name resolves it, so + Add is usable.

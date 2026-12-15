@@ -4,11 +4,12 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { hasAttribute } from "../../../../convex/lib/cardAttributes";
 import { stintCountsForYear } from "../../../../convex/lib/careerCoverage";
+import { defaultGapStint } from "../../../../convex/lib/careerGapStint";
 import { useAnswered } from "../answered";
 import { useBeforeSave } from "../before-save";
 import type { TidyCardContext, TidyRow } from "../tile-types";
 import { useWalkMemory } from "../walk-memory";
-import AddStintEntry, { type StintPrefill } from "./AddStintEntry";
+import AddStintEntry, { type AddToCareer, type StintPrefill } from "./AddStintEntry";
 import type { TidyWrite } from "./tidy-write";
 
 type Ctx = NonNullable<TidyCardContext>;
@@ -28,6 +29,10 @@ type Stint = { teamId: Id<"teams">; fromYear: number; toYear?: number; role?: "m
  * (`stintCountsForYear`, the career-gap rule). It needs one team on the card,
  * not one player: every player made on the card gets it, a career gap or not.
  * Nothing is stored.
+ *
+ * NEO-842 (Jason, 2026-12-15): its years are the career gap's default stint
+ * (`defaultGapStint`): From the set's year alone for a set from this year, the
+ * single season for an earlier one.
  *
  * NEO-715: a card carrying the MGR chip is a manager card. Its prefill is a
  * manager stint (the Manager box opens ticked), and any stint on the team for
@@ -50,9 +55,29 @@ export function stintPrefillFor(
   return {
     teamId: cardTeam.teamId,
     name: cardTeam.name,
-    fromYear: setYear,
-    toYear: setYear,
+    ...defaultGapStint(setYear),
     ...(manager ? { role: "manager" as const } : {}),
+  };
+}
+
+/**
+ * NEO-842: what "Add to career" opens the form holding for a career gap: the
+ * gap's own team and `defaultGapStint(setYear)`, a manager stint on an MGR
+ * card. Undefined without a set year or when the context does not name the team.
+ */
+export function gapStintPrefill(
+  row: TidyRow,
+  context: Ctx,
+  teamId: string,
+  setYear: number | undefined,
+): StintPrefill | undefined {
+  const team = context.teams.find((t) => t.teamId === teamId);
+  if (!team || setYear === undefined) return undefined;
+  return {
+    teamId: team.teamId,
+    name: team.name,
+    ...defaultGapStint(setYear),
+    ...(hasAttribute(row.attributes, "MGR") ? { role: "manager" as const } : {}),
   };
 }
 
@@ -60,8 +85,15 @@ export function stintPrefillFor(
  * "+ Add stint" under a player's career row, with the NEO-657 prefill when it
  * applies. "+ Add" writes the stint as shown; Esc closes the form and writes
  * nothing; Save & next with the prefilled form still open adds what it shows
- * (`useBeforeSave`) and tells the walk which player it wrote, so the walk's own
- * default stint for that player's career gap is not written on top of it.
+ * (`useBeforeSave`) and tells the walk which gap it wrote for, so the walk's own
+ * default stint for that gap is not written on top of it.
+ *
+ * NEO-842: on a career gap row (`gapTeamId`, with a set year) the closed button
+ * is "Add to career", which opens the form holding the gap's default stint. The
+ * form belongs to that gap, whatever team it is changed to. A form emptied (the
+ * Clear button, or by hand) is remembered by the walk for this card, player and
+ * team: Save & next then adds no stint for that gap, Esc and Back keep it so,
+ * and the form does not open by itself. Pressing "Add to career" forgets it.
  */
 export default function CareerStintEntry({
   row,
@@ -70,6 +102,9 @@ export default function CareerStintEntry({
   setYear,
   leafId,
   write,
+  gapTeamId,
+  multi = false,
+  describedBy,
 }: {
   row: TidyRow;
   context: Ctx;
@@ -77,6 +112,12 @@ export default function CareerStintEntry({
   setYear: number | undefined;
   leafId: Id<"selectorOptions">;
   write: TidyWrite;
+  /** The career gap this row is for (its team), when it is a gap row. */
+  gapTeamId?: string;
+  /** More than one gap is on the card: "Add to career" carries the player's name. */
+  multi?: boolean;
+  /** The line saying what Save & next does with the gap, for "Add to career" on an MGR card. */
+  describedBy?: string;
 }) {
   const addStint = useMutation(api.players.addStint);
   const answered = useAnswered();
@@ -100,20 +141,39 @@ export default function CareerStintEntry({
       "Couldn't add that stint. Try again.",
     );
 
+  const autoPrefill = stintPrefillFor(row, context, playerId, setYear, memory.madeOnCard(row._id, playerId));
+  // The gap this row's form belongs to: its own team, never the one the form is changed to.
+  const keyTeamId = gapTeamId ?? autoPrefill?.teamId;
+  const cleared = keyTeamId !== undefined && memory.gapCleared(row._id, playerId, keyTeamId);
+  const gapPrefill = gapTeamId !== undefined ? gapStintPrefill(row, context, gapTeamId, setYear) : undefined;
+
   useBeforeSave(draft !== null, async (wrote) => {
     if (!draft || !player) return true;
     const ok = await writeStint(draft);
-    if (ok) wrote(player.playerId);
+    if (ok) wrote(player.playerId, gapTeamId ?? draft.teamId);
     return ok;
   });
   if (!player) return null;
 
-  const prefill = stintPrefillFor(row, context, playerId, setYear, memory.madeOnCard(row._id, playerId));
+  const addToCareer: AddToCareer | undefined =
+    gapTeamId !== undefined && gapPrefill !== undefined
+      ? {
+          prefill: gapPrefill,
+          multi,
+          describedBy,
+          onPress: () => memory.setGapCleared(row._id, playerId, gapTeamId, false),
+        }
+      : undefined;
 
   return (
     <AddStintEntry
-      prefill={prefill}
+      prefill={autoPrefill}
+      cleared={cleared}
+      addToCareer={addToCareer}
       onDraft={setDraft}
+      onEmptyChange={(empty) => {
+        if (keyTeamId !== undefined) memory.setGapCleared(row._id, playerId, keyTeamId, empty);
+      }}
       playerName={player.name}
       sportId={player.sportId}
       leafId={leafId}
@@ -125,7 +185,11 @@ export default function CareerStintEntry({
           ...(entry.toYear !== undefined ? { toYear: entry.toYear } : {}),
           ...(entry.role === "manager" ? { role: "manager" as const } : {}),
         });
-        if (ok) answered();
+        if (ok) {
+          // Written: whatever the form was emptied to on the way is no clear.
+          if (keyTeamId !== undefined) memory.setGapCleared(row._id, playerId, keyTeamId, false);
+          answered();
+        }
         return ok;
       }}
     />

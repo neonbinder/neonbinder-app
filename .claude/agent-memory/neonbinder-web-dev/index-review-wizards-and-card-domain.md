@@ -73,3 +73,4 @@ Entity-review, Tidy Up and walk flows, team/player resolution, card titles and d
 - [Shape-derived birth chip breaks team-only fixtures](reference_shape_derived_birth_chip_breaks_team_only_fixtures.md) — TC at 3 insert paths via one predicate; parallel + diff test fixtures move; chips vs claimedChips naming
 - [Born-card parity with commit closures](reference_born_card_parity_with_commit_closures.md) — lift commit closures into factories; test page deferral by wrapping createCardYearTeamCache; set-partitioned parents
 - [New field dies at every explicit map](reference_new_field_dies_at_every_explicit_map.md) — thread a per-card id through each hand-built map; a tier keyed on it refuses on a miss, never inserts
+- [Career form clear state lives in WalkMemory](reference_career_form_clear_state_lives_in_walk_memory.md) — emptied form = one signal; gap key = player+row team; Esc in empty team box calls onDone
