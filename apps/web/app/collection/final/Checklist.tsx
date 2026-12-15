@@ -52,6 +52,12 @@ export interface ChecklistProps {
   setId: string;
   variantId: string;
   title: string;
+  /**
+   * NEO-844: the set's plain name when `title` is a region heading ("Checklist,
+   * 2024 Topps Chrome Base", on Add cards). The common price line names itself
+   * by this, so its labels read as on the Inventory tab. Absent: `title`.
+   */
+  priceTitle?: string;
   actions: RowActions;
   selectedCardId: string | null;
   /** Jumped here from search: scroll to this card's row and ring it. */

@@ -158,7 +158,7 @@ describe("AddCardsChecklist", () => {
       const region = screen.getByRole("region", { name: `Checklist, ${TITLE}` });
       // The standalone line, with its label and the choices.
       expect(within(region).getByText("No common price yet")).toBeTruthy();
-      expect(within(region).getByRole("button", { name: `Set the common price for Checklist, ${TITLE} to 25¢` })).toBeTruthy();
+      expect(within(region).getByRole("button", { name: `Set the common price for ${TITLE} to 25¢` })).toBeTruthy();
       // No visible note: the words are for a screen reader only, and the held controls point at them.
       const note = within(region).getByText(NOTE);
       expect(note.className).toContain("sr-only");
@@ -172,7 +172,7 @@ describe("AddCardsChecklist", () => {
       vi.mocked(pageApi.run).mockImplementation((async (write: () => Promise<unknown>) => write()) as never);
       renderChecklist("inventory", UNSORTED_BOX_ID);
       const region = screen.getByRole("region", { name: `Checklist, ${TITLE}` });
-      fireEvent.click(within(region).getByRole("button", { name: `Set the common price for Checklist, ${TITLE} to 25¢` }));
+      fireEvent.click(within(region).getByRole("button", { name: `Set the common price for ${TITLE} to 25¢` }));
       await waitFor(() => expect(within(region).queryByText(NOTE)).toBeNull());
       expect(within(region).queryByText("No common price yet")).toBeNull();
       expect((within(region).getByRole("textbox", { name: "Add a range to Unsorted" }) as HTMLInputElement).readOnly).toBe(false);

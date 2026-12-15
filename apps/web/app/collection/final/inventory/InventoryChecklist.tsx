@@ -75,7 +75,7 @@ type Sort = "checklist" | "number" | "player" | "team";
  * inventory side, never a binder copy.
  */
 const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(function InventoryChecklist(
-  { variantId, title, actions, selectedCardId, highlightCardId, noteInHost },
+  { variantId, title, priceTitle, actions, selectedCardId, highlightCardId, noteInHost },
   headingRef,
 ) {
   const api = usePageApi();
@@ -234,7 +234,7 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
         ) : (
           <SkeletonBars rows={1} className="w-48" />
         )}
-        <CommonPrice variantId={variantId} title={title} />
+        <CommonPrice variantId={variantId} title={priceTitle ?? title} />
         {showNote &&
           box &&
           (noteInHost ? (
