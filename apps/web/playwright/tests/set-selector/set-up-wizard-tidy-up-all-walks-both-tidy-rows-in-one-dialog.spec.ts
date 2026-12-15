@@ -43,15 +43,15 @@
 // staged after the build; it is not staged in this spec.
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `sut`): first, in Player Management (the product's admin
-// screen), the player `Pat Sutcareer<token>` is added by hand in `E2E Test Sport <worker>` and the
+// screen), the player `Pat Sc<token>` is added by hand in `E2E Test Sport <worker>` and the
 // team `Sutclub<token>` is made in his career editor with NO stint (`createTeamInCareerEditor`).
 // Then ONE hand-made set per attempt, `sut<token>`, under `E2E Test Sport <worker>` › 2026 ›
 // `Topps`, made and built by `buildTwoTidyRowsInSetUp`: an empty `Insert` type and a `Base` type,
-// the checklist pasted in the wizard with `BASE CARDS` (#1, #2, #3) and `ROOKIE STARS` (#RS-1,
+// the checklist pasted in the wizard with `BASE CARDS` (#1, #2, #3) and `STARS` (#RS-1,
 // #RS-2, #RS-3). #1, #2, #RS-1 and #RS-2 name a player nobody has (minted from the attempt token, in
 // a sport with no lookup) and no team, so they are pink. #3 and #RS-3 name Pat and his club: the
 // build links both (exact names), and his career has no stint covering the club in 2026, so each
-// is blue (a career gap, read live) and nothing else. Reconcile inserts makes `Rookie Stars` from
+// is blue (a career gap, read live) and nothing else. Reconcile inserts makes `Stars` from
 // the second section; Build it COMMITS the six cards. Skip writes nothing, so Pat's career stays
 // empty. Nothing is deleted: the set, its rows, its cards, its run, Pat and his club are this
 // attempt's alone, read by no other spec. Re-runnable without a re-seed.
@@ -85,7 +85,9 @@ test(
     const SPORT = customSport(env);
     const SET = `sut${T}`;
     // NEO-811: the blue cards' player and team, both on file before the build, no stint between them.
-    const PAT = `Pat Sutcareer${T}`;
+    // NEO-831: short enough that the blue cards' sticker captions fit 20 ("3 Sc<token>",
+    // "Star Sc<token>"), so a career gap stays their one item; `Sutcareer<token>` made both pink.
+    const PAT = `Pat Sc${T}`;
     const CLUB = `Sutclub${T}`;
     const BLUE_BASE = { number: "3", player: PAT, team: CLUB };
     const BLUE_INSERT = { number: "RS-3", player: PAT, team: CLUB };
@@ -95,8 +97,9 @@ test(
       BLUE_BASE,
     ];
     const INSERT = {
-      section: "ROOKIE STARS",
-      name: "Rookie Stars",
+      // NEO-831: a short insert name, so #RS-3's caption ("Star Sc<token>") fits 20.
+      section: "STARS",
+      name: "Stars",
       cards: [
         { number: "RS-1", player: `Cy Sutrookie${T}` },
         { number: "RS-2", player: `Di Sutrookie${T}` },
@@ -175,7 +178,7 @@ test(
     expect(lastBase.length, "the Base's last card is on screen").toBeGreaterThan(0);
     await tidyFooterButton(page, "skip", { usable: true }).click();
 
-    // ══ ROW 2: Rookie Stars' first card, in the same one dialog, still a run ══
+    // ══ ROW 2: Stars' first card, in the same one dialog, still a run ══
     await expect(walk).toHaveAccessibleName(INSERT_TITLE);
     await expect(dialogs).toHaveCount(1);
     await expect(page).toHaveURL(/[?&]tidyAll=1(&|$)/);

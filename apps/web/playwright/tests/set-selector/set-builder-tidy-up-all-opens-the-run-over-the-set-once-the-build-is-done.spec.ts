@@ -37,6 +37,7 @@ import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtu
 import { columnOption, setBuilderReady } from "../../support/set-builder";
 import { buildTwoTidyRowsInSetUp } from "../../support/set-up-wizard";
 import {
+  answerPinkCaptionTile,
   answerPinkPlayerTiles,
   answerPinkTeamTiles,
   expectCardSettled,
@@ -153,7 +154,8 @@ test(
 
     // ══ THE CLEAR: a new run answers every pink card for real, row after row ══
     // Each card names its own minted player (no lookup in this sport) and no team: its own new
-    // player and "No team on this card" leave nothing pink, and Save & next is then usable.
+    // player and "No team on this card" (and, on the insert, a shorter caption) leave nothing pink,
+    // and Save & next is then usable.
     // Save & next over a Career gap adds a stint to that card's player, which is this attempt's own.
     await all.click();
     const rows = [
@@ -170,8 +172,14 @@ test(
           await answerPinkTeamTiles(page, { noTeam: "noTeamOnCard" }),
           "the card's team was answered here",
         ).toBeGreaterThan(0);
+        // NEO-831: an insert card's sticker caption keeps the insert and the minted name
+        // ("Rookie Star … Sbtrookie<token>", over 20): pink, fixed by hand (Jason: "Stay pink, fix
+        // by hand"), so it is answered here too. A Base card's fits ("<number> Sbtbase<token>").
+        const shortened = await answerPinkCaptionTile(page);
+        if (row.title === INSERT_TITLE) expect(shortened, "the insert card's over-20 caption was shortened").toBeDefined();
         await expect(pinkTile(page, "Player")).toHaveCount(0);
         await expect(pinkTile(page, "Team")).toHaveCount(0);
+        await expect(pinkTile(page, "Caption")).toHaveCount(0);
         if (c < row.cards - 1) {
           await saveAndNext(page);
         } else {

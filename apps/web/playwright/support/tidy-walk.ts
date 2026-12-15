@@ -994,6 +994,8 @@ export async function answerPinkTitleTile(page: Page): Promise<string | undefine
 
 /** NEO-831: a caption over this many characters is pink and holds the card (`captionOverLimit`). */
 const STICKER_CAPTION_MAX = 20;
+/** The pink Caption tile's note (`CaptionTile`'s `CAPTION_PINK_NOTE`). */
+const CAPTION_PINK_NOTE = "Over 20 characters, so it can't print.";
 
 /**
  * NEO-831 on the walk: a pink "Caption" tile (the price sticker's line, over 20
@@ -1010,11 +1012,19 @@ const STICKER_CAPTION_MAX = 20;
  * Caption tile is not pink.
  */
 export async function answerPinkCaptionTile(page: Page): Promise<string | undefined> {
-  if ((await pinkTile(page, "Caption").count()) === 0) return undefined;
   const tile = tidyTile(page, "Caption");
+  if ((await pinkTile(page, "Caption").count()) === 0) {
+    // Never a silent no-op: a tile that SAYS it can't print but is not found pink means the
+    // pink locator (or the tile's level) broke, and the walk would skip the card unanswered.
+    await expect(
+      tile.getByText(CAPTION_PINK_NOTE, { exact: true }),
+      "a Caption tile says it can't print but does not read pink (To fix)",
+    ).toHaveCount(0);
+    return undefined;
+  }
   const box = tile.getByRole("textbox", { name: /^Caption for #/ });
   await expect(box, "an over-limit caption opens ready to edit").toBeVisible();
-  await expect(tile.getByText("Over 20 characters, so it can't print.", { exact: true })).toBeVisible();
+  await expect(tile.getByText(CAPTION_PINK_NOTE, { exact: true })).toBeVisible();
   const over = (await box.inputValue()).replace(/\s+/g, " ").trim();
   expect(over.length, `the pink caption is over ${STICKER_CAPTION_MAX} characters: "${over}"`).toBeGreaterThan(
     STICKER_CAPTION_MAX,
@@ -1107,6 +1117,7 @@ export async function walkAnsweringEverything(
     title = "leave",
     career = "skip",
     caption = "shorten",
+    captionsAtLeast = 0,
   }: {
     maxCards?: number;
     noTeam?: NoTeamAnswer;
@@ -1114,6 +1125,12 @@ export async function walkAnsweringEverything(
     title?: "cut" | "leave";
     career?: "skip" | "add";
     caption?: "shorten" | "leave";
+    /**
+     * The fewest over-20 captions this walk must shorten: a caller that knows a card is pink
+     * for its caption says so, so a walk that stopped finding the tile fails here, never
+     * skipping the card in silence (NEO-831).
+     */
+    captionsAtLeast?: number;
   } = {},
 ): Promise<WalkTally> {
   const tally: WalkTally = {
@@ -1159,6 +1176,10 @@ export async function walkAnsweringEverything(
     }
   }
   await expect(endScreen(page), `the walk did not end within ${maxCards} cards`).toBeVisible();
+  expect(
+    tally.captionsShortened,
+    `the walk shortened ${tally.captionsShortened} over-20 captions; the caller knows of at least ${captionsAtLeast}`,
+  ).toBeGreaterThanOrEqual(captionsAtLeast);
   return tally;
 }
 

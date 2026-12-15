@@ -29,11 +29,14 @@
 //       career check is #703's only reason.
 //   704 a 70-character team (no Location) -> blue: listing title was cut short.
 //       It has no player; its own name is in the title (NEO-645): "2024 Topps
-//       cna-<w>-<id> Base [Insert] AttnDelta<token> #704 <team> [Baseball]".
-//       Without the team it is 69 to 80 characters with nothing else left out
+//       cna-<w>-<id> Base [Insert] AttnDelta #704 <team> [Baseball]".
+//       Without the team it is 57 to 69 characters with nothing else left out
 //       (offline, as above), and the 70-character team never fits beside it:
 //       the Tidy Up cut, every run, never the purple set-name note (no set name
 //       was shortened).
+// NEO-831: the card names carry no token (the set is per attempt, so they need none): a
+// sticker caption keeps the insert and the name ("Base AttnAlpha", 14), and with the token a
+// name made every caption over 20, pink, a reason no card here is about.
 // The colour is the badge's look; its LEVEL is also in its accessible name
 // ("needs attention" / "is worth a check"), which is what this spec reads
 // (colour is never the only carrier, and the name is the perceivable handle).
@@ -121,8 +124,8 @@ test(
       variant: "Base",
     });
 
-    await addCardViaForm(page, { cardNumber: n701, playerName: `AttnAlpha${token}` });
-    await addCardViaForm(page, { cardNumber: n702, playerName: `AttnBravo${token}` });
+    await addCardViaForm(page, { cardNumber: n701, playerName: "AttnAlpha" });
+    await addCardViaForm(page, { cardNumber: n702, playerName: "AttnBravo" });
     // Named for its player: the name adds nothing to the title (NEO-645), see the header.
     await addCardViaForm(page, {
       cardNumber: n703,
@@ -146,7 +149,7 @@ test(
     });
     await addCardViaForm(page, {
       cardNumber: n704,
-      playerName: `AttnDelta${token}`,
+      playerName: "AttnDelta",
       beforeSubmit: () => createTeamInCardForm(page, teamLong),
     });
 
@@ -224,7 +227,7 @@ test(
     // The pill opens the walk on the same cards, the first flagged one first.
     await openTidyWalk(page, { title: tidyUpName({ year: "2024", set }) });
     await expectWalkProgress(page, 0, 3);
-    await expect(tidyCardHeader(page, `#${n701} · AttnAlpha${token}`)).toBeVisible();
+    await expect(tidyCardHeader(page, `#${n701} · AttnAlpha`)).toBeVisible();
     // Save for later (Esc) writes nothing: the counts hold.
     await page.keyboard.press("Escape");
     await expect(tidyWalk(page)).toBeHidden();
@@ -233,7 +236,7 @@ test(
     // The walk counts the same three cards: Skip (no write) moves one card of three at a time,
     // and the end screen tallies exactly three, the pink #701 skipped and the blue two to check.
     await openTidyWalk(page, { title: tidyUpName({ year: "2024", set }) });
-    await expect(tidyCardHeader(page, `#${n701} · AttnAlpha${token}`)).toBeVisible();
+    await expect(tidyCardHeader(page, `#${n701} · AttnAlpha`)).toBeVisible();
     await skipCard(page);
     await expectWalkProgress(page, 1, 3);
     await skipCard(page);
