@@ -40,10 +40,7 @@
 - [Review gate cost is the sequential name loop](review-gate-cost-is-the-sequential-name-loop.md) — ~5 s at 200 names before any feature adds to it; 7 s after "Kept all" has under 2 s headroom
 - [Open-if-visible races the selection change](open-if-visible-races-the-selection-change.md) — panel returns null mid-selection, click skipped; gate on the new heading; blob steps prove it
 - [Player match panels: fixture + stored text](player-match-panels-fixture-and-stored-text.md) — prove NearMatchPanel on /admin/players, not the wizard; careerSummary is stored text
-- [Teamless-rows red = BSC lookup stall or 429](checklist-team-spec-red-with-teamless-rows-is-a-bsc-lookup-stall.md) — failed==requested in shard or SEED logs; a teamless seed breaks collection "Put here" regexes too; rerun
-- [Teamless-rows red = BSC lookup stall or 429](checklist-team-spec-red-with-teamless-rows-is-a-bsc-lookup-stall.md) — failed==requested on bsc_card_team_lookup_failures in shard or SEED logs (timeout or awselb 429); no pre-fill, extra namesake step, collection "Put here" regexes break too; rerun
 - [Photo changes reach eBay, not BSC](photo-changes-reach-ebay-not-bsc.md) — eBay re-uploads on a new photoToken; BSC never replaces a set seller photo; scan outputs write-once; no originals kept, 1600 max
-- [Teamless-rows checklist red = BSC lookup stall](checklist-team-spec-red-with-teamless-rows-is-a-bsc-lookup-stall.md) — failed==requested on bsc_card_team_lookup_failures (timeout or awselb 429); also no pre-fill + extra namesake step; rerun
 - [Teamless-rows red = BSC lookup stall/429](checklist-team-spec-red-with-teamless-rows-is-a-bsc-lookup-stall.md) — lookup_failures failed==requested (timeout or awselb 429); no pre-fill + extra namesake step; seed hit = teamless Gold Wave copies, hunt-tray strict mode; rerun
 - [BSC cold sheet read is per job](bsc-cold-sheet-read-is-per-job-not-per-condition.md) — first read 503s at 30 s whatever the condition; fewer sheets needs a 503-only serial retry beside it
 - [Plan format for the coordinator](feedback_plan_format.md) — ~800 words, verified paths, smallest slice behind a seam
@@ -61,7 +58,6 @@
 - [BSC poll re-reads open orders](bsc-poll-rereads-open-orders-so-sale-fields-self-fill.md) — new recordOrder fields self-fill open orders within one poll; check before planning a backfill; sportId→sport slot
 - [eBay poll widening needs floor + rewind](ebay-order-poll-widening-needs-floor-and-rewind.md) — read is "modified since": storing more lines needs a creation floor and a versioned cursor rewind; sandbox orders via raw-order seed (NEO-520)
 - [Leftover copy red = unconfirmed final Remove](leftover-copy-red-is-an-unconfirmed-final-remove.md) — earlier spec on the worker ended on optimistic Remove; count removeCopy completions in its window; dismiss between identical notices
-- [Heavy cold-start notice is order-dependent](heavy-cold-start-notice-is-order-dependent.md) — warm notice ~2 s; real intake mounts the run view only after the last upload, so a screen move alone keeps the race
 - [PW step timings live in the blob report](pw-step-timings-live-in-the-blob-report.md) — report.jsonl in pw-report blob zip has every expect's start+duration; results.json does not
 - [Photo red with upstream 502s](photo-red-with-upstream-502s-read-the-preprocess-traceback.md) — 502 "pipeline upstream failure" bursts: read preprocess traceback tails (anthropic.* = provider), status feed; never raise ceilings
 - [Photo red triage starts with the branch](photo-red-triage-starts-with-the-branch.md) — bucket sweep reds by branch + before/after the fixing merge; [a-z0-9-] for project names; pre-load axe on photo boxes
@@ -121,7 +117,9 @@
 - [Per-card listed state, BSC derived](per-card-listed-state-is-derived-for-bsc.md) — eBay/MySlabs link rows; BSC = sync record + outbox + listed-box count; SL never lists
 - [First league in a sport holds its eBay cards](first-league-in-a-sport-holds-its-ebay-cards.md) — sportHasLeagues flips every unleagued card to noLeague; teamless sports exempt since NEO-792
 - [Intake set pick commits live](intake-set-pick-commits-live-so-confirmations-wait-for-fold.md) — set change patches the run in place; ask on fold, server gates (NEO-795)
+- [Non-Latin names never key](non-latin-names-never-key.md) — kanji/kana alias normalises to "" and is silently dropped; romanize, or a new field
 - [Client-sorted views can't be paged](client-sorted-views-cannot-be-paged.md) — box order/set flow need every line; paging = index order (filed); per-row counts via applyCopyChanges
 - [New sale venue skips the poll gate in the core](new-sale-venue-skips-the-poll-gate-inside-the-core.md) — skipPollGate pin allows only listingSales.ts/testing.ts; strict-returns readers need a convex-test (NEO-831)
 - [Check designer states against Jason's words and data](check-designer-states-against-jason-wording-and-data.md) — each state needs a quote and a field feeding it; else question (NEO-831 "was $5")
 - [New pink attention kind reaches every fix reader](a-new-pink-attention-kind-reaches-every-fix-level-reader.md) — parallel hold, saveCard refusal, BuildDialogs, walk counts; plan each reader (NEO-831)
+- [ESPN basketball ids per league](espn-basketball-ids-are-per-league.md) — roster files share a header; team ids collide across leagues; newest asset only; cron slots

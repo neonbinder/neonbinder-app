@@ -33,8 +33,7 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
-import { assertBulkLoadArmed, loadRosterPlayers } from "./bulkLoad";
-import { isBirthDate } from "./lib/birthDate";
+import { assertBulkLoadArmed } from "./bulkLoad";
 import {
   footballCoachHistoryValidator,
   footballSyncPassValidator,
@@ -43,41 +42,21 @@ import {
 } from "./lib/footballSync/state";
 import { FOOTBALL_SYNC_SPORT, footballSportId } from "./lib/footballSync/sportRow";
 import { detectNflTeam } from "./lib/footballSync/teams";
-import { applyBackOrBridge, classifyStint, planCut, type StintClass } from "./lib/footballSync/stints";
+import { planCut } from "./lib/footballSync/stints";
 import { planNflPerson, NFLVERSE_SOURCE } from "./lib/footballSync/people";
-import {
-  NFL_ROSTER_SLOT,
-  nflIdentityDrafts,
-  planNflPlayerLinks,
-  type IdentityFacts,
-  type LinkPlan,
-  type NflIncomingPerson,
-} from "./lib/footballSync/identity";
-import { decideCoachIdentity, planCoachStint } from "./lib/footballSync/coaches";
+import { NFL_ROSTER_SLOT, planNflPlayerLinks } from "./lib/footballSync/identity";
 import { lastRunCounts, emptyCounts, type SyncCounts } from "./lib/mlbSync/runCounts";
-import { capIdentityCandidates, truncateSyncError } from "./lib/mlbSyncSuggestion";
+import { truncateSyncError } from "./lib/mlbSyncSuggestion";
+import { isEspnAthleteId, isGsisId } from "./lib/sourceSlots";
 import {
-  isEspnAthleteId,
-  isGsisId,
-  playerSlotHoldsMany,
-  type PlayerSourceSlot,
-} from "./lib/sourceSlots";
-import {
-  linkPlayerSourceId,
-  playerIdsBySourceId,
-  sourceIdsOfPlayer,
-} from "./lib/playerSourceIds";
-import { openSourceIdentityKeys } from "./mlbSyncSuggestions";
-import {
-  bump,
-  datableBirthYear,
-  raise,
-  raiseManagerOverlap,
-  rosterNameIsUsable,
-  type Counter,
-} from "./mlbSyncWrites";
+  applyCoachRows,
+  applyRosterRows,
+  type CoachSource,
+  type RosterSource,
+} from "./lib/sourceRosterWrites";
+import { linkPlayerSourceId, playerIdsBySourceId, sourceIdsOfPlayer } from "./lib/playerSourceIds";
+import { bump, type Counter } from "./mlbSyncWrites";
 import { sortTeamYears } from "../lib/players/team-tenure";
-import { normalizePlayerName, playerBelongsToSport, sameNamePlayers } from "./players";
 
 /** How long a run holds the lease; each step renews it (= MLB_SYNC_LEASE_MS). */
 export const FOOTBALL_SYNC_LEASE_MS = 2 * 60 * 60 * 1000;
@@ -124,71 +103,11 @@ async function planOrApply(
 }
 
 /**
- * Normalised-name agreement, as `suggestionStillHolds`' `nameDiffers` reads it:
- * the name or an alias. Exported for the college night's bridge (NEO-772),
- * which calls this one rather than keeping a copy.
+ * NEO-834 (A2): both moved to `lib/sourceRosterWrites.ts` with the roster and
+ * coach paths that read them; re-exported here because the college and NPB
+ * nights import them from this module.
  */
-export function namesAgree(
-  incoming: string,
-  player: { nameNormalized: string; aliases?: ReadonlyArray<string> },
-): boolean {
-  let key: string;
-  try {
-    key = normalizePlayerName(incoming);
-  } catch {
-    return false;
-  }
-  if (key === player.nameNormalized) return true;
-  return (player.aliases ?? []).some((a) => {
-    try {
-      return normalizePlayerName(a) === key;
-    } catch {
-      return false;
-    }
-  });
-}
-
-/**
- * What the live rows say about each held group's incoming source person, for
- * `nflIdentityDrafts`: `mlbSyncWrites.identityFacts` (727-778) with the
- * person's slot read through `playerSourceIds` in place of `by_mlbam_id`.
- */
-export async function sourceIdentityFacts(
-  ctx: QueryCtx | MutationCtx,
-  link: LinkPlan,
-  incoming: ReadonlyMap<string, NflIncomingPerson>,
-  sportId: Id<"selectorOptions">,
-): Promise<IdentityFacts> {
-  const holders = new Map<string, Id<"players">[]>();
-  const holdsOtherId = new Map<string, Set<Id<"players">>>();
-  const holderOutsideSport = new Set<string>();
-  const holderBirthYearContradicts = new Set<string>();
-  for (const g of link.ambiguous) {
-    const person = incoming.get(g.key);
-    if (!person) continue;
-    const { slot, value } = person.sourceId;
-    const held = await playerIdsBySourceId(ctx, slot, value);
-    holders.set(g.key, held);
-    if (held.length === 1) {
-      const holder = await ctx.db.get(held[0]);
-      if (holder) {
-        if (!(await playerBelongsToSport(ctx, holder, sportId))) holderOutsideSport.add(g.key);
-        const year = datableBirthYear(person.mlbBirthDate);
-        if (holder.birthYear !== undefined && year !== undefined && year !== holder.birthYear) {
-          holderBirthYearContradicts.add(g.key);
-        }
-      }
-    }
-    if (held.length === 0 && g.candidates.length === 1) {
-      const other = (await sourceIdsOfPlayer(ctx, g.candidates[0]))[slot];
-      // NEO-822: a many-value slot (a CFBD athlete id) never conflicts; he takes the new id too.
-      if (!playerSlotHoldsMany(slot) && other !== undefined && other !== value) {
-        holdsOtherId.set(g.key, new Set([g.candidates[0]]));
-      }
-    }
-  }
-  return { holders, holdsOtherId, holderOutsideSport, holderBirthYearContradicts };
-}
+export { namesAgree, sourceIdentityFacts } from "./lib/sourceRosterWrites";
 
 // ---------------------------------------------------------------------------
 // Teams (read by nflverse code, routed by season)
@@ -248,45 +167,32 @@ const rosterRowValidator = v.object({
   espnId: v.optional(v.string()),
 });
 
-type RosterRow = Infer<typeof rosterRowValidator>;
-
-/** One person after step 1: what he does to a career NB already holds (`mlbSyncWrites.CorePlan`). */
-type CorePlan = {
-  index: number;
-  row: RosterRow;
-  wire: {
-    key: string;
-    name: string;
-    birthYear?: number;
-    birthDate?: string;
-    sourceId: { slot: PlayerSourceSlot; value: string };
-    sourceTeamIds: { slot: "nflverseTeam"; values: string[] };
-    stints: Array<{ teamId: Id<"teams">; fromYear: number; toYear: number }>;
-    decision?: { adopt: Id<"players"> };
-  };
-  holder: Doc<"players"> | null;
-  extend?: { index: number; toYear: number };
-  join?: Extract<StintClass, { kind: "extend-back" | "bridge" }>;
-  planned?: boolean;
-  leftAlone?: boolean;
+/** Football's description for the shared roster path (`applyRosterRows`). */
+const FOOTBALL_ROSTER_SOURCE: RosterSource = {
+  sport: FOOTBALL_SYNC_SPORT,
+  sportId: footballSportId,
+  syncSource: NFLVERSE_SOURCE,
+  rosterSlot: NFL_ROSTER_SLOT,
+  teamSlot: "nflverseTeam",
+  // D5's id bridge: ESPN's id, then (NEO-772) CFBD's, which is ESPN's.
+  bridgeSlots: ["espnAthleteId", "cfbdAthleteId"],
+  planLinks: (results, nightShared) => planNflPlayerLinks(results, nightShared),
+  planPerson: planNflPerson,
 };
 
 /**
- * One team's roster rows for the season, plus its CUT rows. The port of
- * `mlbSyncWrites.applyRoster` (1090-1245) over `identifyAndLoad` (841-1088)
- * with kind `roster`:
+ * One team's roster rows for the season, plus its CUT rows. Steps 1-4 are
+ * `lib/sourceRosterWrites.applyRosterRows` (the port of
+ * `mlbSyncWrites.applyRoster` 1090-1245 over `identifyAndLoad` 841-1088 with
+ * kind `roster`), run over football's description:
  *  1. what each person does to a career NB holds, found by his `gsisId` slot;
- *     D5's id bridge: a person no NB player holds by gsis id whose nflverse
- *     `espn_id` one NB player holds in `espnAthleteId`, with the names agreeing,
- *     is that player (an adopt decision); the names disagreeing, a
- *     `playerIdentity` question;
- *  2. who he is: the loader's preview, then the link rule
- *     (`planNflPlayerLinks`), questions (`nflIdentityDrafts`), then the write;
+ *     D5's id bridge from nflverse's `espn_id`;
+ *  2. who he is: the loader's preview, the link rule, questions, the write;
  *     the nflverse `espn_id` is attached to the player as a link (D2);
  *  3. a season that continues a stint extends it;
- *  4. D6: for a person NB already held by gsis id, a birth date that disagrees
- *     and a name NB does not know are questions (the missing birth date is the
- *     loader's gap-fill in step 2, the same rule);
+ *  4. D6: a birth date that disagrees and a name NB does not know are
+ *     questions for a person NB already held by gsis id;
+ * and step 5, football's own:
  *  5. D4: a CUT row ends an OPEN stint of that player on this team at S.
  */
 export const applyRoster = internalMutation({
@@ -308,253 +214,25 @@ export const applyRoster = internalMutation({
   returns: footballChunkResultValidator,
   handler: async (ctx, args) =>
     planOrApply(args.plan, async (write) => {
-      const counts: Counter = {};
       const { season, teamId } = args;
-      const sportId = await footballSportId(ctx);
-
-      // 1. What each person does to a career we already hold (read only).
-      const alreadyPlanned = new Set(args.plan ? (args.plannedKeys ?? []) : []);
-      const alreadyAdopted = new Set(args.plan ? (args.plannedAdoptedKeys ?? []) : []);
-      const askedOpen = await openSourceIdentityKeys(
-        ctx,
-        NFL_ROSTER_SLOT,
-        args.rows.map((r) => r.gsisId),
-      );
-      if (args.plan) for (const key of args.plannedAskedKeys ?? []) askedOpen.add(key);
-      const askedIds: string[] = [];
-      const plans: CorePlan[] = [];
-      for (const [index, row] of args.rows.entries()) {
-        const sourceId: { slot: PlayerSourceSlot; value: string } = { slot: NFL_ROSTER_SLOT, value: row.gsisId };
-        const year = datableBirthYear(row.birthDate);
-        const wire: CorePlan["wire"] = {
-          key: row.gsisId,
-          name: row.fullName,
-          ...(year !== undefined ? { birthYear: year, birthDate: row.birthDate } : {}),
-          sourceId,
-          sourceTeamIds: { slot: "nflverseTeam", values: [args.teamCode] },
-          stints: [{ teamId, fromYear: season, toYear: season }],
-        };
-        if (askedOpen.has(row.gsisId)) {
-          plans.push({ index, row, holder: null, leftAlone: true, wire: { ...wire, stints: [] } });
-          continue;
-        }
-        const holderIds = await playerIdsBySourceId(ctx, NFL_ROSTER_SLOT, row.gsisId);
-        const holder = holderIds.length === 1 ? await ctx.db.get(holderIds[0]) : null;
-        const planned = holder === null && alreadyPlanned.has(row.gsisId);
-        let extend: CorePlan["extend"];
-        let join: CorePlan["join"];
-        if (planned) {
-          bump(counts, "stintsAdded");
-          wire.stints = [];
-        } else if (holder) {
-          const cls = classifyStint(holder.teamYears ?? [], { teamId, season });
-          if (cls.kind === "present") wire.stints = [];
-          else if (cls.kind === "extend") {
-            wire.stints = [];
-            extend = { index: cls.index, toYear: cls.toYear };
-          } else if (cls.kind === "extend-back" || cls.kind === "bridge") {
-            wire.stints = [];
-            join = cls;
-          }
-        } else if (holderIds.length === 0 && row.espnId !== undefined) {
-          // D5 step 2, the id bridge (ESPN's id is a link; this is its one read).
-          // NEO-772 (P10): CFBD's athlete id is ESPN's, so the id is also read
-          // in the `cfbdAthleteId` slot, for a college player the college night
-          // made. One distinct holder is today's rule; two are a question,
-          // never the first.
-          const espnHolders = await playerIdsBySourceId(ctx, "espnAthleteId", row.espnId);
-          const cfbdHolders = await playerIdsBySourceId(ctx, "cfbdAthleteId", row.espnId);
-          const bridged = [...new Set([...espnHolders, ...cfbdHolders])];
-          if (bridged.length >= 2) {
-            const sorted = [...bridged].sort((a, b) => String(a).localeCompare(String(b)));
-            const outcome = await raise(ctx, counts, {
-              kind: "playerIdentity",
-              targetId: sorted[0],
-              season,
-              syncSource: NFLVERSE_SOURCE,
-              reason: "nameTie",
-              sourceId,
-              mlbName: row.fullName,
-              ...(row.birthDate !== undefined && isBirthDate(row.birthDate)
-                ? { mlbBirthDate: row.birthDate }
-                : {}),
-              otherPlayerIds: capIdentityCandidates(sorted.slice(1)),
-              rosterTeamId: teamId,
-            });
-            if (outcome !== "invalid") askedIds.push(row.gsisId);
-            plans.push({ index, row, holder: null, leftAlone: true, wire: { ...wire, stints: [] } });
-            continue;
-          }
-          const other = bridged.length === 1 ? await ctx.db.get(bridged[0]) : null;
-          // F5 — as MLB's one holder outside the sport (`identityDrafts`): the
-          // ESPN holder outside football is asked about, never adopted. The
-          // question is keyed by the id he holds (the ESPN id), as MLB's is by
-          // the MLB id its holder holds, so it stands while he holds it.
-          const outside = other !== null && !(await playerBelongsToSport(ctx, other, sportId));
-          if (other && !outside && namesAgree(row.fullName, other)) {
-            wire.decision = { adopt: other._id };
-          } else if (other) {
-            const heldSlot: PlayerSourceSlot = espnHolders.length > 0 ? "espnAthleteId" : "cfbdAthleteId";
-            const outcome = await raise(ctx, counts, {
-              kind: "playerIdentity",
-              targetId: other._id,
-              season,
-              syncSource: NFLVERSE_SOURCE,
-              reason: outside ? "holderOutsideSport" : "nameTie",
-              sourceId: outside ? { slot: heldSlot, value: row.espnId } : sourceId,
-              mlbName: row.fullName,
-              ...(row.birthDate !== undefined && isBirthDate(row.birthDate)
-                ? { mlbBirthDate: row.birthDate }
-                : {}),
-              otherPlayerIds: [],
-              rosterTeamId: teamId,
-            });
-            if (outcome !== "invalid") askedIds.push(row.gsisId);
-            plans.push({ index, row, holder: null, leftAlone: true, wire: { ...wire, stints: [] } });
-            continue;
-          }
-        }
-        plans.push({
-          index,
-          row,
-          holder,
-          ...(extend ? { extend } : {}),
-          ...(join ? { join } : {}),
-          ...(planned ? { planned } : {}),
-          wire,
-        });
-      }
-
-      // 2. Who is each person? The loader's own preview, then the link rule.
-      let consumed = plans.length;
-      const createdIds: string[] = [];
-      const planTargets: NonNullable<FootballChunkResult["targets"]> = [];
-      const toLoad = plans.filter((p) => !p.planned && !p.leftAlone);
-      if (toLoad.length > 0) {
-        const preview = await loadRosterPlayers(
-          ctx,
-          { sport: FOOTBALL_SYNC_SPORT, loadStartedAt: args.loadStartedAt, players: toLoad.map((p) => p.wire) },
-          false,
-        );
-        if (preview.processed < toLoad.length) consumed = toLoad[preview.processed].index;
-        const link = planNflPlayerLinks(preview.results, new Set((args.nightShared ?? []).map(String)));
-        planTargets.push(...link.targets.map((t) => ({ playerId: t.id, key: t.key })));
-        const incoming = new Map<string, NflIncomingPerson>(
-          toLoad.map((p) => [
-            p.wire.key,
-            {
-              sourceId: p.wire.sourceId,
-              mlbName: p.row.fullName,
-              ...(p.row.birthDate !== undefined && isBirthDate(p.row.birthDate)
-                ? { mlbBirthDate: p.row.birthDate }
-                : {}),
-              rosterTeamId: teamId,
-            },
-          ]),
-        );
-        const facts = await sourceIdentityFacts(ctx, link, incoming, sportId);
-        for (const draft of nflIdentityDrafts(link, incoming, season, facts)) {
-          const outcome = await raise(ctx, counts, draft);
-          if (draft.kind === "playerIdentity" && outcome !== "invalid" && draft.sourceId) {
-            askedIds.push(draft.sourceId.value);
-          }
-        }
-
-        const adoptBy = new Map(link.send.map((s) => [s.key, s] as const));
-        const creates = new Set(
-          preview.results.filter((r) => r.status === "would-create").map((r) => r.key),
-        );
-        const sendPlans = toLoad
-          .slice(0, preview.processed)
-          .filter((p) => creates.has(p.wire.key) || adoptBy.has(p.wire.key));
-        bump(counts, "held", preview.processed - sendPlans.length);
-
-        if (sendPlans.length > 0) {
-          const written = await loadRosterPlayers(
-            ctx,
-            {
-              sport: FOOTBALL_SYNC_SPORT,
-              loadStartedAt: args.loadStartedAt,
-              players: sendPlans.map((p) => {
-                const s = adoptBy.get(p.wire.key);
-                return s?.how === "held" ? { ...p.wire, decision: { adopt: s.id } } : p.wire;
-              }),
-            },
-            write,
-          );
-          const espnOf = new Map(sendPlans.map((p) => [p.wire.key, p.row.espnId]));
-          for (const r of written.results) {
-            if (r.status === "created" || r.status === "would-create") {
-              bump(counts, "playersCreated");
-              createdIds.push(r.key);
-            } else if (r.status === "ambiguous" || r.status === "held") {
-              bump(counts, "held");
-            }
-            if (r.filled?.includes("birthDate") && !alreadyAdopted.has(r.key)) {
-              bump(counts, "birthDatesFilled");
-            }
-            // D2: nflverse's `espn_id` is kept as a link on the player (never
-            // overwritten, never stolen; ESPN itself is never called).
-            const espnId = espnOf.get(r.key);
-            if (
-              write &&
-              espnId !== undefined &&
-              r.playerId !== null &&
-              (r.status === "created" || r.status === "adopted")
-            ) {
-              await linkPlayerSourceId(ctx, r.playerId, "espnAthleteId", espnId);
-            }
-          }
-          bump(counts, "stintsAdded", written.summary.stintsAdded);
-          if (written.processed < sendPlans.length) consumed = sendPlans[written.processed].index;
-        }
-      }
-
-      // 3. A season that continues a stint extends it, for the rows consumed.
-      for (const p of plans.slice(0, consumed)) {
-        if (!p.holder || (!p.join && !p.extend)) continue;
-        const fresh = await ctx.db.get(p.holder._id);
-        if (!fresh || !(await playerBelongsToSport(ctx, fresh, sportId))) continue;
-        if (p.join) {
-          const joined = applyBackOrBridge(fresh.teamYears ?? [], p.join, { teamId, season });
-          if (!joined) continue;
-          bump(counts, "stintsExtended");
-          if (write) {
-            await ctx.db.patch(fresh._id, { teamYears: sortTeamYears(joined), lastUpdated: Date.now() });
-          }
-          continue;
-        }
-        const ext = p.extend as NonNullable<CorePlan["extend"]>;
-        const career = (fresh.teamYears ?? []).map((s) => ({ ...s }));
-        const at = career[ext.index];
-        // A playing stint extends only from a playing one.
-        if (!at || at.teamId !== teamId || at.toYear !== season - 1 || at.role !== undefined) continue;
-        career[ext.index] = { ...at, toYear: ext.toYear };
-        bump(counts, "stintsExtended");
-        if (write) {
-          await ctx.db.patch(fresh._id, { teamYears: sortTeamYears(career), lastUpdated: Date.now() });
-        }
-      }
-
-      // 4. D6: the people half for a person NB already held by gsis id.
-      for (const p of plans.slice(0, consumed)) {
-        if (!p.holder) continue;
-        const live = await ctx.db.get(p.holder._id);
-        if (!live) continue;
-        const decided = planNflPerson(
-          {
-            id: live._id,
-            nameNormalized: live.nameNormalized,
-            ...(live.aliases ? { aliases: live.aliases } : {}),
-            ...(live.birthDate !== undefined ? { birthDate: live.birthDate } : {}),
-            ...(live.birthYear !== undefined ? { birthYear: live.birthYear } : {}),
-          },
-          p.row,
-          season,
-        );
-        if (decided.birth.kind === "suggest") await raise(ctx, counts, decided.birth.draft);
-        if (decided.name) await raise(ctx, counts, decided.name);
-      }
+      // Steps 1-4.
+      const out = await applyRosterRows(ctx, FOOTBALL_ROSTER_SOURCE, {
+        plan: args.plan,
+        season,
+        teamId,
+        teamCode: args.teamCode,
+        loadStartedAt: args.loadStartedAt,
+        rows: args.rows.map((r) => ({
+          key: r.gsisId,
+          fullName: r.fullName,
+          birthDate: r.birthDate,
+          bridgeId: r.espnId,
+        })),
+        plannedKeys: args.plannedKeys,
+        plannedAdoptedKeys: args.plannedAdoptedKeys,
+        plannedAskedKeys: args.plannedAskedKeys,
+        nightShared: args.nightShared,
+      });
 
       // 5. D4: a CUT ends an OPEN playing stint on this team at S (BC2).
       for (const gsisId of args.cuts) {
@@ -564,7 +242,7 @@ export const applyRoster = internalMutation({
         if (!player) continue;
         const ends = planCut(player.teamYears ?? [], { teamId, season });
         if (ends.length === 0) continue;
-        bump(counts, "stintsEnded", ends.length);
+        bump(out.counts, "stintsEnded", ends.length);
         if (write) {
           const career = (player.teamYears ?? []).map((s) => ({ ...s }));
           for (const e of ends) career[e.index] = { ...career[e.index], toYear: e.toYear };
@@ -572,11 +250,7 @@ export const applyRoster = internalMutation({
         }
       }
 
-      return {
-        counts,
-        consumed,
-        ...(args.plan ? { createdKeys: createdIds, askedKeys: askedIds, targets: planTargets } : {}),
-      };
+      return out;
     }),
 });
 
@@ -591,28 +265,20 @@ const coachEntryValidator = v.object({
   games: v.number(),
 });
 
-/** What a coach question says of him: his key, the season's team and weeks (D18). */
-function coachIncoming(e: Infer<typeof coachEntryValidator>, teamId: Id<"teams">): NflIncomingPerson {
-  return {
-    sourceId: { slot: "nflverseCoach", value: e.coach },
-    mlbName: e.coach,
-    source: "manager",
-    weeks: { first: e.firstWeek, last: e.lastWeek },
-    rosterTeamId: teamId,
-  };
-}
+/** Football's description for the shared coach path (`applyCoachRows`). */
+const FOOTBALL_COACH_SOURCE: CoachSource = {
+  sport: FOOTBALL_SYNC_SPORT,
+  sportId: footballSportId,
+  syncSource: NFLVERSE_SOURCE,
+  coachSlot: "nflverseCoach",
+  planLinks: (results, nightShared) => planNflPlayerLinks(results, nightShared),
+};
 
 /**
- * One team's head coaches for the season (D17, D18). Each coach is decided by
- * `decideCoachIdentity` (slot, then a question for any name candidate, then a
- * create), and his stint is production's manager stint:
- *  - a new stint goes through the loader by his `nflverseCoach` slot, as MLB's
- *    manager rows go through it by MLB id (`identifyAndLoad` kind `manager`);
- *  - a season that continues a manager stint extends it (`applyRoster` step 3,
- *    a manager stint only from a manager stint);
- *  - every manager write raises `managerPlayingOverlap` when a playing stint
- *    on that team covers the season (NEO-678), as nflverse's question;
- *  - nothing closes a coach stint.
+ * One team's head coaches for the season (D17, D18): `applyCoachRows` over
+ * football's description. A coach's nflverse key is also his name. Each coach
+ * is decided by `decideCoachIdentity`, his stint is production's manager
+ * stint, and nothing closes a coach stint.
  */
 export const applyCoaches = internalMutation({
   args: {
@@ -628,176 +294,24 @@ export const applyCoaches = internalMutation({
   },
   returns: footballChunkResultValidator,
   handler: async (ctx, args) =>
-    planOrApply(args.plan, async (write) => {
-      const counts: Counter = {};
-      const { season, teamId } = args;
-      const sportId = await footballSportId(ctx);
-      const role = "manager" as const;
-      const alreadyPlanned = new Set(args.plan ? (args.plannedKeys ?? []) : []);
-      const askedOpen = await openSourceIdentityKeys(
-        ctx,
-        "nflverseCoach",
-        args.entries.map((e) => e.coach),
-      );
-      if (args.plan) for (const key of args.plannedAskedKeys ?? []) askedOpen.add(key);
-      const createdKeys: string[] = [];
-      const askedKeys: string[] = [];
-      const toLoad: Array<{
-        key: string;
-        name: string;
-        sourceId: { slot: PlayerSourceSlot; value: string };
-        stints: Array<{ teamId: Id<"teams">; fromYear: number; toYear: number; role: "manager" }>;
-      }> = [];
-      /** What a question about each loaded coach says (`nflIdentityDrafts`). */
-      const incoming = new Map<string, NflIncomingPerson>();
-
-      for (const e of args.entries) {
-        if (askedOpen.has(e.coach)) continue;
-        const slotHolders = await playerIdsBySourceId(ctx, "nflverseCoach", e.coach);
-        let nameCandidates: Id<"players">[] = [];
-        const holdsOtherCoachKey = new Set<Id<"players">>();
-        if (slotHolders.length === 0) {
-          let key: string | null = null;
-          try {
-            key = normalizePlayerName(e.coach);
-          } catch {
-            key = null;
-          }
-          if (key) {
-            nameCandidates = (await sameNamePlayers(ctx, key, sportId)).map((p) => p._id);
-            for (const id of nameCandidates) {
-              const held = (await sourceIdsOfPlayer(ctx, id)).nflverseCoach;
-              if (held !== undefined && held !== e.coach) holdsOtherCoachKey.add(id);
-            }
-          }
-        }
-        const decided = decideCoachIdentity(
-          { coach: e.coach, team: args.teamCode, season, firstWeek: e.firstWeek, lastWeek: e.lastWeek, games: e.games },
-          { slotHolders, nameCandidates, holdsOtherCoachKey },
-          teamId,
-        );
-        const stint = { teamId, fromYear: season, toYear: season, role };
-        const sourceId = { slot: "nflverseCoach" as const, value: e.coach };
-
-        if (decided.kind === "ask") {
-          const outcome = await raise(ctx, counts, decided.draft);
-          if (outcome !== "invalid") askedKeys.push(e.coach);
-          continue;
-        }
-        if (decided.kind === "create") {
-          if (alreadyPlanned.has(e.coach)) {
-            bump(counts, "stintsAdded");
-            continue;
-          }
-          if (!rosterNameIsUsable(e.coach)) {
-            bump(counts, "held");
-            continue;
-          }
-          // F2: no decision, as MLB's manager rows: the loader's own rule decides.
-          toLoad.push({ key: e.coach, name: e.coach, sourceId, stints: [stint] });
-          incoming.set(e.coach, coachIncoming(e, teamId));
-          continue;
-        }
-
-        // Linked by the slot: what the season does to his career.
-        const player = await ctx.db.get(decided.playerId);
-        if (!player) continue;
-        const cls = planCoachStint(player.teamYears ?? [], teamId, season);
-        if (cls.kind === "present") continue;
-        if (cls.kind === "new") {
-          toLoad.push({ key: e.coach, name: player.name, sourceId, stints: [stint] });
-          incoming.set(e.coach, coachIncoming(e, teamId));
-          continue;
-        }
-        let next: NonNullable<Doc<"players">["teamYears"]> | null = null;
-        if (cls.kind === "extend") {
-          const career = (player.teamYears ?? []).map((s) => ({ ...s }));
-          const at = career[cls.index];
-          // A manager stint extends only from a manager stint.
-          if (at && at.teamId === teamId && at.toYear === season - 1 && at.role === role) {
-            career[cls.index] = { ...at, toYear: cls.toYear };
-            next = career;
-          }
-        } else if (cls.kind === "extend-back" || cls.kind === "bridge") {
-          next = applyBackOrBridge(player.teamYears ?? [], cls, { teamId, season, role });
-        }
-        if (!next) continue;
-        bump(counts, "stintsExtended");
-        await raiseManagerOverlap(ctx, counts, player, teamId, season, NFLVERSE_SOURCE);
-        if (write) {
-          await ctx.db.patch(player._id, { teamYears: sortTeamYears(next), lastUpdated: Date.now() });
-        }
-      }
-
-      let consumed = args.entries.length;
-      if (toLoad.length > 0) {
-        // F2 — `mlbSyncWrites.identifyAndLoad` (1013-1030): the loader's own
-        // preview, then the link rule; a person it holds goes to the operator
-        // as a question (`nflIdentityDrafts`) and is not sent.
-        const preview = await loadRosterPlayers(
-          ctx,
-          { sport: FOOTBALL_SYNC_SPORT, loadStartedAt: args.loadStartedAt, players: toLoad },
-          false,
-        );
-        // A partial load leaves the rest for the next run (the stint is id-keyed).
-        if (preview.processed < toLoad.length) consumed = preview.processed;
-        const link = planNflPlayerLinks(preview.results);
-        const facts = await sourceIdentityFacts(ctx, link, incoming, sportId);
-        for (const draft of nflIdentityDrafts(link, incoming, season, facts)) {
-          const outcome = await raise(ctx, counts, draft);
-          if (draft.kind === "playerIdentity" && outcome !== "invalid" && draft.sourceId) {
-            askedKeys.push(draft.sourceId.value);
-          }
-        }
-        const adoptBy = new Map(link.send.map((s) => [s.key, s] as const));
-        const creates = new Set(
-          preview.results.filter((r) => r.status === "would-create").map((r) => r.key),
-        );
-        const sendPlans = toLoad
-          .slice(0, preview.processed)
-          .filter((p) => creates.has(p.key) || adoptBy.has(p.key));
-        bump(counts, "held", preview.processed - sendPlans.length);
-        if (sendPlans.length === 0) {
-          return { counts, consumed, ...(args.plan ? { createdKeys, askedKeys } : {}) };
-        }
-        const written = await loadRosterPlayers(
-          ctx,
-          {
-            sport: FOOTBALL_SYNC_SPORT,
-            loadStartedAt: args.loadStartedAt,
-            players: sendPlans.map((p) => {
-              const s = adoptBy.get(p.key);
-              return s?.how === "held" ? { ...p, decision: { adopt: s.id } } : p;
-            }),
-          },
-          write,
-        );
-        if (written.processed < sendPlans.length) {
-          consumed = Math.min(consumed, toLoad.indexOf(sendPlans[written.processed]));
-        }
-        for (const r of written.results) {
-          if (r.status === "created" || r.status === "would-create") {
-            bump(counts, "playersCreated");
-            createdKeys.push(r.key);
-          } else if (r.status === "ambiguous" || r.status === "held") {
-            bump(counts, "held");
-          }
-          // NEO-678: a manager stint written onto a player NB already held.
-          if ((r.status !== "adopted" && r.status !== "would-adopt") || r.playerId === null) continue;
-          for (const st of r.stints) {
-            if ((st.outcome !== "added" && st.outcome !== "would-add") || st.teamId === undefined) continue;
-            const player = await ctx.db.get(r.playerId);
-            if (player) await raiseManagerOverlap(ctx, counts, player, st.teamId, season, NFLVERSE_SOURCE);
-          }
-        }
-        bump(counts, "stintsAdded", written.summary.stintsAdded);
-      }
-      return {
-        counts,
-        consumed,
-        ...(args.plan ? { createdKeys, askedKeys } : {}),
-      };
-    }),
+    planOrApply(args.plan, () =>
+      applyCoachRows(ctx, FOOTBALL_COACH_SOURCE, {
+        plan: args.plan,
+        season: args.season,
+        teamId: args.teamId,
+        teamCode: args.teamCode,
+        loadStartedAt: args.loadStartedAt,
+        entries: args.entries.map((e) => ({
+          key: e.coach,
+          name: e.coach,
+          firstWeek: e.firstWeek,
+          lastWeek: e.lastWeek,
+          games: e.games,
+        })),
+        plannedKeys: args.plannedKeys,
+        plannedAskedKeys: args.plannedAskedKeys,
+      }),
+    ),
 });
 
 // ---------------------------------------------------------------------------

@@ -87,6 +87,7 @@ const TestSeedMlbFields = lazy(() => import("@/app/testing/seed-mlb-fields/page"
 const TestSeedFootballSuggestion = lazy(() => import("@/app/testing/seed-football-suggestion/page"));
 const TestSeedFootballStintLabel = lazy(() => import("@/app/testing/seed-football-stint-label/page"));
 const TestSeedFootballLinks = lazy(() => import("@/app/testing/seed-football-links/page"));
+const TestSeedBasketballSuggestion = lazy(() => import("@/app/testing/seed-basketball-suggestion/page"));
 const TestFakeEbayAuthorize = lazy(() => import("@/app/testing/fake-ebay/authorize/page"));
 const Dashboard = lazy(loadDashboard);
 const ProfilePublic = lazy(loadProfilePublic);
@@ -233,9 +234,11 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
           {/* NEO-804 — a box its owner switched public. Dark from the first paint, like the binder. */}
           <Route path="/u/:username/boxes/:path" element={<ForceDark><Deferred fullPage><PublicBox /></Deferred></ForceDark>} />
           <Route path="/u/:username/want-list" element={<Deferred><PublicWantList /></Deferred>} />
-          <Route path="/u/:username/up-for-trade" element={<Deferred><PublicTrade /></Deferred>} />
+          {/* NEO-829 — Up for Trade is a binder now, so dark from the first paint like the other binders. */}
+          <Route path="/u/:username/up-for-trade" element={<ForceDark><Deferred><PublicTrade /></Deferred></ForceDark>} />
           <Route path="/u/:username/for-sale" element={<Deferred><PublicForSale /></Deferred>} />
-          <Route path="/u/:username" element={<Deferred><PublicProfile /></Deferred>} />
+          {/* NEO-829 — dark from the first paint: an open binder's light rules and the card overlay read <html data-theme>. */}
+          <Route path="/u/:username" element={<ForceDark><Deferred><PublicProfile /></Deferred></ForceDark>} />
           {/* NEO-831 — a price sticker's short link: the token is case-sensitive; it replaces itself with the seller's sale page. */}
           <Route path="/s/:token" caseSensitive element={<ForceDark><Deferred><StickerLinkPage /></Deferred></ForceDark>} />
           {/* NEO-764 — a label's private scan link. Dark from the first paint, like the public binder. */}
@@ -278,6 +281,7 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
           <Route path="/testing/seed-football-suggestion" element={<Deferred><TestSeedFootballSuggestion /></Deferred>} />
           <Route path="/testing/seed-football-stint-label" element={<Deferred><TestSeedFootballStintLabel /></Deferred>} />
           <Route path="/testing/seed-football-links" element={<Deferred><TestSeedFootballLinks /></Deferred>} />
+          <Route path="/testing/seed-basketball-suggestion" element={<Deferred><TestSeedBasketballSuggestion /></Deferred>} />
           {/* NEO-555: the fake eBay's consent screen; Connect lands here on a deployment wired to the fake. */}
           <Route path="/testing/fake-ebay/authorize" element={<Deferred><TestFakeEbayAuthorize /></Deferred>} />
 

@@ -104,7 +104,7 @@ describe("linkableSides", () => {
     expect(await linkableSides(setChain, [leaf("base", [slottedBase], true, true)], NONE, both)).toEqual([]);
   });
 
-  test("an insert with cards and no slot of its own is linkable, though its set is mapped", async () => {
+  test("an insert with cards and no slot of its own is skipped: it never brings a side back (NEO-828)", async () => {
     const probe = probeOf({ base: ["bsc", "sportlots"] });
     const sides = await linkableSides(
       setChain,
@@ -112,9 +112,132 @@ describe("linkableSides", () => {
       NONE,
       probe,
     );
+    // The insert has no slot on either side, so it is neither counted nor probed; the Base is linked on both.
+    expect(sides).toEqual([]);
+    expect(probe.mock.calls.map((call) => call[0])).toEqual(["base"]);
+  });
+
+  test("NEO-828 (a): every slotted part linked, one checklist-only insert with cards has no BSC slot: BSC is not linkable", async () => {
+    const slotted = insert({ bsc: { b0: "aces" }, sportlots: { s0: "99" } });
+    const checklistOnly = { ...insert(), value: "Checklist Only" };
+    const probe = probeOf({ base: ["bsc", "sportlots"], aces: ["bsc", "sportlots"] });
+    const sides = await linkableSides(
+      setChain,
+      [
+        leaf("base", [slottedBase], true, true),
+        leaf("aces", [mappedInserts, slotted], true),
+        leaf("only", [inserts, checklistOnly], true),
+      ],
+      NONE,
+      probe,
+    );
+    expect(sides).toEqual([]);
+    expect(probe.mock.calls.map((call) => call[0])).toEqual(["base", "aces"]);
+  });
+
+  test("NEO-828 (a) side by side: an insert slotted on SportLots only is skipped on BSC and probed on SportLots", async () => {
+    const slOnly = insert({ sportlots: { s0: "99" } });
+    const probe = probeOf({ base: ["bsc", "sportlots"] });
+    const sides = await linkableSides(
+      setChain,
+      [leaf("base", [slottedBase], true, true), leaf("sl", [inserts, slOnly], true)],
+      NONE,
+      probe,
+    );
+    expect(sides).toEqual(["sportlots"]);
+    expect(probe.mock.calls.map((call) => [call[0], call[1]])).toEqual([
+      ["base", ["bsc", "sportlots"]],
+      ["sl", ["sportlots"]],
+    ]);
+  });
+
+  test("NEO-828 (b): a slotted insert whose cards hold no ref is still linkable beside a checklist-only insert", async () => {
+    const slotted = insert({ bsc: { b0: "aces" }, sportlots: { s0: "99" } });
+    const checklistOnly = { ...insert(), value: "Checklist Only" };
+    const probe = probeOf({ base: ["bsc", "sportlots"] });
+    const sides = await linkableSides(
+      setChain,
+      [
+        leaf("base", [slottedBase], true, true),
+        leaf("aces", [mappedInserts, slotted], true),
+        leaf("only", [inserts, checklistOnly], true),
+      ],
+      NONE,
+      probe,
+    );
     expect(sides).toEqual(["bsc", "sportlots"]);
-    // The insert has no slot on either side, so both count at once and nothing is read.
-    expect(probe).not.toHaveBeenCalled();
+    expect(probe.mock.calls.map((call) => call[0])).toEqual(["base", "aces"]);
+  });
+
+  test("NEO-828: a Base with no BSC slot counts on BSC beside a slotless insert, and BSC is never probed", async () => {
+    const probe = probeOf();
+    const sides = await linkableSides(
+      setChain,
+      [leaf("base", [bareBase], true, true), leaf("aces", [inserts, insert()], true)],
+      NONE,
+      probe,
+    );
+    expect(sides).toContain("bsc");
+    for (const call of probe.mock.calls) expect(call[1]).not.toContain("bsc");
+  });
+
+  test("NEO-828: a slotless parallel with cards beside a slotted, linked Base is skipped too", async () => {
+    const parallels: Row = { level: "variantType", value: "Parallels", platformData: {} };
+    const parallel: Row = { level: "parallel", value: "Gold", platformData: {} };
+    const probe = probeOf({ base: ["bsc", "sportlots"] });
+    const sides = await linkableSides(
+      setChain,
+      [leaf("base", [slottedBase], true, true), leaf("gold", [parallels, parallel], true)],
+      NONE,
+      probe,
+    );
+    expect(sides).toEqual([]);
+    expect(probe.mock.calls.map((call) => call[0])).toEqual(["base"]);
+  });
+
+  test("NEO-828: a spent probe budget at a slotless leaf adds no side and logs no budget warning", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      // The Base read uses the whole budget (3 cards) and finds BSC linked (SportLots is paused); the slotless insert comes next.
+      const probe = probeOf({ base: ["bsc"] }, 3);
+      const sides = await linkableSides(
+        setChain,
+        [leaf("base", [mappedBase], true, true), leaf("aces", [inserts, insert()], true)],
+        new Set<PlatformSide>(["sportlots"]),
+        probe,
+        3,
+      );
+      expect(sides).toEqual([]);
+      expect(probe.mock.calls.map((call) => call[0])).toEqual(["base"]);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test("a spent probe budget still counts each later slotted part's own sides", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      // The Base spends the whole budget (3 cards) and is linked on both sides; the insert slotted
+      // on SportLots only and the insert slotted on BSC only are then counted unread, each on its own side.
+      const probe = probeOf({ base: ["bsc", "sportlots"] }, 3);
+      const sides = await linkableSides(
+        setChain,
+        [
+          leaf("base", [slottedBase], true, true),
+          leaf("slOnly", [inserts, insert({ sportlots: { s0: "99" } })], true),
+          leaf("bscOnly", [mappedInserts, insert({ bsc: { b0: "aces" } })], true),
+        ],
+        NONE,
+        probe,
+        3,
+      );
+      expect(sides).toEqual(["bsc", "sportlots"]);
+      expect(probe.mock.calls.map((call) => call[0])).toEqual(["base"]);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   test("an insert that holds its own BSC slot counts only until a card of it holds a ref", async () => {
@@ -229,8 +352,9 @@ describe("linkableSides", () => {
     };
     const leaves: LinkableLeaf[] = [
       { id: "base", chain: [...chain, splitBase], hasCards: false, isBase: true },
-      { id: "aces", chain: [...chain, inserts, insert()], hasCards: true },
+      { id: "aces", chain: [...chain, mappedInserts, insert({ bsc: { b0: "aces" } })], hasCards: true },
     ];
+    // The insert holds a BSC slot and its cards no ref, so BSC counts once the set resolves there.
     expect(await linkableSides(chain, leaves, NONE, probeOf())).toContain("bsc");
   });
 

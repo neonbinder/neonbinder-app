@@ -115,9 +115,13 @@ import {
   isCfbdCoachId,
   isCfbdTeamId,
   isEspnAthleteId,
+  isEspnLeagueId,
+  isEspnTeamId,
   isGsisId,
   isNflverseCoachKey,
   isNflverseTeamCode,
+  isNpbPlayerId,
+  isNpbTeamCode,
   type PlayerSourceSlot,
 } from "./lib/sourceSlots";
 import {
@@ -5354,6 +5358,31 @@ const FIXTURE_CFBD_ID_FLOOR = 9_000_000;
 const isFixtureCfbdAthleteId = (x: string) => isCfbdAthleteId(x) && Number(x) >= FIXTURE_CFBD_ID_FLOOR;
 const isFixtureCfbdCoachId = (x: string) => isCfbdCoachId(x) && Number(x) >= FIXTURE_CFBD_ID_FLOOR;
 const isFixtureCfbdTeamId = (x: number) => isCfbdTeamId(x) && x >= FIXTURE_CFBD_ID_FLOOR;
+/** NEO-827: an npb.jp id (a player's eight digits, a team's seven) starting "99", a range no real id uses. */
+const isFixtureNpbPlayerId = (x: string) => isNpbPlayerId(x) && x.startsWith("99");
+const isFixtureNpbTeamCode = (x: string) => isNpbTeamCode(x) && x.startsWith("99");
+/**
+ * NEO-834: an ESPN basketball id (a player's or a coach's, and a team's) at or
+ * above 9000000. Real ESPN athlete and coach ids run to about 5.5 million and
+ * team ids to about 132052, so this range is never a real one.
+ */
+const FIXTURE_ESPN_BASKETBALL_ID_FLOOR = 9_000_000;
+const isFixtureEspnLeagueId = (x: string) =>
+  isEspnLeagueId(x) && Number(x) >= FIXTURE_ESPN_BASKETBALL_ID_FLOOR;
+const isFixtureEspnTeamId = (x: string) =>
+  isEspnTeamId(x) && Number(x) >= FIXTURE_ESPN_BASKETBALL_ID_FLOOR;
+/** The basketball sources, each with the slot (or two, for the coach pass) its fixture row may carry. */
+const BASKETBALL_FIXTURE_SLOTS = {
+  hoopr: ["espnNbaAthleteId"],
+  wehoop: ["espnWnbaAthleteId"],
+  espnBasketball: ["espnNbaCoachId", "espnWnbaCoachId"],
+} as const satisfies Record<string, readonly PlayerSourceSlot[]>;
+const BASKETBALL_PLAYER_SLOTS = [
+  "espnNbaAthleteId",
+  "espnWnbaAthleteId",
+  "espnNbaCoachId",
+  "espnWnbaCoachId",
+] as const satisfies readonly PlayerSourceSlot[];
 
 /**
  * NEO-771 — plant one nflverse suggestion, the football twin of
@@ -5372,6 +5401,18 @@ const isFixtureCfbdTeamId = (x: number) => isCfbdTeamId(x) && x >= FIXTURE_CFBD_
  * roster person is then keyed by `cfbdAthleteId` and a head coach by
  * `cfbdCoachId` (decimal text), both in the fixture range (9000000 or more),
  * and a coach question carries no `weeks` (CFBD gives none).
+ *
+ * NEO-827: `syncSource: "npb"` plants the npb.jp nightly's row. A roster person
+ * is keyed by `npbPlayerId` (eight digits starting "99", the fixture range) and
+ * the row carries no `weeks` and no coach key.
+ *
+ * NEO-834: `syncSource: "hoopr"` (the NBA roster night, `espnNbaAthleteId`),
+ * `"wehoop"` (the WNBA roster night, `espnWnbaAthleteId`) or `"espnBasketball"`
+ * (the coach pass, exactly one of `espnNbaCoachId` and `espnWnbaCoachId`, with
+ * `source: "manager"` and the team, so approving writes the coach stint) plants
+ * the basketball night's row. Each id is canonical decimal text of 9000000 or
+ * more, a range no real ESPN athlete, coach or team id reaches; the row carries
+ * no `weeks` and nothing football's, college's or npb's.
  *
  * Same locks as `seedMyTestMlbSuggestion`: fails closed where
  * `TESTING_RESET_SECRET` is unset (production), and only an admin may call it.
@@ -5403,7 +5444,25 @@ export const seedMyTestFootballSuggestion = mutation({
     /** `playerIdentity`, a head coach: the games.csv coach string. */
     coach: v.optional(v.string()),
     /** NEO-772: which sync raised the row; absent = nflverse's. */
-    syncSource: v.optional(v.literal("cfbd")),
+    syncSource: v.optional(
+      v.union(
+        v.literal("cfbd"),
+        v.literal("npb"),
+        v.literal("hoopr"),
+        v.literal("wehoop"),
+        v.literal("espnBasketball"),
+      ),
+    ),
+    /** NEO-834: `syncSource: "hoopr"`, `playerIdentity`: his NBA athlete id (9000000 or more). */
+    espnNbaAthleteId: v.optional(v.string()),
+    /** NEO-834: `syncSource: "wehoop"`, `playerIdentity`: his WNBA athlete id (9000000 or more). */
+    espnWnbaAthleteId: v.optional(v.string()),
+    /** NEO-834: `syncSource: "espnBasketball"`, `playerIdentity`, an NBA head coach: his ESPN coach id (9000000 or more). */
+    espnNbaCoachId: v.optional(v.string()),
+    /** NEO-834: `syncSource: "espnBasketball"`, `playerIdentity`, a WNBA head coach: his ESPN coach id (9000000 or more). */
+    espnWnbaCoachId: v.optional(v.string()),
+    /** NEO-827: `syncSource: "npb"`, `playerIdentity`: his npb.jp player id (eight digits starting "99"). */
+    npbPlayerId: v.optional(v.string()),
     /** `syncSource: "cfbd"`, `playerIdentity`, a roster person: his CFBD athlete id (9000000 or more). */
     cfbdAthleteId: v.optional(v.string()),
     /** `syncSource: "cfbd"`, `playerIdentity`, a head coach: his CFBD coach id (9000000 or more). */
@@ -5445,6 +5504,64 @@ export const seedMyTestFootballSuggestion = mutation({
     if (args.cfbdCoachId !== undefined && !isFixtureCfbdCoachId(args.cfbdCoachId)) {
       throw new Error("The football suggestion fixture's CFBD coach id must be 9000000 or higher");
     }
+    // NEO-827: an npb row takes npb.jp's player id, in the fixture range, and nothing football's.
+    const isFixtureNpb = args.syncSource === "npb";
+    if (!isFixtureNpb && args.npbPlayerId !== undefined) {
+      throw new Error("The football suggestion fixture's npb.jp id needs syncSource npb");
+    }
+    if (
+      isFixtureNpb &&
+      (args.gsisId !== undefined ||
+        args.coach !== undefined ||
+        args.cfbdAthleteId !== undefined ||
+        args.cfbdCoachId !== undefined ||
+        args.weeks !== undefined)
+    ) {
+      throw new Error("The football suggestion fixture's npb row takes npbPlayerId only");
+    }
+    if (args.npbPlayerId !== undefined && !isFixtureNpbPlayerId(args.npbPlayerId)) {
+      throw new Error("The football suggestion fixture's npb.jp player id must start with 99");
+    }
+    // NEO-834: a basketball row takes its own slot's ESPN id, in the fixture range, and nothing else's.
+    const basketballKeys = [
+      ["espnNbaAthleteId", args.espnNbaAthleteId],
+      ["espnWnbaAthleteId", args.espnWnbaAthleteId],
+      ["espnNbaCoachId", args.espnNbaCoachId],
+      ["espnWnbaCoachId", args.espnWnbaCoachId],
+    ] as const;
+    const basketballSource =
+      args.syncSource === "hoopr" || args.syncSource === "wehoop" || args.syncSource === "espnBasketball"
+        ? args.syncSource
+        : null;
+    const givenBasketball = basketballKeys.filter(([, value]) => value !== undefined);
+    if (basketballSource === null && givenBasketball.length > 0) {
+      throw new Error(
+        "The football suggestion fixture's ESPN basketball ids need syncSource hoopr, wehoop or espnBasketball",
+      );
+    }
+    if (basketballSource !== null) {
+      if (
+        args.gsisId !== undefined ||
+        args.coach !== undefined ||
+        args.cfbdAthleteId !== undefined ||
+        args.cfbdCoachId !== undefined ||
+        args.npbPlayerId !== undefined ||
+        args.weeks !== undefined
+      ) {
+        throw new Error("The football suggestion fixture's basketball row takes its ESPN id only");
+      }
+      const allowed: readonly string[] = BASKETBALL_FIXTURE_SLOTS[basketballSource];
+      if (givenBasketball.some(([slot]) => !allowed.includes(slot))) {
+        throw new Error(
+          `The football suggestion fixture's ${basketballSource} row takes ${allowed.join(" or ")} only`,
+        );
+      }
+    }
+    for (const [, value] of givenBasketball) {
+      if (value !== undefined && !isFixtureEspnLeagueId(value)) {
+        throw new Error("The football suggestion fixture's ESPN basketball id must be 9000000 or higher");
+      }
+    }
 
     const playerNamed = async (name: string) => {
       const rows = await ctx.db
@@ -5465,7 +5582,9 @@ export const seedMyTestFootballSuggestion = mutation({
       return rows[0];
     };
 
-    const syncSource = isFixtureCfbd ? ("cfbd" as const) : ("nflverse" as const);
+    const syncSource =
+      basketballSource ??
+      (isFixtureNpb ? ("npb" as const) : isFixtureCfbd ? ("cfbd" as const) : ("nflverse" as const));
     let draft: MlbSyncSuggestionDraft;
     switch (args.kind) {
       case "playerName": {
@@ -5485,14 +5604,23 @@ export const seedMyTestFootballSuggestion = mutation({
         break;
       }
       case "playerIdentity": {
-        const personKeys = isFixtureCfbd
-          ? [args.cfbdAthleteId, args.cfbdCoachId]
-          : [args.gsisId, args.coach];
+        const personKeys =
+          basketballSource !== null
+            ? givenBasketball.map(([, value]) => value)
+            : isFixtureNpb
+              ? [args.npbPlayerId]
+              : isFixtureCfbd
+                ? [args.cfbdAthleteId, args.cfbdCoachId]
+                : [args.gsisId, args.coach];
         if (personKeys.filter((key) => key !== undefined).length !== 1) {
           throw new Error(
-            isFixtureCfbd
-              ? "The football suggestion fixture needs exactly one of cfbdAthleteId and cfbdCoachId"
-              : "The football suggestion fixture needs exactly one of gsisId and coach",
+            basketballSource !== null
+              ? "The football suggestion fixture needs exactly one ESPN basketball id"
+              : isFixtureNpb
+                ? "The football suggestion fixture needs npbPlayerId"
+                : isFixtureCfbd
+                  ? "The football suggestion fixture needs exactly one of cfbdAthleteId and cfbdCoachId"
+                  : "The football suggestion fixture needs exactly one of gsisId and coach",
           );
         }
         const player = await playerNamed(args.targetName);
@@ -5506,13 +5634,17 @@ export const seedMyTestFootballSuggestion = mutation({
           syncSource,
           reason: args.reason ?? "nameTie",
           sourceId:
-            args.cfbdCoachId !== undefined
-              ? { slot: "cfbdCoachId", value: args.cfbdCoachId }
-              : args.cfbdAthleteId !== undefined
-                ? { slot: "cfbdAthleteId", value: args.cfbdAthleteId }
-                : args.coach !== undefined
-                  ? { slot: "nflverseCoach", value: args.coach }
-                  : { slot: "gsisId", value: args.gsisId as string },
+            givenBasketball.length === 1 && givenBasketball[0][1] !== undefined
+              ? { slot: givenBasketball[0][0], value: givenBasketball[0][1] }
+              : args.npbPlayerId !== undefined
+                ? { slot: "npbPlayerId", value: args.npbPlayerId }
+                : args.cfbdCoachId !== undefined
+                  ? { slot: "cfbdCoachId", value: args.cfbdCoachId }
+                  : args.cfbdAthleteId !== undefined
+                    ? { slot: "cfbdAthleteId", value: args.cfbdAthleteId }
+                    : args.coach !== undefined
+                      ? { slot: "nflverseCoach", value: args.coach }
+                      : { slot: "gsisId", value: args.gsisId as string },
           mlbName: args.sourceName ?? "",
           ...(args.sourceBirthDate !== undefined ? { mlbBirthDate: args.sourceBirthDate } : {}),
           otherPlayerIds: others,
@@ -5537,6 +5669,17 @@ export const seedMyTestFootballSuggestion = mutation({
         const heldCfbdCoach = heldIds.cfbdCoachId;
         if (heldCfbdCoach !== undefined && !isFixtureCfbdCoachId(heldCfbdCoach)) {
           throw new Error("The football suggestion fixture never writes to a player with a real CFBD coach id");
+        }
+        // The same for a real npb.jp player id (NEO-827).
+        const heldNpb = heldIds.npbPlayerId;
+        if (heldNpb !== undefined && !isFixtureNpbPlayerId(heldNpb)) {
+          throw new Error("The football suggestion fixture never writes to a player with a real npb.jp player id");
+        }
+        // The same for a real ESPN basketball id (NEO-834).
+        for (const slot of BASKETBALL_PLAYER_SLOTS) {
+          if (heldValuesOf(heldIds[slot]).some((value) => !isFixtureEspnLeagueId(value))) {
+            throw new Error("The football suggestion fixture never writes to a player with a real ESPN basketball id");
+          }
         }
         if (!args.rosterTeamName) throw new Error("The football suggestion fixture needs the coached team");
         const team = await teamNamed(args.rosterTeamName);
@@ -5639,7 +5782,16 @@ const isFixtureNflverseTeam = (x: string) => isNflverseTeamCode(x) && x.startsWi
  * Fixture values only: a gsis id in `00-009…`, an ESPN id of 9000000 or
  * more, a team code starting "ZZ". NEO-772: the same for the college ids, a
  * player's CFBD athlete id and coach id and a team's CFBD team id, each 9000000
- * or more. Targets are found by EXACT name (a
+ * or more. NEO-827: a player's npb.jp id (eight digits) and a team's npb.jp code
+ * (seven digits), each starting "99". NEO-834: a player's ESPN basketball ids
+ * (`espnNbaAthleteId`, `espnWnbaAthleteId`, `espnNbaCoachId`, `espnWnbaCoachId`)
+ * and a team's (`espnNbaTeamId`, `espnWnbaTeamId`), each canonical decimal text
+ * of 9000000 or more (real ESPN ids stop near 5.5 million, team ids near
+ * 132052). With `basketball` (a league and an NB stint year) and both a player
+ * and a team given an id in that league, the call also plants what Remove Sync
+ * Links takes back: a playing stint on the team in that year, and that year as
+ * `lastRun.season` of the league's roster pass (`basketballSyncState`
+ * `nbaRosters` or `wnbaRosters`). Targets are found by EXACT name (a
  * player's name, a team's full name) and exactly one row must answer. A row
  * already holding a real value in any of those slots (or a real MLB id) is
  * real data and is refused. A repeat replaces a fixture value; a fixture value
@@ -5661,6 +5813,13 @@ export const seedMyTestFootballLinks = mutation({
         cfbdAthleteId: v.optional(v.string()),
         /** NEO-772: CFBD head-coach id, canonical decimal text, 9000000 or higher only. */
         cfbdCoachId: v.optional(v.string()),
+        /** NEO-827: npb.jp player id, eight digits starting "99" only. */
+        npbPlayerId: v.optional(v.string()),
+        /** NEO-834: ESPN basketball ids, canonical decimal text, 9000000 or higher only. */
+        espnNbaAthleteId: v.optional(v.string()),
+        espnWnbaAthleteId: v.optional(v.string()),
+        espnNbaCoachId: v.optional(v.string()),
+        espnWnbaCoachId: v.optional(v.string()),
       }),
     ),
     team: v.optional(
@@ -5671,6 +5830,21 @@ export const seedMyTestFootballLinks = mutation({
         nflverseTeam: v.optional(v.string()),
         /** NEO-772: CFBD's team id, 9000000 or higher only. */
         cfbdTeamId: v.optional(v.number()),
+        /** NEO-827: npb.jp's team code, seven digits starting "99" only. */
+        npbTeamCode: v.optional(v.string()),
+        /** NEO-834: ESPN's team id in each league, canonical decimal text, 9000000 or higher only. */
+        espnNbaTeamId: v.optional(v.string()),
+        espnWnbaTeamId: v.optional(v.string()),
+      }),
+    ),
+    /**
+     * NEO-834: also plant the playing stint (the `team`, `season`, one year) and the
+     * league's roster pass `lastRun.season`. `season` is NB's stint year.
+     */
+    basketball: v.optional(
+      v.object({
+        league: v.union(v.literal("nba"), v.literal("wnba")),
+        season: v.number(),
       }),
     ),
   },
@@ -5687,7 +5861,9 @@ export const seedMyTestFootballLinks = mutation({
       player.gsisId === undefined &&
       player.espnAthleteId === undefined &&
       player.cfbdAthleteId === undefined &&
-      player.cfbdCoachId === undefined
+      player.cfbdCoachId === undefined &&
+      player.npbPlayerId === undefined &&
+      BASKETBALL_PLAYER_SLOTS.every((slot) => player[slot] === undefined)
     ) {
       throw new Error("The football links fixture needs a gsis id or an ESPN id for the player, or a college id");
     }
@@ -5703,7 +5879,23 @@ export const seedMyTestFootballLinks = mutation({
     if (player?.cfbdCoachId !== undefined && !isFixtureCfbdCoachId(player.cfbdCoachId)) {
       throw new Error("The football links fixture's CFBD coach id must be 9000000 or higher");
     }
-    if (team && team.nflverseTeam === undefined && team.cfbdTeamId === undefined) {
+    if (player?.npbPlayerId !== undefined && !isFixtureNpbPlayerId(player.npbPlayerId)) {
+      throw new Error("The football links fixture's npb.jp player id must start with 99");
+    }
+    for (const slot of BASKETBALL_PLAYER_SLOTS) {
+      const value = player?.[slot];
+      if (value !== undefined && !isFixtureEspnLeagueId(value)) {
+        throw new Error("The football links fixture's ESPN basketball id must be 9000000 or higher");
+      }
+    }
+    if (
+      team &&
+      team.nflverseTeam === undefined &&
+      team.cfbdTeamId === undefined &&
+      team.npbTeamCode === undefined &&
+      team.espnNbaTeamId === undefined &&
+      team.espnWnbaTeamId === undefined
+    ) {
       throw new Error("The football links fixture needs a team code or a CFBD team id for the team");
     }
     if (team?.nflverseTeam !== undefined && !isFixtureNflverseTeam(team.nflverseTeam)) {
@@ -5711,6 +5903,27 @@ export const seedMyTestFootballLinks = mutation({
     }
     if (team?.cfbdTeamId !== undefined && !isFixtureCfbdTeamId(team.cfbdTeamId)) {
       throw new Error("The football links fixture's CFBD team id must be 9000000 or higher");
+    }
+    if (team?.npbTeamCode !== undefined && !isFixtureNpbTeamCode(team.npbTeamCode)) {
+      throw new Error("The football links fixture's npb.jp team code must start with 99");
+    }
+    for (const id of [team?.espnNbaTeamId, team?.espnWnbaTeamId]) {
+      if (id !== undefined && !isFixtureEspnTeamId(id)) {
+        throw new Error("The football links fixture's ESPN basketball team id must be 9000000 or higher");
+      }
+    }
+    const { basketball } = args;
+    if (basketball) {
+      const athleteId = player?.[basketball.league === "nba" ? "espnNbaAthleteId" : "espnWnbaAthleteId"];
+      const teamId = team?.[basketball.league === "nba" ? "espnNbaTeamId" : "espnWnbaTeamId"];
+      if (athleteId === undefined || teamId === undefined) {
+        throw new Error(
+          "The football links fixture's basketball stint needs the player's and the team's ESPN id in that league",
+        );
+      }
+      if (!Number.isInteger(basketball.season) || basketball.season < 1900 || basketball.season > 2100) {
+        throw new Error("The football links fixture's basketball season must be a year");
+      }
     }
 
     // Everything is checked and resolved first; the writes come last.
@@ -5734,7 +5947,12 @@ export const seedMyTestFootballLinks = mutation({
         (held.gsisId !== undefined && !isFixtureGsisId(held.gsisId)) ||
         (held.espnAthleteId !== undefined && !isFixtureEspnAthleteId(held.espnAthleteId)) ||
         heldValuesOf(held.cfbdAthleteId).some((value) => !isFixtureCfbdAthleteId(value)) ||
-        (held.cfbdCoachId !== undefined && !isFixtureCfbdCoachId(held.cfbdCoachId))
+        (held.cfbdCoachId !== undefined && !isFixtureCfbdCoachId(held.cfbdCoachId)) ||
+        (held.npbPlayerId !== undefined && !isFixtureNpbPlayerId(held.npbPlayerId)) ||
+        BASKETBALL_PLAYER_SLOTS.some((slot) => {
+          const value = held[slot];
+          return value !== undefined && !isFixtureEspnLeagueId(value);
+        })
       ) {
         throw new Error("The football links fixture never writes to a player with a real football id");
       }
@@ -5742,6 +5960,11 @@ export const seedMyTestFootballLinks = mutation({
       if (player.espnAthleteId !== undefined) links.push({ slot: "espnAthleteId", value: player.espnAthleteId });
       if (player.cfbdAthleteId !== undefined) links.push({ slot: "cfbdAthleteId", value: player.cfbdAthleteId });
       if (player.cfbdCoachId !== undefined) links.push({ slot: "cfbdCoachId", value: player.cfbdCoachId });
+      if (player.npbPlayerId !== undefined) links.push({ slot: "npbPlayerId", value: player.npbPlayerId });
+      for (const slot of BASKETBALL_PLAYER_SLOTS) {
+        const value = player[slot];
+        if (value !== undefined) links.push({ slot, value });
+      }
       for (const link of links) {
         const holders = await playerIdsBySourceId(ctx, link.slot, link.value);
         if (holders.some((id) => id !== playerRow?._id)) {
@@ -5760,10 +5983,14 @@ export const seedMyTestFootballLinks = mutation({
       const heldMlbamId = teamRow.externalIds?.mlbamId;
       const heldCode = teamRow.externalIds?.nflverseTeam;
       const heldCfbdTeam = teamRow.externalIds?.cfbdTeamId;
+      const heldNpbTeam = teamRow.externalIds?.npbTeamCode;
+      const heldEspnTeams = [teamRow.externalIds?.espnNbaTeamId, teamRow.externalIds?.espnWnbaTeamId];
       if (
         (heldMlbamId !== undefined && heldMlbamId < 900000) ||
+        heldEspnTeams.some((id) => id !== undefined && !isFixtureEspnTeamId(id)) ||
         (heldCode !== undefined && !isFixtureNflverseTeam(heldCode)) ||
-        (heldCfbdTeam !== undefined && !isFixtureCfbdTeamId(heldCfbdTeam))
+        (heldCfbdTeam !== undefined && !isFixtureCfbdTeamId(heldCfbdTeam)) ||
+        (heldNpbTeam !== undefined && !isFixtureNpbTeamCode(heldNpbTeam))
       ) {
         throw new Error("The football links fixture never writes to a team with a real source id");
       }
@@ -5785,6 +6012,36 @@ export const seedMyTestFootballLinks = mutation({
           .take(2);
         if (holders.some((row) => row._id !== teamRow?._id)) {
           throw new Error("The football links fixture's CFBD team id is already held by another team");
+        }
+      }
+      if (team.npbTeamCode !== undefined) {
+        const npbTeamCode = team.npbTeamCode;
+        const holders = await ctx.db
+          .query("teams")
+          .withIndex("by_npb_team_code", (q) => q.eq("externalIds.npbTeamCode", npbTeamCode))
+          .take(2);
+        if (holders.some((row) => row._id !== teamRow?._id)) {
+          throw new Error("The football links fixture's npb.jp team code is already held by another team");
+        }
+      }
+      if (team.espnNbaTeamId !== undefined) {
+        const espnNbaTeamId = team.espnNbaTeamId;
+        const holders = await ctx.db
+          .query("teams")
+          .withIndex("by_espn_nba_team_id", (q) => q.eq("externalIds.espnNbaTeamId", espnNbaTeamId))
+          .take(2);
+        if (holders.some((row) => row._id !== teamRow?._id)) {
+          throw new Error("The football links fixture's ESPN NBA team id is already held by another team");
+        }
+      }
+      if (team.espnWnbaTeamId !== undefined) {
+        const espnWnbaTeamId = team.espnWnbaTeamId;
+        const holders = await ctx.db
+          .query("teams")
+          .withIndex("by_espn_wnba_team_id", (q) => q.eq("externalIds.espnWnbaTeamId", espnWnbaTeamId))
+          .take(2);
+        if (holders.some((row) => row._id !== teamRow?._id)) {
+          throw new Error("The football links fixture's ESPN WNBA team id is already held by another team");
         }
       }
     }
@@ -5809,16 +6066,59 @@ export const seedMyTestFootballLinks = mutation({
       teamRow &&
       team &&
       ((team.nflverseTeam !== undefined && teamRow.externalIds?.nflverseTeam !== team.nflverseTeam) ||
-        (team.cfbdTeamId !== undefined && teamRow.externalIds?.cfbdTeamId !== team.cfbdTeamId))
+        (team.cfbdTeamId !== undefined && teamRow.externalIds?.cfbdTeamId !== team.cfbdTeamId) ||
+        (team.npbTeamCode !== undefined && teamRow.externalIds?.npbTeamCode !== team.npbTeamCode) ||
+        (team.espnNbaTeamId !== undefined && teamRow.externalIds?.espnNbaTeamId !== team.espnNbaTeamId) ||
+        (team.espnWnbaTeamId !== undefined && teamRow.externalIds?.espnWnbaTeamId !== team.espnWnbaTeamId))
     ) {
       await ctx.db.patch(teamRow._id, {
         externalIds: {
           ...teamRow.externalIds,
           ...(team.nflverseTeam !== undefined ? { nflverseTeam: team.nflverseTeam } : {}),
           ...(team.cfbdTeamId !== undefined ? { cfbdTeamId: team.cfbdTeamId } : {}),
+          ...(team.npbTeamCode !== undefined ? { npbTeamCode: team.npbTeamCode } : {}),
+          ...(team.espnNbaTeamId !== undefined ? { espnNbaTeamId: team.espnNbaTeamId } : {}),
+          ...(team.espnWnbaTeamId !== undefined ? { espnWnbaTeamId: team.espnWnbaTeamId } : {}),
         },
         lastUpdated: Date.now(),
       });
+    }
+    if (basketball && playerRow && teamRow) {
+      // NEO-834: the synced stint, and the year the league's night last read.
+      const career = playerRow.teamYears ?? [];
+      const present = career.some(
+        (s) =>
+          s.teamId === teamRow._id &&
+          s.role === undefined &&
+          s.fromYear === basketball.season &&
+          s.toYear === basketball.season,
+      );
+      if (!present) {
+        await ctx.db.patch(playerRow._id, {
+          teamYears: sortTeamYears([
+            ...career,
+            { teamId: teamRow._id, fromYear: basketball.season, toYear: basketball.season },
+          ]),
+          lastUpdated: Date.now(),
+        });
+      }
+      const pass = basketball.league === "nba" ? ("nbaRosters" as const) : ("wnbaRosters" as const);
+      const state = await ctx.db
+        .query("basketballSyncState")
+        .withIndex("by_pass", (q) => q.eq("pass", pass))
+        .first();
+      const now = Date.now();
+      const lastRun = {
+        ...(state?.lastRun ?? {
+          startedAt: now,
+          finishedAt: now,
+          outcome: "ok" as const,
+          counts: { fetched: 0, created: 0, updated: 0, raised: 0, cleared: 0, failedFetches: 0 },
+        }),
+        season: basketball.season,
+      };
+      if (state === null) await ctx.db.insert("basketballSyncState", { pass, lastRun });
+      else if (state.lastRun?.season !== basketball.season) await ctx.db.patch(state._id, { lastRun });
     }
     return null;
   },

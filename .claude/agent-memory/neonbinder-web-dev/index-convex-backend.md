@@ -79,6 +79,9 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Generated api.d.ts needs hand entries](reference_generated_api_dts_is_tracked_new_modules_need_entries.md) — new convex module fails typecheck until listed; mutable CARRY_CAPS test pattern
 - [Owner nightly reads a 429 from the call gate](reference_owner_nightly_reads_a_429_from_the_call_gate.md) — sync answers only "error"; read bscCallGate.state + owner token; io-object seam for tests; api.d.ts line
 - [Scratchpad driver over the armed loader](pattern_scratchpad_bulk_load_driver_over_the_armed_loader.md) — inline-query reads, what the loader refuses, held-row answers, epoch and rerun state, alias-before-write
+- [New sync source hardcoded sport picks](reference_new_sync_source_hardcoded_sport_picks.md) — football-hardcoded sport ternaries, per-source sweep flag, empty career world; typecheck misses them
+- [New-source nightly port + real-page probe](pattern_new_source_nightly_port_and_real_page_probe.md) — what to reuse/copy from footballSync, io seam for tests, parse real pages once before hand-back
+- [Adopt unions only the aliases it is sent](pattern_adopt_unions_only_the_aliases_it_is_sent.md) — row name never joins aliases on adopt; send the new name after a rule fix; keep the nightly flag until finished
 - [Cursor build counts: judge each side by place](reference_cursor_build_counts_judge_each_side_by_place.md) — lazy stored-count build + live writer: per-side walk position, key-bounded steps, multi-dot convex files skipped
 - [Paging a merged order from per-variant streams](paging-a-merged-order-from-per-variant-streams.md) — per-stream cursor positions, frontier rule, progress guarantee, where the read cost goes (NEO-815)
 - [Public twin cursor must not carry private timestamps](reference_public_twin_cursor_must_not_carry_private_timestamps.md) — seal the private-line cursor (AES-CBC keyed on box id); one-paginate limit rules out paginate; opt-in `sealed` flag in the shared reader
@@ -86,3 +89,5 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Derived text generators reuse title helpers by export](pattern_derived_text_generator_reuses_title_private_helpers_by_export.md) — add one additive export, never copy private title helpers; probe outputs before pinning
 - [New field in rebuildListingText reaches every caller](a-new-field-in-rebuildlistingtext-reaches-every-caller.md) — bulk jobs must delete the key; new pink kind flips old 'none' fixtures; hand-edit api.d.ts
 - [Per-owner override table wiring](reference_per_owner_override_table_wiring_checklist.md) — wipe graph, testing reset, scoped reset batch, guards test, tracked api.d.ts, optional ListingExtension pair
+- [Fixture range guard: test ids and prettier](reference_fixture_range_guard_cannot_tell_real_from_synthetic_in_tests.md) — a "real id" in a test must sit below the seed's floor; never prettier --write testing.ts
+- [Scope plan-carry keys when ids collide](pattern_scope_plan_carry_keys_when_source_ids_collide.md) — two leagues/slots share ids: scope keys in the write mutation; only a dry run shows the plan undercount

@@ -283,6 +283,82 @@ describe("PublicProfileEditor — flow-facing labels", () => {
 });
 
 /**
+ * NEO-843 — the username label is the address the page will live at, filled in
+ * as the username is typed. An sr-only "Username: " leads it, so the field's
+ * name still begins "Username" (the flow selectors above and the Playwright
+ * specs depend on that).
+ */
+describe("PublicProfileEditor — username label (NEO-843)", () => {
+  const usernameInput = () =>
+    screen.getByLabelText(/^Username/) as HTMLInputElement;
+  const labelText = () => document.querySelector('label[for="pub-username"]')!;
+  const typeUsername = (value: string) =>
+    fireEvent.change(usernameInput(), { target: { value } });
+
+  it("shows the address with the word username until something is typed", () => {
+    render(<PublicProfileEditor />);
+    expect(labelText().textContent).toBe("Username: neonbinder.io/u/username");
+    // The old parenthetical is gone.
+    expect(screen.queryByText(/neonbinder\.com/)).toBeNull();
+  });
+
+  it("keeps an accessible name that begins Username, with proper spacing", () => {
+    render(<PublicProfileEditor />);
+    // happy-dom's name computation pads an inline span with a space that
+    // Chromium does not (checked there: "Username: neonbinder.io/u/username"),
+    // so the optional space is the DOM library's, not the markup's.
+    expect(
+      screen.getByRole("textbox", {
+        name: /^Username: neonbinder\.io\/u\/ ?username$/,
+      }),
+    ).toBe(usernameInput());
+    expect(screen.getByRole("textbox", { name: /^Username/ })).toBe(
+      usernameInput(),
+    );
+  });
+
+  it("follows what is typed, exactly", () => {
+    render(<PublicProfileEditor />);
+    typeUsername("coolcards");
+    expect(labelText().textContent).toBe("Username: neonbinder.io/u/coolcards");
+    typeUsername("cool-cards-9");
+    expect(labelText().textContent).toBe(
+      "Username: neonbinder.io/u/cool-cards-9",
+    );
+    expect(
+      screen.getByRole("textbox", {
+        name: /^Username: neonbinder\.io\/u\/ ?cool-cards-9$/,
+      }),
+    ).toBe(usernameInput());
+  });
+
+  it("reverts to the placeholder when the field is cleared", () => {
+    currentProfile = profile();
+    render(<PublicProfileEditor />);
+    expect(labelText().textContent).toBe("Username: neonbinder.io/u/collector");
+    typeUsername("");
+    expect(labelText().textContent).toBe("Username: neonbinder.io/u/username");
+  });
+
+  it("reflects the sanitised value the input shows", () => {
+    render(<PublicProfileEditor />);
+    typeUsername("Cool Cards_9!");
+    expect(usernameInput().value).toBe("coolcards9");
+    expect(labelText().textContent).toBe("Username: neonbinder.io/u/coolcards9");
+  });
+
+  it("dims the placeholder word and not a typed name", () => {
+    render(<PublicProfileEditor />);
+    const word = () => labelText().lastElementChild as HTMLElement;
+    expect(word().textContent).toBe("username");
+    expect(word().className).toContain("text-ink-3");
+    typeUsername("abc");
+    expect(word().textContent).toBe("abc");
+    expect(word().className).not.toContain("text-ink-3");
+  });
+});
+
+/**
  * NEO-810 — the QR code logo: a second upload under the profile photo, a preview
  * of how the sticker prints it, upload on Save with kind "qrLogo", and remove.
  */

@@ -1,0 +1,4 @@
+season,game_id,team_id,team_slug,team_abbreviation,team_display_name,home_away,athlete_id,athlete_uid,athlete_guid,athlete_display_name,athlete_short_name,athlete_first_name,athlete_last_name,athlete_jersey,athlete_position,athlete_headshot,starter,did_not_play,active,ejected,reason
+2024,9200001,9000101,prairie-wrens,PRA,Prairie Wrens,home,9000101,s:40~l:59~a:9000101,00000000-0000-4000-9000-000009000101,Juniper Kestrelby,J. Kestrelby,,,15,F,,true,FALSE,true,false,
+2024,9200001,9000103,summit-larks,SUM,Summit Larks,home,9000104,s:40~l:59~a:9000104,00000000-0000-4000-9000-000009000104,Marigold Underhill,M. Underhill,,,15,F,,true,TRUE,true,false,
+2024,9200002,9000103,summit-larks,SUM,Summit Larks,home,9000104,s:40~l:59~a:9000104,00000000-0000-4000-9000-000009000104,Marigold Underhill,M. Underhill,,,15,F,,true,FALSE,true,false,

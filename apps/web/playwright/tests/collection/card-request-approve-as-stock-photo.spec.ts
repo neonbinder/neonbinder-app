@@ -14,10 +14,12 @@
 // collector's drawer is described "Stock photo" (the copy has no photo of its
 // own: the request's photo belonged to the private card, which the approval
 // hands to the render). The copy goes up for trade and into a binder of its
-// own, shared publicly: a signed-out visitor sees the copy's tile on Up for
-// Trade as the card's stock photo ("Stock photo of ...", marked "Stock photo"),
-// made at 1000 px on its long side, and the binder's top loader shows it as
-// "Stock photo of <card>" with a "Stock photo" line. Unticked, the approval is
+// own, shared publicly. A signed-out visitor's Up for Trade is a binder
+// (NEO-829): the copy's pocket draws no stock chip, and pressing it lifts the
+// card into the top loader, which shows the card's stock photo ("Stock photo of
+// ...", marked "Stock photo" on its corner and in a line under it), made at
+// 1000 px on its long side (read through "See it full size"). The shared
+// binder's top loader shows it the same way. Unticked, the approval is
 // card-request-approve-moves-copy.
 //
 // PREVIEW ONLY: the stock photo needs the PR's own preprocess revision. The
@@ -26,7 +28,7 @@
 // fails closed and no stock photo ever lands. Run this spec against the PR
 // preview (GUIDE, Running: "A change to `services/preprocess` ... runs against
 // the PR preview"); on a worktree deployment wired to the dev preprocess it
-// goes red at the stock tile. The GUIDE has no tag or annotation for
+// goes red at the stock photo. The GUIDE has no tag or annotation for
 // preview-only specs, so this note is the marker (as in
 // catalog-photo-suggest-approve-decline).
 //
@@ -235,6 +237,10 @@ test(
     // One copy on the line: the button reads "Move it" (or "Move 1").
     await move.getByRole("button", { name: /^Move (it|1)$/ }).click();
     await expect(move).toBeHidden();
+    // The form closes before the move is saved: its line says when it landed (R2), so nothing below races it.
+    await expect(
+      drawer.getByRole("status").filter({ hasText: new RegExp(`^Moved .*${escapeRe(short)}${END}.* to ${escapeRe(binderName)}\\.`) }),
+    ).toBeVisible();
     await drawer.getByRole("button", { name: "Close card detail" }).click();
     await expect(drawer).toBeHidden();
 
@@ -258,23 +264,36 @@ test(
       await visitor.goto(`/u/${username}/up-for-trade`);
       // A fresh, signed-out app load: the launch gate (R4).
       await expect(visitor.getByRole("heading", { level: 1, name: "Up for Trade" })).toBeVisible({ timeout: LAUNCH_GATE });
-      const stockTile = visitor.getByRole("link", {
-        name: new RegExp(`^Stock photo of .*${escapeRe(short)}${END}.*, full size \\(opens a new tab\\)$`),
+      // NEO-829: Up for Trade is a binder. The copy sits in a pocket named for the card, up for trade.
+      const tradePocket = visitor.getByRole("button", {
+        name: new RegExp(`^${cardTitle}.*, up for trade, pocket \\d+ on page \\d+$`),
       });
-      const ownTile = visitor.getByRole("link", {
-        name: new RegExp(`^Photo of .*${escapeRe(short)}${END}.*, full size \\(opens a new tab\\)$`),
-      });
+      await expect(tradePocket).toBeVisible();
+      // A pocket draws no stock chip: the top loader is where the stock photo is said. (The face inside keeps a
+      // hidden "Stock photo" description, which no one sees and the pocket's own name replaces.)
+      await expect(tradePocket.getByText("Stock photo", { exact: true }).filter({ visible: true })).toHaveCount(0);
+      await tradePocket.click();
+      const tradeLoader = visitor.getByRole("dialog", { name: cardName });
       // The stock photo was made before the drawer's face said so (above).
-      await expect(stockTile).toBeVisible();
-      // Never passed off as the collector's own photo of this copy.
-      await expect(ownTile).toHaveCount(0);
+      const tradePhoto = tradeLoader.getByRole("img", { name: new RegExp(`^Stock photo of ${cardTitle}`) });
+      await expect(tradePhoto).toBeVisible();
+      // Never passed off as the collector's own photo of this copy: no image named by the card alone.
+      await expect(tradeLoader.getByRole("img", { name: cardName })).toHaveCount(0);
       // Marked twice: a chip on the picture's corner, and the line under it.
-      await expect(stockTile.getByText("Stock photo", { exact: true })).toBeVisible();
-      await expect(visitor.getByRole("listitem").filter({ has: stockTile }).getByText("Stock photo", { exact: true })).toHaveCount(2);
+      const tradeAbout = tradeLoader.getByRole("group", { name: "About this card", exact: true });
+      await expect(tradeAbout.getByText("Stock photo", { exact: true })).toBeVisible();
+      await expect(tradeLoader.getByText("Stock photo", { exact: true })).toHaveCount(2);
+      await expect(tradeAbout.getByText("Trade", { exact: true })).toBeVisible();
       // Made at the stock size (`size=catalog`): 1000 px on its long side, from a 1400 px photo.
-      const made = await servedPhotoSize(visitor, stockTile, "href", "catalog");
+      const fullSize = tradeLoader.getByRole("link", { name: "See it full size (opens a new tab)", exact: true });
+      const made = await servedPhotoSize(visitor, fullSize, "href", "catalog");
       expect(Math.max(made.w, made.h), "the stock photo is made at the stock size").toBe(1000);
       expect(made.w, "and stays portrait").toBeLessThan(made.h);
+      await expectAccessible(visitor, { label: "Public Up for Trade, a copy's stock photo in the top loader" });
+      // Browser Back puts the card down, back into its pocket.
+      await visitor.goBack();
+      await expect(tradeLoader).toHaveCount(0);
+      await expect(tradePocket).toBeVisible();
 
       // --- The shared binder: the copy's top loader shows the stock photo ------------
       await visitor.goto(binderLink.pathname);

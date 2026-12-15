@@ -24,14 +24,30 @@
 //   added), the third column "Set cards only (1)" holding only the card BSC does not list, as a
 //   "Select #19 <name> · No Team" radio with no Keep control and no "Checklist only" column; the one pair
 //   whose numbers differ (NB's NNO against BSC's 1, names agree) carries "Numbers differ".
-// - Confirm: the row is built with nothing left to link (its untidied players hold Done: "1 still
-//   needs you."), and back on the Set Builder the Base still lists exactly its 19 cards, #NNO still Colin
-//   Baustad (BSC's 1 never overwrote NB's number), #18 Garry Unger, and the NB-only #19.
+// - Confirm: the row is built with nothing left to link (untidied players hold Done: "2 still need
+//   you.", the Base and the checklist-only insert both carrying names no catalogue player answers to),
+//   and back on the Set Builder the Base still lists exactly its 19 cards, #NNO still Colin Baustad
+//   (BSC's 1 never overwrote NB's number), #18 Garry Unger, and the NB-only #19.
 // - The door is gone ("Set up this set", "Continue set up" and "Link remaining cards" all absent,
 //   paired with the set's Variant Types listing its Base). The door reads the Base's BSC variant,
 //   not the cards, so it is not the linking proof: no per-card BSC link is shown anywhere in the
 //   UI, and the confirmed Match Cards pairs are; the card list proves nothing was inserted,
 //   renamed or renumbered.
+//
+// A CHECKLIST-ONLY INSERT never brings the door back (NEO-828, Jason 2026-12-14, "Skip unlinkable
+// parts"; production's case: 2026 Topps Gilded Collection, a 4-card insert BSC has no id for). The
+// pasted checklist also carries `PLAQUE AUTOGRAPHS` (#PA-1..3), a section BSC does not list: Fetch
+// adds the `Inserts` type from the checklist (NEO-718), Reconcile inserts makes the section its own
+// insert, renamed `tosins<token>`, and the first build builds it from the checklist alone. Before
+// the link run the Set Builder lists the insert under Inserts with its 3 cards. BSC never gives it
+// an id of its own, so Fetch can never link its cards; once the Base's cards are linked, the run
+// and the set must read finished: Build says nothing about linking and its footer reads Done (held
+// by the untidied players), and the set's row shows no door. Before NEO-828 the insert's unlinked
+// cards kept "Some cards still need linking." and "Link remaining cards" there forever.
+// Planted break (NEO-828): in `convex/lib/setUpLinkable.ts`, the slotless skip made a no-op
+// (`asked = undecided`: every part asked on every side again) reds after Match Cards is confirmed,
+// at the Build footer's held Done: the footer reads "Link remaining cards" beside "Some cards still
+// need linking.".
 //
 // FIXTURE (R7a, SET-REGISTRY.md: "Hockey → 1995 → Unknown (via the All Brands view) → Tulsa Oilers
 // CHL"): a REAL set, because link mode needs a set that carries BuySportsCards' set id (a hand-made
@@ -44,9 +60,12 @@
 // the column's failed-sync alert, and adds "Base" through "+ Custom". The column is no longer empty,
 // so it never syncs again. The set is then built as a brand-new set from a pasted checklist: BSC's 18
 // players (the fake's recording, numbered 1-18) with #1 Colin Baustad printed "NNO" instead, plus one
-// card BSC does not list, `tos<token>` as #19, every row "No Team". The fake records BSC's Tulsa set
-// with a Base only (no Insert or Parallel), so the sync adds no type and the Reconcile steps stay
-// "Not in this set".
+// card BSC does not list, `tos<token>` as #19, every row "No Team", then the `PLAQUE AUTOGRAPHS`
+// section (#PA-1..3, three of BSC's own Base players, so no new name reaches a lookup, "No Team"; two
+// of the three are names no Hockey catalogue player carries, so the insert's row stays pink like the
+// Base's and both rows need you after the link run).
+// The fake records BSC's Tulsa set with a Base only (no Insert or Parallel), so the BSC sync adds no
+// type and gives the checklist's insert no id; Reconcile parallels stays "Not in this set".
 //
 // Every wait is 7 s (R5) except the BSC steps, which follow the BSC rule (`expectAfterMarketplace`,
 // the "Waiting on BuySportsCards" line).
@@ -61,7 +80,7 @@ import {
   drillToColdManufacturer,
   setBuilderReady,
 } from "../../support/set-builder";
-import { buildResults, setUpFooter, setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
+import { buildResults, expandReady, setUpFooter, setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
 import { matchCardsDialog, openMatchedCards, setChecklistPanel } from "../../support/published-checklist";
 import type { Page } from "@playwright/test";
 
@@ -78,6 +97,17 @@ const DIFFERS = { player: "Colin Baustad", bsc: "1", nb: "NNO" } as const;
 /** The card the set holds that BSC does not list. */
 const NB_ONLY_NUMBER = "19";
 const CARDS = BSC_PLAYERS.length + 1;
+/**
+ * NEO-828: the checklist-only insert. BSC lists no insert in this set, so the row Reconcile makes
+ * from this section never gets a BSC id. Its players are BSC's own Base players (no new name to
+ * look up).
+ */
+const INSERT_SECTION = "PLAQUE AUTOGRAPHS";
+const INSERT_CARDS = [
+  { number: "PA-1", player: "Mike Berger" },
+  { number: "PA-2", player: "Mike Chase" },
+  { number: "PA-3", player: "Craig Hamelin" },
+] as const;
 
 /** The set's door on its own row, whichever words it reads. */
 function doors(page: Page) {
@@ -92,6 +122,7 @@ test(
   { tag: ["@set-selector"] },
   async ({ page, signIn, env, bscFake, isMobile }) => {
     const NB_ONLY = `tos${env.ATTEMPT_TOKEN}`;
+    const INSERT = `tosins${env.ATTEMPT_TOKEN}`;
     const rail = page.getByRole("navigation", { name: "Set up steps" });
     const openRail = async () => {
       if (!isMobile) return;
@@ -132,10 +163,15 @@ test(
     const preview = page.getByRole("dialog", { name: "Checklist preview" });
     await expect(preview).toBeVisible();
     const lines = BSC_PLAYERS.map((player, i) => `${player === DIFFERS.player ? DIFFERS.nb : i + 1} ${player} - No Team`);
+    const insertLines = INSERT_CARDS.map((card) => `${card.number} ${card.player} - No Team`);
     await preview
       .getByRole("textbox", { name: "Paste the set's checklist" })
-      .fill(`BASE CARDS\n${[...lines, `${NB_ONLY_NUMBER} ${NB_ONLY} - No Team`].join("\n")}\n`);
-    await expect(preview.getByText(`${CARDS} cards`, { exact: true })).toBeVisible();
+      .fill(
+        `BASE CARDS\n${[...lines, `${NB_ONLY_NUMBER} ${NB_ONLY} - No Team`].join("\n")}\n` +
+          `${INSERT_SECTION}\n${insertLines.join("\n")}\n`,
+      );
+    await expect(preview.getByText("2 sections", { exact: true })).toBeVisible();
+    await expect(preview.getByText(`${CARDS + INSERT_CARDS.length} cards`, { exact: true })).toBeVisible();
     await preview.getByRole("button", { name: "Save checklist" }).click();
     await expect(preview).toBeHidden();
     await setUpNext(page).click();
@@ -145,7 +181,25 @@ test(
       what: "the first run's Fetch step's Next",
     });
     await setUpNext(page).click();
-    // Map Base saves its lone pre-picks itself (NEO-724: no card is at stake) and moves on.
+    // Map Base saves its lone pre-picks itself (NEO-724: no card is at stake) and moves on, to
+    // Reconcile inserts: Fetch added the `Inserts` type the checklist's second section calls for
+    // (NEO-718), and BSC lists no insert here.
+    await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
+    const ownSet = page.getByRole("button", {
+      name: `Make its own set from checklist section: ${INSERT_SECTION}`,
+      exact: true,
+    });
+    await expectAfterMarketplace(page, ownSet, { platform: "BuySportsCards", what: "Reconcile inserts offers the checklist's insert section" });
+    await ownSet.click();
+    await expandReady(page);
+    const insertNameBox = page.getByRole("textbox", { name: /^NeonBinder set name for / });
+    await expect(insertNameBox).toHaveCount(1);
+    await insertNameBox.fill(INSERT);
+    await expect(insertNameBox).toHaveValue(INSERT);
+    await expectAccessible(page, { label: "Set Up wizard, Reconcile inserts: a checklist-only section made its own set" });
+    await setUpNext(page, "Save 1 set").click();
+    await expect(page.getByRole("heading", { name: "Group Parallels" }).first()).toBeVisible();
+    await setUpNext(page).click();
     await expect(setUpStepHeading(page, "Attributes")).toBeVisible();
     await expect(page).toHaveURL(/[?&]step=attributes(&|$)/);
     await setUpFooter(page).getByRole("button", { name: "Build it", exact: true, disabled: false }).click();
@@ -159,6 +213,10 @@ test(
       what: "the first build's Base row built (BSC skipped for the Base, no Match Cards)",
     });
     await expect(page.getByRole("button", { name: "Match Cards for Base", exact: true })).toHaveCount(0);
+    // The insert builds from the checklist alone too (it has no BSC id: one source, no Match Cards).
+    const insertRow = buildResults(page).getByRole("listitem").filter({ hasText: new RegExp(`^${INSERT}: `) });
+    await expect(insertRow).toHaveText(new RegExp(`^${INSERT}: Built\\b`));
+    await expect(page.getByRole("button", { name: `Match Cards for ${INSERT}`, exact: true })).toHaveCount(0);
     await expect(matchCardsDialog(page)).toHaveCount(0);
     // The finished run's set still has cards no marketplace links (no card holds a BSC ref): the
     // step says so, and with the run's fetch cache gone the footer goes back through Fetch.
@@ -188,6 +246,24 @@ test(
     await page.goBack();
     await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
     await expect(cardsHeading).toHaveCount(0);
+    // NEO-828 precondition: the checklist-only insert is there, under the `Inserts` type, with its
+    // 3 cards (the part whose missing BSC id must not bring the door back).
+    await columnOption(page, "Variant Types", "Inserts").click();
+    await expect(columnOption(page, "Inserts", INSERT)).toBeVisible();
+    await columnOption(page, "Inserts", INSERT).click();
+    const insertCardsHeading = page.getByRole("heading", { name: `Cards (${INSERT_CARDS.length})`, exact: true, level: 2 });
+    await expect(insertCardsHeading).toBeVisible();
+    await page.getByRole("searchbox", { name: "Search cards" }).fill(INSERT_CARDS[1].player);
+    await expect(
+      page.getByRole("button", { name: `Edit card ${INSERT_CARDS[1].number}, ${INSERT_CARDS[1].player}`, exact: true }),
+    ).toBeVisible();
+    // Back twice through the URL: the Inserts list, then the set's own row.
+    await page.goBack();
+    await expect(columnOption(page, "Inserts", INSERT)).toBeVisible();
+    await expect(insertCardsHeading).toHaveCount(0);
+    await page.goBack();
+    await expect(columnOption(page, "Variant Types", "Inserts")).toBeVisible();
+    await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
 
     // ══ 1. THE DOOR: the finished run's set still has cards BSC never linked ══
     const linkRemaining = page.getByRole("link", { name: "Link remaining cards", exact: true });
@@ -264,12 +340,19 @@ test(
 
     // ══ 6. BUILT: the row lands, nothing is left to link, and the admin goes back to the Set Builder ══
     // The unknown players still leave cards to tidy (as after the first build; this spec does not walk
-    // them), so the row needs you and Done stays held (production's Build footer); the linking itself
-    // is finished: no "Some cards still need linking." and no "Link remaining cards".
+    // them) on BOTH rows: the Base's 17 (16 unknown BSC players and the NB-only card) and the
+    // checklist-only insert's 2 (its unknown players). So both rows need you and Done stays
+    // held at "2 still need you." (production's Build footer: one count per row in the ledger; "1" is
+    // only the instant before the insert row's cards load). The linking itself is finished: no "Some
+    // cards still need linking." and no "Link remaining cards". NEO-828: the checklist-only insert's
+    // row is built too, its cards still holding no BSC id (it has none to take), and it does not keep
+    // the run linking (the NEO-828 plant reds at the held Done below: the footer reads "Link remaining
+    // cards" instead).
     await expect(buildResults(page).getByRole("listitem").filter({ hasText: /^Base: / })).toHaveText(/^Base: Built\b/);
+    await expect(insertRow).toHaveText(new RegExp(`^${INSERT}: Built\\b`));
     await expect(matchBase).toHaveCount(0);
     await expect(setUpFooter(page).getByRole("button", { name: "Done", exact: true })).toBeDisabled();
-    await expect(setUpFooter(page).getByText("1 still needs you.", { exact: true })).toBeVisible();
+    await expect(setUpFooter(page).getByText("2 still need you.", { exact: true })).toBeVisible();
     await expect(stillNeedLinking).toHaveCount(0);
     await expect(setUpFooter(page).getByRole("button", { name: /^(Link remaining cards|Build it)$/ })).toHaveCount(0);
     await expectAccessible(page, { label: "Set Up wizard, link mode: Build done" });
@@ -277,7 +360,9 @@ test(
     await expect(setBuilderReady(page)).toBeVisible();
 
     // ══ 7. THE SET AFTERWARDS: nothing left to link, no card added, renamed or renumbered ══
+    // NEO-828: no door, with the checklist-only insert still under the set's Inserts.
     await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
+    await expect(columnOption(page, "Variant Types", "Inserts")).toBeVisible();
     await expect(doors(page)).toHaveCount(0);
     await columnOption(page, "Variant Types", "Base").click();
     // The list is virtualised, so the count is the checklist's own heading.

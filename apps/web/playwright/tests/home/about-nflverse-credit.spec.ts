@@ -3,7 +3,9 @@
 // Player Data Comes From" section naming nflverse with a link to its data, a link
 // to the Creative Commons Attribution 4.0 licence, and a word that we change what
 // comes in. NEO-772: the same section credits the college football sync's source,
-// "Data provided by CollegeFootballData.com.", linking its site. Every link opens
+// "Data provided by CollegeFootballData.com.", linking its site. NEO-834: it
+// credits the basketball sync's sources too, hoopR and wehoop, each linking its
+// data, with the CC BY 4.0 licence link and the changes note. Every link opens
 // in a new tab and is read, never followed (an outside site is never visited); the
 // page passes axe in light and dark.
 //
@@ -11,7 +13,7 @@
 import { test, expect, expectAccessible } from "../../support/fixtures";
 
 test(
-  "About: the player data credit names nflverse and links its data and the Creative Commons Attribution 4.0 licence, and credits CollegeFootballData.com",
+  "About: the player data credit names nflverse and links its data and the Creative Commons Attribution 4.0 licence, and credits CollegeFootballData.com, and hoopR and wehoop under CC BY 4.0",
   { tag: ["@home"] },
   async ({ page }) => {
     // Signed out: every test starts in a fresh browser context (R4).
@@ -30,6 +32,11 @@ test(
       "Data provided by CollegeFootballData.com (opens in new tab).",
     );
 
+    // NEO-834: the basketball credit, whole: both sources, the licence and the changes note.
+    await expect(page.getByText(/^Some of our basketball player details/)).toHaveText(
+      "Some of our basketball player details, like teams and seasons, come from hoopR (opens in new tab) and wehoop (opens in new tab), shared under CC BY 4.0 (opens in new tab). We adjust what comes in to fit Neon Binder, so our records can differ from theirs.",
+    );
+
     // The outside links, by their whole names (the sr-only new-tab note included).
     const links = [
       { name: "nflverse (opens in new tab)", href: "https://github.com/nflverse/nflverse-data" },
@@ -38,6 +45,9 @@ test(
         href: "https://creativecommons.org/licenses/by/4.0/",
       },
       { name: "CollegeFootballData.com (opens in new tab)", href: "https://collegefootballdata.com" },
+      { name: "hoopR (opens in new tab)", href: "https://github.com/sportsdataverse/hoopR-nba-data" },
+      { name: "wehoop (opens in new tab)", href: "https://github.com/sportsdataverse/wehoop-wnba-data" },
+      { name: "CC BY 4.0 (opens in new tab)", href: "https://creativecommons.org/licenses/by/4.0/" },
     ];
     for (const { name, href } of links) {
       const link = page.getByRole("link", { name, exact: true });

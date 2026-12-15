@@ -60,6 +60,34 @@ describe("crons: college football nightly sync", () => {
   });
 });
 
+// NEO-827: the nightly NPB sync is a no-op unless NPB_SYNC_ENABLED, but it must
+// stay registered, daily at 09:37 UTC, or production never runs it.
+describe("crons: NPB nightly sync", () => {
+  test("runs daily at 09:37 UTC through npbSync.nightly", () => {
+    const job = crons.crons["sync npb rosters"];
+    expect(job).toBeDefined();
+    expect(job.schedule).toEqual({ type: "daily", hourUTC: 9, minuteUTC: 37 });
+    expect(getFunctionName(job.name)).toBe(
+      getFunctionName(internal.npbSync.nightly),
+    );
+    expect(job.args).toEqual([{}]);
+  });
+});
+
+// NEO-834: the nightly NBA and WNBA sync is a no-op unless BASKETBALL_SYNC_ENABLED,
+// but it must stay registered, daily at 10:37 UTC, or production never runs it.
+describe("crons: NBA and WNBA nightly sync", () => {
+  test("runs daily at 10:37 UTC through basketballSync.nightly", () => {
+    const job = crons.crons["sync nba and wnba rosters and coaches"];
+    expect(job).toBeDefined();
+    expect(job.schedule).toEqual({ type: "daily", hourUTC: 10, minuteUTC: 37 });
+    expect(getFunctionName(job.name)).toBe(
+      getFunctionName(internal.basketballSync.nightly),
+    );
+    expect(job.args).toEqual([{}]);
+  });
+});
+
 // NEO-780: the nightly BSC new-set check is a no-op unless
 // BSC_NEW_SET_CHECK_ENABLED and its owner are set, but it must stay registered,
 // daily at 12:00 UTC, or production never runs it.

@@ -213,3 +213,4 @@
 - [Neo822 many-value source slot](patterns_neo822_many_value_source_slot.md) — one-player-per-value lives only in linkPlayerSourceId; collect bound is data-driven
 - [Neo831 anonymous pending sale](patterns_neo831_anonymous_pending_sale.md) — anon write owner confirms: confirm must bind a version; buyer-chosen orderNo; cap = DoS
 - [Neo831 delta applied notes](patterns_neo831_delta_applied_notes.md) — grep each "applied" note; a test pinning the old formula = not landed; lastUpdated confirm CAS
+- [Neo827 npb scrape sync](patterns_neo827_npb_scrape_sync.md) — HTML-scrape nightly: lazy-regex quadratic, redirect follow, real ids in tests; what held

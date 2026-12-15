@@ -14,11 +14,14 @@
  *
  * "Never linked" reads the cards, not the row's slots: a sync may give a row a slot (the
  * Base's `variant` tag) while its cards still hold no ref. A card's `src` names a slot on its
- * own parent row, so a part whose row has no slot at all on S cannot hold a card with a ref on
- * S, and counts without reading a card. Otherwise the injected `probe` reads the part's cards
- * (the `by_selector_option` index) and stops at the first card holding a ref on S: that part is
- * linked, and the next is probed. Reaching the end of a part's cards means it was never linked
- * and S counts. The Base is probed first. Every probe draws on one budget of
+ * own parent row, so the Base, when its row has no slot at all on S, cannot hold a card with a
+ * ref on S, and S counts without reading a card. NEO-828 (Jason, 2026-12-14, "Skip unlinkable
+ * parts"): any other part with no id of its own on S can't be linked on S (Fetch never gives it a
+ * ref, e.g. a checklist-only insert), so it is left out of S's decision, neither counted nor
+ * probed; its cards are built from the checklist. For a part that does hold a slot on S the
+ * injected `probe` reads its cards (the `by_selector_option` index) and stops at the first card
+ * holding a ref on S: that part is linked, and the next is probed. Reaching the end of a part's
+ * cards means it was never linked and S counts. The Base is probed first. Every probe draws on one budget of
  * `LINK_PROBE_CARD_BUDGET` card reads; when it runs out S counts (a false door costs a link run
  * that writes nothing new, a false "no door" would strand cards) and a warning is logged.
  *
@@ -112,28 +115,35 @@ export async function linkableSides<Id extends string>(
   const counts = new Set<PlatformSide>();
   let undecided = SIDES.filter((side) => !paused.has(side) && resolvesAtSetLevel[side]);
 
-  // A part whose own row has no slot at all on S holds no card with a ref on S: it counts unread.
+  // The Base whose own row has no slot on S holds no card with a ref on S: it counts unread.
+  const hasSlot = (leaf: LinkableLeaf<Id>, side: PlatformSide): boolean =>
+    slotEntries(leaf.chain[leaf.chain.length - 1], side).length > 0;
   for (const side of undecided) {
-    if (withCards.some((leaf) => slotEntries(leaf.chain[leaf.chain.length - 1], side).length === 0)) {
-      counts.add(side);
-    }
+    if (withCards.some((leaf) => leaf.isBase && !hasSlot(leaf, side))) counts.add(side);
   }
   undecided = undecided.filter((side) => !counts.has(side));
 
-  // Otherwise read the part's cards, the Base first.
+  // Otherwise read the part's cards, the Base first. A non-Base part with no id of its own on S
+  // can't be linked on S (Fetch never gives it a ref), so it is left out of S's decision: neither
+  // counted nor probed for S. Its cards are built from the checklist.
   const probed = [...withCards.filter((leaf) => leaf.isBase), ...withCards.filter((leaf) => !leaf.isBase)];
   let remaining = budget;
   let ranOut = false;
   for (const leaf of probed) {
     if (undecided.length === 0) break;
+    const asked = undecided.filter((side) => leaf.isBase || hasSlot(leaf, side));
+    if (asked.length === 0) continue;
     if (remaining <= 0) {
-      for (const side of undecided) counts.add(side);
+      // Budget spent: stop probing but keep walking the leaves, so every later part's own asked
+      // sides still count (main counted every undecided side here).
+      for (const side of asked) counts.add(side);
       ranOut = true;
-      break;
+      undecided = undecided.filter((side) => !counts.has(side));
+      continue;
     }
-    const found = await probe(leaf.id, undecided, remaining);
+    const found = await probe(leaf.id, asked, remaining);
     remaining -= found.read;
-    for (const side of undecided) {
+    for (const side of asked) {
       if (found.linked.includes(side)) continue;
       counts.add(side);
       if (!found.complete) ranOut = true;

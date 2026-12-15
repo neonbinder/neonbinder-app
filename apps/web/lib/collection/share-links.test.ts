@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { SLUG_MAX_CHARS, binderHref, boxHref, cleanSlug, freeSlug, isSlug, suggestSlug } from "./share-links";
+import {
+  CARD_PARAM,
+  OF_PARAM,
+  PAGE_PARAM,
+  PROFILE_OPEN_PARAM,
+  SLUG_MAX_CHARS,
+  binderHref,
+  boxHref,
+  cleanSlug,
+  freeSlug,
+  isSlug,
+  parseProfileOpen,
+  profileOpenValue,
+  suggestSlug,
+} from "./share-links";
 
 describe("share links (NEO-360)", () => {
   it("suggests a readable part from a binder's name, always valid", () => {
@@ -37,6 +51,56 @@ describe("share links (NEO-360)", () => {
     expect(isSlug("ohtani-rainbow")).toBe(true);
     for (const bad of ["ab", "Ohtani", "-ab", "a--b", "x".repeat(SLUG_MAX_CHARS + 1)]) {
       expect(isSlug(bad)).toBe(false);
+    }
+  });
+});
+
+describe("the profile's open value (NEO-829)", () => {
+  it("names the search param and the view params an open binder keeps", () => {
+    expect([PROFILE_OPEN_PARAM, CARD_PARAM, OF_PARAM, PAGE_PARAM]).toEqual(["open", "card", "of", "page"]);
+  });
+
+  it("writes a binder or box as kind.slug and a shelf as its kind", () => {
+    expect(profileOpenValue({ kind: "binder", slug: "ohtani-rainbow" })).toBe("binder.ohtani-rainbow");
+    expect(profileOpenValue({ kind: "box", slug: "show-box" })).toBe("box.show-box");
+    expect(profileOpenValue({ kind: "up-for-trade" })).toBe("up-for-trade");
+    expect(profileOpenValue({ kind: "want-list" })).toBe("want-list");
+  });
+
+  it("reads back what it wrote", () => {
+    for (const open of [
+      { kind: "binder", slug: "ohtani-rainbow" },
+      { kind: "box", slug: "show-box-k7f3q2" },
+      { kind: "up-for-trade" },
+      { kind: "want-list" },
+    ] as const) {
+      expect(parseProfileOpen(profileOpenValue(open))).toEqual(open);
+    }
+  });
+
+  it("reads nothing from an empty or missing value", () => {
+    expect(parseProfileOpen(null)).toBeNull();
+    expect(parseProfileOpen(undefined)).toBeNull();
+    expect(parseProfileOpen("")).toBeNull();
+  });
+
+  it("refuses an unknown kind, a missing slug and a slug that is not one", () => {
+    for (const bad of [
+      "shelf.show-box",
+      "binder",
+      "binder.",
+      "box.ab",
+      "binder.Not-Lower",
+      "binder.a--b",
+      "binder.no/slash",
+      "binder.a.b",
+      "up-for-trade.extra",
+      "want-list.x",
+      "for-sale",
+      "Up-For-Trade",
+      ".show-box",
+    ]) {
+      expect(parseProfileOpen(bad), bad).toBeNull();
     }
   });
 });
