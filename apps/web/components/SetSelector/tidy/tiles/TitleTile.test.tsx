@@ -1146,6 +1146,22 @@ describe("TitleTile set name over 80: pink tail, meter, held save (NEO-839)", ()
     expect(box().selectionEnd).toBe(WHOLE.length);
   });
 
+  it("opens focused with the caret at the end in the same click, and a selection made right after survives the next frame", async () => {
+    renderTile(cardOf("c1"));
+    open();
+    // No frame awaited or flushed: the click itself placed focus and caret.
+    expect(document.activeElement).toBe(box());
+    expect(box().selectionStart).toBe(WHOLE.length);
+    expect(box().selectionEnd).toBe(WHOLE.length);
+    // Select all (as Ctrl+A would) straight after the click, then let a frame run.
+    box().setSelectionRange(0, WHOLE.length);
+    await act(async () => {
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+    });
+    expect(box().selectionStart).toBe(0);
+    expect(box().selectionEnd).toBe(WHOLE.length);
+  });
+
   it("an 81-character name marks exactly one character, reads 81/80 and 1 over, and holds the save", async () => {
     const leaf = [cardOf("c1"), cardOf("c2")];
     renderTile(leaf[0], none, leaf);

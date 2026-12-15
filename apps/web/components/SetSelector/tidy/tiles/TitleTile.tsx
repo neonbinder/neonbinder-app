@@ -600,17 +600,21 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
               ? inputs.setShortName?.trim() ||
                 titleDescription({ ...inputs, setShortName: undefined }).trim()
               : "";
-            setSetNameDraft(current || setName);
-            setSetNameSaved(null);
-            setShortening(true);
+            // Committed now so the field exists to focus in this same click: a
+            // caret placed on a later frame would land on top of anything typed
+            // or selected in between (select-all + type appended to the name).
+            flushSync(() => {
+              setSetNameDraft(current || setName);
+              setSetNameSaved(null);
+              setShortening(true);
+            });
             // The caret goes to the end of the name, as a field the operator
             // would keep typing in (an input did this; a textarea starts at 0).
-            requestAnimationFrame(() => {
-              const field = setNameRef.current;
-              if (!field) return;
+            const field = setNameRef.current;
+            if (field) {
               field.focus();
               field.setSelectionRange(field.value.length, field.value.length);
-            });
+            }
           }}
         >
           Shorten the set name for every card
