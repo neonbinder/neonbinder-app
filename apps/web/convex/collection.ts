@@ -1718,6 +1718,7 @@ export async function moveCopyCore(
   quantityArg: number | undefined,
   slot: number | undefined,
   price?: number | null,
+  undo = false,
 ): Promise<typeof moveResultValidator.type> {
   const quantity = quantityArg ?? row.quantity;
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > row.quantity) {
@@ -1785,7 +1786,7 @@ export async function moveCopyCore(
         condition: row.condition,
         ...(ownPrice !== undefined ? { minPriceCents: ownPrice } : {}),
       }),
-      { from: source },
+      { from: source, undo },
     );
   }
   const lines = await ctx.db
@@ -2688,7 +2689,17 @@ export const addLineItem = mutation({
  * `moveCopy`); absent keeps it.
  */
 export const updateCopy = mutation({
-  args: { copyId: v.id("collectionCopies"), details: copyDetailsValidator },
+  args: {
+    copyId: v.id("collectionCopies"),
+    details: copyDetailsValidator,
+    /**
+     * NEO-844: sent only by a client's Undo of an edit (the lower's inverse is a
+     * raise). Origin/main held no raise here, so an undo skips the common-price
+     * requirement and cards boxed before that rule can come back. It touches only
+     * the caller's own copy, so a forged flag only lets them raise their own.
+     */
+    undo: v.optional(v.boolean()),
+  },
   returns: v.object({ previous: copyDetailsValidator }),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
@@ -2701,8 +2712,8 @@ export const updateCopy = mutation({
     // NEO-844: an edit that RAISES the quantity of a copy in a box puts cards
     // in that box, so it needs the owner's common price as an add does (the
     // price only: the line's condition was never held here). A plain edit, or
-    // a lower, never is.
-    if (home?.kind === "box" && cleaned.quantity > row.quantity) {
+    // a lower, or an Undo, never is.
+    if (args.undo !== true && home?.kind === "box" && cleaned.quantity > row.quantity) {
       await new ListingGate(ctx, ownerId).require(home, gatedCopy(row, cleaned), { priceOnly: true });
     }
     if (home) {
@@ -2813,7 +2824,9 @@ export const restoreCopy = mutation({
     }
     const place = await placeOfCopyCard(ctx, ownerId, args.cardId);
     // NEO-370: a line put back is an add, held by the listing gate as `addOne` is.
-    await new ListingGate(ctx, ownerId).require(home, gatedCopy(place, cleaned));
+    // NEO-844: but it is only ever an Undo, and a copy boxed before the common
+    // price rule may have none, so that requirement is skipped (`undo`).
+    await new ListingGate(ctx, ownerId).require(home, gatedCopy(place, cleaned), { undo: true });
     const lines = await ctx.db
       .query("collectionCopies")
       .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", args.cardId))
@@ -2866,12 +2879,19 @@ export const moveCopy = mutation({
     quantity: v.optional(v.number()),
     slot: v.optional(v.number()),
     minPriceCents: v.optional(v.union(v.number(), v.null())),
+    /**
+     * NEO-844: sent only by a client's Undo of a move. It skips the common-price
+     * requirement (the origin/main rule stands), so cards boxed before that rule
+     * can come back. It touches only the caller's own cards, so a forged flag
+     * only lets them move their own cards.
+     */
+    undo: v.optional(v.boolean()),
   },
   returns: moveResultValidator,
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
     const row = await ownCopy(ctx, ownerId, args.copyId);
-    return await moveCopyCore(ctx, ownerId, row, args.toHomeId, args.quantity, args.slot, args.minPriceCents);
+    return await moveCopyCore(ctx, ownerId, row, args.toHomeId, args.quantity, args.slot, args.minPriceCents, args.undo === true);
   },
 });
 

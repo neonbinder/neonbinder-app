@@ -517,14 +517,15 @@ export const undoBoxQuantity = mutation({
     const defaultCondition = await defaultConditionOf(ctx, ownerId);
     // NEO-370: the inverse comes from the client, so it is forgeable. An undo
     // that puts cards back or raises a line is held by the listing gate, once,
-    // as a raise is (NEO-844: the common price, even when the common price was
-    // cleared since the lower); one that only lowers or removes never is.
+    // as a raise is, but by origin/main's rule: NEO-844's common-price
+    // requirement is skipped (`undo`), since cards boxed before it may have no
+    // price; one that only lowers or removes never is held.
     if (steps.some((step) => step.op === "restore" || (step.op === "set" && step.to > step.from))) {
-      await new ListingGate(ctx, ownerId).require(box, {
-        variantId: (await placeOnce()).variantId,
-        graded: false,
-        condition: defaultCondition,
-      });
+      await new ListingGate(ctx, ownerId).require(
+        box,
+        { variantId: (await placeOnce()).variantId, graded: false, condition: defaultCondition },
+        { undo: true },
+      );
     }
     const before = plainIn(lines, box._id, defaultCondition).copies;
     const now = Date.now();

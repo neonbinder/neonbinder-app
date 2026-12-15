@@ -368,32 +368,66 @@ describe.each(WHERE)("the doors, $name", ({ sync, home }) => {
     expect(await copies(s)).toEqual([]);
   });
 
-  test("a removed line put back is refused when the price has gone, and comes back when it is set", async () => {
+  /**
+   * An Undo keeps origin/main's gate exactly (NEO-844): cards boxed before the
+   * common price rule may have none, so only that requirement is skipped. What
+   * is left is NEO-370's: a syncing owner putting cards into a LISTED box needs
+   * a price of the copy's own or the common price.
+   */
+  const undoHeld = sync && home === "box";
+  const heldWords = {
+    code: LISTING_GATE_ERROR,
+    message: listingGateMessage("Show box", { needsPrice: true, needsCondition: false }),
+  };
+
+  test("an Undo of a removal puts the line back with no common price; a fresh add is still refused", async () => {
     const s = await begin();
     const line = await stocked(s, homeOf(s), 1);
     const gone = await s.me.mutation(api.collection.removeCopy, { copyId: line._id });
     expect(await copies(s)).toEqual([]);
     await watch(s);
-    await refused(s, s.me.mutation(api.collection.restoreCopy, gone.removed));
-    await priceBase(s);
-    await s.me.mutation(api.collection.restoreCopy, gone.removed);
+    await refused(s, s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gooden1, details: { quantity: 1, homeId: homeOf(s) } }));
+    if (undoHeld) {
+      // As on main: a syncing owner, a listed box, no price of its own and no common price.
+      expect(await refusal(s.me.mutation(api.collection.restoreCopy, gone.removed))).toEqual(heldWords);
+      expect(await copies(s)).toEqual([]);
+      await s.me.mutation(api.collection.restoreCopy, {
+        ...gone.removed,
+        details: { ...gone.removed.details, minPriceCents: 40 },
+      });
+    } else {
+      await s.me.mutation(api.collection.restoreCopy, gone.removed);
+    }
     expect(await copies(s)).toHaveLength(1);
+    expect(await s.t.run((ctx) => ctx.db.query("variantCommonPrices").collect())).toEqual([]);
   });
 
-  test("an undo that restores or raises a line is refused (a forged inverse too); one that only lowers never is", async () => {
+  test("an Undo of a lowered count restores or raises a line with no common price (a forged inverse too); a fresh raise is refused", async () => {
     const s = await begin();
     await stocked(s, homeOf(s), 2);
     const lowered = await raise(s, homeOf(s), 1); // lowering is free
+    const emptied = await raise(s, homeOf(s), 0);
     await watch(s);
-    await refused(s, s.me.mutation(api.collectionInventory.undoBoxQuantity, { inverse: lowered.inverse }));
+    await refused(s, raise(s, homeOf(s), 3));
     const forged = { cardId: s.fx.gooden1, boxId: homeOf(s), steps: [{ op: "restore" as const, quantity: 5 }] };
-    await refused(s, s.me.mutation(api.collectionInventory.undoBoxQuantity, { inverse: forged }));
-    // The inverse of a raise is a lower: it still goes, with no price anywhere.
+    if (undoHeld) {
+      expect(await refusal(s.me.mutation(api.collectionInventory.undoBoxQuantity, { inverse: lowered.inverse }))).toEqual(heldWords);
+      expect(await refusal(s.me.mutation(api.collectionInventory.undoBoxQuantity, { inverse: forged }))).toEqual(heldWords);
+      expect(await copies(s)).toEqual([]);
+      await priceBase(s);
+      await s.me.mutation(api.collectionInventory.undoBoxQuantity, { inverse: emptied.inverse });
+      await unprice(s);
+    } else {
+      await s.me.mutation(api.collectionInventory.undoBoxQuantity, { inverse: emptied.inverse });
+      await s.me.mutation(api.collectionInventory.undoBoxQuantity, { inverse: forged });
+    }
+    expect((await copies(s)).length).toBeGreaterThan(0);
+    // The inverse of a raise is a lower: it goes with no price anywhere.
     await priceBase(s);
-    const raised = await raise(s, homeOf(s), 3);
+    const raised = await raise(s, homeOf(s), 9);
     await unprice(s);
     await s.me.mutation(api.collectionInventory.undoBoxQuantity, { inverse: raised.inverse });
-    expect((await copies(s)).map((c) => c.quantity)).toEqual([1]);
+    expect(await s.t.run((ctx) => ctx.db.query("variantCommonPrices").collect())).toEqual([]);
   });
 
   test("a photo intake run into the box starts only with the set's common price, whatever Min price it carries", async () => {
@@ -476,6 +510,48 @@ describe.each(WHERE)("the doors, $name", ({ sync, home }) => {
         details: { quantity: 2, grading: { grader: "PSA", grade: "9" } },
       }),
     );
+  });
+
+  test("an Undo of an edit that lowered a quantity raises it again with no common price; a fresh raise is refused", async () => {
+    const s = await begin();
+    const line = await stocked(s, homeOf(s), 3);
+    const lowered = await s.me.mutation(api.collection.updateCopy, { copyId: line._id, details: { quantity: 2 } });
+    await watch(s);
+    await refused(s, s.me.mutation(api.collection.updateCopy, { copyId: line._id, details: lowered.previous }));
+    // The flag is the client's undo alone; main held no raise on an edit, syncing or not.
+    await s.me.mutation(api.collection.updateCopy, { copyId: line._id, details: lowered.previous, undo: true });
+    expect((await copies(s))[0].quantity).toBe(3);
+    expect(await s.t.run((ctx) => ctx.db.query("variantCommonPrices").collect())).toEqual([]);
+  });
+
+  test("an Undo of Take off sale puts the card back in the box with no common price; a fresh move in is refused", async () => {
+    const s = await begin();
+    const line = await stocked(s, homeOf(s), 1);
+    await s.t.run((ctx) => ctx.db.patch(line._id, { minPriceCents: 40 }));
+    const off = await s.me.mutation(api.collection.moveCopy, { copyId: line._id, toHomeId: s.binder });
+    expect(off.from.minPriceCents).toBe(40);
+    await watch(s);
+    const back = { copyId: off.copyId, toHomeId: homeOf(s), minPriceCents: off.from.minPriceCents };
+    await refused(s, s.me.mutation(api.collection.moveCopy, back));
+    // The card's own price counts on an undo, as on main, so even a syncing owner's listed box takes it.
+    await s.me.mutation(api.collection.moveCopy, { ...back, undo: true });
+    expect((await copies(s))[0]).toMatchObject({ homeId: homeOf(s), minPriceCents: 40 });
+  });
+
+  test("an Undo of Take off sale for a card with no price of its own is held only as on main (syncing, listed box)", async () => {
+    const s = await begin();
+    const line = await stocked(s, homeOf(s), 1);
+    const off = await s.me.mutation(api.collection.moveCopy, { copyId: line._id, toHomeId: s.binder });
+    await watch(s);
+    await refused(s, s.me.mutation(api.collection.moveCopy, { copyId: off.copyId, toHomeId: homeOf(s) }));
+    const undo = s.me.mutation(api.collection.moveCopy, { copyId: off.copyId, toHomeId: homeOf(s), undo: true });
+    if (undoHeld) {
+      expect(await refusal(undo)).toEqual(heldWords);
+      expect((await copies(s))[0].homeId).toBe(s.binder);
+    } else {
+      await undo;
+      expect((await copies(s))[0].homeId).toBe(homeOf(s));
+    }
   });
 
   test("taking cards out is never held: removing, moving to a binder, and moving to another box", async () => {
@@ -656,7 +732,7 @@ describe("the condition rule, unchanged (NEO-370, NEO-380)", () => {
     expect((await copies(s))[0].quantity).toBe(2);
   });
 
-  test("an undo that puts a photo line back is held with the price gone and passes with it set", async () => {
+  test("an undo that puts a photo line back is held as on main with the price gone (syncing), and passes with it set", async () => {
     const s = await setup();
     await priceBase(s);
     await raise(s, s.box, 1);
@@ -673,9 +749,10 @@ describe("the condition rule, unchanged (NEO-370, NEO-380)", () => {
     const zero = await raise(s, s.box, 0);
     expect(await copies(s)).toEqual([]);
     await unprice(s);
-    // Held: nothing comes back, and the photo keeps waiting for a later Undo.
+    await syncOn(s);
+    // Held as on main (a syncing owner, a listed box, no price): nothing comes back, and the photo keeps waiting for a later Undo.
     expect((await refusal(s.me.mutation(api.collectionInventory.undoBoxQuantity, { inverse: zero.inverse }))).code).toBe(
-      COMMON_PRICE_ERROR,
+      LISTING_GATE_ERROR,
     );
     expect(await copies(s)).toEqual([]);
     expect((await s.t.run((ctx) => ctx.db.get(photoId)))?.status).toBe("detached");

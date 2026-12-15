@@ -55,6 +55,12 @@
  *     a run (`intakeRuns.saveIntakeMatch`, through `addOne`).
  * Lowering, removing and moving out are never held.
  *
+ * An Undo (`restoreCopy`, `undoBoxQuantity`, and `updateCopy` / `moveCopy`
+ * sent with `undo`, which only the client's undo closures set) skips the
+ * common-price requirement: cards boxed before the rule may have none, and a
+ * removed copy must come back. Origin/main's rule stands for it (`undo` in
+ * `RequireOptions`): a syncing owner into a listed box still needs a price.
+ *
  * The collector's own `collectionRequests.fileAs` IS held: filing a private
  * card as a catalog card re-points its copies, and any line in a box would
  * become a boxed catalog copy, so a box line needs the common price for the
