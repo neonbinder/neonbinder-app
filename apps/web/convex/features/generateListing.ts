@@ -1233,7 +1233,7 @@ const PLURAL_WORD = new RegExp(
 );
 
 /** The listed words in `text` ("Autographs", "Autographed"), shortened, case kept. */
-function singularPlurals(text: string): string {
+export function singularPlurals(text: string): string {
   return text.replace(PLURAL_WORD, (word: string) =>
     word.slice(0, word.length - (PLURAL_TRIMS.get(word.toLowerCase()) ?? 0)),
   );

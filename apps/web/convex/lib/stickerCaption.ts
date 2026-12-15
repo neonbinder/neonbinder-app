@@ -9,6 +9,9 @@
  *  - Insert: `inputs.insertName` (already role-gated by the caller).
  *  - Parallel: `inputs.parallelName`, only when `parallelIsRole` is set, so a
  *    Base card has neither (never keyed on a name).
+ *  Insert and parallel names always go through the title's plural trim
+ *  (`singularPlurals`: its fixed list plus "Autographed" -> "Autograph"; never
+ *  the set), Jason, 2026-12-14: "we should always drop plurals from this".
  *  - Number: "#" + the card number, the title's number token.
  *  - Last Name: `titleSurnames` joined with the title's " & ".
  *  - Print Run: the title's tokens, "/N" and/or "PR N".
@@ -26,6 +29,7 @@
 
 import {
   brandedSetName,
+  singularPlurals,
   titleSurnames,
   unnumberedPrintRunText,
   type ListingCardInputs,
@@ -64,9 +68,9 @@ function piecesOf(inputs: ListingCardInputs): Partial<Record<PieceKey, string>> 
   const set = brandedSetName(inputs);
   if (set) pieces.set = set;
   const insert = inputs.insertName?.trim();
-  if (insert) pieces.insert = insert;
+  if (insert) pieces.insert = singularPlurals(insert);
   const parallel = inputs.parallelName?.trim();
-  if (inputs.parallelIsRole && parallel) pieces.parallel = parallel;
+  if (inputs.parallelIsRole && parallel) pieces.parallel = singularPlurals(parallel);
   const number = inputs.cardNumber?.trim();
   if (number) pieces.number = number;
   const surnames = titleSurnames(inputs).filter(Boolean).join(" & ");
@@ -105,6 +109,10 @@ export type StickerCaptionResult = { caption: string; level: StickerCaptionLevel
  * the operator is told the caption left the insert out. Otherwise the
  * insert/parallel result stands, graded by its length. The level is derived
  * here, from the card's data, every time it is asked for; no flag is stored.
+ *
+ * Rule 5 (Jason, 2026-12-14: "insert + parallel counts as 2 data elements"):
+ * insert + parallel is a valid two-piece stop, with no fallback; Rule 3 stays
+ * for insert/parallel + last name only.
  */
 export function stickerCaptionResult(inputs: ListingCardInputs): StickerCaptionResult {
   const pieces = piecesOf(inputs);

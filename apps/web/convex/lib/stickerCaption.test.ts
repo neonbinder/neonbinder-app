@@ -302,3 +302,50 @@ describe("Rule 3: number and name when insert and name are too long", () => {
     expect(gradedCaptionLevel("x".repeat(18), generated)).toBe("check");
   });
 });
+
+describe("Rule 5: insert + parallel is a stop, and plurals always drop", () => {
+  test("insert + parallel is a two-piece stop (Refractors is not on the title's plural list, so it stays)", () => {
+    const card: ListingCardInputs = {
+      cardNumber: "7",
+      playerNames: ["Ken Griffey Jr."],
+      year: "2026",
+      manufacturer: "Bowman",
+      setName: "Bowman",
+      insertName: "Anime",
+      parallelName: "Black Refractors",
+      parallelIsRole: true,
+    };
+    expect(stickerCaptionResult(card)).toEqual({ caption: "Anime Black Refractors", level: "fix" });
+  });
+
+  test("an insert + a listed-plural parallel drops the plural: Anime Gold Patches is Anime Gold Patch", () => {
+    expect(
+      stickerCaptionResult({
+        cardNumber: "7",
+        playerNames: ["Ken Griffey Jr."],
+        year: "2026",
+        setName: "Bowman",
+        insertName: "Anime",
+        parallelName: "Gold Patches",
+        parallelIsRole: true,
+      }),
+    ).toEqual({ caption: "Anime Gold Patch", level: "check" });
+  });
+
+  test("an insert named Autographs says Autograph with a player", () => {
+    expect(
+      stickerCaptionResult({ cardNumber: "1", playerNames: ["Ken Fox"], insertName: "Autographs" }),
+    ).toEqual({ caption: "Autograph 1 Fox", level: "clean" });
+  });
+
+  test("Autographed becomes Autograph, in a parallel too", () => {
+    expect(
+      stickerCaptionFor({ cardNumber: "1", playerNames: ["Ken Fox"], parallelName: "Autographed", parallelIsRole: true }),
+    ).toBe("Autograph 1 Fox");
+  });
+
+  test("the set keeps its plurals, and Heroes is never shortened", () => {
+    expect(stickerCaptionFor({ cardNumber: "1", setName: "Jerseys" })).toBe("Jerseys #1");
+    expect(stickerCaptionFor({ cardNumber: "1", insertName: "Heroes" })).toBe("Heroes #1");
+  });
+});
