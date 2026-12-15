@@ -23,6 +23,7 @@ const input = (over: {
     teamYears,
     otherSlots: [],
     hasExternalIds: false,
+    factsSet: [],
     ...over.current,
   };
   return {
@@ -147,6 +148,17 @@ describe("planPlayerSplit: years", () => {
 });
 
 describe("planPlayerSplit: ids and the NFL move", () => {
+  test("the original may not be left with no CFBD id", () => {
+    const reasons = planPlayerSplit(
+      input({
+        people: [{ name: "Rowan Pike", aliases: [], cfbdIds: ["9201", "9202"], teamYears: [] }],
+        keepStints: [],
+        currentStints: [],
+      }),
+    );
+    expect(reasons).toEqual(["The original would be left with no CFBD id."]);
+  });
+
   const nfl = { gsisId: "00-9001", espnAthleteId: "9202" };
   const pro = (over: Partial<SplitPlanInput["people"][number]> = {}) => ({
     name: "Rowan Pike",
@@ -158,7 +170,9 @@ describe("planPlayerSplit: ids and the NFL move", () => {
   });
 
   test("an id equal to his ESPN id cannot move without pro", () => {
-    const reasons = planPlayerSplit(input({ current: { espnAthleteId: "9202" } }));
+    const reasons = planPlayerSplit(
+      input({ current: { espnAthleteId: "9202" }, expect: { espnAthleteId: "9202" } }),
+    );
     expect(reasons).toEqual(["CFBD id 9202 is the player's own ESPN id; it stays with him."]);
   });
 
@@ -166,7 +180,7 @@ describe("planPlayerSplit: ids and the NFL move", () => {
     const ok = planPlayerSplit(input({ current: nfl, expect: nfl, people: [pro()] }));
     expect(ok).toEqual([]);
     expect(planPlayerSplit(input({ current: nfl, people: [pro()] }))).toEqual([
-      "A pro move needs the NFL id and ESPN id in expect.",
+      "The player's NFL ids are not what the plan expects.",
     ]);
     expect(
       planPlayerSplit(input({ current: nfl, expect: { ...nfl, gsisId: "00-9002" }, people: [pro()] })),
@@ -195,10 +209,33 @@ describe("planPlayerSplit: ids and the NFL move", () => {
     ).toContain("Only one person can take the NFL ids.");
     expect(
       planPlayerSplit(input({ current: { ...nfl, otherSlots: ["npbPlayerId"] }, expect: nfl, people: [pro()] })),
-    ).toEqual(["A pro move is refused: the original also holds npbPlayerId."]);
+    ).toEqual(["The original also holds npbPlayerId; a split is refused."]);
     expect(
       planPlayerSplit(input({ current: { ...nfl, hasExternalIds: true }, expect: nfl, people: [pro()] })),
-    ).toEqual(["A pro move is refused: the original holds external ids."]);
+    ).toEqual(["The original holds external ids; a split is refused."]);
+  });
+
+  test("a pro move is refused when hall of fame, country, league or career years are set", () => {
+    expect(
+      planPlayerSplit(
+        input({ current: { ...nfl, factsSet: ["hall of fame", "country"] }, expect: nfl, people: [pro()] }),
+      ),
+    ).toEqual(["A pro move is refused: the original has hall of fame, country set."]);
+    // Without pro the same facts do not matter.
+    expect(planPlayerSplit(input({ current: { factsSet: ["country"] } }))).toEqual([]);
+  });
+
+  test("every call checks the NFL ids and birth fields, pro or not; absent means none", () => {
+    expect(planPlayerSplit(input({ current: nfl }))).toEqual([
+      "The player's NFL ids are not what the plan expects.",
+      "CFBD id 9202 is the player's own ESPN id; it stays with him.",
+    ]);
+    expect(planPlayerSplit(input({ current: { birthYear: 1999 } }))).toEqual([
+      "The player's birth date or birth year is not what the plan expects.",
+    ]);
+    expect(planPlayerSplit(input({ expect: { birthDate: "1999-03-14" } }))).toEqual([
+      "The player's birth date or birth year is not what the plan expects.",
+    ]);
   });
 
   test("a pro move is refused when the birth fields changed", () => {
@@ -291,12 +328,12 @@ describe("planPlayerSplit: limits and shapes", () => {
   test("an alias list longer than a player can hold is refused, for the original and for a person", () => {
     const many = Array.from({ length: 33 }, (_, i) => `Alias Number${String.fromCharCode(97 + (i % 26))}${i}`);
     const base = input({});
-    expect(planPlayerSplit({ ...base, keep: { ...base.keep, aliases: many } })).toEqual([
+    expect(planPlayerSplit({ ...base, keep: { ...base.keep, aliases: many } })).toContain(
       "The original's aliases are more than a player can hold.",
-    ]);
+    );
     expect(
       planPlayerSplit({ ...base, people: [{ ...base.people[0], aliases: many }] }),
-    ).toEqual(["Person 1's aliases are more than a player can hold."]);
+    ).toContain("Person 1's aliases are more than a player can hold.");
   });
 
   test("a person with a blank name is refused", () => {
@@ -313,5 +350,47 @@ describe("planPlayerSplit: limits and shapes", () => {
     expect(planPlayerSplit(three)).toEqual([]);
     const four = input({ current: { cfbdIds: five }, people: ["9202", "9203", "9204", "9205"].map(person) });
     expect(planPlayerSplit(four)).toEqual(["A split needs 1 to 3 new people; the plan has 4."]);
+  });
+});
+
+describe("planPlayerSplit: aliases", () => {
+  const withAliases = (
+    current: string[],
+    keep: string[],
+    people: string[][],
+    names: { keep?: string; people?: string[] } = {},
+  ) => {
+    const base = input({ current: { aliases: current, cfbdIds: ["9201", "9202", "9203"] } });
+    return planPlayerSplit({
+      ...base,
+      keep: { ...base.keep, name: names.keep ?? base.keep.name, aliases: keep },
+      people: people.map((aliases, i) => ({
+        name: names.people?.[i] ?? "Rowan Pike",
+        aliases,
+        cfbdIds: [["9202", "9203"][i]],
+        teamYears: [],
+      })),
+    });
+  };
+
+  test("an alias may stay or move, in any spelling that keys the same", () => {
+    expect(withAliases(["R. Pike", "Ro Pike"], ["r pike"], [["RO PIKE"]])).toEqual([]);
+  });
+
+  test("an alias that nobody holds after the split is lost", () => {
+    expect(withAliases(["R. Pike", "Ro Pike"], ["R. Pike"], [[]])).toEqual(["Aliases would be lost: Ro Pike."]);
+  });
+
+  test("an alias that was never his is added", () => {
+    expect(withAliases(["R. Pike"], ["R. Pike", "Rowdy Pike"], [[]])).toEqual([
+      "Aliases would be added: Rowdy Pike.",
+    ]);
+  });
+
+  test("today's name, or a resulting person's name, may be an alias", () => {
+    expect(withAliases([], ["Rowan Pike Jr"], [[]], { keep: "Rowan Pike" })).toEqual([
+      "Aliases would be added: Rowan Pike Jr.",
+    ]);
+    expect(withAliases([], ["Rowan Pike Jr"], [["Rowan Pike"]], { people: ["Rowan Pike Jr"] })).toEqual([]);
   });
 });

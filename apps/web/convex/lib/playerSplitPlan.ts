@@ -18,7 +18,7 @@
  * than one person. A manager stint is not a year of play: it stays on the
  * original exactly as it is.
  */
-import { normalizePlayerAliasList } from "../players";
+import { normalizePlayerAliasList, normalizePlayerName } from "../players";
 
 export type SplitStint = {
   teamId: string;
@@ -43,8 +43,10 @@ export type SplitPlanInput = {
     otherSlots: string[];
     /** True when `externalIds` holds any value. */
     hasExternalIds: boolean;
+    /** Facts set on the original that a pro move cannot split: "hall of fame", "country", "league", "career years". */
+    factsSet: string[];
   };
-  /** What the plan was built from. The NFL ids and birth fields matter to a `pro` move only. */
+  /** What the plan was built from. An absent id or birth field means "he has none". */
   expect: {
     name: string;
     aliases: string[];
@@ -208,6 +210,18 @@ export function planPlayerSplit(input: SplitPlanInput): string[] {
     reasons.push("The player's aliases are not what the plan expects.");
   }
 
+  if (expect.gsisId !== current.gsisId || expect.espnAthleteId !== current.espnAthleteId) {
+    reasons.push("The player's NFL ids are not what the plan expects.");
+  }
+  if (expect.birthDate !== current.birthDate || expect.birthYear !== current.birthYear) {
+    reasons.push("The player's birth date or birth year is not what the plan expects.");
+  }
+  // The plan has no player holding anything else, so one that does is not the player it was made for.
+  if (current.otherSlots.length > 0) {
+    reasons.push(`The original also holds ${current.otherSlots.join(", ")}; a split is refused.`);
+  }
+  if (current.hasExternalIds) reasons.push("The original holds external ids; a split is refused.");
+
   // ---- who is being split ---------------------------------------------------
   if (people.length < 1 || people.length > limits.maxPeople) {
     reasons.push(`A split needs 1 to ${limits.maxPeople} new people; the plan has ${people.length}.`);
@@ -227,6 +241,10 @@ export function planPlayerSplit(input: SplitPlanInput): string[] {
     }
   });
 
+  if (current.cfbdIds.every((id) => movedSeen.has(id))) {
+    reasons.push("The original would be left with no CFBD id.");
+  }
+
   // ---- the NFL man leaving: one entry, and only when he is all there ---------
   const pros = people.filter((p) => p.pro === true);
   if (pros.length > 1) reasons.push("Only one person can take the NFL ids.");
@@ -236,23 +254,9 @@ export function planPlayerSplit(input: SplitPlanInput): string[] {
     } else if (!pro.cfbdIds.includes(current.espnAthleteId)) {
       reasons.push("A pro move must carry the CFBD id that is the original's ESPN id.");
     }
-    if (expect.gsisId === undefined || expect.espnAthleteId === undefined) {
-      reasons.push("A pro move needs the NFL id and ESPN id in expect.");
-    } else if (expect.gsisId !== current.gsisId || expect.espnAthleteId !== current.espnAthleteId) {
-      reasons.push("The player's NFL ids are not what the plan expects.");
+    if (current.factsSet.length > 0) {
+      reasons.push(`A pro move is refused: the original has ${current.factsSet.join(", ")} set.`);
     }
-    if (expect.birthDate !== current.birthDate || expect.birthYear !== current.birthYear) {
-      reasons.push("The player's birth date or birth year is not what the plan expects.");
-    }
-    if (current.otherSlots.length > 0) {
-      reasons.push(`A pro move is refused: the original also holds ${current.otherSlots.join(", ")}.`);
-    }
-    if (current.hasExternalIds) {
-      reasons.push("A pro move is refused: the original holds external ids.");
-    }
-  }
-  if (current.cfbdIds.every((id) => movedSeen.has(id))) {
-    reasons.push("The original would be left with no CFBD id.");
   }
 
   // ---- aliases are lists the writers accept ---------------------------------
@@ -265,6 +269,21 @@ export function planPlayerSplit(input: SplitPlanInput): string[] {
   };
   aliasReason("The original", keep.aliases, keep.name);
   people.forEach((p, i) => aliasReason(`Person ${i + 1}`, p.aliases, p.name));
+
+  // ---- no alias vanishes and none is invented (compared by name key) -------------
+  const key = normalizePlayerName;
+  const covered = new Set(
+    [keep.name, ...keep.aliases, ...people.flatMap((p) => [p.name, ...p.aliases])].map(key),
+  );
+  const lostAliases = current.aliases.filter((a) => key(a) !== "" && !covered.has(key(a)));
+  if (lostAliases.length > 0) reasons.push(`Aliases would be lost: ${lostAliases.join(", ")}.`);
+  const known = new Set(
+    [current.name, ...current.aliases, keep.name, ...people.map((p) => p.name)].map(key),
+  );
+  const addedAliases = [...keep.aliases, ...people.flatMap((p) => p.aliases)].filter(
+    (a) => key(a) !== "" && !known.has(key(a)),
+  );
+  if (addedAliases.length > 0) reasons.push(`Aliases would be added: ${[...new Set(addedAliases)].join(", ")}.`);
 
   // ---- stints: shape, managers, years ---------------------------------------
   reasons.push(...stintListReasons("The original", keep.teamYears, limits));

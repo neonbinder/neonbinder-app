@@ -38,6 +38,20 @@
  * or any `externalIds`. Without `pro`, an id equal to his `espnAthleteId`
  * stays.
  *
+ * `expect` is checked in full on every call (name, CFBD ids, stints, aliases,
+ * gsisId, espnAthleteId, birthDate, birthYear; absent means he has none), and a
+ * player holding any other source slot or any `externalIds` is refused. A
+ * `pro` move is also refused when hall of fame, country, league or career
+ * years are set on the original. Aliases are compared by name key: one the
+ * original holds today must end up on someone, and none may be invented.
+ *
+ * In the same transaction the original's open `cfbd` `playerName` and dated
+ * `playerBirthDate` questions are deleted (the leaving man may have raised
+ * them; the nightly re-raises a true one), and with a `pro` move the
+ * `nflverse` ones too; the birth-year question is re-read. `playerIdentity`
+ * rows are left alone. A rename of the original refreshes the cards'
+ * generated descriptions as `savePlayerFields` does.
+ *
  * Cards: `expect.cards` is the reviewed number of `cardPlayerLinks` +
  * `cardSecondaryPlayerLinks` rows on the player (absent = 0). A different
  * count refuses, with the actual count in the result. When it matches the
@@ -49,7 +63,9 @@ import type { Infer } from "convex/values";
 import { internalMutation } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { assertBulkLoadArmed, loadRosterPlayers } from "./bulkLoad";
+import { assertBulkLoadArmed, boundedAliasList, loadRosterPlayers, rowPlayerName } from "./bulkLoad";
+import { refreshDescriptionsAfterRename } from "./cardDescriptionFanOut";
+import { clearSuggestion, raiseBirthYearEdit } from "./mlbSyncSuggestions";
 import { pageCardPlayerLinksForPlayer } from "./cardPlayerLinks";
 import { cardSecondaryPlayerLinkPage } from "./cardSecondaryPlayers";
 import {
@@ -63,6 +79,7 @@ import {
 } from "./players";
 import {
   linkPlayerSourceId,
+  playerIdsBySourceId,
   sourceIdsOfPlayer,
   unlinkPlayerSourceId,
   unlinkPlayerSourceValue,
@@ -220,6 +237,31 @@ export const splitPlayer = internalMutation({
     const before = await projectionOf(ctx, player);
     const original = { playerId: player._id, before };
 
+    // ---- the people as the loader will read them (same cleanser, same bounds) ----
+    const prelude: string[] = [];
+    const people = args.people.map((p, i) => {
+      const label = `Person ${i + 1}`;
+      let name = p.name.trim();
+      let aliases = p.aliases;
+      try {
+        name = rowPlayerName(p.name, label).name;
+      } catch (e) {
+        prelude.push(`${label}'s name is unusable: ${e instanceof ConvexError ? String(e.data) : "refused"}`);
+      }
+      try {
+        aliases = normalizePlayerAliasList(boundedAliasList(p.aliases, label), name);
+      } catch (e) {
+        prelude.push(`${label}'s aliases are unusable: ${e instanceof ConvexError ? String(e.data) : "refused"}`);
+      }
+      return { ...p, name, aliases };
+    });
+    const facts = [
+      ...(player.isHallOfFame !== undefined ? ["hall of fame"] : []),
+      ...(player.country !== undefined ? ["country"] : []),
+      ...(player.leagueId !== undefined ? ["league"] : []),
+      ...(player.careerYears !== undefined ? ["career years"] : []),
+    ];
+
     // ---- checks that need no read beyond the player -------------------------
     const reasons = planPlayerSplit({
       current: {
@@ -235,10 +277,11 @@ export const splitPlayer = internalMutation({
           (slot) => slot !== "cfbdAthleteId" && slot !== "gsisId" && slot !== "espnAthleteId",
         ),
         hasExternalIds: Object.values(player.externalIds ?? {}).some((x) => x !== undefined),
+        factsSet: facts,
       },
       expect: args.expect,
       keep: args.keep,
-      people: args.people,
+      people,
       limits: {
         maxPeople: MAX_NEW_PEOPLE,
         maxStints: MAX_PLAYER_TEAM_YEARS,
@@ -246,6 +289,20 @@ export const splitPlayer = internalMutation({
         maxYear: maxCareerYear(),
       },
     });
+
+    reasons.push(...prelude);
+
+    // ---- a moved id held by another player would hold the loader's create ----
+    for (const id of new Set(args.people.flatMap((p) => p.cfbdIds))) {
+      const holders = await playerIdsBySourceId(ctx, "cfbdAthleteId", id, 3);
+      if (holders.some((h) => h !== player._id)) {
+        reasons.push(`CFBD id ${id} is also held by another player.`);
+      }
+    }
+
+    // ---- his sport has a name the loader can find ---------------------------
+    const sportName = (await ctx.db.get(player.sportId))?.value?.trim();
+    if (!sportName) reasons.push("The player's sport is missing.");
 
     // ---- teams: they exist, and are in his sport(s) --------------------------
     const homeSport = player.sportId;
@@ -299,7 +356,10 @@ export const splitPlayer = internalMutation({
     const primary = await pageCardPlayerLinksForPlayer(ctx, player._id, null, MAX_CARD_ROWS + 1);
     const cameos = await cardSecondaryPlayerLinkPage(ctx, player._id, null, MAX_CARD_ROWS + 1);
     const cards = primary.cardIds.length + cameos.length;
-    if (cards > MAX_CARD_ROWS) {
+    if (!primary.isDone && primary.cardIds.length <= MAX_CARD_ROWS) {
+      // A page that ends early under the cap is not a count to trust.
+      reasons.push("The card rows could not be counted in one read. Nothing was changed.");
+    } else if (cards > MAX_CARD_ROWS) {
       reasons.push(`More than ${MAX_CARD_ROWS} card rows point at this player; a split reads no more than that.`);
     } else if (cards !== (args.expect.cards ?? 0)) {
       reasons.push(
@@ -326,9 +386,9 @@ export const splitPlayer = internalMutation({
       ...(!proLeaves && player.birthDate !== undefined ? { birthDate: player.birthDate } : {}),
       ...(!proLeaves && player.birthYear !== undefined ? { birthYear: player.birthYear } : {}),
     };
-    const projectedPeople: Projection[] = args.people.map((p) => ({
-      name: p.name.trim(),
-      aliases: normalizePlayerAliasList(p.aliases, p.name),
+    const projectedPeople: Projection[] = people.map((p) => ({
+      name: p.name,
+      aliases: p.aliases,
       cfbdAthleteIds: [...p.cfbdIds].sort(),
       teamYears: sortTeamYears(p.teamYears.map(stintOf)),
       ...(p.pro === true && ids.gsisId !== undefined ? { gsisId: ids.gsisId } : {}),
@@ -365,16 +425,31 @@ export const splitPlayer = internalMutation({
       ...(proLeaves ? { birthDate: undefined, birthYear: undefined } : {}),
       lastUpdated: Date.now(),
     });
+    // The cards that carry him follow a rename, as in `savePlayerFields`.
+    if (renamed) {
+      await refreshDescriptionsAfterRename(
+        ctx,
+        { kind: "player", playerId: player._id, before: { name: player.name } },
+        { inline: true },
+      );
+    }
     if (renamed && keepNormalized !== player.nameNormalized) {
       await syncPlayerSports(ctx, player._id, await additionalSportIds(ctx, player._id));
     }
+    // Questions the leaving man's data raised: the nightly re-raises a true one. The
+    // `playerIdentity` rows are left alone.
+    for (const source of proLeaves ? (["cfbd", "nflverse"] as const) : (["cfbd"] as const)) {
+      await clearSuggestion(ctx, player._id, "playerName", undefined, source);
+      await clearSuggestion(ctx, player._id, "playerBirthDate", undefined, source);
+    }
+    await raiseBirthYearEdit(ctx, player._id);
 
     // ---- writes: each new person, the way `approvePlayerIdentity` makes one --
-    const sport = (await ctx.db.get(homeSport))?.value?.trim();
+    const sport = sportName;
     if (!sport) throw new ConvexError("That player's sport is missing. Nothing was changed.");
     const createdIds: Id<"players">[] = [];
     for (let i = 0; i < args.people.length; i++) {
-      const person = args.people[i];
+      const person = { ...args.people[i], ...people[i] };
       const [first, ...rest] = [...person.cfbdIds];
       const loaded = await loadRosterPlayers(
         ctx,
@@ -427,8 +502,8 @@ export const splitPlayer = internalMutation({
     if (!afterOriginal) throw new ConvexError("The split did not land. Nothing was changed.");
     const originalAfter = await projectionOf(ctx, afterOriginal);
     const landed = (a: Projection, b: Projection) =>
-      JSON.stringify([a.cfbdAthleteIds, a.teamYears, a.gsisId, a.espnAthleteId, a.birthDate, a.birthYear]) ===
-      JSON.stringify([b.cfbdAthleteIds, b.teamYears, b.gsisId, b.espnAthleteId, b.birthDate, b.birthYear]);
+      JSON.stringify([a.name, a.aliases, a.cfbdAthleteIds, a.teamYears, a.gsisId, a.espnAthleteId, a.birthDate, a.birthYear]) ===
+      JSON.stringify([b.name, b.aliases, b.cfbdAthleteIds, b.teamYears, b.gsisId, b.espnAthleteId, b.birthDate, b.birthYear]);
     if (!landed(originalAfter, projectedOriginal)) {
       throw new ConvexError("The original did not end as planned. Nothing was changed.");
     }
@@ -436,6 +511,9 @@ export const splitPlayer = internalMutation({
     for (let i = 0; i < createdIds.length; i++) {
       const created = await ctx.db.get(createdIds[i]);
       if (!created) throw new ConvexError(`Person ${i + 1} did not land. Nothing was changed.`);
+      if (created.sportId !== player.sportId) {
+        throw new ConvexError(`Person ${i + 1} landed in another sport. Nothing was changed.`);
+      }
       const projection = await projectionOf(ctx, created);
       if (!landed(projection, projectedPeople[i])) {
         throw new ConvexError(`Person ${i + 1} did not end as planned. Nothing was changed.`);

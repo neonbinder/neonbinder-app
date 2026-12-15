@@ -4325,7 +4325,7 @@ function rosterBirthYearCheck(
 }
 
 /** Refuse an alias list the player writers would refuse, naming the row, not the value. */
-function boundedAliasList(raw: ReadonlyArray<string> | undefined, key: string): string[] {
+export function boundedAliasList(raw: ReadonlyArray<string> | undefined, key: string): string[] {
   const list = raw ?? [];
   if (list.length > MAX_PLAYER_ALIASES) {
     throw new ConvexError(

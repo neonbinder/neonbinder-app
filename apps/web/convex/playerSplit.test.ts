@@ -12,6 +12,8 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { addPlayer, addTeam, printCard, seedTidyWorld } from "../lib/testing/tidy-world";
 import { linkPlayerSourceId } from "./lib/playerSourceIds";
 import { syncPlayerAliases } from "./players";
+import { generateListingDescription } from "./features/generateListing";
+import { listingInputsForStoredCard } from "./storedCardTitle";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -29,7 +31,7 @@ const B = "9101002";
 const C = "9101003";
 const D = "9101004";
 
-async function world(opts: { nfl?: boolean; twinFirst?: boolean } = {}) {
+async function world(opts: { nfl?: boolean; twinFirst?: boolean; facts?: boolean } = {}) {
   const t = convexTest(schema, modules);
   const w = await t.run(async (ctx) => {
     const base = await seedTidyWorld(ctx, { sportValue: "Football" });
@@ -59,7 +61,12 @@ async function world(opts: { nfl?: boolean; twinFirst?: boolean } = {}) {
     const player = await addPlayer(ctx, base, "Alder Vance", stints, {
       aliases: ["A. Vance", "Vance Jr"],
       ...(opts.nfl
-        ? { birthDate: "1999-03-14", birthYear: 1999, isHallOfFame: false, country: "Fixtureland" }
+        ? {
+            birthDate: "1999-03-14",
+            birthYear: 1999,
+            // Facts a pro move cannot split; set only when a test asks.
+            ...(opts.facts ? { isHallOfFame: false, country: "Fixtureland" } : {}),
+          }
         : {}),
     });
     await syncPlayerAliases(ctx, { playerId: player, aliases: ["A. Vance", "Vance Jr"] });
@@ -343,7 +350,7 @@ describe("splitPlayer: three people", () => {
 
 describe("splitPlayer: an NFL player whose own id stays", () => {
   test("a college namesake's id moves; the NFL ids, birth fields, pro stints and the rest stay", async () => {
-    const w = await world({ nfl: true });
+    const w = await world({ nfl: true, facts: true });
     const nflPlan = {
       expect: {
         name: "Alder Vance",
@@ -353,6 +360,10 @@ describe("splitPlayer: an NFL player whose own id stays", () => {
           { teamId: w.atl, fromYear: 2024, toYear: 2025 },
         ],
         aliases: ["A. Vance", "Vance Jr"],
+        gsisId: "00-0099001",
+        espnAthleteId: A,
+        birthDate: "1999-03-14",
+        birthYear: 1999,
       },
       keep: {
         name: "Alder Vance",
@@ -708,29 +719,217 @@ describe("splitPlayer: the card cap", () => {
 });
 
 describe("splitPlayer: a failure after the original was written rolls everything back", () => {
-  test("a sport with no name fails after the original is rewritten; the call throws and nothing changed", async () => {
+  test("two people who land in another sport than the original's throw, and the original and both people are undone", async () => {
     const w = await world();
-    await w.t.run(async (ctx) => ctx.db.patch(w.sport, { value: "  " }));
-    const before = await snapshot(w);
-    await expect(run(w)).rejects.toThrow(/sport is missing\. Nothing was changed/);
-    expect(await snapshot(w)).toEqual(before);
-    // The original still holds all four ids and both aliases.
-    expect(await idsOf(w, w.player)).toEqual([A, B, C, D].map((id) => `cfbdAthleteId:${id}`));
-  });
-
-  test("a second person that cannot be added undoes the first person and the original", async () => {
-    const w = await world();
+    // The player's home is a later "Football" row; the loader finds the first one.
+    await w.t.run(async (ctx) => {
+      const twin = await ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Football",
+        platformData: {},
+        children: [],
+        lastUpdated: 1,
+      });
+      await ctx.db.patch(w.player, { sportId: twin });
+      await ctx.db.insert("playerSports", { playerId: w.player, sportId: w.sport, nameNormalized: "alder vance" });
+    });
     const before = await snapshot(w);
     await expect(
       run(w, {
+        keep: { ...plan(w).keep, teamYears: plan(w).expect.teamYears },
         people: [
-          plan(w).people[0],
-          { name: "Z".repeat(500), aliases: [], cfbdIds: [C], teamYears: [] },
+          { name: "Alder Vance", aliases: ["Vance Jr"], cfbdIds: [B], teamYears: [] },
+          { name: "Alden Vance", aliases: [], cfbdIds: [C], teamYears: [] },
         ],
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/landed in another sport\. Nothing was changed/);
     expect(await snapshot(w)).toEqual(before);
     expect(await idsOf(w, w.player)).toEqual([A, B, C, D].map((id) => `cfbdAthleteId:${id}`));
+  });
+});
+
+describe("splitPlayer: the dry run refuses what the apply would fail on", () => {
+  test("a sport with no name is refused", async () => {
+    const w = await world();
+    await w.t.run(async (ctx) => ctx.db.patch(w.sport, { value: "  " }));
+    const before = await snapshot(w);
+    for (const apply of [false, true]) {
+      const out = await run(w, { apply });
+      expect(out.status).toBe("refused");
+      expect(out.reasons).toEqual(["The player's sport is missing."]);
+    }
+    expect(await snapshot(w)).toEqual(before);
+  });
+
+  test("an over-long or unusable person name or alias list is refused with the loader's words", async () => {
+    const w = await world();
+    const before = await snapshot(w);
+    const long = await run(w, {
+      apply: false,
+      people: [{ ...plan(w).people[0], name: "Z".repeat(500) }],
+    });
+    expect(long.status).toBe("refused");
+    expect(long.reasons.join(" | ")).toMatch(/Person 1's name is unusable: A player name for "Person 1" is 500 characters/);
+    const blank = await run(w, { apply: false, people: [{ ...plan(w).people[0], name: "..." }] });
+    expect(blank.status).toBe("refused");
+    expect(blank.reasons.join(" | ")).toMatch(/Person 1's name is unusable/);
+    const aliases = await run(w, {
+      apply: false,
+      people: [{ ...plan(w).people[0], aliases: ["V".repeat(500)] }],
+    });
+    expect(aliases.status).toBe("refused");
+    expect(aliases.reasons.join(" | ")).toMatch(/Person 1's aliases are unusable/);
+    expect(await snapshot(w)).toEqual(before);
+  });
+
+  test("a moved id that another player also holds is refused", async () => {
+    const w = await world();
+    await w.t.run(async (ctx) => {
+      const other = await addPlayer(ctx, w, "Someone Else");
+      // The index is not unique at the schema, so a second holder can exist.
+      await ctx.db.insert("playerSourceIds", { playerId: other, slot: "cfbdAthleteId", value: B });
+    });
+    const before = await snapshot(w);
+    const out = await run(w, { apply: false });
+    expect(out.status).toBe("refused");
+    expect(out.reasons).toEqual([`CFBD id ${B} is also held by another player.`]);
+    expect(await snapshot(w)).toEqual(before);
+  });
+
+  test("names and aliases are projected the way the loader writes them: the dry run and the apply agree", async () => {
+    const w = await world();
+    const messy = {
+      people: [{ ...plan(w).people[0], name: "  Alder   Vance ", aliases: ["Vance   Jr"] }],
+    };
+    const dry = await run(w, { ...messy, apply: false });
+    expect(dry.status).toBe("dryRun");
+    expect(dry.people[0]).toMatchObject({ name: "Alder Vance", aliases: ["Vance Jr"] });
+    const done = await run(w, messy);
+    expect(done.status).toBe("applied");
+    const { playerId: _id, ...applied } = done.people[0];
+    expect(applied).toEqual(dry.people[0]);
+  });
+});
+
+describe("splitPlayer: aliases neither vanish nor appear", () => {
+  test("an alias nobody keeps is refused as lost, an alias that was never his as added", async () => {
+    const w = await world();
+    const before = await snapshot(w);
+    const lost = await run(w, { keep: { ...plan(w).keep, aliases: [] } });
+    expect(lost.status).toBe("refused");
+    expect(lost.reasons).toEqual(["Aliases would be lost: A. Vance."]);
+    const added = await run(w, { people: [{ ...plan(w).people[0], aliases: ["Vance Jr", "Rowdy Vance"] }] });
+    expect(added.status).toBe("refused");
+    expect(added.reasons).toEqual(["Aliases would be added: Rowdy Vance."]);
+    expect(await snapshot(w)).toEqual(before);
+  });
+
+  test("an alias moved to someone else, or spelled by its name key, is not lost", async () => {
+    const w = await world();
+    const out = await run(w, {
+      keep: { ...plan(w).keep, aliases: ["a. vance"] },
+      people: [{ ...plan(w).people[0], aliases: ["VANCE JR"] }],
+    });
+    expect(out.status).toBe("applied");
+  });
+});
+
+describe("splitPlayer: the leaving man's stale questions", () => {
+  const seedQuestions = (w: World) =>
+    w.t.run(async (ctx) => {
+      const base = { targetId: w.player, season: 2026, updatedAt: 1 };
+      const rows = [
+        { ...base, kind: "playerName", mlbName: "Alder Vane", syncSource: "cfbd" },
+        { ...base, kind: "playerBirthDate", mlbBirthDate: "1999-03-15", syncSource: "cfbd" },
+        { ...base, kind: "playerName", mlbName: "Alder Vane", syncSource: "nflverse" },
+        { ...base, kind: "playerBirthDate", mlbBirthDate: "1999-03-15", syncSource: "nflverse" },
+        { ...base, kind: "playerName", mlbName: "Alder Vane" },
+        {
+          ...base,
+          kind: "playerIdentity",
+          reason: "nameTie",
+          mlbName: "Alder Vance",
+          otherPlayerIds: [],
+          syncSource: "cfbd",
+          sourceId: { slot: "cfbdAthleteId", value: "9999999" },
+        },
+        // The birth-year question (no source, no date): it holds only while the year contradicts the date.
+        { ...base, kind: "playerBirthDate" },
+      ];
+      for (const row of rows) await ctx.db.insert("mlbSyncSuggestions", row as never);
+    });
+  const left = (w: World) =>
+    w.t.run(async (ctx) =>
+      (await ctx.db.query("mlbSyncSuggestions").collect())
+        .map((r) => `${r.kind}:${r.syncSource ?? "-"}${r.kind === "playerBirthDate" && r.mlbBirthDate === undefined ? ":undated" : ""}`)
+        .sort(),
+    );
+
+  test("a split clears the original's cfbd name and birth-date questions, re-reads the birth-year one, and leaves the rest", async () => {
+    const w = await world();
+    await seedQuestions(w);
+    const out = await run(w);
+    expect(out.status).toBe("applied");
+    expect(await left(w)).toEqual([
+      "playerBirthDate:nflverse",
+      "playerIdentity:cfbd",
+      "playerName:-",
+      "playerName:nflverse",
+    ]);
+  });
+
+  test("a dry run and a refusal leave every question", async () => {
+    const w = await world();
+    await seedQuestions(w);
+    const before = await left(w);
+    await run(w, { apply: false });
+    await run(w, { expect: { ...plan(w).expect, name: "Someone Else" } });
+    expect(await left(w)).toEqual(before);
+  });
+
+  test("a birth-year question that still holds is re-raised, not left stale", async () => {
+    const w = await world();
+    await w.t.run(async (ctx) => ctx.db.patch(w.player, { birthDate: "1999-03-14", birthYear: 2000 }));
+    const out = await run(w, {
+      expect: { ...plan(w).expect, birthDate: "1999-03-14", birthYear: 2000 },
+    });
+    expect(out.status).toBe("applied");
+    expect(await left(w)).toEqual(["playerBirthDate:-:undated"]);
+  });
+});
+
+describe("splitPlayer: a rename follows the cards", () => {
+  test("the original's generated card description takes the new name, as a player rename does", async () => {
+    const w = await world();
+    const cardId = await w.t.run(async (ctx) => {
+      const id = await ctx.db.insert("cardChecklist", {
+        selectorOptionId: w.base,
+        cardNumber: "7",
+        cardName: "Card #7",
+        playerIds: [w.player],
+        playerLinks: [{ playerId: w.player, nameOnCard: "Alder Vance" }],
+        listingTitle: "Alder Vance card",
+        sportId: w.sport,
+        platformData: {},
+        sortOrder: 7,
+        lastUpdated: 0,
+      } as never);
+      await ctx.db.insert("cardPlayerLinks", { cardChecklistId: id, playerId: w.player, sportId: w.sport });
+      const card = (await ctx.db.get(id))!;
+      await ctx.db.patch(id, {
+        listingDescription: generateListingDescription((await listingInputsForStoredCard(ctx, card)).inputs),
+      });
+      return id;
+    });
+    const was = await w.t.run(async (ctx) => (await ctx.db.get(cardId))?.listingDescription ?? "");
+    expect(was).toContain("Alder Vance");
+    const out = await run(w, {
+      expect: { ...plan(w).expect, cards: 1 },
+      keep: { ...plan(w).keep, name: "Alder J. Vance" },
+    });
+    expect(out.status).toBe("applied");
+    const now = await w.t.run(async (ctx) => (await ctx.db.get(cardId))?.listingDescription ?? "");
+    expect(now).toContain("Alder J. Vance");
   });
 });
 
@@ -785,7 +984,6 @@ describe("splitPlayer: the NFL man moves out (pro)", () => {
     expect(await idsOf(w, w.player)).toEqual([`cfbdAthleteId:${B}`]);
     expect(original.birthDate).toBeUndefined();
     expect(original.birthYear).toBeUndefined();
-    expect(original.country).toBe("Fixtureland");
     expect(original.teamYears).toEqual([{ teamId: w.plinth, fromYear: 2018, toYear: 2021 }]);
     // The card stays on the original.
     const links = await w.t.run(async (ctx) => ctx.db.query("cardPlayerLinks").collect());
@@ -830,7 +1028,7 @@ describe("splitPlayer: the NFL man moves out (pro)", () => {
     });
     const before2 = await snapshot(w);
     const other = await run(w, proPlan(w));
-    expect(other.reasons).toEqual(["A pro move is refused: the original also holds npbPlayerId."]);
+    expect(other.reasons).toEqual(["The original also holds npbPlayerId; a split is refused."]);
     expect(await snapshot(w)).toEqual(before2);
     expect(before2.playerSourceIds.length).toBe(before.playerSourceIds.length + 1);
   });
@@ -840,8 +1038,34 @@ describe("splitPlayer: the NFL man moves out (pro)", () => {
     const before = await snapshot(w);
     const out = await run(w, proPlan(w));
     expect(out.status).toBe("refused");
-    expect(out.reasons).toEqual(["A pro move is refused: the original holds external ids."]);
+    expect(out.reasons).toEqual(["The original holds external ids; a split is refused."]);
     expect(await snapshot(w)).toEqual(before);
+  });
+
+  test("a pro move is refused, naming them, when hall of fame, country, league or career years are set", async () => {
+    const w = await world({ nfl: true, facts: true });
+    await w.t.run(async (ctx) => ctx.db.patch(w.player, { careerYears: { from: 2018, to: 2025 } }));
+    const before = await snapshot(w);
+    const out = await run(w, proPlan({ ...w, cards: undefined } as never));
+    expect(out.status).toBe("refused");
+    expect(out.reasons).toContain("A pro move is refused: the original has hall of fame, country, career years set.");
+    expect(await snapshot(w)).toEqual(before);
+  });
+
+  test("a pro move clears the leaving man's nflverse and cfbd name and birth-date questions", async () => {
+    const w = await nflWorld();
+    await w.t.run(async (ctx) => {
+      const base = { targetId: w.player, season: 2026, updatedAt: 1 };
+      for (const syncSource of ["cfbd", "nflverse"]) {
+        await ctx.db.insert("mlbSyncSuggestions", { ...base, kind: "playerName", mlbName: "Alder Vane", syncSource } as never);
+        await ctx.db.insert("mlbSyncSuggestions", { ...base, kind: "playerBirthDate", mlbBirthDate: "1999-03-15", syncSource } as never);
+      }
+      await ctx.db.insert("mlbSyncSuggestions", { ...base, kind: "playerName", mlbName: "Alder Vane" } as never);
+    });
+    const out = await run(w, proPlan(w));
+    expect(out.status).toBe("applied");
+    const left = await w.t.run(async (ctx) => (await ctx.db.query("mlbSyncSuggestions").collect()).map((r) => `${r.kind}:${r.syncSource ?? "-"}`));
+    expect(left).toEqual(["playerName:-"]);
   });
 
   test("two pro entries are refused", async () => {
