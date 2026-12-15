@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePaginatedQuery, useQuery } from "convex/react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import type { FunctionReturnType } from "convex/server";
@@ -17,10 +17,10 @@ import { useCrossingFocus } from "@/app/collection/final/binders/useCrossingFocu
 import { pileKeyOf } from "@/app/collection/final/binders/useBigBoxWindow";
 import "@/app/collection/final/binders/binders.css";
 import { PLAIN_LABEL } from "@/app/collection/final/binders/label";
-import { sortedPages, type CardsById, type PageModel, type PocketModel } from "@/app/collection/final/binders/model";
+import { sortedPages, stackPages, type CardsById, type PageModel, type PocketModel } from "@/app/collection/final/binders/model";
 import NeonButton from "@/components/modules/NeonButton";
 import { forSaleLine } from "@/lib/collection/for-sale-line";
-import { USERNAME_RE } from "@/lib/collection/share-links";
+import { CARD_PARAM, OF_PARAM, PAGE_PARAM, USERNAME_RE, type ProfileOpen } from "@/lib/collection/share-links";
 import { useOverflows } from "@/src/hooks/useOverflows";
 import { Loading, PublicNotFound, Shell } from "@/components/modules/PublicShell";
 import PublicCardOverlay, { grade, StockPhotoChip, type PublicCopy } from "./PublicCardOverlay";
@@ -41,12 +41,10 @@ import { asCopy, boxLineOf, publicCard, publicCopyOf, usePublicBigBox } from "./
  */
 
 const PAGE_SIZE = 60;
-/** The card popped out of the binder into its top loader, by its opaque key. */
-const CARD_PARAM = "card";
-/** A big box's card link also names the card's catalog id, since the key alone cannot find a line that has not loaded. */
-const OF_PARAM = "of";
-/** The binder page the visitor is on, from 1. */
-const PAGE_PARAM = "page";
+// The search params an open binder or box keeps (names in `share-links`, which the profile also clears them by):
+// `card` is the card popped out of the binder into its top loader, by its opaque key; `of` is a big box's card link also
+// naming the card's catalog id, since the key alone cannot find a line that has not loaded; `page` is the binder page the
+// visitor is on, from 1.
 
 /**
  * A visitor's spread: the owner's breakpoint, except a touch tablet held
@@ -56,14 +54,41 @@ const VISITOR_SPREAD = "(min-width: 1024px), (min-width: 768px) and (orientation
 /** A touch screen, where a swipe turns the page and there are no PageUp keys to name. */
 const SWIPES = "(hover: none)";
 
-/** On the history entry a press pushed, so closing steps Back off it instead of leaving a second entry. */
-interface CardHistoryState {
-  card: true;
+/**
+ * What a history entry here may carry. `card` is on the entry a press pushed, so closing steps Back off it instead of
+ * leaving a second entry. `profileOpen` (NEO-829) is on the profile's entry that opened a binder, box or shelf inline,
+ * so the tile that closes it steps Back off it; every replace write passes it through (`useReplaceParams`).
+ */
+interface PublicHistoryState {
+  card?: true;
+  profileOpen?: true;
 }
 
 type PublicBinder = NonNullable<FunctionReturnType<typeof api.publicCollection.binder>>;
 type PublicWant = FunctionReturnType<typeof api.publicCollection.wantList>["page"][number];
 type Listed = PublicCopy | PublicWant;
+
+/**
+ * Replaces the URL's search params, keeping the history entry's state: a page turn or a dropped card must not wipe the
+ * `profileOpen` marker the profile's tile steps Back off (NEO-829).
+ */
+function useReplaceParams() {
+  const location = useLocation();
+  const [, setParams] = useSearchParams();
+  return useCallback(
+    (edit: (next: URLSearchParams) => void) => {
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          edit(next);
+          return next;
+        },
+        { replace: true, state: location.state },
+      );
+    },
+    [setParams, location.state],
+  );
+}
 
 function useUsername(): string {
   const { username = "" } = useParams<{ username: string }>();
@@ -248,7 +273,11 @@ function sortedPublicPages(
     copies.push(asCopy(item, card));
     if (item.photos) photos.set(item.key, item.photos);
   }
-  const pages = sortedPages({ copies, cards, sort, emptySlots, needs });
+  return withPhotos(sortedPages({ copies, cards, sort, emptySlots, needs }), photos);
+}
+
+/** Each pocket's own copy's photos, by the copy's key. */
+function withPhotos(pages: PageModel[], photos: ReadonlyMap<string, CopyPhotos>): PageModel[] {
   return pages.map((page) => ({
     ...page,
     pockets: page.pockets.map((pocket) => {
@@ -256,6 +285,24 @@ function sortedPublicPages(
       return shot ? { ...pocket, photos: shot } : pocket;
     }),
   }));
+}
+
+/**
+ * NEO-829 — Up for Trade drawn as a binder: the owner's trade binder (`stackPages`), one copy per pocket in checklist
+ * order. A copy that also sits in a box is a "box" copy, so its pocket says "for sale" and wears the sticker.
+ */
+function tradePages(results: readonly PublicCopy[]): PageModel[] {
+  const cards = new Map<string, Card>();
+  const copies: Copy[] = [];
+  const photos = new Map<string, CopyPhotos>();
+  for (const item of results) {
+    const card = publicCard(item);
+    if (!card) continue;
+    cards.set(card.id, card);
+    copies.push(asCopy(item, card, item.forSale ? "box" : "binder"));
+    if (item.photos) photos.set(item.key, item.photos);
+  }
+  return withPhotos(stackPages(copies, cards), photos);
 }
 
 /** The first page a step shows. */
@@ -323,7 +370,17 @@ export function PublicBinderPage() {
   );
 }
 
-function OpenBinder({ username, path, header }: { username: string; path: string; header: PublicBinder }) {
+function OpenBinder({
+  username,
+  path,
+  header,
+  embedded = false,
+}: {
+  username: string;
+  path: string;
+  header: PublicBinder;
+  embedded?: boolean;
+}) {
   const { results, status, loadMore } = usePaginatedQuery(
     api.publicCollection.binderCopies,
     { username, path },
@@ -352,6 +409,104 @@ function OpenBinder({ username, path, header }: { username: string; path: string
     const needCards = read.needs.map((n) => hydrateCatalogCard(n.card)).filter((c): c is Card => c !== null);
     return sortedPublicPages(read.copies, sort, sharesSlots, needCards);
   }, [read, sort, sharesSlots]);
+
+  return (
+    <VisitorBinder
+      name={header.name}
+      description={header.description}
+      count={countLine(header.count, "card")}
+      vinyl={header.label?.background ?? PLAIN_LABEL.background}
+      copies={read?.copies ?? null}
+      pages={pages}
+      current={!!latest}
+      progress={sleevingLine(results.length, header.count)}
+      empty="This binder is empty for now."
+      embedded={embedded}
+      footer={!sort && layout?.emptySlots ? <StillNeeds username={username} path={path} embedded={embedded} /> : null}
+    />
+  );
+}
+
+/**
+ * NEO-829 — Up for Trade drawn as a binder, since this is a visitor's view of the owner's trade pile: one copy per
+ * pocket in checklist order (`tradePages`). It reads every page before it draws, like a binder, and keeps its last full
+ * read on screen while the next one lands.
+ */
+function OpenTradeBinder({
+  username,
+  header,
+  embedded = false,
+}: {
+  username: string;
+  header: { count: { copies: number; lines: number } | null };
+  embedded?: boolean;
+}) {
+  const { results, status, loadMore } = usePaginatedQuery(api.publicCollection.trade, { username }, { initialNumItems: PAGE_SIZE });
+  useEffect(() => {
+    if (status === "CanLoadMore") loadMore(PAGE_SIZE);
+  }, [status, loadMore]);
+  const latest = useMemo(() => (status === "Exhausted" ? results : null), [status, results]);
+  const [lastRead, setLastRead] = useState(latest);
+  if (latest && latest !== lastRead) setLastRead(latest);
+  const read = latest ?? lastRead;
+  const pages = useMemo(() => (read ? tradePages(read) : []), [read]);
+  return (
+    <VisitorBinder
+      name="Up for Trade"
+      description={null}
+      count={countLine(header.count, "card")}
+      vinyl={PLAIN_LABEL.background}
+      copies={read}
+      pages={pages}
+      current={!!latest}
+      progress={sleevingLine(results.length, header.count)}
+      empty="Nothing up for trade right now."
+      embedded={embedded}
+      // Inline, the profile's own "Up for Trade" heading already names it.
+      unnamed={embedded}
+      saleTags
+    />
+  );
+}
+
+/**
+ * The binder a visitor sees, whatever it was read from: its place is in the URL (`page`, `card`), focus goes back to the
+ * pocket a card came out of, the inside cover says what it is. `embedded` is the profile's inline mount (NEO-829): the
+ * name is an h3 under the profile's own h1, and PageUp / PageDown turn the pages only from inside the binder, since out
+ * on the profile they scroll the page.
+ */
+function VisitorBinder({
+  name,
+  description,
+  count,
+  vinyl,
+  copies,
+  pages,
+  current,
+  progress,
+  empty,
+  embedded,
+  unnamed = false,
+  saleTags,
+  footer,
+}: {
+  name: string;
+  description?: string | null;
+  count: string | null;
+  vinyl: string;
+  /** Every copy of the last full read; null until the first is in. */
+  copies: readonly PublicCopy[] | null;
+  pages: PageModel[];
+  /** The read on screen is the newest one, so a card it lacks is gone, not still on its way. */
+  current: boolean;
+  progress: string;
+  empty: string;
+  embedded: boolean;
+  /** No heading of its own: the section's heading above already says what this is (NEO-829). */
+  unnamed?: boolean;
+  saleTags?: boolean;
+  footer?: ReactNode;
+}) {
   // Each copy and the page it sits on, for the card in the URL.
   const copyPlaces = useMemo(() => {
     const places = new Map<string, number>();
@@ -368,14 +523,15 @@ function OpenBinder({ username, path, header }: { username: string; path: string
   const reducedMotion = useReducedMotion();
   const location = useLocation();
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
+  const replaceParams = useReplaceParams();
   const openKey = params.get(CARD_PARAM);
   const opened = useMemo(() => {
     if (!openKey || !copyPlaces.has(openKey)) return null;
-    const copy = read?.copies.find((c) => c.key === openKey);
+    const copy = copies?.find((c) => c.key === openKey);
     const card = copy ? publicCard(copy) : null;
     return copy && card ? { copy, card } : null;
-  }, [openKey, copyPlaces, read]);
+  }, [openKey, copyPlaces, copies]);
 
   // The open card's own page, whatever else the link asks for: its pocket has
   // to be there to take focus back. Else the page in the URL, else the first.
@@ -385,15 +541,10 @@ function OpenBinder({ username, path, header }: { username: string; path: string
   const at = Math.min(stepOfPage(onPage, wide), steps - 1);
   const turnTo = (step: number) => {
     const first = firstPageOfStep(Math.max(0, Math.min(step, steps - 1)), wide);
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (first === 0) next.delete(PAGE_PARAM);
-        else next.set(PAGE_PARAM, String(first + 1));
-        return next;
-      },
-      { replace: true },
-    );
+    replaceParams((next) => {
+      if (first === 0) next.delete(PAGE_PARAM);
+      else next.set(PAGE_PARAM, String(first + 1));
+    });
   };
   // The steps either side, so a page turn lands on cards already in hand.
   useEffect(() => {
@@ -404,11 +555,16 @@ function OpenBinder({ username, path, header }: { username: string; path: string
   // PageUp / PageDown from a pocket: the new page may have no pocket there, and
   // the button holding focus goes with the old one.
   const turnedFromInside = useRef(false);
-  usePageTurnKeys(!!read && !opened, rootRef, (delta) => {
-    const to = at + delta;
-    turnedFromInside.current = to >= 0 && to < steps && !!rootRef.current?.contains(document.activeElement);
-    turnTo(to);
-  });
+  usePageTurnKeys(
+    !!copies && !opened,
+    rootRef,
+    (delta) => {
+      const to = at + delta;
+      turnedFromInside.current = to >= 0 && to < steps && !!rootRef.current?.contains(document.activeElement);
+      turnTo(to);
+    },
+    !embedded,
+  );
   useEffect(() => {
     if (!turnedFromInside.current) return;
     turnedFromInside.current = false;
@@ -420,43 +576,31 @@ function OpenBinder({ username, path, header }: { username: string; path: string
     if (target) focusInView(target);
   }, [at]);
 
-  const openCard = (copies: Copy[]) => {
+  const openCard = (picked: Copy[]) => {
     const next = new URLSearchParams(params);
-    next.set(CARD_PARAM, copies[0].id);
-    void navigate({ search: next.toString() }, { state: { card: true } satisfies CardHistoryState });
+    next.set(CARD_PARAM, picked[0].id);
+    void navigate({ search: next.toString() }, { state: { card: true } satisfies PublicHistoryState });
   };
-  const pushed = (location.state as CardHistoryState | null)?.card === true;
+  const pushed = (location.state as PublicHistoryState | null)?.card === true;
   const closeCard = () => {
     if (pushed) {
       void navigate(-1);
       return;
     }
     // A shared link or a refresh: nothing to step back to. Stay on the card's page.
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete(CARD_PARAM);
-        const first = firstPageOfStep(at, wide);
-        if (first === 0) next.delete(PAGE_PARAM);
-        else next.set(PAGE_PARAM, String(first + 1));
-        return next;
-      },
-      { replace: true },
-    );
+    replaceParams((next) => {
+      next.delete(CARD_PARAM);
+      const first = firstPageOfStep(at, wide);
+      if (first === 0) next.delete(PAGE_PARAM);
+      else next.set(PAGE_PARAM, String(first + 1));
+    });
   };
   // A card that isn't here (a stale link, or the owner just took it out): the
   // URL stops asking for it.
   useEffect(() => {
-    if (!latest || !openKey || opened) return;
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete(CARD_PARAM);
-        return next;
-      },
-      { replace: true },
-    );
-  }, [latest, openKey, opened, setParams]);
+    if (!current || !openKey || opened) return;
+    replaceParams((next) => next.delete(CARD_PARAM));
+  }, [current, openKey, opened, replaceParams]);
   // However the card was put down (Escape, Back), focus returns to its pocket.
   // `Overlay` does this when it was opened by a press; a shared link has no
   // opener. With the pocket gone, the first card on the page, else the heading.
@@ -474,14 +618,16 @@ function OpenBinder({ username, path, header }: { username: string; path: string
     if (target) focusInView(target);
   }, [opened]);
 
-  const count = countLine(header.count, "card");
-  const hasBinder = !!read && pages.length > 0;
+  const hasBinder = !!copies && pages.length > 0;
+  const Heading = embedded ? "h3" : "h1";
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold focus:outline-none">
-          {header.name}
-        </h1>
+      <div className={`mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1 ${embedded ? "justify-center text-center" : ""}`}>
+        {!unnamed && (
+          <Heading ref={headingRef} tabIndex={-1} className="text-2xl font-bold focus:outline-none">
+            {name}
+          </Heading>
+        )}
         {hasBinder && (
           <p aria-live="polite" className="text-sm tabular-nums text-ink-2">
             {whereLabel(pages.length, wide, at)}
@@ -490,8 +636,8 @@ function OpenBinder({ username, path, header }: { username: string; path: string
       </div>
       {/* On a wide screen the inside cover says these, once it's there; a phone has no cover. */}
       {(!wide || !hasBinder) && (
-        <div className="mb-4 space-y-1">
-          {header.description && <p className="text-ink-2">{header.description}</p>}
+        <div className={`mb-4 space-y-1 ${embedded ? "text-center" : ""}`}>
+          {description && <p className="text-ink-2">{description}</p>}
           {/* One line on a short screen: every line here pushes the binder down. */}
           <p className="text-sm text-ink-3">
             {count && <span className="block [@media(max-height:480px)]:mr-3 [@media(max-height:480px)]:inline">{count}</span>}
@@ -503,10 +649,10 @@ function OpenBinder({ username, path, header }: { username: string; path: string
           </p>
         </div>
       )}
-      {!read ? (
-        <Loading progress={sleevingLine(results.length, header.count)} />
+      {!copies ? (
+        <Loading progress={progress} />
       ) : !hasBinder ? (
-        <p className="mt-6 text-ink-2">This binder is empty for now.</p>
+        <p className={`mt-6 text-ink-2 ${embedded ? "text-center" : ""}`}>{empty}</p>
       ) : (
         <div ref={rootRef} className="nb-visitor-desk">
           <BinderDesk
@@ -515,22 +661,35 @@ function OpenBinder({ username, path, header }: { username: string; path: string
             wide={wide}
             at={at}
             onTurn={turnTo}
-            vinyl={header.label?.background ?? PLAIN_LABEL.background}
-            cover={<PublicCover header={header} count={count} swipes={swipes} />}
+            vinyl={vinyl}
+            cover={<PublicCover name={name} description={description} count={count} swipes={swipes} embedded={embedded} />}
             reducedMotion={reducedMotion}
-            name={header.name}
+            name={name}
             onOpenCopies={openCard}
+            saleTags={saleTags}
           />
         </div>
       )}
-      {!sort && layout?.emptySlots && <StillNeeds username={username} path={path} />}
+      {footer}
       {opened && <PublicCardOverlay key={opened.copy.key} copy={opened.copy} card={opened.card} onClose={closeCard} />}
     </>
   );
 }
 
 /** The inside front cover, for a visitor: what the binder is, and how to use it. No owner's controls. */
-function PublicCover({ header, count, swipes }: { header: PublicBinder; count: string | null; swipes: boolean }) {
+function PublicCover({
+  name,
+  description,
+  count,
+  swipes,
+  embedded,
+}: {
+  name: string;
+  description?: string | null;
+  count: string | null;
+  swipes: boolean;
+  embedded: boolean;
+}) {
   // No height of its own (`h-0 min-h-full`), so a long description scrolls here
   // instead of stretching the binder past its pages. A tab stop only when it does.
   const [coverRef, scrolls] = useOverflows<HTMLDivElement>();
@@ -544,12 +703,16 @@ function PublicCover({ header, count, swipes }: { header: PublicBinder; count: s
     >
       {/* The page's h1 already says it, for a screen reader. */}
       <p aria-hidden="true" className="neon-header nb-glow-blue !text-[26px] leading-tight text-ink [overflow-wrap:anywhere]">
-        {header.name}
+        {name}
       </p>
       {count && <p className="text-ink-3">{count}</p>}
-      {header.description && <p className="whitespace-pre-line [overflow-wrap:anywhere]">{header.description}</p>}
+      {description && <p className="whitespace-pre-line [overflow-wrap:anywhere]">{description}</p>}
       <p className="mt-auto text-xs text-ink-3">
-        {swipes ? "Swipe to turn the pages. Tap a card to pop it out." : "PageUp and PageDown turn the pages. Pick a card to pop it out."}
+        {swipes
+          ? "Swipe to turn the pages. Tap a card to pop it out."
+          : embedded
+            ? "With focus in the binder, PageUp and PageDown turn the pages. Pick a card to pop it out."
+            : "PageUp and PageDown turn the pages. Pick a card to pop it out."}
       </p>
     </div>
   );
@@ -571,13 +734,17 @@ function NeedTile({ card }: { card: Card }) {
 }
 
 /** NEO-362 — an unsorted binder's shared empty slots: listed after its pages. */
-function StillNeeds({ username, path }: { username: string; path: string }) {
+function StillNeeds({ username, path, embedded = false }: { username: string; path: string; embedded?: boolean }) {
   const needs = useQuery(api.publicCollection.binderNeeds, { username, path });
   if (!needs || needs.needs.length === 0) return null;
   const cards = needs.needs.map((n) => hydrateCatalogCard(n.card)).filter((c): c is Card => c !== null);
   return (
     <section className="mt-8">
-      <h2 className="mb-2 text-lg font-bold">Still needs</h2>
+      {embedded ? (
+        <h4 className="mb-2 text-lg font-bold">Still needs</h4>
+      ) : (
+        <h2 className="mb-2 text-lg font-bold">Still needs</h2>
+      )}
       <ul className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6">
         {cards.map((card) => (
           <NeedTile key={card.id} card={card} />
@@ -631,7 +798,18 @@ export function PublicBoxPage() {
   );
 }
 
-function OpenBox({ username, path, header }: { username: string; path: string; header: PublicBox }) {
+function OpenBox({
+  username,
+  path,
+  header,
+  embedded = false,
+}: {
+  username: string;
+  path: string;
+  header: PublicBox;
+  /** The profile's inline mount (NEO-829): the name is an h3 under the profile's own h1. */
+  embedded?: boolean;
+}) {
   const sorted = header.sortBySet === true;
   // Big when the stored count says more than BIG_BOX_LINES lines; a box that crosses the line while it
   // is open is big at once and stays so until the page is opened again (NEO-815, D2).
@@ -668,7 +846,8 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
 
   const location = useLocation();
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
+  const replaceParams = useReplaceParams();
   const openKey = params.get(CARD_PARAM);
   const ofId = params.get(OF_PARAM);
   // A big box's line may not be loaded: it is asked for by its card's catalog id and its key.
@@ -708,22 +887,17 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
       const raw = publicCopyOf(copy);
       if (big && raw) setHeld(raw);
       setNotInViewFor(null);
-      void navigate({ search: next.toString() }, { state: { card: true } satisfies CardHistoryState });
+      void navigate({ search: next.toString() }, { state: { card: true } satisfies PublicHistoryState });
     },
     [params, navigate, big],
   );
-  const pushed = (location.state as CardHistoryState | null)?.card === true;
+  const pushed = (location.state as PublicHistoryState | null)?.card === true;
   const dropCard = useCallback(() => {
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete(CARD_PARAM);
-        next.delete(OF_PARAM);
-        return next;
-      },
-      { replace: true },
-    );
-  }, [setParams]);
+    replaceParams((next) => {
+      next.delete(CARD_PARAM);
+      next.delete(OF_PARAM);
+    });
+  }, [replaceParams]);
   const closeCard = () => {
     if (pushed) {
       void navigate(-1);
@@ -766,16 +940,18 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
   }, [opened]);
 
   const line = forSaleLine(header.count);
+  const Heading = embedded ? "h3" : "h1";
   // One steady line from the first auto-loaded page to the last, not a flip on every page.
   const loadingMore = !big && (status === "LoadingMore" || status === "CanLoadMore");
   return (
     <>
-      <div className="mb-4 space-y-1">
-        <h1 ref={headingRef} tabIndex={-1} className="scroll-mb-[calc(var(--nb-tray-h,0px)+16px)] text-2xl font-bold focus:outline-none">
+      <div className={`mb-4 space-y-1 ${embedded ? "text-center" : ""}`}>
+        <Heading ref={headingRef} tabIndex={-1} className="scroll-mb-[calc(var(--nb-tray-h,0px)+16px)] text-2xl font-bold focus:outline-none">
           {header.name}
-        </h1>
+        </Heading>
         {header.description && <p className="whitespace-pre-line text-ink-2 [overflow-wrap:anywhere]">{header.description}</p>}
-        {line && <p className="text-lg font-bold text-ink tabular-nums">{line}</p>}
+        {/* Inline, the tile above already says it: the count is a quiet line, not a second headline. */}
+        {line && <p className={embedded ? "text-sm text-ink-3 tabular-nums" : "text-lg font-bold text-ink tabular-nums"}>{line}</p>}
       </div>
       {big && (
         <p role="status" className={notInView ? "mb-3 text-sm text-ink-3" : "sr-only"}>
@@ -795,7 +971,7 @@ function OpenBox({ username, path, header }: { username: string; path: string; h
           />
         </div>
       ) : copies.length === 0 ? (
-        <p className="mt-6 text-ink-2">This box is empty for now.</p>
+        <p className={`mt-6 text-ink-2 ${embedded ? "text-center" : ""}`}>This box is empty for now.</p>
       ) : (
         <div ref={rootRef} className="contents" onFocus={crossing.onFocus} onBlur={crossing.onBlur}>
           <ReadOnlyBoxDesk
@@ -829,7 +1005,7 @@ const SHELVES: Record<Shelf, { title: string; empty: string; noun: string }> = {
   forSale: { title: "For sale", empty: "Nothing for sale right now.", noun: "card" },
 };
 
-function ShelfList({ shelf, username }: { shelf: Shelf; username: string }) {
+function ShelfList({ shelf, username, embedded = false }: { shelf: Shelf; username: string; embedded?: boolean }) {
   const query =
     shelf === "want"
       ? api.publicCollection.wantList
@@ -838,10 +1014,18 @@ function ShelfList({ shelf, username }: { shelf: Shelf; username: string }) {
         : api.publicCollection.forSale;
   const { results, status, loadMore } = usePaginatedQuery(query, { username }, { initialNumItems: PAGE_SIZE });
   if (status === "LoadingFirstPage") return <Loading />;
-  if (results.length === 0) return <p className="mt-6 text-ink-2">{SHELVES[shelf].empty}</p>;
+  if (results.length === 0) return <p className={`mt-6 text-ink-2 ${embedded ? "text-center" : ""}`}>{SHELVES[shelf].empty}</p>;
   return (
     <>
-      <ul className="mt-6 grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+      <ul
+        className={
+          embedded
+            ? // Inline, a few cards sit centred under the count and a long list wraps: two to a row on a phone so each
+              // caption has room, then a steady width.
+              "mt-6 flex flex-wrap justify-center gap-3 [&>li]:w-[calc(50%-0.375rem)] sm:[&>li]:w-44"
+            : "mt-6 grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6"
+        }
+      >
         {(results as Listed[]).map((item) => (
           <CardTile key={item.key} item={item} tags={shelf === "trade"} />
         ))}
@@ -869,14 +1053,43 @@ export function PublicShelfPage({ shelf }: { shelf: Shelf }) {
       </Shell>
     );
   }
+  // NEO-829: Up for Trade is a visitor's view of the owner's trade binder, so it draws as one.
+  if (shelf === "trade") {
+    return (
+      <Shell username={username} title={SHELVES.trade.title} wide>
+        <OpenTradeBinder username={username} header={header} />
+      </Shell>
+    );
+  }
+  const { title } = SHELVES[shelf];
+  return (
+    <Shell username={username} title={title}>
+      <ShelfBody shelf={shelf} username={username} header={header} embedded={false} />
+    </Shell>
+  );
+}
+
+/** A grid shelf's heading, count and cards. `embedded` (NEO-829) drops the heading: the profile's section h2 names it. */
+function ShelfBody({
+  shelf,
+  username,
+  header,
+  embedded,
+}: {
+  shelf: Shelf;
+  username: string;
+  header: { count: { copies: number; lines: number } | null };
+  embedded: boolean;
+}) {
   const { title, noun } = SHELVES[shelf];
   const line = countLine(header.count, noun);
   return (
-    <Shell username={username} title={title}>
-      <h1 className="text-2xl font-bold">{title}</h1>
-      {line && <p className="mt-1 text-sm text-ink-3">{line}</p>}
-      <ShelfList shelf={shelf} username={username} />
-    </Shell>
+    <>
+      {/* Inline, the profile's own section heading already names the shelf. */}
+      {!embedded && <h1 className="text-2xl font-bold">{title}</h1>}
+      {line && <p className={`mt-1 text-sm text-ink-3 ${embedded ? "text-center" : ""}`}>{line}</p>}
+      <ShelfList shelf={shelf} username={username} embedded={embedded} />
+    </>
   );
 }
 
@@ -888,4 +1101,52 @@ export function PublicTradePage() {
 }
 export function PublicForSalePage() {
   return <PublicShelfPage shelf="forSale" />;
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// Inline on the profile (NEO-829)
+// ───────────────────────────────────────────────────────────────────────────
+
+function EmbeddedBinder({ username, path }: { username: string; path: string }) {
+  const header = useQuery(api.publicCollection.binder, { username, path });
+  if (header === undefined) return <Loading progress={sleevingLine(0, null)} />;
+  // Nothing for a binder that went private or away between the shelf and this read: the profile drops it next.
+  if (header === null) return null;
+  return <OpenBinder username={username} path={path} header={header} embedded />;
+}
+
+function EmbeddedBox({ username, path }: { username: string; path: string }) {
+  const header = useQuery(api.publicCollection.box, { username, path });
+  if (header === undefined) return <Loading progress="Digging through the box…" />;
+  if (header === null) return null;
+  return <OpenBox username={username} path={path} header={header} embedded />;
+}
+
+function EmbeddedShelf({ username, shelf }: { username: string; shelf: "trade" | "want" }) {
+  const header = useQuery(api.publicCollection.shelf, { username, shelf });
+  if (header === undefined) return <Loading />;
+  if (header === null) return null;
+  return shelf === "trade" ? (
+    <OpenTradeBinder username={username} header={header} embedded />
+  ) : (
+    <ShelfBody shelf="want" username={username} header={header} embedded />
+  );
+}
+
+/**
+ * What the profile opens below a section's tile: a public binder or box, Up for Trade (a binder) or the Want List (a
+ * grid), read-only, with no page frame (the profile is the page). The profile checks the item is on its shelves before
+ * it mounts this; an item the server then answers `null` for draws nothing.
+ */
+export function ProfileOpenView({ username, open }: { username: string; open: ProfileOpen }) {
+  switch (open.kind) {
+    case "binder":
+      return <EmbeddedBinder username={username} path={open.slug} />;
+    case "box":
+      return <EmbeddedBox username={username} path={open.slug} />;
+    case "up-for-trade":
+      return <EmbeddedShelf username={username} shelf="trade" />;
+    case "want-list":
+      return <EmbeddedShelf username={username} shelf="want" />;
+  }
 }

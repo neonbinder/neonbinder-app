@@ -22,13 +22,15 @@
 // review says it is the card's stock photo now. The second suggestion is
 // declined with a note, behind Decline's inline confirm; its files are deleted.
 //
-// The stock photo reaches the collector: on the public Up for Trade page the
-// first copy's tile is their own photo ("Photo of ..."). They suggest card 1
+// The stock photo reaches the collector: on the public Up for Trade page (a
+// binder since NEO-829) the first copy's pocket opens the top loader on their
+// own photo (named by the card alone). They suggest card 1
 // again: the review shows the live stock front under "Stock photo now", and a
 // decline leaves it standing. They remove their copy's own photo: the drawer's
 // card face, described "Photo" before, is described "Stock photo", and the
-// visitor's tile becomes the card's stock photo ("Stock photo of ...", marked
-// "Stock photo"). Copy 2's line still shows its own front before it goes. In
+// visitor's top loader shows the card's stock photo ("Stock photo of ...",
+// marked "Stock photo" on its corner and in a line under it; the pocket never
+// is). Back puts the card down each time. Copy 2's line still shows its own front before it goes. In
 // /requests the declined suggestion reads "Declined" with the crew's note, the
 // copy keeps its photo, and a reply posts without reopening it (a photo
 // request never reopens). The approved one's "See it in your binder" opens the
@@ -184,7 +186,7 @@ test(
       await closeDrawer(line);
     };
 
-    // Card 1 is also up for trade, so its tile is on the public Up for Trade page.
+    // Card 1 is also up for trade, so its pocket is on the public Up for Trade page.
     await ownAndSuggest(kept.number, scans[0], async (form) => {
       await form.getByRole("switch", { name: "Up for trade" }).check();
       await form.getByRole("button", { name: "Save copy", exact: true }).click();
@@ -360,17 +362,34 @@ test(
       await visitor.goto(`/u/${username}/up-for-trade`);
       // A fresh, signed-out app load: the launch gate (R4).
       await expect(visitor.getByRole("heading", { level: 1, name: "Up for Trade" })).toBeVisible({ timeout: LAUNCH_GATE });
-      // The card's public title: the set, then its number (a card with no player names no one; the set is this attempt's).
-      const ownTile = visitor.getByRole("link", {
-        name: new RegExp(`^Photo of ${titleOf(kept.number)}.*, full size \\(opens a new tab\\)$`),
+      // NEO-829: Up for Trade is a binder. The copy sits in a pocket named for the card, up for trade. The card's
+      // public title: the set, then its number (a card with no player names no one; the set is this attempt's).
+      const tradePocket = visitor.getByRole("button", {
+        name: new RegExp(`^${titleOf(kept.number)}.*, up for trade, pocket \\d+ on page \\d+$`),
       });
-      const stockTile = visitor.getByRole("link", {
-        name: new RegExp(`^Stock photo of ${titleOf(kept.number)}.*, full size \\(opens a new tab\\)$`),
-      });
+      // Pressed, the pocket lifts the card into the top loader, a dialog named for the card.
+      const tradeLoader = visitor.getByRole("dialog", { name: new RegExp(`^${titleOf(kept.number)}`) });
+      const tradeAbout = tradeLoader.getByRole("group", { name: "About this card", exact: true });
+      // Their own photo is named by the card alone; the stock photo is "Stock photo of <card>".
+      const ownPhoto = tradeLoader.getByRole("img", { name: new RegExp(`^${titleOf(kept.number)}`) });
+      const stockPhoto = tradeLoader.getByRole("img", { name: new RegExp(`^Stock photo of ${titleOf(kept.number)}`) });
+      /** Back puts the card down: the URL drops its card first, then the top loader goes and the pocket stands. */
+      const putDown = async () => {
+        await visitor.goBack();
+        await expect(visitor).not.toHaveURL(/[?&]card=/);
+        await expect(tradeLoader).toHaveCount(0);
+        await expect(tradePocket).toBeVisible();
+      };
+      await expect(tradePocket).toBeVisible();
+      // A pocket never says "Stock photo" (its face keeps a hidden description no one sees).
+      await expect(tradePocket.getByText("Stock photo", { exact: true }).filter({ visible: true })).toHaveCount(0);
+      await tradePocket.click();
       // Their own photo wins over the card's stock photo.
-      await expect(ownTile).toBeVisible();
-      await expect(stockTile).toHaveCount(0);
-      await expect(visitor.getByRole("listitem").filter({ has: ownTile }).getByText("Stock photo", { exact: true })).toHaveCount(0);
+      await expect(ownPhoto).toBeVisible();
+      await expect(stockPhoto).toHaveCount(0);
+      await expect(tradeLoader.getByText("Stock photo", { exact: true })).toHaveCount(0);
+      await expect(tradeAbout.getByText("Trade", { exact: true })).toBeVisible();
+      await putDown();
 
       // --- Card 1 suggested again: the review shows the stock photo it would replace --
       // Approved, the suggestion is closed: Suggest is on offer again for their photo.
@@ -414,14 +433,19 @@ test(
       await expect(line.face("Photo")).toHaveCount(0);
       await expectAccessible(page, { within: line.drawer, label: "Card drawer, the face is the card's stock photo" });
 
-      // --- ...and the card's stock photo stands in on the visitor's tile -----------
-      await expect(stockTile).toBeVisible();
-      await expect(ownTile).toHaveCount(0);
-      const tile = visitor.getByRole("listitem").filter({ has: stockTile });
+      // --- ...and the card's stock photo stands in on the visitor's top loader -----
+      // The same visitor page, never reloaded: the pocket still draws no stock chip.
+      await expect(tradePocket).toBeVisible();
+      await expect(tradePocket.getByText("Stock photo", { exact: true }).filter({ visible: true })).toHaveCount(0);
+      await tradePocket.click();
+      await expect(stockPhoto).toBeVisible();
+      await expect(ownPhoto).toHaveCount(0);
       // Marked twice: a chip on the picture's corner, and the line under it.
-      await expect(stockTile.getByText("Stock photo", { exact: true })).toBeVisible();
-      await expect(tile.getByText("Stock photo", { exact: true })).toHaveCount(2);
-      await expectAccessible(visitor, { label: "Public Up for Trade, a copy showing the card's stock photo" });
+      await expect(tradeAbout.getByText("Stock photo", { exact: true })).toBeVisible();
+      await expect(tradeLoader.getByText("Stock photo", { exact: true })).toHaveCount(2);
+      await expect(tradeAbout.getByText("Trade", { exact: true })).toBeVisible();
+      await expectAccessible(visitor, { label: "Public Up for Trade, a copy's stock photo in the top loader" });
+      await putDown();
     } finally {
       await visitorContext.close();
     }

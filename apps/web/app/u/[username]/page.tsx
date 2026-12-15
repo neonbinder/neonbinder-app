@@ -1,11 +1,29 @@
-import React from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef } from "react";
 import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import { forSaleLine } from "@/lib/collection/for-sale-line";
-import { binderHref, boxHref, shelfHref } from "@/lib/collection/share-links";
-import { Link, useParams } from "react-router";
+import {
+  CARD_PARAM,
+  OF_PARAM,
+  PAGE_PARAM,
+  PROFILE_OPEN_PARAM,
+  parseProfileOpen,
+  profileOpenValue,
+  type ProfileOpen,
+} from "@/lib/collection/share-links";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { Loading } from "@/components/modules/PublicShell";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
+
+// The binder, box and shelf views come from the public pages' chunk, only once something is opened, so the profile's
+// first paint stays free of the binder desk and its styles.
+const ProfileOpenView = lazy(() =>
+  import("@/app/u/[username]/collection/PublicCollectionPage").then((m) => ({ default: m.ProfileOpenView })),
+);
+
+/** What an open binder or box keeps in the URL beside `open`; they go whenever `open` changes. */
+const VIEW_PARAMS = [CARD_PARAM, OF_PARAM, PAGE_PARAM];
 
 // — Inline SVG social icons —
 
@@ -123,63 +141,194 @@ function cardCount(count: { copies: number } | null): string | null {
 }
 
 /**
- * NEO-360 — the profile's shelf: one tile per public binder (by name), then
- * one per public box (NEO-804), then Up for Trade, For sale and the Want List when they are public and not
- * empty. Nothing at all when there is nothing to show.
+ * NEO-829 — the profile's sections, in order: Collection (public binders), For Sale (public boxes), Up for Trade and the
+ * Want List, each only when it has something. A tile opens its binder, box or shelf inline, below its section. One is open
+ * at a time (`?open=`, so a link to it can be shared and a refresh keeps it): pressing another tile switches, pressing the
+ * open one closes it. Opening pushes a history entry marked `profileOpen`, so Back closes it; switching replaces that
+ * entry. An `open` the shelves don't list (a private, missing or mistyped one) reads as closed and is removed from the URL.
+ * Nothing at all when there is nothing to show.
  */
-export function ProfileShelf({ username, shelves }: { username: string; shelves: Shelves }) {
-  const tiles = [
-    ...shelves.binders.map((b) => ({
-      key: `b:${b.slug}`,
-      to: binderHref(username, b.slug),
-      title: b.name,
-      note: cardCount(b.count),
-      tone: "bg-neon-blue",
-    })),
-    // NEO-804 — a box its owner switched public, beside the binders.
-    ...shelves.boxes.map((b) => ({
-      key: `x:${b.slug}`,
-      to: boxHref(username, b.slug),
-      title: b.name,
-      // The kind is said in words: "Box", then the owner's tally when it was counted.
-      note: ["Box", forSaleLine(b.count)].filter(Boolean).join(" · "),
-      tone: "bg-neon-purple",
-    })),
-    ...[
-      { show: shelves.trade, path: "up-for-trade" as const, title: "Up for Trade", tone: "bg-neon-green" },
-      // Jason, 2026-12-13: with a box public, only the shared boxes show, not the For sale tile.
-      { show: shelves.forSale && shelves.boxes.length === 0, path: "for-sale" as const, title: "For sale", tone: "bg-neon-yellow" },
-      { show: shelves.wantList, path: "want-list" as const, title: "Want List", tone: "bg-neon-pink" },
-    ]
-      .filter((shelf) => shelf.show)
-      .map((shelf) => ({ key: shelf.path, to: shelfHref(username, shelf.path), title: shelf.title, note: null, tone: shelf.tone })),
-  ];
-  if (tiles.length === 0) return null;
+interface SectionItem {
+  open: ProfileOpen;
+  value: string;
+  title: string;
+  note: string | null;
+  tone: string;
+  /** The open tile's ring, in its swatch colour (a whole class name, so Tailwind sees it). */
+  ring: string;
+}
+
+const TONES = {
+  blue: { tone: "bg-neon-blue", ring: "ring-neon-blue" },
+  purple: { tone: "bg-neon-purple", ring: "ring-neon-purple" },
+  green: { tone: "bg-neon-green", ring: "ring-neon-green" },
+  pink: { tone: "bg-neon-pink", ring: "ring-neon-pink" },
+};
+type Tone = keyof typeof TONES;
+
+function sectionsOf(shelves: Shelves): { title: string; items: SectionItem[] }[] {
+  const item = (open: ProfileOpen, title: string, note: string | null, tone: Tone): SectionItem => ({
+    open,
+    value: profileOpenValue(open),
+    title,
+    note,
+    ...TONES[tone],
+  });
+  return [
+    {
+      title: "Collection",
+      items: shelves.binders.map((b) => item({ kind: "binder", slug: b.slug }, b.name, cardCount(b.count), "blue")),
+    },
+    {
+      // Jason, 2026-12-14: For Sale is the public boxes only.
+      title: "For Sale",
+      items: shelves.boxes.map((b) => item({ kind: "box", slug: b.slug }, b.name, forSaleLine(b.count) || null, "purple")),
+    },
+    { title: "Up for Trade", items: shelves.trade ? [item({ kind: "up-for-trade" }, "Up for Trade", null, "green")] : [] },
+    { title: "Want List", items: shelves.wantList ? [item({ kind: "want-list" }, "Want List", null, "pink")] : [] },
+  ].filter((section) => section.items.length > 0);
+}
+
+export function ProfileSections({ username, shelves }: { username: string; shelves: Shelves }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const sections = useMemo(() => sectionsOf(shelves), [shelves]);
+  const askedValue = params.get(PROFILE_OPEN_PARAM);
+  const asked = parseProfileOpen(askedValue);
+  const askedKey = asked ? profileOpenValue(asked) : null;
+  const current = useMemo(
+    () => sections.flatMap((section) => section.items).find((entry) => entry.value === askedKey) ?? null,
+    [sections, askedKey],
+  );
+  const openValue = current?.value ?? null;
+  const viewId = useId();
+
+  // Nothing open, or what is asked for is not on the shelves: the URL stops asking, and the open view's own
+  // params (`page`, `card`, `of`) go with it. The marker is not kept: this entry no longer holds an open view.
+  const stray = !current && [PROFILE_OPEN_PARAM, ...VIEW_PARAMS].some((name) => params.has(name));
+  useEffect(() => {
+    if (!stray) return;
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const name of [PROFILE_OPEN_PARAM, ...VIEW_PARAMS]) next.delete(name);
+        return next;
+      },
+      { replace: true },
+    );
+  }, [stray, setParams]);
+
+  // A pasted link or a refresh lands with something open: bring it into view once. A press keeps the page where it is.
+  const pressed = useRef(false);
+  const scrolled = useRef(false);
+  const viewEl = useRef<HTMLDivElement | null>(null);
+  // Focus inside the view when it goes (Back, a closed tile) returns to the tile that opened it: noted before the
+  // view leaves the page, since the focused control going away drops focus to the body.
+  const lostFocus = useRef(false);
+  const viewRef = useCallback((el: HTMLDivElement | null) => {
+    viewEl.current = el;
+    if (!el) return;
+    return () => {
+      if (el.contains(document.activeElement)) lostFocus.current = true;
+    };
+  }, []);
+  useEffect(() => {
+    if (!openValue || pressed.current || scrolled.current) return;
+    scrolled.current = true;
+    viewEl.current?.scrollIntoView?.({ block: "start", behavior: "instant" });
+  }, [openValue]);
+  const tiles = useRef(new Map<string, HTMLButtonElement>());
+  const lastOpen = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const before = lastOpen.current;
+    lastOpen.current = openValue;
+    if (!lostFocus.current) return;
+    lostFocus.current = false;
+    if (before && before !== openValue && (!document.activeElement || document.activeElement === document.body)) {
+      tiles.current.get(before)?.focus();
+    }
+  }, [openValue]);
+
+  const press = (entry: SectionItem) => {
+    pressed.current = true;
+    const next = new URLSearchParams(params);
+    for (const name of VIEW_PARAMS) next.delete(name);
+    if (!current) {
+      // From closed: a new entry, marked, so Back closes it.
+      next.set(PROFILE_OPEN_PARAM, entry.value);
+      void navigate({ search: next.toString() }, { state: { profileOpen: true } });
+    } else if (current.value === entry.value) {
+      // The open tile again: step off the entry that opened it, else (a shared link) just drop `open`.
+      if ((location.state as { profileOpen?: true } | null)?.profileOpen === true) {
+        void navigate(-1);
+        return;
+      }
+      next.delete(PROFILE_OPEN_PARAM);
+      setParams(next, { replace: true });
+    } else {
+      // Another tile: the same entry, still marked, now on the other item.
+      next.set(PROFILE_OPEN_PARAM, entry.value);
+      setParams(next, { replace: true, state: location.state });
+    }
+  };
+
+  if (sections.length === 0) return null;
   return (
-    <section aria-labelledby="profile-shelf" className="w-full mt-6">
-      <div className="border-t border-ink/10 pt-6">
-        <h2 id="profile-shelf" className="text-xs uppercase tracking-widest text-ink-3 font-semibold mb-4">
-          Collection
-        </h2>
-        <ul className="grid grid-cols-2 gap-3 text-left">
-          {tiles.map((tile) => (
-            <li key={tile.key}>
-              <Link
-                to={tile.to}
-                className="flex min-h-20 flex-col justify-between gap-1 rounded-lg bg-raised px-3 py-2 transition-colors hover:bg-hover-raised focus-outline"
-              >
-                {/* A swatch says which kind of shelf the tile is. */}
-                <span aria-hidden="true" className={`block h-1 w-8 rounded-full ${tile.tone}`} />
-                <span className="font-semibold text-ink break-words">
-                  {tile.title}
-                </span>
-                {tile.note && <span className="text-xs text-ink-2">{tile.note}</span>}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </section>
+    <div className="mt-6 w-full">
+      {sections.map((section, index) => {
+        // An index, not the title: a title with spaces is not a usable id reference.
+        const headingId = `${viewId}-section-${index}`;
+        const open = section.items.find((entry) => entry.value === openValue) ?? null;
+        return (
+          <section key={section.title} aria-labelledby={headingId} className="mt-6 first:mt-0">
+            <div className="mx-auto max-w-md border-t border-ink/10 px-6 pt-6">
+              <h2 id={headingId} className="text-xs uppercase tracking-widest text-ink-3 font-semibold mb-4">
+                {section.title}
+              </h2>
+              {/* Wrapped and centred, so a lone tile sits under its heading and an odd last one is not left in a corner. */}
+              <ul className="flex flex-wrap justify-center gap-3 text-left">
+                {section.items.map((entry) => {
+                  const expanded = entry.value === openValue;
+                  return (
+                    <li key={entry.value} className="flex w-[calc(50%-0.375rem)]">
+                      <button
+                        type="button"
+                        ref={(el) => {
+                          if (el) tiles.current.set(entry.value, el);
+                          else tiles.current.delete(entry.value);
+                        }}
+                        aria-expanded={expanded}
+                        aria-controls={expanded ? viewId : undefined}
+                        onClick={() => press(entry)}
+                        // Every tile stacks from the top (swatch, title, then a note when there is one), so a tile with
+                        // no note reads like the rest. Open is a ring in the tile's own swatch colour: hover only
+                        // lifts the fill, so the two never look alike.
+                        className={`flex min-h-20 w-full flex-col gap-2 rounded-lg px-3 py-2 text-left transition-colors hover:bg-hover-raised focus-outline ${
+                          expanded ? `bg-hover-raised ring-2 ${entry.ring}` : "bg-raised"
+                        }`}
+                      >
+                        {/* A swatch says which kind of shelf the tile is. */}
+                        <span aria-hidden="true" className={`block h-1 w-8 rounded-full ${entry.tone}`} />
+                        <span className="font-semibold text-ink break-words">{entry.title}</span>
+                        {entry.note && <span className="text-xs text-ink-2">{entry.note}</span>}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+            {open && (
+              <div key={open.value} ref={viewRef} id={viewId} className="mt-6 text-left">
+                <Suspense fallback={<Loading />}>
+                  <ProfileOpenView username={username} open={open.open} />
+                </Suspense>
+              </div>
+            )}
+          </section>
+        );
+      })}
+    </div>
   );
 }
 
@@ -189,8 +338,8 @@ export default function PublicProfilePage() {
     username: username!,
   });
 
-  // NEO-360 — the shelf at the bottom: the collector's public binders and boxes, Up for
-  // Trade, For sale and the Want List. Never a private binder.
+  // NEO-360 — the sections: the collector's public binders and boxes, Up for Trade and
+  // the Want List. Never a private binder.
   const shelves = useQuery(api.publicCollection.shelves, { username: username! });
   useDocumentTitle(
     profile === null
@@ -297,9 +446,9 @@ export default function PublicProfilePage() {
 
   return (
     <div data-theme="dark" className="min-h-screen py-12 px-4 bg-surface">
-      <div className="max-w-md mx-auto">
+      <div className="mx-auto max-w-6xl text-center">
         {/* Card */}
-        <div className="bg-surface/50 backdrop-blur-sm rounded-2xl py-12 px-6 flex flex-col items-center gap-4 text-center">
+        <div className="mx-auto max-w-md bg-surface/50 backdrop-blur-sm rounded-2xl pt-12 px-6 flex flex-col items-center gap-4 text-center">
           {/* Profile photo */}
           {profile.photoUrl ? (
             <img
@@ -404,12 +553,14 @@ export default function PublicProfilePage() {
               </div>
             </div>
           )}
+        </div>
 
-          {/* NEO-360 — the shelf: public binders, then the public shelves */}
-          {shelves && <ProfileShelf username={profile.username} shelves={shelves} />}
+        {/* NEO-829 — Collection, For Sale, Up for Trade and the Want List, each opening inline. Wider than the card, so an open binder gets room. */}
+        {shelves && <ProfileSections username={profile.username} shelves={shelves} />}
 
-          {/* Footer */}
-          <div className="flex flex-col items-center gap-3 mt-8 pt-6 border-t border-ink/10 w-full">
+        {/* Footer */}
+        <div className="mx-auto mt-8 max-w-md px-6 pb-12">
+          <div className="flex w-full flex-col items-center gap-3 border-t border-ink/10 pt-6">
             <img
               src="/logo-120.png"
               alt="NeonBinder"

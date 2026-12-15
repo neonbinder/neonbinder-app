@@ -317,3 +317,5 @@
 - [Focus park vs deferred tiles](patterns_focus_park_vs_deferred_tiles_and_prod_build_plants.md) — rAF park misses useDeferredValue tiles; round-trip busy uncatchable; prod-build plants
 - [Print markup checks offline](patterns_check_print_markup_helpers_offline_with_tsx.md) — tsx + buildDocument + plant; 5-decimal inch tolerance; QR modules from finder body
 - [Two empty statuses](patterns_two_empty_status_lines_in_one_region.md) — second sr-only status in a region: filter by the copy it reads; idle = toHaveCount(0)
+- [Public binder pockets and drawer Move](public-binder-and-drawer-patterns.md) — hidden CardFace description matches getByText (filter visible); top loader names; wait for "Moved"; --output when two authors share a worktree
+- [Lazy inline view: URL first](patterns_lazy_inline_view_negatives_read_url_first.md) — after Back, assert URL + expanded:false before heading counts; lazy chunk makes them vacuous
