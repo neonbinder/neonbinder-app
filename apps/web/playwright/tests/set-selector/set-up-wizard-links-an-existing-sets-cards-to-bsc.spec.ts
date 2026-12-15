@@ -24,8 +24,8 @@
 //   added), the third column "Set cards only (1)" holding only the card BSC does not list, as a
 //   "Select #19 <name> · No Team" radio with no Keep control and no "Checklist only" column; the one pair
 //   whose numbers differ (NB's NNO against BSC's 1, names agree) carries "Numbers differ".
-// - Confirm: the row is built with nothing left to link (its untidied players hold Done: "1 still
-//   needs you."), and back on the Set Builder the Base still lists exactly its 19 cards, #NNO still Colin
+// - Confirm: the row is built with nothing left to link (the Base's and the insert's untidied players hold
+//   Done: "2 still need you."), and back on the Set Builder the Base still lists exactly its 19 cards, #NNO still Colin
 //   Baustad (BSC's 1 never overwrote NB's number), #18 Garry Unger, and the NB-only #19.
 // - The door is gone ("Set up this set", "Continue set up" and "Link remaining cards" all absent,
 //   paired with the set's Variant Types listing its Base). The door reads the Base's BSC variant,
@@ -336,8 +336,8 @@ test(
     await expect(dialog).toBeHidden();
 
     // ══ 6. BUILT: the row lands, nothing is left to link, and the admin goes back to the Set Builder ══
-    // The unknown players still leave cards to tidy (as after the first build; this spec does not walk
-    // them), so the row needs you and Done stays held (production's Build footer); the linking itself
+    // The unknown players still leave cards to tidy on both rows (as after the first build; this spec
+    // does not walk them), so the Base and the insert both need you and Done stays held (production's Build footer); the linking itself
     // is finished: no "Some cards still need linking." and no "Link remaining cards". NEO-828: the
     // checklist-only insert's row is built too, its cards still holding no BSC id (it has none to
     // take), and it does not keep the run linking.
@@ -345,7 +345,7 @@ test(
     await expect(insertRow).toHaveText(new RegExp(`^${INSERT}: Built\\b`));
     await expect(matchBase).toHaveCount(0);
     await expect(setUpFooter(page).getByRole("button", { name: "Done", exact: true })).toBeDisabled();
-    await expect(setUpFooter(page).getByText("1 still needs you.", { exact: true })).toBeVisible();
+    await expect(setUpFooter(page).getByText("2 still need you.", { exact: true })).toBeVisible();
     await expect(stillNeedLinking).toHaveCount(0);
     await expect(setUpFooter(page).getByRole("button", { name: /^(Link remaining cards|Build it)$/ })).toHaveCount(0);
     await expectAccessible(page, { label: "Set Up wizard, link mode: Build done" });
