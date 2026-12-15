@@ -93,6 +93,7 @@ import {
   setBuilderReady,
 } from "../../support/set-builder";
 import {
+  answerPinkCaptionTile,
   answerPinkTeamTiles,
   expectWalkProgress,
   expectTidyEndScreen,
@@ -325,6 +326,9 @@ test(
     await expect(titleTile.getByText(titleWith(SHORT2, "901"))).toBeVisible();
     await expect(titleTile.getByText(TYPED)).toHaveCount(0);
     await expectFitsOnShortName();
+    // NEO-831: the sticker caption keeps the insert and the card's name ("tuphost<token>
+    // Tup901<token>", over 20): pink, "Stay pink, fix by hand", so it is shortened last.
+    expect(await answerPinkCaptionTile(page), "#901's over-20 caption was shortened").toBeDefined();
     await saveAndNext(page);
 
     // ── #902, retitled by the schedule: no longer pink, shown with the newer short name, not opened ──
@@ -335,6 +339,7 @@ test(
     await expect(titleTile.getByText(longSet)).toHaveCount(0);
     await expectFitsOnShortName();
     await answerPinkTeamTiles(page, { noTeam: "noTeamOnCard" });
+    expect(await answerPinkCaptionTile(page), "#902's over-20 caption was shortened").toBeDefined();
     await saveAndNext(page);
 
     // ── #904, retitled by the schedule: its team still does not fit, so it stays BLUE ──
@@ -351,6 +356,8 @@ test(
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, a short-name title that still leaves the team out (its pill)" });
     // Blue never holds the card, and Save & next does not clear it (B20): its title is still cut,
     // so the walk ends with #904 "still to check", #901 and #902 fixed, nothing skipped.
+    // Its over-20 caption (NEO-831) is pink, so it is shortened first.
+    expect(await answerPinkCaptionTile(page), "#904's over-20 caption was shortened").toBeDefined();
     await saveAndNext(page);
     await expectTidyEndScreen(page, { fixed: 2, stillToCheck: 1 });
     await expect(walk.getByText(TIDY_ALL_CLEAR, { exact: true })).toHaveCount(0);

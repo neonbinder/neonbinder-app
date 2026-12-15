@@ -35,6 +35,7 @@ import { expectPlayersLoaded, PLAYERS_MATCHES, playersCounter } from "../../supp
 import { drillToCustom, escapeRe, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import {
   EDIT,
+  answerPinkCaptionTile,
   expectCardSettled,
   expectWalkProgress,
   finishTidyWalk,
@@ -138,6 +139,9 @@ test(
       await expect(row.getByRole("button", { name: `Add career team for ${who}`, exact: true })).toBeEnabled();
     }
     await expect(anyPrefilled).toHaveCount(PAIR.length);
+    // NEO-831: the sticker caption keeps both surnames ("Base Humphryes & Moreno", 23): over 20 is
+    // pink ("Stay pink, fix by hand"), so it is shortened on its Caption tile before the save.
+    expect(await answerPinkCaptionTile(page), "#1's over-20 caption was shortened").toBeDefined();
     // Blue never holds the card.
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, two new players' prefilled stints on one card" });
@@ -161,6 +165,9 @@ test(
     await expect(pinkTile(page, "Player")).toHaveCount(1);
     await makeNewPlayer(LONE);
     await expect(pinkTile(page, "Player")).toHaveCount(0);
+    // NEO-831: the pending printed name made the caption pink; linked, the answer rewrites it to
+    // the surnames ("Base Marcano & Trout", 20: blue, a note only), so nothing is left to fix.
+    await expect(pinkTile(page, "Caption"), "the linked name's caption fits within 20").toHaveCount(0);
     // R2 positive beside the negative: the card holds both NB teams, and it can save.
     for (const team of TWO_TEAMS) await expect(teamTile.getByRole("button", { name: `Edit ${team}`, exact: true })).toBeVisible();
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();

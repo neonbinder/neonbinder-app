@@ -59,13 +59,17 @@
 // The token is padded to 12 characters, so every name below has a fixed length.
 // Before every step the small trims are tried (here only the "#", which never
 // fits on its own); they are not steps.
-//   description "2024 Topps <set 15> Wide" = 31; the type name " Insert" (7)
+// NEO-831: a card's sticker caption keeps the row and the card name at least
+// ("Wide <name>"), and over 20 it is pink and holds Save & next, so the card
+// names are 15 characters (the caption 20: blue, a note on its field only,
+// never a walk stop) and the set name takes the 9 characters they gave up.
+//   description "2024 Topps <set 24> Wide" = 40; the type name " Insert" (7)
 //               and the sport " Baseball" (9) are the quiet cuts 7 and 9.
-//   T1/T2  31 + 7 + " <name 24>" 25 + " #1" 3 + " <team 24>" 25 + 9 = 100. The
+//   T1/T2  40 + 7 + " <name 15>" 16 + " #1" 3 + " <team 24>" 25 + 9 = 100. The
 //          type name (93), the sport (84), the "#" trim (83) do not fit; the
 //          team (step 19) does (59). The refill: the team (84) no, the sport
 //          and the type name yes: 75. Steps out: 19.
-//   N1     31 + 7 + 25 + " #<number 26>" 28 + " <team 14>" 15 + 9 = 115. The
+//   N1     40 + 7 + 16 + " #<number 26>" 28 + " <team 14>" 15 + 9 = 115. The
 //          type name, the sport, the team (84, 83 trimmed), then the number:
 //          56. The refill: the number (84, bare 83) no, the team (71) and the
 //          sport (80) yes, the type name (87) no: 80. Steps out: 20.
@@ -102,16 +106,18 @@ test(
   async ({ page, signIn, env }) => {
     // One token length on every runner, so the title arithmetic above is exact.
     const token = env.ATTEMPT_TOKEN.padEnd(12, "x");
-    const set = `tdn${token}`;
+    const set = `tdn${token}`.padEnd(24, "x");
     const description = `2024 Topps ${set} ${ROW}`;
     const long = (prefix: string) => `${prefix}${token}`.padEnd(24, "x");
-    const t1 = { number: "1", name: long("Ka"), team: long("Ta") };
-    const t2 = { number: "2", name: long("Kb"), team: long("Tb") };
-    const b = { number: `B${token}`.padEnd(26, "0"), name: long("Kd"), team: long("Td") };
-    const n1 = { number: `N${token}`.padEnd(26, "0"), name: long("Kc"), team: `Tc${token}` };
+    // NEO-831: 15, so the caption "Wide <name>" is 20 (blue), never over 20 (pink).
+    const named = (prefix: string) => `${prefix}${token}`.padEnd(15, "x");
+    const t1 = { number: "1", name: named("Ka"), team: long("Ta") };
+    const t2 = { number: "2", name: named("Kb"), team: long("Tb") };
+    const b = { number: `B${token}`.padEnd(26, "0"), name: named("Kd"), team: long("Td") };
+    const n1 = { number: `N${token}`.padEnd(26, "0"), name: named("Kc"), team: `Tc${token}` };
     const titleT1 = `${description} Insert ${t1.name} #1 Baseball`;
     const titleB = `${description} Insert ${b.name} Baseball`;
-    expect([set.length, description.length, n1.team.length, b.number.length]).toEqual([15, 31, 14, 26]);
+    expect([set.length, description.length, t1.name.length, n1.team.length, b.number.length]).toEqual([24, 40, 15, 14, 26]);
     expect([titleT1.length, titleB.length]).toEqual([75, 72]);
     const walkName = tidyUpName({ year: "2024", set, variant: ROW });
 

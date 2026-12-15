@@ -17,14 +17,14 @@
 // print names a team in its player's career, so neither of those commits has a Career gap.
 //
 // Positive and negative (R2), one fetch of the insert under test:
-//   - #1 `Ann Tbp<token>`: Base card #1 prints `Tbx<token>`. FILLED with it, no stop: the walk
+//   - #1 `Ann P<token>`: Base card #1 prints `Tbx<token>`. FILLED with it, no stop: the walk
 //     holds only #2, and the card drawer reads `Tbx<token>` back.
-//   - #2 `Bob Tbq<token>`: the other insert's card #1 prints `Tby<token>`. NOT filled: Team tile
+//   - #2 `Bob Q<token>`: the other insert's card #1 prints `Tby<token>`. NOT filled: Team tile
 //     pink, his two career teams offered under the tie heading, none suggested; the drawer reads
 //     no team back.
 //
 // FIXTURE (SET-REGISTRY.md "Custom sets", the `tbs`/`tbb` prefixes, and the `Tbx`/`Tbw`/`Tby`/
-// `Tbv` team, `Tbp`/`Tbq` player and `Tbi`/`Tbj` insert prefixes; R7a): a per-attempt sport
+// `Tbv` team, `P`/`Q` player and `Tbi`/`Tbj` insert prefixes; R7a): a per-attempt sport
 // `tbs<token>` › 2025 › Topps › `tbb<token>` with `Base` and `Insert` › `Tbj<token>` (the other
 // insert) and `Insert` › `Tbi<token>` (the one under test), all hand-made with no marketplace id,
 // so every Sync is checklist-only (pasted checklists, no Match Cards, no BSC) and nothing is looked
@@ -89,8 +89,11 @@ test(
     const SET = `tbb${T}`;
     const UNDER_TEST = `Tbi${T}`; // the insert whose blank cells are filled (or not)
     const OTHER_INSERT = `Tbj${T}`;
-    const ANN = `Ann Tbp${T}`; // her Base card prints BASE_TEAM
-    const BOB = `Bob Tbq${T}`; // only the other insert prints a team for him
+    // NEO-831: an insert card's sticker caption keeps the insert and the surname (two tokens,
+    // over 20: pink, a walk stop) unless "<number> <surname>" fits 15, which it does with a
+    // one-letter prefix (13 characters): blue, a note only, so no card stops for its caption.
+    const ANN = `Ann P${T}`; // her Base card prints BASE_TEAM
+    const BOB = `Bob Q${T}`; // only the other insert prints a team for him
     const BASE_TEAM = `Tbx${T}`;
     const ANN_TIE = `Tbw${T}`;
     const INSERT_TEAM = `Tby${T}`;

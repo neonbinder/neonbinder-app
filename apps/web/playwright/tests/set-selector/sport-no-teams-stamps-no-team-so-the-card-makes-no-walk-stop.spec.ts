@@ -40,7 +40,7 @@
 // SOLE WRITER of that set and of the worker's custom sport's teamless flag for the length of the
 // test; self-cleaning (R7): the afterEach, on a second page so a red body's screenshot stays
 // whole, turns the flag off (the body already does, in step 8) and deletes the cards and the
-// set's rows. Minted names are single tokens (`Teamless<token>`, `TLW<token>`, `TLC<token>`);
+// set's rows. Minted names are single tokens (`Tp<token>`, `TLW<token>`, `TLC<token>`);
 // not fresh-only, since every name is per attempt.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import type { Page } from "@playwright/test";
@@ -182,7 +182,9 @@ test(
     const token = env.ATTEMPT_TOKEN;
     const sport = customSport(env);
     const SET = `tls${token}`;
-    const PLAYER = `Teamless${token}`;
+    // NEO-831: the sticker caption keeps "Base <name>"; 2 + a 12-character token keeps it under
+    // 20, so no pink Caption tile joins the walk ("Teamless<token>" made it 25).
+    const PLAYER = `Tp${token}`;
     const TEAM = `TLW${token}`;
     const CLAIMED = `TLC${token}`;
     written.sport = sport;

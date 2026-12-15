@@ -53,6 +53,7 @@ import { addCareerStint, addPlayerByHand, createTeamInCareerEditor, expectPlayer
 import { usePastedChecklist } from "../../support/published-checklist";
 import { drillToCustom, escapeRe, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import {
+  answerPinkCaptionTile,
   expectCardSettled,
   expectWalkProgress,
   mustFixLine,
@@ -152,6 +153,10 @@ test(
     await offChip(FIRST).click();
     await expect(teamRow(FIRST), "the pick saved the team on the card").toBeVisible();
     await expect(pinkTile(page, "Team"), "a team on the card answers the tile").toHaveCount(0);
+    // NEO-831: the sticker caption keeps both surnames ("Base Tkp<t> & Tkq<t>", over 20): pink,
+    // "Stay pink, fix by hand". Shortened after the team answer, because every answer rebuilds the
+    // stored caption; then nothing on the card is pink.
+    expect(await answerPinkCaptionTile(page), "#1's over-20 caption was shortened").toBeDefined();
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
     await expect(onChip(FIRST), "the team the card holds is the ON chip").toBeVisible();
     await expect(offChip(FIRST)).toHaveCount(0);

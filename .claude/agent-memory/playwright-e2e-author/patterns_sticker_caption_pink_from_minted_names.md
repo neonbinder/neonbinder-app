@@ -29,3 +29,19 @@ visible on a card in the walk for another pink (e.g. no team).
 **Plants:** a throw in `captionLevel` breaks the server's card create (red at addCardViaForm, not at the
 tile); a tile plant (`level` never "fix") goes red at "To fix". Walk helper: `captionsAtLeast` makes a
 known-pink caption a hard expectation. See [[patterns_title_fixture_arithmetic]].
+
+**Walk callers (the 77-spec sweep):**
+- The name piece is the WHOLE string for a card name, a ruled-out ("Not a player") name and a
+  still-pending printed name; linked players give surnames joined " & ". So `Chk Rfa<token>` stays
+  pink after "Not a player": mint one token of 14-15 (`Ck<token>`). Two surnames, a real name or a
+  long real insert can't be fixed by the fixture: `answerPinkCaptionTile(page)` on the walk.
+- Custom insert + token surname: rule 3 only rescues a one-letter prefix (`Bob Q<token>`, "1 Q<t>" 15).
+- **Answer the caption LAST before Save & next:** every walk answer rebuilds the stored caption
+  (`convex/tidyListingText.ts rebuildListingText`), so a later Player/Team answer overwrites a
+  shortened caption (pink again). A link can heal it (pending full name -> surname): assert
+  `pinkTile(page, "Caption")` toHaveCount(0) web-first, never a racing count().
+- Title-arithmetic specs: tsx over `assessListingTitle` AND `stickerCaptionResult`, both token
+  lengths; move the characters the names lose into the set name (padEnd) so cut steps stay the same.
+  Card numbers cap at 32 (`MAX_CARD_NUMBER_LENGTH`), so a longer number is no lever.
+- A spec's own walk loop with a `TILES` list for skipped-card reports needs "Caption" in it, or a
+  caption-only skip reports `pink: []`.

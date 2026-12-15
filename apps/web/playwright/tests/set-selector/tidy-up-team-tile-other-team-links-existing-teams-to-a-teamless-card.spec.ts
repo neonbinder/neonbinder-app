@@ -80,10 +80,12 @@ test(
     const TEAM_B = `Cnwb${token}t`;
     // Short on purpose: #1's title carries its name and TEAM_A and must leave nothing out
     // (assessListingTitle: 78 characters at the 12-character token).
-    const holder = { number: "1", name: `Cnw1${token}` };
-    const both = { number: "2", name: `CnwTwo${token}` };
-    const one = { number: "3", name: `CnwThree${token}` };
-    const real = { number: "4", name: `CnwFour${token}` };
+    // NEO-831: 15 characters, so each card's sticker caption "Base <card name>" is within 20 and
+    // never pink (a second walk stop beside the team).
+    const holder = { number: "1", name: `Cn1${token}` };
+    const both = { number: "2", name: `Cn2${token}` };
+    const one = { number: "3", name: `Cn3${token}` };
+    const real = { number: "4", name: `Cn4${token}` };
     // A catalogue team the seed's reference data carries with its league and years (NEO-645
     // `teamDetailLine`: the league's abbreviation, then the era).
     const MLB_TEAM = "New York Yankees";
