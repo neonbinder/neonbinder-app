@@ -14,8 +14,11 @@ Learned on NEO-831's buyer stack (sale page). Patterns:
 - **`locator.focus()` (and Tab) centre the element in Chromium**, so dropping the dock's
   `scroll-padding-bottom` never puts a focused row under the dock: that plant STAYED
   GREEN. The plant that proves the dock is `sticky` -> `static`: total/Pay then fail
-  `toBeInViewport({ ratio: 1 })`. Report the cover check as unplanted rather than invent
-  a geometry the browser never produces.
+  `toBeInViewport({ ratio: 1 })`. To prove "never covers the last row", scroll by
+  `keyboard.press("End")` (not focus), settle the animated scroll with a stable-boxes
+  `expect.poll`, then compare the bottom row's box with the dock's top: a `sticky` ->
+  `fixed inset-x-0` plant goes RED on mobile (the taller dock reaches past the footer).
+  Mind the order: a newest-first stack's last row is the FIRST scan.
 - **A payment link opened by `window.open(href, "_blank", "noopener")` in the tap:**
   `context.route(/^https:\/\/venmo\.com\//, r => r.fulfill(...))` before the tap, then
   `context.waitForEvent("page")` and `expect(tab).toHaveURL(exact)`. No init-script stub,
