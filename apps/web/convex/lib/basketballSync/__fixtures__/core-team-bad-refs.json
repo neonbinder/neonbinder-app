@@ -1,0 +1,17 @@
+{
+  "count": 3,
+  "items": [
+    {
+      "$ref": "http://sports.core.api.espn.com/v2/sports/basketball/leagues/wnba/seasons/2026/coaches/9100004?lang=en"
+    },
+    {
+      "$ref": "https://evil.invalid/x/coaches/9100009/../../secret"
+    },
+    {
+      "nope": 1
+    },
+    {
+      "$ref": "http://sports.core.api.espn.com/v2/sports/basketball/leagues/wnba/seasons/2026/coaches/9100004?lang=en&region=us"
+    }
+  ]
+}

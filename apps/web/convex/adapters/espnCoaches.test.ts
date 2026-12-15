@@ -1,0 +1,242 @@
+/**
+ * NEO-834 (A3): the ESPN coach adapter, against the synthetic fixtures
+ * (`lib/basketballSync/__fixtures__`) and an injected `fetch`. Nothing here
+ * reaches ESPN: the global `fetch` is replaced by a spy that fails the test if
+ * it is ever called.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import {
+  ESPN_COACH_URLS,
+  getCoachDetail,
+  getCurrentCoaches,
+  getTeamSeasonCoachIds,
+  type EspnCoachOptions,
+} from "./espnCoaches";
+
+const fixture = (name: string): string =>
+  fs.readFileSync(path.join(__dirname, "..", "lib", "basketballSync", "__fixtures__", name), "utf8");
+
+type Call = { url: string; init: RequestInit | undefined };
+
+const json = (body: string, status = 200): Response =>
+  new Response(body, { status, headers: { "content-type": "application/json" } });
+
+function fakeFetch(answer: (call: Call, n: number) => Response | Promise<Response>) {
+  const calls: Call[] = [];
+  const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const call = { url: String(input), init };
+    calls.push(call);
+    return answer(call, calls.length);
+  }) as typeof fetch;
+  return { impl, calls };
+}
+const serving = (name: string) => fakeFetch(() => json(fixture(name)));
+
+const opts = (f: { impl: typeof fetch }, extra: EspnCoachOptions = {}): EspnCoachOptions => ({
+  fetch: f.impl,
+  sleep: async () => undefined,
+  ...extra,
+});
+
+let realFetch: ReturnType<typeof vi.fn>;
+beforeEach(() => {
+  realFetch = vi.fn(() => {
+    throw new Error("the real fetch must never be called in a unit test");
+  });
+  vi.stubGlobal("fetch", realFetch);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("URLs: fixed hosts, ids only", () => {
+  test("the current coach comes from the site.web.api host, the history from the core host", () => {
+    expect(ESPN_COACH_URLS.siteRoster("wnba", "3")).toBe(
+      "https://site.web.api.espn.com/apis/site/v2/sports/basketball/wnba/teams/3/roster",
+    );
+    expect(ESPN_COACH_URLS.teamSeasonCoaches("nba", 2015, "9")).toBe(
+      "https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/seasons/2015/teams/9/coaches",
+    );
+    expect(ESPN_COACH_URLS.coach("nba", 2015, "425")).toBe(
+      "https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/seasons/2015/coaches/425",
+    );
+  });
+
+  test("every call has the generic User-Agent and a timeout signal", async () => {
+    const f = serving("site-roster-coach.json");
+    await getCurrentCoaches("wnba", "9000101", opts(f));
+    const headers = f.calls[0].init?.headers as Record<string, string>;
+    expect(headers["User-Agent"]).toBe("NeonBinder/1.0 (https://neonbinder.io)");
+    expect(headers["User-Agent"]).not.toContain("@");
+    expect(f.calls[0].init?.signal).toBeInstanceOf(AbortSignal);
+    expect(realFetch).not.toHaveBeenCalled();
+  });
+
+  test("an id that is not digits makes no call", async () => {
+    const f = serving("site-roster-coach.json");
+    expect((await getCurrentCoaches("nba", "../x", opts(f))).ok).toBe(false);
+    expect((await getTeamSeasonCoachIds("nba", 2015, "9?x=1", opts(f))).ok).toBe(false);
+    expect((await getTeamSeasonCoachIds("nba", 15.5, "9", opts(f))).ok).toBe(false);
+    expect((await getCoachDetail("nba", 2015, "425/../x", opts(f))).ok).toBe(false);
+    expect(f.calls).toHaveLength(0);
+  });
+});
+
+describe("getCurrentCoaches", () => {
+  test("reads the coach list: id and name, nothing else", async () => {
+    const f = serving("site-roster-coach.json");
+    const r = await getCurrentCoaches("wnba", "9000101", opts(f));
+    expect(r).toEqual({
+      ok: true,
+      data: {
+        coaches: [{ id: "9100001", fullName: "Rowena Thistledown", firstName: "Rowena", lastName: "Thistledown" }],
+        skipped: 0,
+      },
+    });
+    expect(f.calls[0].url).toBe(ESPN_COACH_URLS.siteRoster("wnba", "9000101"));
+    expect(JSON.stringify(r)).not.toContain("example.invalid");
+  });
+
+  test("an empty coach list and a missing coach key are no coach, not an error", async () => {
+    expect(await getCurrentCoaches("nba", "9000102", opts(serving("site-roster-no-coach.json")))).toEqual({
+      ok: true,
+      data: { coaches: [], skipped: 0 },
+    });
+    expect(await getCurrentCoaches("nba", "9000102", opts(serving("site-roster-missing-coach.json")))).toEqual({
+      ok: true,
+      data: { coaches: [], skipped: 0 },
+    });
+  });
+
+  test("an entry with no usable id is skipped and counted; a numeric id and a noisy name are read", async () => {
+    const r = await getCurrentCoaches("nba", "9000102", opts(serving("site-roster-bad-coach.json")));
+    if (!r.ok) throw new Error(r.error);
+    expect(r.data.skipped).toBe(2);
+    expect(r.data.coaches).toEqual([
+      { id: "9100002", fullName: "Aldous Wrenfield", firstName: "Aldous", lastName: "Wrenfield" },
+      { id: "9100003", fullName: "Numeric Id Coach", firstName: "Numeric Id", lastName: "Coach" },
+    ]);
+  });
+
+  test("a failed call is an error for that team only, with its status", async () => {
+    const f = fakeFetch(() => json("nope", 404));
+    const r = await getCurrentCoaches("nba", "9000102", opts(f));
+    expect(r).toEqual({
+      ok: false,
+      error: "espn request failed (nba team 9000102 roster): HTTP 404",
+      status: 404,
+    });
+  });
+
+  test("a body that is not JSON, or not an object, is a failure", async () => {
+    expect((await getCurrentCoaches("nba", "1", opts(fakeFetch(() => json("<html>"))))).ok).toBe(false);
+    expect((await getCurrentCoaches("nba", "1", opts(fakeFetch(() => json("[1]"))))).ok).toBe(false);
+    expect((await getCurrentCoaches("nba", "1", opts(fakeFetch(() => json('{"coach":"x"}'))))).ok).toBe(false);
+  });
+});
+
+describe("getTeamSeasonCoachIds", () => {
+  test("parses the coach id out of each $ref, never following it", async () => {
+    const f = serving("core-team-9000103-2026.json");
+    const r = await getTeamSeasonCoachIds("wnba", 2026, "9000103", opts(f));
+    expect(r).toEqual({ ok: true, data: { ids: ["9100004", "9100005"], skipped: 0 } });
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0].url).toBe(ESPN_COACH_URLS.teamSeasonCoaches("wnba", 2026, "9000103"));
+  });
+
+  test("a coach listed for two teams in one season is one id on each team's list", async () => {
+    const a = await getTeamSeasonCoachIds("wnba", 2026, "9000101", opts(serving("core-team-9000101-2026.json")));
+    const b = await getTeamSeasonCoachIds("wnba", 2026, "9000103", opts(serving("core-team-9000103-2026.json")));
+    if (!a.ok || !b.ok) throw new Error("fixture read failed");
+    expect(a.data.ids).toEqual(["9100004"]);
+    expect(b.data.ids).toContain("9100004");
+  });
+
+  test("count 0 (a season ESPN has no coach for) is an empty list, not an error", async () => {
+    const r = await getTeamSeasonCoachIds("wnba", 2011, "9000103", opts(serving("core-team-9000103-2011.json")));
+    expect(r).toEqual({ ok: true, data: { ids: [], skipped: 0 } });
+  });
+
+  test("an item with no coach id in its $ref is skipped; a repeated id is listed once", async () => {
+    const f = serving("core-team-bad-refs.json");
+    const r = await getTeamSeasonCoachIds("wnba", 2026, "9000103", opts(f));
+    expect(r).toEqual({ ok: true, data: { ids: ["9100004"], skipped: 2 } });
+    // Only the one fixed URL was asked for: no $ref was followed.
+    expect(f.calls).toHaveLength(1);
+  });
+
+  test("a refusal is a failure with its status", async () => {
+    const r = await getTeamSeasonCoachIds("nba", 1950, "9", opts(fakeFetch(() => json("", 404))));
+    expect(r).toMatchObject({ ok: false, status: 404 });
+  });
+});
+
+describe("getCoachDetail", () => {
+  test("id, names and birth date (the date part), nothing else", async () => {
+    const f = serving("core-coach-9100004-2026.json");
+    const r = await getCoachDetail("wnba", 2026, "9100004", opts(f));
+    expect(r).toEqual({
+      ok: true,
+      data: {
+        id: "9100004",
+        fullName: "Penrose Hallowell",
+        firstName: "Penrose",
+        lastName: "Hallowell",
+        birthDate: "1971-02-28",
+      },
+    });
+    expect(f.calls[0].url).toBe(ESPN_COACH_URLS.coach("wnba", 2026, "9100004"));
+    expect(JSON.stringify(r)).not.toMatch(/example\.invalid|Invented City/);
+  });
+
+  test("no birth date is absent, never an empty string", async () => {
+    const r = await getCoachDetail("wnba", 2026, "9100005", opts(serving("core-coach-9100005-2026.json")));
+    if (!r.ok) throw new Error(r.error);
+    expect("birthDate" in r.data).toBe(false);
+    expect(r.data.fullName).toBe("Quill Ravensworth");
+  });
+
+  test("an answer for another id is a failed read", async () => {
+    const r = await getCoachDetail("wnba", 2026, "9100004", opts(serving("core-coach-9100004-2026-wrong-id.json")));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toContain("id is not the coach asked for");
+  });
+
+  test("a coach with no name is a failed read", async () => {
+    const r = await getCoachDetail("wnba", 2026, "9100004", opts(fakeFetch(() => json('{"id":"9100004"}'))));
+    expect(r.ok).toBe(false);
+  });
+});
+
+describe("failure: never throws, retries a 429 or 5xx once", () => {
+  test("a thrown fetch is { ok: false }, not a throw, and is not retried", async () => {
+    const f = fakeFetch(() => {
+      throw new Error("socket hang up");
+    });
+    const r = await getCurrentCoaches("nba", "9", opts(f));
+    expect(r).toEqual({ ok: false, error: "espn request failed (nba team 9 roster): socket hang up" });
+    expect(f.calls).toHaveLength(1);
+  });
+
+  test.each([500, 503, 429])("HTTP %i then a good answer: one retry, ok", async (status) => {
+    const f = fakeFetch((_c, n) => (n === 1 ? json("oops", status) : json(fixture("site-roster-coach.json"))));
+    const r = await getCurrentCoaches("nba", "9", opts(f));
+    expect(r.ok).toBe(true);
+    expect(f.calls).toHaveLength(2);
+  });
+
+  test("two failures in a row: ok false after exactly two attempts", async () => {
+    const f = fakeFetch(() => json("oops", 502));
+    expect((await getCurrentCoaches("nba", "9", opts(f))).ok).toBe(false);
+    expect(f.calls).toHaveLength(2);
+  });
+
+  test("a body over the cap is refused", async () => {
+    const f = serving("site-roster-coach.json");
+    const r = await getCurrentCoaches("nba", "9", opts(f, { maxBytes: 50 }));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toContain("over the size limit");
+  });
+});
