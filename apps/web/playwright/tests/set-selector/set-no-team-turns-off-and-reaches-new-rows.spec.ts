@@ -33,7 +33,10 @@ test(
       set: SET,
     };
     const N = { first: `791-${A}`, off: `792-${A}`, team: `793-${A}`, again: `794-${A}` };
-    const NAME = (who: string) => `NoTeam${who}${T}`;
+    // NEO-831: each card's sticker caption is "Base <name>"; 3 letters + a token of at most 12
+    // keeps it <= 20, so never pink, and No Team is the badge's only reason. The prefix is not
+    // the tail of TEAM's ("SNB"), so a name's text never matches inside the team's.
+    const NAME = (who: "a" | "b" | "c" | "d") => `Nt${who}${T}`;
 
     const panel = page.getByRole("region", { name: "Set attributes panel" });
     const edit = panel.getByRole("button", { name: "Edit attributes" });
@@ -86,7 +89,7 @@ test(
     await openPanel();
     await expect(toggle(true)).toBeVisible();
     await expectAccessible(page, { label: "Checklist row's Attributes panel, No Team copied down from the set" });
-    await addCardViaForm(page, { cardNumber: N.first, playerName: NAME("Foxtrot") });
+    await addCardViaForm(page, { cardNumber: N.first, playerName: NAME("a") });
     await expect(rowSays("791", "No Team")).toBeVisible();
     await expect(badge(N.first)).toBeHidden();
 
@@ -96,7 +99,7 @@ test(
     await expect(toggle(false)).toBeVisible();
     await expect(page.getByText("Cleared No Team · cards unchanged")).toBeVisible();
     await expect(rowSays("791", "No Team")).toBeVisible();
-    await addCardViaForm(page, { cardNumber: N.off, playerName: NAME("Golf") });
+    await addCardViaForm(page, { cardNumber: N.off, playerName: NAME("b") });
     await expect(badge(N.off)).toBeVisible();
     await expect(rowSays("792", "No Team")).toBeHidden();
 
@@ -123,7 +126,7 @@ test(
     await apply.getByRole("button", { name: "Yes, apply" }).click();
     await expect(teamChip).toBeVisible();
     await expect(toggle(false)).toBeVisible();
-    await addCardViaForm(page, { cardNumber: N.team, playerName: NAME("Hotel") });
+    await addCardViaForm(page, { cardNumber: N.team, playerName: NAME("c") });
     await expect(rowSays("793", TEAM)).toBeVisible();
     await expect(badge(N.team)).toBeHidden();
     await expect(rowSays("792", TEAM)).toBeVisible();
@@ -139,7 +142,7 @@ test(
     await again.getByRole("button", { name: "Yes, set No Team" }).click();
     await expect(toggle(true)).toBeVisible();
     await expect(teamChip).toBeHidden();
-    await addCardViaForm(page, { cardNumber: N.again, playerName: NAME("India") });
+    await addCardViaForm(page, { cardNumber: N.again, playerName: NAME("d") });
     await expect(rowSays("794", "No Team")).toBeVisible();
     await expect(badge(N.again)).toBeHidden();
     // The cards that carried the team keep it (No Team never moves an existing card).
@@ -175,10 +178,10 @@ test(
 
     // Cleanup: every card goes, leaving the checklist empty.
     await openInsertBase();
-    await deleteCard(page, N.first, NAME("Foxtrot"));
-    await deleteCard(page, N.off, NAME("Golf"));
-    await deleteCard(page, N.team, NAME("Hotel"));
-    await deleteCard(page, N.again, NAME("India"));
+    await deleteCard(page, N.first, NAME("a"));
+    await deleteCard(page, N.off, NAME("b"));
+    await deleteCard(page, N.team, NAME("c"));
+    await deleteCard(page, N.again, NAME("d"));
     await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
   },
 );

@@ -31,6 +31,10 @@ test(
       set: SET,
     };
     const NUMBERS = { bare: `781-${A}`, teamed: `782-${A}`, born: `783-${A}`, optedOut: `784-${A}` };
+    // NEO-831: each card's sticker caption is "Base <name>"; 3 letters + a token of at most 12
+    // keeps it <= 20, so never pink, and No Team is the badge's only reason. The prefix is not
+    // the tail of TEAM's ("SNA"), so a name's text never matches inside the team's.
+    const NAME = (who: "a" | "b" | "c" | "d") => `Nt${who}${T}`;
 
     const panel = page.getByRole("region", { name: "Set attributes panel" });
     const edit = panel.getByRole("button", { name: "Edit attributes" });
@@ -70,10 +74,10 @@ test(
     // ── STEP 1: two cards in the set's Insert > Base, BEFORE the set has an
     // answer. #781 has no team (badged); #782 is born with its own team.
     await drillToCustom(page, { ...target, variantType: "Insert", variant: "Base" });
-    await addCardViaForm(page, { cardNumber: NUMBERS.bare, playerName: `NoTeamAlpha${T}` });
+    await addCardViaForm(page, { cardNumber: NUMBERS.bare, playerName: NAME("a") });
     await addCardViaForm(page, {
       cardNumber: NUMBERS.teamed,
-      playerName: `NoTeamBravo${T}`,
+      playerName: NAME("b"),
       beforeSubmit: async () => {
         await page.getByRole("button", { name: "Add team" }).click();
         const search = page.getByRole("textbox", { name: "Search teams" });
@@ -172,7 +176,7 @@ test(
       page.getByRole("button", { name: "No Team for the new card", pressed });
     await addCardViaForm(page, {
       cardNumber: NUMBERS.born,
-      playerName: `NoTeamCharlie${T}`,
+      playerName: NAME("c"),
       beforeSubmit: async () => {
         await expect(newCardToggle(true)).toBeVisible();
         await expect(page.getByText("From the set. Pick a team, or press No Team to turn it off.")).toBeVisible();
@@ -185,7 +189,7 @@ test(
     // Un-pressing it adds the card WITHOUT No Team: it is teamless and badged, not No Team.
     await addCardViaForm(page, {
       cardNumber: NUMBERS.optedOut,
-      playerName: `NoTeamDelta${T}`,
+      playerName: NAME("d"),
       beforeSubmit: async () => {
         await newCardToggle(true).click();
         await expect(newCardToggle(false)).toBeVisible();
@@ -234,10 +238,10 @@ test(
     await expect(badge(NUMBERS.teamed)).toBeHidden();
 
     // Cleanup: all four cards go, leaving the checklist empty.
-    await deleteCard(page, NUMBERS.bare, `NoTeamAlpha${T}`);
-    await deleteCard(page, NUMBERS.teamed, `NoTeamBravo${T}`);
-    await deleteCard(page, NUMBERS.born, `NoTeamCharlie${T}`);
-    await deleteCard(page, NUMBERS.optedOut, `NoTeamDelta${T}`);
+    await deleteCard(page, NUMBERS.bare, NAME("a"));
+    await deleteCard(page, NUMBERS.teamed, NAME("b"));
+    await deleteCard(page, NUMBERS.born, NAME("c"));
+    await deleteCard(page, NUMBERS.optedOut, NAME("d"));
     await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
   },
 );

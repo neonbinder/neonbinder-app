@@ -21,7 +21,7 @@
 //       NICKNAME: `Lcn<token> Nic<token>`, printed as `Nic<token>` (the hobby's "Orioles" for
 //       "Baltimore Orioles"). No row, no candidates, nothing for the players to answer.
 //
-// The walk (positive and negative, R2): the player `Sol Ahs<token>` is on file before the sync.
+// The walk (positive and negative, R2): the player `Sol H<token>` is on file before the sync.
 // His ONE stint, `Fut<token>` from 2025, covers card #1: #1 has nothing to ask and is never in
 // the walk (the drawer proves its team). Card #2's `Lcn<token> Nic<token>` is not in his career,
 // so #2 carries a LIVE blue Career gap (NEO-656 J5: read from the data, never stored) and the
@@ -33,15 +33,21 @@
 // Fixtures through the UI (GUIDE "Fixtures come from the UI"), all in this attempt's private
 // sport `aeh<token>` (SET-REGISTRY "Custom sets"), year 2025, brand Topps, ONE set `aeg<token>`
 // with two Insert-type variants, all hand-made with no marketplace id:
-// - the player `Sol Ahs<token>` in Player Management (a minted player in a sport with no
+// - the player `Sol H<token>` in Player Management (a minted player in a sport with no
 //   `sportConfig.wikidata` makes no lookup);
-// - variant A, `Base`: card `1`, added by hand, carrying BOTH teams, each born in the card
-//   drawer's New Team dialog (teams are never looked up on creation);
+// - variant A, `Base`: card `1` (card name `H<token>`, no player linked), added by hand, carrying
+//   BOTH teams, each born in the card drawer's New Team dialog (teams are never looked up on creation);
 // - the player's one stint, `Fut<token>` 2025-, added in Player Management once the team exists;
 // - variant B, `aei<token>`: two cards from a pasted publisher's checklist, fetched with the
 //   checklist as its only source (NEO-496 D10, so no Match Cards), `1` printing `Fut<token>` and
 //   `2` printing `Nic<token>`, both naming the player.
 // Every name carries the attempt token, so the spec re-runs on the same seed.
+//
+// NEO-831: a sticker caption over 20 is pink, so it would be a walk stop of its own. An insert card's
+// caption keeps the insert and the surname (two tokens, over 20) unless "<number> <surname>" fits 15;
+// with a one-letter surname prefix it does ("1 H<token>", 15 at the longest token of 12): blue, a note
+// on its field only, never a stop. The Base card is named by the surname alone for the same reason (a
+// card name stands whole in the caption); set history reads that card's team links, not its name.
 //
 // Back (house rule): the set builder -> Players is a navigation; Back returns to the set builder
 // with the drill and the empty Base checklist restored.
@@ -92,7 +98,8 @@ test(
     const SPORT = `aeh${T}`;
     const SET = `aeg${T}`;
     const INSERT = `aei${T}`;
-    const PLAYER = `Sol Ahs${T}`;
+    const SURNAME = `H${T}`; // one letter: every caption is "<number> <surname>", 15 at most (NEO-831)
+    const PLAYER = `Sol ${SURNAME}`;
     const FUTURE = `Fut${T}`; // active from 2026; the set is 2025
     const NICK = `Nic${T}`; // printed bare
     const NICK_FULL = `Lcn${T} ${NICK}`; // the team's full name
@@ -117,7 +124,7 @@ test(
     await expect(empty).toBeVisible();
 
     // ── PART 3: variant A's saved card carries both teams ──
-    await addCardViaForm(page, { cardNumber: "1", playerName: PLAYER });
+    await addCardViaForm(page, { cardNumber: "1", playerName: PLAYER, cardName: SURNAME });
     await editCardButton(page, "1").click();
     const drawer = page.getByRole("dialog");
     await expect(drawer.getByLabel("Team picker")).toBeVisible();

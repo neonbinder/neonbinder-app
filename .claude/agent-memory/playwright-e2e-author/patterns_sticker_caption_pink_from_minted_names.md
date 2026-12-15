@@ -45,3 +45,11 @@ known-pink caption a hard expectation. See [[patterns_title_fixture_arithmetic]]
   Card numbers cap at 32 (`MAX_CARD_NUMBER_LENGTH`), so a longer number is no lever.
 - A spec's own walk loop with a `TILES` list for skipped-card reports needs "Caption" in it, or a
   caption-only skip reports `pink: []`.
+- Any spec with an ANCHORED badge label (`needs attention: no team on this card yet$`) breaks too, not only
+  walk callers: the caption reason joins the label. Card name under Insert > Base: 3-letter prefix + token
+  ("Base Nta<token>", 20 at worst). Pick a prefix that is not the tail of another minted prefix:
+  `getByText` is a case-insensitive substring, so `Na<token>` would match team `SNA<token>`.
+- `addCardViaForm({ playerName })` only types the Card name: no player is linked, so "First Last<token>"
+  stands whole on that card's caption while the same player on a checklist row gives the surname. Pass
+  `cardName: <surname>` when the spec does not read the hand-added card's name. A Base card and its
+  parallel copy both fit with number `1` + a one-letter prefix (`V<token>`: "1 V<t>" 15).
