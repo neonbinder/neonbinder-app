@@ -94,11 +94,11 @@ export default function Receipt({
 
       <div className="flex flex-wrap justify-center gap-3">
         {status?.backToStack && (
-          <NeonButton type="button" variant="secondary" onClick={onBackToStack}>
+          <NeonButton type="button" variant="secondary" onClick={onBackToStack} className="max-sm:min-h-11">
             Back to the stack
           </NeonButton>
         )}
-        <NeonButton type="button" onClick={onStartNew}>
+        <NeonButton type="button" onClick={onStartNew} className="max-sm:min-h-11">
           Start a new stack
         </NeonButton>
       </div>

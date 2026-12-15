@@ -90,7 +90,7 @@ export default function PaySheet({
         </NeonButton>
       </div>
       <div className="border-t border-rule px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
-        <NeonButton type="button" variant="negative" onClick={onClose}>
+        <NeonButton type="button" variant="negative" onClick={onClose} className="max-sm:min-h-11">
           Cancel
         </NeonButton>
       </div>

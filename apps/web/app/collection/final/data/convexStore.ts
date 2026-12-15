@@ -3448,13 +3448,37 @@ function useEbaySetupQuery(): EbaySetupView | undefined {
   );
 }
 
-/** NEO-831 — each waiting in-person sale's copies already gone (`inPersonSales.pending`, at most 21 sales; a few reads each). */
-function useInPersonGoneQuery(): ReadonlyMap<string, { gone: number; copies: number }> | undefined {
-  const raw = useQuery(api.inPersonSales.pending, { withGone: true });
-  return useMemo(
-    () => (raw === undefined ? undefined : new Map(raw.sales.map((s) => [s.saleId, { gone: s.gone, copies: s.copies }]))),
-    [raw],
-  );
+/**
+ * NEO-831 — each waiting in-person sale's copies already gone (`inPersonSales.pending`
+ * with `withGone`: at most 21 sales, a few reads each). A heavy answer, so it is read
+ * on demand, never subscribed (a subscribed query stays small): once when the set of
+ * waiting sales changes, and again each time a Confirm dialog opens.
+ */
+function useInPersonGoneQuery({
+  waitingKey,
+  confirmOpens,
+}: {
+  waitingKey: string;
+  confirmOpens: number;
+}): ReadonlyMap<string, { gone: number; copies: number }> | undefined {
+  const convex = useConvex();
+  const [read, setRead] = useState<ReadonlyMap<string, { gone: number; copies: number }> | undefined>(undefined);
+  useEffect(() => {
+    if (waitingKey === "") return;
+    let live = true;
+    convex.query(api.inPersonSales.pending, { withGone: true }).then(
+      (raw) => {
+        if (live) setRead(new Map(raw.sales.map((s) => [s.saleId, { gone: s.gone, copies: s.copies }])));
+      },
+      () => {
+        // No count: the line stays off, as it does while this loads.
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [convex, waitingKey, confirmOpens]);
+  return waitingKey === "" ? undefined : read;
 }
 
 function useSyncStatusQuery(): SyncStatus | undefined {

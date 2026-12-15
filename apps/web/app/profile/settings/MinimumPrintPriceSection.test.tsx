@@ -3,6 +3,7 @@
  *
  *   - the saved amount shows in dollars (90 cents until the dealer picks one);
  *   - Enter saves the typed dollars as cents and says so; blur saves nothing;
+ *   - a "Save minimum" button shows while the draft is unsaved (the iPhone decimal pad has no Return);
  *   - a negative or non-amount draft is refused in the field and never sent;
  *   - Escape puts the saved amount back; a failed save says the old one is back.
  */
@@ -24,6 +25,7 @@ import MinimumPrintPriceSection, {
   MIN_PRINT_PRICE_NEGATIVE,
   MIN_PRINT_PRICE_NOT_AMOUNT,
   MIN_PRINT_PRICE_NOT_SAVED,
+  MIN_PRINT_PRICE_SAVE,
   MIN_PRINT_PRICE_SAVED,
 } from "./MinimumPrintPriceSection";
 
@@ -81,6 +83,20 @@ describe("Settings → Price stickers", () => {
     await enter();
     expect(save).toHaveBeenCalledWith({ cents: 125 });
     expect(screen.getByRole("status").textContent).toBe(MIN_PRINT_PRICE_SAVED);
+  });
+
+  it("shows Save minimum only while the draft is unsaved, and it saves and returns focus to the field", async () => {
+    render(<MinimumPrintPriceSection />);
+    expect(screen.queryByRole("button", { name: MIN_PRINT_PRICE_SAVE })).toBeNull();
+    type("1.25");
+    const button = screen.getByRole("button", { name: MIN_PRINT_PRICE_SAVE });
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(save).toHaveBeenCalledWith({ cents: 125 });
+    expect(screen.getByRole("status").textContent).toBe(MIN_PRINT_PRICE_SAVED);
+    expect(screen.queryByRole("button", { name: MIN_PRINT_PRICE_SAVE })).toBeNull();
+    expect(document.activeElement).toBe(field());
   });
 
   it("refuses a negative amount in the field and never sends it", async () => {

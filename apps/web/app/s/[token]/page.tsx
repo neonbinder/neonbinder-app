@@ -54,7 +54,7 @@ export default function StickerLinkPage() {
     <div data-theme="dark" className="flex min-h-screen items-center justify-center bg-surface">
       <div role="status">
         <span className="sr-only">Loading…</span>
-        <div aria-hidden="true" className="h-8 w-8 animate-spin rounded-full border-2 border-ink border-t-transparent" />
+        <div aria-hidden="true" className="h-8 w-8 animate-spin motion-reduce:animate-none rounded-full border-2 border-ink border-t-transparent" />
       </div>
     </div>
   );

@@ -29,6 +29,7 @@ export interface PrintPriceStickersProps {
   label?: string;
   /** Names the button for a line it sits on ("Print price sticker, <card>, <line>"). */
   nameFor?: string;
+  /** The button's own look, in place of the bordered quiet button (a card panel line wears the same quiet text as Edit and Move beside it). */
   className?: string;
   /** A batch print (checklist, Add Cards): cards under the seller's minimum price are left out. A single card's own print leaves it off. */
   applyMinimum?: boolean;
@@ -65,7 +66,7 @@ function Control({ copies, label = "Print price stickers", nameFor, className, a
         onClick={() => setAsked(copies)}
         aria-haspopup="dialog"
         aria-label={nameFor ? `${label}, ${nameFor}` : undefined}
-        className={`${QUIET_BUTTON} ${className ?? ""}`}
+        className={className ?? QUIET_BUTTON}
       >
         <QrCodeIcon aria-hidden="true" className="size-4" />
         {label}
@@ -196,7 +197,12 @@ function StickersDialog({
           {status}
         </p>
 
-        <Checkbox label="Print the price" checked={withPrice} onChange={(event) => setWithPrice(event.target.checked)} />
+        <Checkbox
+          className="max-sm:[&>label]:min-h-11 max-sm:[&>label]:items-center"
+          label="Print the price"
+          checked={withPrice}
+          onChange={(event) => setWithPrice(event.target.checked)}
+        />
 
         {ask.state === "failed" && (
           <p role="alert" className="text-sm text-notice-danger-ink">

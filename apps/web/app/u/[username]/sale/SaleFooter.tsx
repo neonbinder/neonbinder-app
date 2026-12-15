@@ -149,7 +149,7 @@ export default function SaleFooter({ profile }: { profile: Profile }) {
           Powered by{" "}
           <Link
             to="/"
-            className="underline hover:text-ink-2 transition-colors"
+            className="inline-flex min-h-6 items-center underline hover:text-ink-2 transition-colors focus-outline"
           >
             NeonBinder
           </Link>

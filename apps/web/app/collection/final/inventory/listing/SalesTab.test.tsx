@@ -601,6 +601,18 @@ describe("In-person sales", () => {
     expect(dialog.textContent).toContain("5 of 6 cards in this order are already sold.");
   });
 
+  it("asks the store for the counts of the waiting sales only, and again each time a Confirm dialog opens", () => {
+    const asked: { waitingKey: string; confirmOpens: number }[] = [];
+    const useInPersonGone: ListingExtension["useInPersonGone"] = (when) => {
+      asked.push(when);
+      return undefined;
+    };
+    setup({ sales: [waiting, paid] }, { confirmInPersonSale: ok(), cancelInPersonSale: dropped(), useInPersonGone });
+    expect(asked.at(-1)).toEqual({ waitingKey: "ip1", confirmOpens: 0 });
+    press(CONFIRM);
+    expect(asked.at(-1)).toEqual({ waitingKey: "ip1", confirmOpens: 1 });
+  });
+
   it("a waiting row with nothing gone, or a store that can't say, shows no count", () => {
     const none = new Map([["ip1", { gone: 0, copies: 2 }]]);
     setup({ sales: [waiting] }, { confirmInPersonSale: ok(), useInPersonGone: () => none });

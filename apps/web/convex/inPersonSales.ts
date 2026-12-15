@@ -529,7 +529,8 @@ async function goneCounts(
 
 /**
  * How many sales wait for the caller (capped at the open-sale cap plus one),
- * for the dashboard's action. The Sales tab asks `withGone` too: each waiting
+ * for the dashboard's action (subscribed, so it stays small). The Sales tab
+ * reads it once with `withGone`, on demand and never subscribed: each waiting
  * sale's copies already gone, so the seller sees it before they confirm.
  */
 export const pending = query({

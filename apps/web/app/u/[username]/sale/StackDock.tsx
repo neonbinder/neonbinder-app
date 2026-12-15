@@ -139,10 +139,10 @@ export default function StackDock({
               {error}
             </p>
             <div className="flex gap-3">
-              <NeonButton type="submit" aria-disabled={!canUse || undefined}>
+              <NeonButton type="submit" aria-disabled={!canUse || undefined} className="max-sm:min-h-11">
                 {canUse ? `Use ${formatDollars(cents)}` : "Use total"}
               </NeonButton>
-              <NeonButton type="button" variant="negative" onClick={close}>
+              <NeonButton type="button" variant="negative" onClick={close} className="max-sm:min-h-11">
                 Cancel
               </NeonButton>
             </div>
@@ -170,6 +170,7 @@ export default function StackDock({
                     type="button"
                     variant="secondary"
                     outline
+                    className="max-sm:min-h-11"
                     onClick={() => {
                       // This button goes with the change; the keyboard stays in the dock, on "Change total".
                       onBackToList();
@@ -179,13 +180,13 @@ export default function StackDock({
                     {`Back to ${formatDollars(listCents)}`}
                   </NeonButton>
                 )}
-                <NeonButton ref={changeRef} type="button" variant="secondary" outline onClick={open}>
+                <NeonButton ref={changeRef} type="button" variant="secondary" outline onClick={open} className="max-sm:min-h-11">
                   Change total
                 </NeonButton>
               </div>
             </div>
             <div className="grid grid-cols-1 gap-3 min-[26rem]:grid-cols-2">
-              <NeonButton ref={scanRef} type="button" variant="secondary" size="3" onClick={onScan}>
+              <NeonButton ref={scanRef} type="button" variant="secondary" size="3" onClick={onScan} className="max-sm:min-h-11">
                 Scan a card
               </NeonButton>
               <NeonButton
@@ -193,6 +194,7 @@ export default function StackDock({
                 type="button"
                 size="3"
                 aria-disabled={payHeld || undefined}
+                className="max-sm:min-h-11"
                 onClick={() => {
                   if (!payHeld) onPay();
                 }}

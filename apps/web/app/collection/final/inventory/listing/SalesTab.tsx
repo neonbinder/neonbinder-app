@@ -50,7 +50,10 @@ const SEEK_PAGES = 10;
 const noEbaySetup = (): EbaySetupView | undefined => undefined;
 
 /** A store that can't say how many copies of a waiting sale are gone shows no count. */
-const noInPersonGone = (): ReadonlyMap<string, { gone: number; copies: number }> | undefined => undefined;
+const noInPersonGone = (_when: {
+  waitingKey: string;
+  confirmOpens: number;
+}): ReadonlyMap<string, { gone: number; copies: number }> | undefined => undefined;
 
 /** "BuySportsCards", "BuySportsCards or eBay". */
 function either(platforms: ListingPlatform[]): string {
@@ -110,7 +113,19 @@ function Sales({ listing }: { listing: ListingExtension }) {
   const settings = listing.useSettings();
   const useEbaySetup = listing.useEbaySetup ?? noEbaySetup;
   const sandbox = useEbaySetup()?.sandbox ?? false;
-  const goneBy = (listing.useInPersonGone ?? noInPersonGone)();
+  // The sales waiting for the seller: the already-sold counts are read for these, on demand, not subscribed.
+  const waitingKey = useMemo(
+    () =>
+      (page.sales ?? [])
+        .filter((sale) => sale.inPerson?.pending)
+        .map((sale) => sale.id)
+        .sort()
+        .join(","),
+    [page.sales],
+  );
+  // Counts the Confirm dialogs raised: each one reads the counts afresh.
+  const [confirmOpens, setConfirmOpens] = useState(0);
+  const goneBy = (listing.useInPersonGone ?? noInPersonGone)({ waitingKey, confirmOpens });
   const listHeadingId = useId();
   // The platforms in play: connected ones, and any a sale came from.
   const platforms = useMemo(() => {
@@ -208,6 +223,7 @@ function Sales({ listing }: { listing: ListingExtension }) {
   }, [asking]);
   const ask = (kind: "confirm" | "cancel", sale: Sale) => {
     opener.current = document.activeElement as HTMLElement | null;
+    if (kind === "confirm") setConfirmOpens((n) => n + 1);
     setAsking({ kind, sale });
   };
   const dismiss = () => {
@@ -510,7 +526,7 @@ function Order({
             <p className="basis-full text-sm text-neon-yellow-text">{inPersonGoneLine(gone.gone, gone.copies)}</p>
           )}
           {inPerson?.pending && (onConfirm || onCancel) && (
-            <div className="flex basis-full flex-wrap gap-2">
+            <div className="flex basis-full flex-wrap gap-4">
               {onConfirm && (
                 <NeonButton
                   type="button"

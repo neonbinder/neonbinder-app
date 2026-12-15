@@ -57,7 +57,7 @@ export default function SalePage() {
     return (
       <ForceDark>
         <div data-theme="dark" className="min-h-screen flex items-center justify-center bg-surface">
-          <div className="w-8 h-8 rounded-full border-2 border-ink border-t-transparent animate-spin" />
+          <div className="w-8 h-8 rounded-full border-2 border-ink border-t-transparent animate-spin motion-reduce:animate-none" />
         </div>
       </ForceDark>
     );

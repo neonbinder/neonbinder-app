@@ -2,6 +2,7 @@ import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Input } from "@/components/primitives/Input";
+import NeonButton from "@/components/modules/NeonButton";
 
 /**
  * Settings → Price stickers — NEO-831. The least a card's live price may be for
@@ -13,7 +14,9 @@ import { Input } from "@/components/primitives/Input";
  * users profile that is "minimum price to print a QR" and default it to 90¢".
  *
  * A dollars field: type an amount, Enter saves, Escape puts the saved one back.
- * Nothing saves on blur. A negative or non-amount draft is refused here and
+ * A "Save minimum" button shows while the draft differs from what is saved: the
+ * iPhone decimal pad has no Return, so Enter alone can't save there. Nothing
+ * saves on blur. A negative or non-amount draft is refused here and
  * again by the server. A single print from a card's own panel ignores it.
  */
 
@@ -22,6 +25,7 @@ export const MIN_PRINT_PRICE_NEGATIVE = "The minimum can't be negative.";
 export const MIN_PRINT_PRICE_NOT_AMOUNT = "Enter an amount in dollars, like 0.90.";
 export const MIN_PRINT_PRICE_SAVED = "Saved.";
 export const MIN_PRINT_PRICE_NOT_SAVED = "That didn't save, so your old minimum is back. Give it another try.";
+export const MIN_PRINT_PRICE_SAVE = "Save minimum";
 export const MIN_PRINT_PRICE_HINT = "Enter saves. Escape puts it back.";
 
 const AMOUNT = /^\$?(\d+(\.\d{1,2})?|\.\d{1,2})$/;
@@ -44,13 +48,14 @@ export default function MinimumPrintPriceSection() {
   const [refusal, setRefusal] = useState<string | null>(null);
   const [state, setState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
   const savingNow = useRef(false);
+  const fieldRef = useRef<HTMLInputElement>(null);
   const headingId = useId();
 
   const ready = saved !== undefined && saved !== null;
   const shown = draft ?? (ready ? asDollars(saved) : "");
   const dirty = draft !== null && ready && draft.trim() !== asDollars(saved);
 
-  const commit = async () => {
+  const commit = async (fromButton = false) => {
     if (draft === null || !ready || savingNow.current) return;
     const checked = centsFromDollars(draft);
     if (!checked.ok) {
@@ -60,6 +65,7 @@ export default function MinimumPrintPriceSection() {
     if (checked.cents === saved) {
       setDraft(null);
       setRefusal(null);
+      if (fromButton) fieldRef.current?.focus();
       return;
     }
     savingNow.current = true;
@@ -74,6 +80,8 @@ export default function MinimumPrintPriceSection() {
       setState("failed");
     } finally {
       savingNow.current = false;
+      // The button leaves once the draft is saved; focus goes back to the field, never to the page.
+      if (fromButton) fieldRef.current?.focus();
     }
   };
 
@@ -109,6 +117,7 @@ export default function MinimumPrintPriceSection() {
           <p className="text-sm text-ink-3">Loading your minimum…</p>
         ) : (
           <Input
+            ref={fieldRef}
             label={MIN_PRINT_PRICE_LABEL}
             inputMode="decimal"
             autoComplete="off"
@@ -126,6 +135,17 @@ export default function MinimumPrintPriceSection() {
           />
         )}
       </div>
+
+      {(dirty || state === "saving") && (
+        <NeonButton
+          type="button"
+          aria-disabled={state === "saving" || undefined}
+          onClick={() => void commit(true)}
+          className="max-sm:min-h-11"
+        >
+          {MIN_PRINT_PRICE_SAVE}
+        </NeonButton>
+      )}
 
       <p
         key={state === "failed" ? "failed" : "ok"}

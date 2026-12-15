@@ -71,3 +71,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Row results that delete the row](row-results-that-delete-the-row-live-above-the-list.md) — status line above the list, focus it, aria-live not a second role=status
 - [URL params consumed once, then stripped](reference_url_params_consumed_once_then_stripped.md) — ref guard reset when params vanish; one effect for all params; mock useQuery with stable refs
 - [Clearing state that keys an async answer](reference_clearing_state_that_keys_an_async_answer.md) — copy the key onto the receipt before clearing; clear only on success; ls before writing a test file
+- [Heavy subscribed answer -> on-demand hook](reference_heavy_subscribed_answer_becomes_an_on_demand_hook.md) — store hook takes key + open-counter triggers; Checkbox row phone height; size=3 is 40px

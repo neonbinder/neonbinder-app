@@ -1286,6 +1286,7 @@ export function CopyList({
                     copies={[{ copyId: copy.id, quantity: copy.quantity, caption: stickerCaption }]}
                     label={copy.quantity === 1 ? "Print price sticker" : "Print price stickers"}
                     nameFor={`${name}, ${names[i]}`}
+                    className={`${QUIET_BUTTON} inline-flex items-center gap-1`}
                   />
                 )}
                 {canShift && shiftHomes(copy, shelf, "move").length > 0 && (
