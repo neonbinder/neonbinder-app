@@ -34,6 +34,7 @@ import { BeforeSaveProvider, createBeforeSaveRegistry } from "./before-save";
 import { InlineStackProvider, useCloseTopInlinePart, useInlineStackOpen } from "./inline-stack";
 import type { VariantKind } from "../../../app/collection/final/data/types";
 import TidyCardFace from "./TidyCardFace";
+import { TIDY_FOCUS_ATTR } from "./focus-target";
 import type { TidyTileProps } from "./tile-types";
 import AutographTile from "./tiles/AutographTile";
 import PrintRunTile from "./tiles/PrintRunTile";
@@ -137,6 +138,14 @@ import {
 
 const FOCUSABLE =
   'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), a[href], select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
+/** NEO-842: where focus lands in the pink tile (the marks are in `focus-target`). */
+function firstFocusTarget(tile: HTMLElement): HTMLElement | null {
+  const marked = tile.querySelector<HTMLElement>(`[${TIDY_FOCUS_ATTR}="first"]`);
+  if (marked) return marked;
+  const all = Array.from(tile.querySelectorAll<HTMLElement>(FOCUSABLE));
+  return all.find((el) => !el.closest(`[${TIDY_FOCUS_ATTR}="last"]`)) ?? all[0] ?? null;
+}
 
 /** The footer's words. Jason-approved; do not re-word. */
 export const TIDY_BACK_LABEL = "Back";
@@ -1016,7 +1025,7 @@ function WalkDialog({
       return;
     }
     const pink = panel.querySelector<HTMLElement>('[data-tidy-level="fix"]');
-    const first = pink?.querySelector<HTMLElement>(FOCUSABLE);
+    const first = pink ? firstFocusTarget(pink) : null;
     // A combobox opens its list on focus; code handing focus over never opens it.
     if (first) {
       focusOwed.current = false;

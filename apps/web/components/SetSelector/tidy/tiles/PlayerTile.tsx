@@ -11,6 +11,7 @@ import EntityLinkSearch from "../../EntityLinkSearch";
 import { linkedNameNote } from "../../edit-names-note";
 import { ALREADY_A_PLAYER_MESSAGE } from "../../player-picker-labels";
 import { useAnswered } from "../answered";
+import { TIDY_FOCUS_ATTR } from "../focus-target";
 import { useInlinePart } from "../inline-stack";
 import EditLine from "../parts/EditLine";
 import PlayerNameRow, {
@@ -92,7 +93,11 @@ function CardNamesEdit({ row }: { row: TidyRow }) {
   };
 
   return (
-    <div ref={scopeRef} className="flex flex-wrap items-start gap-x-2 gap-y-1">
+    <div
+      ref={scopeRef}
+      {...{ [TIDY_FOCUS_ATTR]: "last" }}
+      className="flex flex-wrap items-start gap-x-2 gap-y-1"
+    >
       {!open && playerNames ? (
         <p className="min-w-0 text-sm font-medium text-ink wrap-anywhere">{playerNames}</p>
       ) : null}

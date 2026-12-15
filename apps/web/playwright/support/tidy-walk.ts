@@ -13,8 +13,10 @@
  *     named by its heading (`tidyTile`): "Sources disagree", "Player", "Card
  *     name", "Career", "Team", "Autograph", "Listing title", "More about this
  *     card";
- *   - focus, on every card shown and after a tile answer: the first control of
- *     the first pink tile, else "Save & next (Enter)";
+ *   - focus, on every card shown and after a tile answer: the first pink tile's
+ *     filled button when it has one (the Player tile's "Add as new player" or
+ *     "Link to X", NEO-842, never its "Edit names" pencil), else the first
+ *     control of that tile; with nothing pink, "Save & next (Enter)";
  *   - a tile's level is in its accessible DESCRIPTION, not its colour: "To fix"
  *     (pink, holds Save & next), "To check" (blue), "Waiting" (a skeleton), none
  *     (plain);

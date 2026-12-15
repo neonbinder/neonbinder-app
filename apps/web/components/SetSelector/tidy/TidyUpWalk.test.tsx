@@ -93,7 +93,7 @@ vi.mock("./tiles/SourcesDisagreeTile", () => ({ default: () => <div data-testid=
 let playerLevel: "fix" | "plain" = "plain";
 // What the pink tile's first control is, and when it arrives: `late` mounts it
 // after the card is shown (a tile whose controls wait for the card's context).
-let playerControl: "button" | "combobox" | "edit" | "gone" = "button";
+let playerControl: "button" | "combobox" | "edit" | "gone" | "marked" | "unmarked-first" | "pencil-only" = "button";
 // NEO-706: what the "edit" stub's inline text edit saves with, and what it announces.
 const saveNames = vi.fn(async (_text: string): Promise<void> => {});
 let playerControlLate = false;
@@ -114,6 +114,8 @@ vi.mock("./tiles/PlayerTile", async () => {
     const [open, setOpen] = useState(false);
     const editRef = useRef<{ cancel: () => void; focusField: () => void } | null>(null);
     const answered = useAnswered();
+    // NEO-842: the lead button the tile marks, and the one that replaces it.
+    const [suggested, setSuggested] = useState(false);
     useInlinePart(open, () => editRef.current?.cancel());
     useEffect(() => {
       if (ready) return;
@@ -124,6 +126,25 @@ vi.mock("./tiles/PlayerTile", async () => {
     }, [ready]);
     return (
       <section data-testid="tile-player" data-tidy-level={playerLevel}>
+        {/* NEO-842: the real tile's shape: a marked pencil region first, then the controls. */}
+        {ready && (playerControl === "marked" || playerControl === "unmarked-first" || playerControl === "pencil-only") && (
+          <>
+            <div data-tidy-focus="last">
+              <button type="button">Edit names stub</button>
+            </div>
+            {playerControl !== "pencil-only" && <button type="button">Unmarked control</button>}
+            {playerControl === "marked" &&
+              (suggested ? (
+                <button type="button" data-tidy-focus="first">
+                  Suggested lead
+                </button>
+              ) : (
+                <button type="button" data-tidy-focus="first" onClick={() => setSuggested(true)}>
+                  Marked lead
+                </button>
+              ))}
+          </>
+        )}
         {ready && playerControl === "edit" && (
           <InlineTextEdit
             ref={editRef}
@@ -138,6 +159,9 @@ vi.mock("./tiles/PlayerTile", async () => {
         {ready &&
           playerControl !== "gone" &&
           playerControl !== "edit" &&
+          playerControl !== "marked" &&
+          playerControl !== "unmarked-first" &&
+          playerControl !== "pencil-only" &&
           (playerControl === "combobox" ? (
             createElement("input", {
               role: "combobox",
@@ -1013,6 +1037,55 @@ describe("focus", () => {
     await screen.findByRole("button", { name: "Player control" });
     await nextFrame();
     expect(document.activeElement).toBe(button("Back"));
+  });
+
+  it("NEO-842: lands on the control the tile marks, not an earlier unmarked one", async () => {
+    playerLevel = "fix";
+    playerControl = "marked";
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-team");
+    await nextFrame();
+    expect(document.activeElement).toBe(button("Marked lead"));
+  });
+
+  it("NEO-842: with no marked control, skips the marked pencil region and lands on the first other control", async () => {
+    playerLevel = "fix";
+    playerControl = "unmarked-first";
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-team");
+    await nextFrame();
+    expect(document.activeElement).toBe(button("Unmarked control"));
+  });
+
+  it("NEO-842: the pencil takes focus as a last resort, when it is the tile's only control", async () => {
+    playerLevel = "fix";
+    playerControl = "pencil-only";
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-team");
+    await nextFrame();
+    expect(document.activeElement).toBe(button("Edit names stub"));
+  });
+
+  it("NEO-842: a tile with no marks keeps landing on its first control", async () => {
+    playerLevel = "fix";
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-team");
+    await nextFrame();
+    expect(document.activeElement).toBe(playerControlButton());
+  });
+
+  it("NEO-842: when the marked control unmounts, the repair lands on the new marked control by the same rule", async () => {
+    playerLevel = "fix";
+    playerControl = "marked";
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-team");
+    await nextFrame();
+    const lead = button("Marked lead");
+    expect(document.activeElement).toBe(lead);
+    fireEvent.click(lead);
+    expect(screen.queryByRole("button", { name: "Marked lead" })).toBeNull();
+    await nextFrame();
+    await waitFor(() => expect(document.activeElement).toBe(button("Suggested lead")));
   });
 
   it("hands focus to a combobox without opening its list", async () => {

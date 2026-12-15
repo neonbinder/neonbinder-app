@@ -23,6 +23,7 @@ import EditLine from "./EditLine";
 import { preselectReasonLine, stintYears } from "./copy";
 import NameApplyToAll from "./NameApplyToAll";
 import { printedOnOf, printedOnText } from "./printed-on";
+import { TIDY_FOCUS_ATTR } from "../focus-target";
 import type { TidyWrite } from "./tidy-write";
 import { useReopenedFocus } from "./use-reopened-focus";
 import { useSportValue } from "./use-sport-value";
@@ -542,6 +543,8 @@ function UnansweredPlayerName({
   /** The filled green button, or a blue outline. */
   const tone = (filled: boolean) =>
     filled ? ({} as const) : ({ variant: "secondary", outline: true } as const);
+  /** NEO-842: the walk lands focus on the tile's filled button (`placeFocus`). */
+  const leadMark = (filled: boolean) => (filled ? ({ [TIDY_FOCUS_ATTR]: "first" } as const) : {});
 
   return (
     <div ref={wrapRef} role="group" aria-label={`Player ${name.printed}`} className="grid gap-2">
@@ -657,6 +660,7 @@ function UnansweredPlayerName({
             <NeonButton
               size="1"
               {...tone(leadAction === "preselect")}
+              {...leadMark(leadAction === "preselect")}
               className={WRAP_LABEL_CLASS}
               aria-label={`Link to ${preselect.name} (${preselect.sportValue})${suffix}`}
               aria-describedby={reasonId}
@@ -670,6 +674,7 @@ function UnansweredPlayerName({
             <NeonButton
               size="1"
               {...tone(leadAction === "exact")}
+              {...leadMark(leadAction === "exact")}
               className={WRAP_LABEL_CLASS}
               aria-label={`Link to ${exactSingle.name}${suffix}`}
               aria-disabled={disabled}
@@ -697,6 +702,7 @@ function UnansweredPlayerName({
             <NeonButton
               size="1"
               {...tone(leadAction === "create")}
+              {...leadMark(leadAction === "create")}
               className={WRAP_LABEL_CLASS}
               aria-label={`${fragmentStep ? ONE_NAME_PLAYER_LABEL : "Add as new player"}${suffix}`}
               aria-disabled={disabled || checking ? true : undefined}

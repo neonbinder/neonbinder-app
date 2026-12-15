@@ -1143,6 +1143,90 @@ describe("PlayerTile: one filled button per tile, and long labels wrap (NEO-645 
     expect(filledNames()).toEqual(["Add as new player Juan Soto"]);
   });
 
+  // NEO-842: the walk lands focus on the control carrying `data-tidy-focus="first"`.
+  const marked = () =>
+    Array.from(document.querySelectorAll<HTMLElement>('[data-tidy-focus="first"]')).map(
+      (b) => b.getAttribute("aria-label") ?? b.textContent,
+    );
+  const exactSame = (id: string, birthYear: number) => ({
+    _id: id,
+    name: "Jackson Merrill",
+    confidence: "exact" as const,
+    birthYear,
+  });
+
+  it("NEO-842: creating marks Add as new player, and only that", () => {
+    queryResults["players.nearMatches"] = [];
+    renderTile();
+    expect(marked()).toEqual(["Add as new player"]);
+  });
+
+  it("NEO-842: the one-name label is the marked button on the fragment step", () => {
+    queryResults["players.nearMatches"] = [];
+    queryResults["players.nameFragmentCheck"] = {
+      isFragment: true,
+      matches: [{ _id: "player-3", name: "Jackson Merrill Sr.", birthYear: 1970 }],
+    };
+    renderTile();
+    expect(marked()).toEqual(["Add as a one-name player"]);
+  });
+
+  it("NEO-842: a suggested link is the marked button, not Add as new player anyway", () => {
+    queryResults["players.nearMatches"] = [];
+    renderOne(morales(setHistory));
+    expect(marked()).toEqual(["Link to Kendry Morales (Football)"]);
+  });
+
+  it("NEO-842: an exact link is the marked button, not Add as new player anyway", () => {
+    queryResults["players.nearMatches"] = [exact];
+    renderOne(morales());
+    expect(marked()).toEqual(["Link to Kendry Morales"]);
+  });
+
+  it("NEO-842: the mark follows the filled button: a card of two names marks the first row only", () => {
+    queryResults["players.nearMatches"] = [];
+    renderTile({
+      ctx: context({ names: [holiday("Jackson Merrill", 0), holiday("Juan Soto", 1)] }),
+    });
+    expect(marked()).toEqual(["Add as new player Jackson Merrill"]);
+    expect(filledNames()).toEqual(marked());
+  });
+
+  it("NEO-842: an answered first name hands the mark to the next row", () => {
+    queryResults["players.nearMatches"] = [];
+    renderTile({
+      ctx: context({
+        names: [
+          printedName({ row: nameRow({ answer: { kind: "linkPlayer", playerId: "player-1" } }) }),
+          holiday("Juan Soto", 1),
+        ],
+      }),
+    });
+    expect(marked()).toEqual(["Add as new player Juan Soto"]);
+  });
+
+  it("NEO-842: the same-name step ('Which … is this?') marks nothing", () => {
+    queryResults["players.nearMatches"] = [exactSame("player-1", 1970), exactSame("player-2", 2003)];
+    renderTile();
+    expect(screen.getByText("Which Jackson Merrill is this?")).toBeTruthy();
+    expect(marked()).toEqual([]);
+  });
+
+  it("NEO-842: the open link search marks nothing", async () => {
+    queryResults["players.nearMatches"] = [];
+    renderTile();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Link to existing…" })));
+    expect(marked()).toEqual([]);
+  });
+
+  it("NEO-842: the Edit names pencil sits in a region the walk skips, and carries no first mark", () => {
+    queryResults["players.nearMatches"] = [];
+    renderTile();
+    const pencil = screen.getByRole("button", { name: "Edit names" });
+    expect(pencil.closest('[data-tidy-focus="last"]')).not.toBeNull();
+    expect(pencil.hasAttribute("data-tidy-focus")).toBe(false);
+  });
+
   it("the buttons whose labels are a name or a long sentence wrap inside the button", () => {
     queryResults["players.nearMatches"] = [];
     renderOne(morales(setHistory));
