@@ -476,12 +476,12 @@ export default function QuantityRow({
         >
           <div className="flex min-w-0 items-center gap-3">
             <div className="min-w-0 flex-1">
-              <div className={`min-w-0 truncate text-sm font-medium ${owned ? "text-ink" : "text-ink-3"}`}>
+              <div className={`min-w-0 break-words sm:truncate text-sm font-medium ${owned ? "text-ink" : "text-ink-3"}`}>
                 <span className="font-mono font-normal text-ink-3 sm:hidden">#{card.cardNumber} </span>
                 {cardSubject(card) || "Player unknown"}
               </div>
               <div className="flex min-h-[1rem] min-w-0 items-center gap-1.5 text-xs text-ink-3">
-                <span className="min-w-0 truncate">
+                <span className="min-w-0 break-words sm:truncate">
                   {team && (
                     <span
                       style={{ color: teamTextColor(team, panel) }}
