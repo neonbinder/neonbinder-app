@@ -322,3 +322,4 @@
 - [Price sticker batch specs](patterns_price_sticker_batch_specs.md) — NEO-831 over-20 caption fixture, priced copies leave the count, wait for Sticker caption, two print buttons
 - [Sticky dock, payment tabs, no camera](patterns_sticky_dock_focus_centres_and_payment_tabs.md) — focus() centres (plant static, not padding); route the pay tab; camera-less context; one-read negatives
 - [Settings refusal, batch minimum](patterns_settings_field_refusal_and_batch_minimum.md) — NEO-831: refusal by description; goto+goBack loses local chips; one reason per card
+- [Stage an intake run by hand](patterns_stage_an_intake_run_by_hand.md) — box run for a manual check: real upload URL + confirm + fake recordImageOutcome; 30 min idle limit
