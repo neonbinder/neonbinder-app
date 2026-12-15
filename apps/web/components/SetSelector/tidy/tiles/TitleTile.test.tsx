@@ -1131,4 +1131,66 @@ describe("TitleTile set name over 80: pink tail, meter, held save (NEO-839)", ()
     expect(box().tagName).toBe("TEXTAREA");
     expect(box().readOnly).toBe(false);
   });
+
+  it("opens with the caret at the end of the name, not the start", async () => {
+    renderTile(cardOf("c1"));
+    open();
+    await act(async () => {
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+    });
+    expect(document.activeElement).toBe(box());
+    expect(box().selectionStart).toBe(WHOLE.length);
+    expect(box().selectionEnd).toBe(WHOLE.length);
+  });
+
+  it("an 81-character name marks exactly one character, reads 81/80 and 1 over, and holds the save", async () => {
+    const leaf = [cardOf("c1"), cardOf("c2")];
+    renderTile(leaf[0], none, leaf);
+    open();
+    type("a".repeat(81));
+    expect(panelMark()).toBe("a");
+    expect(panelMirror().getAttribute("data-head")).toBe("a".repeat(80));
+    expect(screen.getByText("81/80")).toBeTruthy();
+    expect(screen.getByText("1 over")).toBeTruthy();
+    expect(applyButton(2).getAttribute("aria-disabled")).toBe("true");
+    await pressEnter();
+    expect(mockApplySetName).not.toHaveBeenCalled();
+  });
+
+  it("the held button is described by the alert only while over", () => {
+    const leaf = [cardOf("c1"), cardOf("c2")];
+    renderTile(leaf[0], none, leaf);
+    open();
+    const alertId = box().getAttribute("aria-describedby");
+    expect(alertId).toBeTruthy();
+    expect(applyButton(2).getAttribute("aria-describedby")).toBe(alertId);
+    expect(document.getElementById(alertId!)?.getAttribute("role")).toBe("alert");
+    type("TC Update");
+    expect(applyButton(2).getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("while a save is pending the box is read-only and aria-disabled, and both clear after", async () => {
+    let finish: (v: { scheduled: boolean }) => void = () => {};
+    mockApplySetName.mockImplementationOnce(
+      () => new Promise((resolve) => { finish = resolve; }),
+    );
+    renderTile(cardOf("c1"));
+    open();
+    type("TC Update");
+    expect(box().readOnly).toBe(false);
+    expect(box().getAttribute("aria-disabled")).toBeNull();
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    expect(box().readOnly).toBe(true);
+    expect(box().getAttribute("aria-disabled")).toBe("true");
+    await act(async () => {
+      finish({ scheduled: false });
+    });
+    // Saved: the panel closes; reopened, the box is editable again.
+    expect(screen.queryByLabelText("Set name in titles")).toBeNull();
+    open();
+    expect(box().readOnly).toBe(false);
+    expect(box().getAttribute("aria-disabled")).toBeNull();
+  });
 });

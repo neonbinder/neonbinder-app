@@ -214,6 +214,7 @@ export function ApplyToAllButton({
   onApply,
   cardIds,
   held = false,
+  describedBy,
 }: {
   count: number;
   label: string;
@@ -223,6 +224,11 @@ export function ApplyToAllButton({
    * (`aria-disabled`), like a busy button, and never applies.
    */
   held?: boolean;
+  /**
+   * The id of the element that says why the button is held (the over-cap
+   * alert). Read as the button's description only while it is held.
+   */
+  describedBy?: string;
   /**
    * NEO-694: the cards this apply may resolve. The walk's next-card pick holds off
    * them until their live row changes (or the settle grace passes), so Save & next
@@ -293,7 +299,14 @@ export function ApplyToAllButton({
           type="button"
           onClick={() => void apply()}
           aria-disabled={busy || held || count < 1 || undefined}
-          className={DASHED_APPLY_CLASS}
+          aria-describedby={held && !busy ? describedBy : undefined}
+          // Held for a reason (not working): not-allowed, never the busy
+          // cursor. `!` so it beats DASHED_APPLY_CLASS's aria-disabled:cursor-wait.
+          className={
+            held && !busy
+              ? `${DASHED_APPLY_CLASS} aria-disabled:cursor-not-allowed!`
+              : DASHED_APPLY_CLASS
+          }
         >
           {count >= 1 ? label : (pressedLabel ?? label)}
         </button>

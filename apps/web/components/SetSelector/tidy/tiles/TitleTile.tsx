@@ -218,8 +218,8 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
     return assessListingTitle({ ...previewData.inputs, setShortName: box || undefined }).title;
   }, [shortening, previewData, setNameDraft]);
 
-  // The server measures the trimmed name, so the meter, the pink and the hold
-  // all read it (NEO-839); the box itself shows what was typed.
+  // The server measures the trimmed name, so the meter and the hold read it
+  // (NEO-839). The pink reads the raw text, as the box shows what was typed.
   const setNameLength = setNameDraft.trim().length;
   const setNameOver = titleLengthState(setNameLength, MAX_LISTING_SHORT_NAME_LENGTH).over;
 
@@ -506,7 +506,14 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
             setSetNameDraft(current || setName);
             setSetNameSaved(null);
             setShortening(true);
-            requestAnimationFrame(() => setNameRef.current?.focus());
+            // The caret goes to the end of the name, as a field the operator
+            // would keep typing in (an input did this; a textarea starts at 0).
+            requestAnimationFrame(() => {
+              const field = setNameRef.current;
+              if (!field) return;
+              field.focus();
+              field.setSelectionRange(field.value.length, field.value.length);
+            });
           }}
         >
           Shorten the set name for every card
@@ -531,7 +538,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
           </div>
           <OverflowTextarea
             ref={setNameRef}
-            rows={1}
+            rows={2}
             value={setNameDraft}
             limit={MAX_LISTING_SHORT_NAME_LENGTH}
             onChange={(e) => setSetNameDraft(oneLine(e.target.value))}
@@ -578,6 +585,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
               label={`Save and apply to all ${plural(leafCards.length, "card", "cards")}`}
               onApply={applySetName}
               held={setNameOver}
+              describedBy={setNameOver ? setNameAlertId : undefined}
             />
             <NeonButton
               variant="negative"

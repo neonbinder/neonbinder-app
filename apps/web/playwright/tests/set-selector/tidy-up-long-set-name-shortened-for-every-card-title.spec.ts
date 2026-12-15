@@ -10,7 +10,7 @@
 // ready to edit.", the box invalid, Save title and Save & next held).
 // "Shorten the set name for every card" opens "Set name in titles" inline; the
 // title box shows THIS card's title with the new set name as it is typed (it
-// moves with each name), and "Save and apply to all 2 cards" saves the name:
+// moves with each name), and "Save and apply to all 3 cards" saves the name:
 // the open card is retitled at once ("Set name saved. The other cards' titles
 // are updating.") and the other card on a schedule, so when the walk reaches
 // it, its tile is no longer pink and shows the short name without opening for
@@ -35,6 +35,12 @@
 // #904's "listing title was cut short" mark and the pill reads "1 needs you".
 // The browser's Back/Forward step through the walk's address, and the drawer
 // reads the second card's stored title back.
+//
+// NEO-839: "Set name in titles" opens on the whole description the titles use
+// (year, brand, the 100-character set name and the insert), never cut at 80:
+// exactly the characters past 80 are on pink, the meter says how far over, an
+// alert says to shorten it, and the save is held, from the button and from
+// Enter. The first name that fits clears all of it, and the save goes through.
 //
 // NEO-665, a team is named in a title only by its exact words: the parallel's
 // card #903 carries a team whose one word is the parallel's name plus a plural
@@ -82,6 +88,7 @@
 // sub-variants spec makes.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { addCardViaForm, cardAttentionMark, createTeamInCardForm, editCardButton, escapeRe } from "../../support/cards";
+import { expectOverLimitTail, overLimitTail } from "../../support/theme";
 import type { Locator, Page } from "@playwright/test";
 import {
   addCustomEntry,
@@ -273,7 +280,46 @@ test(
     const setNameBox = titleTile.getByRole("textbox", { name: "Set name in titles", exact: true });
     await expect(setNameBox).toBeFocused();
     await expect(titleTile.getByText(`Was “${SET}”`, { exact: true })).toBeVisible();
+
+    // ── NEO-839: it opens on the whole description, over 80, and says so; the save is held ──
+    const wholeName = `${year} Topps ${SET} ${HOST}`;
+    const over = wholeName.length - 80;
+    const overTail = wholeName.slice(80);
+    const applyToAll = titleTile.getByRole("button", { name: "Save and apply to all 3 cards", exact: true });
+    const setNameAlert = titleTile.getByRole("alert").filter({ hasText: /^Set name is / });
+    const setNameSaved = titleTile.getByRole("status").filter({ hasText: /^Set name saved\./ });
+    const expectHeldOver80 = async () => {
+      await expect(setNameBox).toHaveValue(wholeName);
+      await expect(setNameBox).toHaveAttribute("aria-invalid", "true");
+      await expect(setNameAlert).toHaveText(
+        `Set name is ${wholeName.length} characters, ${over} over the 80-character limit. Shorten it before saving.`,
+      );
+      await expect(applyToAll).toBeDisabled();
+      await expect(setNameSaved).toHaveCount(0);
+    };
+    await expectHeldOver80();
+    await expect(titleTile.getByText(`${wholeName.length}/80`, { exact: true })).toBeVisible();
+    await expect(titleTile.getByText(`${over} over`, { exact: true })).toBeVisible();
+    // Only the characters past 80 are on pink (the card's own title box, still over, has a longer tail of its own).
+    await expectOverLimitTail(titleTile, setNameBox, setNameAlert, overTail);
+    // Enter in the box, then the button itself pressed by keyboard (it is aria-disabled, so it takes focus): neither saves.
+    await setNameBox.press("Enter");
+    await expect(setNameBox).toBeFocused();
+    await applyToAll.focus();
+    await page.keyboard.press("Enter");
+    await expectAccessible(page, { within: walk, label: "Tidy Up walk, the set name over 80 and its save held" });
+    await expectHeldOver80();
+    // Laid out inside the tile, the 100-character word wrapped: the pink tail and how far over are in view, never clipped.
+    await expectInside(page, setNameBox, titleTile, "the set name box over 80");
+    await expectInside(page, titleTile.getByText(`${over} over`, { exact: true }), titleTile, "the set name's meter");
+
+    // A name that fits clears it: no pink, no alert, the meter back under 80, the save offered.
     await setNameBox.fill(FIRST_TRY);
+    await expect(titleTile.getByText(`${FIRST_TRY.length}/80`, { exact: true })).toBeVisible();
+    await expect(setNameBox).not.toHaveAttribute("aria-invalid", "true");
+    await expect(setNameAlert).toHaveCount(0);
+    await expect(overLimitTail(titleTile, overTail)).toHaveCount(0);
+    await expect(applyToAll).toBeEnabled();
     await expect(box901).toHaveValue(titleWith(FIRST_TRY, "901"));
     await expect(box901).not.toHaveValue(longSet);
     // A name that fits lets the title fit: the box is no longer invalid and the meter follows it.
@@ -288,8 +334,8 @@ test(
     await expect(box901).not.toHaveValue(new RegExp(escapeRe(FIRST_TRY)));
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, the set name being shortened" });
 
-    // ── "Save and apply to all 2 cards": this card at once, the other on a schedule ──
-    await titleTile.getByRole("button", { name: "Save and apply to all 3 cards", exact: true }).click();
+    // ── "Save and apply to all 3 cards": this card at once, the other on a schedule ──
+    await applyToAll.click();
     await expect(
       titleTile.getByRole("status").filter({ hasText: "Set name saved. The other cards' titles are updating." }),
     ).toBeVisible();
@@ -318,7 +364,7 @@ test(
     await shorten.click();
     await expect(setNameBox).toBeFocused();
     await setNameBox.fill(SHORT2);
-    await titleTile.getByRole("button", { name: "Save and apply to all 3 cards", exact: true }).click();
+    await applyToAll.click();
     await expect(
       titleTile.getByRole("status").filter({ hasText: "Set name saved. The other cards' titles are updating." }),
     ).toBeVisible();
