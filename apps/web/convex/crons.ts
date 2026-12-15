@@ -230,6 +230,23 @@ crons.daily(
 );
 
 /**
+ * NEO-827 — the nightly NPB roster sync (npb.jp, the league's own site): each of
+ * the twelve clubs' active roster (the roster page's season added to each
+ * player's stint on his club's NB team, a continuing stint extended, a player NB
+ * lacks created and linked by his npb.jp id) with every disagreement left as an
+ * "NPB:" suggestion in Player Management. Daily at 09:37 UTC. Its own lease, its
+ * own safety stop and its own flag: a no-op unless `NPB_SYNC_ENABLED` is "true"
+ * (the entry returns before any fetch, read or write). See `npbSync.ts` and
+ * `docs/operations/neo-827-npb-nightly.md`.
+ */
+crons.daily(
+  "sync npb rosters",
+  { hourUTC: 9, minuteUTC: 37 },
+  internal.npbSync.nightly,
+  {},
+);
+
+/**
  * NEO-780 — the nightly BuySportsCards new-set check: for this year, Sync
  * Years (only when the year is missing), Sync Sets and Sync Variant Types
  * through the Set Builder's own sync, as the configured owner, BSC only.

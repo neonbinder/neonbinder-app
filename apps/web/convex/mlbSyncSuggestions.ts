@@ -317,6 +317,23 @@ async function findSourceSportId(
     case "nflverse":
     case "cfbd":
       return await findFootballSportId(ctx);
+    // NEO-827: npb.jp's people play baseball.
+    case "npb":
+      return await findBaseballSportId(ctx);
+  }
+}
+
+/** `findSourceSportId` for a write that needs the row: the source's sport, or a refusal when the deployment has none. */
+async function sourceSportId(
+  ctx: QueryCtx | MutationCtx,
+  syncSource: SyncSource,
+): Promise<Id<"selectorOptions">> {
+  switch (syncSource) {
+    case "nflverse":
+    case "cfbd":
+      return await footballSportId(ctx);
+    case "npb":
+      return await baseballSportId(ctx);
   }
 }
 
@@ -893,8 +910,8 @@ export const sweepResolved = internalMutation({
     /**
      * NEO-771 (S5): whose rows this sweep judges. Absent = MLB's (the MLB
      * nightly, as before); "nflverse" = the football nightly's; "cfbd" = the
-     * college nightly's (NEO-772). Each sync sweeps only its own rows, under
-     * its own flag.
+     * college nightly's (NEO-772); "npb" = the npb.jp nightly's (NEO-827).
+     * Each sync sweeps only its own rows, under its own flag.
      */
     syncSource: v.optional(syncSourceValidator),
   },
@@ -913,6 +930,9 @@ export const sweepResolved = internalMutation({
     }
     if (args.syncSource === "cfbd" && process.env.COLLEGE_SYNC_ENABLED !== "true") {
       throw new ConvexError("The college football sync is off (COLLEGE_SYNC_ENABLED is not true).");
+    }
+    if (args.syncSource === "npb" && process.env.NPB_SYNC_ENABLED !== "true") {
+      throw new ConvexError("The NPB sync is off (NPB_SYNC_ENABLED is not true).");
     }
     const page = await ctx.db
       .query("mlbSyncSuggestions")
@@ -1892,7 +1912,10 @@ async function approvePlayerIdentity(
   // the sport through the one additional-sports writer, then the normal body
   // below (the stint, the birth date, the alias) runs as for any adopt.
   if (row.reason === "holderOutsideSport") {
-    const sportId = sourceKey !== undefined ? await footballSportId(ctx) : await baseballSportId(ctx);
+    const sportId =
+      sourceKey !== undefined && row.syncSource !== undefined
+        ? await sourceSportId(ctx, row.syncSource)
+        : await baseballSportId(ctx);
     if (!(await playerBelongsToSport(ctx, chosen, sportId))) {
       await syncPlayerSports(ctx, chosen._id, [
         ...(await additionalSportIds(ctx, chosen._id)),
@@ -2066,6 +2089,10 @@ const nflverseTeamIdsOf = (ctx: QueryCtx | MutationCtx, player: Doc<"players">, 
 const collegeTeamIdsOf = (ctx: QueryCtx | MutationCtx, player: Doc<"players">, season: number) =>
   linkedTeamIdsOf(ctx, player, season, (ids) => ids.cfbdTeamId !== undefined);
 
+/** NEO-827 — the npb.jp team slot's teams (`npbTeamCode`). */
+const npbTeamIdsOf = (ctx: QueryCtx | MutationCtx, player: Doc<"players">, season: number) =>
+  linkedTeamIdsOf(ctx, player, season, (ids) => ids.npbTeamCode !== undefined);
+
 /**
  * F3 — the season a football take-off undoes: the one the night last read
  * (`footballSyncState` nflRosters `lastRun.season`). Before any night has read
@@ -2094,6 +2121,19 @@ async function collegeUndoSeason(ctx: QueryCtx | MutationCtx): Promise<number> {
   return row?.lastRun?.season ?? new Date().getUTCFullYear();
 }
 
+/**
+ * NEO-827 — the season an npb.jp take-off undoes: the one the NPB night last
+ * read (`npbSyncState` npbRosters `lastRun.season`), the calendar year before
+ * any night has.
+ */
+async function npbUndoSeason(ctx: QueryCtx | MutationCtx): Promise<number> {
+  const row = await ctx.db
+    .query("npbSyncState")
+    .withIndex("by_pass", (q) => q.eq("pass", "npbRosters"))
+    .first();
+  return row?.lastRun?.season ?? new Date().getUTCFullYear();
+}
+
 type UndoPlan = ReturnType<typeof planUndoLink>;
 
 /**
@@ -2103,7 +2143,9 @@ type UndoPlan = ReturnType<typeof planUndoLink>;
  * (`gsisId`) side, the same rule read for the nflverse team slot, in the
  * season the night last read. `college` (NEO-772) is the college player id
  * (`cfbdAthleteId`) side, the same rule read for the college team slot in the
- * season the college night last read. The ESPN id is a link only, and a coach
+ * season the college night last read. `npb` (NEO-827) is the npb.jp player id
+ * (`npbPlayerId`) side, the same rule read for the npb team slot in the season
+ * the NPB night last read. The ESPN id is a link only, and a coach
  * key's stints (NFL or college) are manager stints, which that rule always
  * keeps, so none of them contributes a plan.
  */
@@ -2114,6 +2156,7 @@ type HeldLinks = {
   mlb?: { season: number; plan: UndoPlan };
   football?: { season: number; plan: UndoPlan };
   college?: { season: number; plan: UndoPlan };
+  npb?: { season: number; plan: UndoPlan };
 };
 
 /** `null` when the player holds no sync link of any kind. */
@@ -2158,6 +2201,17 @@ async function readHeldLinks(
       }),
     };
   }
+  if (held.npbPlayerId !== undefined) {
+    const season = await npbUndoSeason(ctx);
+    links.npb = {
+      season,
+      plan: planUndoLink({
+        player,
+        season,
+        mlbTeamIds: await npbTeamIdsOf(ctx, player, season),
+      }),
+    };
+  }
   return links;
 }
 
@@ -2172,7 +2226,12 @@ function combinedTakeBack(links: HeldLinks): {
   removeStintIndexes: number[];
   removedStints: UndoPlan["removedStints"];
 } {
-  const plans = [links.mlb?.plan, links.football?.plan, links.college?.plan].filter(
+  const plans = [
+    links.mlb?.plan,
+    links.football?.plan,
+    links.college?.plan,
+    links.npb?.plan,
+  ].filter(
     (plan): plan is UndoPlan => plan !== undefined,
   );
   const byIndex = new Map<number, UndoPlan["removedStints"][number]>();
@@ -2295,7 +2354,7 @@ async function raiseMlbQuestion(
 
 /**
  * `raiseMlbQuestion` for another source's roster person and his own id (nflverse's
- * `gsisId`, CFBD's `cfbdAthleteId`): that source's `playerName` and dated
+ * `gsisId`, CFBD's `cfbdAthleteId`, npb.jp's `npbPlayerId`): that source's `playerName` and dated
  * `playerBirthDate` questions on him go, the birth-year question is re-read, and
  * a `nameTie` "Who is this?" is raised so the nightly leaves him alone until an
  * operator answers.
@@ -2323,8 +2382,8 @@ async function raiseSourceQuestion(
   }
   await raiseBirthYearEdit(ctx, player._id);
 
-  // The candidates come from the football sport, as the nightly's do.
-  const candidateSportId = (await findFootballSportId(ctx)) ?? player.sportId;
+  // The candidates come from the source's sport, as the nightly's do.
+  const candidateSportId = (await findSourceSportId(ctx, source)) ?? player.sportId;
   const others = (await sameNamePlayers(ctx, player.nameNormalized, candidateSportId))
     .filter((p) => p._id !== player._id)
     .map((p) => p._id);
@@ -2428,6 +2487,7 @@ export const removeSyncLinks = mutation({
     const footballValue = links.held.gsisId;
     // NEO-822: a player may hold several CFBD athlete ids; every one comes off.
     const collegeValues = links.held.cfbdAthleteId ?? [];
+    // NEO-827: the npb.jp player id comes off with the rest, in the loop below.
     for (const slot of PLAYER_SOURCE_SLOTS) {
       if (links.held[slot] !== undefined) await unlinkPlayerSourceId(ctx, player._id, slot);
     }
@@ -2446,6 +2506,12 @@ export const removeSyncLinks = mutation({
         const key = { slot: "cfbdAthleteId" as const, value: collegeValue };
         if (await raiseSourceQuestion(ctx, player, "cfbd", key, links.college)) asked = true;
       }
+    }
+    // NEO-827: the npb.jp player id, one id per person.
+    const npbValue = links.held.npbPlayerId;
+    if (links.npb && npbValue !== undefined) {
+      const key = { slot: "npbPlayerId" as const, value: npbValue };
+      if (await raiseSourceQuestion(ctx, player, "npb", key, links.npb)) asked = true;
     }
     return { status: "removed" as const, asked };
   },

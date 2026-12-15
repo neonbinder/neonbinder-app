@@ -3,7 +3,8 @@
 // copy, and an admin declines it with a note. The card is still in My Cards,
 // tagged unlisted; its drawer says it wasn't added. Flagged Up for trade (a
 // shelf public by default), a signed-out visitor sees it on the collector's
-// public Up for Trade page, marked as not in the catalog.
+// public Up for Trade page (a binder since NEO-829): its pocket opens the top
+// loader, which marks it as not in the catalog.
 //
 // NEO-720: the request is a thread at /requests ("My requests" on the
 // checklist links there). The decline reads "Declined", with the crew's note
@@ -148,9 +149,22 @@ test(
     const visitor = await visitorContext.newPage();
     await visitor.goto(`/u/${username}/up-for-trade`);
     await expect(visitor.getByRole("heading", { level: 1, name: "Up for Trade" })).toBeVisible({ timeout: LAUNCH_GATE });
-    const shown = visitor.getByRole("listitem").filter({ hasText: player });
-    await expect(shown.getByText("Not in the NeonBinder catalog")).toBeVisible();
-    await expectAccessible(visitor, { label: "Public Up for Trade, an unlisted card" });
+    // NEO-829: Up for Trade is a binder. The copy sits in a pocket named for the card, up for trade.
+    const shownCard = `#${escapeRe(number)} ${escapeRe(player)}(?![0-9A-Za-z])`;
+    const shown = visitor.getByRole("button", {
+      name: new RegExp(`${shownCard}.*, up for trade, pocket \\d+ on page \\d+$`),
+    });
+    await expect(shown).toBeVisible();
+    await shown.click();
+    const loader = visitor.getByRole("dialog", { name: new RegExp(shownCard) });
+    const about = loader.getByRole("group", { name: "About this card", exact: true });
+    await expect(about.getByText("Not in the NeonBinder catalog", { exact: true })).toBeVisible();
+    await expect(about.getByText("Trade", { exact: true })).toBeVisible();
+    await expectAccessible(visitor, { label: "Public Up for Trade, an unlisted card in the top loader" });
+    // Browser Back puts the card down, back into its pocket.
+    await visitor.goBack();
+    await expect(loader).toHaveCount(0);
+    await expect(shown).toBeVisible();
     await visitorContext.close();
 
     // --- Requests: the decline is a thread, with the crew's note ------------------

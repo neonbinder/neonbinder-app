@@ -76,7 +76,9 @@ describe("NEO-676 invariant 4: no client code reads mlbamId", () => {
     ["cfbdAthleteId", "const c = ids.cfbdAthleteId;"],
     ["cfbdCoachId", "slot === 'CFBDCOACHID'"],
     ["cfbdTeamId", "team.externalIds?.cfbdTeamId"],
-  ])("NEO-771/772: the walk flags a planted file naming %s", (_name, content) => {
+    ["npbPlayerId", "slot === 'NPBPLAYERID'"],
+    ["npbTeamCode", "team.externalIds?.npbTeamCode"],
+  ])("NEO-771/772/827: the walk flags a planted file naming %s", (_name, content) => {
     const fs = fakeFs({
       "components/Clean.tsx": "export const credit = 'Data: nflverse, CollegeFootballData.com'; const label = 'CFBD:';",
       "app/route/page.tsx": content,

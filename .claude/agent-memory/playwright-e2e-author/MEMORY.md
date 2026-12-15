@@ -70,6 +70,7 @@
 - [Fast pool ceiling](patterns_shared_fast_pool_read_ceiling.md) — FAST_READ_CEILING, no fast-vs-heavy spec
 - [Adopting specs reseed](pattern_adopting_specs_need_reseed_for_planted_break.md) — failed reseed = silent green
 - [Vite from HEAD snapshot](patterns_probe_vite_from_a_head_snapshot.md) — builders' edits HMR-crash a worktree Vite
+- [Vite 504 after npm ci](patterns_vite_504_outdated_optimize_dep_after_npm_ci.md) — blank page + "Outdated Optimize Dep": deps wiped under old Vite; stop-vite
 - [Publisher vs BSC facets](reference_compare_a_publisher_checklist_with_bsc_facets.md) — one aggregation call
 - [NEO-752 add-only parallel](patterns_neo752_collected_parallel_add_only_specs.md) — Check for new cards, Added N, Cards (N) heading, born BCV- numbers
 - [Checklist = Match Cards source](patterns_checklist_is_a_match_cards_source.md) — NEO-496 paused open, name fallback
@@ -309,6 +310,7 @@
 - [Clear a field, read it back](patterns_clear_a_field_save_then_read_back.md) — undefined args dropped; patch(...args) never clears; prove removal via a consumer
 - [Tidy All fixed total: blue on a later row](patterns_tidy_all_fixed_total_needs_a_blue_card_on_the_later_row.md) — NEO-811 plant needs row-2 blue; blue-only card = hand player + team, no stint
 - [NEO-805 stacked box rows](patterns_neo805_stacked_box_rows_specs.md) — row button = group name; click covered card at its edge; IdTooltip eats 1st Escape; wrapped squeeze; Bulk box: prove sections whole by row membership
+- [Sync-source suggestion spec](patterns_sync_source_suggestion_spec_shape.md) — NEO-827 NPB: custom sport ok, S=UTC year, raised question names team, plants
 - [Whole-box specs](patterns_whole_box_specs_seed_hop_and_prod_build_timing.md) — seed/clear hop (unbuilt=1), judge big draws on a prod build (--port), divider handles
 - [Big-box fixture](patterns_big_box_fixture_many_cards_and_row_fold.md) — NEO-815: 200 lines/card cap, share-flip wait, row fold, Show more at total, sorted section page = whole cards, divider collapse
 - [Box tile draw, pick/packing reach](patterns_box_tile_draw_and_pick_packing_reach.md) — tile img proof, phone-only hairline, seed hops miss hand-made cards
@@ -316,3 +318,5 @@
 - [Print markup checks offline](patterns_check_print_markup_helpers_offline_with_tsx.md) — tsx + buildDocument + plant; 5-decimal inch tolerance; QR modules from finder body
 - [Two empty statuses](patterns_two_empty_status_lines_in_one_region.md) — second sr-only status in a region: filter by the copy it reads; idle = toHaveCount(0)
 - [toBeVisible passes when clipped](patterns_tobevisible_passes_on_a_clipped_box.md) — measure the box against its tile; screenshot every new state
+- [Public binder pockets and drawer Move](public-binder-and-drawer-patterns.md) — hidden CardFace description matches getByText (filter visible); top loader names; wait for "Moved"; --output when two authors share a worktree
+- [Lazy inline view: URL first](patterns_lazy_inline_view_negatives_read_url_first.md) — after Back, assert URL + expanded:false before heading counts; lazy chunk makes them vacuous

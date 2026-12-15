@@ -37,10 +37,10 @@ const CARD = {
 const COPY = { id: "k1", cardId: "c1", quantity: 1, upForTrade: false, homeKind: "binder" } as Copy;
 const have: PocketModel = { content: { kind: "have", card: CARD, copies: [COPY] } };
 
-function renderReadOnly(pocket: PocketModel, onOpen = vi.fn()) {
+function renderReadOnly(pocket: PocketModel, onOpen = vi.fn(), saleTag?: boolean) {
   render(
     <Theme>
-      <ReadOnlyPocket pocket={pocket} index={2} pageNumber={4} onOpen={onOpen} />
+      <ReadOnlyPocket pocket={pocket} index={2} pageNumber={4} saleTag={saleTag} onOpen={onOpen} />
     </Theme>,
   );
   return onOpen;
@@ -90,6 +90,37 @@ describe("ReadOnlyPocket", () => {
     });
     expect(screen.getByText("Trade")).toBeTruthy();
     expect(screen.getByText("×2")).toBeTruthy();
+    expect(screen.queryByText("For sale")).toBeNull();
+  });
+
+  test("saleTag draws a For sale sticker on a pocket holding a box copy, beside Trade", () => {
+    renderReadOnly(
+      { content: { kind: "have", card: CARD, copies: [{ ...COPY, upForTrade: true, homeKind: "box" }] } },
+      vi.fn(),
+      true,
+    );
+    const sticker = screen.getByText("For sale");
+    expect(sticker.getAttribute("aria-hidden")).toBe("true");
+    expect(sticker.className).toContain("nb-sale-tag");
+    expect(screen.getByText("Trade")).toBeTruthy();
+  });
+
+  test("saleTag draws nothing on a binder copy", () => {
+    renderReadOnly(have, vi.fn(), true);
+    expect(screen.queryByText("For sale")).toBeNull();
+  });
+
+  test("saleTag tags the pocket when any one of its copies sits in a box", () => {
+    renderReadOnly(
+      { content: { kind: "have", card: CARD, copies: [COPY, { ...COPY, id: "k2", homeKind: "box" }] } },
+      vi.fn(),
+      true,
+    );
+    expect(screen.getByText("For sale")).toBeTruthy();
+  });
+
+  test("a box copy without saleTag has no sticker", () => {
+    renderReadOnly({ content: { kind: "have", card: CARD, copies: [{ ...COPY, homeKind: "box" }] } });
     expect(screen.queryByText("For sale")).toBeNull();
   });
 
@@ -169,6 +200,34 @@ describe("BinderDesk, read-only", () => {
     fireEvent.touchStart(region, { touches: [{ clientX: 200, clientY: 100 }] });
     fireEvent.touchEnd(region, { changedTouches: [{ clientX: 100, clientY: 100 }] });
     expect(onTurn).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  test.each([
+    [true, 1],
+    [undefined, 0],
+  ])("saleTags %s puts %i For sale sticker on a box copy's pocket", (saleTags, count) => {
+    const boxed: PageModel = {
+      section: null,
+      pockets: [{ content: { kind: "have", card: CARD, copies: [{ ...COPY, homeKind: "box" }] } }],
+    };
+    render(
+      <Theme>
+        <BinderDesk
+          readOnly
+          pages={[boxed]}
+          wide={false}
+          at={0}
+          onTurn={vi.fn()}
+          vinyl="#123456"
+          cover={null}
+          reducedMotion
+          name="Shared"
+          saleTags={saleTags}
+          onOpenCopies={vi.fn()}
+        />
+      </Theme>,
+    );
+    expect(screen.queryAllByText("For sale")).toHaveLength(count);
   });
 
   const swipeLeft = (region: HTMLElement) => {
