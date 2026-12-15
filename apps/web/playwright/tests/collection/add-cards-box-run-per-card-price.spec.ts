@@ -46,6 +46,13 @@
 // the per-card price is the card's own (`intakeMatches.minPriceCents`, then the
 // copy's `minPriceCents`). Self-cleaning on any path (the finally).
 //
+// NEO-831: once the run is done, a box run offers "Print price stickers" for the cards it saved,
+// never before Done. The tab's embedded checklist carries its own "Print price stickers" (the
+// whole checklist's copies) from the start, so the run's button is proved by the count: one before
+// Done (the checklist's, inside its region), two after. Pressing the run's own button is NOT yet
+// covered: the two read the same and the run's sits in no named container, so no perceivable handle
+// tells them apart (GUIDE hard rule 2; reported for a product fix, NEO-831).
+//
 // R3: the set builder through `support/set-builder.ts`, the run's set through
 // `pickIntakeSet`, the box through `createBox` / `deleteOpenBox`.
 //
@@ -87,7 +94,7 @@ const TEN_FITS_TILE_PX = 164;
 const NARROW = 220;
 
 test(
-  "Add cards into a box: a card with no price waits (Yes and Save matched save nothing); its own price or the run's Min price lets it save",
+  "Add cards into a box: a card with no price waits (Yes and Save matched save nothing); its own price or the run's Min price lets it save, and the done run offers their price stickers",
   { tag: ["@collection"] },
   async ({ page, signIn, env, isMobile }) => {
     const setName = `intkp-${env.ATTEMPT_TOKEN}`;
@@ -357,9 +364,19 @@ test(
       await expect(saved).toHaveAccessibleName("Saved, 2");
       await expect(waiting).toHaveAccessibleName("Needs you, 0");
 
+      // NEO-831: the run's "Print price stickers" waits for the run to be done. The embedded
+      // checklist's own button (same words) is there throughout, inside its region.
+      const everyPrint = page.getByRole("button", { name: "Print price stickers", exact: true });
+      const checklistPrint = page
+        .getByRole("region", { name: `Checklist, 2024 ${setName} Base`, exact: true })
+        .getByRole("button", { name: "Print price stickers", exact: true });
+      await expect(checklistPrint).toHaveCount(1);
+      await expect(everyPrint).toHaveCount(1);
       await doneButton.click();
       doneClicked = true;
       await expect(runClosedNote).toBeVisible();
+      await expect(everyPrint).toHaveCount(2);
+      await expect(checklistPrint).toHaveCount(1);
 
       // --- The drawer shows each line's own price ----------------------------------------------
       {

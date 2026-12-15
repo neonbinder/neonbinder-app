@@ -318,3 +318,4 @@
 - [Setup pink, empty tally](patterns_setup_pink_with_empty_skippedfor_is_an_unknown_tile.md) — "Base cards left pink: {}" = new tile the walk can't answer
 - [Gradient banner vs axe mode](patterns_gradient_banner_breaks_the_axe_mode_read.md) — `background` gradient = transparent banner, "painted neither"; Details opens line edit form
 - [Plant restore vs commit](patterns_plant_restore_vs_a_concurrent_commit.md) — mid-plant commit captures the plant; restore reverts it; git diff HEAD after
+- [Price sticker batch specs](patterns_price_sticker_batch_specs.md) — NEO-831 over-20 caption fixture, priced copies leave the count, wait for Sticker caption, two print buttons
