@@ -168,7 +168,7 @@ test(
       const title = await pickIntakeSet(page, TOPPS_CHROME_2024_FUTURE_STARS);
       // The set's checklist, the tab's last block, is where a price an earlier spec left is cleared.
       const checklistName = `Checklist, ${title}`;
-      await clearCommonPriceIfSet(page, page.getByRole("region", { name: checklistName, exact: true }), checklistName);
+      await clearCommonPriceIfSet(page, page.getByRole("region", { name: checklistName, exact: true }), title);
       // A set but no common price: held, with the run bar's note saying where to set one.
       const note = page.getByText(`Price tag first! ${title} has no common price yet. Set one and your photos go up.`, { exact: true });
       await expect(note).toBeVisible();

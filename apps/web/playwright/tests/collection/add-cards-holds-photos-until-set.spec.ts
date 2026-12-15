@@ -168,7 +168,7 @@ test(
       const priceNote = page.getByRole("group", { name: "Price tag first", exact: true });
       const defaults = page.getByRole("button", { name: /^Defaults: / });
       // An earlier spec on this worker may have priced Base: start without a price.
-      await clearCommonPriceIfSet(page, checklist, `Checklist, ${title}`);
+      await clearCommonPriceIfSet(page, checklist, title);
       // --- NEO-844: no common price, so the run bar asks for one (in-person box, no marketplace words) ---
       await expect(heldNote).toBeVisible();
       await expect(defaults).toHaveAttribute("aria-expanded", "false");
@@ -229,9 +229,9 @@ test(
       await putIn.selectOption({ label: "Unsorted" });
       await expect(checklist.getByText("Adding to Unsorted", { exact: true })).toBeVisible();
       await expect(checklist.getByRole("textbox", { name: "Add a range to Unsorted", exact: true })).toBeVisible();
-      // The row's count is over every box: still 1, and its + goes where that copy is, not to Unsorted.
+      // The row's count is over every box: still 1. Its + adds to the box picked now.
       await expect(field).toHaveValue("1");
-      await expect(checklist.getByRole("button", { name: `Add one ${short} to ${boxName}`, exact: true })).toBeVisible();
+      await expect(checklist.getByRole("button", { name: `Add one ${short} to Unsorted`, exact: true })).toBeVisible();
       await expect(page).not.toHaveURL(/[?&]box=/);
       // Back to the box, then the row goes back to 0 (R7).
       await putIn.selectOption({ label: boxName });
@@ -273,7 +273,7 @@ test(
 
       // --- NEO-844: photos dropped on a set with no common price wait for one -----------
       // The box is empty, so the price can go (a clear is refused while a box holds a card of the set).
-      await clearCommonPriceIfSet(page, checklist, `Checklist, ${title}`);
+      await clearCommonPriceIfSet(page, checklist, title);
       await expect(heldNote).toBeVisible();
       // "In stock" (empty now) keeps the page short: the held state is read page-wide by axe.
       await show.getByRole("radio", { name: "In stock", exact: true }).click();
@@ -311,7 +311,7 @@ test(
       doneClicked = true;
       await expect(runClosedNote).toBeVisible();
       // No price again (nothing was saved into the box): the binder below never asks for one.
-      await clearCommonPriceIfSet(page, checklist, `Checklist, ${title}`);
+      await clearCommonPriceIfSet(page, checklist, title);
 
       // The box is tidied through the shelf: deleted, so it leaves nothing behind.
       await page.goto("/inventory?tab=boxes");
