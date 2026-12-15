@@ -6,6 +6,7 @@
 import { ConvexError } from "convex/values";
 import type { Id } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
+import { findSportRowByValue } from "../syncSportRow";
 
 /** The NB sport every nflverse row belongs to. Matched case-insensitively by the loaders. */
 export const FOOTBALL_SYNC_SPORT = "football";
@@ -14,12 +15,7 @@ export const FOOTBALL_SYNC_SPORT = "football";
 export async function findFootballSportId(
   ctx: QueryCtx | MutationCtx,
 ): Promise<Id<"selectorOptions"> | null> {
-  const rows = await ctx.db
-    .query("selectorOptions")
-    .withIndex("by_level", (q) => q.eq("level", "sport"))
-    .collect();
-  const hit = rows.find((r) => (r.value ?? "").trim().toLowerCase() === FOOTBALL_SYNC_SPORT);
-  return hit?._id ?? null;
+  return findSportRowByValue(ctx, FOOTBALL_SYNC_SPORT);
 }
 
 export async function footballSportId(

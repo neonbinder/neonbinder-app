@@ -247,6 +247,25 @@ crons.daily(
 );
 
 /**
+ * NEO-834 — the nightly NBA and WNBA sync (sportsdataverse's hoopR and wehoop
+ * release files, and ESPN's head coaches): each league's newest roster file (the
+ * season added to each player's stint on his NB team, a continuing stint
+ * extended, a player NB lacks created and linked by his ESPN id) and, while the
+ * league is in its regular season, its head coaches, with every disagreement
+ * left as a "hoopR:", "wehoop:" or "ESPN:" suggestion in Player Management.
+ * Daily at 10:37 UTC. Its own lease, its own safety stop and its own flag: a
+ * no-op unless `BASKETBALL_SYNC_ENABLED` is "true" (the entry returns before any
+ * fetch, read or write). See `basketballSync.ts` and
+ * `docs/operations/neo-834-basketball-nightly.md`.
+ */
+crons.daily(
+  "sync nba and wnba rosters and coaches",
+  { hourUTC: 10, minuteUTC: 37 },
+  internal.basketballSync.nightly,
+  {},
+);
+
+/**
  * NEO-780 — the nightly BuySportsCards new-set check: for this year, Sync
  * Years (only when the year is missing), Sync Sets and Sync Variant Types
  * through the Set Builder's own sync, as the configured owner, BSC only.

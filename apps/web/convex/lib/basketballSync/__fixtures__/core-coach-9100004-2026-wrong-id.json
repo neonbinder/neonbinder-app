@@ -1,0 +1,27 @@
+{
+  "$ref": "http://sports.core.api.espn.com/v2/sports/basketball/leagues/wnba/seasons/2026/coaches/9100099?lang=en&region=us",
+  "id": "9100099",
+  "uid": "s:40~l:59~co:9100099",
+  "firstName": "Penrose",
+  "lastName": "Hallowell",
+  "birthPlace": {
+    "city": "Invented City",
+    "state": "ZZ",
+    "country": "USA"
+  },
+  "college": {
+    "$ref": "http://sports.core.api.espn.com/v2/colleges/9000201"
+  },
+  "headshot": {
+    "href": "https://example.invalid/head.png"
+  },
+  "experience": 4,
+  "records": [
+    {
+      "team": {
+        "$ref": "x"
+      }
+    }
+  ],
+  "dateOfBirth": "1971-02-28T08:00Z"
+}

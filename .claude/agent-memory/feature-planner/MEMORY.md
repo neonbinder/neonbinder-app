@@ -119,3 +119,4 @@
 - [Intake set pick commits live](intake-set-pick-commits-live-so-confirmations-wait-for-fold.md) — set change patches the run in place; ask on fold, server gates (NEO-795)
 - [Non-Latin names never key](non-latin-names-never-key.md) — kanji/kana alias normalises to "" and is silently dropped; romanize, or a new field
 - [Client-sorted views can't be paged](client-sorted-views-cannot-be-paged.md) — box order/set flow need every line; paging = index order (filed); per-row counts via applyCopyChanges
+- [ESPN basketball ids per league](espn-basketball-ids-are-per-league.md) — roster files share a header; team ids collide across leagues; newest asset only; cron slots

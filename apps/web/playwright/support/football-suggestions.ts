@@ -11,7 +11,10 @@
  * (the NEO-771 hop, which calls `api.testing.seedMyTestFootballSuggestion` as
  * that worker), reads its status line and closes it. The spec's own page is
  * never moved: the admin screen subscribes to the suggestions, so the seeded
- * row arrives on the open page by itself.
+ * row arrives on the open page by itself. NEO-834: the basketball nights' rows
+ * (hoopR, wehoop, ESPN's coaches) are the same mutation's, planted by
+ * `seedBasketballSuggestion` through their own hop,
+ * `/testing/seed-basketball-suggestion`.
  *
  * The target is found by EXACT name, and exactly one player must answer to it,
  * so the spec mints its names from `env.ATTEMPT_TOKEN`. A roster person's
@@ -83,6 +86,17 @@ export function syntheticNpbTeamCode(token: string): string {
   return `99${String(fnv1a(token) % 100_000).padStart(5, "0")}`;
 }
 
+/**
+ * NEO-834: a synthetic ESPN basketball id (an NBA or WNBA athlete, coach or
+ * team), decimal text of 9000000 or more (the only range the seeds accept), for
+ * `token`: mint it from `env.ATTEMPT_TOKEN`, which carries the worker, the
+ * project and the attempt, plus a suffix per id, so no two shards share one
+ * (the seed refuses an id another row holds).
+ */
+export function syntheticEspnBasketballId(token: string): string {
+  return String(9_000_000 + (fnv1a(token) % 90_000_000));
+}
+
 /** `api.testing.seedMyTestFootballSuggestion`'s arguments (convex/testing.ts). */
 export type FootballSuggestionSeed = {
   kind: "playerName" | "playerBirthDate" | "playerIdentity" | "managerPlayingOverlap";
@@ -114,9 +128,69 @@ export type FootballSuggestionSeed = {
   cfbdCoachId?: string;
 };
 
-const STATUS = /^\[testing-seed-football-suggestion\] /;
-const DONE = /^\[testing-seed-football-suggestion\] Seeded /;
-const FAILED = /^\[testing-seed-football-suggestion\] (Error: |Missing |Testing mode |\?suggestion=)/;
+/**
+ * NEO-834: a basketball night's row, the same mutation's arguments as its
+ * validator pairs them: hoopR's roster person by his NBA athlete id, wehoop's by
+ * her WNBA one, and a head coach (`syncSource: "espnBasketball"`) by one of the
+ * two coach ids, always with `source: "manager"` and his team. Every id is
+ * `syntheticEspnBasketballId`'s.
+ */
+export type BasketballSuggestionSeed = {
+  /** The player's exact name. */
+  targetName: string;
+  /** NB's stint year. */
+  season: number;
+  /** The name the source gives. */
+  sourceName: string;
+} & (
+  | { kind: "playerName"; syncSource: "hoopr" | "wehoop" | "espnBasketball" }
+  | ({
+      kind: "playerIdentity";
+      reason?: FootballSuggestionSeed["reason"];
+      otherPlayerNames?: string[];
+      /** The team, by full name. */
+      rosterTeamName: string;
+    } & (
+      | { syncSource: "hoopr"; espnNbaAthleteId: string }
+      | { syncSource: "wehoop"; espnWnbaAthleteId: string }
+      | { syncSource: "espnBasketball"; source: "manager"; espnNbaCoachId: string }
+      | { syncSource: "espnBasketball"; source: "manager"; espnWnbaCoachId: string }
+    ))
+);
+
+/**
+ * Open a suggestion hop (`/testing/<hop>`) with `seed` on a second page and wait
+ * for it to say it is done; throws with the hop's own words on a refusal.
+ */
+async function plantSuggestion(
+  page: Page,
+  hop: "seed-football-suggestion" | "seed-basketball-suggestion",
+  seed: FootballSuggestionSeed | BasketballSuggestionSeed,
+): Promise<void> {
+  const prefix = `[testing-${hop}] `;
+  const control = await page.context().newPage();
+  try {
+    await control.goto(`/testing/${hop}?suggestion=${encodeURIComponent(JSON.stringify(seed))}`, {
+      waitUntil: "domcontentloaded",
+    });
+    // The hop's one status line. A second page is a cold app load that waits
+    // on the Clerk session: the launch gate (R4).
+    const line = control.getByRole("status");
+    const done = line.filter({ hasText: new RegExp(`^\\[testing-${hop}\\] Seeded `) });
+    const failed = line.filter({
+      hasText: new RegExp(`^\\[testing-${hop}\\] (Error: |Missing |Testing mode |\\?suggestion=)`),
+    });
+    await expect(done.or(failed).first()).toBeVisible({ timeout: LAUNCH_GATE });
+    if (await failed.isVisible()) {
+      throw new Error(
+        `The ${hop} hop refused (${seed.kind} on ${seed.targetName}): ${(await failed.innerText()).replace(prefix, "")}`,
+      );
+    }
+    await expect(done).toHaveText(`${prefix}Seeded ${seed.kind} on ${seed.targetName}.`);
+  } finally {
+    await control.close();
+  }
+}
 
 /**
  * Plant `seed` and wait for the hop to say it is done; throws with the hop's
@@ -124,26 +198,12 @@ const FAILED = /^\[testing-seed-football-suggestion\] (Error: |Missing |Testing 
  * outside the fixture range, not admin).
  */
 export async function seedFootballSuggestion(page: Page, seed: FootballSuggestionSeed): Promise<void> {
-  const control = await page.context().newPage();
-  try {
-    await control.goto(`/testing/seed-football-suggestion?suggestion=${encodeURIComponent(JSON.stringify(seed))}`, {
-      waitUntil: "domcontentloaded",
-    });
-    // The hop's one status line. A second page is a cold app load that waits
-    // on the Clerk session: the launch gate (R4).
-    const line = control.getByRole("status");
-    const done = line.filter({ hasText: DONE });
-    const failed = line.filter({ hasText: FAILED });
-    await expect(done.or(failed).first()).toBeVisible({ timeout: LAUNCH_GATE });
-    if (await failed.isVisible()) {
-      throw new Error(
-        `The football suggestion seed refused (${seed.kind} on ${seed.targetName}): ${(await failed.innerText()).replace(STATUS, "")}`,
-      );
-    }
-    await expect(done).toHaveText(`[testing-seed-football-suggestion] Seeded ${seed.kind} on ${seed.targetName}.`);
-  } finally {
-    await control.close();
-  }
+  await plantSuggestion(page, "seed-football-suggestion", seed);
+}
+
+/** NEO-834: `seedFootballSuggestion` for a basketball night's row, on the basketball hop. */
+export async function seedBasketballSuggestion(page: Page, seed: BasketballSuggestionSeed): Promise<void> {
+  await plantSuggestion(page, "seed-basketball-suggestion", seed);
 }
 
 const LABEL_STATUS = /^\[testing-seed-football-stint-label\] /;
@@ -194,13 +254,33 @@ export type FootballLinksSeed = {
     cfbdCoachId?: string;
     /** NEO-827: npb.jp player id, eight digits starting "99" (`syntheticNpbPlayerId`). */
     npbPlayerId?: string;
+    /** NEO-834: ESPN basketball ids, per league (`syntheticEspnBasketballId`). */
+    espnNbaAthleteId?: string;
+    espnWnbaAthleteId?: string;
+    espnNbaCoachId?: string;
+    espnWnbaCoachId?: string;
   };
   /**
    * A team by exact full name, given an nflverse team code starting "ZZ" and/or (NEO-772) a CFBD
    * team id of 9000000 or more and/or (NEO-827) an npb.jp team code, seven digits starting "99"
-   * (`syntheticNpbTeamCode`).
+   * (`syntheticNpbTeamCode`) and/or (NEO-834) an ESPN team id per league
+   * (`syntheticEspnBasketballId`).
    */
-  team?: { name: string; nflverseTeam?: string; cfbdTeamId?: number; npbTeamCode?: string };
+  team?: {
+    name: string;
+    nflverseTeam?: string;
+    cfbdTeamId?: number;
+    npbTeamCode?: string;
+    espnNbaTeamId?: string;
+    espnWnbaTeamId?: string;
+  };
+  /**
+   * NEO-834: with a player and a team given ids in `league`, also the synced stint (the
+   * player on the team, `season` only) and `season` as the one that league's roster night
+   * last read, which is the season Remove Sync Links takes back. That record is one row per
+   * league on the deployment, so every spec plants the same season.
+   */
+  basketball?: { league: "nba" | "wnba"; season: number };
 };
 
 const LINKS_STATUS = /^\[testing-seed-football-links\] /;
