@@ -38,10 +38,14 @@
 // and again on the way out if a step failed, so an empty session never holds
 // one of the account's two active-batch slots for its 30-minute idle window.
 import type { Locator, Page } from "@playwright/test";
-import { TOPPS_CHROME_2024_FUTURE_STARS, ensureCommonPrice, pickIntakeSet } from "../../support/collection";
+import {
+  TOPPS_CHROME_2024_FUTURE_STARS,
+  clearCommonPriceIfSet,
+  ensureCommonPrice,
+  pickIntakeSet,
+} from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { startScannerRun } from "../../support/scanner-run";
-import { clearCommonPriceIfSet } from "./common-price-steps";
 
 /**
  * Stand in for the browser's clipboard, so the write is captured rather than

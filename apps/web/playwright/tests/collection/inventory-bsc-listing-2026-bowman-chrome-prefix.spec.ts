@@ -82,9 +82,11 @@
 import type { Locator, Page } from "@playwright/test";
 import type { FlowEnv } from "../../support/env";
 import {
+  type FinishedRun,
   backToBoxes,
   cardsWord,
   clearChecklistCommonPrice,
+  clearCommonPriceIfSet,
   collectorCascade,
   createBox,
   deleteOpenBox,
@@ -99,10 +101,10 @@ import {
   quantityField,
   quantityList,
   queueSettled,
+  setCommonPrice,
   syncRun,
   syncStatusTab,
   walkForCleanup,
-  type FinishedRun,
 } from "../../support/collection";
 import { BSC_PATH, bscFault } from "../../support/bscFake";
 import { removeBscSignIn, saveBscSignIn } from "../../support/credentials";
@@ -122,7 +124,6 @@ import {
   syncChecklistButton,
 } from "../../support/set-builder";
 import { needsYouPill, openTidyWalk, settleWalkAfterCommit, tidyForTheParallelBuild, tidyWalk } from "../../support/tidy-walk";
-import { clearCommonPriceIfSet, setCommonPrice } from "./common-price-steps";
 
 const SPORT = "Football";
 const YEAR = "2026";

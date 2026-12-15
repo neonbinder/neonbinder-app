@@ -37,10 +37,10 @@ import {
   ordinaryBaseRows,
   quantityField,
   quantityList,
+  quickPrice,
   shortNameOf,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { quickPrice } from "./unpriced-checklist-fixture";
 
 test(
   "Inventory Checklists: a row reads its graded copies, raw count, price and note, opens Details, and Show narrows to the stock",

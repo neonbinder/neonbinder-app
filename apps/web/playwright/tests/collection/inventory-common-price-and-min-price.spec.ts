@@ -27,20 +27,21 @@
 // SET-REGISTRY.md. It never writes the set, its cards, players or teams.
 // Self-cleaning: the copy is removed through the drawer and the common price is
 // cleared through the UI. It must START without one too, and another spec on the
-// same worker may have left one, so `startUnpriced` clears it first.
+// same worker may have left one, so `clearCommonPriceIfSet` clears it first.
 //
 // R3: the collector's cascade and tabs come from `support/collection.ts`.
 import {
+  clearCommonPriceIfSet,
   confirmRemoved,
   drillToCollectorBase,
   inventoryTabs,
   ordinaryBaseRows,
   quantityField,
   quantityList,
+  quickPrice,
   shortNameOf,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { quickPrice, startUnpriced } from "./unpriced-checklist-fixture";
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -61,7 +62,7 @@ test(
     );
     const checklist = await drillToCollectorBase(page);
 
-    await startUnpriced(page, checklist, title);
+    await clearCommonPriceIfSet(page, checklist, title);
 
     // --- No common price: nothing on this checklist goes in a box ------------------
     const one = await shortNameOf(ordinaryBaseRows(checklist).first());
@@ -154,7 +155,7 @@ test(
     await expect(addOne).toBeDisabled();
 
     // --- "Other" takes a typed price ---------------------------------------------------
-    const other = checklist.getByRole("button", { name: `Set a common price for ${title}`, exact: true });
+    const other = checklist.getByRole("button", { name: `Other common price for ${title}`, exact: true });
     await expect(other).toHaveText("Other");
     await other.click();
     await expect(priceField).toBeFocused();

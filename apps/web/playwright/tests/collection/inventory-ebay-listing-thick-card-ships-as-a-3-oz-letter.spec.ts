@@ -72,6 +72,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { editCardButton } from "../../support/cards";
 import {
+  type CollectorSet,
   backToBoxes,
   cardsWord,
   checklistTitle,
@@ -89,16 +90,15 @@ import {
   quantityField,
   quantityList,
   queueSettled,
+  setCommonPrice,
   syncRun,
   syncStatusTab,
   walkForCleanup,
-  type CollectorSet,
 } from "../../support/collection";
 import { connectEbayAndFinishSetup, EBAY_TEST_MODE_LINE, expectEbayHookedUp, removeEbayConnection, saveEbayConnection } from "../../support/credentials";
 import { EBAY_POLICY } from "../../support/ebayFake";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { drillToCustom, escapeRe } from "../../support/set-builder";
-import { setCommonPrice } from "./common-price-steps";
 
 const EBAY = "eBay";
 const SPORT = "Baseball";

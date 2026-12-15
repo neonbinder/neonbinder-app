@@ -122,6 +122,8 @@ import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
 import { editCardButton } from "../../support/cards";
 import {
+  type CollectorSet,
+  type FinishedRun,
   backToBoxes,
   cardsWord,
   checklistTitle,
@@ -131,8 +133,8 @@ import {
   deleteOpenBox,
   drillToCollectorChecklist,
   expectNothingSent,
-  followRunToEnd,
   finishedRun,
+  followRunToEnd,
   followRunToRest,
   inventoryTabs,
   nameOf,
@@ -141,18 +143,16 @@ import {
   quantityField,
   quantityList,
   queueSettled,
+  setCommonPrice,
   syncRun,
   syncStatusTab,
   walkForCleanup,
-  type CollectorSet,
-  type FinishedRun,
 } from "../../support/collection";
 import { connectEbayAndFinishSetup, EBAY_TEST_MODE_LINE, expectEbayHookedUp, removeEbayConnection, saveEbayConnection } from "../../support/credentials";
 import type { EbayFake } from "../../support/ebayFake";
 import type { FlowEnv } from "../../support/env";
 import { test, expect, expectAccessible, LAUNCH_GATE, type SignIn } from "../../support/fixtures";
 import { drillToCustom, escapeRe } from "../../support/set-builder";
-import { setCommonPrice } from "./common-price-steps";
 
 const EBAY = "eBay";
 const SPORT = "Baseball";

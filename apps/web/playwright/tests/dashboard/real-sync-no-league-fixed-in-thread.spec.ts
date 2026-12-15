@@ -401,7 +401,7 @@ test(
     written.short = short;
 
     // A common price: no card goes in a box until its checklist has one (NEO-844).
-    await checklist.getByRole("button", { name: `Set a common price for ${TITLE}`, exact: true }).click();
+    await checklist.getByRole("button", { name: `Other common price for ${TITLE}`, exact: true }).click();
     const priceField = checklist.getByRole("textbox", { name: "Common price", exact: true });
     await expect(priceField).toBeFocused();
     await priceField.fill(COMMON_PRICE);

@@ -34,9 +34,27 @@
 // R3: the collector's cascade and the box helpers come from `support/collection.ts`.
 // Minted names are single tokens from `env.ATTEMPT_TOKEN` (never rebuilt by hand).
 import type { Locator } from "@playwright/test";
-import { TOPPS_CHROME_2024, backToBoxes, cardsWord, checklistTitle, confirmRemoved, countOf, createBox, deleteOpenBox, drillToCollectorBase, ensureCommonPrice, forSaleOnMyBoxes, goViaShell, inventoryTabs, myBoxesStock, numberOf, ordinaryBaseRows, shortNameOf } from "../../support/collection";
+import {
+  TOPPS_CHROME_2024,
+  backToBoxes,
+  cardsWord,
+  checklistTitle,
+  clearCommonPriceIfSet,
+  confirmRemoved,
+  countOf,
+  createBox,
+  deleteOpenBox,
+  drillToCollectorBase,
+  ensureCommonPrice,
+  forSaleOnMyBoxes,
+  goViaShell,
+  inventoryTabs,
+  myBoxesStock,
+  numberOf,
+  ordinaryBaseRows,
+  shortNameOf,
+} from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { clearCommonPriceIfSet } from "./common-price-steps";
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 

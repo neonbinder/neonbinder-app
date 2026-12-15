@@ -65,6 +65,7 @@ import { escapeRe } from "../../support/cards";
 import type { Locator } from "@playwright/test";
 import {
   TOPPS_CHROME_2024,
+  clearCommonPriceIfSet,
   confirmRemoved,
   createBox,
   deleteOpenBox,
@@ -81,7 +82,6 @@ import {
   shortNameOf,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { clearCommonPriceIfSet } from "./common-price-steps";
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake");
 const PHOTOS = ["01-mcfadden-front.jpg", "02-mcfadden-back.jpg"].map((n) => path.join(FIXTURES, n));

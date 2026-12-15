@@ -105,11 +105,32 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
-import { backToBoxes, cardsWord, checklistTitle, clearChecklistCommonPrice, createBox, deleteOpenBox, drillToCollectorChecklist, emptyBoxCards, followRunToEnd, followRunToRest, inventoryTabs, nameOf, putOtherBoxesInPerson, quantityField, quantityList, queueSettled, syncRun, TOPPS_CHROME_2024_FUTURE_STARS, walkForCleanup } from "../../support/collection";
+import {
+  TOPPS_CHROME_2024_FUTURE_STARS,
+  backToBoxes,
+  cardsWord,
+  checklistTitle,
+  clearChecklistCommonPrice,
+  clearCommonPriceIfSet,
+  createBox,
+  deleteOpenBox,
+  drillToCollectorChecklist,
+  emptyBoxCards,
+  followRunToEnd,
+  followRunToRest,
+  inventoryTabs,
+  nameOf,
+  putOtherBoxesInPerson,
+  quantityField,
+  quantityList,
+  queueSettled,
+  setCommonPrice,
+  syncRun,
+  walkForCleanup,
+} from "../../support/collection";
 import { connectEbayAndFinishSetup, EBAY_TEST_MODE_LINE, expectEbayHookedUp, removeEbayConnection } from "../../support/credentials";
 import { EBAY_PATH, ebayFault } from "../../support/ebayFake";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { clearCommonPriceIfSet, setCommonPrice } from "../collection/common-price-steps";
 
 const EBAY = "eBay";
 const FUTURE_STARS = TOPPS_CHROME_2024_FUTURE_STARS;

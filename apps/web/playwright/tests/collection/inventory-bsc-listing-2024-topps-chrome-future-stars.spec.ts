@@ -220,12 +220,46 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
-import { backToBoxes, cardsWord, checklistTitle, clearChecklistCommonPrice, confirmRemoved, createBox, deleteOpenBox, drillToCollectorChecklist, emptyBoxCards, expectNothingSent, expectRunOrSellerWait, finishedRun, followRunToRest, goViaShell, intakeDropzone, inventoryTabs, listedNowCount, nameOf, openAdminSyncStatus, openBoxSettings, ordinaryBaseRows, pickIntakeSet, pressSync, putOtherBoxesInPerson, quantityField, quantityList, queueSettled, shortNameOf, syncRun, syncStatusTab, TOPPS_CHROME_2024_FUTURE_STARS, walkForCleanup, type FinishedRun } from "../../support/collection";
+import {
+  type FinishedRun,
+  TOPPS_CHROME_2024_FUTURE_STARS,
+  backToBoxes,
+  cardsWord,
+  checklistTitle,
+  clearChecklistCommonPrice,
+  clearCommonPriceIfSet,
+  confirmRemoved,
+  createBox,
+  deleteOpenBox,
+  drillToCollectorChecklist,
+  emptyBoxCards,
+  expectNothingSent,
+  expectRunOrSellerWait,
+  finishedRun,
+  followRunToRest,
+  goViaShell,
+  intakeDropzone,
+  inventoryTabs,
+  listedNowCount,
+  nameOf,
+  openAdminSyncStatus,
+  openBoxSettings,
+  ordinaryBaseRows,
+  pickIntakeSet,
+  pressSync,
+  putOtherBoxesInPerson,
+  quantityField,
+  quantityList,
+  queueSettled,
+  shortNameOf,
+  syncRun,
+  syncStatusTab,
+  walkForCleanup,
+} from "../../support/collection";
 import { BSC_PATH, bscFault } from "../../support/bscFake";
 import { removeBscSignIn, saveBscSignIn } from "../../support/credentials";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { EDIT_LANDED, EDIT_LANDS, photoViewer } from "../../support/photo-viewer";
-import { clearCommonPriceIfSet } from "./common-price-steps";
 
 /** The Send step's label. */
 const SEND = "Send changes to BuySportsCards";
@@ -743,7 +777,7 @@ test(
     // The set's checklist sits further down this page with the same price line of its
     // own (NEO-750), and both set the one price. The note's is the first of the two.
     const noteChoice = page.getByRole("button", { name: `Set the common price for ${TITLE} to 18¢`, exact: true }).first();
-    const noteOther = page.getByRole("button", { name: `Set a common price for ${TITLE}`, exact: true }).first();
+    const noteOther = page.getByRole("button", { name: `Other common price for ${TITLE}`, exact: true }).first();
     await expect(noteChoice).toBeFocused();
     await expect(noteOther).toBeVisible();
     await expectAccessible(page, { label: "Add cards, a set with no common price, the price choices in the note" });

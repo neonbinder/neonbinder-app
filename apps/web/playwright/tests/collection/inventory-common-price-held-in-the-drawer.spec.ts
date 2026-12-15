@@ -19,15 +19,16 @@
 import { escapeRe } from "../../support/cards";
 import {
   clearChecklistCommonPrice,
+  clearCommonPriceIfSet,
   confirmRemoved,
   drillToCollectorBase,
   ordinaryBaseRows,
   quantityField,
   quantityList,
+  quickPrice,
   shortNameOf,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { quickPrice, startUnpriced } from "./unpriced-checklist-fixture";
 
 test(
   "Card drawer: with no common price, Add and Sell into a box are held until one is picked, whatever the card's own price",
@@ -42,7 +43,7 @@ test(
       page.getByRole("combobox", { name: "Adding to" }).getByRole("option", { selected: true }),
     ).toHaveText("Unsorted");
     const checklist = await drillToCollectorBase(page);
-    await startUnpriced(page, checklist, title);
+    await clearCommonPriceIfSet(page, checklist, title);
     const { short } = await shortNameOf(ordinaryBaseRows(checklist).nth(6));
     const field = quantityField(quantityList(checklist), short);
     await expect(field).toHaveValue("0");

@@ -20,6 +20,7 @@
 import {
   TOPPS_CHROME_2024_FUTURE_STARS,
   checklistTitle,
+  clearCommonPriceIfSet,
   createBox,
   deleteBoxNamed,
   drillToCollectorChecklist,
@@ -30,7 +31,6 @@ import {
   shortNameOf,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { clearCommonPriceIfSet } from "./common-price-steps";
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** The Future Stars row this spec boxes: the ninth ordinary row (index 8), boxed by no other spec. */

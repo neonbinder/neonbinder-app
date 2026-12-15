@@ -213,11 +213,42 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
-import { backToBoxes, cardsWord, checklistTitle, clearChecklistCommonPrice, confirmRemoved, createBox, deleteOpenBox, drillToCollectorChecklist, emptyBoxCards, expectNothingSent, finishedRun, followRunToEnd, followRunToRest, inventoryTabs, listedNowCount, nameOf, openAdminSyncStatus, openBoxSettings, pickIntakeSet, pressSync, putOtherBoxesInPerson, quantityField, quantityList, queueSettled, syncRun, syncStatusTab, TOPPS_CHROME_2024_FUTURE_STARS, walkForCleanup, type FinishedRun } from "../../support/collection";
+import {
+  type FinishedRun,
+  TOPPS_CHROME_2024_FUTURE_STARS,
+  backToBoxes,
+  cardsWord,
+  checklistTitle,
+  clearChecklistCommonPrice,
+  clearCommonPriceIfSet,
+  confirmRemoved,
+  createBox,
+  deleteOpenBox,
+  drillToCollectorChecklist,
+  emptyBoxCards,
+  expectNothingSent,
+  finishedRun,
+  followRunToEnd,
+  followRunToRest,
+  inventoryTabs,
+  listedNowCount,
+  nameOf,
+  openAdminSyncStatus,
+  openBoxSettings,
+  pickIntakeSet,
+  pressSync,
+  putOtherBoxesInPerson,
+  quantityField,
+  quantityList,
+  queueSettled,
+  setCommonPrice,
+  syncRun,
+  syncStatusTab,
+  walkForCleanup,
+} from "../../support/collection";
 import { connectEbayAndFinishSetup, EBAY_TEST_MODE_LINE, expectEbayHookedUp, removeEbayConnection, saveEbayConnection } from "../../support/credentials";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { EDIT_LANDED, EDIT_LANDS, photoViewer } from "../../support/photo-viewer";
-import { clearCommonPriceIfSet, setCommonPrice } from "./common-price-steps";
 
 const EBAY = "eBay";
 const FUTURE_STARS = TOPPS_CHROME_2024_FUTURE_STARS;

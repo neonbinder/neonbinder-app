@@ -57,8 +57,11 @@
 import type { Locator, Page } from "@playwright/test";
 import { BSC_PATH, bscFault } from "../../support/bscFake";
 import {
+  SELLER_ACCOUNT_CAP_MS,
+  TOPPS_CHROME_2024_FUTURE_STARS,
   backToBoxes,
   checklistTitle,
+  clearCommonPriceIfSet,
   createBox,
   deleteBoxNamed,
   drillToCollectorChecklist,
@@ -71,15 +74,13 @@ import {
   putOtherBoxesInPerson,
   quantityField,
   quantityList,
-  SELLER_ACCOUNT_CAP_MS,
+  setCommonPrice,
   syncRun,
   syncStatusTab,
-  TOPPS_CHROME_2024_FUTURE_STARS,
 } from "../../support/collection";
 import { removeBscSignIn, saveBscSignIn } from "../../support/credentials";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { expectAfterMarketplace } from "../../support/marketplace-wait";
-import { clearCommonPriceIfSet, setCommonPrice } from "./common-price-steps";
 
 const BSC = "BuySportsCards";
 const FUTURE_STARS = TOPPS_CHROME_2024_FUTURE_STARS;

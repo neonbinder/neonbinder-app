@@ -209,6 +209,9 @@ import { fileURLToPath } from "node:url";
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { addCardViaForm, addCustomCard } from "../../support/cards";
 import {
+  type CollectorSet,
+  type FinishedRun,
+  type SyncRun,
   backToBoxes,
   cardsWord,
   checklistTitle,
@@ -227,12 +230,10 @@ import {
   quantityField,
   quantityList,
   queueSettled,
+  setCommonPrice,
   syncRun,
   syncStatusTab,
   walkForCleanup,
-  type CollectorSet,
-  type FinishedRun,
-  type SyncRun,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { MYSLABS_PATH, myslabsFault, type FakeSlab } from "../../support/myslabsFake";
@@ -240,7 +241,6 @@ import { pickList, pickRow, pulledToggle, seen } from "../../support/pick-list";
 import { customSport, escapeRe } from "../../support/set-builder";
 import { stubPrintDialog } from "../../support/print-capture";
 import { buyerContext, printOrderSticker } from "../labels/order-sticker";
-import { setCommonPrice } from "./common-price-steps";
 
 const MYSLABS = "MySlabs";
 const CREDENTIALS = "/profile/credentials?platform=myslabs";
