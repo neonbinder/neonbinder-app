@@ -110,7 +110,7 @@ describe("a box add held for want of a common price (NEO-844)", () => {
     expect(reason?.textContent).toMatch(/^Price tag first! .* has no common price yet/);
     // A 320 x 256 screen scrolls the tray inside itself instead of losing the controls under it.
     const scroller = group.closest(".overflow-y-auto");
-    expect(scroller?.className).toContain("max-h-[85dvh]");
+    expect(scroller?.className).toContain("max-h-[min(85dvh,calc(100dvh-7rem))]");
     expect(scroller?.closest("section")?.getAttribute("aria-label")).toBe("Card hunt");
     // The three quick prices and Other, the keyboard on the first, and what was typed stays.
     const picks = within(group).getAllByRole("button");
