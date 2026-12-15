@@ -213,9 +213,16 @@ export function ApplyToAllButton({
   label,
   onApply,
   cardIds,
+  held = false,
 }: {
   count: number;
   label: string;
+  /**
+   * NEO-839: the offer stands (the count and the label are the same) but cannot
+   * be pressed yet, e.g. the value is over its cap. Reads as held
+   * (`aria-disabled`), like a busy button, and never applies.
+   */
+  held?: boolean;
   /**
    * NEO-694: the cards this apply may resolve. The walk's next-card pick holds off
    * them until their live row changes (or the settle grace passes), so Save & next
@@ -257,7 +264,7 @@ export function ApplyToAllButton({
   if (count < 1 && current === null && !busy) return null;
 
   const apply = async () => {
-    if (busy || count < 1) return;
+    if (busy || held || count < 1) return;
     setPressedLabel(label);
     setBusy(true);
     setOutcome(null);
@@ -285,7 +292,7 @@ export function ApplyToAllButton({
         <button
           type="button"
           onClick={() => void apply()}
-          aria-disabled={busy || count < 1 || undefined}
+          aria-disabled={busy || held || count < 1 || undefined}
           className={DASHED_APPLY_CLASS}
         >
           {count >= 1 ? label : (pressedLabel ?? label)}

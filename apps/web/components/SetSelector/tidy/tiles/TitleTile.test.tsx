@@ -330,7 +330,7 @@ describe("TitleTile set name for every card: what the field opens on", () => {
     previewResult = { title: SHORT, coreFits: true, dropped: [], inputs: { ...inputs, setShortName: "2024 TC Update" } };
     renderTile(cardOf("c1"));
     open();
-    expect((screen.getByLabelText("Set name in titles") as HTMLInputElement).value).toBe("2024 TC Update");
+    expect((screen.getByLabelText("Set name in titles") as HTMLTextAreaElement).value).toBe("2024 TC Update");
   });
 
   it("opens on the description with the insert in it, never the set row's name alone", () => {
@@ -342,21 +342,24 @@ describe("TitleTile set name for every card: what the field opens on", () => {
     };
     renderTile(cardOf("c1"));
     open();
-    expect((screen.getByLabelText("Set name in titles") as HTMLInputElement).value).toBe(
+    expect((screen.getByLabelText("Set name in titles") as HTMLTextAreaElement).value).toBe(
       "1996 Score Dugout Collection Artists Proofs",
     );
   });
 
-  it("is capped at the 80 characters a set name in titles may hold", () => {
+  it("opens on the whole description, never cut at 80 (NEO-839)", () => {
+    const setName = "Score ".repeat(30).trim();
     previewResult = {
       title: SHORT,
       coreFits: true,
       dropped: [],
-      inputs: { ...inputs, setName: "Score ".repeat(30).trim(), year: "1996" },
+      inputs: { ...inputs, setName, year: "1996" },
     };
     renderTile(cardOf("c1"));
     open();
-    expect((screen.getByLabelText("Set name in titles") as HTMLInputElement).value.length).toBeLessThanOrEqual(80);
+    const whole = `1996 ${setName}`;
+    expect(whole.length).toBeGreaterThan(80);
+    expect((screen.getByLabelText("Set name in titles") as HTMLTextAreaElement).value).toBe(whole);
   });
 });
 
@@ -367,7 +370,7 @@ describe("TitleTile set name for every card", () => {
     const leaf = [cardOf("c1"), cardOf("c2"), cardOf("c3")];
     renderTile(leaf[0], none, leaf);
     open();
-    const box = screen.getByLabelText("Set name in titles") as HTMLInputElement;
+    const box = screen.getByLabelText("Set name in titles") as HTMLTextAreaElement;
     // The year and set the titles open with, not the set row's bare name.
     expect(box.value).toBe("2024 Topps Chrome Update");
     expect(screen.getByText("Was “Topps Chrome Update”")).toBeTruthy();
@@ -633,7 +636,7 @@ describe("TitleTile words and wrapping (NEO-645 audit)", () => {
   it("the set-name panel's edge is the strong rule", () => {
     renderTile(cardOf("c1"));
     fireEvent.click(screen.getByRole("button", { name: "Shorten the set name for every card" }));
-    const panel = screen.getByLabelText("Set name in titles").closest("div")!;
+    const panel = screen.getByLabelText("Set name in titles").closest("div[class*='border-rule-strong']")!;
     expect(panel.className).toContain("border-rule-strong");
   });
 });
@@ -1020,5 +1023,112 @@ describe("TitleTile over 80: only the extra characters are pink, and the pills s
       expect(titleField().value.startsWith(BOX)).toBe(true);
       expect(screen.queryByRole("list", { name: "Left out to fit" })).toBeNull();
     });
+  });
+});
+
+describe("TitleTile set name over 80: pink tail, meter, held save (NEO-839)", () => {
+  const WORDS = "Chrome Update Series Extended Edition Collection Anniversary Platinum Sapphire Refractor Box";
+  const setNameInputs = { ...inputs, setName: WORDS, year: "2024" };
+  const WHOLE = `2024 ${WORDS}`;
+  const open = () => fireEvent.click(screen.getByRole("button", { name: "Shorten the set name for every card" }));
+  const box = () => screen.getByLabelText("Set name in titles") as HTMLTextAreaElement;
+  const panelMirror = () => box().parentElement!.querySelector("[data-overflow-mirror]") as HTMLElement;
+  const panelMark = () => panelMirror().querySelector("mark")?.textContent ?? null;
+  const type = (v: string) => fireEvent.change(box(), { target: { value: v } });
+  const applyButton = (n: number) => screen.getByRole("button", { name: `Save and apply to all ${n} cards` });
+  const pressEnter = async () => {
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+  };
+
+  beforeEach(() => {
+    previewResult = { title: SHORT, coreFits: true, dropped: [], inputs: setNameInputs };
+  });
+
+  it("shows the whole description uncut, with the tail past 80 pink and the meter saying how far over", () => {
+    expect(WHOLE.length).toBeGreaterThan(80);
+    renderTile(cardOf("c1"));
+    open();
+    expect(box().value).toBe(WHOLE);
+    expect(panelMark()).toBe(WHOLE.slice(80));
+    expect(panelMirror().getAttribute("data-head")).toBe(WHOLE.slice(0, 80));
+    expect(screen.getByText(`${WHOLE.length}/80`)).toBeTruthy();
+    expect(screen.getByText(`${WHOLE.length - 80} over`)).toBeTruthy();
+    expect(box().getAttribute("aria-invalid")).toBe("true");
+    const alert = document.getElementById(box().getAttribute("aria-describedby") ?? "");
+    expect(alert?.getAttribute("role")).toBe("alert");
+    expect(alert?.textContent).toBe(
+      `Set name is ${WHOLE.length} characters, ${WHOLE.length - 80} over the 80-character limit. Shorten it before saving.`,
+    );
+  });
+
+  it("holds the save while over: the button is aria-disabled and presses nothing, and Enter writes nothing", async () => {
+    const leaf = [cardOf("c1"), cardOf("c2")];
+    renderTile(leaf[0], none, leaf);
+    open();
+    const button = applyButton(2);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    await pressEnter();
+    expect(mockApplySetName).not.toHaveBeenCalled();
+    // Still open, still the same count (never "0 cards").
+    expect(box()).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Save and apply to all 0 cards/ })).toBeNull();
+  });
+
+  it("saves once the name is trimmed to fit, by the button and by Enter", async () => {
+    const leaf = [cardOf("c1"), cardOf("c2")];
+    renderTile(leaf[0], none, leaf);
+    open();
+    type(WHOLE.slice(0, 80));
+    expect(panelMark()).toBeNull();
+    expect(screen.getByText("80/80")).toBeTruthy();
+    expect(box().getAttribute("aria-invalid")).toBeNull();
+    expect(box().getAttribute("aria-describedby")).toBeNull();
+    expect(applyButton(2).getAttribute("aria-disabled")).toBeNull();
+    await act(async () => {
+      fireEvent.click(applyButton(2));
+    });
+    expect(mockApplySetName).toHaveBeenCalledWith({
+      leafId: "leaf-1",
+      cardId: "c1",
+      listingShortName: WHOLE.slice(0, 80),
+      regenerateListing: true,
+    });
+  });
+
+  it("Enter saves a name that fits", async () => {
+    renderTile(cardOf("c1"));
+    open();
+    type("TC Update");
+    await pressEnter();
+    expect(mockApplySetName).toHaveBeenCalledWith(expect.objectContaining({ listingShortName: "TC Update" }));
+  });
+
+  it("measures the trimmed name, as the server does: trailing spaces never make it over", async () => {
+    renderTile(cardOf("c1"));
+    open();
+    type(`${"a".repeat(80)}   `);
+    expect(screen.getByText("80/80")).toBeTruthy();
+    expect(box().getAttribute("aria-invalid")).toBeNull();
+    await pressEnter();
+    expect(mockApplySetName).toHaveBeenCalledWith(expect.objectContaining({ listingShortName: "a".repeat(80) }));
+  });
+
+  it("keeps the value one line: a pasted line break is a space", () => {
+    renderTile(cardOf("c1"));
+    open();
+    type("TC\nUpdate");
+    expect(box().value).toBe("TC Update");
+  });
+
+  it("is a textarea that stays editable except while saving", () => {
+    renderTile(cardOf("c1"));
+    open();
+    expect(box().tagName).toBe("TEXTAREA");
+    expect(box().readOnly).toBe(false);
   });
 });

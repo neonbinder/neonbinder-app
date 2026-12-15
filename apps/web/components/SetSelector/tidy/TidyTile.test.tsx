@@ -139,6 +139,17 @@ describe("ApplyToAllButton", () => {
     expect(button.getAttribute("aria-disabled")).toBeNull();
   });
 
+  it("held (NEO-839): the offer and its label stand, but it is aria-disabled and never applies", () => {
+    const onApply = vi.fn();
+    const { rerender } = render(<ApplyToAllButton count={3} label="Apply to all 3 cards" onApply={onApply} held />);
+    const button = screen.getByRole("button", { name: "Apply to all 3 cards" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(onApply).not.toHaveBeenCalled();
+    rerender(<ApplyToAllButton count={3} label="Apply to all 3 cards" onApply={onApply} />);
+    expect(screen.getByRole("button", { name: "Apply to all 3 cards" }).getAttribute("aria-disabled")).toBeNull();
+  });
+
   it("shows a refusal inline and lets the operator retry", async () => {
     const onApply = vi.fn().mockRejectedValueOnce(new Error("no")).mockResolvedValueOnce(undefined);
     render(<ApplyToAllButton count={2} label="Apply to all 2 cards" onApply={onApply} />);

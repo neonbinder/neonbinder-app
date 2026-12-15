@@ -203,7 +203,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   const [setNameBusy, setSetNameBusy] = useState(false);
   const [setNameError, setSetNameError] = useState<string | null>(null);
   const [setNameSaved, setSetNameSaved] = useState<string | null>(null);
-  const setNameRef = useRef<HTMLInputElement | null>(null);
+  const setNameRef = useRef<HTMLTextAreaElement | null>(null);
   const shortenButtonRef = useRef<HTMLButtonElement | null>(null);
   const setNamePanelRef = useRef<HTMLDivElement | null>(null);
   const closeSetName = () => {
@@ -218,9 +218,14 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
     return assessListingTitle({ ...previewData.inputs, setShortName: box || undefined }).title;
   }, [shortening, previewData, setNameDraft]);
 
+  // The server measures the trimmed name, so the meter, the pink and the hold
+  // all read it (NEO-839); the box itself shows what was typed.
+  const setNameLength = setNameDraft.trim().length;
+  const setNameOver = titleLengthState(setNameLength, MAX_LISTING_SHORT_NAME_LENGTH).over;
+
   const applySetName = async () => {
     const name = setNameDraft.trim();
-    if (!name || setNameBusy) return;
+    if (!name || setNameBusy || setNameOver) return;
     setSetNameBusy(true);
     setSetNameError(null);
     try {
@@ -348,6 +353,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   };
   const titleAlertId = `${uid}-title-limit`;
   const variationAlertId = `${uid}-variation-limit`;
+  const setNameAlertId = `${uid}-set-name-limit`;
   const nbNumbers = row.sourceNumbers;
   const mismatched = useMemo(() => {
     if (!nbNumbers) return null;
@@ -490,10 +496,12 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
             // What the titles open with now: the set's stored short name, else
             // the builder's own description ("1996 Score Dugout Collection …"),
             // never the set row's bare name, which no title says on its own.
+            // The whole description, never cut: past the cap the tail is pink
+            // and the operator trims it (NEO-839).
             const inputs = previewData?.inputs;
             const current = inputs
               ? inputs.setShortName?.trim() ||
-                titleDescription({ ...inputs, setShortName: undefined }).slice(0, MAX_LISTING_SHORT_NAME_LENGTH).trim()
+                titleDescription({ ...inputs, setShortName: undefined }).trim()
               : "";
             setSetNameDraft(current || setName);
             setSetNameSaved(null);
@@ -517,16 +525,22 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
           id={`${uid}-set-name`}
           className="grid gap-2 rounded-lg border border-rule-strong bg-raised-deep p-2.5"
         >
-          <p className="text-xs font-medium text-ink">Set name in titles</p>
-          <Input
-            bare
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <p className="font-medium text-ink">Set name in titles</p>
+            <TitleLengthMeter length={setNameLength} max={MAX_LISTING_SHORT_NAME_LENGTH} />
+          </div>
+          <OverflowTextarea
             ref={setNameRef}
-            type="text"
+            rows={1}
             value={setNameDraft}
-            onChange={(e) => setSetNameDraft(e.target.value)}
+            limit={MAX_LISTING_SHORT_NAME_LENGTH}
+            onChange={(e) => setSetNameDraft(oneLine(e.target.value))}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
+                // Over the cap the server would refuse it: hold, and the alert
+                // below says why.
+                if (setNameOver) return;
                 // The panel (field, Save and apply, Cancel) is gone with the save,
                 // so the walk moves focus on. The button path does the same
                 // through ApplyToAllButton.
@@ -541,9 +555,17 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
               }
             }}
             readOnly={setNameBusy}
+            aria-disabled={setNameBusy || undefined}
             aria-label="Set name in titles"
-            className="w-full p-1.5 text-sm"
+            aria-invalid={setNameOver || undefined}
+            aria-describedby={setNameOver ? setNameAlertId : undefined}
             placeholder="A shorter name for the set"
+          />
+          <TitleLengthAlert
+            id={setNameAlertId}
+            length={setNameLength}
+            max={MAX_LISTING_SHORT_NAME_LENGTH}
+            what="Set name"
           />
           <p className="text-xs text-ink-3 wrap-anywhere">{`Was “${setName}”`}</p>
           <p className="text-xs text-ink-2">
@@ -555,6 +577,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
               cardIds={leafCards.map((c) => c._id)}
               label={`Save and apply to all ${plural(leafCards.length, "card", "cards")}`}
               onApply={applySetName}
+              held={setNameOver}
             />
             <NeonButton
               variant="negative"
