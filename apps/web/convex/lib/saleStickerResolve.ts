@@ -37,6 +37,8 @@ export interface ResolvedSticker {
   quantity: number;
   /** Whole-dollar price in cents, or null when no kept line has a floor. */
   priceCents: number | null;
+  /** The live floor price in cents before it is rounded to dollars, or null when no kept line has one. */
+  floorCents: number | null;
   /** The first kept line's own front photo, when it has one. */
   frontPhoto?: { imageUrl: string; thumbUrl: string };
 }
@@ -220,6 +222,7 @@ export async function resolveStickerGroup(
     kept,
     quantity,
     priceCents: floor === null ? null : wholeDollarCents(floor),
+    floorCents: floor,
     ...(frontPhoto !== undefined ? { frontPhoto } : {}),
   };
 }

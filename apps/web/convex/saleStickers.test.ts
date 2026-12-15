@@ -506,3 +506,45 @@ describe("saleStickers.mint: the caption each sticker prints", () => {
     expect(minted(await mint(s, [c])).caption).toBe("12345678901234567890");
   });
 });
+
+describe("saleStickers.mint: the minimum price to print (applyMinimum)", () => {
+  const batch = (s: S, copyIds: Id<"collectionCopies">[]) =>
+    s.me.mutation(api.saleStickers.mint, { copyIds, applyMinimum: true });
+
+  test("a batch leaves out a card under the default 90 cents, by its live price before rounding", async () => {
+    const s = await setup();
+    const under = await addCopy(s, { homeId: s.box, minPriceCents: 89 });
+    const at = await addCopy(s, { homeId: s.box, cardId: s.cardB, minPriceCents: 90 });
+    const out = await batch(s, [under, at]);
+    expect(out.minimumCents).toBe(90);
+    expect(out.stickers[0]).toEqual({ copyId: under, refusal: "under_minimum" });
+    expect(minted(out, 1)).toMatchObject({ copyId: at, dollars: 1 });
+    // Only the card that printed minted a row.
+    expect(await stickers(s.t)).toHaveLength(1);
+  });
+
+  test("the dealer's own minimum replaces the default, and 0 leaves nothing out", async () => {
+    const s = await setup();
+    const c = await addCopy(s, { homeId: s.box, minPriceCents: 250 });
+    await s.me.mutation(api.userProfile.setMinStickerPrice, { cents: 300 });
+    const out = await batch(s, [c]);
+    expect(out.minimumCents).toBe(300);
+    expect(out.stickers).toEqual([{ copyId: c, refusal: "under_minimum" }]);
+    await s.me.mutation(api.userProfile.setMinStickerPrice, { cents: 0 });
+    expect(minted(await batch(s, [c]))).toMatchObject({ copyId: c, dollars: 3 });
+  });
+
+  test("no price is still no_price, ahead of the minimum", async () => {
+    const s = await setup();
+    const c = await addCopy(s, { homeId: s.box });
+    expect((await batch(s, [c])).stickers).toEqual([{ copyId: c, refusal: "no_price" }]);
+  });
+
+  test("a single print, which sends no applyMinimum, is not filtered and says no minimum", async () => {
+    const s = await setup();
+    const c = await addCopy(s, { homeId: s.box, minPriceCents: 40 });
+    const out = await mint(s, [c]);
+    expect(out.minimumCents).toBeUndefined();
+    expect(minted(out)).toMatchObject({ copyId: c, dollars: 1 });
+  });
+});

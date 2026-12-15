@@ -6,6 +6,7 @@ import {
   mergeMints,
   mintRuns,
   planStickers,
+  refusalLine,
   stickerCaption,
   stickerPages,
   stickersFor,
@@ -115,6 +116,26 @@ describe("what is left out", () => {
       { reason: "caption_too_long", captions: ["#38 Griffey"] },
     ]);
     expect(REFUSAL_LINE.caption_too_long).toBe("Caption too long. Shorten it on the card");
+  });
+
+  it("lists a card under the dealer's minimum after the no-price ones, naming the amount the print was held to", () => {
+    const plan = planStickers(
+      [copy("a", 1), copy("b", 1, "#38 Griffey"), copy("c", 1)],
+      { ...answer(minted("a", "tok-a"), refused("b", "under_minimum"), refused("c", "no_price")), minimumCents: 90 },
+    );
+    expect(plan.minimumCents).toBe(90);
+    expect(plan.leftOut).toEqual([
+      { reason: "no_price", captions: ["#c Griffey"] },
+      { reason: "under_minimum", captions: ["#38 Griffey"] },
+    ]);
+    expect(refusalLine("under_minimum", 90)).toBe("Under your $0.90 minimum");
+    expect(refusalLine("under_minimum", 125)).toBe("Under your $1.25 minimum");
+    expect(refusalLine("no_price", 90)).toBe("No price yet");
+  });
+
+  it("carries the minimum through a merge of runs, and says none applied when the server sent none", () => {
+    expect(mergeMints([{ ...answer(), minimumCents: 90 }, answer()]).minimumCents).toBe(90);
+    expect(planStickers([], answer()).minimumCents).toBeNull();
   });
 
   it("reads a copy the server never answered as not found", () => {

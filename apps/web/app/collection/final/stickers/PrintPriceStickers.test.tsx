@@ -14,7 +14,7 @@ import type { MintResult, StickerCopy } from "./stickerPlan";
  * NEO-831 — "Print price stickers": the button, the dialog, and what it hands the printer.
  */
 vi.mock("@/lib/print/price-sticker-html", () => ({ printPriceStickers: vi.fn(async () => {}) }));
-const mint = vi.fn<(args: { copyIds: string[] }) => Promise<MintResult>>();
+const mint = vi.fn<(args: { copyIds: string[]; applyMinimum?: boolean }) => Promise<MintResult>>();
 vi.mock("convex/react", () => ({ useMutation: () => mint }));
 
 const copies: StickerCopy[] = [
@@ -143,6 +143,26 @@ describe("the dialog", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Print" }));
     await waitFor(() => expect(printPriceStickers).toHaveBeenCalledTimes(1));
     expect(vi.mocked(printPriceStickers).mock.calls[0][0]).toHaveLength(2);
+  });
+
+  it("a batch print asks the server to hold cards to the minimum, and names the amount for a card left out under it", async () => {
+    mint.mockResolvedValue({
+      username: "slugger",
+      minimumCents: 90,
+      stickers: [ok("c1", "tok-1", 38), no("c2", "under_minimum")],
+    });
+    show({ applyMinimum: true });
+    const dialog = await open();
+    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("2 stickers to print"));
+    expect(mint).toHaveBeenCalledWith({ copyIds: ["c1", "c2"], applyMinimum: true });
+    expect(within(dialog).getByText("Under your $0.90 minimum: #12 Jones")).toBeTruthy();
+  });
+
+  it("a single print sends no minimum", async () => {
+    show();
+    const dialog = await open();
+    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("3 stickers to print"));
+    expect(mint.mock.calls[0][0]).toEqual({ copyIds: ["c1", "c2"] });
   });
 
   it("prints the caption the server answered (a dealer's own), not the host's name for the card", async () => {

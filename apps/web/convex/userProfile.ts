@@ -1,11 +1,12 @@
 import { query, mutation, internalMutation, internalQuery } from "./_generated/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { getCurrentUserId } from "./auth";
 import { binderOpenPreferenceValidator, collectionCopyConditionValidator, themePreferenceValidator } from "./schema";
 import { DEFAULT_CONDITION } from "./collection";
 import { listingPlatformForSite, listingStateOf, stopListingForSite } from "./listingOutbox";
 import { holdTestListingOff, setUpListing } from "./listingSync";
 import { landBscSellerId } from "./bscSellerId";
+import { DEFAULT_MIN_STICKER_PRICE_CENTS } from "./lib/stickerMinimum";
 
 // What getUserProfile hands the client of schema.ts `userProfiles.marketplaceAccountIds`:
 // a field the projection returns but this lacks fails the return validation for
@@ -332,6 +333,59 @@ export const setDefaultCondition = mutation({
         userId,
         preferences: { defaultCondition: args.condition },
       });
+    }
+    return null;
+  },
+});
+
+/**
+ * NEO-831 — the least a card's live price may be, in cents, for a batch print of
+ * price stickers to include it: the dealer's Profile → Settings pick, else 90.
+ * `null` only when signed out.
+ */
+export const getMinStickerPrice = query({
+  args: {},
+  returns: v.union(v.number(), v.null()),
+  handler: async (ctx) => {
+    const userId = await getCurrentUserId(ctx);
+    if (!userId) {
+      return null;
+    }
+    const profile = await ctx.db
+      .query("userProfiles")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .unique();
+    return profile?.minStickerPriceCents ?? DEFAULT_MIN_STICKER_PRICE_CENTS;
+  },
+});
+
+/**
+ * NEO-831 — save the minimum price to print a QR sticker, in whole cents. A
+ * negative or fractional amount is refused here, whatever the client checked.
+ * Patches `minStickerPriceCents` alone; creates the profile row when there is
+ * none yet.
+ */
+export const setMinStickerPrice = mutation({
+  args: { cents: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const userId = await getCurrentUserId(ctx);
+    if (!userId) {
+      throw new Error("Not authenticated");
+    }
+    if (!Number.isSafeInteger(args.cents) || args.cents < 0) {
+      throw new ConvexError("The minimum price can't be negative.");
+    }
+
+    const profile = await ctx.db
+      .query("userProfiles")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .unique();
+
+    if (profile) {
+      await ctx.db.patch(profile._id, { minStickerPriceCents: args.cents });
+    } else {
+      await ctx.db.insert("userProfiles", { userId, minStickerPriceCents: args.cents });
     }
     return null;
   },

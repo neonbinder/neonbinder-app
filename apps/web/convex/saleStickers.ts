@@ -27,6 +27,7 @@ import { newStickerToken } from "./shipmentTracking";
 import { resolveStickerGroup, stickerByToken } from "./lib/saleStickerResolve";
 import { captionLevel } from "./lib/stickerCaption";
 import { stickerCaptionOf } from "./stickerCaptions";
+import { DEFAULT_MIN_STICKER_PRICE_CENTS } from "./lib/stickerMinimum";
 
 /** The most copies one `mint` call takes. */
 export const MAX_MINT_COPIES = 200;
@@ -37,6 +38,7 @@ const refusalValidator = v.union(
   v.literal("no_cert"),
   v.literal("not_in_box"),
   v.literal("no_price"),
+  v.literal("under_minimum"),
   v.literal("caption_too_long"),
   v.literal("not_found"),
 );
@@ -58,7 +60,15 @@ const refusedValidator = v.object({
   refusal: refusalValidator,
 });
 
-type Refusal = "no_profile" | "own_card" | "no_cert" | "not_in_box" | "no_price" | "caption_too_long" | "not_found";
+type Refusal =
+  | "no_profile"
+  | "own_card"
+  | "no_cert"
+  | "not_in_box"
+  | "no_price"
+  | "under_minimum"
+  | "caption_too_long"
+  | "not_found";
 
 type Minted = {
   copyId: Id<"collectionCopies">;
@@ -71,10 +81,16 @@ type Minted = {
 type Refused = { copyId: Id<"collectionCopies">; refusal: Refusal };
 
 export const mint = mutation({
-  args: { copyIds: v.array(v.id("collectionCopies")) },
+  args: {
+    copyIds: v.array(v.id("collectionCopies")),
+    /** A batch print (checklist, Add Cards): leave out cards priced under the seller's minimum. A single print from a card's own panel sends none. */
+    applyMinimum: v.optional(v.boolean()),
+  },
   returns: v.object({
     /** The seller's public username (the sale page is `/u/<username>/sale`), null with no public profile. */
     username: v.union(v.string(), v.null()),
+    /** The minimum in cents that `applyMinimum` held cards to; absent when it was not applied. */
+    minimumCents: v.optional(v.number()),
     stickers: v.array(v.union(mintedValidator, refusedValidator)),
   }),
   handler: async (ctx, args) => {
@@ -93,6 +109,15 @@ export const mint = mutation({
         username: null,
         stickers: args.copyIds.map((copyId): Refused => ({ copyId, refusal: "no_profile" })),
       };
+    }
+
+    let minimumCents: number | undefined;
+    if (args.applyMinimum === true) {
+      const own = await ctx.db
+        .query("userProfiles")
+        .withIndex("by_user", (q) => q.eq("userId", ownerId))
+        .unique();
+      minimumCents = own?.minStickerPriceCents ?? DEFAULT_MIN_STICKER_PRICE_CENTS;
     }
 
     // One decision per sticker group (owner, card, grader, cert), so two copies of one group share a token.
@@ -133,13 +158,13 @@ export const mint = mutation({
       const key = `${cardId}|${grader ?? ""}|${cert ?? ""}`;
       let decided = groups.get(key);
       if (decided === undefined) {
-        decided = await decide(ctx, { ownerId, cardId, grader, cert });
+        decided = await decide(ctx, { ownerId, cardId, grader, cert }, minimumCents);
         groups.set(key, decided);
       }
       stickers.push(typeof decided === "string" ? { copyId, refusal: decided } : { copyId, ...decided });
     }
 
-    return { username: profile.username, stickers };
+    return { username: profile.username, ...(minimumCents !== undefined ? { minimumCents } : {}), stickers };
   },
 });
 
@@ -147,11 +172,14 @@ export const mint = mutation({
 async function decide(
   ctx: MutationCtx,
   key: { ownerId: string; cardId: Id<"cardChecklist">; grader: Doc<"saleStickers">["grader"]; cert: string | undefined },
+  minimumCents: number | undefined,
 ): Promise<Omit<Minted, "copyId"> | Refusal> {
   const group = await resolveStickerGroup(ctx, key);
   // The copy that asked is in a box, so a group is never empty here; the guard keeps a miss a refusal.
   if (group === null) return "not_found";
   if (group.priceCents === null) return "no_price";
+  // The live floor before it is rounded to dollars, which never rounds below a dollar.
+  if (minimumCents !== undefined && group.floorCents !== null && group.floorCents < minimumCents) return "under_minimum";
   // The dealer's override is never over 20; a card's own caption can still be (it is fixed in Tidy Up or overridden).
   const { caption } = await stickerCaptionOf(ctx, key.ownerId, group.card);
   if (captionLevel(caption) === "fix") return "caption_too_long";

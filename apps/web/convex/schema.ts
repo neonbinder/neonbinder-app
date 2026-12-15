@@ -2465,6 +2465,13 @@ export default defineSchema({
     // migration; /labels treats absent as "not set up yet".
     returnAddress: v.optional(postalAddressValidator),
     /**
+     * NEO-831: the least a card's live price may be, in cents, for a batch print
+     * of price stickers to include it (Profile → Settings → "Minimum price to
+     * print a QR"). Absent means 90 (`lib/stickerMinimum`); no backfill. A single
+     * print from a card's own panel ignores it.
+     */
+    minStickerPriceCents: v.optional(v.number()),
+    /**
      * NEO-464 — the dashboard's "since your last visit". `seenAt`: the last
      * time the dashboard opened. `sinceAt`: where the current visit's "new"
      * starts (the `seenAt` of the visit before; absent on the first visit).

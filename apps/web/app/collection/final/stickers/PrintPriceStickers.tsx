@@ -10,6 +10,7 @@ import { QUIET_BUTTON } from "../../prototypes/p3/classes";
 import { useListing } from "../data/store";
 import {
   planStickers,
+  refusalLine,
   REFUSAL_LINE,
   stickerPages,
   type MintResult,
@@ -29,6 +30,8 @@ export interface PrintPriceStickersProps {
   /** Names the button for a line it sits on ("Print price sticker, <card>, <line>"). */
   nameFor?: string;
   className?: string;
+  /** A batch print (checklist, Add Cards): cards under the seller's minimum price are left out. A single card's own print leaves it off. */
+  applyMinimum?: boolean;
 }
 
 /**
@@ -39,7 +42,7 @@ export interface PrintPriceStickersProps {
  * `saleStickers.mint` for every copy as it opens, which is the only way to know
  * what can print: it then says how many stickers there are, offers the price-free
  * print (D4), and lists each card left out with the reason the seller can act on
- * (no price, a slab with no cert, no public profile). The ones that can print
+ * (no price, under the minimum, a slab with no cert, no public profile). The ones that can print
  * print; nothing is held back for the ones that can't (S11). Left out where the
  * store lists nowhere (the public demo), and never on a binder copy: hosts hand
  * over box copies only.
@@ -50,7 +53,7 @@ export default function PrintPriceStickers(props: PrintPriceStickersProps) {
   return <Control {...props} />;
 }
 
-function Control({ copies, label = "Print price stickers", nameFor, className }: PrintPriceStickersProps) {
+function Control({ copies, label = "Print price stickers", nameFor, className, applyMinimum }: PrintPriceStickersProps) {
   // The copies as they were when the seller pressed the button: the print is of that, not of a list shifting under it.
   const [asked, setAsked] = useState<readonly StickerCopy[] | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -67,7 +70,7 @@ function Control({ copies, label = "Print price stickers", nameFor, className }:
         <QrCodeIcon aria-hidden="true" className="size-4" />
         {label}
       </button>
-      {asked && <StickersDialog heading={label} copies={asked} opener={buttonRef} onClose={() => setAsked(null)} />}
+      {asked && <StickersDialog heading={label} copies={asked} applyMinimum={applyMinimum === true} opener={buttonRef} onClose={() => setAsked(null)} />}
     </>
   );
 }
@@ -77,11 +80,13 @@ type Ask = { state: "loading" } | { state: "failed" } | { state: "ready"; plan: 
 function StickersDialog({
   heading,
   copies,
+  applyMinimum,
   opener,
   onClose,
 }: {
   heading: string;
   copies: readonly StickerCopy[];
+  applyMinimum: boolean;
   /** The button that opened this: focus goes back to it (a click does not always focus a button). */
   opener: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
@@ -101,7 +106,7 @@ function StickersDialog({
   // Mint is idempotent (a sticker is its token ever after), so a doubled effect asks twice and gets the same answers.
   useEffect(() => {
     let live = true;
-    mint(copies).then(
+    mint(copies, applyMinimum).then(
       (minted: MintResult) => {
         if (live) setAsk({ state: "ready", plan: planStickers(copies, minted) });
       },
@@ -112,7 +117,7 @@ function StickersDialog({
     return () => {
       live = false;
     };
-  }, [mint, copies]);
+  }, [mint, copies, applyMinimum]);
 
   useEffect(() => {
     const back = opener.current;
@@ -210,7 +215,7 @@ function StickersDialog({
                       {REFUSAL_LINE[reason]}
                     </Link>
                   ) : (
-                    `${REFUSAL_LINE[reason]}: ${captions.join(", ")}`
+                    `${refusalLine(reason, plan.minimumCents)}: ${captions.join(", ")}`
                   )}
                 </li>
               ))}

@@ -3,6 +3,7 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import ModeRadioGroup from "@/components/primitives/ModeRadioGroup";
 import DefaultConditionSection from "./DefaultConditionSection";
+import MinimumPrintPriceSection from "./MinimumPrintPriceSection";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import { useTheme } from "@/src/theme/ThemeProvider";
 import type { ThemePreference } from "@/src/theme/theme-mode";
@@ -10,7 +11,8 @@ import type { ThemePreference } from "@/src/theme/theme-mode";
 /**
  * Settings — NEO-356. The collector's own app preferences: Appearance (the
  * theme), then Collection (the default card condition, NEO-380,
- * `DefaultConditionSection`), then Binders (where My Collection opens, NEO-374).
+ * `DefaultConditionSection`), then Price stickers (the minimum price to print a QR,
+ * NEO-831, `MinimumPrintPriceSection`), then Binders (where My Collection opens, NEO-374).
  *
  * A pick applies at once and is then saved to the profile, so it follows the
  * collector to every device:
@@ -161,6 +163,7 @@ export default function SettingsPanel() {
         </p>
       </section>
       <DefaultConditionSection />
+      <MinimumPrintPriceSection />
       <BinderOpenSection />
     </div>
   );

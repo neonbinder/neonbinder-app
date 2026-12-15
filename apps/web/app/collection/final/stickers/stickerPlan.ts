@@ -12,6 +12,7 @@
  */
 
 import { playerNameParts } from "../playerName";
+import { centsAsDollars } from "@/convex/lib/stickerMinimum";
 import { stickerUrl } from "@/lib/sale/sticker-link";
 import type { PriceStickerPage } from "@/lib/print/price-sticker-html";
 import type { api } from "@/convex/_generated/api";
@@ -23,7 +24,12 @@ import type { Card, Copy } from "../data/types";
  * `no_profile` come as one branch of a union; a merge of several answers is the
  * plain shape, so this names it.
  */
-export type MintResult = { username: string | null; stickers: FunctionReturnType<typeof api.saleStickers.mint>["stickers"] };
+export type MintResult = {
+  username: string | null;
+  /** The minimum, in cents, a batch ask held cards to; absent when none was applied. */
+  minimumCents?: number;
+  stickers: FunctionReturnType<typeof api.saleStickers.mint>["stickers"];
+};
 
 /** Why a copy got no sticker (`convex/saleStickers.ts`). */
 export type Refusal = Extract<MintResult["stickers"][number], { refusal: string }>["refusal"];
@@ -89,6 +95,7 @@ export function mintRuns(copies: readonly StickerCopy[]): string[][] {
 export function mergeMints(answers: readonly MintResult[]): MintResult {
   return {
     username: answers[0]?.username ?? null,
+    ...(answers[0]?.minimumCents !== undefined ? { minimumCents: answers[0].minimumCents } : {}),
     stickers: answers.flatMap((a) => a.stickers),
   };
 }
@@ -113,6 +120,8 @@ export interface LeftOut {
 export interface StickerPlan {
   /** The seller's public username; null: no public profile. */
   username: string | null;
+  /** The minimum, in cents, the print was held to; null when none applied. */
+  minimumCents: number | null;
   stickers: PlannedSticker[];
   /** How many pages print. */
   total: number;
@@ -123,6 +132,7 @@ export interface StickerPlan {
 export const REFUSAL_LINE: Record<Refusal, string> = {
   no_profile: "Set up your public profile to print stickers",
   no_price: "No price yet",
+  under_minimum: "Under your minimum",
   caption_too_long: "Caption too long. Shorten it on the card",
   no_cert: "Add the cert number to print a sticker",
   own_card: "Only catalog cards can print stickers",
@@ -131,7 +141,12 @@ export const REFUSAL_LINE: Record<Refusal, string> = {
 };
 
 /** The order the left-out lines read in. */
-const REFUSAL_ORDER: Refusal[] = ["no_profile", "no_price", "caption_too_long", "no_cert", "own_card", "not_in_box", "not_found"];
+const REFUSAL_ORDER: Refusal[] = ["no_profile", "no_price", "under_minimum", "caption_too_long", "no_cert", "own_card", "not_in_box", "not_found"];
+
+/** What a left-out reason says: `Under your $0.90 minimum` names the amount the print was held to. */
+export function refusalLine(reason: Refusal, minimumCents: number | null): string {
+  return reason === "under_minimum" && minimumCents !== null ? `Under your ${centsAsDollars(minimumCents)} minimum` : REFUSAL_LINE[reason];
+}
 
 /** The copies and the server's answers, as pages to print and what was left out. */
 export function planStickers(copies: readonly StickerCopy[], minted: MintResult): StickerPlan {
@@ -156,6 +171,7 @@ export function planStickers(copies: readonly StickerCopy[], minted: MintResult)
   const stickers = [...byToken.values()];
   return {
     username: minted.username,
+    minimumCents: minted.minimumCents ?? null,
     stickers,
     total: stickers.reduce((n, s) => n + s.count, 0),
     leftOut: REFUSAL_ORDER.flatMap((reason) => {

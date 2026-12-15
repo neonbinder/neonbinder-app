@@ -189,7 +189,7 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
             {title}
           </h3>
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-            <PrintPriceStickers copies={stickerCopies} />
+            <PrintPriceStickers copies={stickerCopies} applyMinimum />
             <SyncButton variantId={variantId} title={title} />
           </div>
         </div>

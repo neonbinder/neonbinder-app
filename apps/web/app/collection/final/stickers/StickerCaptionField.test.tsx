@@ -8,6 +8,7 @@ import StickerCaptionField, {
   CAPTION_BLUE_NOTE,
   CAPTION_CLEARED,
   CAPTION_EDIT_HINT,
+  CAPTION_FALLBACK_NOTE,
   CAPTION_PINK_NOTE,
   CAPTION_SAVED,
   CAPTION_TOO_LONG_NOT_SAVED,
@@ -77,10 +78,11 @@ describe("Sticker caption on the card panel", () => {
     expect(field().getAttribute("aria-invalid")).toBe("true");
   });
 
-  it("shows the blue note for a card's generated caption of 15 or fewer when the server grades it blue", () => {
+  it("says the insert or parallel didn't fit for a card's caption of 15 or fewer that the server grades blue (Rule 3)", () => {
     view = { caption: "#38 Griffey", override: false, level: "check" };
     show();
-    expect(screen.getByText(CAPTION_BLUE_NOTE)).toBeTruthy();
+    expect(screen.getByText(CAPTION_FALLBACK_NOTE)).toBeTruthy();
+    expect(screen.queryByText(CAPTION_BLUE_NOTE)).toBeNull();
   });
 
   it("Enter saves a typed caption, says so, and goes back to following what is saved", async () => {

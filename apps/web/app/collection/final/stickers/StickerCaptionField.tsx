@@ -1,12 +1,14 @@
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { Input } from "@/components/primitives/Input";
-import { captionLevel, normalizeStickerCaption, STICKER_CAPTION_MAX } from "@/convex/lib/stickerCaption";
+import { captionLevel, normalizeStickerCaption, STICKER_CAPTION_FIT, STICKER_CAPTION_MAX } from "@/convex/lib/stickerCaption";
 import { QUIET_BUTTON } from "../../prototypes/p3/classes";
 import { useListing, useStickerCaption } from "../data/store";
 import type { CardId } from "../data/types";
 
 /** What the blue note says: the caption fits, but it prints smaller. */
 export const CAPTION_BLUE_NOTE = "Over 15 characters, so it prints smaller.";
+/** Rule 3: a caption of 15 or fewer that left the insert or parallel out to fit (the Tidy Up caption tile's words). */
+export const CAPTION_FALLBACK_NOTE = "The insert or parallel didn't fit, so this uses the number and name.";
 /** What the pink note says: a card's own caption is too long to print until it is shortened here. */
 export const CAPTION_PINK_NOTE = "Over 20 characters, so it can't print.";
 /** What shows while the caption is edited and not yet saved. */
@@ -53,7 +55,9 @@ export default function StickerCaptionField({ cardId }: { cardId: CardId }) {
   const level = draft === null ? view.level : blank ? "clean" : captionLevel(squashed(draft));
 
   // What the caption is graded as, then what a draft still needs done with it.
-  const grade = level === "fix" ? CAPTION_PINK_NOTE : level === "check" ? CAPTION_BLUE_NOTE : "";
+  // Blue is either over 15 characters or, at 15 or fewer, a Rule 3 fallback (`stickerCaptions.forCard`).
+  const blueNote = shown.length > STICKER_CAPTION_FIT ? CAPTION_BLUE_NOTE : CAPTION_FALLBACK_NOTE;
+  const grade = level === "fix" ? CAPTION_PINK_NOTE : level === "check" ? blueNote : "";
   const text = refusal ?? [grade, dirty || blank ? CAPTION_EDIT_HINT : ""].filter(Boolean).join(" ");
   const note = text ? { text, bad: refusal !== null || level === "fix" } : null;
 
