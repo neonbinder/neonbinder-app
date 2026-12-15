@@ -111,6 +111,21 @@ export function buyerStack(buyer: Page) {
   };
 }
 
+/**
+ * The receipt's order code ("Order code" over the code), read off the screen: the six
+ * characters the server mints (no 0/O, 1/I/L) and the seller's Sales list names the
+ * order by. It shows once the seller has the sale, so this waits for it.
+ */
+export async function receiptOrderCode(buyer: Page): Promise<string> {
+  const line = buyer.getByText(/^Order code/);
+  await expect(line).toHaveText(ORDER_CODE_LINE);
+  const code = ORDER_CODE_LINE.exec((await line.textContent()) ?? "")?.[1];
+  expect(code, "the receipt shows the order code").toBeTruthy();
+  await expect(buyer.getByText(code!, { exact: true })).toBeVisible();
+  return code!;
+}
+const ORDER_CODE_LINE = /^Order code\s*([A-HJKMNP-Z2-9]{6})$/;
+
 /** A row's price, as shown at its right ("$5"). */
 export function rowPrice(row: Locator, dollars: string): Locator {
   return row.getByText(dollars, { exact: true });
