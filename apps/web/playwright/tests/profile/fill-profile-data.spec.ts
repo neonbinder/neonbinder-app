@@ -75,7 +75,10 @@ test("Fill Profile Data", { tag: ["@profile"] }, async ({ page, signIn, env }) =
   await expect(address(u)).toBeVisible();
   await expectAccessible(page, { label: "Profile, Public Profile tab (saved)" });
 
-  // "View profile" opens the public page in a new tab; this one stays put.
+  // "View profile" opens the public page in a new tab; this one stays put. It
+  // follows the saved name, not a new one being typed over it.
+  await username.fill(`${u}x`);
+  await expect(address(`${u}x`)).toBeVisible();
   const opened = page.context().waitForEvent("page");
   await viewProfile.click();
   const publicPage = await opened;
