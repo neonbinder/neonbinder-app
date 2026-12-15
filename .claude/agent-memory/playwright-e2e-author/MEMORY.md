@@ -70,6 +70,7 @@
 - [Fast pool ceiling](patterns_shared_fast_pool_read_ceiling.md) — FAST_READ_CEILING, no fast-vs-heavy spec
 - [Adopting specs reseed](pattern_adopting_specs_need_reseed_for_planted_break.md) — failed reseed = silent green
 - [Vite from HEAD snapshot](patterns_probe_vite_from_a_head_snapshot.md) — builders' edits HMR-crash a worktree Vite
+- [Vite 504 after npm ci](patterns_vite_504_outdated_optimize_dep_after_npm_ci.md) — blank page + "Outdated Optimize Dep": deps wiped under old Vite; stop-vite
 - [Publisher vs BSC facets](reference_compare_a_publisher_checklist_with_bsc_facets.md) — one aggregation call
 - [NEO-752 add-only parallel](patterns_neo752_collected_parallel_add_only_specs.md) — Check for new cards, Added N, Cards (N) heading, born BCV- numbers
 - [Checklist = Match Cards source](patterns_checklist_is_a_match_cards_source.md) — NEO-496 paused open, name fallback
