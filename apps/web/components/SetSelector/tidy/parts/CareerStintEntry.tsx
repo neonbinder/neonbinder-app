@@ -104,6 +104,7 @@ export default function CareerStintEntry({
   write,
   gapTeamId,
   multi = false,
+  nameTeam,
   describedBy,
 }: {
   row: TidyRow;
@@ -116,6 +117,11 @@ export default function CareerStintEntry({
   gapTeamId?: string;
   /** More than one gap is on the card: "Add to career" carries the player's name. */
   multi?: boolean;
+  /**
+   * One player has more than one gap on the card: this row's team, added to the
+   * names of its button, form and controls so they differ from the other row's.
+   */
+  nameTeam?: string;
   /** The line saying what Save & next does with the gap, for "Add to career" on an MGR card. */
   describedBy?: string;
 }) {
@@ -160,6 +166,7 @@ export default function CareerStintEntry({
       ? {
           prefill: gapPrefill,
           multi,
+          nameTeam,
           describedBy,
           onPress: () => memory.setGapCleared(row._id, playerId, gapTeamId, false),
         }
@@ -170,9 +177,16 @@ export default function CareerStintEntry({
       prefill={autoPrefill}
       cleared={cleared}
       addToCareer={addToCareer}
-      onDraft={setDraft}
+      gapRow={gapTeamId !== undefined}
+      nameTeam={nameTeam}
+      onDraft={(next) => {
+        setDraft(next);
+        // A stint the form can add again (a full refill after Clear) is no clear.
+        if (next !== null && keyTeamId !== undefined) memory.setGapCleared(row._id, playerId, keyTeamId, false);
+      }}
       onEmptyChange={(empty) => {
-        if (keyTeamId !== undefined) memory.setGapCleared(row._id, playerId, keyTeamId, empty);
+        // An emptied form is a clear; a partly refilled one stays so until it can be added.
+        if (empty && keyTeamId !== undefined) memory.setGapCleared(row._id, playerId, keyTeamId, true);
       }}
       playerName={player.name}
       sportId={player.sportId}

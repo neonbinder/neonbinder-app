@@ -67,6 +67,7 @@ export default function CareerTile({ row, context, attention, leafId }: TidyTile
           setYear={setYear}
           leafId={leafId}
           multi={multi}
+          sameTeamNames={gaps.filter((g) => g.playerId === item.playerId).length > 1}
           write={write}
         />
       ))}

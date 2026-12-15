@@ -1098,24 +1098,25 @@ describe("CareerTile", () => {
     describe("a card with two teams: each gap is its own", () => {
       const twoGapRows = () => {
         const w = renderWalk([gapItem, texGap], { ctx: twoTeams() });
-        const rows = screen.getAllByRole("group", { name: "Career Jackson Merrill" });
-        expect(rows).toHaveLength(2);
-        return { ...w, pad: within(rows[0]), tex: within(rows[1]) };
+        // One player, two gaps: the team tells the rows apart.
+        const pad = screen.getByRole("group", { name: "Career Jackson Merrill, San Diego Padres" });
+        const tex = screen.getByRole("group", { name: "Career Jackson Merrill, Texas Rangers" });
+        return { ...w, pad: within(pad), tex: within(tex) };
       };
 
       it("each row's 'Add to career' opens a form holding its own team", async () => {
         const { pad, tex } = twoGapRows();
-        await click(pad.getByRole("button", { name: "Add to career for Jackson Merrill" }));
+        await click(pad.getByRole("button", { name: "Add to career for Jackson Merrill, San Diego Padres" }));
         expect(pad.getByText("Prefilled San Diego Padres 2024-2024")).toBeTruthy();
         expect(tex.queryByText(/Prefilled/)).toBeNull();
-        await click(tex.getByRole("button", { name: "Add to career for Jackson Merrill" }));
+        await click(tex.getByRole("button", { name: "Add to career for Jackson Merrill, Texas Rangers" }));
         expect(tex.getByText("Prefilled Texas Rangers 2024-2024")).toBeTruthy();
       });
 
       it("two forms open at once: both are saved", async () => {
         const { run, pad, tex } = twoGapRows();
-        await click(pad.getByRole("button", { name: "Add to career for Jackson Merrill" }));
-        await click(tex.getByRole("button", { name: "Add to career for Jackson Merrill" }));
+        await click(pad.getByRole("button", { name: "Add to career for Jackson Merrill, San Diego Padres" }));
+        await click(tex.getByRole("button", { name: "Add to career for Jackson Merrill, Texas Rangers" }));
         const { wrote } = await save(run);
         expect(mutation("players.addStint")).toHaveBeenCalledTimes(2);
         expect([...wrote].sort()).toEqual([gapKey("player-1", "team-pad"), gapKey("player-1", "team-tex")]);
@@ -1123,11 +1124,11 @@ describe("CareerTile", () => {
 
       it("clearing one team's form leaves the other's default to the walk, and says so on its own row only", async () => {
         const { run, memory, pad, tex } = twoGapRows();
-        await click(pad.getByRole("button", { name: "Add to career for Jackson Merrill" }));
+        await click(pad.getByRole("button", { name: "Add to career for Jackson Merrill, San Diego Padres" }));
         await click(pad.getByRole("button", { name: "Empty the form stub" }));
         expect(memory.gapCleared(CARD, "player-1", "team-pad")).toBe(true);
         expect(memory.gapCleared(CARD, "player-1", "team-tex")).toBe(false);
-        expect(pad.getByText(LEAVES)).toBeTruthy();
+        expect(pad.getByText("Save & next leaves the career as it is for San Diego Padres.")).toBeTruthy();
         expect(tex.getByText(ADDS)).toBeTruthy();
         const { wrote } = await save(run);
         // Nothing written, and the other team's gap is not marked as written: its default is the walk's.
@@ -1137,7 +1138,7 @@ describe("CareerTile", () => {
 
       it("writing one team's form does not silence the other team's default", async () => {
         const { run, pad, tex } = twoGapRows();
-        await click(tex.getByRole("button", { name: "Add to career for Jackson Merrill" }));
+        await click(tex.getByRole("button", { name: "Add to career for Jackson Merrill, Texas Rangers" }));
         // The form's team is changed to the Padres (the stub's draft names team-pad): still the Rangers row's gap.
         await click(tex.getByRole("button", { name: "Edit the years stub" }));
         const { wrote } = await save(run);

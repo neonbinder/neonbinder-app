@@ -42,6 +42,8 @@ export type AddToCareer = {
   prefill: StintPrefill;
   /** Another player's gap is on the card too: the button's name carries the player. */
   multi: boolean;
+  /** This player has another gap on the card: the team joins the button's name. */
+  nameTeam?: string;
   /** The line that says what Save & next does with the gap, for an MGR card. */
   describedBy?: string;
   /** Pressed: the walk forgets that this gap was cleared. */
@@ -59,6 +61,8 @@ export default function AddStintEntry({
   onDraft,
   onEmptyChange,
   addToCareer,
+  gapRow = false,
+  nameTeam,
 }: {
   playerName: string;
   sportId: Id<"selectorOptions">;
@@ -72,6 +76,14 @@ export default function AddStintEntry({
   /** While the form opened with a stint is open: whether it holds nothing at all. */
   onEmptyChange?: (empty: boolean) => void;
   addToCareer?: AddToCareer;
+  /**
+   * The form belongs to a career gap row, which offers "Add to career" once the
+   * set's year is known. Its form hears the draft and the emptying however it
+   * opened, so a form opened before the year arrived still counts.
+   */
+  gapRow?: boolean;
+  /** This player has another gap on the card: the team joins the names of the form and its controls. */
+  nameTeam?: string;
 }) {
   const [open, setOpen] = useState(prefill !== undefined && !cleared);
   // NEO-771: the Manager box reads the player's sport's own word for it.
@@ -118,6 +130,18 @@ export default function AddStintEntry({
       buttonRef.current?.focus({ preventScroll: true });
     });
   }, [focusTicket]);
+  // A plain form (opened before the year was known, holding no stint) starts
+  // empty: that is not a clear. Only an emptying after it held something is
+  // reported. A prefilled form starts holding its stint, so every report counts.
+  const heldSomething = useRef(false);
+  const reportEmpty = (empty: boolean) => {
+    if (!empty) heldSomething.current = true;
+    else if (!heldSomething.current) return;
+    onEmptyChange?.(empty);
+  };
+  useEffect(() => {
+    if (!open) heldSomething.current = false;
+  }, [open]);
   const close = () => {
     setOpen(false);
     setPrefilled(false);
@@ -130,11 +154,12 @@ export default function AddStintEntry({
     // The stint "Add to career" opened it with wins over the card's own prefill.
     const shown = pressed ?? prefill;
     const asPrefilled = prefilled && shown !== undefined;
+    const named = nameTeam ? `${playerName}, ${nameTeam}` : playerName;
     return (
       <div
         ref={attachScope}
         {...(asPrefilled
-          ? { role: "group", "aria-label": `New stint for ${playerName}, prefilled from the card` }
+          ? { role: "group", "aria-label": `New stint for ${named}, prefilled from the card` }
           : {})}
       >
         <CareerTeamEntry
@@ -142,7 +167,7 @@ export default function AddStintEntry({
           contextOptionId={leafId}
           stagedNames={[]}
           knownTeamsOnly
-          label={playerName}
+          label={named}
           managerLabel={managerLabel}
           disabled={disabled}
           clearable
@@ -157,7 +182,11 @@ export default function AddStintEntry({
                   ...(shown.toYear !== undefined ? { toYear: shown.toYear } : {}),
                   ...(shown.role === "manager" ? { role: "manager" as const } : {}),
                 },
-                onEmptyChange,
+              }
+            : {})}
+          {...(asPrefilled || gapRow
+            ? {
+                onEmptyChange: asPrefilled ? onEmptyChange : reportEmpty,
                 onDraftChange: (draft: CareerTeamAdded | null) =>
                   onDraft?.(draft?.teamId ? { ...draft, teamId: draft.teamId } : null),
               }
@@ -176,7 +205,9 @@ export default function AddStintEntry({
       <NeonButton
         ref={buttonRef}
         size="1"
-        aria-label={`Add to career${addToCareer.multi ? ` for ${playerName}` : ""}`}
+        aria-label={`Add to career${
+          addToCareer.multi ? ` for ${playerName}${addToCareer.nameTeam ? `, ${addToCareer.nameTeam}` : ""}` : ""
+        }`}
         aria-describedby={addToCareer.describedBy}
         aria-disabled={disabled ? true : undefined}
         onClick={() => {

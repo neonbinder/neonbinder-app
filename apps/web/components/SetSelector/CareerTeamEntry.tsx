@@ -365,11 +365,25 @@ export default function CareerTeamEntry({
     onEmptyChangeRef.current = onEmptyChange;
   }, [onEmptyChange]);
   const lastEmptyRef = useRef<boolean | null>(null);
+  /**
+   * `commit` empties the form because the stint was handed to `onAdd`, not
+   * because the operator cleared it: the emptying it causes is recorded here
+   * and never reported (a host would read it as "leave the career alone", and
+   * an add that is in flight or fails would silently write nothing).
+   */
+  const committedRef = useRef(false);
   useEffect(() => {
     if (lastEmptyRef.current === nothingToClear) return;
     lastEmptyRef.current = nothingToClear;
+    if (committedRef.current) return;
     onEmptyChangeRef.current?.(nothingToClear);
   }, [nothingToClear]);
+  // After the effect above, in the same commit: an add whose form never
+  // changed "emptiness" (the parent refilled it at once) must not leave the
+  // flag set for the next real clear.
+  useEffect(() => {
+    committedRef.current = false;
+  });
   const dirty = loadedBaseline
     ? !isEmpty &&
       (name.trim() !== loadedBaseline.name ||
@@ -663,6 +677,7 @@ export default function CareerTeamEntry({
     setManager(false);
     setSuggestionsOpen(false);
     setBrowsing(false);
+    committedRef.current = true;
     justAddedRef.current = true;
     // Safe to refocus now: the list opens on TYPING, not on focus. See the
     // note on `pickSuggestion`.

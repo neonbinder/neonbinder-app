@@ -41,6 +41,7 @@ export default function CareerGapRow({
   setYear,
   leafId,
   multi,
+  sameTeamNames,
   write,
 }: {
   row: TidyRow;
@@ -50,6 +51,11 @@ export default function CareerGapRow({
   setYear: number | undefined;
   leafId: Id<"selectorOptions">;
   multi: boolean;
+  /**
+   * One player has more than one gap on the card: this row's team joins the
+   * names of its group, button, form and controls, and the cleared hint.
+   */
+  sameTeamNames?: boolean;
   write: TidyWrite;
 }) {
   const memory = useWalkMemory();
@@ -73,8 +79,14 @@ export default function CareerGapRow({
   const managerCard = hasAttribute(row.attributes, "MGR");
   // NEO-842: the operator emptied this gap's form, so Save & next adds no stint for it.
   const cleared = memory.gapCleared(row._id, playerId, teamId);
+  // NEO-842: two gaps for one player read the same by name; the team tells them apart.
+  const nameTeam = sameTeamNames ? team?.name : undefined;
   return (
-    <div role="group" aria-label={`Career ${player.name}`} className="grid gap-1.5">
+    <div
+      role="group"
+      aria-label={`Career ${player.name}${nameTeam ? `, ${nameTeam}` : ""}`}
+      className="grid gap-1.5"
+    >
       <p className="text-sm text-ink wrap-anywhere">
         <span className="font-medium">{player.name}:</span>{" "}
         <span>{noCareer ? NO_CAREER_TEXT : noStintText(team?.name, setYear)}</span>
@@ -97,7 +109,7 @@ export default function CareerGapRow({
         // A live region, so the change on Clear is spoken while focus stays on the team box.
         <p id={defaultHintId} role="status" className="text-xs text-ink-2">
           {cleared
-            ? "Save & next leaves the career as it is."
+            ? `Save & next leaves the career as it is${nameTeam ? ` for ${nameTeam}` : ""}.`
             : managerCard
               ? `Save & next adds it to the career as ${aOrAn(managerLabel)} ${inSentence(managerLabel)}.`
               : "Save & next adds it to the career."}
@@ -114,6 +126,7 @@ export default function CareerGapRow({
           write={write}
           gapTeamId={teamId}
           multi={multi}
+          nameTeam={nameTeam}
           describedBy={managerCard && !cleared ? defaultHintId : undefined}
         />
       </div>

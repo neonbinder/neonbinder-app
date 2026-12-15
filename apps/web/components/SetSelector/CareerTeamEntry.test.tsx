@@ -2072,6 +2072,25 @@ describe("CareerTeamEntry — Clear (NEO-842)", () => {
     expect(onEmptyChange).toHaveBeenLastCalledWith(true);
   });
 
+  it("the emptying + Add causes is never reported as a clear (NEO-842)", () => {
+    const onEmptyChange = vi.fn();
+    const { onAdd } = renderEntry({
+      clearable: true,
+      knownTeamsOnly: true,
+      onEmptyChange,
+      load: { token: 1, name: "San Diego Padres", teamId: "team-pad" as unknown as Id<"teams">, fromYear: 2024, toYear: 2024 },
+    });
+    expect(onEmptyChange.mock.calls).toEqual([[false]]);
+    fireEvent.click(screen.getByRole("button", { name: "Add career team" }));
+    expect(onAdd).toHaveBeenCalledTimes(1);
+    expect((screen.getByLabelText("Career team name") as HTMLInputElement).value).toBe("");
+    expect(onEmptyChange.mock.calls).toEqual([[false]]);
+    // The next real emptying still is one.
+    fireEvent.change(screen.getByLabelText("From year"), { target: { value: "2021" } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear career team" }));
+    expect(onEmptyChange.mock.calls).toEqual([[false], [false], [true]]);
+  });
+
   it("Esc in the team box of an empty form closes it (onDone), and goes no further than the field", () => {
     const onDone = vi.fn();
     const reached = vi.fn();

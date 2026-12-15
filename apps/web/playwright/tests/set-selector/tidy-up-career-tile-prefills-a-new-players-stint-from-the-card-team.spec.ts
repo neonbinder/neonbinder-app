@@ -18,12 +18,18 @@
 // "<team> · <years> · Manager" chip ("No playing career on file yet." is gone), and a manager stint
 // on the card's team for the set's year closes the gap: the Career tile goes, and Save & next then
 // writes no default stint (read back in Players admin).
+// NEO-842 (Jason, 2026-12-15: "a clear button that would clear out the form, because I've found a few
+// cases (non-players/admins/celebrities) that are pictured in the team's uniform but are not actually
+// part of the team so just the team on the card without a stint is appropriate in those cases"): on the
+// form that opened by itself, Clear empties it, the Career tile says "Save & next leaves the career as it
+// is.", Save & next writes no stint, the walk moves on and the card keeps its team (#6, read back in
+// Players admin: no stint); Back to the card in the same sitting shows the clear held and the form shut.
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `tcs`): ONE hand-made set per attempt, `tcs<token>`, under
 // the REAL Baseball › 2024 › Topps (the cards' teams resolve against Baseball's catalogue teams),
-// `Insert` › `Base`, no marketplace id anywhere: a pasted five-row checklist is the one source (no
+// `Insert` › `Base`, no marketplace id anywhere: a pasted six-row checklist is the one source (no
 // Match Cards, no BSC). Each card is a different NEW player, because the prefill is the card the
-// player is made on. All five are real people from the retired 1996 Line Up Venezuelan Winter
+// player is made on. The first five are real people from the retired 1996 Line Up Venezuelan Winter
 // League fixture, whose Baseball lookup answers no match (four recorded `result: null`), in no
 // pool of support/recorded-names.ts, on no committed checklist, and not in the catalogue (probed
 // 2026-11-24 by a run: each stayed a pending name; Alex Speas, also recorded, is a catalogue player
@@ -41,8 +47,12 @@
 //                                            the Padres 2024 (gap closes),
 //                                            Save & next                       -> the two manager stints only
 //   #5 Jesus Tiamo · No Team                 no form opens                     -> no stint
+//   #6 Leonardo Ferrebus · Houston Astros    prefilled, Clear, a part-way refill,
+//                                            Save & next, Back to the card     -> no stint, the card keeps its team
+// #6's name is in no recording and on no checklist, so, like #5's, its Baseball lookup is refused as a
+// no-match and "Add as new player" leaves the career empty.
 // The walk's card order follows each card's lookups, so the spec answers whichever card is up.
-// FRESH-ONLY: the five players are global rows with real names, so a second run on the same seed
+// FRESH-ONLY: the six players are global rows with real names, so a second run on the same seed
 // links to them. CI reseeds each pass. Nothing is deleted (R7): the set, its cards and the players
 // stand; no team is created and no catalogue row is written (catalogue teams are only linked to).
 import type { Locator, Page } from "@playwright/test";
@@ -69,6 +79,9 @@ import { LOOKUPS } from "../../support/recorded-names";
 const NO_CAREER = "No career on file yet.";
 /** NEO-678's line for a managing-only career, retired by NEO-738: asserted absent. */
 const NO_PLAYING_CAREER = "No playing career on file yet.";
+/** What Save & next does with the gap (CareerGapRow's live hint), before and after Clear. */
+const WILL_ADD = "Save & next adds it to the career.";
+const WILL_LEAVE = "Save & next leaves the career as it is.";
 /** The gap row's line for a player with a career that misses the card's team (copy.ts noStintText). */
 const noTeamLine = (team: string) => `No ${team} in the career by ${YEAR}.`;
 
@@ -80,6 +93,7 @@ const CARDS = {
   saved: { n: "3", player: "Cristobal Colon", team: "Chicago Cubs" },
   escaped: { n: "4", player: "Antonio Armas Jr.", team: "San Diego Padres" },
   teamless: { n: "5", player: "Jesus Tiamo", team: "No Team" },
+  cleared: { n: "6", player: "Leonardo Ferrebus", team: "Houston Astros" },
 } as const;
 type CardKey = keyof typeof CARDS;
 /** The catalogue's Baseball Seattle Mariners era (read only), as a team suggestion names it. */
@@ -98,7 +112,7 @@ async function openPlayer(page: Page, name: string): Promise<Locator> {
 }
 
 test(
-  "Tidy Up — a new player's Career tile opens its stint form prefilled with the card's one team and the set's year: + Add or Enter adds it, Save & next adds it as edited, Esc adds nothing, a manager stint on the card's team closes the gap, no team opens nothing",
+  "Tidy Up — a new player's Career tile opens its stint form prefilled with the card's one team and the set's year: + Add or Enter adds it, Save & next adds it as edited, Esc adds nothing, a manager stint on the card's team closes the gap, no team opens nothing, Clear empties it so Save & next leaves the career as it is",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env, isMobile }) => {
     const SET = `tcs${env.ATTEMPT_TOKEN}`;
@@ -106,18 +120,18 @@ test(
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
 
-    // ── FIXTURE: the hand-made leaf and its five-row checklist; the commit opens the walk ──
+    // ── FIXTURE: the hand-made leaf and its six-row checklist; the commit opens the walk ──
     await drillToCustom(page, { sport: "Baseball", year: YEAR, manufacturer: "Topps", set: SET, variantType: "Insert", variant: "Base" });
     // R2 precondition: a fresh per-attempt checklist with no card.
     await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
     const rows = Object.values(CARDS).map(({ n, player, team }) => `${n},${player},${team}`);
     await usePastedChecklist(page, `number,player,team\n${rows.join("\n")}\n`, rows.length);
     await syncChecklistButton(page).click();
-    const opened = await settleWalkAfterCommit(page, page.getByText(/Saved 5 cards\./).first());
-    expect(opened, "five new names to answer, so the walk opened").toBe(true);
+    const opened = await settleWalkAfterCommit(page, page.getByText(/Saved 6 cards\./).first());
+    expect(opened, "six new names to answer, so the walk opened").toBe(true);
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
-    await expectWalkProgress(page, 0, 5);
+    await expectWalkProgress(page, 0, rows.length);
 
     const header = (k: CardKey) => walk.getByText(`#${CARDS[k].n} · ${CARDS[k].player}`, { exact: true });
     const career = tidyTile(page, "Career");
@@ -135,6 +149,8 @@ test(
         /** NEO-842: the closed form's one button on a gap row: it opens the form prefilled. */
         addToCareer: row.getByRole("button", { name: "Add to career", exact: true }),
         clear: row.getByRole("button", { name: `Clear career team for ${who}`, exact: true }),
+        /** NEO-842: what Save & next does with the gap, read on the row (a live region). */
+        hint: (text: string) => row.getByText(text, { exact: true }),
         /** The auto-opened form, named for where its values came from (the plain form is unnamed). */
         prefilled: row.getByRole("group", { name: `New stint for ${who}, prefilled from the card`, exact: true }),
       };
@@ -325,6 +341,28 @@ test(
       await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
     }
 
+    // ── #6: Clear on the form that opened by itself: Save & next leaves the career as it is ──
+    async function clearedCard() {
+      await makeNewPlayer("cleared");
+      await expectPrefilled("cleared");
+      const f = stint("cleared");
+      await expect(f.hint(WILL_ADD), "before the clear, Save & next adds the stint").toBeVisible();
+      await f.clear.click();
+      await expect(f.prefilled, "Clear leaves the form open").toBeVisible();
+      await expect(f.teamName).toHaveValue("");
+      await expect(f.teamName, "focus is on the team box").toBeFocused();
+      await expect(f.hint(WILL_LEAVE)).toBeVisible();
+      await expect(f.hint(WILL_ADD)).toHaveCount(0);
+      // A part-way refill is not a stint: the clear still holds.
+      await f.teamName.fill("Hou");
+      await expect(f.teamName).toHaveValue("Hou");
+      await expect(f.hint(WILL_LEAVE), "a part-typed team does not undo the clear").toBeVisible();
+      await f.clear.click();
+      await expect(f.teamName).toHaveValue("");
+      await expectAccessible(page, { within: walk, label: "Tidy Up walk, Career tile after Clear" });
+      // Save & next, in the caller: it writes no stint and the walk moves on.
+    }
+
     // ── #5: a card with no team opens no form ──
     async function teamlessCard() {
       await makeNewPlayer("teamless");
@@ -337,11 +375,12 @@ test(
       saved: savedCard,
       escaped: escapedCard,
       teamless: teamlessCard,
+      cleared: clearedCard,
     };
     const keys = Object.keys(CARDS) as CardKey[];
     const anyHeader = keys.map(header).reduce((a, b) => a.or(b));
 
-    // Whichever card is up (the order follows the cards' lookups), five times.
+    // Whichever card is up (the order follows the cards' lookups), once per card.
     const done: CardKey[] = [];
     for (let left = keys.length; left > 0; left--) {
       await expect(anyHeader.first()).toBeVisible();
@@ -350,7 +389,7 @@ test(
       for (const k of keys) if (!done.includes(k) && (await header(k).isVisible())) up = k;
       expect(up, "the card up is one this spec has not answered yet").toBeDefined();
       const k = up as CardKey;
-      // The cards moved past, of the five (every card is flagged until the walk passes it).
+      // The cards moved past, of the six (every card is flagged until the walk passes it).
       await expectWalkProgress(page, done.length, keys.length);
       await handlers[k]();
       // #4's gap was closed by its manager stint, so Save & next has no default stint to add
@@ -358,12 +397,24 @@ test(
       await saveAndNext(page);
       await expect(header(k), "Save & next moved off the card").toHaveCount(0);
       done.push(k);
-      if (done.length === 1) {
+      if (done.length === 1 || k === "cleared") {
         // The browser's Back walks back to the card just passed, its player still answered; Forward returns.
         await page.goBack();
         await expect(header(k)).toBeVisible();
         await expectCardSettled(page);
         await expect(pinkTile(page, "Player")).toHaveCount(0);
+        if (k === "cleared") {
+          // NEO-842: the card kept its team, and the clear holds in the same sitting: the form is shut
+          // and the gap still says Save & next leaves the career alone.
+          const f = stint(k);
+          await expect(
+            tidyWalk(page).getByRole("img", { name: new RegExp(`^Card #${CARDS[k].n}, .*${escapeRe(CARDS[k].team)}`) }),
+            "the card keeps its team",
+          ).toBeVisible();
+          await expect(f.addToCareer, "the form does not open by itself again").toBeVisible();
+          await expect(f.prefilled).toHaveCount(0);
+          await expect(f.hint(WILL_LEAVE)).toBeVisible();
+        }
         await page.goForward();
         await expect(header(k)).toHaveCount(0);
       }
@@ -396,5 +447,9 @@ test(
     // openPlayer asserts his detail is up (the positive), so an empty career is a real empty.
     const teamless = await openPlayer(page, CARDS.teamless.player);
     await expect(teamless, `${CARDS.teamless.player}: nothing was added`).toHaveCount(0);
+
+    // Clear on the form that opened by itself: Save & next left the career as it is.
+    const cleared = await openPlayer(page, CARDS.cleared.player);
+    await expect(cleared, `${CARDS.cleared.player}: Clear left the career with no ${CARDS.cleared.team} stint`).toHaveCount(0);
   },
 );

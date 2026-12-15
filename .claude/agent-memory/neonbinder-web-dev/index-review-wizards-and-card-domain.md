@@ -74,3 +74,4 @@ Entity-review, Tidy Up and walk flows, team/player resolution, card titles and d
 - [Born-card parity with commit closures](reference_born_card_parity_with_commit_closures.md) — lift commit closures into factories; test page deferral by wrapping createCardYearTeamCache; set-partitioned parents
 - [New field dies at every explicit map](reference_new_field_dies_at_every_explicit_map.md) — thread a per-card id through each hand-built map; a tier keyed on it refuses on a miss, never inserts
 - [Career form clear state lives in WalkMemory](reference_career_form_clear_state_lives_in_walk_memory.md) — emptied form = one signal; gap key = player+row team; Esc in empty team box calls onDone
+- [Form emptying after commit is not a clear](reference_form_emptying_after_commit_is_not_a_clear.md) — ref set in commit(); host flag only set by emptying, cleared by addable draft; ignore mount-empty
