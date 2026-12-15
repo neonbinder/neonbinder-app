@@ -365,5 +365,24 @@ describe("AddStintEntry (NEO-657)", () => {
       expect(screen.queryByLabelText(/^From year/)).toBeNull();
       expect(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" })).toBeTruthy();
     });
+
+    it("a prefill that arrives while a hand-opened form is up on a cleared gap closes it, and focus goes to its button", async () => {
+      const view = mount({ cleared: true });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" }));
+      });
+      const from = screen.getByLabelText(/^From year/) as HTMLInputElement;
+      await act(async () => {
+        from.focus();
+      });
+      expect(document.activeElement).toBe(from);
+      await act(async () => {
+        view.rerender({ prefill, cleared: true });
+      });
+      expect(screen.queryByLabelText(/^From year/)).toBeNull();
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" })),
+      );
+    });
   });
 });

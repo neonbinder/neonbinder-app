@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -361,7 +361,7 @@ export default function CareerTeamEntry({
   /** Nothing to clear: the three boxes are empty and Manager is not ticked. */
   const nothingToClear = isEmpty && !manager;
   const onEmptyChangeRef = useRef(onEmptyChange);
-  useEffect(() => {
+  useLayoutEffect(() => {
     onEmptyChangeRef.current = onEmptyChange;
   }, [onEmptyChange]);
   const lastEmptyRef = useRef<boolean | null>(null);
@@ -372,16 +372,19 @@ export default function CareerTeamEntry({
    * an add that is in flight or fails would silently write nothing).
    */
   const committedRef = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (lastEmptyRef.current === nothingToClear) return;
     lastEmptyRef.current = nothingToClear;
     if (committedRef.current) return;
     onEmptyChangeRef.current?.(nothingToClear);
   }, [nothingToClear]);
+  // Layout effects, in this order, in the commit of the render `commit()` caused: a
+  // passive effect still pending from an earlier render could otherwise run after
+  // `commit()` set the flag and reset it first, and + Add would read as a clear.
   // After the effect above, in the same commit: an add whose form never
   // changed "emptiness" (the parent refilled it at once) must not leave the
   // flag set for the next real clear.
-  useEffect(() => {
+  useLayoutEffect(() => {
     committedRef.current = false;
   });
   const dirty = loadedBaseline

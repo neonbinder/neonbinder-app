@@ -47,10 +47,14 @@
 //                                            the Padres 2024 (gap closes),
 //                                            Save & next                       -> the two manager stints only
 //   #5 Jesus Tiamo · No Team                 no form opens                     -> no stint
-//   #6 Leonardo Ferrebus · Houston Astros    prefilled, Clear, a part-way refill,
+//   #6 Ruben Amaro Sr · Houston Astros       prefilled, Clear, a part-way refill,
 //                                            Save & next, Back to the card     -> no stint, the card keeps its team
-// #6's name is in no recording and on no checklist, so, like #5's, its Baseball lookup is refused as a
-// no-match and "Add as new player" leaves the career empty.
+// #6's name is the one remaining recorded Baseball no-match (`result: null`, a Wikidata miss) that no
+// pool of support/recorded-names.ts and no other spec or checklist uses; every other recorded one is in
+// a per-worker pool. Like the first five it is a fixed name, not a pool's (this spec's names are not
+// per worker), so it is FRESH-ONLY with them. It is not probed against the catalogue: a first run that
+// finds him already linked (no pending Player tile) means the catalogue holds him, and #6 needs another
+// recorded no-match.
 // The walk's card order follows each card's lookups, so the spec answers whichever card is up.
 // FRESH-ONLY: the six players are global rows with real names, so a second run on the same seed
 // links to them. CI reseeds each pass. Nothing is deleted (R7): the set, its cards and the players
@@ -93,7 +97,7 @@ const CARDS = {
   saved: { n: "3", player: "Cristobal Colon", team: "Chicago Cubs" },
   escaped: { n: "4", player: "Antonio Armas Jr.", team: "San Diego Padres" },
   teamless: { n: "5", player: "Jesus Tiamo", team: "No Team" },
-  cleared: { n: "6", player: "Leonardo Ferrebus", team: "Houston Astros" },
+  cleared: { n: "6", player: "Ruben Amaro Sr", team: "Houston Astros" },
 } as const;
 type CardKey = keyof typeof CARDS;
 /** The catalogue's Baseball Seattle Mariners era (read only), as a team suggestion names it. */

@@ -117,7 +117,8 @@ export default function AddStintEntry({
     setOpen(hasPrefill && !cleared);
     setPrefilled(hasPrefill && !cleared);
     if (!hasPrefill) setPressed(undefined);
-    if (!hasPrefill && scopeEl?.contains(document.activeElement)) {
+    // The form closes from outside (the prefill went, or arrived on a cleared form), so close() never runs.
+    if (!(hasPrefill && !cleared) && scopeEl?.contains(document.activeElement)) {
       setFocusTicket(focusTicket + 1);
     }
   }
@@ -142,6 +143,7 @@ export default function AddStintEntry({
   useEffect(() => {
     if (!open) heldSomething.current = false;
   }, [open]);
+  const named = nameTeam ? `${playerName}, ${nameTeam}` : playerName;
   const close = () => {
     setOpen(false);
     setPrefilled(false);
@@ -154,7 +156,6 @@ export default function AddStintEntry({
     // The stint "Add to career" opened it with wins over the card's own prefill.
     const shown = pressed ?? prefill;
     const asPrefilled = prefilled && shown !== undefined;
-    const named = nameTeam ? `${playerName}, ${nameTeam}` : playerName;
     return (
       <div
         ref={attachScope}
@@ -227,7 +228,7 @@ export default function AddStintEntry({
       size="1"
       variant="secondary"
       outline
-      aria-label={`+ Add stint for ${playerName}`}
+      aria-label={`+ Add stint for ${named}`}
       aria-disabled={disabled ? true : undefined}
       onClick={() => setOpen(true)}
     >

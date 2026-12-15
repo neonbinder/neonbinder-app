@@ -289,6 +289,12 @@ describe("one player with two gaps: the team joins the names (NEO-842)", () => {
     expect(screen.queryByText(LEAVES)).toBeNull();
   });
 
+  it("with no set year, '+ Add stint' carries the team too", () => {
+    mount(null, { teams: [PAD, TEX], multi: true });
+    expect(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill, San Diego Padres" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill, Texas Rangers" })).toBeTruthy();
+  });
+
   it("a single gap keeps today's strings", async () => {
     mount();
     expect(screen.getByRole("group", { name: "Career Jackson Merrill" })).toBeTruthy();
