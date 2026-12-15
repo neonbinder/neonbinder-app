@@ -10,9 +10,9 @@
 // writes nothing. The + after a field boxes one more through the same write and
 // Undo, and is never a Tab stop.
 //
-// NEO-844: "Adding to" says where a card with NO copy goes. A card whose raw copies
-// already sit together in one box is edited THERE, whatever box is picked: the +
-// and the status line name that box, and My Boxes shows the copies in it.
+// NEO-844: an add always goes in the "Adding to" box, even when the card's one copy
+// sits in another; a lower takes the copy from the box it is in. Once the copies are
+// in two places the number is their total and the next change is made in Details.
 //
 // Nothing goes in a box until the checklist has a common price (NEO-844), so the
 // spec makes sure it has one before the first count. That rule is
@@ -200,17 +200,23 @@ test(
     await expect(said(`Boxed 2 more of ${c}. 2 in ${boxName}.`)).toBeVisible();
     await expect(fieldC).toHaveValue("2");
 
-    // --- A's one copy sits in Unsorted: it still reads 1, and it is edited in Unsorted ---
+    // --- A's one copy sits in Unsorted: the + still boxes into the box picked ---------
     await expect(fieldA).toHaveValue("1");
-    await expect(rowOf(a).getByRole("button", { name: `Add one ${a} to ${boxName}`, exact: true })).toHaveCount(0);
-    await fieldA.fill("3");
+    await rowOf(a).getByRole("button", { name: `Add one ${a} to ${boxName}`, exact: true }).click();
+    await expect(said(`Boxed 1 more of ${a}. 1 in ${boxName}.`)).toBeVisible();
+    // The number is every box's: one in each. Two places, so the next change is Details' to make.
+    await expect(fieldA).toHaveValue("2");
+    await expect(rowOf(a).getByRole("button", { name: `Open details to add one ${a}`, exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(said("Undone.")).toBeVisible();
+    await expect(fieldA).toHaveValue("1");
+    // A lower takes the copy from where it sits, whatever box is picked.
+    await fieldA.fill("0");
     await page.keyboard.press(advance);
-    await expect(said(`Boxed 2 more of ${a}. 3 in Unsorted.`)).toBeVisible();
-    await expect(fieldA).toHaveValue("3");
-    // The + goes where the copies are too, and says so in its name.
-    await rowOf(a).getByRole("button", { name: `Add one ${a} to Unsorted`, exact: true }).click();
-    await expect(said(`Boxed 1 more of ${a}. 4 in Unsorted.`)).toBeVisible();
-    await expect(fieldA).toHaveValue("4");
+    await expect(said(`Pulled 1 of ${a} from Unsorted. 0 left.`)).toBeVisible();
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(said("Undone.")).toBeVisible();
+    await expect(fieldA).toHaveValue("1");
     // Axe reads from the top of the page (Jason, 2026-11-06). Focusing a row's field
     // scrolls it to where the sticky "Adding to" bar can partly cover "Set common
     // price", and small layout shifts decide whether axe sees that. No rule or
@@ -223,12 +229,12 @@ test(
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible();
     await expect(page).toHaveURL(/[?&]box=[^&]+/);
     await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
-    await expect(fieldA).toHaveValue("4");
+    await expect(fieldA).toHaveValue("1");
     await expect(fieldC).toHaveValue("2");
-    // C's two are in the box picked; A's four and B's three never left Unsorted.
+    // C's two are in the box picked; A's one and B's three never left Unsorted.
     await tabs.getByRole("link", { name: "My Boxes", exact: true }).click();
     await expect(boxSpine(2)).toBeVisible();
-    await expect(unsorted(unsortedBase + 7)).toBeVisible();
+    await expect(unsorted(unsortedBase + 4)).toBeVisible();
     await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
     // No `box=` rides a tab change: the device remembers the last pick instead.
     await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
@@ -241,7 +247,7 @@ test(
     await expect(adding.getByRole("option", { selected: true })).toHaveText("Unsorted");
     await fieldA.fill("0");
     await page.keyboard.press(advance);
-    await expect(said(`Pulled 4 of ${a} from Unsorted. 0 left.`)).toBeVisible();
+    await expect(said(`Pulled 1 of ${a} from Unsorted. 0 left.`)).toBeVisible();
     await fieldB.fill("0");
     await page.keyboard.press(advance);
     await expect(said(`Pulled 3 of ${b} from Unsorted. 0 left.`)).toBeVisible();

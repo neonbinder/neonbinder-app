@@ -5,7 +5,7 @@ import NeonButton from "@/components/modules/NeonButton";
 import { Input } from "@/components/primitives/Input";
 import { FOCUS, QUIET_BUTTON, useLiverySurface } from "../../prototypes/p1/ui";
 import type { RowActions } from "../CardRows";
-import { cardLabel, cardSubject, printRunLabel, setAndVariant, shortCardName, teamNames, teamTextColor } from "../data/labels";
+import { cardLabel, cardSubject, printRunLabel, setAndVariant, setLabel, shortCardName, teamNames, teamTextColor, variantLabel } from "../data/labels";
 import {
   inventoryCopies,
   useCollectionActions,
@@ -879,7 +879,7 @@ export function InventorySearchHitRow({
     }
     wasShown.current = showHold;
   }, [showHold]);
-  const title = setAndVariant(card);
+  const title = `${setLabel(card.set)} ${variantLabel(card.variant)}`;
   const raiseHeld =
     commonPrice === undefined
       ? { message: PRICE_LOADING_MESSAGE }

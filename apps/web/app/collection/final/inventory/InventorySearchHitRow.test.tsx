@@ -123,8 +123,8 @@ function renderHit(initial: Prices) {
 
 const plus = () => screen.getByRole("button", { name: /^(Add one|Open details to add one) / }) as HTMLButtonElement;
 const field = () => screen.getByRole("textbox", { name: /^Quantity of / }) as HTMLInputElement;
-const HOLD_NOTE = /Price tag first! 2024 Topps Chrome has no common price yet\./;
-const firstChoice = () => screen.getByRole("button", { name: "Set the common price for 2024 Topps Chrome to 18¢" });
+const HOLD_NOTE = /Price tag first! 2024 Topps Chrome Base has no common price yet\./;
+const firstChoice = () => screen.getByRole("button", { name: "Set the common price for 2024 Topps Chrome Base to 18¢" });
 
 afterEach(cleanup);
 
@@ -148,7 +148,7 @@ describe("InventorySearchHitRow holds a raise by its own checklist's common pric
     fireEvent.click(plus());
     expect(rig.setBoxQuantity).not.toHaveBeenCalled();
     expect(screen.getByText(HOLD_NOTE)).toBeTruthy();
-    expect(screen.getByRole("group", { name: "Quick common prices for 2024 Topps Chrome" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Quick common prices for 2024 Topps Chrome Base" })).toBeTruthy();
     expect(document.activeElement).toBe(firstChoice());
     expect(rig.notify).toHaveBeenCalledWith(`#12 Elly De La Cruz didn't change. ${HIT_NO_PRICE_MESSAGE}`);
     // The choices are inside the row's own card, under its line.
