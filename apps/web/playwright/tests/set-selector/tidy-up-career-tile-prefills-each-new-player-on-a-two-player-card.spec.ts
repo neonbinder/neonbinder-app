@@ -1,7 +1,8 @@
 // ONE FEATURE (NEO-657 on a two-player card, NEO-656 merge delta D1): on a card that names TWO
 // players and exactly one team NeonBinder holds, each player made new on that card ("Add as new
-// player") gets the Career tile's "+ Add stint" already filled with the card's team and the set's
-// year, and Save & next writes both stints. Jason, 2026-11-23: "When adding a new player IF we know
+// player") gets the Career tile's career form already open, filled with the card's team and the
+// set's year (NEO-842: no "Add to career" button while it is open), and Save & next writes both
+// stints. Jason, 2026-11-23: "When adding a new player IF we know
 // the team on the card we should automatically create a new stint for the player for the year of
 // the card. It should be open and editable so that if that is not the right years the admin can
 // fix it." The prefill needs one team on the card, not one player; the live career gap is
@@ -71,7 +72,7 @@ async function openPlayer(page: Page, name: string): Promise<Locator> {
 }
 
 test(
-  "Tidy Up — on a two-player card with one team, each new player's Career row opens + Add stint prefilled with the card's team and year, Save & next writes both; a card with two teams opens no form",
+  "Tidy Up — on a two-player card with one team, each new player's Career row opens its career form prefilled with the card's team and year, Save & next writes both; a card with two teams opens no form",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
     const SET = `tcp${env.ATTEMPT_TOKEN}`;

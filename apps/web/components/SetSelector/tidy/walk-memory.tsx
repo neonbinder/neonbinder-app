@@ -218,6 +218,13 @@ export class WalkMemory {
   private picks = new Map<string, KeptPick>();
   /** `cardId|playerId` for each player made on an open card (NEO-657's prefilled stint). */
   private madePlayers = new Set<string>();
+  /**
+   * `cardId|playerId|teamId` for each career gap whose stint form the operator
+   * emptied (Clear, or by hand): the card keeps its team and the player's career
+   * gets no stint for it. Kept past `leaveCard`, so Back to the card in this
+   * sitting still reads it; in memory only, never stored.
+   */
+  private clearedGaps = new Set<string>();
   private gateItems = new Map<string, GateItem>();
   private focusOwed: string | null = null;
   private factsState: FactsState = "idle";
@@ -744,6 +751,23 @@ export class WalkMemory {
   }
   madeOnCard(cardId: string, playerId: string): boolean {
     return this.madePlayers.has(`${cardId}|${playerId}`);
+  }
+
+  // ── a career gap the operator cleared ─────────────────────────────────────
+  /**
+   * The gap's stint form was emptied (Clear, or by hand): Save & next adds no
+   * stint for that (player, team), and the form does not open by itself. False
+   * forgets it: the form holds something again, or "Add to career" was pressed.
+   */
+  setGapCleared(cardId: string, playerId: string, teamId: string, cleared: boolean): void {
+    const key = `${cardId}|${playerId}|${teamId}`;
+    if (cleared === this.clearedGaps.has(key)) return;
+    if (cleared) this.clearedGaps.add(key);
+    else this.clearedGaps.delete(key);
+    this.bump();
+  }
+  gapCleared(cardId: string, playerId: string, teamId: string): boolean {
+    return this.clearedGaps.has(`${cardId}|${playerId}|${teamId}`);
   }
 
   // ── a Sources pick ────────────────────────────────────────────────────────

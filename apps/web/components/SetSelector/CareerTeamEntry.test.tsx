@@ -1994,3 +1994,121 @@ describe("CareerTeamEntry — the Manager box (NEO-678)", () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------
+// NEO-842 — Clear, beside a solid green + Add
+// ---------------------------------------------------------------------------
+
+describe("CareerTeamEntry — Clear (NEO-842)", () => {
+  it("has no Clear button unless the host asks for one", () => {
+    renderEntry();
+    expect(screen.queryByRole("button", { name: /^Clear/ })).toBeNull();
+  });
+
+  it("+ Add is the solid primary button, and Clear is the outlined negative one beside it", () => {
+    renderEntry({ clearable: true });
+    const add = screen.getByRole("button", { name: "Add career team" });
+    const clear = screen.getByRole("button", { name: "Clear career team" });
+    expect(add.nextElementSibling).toBe(clear);
+    // An outline's fill is transparent (the hue is its edge); the solid button is filled.
+    expect(add.style.getPropertyValue("--nb-fill")).not.toBe("transparent");
+    expect(add.style.getPropertyValue("--nb-edge")).toBe("transparent");
+    expect(clear.style.getPropertyValue("--nb-fill")).toBe("transparent");
+  });
+
+  it("is disabled while there is nothing to clear, and enabled once anything is in the form", () => {
+    renderEntry({ clearable: true });
+    const clear = () => screen.getByRole("button", { name: "Clear career team" }) as HTMLButtonElement;
+    expect(clear().disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("To year (optional)"), { target: { value: "2020" } });
+    expect(clear().disabled).toBe(false);
+  });
+
+  it("a ticked Manager box alone is something to clear", () => {
+    renderEntry({ clearable: true });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Manager" }));
+    expect((screen.getByRole("button", { name: "Clear career team" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("empties the team, both years and Manager, keeps the form, and focuses the team box", () => {
+    const { onAdd } = renderEntry({ clearable: true });
+    typeName("Brand New Club");
+    fireEvent.change(screen.getByLabelText("From year"), { target: { value: "2021" } });
+    fireEvent.change(screen.getByLabelText("To year (optional)"), { target: { value: "2022" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Manager" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear career team" }));
+    expect((screen.getByLabelText("Career team name") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("From year") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("To year (optional)") as HTMLInputElement).value).toBe("");
+    expect((screen.getByRole("checkbox", { name: "Manager" }) as HTMLInputElement).checked).toBe(false);
+    expect(document.activeElement).toBe(screen.getByLabelText("Career team name"));
+    expect(onAdd).not.toHaveBeenCalled();
+  });
+
+  it("the name carries the player like its siblings", () => {
+    renderEntry({ clearable: true, label: "Jackson Merrill" });
+    expect(screen.getByRole("button", { name: "Clear career team for Jackson Merrill" })).toBeTruthy();
+  });
+
+  it("onEmptyChange fires on mount and on each change of 'nothing in the form'", () => {
+    const onEmptyChange = vi.fn();
+    renderEntry({ clearable: true, onEmptyChange });
+    expect(onEmptyChange.mock.calls).toEqual([[true]]);
+    fireEvent.change(screen.getByLabelText("From year"), { target: { value: "2021" } });
+    expect(onEmptyChange.mock.calls).toEqual([[true], [false]]);
+    fireEvent.change(screen.getByLabelText("From year"), { target: { value: "2022" } });
+    expect(onEmptyChange).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Clear career team" }));
+    expect(onEmptyChange.mock.calls).toEqual([[true], [false], [true]]);
+  });
+
+  it("a form emptied by hand reports empty, exactly like Clear", () => {
+    const onEmptyChange = vi.fn();
+    renderEntry({ clearable: true, onEmptyChange, load: { token: 1, name: "San Diego Padres", fromYear: 2024, toYear: 2024 } });
+    expect(onEmptyChange).toHaveBeenLastCalledWith(false);
+    fireEvent.change(screen.getByLabelText("Career team name"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("From year"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("To year (optional)"), { target: { value: "" } });
+    expect(onEmptyChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it("the emptying + Add causes is never reported as a clear (NEO-842)", () => {
+    const onEmptyChange = vi.fn();
+    const { onAdd } = renderEntry({
+      clearable: true,
+      knownTeamsOnly: true,
+      onEmptyChange,
+      load: { token: 1, name: "San Diego Padres", teamId: "team-pad" as unknown as Id<"teams">, fromYear: 2024, toYear: 2024 },
+    });
+    expect(onEmptyChange.mock.calls).toEqual([[false]]);
+    fireEvent.click(screen.getByRole("button", { name: "Add career team" }));
+    expect(onAdd).toHaveBeenCalledTimes(1);
+    expect((screen.getByLabelText("Career team name") as HTMLInputElement).value).toBe("");
+    expect(onEmptyChange.mock.calls).toEqual([[false]]);
+    // The next real emptying still is one.
+    fireEvent.change(screen.getByLabelText("From year"), { target: { value: "2021" } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear career team" }));
+    expect(onEmptyChange.mock.calls).toEqual([[false], [false], [true]]);
+  });
+
+  it("Esc in the team box of an empty form closes it (onDone), and goes no further than the field", () => {
+    const onDone = vi.fn();
+    const reached = vi.fn();
+    render(
+      <div onKeyDown={reached}>
+        <CareerTeamEntry sportId={SPORT_ID} stagedNames={[]} onAdd={vi.fn()} onDone={onDone} clearable />
+      </div>,
+    );
+    fireEvent.keyDown(screen.getByLabelText("Career team name"), { key: "Escape" });
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(reached).not.toHaveBeenCalled();
+  });
+
+  it("Esc in the team box of a form that holds something does not close it: it clears the name first", () => {
+    const onDone = vi.fn();
+    render(<CareerTeamEntry sportId={SPORT_ID} stagedNames={[]} onAdd={vi.fn()} onDone={onDone} clearable />);
+    fireEvent.change(screen.getByLabelText("From year"), { target: { value: "2021" } });
+    fireEvent.keyDown(screen.getByLabelText("Career team name"), { key: "Escape" });
+    expect(onDone).not.toHaveBeenCalled();
+  });
+});

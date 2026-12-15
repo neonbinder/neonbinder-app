@@ -13,8 +13,10 @@
  *     named by its heading (`tidyTile`): "Sources disagree", "Player", "Card
  *     name", "Career", "Team", "Autograph", "Listing title", "Caption" (NEO-831,
  *     the price sticker's line), "More about this card";
- *   - focus, on every card shown and after a tile answer: the first control of
- *     the first pink tile, else "Save & next (Enter)";
+ *   - focus, on every card shown and after a tile answer: the first pink tile's
+ *     filled button when it has one (the Player tile's "Add as new player" or
+ *     "Link to X", NEO-842, never its "Edit names" pencil), else the first
+ *     control of that tile; with nothing pink, "Save & next (Enter)";
  *   - a tile's level is in its accessible DESCRIPTION, not its colour: "To fix"
  *     (pink, holds Save & next), "To check" (blue), "Waiting" (a skeleton), none
  *     (plain);
@@ -1101,9 +1103,11 @@ const PINKABLE: readonly TidyTileName[] = [
  * no "Keep as is" any more (B23). `career: "add"` presses Save & next over the
  * gaps, so it writes them: never on a catalogue player.
  * A new player made on the card (Add as new player) whose card names one NB team
- * has that team's stint for the set's year prefilled in an open "+ Add stint"
- * form (NEO-657): Save & next adds it as shown, so `career: "add"` writes it to
- * the walk's own player, never a shared catalogue row.
+ * has that team's default stint (`defaultGapStint`: the set's year, open-ended
+ * for a set from this year, NEO-842) prefilled in an open career form (NEO-657):
+ * Save & next adds it as shown, so `career: "add"` writes it to the walk's own
+ * player, never a shared catalogue row. An operator who emptied that form
+ * (Clear, NEO-842) leaves the career as it is: Save & next writes nothing.
  *
  * Contract: ENTRY the walk is open. EXIT the end screen is up. Returns the
  * tally. `maxCards` is a runaway guard (the seed's Base is 335 cards).
