@@ -25,13 +25,22 @@
  */
 
 import {
-  createCsvParser,
   csvDate,
   csvInt,
   csvMatch,
   csvText,
   type CsvRecord,
 } from "../lib/footballSync/csv";
+import {
+  DEFAULT_TIMEOUT_MS,
+  LARGE_FILE_TIMEOUT_MS,
+  MB,
+  getCsv as getReleaseCsv,
+  getLatestAssetYear,
+  type ReleaseFile,
+  type ReleaseOptions,
+  type ReleaseResult,
+} from "./releaseFiles";
 
 const RELEASES = "https://github.com/nflverse/nflverse-data/releases/download";
 export const NFLVERSE_URLS = {
@@ -42,25 +51,13 @@ export const NFLVERSE_URLS = {
 } as const;
 
 /** A response or an error; never a throw. */
-export type NflverseResult<T> = { ok: true; data: T } | { ok: false; error: string };
+export type NflverseResult<T> = ReleaseResult<T>;
 
 /** A parsed file: the rows kept and how many rows were dropped for an unusable key field. */
-export type NflverseFile<T> = { rows: T[]; skipped: number };
+export type NflverseFile<T> = ReleaseFile<T>;
 
-export type NflverseOptions = {
-  /** Injected in tests. Defaults to the global `fetch`. */
-  fetch?: typeof fetch;
-  /** Per-attempt timeout. Defaults per file. */
-  timeoutMs?: number;
-  /** Wait before the single retry. Defaults to `RETRY_DELAY_MS`. */
-  retryDelayMs?: number;
-  /** Injected in tests so the retry does not wait. */
-  sleep?: (ms: number) => Promise<void>;
-  /** The most response bytes a call accepts. Defaults to that file's cap in `MAX_BYTES`. */
-  maxBytes?: number;
-};
+export type NflverseOptions = ReleaseOptions;
 
-const MB = 1024 * 1024;
 /**
  * The most bytes each read accepts (D13: 4 MB a season roster, 6 MB games.csv,
  * 12 MB players.csv). The teams file is small; its cap leaves room to grow
@@ -72,11 +69,6 @@ export const MAX_BYTES = {
   players: 12 * MB,
   teams: 1 * MB,
 } as const;
-
-const DEFAULT_TIMEOUT_MS = 15_000;
-/** players.csv and games.csv are the big reads. */
-const LARGE_FILE_TIMEOUT_MS = 45_000;
-const RETRY_DELAY_MS = 1_000;
 
 /** NFL GSIS ids are `NN-NNNNNNN` (`00-0039918`). players.csv puts an ESB id in the column for some pre-2000 players; those are not gsis ids. */
 const GSIS_ID = /^\d{2}-\d{7}$/;
@@ -95,139 +87,18 @@ import type {
 export type { NflverseGame, NflversePlayer, NflverseRosterRow, NflverseTeam };
 
 // ---------------------------------------------------------------------------
-// Transport.
+// Transport: shared with the other release-file source (`releaseFiles.ts`).
 
-const defaultSleep = (ms: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, ms));
-
-const retryable = (status: number): boolean => status === 429 || status >= 500;
-
-const failure = (label: string, detail: string): { ok: false; error: string } => ({
-  ok: false,
-  error: `nflverse request failed (${label}): ${detail}`,
-});
-
-const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
-/**
- * One request (GET unless told otherwise) with a timeout and a single retry on
- * 429 / 5xx. Never throws. A refusal carries its HTTP status, for the one
- * caller that reads a 404 as an answer (the season check).
- */
-async function getResponse(
-  url: string,
-  label: string,
-  accept: string,
-  defaultTimeoutMs: number,
-  opts: NflverseOptions,
-  method: "GET" | "HEAD" = "GET",
-): Promise<{ ok: true; response: Response } | { ok: false; error: string; status?: number }> {
-  const doFetch = opts.fetch ?? fetch;
-  const timeoutMs = opts.timeoutMs ?? defaultTimeoutMs;
-  const sleep = opts.sleep ?? defaultSleep;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let response: Response;
-    try {
-      response = await doFetch(url, {
-        method,
-        headers: {
-          Accept: accept,
-          // Generic on purpose: no personal details in a third party's logs.
-          "User-Agent": "NeonBinder/1.0 (https://neonbinder.io)",
-        },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-    } catch (error) {
-      return failure(label, message(error));
-    }
-    if (!response.ok) {
-      if (attempt === 0 && retryable(response.status)) {
-        await response.body?.cancel().catch(() => undefined);
-        await sleep(opts.retryDelayMs ?? RETRY_DELAY_MS);
-        continue;
-      }
-      await response.body?.cancel().catch(() => undefined);
-      return { ...failure(label, `HTTP ${response.status}`), status: response.status };
-    }
-    return { ok: true, response };
-  }
-  /* c8 ignore next: the loop returns on both attempts. */
-  return failure(label, "no answer");
-}
-
-/**
- * Reads the body as text, handing each decoded piece to `onText` as it
- * arrives. `"over"` when it passes `maxBytes` (the read stops there), `"stopped"`
- * when `onText` returned false (the read stops there too).
- */
-async function streamBoundedText(
-  response: Response,
-  maxBytes: number,
-  onText: (text: string) => boolean,
-): Promise<"done" | "over" | "stopped"> {
-  const declared = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > maxBytes) {
-    await response.body?.cancel().catch(() => undefined);
-    return "over";
-  }
-  if (!response.body) {
-    const text = await response.text();
-    if (new TextEncoder().encode(text).byteLength > maxBytes) return "over";
-    return onText(text) ? "done" : "stopped";
-  }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder("utf-8", { fatal: false });
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => undefined);
-      return "over";
-    }
-    if (!onText(decoder.decode(value, { stream: true }))) {
-      await reader.cancel().catch(() => undefined);
-      return "stopped";
-    }
-  }
-  return onText(decoder.decode()) ? "done" : "stopped";
-}
-
-/**
- * GETs one CSV file and narrows it row by row. `narrow` returns the typed row,
- * or `null` for a row whose key field is unusable (counted in `skipped`).
- */
-async function getCsv<C extends string, T>(
+/** GETs one nflverse CSV file and narrows it row by row (see `releaseFiles.getCsv`). */
+const getCsv = <C extends string, T>(
   url: string,
   label: string,
   columns: readonly C[],
   narrow: (record: CsvRecord<C>) => T | null,
   defaults: { timeoutMs: number; maxBytes: number },
   opts: NflverseOptions,
-): Promise<NflverseResult<NflverseFile<T>>> {
-  const got = await getResponse(url, label, "text/csv, */*", defaults.timeoutMs, opts);
-  if (!got.ok) return { ok: false, error: got.error };
-  const rows: T[] = [];
-  let skipped = 0;
-  const parser = createCsvParser(columns, (record) => {
-    const row = narrow(record);
-    if (row === null) skipped += 1;
-    else rows.push(row);
-  });
-  let read: "done" | "over" | "stopped";
-  try {
-    read = await streamBoundedText(got.response, opts.maxBytes ?? defaults.maxBytes, (text) =>
-      parser.push(text),
-    );
-  } catch (error) {
-    return failure(label, message(error));
-  }
-  if (read === "over") return failure(label, "the response was over the size limit");
-  const outcome = parser.end();
-  if (!outcome.ok) return { ok: false, error: `nflverse file was not the expected shape (${label}): ${outcome.error}` };
-  return { ok: true, data: { rows, skipped } };
-}
+): Promise<NflverseResult<NflverseFile<T>>> =>
+  getReleaseCsv("nflverse", url, label, columns, narrow, defaults, opts);
 
 // ---------------------------------------------------------------------------
 // Files.
@@ -434,24 +305,13 @@ export async function getLatestRosterSeason(
   opts: NflverseOptions & { now?: () => number } = {},
 ): Promise<NflverseResult<number>> {
   const calendarYear = new Date((opts.now ?? Date.now)()).getUTCFullYear();
-  for (const year of [calendarYear, calendarYear - 1]) {
-    const label = `roster_${year}.csv`;
-    const got = await getResponse(
-      NFLVERSE_URLS.roster(year),
-      label,
-      "text/csv, */*",
-      DEFAULT_TIMEOUT_MS,
-      opts,
-      "HEAD",
-    );
-    if (got.ok) {
-      await got.response.body?.cancel().catch(() => undefined);
-      return { ok: true, data: year };
-    }
-    if (got.status !== 404) return { ok: false, error: got.error };
-  }
-  return {
-    ok: false,
-    error: `nflverse has no roster file for ${calendarYear} or ${calendarYear - 1}`,
-  };
+  return getLatestAssetYear(
+    "nflverse",
+    [calendarYear, calendarYear - 1],
+    NFLVERSE_URLS.roster,
+    (year) => `roster_${year}.csv`,
+    DEFAULT_TIMEOUT_MS,
+    opts,
+    `nflverse has no roster file for ${calendarYear} or ${calendarYear - 1}`,
+  );
 }

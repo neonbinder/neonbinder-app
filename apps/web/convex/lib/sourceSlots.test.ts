@@ -8,6 +8,8 @@ import {
   isCfbdCoachId,
   isCfbdTeamId,
   isEspnAthleteId,
+  isEspnLeagueId,
+  isEspnTeamId,
   isGsisId,
   isNflverseCoachKey,
   isNflverseTeamCode,
@@ -139,6 +141,17 @@ describe("isNpbTeamCode (NEO-827: seven digits of text, never a number)", () => 
   );
 });
 
+describe("isEspnLeagueId / isEspnTeamId (NEO-834: ESPN basketball ids, canonical text)", () => {
+  test.each(["1", "91", "9100001", "132052"])("accepts %s", (x) => {
+    expect(isEspnLeagueId(x)).toBe(true);
+    expect(isEspnTeamId(x)).toBe(true);
+  });
+  test.each(["", "0", "03", "3.0", "-3", "1234567890123", 3, null, " 3"])("refuses %s", (x) => {
+    expect(isEspnLeagueId(x)).toBe(false);
+    expect(isEspnTeamId(x)).toBe(false);
+  });
+});
+
 describe("isPlayerSourceValue", () => {
   test("dispatches to each slot's guard", () => {
     expect(isPlayerSourceValue("gsisId", "00-0033873")).toBe(true);
@@ -154,6 +167,19 @@ describe("isPlayerSourceValue", () => {
     expect(isPlayerSourceValue("npbPlayerId", "12345678")).toBe(true);
     expect(isPlayerSourceValue("npbPlayerId", "1234567")).toBe(false);
     expect(isPlayerSourceValue("npbPlayerId", "Quill Ferrent")).toBe(false);
+    for (const slot of [
+      "espnNbaAthleteId",
+      "espnWnbaAthleteId",
+      "espnNbaCoachId",
+      "espnWnbaCoachId",
+    ] as const) {
+      expect(isPlayerSourceValue(slot, "9100001")).toBe(true);
+      expect(isPlayerSourceValue(slot, "91")).toBe(true);
+      expect(isPlayerSourceValue(slot, "9100001.0")).toBe(false);
+      expect(isPlayerSourceValue(slot, "09100001")).toBe(false);
+      expect(isPlayerSourceValue(slot, "00-0033873")).toBe(false);
+      expect(isPlayerSourceValue(slot, 9100001)).toBe(false);
+    }
   });
 
   test("the slot list matches the guard's cases", () => {
@@ -161,6 +187,10 @@ describe("isPlayerSourceValue", () => {
       "cfbdAthleteId",
       "cfbdCoachId",
       "espnAthleteId",
+      "espnNbaAthleteId",
+      "espnNbaCoachId",
+      "espnWnbaAthleteId",
+      "espnWnbaCoachId",
       "gsisId",
       "nflverseCoach",
       "npbPlayerId",
@@ -171,12 +201,23 @@ describe("isPlayerSourceValue", () => {
     expect(SOURCE_SLOT_WORDS.cfbdAthleteId).toBe("college player id");
     expect(SOURCE_SLOT_WORDS.cfbdCoachId).toBe("college coach link");
     expect(SOURCE_SLOT_WORDS.npbPlayerId).toBe("NPB player id");
+    expect(SOURCE_SLOT_WORDS.espnNbaAthleteId).toBe("NBA player id");
+    expect(SOURCE_SLOT_WORDS.espnWnbaAthleteId).toBe("WNBA player id");
+    expect(SOURCE_SLOT_WORDS.espnNbaCoachId).toBe("NBA coach link");
+    expect(SOURCE_SLOT_WORDS.espnWnbaCoachId).toBe("WNBA coach link");
     expect(Object.keys(SOURCE_SLOT_WORDS).sort()).toEqual([...PLAYER_SOURCE_SLOTS].sort());
   });
 });
 
 describe("SYNC_SOURCES", () => {
-  test("NEO-772: cfbd joins nflverse; NEO-827: npb joins them", () => {
-    expect([...SYNC_SOURCES]).toEqual(["nflverse", "cfbd", "npb"]);
+  test("NEO-772: cfbd joins nflverse; NEO-827: npb joins them; NEO-834: the three basketball keys", () => {
+    expect([...SYNC_SOURCES]).toEqual([
+      "nflverse",
+      "cfbd",
+      "npb",
+      "hoopr",
+      "wehoop",
+      "espnBasketball",
+    ]);
   });
 });

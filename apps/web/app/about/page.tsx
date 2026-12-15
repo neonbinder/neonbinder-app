@@ -98,6 +98,44 @@ export default function AboutPage() {
                 </a>
                 . We check what comes in and shape it to fit Neon Binder, so our records can differ from theirs.
               </p>
+              {/* NEO-834 — hoopR and wehoop share their NBA and WNBA data under
+                  CC BY 4.0 (copyright "hoopR.nba authors" and "wehoop.wnba
+                  authors"). Same three asks as above: credit, a licence link and
+                  a word on changes. The ESPN pages the coach pass reads get no
+                  credit line. */}
+              <p className="text-lg text-ink-2 leading-relaxed mt-4">
+                Some of our basketball player details, like teams and seasons, come from{" "}
+                <a
+                  href="https://github.com/sportsdataverse/hoopR-nba-data"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-neon-blue-text underline underline-offset-2 hover:text-neon-teal-text focus-outline rounded-sm"
+                >
+                  hoopR
+                  <span className="sr-only"> (opens in new tab)</span>
+                </a>{" "}
+                and{" "}
+                <a
+                  href="https://github.com/sportsdataverse/wehoop-wnba-data"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-neon-blue-text underline underline-offset-2 hover:text-neon-teal-text focus-outline rounded-sm"
+                >
+                  wehoop
+                  <span className="sr-only"> (opens in new tab)</span>
+                </a>
+                , shared under{" "}
+                <a
+                  href="https://creativecommons.org/licenses/by/4.0/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-neon-blue-text underline underline-offset-2 hover:text-neon-teal-text focus-outline rounded-sm"
+                >
+                  CC BY 4.0
+                  <span className="sr-only"> (opens in new tab)</span>
+                </a>
+                . We adjust what comes in to fit Neon Binder, so our records can differ from theirs.
+              </p>
               {/* NEO-772 — the college football sync reads CollegeFootballData.com. */}
               <p className="text-lg text-ink-2 leading-relaxed mt-4">
                 Data provided by{" "}

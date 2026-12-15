@@ -140,3 +140,4 @@
 - [Side-read failure stores order, holds cursor](pattern_side_read_failure_stores_order_and_holds_cursor.md) — per-order extra read: store without, stop extra reads, finish(undefined) after the loop
 - [Fake control needs a hop chain](reference_fake_control_needs_a_hop_chain.md) — spec helper = hop page + testing.ts + fakeBsc.ts action; fake-bsc nvmrc 22, npm ci in the worktree
 - [Header Number(null) is 0](reference_header_number_null_is_zero.md) — Retry-After parsed with Number() reads a missing header as 0 = no wait; check null + digits first
+- [Offline loader rehearsal under tsx](reference_offline_rehearsal_of_bulk_loader_via_convex_test_under_tsx.md) — convex-test + prod export in memory; preview misses same-name era conflicts
