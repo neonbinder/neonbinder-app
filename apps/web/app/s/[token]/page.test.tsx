@@ -56,6 +56,7 @@ describe("/s/:token", () => {
     renderAt(`/s/${TOKEN}`);
     expect(screen.getByTestId("where").textContent).toBe(`/s/${TOKEN}`);
     expect(screen.queryByText("No longer for sale")).toBeNull();
+    expect(document.title).toBe("Your stack");
   });
 
   it("reads No longer for sale for an unknown token", () => {
@@ -63,6 +64,7 @@ describe("/s/:token", () => {
     renderAt(`/s/${TOKEN}`);
     expect(screen.getByRole("heading", { name: "No longer for sale" })).toBeTruthy();
     expect(screen.getByTestId("where").textContent).toBe(`/s/${TOKEN}`);
+    expect(document.title).toBe("No longer for sale");
   });
 
   it("reads the same for a malformed token, without asking the server", () => {

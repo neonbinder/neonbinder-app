@@ -242,7 +242,10 @@ describe("the sale page's stack", () => {
     renderPage(`/u/ace/sale?sku=${TOKEN}`);
     fireEvent.click(screen.getByRole("button", { name: "Change total" }));
     fireEvent.change(screen.getByRole("textbox", { name: "New total" }), { target: { value: "0.50" } });
-    expect(screen.getByText("Too low: the cards need at least $1.00.")).toBeTruthy();
+    // The field's own line, and the live region that says it.
+    const lines = screen.getAllByText("Too low: the cards need at least $1.00.");
+    expect(lines).toHaveLength(2);
+    expect(lines.filter((el) => el.getAttribute("aria-live") === "polite")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Use total" }).getAttribute("aria-disabled")).toBe("true");
   });
 });
@@ -392,5 +395,161 @@ describe("the page itself", () => {
   it("keeps the seller's own name on the header band", () => {
     renderPage("/u/ace/sale");
     expect(screen.getByText("Ace Cards")).toBeTruthy();
+  });
+});
+
+describe("where the keyboard goes", () => {
+  const two = () => {
+    state.answers["inPersonSales:stack"] = (args: unknown) =>
+      (args as { tokens: string[] }).tokens.map((t) => cardEntry(t));
+    localStorage.setItem(
+      stackStorageKey("ace"),
+      JSON.stringify({
+        cartId: "c".repeat(22),
+        changedCents: null,
+        receipt: null,
+        rows: [
+          { kind: "sticker", token: TOKEN, quantity: 1, addedAt: 1 },
+          { kind: "sticker", token: OTHER, quantity: 1, addedAt: 2 },
+        ],
+      }),
+    );
+  };
+  const removes = () => screen.getAllByRole("button", { name: /^Remove / });
+
+  it("removing a row hands the keyboard to the next row's Remove, the previous one's at the end, then to Scan a card", () => {
+    two();
+    renderPage("/u/ace/sale");
+    const [first, second] = removes();
+    first.focus();
+    fireEvent.click(first);
+    expect(document.activeElement).toBe(second);
+    // The one left is also the last: nothing after it, nothing before it.
+    fireEvent.click(second);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Scan a card" }));
+  });
+
+  it("removing the last of two goes to the one before it", () => {
+    two();
+    renderPage("/u/ace/sale");
+    const [first, second] = removes();
+    second.focus();
+    fireEvent.click(second);
+    expect(document.activeElement).toBe(first);
+  });
+
+  it("Back to the list price leaves the keyboard on Change total", () => {
+    renderPage(`/u/ace/sale?sku=${TOKEN}`);
+    fireEvent.click(screen.getByRole("button", { name: "Change total" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "New total" }), { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("button", { name: "Use $3" }));
+    const back = screen.getByRole("button", { name: "Back to $5" });
+    back.focus();
+    fireEvent.click(back);
+    expect(screen.queryByRole("button", { name: "Back to $5" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change total" }));
+  });
+
+  it("leaving the receipt (Back to the stack, Start a new stack) lands on the Your stack heading", async () => {
+    state.record.mockResolvedValue({ state: "refused", reason: "prices_changed" });
+    vi.spyOn(window, "open").mockReturnValue(null);
+    renderPage(`/u/ace/sale?sku=${TOKEN}`);
+    fireEvent.click(screen.getByRole("button", { name: "Pay $5" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Paid cash" }));
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Back to the stack" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Your stack" }));
+    cleanup();
+
+    localStorage.setItem(
+      stackStorageKey("ace"),
+      JSON.stringify({ cartId: "c".repeat(22), changedCents: null, receipt: { method: "cash", cents: 500, lines: [], answer: "none" }, rows: [] }),
+    );
+    renderPage("/u/ace/sale?view=paid");
+    fireEvent.click(screen.getByRole("button", { name: "Start a new stack" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Your stack" }));
+  });
+
+  it("the pay sheet opens on its question", () => {
+    renderPage(`/u/ace/sale?sku=${TOKEN}`);
+    fireEvent.click(screen.getByRole("button", { name: "Pay $5" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "How are you paying?" }));
+  });
+});
+
+describe("the undo toast", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("waits while the keyboard is on it, and goes ten seconds after it leaves", () => {
+    vi.useFakeTimers();
+    renderPage(`/u/ace/sale?sku=${TOKEN}`);
+    fireEvent.click(screen.getByRole("button", { name: "Remove 1989 Upper Deck #38 Ken Griffey Jr." }));
+    const undo = screen.getByRole("button", { name: "Undo" });
+    act(() => undo.focus());
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+    });
+    expect(screen.getAllByText("Removed Ken Griffey Jr. #38").length).toBeGreaterThan(0);
+    act(() => {
+      undo.blur();
+      fireEvent.focusOut(undo);
+    });
+    act(() => {
+      vi.advanceTimersByTime(10_001);
+    });
+    expect(screen.queryAllByText("Removed Ken Griffey Jr. #38")).toHaveLength(0);
+  });
+
+  it("comes before the dock in the page, so Tab reaches Undo before it reaches Pay", () => {
+    renderPage(`/u/ace/sale?sku=${TOKEN}`);
+    fireEvent.click(screen.getByRole("button", { name: "Remove 1989 Upper Deck #38 Ken Griffey Jr." }));
+    // Nothing left, so no dock: add another card and check the order with the toast up.
+    cleanup();
+    renderPage(`/u/ace/sale?sku=${TOKEN}&amt=2`);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Extra $2" }));
+    const undo = screen.getByRole("button", { name: "Undo" });
+    const pay = screen.getByRole("button", { name: "Pay $5" });
+    expect(undo.compareDocumentPosition(pay) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe("the page title", () => {
+  it("names the stack and the seller, then the paid receipt", () => {
+    renderPage(`/u/ace/sale?sku=${TOKEN}`);
+    expect(document.title).toBe("Your stack · Ace Cards");
+    cleanup();
+    localStorage.setItem(
+      stackStorageKey("ace"),
+      JSON.stringify({ cartId: "c".repeat(22), changedCents: null, receipt: { method: "cash", cents: 500, lines: [], answer: "none" }, rows: [] }),
+    );
+    renderPage("/u/ace/sale?view=paid");
+    expect(document.title).toBe("Paid · Ace Cards");
+  });
+});
+
+describe("the sticky dock", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("keeps scroll room for itself, tells the toast how tall it is, and lets both go when it leaves", () => {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(132);
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+      const style = real(el, pseudo);
+      return el.getAttribute("aria-label") === "Your total" ? ({ ...style, position: "sticky" } as CSSStyleDeclaration) : style;
+    });
+    const { unmount } = renderPage(`/u/ace/sale?sku=${TOKEN}`);
+    const root = document.documentElement;
+    expect(root.style.scrollPaddingBottom).toBe("132px");
+    expect(root.style.getPropertyValue("--sale-dock-height")).toBe("132px");
+    unmount();
+    expect(root.style.getPropertyValue("--sale-dock-height")).toBe("");
+    expect(root.style.scrollPaddingBottom).toBe("");
+  });
+
+  it("is plain page flow on a short screen: no padding, no toast offset", () => {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(132);
+    renderPage(`/u/ace/sale?sku=${TOKEN}`);
+    // No stylesheet here, so the dock is not sticky: the same answer a short screen gives.
+    expect(document.documentElement.style.getPropertyValue("--sale-dock-height")).toBe("0px");
   });
 });

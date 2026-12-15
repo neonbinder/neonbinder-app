@@ -5,6 +5,8 @@ import NeonButton from "@/components/modules/NeonButton";
 import { inertBackground } from "@/lib/dom/inert-background";
 import { parseScannedLink, type ScannedLink } from "@/lib/sale/sticker-link";
 
+export const NO_CAMERA = "Couldn't start the camera. Check that this page may use it, then try again.";
+
 /**
  * The camera scanner, moved out of the sale page (NEO-831). It reads a QR and
  * hands `parseScannedLink`'s answer to `onScan`: a sticker (either link form)
@@ -91,7 +93,8 @@ function Scanner({
     );
 
     void scanner.start().catch(() => {
-      // no camera or no permission: the dialog stays, Cancel still closes it
+      // No camera or no permission: the dialog stays, Cancel still closes it, and the status line says why.
+      setStatus(NO_CAMERA);
     });
 
     return () => {

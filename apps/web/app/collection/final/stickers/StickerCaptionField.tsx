@@ -146,8 +146,16 @@ export default function StickerCaptionField({ cardId }: { cardId: CardId }) {
       <p id={noteId} className={`text-sm ${note?.bad ? "text-notice-danger-ink" : level === "check" ? "text-neon-blue-text" : "text-ink-3"}`} hidden={!note}>
         {note?.text}
       </p>
-      <p role="status" className={`text-sm empty:hidden ${said?.bad ? "text-notice-danger-ink" : "text-ink-2"}`}>
-        {said?.text}
+      {/* Said when the draft crosses the 20 limit: the note above is not live, this one is, and says it once. */}
+      <p aria-live="polite" aria-atomic="true" className="sr-only">
+        {level === "fix" ? CAPTION_PINK_NOTE : ""}
+      </p>
+      <p role="status" className="text-sm text-ink-2 empty:hidden">
+        {said && !said.bad ? said.text : ""}
+      </p>
+      {/* A refused Enter or save: an alert, so it is said at once. */}
+      <p role="alert" className="text-sm text-notice-danger-ink empty:hidden">
+        {said?.bad ? said.text : ""}
       </p>
     </div>
   );

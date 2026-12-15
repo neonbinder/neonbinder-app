@@ -656,11 +656,13 @@ export interface ListingExtension {
   /**
    * NEO-831 — the seller confirms a waiting in-person sale: the copies come
    * off and the marketplace takedowns queue. `shortBy` counts copies the boxes
-   * no longer held (D6: the second buyer of a last copy). Optional: a store
+   * no longer held (D6: the second buyer of a last copy). `expectedLastUpdated`
+   * is the sale's `inPerson.lastUpdated` the seller saw: a buyer who re-sent the
+   * stack since makes it "changed" and nothing is written. Optional: a store
    * without it shows no Confirm.
    */
-  confirmInPersonSale?(saleId: string): Promise<{
-    result: "confirmed" | "already_paid" | "gone";
+  confirmInPersonSale?(saleId: string, expectedLastUpdated: number): Promise<{
+    result: "confirmed" | "already_paid" | "gone" | "changed";
     lowered: number;
     shortBy: number;
     unmatched: number;

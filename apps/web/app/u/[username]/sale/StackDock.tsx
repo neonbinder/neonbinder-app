@@ -52,6 +52,33 @@ export default function StackDock({
   // Focus returns to "Change total" after the field closes; the button is a new node by then.
   const backToChange = useRef(false);
 
+  // The dock sticks to the bottom of the screen, over whatever scrolls under it. While it does, the page keeps
+  // that much scroll padding (a focused row is never hidden behind it) and publishes the height so the undo
+  // toast sits above it. On a short screen (a phone turned sideways) it is plain page flow instead, and both are 0.
+  const dockRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const dock = dockRef.current;
+    if (!dock) return;
+    const root = document.documentElement;
+    const before = root.style.scrollPaddingBottom;
+    const measure = () => {
+      const stuck = getComputedStyle(dock).position === "sticky";
+      const height = stuck ? dock.offsetHeight : 0;
+      root.style.scrollPaddingBottom = `${height}px`;
+      root.style.setProperty("--sale-dock-height", `${height}px`);
+    };
+    measure();
+    const watcher = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    watcher?.observe(dock);
+    window.addEventListener("resize", measure);
+    return () => {
+      watcher?.disconnect();
+      window.removeEventListener("resize", measure);
+      root.style.scrollPaddingBottom = before;
+      root.style.removeProperty("--sale-dock-height");
+    };
+  }, []);
+
   useEffect(() => {
     if (changing) fieldRef.current?.focus();
     else if (backToChange.current) {
@@ -90,8 +117,9 @@ export default function StackDock({
 
   return (
     <section
+      ref={dockRef}
       aria-label="Your total"
-      className="sticky bottom-0 z-30 border-t border-rule-strong bg-sheet px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]"
+      className="sticky bottom-0 z-30 [@media(max-height:30rem)]:static border-t border-rule-strong bg-sheet px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]"
     >
       <div className="mx-auto max-w-md space-y-3">
         {changing ? (
@@ -106,6 +134,10 @@ export default function StackDock({
               error={error}
               onChange={(event) => setText(event.target.value)}
             />
+            {/* The field's own error line is not live: this one, mounted with the field, says it. */}
+            <p aria-live="polite" aria-atomic="true" className="sr-only">
+              {error}
+            </p>
             <div className="flex gap-3">
               <NeonButton type="submit" aria-disabled={!canUse || undefined}>
                 {canUse ? `Use ${formatDollars(cents)}` : "Use total"}
@@ -134,7 +166,16 @@ export default function StackDock({
               </div>
               <div className="flex flex-wrap justify-end gap-2">
                 {changed && (
-                  <NeonButton type="button" variant="secondary" outline onClick={onBackToList}>
+                  <NeonButton
+                    type="button"
+                    variant="secondary"
+                    outline
+                    onClick={() => {
+                      // This button goes with the change; the keyboard stays in the dock, on "Change total".
+                      onBackToList();
+                      changeRef.current?.focus();
+                    }}
+                  >
                     {`Back to ${formatDollars(listCents)}`}
                   </NeonButton>
                 )}
@@ -143,7 +184,7 @@ export default function StackDock({
                 </NeonButton>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 min-[26rem]:grid-cols-2">
               <NeonButton ref={scanRef} type="button" variant="secondary" size="3" onClick={onScan}>
                 Scan a card
               </NeonButton>

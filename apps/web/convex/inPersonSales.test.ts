@@ -12,6 +12,7 @@ import { MAX_COPIES_PER_CART, MAX_OPEN_PENDING, PENDING_TTL_MS } from "./lib/inP
 import {
   addCopy,
   cartId,
+  confirmSale,
   NOW,
   OTHER_SELLER,
   OTHER_USERNAME,
@@ -218,7 +219,7 @@ describe("cartStatus", () => {
     await record(w, { lines: [{ token, quantity: 1 }], expected: 500 });
     expect(await status()).toBe("pending");
     const [row] = await sales(w);
-    await w.me.mutation(api.inPersonSales.confirm, { saleId: row._id });
+    await confirmSale(w, row._id);
     expect(await status()).toBe("paid");
 
     expect(await w.t.query(api.inPersonSales.cartStatus, { username: SELLER_USERNAME, cartId: "short" })).toBe("gone");
@@ -301,7 +302,7 @@ describe("record: a buyer's tap", () => {
     const token = await stickered(w);
     await record(w, { lines: [{ token, quantity: 1 }], expected: 500 });
     const [row] = await sales(w);
-    await w.me.mutation(api.inPersonSales.confirm, { saleId: row._id });
+    await confirmSale(w, row._id);
     const before = await sales(w);
     // Even a stack that no longer resolves (the copy sold) answers "paid".
     const out = await record(w, { lines: [{ token, quantity: 1 }], expected: 500, method: "venmo" });
@@ -355,6 +356,9 @@ describe("record: a buyer's tap", () => {
     const w = await world();
     const many = Array.from({ length: 26 }, (_, i) => ({ token: `Aa0_-Bb1Cc${String(i).padStart(2, "0")}`, quantity: 1 }));
     expect(await record(w, { lines: many, expected: 0 })).toEqual({ state: "refused", reason: "too_big" });
+    // The line count is bounded before the seller is even looked up: an unknown seller is still "too big", not "gone".
+    const flood = Array.from({ length: MAX_COPIES_PER_CART + 1 }, () => ({ token: "bad", quantity: 1 }));
+    expect(await record(w, { lines: flood, expected: 0, username: "nobodyhere" })).toEqual({ state: "refused", reason: "too_big" });
     const token = await stickered(w);
     expect(await record(w, { lines: [{ token, quantity: MAX_COPIES_PER_CART + 1 }], expected: 0 })).toEqual({
       state: "refused",
@@ -456,7 +460,7 @@ describe("pending, cancel and expire", () => {
     expect(await sales(w)).toHaveLength(1);
     expect(await w.me.mutation(api.inPersonSales.cancel, { saleId: a._id })).toEqual({ result: "gone" });
 
-    await w.me.mutation(api.inPersonSales.confirm, { saleId: b._id });
+    await confirmSale(w, b._id);
     expect(await w.me.mutation(api.inPersonSales.cancel, { saleId: b._id })).toEqual({ result: "already_paid" });
     expect((await w.me.query(api.inPersonSales.pending, {})).count).toBe(0);
     // Nothing was lowered by the cancel; the confirm took its one copy.
@@ -470,7 +474,7 @@ describe("pending, cancel and expire", () => {
     await record(w, { lines: [{ token, quantity: 1 }], expected: 500 });
     const [row] = await sales(w);
     expect(await w.them.mutation(api.inPersonSales.cancel, { saleId: row._id })).toEqual({ result: "gone" });
-    expect(await w.them.mutation(api.inPersonSales.confirm, { saleId: row._id })).toMatchObject({ result: "gone" });
+    expect(await w.them.mutation(api.inPersonSales.confirm, { saleId: row._id, expectedLastUpdated: row.lastUpdated })).toMatchObject({ result: "gone" });
     expect((await sales(w))[0]).toEqual(row);
     expect((await w.them.query(api.inPersonSales.pending, {})).count).toBe(0);
   });
@@ -485,7 +489,7 @@ describe("pending, cancel and expire", () => {
     await record(w, { lines, expected: 500, cart: 2 });
     await record(w, { lines, expected: 500, cart: 3 });
     const [stale, paid, notYet] = await sales(w);
-    await w.me.mutation(api.inPersonSales.confirm, { saleId: paid._id });
+    await confirmSale(w, paid._id);
 
     // Just before the 24 hours are up: nothing goes.
     vi.setSystemTime(NOW + PENDING_TTL_MS - 1000);
@@ -516,7 +520,7 @@ describe("pending, cancel and expire", () => {
     vi.setSystemTime(NOW + PENDING_TTL_MS + 5);
     expect((await w.me.query(api.inPersonSales.pending, {})).count).toBe(0);
     expect(await w.t.query(api.inPersonSales.cartStatus, { username: SELLER_USERNAME, cartId: cartId(1) })).toBe("gone");
-    expect(await w.me.mutation(api.inPersonSales.confirm, { saleId: (await sales(w))[0]._id })).toMatchObject({ result: "gone" });
+    expect(await confirmSale(w, (await sales(w))[0]._id)).toMatchObject({ result: "gone" });
     // The buyer taps again on the same cart: one sale, fresh clock.
     expect(await record(w, { lines, expected: 500, method: "venmo" })).toMatchObject({ state: "pending" });
     const after = await sales(w);

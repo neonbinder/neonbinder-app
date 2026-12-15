@@ -3513,7 +3513,8 @@ function useConvexListing(): ListingExtension {
         }
       },
       orderSticker: (saleId) => orderSticker({ saleId: saleId as Id<"marketplaceSales"> }),
-      confirmInPersonSale: (saleId) => confirmInPerson({ saleId: saleId as Id<"marketplaceSales"> }),
+      confirmInPersonSale: (saleId, expectedLastUpdated) =>
+        confirmInPerson({ saleId: saleId as Id<"marketplaceSales">, expectedLastUpdated }),
       cancelInPersonSale: (saleId) => cancelInPerson({ saleId: saleId as Id<"marketplaceSales"> }),
       async syncVariant(variantId) {
         const { queued, ignored } = await sync({ variantId: variantId as Id<"selectorOptions"> });

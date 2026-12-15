@@ -307,6 +307,9 @@ async function stackEntry(
       },
     },
     dollars: resolved.priceCents / 100,
+    // Both ship to an anonymous buyer on purpose, and only these two. Jason: "show
+    // the actual cards in the cart" (the photo's thumbnail), and decision 2, "each
+    // scan adds one, up to the quantity held" (the count the stack stops at).
     available: resolved.quantity,
     ...(resolved.frontPhoto !== undefined ? { thumbUrl: resolved.frontPhoto.thumbUrl } : {}),
   };
@@ -361,6 +364,8 @@ export const record = mutation({
 
     // 1. Shapes, before any index read, and the seller.
     if (!CART_ID_RE.test(args.cartId)) return refuse("gone");
+    // The line count is bounded before any read (a line is at least one copy).
+    if (args.lines.length > MAX_COPIES_PER_CART) return refuse("too_big");
     const profile = await profileByUsername(ctx, args.username);
     if (profile === null) return refuse("gone");
     const ownerId = profile.userId;
@@ -492,8 +497,11 @@ export const pending = query({
 });
 
 const confirmResultValidator = v.object({
-  /** `confirmed`: this call confirmed it; `already_paid`: it was already confirmed; `gone`: no such waiting sale. */
-  result: v.union(v.literal("confirmed"), v.literal("already_paid"), v.literal("gone")),
+  /**
+   * `confirmed`: this call confirmed it; `already_paid`: it was already confirmed; `gone`: no such waiting sale;
+   * `changed`: the buyer re-sent the stack since the seller saw it, so nothing was written.
+   */
+  result: v.union(v.literal("confirmed"), v.literal("already_paid"), v.literal("gone"), v.literal("changed")),
   /** Copies that came off the seller's boxes. */
   lowered: v.number(),
   /** Copies sold that NB held none for (the last copy went between the tap and the confirm: oversold). */
@@ -507,10 +515,13 @@ const confirmResultValidator = v.object({
  * (in-person boxes first, then oldest first), and the card is queued for a
  * takedown on every listing platform. Exactly once: a second confirm changes
  * nothing and reports the same counts. A sale that is not the caller's, is not
- * an in-person sale, is gone or has lapsed is "gone".
+ * an in-person sale, is gone or has lapsed is "gone". The seller hands back the
+ * `lastUpdated` they saw: a waiting sale that changed since (the buyer sent the
+ * stack again) is "changed" and nothing is written, so a confirm only ever binds
+ * to the lines the seller looked at.
  */
 export const confirm = mutation({
-  args: { saleId: v.id("marketplaceSales") },
+  args: { saleId: v.id("marketplaceSales"), expectedLastUpdated: v.number() },
   returns: confirmResultValidator,
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
@@ -519,6 +530,7 @@ export const confirm = mutation({
     if (sale === null || sale.ownerId !== ownerId || sale.platform !== "inPerson") return none;
     if (sale.status === IN_PERSON_SALE_STATUS.paid) return { result: "already_paid" as const, ...applySummary(sale) };
     if (isLapsedPendingSale(sale, Date.now())) return none;
+    if (sale.lastUpdated !== args.expectedLastUpdated) return { ...none, result: "changed" as const };
 
     await ctx.db.patch(sale._id, {
       status: IN_PERSON_SALE_STATUS.paid,

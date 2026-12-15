@@ -41,7 +41,7 @@ export default function StackRow({ view, onRemove }: { view: RowView; onRemove: 
       <li className="flex items-center gap-3 rounded-lg border border-panel-rule bg-panel py-2 pr-2 pl-4 shadow-offset">
         <p className="min-w-0 flex-1 font-semibold text-ink">Extra {formatDollars(view.cents)}</p>
         <Price cents={view.cents} />
-        <RemoveButton name={`Remove Extra ${formatDollars(view.cents)}`} onClick={onRemove} />
+        <RemoveButton name={`Remove Extra ${formatDollars(view.cents)}`} rowKey={view.key} onClick={onRemove} />
       </li>
     );
   }
@@ -63,7 +63,7 @@ export default function StackRow({ view, onRemove }: { view: RowView; onRemove: 
           </div>
         </div>
         <Price cents={view.cents} />
-        <RemoveButton name={`Remove ${cardRowName(view.entry)}`} onClick={onRemove} />
+        <RemoveButton name={`Remove ${cardRowName(view.entry)}`} rowKey={view.key} onClick={onRemove} />
       </li>
     );
   }
@@ -72,7 +72,7 @@ export default function StackRow({ view, onRemove }: { view: RowView; onRemove: 
     return (
       <li className="flex items-center gap-3 rounded-lg border border-panel-rule bg-panel py-3 pr-2 pl-4 shadow-offset">
         <p className="min-w-0 flex-1 text-ink-2">No longer for sale</p>
-        <RemoveButton name="Remove card that is no longer for sale" onClick={onRemove} />
+        <RemoveButton name="Remove card that is no longer for sale" rowKey={view.key} onClick={onRemove} />
       </li>
     );
   }
@@ -89,7 +89,7 @@ export default function StackRow({ view, onRemove }: { view: RowView; onRemove: 
             Go to that seller&apos;s stack
           </Link>
         </div>
-        <RemoveButton name="Remove another seller's card" onClick={onRemove} />
+        <RemoveButton name="Remove another seller's card" rowKey={view.key} onClick={onRemove} />
       </li>
     );
   }
@@ -97,7 +97,7 @@ export default function StackRow({ view, onRemove }: { view: RowView; onRemove: 
   return (
     <li className="flex items-center gap-3 rounded-lg border border-panel-rule bg-panel py-3 pr-2 pl-4 shadow-offset">
       <p className="min-w-0 flex-1 text-ink-2">Getting this card…</p>
-      <RemoveButton name="Remove card still loading" onClick={onRemove} />
+      <RemoveButton name="Remove card still loading" rowKey={view.key} onClick={onRemove} />
     </li>
   );
 }
@@ -110,9 +110,10 @@ function Price({ cents }: { cents: number }) {
   );
 }
 
-function RemoveButton({ name, onClick }: { name: string; onClick: () => void }) {
+/** `rowKey` lets the page find this row's button again to hand the keyboard on after a removal. */
+function RemoveButton({ name, rowKey, onClick }: { name: string; rowKey: string; onClick: () => void }) {
   return (
-    <button type="button" aria-label={name} onClick={onClick} className={REMOVE}>
+    <button type="button" aria-label={name} data-remove-row={rowKey} onClick={onClick} className={REMOVE}>
       <XMarkIcon aria-hidden="true" className="size-5" />
     </button>
   );

@@ -26,13 +26,14 @@ export default function PaySheet({
   onClose: () => void;
 }) {
   const scrimRef = useRef<HTMLDivElement>(null);
-  const firstRef = useRef<HTMLButtonElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
 
   useEffect(() => {
     const back = opener.current;
     const release = scrimRef.current ? inertBackground(scrimRef.current) : () => {};
-    firstRef.current?.focus();
+    // The sheet opens on its question, so a screen reader reads it before the choices.
+    headingRef.current?.focus();
     return () => {
       // Released before focus goes back: an inert element cannot take it.
       release();
@@ -59,7 +60,7 @@ export default function PaySheet({
       scrimProps={{ tabIndex: -1, onKeyDown, onClick: onClose }}
       panelProps={{ onClick: (event) => event.stopPropagation() }}
     >
-      <h2 id={titleId} className="px-5 pt-5 pb-3 text-lg font-semibold text-ink">
+      <h2 ref={headingRef} id={titleId} tabIndex={-1} className="px-5 pt-5 pb-3 text-lg font-semibold text-ink outline-none">
         How are you paying?
       </h2>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 pb-3">
@@ -75,7 +76,6 @@ export default function PaySheet({
         {links.map((link, i) => (
           <NeonButton
             key={link.method}
-            ref={i === 0 ? firstRef : undefined}
             type="button"
             variant="secondary"
             size="3"
@@ -87,7 +87,6 @@ export default function PaySheet({
           </NeonButton>
         ))}
         <NeonButton
-          ref={links.length === 0 ? firstRef : undefined}
           type="button"
           size="3"
           className="w-full"

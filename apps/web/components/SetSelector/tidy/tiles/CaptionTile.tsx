@@ -102,7 +102,11 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
   const saveCaption = useCallback(
     async (next: string) => {
       const checked = normalizeStickerCaption(oneLine(next));
-      if (!checked.ok) return false;
+      if (!checked.ok) {
+        // A blank caption says so (an over-long one already says it, live, beside the field).
+        if (!next.trim()) setError(checked.reason);
+        return false;
+      }
       setBusy(true);
       setError(null);
       try {
@@ -129,6 +133,7 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
     setOverByKeystroke(nowOver && (wasOver ? overByKeystroke : true));
     if (nowOver) setFitsNow(false);
     else if (wasOver) setFitsNow(true);
+    setError(null);
     setDraft(next);
   };
 

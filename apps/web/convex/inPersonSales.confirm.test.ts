@@ -5,13 +5,14 @@
  * queued on every listing platform. No marketplace poll is involved.
  */
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import {
   addCopy,
   cartId,
+  confirmSale,
   NOW,
   SELLER,
   SELLER_USERNAME,
@@ -56,7 +57,7 @@ describe("confirm", () => {
     const token = await stickerFor(w, older);
 
     const saleId = await tap(w, token, 3, 500);
-    const out = await w.me.mutation(api.inPersonSales.confirm, { saleId });
+    const out = await confirmSale(w, saleId);
     expect(out).toEqual({ result: "confirmed", lowered: 3, shortBy: 0, unmatched: 0 });
 
     const left = Object.fromEntries((await copiesOf(w, w.cardA)).map((c) => [c.id, c.quantity]));
@@ -78,8 +79,8 @@ describe("confirm", () => {
     const copy = await addCopy(w, w.cardA, { homeId: w.box, quantity: 3, minPriceCents: 500 });
     const token = await stickerFor(w, copy);
     const saleId = await tap(w, token, 1, 500);
-    const first = await w.me.mutation(api.inPersonSales.confirm, { saleId });
-    const second = await w.me.mutation(api.inPersonSales.confirm, { saleId });
+    const first = await confirmSale(w, saleId);
+    const second = await confirmSale(w, saleId);
     expect(first).toEqual({ result: "confirmed", lowered: 1, shortBy: 0, unmatched: 0 });
     expect(second).toEqual({ result: "already_paid", lowered: 1, shortBy: 0, unmatched: 0 });
     expect((await copiesOf(w, w.cardA))[0].quantity).toBe(2);
@@ -95,8 +96,8 @@ describe("confirm", () => {
     // Two buyers pay for the last copy.
     const first = await tap(w, token, 1, 500, 1);
     const second = await tap(w, token, 1, 500, 2);
-    expect(await w.me.mutation(api.inPersonSales.confirm, { saleId: first })).toMatchObject({ result: "confirmed", lowered: 1, shortBy: 0 });
-    expect(await w.me.mutation(api.inPersonSales.confirm, { saleId: second })).toEqual({
+    expect(await confirmSale(w, first)).toMatchObject({ result: "confirmed", lowered: 1, shortBy: 0 });
+    expect(await confirmSale(w, second)).toEqual({
       result: "confirmed",
       lowered: 0,
       shortBy: 1,
@@ -114,7 +115,7 @@ describe("confirm", () => {
     const token = await stickerFor(w, copy);
     const saleId = await tap(w, token, 3, 500);
     await w.t.run((ctx) => ctx.db.patch(copy, { quantity: 1 }));
-    expect(await w.me.mutation(api.inPersonSales.confirm, { saleId })).toMatchObject({ lowered: 1, shortBy: 2 });
+    expect(await confirmSale(w, saleId)).toMatchObject({ lowered: 1, shortBy: 2 });
   });
 
   test("queues the card for a takedown on every listing platform and kicks the drains", async () => {
@@ -131,7 +132,7 @@ describe("confirm", () => {
     const saleId = await tap(w, token, 1, 500);
     // The tap lowers nothing and queues nothing.
     expect(await w.t.run((ctx) => ctx.db.query("listingOutbox").collect())).toEqual([]);
-    await w.me.mutation(api.inPersonSales.confirm, { saleId });
+    await confirmSale(w, saleId);
     const queued = await w.t.run((ctx) => ctx.db.query("listingOutbox").collect());
     expect(queued.map((r) => `${r.platform}:${r.cardId}`).sort()).toEqual([`bsc:${w.cardA}`, `ebay:${w.cardA}`]);
     // The drain of each platform was kicked now, not left to the cron.
@@ -162,8 +163,8 @@ describe("confirm", () => {
       await ctx.db.delete(sticker!._id);
       await ctx.db.delete(w.cardB);
     });
-    expect(await w.me.mutation(api.inPersonSales.confirm, { saleId: sa })).toEqual({ result: "confirmed", lowered: 0, shortBy: 0, unmatched: 1 });
-    expect(await w.me.mutation(api.inPersonSales.confirm, { saleId: sb })).toEqual({ result: "confirmed", lowered: 0, shortBy: 0, unmatched: 1 });
+    expect(await confirmSale(w, sa)).toEqual({ result: "confirmed", lowered: 0, shortBy: 0, unmatched: 1 });
+    expect(await confirmSale(w, sb)).toEqual({ result: "confirmed", lowered: 0, shortBy: 0, unmatched: 1 });
     const rows = await sales(w);
     for (const row of rows) expect(row.items[0]).toMatchObject({ applied: false, problem: "unmatched" });
     expect((await copiesOf(w, w.cardA))[0].quantity).toBe(2);
@@ -186,7 +187,7 @@ describe("confirm", () => {
     const token = await stickerFor(w, slab);
     const saleId = await tap(w, token, 1, 4000);
     expect((await sales(w))[0].items[0].condition).toBe("PSA 10");
-    await w.me.mutation(api.inPersonSales.confirm, { saleId });
+    await confirmSale(w, saleId);
     const left = await copiesOf(w, w.cardA);
     expect(left.map((c) => c.id)).toEqual([other]);
     expect((await sales(w))[0].items[0]).toMatchObject({ applied: true, condition: "PSA 10" });
@@ -223,7 +224,7 @@ describe("confirm", () => {
     });
     const [row] = await sales(w);
     expect(row.items.length).toBeGreaterThan(25);
-    const out = await w.me.mutation(api.inPersonSales.confirm, { saleId: row._id });
+    const out = await confirmSale(w, row._id);
     expect(out).toEqual({ result: "confirmed", lowered: 100, shortBy: 0, unmatched: 0 });
     const after = (await sales(w))[0];
     expect(after.items.every((i) => i.applied && i.problem === undefined)).toBe(true);
@@ -238,7 +239,7 @@ describe("confirm", () => {
     await w.t.run(async (ctx) => {
       for (const row of await ctx.db.query("marketplaceListingStates").collect()) await ctx.db.delete(row._id);
     });
-    expect(await w.me.mutation(api.inPersonSales.confirm, { saleId })).toMatchObject({ lowered: 1 });
+    expect(await confirmSale(w, saleId)).toMatchObject({ lowered: 1 });
   });
 
   test("a waiting sale lowers nothing, even through the apply entry the poll uses", async () => {
@@ -250,4 +251,39 @@ describe("confirm", () => {
     expect((await copiesOf(w, w.cardA))[0].quantity).toBe(2);
     expect((await sales(w))[0].items[0].applied).toBe(false);
   });
+
+  test("binds to what the seller saw: a stack re-sent since is 'changed' and nothing is lowered or changed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    const w = await world();
+    const copy = await addCopy(w, w.cardA, { homeId: w.box, quantity: 3, minPriceCents: 500 });
+    const token = await stickerFor(w, copy);
+    const saleId = await tap(w, token, 1, 500);
+    const seen = (await sales(w))[0].lastUpdated;
+
+    // The buyer re-sends the stack with more copies, a moment later.
+    vi.setSystemTime(NOW + 5_000);
+    const again = await w.t.mutation(api.inPersonSales.record, {
+      username: SELLER_USERNAME,
+      cartId: cartId(1),
+      lines: [{ token, quantity: 3 }],
+      method: "cash",
+      expectedListCents: 1500,
+    });
+    expect(again).toMatchObject({ state: "pending" });
+    const before = (await sales(w))[0];
+    expect(before.lastUpdated).not.toBe(seen);
+
+    const out = await w.me.mutation(api.inPersonSales.confirm, { saleId, expectedLastUpdated: seen });
+    expect(out).toEqual({ result: "changed", lowered: 0, shortBy: 0, unmatched: 0 });
+    expect((await sales(w))[0]).toEqual(before);
+    expect((await copiesOf(w, w.cardA))[0].quantity).toBe(3);
+
+    // With the value the seller now sees, it confirms.
+    expect(await confirmSale(w, saleId)).toMatchObject({ result: "confirmed", lowered: 3 });
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });

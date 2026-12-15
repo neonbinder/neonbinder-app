@@ -1593,6 +1593,12 @@ export const saleValidator = v.object({
       listCents: v.number(),
       pending: v.boolean(),
       expiresAt: v.optional(v.number()),
+      /**
+       * When the row last changed. The seller's confirm hands it back, so a
+       * confirm binds to the lines the seller saw: a buyer who re-sent the
+       * stack in between makes it "changed", and nothing is written.
+       */
+      lastUpdated: v.number(),
     }),
   ),
 });
@@ -1639,6 +1645,7 @@ function publicSale(row: Doc<"marketplaceSales">): typeof saleValidator.type {
             listCents: row.inPerson.listCents,
             pending: row.status === IN_PERSON_SALE_STATUS.pending,
             ...(row.inPerson.expiresAt !== undefined ? { expiresAt: row.inPerson.expiresAt } : {}),
+            lastUpdated: row.lastUpdated,
           },
         }
       : {}),

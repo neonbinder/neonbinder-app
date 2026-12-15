@@ -109,7 +109,13 @@ describe("the dialog", () => {
     await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("3 stickers to print"));
     const box = within(dialog).getByRole("checkbox", { name: "Print the price" });
     box.focus();
+    // Enter prints here and goes no further: whatever sits behind the dialog never sees it.
+    expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(false);
+    const behind = vi.fn();
+    document.addEventListener("keydown", behind);
     fireEvent.keyDown(box, { key: "Enter" });
+    document.removeEventListener("keydown", behind);
+    expect(behind).not.toHaveBeenCalled();
     await waitFor(() => expect(printPriceStickers).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.activeElement).toBe(opener());

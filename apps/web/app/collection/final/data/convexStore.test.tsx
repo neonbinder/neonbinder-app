@@ -896,13 +896,13 @@ describe("listing extension: order sticker (NEO-810)", () => {
 });
 
 describe("listing extension: in-person sales (NEO-831)", () => {
-  it("confirmInPersonSale sends the sale id to inPersonSales:confirm and returns its result", async () => {
+  it("confirmInPersonSale sends the sale id and the lastUpdated the seller saw to inPersonSales:confirm and returns its result", async () => {
     const answer = { result: "confirmed", lowered: 2, shortBy: 1, unmatched: 0 };
     calls.answers.set("inPersonSales:confirm", answer);
     const { result } = renderHook(() => useListing(), { wrapper });
-    expect(await result.current!.confirmInPersonSale!("sale1")).toEqual(answer);
+    expect(await result.current!.confirmInPersonSale!("sale1", 1234)).toEqual(answer);
     expect(calls.list.filter((c) => c.name === "inPersonSales:confirm")).toEqual([
-      { name: "inPersonSales:confirm", args: { saleId: "sale1" } },
+      { name: "inPersonSales:confirm", args: { saleId: "sale1", expectedLastUpdated: 1234 } },
     ]);
   });
 

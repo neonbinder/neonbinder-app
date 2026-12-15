@@ -1417,6 +1417,8 @@ export interface Sale {
     listCents: number;
     pending: boolean;
     expiresAt?: number;
+    /** When the row last changed; the confirm hands it back so it binds to the lines the seller saw. */
+    lastUpdated: number;
   };
 }
 

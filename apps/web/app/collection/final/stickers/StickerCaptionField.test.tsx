@@ -74,7 +74,7 @@ describe("Sticker caption on the card panel", () => {
     cleanup();
     view = { caption: "Dugout Collection Griffey", override: false, level: "fix" };
     show();
-    expect(screen.getByText(CAPTION_PINK_NOTE)).toBeTruthy();
+    expect(screen.getAllByText(CAPTION_PINK_NOTE).length).toBeGreaterThan(0);
     expect(field().getAttribute("aria-invalid")).toBe("true");
   });
 
@@ -103,8 +103,11 @@ describe("Sticker caption on the card panel", () => {
     type("123456789012345678901");
     expect(screen.getByText("Caption is 21 characters; the limit is 20.")).toBeTruthy();
     expect(field().getAttribute("aria-invalid")).toBe("true");
+    // The over-20 flip is said once by a live region; the note above it is the visible line.
+    expect(screen.getByText(CAPTION_PINK_NOTE).getAttribute("aria-live")).toBe("polite");
     enter();
-    expect(screen.getByRole("status").textContent).toBe(CAPTION_TOO_LONG_NOT_SAVED);
+    // A refused Enter is an alert, said at once.
+    expect(screen.getByRole("alert").textContent).toBe(CAPTION_TOO_LONG_NOT_SAVED);
     expect(save).not.toHaveBeenCalled();
   });
 
@@ -166,7 +169,7 @@ describe("Sticker caption on the card panel", () => {
     show();
     type("Gold");
     enter();
-    expect((await screen.findByRole("status")).textContent).toBe("Add this card to a box to set its sticker caption.");
+    expect((await screen.findByRole("alert")).textContent).toBe("Add this card to a box to set its sticker caption.");
     // The draft is kept, so the dealer can fix it.
     expect(field().value).toBe("Gold");
   });

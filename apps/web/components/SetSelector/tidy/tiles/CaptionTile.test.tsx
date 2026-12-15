@@ -157,6 +157,10 @@ describe("CaptionTile editing", () => {
     fireEvent.keyDown(field(), { key: "Enter" });
     expect(mockUpdateCard).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Save caption" }).getAttribute("aria-disabled")).toBe("true");
+    // Enter on a blank says why, in an alert; typing again takes the line down.
+    expect(screen.getByRole("alert").textContent).toBe("Caption can't be blank.");
+    type("Gold");
+    expect(screen.queryByRole("alert")?.textContent ?? "").toBe("");
   });
 
   it("grades a draft by its length as it is typed", () => {

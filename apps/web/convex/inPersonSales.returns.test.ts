@@ -82,8 +82,8 @@ describe("an in-person sale among the seller's sales", () => {
       ["BSC01", "bsc"],
     ]);
     const byId = new Map(out.page.map((s) => [s._id, s]));
-    expect(byId.get(pending)?.inPerson).toEqual({ method: "venmo", listCents: 1500, pending: true, expiresAt: expect.any(Number) });
-    expect(byId.get(paid)?.inPerson).toEqual({ method: "cash", listCents: 1500, pending: false });
+    expect(byId.get(pending)?.inPerson).toEqual({ method: "venmo", listCents: 1500, pending: true, expiresAt: expect.any(Number), lastUpdated: expect.any(Number) });
+    expect(byId.get(paid)?.inPerson).toEqual({ method: "cash", listCents: 1500, pending: false, lastUpdated: expect.any(Number) });
     expect(byId.get(paid)?.items[0]).toMatchObject({ problem: "oversold", shortBy: 1 });
     expect(out.page.find((s) => s.platform === "bsc")?.inPerson).toBeUndefined();
     expect(JSON.stringify(out)).not.toContain("cart-");

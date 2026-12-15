@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowTopRightOnSquareIcon, PrinterIcon } from "@heroicons/react/24/outline";
 import NeonButton from "@/components/modules/NeonButton";
+import { ConfirmDialog } from "@/components/modules/confirm-dialog";
 import { printOrderSticker, type StickerCaption } from "@/lib/print/order-sticker-html";
 import { scanPageUrl } from "@/lib/shipping/scan-page-link";
 import { FOCUS } from "../../../prototypes/p1/ui";
@@ -172,44 +173,84 @@ function Sales({ listing }: { listing: ListingExtension }) {
     [makeSticker],
   );
 
-  // NEO-831: Confirm / Not paid on a waiting in-person sale. One at a time; the line above the list says how it went.
+  // NEO-831: Confirm / Not paid on a waiting in-person sale. Each asks first (neither can be undone), one at
+  // a time; the line above the list says how it went.
   const confirmInPerson = listing.confirmInPersonSale;
   const cancelInPerson = listing.cancelInPersonSale;
   const [working, setWorking] = useState<string | null>(null);
   const [said, setSaid] = useState("");
   const [failed, setFailed] = useState("");
+  // The sale the seller was asked about, as they saw it: the confirm binds to its `lastUpdated`.
+  const [asking, setAsking] = useState<{ kind: "confirm" | "cancel"; sale: Sale } | null>(null);
   const saidRef = useRef<HTMLParagraphElement>(null);
+  // The button that raised the dialog. Raising it makes the list inert, which blurs the button, so
+  // the dialog cannot hand focus back itself: an effect below does, once the list is live again.
+  const opener = useRef<HTMLElement | null>(null);
+  const restoreOpener = useRef(false);
+  const focusSaid = useRef(false);
+  // Runs after the dialog has gone (its own cleanup puts focus back first), so what is chosen here stands.
+  useEffect(() => {
+    if (asking !== null) return;
+    if (focusSaid.current) {
+      focusSaid.current = false;
+      saidRef.current?.focus();
+    } else if (restoreOpener.current) {
+      restoreOpener.current = false;
+      if (opener.current?.isConnected) opener.current.focus();
+    }
+  }, [asking]);
+  const ask = (kind: "confirm" | "cancel", sale: Sale) => {
+    opener.current = document.activeElement as HTMLElement | null;
+    setAsking({ kind, sale });
+  };
+  const dismiss = () => {
+    restoreOpener.current = true;
+    setAsking(null);
+  };
   const settleInPerson = async (sale: Sale, run: () => Promise<string>, couldnt: string) => {
     if (working !== null) return;
     setWorking(sale.id);
     setFailed("");
+    let ok = false;
     try {
       setSaid(await run());
+      ok = true;
     } catch {
       setSaid("");
       setFailed(couldnt);
     } finally {
       setWorking(null);
-      // The row's buttons are gone once it settles; the line is where focus lands.
-      saidRef.current?.focus();
+      setAsking(null);
+      // The row's buttons are gone once it settles, so the line is where focus lands. A refusal leaves
+      // the sale in place: focus goes back to the button that was pressed, so the seller can try again.
+      if (ok) focusSaid.current = true;
+      else restoreOpener.current = true;
     }
   };
   const onConfirm = confirmInPerson
-    ? (sale: Sale) =>
-        void settleInPerson(
-          sale,
-          async () => inPersonConfirmWords(sale.orderNo, await confirmInPerson(sale.id)),
-          `Couldn't confirm order ${sale.orderNo}. Try again.`,
-        )
+    ? (sale: Sale) => ask("confirm", sale)
     : undefined;
   const onCancel = cancelInPerson
-    ? (sale: Sale) =>
-        void settleInPerson(
-          sale,
-          async () => inPersonCancelWords(sale.orderNo, await cancelInPerson(sale.id)),
-          `Couldn't drop order ${sale.orderNo}. Try again.`,
-        )
+    ? (sale: Sale) => ask("cancel", sale)
     : undefined;
+  const settleAsked = () => {
+    if (asking === null) return;
+    const { kind, sale } = asking;
+    if (kind === "confirm" && confirmInPerson && sale.inPerson) {
+      const seen = sale.inPerson.lastUpdated;
+      void settleInPerson(
+        sale,
+        async () => inPersonConfirmWords(sale.orderNo, await confirmInPerson(sale.id, seen)),
+        `Couldn't confirm order ${sale.orderNo}. Try again.`,
+      );
+    } else if (kind === "cancel" && cancelInPerson) {
+      void settleInPerson(
+        sale,
+        async () => inPersonCancelWords(sale.orderNo, await cancelInPerson(sale.id)),
+        `Couldn't drop order ${sale.orderNo}. Try again.`,
+      );
+    }
+  };
 
   const showMore = () => {
     if (page.loadingMore) return;
@@ -274,7 +315,7 @@ function Sales({ listing }: { listing: ListingExtension }) {
             order shows up here within about 15 minutes.
           </p>
         ) : (
-          <ol ref={listRef} aria-label="Orders, newest first" className="space-y-3">
+          <ol ref={listRef} aria-label="Orders, newest first" inert={asking !== null} className="space-y-3">
             {page.sales.map((sale) => (
               <Order
                 key={sale.id}
@@ -308,6 +349,22 @@ function Sales({ listing }: { listing: ListingExtension }) {
           {moreNote}
         </p>
       </section>
+      {asking !== null && (
+        <ConfirmDialog
+          title={asking.kind === "confirm" ? `Mark order ${asking.sale.orderNo} paid?` : `Drop order ${asking.sale.orderNo}?`}
+          description={
+            asking.kind === "confirm"
+              ? "The cards in this order come out of your boxes and come down from every listing. This can't be undone."
+              : "Nothing comes off your boxes. The buyer's order is deleted. This can't be undone."
+          }
+          confirmLabel={asking.kind === "confirm" ? "Yes, I got paid" : "Yes, remove it"}
+          confirmVariant={asking.kind === "confirm" ? "primary" : "negative"}
+          busyLabel={asking.kind === "confirm" ? "Marking paid…" : "Removing…"}
+          busy={working !== null}
+          onConfirm={settleAsked}
+          onCancel={dismiss}
+        />
+      )}
     </div>
   );
 }

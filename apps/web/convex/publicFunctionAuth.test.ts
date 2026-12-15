@@ -5991,7 +5991,7 @@ describe("NEO-831: the buyer's side of an in-person sale is public by intent; th
       }),
     );
     await expect(t.query(api.inPersonSales.pending, {})).rejects.toThrow(/Not authenticated/);
-    await expect(t.mutation(api.inPersonSales.confirm, { saleId })).rejects.toThrow(/Not authenticated/);
+    await expect(t.mutation(api.inPersonSales.confirm, { saleId, expectedLastUpdated: 1 })).rejects.toThrow(/Not authenticated/);
     await expect(t.mutation(api.inPersonSales.cancel, { saleId })).rejects.toThrow(/Not authenticated/);
     await expect(t.mutation(api.saleStickers.mint, { copyIds: [] })).rejects.toThrow(/Not authenticated/);
     await expect(t.mutation(api.saleStickers.mint, { copyIds: [], applyMinimum: true })).rejects.toThrow(/Not authenticated/);
@@ -6019,7 +6019,7 @@ describe("NEO-831: the buyer's side of an in-person sale is public by intent; th
       }),
     );
     const me = t.withIdentity(SIGNED_IN);
-    await expect(me.mutation(api.inPersonSales.confirm, { saleId })).resolves.toMatchObject({ result: "gone" });
+    await expect(me.mutation(api.inPersonSales.confirm, { saleId, expectedLastUpdated: 1 })).resolves.toMatchObject({ result: "gone" });
     await expect(me.mutation(api.inPersonSales.cancel, { saleId })).resolves.toEqual({ result: "gone" });
     expect((await t.run((ctx) => ctx.db.get(saleId)))?.status).toBe("PENDING");
   });

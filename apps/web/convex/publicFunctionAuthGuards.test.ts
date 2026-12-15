@@ -58,7 +58,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
-import { addCopy, cartId, seedInPersonWorld, SELLER_USERNAME, stickerFor } from "../lib/testing/in-person-world";
+import { addCopy, cartId, SELLER, seedInPersonWorld, SELLER_USERNAME, stickerFor } from "../lib/testing/in-person-world";
 import { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
@@ -3817,6 +3817,31 @@ describe("NEO-831 — in-person sales store no buyer and ship no private seller 
     expect(Object.keys(row).sort()).toEqual(["available", "card", "dollars", "state", "token"]);
     expect(Object.keys(row.card).sort()).toEqual(["cardNumber", "cardVariation", "features", "players", "printRun", "set", "variant"]);
     expect(row.dollars).toBe(5);
+    const text = JSON.stringify(row);
+    for (const secret of [w.box, w.cardA, copy, "12345", "499"]) expect(text).not.toContain(String(secret));
+  });
+
+  test("a scan of a card with a photo adds only the thumbnail url to that key set (Jason: \"show the actual cards in the cart\")", async () => {
+    const w = await seedInPersonWorld(convexTest(schema, modules));
+    const copy = await addCopy(w, w.cardA, { homeId: w.box, quantity: 2, minPriceCents: 499, costCents: 12345 });
+    const token = await stickerFor(w, copy);
+    await w.t.run(async (ctx) => {
+      await ctx.db.insert("collectionCopyPhotos", {
+        ownerId: SELLER,
+        copyId: copy,
+        side: "front",
+        token: "photoneo831",
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status: "live",
+        since: 1_700_000_000_000,
+      });
+      await ctx.db.patch(copy, { hasPhotos: true });
+    });
+    const [row] = await w.t.query(api.inPersonSales.stack, { username: SELLER_USERNAME, tokens: [token] });
+    if (row.state !== "card") throw new Error("expected a card");
+    expect(Object.keys(row).sort()).toEqual(["available", "card", "dollars", "state", "thumbUrl", "token"]);
     const text = JSON.stringify(row);
     for (const secret of [w.box, w.cardA, copy, "12345", "499"]) expect(text).not.toContain(String(secret));
   });

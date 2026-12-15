@@ -87,9 +87,17 @@ describe("Settings → Price stickers", () => {
     render(<MinimumPrintPriceSection />);
     type("-1");
     await enter();
-    expect(screen.getByText(MIN_PRINT_PRICE_NEGATIVE)).toBeTruthy();
+    // The field's own line, and the live region that says it (the field's line is not live).
+    const lines = screen.getAllByText(MIN_PRINT_PRICE_NEGATIVE);
+    expect(lines).toHaveLength(2);
+    expect(lines.filter((el) => el.getAttribute("aria-live") === "assertive")).toHaveLength(1);
     expect(field().getAttribute("aria-invalid")).toBe("true");
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it("has no always-on description under the heading", () => {
+    render(<MinimumPrintPriceSection />);
+    expect(screen.queryByText(/A batch print leaves out/)).toBeNull();
   });
 
   it("Escape puts the saved amount back", () => {

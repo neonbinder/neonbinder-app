@@ -97,10 +97,12 @@ export default function MinimumPrintPriceSection() {
         <h2 id={headingId} className="text-xl font-semibold text-ink">
           Price stickers
         </h2>
-        <p className="text-sm text-ink-3 mt-1">
-          A batch print leaves out cards worth less than this. A card you print from its own panel always prints.
-        </p>
       </div>
+
+      {/* The field's own error line is not live: an Enter that was refused is said here, mounted before it is needed. */}
+      <p aria-live="assertive" aria-atomic="true" className="sr-only">
+        {refusal}
+      </p>
 
       <div className="max-w-56" aria-busy={saved === undefined || undefined}>
         {saved === undefined ? (

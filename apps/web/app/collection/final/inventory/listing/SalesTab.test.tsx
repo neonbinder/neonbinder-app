@@ -553,7 +553,7 @@ describe("In-person sales", () => {
     status: "PENDING",
     totals: { subtotalCents: 800, totalCents: 800 },
     items: [{ cardId: "c1", condition: "", quantity: 2, priceCents: 400, applied: false }],
-    inPerson: { method: "venmo", listCents: 1000, pending: true, expiresAt: Date.now() + 3_600_000 },
+    inPerson: { method: "venmo", listCents: 1000, pending: true, expiresAt: Date.now() + 3_600_000, lastUpdated: 777 },
   });
   const paid = sale({
     id: "ip2",
@@ -562,7 +562,7 @@ describe("In-person sales", () => {
     status: "PAID",
     totals: { subtotalCents: 500, totalCents: 500 },
     items: [{ cardId: "c1", condition: "near_mint", quantity: 1, priceCents: 500, applied: true }],
-    inPerson: { method: "cash", listCents: 500, pending: false },
+    inPerson: { method: "cash", listCents: 500, pending: false, lastUpdated: 778 },
   });
   const ebay = sale({ id: "e1", orderNo: "100198", platform: "ebay", status: "PAID" });
   const ok = () => vi.fn(async () => ({ result: "confirmed" as const, lowered: 2, shortBy: 0, unmatched: 0 }));
@@ -617,32 +617,75 @@ describe("In-person sales", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("Confirm asks the store for that sale, then the status line says what came off and takes focus", async () => {
+  const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const CONFIRM = "Confirm in-person sale AB12CD";
+  const NOT_PAID = "Not paid, drop in-person sale AB12CD";
+
+  it("Confirm asks first; nothing is sent until the seller says yes, and Cancel puts the keyboard back", async () => {
     const confirmInPersonSale = ok();
     setup({ sales: [waiting] }, { confirmInPersonSale, cancelInPersonSale: dropped() });
-    fireEvent.click(screen.getByRole("button", { name: "Confirm in-person sale AB12CD" }));
-    expect(confirmInPersonSale).toHaveBeenCalledWith("ip1");
+    const button = screen.getByRole("button", { name: CONFIRM });
+    button.focus();
+    press(CONFIRM);
+    const dialog = screen.getByRole("dialog", { name: "Mark order AB12CD paid?" });
+    expect(within(dialog).getByText(/can't be undone/)).toBeTruthy();
+    expect(confirmInPersonSale).not.toHaveBeenCalled();
+    // The list behind the dialog is out of reach while it is up.
+    expect(screen.getByRole("list", { name: "Orders, newest first" }).hasAttribute("inert")).toBe(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("list", { name: "Orders, newest first" }).hasAttribute("inert")).toBe(false);
+    expect(confirmInPersonSale).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(button));
+  });
+
+  it("Not paid asks first too, and its buttons never share a name with the ones behind it", () => {
+    setup({ sales: [waiting] }, { confirmInPersonSale: ok(), cancelInPersonSale: dropped() });
+    press(NOT_PAID);
+    const dialog = screen.getByRole("dialog", { name: "Drop order AB12CD?" });
+    const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    expect(new Set(names).size).toBe(names.length);
+    expect(within(dialog).getByRole("button", { name: "Yes, remove it" })).toBeTruthy();
+  });
+
+  it("saying yes to Confirm sends the sale and the lastUpdated the seller saw, then the status line says what came off and takes focus", async () => {
+    const confirmInPersonSale = ok();
+    setup({ sales: [waiting] }, { confirmInPersonSale, cancelInPersonSale: dropped() });
+    press(CONFIRM);
+    fireEvent.click(screen.getByRole("button", { name: "Yes, I got paid" }));
+    expect(confirmInPersonSale).toHaveBeenCalledWith("ip1", 777);
     const status = await screen.findByText("Order AB12CD confirmed. 2 cards came off your boxes.");
     expect(status.getAttribute("aria-live")).toBe("polite");
     await waitFor(() => expect(document.activeElement).toBe(status));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a sale the buyer re-sent says it changed and asks the seller to look again", async () => {
+    const confirmInPersonSale = vi.fn(async () => ({ result: "changed" as const, lowered: 0, shortBy: 0, unmatched: 0 }));
+    setup({ sales: [waiting] }, { confirmInPersonSale });
+    press(CONFIRM);
+    fireEvent.click(screen.getByRole("button", { name: "Yes, I got paid" }));
+    await screen.findByText("Order AB12CD changed. Check it again.");
   });
 
   it("Confirm says how many were already gone when the last copy went first (D6)", async () => {
     const confirmInPersonSale = vi.fn(async () => ({ result: "confirmed" as const, lowered: 1, shortBy: 1, unmatched: 0 }));
     setup({ sales: [waiting] }, { confirmInPersonSale });
-    fireEvent.click(screen.getByRole("button", { name: "Confirm in-person sale AB12CD" }));
+    press(CONFIRM);
+    fireEvent.click(screen.getByRole("button", { name: "Yes, I got paid" }));
     await screen.findByText("Order AB12CD confirmed. 1 card came off your boxes. 1 already gone.");
   });
 
-  it("Not paid asks the store to drop that sale and says so", async () => {
+  it("saying yes to Not paid asks the store to drop that sale and says so", async () => {
     const cancelInPersonSale = dropped();
     setup({ sales: [waiting] }, { confirmInPersonSale: ok(), cancelInPersonSale });
-    fireEvent.click(screen.getByRole("button", { name: "Not paid, drop in-person sale AB12CD" }));
+    press(NOT_PAID);
+    fireEvent.click(screen.getByRole("button", { name: "Yes, remove it" }));
     expect(cancelInPersonSale).toHaveBeenCalledWith("ip1");
     await screen.findByText("Order AB12CD dropped. Nothing came off your boxes.");
   });
 
-  it("is busy and ignores a second press, on either button, while one works", async () => {
+  it("is busy and ignores a second press while one works", async () => {
     let done: () => void = () => {};
     const confirmInPersonSale = vi.fn(
       () => new Promise<{ result: "confirmed"; lowered: number; shortBy: number; unmatched: number }>((resolve) => {
@@ -651,12 +694,16 @@ describe("In-person sales", () => {
     );
     const cancelInPersonSale = dropped();
     setup({ sales: [waiting] }, { confirmInPersonSale, cancelInPersonSale });
-    const confirm = screen.getByRole("button", { name: "Confirm in-person sale AB12CD" });
-    const notPaid = screen.getByRole("button", { name: "Not paid, drop in-person sale AB12CD" });
-    fireEvent.click(confirm);
+    const confirm = screen.getByRole("button", { name: CONFIRM });
+    const notPaid = screen.getByRole("button", { name: NOT_PAID });
+    press(CONFIRM);
+    const yes = screen.getByRole("button", { name: "Yes, I got paid" });
+    fireEvent.click(yes);
     await waitFor(() => expect(confirm.getAttribute("aria-busy")).toBe("true"));
     expect(confirm.getAttribute("aria-disabled")).toBe("true");
     expect(notPaid.getAttribute("aria-disabled")).toBe("true");
+    // The dialog says it is working and takes no second answer.
+    expect(screen.getByRole("button", { name: "Marking paid…" }).hasAttribute("disabled")).toBe(true);
     fireEvent.click(confirm);
     fireEvent.click(notPaid);
     expect(confirmInPersonSale).toHaveBeenCalledTimes(1);
@@ -665,13 +712,18 @@ describe("In-person sales", () => {
     await screen.findByText(/confirmed\./);
   });
 
-  it("a refused Confirm says so in an alert, and a later success clears it", async () => {
+  it("a refused Confirm says so in an alert, leaves the keyboard on the button that was pressed, and a later success clears it", async () => {
     const confirmInPersonSale = vi.fn().mockRejectedValueOnce(new Error("nope")).mockResolvedValue({ result: "confirmed", lowered: 2, shortBy: 0, unmatched: 0 });
     setup({ sales: [waiting] }, { confirmInPersonSale });
-    const button = screen.getByRole("button", { name: "Confirm in-person sale AB12CD" });
-    fireEvent.click(button);
+    const button = screen.getByRole("button", { name: CONFIRM });
+    button.focus();
+    press(CONFIRM);
+    fireEvent.click(screen.getByRole("button", { name: "Yes, I got paid" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Couldn't confirm order AB12CD. Try again.");
-    fireEvent.click(button);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    press(CONFIRM);
+    fireEvent.click(screen.getByRole("button", { name: "Yes, I got paid" }));
     await screen.findByText("Order AB12CD confirmed. 2 cards came off your boxes.");
     expect(screen.queryByRole("alert")).toBeNull();
   });

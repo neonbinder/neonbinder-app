@@ -211,3 +211,4 @@
 - [Rest-spread public read](patterns_rest_spread_public_read.md) — new owner-only field + strict returns on a `...rest` public read = throws, not leak; omit + test
 - [Print srcdoc is an XSS sink](print-srcdoc-sink.md) — lib/print bodyHtml goes into a same-origin unsandboxed srcdoc; escape every external value
 - [Neo822 many-value source slot](patterns_neo822_many_value_source_slot.md) — one-player-per-value lives only in linkPlayerSourceId; collect bound is data-driven
+- [Neo831 anonymous pending sale](patterns_neo831_anonymous_pending_sale.md) — anon write owner confirms: confirm must bind a version; buyer-chosen orderNo; cap = DoS

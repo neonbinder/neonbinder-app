@@ -3,6 +3,7 @@ import { useQuery } from "convex/react";
 import { useNavigate, useParams } from "react-router";
 import { api } from "@/convex/_generated/api";
 import { STICKER_TOKEN_RE } from "@/lib/sale/sticker-link";
+import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 
 /**
  * NEO-831 — the short form of a price sticker's link, `/s/<token>`. It looks
@@ -20,11 +21,14 @@ export default function StickerLinkPage() {
   const valid = token !== undefined && STICKER_TOKEN_RE.test(token);
   const owner = useQuery(api.inPersonSales.stickerOwner, valid ? { token } : "skip");
 
+  const missed = !valid || owner === null;
+  useDocumentTitle(missed ? "No longer for sale" : "Your stack");
+
   useEffect(() => {
     if (valid && owner) navigate(`/u/${owner.username}/sale?sku=${token}`, { replace: true });
   }, [valid, owner, token, navigate]);
 
-  if (!valid || owner === null) {
+  if (missed) {
     return (
       <div data-theme="dark" className="flex min-h-screen items-center justify-center bg-surface px-6 text-center text-ink">
         <h1 className="text-xl font-semibold">No longer for sale</h1>

@@ -477,9 +477,11 @@ export function saleItemProblem(
 /** NEO-831 — what the Sales line says after the seller confirms a waiting in-person sale. */
 export function inPersonConfirmWords(
   orderNo: string,
-  r: { result: "confirmed" | "already_paid" | "gone"; lowered: number; shortBy: number; unmatched: number },
+  r: { result: "confirmed" | "already_paid" | "gone" | "changed"; lowered: number; shortBy: number; unmatched: number },
 ): string {
   switch (r.result) {
+    case "changed":
+      return `Order ${orderNo} changed. Check it again.`;
     case "gone":
       return `Order ${orderNo} isn't waiting any more. It may have lapsed.`;
     case "already_paid":

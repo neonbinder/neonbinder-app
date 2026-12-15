@@ -127,3 +127,9 @@ export async function stickerFor(w: InPersonWorld, copyId: Id<"collectionCopies"
   if (row.token === undefined) throw new Error(`sticker refused: ${row.refusal}`);
   return row.token;
 }
+
+/** The seller's confirm of a sale, handing back the `lastUpdated` they saw (what the Sales screen does). */
+export async function confirmSale(w: InPersonWorld, saleId: Id<"marketplaceSales">) {
+  const row = await w.t.run((ctx) => ctx.db.get(saleId));
+  return await w.me.mutation(api.inPersonSales.confirm, { saleId, expectedLastUpdated: row?.lastUpdated ?? 0 });
+}

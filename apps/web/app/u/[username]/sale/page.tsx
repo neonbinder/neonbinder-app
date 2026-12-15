@@ -7,6 +7,8 @@ import NeonButton from "@/components/modules/NeonButton";
 import { ForceDark } from "@/components/primitives/ForceDark";
 import NoticeLine, { type Notice } from "@/app/collection/prototypes/p1/notice";
 import { playerNames, setAndVariant } from "@/app/collection/final/data/labels";
+import { useNoticeHold } from "@/app/collection/final/statusLine";
+import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import { paymentLinks, type PayMethod } from "@/lib/sale/payment-links";
 import { parseScannedLink, type ScannedLink } from "@/lib/sale/sticker-link";
 import PaySheet from "./PaySheet";
@@ -239,12 +241,15 @@ function SaleStack({ username, profile }: { username: string; profile: Profile }
   // ── removing, with an undo ───────────────────────────────────────────────
   const [notice, setNotice] = useState<Notice | null>(null);
   const lastNoticeId = useRef(0);
+  // The toast waits while the pointer rests on it or the keyboard is in it, so Undo is never
+  // taken away mid-reach (WCAG 2.2.1). The collection page's own line holds the same way.
+  const held = useNoticeHold();
   useEffect(() => {
-    if (!notice) return;
+    if (!notice || held) return;
     const { id } = notice;
     const t = setTimeout(() => setNotice((prev) => (prev?.id === id ? null : prev)), NOTICE_MS);
     return () => clearTimeout(t);
-  }, [notice]);
+  }, [notice, held]);
 
   const rowName = (row: StackRowData): string => {
     if (row.kind === "extra") return `Extra ${formatDollars(row.cents)}`;
@@ -254,9 +259,24 @@ function SaleStack({ username, profile }: { username: string; profile: Profile }
     return `${players ? `${players} ` : ""}#${entry.card.cardNumber}`;
   };
 
+  // After a removal the Remove button the keyboard was on is gone: focus goes to the next row's
+  // Remove (the previous row's at the end of the list), and to Scan a card when nothing is left.
+  const afterRemove = useRef<{ key: string | null } | null>(null);
+  useEffect(() => {
+    const pending = afterRemove.current;
+    if (!pending) return;
+    afterRemove.current = null;
+    const next = pending.key
+      ? document.querySelector<HTMLElement>(`[data-remove-row="${CSS.escape(pending.key)}"]`)
+      : null;
+    (next ?? scanRef.current)?.focus();
+  }, [rows]);
+
   const remove = (key: string) => {
+    const at = views.findIndex((v) => v.key === key);
     const removed = removeRow(key);
     if (!removed) return;
+    afterRemove.current = { key: views[at + 1]?.key ?? views[at - 1]?.key ?? null };
     const { row, index } = removed;
     setNotice({
       id: ++lastNoticeId.current,
@@ -343,20 +363,33 @@ function SaleStack({ username, profile }: { username: string; profile: Profile }
     if (showReceipt && !receipt) navigate(stackPath, { replace: true });
   }, [showReceipt, receipt, navigate, stackPath]);
 
+  // Leaving the receipt for the stack: the receipt's buttons are gone, so the keyboard starts at "Your stack".
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const headingNext = useRef(false);
+  useEffect(() => {
+    if (showReceipt || !headingNext.current) return;
+    headingNext.current = false;
+    headingRef.current?.focus();
+  }, [showReceipt]);
+  const backToStack = () => {
+    headingNext.current = true;
+    navigate(stackPath, { replace: true });
+  };
   const startNew = () => {
     stack.startNew();
     setNotice(null);
-    navigate(stackPath, { replace: true });
+    backToStack();
   };
 
   const color1 = profile.brandColor1 ?? "#0a0a0a";
   const color2 = profile.brandColor2 ?? "#1a1a2e";
   const name = profile.displayName ?? profile.username;
+  useDocumentTitle(`${showReceipt ? "Paid" : "Your stack"} · ${name}`);
 
   return (
     <div data-theme="dark" className="flex min-h-screen flex-col bg-surface text-ink">
       {/* The seller's brand lives on this band and nowhere else. */}
-      <header style={{ background: `linear-gradient(135deg, ${color1}, ${color2})` }} className="px-4 py-5">
+      <header style={{ backgroundImage: `linear-gradient(135deg, ${color1}, ${color2})` }} className="bg-surface px-4 py-5">
         <div className="mx-auto flex max-w-md items-center gap-3">
           {profile.photoUrl && (
             <img src={profile.photoUrl} alt="" className="size-12 shrink-0 rounded-full border-2 border-ink/40 object-cover" />
@@ -371,14 +404,16 @@ function SaleStack({ username, profile }: { username: string; profile: Profile }
             <Receipt
               receipt={receipt}
               live={live}
-              onBackToStack={() => navigate(stackPath, { replace: true })}
+              onBackToStack={backToStack}
               onStartNew={startNew}
             />
           )
         ) : (
           <>
             <div className="px-4 pt-6 pb-3">
-              <h1 className="text-2xl font-bold text-ink">Your stack</h1>
+              <h1 ref={headingRef} tabIndex={-1} className="rounded-sm text-2xl font-bold text-ink focus-outline">
+                Your stack
+              </h1>
               <p role="status" className="min-h-5 text-sm text-ink-2">
                 {scanNote}
               </p>
@@ -408,6 +443,16 @@ function SaleStack({ username, profile }: { username: string; profile: Profile }
         <SaleFooter profile={profile} />
       </main>
 
+      {/* The undo toast sits above the dock (the dock publishes its height) and comes before it in the tab order. */}
+      <div
+        className="pointer-events-none fixed inset-x-4 z-40 mx-auto max-w-md"
+        style={{ bottom: "calc(var(--sale-dock-height, 0px) + 0.75rem)" }}
+      >
+        <div className="pointer-events-auto">
+          <NoticeLine notice={notice} onUndo={undoRemove} onDismiss={() => setNotice(null)} />
+        </div>
+      </div>
+
       {!showReceipt && rows.length > 0 && (
         <StackDock
           totalCents={totals.totalCents}
@@ -423,13 +468,6 @@ function SaleStack({ username, profile }: { username: string; profile: Profile }
           onPay={() => setSheetOpen(true)}
         />
       )}
-
-      {/* The undo toast sits above the dock. */}
-      <div className="pointer-events-none fixed inset-x-4 bottom-44 z-40 mx-auto max-w-md">
-        <div className="pointer-events-auto">
-          <NoticeLine notice={notice} onUndo={undoRemove} onDismiss={() => setNotice(null)} />
-        </div>
-      </div>
 
       {sheetOpen && <PaySheet links={links} opener={payRef} onPick={pay} onClose={() => setSheetOpen(false)} />}
       <QrScannerModal isOpen={scannerOpen} onClose={closeScanner} onScan={handleScan} opener={scanRef} />

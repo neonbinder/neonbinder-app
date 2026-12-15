@@ -161,6 +161,8 @@ function StickersDialog({
     // Enter prints from anywhere but a control that already answers Enter itself.
     if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement) && !(event.target instanceof HTMLAnchorElement)) {
       event.preventDefault();
+      // Enter prints here and only here: a card panel or row behind this dialog must not also act on it.
+      event.stopPropagation();
       void print();
       return;
     }
