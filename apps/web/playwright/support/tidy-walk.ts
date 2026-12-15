@@ -11,8 +11,8 @@
  *   - one card at a time: a card face, a header line ("#38b · Image Variation
  *     · Mike Trout"; no tally under it, NEO-645) and tiles, each a `group`
  *     named by its heading (`tidyTile`): "Sources disagree", "Player", "Card
- *     name", "Career", "Team", "Autograph", "Listing title", "More about this
- *     card";
+ *     name", "Career", "Team", "Autograph", "Listing title", "Caption" (NEO-831,
+ *     the price sticker's line), "More about this card";
  *   - focus, on every card shown and after a tile answer: the first control of
  *     the first pink tile, else "Save & next (Enter)";
  *   - a tile's level is in its accessible DESCRIPTION, not its colour: "To fix"
@@ -110,6 +110,7 @@ export type TidyTileName =
   | "Team"
   | "Autograph"
   | "Listing title"
+  | "Caption"
   | "Card tag"
   | "More about this card";
 
@@ -991,6 +992,43 @@ export async function answerPinkTitleTile(page: Page): Promise<string | undefine
   return cut;
 }
 
+/** NEO-831: a caption over this many characters is pink and holds the card (`captionOverLimit`). */
+const STICKER_CAPTION_MAX = 20;
+
+/**
+ * NEO-831 on the walk: a pink "Caption" tile (the price sticker's line, over 20
+ * characters: "Over 20 characters, so it can't print.") opens its box by itself
+ * ("Caption for #<n>"). Jason: "Stay pink, fix by hand", so an operator types a
+ * shorter caption. This drops whole words from the front (the year, set and
+ * number lead; the name follows) until it fits, else keeps the first 20
+ * characters of a lone long word: "65 Encarnacion-Strand" (21) saves as
+ * "Encarnacion-Strand" (18). It saves with "Save caption" and proves it landed:
+ * the tile is no longer pink and shows the saved words. Returns the saved
+ * caption, or `undefined` when the tile was not pink.
+ *
+ * Contract: ENTRY a settled card, every other tile already answered. EXIT the
+ * Caption tile is not pink.
+ */
+export async function answerPinkCaptionTile(page: Page): Promise<string | undefined> {
+  if ((await pinkTile(page, "Caption").count()) === 0) return undefined;
+  const tile = tidyTile(page, "Caption");
+  const box = tile.getByRole("textbox", { name: /^Caption for #/ });
+  await expect(box, "an over-limit caption opens ready to edit").toBeVisible();
+  await expect(tile.getByText("Over 20 characters, so it can't print.", { exact: true })).toBeVisible();
+  const over = (await box.inputValue()).replace(/\s+/g, " ").trim();
+  expect(over.length, `the pink caption is over ${STICKER_CAPTION_MAX} characters: "${over}"`).toBeGreaterThan(
+    STICKER_CAPTION_MAX,
+  );
+  let words = over.split(" ");
+  while (words.length > 1 && words.join(" ").length > STICKER_CAPTION_MAX) words = words.slice(1);
+  const short = words.join(" ").slice(0, STICKER_CAPTION_MAX).trim();
+  await box.fill(short);
+  await tile.getByRole("button", { name: "Save caption", exact: true, disabled: false }).click();
+  await expect(pinkTile(page, "Caption"), "the shorter caption saved and fits").toHaveCount(0);
+  await expect(tile.getByText(short, { exact: true }), "the tile shows the saved caption").toBeVisible();
+  return short;
+}
+
 export interface WalkTally {
   /** Cards shown. */
   cards: number;
@@ -1006,6 +1044,8 @@ export interface WalkTally {
   noTeamOnCard: number;
   /** Over-limit titles cut to fit and saved (`title: "cut"`). */
   titlesCut: number;
+  /** Over-limit sticker captions shortened and saved (`caption: "shorten"`, the default; NEO-831). */
+  captionsShortened: number;
   /** Cards that opened with a pink "Sources disagree" tile (never answered here; such a card is skipped). */
   disagreements: number;
   /**
@@ -1018,7 +1058,15 @@ export interface WalkTally {
 }
 
 /** The tiles that can be pink, in the walk's order. */
-const PINKABLE: readonly TidyTileName[] = ["Sources disagree", "Player", "Card name", "Team", "Autograph", "Listing title"];
+const PINKABLE: readonly TidyTileName[] = [
+  "Sources disagree",
+  "Player",
+  "Card name",
+  "Team",
+  "Autograph",
+  "Listing title",
+  "Caption",
+];
 
 /**
  * Walk the open walk to its end screen, answering on each card what a seed or
@@ -1026,7 +1074,9 @@ const PINKABLE: readonly TidyTileName[] = ["Sources disagree", "Player", "Card n
  * (`answerPinkPlayerTiles`), every pink Team part (`answerPinkTeamTiles`, with
  * `noTeam`), a pink Autograph tile (`autograph`, "On-card auto" by default; the
  * old wizard's required answer), and, with `title: "cut"`, an over-limit title
- * (`answerPinkTitleTile`, last, since a team answer rebuilds the title). Then
+ * (`answerPinkTitleTile`, since a team answer rebuilds the title), and, unless
+ * `caption: "leave"`, an over-20 sticker caption (`answerPinkCaptionTile`,
+ * last; NEO-831, Jason: "Stay pink, fix by hand", which this does). Then
  * Save & next when nothing is pink, else Skip (a sources disagreement, a card
  * with no name, and by default an over-long title: not this helper's to
  * decide). Does NOT press Done: the caller asserts the end screen first, then
@@ -1056,12 +1106,14 @@ export async function walkAnsweringEverything(
     autograph = "On-card auto",
     title = "leave",
     career = "skip",
+    caption = "shorten",
   }: {
     maxCards?: number;
     noTeam?: NoTeamAnswer;
     autograph?: "On-card auto" | "Sticker auto" | "leave";
     title?: "cut" | "leave";
     career?: "skip" | "add";
+    caption?: "shorten" | "leave";
   } = {},
 ): Promise<WalkTally> {
   const tally: WalkTally = {
@@ -1072,6 +1124,7 @@ export async function walkAnsweringEverything(
     teams: 0,
     noTeamOnCard: 0,
     titlesCut: 0,
+    captionsShortened: 0,
     disagreements: 0,
     careerSkipped: 0,
     skippedFor: {},
@@ -1086,6 +1139,7 @@ export async function walkAnsweringEverything(
     tally.teams += await answerPinkTeamTiles(page, { noTeam, onNoTeam: () => tally.noTeamOnCard++ });
     if (autograph !== "leave") await answerPinkAutographTile(page, autograph);
     if (title === "cut" && (await answerPinkTitleTile(page)) !== undefined) tally.titlesCut++;
+    if (caption === "shorten" && (await answerPinkCaptionTile(page)) !== undefined) tally.captionsShortened++;
     // Settled into one state: the status line says what is still pink, or Save & next is usable.
     const save = tidyFooterButton(page, "saveAndNext", { usable: true });
     await expect(save.or(mustFixLine(page)).first()).toBeVisible();

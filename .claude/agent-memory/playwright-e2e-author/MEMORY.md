@@ -316,3 +316,5 @@
 - [Print markup checks offline](patterns_check_print_markup_helpers_offline_with_tsx.md) — tsx + buildDocument + plant; 5-decimal inch tolerance; QR modules from finder body
 - [Two empty statuses](patterns_two_empty_status_lines_in_one_region.md) — second sr-only status in a region: filter by the copy it reads; idle = toHaveCount(0)
 - [Setup pink, empty tally](patterns_setup_pink_with_empty_skippedfor_is_an_unknown_tile.md) — "Base cards left pink: {}" = new tile the walk can't answer
+- [Gradient banner vs axe mode](patterns_gradient_banner_breaks_the_axe_mode_read.md) — `background` gradient = transparent banner, "painted neither"; Details opens line edit form
+- [Plant restore vs commit](patterns_plant_restore_vs_a_concurrent_commit.md) — mid-plant commit captures the plant; restore reverts it; git diff HEAD after

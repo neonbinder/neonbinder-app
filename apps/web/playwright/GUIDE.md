@@ -467,7 +467,11 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   else answering "No team on this card", counted in `WalkTally.noTeamOnCard`;
   `title?: "cut" | "leave"`, default `"leave"`, where `"cut"` cuts an
   over-limit title at the last word within 80 and saves it,
-  `answerPinkTitleTile`, counted in `WalkTally.titlesCut`),
+  `answerPinkTitleTile`, counted in `WalkTally.titlesCut`; `caption?:
+  "shorten" | "leave"`, default `"shorten"`, where a pink sticker caption
+  (over 20, NEO-831, fixed by hand) drops whole words from the front until it
+  fits and saves it, `answerPinkCaptionTile`, counted in
+  `WalkTally.captionsShortened`),
   `tidyForTheParallelBuild` (the same walk with `"prefilledElseNoTeamOnCard"`
   and `"cut"`, asserting no card was skipped: any pink card on the source
   holds a parallel build, NEO-661, so walk a source with it before a build is

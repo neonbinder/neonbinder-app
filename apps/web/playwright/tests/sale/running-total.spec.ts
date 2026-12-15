@@ -43,6 +43,8 @@ test("Sale page — running total accumulates", { tag: ["@smoke", "@sale"] }, as
   // Every payment method is offered on the pay sheet.
   await stack.pay("$8").click();
   const sheet = sale.getByRole("dialog", { name: "How are you paying?" });
+  // The sheet opens on its question, not on a method.
+  await expect(sheet.getByRole("heading", { name: "How are you paying?" })).toBeFocused();
   await expect(sheet.getByRole("button", { name: "PayPal (F&F)" })).toBeVisible();
   await expect(sheet.getByRole("button", { name: "PayPal (G&S)" })).toBeVisible();
   await expect(sheet.getByRole("button", { name: "Venmo" })).toBeVisible();

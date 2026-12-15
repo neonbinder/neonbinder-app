@@ -68,8 +68,9 @@ test(
     const cardOf = async (n: number) => {
       const name = await nameOf(inBox.getByRole("textbox").nth(n));
       const short = new RegExp(`^Quantity of (.+) in ${escapeRe(boxName)}$`).exec(name)?.[1] ?? "";
-      const m = /^#(\S+) (.+)$/.exec(short);
-      expect(m, `a quantity field named "Quantity of #N First Last in <box>" (read: ${name})`).not.toBeNull();
+      const m = /^#(\S+) (.+?)(?:, .+ variation)?$/.exec(short);
+      expect(m, `a quantity field named "Quantity of #N First Last[, <variation> variation] in <box>" (read: ${name})`).not.toBeNull();
+      // `player` is the players alone: the buyer's row and the drawer's name put the variation elsewhere.
       return { short, number: m![1], player: m![2] };
     };
     const a = await cardOf(0);
@@ -101,6 +102,13 @@ test(
       });
       await checklist.getByRole("button", { name: `Details for ${card.short}`, exact: true }).click();
       await expect(drawer).toBeVisible();
+      // A quantity row's Details opens its first line's edit form (QuantityRow's `onOpen(id, true)`);
+      // the line's own buttons, Print among them, are on the line once the form is put away.
+      const copiesRegion = drawer.getByRole("region", { name: `Your copies of ${card.short}`, exact: true });
+      const lineForm = copiesRegion.getByRole("heading", { name: /^Edit / });
+      await expect(lineForm, "Details opens the line's edit form").toBeVisible();
+      await copiesRegion.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(lineForm).toHaveCount(0);
       const words = copies === 1 ? "Print price sticker" : "Print price stickers";
       const captionBox = drawer.getByRole("textbox", { name: "Sticker caption", exact: true });
       await expect(captionBox).not.toHaveValue("");
@@ -135,11 +143,16 @@ test(
     const buyerCtx = await buyerContext(browser, baseURL, test.info());
     const buyer = await buyerCtx.newPage();
     const stack = buyerStack(buyer);
-    const rowA = stack.row(`${a.player} #${a.number}`);
-    const rowB = stack.row(`${b.player} #${b.number}`);
+    // By the row's Remove button ("Remove <set> <#N players[, variation]>"): A and B can be one
+    // player's #1 and #1b, and "Shohei Ohtani #1" is a substring of "Shohei Ohtani #1b".
+    const removeA = buyer.getByRole("button", { name: new RegExp(`^Remove .* ${escapeRe(a.short)}$`) });
+    const removeB = buyer.getByRole("button", { name: new RegExp(`^Remove .* ${escapeRe(b.short)}$`) });
+    const rowA = buyer.getByRole("listitem").filter({ has: removeA });
+    const rowB = buyer.getByRole("listitem").filter({ has: removeB });
 
     await scanSticker(buyer, tokenA);
     await expect(stack.heading).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(buyer).toHaveTitle(/^Your stack · /);
     // The link lands on the seller's stack with the token consumed (no sku= left to re-add on a refresh).
     await expect(buyer).toHaveURL(new RegExp(`/u/${escapeRe(env.TEST_USERNAME)}/sale$`));
     await expect(rowA).toBeVisible();
@@ -163,13 +176,16 @@ test(
     await expectAccessible(buyer, { label: "Buyer's stack, two cards" });
 
     // --- Remove a row, then Undo -----------------------------------------------------------
-    await buyer.getByRole("button", { name: new RegExp(`^Remove .*#${escapeRe(b.number)} ${escapeRe(b.player)}$`) }).click();
+    await removeB.click();
     await expect(rowB).toHaveCount(0);
     await expect(rowA).toBeVisible();
-    await expect(buyer.getByText(`Removed ${b.player} #${b.number}`)).toBeVisible();
+    // The pressed Remove is gone, so the keyboard lands on the next row's Remove.
+    await expect(removeA).toBeFocused();
+    // Notices are in an sr-only live region and a visible line: read the announcement (GUIDE, duplicated live regions).
+    await expect(buyer.getByRole("status").filter({ hasText: new RegExp(`^Removed ${escapeRe(`${b.player} #${b.number}`)}$`) })).toBeVisible();
     await expect(stack.total).toHaveText("Total$10");
     await buyer.getByRole("button", { name: "Undo", exact: true }).click();
-    await expect(buyer.getByText("Undone.")).toBeVisible();
+    await expect(buyer.getByRole("status").filter({ hasText: /^Undone\.$/ })).toBeVisible();
     await expect(rowPrice(rowB, "$5")).toBeVisible();
     await expect(stack.total).toHaveText("Total$15");
 
@@ -211,6 +227,7 @@ test(
     await expectAccessible(buyer, { within: sheet, label: "Pay sheet" });
     await sheet.getByRole("button", { name: "Paid cash" }).click();
     await expect(buyer.getByRole("heading", { level: 1, name: "Paid $6" })).toBeVisible();
+    await expect(buyer).toHaveTitle(/^Paid · /);
     await expect(buyer.getByRole("status").filter({ hasText: "Show the seller this screen" })).toBeVisible();
     await expectAccessible(buyer, { label: "Receipt, waiting on the seller" });
 
@@ -232,11 +249,19 @@ test(
     await expect(order.getByText("Waiting for you", { exact: true })).toBeVisible();
     await expect(order.getByText("Paid cash", { exact: true })).toBeVisible();
     await expect(order.getByText("3 cards, agreed $6.00 (list $9.00)")).toBeVisible();
-    const orderNo = /^In person order (\S{6})$/.exec(await nameOf(order))?.[1] ?? "";
+    // The order number, read off the order's heading (nameOf reads controls, not an article).
+    const orderHeading = await order.getByRole("heading", { level: 3, name: /^In person order \S{6}$/ }).ariaSnapshot();
+    const orderNo = /heading "In person order (\S{6})"/.exec(orderHeading)?.[1] ?? "";
+    expect(orderNo, `the order's heading names its number (read: ${orderHeading})`).toMatch(/^\S{6}$/);
     await expectAccessible(page, { within: order, label: "Sales, in-person sale waiting" });
 
     // --- Confirm: the copies come off the box, the sale reads Paid ------------------------------
     await order.getByRole("button", { name: `Confirm in-person sale ${orderNo}`, exact: true }).click();
+    const markPaid = page.getByRole("dialog", { name: `Mark order ${orderNo} paid?`, exact: true });
+    await expect(markPaid).toBeVisible();
+    await expectAccessible(page, { within: markPaid, label: "Sales, mark an in-person sale paid" });
+    await markPaid.getByRole("button", { name: "Yes, I got paid", exact: true }).click();
+    await expect(markPaid).toBeHidden();
     await expect(page.getByText(new RegExp(`^Order ${escapeRe(orderNo)} confirmed\\. 3 cards came off your boxes\\.`))).toBeVisible();
     await expect(order.getByText("Paid", { exact: true })).toBeVisible();
     await expect(order.getByRole("button", { name: /^Confirm in-person sale / })).toHaveCount(0);
