@@ -249,7 +249,7 @@ async function cardTitlesWithOnlyBscAttached(page: Page, env: Parameters<typeof 
   const box = titleTile.getByRole("textbox", { name: "Set name in titles", exact: true });
   await expect(box).toBeFocused();
   // It opens on what the titles say now: the builder's description of the set (the year, the
-  // brand and the renamed insert, capped at 80), never the set row's bare name ("Score").
+  // brand and the renamed insert, whole), never the set row's bare name ("Score").
   await expect(box).toHaveValue(LONG_DESCRIPTION);
   await box.fill(SHORT_BOX);
   // The card's title follows the box as it is typed (nothing saved yet): #12 has its first name

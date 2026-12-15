@@ -21,7 +21,9 @@ import { Textarea, type TextareaProps } from "./Textarea";
  *     (transparent on the mirror), the same `p-1.5` and `text-sm`, and the
  *     font, letter spacing and line height both inherit;
  *   - the same wrapping: `white-space: pre-wrap` and `overflow-wrap:
- *     break-word`, which is a textarea's own;
+ *     anywhere` on both. `anywhere` (unlike `break-word`) also lets a long
+ *     unbroken word shrink the box's min-content width, so a 100-character word
+ *     wraps inside its tile and never widens the field past it;
  *   - the same scroll: where the textarea can scroll (a browser without
  *     `field-sizing`), `onScroll` copies its `scrollTop` to the mirror, whose
  *     scrollbar is drawn clear so it takes the same width.
@@ -64,7 +66,7 @@ export const OverflowTextarea = React.forwardRef<HTMLTextAreaElement, OverflowTe
           aria-hidden="true"
           data-overflow-mirror=""
           data-head={head}
-          className={`pointer-events-none absolute inset-0 select-none overflow-y-auto whitespace-pre-wrap break-words border border-transparent text-transparent [scrollbar-color:transparent_transparent] before:content-[attr(data-head)] forced-colors:hidden ${GEOMETRY}`}
+          className={`pointer-events-none absolute inset-0 select-none overflow-y-auto whitespace-pre-wrap wrap-anywhere border border-transparent text-transparent [scrollbar-color:transparent_transparent] before:content-[attr(data-head)] forced-colors:hidden ${GEOMETRY}`}
         >
           {tail && <mark className={`${held ? "bg-neon-pink/40" : "bg-neon-pink/50"} text-transparent`}>{tail}</mark>}
         </div>
@@ -77,7 +79,7 @@ export const OverflowTextarea = React.forwardRef<HTMLTextAreaElement, OverflowTe
             if (mirrorRef.current) mirrorRef.current.scrollTop = e.currentTarget.scrollTop;
             onScroll?.(e);
           }}
-          className={`relative block w-full resize-none bg-transparent! [field-sizing:content] ${GEOMETRY} ${className}`.trim()}
+          className={`relative block w-full resize-none bg-transparent! wrap-anywhere [field-sizing:content] ${GEOMETRY} ${className}`.trim()}
         />
       </div>
     );

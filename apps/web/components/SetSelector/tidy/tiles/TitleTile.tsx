@@ -1,4 +1,4 @@
-import { useCallback, useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
@@ -24,6 +24,7 @@ import {
 import { useTitlePreview } from "../../useTitlePreview";
 import { SOURCES_WITH_CHECKLIST, SOURCE_KEYS } from "../../reconciliation-sources";
 import { ChoiceChip } from "../../../SetUp/ui";
+import { useBeforeSave, useWalkDiscount, useWalkHold } from "../before-save";
 import { useAnswered } from "../answered";
 import { useInlinePart } from "../inline-stack";
 import { titleCutReasonOf, type TitleDropWhich, type TitleDrops } from "../../card-attention";
@@ -77,6 +78,7 @@ const MAX_APPLY_CARDS = 100;
 
 const OVER_TEXT = "Over the limit, so it opens ready to edit.";
 const FITS_NOW = "Fits now. Enter saves it.";
+const TITLE_SAVE_FAILED = "Didn't save, try again.";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -124,7 +126,6 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   const over = attention.items.some((i) => i.kind === "titleOverLimit");
   const cut = attention.items.some((i) => i.kind === "titleCut");
   const variationOver = attention.items.some((i) => i.kind === "variationOverLimit");
-  const level: TidyTileLevel = over ? "fix" : cut || variationOver ? "check" : "plain";
 
   // ── the title field ───────────────────────────────────────────────────
   // `draft` is null while the title is shown as text; an over-cap title opens
@@ -138,6 +139,27 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   // The operator has typed in the title box themselves: their words stay, and a
   // set-name preview stops replacing them.
   const [typedOwn, setTypedOwn] = useState(false);
+  // NEO-839: the box follows the stored title. When it changes (another tile's
+  // answer, a scheduled set-name retitle) and the operator has not changed the
+  // box themselves, the open box takes the new stored title in this same render,
+  // so no frame shows the old text and the walk's hold never sticks to words
+  // nobody typed. An editor that opened itself closes if the new title fits and
+  // stays open on it if it is still over; one the operator opened (Edit title,
+  // a focus, a Regenerate that came back over) stays open. Typed words and a
+  // put-back (both `typedOwn`) are never replaced. A focused box is never closed
+  // (focus sets `openedByOperator`), so focus cannot fall to the page here. A
+  // save in flight keeps the box open too: Regenerate's first write changes
+  // `stored` while its second is still going, and the save closes the box itself
+  // when it finishes.
+  const [storedSeen, setStoredSeen] = useState(stored);
+  if (storedSeen !== stored) {
+    setStoredSeen(stored);
+    if (draft !== null && !typedOwn) {
+      setDraft(openedByOperator || over || busy ? stored : null);
+      setFitsNow(false);
+      setOverByKeystroke(false);
+    }
+  }
   const titleRef = useRef<HTMLTextAreaElement | null>(null);
   const editButtonRef = useRef<HTMLButtonElement | null>(null);
   const editing = draft !== null;
@@ -154,8 +176,22 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   // operator touches it, so Esc on arrival still means "Save for later".
   useInlinePart(editing && openedByOperator, closeEditor, titleRef);
 
-  const saveTitle = useCallback(
-    async (next: string, regenerate = false) => {
+  // The tile is keyed per card: a save that outlives it must not answer for the card that follows.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // The title write in flight (Save title, Enter, Regenerate), so Save & next waits for it
+  // instead of writing the same words again (NEO-839).
+  const inFlight = useRef<Promise<boolean> | null>(null);
+
+  // `quiet`: Save & next is the one saving, and the walk moves on itself, so nothing here
+  // answers or moves focus (NEO-839).
+  const writeTitle = useCallback(
+    async (next: string, regenerate: boolean, quiet: boolean) => {
       const trimmed = oneLine(next).trim();
       if (!trimmed || titleLengthState(trimmed.length, LISTING_TITLE_MAX).over) return false;
       setBusy(true);
@@ -172,10 +208,17 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
         setFitsNow(false);
         setTypedOwn(false);
         // The field and its Save button are gone; the walk moves focus on.
-        answeredIfLost(answered);
+        if (!quiet) {
+          answeredIfLost(() => {
+            if (mounted.current) answered();
+          });
+        }
         return true;
       } catch (e) {
-        setError({ text: userFacingMessage(e, "Didn't save, try again."), from: "title" });
+        // Save & next shows its own "Didn't save, try again": the tile adds a line only when the
+        // server said something more specific, never the same generic words twice.
+        const text = userFacingMessage(e, TITLE_SAVE_FAILED);
+        if (!quiet || text !== TITLE_SAVE_FAILED) setError({ text, from: "title" });
         return false;
       } finally {
         setBusy(false);
@@ -183,10 +226,24 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
     },
     [row._id, updateCard, answered],
   );
+  const saveTitle = useCallback(
+    (next: string, regenerate = false, quiet = false) => {
+      const flight = writeTitle(next, regenerate, quiet);
+      inFlight.current = flight;
+      void flight.finally(() => {
+        if (inFlight.current === flight) inFlight.current = null;
+      });
+      return flight;
+    },
+    [writeTitle],
+  );
 
   const applyGenerated = useCallback(
     (title: string) => {
       setDraft(title);
+      // A regenerated title that is too long stays in the box (it cannot save),
+      // and the operator's own press opened it, so Esc is its way out (NEO-839).
+      if (titleLengthState(title.length, LISTING_TITLE_MAX).over) setOpenedByOperator(true);
       setFitsNow(false);
       setOverByKeystroke(false);
       setTypedOwn(false);
@@ -203,7 +260,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   const [setNameBusy, setSetNameBusy] = useState(false);
   const [setNameError, setSetNameError] = useState<string | null>(null);
   const [setNameSaved, setSetNameSaved] = useState<string | null>(null);
-  const setNameRef = useRef<HTMLInputElement | null>(null);
+  const setNameRef = useRef<HTMLTextAreaElement | null>(null);
   const shortenButtonRef = useRef<HTMLButtonElement | null>(null);
   const setNamePanelRef = useRef<HTMLDivElement | null>(null);
   const closeSetName = () => {
@@ -218,9 +275,14 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
     return assessListingTitle({ ...previewData.inputs, setShortName: box || undefined }).title;
   }, [shortening, previewData, setNameDraft]);
 
+  // The server measures the trimmed name, so the meter and the hold read it
+  // (NEO-839). The pink reads the raw text, as the box shows what was typed.
+  const setNameLength = setNameDraft.trim().length;
+  const setNameOver = titleLengthState(setNameLength, MAX_LISTING_SHORT_NAME_LENGTH).over;
+
   const applySetName = async () => {
     const name = setNameDraft.trim();
-    if (!name || setNameBusy) return;
+    if (!name || setNameBusy || setNameOver) return;
     setSetNameBusy(true);
     setSetNameError(null);
     try {
@@ -237,6 +299,11 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
       );
       setShortening(false);
       setDraft(null);
+      // The box is the saved title again: the next Shorten previews into it.
+      setTypedOwn(false);
+      setFitsNow(false);
+      setOverByKeystroke(false);
+      setOpenedByOperator(false);
     } finally {
       setSetNameBusy(false);
     }
@@ -298,6 +365,41 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
     [livePreviewTitle, setNameDraft],
   );
   const state = titleLengthState(shown.length, LISTING_TITLE_MAX);
+  // NEO-839: attention reads the STORED title only. When the title shown (the
+  // box, or the live set-name preview) is over 80 and the stored one is not, the
+  // tile is pink and holds Save & next as one thing to fix; a stored title over
+  // 80 is already one attention item, so it adds nothing. The level, the meter
+  // and the hold all read `state.over`.
+  // A box the operator has emptied (Edit title, then clear it) is held the same way: a card
+  // cannot be saved with no title. Judged on the box itself, never the set-name preview.
+  const blankBox = editing && oneLine(draft).trim() === "";
+  // NEO-839: Save & next writes the title in the box first, so a trimmed edit is not lost
+  // when the walk moves on. It writes what the box holds (never the live set-name preview),
+  // only when that is a one-line title that fits and differs from the stored one; an empty
+  // box writes nothing. A write already in flight (Save title, Enter, Regenerate) is waited
+  // for, not repeated. A failed write holds the card, text kept (the tile's own alert, when
+  // the server said why, and the walk's "Didn't save, try again").
+  const boxTitle = draft === null ? "" : oneLine(draft).trim();
+  const boxChanged =
+    boxTitle !== "" &&
+    !titleLengthState(boxTitle.length, LISTING_TITLE_MAX).over &&
+    boxTitle !== oneLine(stored).trim();
+  // A STORED title over 80 is one attention item, but while the box holds a title that fits and
+  // Save & next writes it first, the title no longer holds the card: the walk does not count that
+  // item and the tile takes the level it would otherwise have. Over again, blank, put back or
+  // closed (Esc), and the item holds and counts once, as before.
+  const discounted = over && boxChanged;
+  const heldByBox = (state.over || blankBox) && (!over || discounted);
+  useWalkHold(heldByBox);
+  useBeforeSave(editing && (busy || boxChanged), async () => {
+    const flight = inFlight.current;
+    if (flight) return flight;
+    if (!boxChanged) return true;
+    return saveTitle(boxTitle, false, true);
+  });
+  useWalkDiscount(discounted);
+  const level: TidyTileLevel =
+    (over && !discounted) || state.over || blankBox ? "fix" : cut || variationOver ? "check" : "plain";
   // A name still waiting for its answer (a player or team not made yet) is not
   // in the title because it is unanswered, not because it did not fit.
   const waitingNames = useMemo(
@@ -348,6 +450,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   };
   const titleAlertId = `${uid}-title-limit`;
   const variationAlertId = `${uid}-variation-limit`;
+  const setNameAlertId = `${uid}-set-name-limit`;
   const nbNumbers = row.sourceNumbers;
   const mismatched = useMemo(() => {
     if (!nbNumbers) return null;
@@ -391,7 +494,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
           readOnly={busy}
           aria-disabled={busy || undefined}
           aria-label={`Card title for #${row.cardNumber}`}
-          aria-invalid={state.over || undefined}
+          aria-invalid={state.over || blankBox || undefined}
           aria-describedby={state.over ? titleAlertId : undefined}
         />
       ) : (
@@ -404,12 +507,12 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
         aria-atomic="true"
         className={`text-xs empty:hidden ${state.over ? "text-neon-pink-text" : "text-neon-green-text"}`}
       >
-        {state.over ? OVER_TEXT : fitsNow ? FITS_NOW : ""}
+        {state.over ? OVER_TEXT : fitsNow && !blankBox ? FITS_NOW : ""}
       </p>
       {/* Mounted for the life of the tile, so the sentence is a change to a live
           region that is already in the page. */}
       <p role="status" aria-atomic="true" className="text-xs text-neon-blue-text empty:hidden">
-        {preview.confirming ? "Regenerate again to replace the title you have typed." : ""}
+        {preview.confirming && editing && text !== stored ? "Regenerate again to replace the title you have typed." : ""}
       </p>
 
       {/* The stored title is the generated one and fits only because the set name
@@ -490,15 +593,28 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
             // What the titles open with now: the set's stored short name, else
             // the builder's own description ("1996 Score Dugout Collection …"),
             // never the set row's bare name, which no title says on its own.
+            // The whole description, never cut: past the cap the tail is pink
+            // and the operator trims it (NEO-839).
             const inputs = previewData?.inputs;
             const current = inputs
               ? inputs.setShortName?.trim() ||
-                titleDescription({ ...inputs, setShortName: undefined }).slice(0, MAX_LISTING_SHORT_NAME_LENGTH).trim()
+                titleDescription({ ...inputs, setShortName: undefined }).trim()
               : "";
-            setSetNameDraft(current || setName);
-            setSetNameSaved(null);
-            setShortening(true);
-            requestAnimationFrame(() => setNameRef.current?.focus());
+            // Committed now so the field exists to focus in this same click: a
+            // caret placed on a later frame would land on top of anything typed
+            // or selected in between (select-all + type appended to the name).
+            flushSync(() => {
+              setSetNameDraft(current || setName);
+              setSetNameSaved(null);
+              setShortening(true);
+            });
+            // The caret goes to the end of the name, as a field the operator
+            // would keep typing in (an input did this; a textarea starts at 0).
+            const field = setNameRef.current;
+            if (field) {
+              field.focus();
+              field.setSelectionRange(field.value.length, field.value.length);
+            }
           }}
         >
           Shorten the set name for every card
@@ -517,16 +633,22 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
           id={`${uid}-set-name`}
           className="grid gap-2 rounded-lg border border-rule-strong bg-raised-deep p-2.5"
         >
-          <p className="text-xs font-medium text-ink">Set name in titles</p>
-          <Input
-            bare
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <p className="font-medium text-ink">Set name in titles</p>
+            <TitleLengthMeter length={setNameLength} max={MAX_LISTING_SHORT_NAME_LENGTH} />
+          </div>
+          <OverflowTextarea
             ref={setNameRef}
-            type="text"
+            rows={2}
             value={setNameDraft}
-            onChange={(e) => setSetNameDraft(e.target.value)}
+            limit={MAX_LISTING_SHORT_NAME_LENGTH}
+            onChange={(e) => setSetNameDraft(oneLine(e.target.value))}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
+                // Over the cap the server would refuse it: hold, and the alert
+                // below says why.
+                if (setNameOver) return;
                 // The panel (field, Save and apply, Cancel) is gone with the save,
                 // so the walk moves focus on. The button path does the same
                 // through ApplyToAllButton.
@@ -541,9 +663,17 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
               }
             }}
             readOnly={setNameBusy}
+            aria-disabled={setNameBusy || undefined}
             aria-label="Set name in titles"
-            className="w-full p-1.5 text-sm"
+            aria-invalid={setNameOver || undefined}
+            aria-describedby={setNameOver ? setNameAlertId : undefined}
             placeholder="A shorter name for the set"
+          />
+          <TitleLengthAlert
+            id={setNameAlertId}
+            length={setNameLength}
+            max={MAX_LISTING_SHORT_NAME_LENGTH}
+            what="Set name"
           />
           <p className="text-xs text-ink-3 wrap-anywhere">{`Was “${setName}”`}</p>
           <p className="text-xs text-ink-2">
@@ -555,6 +685,8 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
               cardIds={leafCards.map((c) => c._id)}
               label={`Save and apply to all ${plural(leafCards.length, "card", "cards")}`}
               onApply={applySetName}
+              held={setNameOver}
+              describedBy={setNameOver ? setNameAlertId : undefined}
             />
             <NeonButton
               variant="negative"

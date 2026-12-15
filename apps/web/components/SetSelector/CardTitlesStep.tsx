@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { OverflowTextarea } from "../primitives/OverflowTextarea";
 import { Textarea } from "../primitives/Textarea";
 import NeonButton from "../modules/NeonButton";
 import {
@@ -520,6 +521,7 @@ export default function CardTitlesStep({
   const shortStatusId = `${uid}-short-status`;
   const shortErrorId = `${uid}-short-error`;
   const shortMeterId = `${uid}-short-meter`;
+  const shortFieldId = `${uid}-short-field`;
   const keysHintId = `${uid}-keys`;
   const stillOver = settledTitleGroups.reduce(
     (n, g) => n + g.cards.filter((c) => c.text.trim().length > LISTING_TITLE_MAX).length,
@@ -555,14 +557,20 @@ export default function CardTitlesStep({
           <Heading id={shortLeadId} className="text-sm font-normal text-ink-2">
             {SHORT_LEAD}
           </Heading>
-          <label className="mt-2 block text-sm text-ink-2">
+          <label htmlFor={shortFieldId} className="mt-2 block text-sm text-ink-2">
             {SHORT_LABEL}
+          </label>
+          <div className="mt-1">
             {/* NEO-535: the same wrapping one-line field as the titles
-                below, so a long set description stays in view on a phone. */}
-            <Textarea
-              bare
+                below, so a long set description stays in view on a phone.
+                NEO-839: the characters past the cap are pink behind the
+                letters (OverflowTextarea). Its wrapper is a div, so the label
+                names the field by `htmlFor` instead of wrapping it. */}
+            <OverflowTextarea
+              id={shortFieldId}
               rows={2}
               value={shortDraft}
+              limit={MAX_LISTING_SHORT_NAME_LENGTH}
               onChange={(e) => changeShort(e.target.value)}
               onFocus={() => {
                 shortUndo.current = shortLatest.current;
@@ -585,9 +593,8 @@ export default function CardTitlesStep({
               aria-invalid={shortCheck.error ? true : undefined}
               aria-disabled={disabled || undefined}
               readOnly={disabled}
-              className={`mt-1 ${FIELD_CLASS}`}
             />
-          </label>
+          </div>
           <div id={shortMeterId} className="mt-0.5 flex justify-end text-xs">
             <TitleLengthMeter
               length={shortDraft.trim().length}

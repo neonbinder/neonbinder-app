@@ -139,6 +139,31 @@ describe("ApplyToAllButton", () => {
     expect(button.getAttribute("aria-disabled")).toBeNull();
   });
 
+  it("held (NEO-839): the offer and its label stand, but it is aria-disabled and never applies", () => {
+    const onApply = vi.fn();
+    const { rerender } = render(<ApplyToAllButton count={3} label="Apply to all 3 cards" onApply={onApply} held />);
+    const button = screen.getByRole("button", { name: "Apply to all 3 cards" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(onApply).not.toHaveBeenCalled();
+    rerender(<ApplyToAllButton count={3} label="Apply to all 3 cards" onApply={onApply} />);
+    expect(screen.getByRole("button", { name: "Apply to all 3 cards" }).getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("held with a reason: described by it, with a not-allowed cursor, only while held and not busy", async () => {
+    const onApply = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = render(
+      <ApplyToAllButton count={3} label="Apply to all 3 cards" onApply={onApply} held describedBy="why" />,
+    );
+    const button = screen.getByRole("button", { name: "Apply to all 3 cards" });
+    expect(button.getAttribute("aria-describedby")).toBe("why");
+    expect(button.className).toContain("aria-disabled:cursor-not-allowed!");
+    rerender(<ApplyToAllButton count={3} label="Apply to all 3 cards" onApply={onApply} describedBy="why" />);
+    const free = screen.getByRole("button", { name: "Apply to all 3 cards" });
+    expect(free.getAttribute("aria-describedby")).toBeNull();
+    expect(free.className).not.toContain("cursor-not-allowed");
+  });
+
   it("shows a refusal inline and lets the operator retry", async () => {
     const onApply = vi.fn().mockRejectedValueOnce(new Error("no")).mockResolvedValueOnce(undefined);
     render(<ApplyToAllButton count={2} label="Apply to all 2 cards" onApply={onApply} />);
