@@ -49,6 +49,7 @@
 import { confirmRemoved, createBox, deleteBoxNamed, deleteOpenBox, drillToCollectorChecklist, inventoryTabs, type CollectorSet } from "../../support/collection";
 import { addCardViaForm } from "../../support/cards";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { expectDashboardLoaded } from "../../support/dashboard";
 import { drillToCustom } from "../../support/set-builder";
 import type { Page } from "@playwright/test";
 
@@ -111,7 +112,8 @@ test.afterEach(async ({ context }, testInfo) => {
     if (written.reported && heldSet) {
       await attempt(async () => {
         await clean.goto("/dashboard");
-        await expect(clean.getByRole("heading", { level: 1, name: "Welcome back, slugger." })).toBeVisible();
+        // Loaded (NEO-845): the crew's rows are in before the branch below picks a side.
+        await expectDashboardLoaded(clean);
         // A fresh load of a reported set reads "Reported, see thread" (NEO-720), not the line right after a send.
         const reportedLink = ebaySet(clean, heldSet).getByRole("link", { name: /^Reported, see thread for / });
         const reportButton = ebaySet(clean, heldSet).getByRole("button", { name: /^Report to our crew about / });
@@ -205,7 +207,8 @@ test(
     // --- Seed a card eBay held back for its league, then the dashboard ---------
     await page.goto("/testing/seed-dashboard?syncHeld=noLeague");
     await expect(page).toHaveURL(/\/dashboard$/);
-    await expect(greeting).toBeVisible();
+    // Loaded, not just greeted (NEO-845): the boxes measured below do not move under the measure.
+    await expectDashboardLoaded(page);
 
     // Sync status says why, in a sentence, and that the fix is the crew's (not a pick the collector makes).
     const set = ebaySet(page, setName);
@@ -341,7 +344,7 @@ test(
     // Back to the dashboard: the row has gone and the set offers Report again.
     await page.goBack();
     await expect(page).toHaveURL(/\/dashboard$/);
-    await expect(greeting).toBeVisible();
+    await expectDashboardLoaded(page);
     await expect(set.getByRole("button", { name: /^Report to our crew about .+ on eBay$/ })).toBeVisible();
     await expect(mine).toHaveCount(0);
     await expect(set.getByRole("link", { name: seeThread, exact: true })).toHaveCount(0);
@@ -349,7 +352,7 @@ test(
     // --- Clear the seed, then cleanup through the UI: remove the copy, delete the box ---
     await page.goto("/testing/seed-dashboard?clear=1");
     await expect(page).toHaveURL(/\/dashboard$/);
-    await expect(greeting).toBeVisible();
+    await expectDashboardLoaded(page);
     // This attempt's set only: another spec's real sync record on the same account is not this spec's to judge.
     await expect(set).toHaveCount(0);
     await page.goto("/inventory?tab=checklists");

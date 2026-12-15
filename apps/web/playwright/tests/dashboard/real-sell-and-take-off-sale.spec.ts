@@ -13,6 +13,7 @@
 // minted from `env.ATTEMPT_TOKEN`.
 import { backToBoxes, confirmRemoved, createBox, deleteBoxNamed, drillToCollectorBase, ordinaryBaseRows, shortNameOf } from "../../support/collection";
 import { test, expect, LAUNCH_GATE } from "../../support/fixtures";
+import { expectDashboardLoaded } from "../../support/dashboard";
 import type { Page } from "@playwright/test";
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -109,7 +110,8 @@ test(
 
     // --- The dashboard: a Fresh Pull, and not a New Listing ------------------------------------------------
     await page.goto("/dashboard");
-    await expect(greeting).toBeVisible();
+    // Loaded, not just greeted (NEO-845): New Listings is asked below not to hold the card.
+    await expectDashboardLoaded(page);
     const named = new RegExp(
       `^2024 Topps Chrome (?=.*${escapeRegExp(card.player)})(?=.*#${escapeRegExp(card.number)}\\b)`,
     );

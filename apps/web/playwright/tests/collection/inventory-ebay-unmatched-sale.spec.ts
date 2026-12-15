@@ -58,6 +58,7 @@ import {
   quantityField,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { expectDashboardLoaded } from "../../support/dashboard";
 import { escapeRe } from "../../support/set-builder";
 import {
   PICK_LIST_PATH,
@@ -321,8 +322,8 @@ test(
       // --- NEO-590: Out the Door names each sale by its title and never says it is unmatched -------
       // Three orders NB holds no card for are open: titled (pulled), long and untitled.
       await page.goto("/dashboard");
-      // A full page load: the launch gate.
-      await expect(page.getByRole("heading", { level: 1, name: "Welcome back, slugger." })).toBeVisible({ timeout: LAUNCH_GATE });
+      // A full page load: the launch gate. Loaded, not just greeted (NEO-845): Needs a Look is asked below.
+      await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
       const outTheDoor = page.getByRole("region", { name: "Out the Door" });
       const doorOrder = (orderNo: string) => outTheDoor.getByRole("article", { name: `eBay order #${orderNo}`, exact: true });
       const titledDoor = doorOrder(titled);

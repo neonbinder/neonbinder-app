@@ -128,6 +128,7 @@ import {
 } from "../../support/collection";
 import { connectEbayAndFinishSetup, EBAY_TEST_MODE_LINE, expectEbayHookedUp, removeEbayConnection, saveEbayConnection } from "../../support/credentials";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { expectDashboardLoaded } from "../../support/dashboard";
 import { drillToCustom, escapeRe } from "../../support/set-builder";
 
 const EBAY = "eBay";
@@ -614,7 +615,7 @@ test(
     // Back to the dashboard: the sync landed the card, so the row has left.
     await page.goBack();
     await expect(page).toHaveURL(/\/dashboard$/);
-    await expect(greeting).toBeVisible();
+    await expectDashboardLoaded(page);
     await expect(askRow).toHaveCount(0);
     // This attempt's set only (an earlier attempt's fixed report on the same account is not this spec's to judge): no
     // fix line waits on a sync, whether its article still stands or has gone with the hold.

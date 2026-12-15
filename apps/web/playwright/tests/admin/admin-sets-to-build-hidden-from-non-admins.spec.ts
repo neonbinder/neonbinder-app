@@ -8,6 +8,7 @@
 //
 // Every wait is 7 s (R5) after the sign-in gate (R4).
 import { test, expect, LAUNCH_GATE } from "../../support/fixtures";
+import { expectDashboardLoaded } from "../../support/dashboard";
 
 test(
   "Admin: a non-admin sees no sets-to-build tile and cannot open Sets to Build",
@@ -16,9 +17,7 @@ test(
     await signIn("/admin/sets-to-build", { account: "new-profile" });
     // The admin route turns a non-admin away to the dashboard (R2: the positive beside the
     // negatives below).
-    await expect(page.getByRole("heading", { level: 1, name: /^Welcome back/ })).toBeVisible({
-      timeout: LAUNCH_GATE,
-    });
+    await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(page.getByRole("heading", { name: /^Sets to build/i })).toHaveCount(0);
     await expect(page.getByRole("link", { name: /sets? to build/i })).toHaveCount(0);

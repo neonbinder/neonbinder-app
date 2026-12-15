@@ -234,6 +234,7 @@ import {
   type SyncRun,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { expectDashboardLoaded } from "../../support/dashboard";
 import { MYSLABS_PATH, myslabsFault, type FakeSlab } from "../../support/myslabsFake";
 import { pickList, pickRow, pulledToggle, seen } from "../../support/pick-list";
 import { customSport, escapeRe } from "../../support/set-builder";
@@ -1120,11 +1121,11 @@ test(
     ).toEqual([]);
     // The dashboard's Sync status: after this run the set holds nothing that counts (B's minimum hold is a
     // summary number, never a stored hold; A sold), so it has no article for the set, and no tile anywhere
-    // names C. The dashboard draws none of its sections until its sync read is in (useRealDashboard: "The
-    // sync status leads the page: wait for it"), so Out the Door standing (as in step 5) is the positive
-    // that the read is in, and the negatives below are not read off a page still loading.
+    // names C. Each section fills in on its own (NEO-845), so the page is waited for until every one has
+    // answered, the sync read with them: the negatives below are not read off a section still loading. Out
+    // the Door standing (as in step 5) is the positive beside them.
     await page.goto("/dashboard");
-    await expect(dashboardHeading).toBeVisible({ timeout: LAUNCH_GATE });
+    await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
     await expect(outTheDoor).toBeVisible();
     await expect(dashSync.getByRole("link").filter({ hasText: players.c })).toHaveCount(0);
     await expect(setOnDash).toHaveCount(0);
