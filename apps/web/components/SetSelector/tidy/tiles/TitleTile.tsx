@@ -1,4 +1,4 @@
-import { useCallback, useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
@@ -24,7 +24,7 @@ import {
 import { useTitlePreview } from "../../useTitlePreview";
 import { SOURCES_WITH_CHECKLIST, SOURCE_KEYS } from "../../reconciliation-sources";
 import { ChoiceChip } from "../../../SetUp/ui";
-import { useWalkHold } from "../before-save";
+import { useBeforeSave, useWalkHold } from "../before-save";
 import { useAnswered } from "../answered";
 import { useInlinePart } from "../inline-stack";
 import { titleCutReasonOf, type TitleDropWhich, type TitleDrops } from "../../card-attention";
@@ -175,8 +175,22 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   // operator touches it, so Esc on arrival still means "Save for later".
   useInlinePart(editing && openedByOperator, closeEditor, titleRef);
 
-  const saveTitle = useCallback(
-    async (next: string, regenerate = false) => {
+  // The tile is keyed per card: a save that outlives it must not answer for the card that follows.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // The title write in flight (Save title, Enter, Regenerate), so Save & next waits for it
+  // instead of writing the same words again (NEO-839).
+  const inFlight = useRef<Promise<boolean> | null>(null);
+
+  // `quiet`: Save & next is the one saving, and the walk moves on itself, so nothing here
+  // answers or moves focus (NEO-839).
+  const writeTitle = useCallback(
+    async (next: string, regenerate: boolean, quiet: boolean) => {
       const trimmed = oneLine(next).trim();
       if (!trimmed || titleLengthState(trimmed.length, LISTING_TITLE_MAX).over) return false;
       setBusy(true);
@@ -193,7 +207,11 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
         setFitsNow(false);
         setTypedOwn(false);
         // The field and its Save button are gone; the walk moves focus on.
-        answeredIfLost(answered);
+        if (!quiet) {
+          answeredIfLost(() => {
+            if (mounted.current) answered();
+          });
+        }
         return true;
       } catch (e) {
         setError({ text: userFacingMessage(e, "Didn't save, try again."), from: "title" });
@@ -203,6 +221,17 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
       }
     },
     [row._id, updateCard, answered],
+  );
+  const saveTitle = useCallback(
+    (next: string, regenerate = false, quiet = false) => {
+      const flight = writeTitle(next, regenerate, quiet);
+      inFlight.current = flight;
+      void flight.finally(() => {
+        if (inFlight.current === flight) inFlight.current = null;
+      });
+      return flight;
+    },
+    [writeTitle],
   );
 
   const applyGenerated = useCallback(
@@ -337,9 +366,29 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   // tile is pink and holds Save & next as one thing to fix; a stored title over
   // 80 is already one attention item, so it adds nothing. The level, the meter
   // and the hold all read `state.over`.
-  const heldByBox = state.over && !over;
+  // A box the operator has emptied (Edit title, then clear it) is held the same way: a card
+  // cannot be saved with no title. Judged on the box itself, never the set-name preview.
+  const blankBox = editing && oneLine(draft).trim() === "";
+  const heldByBox = (state.over || blankBox) && !over;
   useWalkHold(heldByBox);
-  const level: TidyTileLevel = over || state.over ? "fix" : cut || variationOver ? "check" : "plain";
+  // NEO-839: Save & next writes the title in the box first, so a trimmed edit is not lost
+  // when the walk moves on. It writes what the box holds (never the live set-name preview),
+  // only when that is a one-line title that fits and differs from the stored one; an empty
+  // box writes nothing. A write already in flight (Save title, Enter, Regenerate) is waited
+  // for, not repeated. A failed write holds the card, text kept (the tile's own alert and
+  // the walk's "Didn't save, try again").
+  const boxTitle = draft === null ? "" : oneLine(draft).trim();
+  const boxChanged =
+    boxTitle !== "" &&
+    !titleLengthState(boxTitle.length, LISTING_TITLE_MAX).over &&
+    boxTitle !== oneLine(stored).trim();
+  useBeforeSave(editing && (busy || boxChanged), async () => {
+    const flight = inFlight.current;
+    if (flight) return flight;
+    if (!boxChanged) return true;
+    return saveTitle(boxTitle, false, true);
+  });
+  const level: TidyTileLevel = over || state.over || blankBox ? "fix" : cut || variationOver ? "check" : "plain";
   // A name still waiting for its answer (a player or team not made yet) is not
   // in the title because it is unanswered, not because it did not fit.
   const waitingNames = useMemo(
@@ -447,7 +496,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
         aria-atomic="true"
         className={`text-xs empty:hidden ${state.over ? "text-neon-pink-text" : "text-neon-green-text"}`}
       >
-        {state.over ? OVER_TEXT : fitsNow ? FITS_NOW : ""}
+        {state.over ? OVER_TEXT : fitsNow && !blankBox ? FITS_NOW : ""}
       </p>
       {/* Mounted for the life of the tile, so the sentence is a change to a live
           region that is already in the page. */}

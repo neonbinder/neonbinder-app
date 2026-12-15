@@ -18,8 +18,17 @@ vi.mock("../../../convex/_generated/api", () => ({
       saveCard: "saveCard",
       linkOnOpen: "linkOnOpen",
       linkOnOpenCards: "linkOnOpenCards",
+      applySetNameToTitles: "applySetNameToTitles",
+      applyVariation: "applyVariation",
     },
-    selectorOptions: { updateCard: "updateCard", tidyLeafFacts: "tidyLeafFacts", deleteCard: "deleteCard" },
+    selectorOptions: {
+      updateCard: "updateCard",
+      tidyLeafFacts: "tidyLeafFacts",
+      deleteCard: "deleteCard",
+      previewListingTitle: "previewListingTitle",
+    },
+    // The real Listing title tile, when a test asks for it (`realTitleTile`).
+    titleDrops: { setTitleDrop: "setTitleDrop" },
     tidyLookups: {
       enqueue: "enqueue",
       retry: "retryLookup",
@@ -38,6 +47,8 @@ const { convexQuery } = vi.hoisted(() => ({
 
 const saveCard = vi.fn();
 const updateCard = vi.fn();
+// What the real Listing title tile's preview query answers (undefined: still loading).
+let titlePreview: unknown;
 const deleteCard = vi.fn(async (_args: unknown): Promise<null> => null);
 type Linked = { printed: string; player: string }[] | null;
 const linkOnOpen = vi.fn(async (_args: unknown): Promise<Linked> => null);
@@ -53,6 +64,7 @@ vi.mock("convex/react", () => ({
     if (args === "skip") return undefined;
     // The drill hook above the walk (NEO-645 race test): every id in the URL is real.
     if (ref === "resolveDrillPath") return (args as { ids: string[] }).ids.map((_id) => ({ _id }));
+    if (ref === "previewListingTitle") return titlePreview;
     if (ref === "cardContext") {
       const { cardId } = args as { cardId: string };
       return {
@@ -235,7 +247,10 @@ vi.mock("./tiles/UnknownTagTile", async () => {
   };
 });
 vi.mock("./tiles/MoreAboutTile", () => ({ default: () => <div data-testid="tile-more" /> }));
+// NEO-839: the real Listing title tile when a test asks for it, the stub otherwise.
+let realTitleTile = false;
 vi.mock("./tiles/TitleTile", async () => {
+  const actual = await vi.importActual<typeof import("./tiles/TitleTile")>("./tiles/TitleTile");
   const { useInlinePart } = await import("./inline-stack");
   const { useWalkHold } = await import("./before-save");
   // NEO-839: the real tile's hold (a title in the box over 80 that was never stored) is pinned in
@@ -250,35 +265,45 @@ vi.mock("./tiles/TitleTile", async () => {
       </button>
     );
   }
+  // NEO-711: the real tile's chips are pinned in TitleTile.test.tsx; this stub
+  // shows whether the open card's title is still a stop, and the checklist
+  // settings the walk hands the tile.
+  function StubTitleTile({
+    row,
+    attention,
+    titleDrops,
+  }: {
+    row: { _id: string };
+    attention: { items: Array<{ kind: string }> };
+    titleDrops?: { team: boolean; number: boolean };
+  }) {
+    const [open, setOpen] = useState(false);
+    useInlinePart(open, () => setOpen(false));
+    return (
+      <div
+        data-testid="tile-title"
+        data-cut={attention.items.some((i) => i.kind === "titleCut") ? "yes" : "no"}
+        data-drops={titleDrops ? `team=${titleDrops.team} number=${titleDrops.number}` : "none"}
+      >
+        <button type="button" onClick={() => setOpen(true)}>
+          Open the editor
+        </button>
+        {open && <span>Editor open</span>}
+        <BoxHold key={row._id} />
+      </div>
+    );
+  }
   return {
-    // NEO-711: the real tile's chips are pinned in TitleTile.test.tsx; this stub
-    // shows whether the open card's title is still a stop, and the checklist
-    // settings the walk hands the tile.
-    default: function TitleTile({
-      row,
-      attention,
-      titleDrops,
-    }: {
-      row: { _id: string };
-      attention: { items: Array<{ kind: string }> };
-      titleDrops?: { team: boolean; number: boolean };
-    }) {
-      const [open, setOpen] = useState(false);
-      useInlinePart(open, () => setOpen(false));
-      return (
-        <div
-          data-testid="tile-title"
-          data-cut={attention.items.some((i) => i.kind === "titleCut") ? "yes" : "no"}
-          data-drops={titleDrops ? `team=${titleDrops.team} number=${titleDrops.number}` : "none"}
-        >
-          <button type="button" onClick={() => setOpen(true)}>
-            Open the editor
-          </button>
-          {open && <span>Editor open</span>}
-          <BoxHold key={row._id} />
-        </div>
-      );
-    },
+    default: (props: React.ComponentProps<typeof actual.default>) =>
+      realTitleTile ? (
+        <actual.default {...props} />
+      ) : (
+        <StubTitleTile
+          row={props.row as unknown as { _id: string }}
+          attention={props.attention as unknown as { items: Array<{ kind: string }> }}
+          titleDrops={props.titleDrops}
+        />
+      ),
   };
 });
 
@@ -504,6 +529,8 @@ beforeEach(() => {
   saveNames.mockReset();
   saveNames.mockResolvedValue(undefined);
   realCardName = false;
+  realTitleTile = false;
+  titlePreview = undefined;
   updateCard.mockReset();
   deleteCard.mockReset();
   deleteCard.mockResolvedValue(null);
@@ -958,6 +985,248 @@ describe("a title in the box over 80 holds Save & next (NEO-839)", () => {
     expect(screen.queryByText(/to fix before this card can save/)).toBeNull();
     fireEvent.click(button(SAVE));
     await waitFor(() => expect(saveCard).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("Save & next writes the title in the Listing title box first (NEO-839)", () => {
+  const SAVE = "Save & next (Enter)";
+  const STORED = "2024 Topps Chrome #1 Mike Trout";
+  const EDITED = "2024 Topps Chrome #1 Trout";
+  const field = () => screen.getByLabelText(/^Card title for #/) as HTMLTextAreaElement;
+  const editTitle = async (value?: string) => {
+    fireEvent.click(await screen.findByRole("button", { name: "Edit title" }));
+    if (value !== undefined) fireEvent.change(field(), { target: { value } });
+  };
+  /** A blue card whose generated title was cut: only the title needs a look. */
+  const cut = (id: string, number: string) => blue(id, number);
+  /** The same card once the server has stored a title that is not cut. */
+  const uncut = (card: CardChecklistRow) => ({ ...card, listingTitleTruncated: false }) as CardChecklistRow;
+
+  beforeEach(() => {
+    realTitleTile = true;
+    updateCard.mockResolvedValue(null);
+  });
+
+  it("saves a trimmed edit, then moves on exactly one card", async () => {
+    mount([cut("a", "1"), cut("b", "2"), pink("c", "3")]);
+    await editTitle(`  ${EDITED}  `);
+    expect(updateCard).not.toHaveBeenCalled();
+    fireEvent.click(button(SAVE));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(updateCard).toHaveBeenCalledTimes(1);
+    expect(updateCard).toHaveBeenCalledWith({ id: "a", listingTitle: EDITED });
+    expect(saveCard).not.toHaveBeenCalled();
+    await act(async () => {});
+    expect(url()).toBe("?tidy=b");
+  });
+
+  it("advances exactly one card when the save clears the card's own blue item mid-save", async () => {
+    const a = cut("a", "1");
+    const b = cut("b", "2");
+    const c = cut("c", "3");
+    const view = mount([a, b, c]);
+    updateCard.mockImplementation(async () => {
+      await Promise.resolve();
+      // The live cards arrive with the title stored, before the write's own answer.
+      act(() => view.rerenderCards([{ ...uncut(a), listingTitle: EDITED } as CardChecklistRow, b, c]));
+      await Promise.resolve();
+    });
+    await editTitle(EDITED);
+    fireEvent.click(button(SAVE));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await act(async () => {});
+    await nextFrame();
+    expect(url()).toBe("?tidy=b");
+    expect(updateCard).toHaveBeenCalledTimes(1);
+    // The next Save & next moves one more, not two.
+    await screen.findByRole("group", { name: "#2 · Mike Trout" });
+    fireEvent.click(button(SAVE));
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
+  });
+
+  it("writes nothing for text that is the stored title, and moves on", async () => {
+    mount([cut("a", "1"), cut("b", "2")]);
+    await editTitle();
+    expect(field().value).toBe(STORED);
+    fireEvent.click(button(SAVE));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(updateCard).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing for an edit put back to the stored title", async () => {
+    mount([cut("a", "1"), cut("b", "2")]);
+    await editTitle(EDITED);
+    fireEvent.change(field(), { target: { value: STORED } });
+    fireEvent.click(button(SAVE));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(updateCard).not.toHaveBeenCalled();
+  });
+
+  it("an emptied box holds Save & next like a title over 80: one to fix, nothing written", async () => {
+    mount([cut("a", "1"), cut("b", "2")]);
+    await editTitle("");
+    expect(button(SAVE).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText(mustFixLine(1))).toBeTruthy();
+    fireEvent.click(button(SAVE));
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
+    await act(async () => {});
+    expect(url()).toBe("?tidy=a");
+    expect(updateCard).not.toHaveBeenCalled();
+    // Whitespace is blank too; a valid title lets go and is the one that is written.
+    fireEvent.change(field(), { target: { value: "   " } });
+    expect(button(SAVE).getAttribute("aria-disabled")).toBe("true");
+    fireEvent.change(field(), { target: { value: EDITED } });
+    expect(button(SAVE).getAttribute("aria-disabled")).toBeNull();
+    expect(screen.queryByText(/to fix before this card can save/)).toBeNull();
+    fireEvent.click(button(SAVE));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(updateCard).toHaveBeenCalledWith({ id: "a", listingTitle: EDITED });
+  });
+
+  it("Esc out of an emptied box goes back to the saved title and lets Save & next go", async () => {
+    mount([cut("a", "1"), cut("b", "2")]);
+    await editTitle("");
+    expect(button(SAVE).getAttribute("aria-disabled")).toBe("true");
+    fireEvent.keyDown(field(), { key: "Escape" });
+    expect(button(SAVE).getAttribute("aria-disabled")).toBeNull();
+    expect(screen.getByText(STORED)).toBeTruthy();
+    fireEvent.click(button(SAVE));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(updateCard).not.toHaveBeenCalled();
+  });
+
+  it("a failed save stays on the card with the typed text and the failed line, then a retry moves on", async () => {
+    updateCard.mockRejectedValueOnce(new Error("nope"));
+    mount([cut("a", "1"), cut("b", "2")]);
+    await editTitle(EDITED);
+    fireEvent.click(button(SAVE));
+    await waitFor(() => expect(screen.getAllByText(/^Didn't save, try again\.?$/).length).toBeGreaterThan(0));
+    expect(url()).toBe("?tidy=a");
+    expect(field().value).toBe(EDITED);
+    expect(screen.getByText("Didn't save, try again")).toBeTruthy();
+    fireEvent.click(button(SAVE));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(updateCard).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Didn't save, try again")).toBeNull();
+  });
+
+  it("waits for a Save title already in flight: one write, and the walk moves on after it lands", async () => {
+    let land!: () => void;
+    updateCard.mockImplementationOnce(() => new Promise<null>((resolve) => (land = () => resolve(null))));
+    mount([cut("a", "1"), cut("b", "2")]);
+    await editTitle(EDITED);
+    fireEvent.click(screen.getByRole("button", { name: "Save title" }));
+    await screen.findByRole("button", { name: "Saving…" });
+    fireEvent.click(button(SAVE));
+    await act(async () => {});
+    expect(url()).toBe("?tidy=a");
+    expect(updateCard).toHaveBeenCalledTimes(1);
+    await act(async () => land());
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(updateCard).toHaveBeenCalledTimes(1);
+  });
+
+  it("a Save title in flight that fails holds the card, text kept", async () => {
+    let fail!: () => void;
+    updateCard.mockImplementationOnce(() => new Promise<null>((_, reject) => (fail = () => reject(new Error("no")))));
+    mount([cut("a", "1"), cut("b", "2")]);
+    await editTitle(EDITED);
+    fireEvent.click(screen.getByRole("button", { name: "Save title" }));
+    await screen.findByRole("button", { name: "Saving…" });
+    fireEvent.click(button(SAVE));
+    await act(async () => fail());
+    expect(await screen.findByText("Didn't save, try again")).toBeTruthy();
+    expect(url()).toBe("?tidy=a");
+    expect(field().value).toBe(EDITED);
+  });
+
+  it("saves a put-back piece", async () => {
+    titlePreview = {
+      title: "2024 Topps Chrome Update Aaron Judge #USC118 RC Rookie",
+      coreFits: true,
+      dropped: [],
+      inputs: {
+        cardNumber: "USC118",
+        playerNames: ["Aaron Judge"],
+        year: "2024",
+        setName: "Topps Chrome Update",
+        isRookie: true,
+        teamNames: ["Seattle Mariners"],
+      },
+    };
+    const card = {
+      ...cut("a", "1"),
+      listingTitle: "2024 Topps Chrome Update Aaron Judge #USC118 RC Rookie",
+    } as CardChecklistRow;
+    mount([card, cut("b", "2")]);
+    await screen.findByRole("button", { name: "Edit title" });
+    fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    fireEvent.click(screen.getByRole("button", { name: "Put back Seattle Mariners" }));
+    fireEvent.click(button(SAVE));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(updateCard).toHaveBeenCalledWith({
+      id: "a",
+      listingTitle: "2024 Topps Chrome Update Aaron Judge #USC118 RC Seattle Mariners Rookie",
+    });
+  });
+
+  it("writes the title first, then the card's career gaps, in one Save & next", async () => {
+    const order: string[] = [];
+    updateCard.mockImplementation(async () => {
+      order.push("title");
+    });
+    saveCard.mockImplementation(async () => {
+      order.push("gaps");
+      return { keys: [] };
+    });
+    const card = { ...gapCard("a", "1"), listingTitle: STORED, listingTitleTruncated: true } as CardChecklistRow;
+    mount([card, pink("b", "2")], { careerGaps: gapsFor("a") });
+    await editTitle(EDITED);
+    fireEvent.click(button(SAVE));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(order).toEqual(["title", "gaps"]);
+    expect(saveCard).toHaveBeenCalledWith({ cardId: "a", gaps: [GAP] });
+    expect(updateCard).toHaveBeenCalledWith({ id: "a", listingTitle: EDITED });
+  });
+
+  it("a failed title keeps the career gaps unwritten too (nothing half-saved)", async () => {
+    updateCard.mockRejectedValueOnce(new Error("nope"));
+    const card = { ...gapCard("a", "1"), listingTitle: STORED, listingTitleTruncated: true } as CardChecklistRow;
+    mount([card, pink("b", "2")], { careerGaps: gapsFor("a") });
+    await editTitle(EDITED);
+    fireEvent.click(button(SAVE));
+    expect(await screen.findByText("Didn't save, try again")).toBeTruthy();
+    expect(saveCard).not.toHaveBeenCalled();
+    expect(url()).toBe("?tidy=a");
+  });
+
+  describe("what the other ways out do with an unsaved title", () => {
+    it("Skip moves on and the typed title is not written", async () => {
+      mount([cut("a", "1"), cut("b", "2")]);
+      await editTitle(EDITED);
+      fireEvent.click(button("Skip: not ready to list"));
+      await waitFor(() => expect(url()).toBe("?tidy=b"));
+      expect(updateCard).not.toHaveBeenCalled();
+    });
+
+    it("Back moves back and the typed title is not written", async () => {
+      mount([cut("a", "1"), cut("b", "2")]);
+      await screen.findByRole("button", { name: "Edit title" });
+      fireEvent.click(button("Skip: not ready to list"));
+      await waitFor(() => expect(url()).toBe("?tidy=b"));
+      await editTitle(EDITED);
+      fireEvent.click(button("Back"));
+      await waitFor(() => expect(url()).toBe("?tidy=a"));
+      expect(updateCard).not.toHaveBeenCalled();
+    });
+
+    it("Save for later closes the walk and the typed title is not written", async () => {
+      const { onClose } = mount([cut("a", "1"), cut("b", "2")]);
+      await editTitle(EDITED);
+      fireEvent.click(button("Save for later (Esc)"));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(updateCard).not.toHaveBeenCalled();
+    });
   });
 });
 

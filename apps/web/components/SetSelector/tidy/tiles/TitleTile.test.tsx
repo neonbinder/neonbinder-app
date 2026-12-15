@@ -40,7 +40,7 @@ vi.mock("../../useTitlePreview", async (importOriginal) => {
 });
 
 import { AnsweredProvider } from "../answered";
-import { BeforeSaveProvider } from "../before-save";
+import { BeforeSaveProvider, createBeforeSaveRegistry } from "../before-save";
 import { InlineStackProvider, useCloseTopInlinePart, useInlineStackOpen } from "../inline-stack";
 import type { ListingTitleCutReason, TitleDrops } from "../../card-attention";
 import TitleTile from "./TitleTile";
@@ -1652,5 +1652,356 @@ describe("TitleTile: a title in the box over 80 holds the walk's Save & next (NE
     await regenerate();
     expect(level()).toBe("fix");
     expect(titleField().value).toBe(LONG);
+  });
+});
+
+describe("TitleTile: Save & next writes the title in the box first (NEO-839)", () => {
+  const TRIMMED = "2024 Topps Chrome Update Aaron Judge RC";
+  const withTeam = { ...inputs, teamNames: ["Seattle Mariners"] };
+  let live: number;
+  let walk: ReturnType<typeof createBeforeSaveRegistry>;
+
+  const mount = (row: TidyRow, attention: TidyAttention = none) => {
+    walk = createBeforeSaveRegistry();
+    const registry = {
+      ...walk.registry,
+      hold: () => {
+        live += 1;
+        return () => {
+          live -= 1;
+        };
+      },
+    };
+    const props: TidyTileProps = {
+      row,
+      context: undefined,
+      attention,
+      leafId: "leaf-1" as never,
+      sportId: undefined,
+      leafCards: [row],
+      setName: "Topps Chrome Update",
+    };
+    return render(
+      <BeforeSaveProvider value={registry}>
+        <InlineStackProvider>
+          <AnsweredProvider value={() => {}}>
+            <TitleTile {...props} />
+          </AnsweredProvider>
+        </InlineStackProvider>
+      </BeforeSaveProvider>,
+    );
+  };
+  const edit = () => fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+  const type = (value: string) => fireEvent.change(titleField(), { target: { value } });
+  const saveAndNext = async () => {
+    let ok: boolean | undefined;
+    await act(async () => {
+      ok = await walk.run();
+    });
+    return ok;
+  };
+  const level = () => screen.getByRole("group", { name: "Listing title" }).getAttribute("data-tidy-level");
+
+  beforeEach(() => {
+    live = 0;
+    previewResult = { title: SHORT, coreFits: true, dropped: [], inputs: withTeam };
+  });
+
+  it("writes a trimmed edit once, as Save title does, and the editor closes", async () => {
+    mount(cardOf("c1"));
+    edit();
+    type(`  ${TRIMMED}  `);
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+    expect(await saveAndNext()).toBe(true);
+    expect(mockUpdateCard).toHaveBeenCalledTimes(1);
+    expect(mockUpdateCard).toHaveBeenCalledWith({ id: "c1", listingTitle: TRIMMED });
+    expect(screen.queryByLabelText("Card title for #USC118")).toBeNull();
+  });
+
+  it("writes what Save title writes (same call, same arguments)", async () => {
+    mount(cardOf("c1"));
+    edit();
+    type(TRIMMED);
+    fireEvent.click(screen.getByRole("button", { name: "Save title" }));
+    await waitFor(() => expect(mockUpdateCard).toHaveBeenCalledTimes(1));
+    const viaButton = mockUpdateCard.mock.calls[0][0];
+    cleanup();
+    mockUpdateCard.mockClear();
+    mount(cardOf("c1"));
+    edit();
+    type(TRIMMED);
+    await saveAndNext();
+    expect(mockUpdateCard.mock.calls).toEqual([[viaButton]]);
+  });
+
+  it("writes nothing for an editor opened and left alone, or put back to the stored words", async () => {
+    mount(cardOf("c1"));
+    edit();
+    expect(await saveAndNext()).toBe(true);
+    type(TRIMMED);
+    type(SHORT);
+    expect(await saveAndNext()).toBe(true);
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing when the editor is closed", async () => {
+    mount(cardOf("c1"));
+    expect(await saveAndNext()).toBe(true);
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+  });
+
+  it("a failed save returns false, keeps the typed text and says so on the tile", async () => {
+    mockUpdateCard.mockRejectedValueOnce(new Error("nope"));
+    mount(cardOf("c1"));
+    edit();
+    type(TRIMMED);
+    expect(await saveAndNext()).toBe(false);
+    expect(titleField().value).toBe(TRIMMED);
+    expect(screen.getByText("Didn't save, try again.")).toBeTruthy();
+    // Pressing again writes it.
+    expect(await saveAndNext()).toBe(true);
+    expect(mockUpdateCard).toHaveBeenCalledTimes(2);
+    expect(screen.queryByLabelText("Card title for #USC118")).toBeNull();
+  });
+
+  it("a title over 80 is never written (the walk is held for it)", async () => {
+    mount(cardOf("c1"));
+    edit();
+    type(LONG);
+    expect(live).toBe(1);
+    expect(await saveAndNext()).toBe(true);
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+  });
+
+  it("writes a put-back piece", async () => {
+    mount(cardOf("c1"));
+    edit();
+    fireEvent.click(screen.getByRole("button", { name: "Put back Seattle Mariners" }));
+    expect(await saveAndNext()).toBe(true);
+    expect(mockUpdateCard).toHaveBeenCalledWith({
+      id: "c1",
+      listingTitle: "2024 Topps Chrome Update Aaron Judge #USC118 RC Seattle Mariners Rookie",
+    });
+  });
+
+  it("waits for a Save title already in flight and does not write twice", async () => {
+    let finish!: () => void;
+    mockUpdateCard.mockImplementationOnce(() => new Promise<null>((resolve) => (finish = () => resolve(null))));
+    mount(cardOf("c1"));
+    edit();
+    type(TRIMMED);
+    fireEvent.click(screen.getByRole("button", { name: "Save title" }));
+    await screen.findByRole("button", { name: "Saving…" });
+    let result: boolean | undefined;
+    let settled = false;
+    const pending = walk.run().then((ok) => {
+      result = ok;
+      settled = true;
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(settled).toBe(false);
+    await act(async () => {
+      finish();
+      await pending;
+    });
+    expect(result).toBe(true);
+    expect(mockUpdateCard).toHaveBeenCalledTimes(1);
+  });
+
+  it("a Save title in flight that fails holds the walk, text kept", async () => {
+    let fail!: () => void;
+    mockUpdateCard.mockImplementationOnce(() => new Promise<null>((_, reject) => (fail = () => reject(new Error("no")))));
+    mount(cardOf("c1"));
+    edit();
+    type(TRIMMED);
+    fireEvent.click(screen.getByRole("button", { name: "Save title" }));
+    await screen.findByRole("button", { name: "Saving…" });
+    let result: boolean | undefined;
+    const pending = walk.run().then((ok) => (result = ok));
+    await act(async () => {
+      fail();
+      await pending;
+    });
+    expect(result).toBe(false);
+    expect(titleField().value).toBe(TRIMMED);
+    expect(mockUpdateCard).toHaveBeenCalledTimes(1);
+  });
+
+  it("never writes the live set-name preview, only the box", async () => {
+    mount(cardOf("c1"));
+    fireEvent.click(screen.getByRole("button", { name: "Shorten the set name for every card" }));
+    fireEvent.change(screen.getByLabelText("Set name in titles"), { target: { value: "TC" } });
+    expect(await saveAndNext()).toBe(true);
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+    expect(mockApplySetName).not.toHaveBeenCalled();
+  });
+
+  it("an answer after the save does not reach the next card (the tile is gone when the frame comes)", async () => {
+    const answered = vi.fn();
+    const row = cardOf("c1");
+    walk = createBeforeSaveRegistry();
+    const props: TidyTileProps = {
+      row,
+      context: undefined,
+      attention: none,
+      leafId: "leaf-1" as never,
+      sportId: undefined,
+      leafCards: [row],
+      setName: "Topps Chrome Update",
+    };
+    const view = render(
+      <BeforeSaveProvider value={walk.registry}>
+        <InlineStackProvider>
+          <AnsweredProvider value={answered}>
+            <TitleTile {...props} />
+          </AnsweredProvider>
+        </InlineStackProvider>
+      </BeforeSaveProvider>,
+    );
+    edit();
+    type(TRIMMED);
+    await act(async () => {
+      await walk.run();
+    });
+    // The walk moved on: Save & next's write is quiet, and nothing answers for it.
+    view.unmount();
+    await new Promise((r) => requestAnimationFrame(() => r(null)));
+    expect(answered).not.toHaveBeenCalled();
+  });
+
+  it("a Save title that finishes as the walk moves on does not answer for the next card", async () => {
+    const answered = vi.fn();
+    const row = cardOf("c1");
+    walk = createBeforeSaveRegistry();
+    const props: TidyTileProps = {
+      row,
+      context: undefined,
+      attention: none,
+      leafId: "leaf-1" as never,
+      sportId: undefined,
+      leafCards: [row],
+      setName: "Topps Chrome Update",
+    };
+    const tile = (
+      <BeforeSaveProvider value={walk.registry}>
+        <InlineStackProvider>
+          <AnsweredProvider value={answered}>
+            <TitleTile {...props} />
+          </AnsweredProvider>
+        </InlineStackProvider>
+      </BeforeSaveProvider>
+    );
+    // Frames are run by hand, so the unmount is certain to come first.
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => frames.push(cb));
+    const runFrames = () => frames.splice(0).forEach((cb) => cb(0));
+    try {
+      // Control: still on the card when the frame comes, focus lost to the page: it answers.
+      let view = render(tile);
+      edit();
+      type(TRIMMED);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save title" }));
+      });
+      frames.splice(0).forEach((cb) => cb(0));
+      expect(answered).toHaveBeenCalledTimes(1);
+      view.unmount();
+      frames.length = 0;
+      answered.mockClear();
+      // The card changed before the frame: nothing is said for the next one.
+      view = render(tile);
+      edit();
+      type(TRIMMED);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save title" }));
+      });
+      view.unmount();
+      runFrames();
+    } finally {
+      raf.mockRestore();
+    }
+    expect(answered).not.toHaveBeenCalled();
+  });
+
+  describe("a blank box holds the walk like an over-80 title", () => {
+    it("holds once, pink, writes nothing, and says nothing of fitting", async () => {
+      mount(cardOf("c1"));
+      edit();
+      expect(live).toBe(0);
+      type("");
+      expect(live).toBe(1);
+      expect(level()).toBe("fix");
+      expect(screen.queryByText("Fits now. Enter saves it.")).toBeNull();
+      expect(await saveAndNext()).toBe(true);
+      expect(mockUpdateCard).not.toHaveBeenCalled();
+    });
+
+    it("whitespace only holds too, and a line break is whitespace", () => {
+      mount(cardOf("c1"));
+      edit();
+      type("   ");
+      expect(live).toBe(1);
+      expect(level()).toBe("fix");
+      type(" \n ");
+      expect(live).toBe(1);
+    });
+
+    it("typing a valid title lets go, clearing again holds again", () => {
+      mount(cardOf("c1"));
+      edit();
+      type("");
+      expect(live).toBe(1);
+      type(TRIMMED);
+      expect(live).toBe(0);
+      expect(level()).toBe("plain");
+      type("");
+      expect(live).toBe(1);
+    });
+
+    it("Esc back to the saved title lets go", () => {
+      mount(cardOf("c1"));
+      edit();
+      type("");
+      expect(live).toBe(1);
+      fireEvent.keyDown(titleField(), { key: "Escape" });
+      expect(live).toBe(0);
+      expect(level()).toBe("plain");
+      expect(screen.getByText(SHORT)).toBeTruthy();
+    });
+
+    it("clearing an over-80 box never says it fits, and the hold is the same one", () => {
+      mount(cardOf("c1"));
+      edit();
+      type(LONG);
+      expect(live).toBe(1);
+      type("");
+      expect(live).toBe(1);
+      expect(screen.queryByText("Fits now. Enter saves it.")).toBeNull();
+      expect(screen.queryByText("Over the limit, so it opens ready to edit.")).toBeNull();
+    });
+
+    it("is counted once with a stored title over 80 (attention already holds it)", () => {
+      mount(cardOf("c1", { listingTitle: LONG }), attn({ level: "fix", kind: "titleOverLimit" }));
+      type("");
+      expect(level()).toBe("fix");
+      expect(live).toBe(0);
+    });
+
+    it("a blank stored title with the editor closed behaves as today", () => {
+      mount(cardOf("c1", { listingTitle: "" }));
+      expect(live).toBe(0);
+      expect(level()).toBe("plain");
+      expect(screen.getByText("No title yet")).toBeTruthy();
+    });
+
+    it("judges the box, not the set-name preview", () => {
+      mount(cardOf("c1"));
+      edit();
+      fireEvent.click(screen.getByRole("button", { name: "Shorten the set name for every card" }));
+      fireEvent.change(screen.getByLabelText("Set name in titles"), { target: { value: "" } });
+      expect(live).toBe(0);
+    });
   });
 });
