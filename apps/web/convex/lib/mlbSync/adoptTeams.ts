@@ -69,3 +69,47 @@ export function pickByTeams<C>(
   const fitting = eligible.filter(fits);
   return fitting.length === 1 ? fitting[0] : null;
 }
+
+/** What the NPB-world rule needs of a stint's team, read once by the caller. */
+export type NpbStintTeamFacts = {
+  /** The team is in the sport being synced. */
+  inSport: boolean;
+  /** The team's npb.jp code, when linked (`teams.externalIds.npbTeamCode`). */
+  npbTeamCode?: string;
+  /** The team's league id, when it has one. */
+  leagueId?: string;
+};
+
+/**
+ * NEO-827 (Q-S1) — NEO-701's rule with "MLB world" read as "NPB world": a team
+ * in the synced sport whose league is one of `worldLeagueIds`, the leagues of
+ * the teams the person's npb codes resolve to. It keys on data shape, never on
+ * a league name or level (NPB's level is shared with KBO and CPBL). A team that
+ * no longer exists (`null`) is not in it.
+ */
+export function isNpbWorldTeam(
+  t: NpbStintTeamFacts | null,
+  worldLeagueIds: ReadonlySet<string>,
+): boolean {
+  if (!t) return false;
+  if (!t.inSport) return false;
+  return t.leagueId !== undefined && worldLeagueIds.has(t.leagueId);
+}
+
+/**
+ * True when every NPB-world stint matches the person: the team's npb code is
+ * one of the codes npb.jp lists for him. A stint outside the NPB world, and a
+ * team row that no longer exists (`null`), are ignored. An NPB-world team with
+ * no code (never linked) cannot match, so it fails. No stints passes.
+ */
+export function npbStintsFitCareer(
+  teams: ReadonlyArray<NpbStintTeamFacts | null>,
+  career: ReadonlySet<string>,
+  worldLeagueIds: ReadonlySet<string>,
+): boolean {
+  for (const t of teams) {
+    if (t === null || !isNpbWorldTeam(t, worldLeagueIds)) continue;
+    if (t.npbTeamCode === undefined || !career.has(t.npbTeamCode)) return false;
+  }
+  return true;
+}

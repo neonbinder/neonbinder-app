@@ -20,18 +20,29 @@
 // same `?card=`, and a link that asks for more than there is never breaks the
 // page.
 //
-// Then the rest of the sharing: a wrong link name reads as not found; the
-// profile's shelf lists the binder and Up for Trade, and from there Back leaves
-// the binder in one step however many pages were turned and cards were opened;
-// the Want List (never switched public) reads as not found; Up for Trade, public
-// by default, lists the card. The collector keeps the binder sorted by checklist
+// Then the rest of the sharing: a wrong link name reads as not found. The
+// profile (NEO-829) has a Collection section holding the binder's tile ("<name>
+// 2 cards") and an Up for Trade section, and no For Sale or Want List section.
+// The tile opens the binder inline below its section (an h3 with its name,
+// `?open=binder.<link name>`, the tile expanded); PageDown on the tile turns
+// nothing, PageDown from a pocket does; a card on page 2 is picked up and put
+// down, and a refresh keeps the binder open on page 2 (axe-checked). Back closes
+// it in one step, with focus from its pocket back on its tile. Up for Trade
+// replaces the open binder with the trade binder (no heading of its own, the
+// graded pocket in it); pressed again it closes, off its own history entry. The
+// Want List (never switched public) reads as not found; Up for Trade, public by
+// default, is a binder holding the card. The collector keeps the binder sorted by checklist
 // with its empty slots shared: the visitor sees Need sleeves that are no buttons,
 // and the graded pocket still opens; the settings go back. Up for Trade switched
 // private, with the binder still public, reads as not found and leaves the
-// profile's shelf, and the Trade flag drops off the binder's pocket and top
+// profile's sections, and the Trade flag drops off the binder's pocket and top
 // loader while the card stays; switched back, the flag returns. The collector
-// picks Private and the visitor's link, card link included, reads as not found.
-// The Want List switched public opens. A second binder can't take the first
+// picks Private and the visitor's link, card link included, reads as not found;
+// on the profile its `?open=` reads as closed and is dropped, like a mistyped one.
+// The Want List (a third card wanted from the checklist) switched public opens,
+// and the profile gains a Want List section: its tile opens the list inline
+// (`?open=want-list`, expanded) showing the wanted card. Switched private again,
+// the open profile drops `?open=want-list` and the section. A second binder can't take the first
 // one's link name. Both shelves are put back as they were.
 //
 // Not covered here: the for-sale page. Boxes are made only in the demo until
@@ -45,7 +56,8 @@
 // seed's 2024 Topps Chrome Base, registered in SET-REGISTRY.md. Never writes the
 // set, its cards, players or teams. Self-cleaning: the copies are removed through
 // the UI, which detaches the photos for the hourly sweep (their R2 objects land
-// in the dev bucket, which expires them), and the binder is deleted. The username
+// in the dev bucket, which expires them), the want is taken back off the third
+// ordinary row, and the binder is deleted. The username
 // is `env.TEST_USERNAME`, fresh per test.
 //
 // The sorted step's empty slots fit: one checklist (at most MAX_NEED_CHECKLISTS)
@@ -110,6 +122,7 @@ test(
     const card = await shortNameOf(row);
     // Read before any write: a card with two lines drops out of the ordinary rows.
     const raw = await shortNameOf(ordinaryBaseRows(checklist).nth(1));
+    const wantCard = await shortNameOf(ordinaryBaseRows(checklist).nth(2));
     const drawer = page.getByRole("dialog", {
       name: new RegExp(`^2024 Topps Chrome #${escapeRegExp(card.number)} ${escapeRegExp(card.player)}`),
     });
@@ -128,6 +141,13 @@ test(
     await expect(drawer.getByRole("status").filter({ hasText: new RegExp(`^Added ${escapeRegExp(card.short)}`) })).toBeVisible();
     await drawer.getByRole("button", { name: "Close card detail" }).click();
     await expect(drawer).toBeHidden();
+
+    // --- A card on the Want List, so a public Want List has something to show (NEO-829) ---
+    const wantOff = checklist.getByRole("button", { name: `Want ${wantCard.short}`, exact: true, pressed: false });
+    const wantOn = checklist.getByRole("button", { name: `Want ${wantCard.short}`, exact: true, pressed: true });
+    await wantOff.click();
+    await expect(wantOn).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: `${wantCard.short} is on your Want List` })).toBeVisible();
 
     // --- Share: private at first; rename the link, pick Public --------------
     await tabs.getByRole("link", { name: "My Binders", exact: true }).click();
@@ -521,31 +541,107 @@ test(
     await expectNotFound(visitor);
     await expectAccessible(visitor, { label: "Public page not found" });
 
-    // The profile's shelf lists the public binder and Up for Trade.
+    // --- The profile: its sections, each tile opening its view inline (NEO-829) ---
+    // Collection holds the public binder and Up for Trade has its own section. There is
+    // no public box and the Want List is private, so For Sale and Want List are not drawn
+    // (paired with the two that are).
     await visitor.goto(`/u/${username}`);
-    const profileShelf = visitor.getByRole("region", { name: "Collection" });
-    const binderLink = profileShelf.getByRole("link", { name: new RegExp(`^${escapeRegExp(binderName)}`) });
-    await expect(binderLink).toBeVisible({ timeout: LAUNCH_GATE });
-    await expect(profileShelf.getByRole("link", { name: "Up for Trade" })).toBeVisible();
-    await expectAccessible(visitor, { label: "Public profile with its shelf" });
+    const collection = visitor.getByRole("region", { name: "Collection", exact: true });
+    const tradeSection = visitor.getByRole("region", { name: "Up for Trade", exact: true });
+    // A tile reads its title, then its note; aria-expanded says whether its view is open.
+    const binderTileName = `${binderName} 2 cards`;
+    const binderTile = collection.getByRole("button", { name: binderTileName, exact: true });
+    const binderTileIs = (expanded: boolean) => collection.getByRole("button", { name: binderTileName, exact: true, expanded });
+    const tradeTile = tradeSection.getByRole("button", { name: "Up for Trade", exact: true });
+    const tradeTileIs = (expanded: boolean) => tradeSection.getByRole("button", { name: "Up for Trade", exact: true, expanded });
+    // An open binder names itself in an h3 under the profile's h1. It comes in its own
+    // chunk, so this heading is the sign it has drawn.
+    const inlineBinder = collection.getByRole("heading", { level: 3, name: binderName, exact: true });
+    const openInUrl = (value: string) => new RegExp(`[?&]open=${escapeRegExp(value)}(&|$)`);
+    await expect(binderTileIs(false)).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(tradeTileIs(false)).toBeVisible();
+    await expect(visitor.getByRole("region", { name: "For Sale", exact: true })).toHaveCount(0);
+    await expect(visitor.getByRole("region", { name: "Want List", exact: true })).toHaveCount(0);
+    await expect(inlineBinder).toHaveCount(0);
+    await expectAccessible(visitor, { label: "Public profile with its sections" });
 
-    // Into the binder from the shelf: turning pages and opening a card leave no
-    // step behind, so one Back from the binder is back on the shelf.
-    await binderLink.click();
+    // The binder opens below its section, and the URL says so.
+    await binderTile.click();
+    await expect(inlineBinder).toBeVisible();
+    await expect(binderTileIs(true)).toBeVisible();
+    await expect(visitor).toHaveURL(openInUrl(`binder.${readable}`));
     await onFirstPage(visitor);
+    await expect(graded).toBeVisible();
+    await expect(
+      collection.getByText(
+        isMobile
+          ? "Tap a card to pop it out. Swipe to turn."
+          : "With focus in the binder, PageUp and PageDown turn the pages. Pick a card to pop it out.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    // Out on the profile PageDown is the page's own scroll key, not a page turn: pressed
+    // on the tile, the binder stays on page 1 (read once the card below has been and gone).
+    await binderTile.press("PageDown");
     await graded.click();
     await expect(dialog).toBeVisible();
+    await expect(visitor).toHaveURL(openInUrl(`binder.${readable}`));
     await visitor.keyboard.press("Escape");
     await putDown();
-    await next.click();
+    await expect(graded).toBeFocused();
+    await expect(pageTwo).toHaveCount(0);
+    await expect(visitor).not.toHaveURL(/[?&]page=/);
+    // With focus in the binder, PageDown turns it.
+    await visitor.keyboard.press("PageDown");
     await onSecondPage(visitor);
-    await previous.click();
-    await onFirstPage(visitor);
-    await next.click();
+
+    // A card from page 2, put down; a refresh brings the binder back open, on that page.
+    await rawCopy.click();
+    await expect(rawDialog(visitor)).toBeVisible();
+    await visitor.keyboard.press("Escape");
+    await expect(rawDialog(visitor)).toBeHidden();
+    await expect(rawCopy).toBeFocused();
+    await visitor.reload();
+    await expect(inlineBinder).toBeVisible();
     await onSecondPage(visitor);
+    await expect(binderTileIs(true)).toBeVisible();
+    await expect(visitor).toHaveURL(openInUrl(`binder.${readable}`));
+    await expectAccessible(visitor, { label: "Public profile, a binder open inline" });
+
+    // Back closes it in one step (the page turns and the cards opened left no step
+    // behind), and focus that was in the binder goes to its tile. Focus a pocket first:
+    // a card picked up and put down from the keyboard leaves focus on its pocket.
+    await rawCopy.click();
+    await expect(rawDialog(visitor)).toBeVisible();
+    await visitor.keyboard.press("Escape");
+    await expect(rawDialog(visitor)).toBeHidden();
+    await expect(rawCopy).toBeFocused();
     await visitor.goBack();
-    await expect(binderLink).toBeVisible();
-    await expect(visitor.getByRole("heading", { level: 1, name: binderName })).toHaveCount(0);
+    await expect(visitor).not.toHaveURL(/[?&](open|page|card)=/);
+    await expect(binderTileIs(false)).toBeFocused();
+    await expect(inlineBinder).toHaveCount(0);
+
+    // One open at a time: Up for Trade replaces the binder. It is drawn as a binder of its
+    // own, with no heading (its section's names it), holding the graded copy.
+    await binderTile.click();
+    await expect(inlineBinder).toBeVisible();
+    await tradeTile.click();
+    await expect(tradeTileIs(true)).toBeVisible();
+    await expect(visitor).toHaveURL(openInUrl("up-for-trade"));
+    await expect(tradeSection.getByRole("group", { name: "Page 1", exact: true })).toBeVisible();
+    await expect(graded).toBeVisible();
+    await expect(graded.getByText("PSA 10", { exact: true })).toBeVisible();
+    await expect(inlineBinder).toHaveCount(0);
+    await expect(binderTileIs(false)).toBeVisible();
+    await expect(visitor.getByRole("heading", { level: 3 })).toHaveCount(0);
+    // Pressed again it closes, stepping off the entry that opened it: one Back then leaves
+    // the profile for the page before it (the wrong link name).
+    await tradeTile.click();
+    await expect(graded).toHaveCount(0);
+    await expect(tradeTileIs(false)).toBeVisible();
+    await expect(visitor).not.toHaveURL(/[?&]open=/);
+    await visitor.goBack();
+    await expectNotFound(visitor);
 
     // The Want List was never switched public.
     await visitor.goto(`/u/${username}/want-list`);
@@ -554,7 +650,9 @@ test(
     // Up for Trade is public by default.
     await visitor.goto(`/u/${username}/up-for-trade`);
     await expect(visitor.getByRole("heading", { level: 1, name: "Up for Trade" })).toBeVisible();
-    await expect(visitor.getByText("PSA 10")).toBeVisible();
+    // NEO-829: drawn as a binder, the graded copy in its pocket.
+    await expect(graded).toBeVisible();
+    await expect(graded.getByText("PSA 10", { exact: true })).toBeVisible();
     await expectAccessible(visitor, { label: "Public Up for Trade page" });
 
     // --- Sorted by checklist, its empty slots shared: Need sleeves ------------
@@ -626,9 +724,11 @@ test(
     await expect(tradeVisibility.getByRole("radio", { name: /^Private/ })).toBeChecked();
     await visitor.goto(`/u/${username}/up-for-trade`);
     await expectNotFound(visitor);
+    // The profile drops its Up for Trade section (paired with the binder's tile).
     await visitor.goto(`/u/${username}`);
-    await expect(binderLink).toBeVisible();
-    await expect(visitor.getByRole("link", { name: "Up for Trade" })).toHaveCount(0);
+    await expect(binderTile).toBeVisible();
+    await expect(tradeSection).toHaveCount(0);
+    await expect(visitor.getByRole("button", { name: "Up for Trade" })).toHaveCount(0);
 
     // The binder says nothing of a private shelf: no flag in the pocket's name, on
     // its sleeve or in the top loader, and the card and its grade still show.
@@ -674,6 +774,15 @@ test(
     await visitor.goto(`${link.pathname}?card=${rawKey}`);
     await expectNotFound(visitor);
     await expect(visitor.getByRole("dialog")).toHaveCount(0);
+    // On the profile, the private binder's `open` reads as closed, just like a mistyped
+    // one, and the URL stops asking for it (paired with Up for Trade, still public).
+    for (const asked of [`binder.${readable}`, `binder.nope${token}`]) {
+      await visitor.goto(`/u/${username}?open=${asked}`);
+      await expect(tradeTileIs(false)).toBeVisible();
+      await expect(collection).toHaveCount(0);
+      await expect(visitor.getByRole("heading", { level: 3 })).toHaveCount(0);
+      await expect(visitor).not.toHaveURL(/[?&]open=/);
+    }
     await page.getByRole("button", { name: "Done", exact: true }).click();
 
     // --- The Want List switched public, then private again ------------------
@@ -685,8 +794,30 @@ test(
     await expect(wantVisibility.getByRole("radio", { name: /^Public/ })).toBeChecked();
     await visitor.goto(`/u/${username}/want-list`);
     await expect(visitor.getByRole("heading", { level: 1, name: "Want List" })).toBeVisible();
+    // The profile gains a Want List section (NEO-829): its tile opens the list inline, the wanted card in it.
+    await visitor.goto(`/u/${username}`);
+    const wantSection = visitor.getByRole("region", { name: "Want List", exact: true });
+    const wantTileIs = (expanded: boolean) => wantSection.getByRole("button", { name: "Want List", exact: true, expanded });
+    const wantedTile = wantSection
+      .getByRole("listitem")
+      .filter({ hasText: new RegExp(`#${escapeRegExp(wantCard.number)} ${escapeRegExp(wantCard.player)}`) });
+    await expect(wantTileIs(false)).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(wantedTile).toHaveCount(0);
+    await wantTileIs(false).click();
+    await expect(wantTileIs(true)).toBeVisible();
+    await expect(visitor).toHaveURL(openInUrl("want-list"));
+    await expect(wantedTile).toBeVisible();
+    await expect(wantSection.getByText("1 card", { exact: true })).toBeVisible();
+    await expect(wantSection.getByText("Nothing on the Want List right now.")).toHaveCount(0);
+    await expectAccessible(visitor, { label: "Public profile, the Want List open inline" });
     await wantVisibility.getByRole("radio", { name: /^Private/ }).check();
     await expect(wantVisibility.getByRole("radio", { name: /^Private/ })).toBeChecked();
+    // Private again: the open profile follows. The URL first (the view draws from it), then the section
+    // is gone, beside Up for Trade (still public).
+    await expect(visitor).not.toHaveURL(/[?&]open=/);
+    await expect(tradeTileIs(false)).toBeVisible();
+    await expect(wantSection).toHaveCount(0);
+    await expect(wantedTile).toHaveCount(0);
     await page.getByRole("button", { name: "Done", exact: true }).click();
     await visitorContext.close();
 
@@ -728,6 +859,8 @@ test(
     await page.goto("/collection?tab=checklists");
     await drillToCollectorBase(page);
     await checklist.getByRole("combobox", { name: "Binder" }).selectOption({ label: "All" });
+    await wantOn.click();
+    await expect(wantOff).toBeVisible();
     for (const c of [card, raw]) {
       const copyDrawer = page.getByRole("dialog", {
         name: new RegExp(`^2024 Topps Chrome #${escapeRegExp(c.number)} ${escapeRegExp(c.player)}`),

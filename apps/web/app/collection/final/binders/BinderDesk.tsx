@@ -36,6 +36,8 @@ interface DeskBase {
 /** A visitor's binder: look, turn the pages, pick a card up. */
 interface VisitorDesk extends DeskBase {
   readOnly: true;
+  /** Tag a box copy's pocket "For sale" (a visitor's Up for Trade binder). */
+  saleTags?: boolean;
   onOpenCopies: (copies: Copy[]) => void;
 }
 
@@ -59,19 +61,21 @@ type BinderDeskProps = VisitorDesk | OwnerDesk;
 /**
  * PageUp / PageDown turn the pages while `active`, unless focus is in a field
  * or somewhere else entirely (a drawer, a dialog): the key counts only from
- * the page's body or inside `root`.
+ * the page's body or inside `root`. `fromBody: false` (a binder sharing a page
+ * with other things, where those keys scroll it) counts only inside `root`.
  */
 export function usePageTurnKeys(
   active: boolean,
   root: RefObject<HTMLElement | null>,
   onTurn: (delta: -1 | 1) => void,
+  fromBody = true,
 ) {
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (isEditableTarget(e.target)) return;
       const t = e.target as Node | null;
-      if (t !== document.body && !(t && root.current?.contains(t))) return;
+      if ((!fromBody || t !== document.body) && !(t && root.current?.contains(t))) return;
       const delta = e.key === "PageDown" ? 1 : e.key === "PageUp" ? -1 : 0;
       if (!delta) return;
       e.preventDefault();
@@ -277,7 +281,14 @@ function Page(props: BinderDeskProps & { page: PageModel; number: number }) {
       )}
       {page.pockets.map((pocket, i) =>
         props.readOnly ? (
-          <ReadOnlyPocket key={i} pocket={pocket} index={i} pageNumber={number} onOpen={props.onOpenCopies} />
+          <ReadOnlyPocket
+            key={i}
+            pocket={pocket}
+            index={i}
+            pageNumber={number}
+            saleTag={props.saleTags}
+            onOpen={props.onOpenCopies}
+          />
         ) : (
           <Pocket
             key={i}

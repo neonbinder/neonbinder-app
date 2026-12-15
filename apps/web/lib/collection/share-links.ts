@@ -102,3 +102,43 @@ export function boxHref(username: string, slug: string): string {
 export function shelfHref(username: string, shelf: ShelfPath): string {
   return `/u/${username}/${shelf}`;
 }
+
+/**
+ * NEO-829 — what is open inline on a collector's profile (`/u/<name>?open=<value>`):
+ * a public binder or box by its link name, Up for Trade, or the Want List. One
+ * value, so one item is open at a time by construction. `.` joins the kind to
+ * the link name; a link name never holds one, so the value stays readable.
+ */
+export type ProfileOpen =
+  | { kind: "binder"; slug: string }
+  | { kind: "box"; slug: string }
+  | { kind: "up-for-trade" }
+  | { kind: "want-list" };
+
+/** The `open` search param's name on the profile. */
+export const PROFILE_OPEN_PARAM = "open";
+
+/**
+ * The search params an open public binder or box keeps next to `open`: the card popped out into its top loader, a big
+ * box's card catalog id, and the binder page. The profile removes them when it closes or switches what is open.
+ */
+export const CARD_PARAM = "card";
+export const OF_PARAM = "of";
+export const PAGE_PARAM = "page";
+
+/** The `open` value for `open`. */
+export function profileOpenValue(open: ProfileOpen): string {
+  return open.kind === "binder" || open.kind === "box" ? `${open.kind}.${open.slug}` : open.kind;
+}
+
+/** What an `open` value names, or null when it names nothing well-formed. */
+export function parseProfileOpen(value: string | null | undefined): ProfileOpen | null {
+  if (!value) return null;
+  if (value === "up-for-trade" || value === "want-list") return { kind: value };
+  const dot = value.indexOf(".");
+  if (dot < 0) return null;
+  const kind = value.slice(0, dot);
+  const slug = value.slice(dot + 1);
+  if ((kind !== "binder" && kind !== "box") || !isSlug(slug)) return null;
+  return { kind, slug };
+}

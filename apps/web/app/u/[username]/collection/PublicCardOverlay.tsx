@@ -55,7 +55,7 @@ function useLockedPage() {
  * NEO-444 — a card lifted out of a public binder: it pops out of its sleeve
  * into a top loader over the dimmed binder, its title directly below. What a
  * pocket has no room to say sits under the title, quieter: grade or
- * condition, how many, Trade, the catalog's Notes, the back.
+ * condition, how many, Trade, Also for sale, the catalog's Notes, the back.
  * Never the copy's own notes: this page never receives them.
  *
  * Opens from the URL (`PublicBinderPage`). Escape, the close button and the
@@ -141,7 +141,7 @@ export default function PublicCardOverlay({
           {label}
         </h2>
         <div role="group" aria-label="About this card" className="nb-toploader-details text-sm text-ink-2">
-          {(shape || several || copy.upForTrade) && (
+          {(shape || several || copy.upForTrade || copy.forSale) && (
             <p className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
               {shape && <span>{shape}</span>}
               {several && (
@@ -152,6 +152,9 @@ export default function PublicCardOverlay({
               )}
               {copy.upForTrade && (
                 <span className="rounded bg-raised px-1.5 py-0.5 text-xs font-semibold text-neon-blue-text">Trade</span>
+              )}
+              {copy.forSale && (
+                <span className="rounded bg-raised px-1.5 py-0.5 text-xs font-semibold text-neon-green-text">Also for sale</span>
               )}
             </p>
           )}
