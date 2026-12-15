@@ -79,15 +79,41 @@ test("Sale page — running total accumulates", { tag: ["@smoke", "@sale"] }, as
     await expect(stack.row(`Extra $${dollars}`)).toBeVisible();
   }
   await expect(stack.total).toHaveText("Total$153");
-  const lastRemove = sale.getByRole("button", { name: "Remove Extra $19", exact: true });
-  await lastRemove.focus();
-  await expect(lastRemove).toBeInViewport({ ratio: 1 });
+  const newestRemove = sale.getByRole("button", { name: "Remove Extra $19", exact: true });
+  await newestRemove.focus();
+  await expect(newestRemove).toBeInViewport({ ratio: 1 });
   await expect(stack.total).toBeInViewport({ ratio: 1 });
   await expect(stack.pay("$153")).toBeInViewport({ ratio: 1 });
-  const [lastRow, dock] = await Promise.all([stack.row("Extra $19").boundingBox(), stack.dock.boundingBox()]);
-  expect(lastRow!.y + lastRow!.height, "the dock never covers the row the keyboard is on").toBeLessThanOrEqual(dock!.y + 1);
-  // The first row is out of view above: the stack is longer than the screen, so the dock is sticking.
+  const [newestRow, dock] = await Promise.all([stack.row("Extra $19").boundingBox(), stack.dock.boundingBox()]);
+  expect(newestRow!.y + newestRow!.height, "the dock never covers the row the keyboard is on").toBeLessThanOrEqual(dock!.y + 1);
+  // The newest row leads the stack, so the first scan (Extra $5) is out of view below it: the stack is
+  // longer than the screen, so the dock is sticking.
   await expect(stack.row("Extra $5")).not.toBeInViewport();
+
+  // At the foot of the page the dock still sits below the last row (the first scan, Extra $5). Scrolled
+  // by End, not by focus: Chromium centres a focused element, which kept a dock that overlaps the page's
+  // end out of sight.
+  await sale.keyboard.press("End");
+  await expect(sale.getByRole("link", { name: "NeonBinder", exact: true })).toBeInViewport();
+  await expect(stack.row("Extra $19")).not.toBeInViewport();
+  // End animates the scroll: read the two boxes once three reads 100 ms apart agree (R10: no sleep).
+  let footing = { row: 0, dockTop: 0 };
+  let seen = "";
+  let agreeing = 0;
+  await expect
+    .poll(
+      async () => {
+        const [row, box] = await Promise.all([stack.row("Extra $5").boundingBox(), stack.dock.boundingBox()]);
+        const read = row && box ? `${row.y + row.height}/${box.y}` : "";
+        agreeing = read !== "" && read === seen ? agreeing + 1 : 0;
+        seen = read;
+        if (row && box) footing = { row: row.y + row.height, dockTop: box.y };
+        return agreeing;
+      },
+      { intervals: [100] },
+    )
+    .toBeGreaterThanOrEqual(2);
+  expect(footing.row, "at the foot of the page the dock never covers the last row").toBeLessThanOrEqual(footing.dockTop + 1);
 
   await buyer.close();
 });
