@@ -40,7 +40,17 @@ function lockWith(gate: ListingGateView | undefined, input: Partial<Parameters<t
     .result.current;
 }
 
-const HELD: ListingGateView = { syncing: true, applies: true, commonPriceCents: null, variantHasCards: true };
+const HELD: ListingGateView = {
+  syncing: true,
+  applies: true,
+  commonPriceRequired: true,
+  commonPriceCents: null,
+  variantHasCards: true,
+};
+/** A box of the collector's own that does not list (or a collector who syncs nowhere): the price is still needed (NEO-844). */
+const BOX_NO_LISTING: ListingGateView = { ...HELD, syncing: false, applies: false };
+/** A binder: nothing is needed. */
+const BINDER: ListingGateView = { syncing: true, applies: false, commonPriceRequired: false, commonPriceCents: null, variantHasCards: true };
 
 // The tab's report reads the collector's open reports from Convex; a test draws it with none.
 vi.mock("@/app/dashboard/real/useCrewDesk", async (importOriginal) => ({
@@ -55,22 +65,41 @@ describe("useListingLock", () => {
     expect(lockWith(HELD)).toMatchObject({ locked: true, needsPrice: true, needsCondition: false, syncing: true });
   });
 
-  it("a price of the copy's own, even $0, or a common price lifts it", () => {
-    expect(lockWith(HELD, { ownPriceCents: 0 }).locked).toBe(false);
-    expect(lockWith({ ...HELD, commonPriceCents: 25, variantHasCards: true }).locked).toBe(false);
+  it("NEO-844: a price of the copy's own, even $0, does not lift it; the common price does, $0 included", () => {
+    expect(lockWith(HELD, { ownPriceCents: 0 })).toMatchObject({ locked: true, needsPrice: true });
+    expect(lockWith(HELD, { ownPriceCents: 500 })).toMatchObject({ locked: true, needsPrice: true });
+    expect(lockWith({ ...HELD, commonPriceCents: 25 }).locked).toBe(false);
+    expect(lockWith({ ...HELD, commonPriceCents: 0 }).locked).toBe(false);
   });
 
-  it("a missing condition holds it too; a graded copy is never held", () => {
+  it("NEO-844: a box that does not list, or a collector who syncs nowhere, is held for the price alone", () => {
+    expect(lockWith(BOX_NO_LISTING, { condition: undefined })).toMatchObject({
+      locked: true,
+      needsPrice: true,
+      needsCondition: false,
+      syncing: false,
+    });
+    expect(lockWith({ ...BOX_NO_LISTING, commonPriceCents: 25 }, { condition: undefined }).locked).toBe(false);
+    // A slab needs the price too.
+    expect(lockWith(BOX_NO_LISTING, { graded: true })).toMatchObject({ locked: true, needsPrice: true });
+  });
+
+  it("NEO-844: a binder is never held", () => {
+    expect(lockWith(BINDER, { condition: undefined, ownPriceCents: undefined }).locked).toBe(false);
+  });
+
+  it("a missing condition holds it too; a graded copy is held for the price only", () => {
     expect(lockWith({ ...HELD, commonPriceCents: 25, variantHasCards: true }, { condition: undefined })).toMatchObject({
       locked: true,
       needsCondition: true,
     });
-    expect(lockWith(HELD, { graded: true, condition: undefined }).locked).toBe(false);
+    expect(lockWith(HELD, { graded: true, condition: undefined })).toMatchObject({ locked: true, needsPrice: true, needsCondition: false });
+    expect(lockWith({ ...HELD, commonPriceCents: 25 }, { graded: true, condition: undefined }).locked).toBe(false);
   });
 
   it("nothing is held while the gate loads, where it does not apply, or in a store with no listing", () => {
     expect(lockWith(undefined)).toMatchObject({ locked: false, syncing: false });
-    expect(lockWith({ syncing: true, applies: false, commonPriceCents: null, variantHasCards: true }).locked).toBe(false);
+    expect(lockWith(BINDER).locked).toBe(false);
     const bare = renderHook(() => useListingLock({ homeId: "box1", variantId: "v1", condition: "Excellent" }), {
       wrapper: ({ children }: { children: ReactNode }) => (
         <CollectionStoreContext.Provider
@@ -156,7 +185,7 @@ describe("useIntakeRunLock (NEO-452)", () => {
   });
 
   it("a set with no cards is never ready and asks for nothing else, whatever the price or condition", () => {
-    for (const gate of [HELD, { ...HELD, commonPriceCents: 25, variantHasCards: true }, { syncing: true, applies: false, commonPriceCents: null, variantHasCards: true }]) {
+    for (const gate of [HELD, { ...HELD, commonPriceCents: 25, variantHasCards: true }, BINDER]) {
       expect(intakeLock({ ...gate, variantHasCards: false }, { condition: undefined })).toEqual({
         ready: false,
         needsSet: false,
@@ -193,23 +222,31 @@ describe("useIntakeRunLock (NEO-452)", () => {
     });
   });
 
-  it("a price of its own (even $0) or the set's common price makes it ready", () => {
-    expect(intakeLock(HELD, { ownPriceCents: 0 })).toMatchObject({ ready: true, locked: false });
+  it("NEO-844: a price of its own (even $0) does not make it ready; the set's common price does", () => {
+    expect(intakeLock(HELD, { ownPriceCents: 0 })).toMatchObject({ ready: false, needsPrice: true, locked: true });
     expect(intakeLock({ ...HELD, commonPriceCents: 25, variantHasCards: true })).toMatchObject({ ready: true, locked: false });
+    expect(intakeLock({ ...HELD, commonPriceCents: 0 })).toMatchObject({ ready: true, locked: false });
   });
 
-  it("a missing condition locks it; a graded run needs neither", () => {
+  it("NEO-844: a box that does not list is held for the set's price too, whether or not the collector syncs", () => {
+    expect(intakeLock(BOX_NO_LISTING)).toMatchObject({ ready: false, needsPrice: true, locked: true, syncing: false });
+    expect(intakeLock({ ...BOX_NO_LISTING, syncing: true })).toMatchObject({ ready: false, needsPrice: true, locked: true });
+    expect(intakeLock({ ...BOX_NO_LISTING, commonPriceCents: 25 })).toMatchObject({ ready: true, locked: false });
+  });
+
+  it("a missing condition locks it; a graded run needs no condition, but still the price", () => {
     expect(intakeLock({ ...HELD, commonPriceCents: 25, variantHasCards: true }, { condition: undefined })).toMatchObject({
       ready: false,
       needsCondition: true,
       locked: true,
     });
-    expect(intakeLock(HELD, { graded: true, condition: undefined })).toMatchObject({ ready: true, locked: false });
+    expect(intakeLock(HELD, { graded: true, condition: undefined })).toMatchObject({ ready: false, needsPrice: true, needsCondition: false, locked: true });
+    expect(intakeLock({ ...HELD, commonPriceCents: 25 }, { graded: true, condition: undefined })).toMatchObject({ ready: true, locked: false });
   });
 
-  it("a box that does not list, or a collector who does not sync, is ready with a set", () => {
-    expect(intakeLock({ syncing: true, applies: false, commonPriceCents: null, variantHasCards: true })).toMatchObject({ ready: true, locked: false, loaded: true });
-    expect(intakeLock({ syncing: false, applies: false, commonPriceCents: null, variantHasCards: true })).toMatchObject({ ready: true, syncing: false });
+  it("a binder is ready with a set, whether or not the collector syncs", () => {
+    expect(intakeLock(BINDER)).toMatchObject({ ready: true, locked: false, loaded: true });
+    expect(intakeLock({ ...BINDER, syncing: false })).toMatchObject({ ready: true, syncing: false });
   });
 });
 

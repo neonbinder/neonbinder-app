@@ -61,6 +61,7 @@ import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { priceEveryVariant } from "../lib/testing/common-prices";
 import { syncPlayerAliases } from "./players";
 import { addPlayer, addTeam, printCard, seedTidyWorld } from "../lib/testing/tidy-world";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
@@ -1145,12 +1146,12 @@ describe("NEO-370 — listing reads ship no lease, SKU, order id or marketplace 
       platform: "bsc",
     });
     const sales = await me.query(api.listingSync.listSales, { paginationOpts: { numItems: 5, cursor: null } });
-    // The listing gate (NEO-370): three plain answers, never the state row it reads.
+    // The listing gate (NEO-370, NEO-844): plain answers, never the state row it reads.
     const boxId = await t.run((ctx) =>
       ctx.db.insert("collectionContainers", { ownerId: OWNER.subject, kind: "box", name: "Box", lastUpdated: 0 }),
     );
     const gate = await me.query(api.listingGate.forHome, { homeId: boxId, variantId: sportId });
-    expect(Object.keys(gate).sort()).toEqual(["applies", "commonPriceCents", "syncing", "variantHasCards"]);
+    expect(Object.keys(gate).sort()).toEqual(["applies", "commonPriceCents", "commonPriceRequired", "syncing", "variantHasCards"]);
     expect(status.platforms[0].sets).toHaveLength(1);
     expect(status.platforms[0].queued.cards).toHaveLength(1);
     expect(status.platforms[0].running).not.toBeNull();
@@ -3629,6 +3630,7 @@ describe("NEO-815 — startBoxSort and ensureBoxSections({ rebuild }) touch noth
   async function world() {
     const t = convexTest(schema, modules);
     const fx = await seedCollectionCatalog(t);
+    await priceEveryVariant(t, ME.subject); // NEO-844: a box takes a card only with its common price
     const me = t.withIdentity(ME);
     await me.mutation(api.collectionContainers.ensureSystem, {});
     await me.mutation(api.publicProfile.upsertPublicProfile, { username: "ace815" });

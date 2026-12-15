@@ -8,6 +8,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { priceEveryVariant } from "../lib/testing/common-prices";
 import { cancelScheduled, drainScheduled } from "../lib/testing/drain-scheduled";
 
 const modules = (import.meta as unknown as {
@@ -98,7 +99,8 @@ describe("common prices", () => {
 
 describe("a copy's own minimum price", () => {
   test("is stored, read back, edited and cleared with the copy's other details", async () => {
-    const { fx, me } = await setup();
+    const { t, fx, me } = await setup();
+    await priceEveryVariant(t, ME.subject); // NEO-844: a box takes a card only with its common price
     const { containerId: box } = await me.mutation(api.collectionContainers.create, { kind: "box", name: "Show box" });
     const { copyId } = await me.mutation(api.collection.addLineItem, {
       cardId: fx.gooden1,
@@ -119,6 +121,7 @@ describe("a copy's own minimum price", () => {
 
   test("is part of the line: a quick count never touches a line with its own floor", async () => {
     const { t, fx, me } = await setup();
+    await priceEveryVariant(t, ME.subject); // NEO-844: a box takes a card only with its common price
     const { containerId: box } = await me.mutation(api.collectionContainers.create, { kind: "box", name: "Show box" });
     await me.mutation(api.collection.addLineItem, {
       cardId: fx.gooden1,

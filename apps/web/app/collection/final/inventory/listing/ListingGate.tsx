@@ -34,9 +34,11 @@ const OPEN: ListingLock = { locked: false, syncing: false, ready: true, needsPri
 
 /**
  * Whether adds of a copy like this into `homeId` are held, by the server's
- * rule (`lib/listingReadiness`): the copy's own price, else the common price
- * for `variantId`, and its condition. Nothing is held while the gate loads
- * (the server still refuses an add that would not list).
+ * rule (`lib/listingReadiness`): the collector's common price for `variantId`
+ * when the home is one of their boxes (NEO-844: a price of the copy's own does
+ * not clear it, so `ownPriceCents` is ignored there), and a condition when
+ * they sync and the box lists. Nothing is held while the gate loads (the
+ * server still refuses an add that would not list).
  */
 export function useListingLock(input: {
   homeId: ContainerId | null;
@@ -49,6 +51,7 @@ export function useListingLock(input: {
   if (!gate) return OPEN;
   const readiness = listingReadiness({
     applies: gate.applies,
+    commonPriceRequired: gate.commonPriceRequired,
     graded: input.graded,
     condition: input.condition,
     ownPriceCents: input.ownPriceCents,
@@ -112,6 +115,7 @@ export function useIntakeRunLock(input: {
   }
   const readiness = intakeRunReadiness({
     applies: gate.applies,
+    commonPriceRequired: gate.commonPriceRequired,
     graded: input.graded,
     condition: input.condition,
     ownPriceCents: input.ownPriceCents,

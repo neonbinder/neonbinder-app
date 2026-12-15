@@ -89,6 +89,9 @@ async function setup() {
   const sys = await me.mutation(api.collectionContainers.ensureSystem, {});
   const box = (await me.mutation(api.collectionContainers.create, { kind: "box", name: "Show box" })).containerId;
   const binder = (await me.mutation(api.collectionContainers.create, { kind: "binder", name: "PC" })).containerId;
+  // NEO-844: a card goes into any box only with its common price, syncing or not.
+  await priceEveryVariant(t, ME.subject);
+  await priceEveryVariant(t, THEM.subject);
   return { t, fx, me, them, sys, box, binder };
 }
 type S = Awaited<ReturnType<typeof setup>>;

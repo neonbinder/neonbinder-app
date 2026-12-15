@@ -745,7 +745,13 @@ export function useCardListedOn(cardId: CardId | null): CardListedOnView | undef
 }
 
 /** A store that lists nowhere (the demo, a test's): never syncing, never gated. */
-export const NO_LISTING_GATE: ListingGateView = { syncing: false, applies: false, commonPriceCents: null, variantHasCards: true };
+export const NO_LISTING_GATE: ListingGateView = {
+  syncing: false,
+  applies: false,
+  commonPriceRequired: false,
+  commonPriceCents: null,
+  variantHasCards: true,
+};
 const noGate = (): ListingGateView => NO_LISTING_GATE;
 
 /**

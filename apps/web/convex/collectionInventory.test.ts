@@ -15,6 +15,7 @@ import schema from "./schema";
 import { MAX_COPY_QUANTITY, MAX_LINES_PER_CARD } from "./collection";
 import { MAX_INVENTORY_CARD_IDS, MAX_INVENTORY_LINES } from "./collectionInventory";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { priceEveryVariant } from "../lib/testing/common-prices";
 import { expectCountsExact, tallyTruth } from "../lib/testing/collection-counts";
 import type { Id } from "./_generated/dataModel";
 
@@ -38,6 +39,8 @@ const THEM = { subject: "collector_them_002" };
 async function setup() {
   const t = convexTest(schema, modules);
   const fx = await seedCollectionCatalog(t);
+  await priceEveryVariant(t, ME.subject); // NEO-844: a box takes a card only with its common price
+  await priceEveryVariant(t, THEM.subject);
   const me = t.withIdentity(ME);
   const them = t.withIdentity(THEM);
   const sys = await me.mutation(api.collectionContainers.ensureSystem, {});

@@ -68,6 +68,57 @@ describe("listingReadiness", () => {
   });
 });
 
+describe("listingReadiness: a catalog card going into a box needs the common price (NEO-844)", () => {
+  const box = { applies: false, commonPriceRequired: true, condition: undefined, commonPriceCents: null } as const;
+
+  test("with no common price it needs a price, whether or not the owner syncs", () => {
+    expect(listingReadiness(box)).toEqual({ ready: false, needsPrice: true, needsCondition: false });
+    expect(listingReadiness({ ...box, applies: true, condition: "Excellent" })).toEqual({
+      ready: false,
+      needsPrice: true,
+      needsCondition: false,
+    });
+  });
+
+  test("a price of the copy's own does not stand in, zero included", () => {
+    for (const ownPriceCents of [0, 10, 500]) {
+      expect(listingReadiness({ ...box, ownPriceCents }).needsPrice).toBe(true);
+    }
+  });
+
+  test("the common price is the price, and zero counts", () => {
+    expect(listingReadiness({ ...box, commonPriceCents: 25 }).ready).toBe(true);
+    expect(listingReadiness({ ...box, commonPriceCents: 0 }).ready).toBe(true);
+  });
+
+  test("a graded copy needs the price too, but never a condition", () => {
+    expect(listingReadiness({ ...box, applies: true, graded: true })).toEqual({
+      ready: false,
+      needsPrice: true,
+      needsCondition: false,
+    });
+    expect(listingReadiness({ ...box, applies: true, graded: true, commonPriceCents: 1 }).ready).toBe(true);
+  });
+
+  test("the condition still waits on the listing rule: only when it applies, only for a raw copy", () => {
+    expect(listingReadiness({ ...box, commonPriceCents: 25 }).ready).toBe(true);
+    expect(listingReadiness({ ...box, applies: true, commonPriceCents: 25 })).toEqual({
+      ready: false,
+      needsPrice: false,
+      needsCondition: true,
+    });
+    expect(listingReadiness({ ...box, applies: true })).toEqual({ ready: false, needsPrice: true, needsCondition: true });
+  });
+
+  test("not required (a binder, a move between boxes): the older rule, the copy's own price counts", () => {
+    expect(listingReadiness({ ...box, commonPriceRequired: false, applies: false }).ready).toBe(true);
+    expect(
+      listingReadiness({ applies: true, commonPriceRequired: false, condition: "Excellent", ownPriceCents: 10, commonPriceCents: null })
+        .ready,
+    ).toBe(true);
+  });
+});
+
 describe("the drain reads the same rule", () => {
   const copy = (extra: Partial<ListingCopy>): ListingCopy => ({
     copyId: idOf(10003, 1) as Id<"collectionCopies">,
@@ -150,5 +201,14 @@ describe("intakeRunReadiness (NEO-452)", () => {
 
   test("a zero price of its own is a price", () => {
     expect(intakeRunReadiness({ ...base, ownPriceCents: 0 })).toMatchObject({ ready: true, needsPrice: false });
+  });
+
+  test("NEO-844: into a box the common price is needed, syncing or not, and the run's own price does not stand in", () => {
+    const box = { ...base, applies: false, commonPriceRequired: true } as const;
+    expect(intakeRunReadiness(box)).toEqual({ ready: false, needsSet: false, needsPrice: true, needsCondition: false });
+    expect(intakeRunReadiness({ ...box, ownPriceCents: 150 })).toMatchObject({ ready: false, needsPrice: true });
+    expect(intakeRunReadiness({ ...box, commonPriceCents: 0 })).toMatchObject({ ready: true, needsPrice: false });
+    // No set yet: still the set first, never a price.
+    expect(intakeRunReadiness({ ...box, hasVariant: false })).toMatchObject({ needsSet: true, needsPrice: false });
   });
 });

@@ -1528,10 +1528,11 @@ async function moveCounts(
  * its adds. `ownerId` must be the signed-in caller (or a row they own), never
  * a value taken from a client's arguments.
  *
- * NEO-370: an add into a listed box by a collector set up for syncing needs
- * a price and a condition (`listingGate.ts`), or it is refused before
- * anything is written. A caller adding many cards passes one `gate`, so the
- * owner's listing state and each common price are read once.
+ * NEO-844: an add into a box needs the collector's common price for the
+ * card's variant, and, when the collector syncs and the box lists, a condition
+ * (`listingGate.ts`), or it is refused before anything is written. A caller
+ * adding many cards passes one `gate`, so the owner's listing state and each
+ * common price are read once.
  *
  * `keepsOwnLine` starts a new line even when an identical one is there, and in
  * a binder takes the first open pocket rather than that line's. An add whose
@@ -1770,22 +1771,22 @@ export async function moveCopyCore(
       source?.kind !== "box" &&
       home.kind === "box" &&
       row.minPriceCents !== undefined);
-  // NEO-370: cards moving INTO a listed box from a home that does not list
-  // (a binder, an in-person box) are an add there, held by the listing gate
-  // as `addOne` is, with the price the move gives them. A move between
-  // listed homes changes nothing it reads.
+  // NEO-370 / NEO-844: cards moving INTO a box are an add there, held by the
+  // gate as `addOne` is: from a binder they need the owner's common price for
+  // the card's variant (the price the move gives them does not stand in), and
+  // a condition when the box lists. A move from one box to another keeps the
+  // NEO-370 rule exactly (`from`): nothing is held between listed boxes.
   if (toHomeId !== row.homeId) {
-    if (!source || !listsOnMarketplaces(source)) {
-      const own = ctx.db.normalizeId("privateCards", row.cardId) !== null;
-      await new ListingGate(ctx, ownerId).require(
-        home,
-        gatedCopy(own ? {} : { variantId: row.variantId }, {
-          grading: row.grading,
-          condition: row.condition,
-          ...(ownPrice !== undefined ? { minPriceCents: ownPrice } : {}),
-        }),
-      );
-    }
+    const own = ctx.db.normalizeId("privateCards", row.cardId) !== null;
+    await new ListingGate(ctx, ownerId).require(
+      home,
+      gatedCopy(own ? {} : { variantId: row.variantId }, {
+        grading: row.grading,
+        condition: row.condition,
+        ...(ownPrice !== undefined ? { minPriceCents: ownPrice } : {}),
+      }),
+      { from: source },
+    );
   }
   const lines = await ctx.db
     .query("collectionCopies")
@@ -2697,6 +2698,13 @@ export const updateCopy = mutation({
     }
     const cleaned = cleanDetails(args.details, await defaultConditionOf(ctx, ownerId));
     const home = await ctx.db.get(row.homeId);
+    // NEO-844: an edit that RAISES the quantity of a copy in a box puts cards
+    // in that box, so it needs the owner's common price as an add does (the
+    // price only: the line's condition was never held here). A plain edit, or
+    // a lower, never is.
+    if (home?.kind === "box" && cleaned.quantity > row.quantity) {
+      await new ListingGate(ctx, ownerId).require(home, gatedCopy(row, cleaned), { priceOnly: true });
+    }
     if (home) {
       checkSlot(home, cleaned.slot);
       if (cleaned.slot === undefined && keepsPockets(home)) {
@@ -2839,8 +2847,10 @@ export const restoreCopy = mutation({
  * line item holds. The trade flag travels with the cards.
  *
  * NEO-479 — `minPriceCents` is the moving cards' own price (whole cents):
- * Sell into a box sets it, and the listing gate reads it, so a priced sale
- * passes where an unpriced one is held. `null` clears it (an Undo). Absent:
+ * Sell into a box sets it. NEO-844: it no longer gets the cards into a box
+ * from a binder: that needs the owner's common price for the variant
+ * (`listingGate.ts`); between boxes the NEO-370 rule stands. `null` clears
+ * it (an Undo). Absent:
  * the cards keep theirs, except a move out of a box into a binder (Take off
  * sale), which clears it and puts the old one in `from`. A number may land
  * in any home: Sell sends one into a box, and the Undo of a Sell sends a

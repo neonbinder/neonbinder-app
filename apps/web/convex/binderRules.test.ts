@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema, { collectionRuleValidator } from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { priceEveryVariant } from "../lib/testing/common-prices";
 import type { Id } from "./_generated/dataModel";
 import { FactReader, MAX_MATCH_CARDS, binderNeeds } from "./binderRules";
 import { CatalogReader } from "./lib/catalogView";
@@ -39,6 +40,7 @@ afterEach(() => {
 async function setup() {
   const t = convexTest(schema, modules);
   const fx = await seedCollectionCatalog(t);
+  await priceEveryVariant(t, ME.subject); // NEO-844: a box takes a card only with its common price
   return { t, fx, me: t.withIdentity(ME), them: t.withIdentity(THEM) };
 }
 type S = Awaited<ReturnType<typeof setup>>;

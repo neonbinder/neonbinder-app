@@ -19,6 +19,7 @@ import { REATTACH_CONFIRM_PHRASE, REATTACH_ENV_FLAG } from "./intakePhotos";
 import { PLACEHOLDER_MAX_ENTRY_INDEX } from "./lib/placeholderObjects";
 import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { priceEveryVariant } from "../lib/testing/common-prices";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -179,6 +180,7 @@ async function world(
 ) {
   const t = convexTest(schema, modules);
   const fx = await seedCollectionCatalog(t);
+  await priceEveryVariant(t, OWNER); // NEO-844: a box takes a card only with its common price
   const me = t.withIdentity({ subject: OWNER });
   // Default: the account's default home (a binder). `box` puts the copy in a box instead.
   const boxId = opts.box

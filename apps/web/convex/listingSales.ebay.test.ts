@@ -27,6 +27,7 @@ import {
   type PollCtx,
 } from "./listingSales";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
+import { addedWithPrice } from "../lib/testing/common-prices";
 import { LISTED_TITLE_MAX, ordersModifiedSinceFilter, projectEbayOrder } from "./lib/ebayListing";
 
 const modules = (import.meta as unknown as {
@@ -145,8 +146,12 @@ async function startEbay(s: S, extra: { bsc?: boolean; readVersion?: number | nu
   });
 }
 
+// NEO-844: a card goes into a box only with the owner's common price in place at
+// the add; it is taken back after, so the copy is read as the test built it.
 const add = (s: S, cardId: Id<"cardChecklist">, details: Record<string, unknown>) =>
-  s.me.mutation(api.collection.addLineItem, { cardId, details: { quantity: 1, ...details } as never });
+  addedWithPrice(s.t, OWNER, [cardId], () =>
+    s.me.mutation(api.collection.addLineItem, { cardId, details: { quantity: 1, ...details } as never }),
+  );
 
 const copies = (s: S, cardId: Id<"cardChecklist"> = s.cardId) =>
   s.t.run(async (ctx) =>

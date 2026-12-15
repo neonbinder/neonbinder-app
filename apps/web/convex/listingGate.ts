@@ -1,56 +1,71 @@
 /**
- * NEO-370 — the listing gate: a copy headed for a home that lists on
- * marketplaces carries a price and a condition, or it does not go in.
+ * NEO-370 / NEO-844 — the add gate: a card going into a box carries what the
+ * box needs, or it does not go in.
  *
- * Jason, 2026-11-01: a saved marketplace sign-in lists the collector's cards,
- * and a copy with no price or no condition never lists (the drain holds it
- * back as `noPrice` / `noCondition`). So on the inventory checklist and photo
- * intake, a collector who is set up for syncing sets the price and the
- * condition BEFORE adding a quantity or uploading.
+ * **A price, for every box (NEO-844).** Jason: "a user should not be able to
+ * put a card in a box without a price, that could mean a blank price on the
+ * card because then it would fall through to the common price. In fact we
+ * should probably just make the rule that if you are adding cards to a set
+ * you must have decided on the common price." So any write that puts a
+ * catalog card into a box needs the owner's common price for that card's
+ * exact variant (`variantCommonPrices`), whether the box is listed on
+ * marketplaces or not, whether the owner syncs or not, raw or graded. A price
+ * of the copy's own does NOT stand in. Zero is a price. The refusal is
+ * `COMMON_PRICE_NEEDED`.
  *
- * The gate applies when BOTH hold:
+ * Not held: a binder (Main included), a copy of the owner's own private card
+ * (it has no variant), lowering, removing, editing a copy without raising its
+ * quantity, moving out of a box, and a move from one box to another (already
+ * in inventory; see below).
+ *
+ * **A condition, only when the card would list (NEO-370, unchanged).** Jason,
+ * 2026-11-01: a saved marketplace sign-in lists the collector's cards, and a
+ * raw copy with no condition never lists (the drain holds it back as
+ * `noCondition`). The condition rule applies when BOTH hold:
  *   - the owner syncs: a `marketplaceListingStates` row that pushes counts on
  *     a platform NB has not paused (`listingOutbox.listsAnywhereNow`);
  *   - the copies are headed to a LISTED box (`listsOnMarketplaces`: a box
- *     whose "Listed on marketplaces" is not off). A binder and an in-person
- *     box never list, so they need neither.
- * A collector who syncs nowhere sees no change at all.
+ *     whose "Listed on marketplaces" is not off). An in-person box never lists.
+ * and the copy is raw: a graded copy (a slab) lists another way and is never
+ * held for a condition. A refusal for the condition alone keeps its own code,
+ * `LISTING_NEEDS_DETAILS`.
  *
- * What "a price" and "a condition" mean is the drain's own rule, shared
- * through `lib/listingReadiness.ts`: the copy's own floor, else the owner's
- * common price for the variant (`commonPriceCentsOf`, which the drain reads
- * too), and any NB condition on a raw copy. A graded copy and a copy of a
- * private card never list here, so they are never held.
- *
- * The rule lives here; the screens only mirror it (`forHome`). It guards
- * the ADD doors, the writes that put cards into a listed box:
+ * The rule lives here, once (`ListingGate.require`); the screens only mirror
+ * it (`forHome`, through `lib/listingReadiness.ts`). It guards the ADD doors,
+ * the writes that put cards into a box:
  *   - every add into a home (`collection.addOne`: Have, a range, a line
  *     item, an intake save);
  *   - a line put back (`collection.restoreCopy`, the undo of a removal);
- *   - a move into a listed box from a home that does not list
- *     (`collection.moveCopyCore`, so `moveCopy`). Sell can name the moving
- *     cards' own price (`moveCopy`'s `minPriceCents`, NEO-479), and the
- *     gate reads that price, so a priced sale passes with no common price;
- *     the condition is still required;
+ *   - an edit that RAISES the quantity of a copy in a box
+ *     (`collection.updateCopy`; the price only, its condition is the line's
+ *     own and was never held there);
+ *   - a move into a box from a binder (`collection.moveCopyCore`, so
+ *     `moveCopy`, Sell included). Sell can name the moving cards' own price
+ *     (`minPriceCents`, NEO-479), but that price no longer stands in for the
+ *     common price;
+ *   - a move from one box to another keeps the NEO-370 rule exactly (a move
+ *     between listed boxes is not held; out of an in-person box into a listed
+ *     one needs the copy's own price or the common price, and a condition);
  *   - a quick count that raises a box's number
  *     (`collectionInventory.setBoxQuantity`), and an undo/redo of one that
  *     restores or raises a line (`undoBoxQuantity`; its inverse comes from
  *     the client, so it is checked, not trusted);
- *   - starting a photo intake run into a listed box
- *     (`intakeRuns.createIntakeRun`, which first refuses any run with no set,
- *     listed or not: NEO-452).
+ *   - starting a photo intake run into a box (`intakeRuns.createIntakeRun`,
+ *     which first refuses any run with no set: NEO-452), and every save from
+ *     a run (`intakeRuns.saveIntakeMatch`, through `addOne`).
  * Lowering, removing and moving out are never held.
  *
+ * Not held on purpose: deleting or emptying a container (`collectionContainers`
+ * rehomes its lines into Unsorted or Main: an owner's housekeeping, never a new
+ * card), and the system paths that only lower or return cards a sale took.
+ *
  * It is not the only line. State that changes AFTER cards are in can still
- * leave a listed copy with no price or condition: a box emptied into
- * Unsorted, a box's "Listed on marketplaces" turned back on
- * (`setContainerListed` off → on), a copy's own price cleared, a common
- * price removed, a move between listed boxes that clears the copy's own
- * price (the undo of a box-to-box sale: a move between listed homes is not
- * gated, NEO-479). Those are not refused here; the drain's `noPrice` /
- * `noCondition` hold (`lib/bscSheetPlan.ts`) is the backstop: such a copy is
- * held back from the marketplace and shown on Sync status, never listed
- * without a price.
+ * leave a copy with no price or condition: a box emptied into Unsorted, a
+ * box's "Listed on marketplaces" turned back on (`setContainerListed` off →
+ * on), a copy's own price cleared, a common price removed. Those are not
+ * refused here; the drain's `noPrice` / `noCondition` hold
+ * (`lib/bscSheetPlan.ts`) is the backstop: such a copy is held back from the
+ * marketplace and shown on Sync status, never listed without a price.
  *
  * Kept free of any import from `collection.ts` (which imports this), so
  * there is no module cycle.
@@ -65,8 +80,11 @@ import { listingReadiness, type ListingReadiness } from "./lib/listingReadiness"
 
 type ContainerRow = Doc<"collectionContainers">;
 
-/** The `ConvexError` code a refused add carries. */
+/** The `ConvexError` code an add refused for a missing condition (or, between boxes, a missing price) carries. */
 export const LISTING_GATE_ERROR = "LISTING_NEEDS_DETAILS";
+
+/** NEO-844: the `ConvexError` code an add into a box refused for want of the owner's common price carries. */
+export const COMMON_PRICE_ERROR = "COMMON_PRICE_NEEDED";
 
 /** The owner's common price for one variant, cents; null when they set none. The drain reads this too. */
 export async function commonPriceCentsOf(
@@ -102,6 +120,26 @@ export function listingGateMessage(homeName: string, missing: Pick<ListingReadin
     ? "Set a common price for the checklist, or give the card a price of its own."
     : "Give the card a condition.";
   return `${homeName} sells on your marketplaces, so cards going in need ${what} first. ${fix}`;
+}
+
+/** NEO-844: the refusal's words when the common price is missing (and the condition, when it is too). */
+export function commonPriceMessage(missing: Pick<ListingReadiness, "needsCondition">): string {
+  return missing.needsCondition
+    ? "Set a common price for this checklist and give the card a condition first."
+    : "Set a common price for this checklist first.";
+}
+
+/** How an add reaches the gate beyond the plain one. */
+export interface RequireOptions {
+  /**
+   * The box the cards leave, for a move. A move from one box to another keeps
+   * the NEO-370 rule exactly (no common price needed): nothing is held between
+   * listed boxes, and out of an in-person box into a listed one needs the
+   * copy's own price or the common price, and a condition.
+   */
+  from?: Pick<ContainerRow, "kind" | "listedOnMarketplaces"> | null;
+  /** Hold only the common price, never the condition: an edit raising a copy's quantity (its condition was never held there). */
+  priceOnly?: boolean;
 }
 
 /**
@@ -140,20 +178,35 @@ export class ListingGate {
     return await price;
   }
 
-  /** Refuses (a `ConvexError` the screens show) an add into `home` that would not list. */
-  async require(home: Pick<ContainerRow, "name" | "kind" | "listedOnMarketplaces">, copy: GatedCopy): Promise<void> {
-    if (copy.graded || copy.privateCard === true) return;
-    if (!(await this.applies(home))) return;
+  /**
+   * Refuses (a `ConvexError` the screens show) an add into `home` that lacks
+   * what it needs: the owner's common price for a catalog card going into a
+   * box, and a condition when the card would list (see the header).
+   */
+  async require(
+    home: Pick<ContainerRow, "name" | "kind" | "listedOnMarketplaces">,
+    copy: GatedCopy,
+    options: RequireOptions = {},
+  ): Promise<void> {
+    if (copy.privateCard === true || home.kind !== "box") return;
+    const from = options.from ?? null;
+    const betweenBoxes = from?.kind === "box";
+    if (from && betweenBoxes && listsOnMarketplaces(from)) return;
+    const applies = !options.priceOnly && (await this.applies(home));
+    const commonPriceRequired = !betweenBoxes && copy.variantId !== undefined;
+    if (!applies && !commonPriceRequired) return;
     const readiness = listingReadiness({
-      applies: true,
+      applies,
+      commonPriceRequired,
       graded: copy.graded,
       condition: copy.condition,
       ownPriceCents: copy.ownPriceCents,
-      // Only read when the copy has no price of its own.
-      commonPriceCents:
-        copy.ownPriceCents === undefined && copy.variantId !== undefined ? await this.commonPrice(copy.variantId) : null,
+      commonPriceCents: copy.variantId !== undefined ? await this.commonPrice(copy.variantId) : null,
     });
     if (readiness.ready) return;
+    if (commonPriceRequired && readiness.needsPrice) {
+      throw new ConvexError({ code: COMMON_PRICE_ERROR, message: commonPriceMessage(readiness) });
+    }
     throw new ConvexError({ code: LISTING_GATE_ERROR, message: listingGateMessage(home.name, readiness) });
   }
 }
@@ -161,11 +214,15 @@ export class ListingGate {
 /**
  * For the inventory checklist and photo intake: whether the caller syncs at
  * all (the "See what's syncing" link after Sync and Done adding photos),
- * whether the gate applies to adds into `homeId`, and the caller's common
- * price for `variantId` (cents) when it does. The screen combines it with what the copy will carry through
- * `lib/listingReadiness.ts`, the rule the writers above enforce. Photo intake
- * reads that through `intakeRunReadiness`: with no variant yet it asks for the
- * set first, so a null price here isn't a missing price until a set is picked.
+ * whether the listing rule applies to adds into `homeId` (it lists, and they
+ * sync: `applies`, a condition is asked for), whether adds into it need a
+ * common price (`commonPriceRequired`: the home is one of the caller's boxes,
+ * syncing or not, NEO-844), and the caller's common price for `variantId`
+ * (cents) when it is. The screen combines it with what the copy will carry
+ * through `lib/listingReadiness.ts`, the rule the writers above enforce. Photo
+ * intake reads that through `intakeRunReadiness`: with no variant yet it asks
+ * for the set first, so a null price here isn't a missing price until a set is
+ * picked.
  *
  * NEO-452: `variantHasCards` says whether the picked set holds a card, for every
  * caller and every home, so the screen can stop at an empty set before spending
@@ -176,16 +233,19 @@ export class ListingGate {
  * Small and subscribable (CLAUDE.md, "A subscribed query stays small"): the
  * home, the caller's listing state rows (a handful), one common-price row and
  * one card. The caller's own rows only, bar that one catalog card; an id that is
- * not theirs, not an id, or absent reads as "does not apply". Never a
- * marketplace value.
+ * not theirs, not an id, or absent reads as "does not apply" and "not required".
+ * Never a marketplace value.
  */
 export const forHome = query({
   args: { homeId: v.optional(v.string()), variantId: v.optional(v.string()) },
   returns: v.object({
     /** The caller is set up for syncing (`listsAnywhereNow`), whatever the home. */
     syncing: v.boolean(),
-    /** The gate applies to adds into the home: it lists, and the caller syncs. */
+    /** The listing rule applies to adds into the home: it lists, and the caller syncs. A condition is asked for. */
     applies: v.boolean(),
+    /** NEO-844: adds into the home need the caller's common price for the card's variant: it is one of their boxes. */
+    commonPriceRequired: v.boolean(),
+    /** The caller's common price for the variant, cents; null when none, or when no box and variant were passed. */
     commonPriceCents: v.union(v.number(), v.null()),
     /** The variant holds at least one card; true when no variant is passed. Answered for every caller and home. */
     variantHasCards: v.boolean(),
@@ -202,12 +262,17 @@ export const forHome = query({
           .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", variantId))
           .first()) !== null);
     const syncing = await gate.syncs();
-    const none = { syncing, applies: false, commonPriceCents: null, variantHasCards };
-    if (!syncing) return none;
+    const none = { syncing, applies: false, commonPriceRequired: false, commonPriceCents: null, variantHasCards };
     const homeId = args.homeId === undefined ? null : ctx.db.normalizeId("collectionContainers", args.homeId);
     if (!homeId) return none;
     const home = await ctx.db.get(homeId);
-    if (!home || home.ownerId !== ownerId || !(await gate.applies(home))) return none;
-    return { syncing, applies: true, commonPriceCents: variantId ? await gate.commonPrice(variantId) : null, variantHasCards };
+    if (!home || home.ownerId !== ownerId || home.kind !== "box") return none;
+    return {
+      syncing,
+      applies: syncing && listsOnMarketplaces(home),
+      commonPriceRequired: true,
+      commonPriceCents: variantId ? await gate.commonPrice(variantId) : null,
+      variantHasCards,
+    };
   },
 });

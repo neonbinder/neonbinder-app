@@ -14,6 +14,7 @@ import schema from "./schema";
 import * as webhook from "./myslabsWebhook";
 import { MYSLABS_CHECK_DEBOUNCE_MS, MYSLABS_WEBHOOK_MAX_BODY_BYTES } from "./myslabsWebhook";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
+import { addedWithPrice } from "../lib/testing/common-prices";
 import { myslabsSkuOwnerPart } from "./lib/myslabsListing";
 
 const modules = (import.meta as unknown as {
@@ -95,10 +96,13 @@ async function setup() {
     await ctx.db.insert("myslabsSellerSettings", { ownerId: OWNER, webhookToken: TOKEN, lastUpdated: NOW });
     return { cardId };
   });
-  await me.mutation(api.collection.addLineItem, {
-    cardId: ids.cardId,
-    details: { quantity: 1, homeId: box, condition: "Near Mint", minPriceCents: 2500 } as never,
-  });
+  // NEO-844: the common price is in place for the add, then taken back.
+  await addedWithPrice(t, OWNER, [ids.cardId], () =>
+    me.mutation(api.collection.addLineItem, {
+      cardId: ids.cardId,
+      details: { quantity: 1, homeId: box, condition: "Near Mint", minPriceCents: 2500 } as never,
+    }),
+  );
   const sku = `NB3-${await myslabsSkuOwnerPart(OWNER)}-${ids.cardId}-R-A`;
   await t.run(async (ctx) => {
     await ctx.db.insert("myslabsListingLinks", {

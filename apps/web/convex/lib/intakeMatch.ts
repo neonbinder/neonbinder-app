@@ -325,8 +325,13 @@ export function intakeNamesFor(
  * tile's own, else the run's Min price, else the collector's common price for
  * the card's set. With none of them the save is refused, whether or not the
  * collector syncs. A binder card never carries one, so a binder save is never
- * held. The server refuses with this code (`intakeRuns.saveIntakeMatch`); the
+ * held. The server refused with this code (`intakeRuns.saveIntakeMatch`); the
  * screen reads the same code to send the collector to the card's Price field.
+ *
+ * NEO-844: superseded. A save into a box now needs the common price whatever
+ * price the tile or run carries, and the server refuses with
+ * `COMMON_PRICE_NEEDED` (`listingGate.ts`). The server no longer throws this
+ * code; the screens that still read it are the next builder's to move.
  */
 export const INTAKE_NEEDS_PRICE = "INTAKE_NEEDS_PRICE";
 

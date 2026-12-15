@@ -49,6 +49,7 @@ import {
 } from "./dashboard";
 import { awaitingShipment } from "./listingSales";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { priceEveryVariant } from "../lib/testing/common-prices";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -382,6 +383,8 @@ describe("saleLinesOf", () => {
 async function setup() {
   const t = convexTest(schema, modules);
   const fx = await seedCollectionCatalog(t);
+  await priceEveryVariant(t, ME.subject); // NEO-844: a box takes a card only with its common price
+  await priceEveryVariant(t, THEM.subject);
   const homes = await t.run(async (ctx) => {
     const home = (ownerId: string, kind: "binder" | "box", name: string, system?: "main" | "unsorted") =>
       ctx.db.insert("collectionContainers", {
@@ -1892,6 +1895,10 @@ describe("stamps before the dashboard opened, and moves into and out of a box", 
       ctx.db.insert("collectionContainers", { ownerId: THEM.subject, kind: "box", name: "Theirs", lastUpdated: 0 }),
     );
     await s.them.mutation(api.collection.addHave, { cardId: s.fx.gooden1, homeId: theirBox });
+    // NEO-844: the adds needed the common price; with it gone, a line with no price of its own reads null.
+    await s.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("variantCommonPrices").collect()) await ctx.db.delete(row._id);
+    });
 
     const before = await listings(s, BASE);
     expect(before.map((l) => [l.cardId, l.quantity, l.priceCents, l.listedAt])).toEqual([

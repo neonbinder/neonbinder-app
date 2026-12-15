@@ -23,6 +23,7 @@ import {
   type PollCtx,
 } from "./listingSales";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
+import { addedWithPrice } from "../lib/testing/common-prices";
 import { myslabsSkuOwnerPart } from "./lib/myslabsListing";
 
 const modules = (import.meta as unknown as {
@@ -214,8 +215,12 @@ async function setup(opts: { stateCreatedAtOffset?: number } = {}) {
 }
 type S = Awaited<ReturnType<typeof setup>>;
 
+// NEO-844: a card goes into a box only with the owner's common price in place at
+// the add; it is taken back after, so the copy is read as the test built it.
 const add = (s: S, cardId: Id<"cardChecklist">, details: Record<string, unknown>) =>
-  s.me.mutation(api.collection.addLineItem, { cardId, details: { quantity: 1, ...details } as never });
+  addedWithPrice(s.t, OWNER, [cardId], () =>
+    s.me.mutation(api.collection.addLineItem, { cardId, details: { quantity: 1, ...details } as never }),
+  );
 
 /** A raw copy (price and condition, so the listing gate passes). */
 const addRaw = (s: S, cardId: Id<"cardChecklist">, condition: string, homeId = s.box, quantity = 1) =>

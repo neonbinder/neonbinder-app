@@ -14,6 +14,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { priceEveryVariant } from "../lib/testing/common-prices";
 import { buildingTruth, tallyTruth } from "../lib/testing/collection-counts";
 import type { Id } from "./_generated/dataModel";
 
@@ -40,6 +41,7 @@ afterEach(() => {
 async function seed() {
   const t = convexTest(schema, modules);
   const fx = await seedCollectionCatalog(t);
+  await priceEveryVariant(t, BOXY); // NEO-844: a box takes a card only with its common price
   const ids = await t.run(async (ctx) => {
     const main = (ownerId: string, extra: Record<string, unknown>) =>
       ctx.db.insert("collectionContainers", {
