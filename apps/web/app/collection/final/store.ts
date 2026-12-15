@@ -175,9 +175,12 @@ export type Notify = (message: string, undo?: () => void) => void;
 
 /** A write the demo refuses, with the words to show on the status line. */
 export class DemoRefusal extends Error {
-  constructor(message: string) {
+  /** As a server refusal carries it (`{ code, message }`), when a screen tells this one apart (`isCommonPriceInUseRefusal`). */
+  readonly data?: { code: string; message: string };
+  constructor(message: string, code?: string) {
     super(message);
     this.name = "DemoRefusal";
+    if (code) this.data = { code, message };
   }
 }
 

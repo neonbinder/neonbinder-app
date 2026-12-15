@@ -1218,6 +1218,22 @@ export function isCommonPriceRefusal(error: unknown): boolean {
   return !!data && typeof data === "object" && (data as { code?: unknown }).code === "COMMON_PRICE_NEEDED";
 }
 
+/**
+ * NEO-844 — the server refused to clear a common price because cards of that
+ * checklist are still in the collector's boxes (`COMMON_PRICE_IN_USE`,
+ * `convex/commonPrices.ts`; a client cannot import it, so the code is copied).
+ * The demo's refusal carries the same code.
+ */
+export const COMMON_PRICE_IN_USE_CODE = "COMMON_PRICE_IN_USE";
+/** The demo's words for it, the same as the server's. */
+export const COMMON_PRICE_IN_USE_MESSAGE =
+  "Cards from this checklist are still in your boxes, so it needs a price. Change it instead.";
+
+export function isCommonPriceInUseRefusal(error: unknown): boolean {
+  const data = (error as { data?: unknown } | null)?.data;
+  return !!data && typeof data === "object" && (data as { code?: unknown }).code === COMMON_PRICE_IN_USE_CODE;
+}
+
 /** Today in the viewer's own calendar, `YYYY-MM-DD`. */
 export function todayIso(): string {
   const d = new Date();

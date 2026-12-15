@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { DEMO_COMMON_PRICE, DemoRefusal, demoOps, demoVariantId, initialCollectionState, useDemoCollectionState } from "./store";
 import { sets } from "../prototypes/_shared/data";
 import { priceText } from "./CardDetail";
 import type { Copy } from "./data/types";
+import { DemoCollectionProvider, demoCard } from "./data/demoStore";
+import { isCommonPriceInUseRefusal, useCollectionActions, useCommonPrices } from "./data/store";
 
 /** NEO-378 — the demo's common prices, and how a line reads its floor. */
 describe("demoOps.setCommonPrice", () => {
@@ -95,5 +98,63 @@ describe("priceText", () => {
 
   it("says nothing for a binder line", () => {
     expect(priceText(line({ homeKind: "binder", minPrice: 0.5 }), 0.25)).toBeNull();
+  });
+});
+
+/**
+ * NEO-844 — the demo refuses a clear the way the server does: not while a
+ * card of the checklist is in a box. A binder copy never counts.
+ */
+describe("the demo store's setCommonPrice (clearing needs no cards in a box)", () => {
+  beforeEach(() => window.sessionStorage.clear());
+  const wrapper = ({ children }: { children: ReactNode }) => <DemoCollectionProvider>{children}</DemoCollectionProvider>;
+
+  function variantsByHome() {
+    const state = initialCollectionState();
+    const kinds = new Map(state.containers.map((c) => [c.id, c.kind]));
+    const boxed = new Set<string>();
+    const binders = new Set<string>();
+    for (const c of state.copies) {
+      const id = demoCard(c.cardId)?.variant.id;
+      if (id) (kinds.get(c.homeId) === "box" ? boxed : binders).add(id);
+    }
+    return { boxed: [...boxed][0], binderOnly: [...binders].find((id) => !boxed.has(id)) };
+  }
+
+  it("refuses to clear a checklist with a card in a box, says why, and keeps the price", async () => {
+    const { boxed } = variantsByHome();
+    expect(boxed).toBeTruthy();
+    const { result } = renderHook(() => ({ w: useCollectionActions(), p: useCommonPrices([boxed]) }), { wrapper });
+    const failure = await result.current.w.setCommonPrice(boxed, null).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(failure).toBeInstanceOf(DemoRefusal);
+    expect(isCommonPriceInUseRefusal(failure)).toBe(true);
+    expect((failure as DemoRefusal).message).toBe(
+      "Cards from this checklist are still in your boxes, so it needs a price. Change it instead.",
+    );
+    expect(result.current.p?.[boxed]).toBe(0.25);
+    // Changing it is fine, and so is its undo.
+    let undo: () => Promise<void> = async () => {};
+    await act(async () => {
+      undo = (await result.current.w.setCommonPrice(boxed, 0)).undo;
+    });
+    expect(result.current.p?.[boxed]).toBe(0);
+    await act(async () => undo());
+    expect(result.current.p?.[boxed]).toBe(0.25);
+  });
+
+  it("clears a checklist whose cards are all in binders, and the undo of that clear puts it back", async () => {
+    const { binderOnly } = variantsByHome();
+    expect(binderOnly).toBeTruthy();
+    const { result } = renderHook(() => ({ w: useCollectionActions(), p: useCommonPrices([binderOnly!]) }), { wrapper });
+    let undo: () => Promise<void> = async () => {};
+    await act(async () => {
+      undo = (await result.current.w.setCommonPrice(binderOnly!, null)).undo;
+    });
+    expect(result.current.p?.[binderOnly!]).toBeUndefined();
+    await act(async () => undo());
+    expect(result.current.p?.[binderOnly!]).toBe(0.25);
   });
 });

@@ -87,6 +87,8 @@ import {
 import { compareCards, printRunLabel, printRunSpoken, setLabel } from "./labels";
 import {
   bySlot,
+  COMMON_PRICE_IN_USE_CODE,
+  COMMON_PRICE_IN_USE_MESSAGE,
   CollectionStoreContext,
   completionOf,
   CONTAINER_COPIES_DEFAULT_LIMIT,
@@ -1073,10 +1075,18 @@ function demoActions(stateRef: { current: DemoState }): CollectionActions {
     retryBinderFits: noRules,
 
     async setCommonPrice(variantId, price) {
-      const previous = run((s) => demoOps.setCommonPrice(s, variantId, price));
+      // NEO-844: as the server does, a clear is refused while any copy of the
+      // checklist sits in a box (a binder copy never counts).
+      const setPrice = (s: CollectionState, next: number | null) => {
+        if (next === null && s.commonPrices?.[variantId] !== undefined && inventoryOf(s).some((c) => demoCard(c.cardId)?.variant.id === variantId)) {
+          throw new DemoRefusal(COMMON_PRICE_IN_USE_MESSAGE, COMMON_PRICE_IN_USE_CODE);
+        }
+        return demoOps.setCommonPrice(s, variantId, next);
+      };
+      const previous = run((s) => setPrice(s, price));
       return {
         undo: async () => {
-          run((s) => demoOps.setCommonPrice(s, variantId, previous));
+          run((s) => setPrice(s, previous));
         },
       };
     },

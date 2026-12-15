@@ -62,10 +62,22 @@
  * It is not the only line. State that changes AFTER cards are in can still
  * leave a copy with no price or condition: a box emptied into Unsorted, a
  * box's "Listed on marketplaces" turned back on (`setContainerListed` off →
- * on), a copy's own price cleared, a common price removed. Those are not
- * refused here; the drain's `noPrice` / `noCondition` hold
- * (`lib/bscSheetPlan.ts`) is the backstop: such a copy is held back from the
- * marketplace and shown on Sync status, never listed without a price.
+ * on), a copy's own price cleared. Those are not refused here; the drain's
+ * `noPrice` / `noCondition` hold (`lib/bscSheetPlan.ts`) is the backstop: such
+ * a copy is held back from the marketplace and shown on Sync status, never
+ * listed without a price.
+ *
+ * A common price is no longer one of them (NEO-844): the owner's own clear of
+ * it (`commonPrices.set` with null, and so the undo of a first price) is
+ * refused, `COMMON_PRICE_IN_USE`, while any of their boxes holds a copy of
+ * that exact variant, whether or not the copy has a price of its own (the rule
+ * is per checklist, binder copies do not count). Changing it is never refused.
+ * The only deletes left are system ones, never the owner's: the set builder
+ * reset (`selectorOptions.resetVariantCommonPricesBatch`, armed, every
+ * account) and the test-only per-account reset
+ * (`testing.resetMyTestStateRows`). Neither is gated, and the variant-type
+ * subtree wipe leaves a price row where it is.
+ * A common price the owner never set stays the add gate's to refuse above.
  *
  * Kept free of any import from `collection.ts` (which imports this), so
  * there is no module cycle.

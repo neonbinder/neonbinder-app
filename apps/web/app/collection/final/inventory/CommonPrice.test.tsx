@@ -10,8 +10,8 @@ import { REAL_CAPABILITIES } from "../data/types";
 
 /**
  * NEO-378 — a checklist's common price on the inventory side. The store is a
- * stub (one price, a spy for `setCommonPrice`); `run` calls the write the way
- * the page's does and hands back its result.
+ * stub (one price, a spy for `setCommonPrice`); `messages` is what the status
+ * line was told, through `startWrite`'s plain `notify` fallback.
  */
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_1" }) }));
 
@@ -27,14 +27,11 @@ function setup(
     openCard: vi.fn(),
     goToChecklists: vi.fn(),
     openSuggestion: vi.fn(),
-    notify: vi.fn(),
+    // The line's words: what a write says when it lands (`startWrite` falls back to `notify`).
+    notify: vi.fn((message: string) => void messages.push(message)),
     inform: vi.fn(),
     undoLast: vi.fn(),
-    run: (async (write: () => Promise<{ undo: () => Promise<void> }>, message: (r: unknown) => string) => {
-      const r = await write();
-      messages.push(message(r));
-      return r;
-    }) as PageApi["run"],
+    run: vi.fn() as unknown as PageApi["run"],
   };
   const data = { useCommonPrices: () => prices } as unknown as CollectionData;
   const value = {
@@ -52,7 +49,7 @@ function setup(
       </CollectionStoreContext.Provider>
     </Theme>,
   );
-  return { setCommonPrice, messages };
+  return { setCommonPrice, messages, pageApi };
 }
 
 const flush = () => act(async () => {});
@@ -128,6 +125,55 @@ describe("the common price line", () => {
     await flush();
     expect(setCommonPrice).toHaveBeenCalledWith("base1", null);
     expect(messages).toEqual(["Cleared the common price for Base"]);
+  });
+
+  it("shows no 'Blank clears it' promise: the screen cannot know that clearing is possible (NEO-844)", () => {
+    setup({ base1: 0.18 });
+    fireEvent.click(screen.getByRole("button", { name: "Change the common price for Base" }));
+    expect(screen.queryByText(/Blank clears it/)).toBeNull();
+    expect(screen.getByText(/sell at this\./)).toBeTruthy();
+  });
+
+  it("a clear the server refuses (cards still in a box) is said under the field, keeps focus and the price, and never reaches the status line (NEO-844)", async () => {
+    const message = "Cards from this checklist are still in your boxes, so it needs a price. Change it instead.";
+    const refusal = Object.assign(new Error("[Request ID: x] Server Error"), {
+      data: { code: "COMMON_PRICE_IN_USE", message },
+    });
+    const { setCommonPrice, messages } = setup({ base1: 0.18 }, async () => {
+      throw refusal;
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Change the common price for Base" }));
+    const field = screen.getByRole("textbox", { name: "Common price" }) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save price" }));
+    await flush();
+    await act(async () => {
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+    });
+    expect(setCommonPrice).toHaveBeenCalledWith("base1", null);
+    expect(screen.getByRole("alert").textContent).toBe(message);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(field.getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
+    expect(document.activeElement).toBe(field);
+    // Still editing, the line unchanged, nothing on the status line.
+    expect(screen.getByRole("textbox", { name: "Common price" })).toBeTruthy();
+    expect(messages).toEqual([]);
+    // Typing again takes the note down; a price is then saved as before.
+    fireEvent.change(field, { target: { value: "0.20" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("any other refusal still goes to the status line, with the field left open", async () => {
+    const { messages } = setup({ base1: 0.18 }, async () => {
+      throw Object.assign(new Error("boom"), { data: { code: "COLLECTION_INVALID", message: "Nope." } });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Change the common price for Base" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Common price" }), { target: { value: "0.30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save price" }));
+    await flush();
+    expect(messages).toEqual(["Nope."]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Common price" })).toBeTruthy();
   });
 
   it("refuses what is not a price without writing, and Escape cancels", async () => {

@@ -2,9 +2,9 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import NeonButton from "@/components/modules/NeonButton";
 import { Input } from "@/components/primitives/Input";
 import { FOCUS, QUIET_BUTTON } from "../../prototypes/p1/ui";
-import { useCollectionActions, useCommonPrices } from "../data/store";
+import { isCommonPriceInUseRefusal, useCollectionActions, useCommonPrices, writeErrorMessage } from "../data/store";
 import type { VariantId } from "../data/types";
-import { usePageApi } from "../pageApi";
+import { startWrite, usePageApi } from "../pageApi";
 import { useInGateNote } from "./listing/ListingGate";
 
 /** Blank is `null` (clear); anything else must be a dollar amount of zero or more, to the cent. */
@@ -75,8 +75,13 @@ export function CommonPriceChoices({
  * Reads as one line ("Common price $0.25 · Change"). With none set, the line
  * offers 18¢, 25¢ and 99¢ (one click sets it) and "Other" to type an amount.
  * Change opens a field in place, with the same three beside it: Enter saves,
- * Escape cancels, a blank field clears it. Every save, a pick included, goes
- * through the status line with Undo, and only one is in flight at a time.
+ * Escape cancels, a blank field clears it, unless cards of this checklist are
+ * still in a box (NEO-844): the server refuses then, and the refusal is said
+ * in place, under the field, which keeps the keyboard. The screen cannot know
+ * that cheaply (the checklist's own counts follow the box in scope, and are
+ * capped), so the help line never promises that a blank clears. Every save, a
+ * pick included, goes through the status line with Undo, and only one is in
+ * flight at a time.
  */
 export default function CommonPrice({ variantId, title }: { variantId: VariantId; title: string }) {
   const api = usePageApi();
@@ -88,6 +93,8 @@ export default function CommonPrice({ variantId, title }: { variantId: VariantId
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
   const [error, setError] = useState(false);
+  // The server's words when it refused to clear (cards still in a box), said under the field.
+  const [refusal, setRefusal] = useState<string | null>(null);
   // A write in flight holds every way to send another (a double click on a pick).
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
@@ -95,6 +102,7 @@ export default function CommonPrice({ variantId, title }: { variantId: VariantId
   // timer: after a save the line can re-render late (or wait on the price).
   const [refocus, setRefocus] = useState(false);
   const errorId = useId();
+  const refusalId = useId();
   const helpId = useId();
   const changeRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -102,10 +110,12 @@ export default function CommonPrice({ variantId, title }: { variantId: VariantId
   const open = () => {
     setText(typeof price === "number" ? price.toFixed(2) : "");
     setError(false);
+    setRefusal(null);
     setEditing(true);
     requestAnimationFrame(() => inputRef.current?.select());
   };
   const close = () => {
+    setRefusal(null);
     setEditing(false);
     setRefocus(true);
   };
@@ -122,17 +132,32 @@ export default function CommonPrice({ variantId, title }: { variantId: VariantId
     }
     busy.current = true;
     setSaving(true);
-    void api
-      .run(
-        () => writes.setCommonPrice(variantId, next),
-        () =>
-          next === null
-            ? `Cleared the common price for ${title}`
-            : `Common price for ${title} is $${next.toFixed(2)}`,
+    setRefusal(null);
+    const ticket = startWrite(api);
+    void writes
+      .setCommonPrice(variantId, next)
+      .then(
+        (result) => {
+          ticket.done(
+            next === null
+              ? `Cleared the common price for ${title}`
+              : `Common price for ${title} is $${next.toFixed(2)}`,
+            result.undo,
+          );
+          close();
+        },
+        (failure: unknown) => {
+          if (isCommonPriceInUseRefusal(failure)) {
+            // Said under the field, not on the status line; the price is unchanged.
+            ticket.refusedElsewhere();
+            setRefusal(writeErrorMessage(failure));
+            // The Save button is disabled while the write ran, so focus may have left: back to the field.
+            requestAnimationFrame(() => inputRef.current?.focus());
+          } else {
+            ticket.refused(writeErrorMessage(failure));
+          }
+        },
       )
-      .then((r) => {
-        if (r) close();
-      })
       .finally(() => {
         busy.current = false;
         setSaving(false);
@@ -209,11 +234,12 @@ export default function CommonPrice({ variantId, title }: { variantId: VariantId
           onChange={(e) => {
             setText(e.target.value);
             setError(false);
+            setRefusal(null);
           }}
           onKeyDown={onKeyDown}
           autoComplete="off"
-          aria-invalid={error || undefined}
-          aria-describedby={error ? errorId : helpId}
+          aria-invalid={error || refusal !== null || undefined}
+          aria-describedby={error ? errorId : refusal !== null ? refusalId : helpId}
         />
       </div>
       <CommonPriceChoices title={title} price={price} onPick={commit} disabled={saving} />
@@ -223,9 +249,14 @@ export default function CommonPrice({ variantId, title }: { variantId: VariantId
       <NeonButton type="button" variant="negative" outline onClick={close} className={`${FOCUS} max-sm:min-h-11`}>
         Cancel
       </NeonButton>
-      <p id={helpId} className={error ? "sr-only" : "basis-full text-xs text-ink-3"}>
-        Cards in this checklist with no price of their own sell at this. Blank clears it.
+      <p id={helpId} className={error || refusal !== null ? "sr-only" : "basis-full text-xs text-ink-3"}>
+        Cards in this checklist with no price of their own sell at this.
       </p>
+      {refusal !== null && (
+        <p id={refusalId} role="alert" className="basis-full text-sm text-neon-yellow-text">
+          {refusal}
+        </p>
+      )}
       {error && (
         <p id={errorId} role="alert" className="basis-full text-sm text-neon-yellow-text">
           That isn&apos;t a price. Try 0.25 or 1.50.
