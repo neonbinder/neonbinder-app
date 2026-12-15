@@ -126,6 +126,39 @@ describe("planCollegePlayerLinks", () => {
     expect(plan.shared).toEqual([[p("x"), ["A", "B"]]]);
   });
 
+  describe("NEO-846: rows found by their own CFBD id are settled", () => {
+    const slot = (key: string): RosterLinkResult => ({
+      key,
+      playerId: p("x"),
+      status: "would-adopt",
+      matchedBy: "cfbdAthleteId",
+    });
+
+    test("two ids of one player on one roster: both sent, nothing shared", () => {
+      const plan = planCollegePlayerLinks([slot("S1"), slot("S2")]);
+      expect(plan.send).toEqual([
+        { key: "S1", id: "x", how: "adopt" },
+        { key: "S2", id: "x", how: "adopt" },
+      ]);
+      expect(plan.shared).toEqual([]);
+    });
+
+    test("a row that reached the same player by name is still asked about, alone", () => {
+      const plan = planCollegePlayerLinks([
+        slot("S1"),
+        { key: "N1", playerId: p("x"), status: "would-adopt", matchedBy: "name" },
+      ]);
+      expect(plan.send).toEqual([{ key: "S1", id: "x", how: "adopt" }]);
+      expect(plan.shared).toEqual([[p("x"), ["N1"]]]);
+    });
+
+    test("the night's shared list does not hold back a row found by its own id", () => {
+      const plan = planCollegePlayerLinks([slot("S1")], new Set(["x"]));
+      expect(plan.send).toEqual([{ key: "S1", id: "x", how: "adopt" }]);
+      expect(plan.shared).toEqual([]);
+    });
+  });
+
   describe("NEO-806: a bridged row and its name-found twin", () => {
     const bridged: RosterLinkResult = { key: "B1", playerId: p("x"), status: "would-adopt", matchedBy: "decision" };
 
@@ -183,15 +216,15 @@ describe("planCollegePlayerLinks", () => {
       expect(plan.shared).toEqual([[p("x"), ["B1", "B2"]]]);
     });
 
-    test("a bridged row, a name twin and a slot-linked row on one player stay a shared target", () => {
+    test("a bridged row and a name twin beside a slot-linked row stay a shared target; the slot-linked row is settled (NEO-846)", () => {
       const plan = planCollegePlayerLinks([
         bridged,
         { key: "T1", playerId: null, status: "held", candidates: [{ id: p("x") }] },
         { key: "S1", playerId: p("x"), status: "would-adopt", matchedBy: "cfbdAthleteId" },
       ]);
       expect(plan.shared).toHaveLength(1);
-      expect(plan.shared[0][1].sort()).toEqual(["B1", "S1", "T1"]);
-      expect(plan.send).toEqual([]);
+      expect(plan.shared[0][1].sort()).toEqual(["B1", "T1"]);
+      expect(plan.send).toEqual([{ key: "S1", id: "x", how: "adopt" }]);
     });
 
     test("a name match on a different player is untouched", () => {

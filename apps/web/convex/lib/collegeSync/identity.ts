@@ -78,8 +78,9 @@ function aimOf(r: RosterLinkResult): Id<"players"> | undefined {
  *
  * The bridge is the only thing that gives a college row a `decision`, so
  * `matchedBy === "decision"` is the bridge. Any other mix (two name matches,
- * two bridges, a row already linked by the slot) is not a twin group and stays
- * a shared target for the operator.
+ * two bridges, a row already linked by the slot) is not a twin group: its rows
+ * stay a shared target for the operator, except a slot-linked row, which is
+ * settled (NEO-846, `planCollegePlayerLinks`).
  */
 function bridgeTwinKeys(results: ReadonlyArray<RosterLinkResult>): Set<string> {
   const byTarget = new Map<Id<"players">, RosterLinkResult[]>();
@@ -180,7 +181,8 @@ export function slotTwinKeys(
  * slot is translated to the "already linked by id" marker `planPlayerLinks`
  * reads (`matchedBy === "mlbamId"`, mlbSync/identity.ts 79); every other
  * `matchedBy` passes through untouched. A row that is the name-found twin of a
- * bridged row (`bridgeTwinKeys`) is left out of the plan altogether.
+ * bridged row (`bridgeTwinKeys`) is left out of the plan altogether. A row found
+ * by the slot is always sent, even when another row aims at the same player.
  */
 export function planCollegePlayerLinks(
   results: ReadonlyArray<RosterLinkResult>,
@@ -191,7 +193,19 @@ export function planCollegePlayerLinks(
   const asMlb = results
     .filter((r) => !twins.has(r.key))
     .map((r) => (r.matchedBy === COLLEGE_ROSTER_SLOT ? { ...r, matchedBy: "mlbamId" } : r));
-  return planPlayerLinks(asMlb, nightShared, standingShared);
+  const plan = planPlayerLinks(asMlb, nightShared, standingShared);
+  // NEO-846: a player may hold several CFBD ids (NEO-822), so two rows of one
+  // roster can both be his by id. A row found by its own id is settled: it is
+  // sent, never asked about. Only the rows that reached him another way stay shared.
+  const bySlot = new Set(results.filter((r) => r.matchedBy === COLLEGE_ROSTER_SLOT).map((r) => r.key));
+  const shared: LinkPlan["shared"] = [];
+  const settled: LinkPlan["send"] = [];
+  for (const [id, keys] of plan.shared) {
+    for (const key of keys) if (bySlot.has(key)) settled.push({ key, id, how: "adopt" });
+    const asked = keys.filter((key) => !bySlot.has(key));
+    if (asked.length > 0) shared.push([id, asked]);
+  }
+  return { ...plan, shared, send: [...plan.send, ...settled] };
 }
 
 /** What a draft needs of an incoming college person: `sourceId` is `{ slot: "cfbdAthleteId", value: cfbdId }`. */
