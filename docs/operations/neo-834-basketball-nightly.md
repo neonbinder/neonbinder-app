@@ -13,7 +13,8 @@ stop, apply), `basketballSyncWrites.ts` (every read and write),
 `adapters/sportsdataverse.ts` (the roster files), `adapters/espnCoaches.ts`
 (ESPN's coaches and the regular-season dates), `lib/basketballSync/` (the league
 table, identity and people rules, the pro-world team fit, the sync-state
-passes).
+passes), `basketballRosterHistory.ts` and `basketballCoachHistory.ts` (the
+one-time history runs, section 8).
 
 Nothing in this document names a deployment or an account. The files are public
 (sportsdataverse's release assets, CC BY 4.0) and ESPN's calls need no key.
@@ -184,6 +185,122 @@ he is. A coach link comes off with no stint taken.
 
 ## 8. The one-time history runs
 
-*To be written with the history unit (WNBA rosters from 2003, NBA and WNBA coach
-history). They take the same lease, so a night that meets a running history is
-refused.*
+Three armed runs, each an internal action with no screen and no cron: the WNBA
+rosters (2003 on) and the NBA and WNBA head coaches (one run per league). All
+three take the nightly's lease, so a night that meets a running history is
+refused (and a history refused while a night runs answers `{ started: false,
+reason: "Another basketball sync run holds the lease." }`). Each is the nightly's
+own pass run once per past season, oldest first, through the same write paths
+(`applyRoster`, `applyCoaches`): the same identity rules, every disagreement a
+question, nothing deleted, a rerun writes nothing. Years in every argument and
+every record are NB's stint years: the NBA's 2013 is the 2013-14 season, which
+ESPN labels 2014; the WNBA's year is its label.
+
+Run in this order, after the link pass and the dry run of the night (section 5):
+the WNBA roster history, then the two coach histories, so a coach's overlap check
+sees the season's playing stints.
+
+**Arming, every real run:** `"confirm": "BULK_LOAD"`, `ALLOW_BULK_LOAD=true` and
+`BASKETBALL_SYNC_ENABLED=true` on the deployment. On production a real run also
+needs its own phrase in `"confirmProd"` (below). A dry run needs only `"confirm":
+"BULK_LOAD"`: it plans every season, writes nothing but its record, and still
+reads the files and ESPN.
+
+### 8.1 WNBA rosters, 2003 to the season before the newest label
+
+```bash
+# dry run
+npx convex run basketballRosterHistory:start \
+  '{"confirm": "BULK_LOAD", "dryRun": true, "fromSeason": 2003, "toSeason": <newest WNBA roster label - 1>}'
+# real run (production adds "confirmProd": "BASKETBALL_ROSTER_HISTORY_PROD")
+npx convex run basketballRosterHistory:start \
+  '{"confirm": "BULK_LOAD", "fromSeason": 2003, "toSeason": <newest WNBA roster label - 1>}'
+# read the record
+npx convex run basketballRosterHistory:readHistory '{}'
+```
+
+`toSeason` is at most one before the newest `rosters_<label>` file (on 2026-12-14
+the label is 2026, so 2025): the night owns the newest one. Per season the run
+reads `game_rosters_<season>.csv` (the distinct athlete and team pairs of players
+who dressed; a did-not-play row is dropped) and that season's `player_core`, whose
+birth dates the game rosters lack, joined by ESPN athlete id. A person absent from
+`player_core` goes in without a birth date. Each team's rows are planned, then
+applied, as a night does for the WNBA. A player on two teams that season gets both
+stints. A team no single NB era row holds for the season **waits**: nobody is
+created for it, and it is listed in `history.waiting` with its first and last
+season and its row count (the file names a team by its ESPN id only, so the label
+reads `ESPN WNBA team <id>`). A failed read of either file stops the run at that
+season and leaves the cursor at the last good one (a season written without birth
+dates cannot be told apart afterwards). A season of more than 1,000 athlete-team
+rows is refused rather than staged (a real season is about 200).
+
+### 8.2 Head coaches, one league per run
+
+```bash
+# dry run (NBA shown; "league": "wnba" for the WNBA)
+npx convex run basketballCoachHistory:start \
+  '{"confirm": "BULK_LOAD", "dryRun": true, "league": "nba", "fromSeason": 1946, "toSeason": <current stint year>}'
+# real run (production adds "confirmProd": "BASKETBALL_COACH_HISTORY_PROD")
+npx convex run basketballCoachHistory:start \
+  '{"confirm": "BULK_LOAD", "league": "nba", "fromSeason": 1946, "toSeason": <current stint year>}'
+npx convex run basketballCoachHistory:start \
+  '{"confirm": "BULK_LOAD", "league": "wnba", "fromSeason": 2012, "toSeason": <current stint year>}'
+# read a league's record
+npx convex run basketballCoachHistory:readHistory '{"league": "nba"}'
+npx convex run basketballCoachHistory:readHistory '{"league": "wnba"}'
+```
+
+The first season each league accepts is 1946 (NBA) and 1997 (WNBA): generous
+floors, because NB's earliest linked team is not known to the code. ESPN has no
+WNBA coach before 2012, so a WNBA run starts at **2012**; an earlier WNBA season
+would only list every team as skipped. For each season the run converts the stint
+year to ESPN's label, asks, for every NB team linked in the league for that stint
+year, which coaches ESPN lists for it, and reads each coach's detail once per run.
+A coach listed for a team and season gets a manager stint `{S, S}`; a season next
+to his stint extends it, so a coach of ten seasons ends as one stint. A coach
+whose name an NB player carries is a question, never a link: the detail's birth
+date is not used (the shared coach path takes none).
+
+`toSeason` is bounded by the newest roster label: a season after it is refused,
+and the current season (the newest label's) is accepted only once its regular
+season has started (`regular season starts <date>` otherwise, with the
+`toSeason` to use instead). On 2026-12-14 that is 2026 for both leagues.
+
+In the record, per season: `teamsRead`, `coachTeamSeasons` and `counts`
+(`teamsWaiting` is the linked teams whose NB era rows do not cover the season: not
+asked, only counted). `history.skipped` lists each team ESPN lists **no coach**
+for that season (`reason: "no coach"`): nothing is guessed for it. A failed team
+or coach read fails that team only; the season ends `partial`, the others are
+written, and a rerun of the season reads it again.
+
+### 8.3 Reading and resuming
+
+`readHistory` answers `{ lastRun, history, leaseHeldUntil }`, or `null` before the
+first run. `history.cursor` is the last season finished; `history.done` is true
+once the run has ended (a run in flight has `done: false` and `leaseHeldUntil`
+set); `history.seasons` has a row per season (`outcome` `ok`, `partial` or
+`failed`, its counts and up to three failure lines); `lastRun.outcome` is the whole
+run's. A run that stops (a read that failed, an apply that went past its plan, or a
+plan too big for one step) ends `failed` with its cursor at the last good season.
+**Resume** with `fromSeason: cursor + 1`, the same `toSeason` and the first run's
+`loadStartedAt` (`history.loadStartedAt`):
+
+```bash
+npx convex run basketballCoachHistory:start \
+  '{"confirm": "BULK_LOAD", "league": "nba", "fromSeason": <cursor + 1>, "toSeason": <same>, "loadStartedAt": <history.loadStartedAt>}'
+```
+
+A rerun of a finished season writes nothing, so a resume never doubles a stint.
+To stop a run, remove `BASKETBALL_SYNC_ENABLED` (each apply write asserts it);
+nothing already written is undone.
+
+### 8.4 Size and time (estimates, not measured)
+
+- WNBA rosters, 2003 to 2025: 23 seasons, two file downloads each (about 1 MB
+  and 0.1 to 0.2 MB) plus the label check: about 50 GitHub reads, a few hundred
+  database calls a season; a few minutes.
+- NBA coaches, 1946 to the current season: about 80 seasons, one list call per
+  linked team and season (about 1,700) and one detail call per distinct coach
+  (about 500): about 2,200 ESPN calls, four at a time; roughly 15 to 30 minutes.
+- WNBA coaches, 2012 to the current season: 15 seasons, about 180 list calls and
+  about 40 detail calls; a few minutes.

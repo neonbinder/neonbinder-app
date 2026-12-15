@@ -70,6 +70,16 @@ export function stintYear(league: BasketballLeague, label: number): number {
   return label + LEAGUES[league].stintYearOffset;
 }
 
+/**
+ * The inverse of `stintYear`: the label the sources use for NB's stint year
+ * (stint year 2013 is the NBA's 2013-14 season, label 2014; the WNBA's is the
+ * same). The one-time coach history is asked for NB years and reads ESPN by
+ * label.
+ */
+export function sourceLabel(league: BasketballLeague, stint: number): number {
+  return stint - LEAGUES[league].stintYearOffset;
+}
+
 export type SportsdataverseOptions = ReleaseOptions;
 
 /** The most bytes each read accepts; every file is under 2 MB today. */
