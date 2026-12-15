@@ -118,6 +118,12 @@ test(
     await expect(header("1", WALKER)).toBeVisible();
     await expectCardSettled(page);
     await expect(pinkTile(page, "Player")).toHaveCount(1);
+    // NEO-842: the card opens with focus on Add as new player (the tile's filled button), never on
+    // the "Edit names" pencil above the name. Nothing has been clicked yet.
+    await expect(
+      pinkTile(page, "Player").getByRole("button", { name: "Add as new player", exact: true }),
+      "the pink Player tile opened with focus on Add as new player",
+    ).toBeFocused();
     // No player on the card yet, so there is no career to check.
     await expect(career).toHaveCount(0);
     // His Wikidata career has loaded (a recorded lookup, but it waits in the deployment-wide

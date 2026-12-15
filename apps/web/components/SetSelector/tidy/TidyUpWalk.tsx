@@ -30,10 +30,11 @@ import {
 } from "../card-attention";
 import type { CardChecklistRow } from "../card-checklist-row";
 import { AnsweredProvider, type AnsweredOptions } from "./answered";
-import { BeforeSaveProvider, createBeforeSaveRegistry } from "./before-save";
+import { BeforeSaveProvider, createBeforeSaveRegistry, gapKey } from "./before-save";
 import { InlineStackProvider, useCloseTopInlinePart, useInlineStackOpen } from "./inline-stack";
 import type { VariantKind } from "../../../app/collection/final/data/types";
 import TidyCardFace from "./TidyCardFace";
+import { TIDY_FOCUSABLE as FOCUSABLE, firstFocusTarget } from "./focus-target";
 import type { TidyTileProps } from "./tile-types";
 import AutographTile from "./tiles/AutographTile";
 import PrintRunTile from "./tiles/PrintRunTile";
@@ -134,9 +135,6 @@ import {
  * follows `ParallelTitlesDialog`; full-screen on a phone, a fixed-height panel
  * from `sm` up, so the footer never moves under a click whatever the card shows.
  */
-
-const FOCUSABLE =
-  'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), a[href], select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 
 /** The footer's words. Jason-approved; do not re-word. */
 export const TIDY_BACK_LABEL = "Back";
@@ -623,7 +621,8 @@ function WalkDialog({
     setSaveFailed(false);
     const cardId = current._id;
     // The career gaps shown take the default stint (main's); with none shown
-    // there is nothing to write.
+    // there is nothing to write. NEO-842: a gap whose form the operator emptied
+    // (Clear, or by hand) is not named: the card keeps its team, no stint.
     const shown = (attention?.items ?? []).flatMap((i) =>
       i.kind === "careerGap"
         ? [{ playerId: i.playerId as Id<"players">, teamId: i.teamId as Id<"teams"> }]
@@ -632,11 +631,14 @@ function WalkDialog({
     let gaps = shown;
     const wrote = new Set<string>();
     try {
-      // A tile's open form writes first. A player it wrote a stint to (an
-      // edited form that misses the set year, say) is not also given the
-      // default stint: main's hook wrote only the form.
+      // A tile's open form writes first. A gap it wrote a stint for (an edited
+      // form that misses the set year, say) is not also given the default
+      // stint: main's hook wrote only the form. The key is the gap (player and
+      // team), so a player's other gap still gets its own.
       if (!(await beforeSave.run(wrote))) throw new Error("A tile could not write its form");
-      gaps = shown.filter((g) => !wrote.has(g.playerId));
+      gaps = shown.filter(
+        (g) => !wrote.has(gapKey(g.playerId, g.teamId)) && !memory.gapCleared(cardId, g.playerId, g.teamId),
+      );
       if (gaps.length > 0) await saveCard({ cardId, gaps });
     } catch {
       setDeleteFailed(null);
@@ -647,7 +649,7 @@ function WalkDialog({
     // A stint written for this card's player can settle other cards of theirs
     // too, so the walk moves on only once the cards and the career gaps have
     // been read again (`afterSave` below): `order` here is from before the write.
-    if (shown.length > 0 || wrote.size > 0) {
+    if (gaps.length > 0 || wrote.size > 0) {
       memory.noteWrite();
       setAfterSave(cardId);
       return;
@@ -982,8 +984,9 @@ function WalkDialog({
 
   // ── where focus goes on a card ──────────────────────────────────────────
   // ONE rule, whatever brought it here (a card opening, Save & next, Skip,
-  // Back, Forward, the repair below, an answer on a tile): the first control of
-  // the first pink tile, and with nothing pink left, Save & next. A field the
+  // Back, Forward, the repair below, an answer on a tile): the first pink
+  // tile's lead control (`firstFocusTarget`: its filled button, else its first
+  // control that is not an Edit), and with nothing pink left, Save & next. A field the
   // operator is typing in is left alone.
   //
   // A pink tile can be on the page before its controls are (the card's context
@@ -1016,7 +1019,7 @@ function WalkDialog({
       return;
     }
     const pink = panel.querySelector<HTMLElement>('[data-tidy-level="fix"]');
-    const first = pink?.querySelector<HTMLElement>(FOCUSABLE);
+    const first = pink ? firstFocusTarget(pink) : null;
     // A combobox opens its list on focus; code handing focus over never opens it.
     if (first) {
       focusOwed.current = false;
