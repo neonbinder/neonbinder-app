@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /**
  * NEO-657 — what a tile still has to write when the operator presses Save &
@@ -19,6 +19,8 @@ export type BeforeSave = (wrote: (playerId: string) => void) => Promise<boolean>
 
 export type BeforeSaveRegistry = {
   register: (hook: BeforeSave) => () => void;
+  /** NEO-839: take a hold on Save & next (see `useWalkHold`); the walk provides it. */
+  hold?: () => () => void;
 };
 
 const BeforeSaveContext = createContext<BeforeSaveRegistry | null>(null);
@@ -63,4 +65,49 @@ export function useBeforeSave(active: boolean, hook: BeforeSave): void {
     if (!active || !registry) return;
     return registry.register((wrote) => hookRef.current(wrote));
   }, [active, registry]);
+}
+
+/**
+ * NEO-839 — a tile holding Save & next for something the attention items cannot
+ * see.
+ *
+ * Attention reads only what is STORED. The title box can hold a title over 80
+ * that was never stored (Regenerate after a long rename, a typed edit, a set
+ * name being tried), and Save & next must not move on and drop it. A tile
+ * `hold`s while that is so; the walk counts every live hold as one more thing
+ * "to fix before this card can save", beside the attention items, and releases
+ * it when the tile lets go or unmounts (a card change). Local state only,
+ * nothing stored. Outside a walk (a tile rendered alone) this is a no-op.
+ *
+ * The walk's end: the `hold` it hands the tiles through the registry, and how
+ * many holds are live.
+ */
+export function useWalkHolds(): {
+  hold: () => () => void;
+  count: number;
+} {
+  const [count, setCount] = useState(0);
+  const hold = useCallback(() => {
+    setCount((n) => n + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      setCount((n) => n - 1);
+    };
+  }, []);
+  return { hold, count };
+}
+
+/**
+ * Hold the walk's Save & next while `active`. Taken in a layout effect, so the
+ * commit that makes the tile pink also holds the button: no frame has one
+ * without the other.
+ */
+export function useWalkHold(active: boolean): void {
+  const hold = useContext(BeforeSaveContext)?.hold;
+  useLayoutEffect(() => {
+    if (!active || !hold) return;
+    return hold();
+  }, [active, hold]);
 }

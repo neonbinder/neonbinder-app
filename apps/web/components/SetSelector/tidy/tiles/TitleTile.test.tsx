@@ -40,6 +40,8 @@ vi.mock("../../useTitlePreview", async (importOriginal) => {
 });
 
 import { AnsweredProvider } from "../answered";
+import { BeforeSaveProvider } from "../before-save";
+import { InlineStackProvider, useCloseTopInlinePart, useInlineStackOpen } from "../inline-stack";
 import type { ListingTitleCutReason, TitleDrops } from "../../card-attention";
 import TitleTile from "./TitleTile";
 import { WRAP_LABEL_CLASS } from "../TidyTile";
@@ -1192,5 +1194,204 @@ describe("TitleTile set name over 80: pink tail, meter, held save (NEO-839)", ()
     open();
     expect(box().readOnly).toBe(false);
     expect(box().getAttribute("aria-disabled")).toBeNull();
+  });
+});
+
+/**
+ * NEO-839: the walk's side, as the tile sees it. A registry that counts the
+ * holds taken and still held, and the inline stack with the walk's Esc: while a
+ * part is open Esc closes it, and with none open it would mean "Save for later".
+ */
+describe("TitleTile: a title in the box over 80 holds the walk's Save & next (NEO-839)", () => {
+  let live: number;
+  let taken: number;
+  let saveForLater: number;
+  const registry = {
+    register: () => () => {},
+    hold: () => {
+      live += 1;
+      taken += 1;
+      return () => {
+        live -= 1;
+      };
+    },
+  };
+
+  function WalkKeys({ children }: { children: React.ReactNode }) {
+    const closeTop = useCloseTopInlinePart();
+    const open = useInlineStackOpen();
+    return (
+      <div
+        data-testid="walk"
+        data-inline-open={open ? "yes" : "no"}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          if (!closeTop()) saveForLater += 1;
+        }}
+      >
+        {children}
+      </div>
+    );
+  }
+
+  const inWalk = (row: TidyRow, attention: TidyAttention = none) => {
+    const props: TidyTileProps = {
+      row,
+      context: undefined,
+      attention,
+      leafId: "leaf-1" as never,
+      sportId: undefined,
+      leafCards: [row],
+      setName: "Topps Chrome Update",
+    };
+    return (
+      <BeforeSaveProvider value={registry}>
+        <InlineStackProvider>
+          <WalkKeys>
+            <AnsweredProvider value={() => {}}>
+              <TitleTile {...props} />
+            </AnsweredProvider>
+          </WalkKeys>
+        </InlineStackProvider>
+      </BeforeSaveProvider>
+    );
+  };
+  const mountInWalk = (row: TidyRow, attention?: TidyAttention) => render(inWalk(row, attention));
+  const level = () => screen.getByRole("group", { name: "Listing title" }).getAttribute("data-tidy-level");
+  const regenerate = async () => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Regenerate card title" }));
+    });
+  };
+
+  beforeEach(() => {
+    live = 0;
+    taken = 0;
+    saveForLater = 0;
+    previewResult = { title: LONG, coreFits: false, dropped: [], inputs };
+  });
+
+  it("a Regenerate that comes back over 80 on a fitting stored title is pink, held once, and saves nothing", async () => {
+    expect(LONG.length).toBeGreaterThan(80);
+    mountInWalk(cardOf("c1"));
+    expect(level()).toBe("plain");
+    expect(live).toBe(0);
+    await regenerate();
+    expect(titleField().value).toBe(LONG);
+    expect(level()).toBe("fix");
+    expect(live).toBe(1);
+    expect(screen.getByText("Over the limit, so it opens ready to edit.")).toBeTruthy();
+    expect(screen.getByText(`${LONG.length}/80`)).toBeTruthy();
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+  });
+
+  it("trimming the box to fit clears the pink and the hold", async () => {
+    mountInWalk(cardOf("c1"));
+    await regenerate();
+    expect(live).toBe(1);
+    fireEvent.change(titleField(), { target: { value: SHORT } });
+    expect(level()).toBe("plain");
+    expect(live).toBe(0);
+    // Typing it long again holds again.
+    fireEvent.change(titleField(), { target: { value: LONG } });
+    expect(level()).toBe("fix");
+    expect(live).toBe(1);
+  });
+
+  it("Esc closes the editor Regenerate opened, back to the saved title, and does not close the walk", async () => {
+    mountInWalk(cardOf("c1"));
+    await regenerate();
+    // The press owns Esc: an inline part is open, though nothing was typed.
+    expect(screen.getByTestId("walk").getAttribute("data-inline-open")).toBe("yes");
+    fireEvent.keyDown(screen.getByRole("button", { name: "Regenerate card title" }), { key: "Escape" });
+    expect(saveForLater).toBe(0);
+    expect(screen.queryByLabelText("Card title for #USC118")).toBeNull();
+    expect(screen.getByText(SHORT)).toBeTruthy();
+    expect(level()).toBe("plain");
+    expect(live).toBe(0);
+    expect(screen.getByTestId("walk").getAttribute("data-inline-open")).toBe("no");
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+  });
+
+  it("Esc in the box does the same", async () => {
+    mountInWalk(cardOf("c1"));
+    await regenerate();
+    fireEvent.keyDown(titleField(), { key: "Escape" });
+    expect(screen.queryByLabelText("Card title for #USC118")).toBeNull();
+    expect(live).toBe(0);
+    expect(saveForLater).toBe(0);
+  });
+
+  it("a stored title over 80 is the one attention item it was: no hold, whatever the box holds", () => {
+    mountInWalk(cardOf("c1", { listingTitle: LONG }), attn({ level: "fix", kind: "titleOverLimit" }));
+    expect(level()).toBe("fix");
+    expect(live).toBe(0);
+    // Trimmed but not saved: attention still holds it, as before.
+    fireEvent.change(titleField(), { target: { value: SHORT } });
+    expect(level()).toBe("fix");
+    expect(live).toBe(0);
+    fireEvent.change(titleField(), { target: { value: `${LONG} and more words` } });
+    expect(level()).toBe("fix");
+    expect(live).toBe(0);
+    expect(taken).toBe(0);
+  });
+
+  it("a stored title over 80 that opened itself keeps its Esc: Save for later", () => {
+    mountInWalk(cardOf("c1", { listingTitle: LONG }), attn({ level: "fix", kind: "titleOverLimit" }));
+    fireEvent.keyDown(screen.getByTestId("walk"), { key: "Escape" });
+    expect(saveForLater).toBe(1);
+  });
+
+  it("a Regenerate that fits saves, and never shows pink or takes a hold on the way", async () => {
+    previewResult = { title: SHORT, coreFits: true, dropped: [], inputs };
+    mountInWalk(cardOf("c1", { listingTitle: "Judge RC" }));
+    await regenerate();
+    expect(mockUpdateCard).toHaveBeenCalledWith({ id: "c1", listingTitle: SHORT });
+    expect(taken).toBe(0);
+    expect(level()).toBe("plain");
+    expect(screen.getByTestId("walk").getAttribute("data-inline-open")).toBe("no");
+  });
+
+  it("the set name preview moves the tile: over 80 pinks and holds, fitting lets go", () => {
+    const WORDS = "Chrome Update Series Extended Edition Collection Anniversary Platinum Sapphire Refractor Box";
+    const longInputs = { ...inputs, setName: WORDS };
+    previewResult = { title: SHORT, coreFits: true, dropped: [], inputs: longInputs };
+    mountInWalk(cardOf("c1"));
+    fireEvent.click(screen.getByRole("button", { name: "Shorten the set name for every card" }));
+    const box = screen.getByLabelText("Set name in titles");
+    const typed = (v: string) => fireEvent.change(box, { target: { value: v } });
+    const previewed = (name: string) => assessListingTitle({ ...longInputs, setShortName: name }).title;
+    typed(WORDS);
+    expect(previewed(WORDS).length).toBeGreaterThan(80);
+    expect(level()).toBe("fix");
+    expect(live).toBe(1);
+    typed("TC Update");
+    expect(previewed("TC Update").length).toBeLessThanOrEqual(80);
+    expect(level()).toBe("plain");
+    expect(live).toBe(0);
+    typed(WORDS);
+    expect(live).toBe(1);
+    // Esc closes the set name field; the box is the saved title again.
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(level()).toBe("plain");
+    expect(live).toBe(0);
+  });
+
+  it("lets go when the tile goes (the next card), and the next card starts with none", async () => {
+    const view = mountInWalk(cardOf("c1"));
+    await regenerate();
+    expect(live).toBe(1);
+    view.rerender(inWalk(cardOf("c2")));
+    expect(live).toBe(0);
+    expect(level()).toBe("plain");
+    view.unmount();
+    expect(live).toBe(0);
+  });
+
+  it("outside a walk it is a no-op", async () => {
+    renderTile(cardOf("c1"));
+    await regenerate();
+    expect(level()).toBe("fix");
+    expect(titleField().value).toBe(LONG);
   });
 });

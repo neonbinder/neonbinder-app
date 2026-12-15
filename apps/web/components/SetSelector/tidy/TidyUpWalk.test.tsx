@@ -237,14 +237,29 @@ vi.mock("./tiles/UnknownTagTile", async () => {
 vi.mock("./tiles/MoreAboutTile", () => ({ default: () => <div data-testid="tile-more" /> }));
 vi.mock("./tiles/TitleTile", async () => {
   const { useInlinePart } = await import("./inline-stack");
+  const { useWalkHold } = await import("./before-save");
+  // NEO-839: the real tile's hold (a title in the box over 80 that was never stored) is pinned in
+  // TitleTile.test.tsx; here a button stands for it, and, like the real tile, it is one body per
+  // card, so a hold never rides on to the next card.
+  function BoxHold() {
+    const [on, setOn] = useState(false);
+    useWalkHold(on);
+    return (
+      <button type="button" aria-pressed={on} onClick={() => setOn((v) => !v)}>
+        Box over 80
+      </button>
+    );
+  }
   return {
     // NEO-711: the real tile's chips are pinned in TitleTile.test.tsx; this stub
     // shows whether the open card's title is still a stop, and the checklist
     // settings the walk hands the tile.
     default: function TitleTile({
+      row,
       attention,
       titleDrops,
     }: {
+      row: { _id: string };
       attention: { items: Array<{ kind: string }> };
       titleDrops?: { team: boolean; number: boolean };
     }) {
@@ -260,6 +275,7 @@ vi.mock("./tiles/TitleTile", async () => {
             Open the editor
           </button>
           {open && <span>Editor open</span>}
+          <BoxHold key={row._id} />
         </div>
       );
     },
@@ -892,6 +908,56 @@ describe("the footer", () => {
     }
     // A label with no key is left whole.
     expect(button("Skip: not ready to list").querySelector("span")).toBeNull();
+  });
+});
+
+describe("a title in the box over 80 holds Save & next (NEO-839)", () => {
+  const SAVE = "Save & next (Enter)";
+  const box = () => button("Box over 80");
+
+  it("holds Save & next by click and by Enter, counts as one to fix, and lets go when the box does", async () => {
+    mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+    await screen.findByTestId("tile-team");
+    expect(button(SAVE).getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(box());
+    expect(button(SAVE).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText(mustFixLine(1))).toBeTruthy();
+    expect(button(SAVE).getAttribute("aria-describedby")).toBe(screen.getByText(mustFixLine(1)).id);
+    fireEvent.click(button(SAVE));
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
+    await act(async () => {});
+    expect(saveCard).not.toHaveBeenCalled();
+    expect(url()).toBe("?tidy=a");
+    // Trimmed or closed: the hold goes, and so does the line.
+    fireEvent.click(box());
+    expect(button(SAVE).getAttribute("aria-disabled")).toBeNull();
+    expect(screen.queryByText(/to fix before this card can save/)).toBeNull();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
+    await waitFor(() => expect(saveCard).toHaveBeenCalledTimes(1));
+  });
+
+  it("adds one to what the card already has to fix, never more", async () => {
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-player");
+    expect(screen.getByText(mustFixLine(1))).toBeTruthy();
+    fireEvent.click(box());
+    expect(screen.getByText(mustFixLine(2))).toBeTruthy();
+    fireEvent.click(box());
+    expect(screen.getByText(mustFixLine(1))).toBeTruthy();
+  });
+
+  it("does not carry to the next card, and never blocks Skip", async () => {
+    mount([gapCard("a", "1"), gapCard("b", "2")], { careerGaps: gapsFor("a", "b") });
+    await screen.findByTestId("tile-team");
+    fireEvent.click(box());
+    expect(button("Skip: not ready to list").getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(box().getAttribute("aria-pressed")).toBe("false");
+    expect(button(SAVE).getAttribute("aria-disabled")).toBeNull();
+    expect(screen.queryByText(/to fix before this card can save/)).toBeNull();
+    fireEvent.click(button(SAVE));
+    await waitFor(() => expect(saveCard).toHaveBeenCalledTimes(1));
   });
 });
 

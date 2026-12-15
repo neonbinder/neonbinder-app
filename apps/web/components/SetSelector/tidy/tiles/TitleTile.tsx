@@ -24,6 +24,7 @@ import {
 import { useTitlePreview } from "../../useTitlePreview";
 import { SOURCES_WITH_CHECKLIST, SOURCE_KEYS } from "../../reconciliation-sources";
 import { ChoiceChip } from "../../../SetUp/ui";
+import { useWalkHold } from "../before-save";
 import { useAnswered } from "../answered";
 import { useInlinePart } from "../inline-stack";
 import { titleCutReasonOf, type TitleDropWhich, type TitleDrops } from "../../card-attention";
@@ -124,7 +125,6 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   const over = attention.items.some((i) => i.kind === "titleOverLimit");
   const cut = attention.items.some((i) => i.kind === "titleCut");
   const variationOver = attention.items.some((i) => i.kind === "variationOverLimit");
-  const level: TidyTileLevel = over ? "fix" : cut || variationOver ? "check" : "plain";
 
   // ── the title field ───────────────────────────────────────────────────
   // `draft` is null while the title is shown as text; an over-cap title opens
@@ -187,6 +187,9 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   const applyGenerated = useCallback(
     (title: string) => {
       setDraft(title);
+      // A regenerated title that is too long stays in the box (it cannot save),
+      // and the operator's own press opened it, so Esc is its way out (NEO-839).
+      if (titleLengthState(title.length, LISTING_TITLE_MAX).over) setOpenedByOperator(true);
       setFitsNow(false);
       setOverByKeystroke(false);
       setTypedOwn(false);
@@ -303,6 +306,14 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
     [livePreviewTitle, setNameDraft],
   );
   const state = titleLengthState(shown.length, LISTING_TITLE_MAX);
+  // NEO-839: attention reads the STORED title only. When the title shown (the
+  // box, or the live set-name preview) is over 80 and the stored one is not, the
+  // tile is pink and holds Save & next as one thing to fix; a stored title over
+  // 80 is already one attention item, so it adds nothing. The level, the meter
+  // and the hold all read `state.over`.
+  const heldByBox = state.over && !over;
+  useWalkHold(heldByBox);
+  const level: TidyTileLevel = over || state.over ? "fix" : cut || variationOver ? "check" : "plain";
   // A name still waiting for its answer (a player or team not made yet) is not
   // in the title because it is unanswered, not because it did not fit.
   const waitingNames = useMemo(

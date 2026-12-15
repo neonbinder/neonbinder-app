@@ -30,7 +30,7 @@ import {
 } from "../card-attention";
 import type { CardChecklistRow } from "../card-checklist-row";
 import { AnsweredProvider, type AnsweredOptions } from "./answered";
-import { BeforeSaveProvider, createBeforeSaveRegistry } from "./before-save";
+import { BeforeSaveProvider, createBeforeSaveRegistry, useWalkHolds } from "./before-save";
 import { InlineStackProvider, useCloseTopInlinePart, useInlineStackOpen } from "./inline-stack";
 import type { VariantKind } from "../../../app/collection/final/data/types";
 import TidyCardFace from "./TidyCardFace";
@@ -605,7 +605,15 @@ function WalkDialog({
   // NEO-657: what an open tile form still has to write before Save & next moves on.
   const [beforeSave] = useState(createBeforeSaveRegistry);
 
-  const pinkCount = attention?.items.filter((i) => i.level === "fix").length ?? 0;
+  // NEO-839: a tile can hold Save & next for something only the box has (a title over 80 that was
+  // never stored). Each live hold counts as one more thing to fix, beside the attention items.
+  const walkHolds = useWalkHolds();
+  const pinkCount =
+    (attention?.items.filter((i) => i.level === "fix").length ?? 0) + walkHolds.count;
+  const beforeSaveRegistry = useMemo(
+    () => ({ ...beforeSave.registry, hold: walkHolds.hold }),
+    [beforeSave.registry, walkHolds.hold],
+  );
   // Not while the career question is in flight: a card that just gained a team
   // shows no gap until the live answer comes back, and a Save pressed in that
   // moment would write no default stint and leave the card blue.
@@ -1269,7 +1277,7 @@ function WalkDialog({
 
   return (
     <AnsweredProvider value={onAnswered}>
-      <BeforeSaveProvider value={beforeSave.registry}>
+      <BeforeSaveProvider value={beforeSaveRegistry}>
         <DialogFrame
           labelledBy={titleId}
           scrimClassName="fixed inset-0 z-50 flex items-stretch justify-center bg-scrim sm:items-center sm:p-4"
