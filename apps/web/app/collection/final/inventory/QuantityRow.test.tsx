@@ -81,6 +81,8 @@ const line = (over: Partial<Copy> = {}): Copy => ({
   ...over,
 });
 
+const SERIAL_REFUSAL = "A card with a cert or serial number is one of a kind, so its quantity is 1.";
+
 interface Rig {
   setBoxQuantity: ReturnType<typeof vi.fn>;
   updateCopy: ReturnType<typeof vi.fn>;
@@ -120,7 +122,14 @@ function setup(
   const setBoxQuantity = vi.fn(
     write ?? (async (_c: Card, _b: Container, quantity: number) => ({ before: 2, after: quantity, undo })),
   );
-  const updateCopy = vi.fn(writeCopy ?? (async () => ({ undo })));
+  // The server's own refusal: a copy with a serial number is one of a kind, so its quantity is 1.
+  const updateCopy = vi.fn(
+    writeCopy ??
+      (async (copy: Copy, patch: Partial<Copy>) => {
+        if (copy.serialNumber && patch.quantity !== undefined && patch.quantity !== 1) throw new Error(SERIAL_REFUSAL);
+        return { undo };
+      }),
+  );
   const removeCopy = vi.fn(removeWrite ?? (async (copy: Copy) => ({ removed: copy, undo })));
   const api = { notify: vi.fn(), inform: vi.fn(), undoLast: vi.fn(), openCard: vi.fn() };
   const onOpen = vi.fn();
@@ -780,8 +789,8 @@ describe("a row that outlives its own commit", () => {
     );
     expect(field().value).toBe("2");
     expect(field().getAttribute("aria-label")).toBe("Quantity of #12 Elly De La Cruz");
-    // ...and its + names the box a raise really goes to.
-    expect(screen.getByRole("button", { name: /^Add one / }).getAttribute("aria-label")).toBe("Add one #12 Elly De La Cruz to Unsorted");
+    // ...and its + names the box the picked "Adding to" is, which a raise goes to.
+    expect(screen.getByRole("button", { name: /^Add one / }).getAttribute("aria-label")).toBe("Add one #12 Elly De La Cruz to Show box");
   });
 });
 
@@ -901,9 +910,16 @@ const plus = () => screen.getByRole("button", { name: /^(Add one|Open details to
 /** A server answer for a box write: the box's plain copies before and after. */
 const boxWrite = (before: number) => async (_c: Card, _b: Container, q: number) => ({ before, after: q, undo: async () => {} });
 
-/** NEO-844 — the raw count changes the one record it stands for, wherever it sits. */
-describe("one record, or none: the field edits", () => {
-  it("no record: typing writes the target box, and the + names it", async () => {
+/**
+ * NEO-844 — with one record or none a RAISE adds plain copies to the picked
+ * box and never touches a detailed copy; a LOWER changes the one record in
+ * place, wherever it sits.
+ */
+describe("one record, or none: a raise adds plain copies, a lower edits in place", () => {
+  /** A box write the server answers: the box's plain copies before and after. */
+  const plainBox = (before: number, undo = vi.fn(async () => {})) => async (_c: Card, _b: Container, q: number) => ({ before, after: q, undo });
+
+  it("no record: typing writes the picked box, and the + names it", async () => {
     const rig = setup([{ card: ELLY, copies: [] }], { write: boxWrite(0) });
     expect(plus().getAttribute("aria-label")).toBe("Add one #12 Elly De La Cruz to Unsorted");
     type(field(), "3");
@@ -923,24 +939,55 @@ describe("one record, or none: the field edits", () => {
     expect(rig.api.notify).toHaveBeenCalledWith("Boxed 2 more of #12 Elly De La Cruz. 2 in Unsorted.", expect.any(Function));
   });
 
-  it("one plain record in another box: typing and the + change THAT box, and say so", async () => {
-    const undo = vi.fn(async () => {});
-    const rig = setup([{ card: ELLY, copies: [line({ id: "far", quantity: 3, ...MONSTER })] }], {
-      write: async (_c, _b, q) => ({ before: 3, after: q, undo }),
+  describe("one plain record in another box", () => {
+    const far = () => [{ card: ELLY, copies: [line({ id: "far", quantity: 3, ...MONSTER })] }];
+
+    it("a typed raise adds plain copies to the picked box and leaves that box alone, saying so, with the write's Undo", async () => {
+      const undo = vi.fn(async () => {});
+      const rig = setup(far(), { write: plainBox(0, undo) });
+      expect(field().value).toBe("3");
+      expect(plus().getAttribute("aria-label")).toBe("Add one #12 Elly De La Cruz to Unsorted");
+      type(field(), "5");
+      fireEvent.blur(field());
+      await flush();
+      expect(rig.setBoxQuantity).toHaveBeenCalledTimes(1);
+      expect(rig.setBoxQuantity).toHaveBeenCalledWith(ELLY, expect.objectContaining({ id: "unsorted", name: "Unsorted" }), 2);
+      expect(rig.updateCopy).not.toHaveBeenCalled();
+      expect(rig.api.notify).toHaveBeenCalledWith("Boxed 2 more of #12 Elly De La Cruz. 2 in Unsorted.", undo);
     });
-    expect(field().value).toBe("3");
-    expect(plus().getAttribute("aria-label")).toBe("Add one #12 Elly De La Cruz to Monster Box");
+
+    it("the + adds one plain copy to the picked box, and once the card has two records it opens Details", async () => {
+      const rig = setup(far(), { write: plainBox(0) });
+      fireEvent.click(plus());
+      await flush();
+      expect(rig.setBoxQuantity).toHaveBeenCalledWith(ELLY, expect.objectContaining({ id: "unsorted" }), 1);
+      // The save's own refresh lands: two records now, so the + and the field send edits to Details.
+      rig.update([{ card: ELLY, copies: [line({ id: "far", quantity: 3, ...MONSTER }), line({ id: "new", quantity: 1 })] }]);
+      expect(field().value).toBe("4");
+      expect(plus().getAttribute("aria-label")).toBe("Open details to add one #12 Elly De La Cruz");
+      fireEvent.click(plus());
+      expect(rig.onOpen).toHaveBeenCalledWith(undefined);
+      expect(rig.setBoxQuantity).toHaveBeenCalledTimes(1);
+    });
+
+    it("a typed lower changes that record in place, in its own box, with its Undo", async () => {
+      const undo = vi.fn(async () => {});
+      const rig = setup(far(), { write: plainBox(3, undo) });
+      type(field(), "1");
+      fireEvent.blur(field());
+      await flush();
+      expect(rig.setBoxQuantity).toHaveBeenCalledWith(ELLY, expect.objectContaining({ id: "monster", name: "Monster Box", kind: "box" }), 1);
+      expect(rig.api.notify).toHaveBeenCalledWith("Pulled 2 of #12 Elly De La Cruz from Monster Box. 1 left.", undo);
+    });
+  });
+
+  it("a plain record in the picked box merges: the box's plain count plus the raise", async () => {
+    const rig = setup(undefined, { write: plainBox(2) });
     type(field(), "5");
     fireEvent.blur(field());
     await flush();
-    expect(rig.setBoxQuantity).toHaveBeenCalledWith(ELLY, expect.objectContaining({ id: "monster", name: "Monster Box", kind: "box" }), 5);
-    expect(rig.api.notify).toHaveBeenCalledWith("Boxed 2 more of #12 Elly De La Cruz. 5 in Monster Box.", undo);
-    // The save's own refresh lands, then the + builds on it.
-    rig.update([{ card: ELLY, copies: [line({ id: "far", quantity: 5, ...MONSTER })] }]);
-    fireEvent.click(plus());
-    await flush();
-    expect(rig.setBoxQuantity.mock.calls[1][1]).toEqual(expect.objectContaining({ id: "monster" }));
-    expect(rig.setBoxQuantity.mock.calls[1][2]).toBe(6);
+    expect(rig.setBoxQuantity).toHaveBeenCalledWith(ELLY, expect.objectContaining({ id: "unsorted" }), 5);
+    expect(rig.api.notify).toHaveBeenCalledWith("Boxed 3 more of #12 Elly De La Cruz. 5 in Unsorted.", expect.any(Function));
   });
 
   it("plain lines of two acquired dates, a photo and a row in one box stay one editable record", async () => {
@@ -966,28 +1013,65 @@ describe("one record, or none: the field edits", () => {
     expect(rig.setBoxQuantity).toHaveBeenCalledWith(ELLY, expect.objectContaining({ id: "unsorted" }), 4);
   });
 
-  describe("one noted copy", () => {
+  describe("one detailed copy (a note, a price, a serial...)", () => {
     const noted = (over: Partial<Copy> = {}) => line({ id: "noted", quantity: 2, notes: "ding", ...over });
     const undoCopy = vi.fn(async () => {});
 
-    it("raised: its quantity changes through the store's own write, never the box count", async () => {
+    it("a typed raise adds plain copies to the picked box and never clones or changes the copy", async () => {
       const copy = noted();
-      const rig = setup([{ card: ELLY, copies: [copy] }], { writeCopy: async () => ({ undo: undoCopy }) });
+      const undo = vi.fn(async () => {});
+      const rig = setup([{ card: ELLY, copies: [copy] }], { write: plainBox(0, undo) });
       type(field(), "5");
       fireEvent.blur(field());
       await flush();
-      expect(rig.updateCopy).toHaveBeenCalledWith(copy, { quantity: 5 });
-      expect(rig.setBoxQuantity).not.toHaveBeenCalled();
-      expect(rig.api.notify).toHaveBeenCalledWith("Boxed 3 more of #12 Elly De La Cruz. 5 in Unsorted.", undoCopy);
+      expect(rig.setBoxQuantity).toHaveBeenCalledTimes(1);
+      expect(rig.setBoxQuantity).toHaveBeenCalledWith(ELLY, expect.objectContaining({ id: "unsorted" }), 3);
+      expect(rig.updateCopy).not.toHaveBeenCalled();
+      expect(rig.removeCopy).not.toHaveBeenCalled();
+      expect(rig.api.notify).toHaveBeenCalledWith("Boxed 3 more of #12 Elly De La Cruz. 3 in Unsorted.", undo);
     });
 
-    it("lowered: the same write, said as pulled copies, with its Undo", async () => {
+    it("a serial-numbered copy: the + adds a plain copy, since the copy itself can only be 1", async () => {
+      const copy = line({ id: "serial", quantity: 1, serialNumber: "3/10" });
+      const rig = setup([{ card: ELLY, copies: [copy] }], { write: plainBox(0) });
+      expect(field().value).toBe("1");
+      fireEvent.click(plus());
+      await flush();
+      expect(rig.setBoxQuantity).toHaveBeenCalledWith(ELLY, expect.objectContaining({ id: "unsorted" }), 1);
+      expect(rig.updateCopy).not.toHaveBeenCalled();
+      expect(rig.api.notify).toHaveBeenCalledWith("Boxed 1 more of #12 Elly De La Cruz. 1 in Unsorted.", expect.any(Function));
+      // No error was shown: nothing the server refuses was asked.
+      expect(screen.queryByText(/Didn't save/)).toBeNull();
+    });
+
+    it("a serial-numbered copy typed up goes the same way, and its mock refuses what the server refuses", async () => {
+      const copy = line({ id: "serial", quantity: 1, serialNumber: "3/10" });
+      const rig = setup([{ card: ELLY, copies: [copy] }], { write: plainBox(0) });
+      await expect((rig.updateCopy as unknown as (c: Copy, p: Partial<Copy>) => Promise<unknown>)(copy, { quantity: 2 })).rejects.toThrow(SERIAL_REFUSAL);
+      rig.updateCopy.mockClear();
+      type(field(), "3");
+      fireEvent.blur(field());
+      await flush();
+      expect(rig.setBoxQuantity).toHaveBeenCalledWith(ELLY, expect.objectContaining({ id: "unsorted" }), 2);
+      expect(rig.updateCopy).not.toHaveBeenCalled();
+    });
+
+    it("a copy with its own price is not cloned with it: the + adds a plain copy", async () => {
+      const rig = setup([{ card: ELLY, copies: [line({ id: "priced", quantity: 1, minPrice: 5 })] }], { write: plainBox(0) });
+      fireEvent.click(plus());
+      await flush();
+      expect(rig.setBoxQuantity).toHaveBeenCalledWith(ELLY, expect.objectContaining({ id: "unsorted" }), 1);
+      expect(rig.updateCopy).not.toHaveBeenCalled();
+    });
+
+    it("lowered: that copy's own quantity, said as pulled copies, with its Undo", async () => {
       const copy = noted();
       const rig = setup([{ card: ELLY, copies: [copy] }], { writeCopy: async () => ({ undo: undoCopy }) });
       type(field(), "1");
       fireEvent.blur(field());
       await flush();
       expect(rig.updateCopy).toHaveBeenCalledWith(copy, { quantity: 1 });
+      expect(rig.setBoxQuantity).not.toHaveBeenCalled();
       expect(rig.api.notify).toHaveBeenCalledWith("Pulled 1 of #12 Elly De La Cruz from Unsorted. 1 left.", undoCopy);
     });
 
@@ -1004,53 +1088,99 @@ describe("one record, or none: the field edits", () => {
       expect(rig.api.notify).toHaveBeenCalledWith("Pulled 2 of #12 Elly De La Cruz from Unsorted. 0 left.", removeUndo);
     });
 
-    it("a copy with its own price, a serial, a trade flag or another condition is one record too", async () => {
-      for (const over of [{ minPrice: 4 }, { serialNumber: "3/10" }, { upForTrade: true }, { condition: "Mint" as const }, { costBasis: 1 }, { location: "Row 2" }]) {
+    it("a copy with its own price, a trade flag, another condition, a cost or a location lowers in place too", async () => {
+      for (const over of [{ minPrice: 4 }, { upForTrade: true }, { condition: "Mint" as const }, { costBasis: 1 }, { location: "Row 2" }]) {
         cleanup();
         const copy = line({ id: "one", quantity: 2, ...over });
         const rig = setup([{ card: ELLY, copies: [copy] }]);
-        type(field(), "3");
+        type(field(), "1");
         fireEvent.blur(field());
         await flush();
-        expect(rig.updateCopy).toHaveBeenCalledWith(copy, { quantity: 3 });
+        expect(rig.updateCopy).toHaveBeenCalledWith(copy, { quantity: 1 });
       }
     });
 
-    it("sitting in another box, it is still the one changed, and the words name that box", async () => {
-      const copy = noted({ ...MONSTER });
+    it("a serial copy is lowered (to 0) by removing it", async () => {
+      const copy = line({ id: "serial", quantity: 1, serialNumber: "3/10" });
       const rig = setup([{ card: ELLY, copies: [copy] }]);
-      expect(plus().getAttribute("aria-label")).toBe("Add one #12 Elly De La Cruz to Monster Box");
+      type(field(), "0");
+      fireEvent.blur(field());
+      await flush();
+      expect(rig.removeCopy).toHaveBeenCalledWith(copy);
+    });
+
+    it("sitting in another box: a raise still goes to the picked box, a lower stays in that box, and each says its own", async () => {
+      const copy = noted({ ...MONSTER });
+      const rig = setup([{ card: ELLY, copies: [copy] }], { write: plainBox(0) });
+      expect(plus().getAttribute("aria-label")).toBe("Add one #12 Elly De La Cruz to Unsorted");
       type(field(), "3");
       fireEvent.blur(field());
       await flush();
-      expect(rig.updateCopy).toHaveBeenCalledWith(copy, { quantity: 3 });
-      expect(rig.api.notify).toHaveBeenCalledWith("Boxed 1 more of #12 Elly De La Cruz. 3 in Monster Box.", expect.any(Function));
+      expect(rig.setBoxQuantity).toHaveBeenCalledWith(ELLY, expect.objectContaining({ id: "unsorted" }), 1);
+      expect(rig.updateCopy).not.toHaveBeenCalled();
+      expect(rig.api.notify).toHaveBeenCalledWith("Boxed 1 more of #12 Elly De La Cruz. 1 in Unsorted.", expect.any(Function));
+      cleanup();
+      const rig2 = setup([{ card: ELLY, copies: [copy] }]);
+      type(field(), "1");
+      fireEvent.blur(field());
+      await flush();
+      expect(rig2.updateCopy).toHaveBeenCalledWith(copy, { quantity: 1 });
+      expect(rig2.api.notify).toHaveBeenCalledWith("Pulled 1 of #12 Elly De La Cruz from Monster Box. 1 left.", expect.any(Function));
     });
 
-    it("the + adds one, and rapid clicks still lose no count", async () => {
+    it("the + adds one plain copy each time, and rapid clicks lose no count", async () => {
       const copy = noted();
       const lands: (() => void)[] = [];
-      const rig = setup([{ card: ELLY, copies: [copy] }], { writeCopy: () => new Promise((resolve) => lands.push(() => resolve({ undo: async () => {} }))) });
+      const rig = setup([{ card: ELLY, copies: [copy] }], {
+        write: (_c, _b, q) => new Promise((resolve) => lands.push(() => resolve({ before: q - 1, after: q, undo: async () => {} }))),
+      });
       fireEvent.click(plus());
       fireEvent.click(plus());
       await flush();
       expect(field().value).toBe("4");
-      expect(rig.updateCopy).toHaveBeenCalledTimes(1);
+      expect(rig.setBoxQuantity).toHaveBeenCalledTimes(1);
       await act(async () => lands[0]());
       await flush();
       await act(async () => lands[1]());
-      expect(rig.updateCopy.mock.calls.map((c) => c[1])).toEqual([{ quantity: 3 }, { quantity: 4 }]);
-      expect(rig.api.notify).toHaveBeenLastCalledWith("Boxed 1 more of #12 Elly De La Cruz. 4 in Unsorted.", expect.any(Function));
+      expect(rig.setBoxQuantity.mock.calls.map((c) => c[2])).toEqual([1, 2]);
+      expect(rig.updateCopy).not.toHaveBeenCalled();
+      expect(rig.api.notify).toHaveBeenLastCalledWith("Boxed 1 more of #12 Elly De La Cruz. 2 in Unsorted.", expect.any(Function));
     });
 
-    it("shows what the server refuses, in its words, and puts the number back", async () => {
+    it("a lower typed while a raise is still on its way is left to Details: the raise made a second record", async () => {
+      const copy = noted();
+      const lands: (() => void)[] = [];
+      const rig = setup([{ card: ELLY, copies: [copy] }], {
+        write: (_c, _b, q) => new Promise((resolve) => lands.push(() => resolve({ before: 0, after: q, undo: async () => {} }))),
+      });
+      fireEvent.click(plus());
+      await flush();
+      type(field(), "1");
+      fireEvent.blur(field());
+      await flush();
+      expect(rig.updateCopy).not.toHaveBeenCalled();
+      expect(rig.removeCopy).not.toHaveBeenCalled();
+      expect(rig.api.notify).toHaveBeenCalledWith(expect.stringContaining("Open Details to change it."));
+      await act(async () => lands[0]());
+    });
+
+    it("shows what the server refuses on a lower, in its words, and puts the number back", async () => {
       const rig = setup([{ card: ELLY, copies: [noted()] }], { writeCopy: async () => Promise.reject(new Error("That copy is gone.")) });
-      type(field(), "4");
+      type(field(), "1");
       fireEvent.blur(field());
       await flush();
       expect(field().value).toBe("2");
       expect(screen.getByText(/Didn't save:.*That copy is gone\..*Back to 2\./)).toBeTruthy();
       expect(rig.api.notify).toHaveBeenCalledWith(expect.stringContaining("didn't change"));
+    });
+
+    it("shows what the server refuses on a raise too", async () => {
+      setup([{ card: ELLY, copies: [noted()] }], { write: async () => Promise.reject(new Error("That box is full.")) });
+      type(field(), "4");
+      fireEvent.blur(field());
+      await flush();
+      expect(field().value).toBe("2");
+      expect(screen.getByText(/Didn't save:.*That box is full\..*Back to 2\./)).toBeTruthy();
     });
   });
 

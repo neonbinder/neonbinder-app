@@ -18,8 +18,9 @@
  * photos), and each raw line that is not plain (a note, a cost, its own
  * price, a serial, a condition other than the default, up for trade, a
  * location) is a record of its own. With no record the field adds to the
- * target box; with one it changes that record, wherever it sits; with two or
- * more it is only their sum, and the changes are made in Details.
+ * target box; with one, a raise adds plain copies to the target box and a
+ * lowering changes that record in place, wherever it sits; with two or more
+ * it is only their sum, and the changes are made in Details.
  * A plain line is raw (no grade), in the collector's default condition (or
  * none, stored before NEO-380), with no serial, cost, location or notes, and
  * not up for trade (NEO-431: a photo alone sets no line apart).

@@ -11,6 +11,11 @@ import PublicCollectionDemo from "../PublicCollectionDemo";
  * The set cascade has its own tests, so a stand-in picks the variant here.
  */
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: false, userId: null }) }));
+// The demo seeds 25¢ on every checklist; this stand-in leaves Refractor unpriced, to reach the hold.
+vi.mock("./sim", async (importActual) => {
+  const actual = await importActual<typeof import("./sim")>();
+  return { ...actual, COMMON_PRICES: { ...actual.COMMON_PRICES, Refractor: null } };
+});
 vi.mock("./SetButton", () => ({
   default: ({ onPick }: { onPick: (pick: { title: string; variant: string } | null) => void }) => (
     <>
@@ -48,6 +53,12 @@ afterEach(() => {
 });
 
 describe("the demo's Add cards tab and the common price (NEO-844)", () => {
+  it("the demo seeds 25¢ on every checklist", async () => {
+    const actual = await vi.importActual<typeof import("./sim")>("./sim");
+    expect(Object.keys(actual.COMMON_PRICES)).toEqual(["Base", "Refractor", "Gold Refractor", "Chrome Rookie Autographs"]);
+    expect(Object.values(actual.COMMON_PRICES)).toEqual([25, 25, 25, 25]);
+  });
+
   it("a box with a common price for the picked variant shows no note", async () => {
     renderTab("inventory");
     await ready();

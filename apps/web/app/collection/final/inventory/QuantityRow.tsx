@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type Ref } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref } from "react";
 import { CheckIcon, ExclamationTriangleIcon, PlusIcon } from "@heroicons/react/20/solid";
 import { InformationCircleIcon, QueueListIcon } from "@heroicons/react/24/outline";
 import NeonButton from "@/components/modules/NeonButton";
@@ -16,6 +16,7 @@ import {
 } from "../data/store";
 import type { Card, Container, Copy, CopyId, Undo } from "../data/types";
 import { startWrite, usePageApi } from "../pageApi";
+import CommonPriceHold from "./CommonPriceHold";
 import { FeatureBadges, GRADE_CHIP, noteChips } from "./badges";
 import { useQuickEntry } from "./QuickEntry";
 import {
@@ -32,8 +33,11 @@ import {
   type RawRecord,
 } from "./targetBox";
 
-/** What a quantity write changes: all of a box's plain copies, or one copy that is not plain. */
-type Route = { kind: "box"; box: Container } | { kind: "copy"; record: Extract<RawRecord, { kind: "line" }> };
+/**
+ * What a quantity write changes: all of a box's plain copies (set to
+ * `quantity`), or one copy that is not plain (a lowering only).
+ */
+type Route = { kind: "box"; box: Container; quantity: number } | { kind: "copy"; record: Extract<RawRecord, { kind: "line" }> };
 
 /** Marks a row's quantity field, so Enter can find the next row's. */
 const FIELD_ATTR = "data-qty-field";
@@ -158,13 +162,16 @@ function rowControls(from: HTMLElement): HTMLElement[] {
  * The field is the card's RAW count: every ungraded copy in every box. The
  * copies read as raw RECORDS (`rawRecords`): all of one box's plain lines
  * together, and each raw line that is not plain on its own.
- *  - No record: typing or + sets the target ("Adding to") box, through the
- *    server's `setBoxQuantity`.
- *  - One record: the same keys change THAT record, wherever it sits. A plain
- *    one is `setBoxQuantity` on its own box; any other is that copy's
- *    quantity (`updateCopy`), and 0 removes it (`removeCopy`). The status line
- *    and the + name the box the write really goes to, and each path has its
- *    Undo.
+ *  - No record, or one: a RAISE (a higher number, or the +) adds that many
+ *    PLAIN copies to the target ("Adding to") box, through the server's
+ *    `setBoxQuantity` (the box's plain count plus the raise), whatever the one
+ *    record is and wherever it sits. A plain record in the target box merges
+ *    with them; any other stays as it is and the card then has two records,
+ *    which the field leaves to Details. The + and the status line name that box.
+ *  - One record: a LOWER changes THAT record in place, wherever it sits. A
+ *    plain one is `setBoxQuantity` on its own box; any other is that copy's
+ *    quantity (`updateCopy`), and 0 removes it (`removeCopy`). Each write has
+ *    its Undo.
  *  - Two or more: the number is their sum, and the field and the + open
  *    Details (the card's copies, nothing written) instead of editing: a click
  *    on either, or Enter or a digit in the field. Tabbing onto it opens
@@ -184,7 +191,7 @@ function rowControls(from: HTMLElement): HTMLElement[] {
  * (unless it is still offering an Undo: that stays). A count past 999 is
  * refused on the spot, in the server's words, and never cut down to fit.
  *
- * The + right after the field adds one raw copy, through the same write,
+ * The + right after the field adds one plain copy, through the same write,
  * status line and Undo as a typed number. It is for the pointer and the
  * screen reader only (no Tab stop, not on the arrows), so quick entry's
  * keyboard is exactly the field's.
@@ -206,6 +213,7 @@ export default function QuantityRow({
   onOpenChecklist,
   groupRef,
   raiseHeld,
+  below,
 }: {
   card: Card;
   /** The card's box copies (any box; never a binder copy). `undefined` while they load. */
@@ -239,8 +247,14 @@ export default function QuantityRow({
    * reader); `message` is what a typed raise says when it is refused. The +
    * is off. Lowering always writes: taking cards out is never blocked (Jason,
    * 2026-11-01).
+   *
+   * `onPress`: the host shows what lifts the hold (the common price choices).
+   * The + then stays pressable, and a press of it, or a typed raise, asks the
+   * host with the element the keyboard came from, writing nothing.
    */
-  raiseHeld?: { noteId?: string; message: string };
+  raiseHeld?: { noteId?: string; message: string; onPress?: (from: HTMLElement | null) => void };
+  /** Under the row, inside its card: what a held add shows in place. */
+  below?: ReactNode;
 }) {
   const api = usePageApi();
   const writes = useCollectionActions();
@@ -266,17 +280,19 @@ export default function QuantityRow({
   /** The lines of the card in the target box: what Details opens on. */
   const lines = linesInBox(copies, box?.id);
 
-  /** What a write reaches: a box's plain copies, or one copy. `undefined` while loading, or when locked. */
-  const routeOf = (): Route | undefined => {
+  /**
+   * What a LOWER reaches: the one record, wherever it sits (a plain record's
+   * box takes `quantity`, any other record is that copy). `undefined` while
+   * loading, or when locked.
+   */
+  const lowerRoute = (quantity: number): Route | undefined => {
     if (!box || locked) return undefined;
     const [only] = records;
-    if (!only) return { kind: "box", box };
+    if (!only) return { kind: "box", box, quantity };
     if (only.kind === "line") return { kind: "copy", record: only };
-    if (only.boxId === box.id) return { kind: "box", box };
-    return { kind: "box", box: { id: only.boxId, kind: "box", name: only.boxName, count: null } };
+    if (only.boxId === box.id) return { kind: "box", box, quantity };
+    return { kind: "box", box: { id: only.boxId, kind: "box", name: only.boxName, count: null }, quantity };
   };
-  /** The box a write goes to, for the words around it. */
-  const writeBoxName = locked ? undefined : (records[0]?.boxName ?? box?.name);
 
   /** What is typed and not yet settled, for the target box it was typed under. */
   const [draft, setDraft] = useState<{ text: string; boxId: string } | null>(null);
@@ -284,6 +300,12 @@ export default function QuantityRow({
   const seq = useRef(0);
   const pending = useRef(0);
   const lastSent = useRef<number | null>(null);
+  /**
+   * What the writes still on their way will leave, for the next write to build
+   * on (the row's own copies lag them): the target box's plain count, and
+   * whether a raise has made a second record. Only read while `pending`.
+   */
+  const projected = useRef<{ plain: { boxId: string; quantity: number } | null; split: boolean }>({ plain: null, split: false });
   /** What the row read when the write now on its way began. */
   const before = useRef<number | null>(null);
   const shownDraft = draft && box && draft.boxId === box.id ? draft.text : null;
@@ -303,7 +325,7 @@ export default function QuantityRow({
 
   const name = showSet ? cardLabel(card) : shortCardName(card);
   const label = `Quantity of ${name}`;
-  const addLabel = writeBoxName ? `Add one ${name} to ${writeBoxName}` : `Add one ${name}`;
+  const addLabel = box ? `Add one ${name} to ${box.name}` : `Add one ${name}`;
 
   /** The number the next write builds on: the one still on its way, else the raw count. */
   const latest = () => (pending.current > 0 && lastSent.current !== null ? lastSent.current : count);
@@ -317,8 +339,7 @@ export default function QuantityRow({
 
   /** Writes what is typed, if it changed. False only when it was refused. */
   const commit = (): boolean => {
-    const route = routeOf();
-    if (shownDraft === null || !box || copies === undefined || !route) return true;
+    if (shownDraft === null || !box || copies === undefined || locked) return true;
     const base = latest();
     const quantity = parseQuantity(shownDraft);
     if (quantity === null || quantity === base) {
@@ -334,38 +355,85 @@ export default function QuantityRow({
       refuse(base, box.id, QUANTITY_RANGE_MESSAGE);
       return false;
     }
-    if (raiseHeld && quantity > base) {
-      // A raise the listing gate or the missing common price holds: nothing written, the number goes back.
-      refuse(base, box.id, raiseHeld.message);
+    if (quantity > base) {
+      if (raiseHeld) {
+        // A raise the listing gate or the missing common price holds: nothing written, the number goes back.
+        refuse(base, box.id, raiseHeld.message);
+        raiseHeld.onPress?.(field.current);
+        return false;
+      }
+      raise(quantity, base, box);
+      return true;
+    }
+    return lower(quantity, base, box);
+  };
+
+  /**
+   * A raise to `total` (from `base`): the difference is added as plain copies
+   * to the target box, whatever the one record is. The box's plain count goes
+   * up by it; a record that is not that box's plain copies is left as it is.
+   */
+  const raise = (total: number, base: number, target: Container) => {
+    const [only] = records;
+    const mergesIn = !only || (only.kind === "plain" && only.boxId === target.id);
+    const mid = pending.current > 0;
+    const plainNow =
+      mid && projected.current.plain?.boxId === target.id
+        ? projected.current.plain.quantity
+        : only?.kind === "plain" && only.boxId === target.id
+          ? only.quantity
+          : 0;
+    const quantity = plainNow + (total - base);
+    projected.current = {
+      plain: { boxId: target.id, quantity },
+      split: (mid && projected.current.split) || !mergesIn,
+    };
+    send(total, base, { kind: "box", box: target, quantity }, target);
+  };
+
+  /** A lowering to `total`: the one record, in place, wherever it sits. False only when refused. */
+  const lower = (total: number, base: number, target: Container): boolean => {
+    const route = lowerRoute(total);
+    if (!route) return true;
+    if (pending.current > 0 && projected.current.split) {
+      // A raise still on its way has made a second record: that is for Details.
+      refuse(base, target.id, SPLIT_RECORDS_MESSAGE);
       return false;
     }
-    send(quantity, base, route, box);
+    if (route.kind === "box") projected.current = { ...projected.current, plain: { boxId: route.box.id, quantity: total } };
+    send(total, base, route, target);
     return true;
   };
 
   /**
-   * The + beside the field: one more raw copy, written exactly as a typed
-   * number is. It builds on the newest number, the one still on its way
-   * included, so rapid clicks never lose a count. Anything typed and not yet
-   * left (the field keeps the focus, see `onMouseDown` below) goes first.
+   * The + beside the field: one more plain copy in the target box, written
+   * exactly as a typed raise is. It builds on the newest number, the one still
+   * on its way included, so rapid clicks never lose a count. Anything typed and
+   * not yet left (the field keeps the focus, see `onMouseDown` below) goes first.
    */
-  const addOne = () => {
-    if (!box || copies === undefined || raiseHeld || locked) return;
-    // A typed number the cap refused stays refused: the + adds nothing to it.
+  const addOne = (from: HTMLElement | null) => {
+    if (!box || copies === undefined || locked) return;
+    // A typed number the cap refused (or the hold refused) stays refused: the + adds nothing to it.
     if (!commit()) return;
-    const route = routeOf();
-    if (!route) return;
+    if (raiseHeld) {
+      // Held, with the choices to lift it on offer: the + asks for them and says why. Nothing is added.
+      if (raiseHeld.onPress) {
+        api.notify(`${shortCardName(card)} didn't change. ${raiseHeld.message}`);
+        raiseHeld.onPress(from);
+      }
+      return;
+    }
     const base = latest();
     if (!quantityInRange(base + 1)) {
       refuse(base, box.id, QUANTITY_RANGE_MESSAGE);
       return;
     }
-    send(base + 1, base, route, box);
+    raise(base + 1, base, box);
   };
 
   /**
-   * Writes the new raw TOTAL (the one record's, or the target box's) through
-   * the page's commit queue and reports how it went.
+   * Writes the new raw TOTAL through the page's commit queue and reports how
+   * it went: the target box's plain copies (or the one record's) per `route`.
    */
   const send = (total: number, base: number, route: Route, target: Container) => {
     const mine = ++seq.current;
@@ -381,6 +449,7 @@ export default function QuantityRow({
     const ticket = startWrite(api);
     const settle = () => {
       pending.current -= 1;
+      if (pending.current === 0) projected.current = { plain: null, split: false };
       if (mine !== seq.current) return false;
       lastSent.current = null;
       setDraft(null);
@@ -389,7 +458,7 @@ export default function QuantityRow({
     const write = async (): Promise<{ message: string; undo: Undo }> => {
       const short = shortCardName(card);
       if (route.kind === "box") {
-        const result = await writes.setBoxQuantity(card, route.box, total);
+        const result = await writes.setBoxQuantity(card, route.box, route.quantity);
         return { message: quantityMessage(short, route.box, result), undo: result.undo };
       }
       const { copy, boxName } = route.record;
@@ -640,7 +709,7 @@ export default function QuantityRow({
                 size="1"
                 tabIndex={-1}
                 aria-label={locked ? `Open details to add one ${name}` : addLabel}
-                disabled={!ready || (!locked && raiseHeld !== undefined)}
+                disabled={!ready || (!locked && raiseHeld !== undefined && !raiseHeld.onPress)}
                 // Held: the reason, for the pointer (title) and for anyone who reaches it.
                 aria-describedby={locked ? lockedId : heldNoteId}
                 title={locked ? SPLIT_RECORDS_MESSAGE : raiseHeld?.message}
@@ -648,7 +717,7 @@ export default function QuantityRow({
                 onClick={(e) => {
                   e.stopPropagation();
                   if (locked) onOpen(undefined);
-                  else addOne();
+                  else addOne(e.currentTarget);
                 }}
                 // Square, and the field's height: 44px on a phone, 36px from sm up.
                 className="min-h-11 min-w-11 shrink-0 sm:min-h-9 sm:min-w-9"
@@ -706,6 +775,7 @@ export default function QuantityRow({
           </span>
         </p>
       )}
+      {below}
     </li>
   );
 }
@@ -749,7 +819,7 @@ function markTitle(status: Status): string | undefined {
   return undefined;
 }
 
-/** A search hit has no field for the common price: it says where to set it. */
+/** A search hit has no field for the common price: it says where it is set, and offers the choices under the row. */
 export const HIT_NO_PRICE_MESSAGE = "Set a common price on this card's checklist first to box more.";
 /** The common price is still on its way: nothing is raised until it is known. */
 export const PRICE_LOADING_MESSAGE = "Checking the common price. Try again in a moment.";
@@ -760,6 +830,12 @@ export const PRICE_LOADING_MESSAGE = "Checking the common price. Try again in a 
  * common price of its variant, which a raise needs (NEO-844). A click on the
  * row opens Details, like any row; jumping to the checklist is the Checklist
  * control's.
+ *
+ * With no common price, pressing the + (or typing a raise) adds nothing and
+ * shows the same price choices as anywhere an add is held, in place under the
+ * row: the keyboard goes to the first choice, and once a price is set the
+ * choices go and the keyboard returns to the field or the + it came from
+ * (unless the collector has moved it on).
  */
 export function InventorySearchHitRow({
   card,
@@ -781,11 +857,40 @@ export function InventorySearchHitRow({
   const copies = inventoryCopies(useCopiesOf(card.id));
   const prices = useCommonPrices([card.variant.id]);
   const commonPrice = prices === undefined ? undefined : (prices[card.variant.id] ?? null);
+  const holdRef = useRef<HTMLDivElement>(null);
+  /** The choices are on show: a held add was pressed. `asked` counts presses, so each one takes the keyboard to them. */
+  const [hold, setHold] = useState<{ asked: number } | null>(null);
+  /** Where the keyboard came from, to go back to once the price is set. */
+  const from = useRef<HTMLElement | null>(null);
+  // The price is set (here or elsewhere): the choices have done their work.
+  if (hold !== null && typeof commonPrice === "number") setHold(null);
+  const showHold = hold !== null && commonPrice === null;
+  const asked = hold?.asked;
+  useEffect(() => {
+    if (asked !== undefined) holdRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+  }, [asked]);
+  const wasShown = useRef(false);
+  useEffect(() => {
+    if (wasShown.current && !showHold) {
+      // The keyboard that was in the choices (now nowhere) goes back to what asked; one the collector moved is left.
+      const active = document.activeElement;
+      if ((!active || active === document.body) && from.current?.isConnected) from.current.focus();
+      from.current = null;
+    }
+    wasShown.current = showHold;
+  }, [showHold]);
+  const title = setAndVariant(card);
   const raiseHeld =
     commonPrice === undefined
       ? { message: PRICE_LOADING_MESSAGE }
       : commonPrice === null
-        ? { message: HIT_NO_PRICE_MESSAGE }
+        ? {
+            message: HIT_NO_PRICE_MESSAGE,
+            onPress: (el: HTMLElement | null) => {
+              from.current = el;
+              setHold((now) => ({ asked: (now?.asked ?? 0) + 1 }));
+            },
+          }
         : undefined;
   return (
     <QuantityRow
@@ -793,6 +898,7 @@ export function InventorySearchHitRow({
       copies={copies}
       commonPrice={commonPrice}
       raiseHeld={raiseHeld}
+      below={showHold && <CommonPriceHold variantId={card.variant.id} title={title} holdRef={holdRef} className="mx-2.5 mb-2.5" />}
       showSet={showSet}
       labelled
       isSelected={isSelected}

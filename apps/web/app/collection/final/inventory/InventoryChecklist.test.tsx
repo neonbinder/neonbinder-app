@@ -241,17 +241,17 @@ describe("the inventory's checklist", () => {
     expect(numbers()).toEqual(all);
   });
 
-  it("a card stocked in another box reads its raw count there, and its + names that box", async () => {
+  it("a card stocked in another box reads its raw count there, and its + names the picked box", async () => {
     renderChecklist();
     const a = qty()[1];
     fireEvent.change(a, { target: { value: "3" } });
     fireEvent.blur(a);
     await flush();
     fireEvent.change(adding(), { target: { value: "box-show" } });
-    // The raw count spans every box: the card's one record sits in Unsorted, so the field reads it and a raise goes there.
+    // The raw count spans every box: the card's one record sits in Unsorted, so the field reads it; the + adds to the picked box.
     expect(qty()[1].value).toBe("3");
     const name = /^Quantity of (.+)$/.exec(qty()[1].getAttribute("aria-label") ?? "")![1];
-    expect(screen.getByRole("button", { name: `Add one ${name} to Unsorted` })).toBeTruthy();
+    expect(screen.getByRole("button", { name: `Add one ${name} to Show box` })).toBeTruthy();
   });
 
   it("a change of the Show filter is announced through the count line, with no visible text added", async () => {

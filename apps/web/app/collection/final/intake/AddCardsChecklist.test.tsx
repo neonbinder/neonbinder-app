@@ -172,6 +172,14 @@ describe("AddCardsChecklist", () => {
       expect((range.getAttribute("aria-describedby") ?? "").split(" ")).toContain(note.id);
     });
 
+    it("with no run box to follow the run bar says nothing about this box, so the checklist shows its own note", () => {
+      renderChecklist("inventory", null);
+      const region = screen.getByRole("region", { name: `Checklist, ${TITLE}` });
+      const note = within(region).getByText(NOTE);
+      expect(note.className).not.toContain("sr-only");
+      expect(note.closest("div[class*='border-notice-warn-rule']")).not.toBeNull();
+    });
+
     it("setting the price clears the hold and the words together", async () => {
       vi.mocked(pageApi.run).mockImplementation((async (write: () => Promise<unknown>) => write()) as never);
       renderChecklist("inventory", UNSORTED_BOX_ID);
