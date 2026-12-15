@@ -70,7 +70,8 @@ describe("AddCardsChecklist", () => {
   it("is the inventory's quantity checklist on the inventory side", () => {
     renderChecklist("inventory");
     const region = screen.getByRole("region", { name: `Checklist, ${TITLE}` });
-    expect(within(region).getByRole("list", { name: "Quantities in Unsorted" })).toBeTruthy();
+    expect(within(region).getByRole("list", { name: "Quantities" })).toBeTruthy();
+    expect(within(region).getByRole("textbox", { name: "Add a range to Unsorted" })).toBeTruthy();
     expect(within(region).queryByRole("button", { name: /^Have #/ })).toBeNull();
   });
 
@@ -91,7 +92,7 @@ describe("AddCardsChecklist", () => {
     it("counts in the run's box, not the Checklists tab's default", () => {
       renderChecklist("inventory", SHOW_BOX_ID);
       const region = screen.getByRole("region", { name: `Checklist, ${TITLE}` });
-      expect(within(region).getByRole("list", { name: "Quantities in Show box" })).toBeTruthy();
+      expect(within(region).getByRole("textbox", { name: "Add a range to Show box" })).toBeTruthy();
       expect(within(region).getByText("Show box")).toBeTruthy();
       expect(within(region).getByRole("textbox", { name: "Add a range to Show box" })).toBeTruthy();
       expect(within(region).getByRole("radio", { name: "In Show box" })).toBeTruthy();
@@ -101,17 +102,17 @@ describe("AddCardsChecklist", () => {
 
     it("follows the run's box when it changes", () => {
       const { rerender } = renderChecklist("inventory", SHOW_BOX_ID);
-      expect(screen.getByRole("list", { name: "Quantities in Show box" })).toBeTruthy();
+      expect(screen.getByRole("textbox", { name: "Add a range to Show box" })).toBeTruthy();
       rerender(ui("inventory", UNSORTED_BOX_ID));
-      expect(screen.getByRole("list", { name: "Quantities in Unsorted" })).toBeTruthy();
+      expect(screen.getByRole("textbox", { name: "Add a range to Unsorted" })).toBeTruthy();
       rerender(ui("inventory", SHOW_BOX_ID));
-      expect(screen.getByRole("list", { name: "Quantities in Show box" })).toBeTruthy();
+      expect(screen.getByRole("textbox", { name: "Add a range to Show box" })).toBeTruthy();
     });
 
     it("writes neither the kept pick nor box= and ignores both", () => {
       window.localStorage.setItem(DEMO_TARGET_BOX_KEY, SHOW_BOX_ID);
       renderChecklist("inventory", UNSORTED_BOX_ID);
-      expect(screen.getByRole("list", { name: "Quantities in Unsorted" })).toBeTruthy();
+      expect(screen.getByRole("textbox", { name: "Add a range to Unsorted" })).toBeTruthy();
       expect(window.localStorage.getItem(DEMO_TARGET_BOX_KEY)).toBe(SHOW_BOX_ID);
       cleanup();
       window.localStorage.clear();
@@ -122,17 +123,18 @@ describe("AddCardsChecklist", () => {
     it("with no box of its own to follow, falls back to the Checklists tab's pick", () => {
       window.localStorage.setItem(DEMO_TARGET_BOX_KEY, SHOW_BOX_ID);
       renderChecklist("inventory", null);
-      expect(screen.getByRole("list", { name: "Quantities in Show box" })).toBeTruthy();
+      expect(screen.getByRole("textbox", { name: "Add a range to Show box" })).toBeTruthy();
     });
 
     it("does not point the list at the Adding to hint, which is not on this screen", () => {
       renderChecklist("inventory", SHOW_BOX_ID);
-      expect(screen.getByRole("list", { name: "Quantities in Show box" }).hasAttribute("aria-describedby")).toBe(false);
+      expect(screen.getByRole("list", { name: "Quantities" }).hasAttribute("aria-describedby")).toBe(false);
     });
 
     it("does not point the list at the hint when there is no box to follow either (no picker, so no hint on the page)", () => {
       renderChecklist("inventory", null);
-      const list = screen.getByRole("list", { name: "Quantities in Unsorted" });
+      expect(screen.getByRole("textbox", { name: "Add a range to Unsorted" })).toBeTruthy();
+      const list = screen.getByRole("list", { name: "Quantities" });
       expect(list.hasAttribute("aria-describedby")).toBe(false);
       expect(document.getElementById("nb-quick-entry-hint")).toBeNull();
     });

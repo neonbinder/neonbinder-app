@@ -12,10 +12,11 @@ import { CollectionStoreContext, type CollectionActions, type CollectionData, ty
 import { REAL_CAPABILITIES, type Card, type Container, type Copy } from "../data/types";
 
 /**
- * NEO-364 (D9-D11) — one inventory Checklists row: the quantity field, its
- * save marks, and its keyboard. The store is a stub (a shelf and a spy for
- * `setBoxQuantity`), the page API a set of spies: these tests pin what the
- * row asks for and says, not how a store answers.
+ * NEO-364 (D9-D11), NEO-844 — one inventory Checklists row: the graded chips,
+ * the raw copies' price, the raw quantity field (which record it changes), its
+ * save marks, and its keyboard. The store is a stub (a shelf and spies for the
+ * writes), the page API a set of spies: these tests pin what the row asks for
+ * and says, not how a store answers.
  */
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_1" }) }));
 
@@ -82,6 +83,8 @@ const line = (over: Partial<Copy> = {}): Copy => ({
 
 interface Rig {
   setBoxQuantity: ReturnType<typeof vi.fn>;
+  updateCopy: ReturnType<typeof vi.fn>;
+  removeCopy: ReturnType<typeof vi.fn>;
   api: { notify: ReturnType<typeof vi.fn>; inform: ReturnType<typeof vi.fn>; undoLast: ReturnType<typeof vi.fn>; openCard: ReturnType<typeof vi.fn> };
   onOpen: ReturnType<typeof vi.fn>;
   onOpenChecklist: ReturnType<typeof vi.fn>;
@@ -96,9 +99,19 @@ function setup(
     write,
     checklist = false,
     labelled = false,
+    commonPrice,
+    raiseHeld,
+    writeCopy,
+    removeWrite,
   }: {
+    commonPrice?: number | null;
+    raiseHeld?: { noteId?: string; message: string };
     shelf?: Container[] | null;
     write?: (card: Card, box: Container, quantity: number) => Promise<unknown>;
+    /** `updateCopy`'s answer (default: it lands with its own undo). */
+    writeCopy?: (copy: Copy, patch: Partial<Copy>) => Promise<unknown>;
+    /** `removeCopy`'s answer. */
+    removeWrite?: (copy: Copy) => Promise<unknown>;
     checklist?: boolean;
     labelled?: boolean;
   } = {},
@@ -107,6 +120,8 @@ function setup(
   const setBoxQuantity = vi.fn(
     write ?? (async (_c: Card, _b: Container, quantity: number) => ({ before: 2, after: quantity, undo })),
   );
+  const updateCopy = vi.fn(writeCopy ?? (async () => ({ undo })));
+  const removeCopy = vi.fn(removeWrite ?? (async (copy: Copy) => ({ removed: copy, undo })));
   const api = { notify: vi.fn(), inform: vi.fn(), undoLast: vi.fn(), openCard: vi.fn() };
   const onOpen = vi.fn();
   const onOpenChecklist = vi.fn();
@@ -125,7 +140,7 @@ function setup(
     kind: "convex",
     capabilities: REAL_CAPABILITIES,
     data,
-    actions: { setBoxQuantity } as unknown as CollectionActions,
+    actions: { setBoxQuantity, updateCopy, removeCopy } as unknown as CollectionActions,
   } as CollectionStoreValue;
   const tree = (now: typeof rows) => (
     <Theme>
@@ -143,6 +158,8 @@ function setup(
                       onOpen={onOpen}
                       onOpenChecklist={checklist ? onOpenChecklist : undefined}
                       labelled={labelled}
+                      commonPrice={commonPrice}
+                      raiseHeld={raiseHeld}
                     />
                   ))}
                 </ul>
@@ -156,7 +173,7 @@ function setup(
   const { rerender } = render(tree(rows));
   // A fresh element each time: React bails out of an identical one.
   const update = (next: typeof rows) => rerender(tree(next));
-  return { setBoxQuantity, api, onOpen, onOpenChecklist, update };
+  return { setBoxQuantity, updateCopy, removeCopy, api, onOpen, onOpenChecklist, update };
 }
 
 const field = (name = /^Quantity of /) => screen.getByRole("textbox", { name }) as HTMLInputElement;
@@ -171,48 +188,42 @@ afterEach(() => {
 });
 
 describe("the field's number", () => {
-  it("is every copy of the card in the target box, named for the card and the box", () => {
+  it("is every raw copy of the card, named for the card alone", () => {
     setup([{ card: ELLY, copies: [line({ quantity: 2 }), line({ id: "l2", quantity: 3, slot: 1 })] }]);
     expect(field().value).toBe("5");
-    expect(field().getAttribute("aria-label")).toBe("Quantity of #12 Elly De La Cruz in Unsorted");
+    expect(field().getAttribute("aria-label")).toBe("Quantity of #12 Elly De La Cruz");
   });
 
-  it("counts a card in no line as 0, and never counts another box's copies", () => {
-    setup([{ card: ELLY, copies: [line({ homeId: "show", quantity: 4 })] }]);
+  it("counts a card in no line as 0", () => {
+    setup([{ card: ELLY, copies: [] }]);
     expect(field().value).toBe("0");
+    expect(field().readOnly).toBe(false);
   });
 
-  it("counts a graded or noted copy too: 2 plain and 1 PSA 9 read 3", () => {
+  it("counts a raw copy in any box, not the target's alone", () => {
+    setup([{ card: ELLY, copies: [line({ homeId: "show", homeName: "Show box", quantity: 4 })] }]);
+    expect(field().value).toBe("4");
+  });
+
+  it("leaves a graded copy out: 2 raw and 1 PSA 9 read 2", () => {
     setup([{ card: ELLY, copies: [line({ quantity: 2 }), line({ id: "slab", quantity: 1, graded: { grader: "PSA", grade: "9" } })] }]);
-    expect(field().value).toBe("3");
-    const others = screen.getByText("1 PSA 9");
-    // The field is described by it.
-    expect(field().getAttribute("aria-describedby")?.split(" ")).toContain(others.id);
+    expect(field().value).toBe("2");
   });
 
-  it("a card with only a graded and a noted copy in the box reads 2, each named by what sets it apart", () => {
-    setup([{ card: ELLY, copies: [line({ id: "slab", quantity: 1, graded: { grader: "PSA", grade: "9" } }), line({ id: "nm", condition: "Near Mint" })] }]);
-    expect(field().value).toBe("3");
-    expect(screen.getByText("1 PSA 9, 2 Raw Near Mint")).toBeTruthy();
+  it("a card with only graded copies reads 0 and stays editable", () => {
+    setup([{ card: ELLY, copies: [line({ id: "slab", quantity: 2, graded: { grader: "PSA", grade: "9" } })] }]);
+    expect(field().value).toBe("0");
+    expect(field().readOnly).toBe(false);
   });
 
   it("NEO-431: a copy added with a photo is a plain copy: counted, with nothing said about it", () => {
     setup([{ card: ELLY, copies: [line({ id: "photo", quantity: 1, hasPhotos: true })] }]);
     expect(field().value).toBe("1");
-    expect(screen.queryByText(/with a|has a/)).toBeNull();
     expect(field().getAttribute("aria-describedby")).toBeNull();
   });
 
-  it("NEO-431: a copy with a photo and another detail is named by that detail alone", () => {
-    setup([{ card: ELLY, copies: [line({ id: "noted", quantity: 1, hasPhotos: true, notes: "ding" })] }]);
-    expect(field().value).toBe("1");
-    const others = screen.getByText("has a note");
-    expect(field().getAttribute("aria-describedby")?.split(" ")).toContain(others.id);
-  });
-
-  it("with every copy plain, says nothing beside the field and describes it by nothing", () => {
+  it("with every copy plain, describes the field by nothing", () => {
     setup();
-    expect(screen.queryByText(/with a|has a|in Show/)).toBeNull();
     expect(field().getAttribute("aria-describedby")).toBeNull();
   });
 
@@ -630,31 +641,88 @@ describe("the + beside the field", () => {
 });
 
 describe("the row's other controls", () => {
-  it("Details opens the card editing the row's first line in the box (when it is the card's only line)", () => {
+  const details = () => screen.getByRole("button", { name: /^Details for / });
+
+  it("Details opens the card editing the card's one line in the box", () => {
+    const rig = setup([{ card: ELLY, copies: [line({ id: "only" })] }]);
+    fireEvent.click(details());
+    expect(rig.onOpen).toHaveBeenCalledWith("only", true);
+  });
+
+  it("Details with several lines in the box highlights the first and edits none", () => {
     const rig = setup([{ card: ELLY, copies: [line({ id: "first" }), line({ id: "second", slot: 2 })] }]);
-    fireEvent.click(screen.getByRole("button", { name: "Details for #12 Elly De La Cruz" }));
-    expect(rig.onOpen).toHaveBeenCalledWith("first", true);
+    fireEvent.click(details());
+    expect(rig.onOpen).toHaveBeenCalledWith("first");
   });
 
   it("Details with no line in the box opens the card on no line", () => {
     const rig = setup([{ card: ELLY, copies: [] }]);
-    fireEvent.click(screen.getByRole("button", { name: /^Details for / }));
+    fireEvent.click(details());
     expect(rig.onOpen).toHaveBeenCalledWith(undefined);
   });
 
-  it("clicking the row puts the caret in its field", () => {
+  it("Details is a quiet icon at every width: no word, the same name", () => {
     setup();
-    const row = field().closest("li")!;
-    // The number shows twice in the DOM: its own column from sm up, and on
-    // the player's line on a phone (CSS hides one). Either is the row's body.
-    fireEvent.click(within(row).getAllByText("#12")[0]);
-    expect(document.activeElement).toBe(field());
+    expect(details().textContent).toBe("");
+    expect(details().querySelector("svg")).toBeTruthy();
+    expect(details().getAttribute("aria-label")).toBe("Details for #12 Elly De La Cruz");
   });
 
-  it("Checklist (a search hit) opens the card's checklist without touching the field", () => {
+  it("clicking the row opens Details, exactly as the icon does, and never puts the caret in the field", () => {
+    const rig = setup([{ card: ELLY, copies: [line({ id: "only" })] }]);
+    const row = field().closest("li")!;
+    fireEvent.click(within(row).getAllByText("#12")[0]);
+    expect(rig.onOpen).toHaveBeenCalledTimes(1);
+    expect(rig.onOpen).toHaveBeenCalledWith("only", true);
+    expect(document.activeElement).not.toBe(field());
+  });
+
+  it("the row's click is the icon's: the same call for a card with no copies", () => {
+    const rig = setup([{ card: ELLY, copies: [] }]);
+    fireEvent.click(within(field().closest("li")!).getAllByText("#12")[0]);
+    expect(rig.onOpen).toHaveBeenCalledWith(undefined);
+  });
+
+  it("selecting text in the row does not open it", () => {
+    const rig = setup();
+    const row = field().closest("li")!;
+    const name = within(row).getByText(/Elly De La Cruz/);
+    const range = document.createRange();
+    range.selectNodeContents(name);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent.click(name);
+    expect(rig.onOpen).not.toHaveBeenCalled();
+    selection.removeAllRanges();
+  });
+
+  it("a click on the field, the + or the Details icon opens Details once at most, never twice", async () => {
+    const rig = setup();
+    fireEvent.click(field());
+    fireEvent.click(screen.getByRole("button", { name: /^Add one / }));
+    await flush();
+    expect(rig.onOpen).not.toHaveBeenCalled();
+    fireEvent.click(details());
+    expect(rig.onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("a click on the cell around the field and + does not open Details", () => {
+    const rig = setup();
+    fireEvent.click(field().closest("span[class*='w-24']")!);
+    expect(rig.onOpen).not.toHaveBeenCalled();
+  });
+
+  it("the row shows the pointer", () => {
+    setup();
+    expect(field().closest("li")!.querySelector(".cursor-pointer")).toBeTruthy();
+  });
+
+  it("Checklist (a search hit) opens the card's checklist without opening Details or touching the field", () => {
     const rig = setup(undefined, { checklist: true });
     fireEvent.click(screen.getByRole("button", { name: /^Open the checklist for / }));
     expect(rig.onOpenChecklist).toHaveBeenCalledTimes(1);
+    expect(rig.onOpen).not.toHaveBeenCalled();
     expect(rig.setBoxQuantity).not.toHaveBeenCalled();
   });
 });
@@ -676,14 +744,12 @@ describe("the status line's words", () => {
 });
 
 describe("a row that outlives its own commit", () => {
-  it("keeps the typed number for the box it was typed for when the target box changes", () => {
+  it("reads the raw copies in every box, so a target box that holds none still shows them", () => {
     function Harness() {
       const [copies] = useState([line({ quantity: 2 })]);
       return <QuantityRow card={ELLY} copies={copies} onOpen={() => {}} />;
     }
-    const undo = vi.fn();
-    void undo;
-    // The target is the URL's box: a row mounted for `show` reads that box's copies, not Unsorted's.
+    // The target is the URL's box (Show box); the card's 2 copies are in Unsorted, its one record.
     render(
       <Theme>
         <MemoryRouter initialEntries={["/inventory?tab=checklists&box=show"]}>
@@ -712,9 +778,10 @@ describe("a row that outlives its own commit", () => {
         </MemoryRouter>
       </Theme>,
     );
-    // The card's 2 copies are in Unsorted; the target is the Show box, so the field reads 0.
-    expect(field().value).toBe("0");
-    expect(field().getAttribute("aria-label")).toBe("Quantity of #12 Elly De La Cruz in Show box");
+    expect(field().value).toBe("2");
+    expect(field().getAttribute("aria-label")).toBe("Quantity of #12 Elly De La Cruz");
+    // ...and its + names the box a raise really goes to.
+    expect(screen.getByRole("button", { name: /^Add one / }).getAttribute("aria-label")).toBe("Add one #12 Elly De La Cruz to Unsorted");
   });
 });
 
@@ -828,279 +895,514 @@ describe("the status line while a quantity saves (NEO-460)", () => {
   });
 });
 
-/** NEO-844 — the number that leads the row: every copy, every box. */
-describe("in stock", () => {
-  const MONSTER = { homeId: "monster", homeKind: "box" as const, homeName: "Monster Box" };
-  const inStock = (n: number) => screen.getByText(`${n} in stock`);
+const MONSTER = { homeId: "monster", homeKind: "box" as const, homeName: "Monster Box" };
+const SLAB = { grader: "PSA" as const, grade: "9" };
+const plus = () => screen.getByRole("button", { name: /^(Add one|Open details to add one) / }) as HTMLButtonElement;
+/** A server answer for a box write: the box's plain copies before and after. */
+const boxWrite = (before: number) => async (_c: Card, _b: Container, q: number) => ({ before, after: q, undo: async () => {} });
 
-  it("is every copy of the card in every box, read apart from the box field", () => {
-    setup([{ card: ELLY, copies: [line({ quantity: 2 }), line({ id: "show", homeId: "show", homeName: "Show box", quantity: 1 }), line({ id: "far", quantity: 3, ...MONSTER })] }]);
-    expect(inStock(6)).toBeTruthy();
-    expect(field().value).toBe("2");
+/** NEO-844 — the raw count changes the one record it stands for, wherever it sits. */
+describe("one record, or none: the field edits", () => {
+  it("no record: typing writes the target box, and the + names it", async () => {
+    const rig = setup([{ card: ELLY, copies: [] }], { write: boxWrite(0) });
+    expect(plus().getAttribute("aria-label")).toBe("Add one #12 Elly De La Cruz to Unsorted");
+    type(field(), "3");
+    fireEvent.blur(field());
+    await flush();
+    expect(rig.setBoxQuantity).toHaveBeenCalledWith(ELLY, expect.objectContaining({ id: "unsorted" }), 3);
+    expect(rig.updateCopy).not.toHaveBeenCalled();
   });
 
-  it("counts a graded and a noted copy, and reads aloud as '3 in stock'", () => {
-    setup([{ card: ELLY, copies: [line({ quantity: 2 }), line({ id: "slab", quantity: 1, graded: { grader: "PSA", grade: "9" } })] }]);
-    expect(inStock(3)).toBeTruthy();
+  it("a graded copy never lowers what a typed raw number writes: 1 PSA 9 and typed 2 writes 2", async () => {
+    const rig = setup([{ card: ELLY, copies: [line({ id: "slab", graded: SLAB })] }], { write: boxWrite(0) });
+    expect(field().value).toBe("0");
+    type(field(), "2");
+    fireEvent.blur(field());
+    await flush();
+    expect(rig.setBoxQuantity.mock.calls[0][2]).toBe(2);
+    expect(rig.api.notify).toHaveBeenCalledWith("Boxed 2 more of #12 Elly De La Cruz. 2 in Unsorted.", expect.any(Function));
   });
 
-  it("leads the row: before the name and the field", () => {
-    setup();
-    const row = field().closest("li")!;
-    const stock = within(row).getByText("2 in stock");
-    const first = (el: Element) => el.compareDocumentPosition(stock) & Node.DOCUMENT_POSITION_PRECEDING;
-    expect(first(within(row).getByText("Elly De La Cruz", { exact: false }))).toBeTruthy();
-    expect(first(field())).toBeTruthy();
-  });
-
-  it("is bold and full ink when owned, and the name stays full ink", () => {
-    setup();
-    const number = inStock(2).previousElementSibling as HTMLElement;
-    expect(number.textContent).toBe("2");
-    expect(number.className).toContain("font-bold");
-    expect(number.className).toContain("text-ink");
-    expect(number.className).not.toContain("text-ink-3");
-    expect(screen.getByText(/Elly De La Cruz/).classList.contains("text-ink")).toBe(true);
-  });
-
-  it("not owned: a muted 0 and a muted name, the number still saying it", () => {
-    setup([{ card: ELLY, copies: [] }]);
-    const number = inStock(0).previousElementSibling as HTMLElement;
-    expect(number.textContent).toBe("0");
-    expect(number.className).toContain("text-ink-3");
-    expect(number.className).not.toContain("font-bold");
-    expect(screen.getByText(/Elly De La Cruz/).className).toContain("text-ink-3");
-  });
-
-  it("shows no false 0 while the copies load", () => {
-    setup([{ card: ELLY, copies: undefined }]);
-    expect(screen.queryByText("0 in stock")).toBeNull();
-    expect(screen.getByText("Loading stock")).toBeTruthy();
-  });
-
-  it("carries no column label of its own in a list that has a header", () => {
-    setup();
-    expect(screen.queryByText("In stock")).toBeNull();
-    expect(screen.queryByText("In Unsorted")).toBeNull();
-  });
-
-  it("a search hit names its own columns: In stock, and In <box> over the field", () => {
-    setup(undefined, { labelled: true });
-    expect(screen.getByText("In stock")).toBeTruthy();
-    expect(screen.getByText("In Unsorted")).toBeTruthy();
-  });
-});
-
-describe("typing sets the box total (NEO-844)", () => {
-  const slab = (over: Partial<Copy> = {}) => line({ id: "slab", quantity: 1, graded: { grader: "PSA", grade: "9" }, ...over });
-  const noted = (quantity = 1) => line({ id: "noted", quantity, notes: "ding", slot: 5 });
-
-  /** A write that answers as the server does: plain counts. */
-  const plainWrite = (before: number) => async (_c: Card, _b: Container, q: number) => ({ before, after: q, undo: async () => {} });
-
-  it("sends the typed total less the detailed copies: 2 plain + 1 PSA 9, typed 5, writes 4 plain", async () => {
-    const rig = setup([{ card: ELLY, copies: [line({ quantity: 2 }), slab()] }], { write: plainWrite(2) });
+  it("one plain record in another box: typing and the + change THAT box, and say so", async () => {
+    const undo = vi.fn(async () => {});
+    const rig = setup([{ card: ELLY, copies: [line({ id: "far", quantity: 3, ...MONSTER })] }], {
+      write: async (_c, _b, q) => ({ before: 3, after: q, undo }),
+    });
     expect(field().value).toBe("3");
+    expect(plus().getAttribute("aria-label")).toBe("Add one #12 Elly De La Cruz to Monster Box");
     type(field(), "5");
     fireEvent.blur(field());
     await flush();
-    expect(rig.setBoxQuantity).toHaveBeenCalledTimes(1);
-    expect(rig.setBoxQuantity.mock.calls[0][2]).toBe(4);
-    // The status line speaks in box totals, not the server's plain counts.
-    expect(rig.api.notify).toHaveBeenCalledWith("Boxed 2 more of #12 Elly De La Cruz. 5 in Unsorted.", expect.any(Function));
+    expect(rig.setBoxQuantity).toHaveBeenCalledWith(ELLY, expect.objectContaining({ id: "monster", name: "Monster Box", kind: "box" }), 5);
+    expect(rig.api.notify).toHaveBeenCalledWith("Boxed 2 more of #12 Elly De La Cruz. 5 in Monster Box.", undo);
+    // The save's own refresh lands, then the + builds on it.
+    rig.update([{ card: ELLY, copies: [line({ id: "far", quantity: 5, ...MONSTER })] }]);
+    fireEvent.click(plus());
+    await flush();
+    expect(rig.setBoxQuantity.mock.calls[1][1]).toEqual(expect.objectContaining({ id: "monster" }));
+    expect(rig.setBoxQuantity.mock.calls[1][2]).toBe(6);
   });
 
-  it("lowering removes only plain copies: typed 1 beside a PSA 9 writes 0 plain", async () => {
-    const rig = setup([{ card: ELLY, copies: [line({ quantity: 2 }), slab()] }], { write: plainWrite(2) });
-    type(field(), "1");
+  it("plain lines of two acquired dates, a photo and a row in one box stay one editable record", async () => {
+    const rig = setup(
+      [
+        {
+          card: ELLY,
+          copies: [
+            line({ id: "a", quantity: 2, acquiredAt: "2026-09-01" }),
+            line({ id: "b", quantity: 3, acquiredAt: "2026-11-02", slot: 4 }),
+            line({ id: "c", quantity: 1, acquiredAt: "2026-11-03", hasPhotos: true }),
+          ],
+        },
+      ],
+      { write: boxWrite(6) },
+    );
+    expect(field().value).toBe("6");
+    expect(field().readOnly).toBe(false);
+    expect(plus().disabled).toBe(false);
+    type(field(), "4");
     fireEvent.blur(field());
     await flush();
-    expect(rig.setBoxQuantity.mock.calls[0][2]).toBe(0);
-    expect(rig.api.notify).toHaveBeenCalledWith("Pulled 2 of #12 Elly De La Cruz from Unsorted. 1 left.", expect.any(Function));
+    expect(rig.setBoxQuantity).toHaveBeenCalledWith(ELLY, expect.objectContaining({ id: "unsorted" }), 4);
   });
 
-  it("a total equal to the detailed copies is allowed (it clears the plain ones)", async () => {
-    const rig = setup([{ card: ELLY, copies: [line({ quantity: 2 }), noted(2)] }], { write: plainWrite(2) });
-    type(field(), "2");
-    fireEvent.blur(field());
-    await flush();
-    expect(rig.setBoxQuantity.mock.calls[0][2]).toBe(0);
-  });
+  describe("one noted copy", () => {
+    const noted = (over: Partial<Copy> = {}) => line({ id: "noted", quantity: 2, notes: "ding", ...over });
+    const undoCopy = vi.fn(async () => {});
 
-  it("a total below the detailed copies is refused: nothing written, the old number back, the reason given", async () => {
-    const rig = setup([{ card: ELLY, copies: [line({ quantity: 2 }), noted(3)] }]);
-    expect(field().value).toBe("5");
-    type(field(), "2");
-    fireEvent.blur(field());
-    await flush();
-    expect(rig.setBoxQuantity).not.toHaveBeenCalled();
-    expect(field().value).toBe("5");
-    expect(field().getAttribute("aria-invalid")).toBe("true");
-    expect(screen.getByText("Didn't save: 3 have a note. Remove them in Details. Back to 5.")).toBeTruthy();
-    expect(rig.api.notify).toHaveBeenCalledWith("#12 Elly De La Cruz didn't change. 3 have a note. Remove them in Details.");
-  });
-
-  it("names a single copy in the singular, and a slab by its grade", async () => {
-    const rig = setup([{ card: ELLY, copies: [noted(1)] }]);
-    type(field(), "0");
-    fireEvent.blur(field());
-    await flush();
-    expect(screen.getByText("Didn't save: 1 has a note. Remove it in Details. Back to 1.")).toBeTruthy();
-    cleanup();
-    setup([{ card: ELLY, copies: [slab()] }]);
-    type(field(), "0");
-    fireEvent.blur(field());
-    await flush();
-    expect(screen.getByText("Didn't save: 1 is PSA 9. Remove it in Details. Back to 1.")).toBeTruthy();
-    expect(rig.setBoxQuantity).not.toHaveBeenCalled();
-  });
-
-  it("the + adds one plain copy to the total", async () => {
-    const rig = setup([{ card: ELLY, copies: [line({ quantity: 2 }), slab()] }], { write: plainWrite(2) });
-    fireEvent.click(screen.getByRole("button", { name: /^Add one / }));
-    await flush();
-    expect(rig.setBoxQuantity.mock.calls[0][2]).toBe(3);
-    expect(rig.api.notify).toHaveBeenCalledWith("Boxed 1 more of #12 Elly De La Cruz. 4 in Unsorted.", expect.any(Function));
-  });
-
-  it("rapid + builds on the total still on its way", async () => {
-    const lands: (() => void)[] = [];
-    const rig = setup([{ card: ELLY, copies: [line({ quantity: 2 }), slab()] }], {
-      write: (_c, _b, q) => new Promise((resolve) => lands.push(() => resolve({ before: q - 1, after: q, undo: async () => {} }))),
+    it("raised: its quantity changes through the store's own write, never the box count", async () => {
+      const copy = noted();
+      const rig = setup([{ card: ELLY, copies: [copy] }], { writeCopy: async () => ({ undo: undoCopy }) });
+      type(field(), "5");
+      fireEvent.blur(field());
+      await flush();
+      expect(rig.updateCopy).toHaveBeenCalledWith(copy, { quantity: 5 });
+      expect(rig.setBoxQuantity).not.toHaveBeenCalled();
+      expect(rig.api.notify).toHaveBeenCalledWith("Boxed 3 more of #12 Elly De La Cruz. 5 in Unsorted.", undoCopy);
     });
-    fireEvent.click(screen.getByRole("button", { name: /^Add one / }));
-    fireEvent.click(screen.getByRole("button", { name: /^Add one / }));
-    await flush();
-    expect(field().value).toBe("5");
-    await act(async () => lands[0]());
-    await flush();
-    await act(async () => lands[1]());
-    expect(rig.setBoxQuantity.mock.calls.map((c) => c[2])).toEqual([3, 4]);
-    expect(rig.api.notify).toHaveBeenLastCalledWith("Boxed 1 more of #12 Elly De La Cruz. 5 in Unsorted.", expect.any(Function));
+
+    it("lowered: the same write, said as pulled copies, with its Undo", async () => {
+      const copy = noted();
+      const rig = setup([{ card: ELLY, copies: [copy] }], { writeCopy: async () => ({ undo: undoCopy }) });
+      type(field(), "1");
+      fireEvent.blur(field());
+      await flush();
+      expect(rig.updateCopy).toHaveBeenCalledWith(copy, { quantity: 1 });
+      expect(rig.api.notify).toHaveBeenCalledWith("Pulled 1 of #12 Elly De La Cruz from Unsorted. 1 left.", undoCopy);
+    });
+
+    it("zeroed: it is removed through the store's removal, with its Undo", async () => {
+      const copy = noted();
+      const removeUndo = vi.fn(async () => {});
+      const rig = setup([{ card: ELLY, copies: [copy] }], { removeWrite: async (c) => ({ removed: c, undo: removeUndo }) });
+      type(field(), "0");
+      fireEvent.blur(field());
+      await flush();
+      expect(rig.removeCopy).toHaveBeenCalledWith(copy);
+      expect(rig.updateCopy).not.toHaveBeenCalled();
+      expect(rig.setBoxQuantity).not.toHaveBeenCalled();
+      expect(rig.api.notify).toHaveBeenCalledWith("Pulled 2 of #12 Elly De La Cruz from Unsorted. 0 left.", removeUndo);
+    });
+
+    it("a copy with its own price, a serial, a trade flag or another condition is one record too", async () => {
+      for (const over of [{ minPrice: 4 }, { serialNumber: "3/10" }, { upForTrade: true }, { condition: "Mint" as const }, { costBasis: 1 }, { location: "Row 2" }]) {
+        cleanup();
+        const copy = line({ id: "one", quantity: 2, ...over });
+        const rig = setup([{ card: ELLY, copies: [copy] }]);
+        type(field(), "3");
+        fireEvent.blur(field());
+        await flush();
+        expect(rig.updateCopy).toHaveBeenCalledWith(copy, { quantity: 3 });
+      }
+    });
+
+    it("sitting in another box, it is still the one changed, and the words name that box", async () => {
+      const copy = noted({ ...MONSTER });
+      const rig = setup([{ card: ELLY, copies: [copy] }]);
+      expect(plus().getAttribute("aria-label")).toBe("Add one #12 Elly De La Cruz to Monster Box");
+      type(field(), "3");
+      fireEvent.blur(field());
+      await flush();
+      expect(rig.updateCopy).toHaveBeenCalledWith(copy, { quantity: 3 });
+      expect(rig.api.notify).toHaveBeenCalledWith("Boxed 1 more of #12 Elly De La Cruz. 3 in Monster Box.", expect.any(Function));
+    });
+
+    it("the + adds one, and rapid clicks still lose no count", async () => {
+      const copy = noted();
+      const lands: (() => void)[] = [];
+      const rig = setup([{ card: ELLY, copies: [copy] }], { writeCopy: () => new Promise((resolve) => lands.push(() => resolve({ undo: async () => {} }))) });
+      fireEvent.click(plus());
+      fireEvent.click(plus());
+      await flush();
+      expect(field().value).toBe("4");
+      expect(rig.updateCopy).toHaveBeenCalledTimes(1);
+      await act(async () => lands[0]());
+      await flush();
+      await act(async () => lands[1]());
+      expect(rig.updateCopy.mock.calls.map((c) => c[1])).toEqual([{ quantity: 3 }, { quantity: 4 }]);
+      expect(rig.api.notify).toHaveBeenLastCalledWith("Boxed 1 more of #12 Elly De La Cruz. 4 in Unsorted.", expect.any(Function));
+    });
+
+    it("shows what the server refuses, in its words, and puts the number back", async () => {
+      const rig = setup([{ card: ELLY, copies: [noted()] }], { writeCopy: async () => Promise.reject(new Error("That copy is gone.")) });
+      type(field(), "4");
+      fireEvent.blur(field());
+      await flush();
+      expect(field().value).toBe("2");
+      expect(screen.getByText(/Didn't save:.*That copy is gone\..*Back to 2\./)).toBeTruthy();
+      expect(rig.api.notify).toHaveBeenCalledWith(expect.stringContaining("didn't change"));
+    });
   });
 
-  it("the cap is on the total: 999 writes (less the detailed copy), 1000 is refused", async () => {
-    const rig = setup([{ card: ELLY, copies: [line({ quantity: 2 }), slab()] }], { write: plainWrite(2) });
-    type(field(), "1000");
+  it("a card with a graded copy and one plain record still edits that record", async () => {
+    const rig = setup([{ card: ELLY, copies: [line({ quantity: 2 }), line({ id: "slab", graded: SLAB })] }], { write: boxWrite(2) });
+    type(field(), "4");
     fireEvent.blur(field());
     await flush();
-    expect(rig.setBoxQuantity).not.toHaveBeenCalled();
-    expect(screen.getByText("Didn't save: Quantity is a whole number from 0 to 999. Back to 3.")).toBeTruthy();
-    type(field(), "999");
-    fireEvent.blur(field());
-    await flush();
-    expect(rig.setBoxQuantity.mock.calls[0][2]).toBe(998);
-  });
-
-  it("the + at a total of 999 is refused in the cap's words", async () => {
-    const rig = setup([{ card: ELLY, copies: [line({ quantity: 998 }), slab()] }]);
-    fireEvent.click(screen.getByRole("button", { name: /^Add one / }));
-    await flush();
-    expect(rig.setBoxQuantity).not.toHaveBeenCalled();
-    expect(screen.getByText("Didn't save: Quantity is a whole number from 0 to 999. Back to 999.")).toBeTruthy();
+    expect(rig.setBoxQuantity.mock.calls[0][2]).toBe(4);
   });
 });
 
-describe("what sets copies apart (NEO-844)", () => {
-  const only = (over: Partial<Copy>) => setup([{ card: ELLY, copies: [line({ quantity: 1, ...over })] }]);
-  const apart = () => document.getElementById(field().getAttribute("aria-describedby")!.split(" ")[0])!;
+describe("two records or more: the field opens Details", () => {
+  const split = () => [{ card: ELLY, copies: [line({ quantity: 2 }), line({ id: "far", quantity: 2, ...MONSTER })] }];
+  const noteSplit = () => [{ card: ELLY, copies: [line({ quantity: 2 }), line({ id: "n", quantity: 1, notes: "ding", slot: 3 })] }];
 
-  it.each([
-    ["a note", { notes: "ding" }, "has a note"],
-    ["a cost", { costBasis: 2.5 }, "has a cost"],
-    ["a cost of nothing", { costBasis: 0 }, "has a cost"],
-    ["a minimum price", { minPrice: 4 }, "has a minimum price"],
-    ["a location", { location: "Row 2" }, "has a location"],
-    ["a note and a cost", { notes: "ding", costBasis: 2 }, "has a note and a cost"],
-    ["every detail", { notes: "ding", costBasis: 2, minPrice: 4, location: "Row 2" }, "has a note, a cost, a minimum price and a location"],
-    ["a location and a cost", { location: "Row 2", costBasis: 2 }, "has a cost and a location"],
-  ] as [string, Partial<Copy>, string][])("the only copy in the box with %s reads %j", (_n, over, text) => {
-    only(over);
-    expect(apart().textContent).toBe(text);
+  it("shows the sum, looks like any field, and is not disabled or dimmed", () => {
+    setup(split());
+    expect(field().value).toBe("4");
+    expect(field().getAttribute("aria-disabled")).toBeNull();
+    expect(field().className).not.toMatch(/opacity/);
+    expect(field().tabIndex).toBe(0);
   });
 
-  it("says 'note' only when there is a note", () => {
-    only({ costBasis: 2, location: "Row 2" });
-    expect(apart().textContent).not.toMatch(/note/);
+  it("plain and non-plain lines in one box are two records too", () => {
+    setup(noteSplit());
+    expect(field().value).toBe("3");
+    fireEvent.click(field());
   });
 
-  it.each([
-    ["graded", { graded: { grader: "PSA", grade: "9" } }, "1 PSA 9"],
-    ["serialled", { serialNumber: "23/50" }, "1 23/50"],
-    ["up for trade", { upForTrade: true }, "1 for trade"],
-    ["not in the default condition", { condition: "Mint" as const }, "1 Raw Mint"],
-    ["graded with a note: the grade wins", { graded: { grader: "BGS", grade: "9.5" }, notes: "ding" }, "1 BGS 9.5"],
-  ] as [string, Partial<Copy>, string][])("a copy that is %s is described by that, counted", (_n, over, text) => {
-    only(over);
-    expect(apart().textContent).toBe(text);
+  it("is read as opening details, with the reason as its title and its description", () => {
+    setup(split());
+    expect(field().readOnly).toBe(true);
+    expect(field().getAttribute("aria-roledescription")).toBe("details opener");
+    expect(field().title).toBe("Split across more than one record. Open Details to change it.");
+    const reason = document.getElementById(field().getAttribute("aria-describedby")!.split(" ")[0])!;
+    expect(reason.className).toContain("sr-only");
+    expect(reason.textContent).toBe("Split across more than one record. Open Details to change it.");
   });
 
-  it("counts copies that share details, and counts each kind apart", () => {
+  it("a click on the field opens the card's copies and writes nothing", async () => {
+    const rig = setup(split());
+    fireEvent.click(field());
+    await flush();
+    expect(rig.onOpen).toHaveBeenCalledTimes(1);
+    expect(rig.onOpen).toHaveBeenCalledWith(undefined);
+    expect(rig.setBoxQuantity).not.toHaveBeenCalled();
+    expect(rig.updateCopy).not.toHaveBeenCalled();
+    expect(rig.removeCopy).not.toHaveBeenCalled();
+  });
+
+  it("a click on the + does the same, enabled and named for what it does", async () => {
+    const rig = setup(split());
+    expect(plus().disabled).toBe(false);
+    expect(plus().getAttribute("aria-label")).toBe("Open details to add one #12 Elly De La Cruz");
+    fireEvent.click(plus());
+    await flush();
+    expect(rig.onOpen).toHaveBeenCalledTimes(1);
+    expect(rig.onOpen).toHaveBeenCalledWith(undefined);
+    expect(rig.setBoxQuantity).not.toHaveBeenCalled();
+    expect(rig.api.notify).not.toHaveBeenCalled();
+  });
+
+  it("focus alone opens nothing, and a text change cannot happen", () => {
+    const rig = setup(split());
+    field().focus();
+    expect(rig.onOpen).not.toHaveBeenCalled();
+    type(field(), "9");
+    expect(field().value).toBe("4");
+  });
+
+  it("Enter opens it, and so does a digit; other keys do not", () => {
+    const rig = setup(split());
+    field().focus();
+    fireEvent.keyDown(field(), { key: "Escape" });
+    fireEvent.keyDown(field(), { key: "a" });
+    fireEvent.keyDown(field(), { key: "Tab" });
+    expect(rig.onOpen).not.toHaveBeenCalled();
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(rig.onOpen).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(field(), { key: "7" });
+    expect(rig.onOpen).toHaveBeenCalledTimes(2);
+    expect(rig.onOpen).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it("opens even where raising is held: nothing is being added", () => {
+    const rig = setup(split(), { raiseHeld: { message: "Set a common price first to box more." } });
+    expect(plus().disabled).toBe(false);
+    fireEvent.click(plus());
+    fireEvent.click(field());
+    expect(rig.onOpen).toHaveBeenCalledTimes(2);
+  });
+
+  it("→ and ← still walk the row's controls", () => {
+    setup(split());
+    field().focus();
+    field().setSelectionRange(1, 1);
+    fireEvent.keyDown(field(), { key: "ArrowRight" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Details for / }));
+  });
+
+  it("a lone raw record is not split: the field is editable", () => {
+    setup([{ card: ELLY, copies: [line(), line({ id: "slab", graded: SLAB })] }]);
+    expect(field().readOnly).toBe(false);
+    expect(field().getAttribute("aria-roledescription")).toBeNull();
+  });
+});
+
+describe("the common price holds a raise (NEO-844)", () => {
+  const held = { noteId: "note-1", message: "Set a common price first to box more." };
+
+  it("refuses a typed raise, with the number back and the reason said, and writes nothing", async () => {
+    const rig = setup(undefined, { raiseHeld: held });
+    type(field(), "5");
+    fireEvent.blur(field());
+    await flush();
+    expect(rig.setBoxQuantity).not.toHaveBeenCalled();
+    expect(field().value).toBe("2");
+    expect(screen.getByText(/Didn't save: Set a common price first to box more\. Back to 2\./)).toBeTruthy();
+  });
+
+  it("turns the + off, pointing at the note and carrying the reason as its title", () => {
+    setup(undefined, { raiseHeld: held });
+    expect(plus().disabled).toBe(true);
+    expect(plus().getAttribute("aria-describedby")).toBe("note-1");
+    expect(plus().title).toBe(held.message);
+  });
+
+  it("a row with no note of its own carries the reason itself for a reader", () => {
+    setup(undefined, { raiseHeld: { message: "Set a common price on this card's checklist first to box more." } });
+    const reason = document.getElementById(plus().getAttribute("aria-describedby")!)!;
+    expect(reason.textContent).toBe("Set a common price on this card's checklist first to box more.");
+    expect(reason.className).toContain("sr-only");
+  });
+
+  it("never holds a lowering: down to 1, and down to 0 on a noted copy, still write", async () => {
+    const rig = setup(undefined, { raiseHeld: held, write: boxWrite(2) });
+    type(field(), "1");
+    fireEvent.blur(field());
+    await flush();
+    expect(rig.setBoxQuantity.mock.calls[0][2]).toBe(1);
+    cleanup();
+    const copy = line({ notes: "ding" });
+    const rig2 = setup([{ card: ELLY, copies: [copy] }], { raiseHeld: held });
+    type(field(), "0");
+    fireEvent.blur(field());
+    await flush();
+    expect(rig2.removeCopy).toHaveBeenCalledWith(copy);
+  });
+});
+
+describe("the row at a glance (NEO-844)", () => {
+  const chipsOf = () => screen.queryAllByRole("button", { name: /open details for this copy of/ });
+
+  it("has no leading in-stock number and no column labels of its own where a header sits above", () => {
+    setup([{ card: ELLY, copies: [line({ quantity: 2 }), line({ id: "slab", graded: SLAB })] }]);
+    expect(document.body.textContent).not.toMatch(/in stock|In Unsorted|Loading stock/i);
+    expect(screen.queryByText("Price")).toBeNull();
+    expect(screen.queryByText("Raw")).toBeNull();
+  });
+
+  it("a search hit names its own columns: Price and Raw", () => {
+    setup([{ card: ELLY, copies: [line()] }], { labelled: true, commonPrice: 0.5 });
+    expect(screen.getByText("Price")).toBeTruthy();
+    expect(screen.getByText("Raw")).toBeTruthy();
+    expect(screen.queryByText("In stock")).toBeNull();
+  });
+
+  it("says nothing beside the row: no condition, serial, trade or box words", () => {
     setup([
       {
         card: ELLY,
-        copies: [
-          line({ quantity: 2 }),
-          line({ id: "n1", quantity: 1, notes: "a", slot: 1 }),
-          line({ id: "n2", quantity: 1, notes: "b", slot: 2 }),
-          line({ id: "slab", quantity: 1, graded: { grader: "PSA", grade: "9" } }),
-          line({ id: "cost", quantity: 3, costBasis: 1, slot: 3 }),
-        ],
+        copies: [line({ quantity: 2, condition: "Mint", serialNumber: "3/10", upForTrade: true, notes: "ding", costBasis: 2 }), line({ id: "far", ...MONSTER })],
       },
     ]);
-    expect(apart().textContent).toBe("2 with a note, 1 PSA 9, 3 with a cost");
+    expect(document.body.textContent).not.toMatch(/Raw Mint|3\/10|for trade|in Monster Box|has a|with a/);
   });
 
-  it("a single noted copy beside plain ones is counted, not the 'has' sentence", () => {
-    setup([{ card: ELLY, copies: [line({ quantity: 2 }), line({ id: "n", quantity: 1, notes: "a", slot: 1 })] }]);
-    expect(apart().textContent).toBe("1 with a note");
+  describe("graded chips", () => {
+    it("one chip per graded copy: a line of two is two chips, a second grade a third", () => {
+      setup([
+        {
+          card: ELLY,
+          copies: [line({ id: "a", quantity: 2, graded: SLAB }), line({ id: "b", quantity: 1, graded: { grader: "BGS", grade: "9.5" } }), line({ id: "raw" })],
+        },
+      ]);
+      expect(chipsOf().map((c) => c.textContent)).toEqual(["PSA 9", "PSA 9", "BGS 9.5"]);
+      expect(chipsOf().map((c) => c.getAttribute("aria-label"))).toEqual([
+        "PSA 9, open details for this copy of #12 Elly De La Cruz",
+        "PSA 9, open details for this copy of #12 Elly De La Cruz",
+        "BGS 9.5, open details for this copy of #12 Elly De La Cruz",
+      ]);
+    });
+
+    it("a card with no graded copy has none, and an emptied graded line draws none", () => {
+      setup([{ card: ELLY, copies: [line(), line({ id: "gone", graded: SLAB, quantity: 0 })] }]);
+      expect(chipsOf()).toHaveLength(0);
+    });
+
+    it("each chip opens the card with THAT copy's form open, whatever else the card holds; the two of one line open the same", () => {
+      const rig = setup([{ card: ELLY, copies: [line({ id: "a", quantity: 2, graded: SLAB }), line({ id: "b", graded: { grader: "PSA", grade: "10" } })] }]);
+      const [first, second, third] = chipsOf();
+      fireEvent.click(first);
+      fireEvent.click(second);
+      fireEvent.click(third);
+      expect(rig.onOpen.mock.calls).toEqual([
+        ["a", "copy"],
+        ["a", "copy"],
+        ["b", "copy"],
+      ]);
+    });
+
+    it("a click on a chip opens only its copy: the row's own click does not also fire", () => {
+      const rig = setup([{ card: ELLY, copies: [line({ id: "a", graded: SLAB })] }]);
+      fireEvent.click(chipsOf()[0]);
+      expect(rig.onOpen).toHaveBeenCalledTimes(1);
+      expect(rig.onOpen).toHaveBeenCalledWith("a", "copy");
+    });
+
+    it("are no Tab stops: the field stays the only one, and ← from its start walks the chips", () => {
+      setup([{ card: ELLY, copies: [line(), line({ id: "a", quantity: 1, graded: SLAB }), line({ id: "b", quantity: 1, graded: { grader: "PSA", grade: "10" } })] }]);
+      const [first, second] = chipsOf();
+      expect(first.tabIndex).toBe(-1);
+      expect(second.tabIndex).toBe(-1);
+      field().focus();
+      field().setSelectionRange(0, 0);
+      fireEvent.keyDown(field(), { key: "ArrowLeft" });
+      expect(document.activeElement).toBe(second);
+      fireEvent.keyDown(second, { key: "ArrowLeft" });
+      expect(document.activeElement).toBe(first);
+      fireEvent.keyDown(first, { key: "ArrowLeft" });
+      expect(document.activeElement).toBe(first);
+      fireEvent.keyDown(first, { key: "ArrowRight" });
+      fireEvent.keyDown(second, { key: "ArrowRight" });
+      expect(document.activeElement).toBe(field());
+    });
+
+    it("← in the middle of a typed number moves the caret, not the focus", () => {
+      setup([{ card: ELLY, copies: [line(), line({ id: "a", graded: SLAB })] }]);
+      type(field(), "12");
+      field().focus();
+      field().setSelectionRange(1, 1);
+      fireEvent.keyDown(field(), { key: "ArrowLeft" });
+      expect(document.activeElement).toBe(field());
+    });
+
+    it("has a 44px hit area on a phone around a chip that stays small", () => {
+      setup([{ card: ELLY, copies: [line({ id: "a", graded: SLAB })] }]);
+      expect(chipsOf()[0].className).toContain("max-sm:min-h-11");
+    });
   });
 
-  it("a noted line of two copies is counted too", () => {
-    setup([{ card: ELLY, copies: [line({ quantity: 2, notes: "a" })] }]);
-    expect(apart().textContent).toBe("2 with a note");
+  describe("the note chip", () => {
+    it("shows once for any in-stock copy with a note, a graded one too, titled with the notes", () => {
+      setup([{ card: ELLY, copies: [line({ notes: "corner ding" }), line({ id: "g", graded: SLAB, notes: "slab scuff" })] }]);
+      const chips = screen.getAllByText("Has a note");
+      expect(chips.length).toBeGreaterThan(0);
+      for (const chip of chips) {
+        expect(chip.closest("[title]")!.getAttribute("title")).toBe("corner ding\nslab scuff");
+        expect(chip.closest("[title]")!.textContent).toBe("Has a note");
+      }
+    });
+
+    it("is not drawn without a note, or for an emptied line", () => {
+      setup([{ card: ELLY, copies: [line(), line({ id: "gone", quantity: 0, notes: "x" })] }]);
+      expect(screen.queryByText("Has a note")).toBeNull();
+    });
+
+    it("is not a control", () => {
+      setup([{ card: ELLY, copies: [line({ notes: "ding" })] }]);
+      expect(screen.getAllByText("Has a note")[0].closest("button")).toBeNull();
+    });
   });
 
-  it("names the copies in other boxes, per box, and puts this box's first", () => {
-    setup([
-      {
-        card: ELLY,
-        copies: [
-          line({ quantity: 1, graded: { grader: "PSA", grade: "9" }, id: "slab" }),
-          line({ id: "show1", homeId: "show", homeName: "Show box", quantity: 2 }),
-          line({ id: "show2", homeId: "show", homeName: "Show box", quantity: 1, notes: "x", slot: 2 }),
-          line({ id: "far", homeId: "monster", homeName: "Monster Box", quantity: 3 }),
-        ],
-      },
-    ]);
-    expect(apart().textContent).toBe("1 PSA 9, 3 in Show box, 3 in Monster Box");
+  describe("the price", () => {
+    const price = () => document.body.textContent;
+
+    it("is the raw copies' one price, said once to a reader as a price", () => {
+      setup([{ card: ELLY, copies: [line({ quantity: 3 })] }], { commonPrice: 0.18 });
+      expect(screen.getByText("$0.18")).toBeTruthy();
+      expect(screen.getByText("Price $0.18").className).toContain("sr-only");
+    });
+
+    it("is lowest to highest when copies differ: $0.18-$5", () => {
+      setup([{ card: ELLY, copies: [line(), line({ id: "own", minPrice: 5, quantity: 1 })] }], { commonPrice: 0.18 });
+      expect(screen.getByText("$0.18-$5")).toBeTruthy();
+      expect(screen.getByText("Price $0.18 to $5")).toBeTruthy();
+    });
+
+    it("leaves a graded copy's price out", () => {
+      setup([{ card: ELLY, copies: [line(), line({ id: "slab", graded: SLAB, minPrice: 90 })] }], { commonPrice: 0.18 });
+      expect(screen.getByText("$0.18")).toBeTruthy();
+      expect(price()).not.toContain("$90");
+    });
+
+    it("says nothing with no price known, no raw copy, or nothing in stock", () => {
+      setup([{ card: ELLY, copies: [line()] }], { commonPrice: null });
+      expect(price()).not.toMatch(/\$|Price/);
+      cleanup();
+      setup([{ card: ELLY, copies: [line({ id: "slab", graded: SLAB })] }], { commonPrice: 0.18 });
+      expect(price()).not.toMatch(/\$|Price/);
+      cleanup();
+      setup([{ card: ELLY, copies: [] }], { commonPrice: 0.18 });
+      expect(price()).not.toMatch(/\$|Price/);
+    });
+
+    it("draws nothing while the common price is not known yet", () => {
+      setup([{ card: ELLY, copies: [line()] }], { commonPrice: undefined });
+      expect(price()).not.toMatch(/\$/);
+    });
+
+    it("comes before the field in the row", () => {
+      setup([{ card: ELLY, copies: [line()] }], { commonPrice: 0.18 });
+      expect(screen.getByText("$0.18").compareDocumentPosition(field()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
   });
 
-  it("a card held only in another box: 3 in stock, the field 0, '3 in Monster Box'", () => {
-    setup([{ card: ELLY, copies: [line({ homeId: "monster", homeName: "Monster Box", quantity: 3 })] }]);
-    expect(field().value).toBe("0");
-    expect(screen.getByText("3 in stock")).toBeTruthy();
-    expect(apart().textContent).toBe("3 in Monster Box");
+  describe("the name", () => {
+    const nameEl = () => screen.getByText(/Elly De La Cruz/);
+
+    it("is full ink with a raw copy, or only a graded one, in stock", () => {
+      setup([{ card: ELLY, copies: [line()] }]);
+      expect(nameEl().className).toContain("text-ink");
+      expect(nameEl().className).not.toContain("text-ink-3");
+      cleanup();
+      setup([{ card: ELLY, copies: [line({ id: "slab", graded: SLAB })] }]);
+      expect(nameEl().className).not.toContain("text-ink-3");
+    });
+
+    it("is muted when the dealer has no copy in any box", () => {
+      setup([{ card: ELLY, copies: [] }]);
+      expect(nameEl().className).toContain("text-ink-3");
+    });
+
+    it("wraps rather than clipping, beside and below", () => {
+      setup();
+      expect(nameEl().className).toContain("break-words");
+      expect(nameEl().className).not.toMatch(/truncate/);
+    });
   });
 
-  it("never uses 'plain', 'other' or 'with notes' on screen", () => {
-    setup([
-      {
-        card: ELLY,
-        copies: [
-          line({ quantity: 2 }),
-          line({ id: "n", quantity: 1, notes: "x", slot: 1 }),
-          line({ id: "far", homeId: "monster", homeName: "Monster Box", quantity: 1 }),
-        ],
-      },
-    ]);
-    expect(document.body.textContent).not.toMatch(/plain|other|with notes|also here/i);
-  });
-
-  it("wraps and is never clipped", () => {
-    only({ notes: "ding" });
-    expect(apart().className).toContain("wrap-anywhere");
-    expect(apart().className).not.toMatch(/truncate|overflow-hidden/);
+  describe("a variation row", () => {
+    it("takes its name on a line of its own with chips, price and count in the strip beneath", () => {
+      const variation: Card = { ...card("k3", "12", "Elly De La Cruz"), cardVariation: "Photo", isVariation: true };
+      setup([{ card: variation, copies: [line({ cardId: "k3", id: "raw" }), line({ cardId: "k3", id: "g", quantity: 1, graded: SLAB })] }], { commonPrice: 0.18 });
+      const row = field().closest("li")!;
+      const strip = field().closest("div.flex-wrap")!;
+      expect(row.contains(strip)).toBe(true);
+      expect(strip.querySelector("button[aria-label^='PSA 9']")).toBeTruthy();
+      expect(strip.textContent).toContain("$0.18");
+      expect(strip.className).toContain("sm:contents");
+    });
   });
 });
 
@@ -1127,13 +1429,11 @@ describe("the Saved mark (NEO-844)", () => {
     expect(saved()).toBeNull();
   });
 
-  it("is never beside the in-stock number: it sits with the field", async () => {
+  it("sits with the field", async () => {
     setup();
     await typeAndLeave("5");
     const mark = saved()!;
     expect(mark.closest("li")!.contains(mark)).toBe(true);
-    const stock = screen.getByText("2 in stock").parentElement!;
-    expect(stock.contains(mark)).toBe(false);
     expect(field().parentElement!.contains(mark)).toBe(true);
   });
 
@@ -1216,11 +1516,3 @@ describe("the Saved mark (NEO-844)", () => {
   });
 });
 
-describe("the status line's words, in box totals (NEO-844)", () => {
-  const unsorted = { name: "Unsorted" };
-  it("adds the detailed copies to the server's plain counts", () => {
-    expect(quantityMessage("#1 A", unsorted, { before: 2, after: 4 }, 1)).toBe("Boxed 2 more of #1 A. 5 in Unsorted.");
-    expect(quantityMessage("#1 A", unsorted, { before: 2, after: 0 }, 1)).toBe("Pulled 2 of #1 A from Unsorted. 1 left.");
-    expect(quantityMessage("#1 A", unsorted, { before: 2, after: 2 }, 3)).toBe("#1 A stays at 5 in Unsorted.");
-  });
-});

@@ -30,6 +30,7 @@ export default function CardDrawer({
   mode,
   focusCopyId,
   editCopyId,
+  editExact,
   addBinderId,
   openKey,
   notice,
@@ -48,6 +49,8 @@ export default function CardDrawer({
   focusCopyId?: CopyId;
   /** NEO-377: open this line's Edit form when it is the card's one line (a row click). */
   editCopyId?: CopyId;
+  /** NEO-844: open that line's form even when the card has other lines. */
+  editExact?: boolean;
   /** The home the add form picks instead of the page's scope (the hunt tray's open binder). */
   addBinderId?: string;
   /** Bumps on every openCard, so the detail remounts and re-runs its focus. */
@@ -130,6 +133,7 @@ export default function CardDrawer({
             mode={mode}
             focusCopyId={focusCopyId}
             editCopyId={editCopyId}
+            editExact={editExact}
             addBinderId={addBinderId}
             onCancelAdd={onClose}
             held={held}

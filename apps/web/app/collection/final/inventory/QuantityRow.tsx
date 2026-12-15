@@ -3,34 +3,47 @@ import { CheckIcon, ExclamationTriangleIcon, PlusIcon } from "@heroicons/react/2
 import { InformationCircleIcon, QueueListIcon } from "@heroicons/react/24/outline";
 import NeonButton from "@/components/modules/NeonButton";
 import { Input } from "@/components/primitives/Input";
-import { QUIET_BUTTON, useLiverySurface } from "../../prototypes/p1/ui";
+import { FOCUS, QUIET_BUTTON, useLiverySurface } from "../../prototypes/p1/ui";
 import type { RowActions } from "../CardRows";
 import { cardLabel, cardSubject, printRunLabel, setAndVariant, shortCardName, teamNames, teamTextColor } from "../data/labels";
-import { inventoryCopies, useCollectionActions, useCopiesOf, useDefaultCondition, writeErrorMessage } from "../data/store";
-import type { Card, Container, Copy, CopyId, QuantityResult } from "../data/types";
+import {
+  inventoryCopies,
+  useCollectionActions,
+  useCommonPrices,
+  useCopiesOf,
+  useDefaultCondition,
+  writeErrorMessage,
+} from "../data/store";
+import type { Card, Container, Copy, CopyId, Undo } from "../data/types";
 import { startWrite, usePageApi } from "../pageApi";
-import { FeatureBadges } from "./badges";
+import { FeatureBadges, GRADE_CHIP, noteChips } from "./badges";
 import { useQuickEntry } from "./QuickEntry";
 import {
-  belowDetailedMessage,
-  boxTotal,
-  detailedQuantity,
   linesInBox,
   parseQuantity,
+  priceRange,
   QUANTITY_FIELD_DIGITS,
   QUANTITY_RANGE_MESSAGE,
   quantityInRange,
-  setApartText,
-  stockTotal,
+  rawRecords,
+  rawTotal,
+  gradedCopies,
+  SPLIT_RECORDS_MESSAGE,
+  type RawRecord,
 } from "./targetBox";
+
+/** What a quantity write changes: all of a box's plain copies, or one copy that is not plain. */
+type Route = { kind: "box"; box: Container } | { kind: "copy"; record: Extract<RawRecord, { kind: "line" }> };
 
 /** Marks a row's quantity field, so Enter can find the next row's. */
 const FIELD_ATTR = "data-qty-field";
-/** Marks a row's other controls (Checklist, Details), reached with ← →. */
+/** Marks a row's other controls (graded chips, Checklist, Details), reached with ← →. */
 const ROW_CONTROL_ATTR = "data-qty-control";
 
-/** Checklist / Details: a 44px icon square on a phone, a quiet word from sm up. */
+/** Checklist: a 44px icon square on a phone, a quiet word from sm up. */
 const ROW_ICON_BUTTON = "inline-flex items-center justify-center max-sm:min-h-11 max-sm:min-w-11 max-sm:px-0";
+/** Details: the quiet icon at every width, 44px on a phone. */
+const DETAILS_ICON_BUTTON = `${QUIET_BUTTON} inline-flex items-center justify-center px-0 max-sm:min-h-11 max-sm:min-w-11 sm:min-h-9 sm:min-w-9`;
 
 /** What the status line says when a field is left blank: the number went back. */
 export const BLANK_MESSAGE = "Nothing changed. Type 0 to clear it.";
@@ -41,30 +54,28 @@ export const SAVED_MARK_MS = 2000;
 /**
  * `saved` remembers what the row read before the save (`base`) and what it
  * should read once the save's own refresh of the copies lands (`expect`), as
- * `stock:boxTotal:detailed` keys. The mark holds while the copies read either
- * and drops when they read anything else: a change from somewhere else.
+ * raw counts. The mark holds while the copies read either and drops when
+ * they read anything else: a change from somewhere else.
  */
 type Status =
   | { kind: "idle" }
   | { kind: "saving" }
-  | { kind: "saved"; base: string; expect: string }
+  | { kind: "saved"; base: number; expect: number }
   | { kind: "error"; message: string };
 
 const IDLE: Status = { kind: "idle" };
 
 /**
- * What the status line says once a quantity lands. The server counts plain
- * copies only (`before` / `after`); `detailed` is the box's other copies, so
- * the line reports the box's total, the number the field shows.
+ * What the status line says once a quantity lands: how many raw copies of the
+ * card the record that was written (a box's plain copies, or one copy) held
+ * before and after, and the box it sits in.
  */
 export function quantityMessage(
   name: string,
   box: Pick<Container, "name">,
-  r: Pick<QuantityResult, "before" | "after" | "tookPhotos">,
-  detailed = 0,
+  r: { before: number; after: number; tookPhotos?: boolean },
 ): string {
-  const before = r.before + detailed;
-  const after = r.after + detailed;
+  const { before, after } = r;
   if (after > before) return `Boxed ${after - before} more of ${name}. ${after} in ${box.name}.`;
   if (after < before) {
     return `Pulled ${before - after} of ${name} from ${box.name}${r.tookPhotos ? ", with its photos" : ""}. ${after} left.`;
@@ -74,39 +85,34 @@ export function quantityMessage(
 
 /**
  * The row's columns, shared with `QuantityHeader` so the headings sit over
- * what they name. Phone: in stock | name | controls, the card's copies under
- * the name; from sm the number gets a column; from md the copies sit beside
- * the name. The in-stock and controls columns are fixed widths, so every row
- * of a list lines up with one heading row.
+ * what they name. Phone: the name on a line of its own, then one strip of
+ * chips, price, count and Details that wraps only when it must. From sm one
+ * line: number | name | chips | price | count | Details. The price, count and
+ * Details columns are fixed widths, so every row of a list lines up with one
+ * heading row (md up) and only the name gives way to the chips.
  */
 const GRID =
-  "grid gap-x-1 gap-y-0 grid-cols-[2.75rem_minmax(0,1fr)_auto] sm:gap-x-2 sm:grid-cols-[3rem_auto_minmax(0,1fr)_auto] md:grid-cols-[3rem_auto_minmax(0,1fr)_10rem_auto]";
-/** The in-stock column's number, and its heading. */
-const STOCK_CELL = "col-start-1 row-start-1 flex min-w-0 flex-col items-center text-center";
-/** The box field's column: the field and its +, then room for the Saved mark. */
+  "grid grid-cols-1 gap-x-2 gap-y-1 sm:grid-cols-[auto_minmax(0,1fr)_auto_4.5rem_10rem_auto]";
+/** The raw field's column: the field and its +, then room for the Saved mark. */
 const FIELD_CELL = "w-24 shrink-0 sm:w-40";
 /** Details, the row's last column (a search hit adds Checklist and widens it). */
-const ACTIONS_CELL = "flex w-11 shrink-0 justify-end gap-1 sm:w-16";
-const CONTROLS_CELL = "flex gap-1 sm:gap-2";
-const CONTROLS_AT = "col-start-3 row-start-1 sm:col-start-4 md:col-start-5";
+const ACTIONS_CELL = "flex shrink-0 justify-end gap-1 max-sm:ml-auto sm:col-start-6 sm:row-start-1";
 
 /**
- * The column headings, once above a list of `QuantityRow`s: "In stock" over
- * the number, "In <box>" over the field. Labels for the sighted: every cell
- * already names itself to a reader ("3 in stock", "Quantity of ... in <box>"),
+ * The column headings, once above a list of `QuantityRow`s, from md up:
+ * "Price" over the price, "Raw" over the field. Labels for the sighted: every
+ * cell already names itself to a reader ("Price $0.18", "Quantity of ..."),
  * so this row is hidden from one.
  */
-export function QuantityHeader({ boxName }: { boxName: string }) {
+export function QuantityHeader() {
   return (
     <div
       aria-hidden="true"
-      className={`${GRID} items-end border border-transparent px-2 pb-1 text-xs text-ink-3 sm:px-2.5`}
+      className={`${GRID} items-end border border-transparent px-2 pb-1 text-xs text-ink-3 max-md:hidden sm:px-2.5`}
     >
-      <span className={`${STOCK_CELL} justify-end`}>In stock</span>
-      <span className={`${CONTROLS_CELL} ${CONTROLS_AT} items-end`}>
-        <span className={`${FIELD_CELL} min-w-0 wrap-anywhere leading-tight`}>In {boxName}</span>
-        <span className={ACTIONS_CELL} />
-      </span>
+      <span className="col-start-4 text-right">Price</span>
+      <span className={`${FIELD_CELL} col-start-5 min-w-0 wrap-anywhere leading-tight`}>Raw</span>
+      <span className="col-start-6 w-11 sm:w-9" />
     </div>
   );
 }
@@ -127,7 +133,7 @@ function fieldBeside(from: HTMLElement, step: 1 | -1): HTMLInputElement | null {
   return i < 0 ? null : (fields[i + step] ?? null);
 }
 
-/** The row's controls in order: the field, then Checklist / Details. */
+/** The row's controls in order: the graded chips, the field, then Checklist / Details. */
 function rowControls(from: HTMLElement): HTMLElement[] {
   const row = from.closest("li");
   if (!row) return [];
@@ -136,26 +142,41 @@ function rowControls(from: HTMLElement): HTMLElement[] {
 
 /**
  * NEO-364 (D9–D11), NEO-844 — one checklist card on the inventory side: what
- * the dealer has, and a quantity field to add to the target box.
+ * the dealer has, and a RAW quantity field to add to.
  *
- * The row leads with IN STOCK: every copy of the card in any of the dealer's
- * boxes (the `copies` prop spans boxes and leaves binders out), read-only,
- * bold when owned, muted when not. The card's name follows; what sets its
- * copies apart ("1 PSA 9", "has a note", "3 in Monster Box") sits beside it,
- * or under it on a phone. The box field is the secondary part, at the right
- * with its +: it shows EVERY copy of the card in the target box (a graded or
- * noted copy included), and typing sets that total. The server's
- * `setBoxQuantity` still sets only PLAIN copies, so the row sends the typed
- * total less the box's detailed copies (raw, nothing noted, not up for
- * trade: see `isPlainLine`); a photo alone sets no copy apart, NEO-431.
- * Higher adds plain copies, lower removes only plain ones, and a total
- * below the detailed copies is refused with nothing written (they go in
- * Details). Leaving the field writes in one go, through the page's commit
- * queue, so Tab never waits on a write.
+ * The row reads at a glance: "#12 Name, team" and its badges (a note shows as
+ * an icon-only chip among them), then one chip per GRADED copy in stock
+ * ("PSA 9"; two copies are two chips), the price of the RAW copies in stock
+ * (each copy's own minimum price, else the checklist's common price: one
+ * price, or lowest to highest), the raw count with its +, and the Details
+ * icon. The name is muted when the dealer has no copy of the card at all. The
+ * `copies` prop spans the dealer's boxes and leaves binders out. A graded chip
+ * is a button that opens the card's details with THAT copy's form open. A
+ * click anywhere else on the row does what the Details icon does (the field
+ * and + keep their own clicks, a text selection is left alone).
+ *
+ * The field is the card's RAW count: every ungraded copy in every box. The
+ * copies read as raw RECORDS (`rawRecords`): all of one box's plain lines
+ * together, and each raw line that is not plain on its own.
+ *  - No record: typing or + sets the target ("Adding to") box, through the
+ *    server's `setBoxQuantity`.
+ *  - One record: the same keys change THAT record, wherever it sits. A plain
+ *    one is `setBoxQuantity` on its own box; any other is that copy's
+ *    quantity (`updateCopy`), and 0 removes it (`removeCopy`). The status line
+ *    and the + name the box the write really goes to, and each path has its
+ *    Undo.
+ *  - Two or more: the number is their sum, and the field and the + open
+ *    Details (the card's copies, nothing written) instead of editing: a click
+ *    on either, or Enter or a digit in the field. Tabbing onto it opens
+ *    nothing. This holds even where raising is held, since nothing is added.
+ * Leaving the field writes in one go, through the page's commit queue, so Tab
+ * never waits on a write. A raise the listing gate holds, or one with no
+ * common price on the checklist (`raiseHeld`), is refused and the number goes
+ * back; a lower is never held.
  *
  * Keyboard: the field is the row's only Tab stop, so Tab walks field to
  * field. → at the end of the field reaches Details (and Checklist on a search
- * hit), ← comes back. Enter commits and moves to the next row's field,
+ * hit), ← at its start reaches the graded chips, and ← → walk between them. Enter commits and moves to the next row's field,
  * Shift+Enter to the one above; Escape puts back what was there, in place.
  * Ctrl/⌘+Z with nothing typed takes back the page's last change (the status
  * line's Undo); once something is typed it is the field's own text undo.
@@ -163,9 +184,9 @@ function rowControls(from: HTMLElement): HTMLElement[] {
  * (unless it is still offering an Undo: that stays). A count past 999 is
  * refused on the spot, in the server's words, and never cut down to fit.
  *
- * The + right after the field boxes one more plain copy, through the same
- * write, status line and Undo as a typed number. It is for the pointer and
- * the screen reader only (no Tab stop, not on the arrows), so quick entry's
+ * The + right after the field adds one raw copy, through the same write,
+ * status line and Undo as a typed number. It is for the pointer and the
+ * screen reader only (no Tab stop, not on the arrows), so quick entry's
  * keyboard is exactly the field's.
  *
  * Saving shows beside the field: a dot while the write is on its way, a check
@@ -176,12 +197,12 @@ function rowControls(from: HTMLElement): HTMLElement[] {
 export default function QuantityRow({
   card,
   copies,
+  commonPrice,
   showSet = false,
   labelled = false,
   isSelected = false,
   highlighted = false,
   onOpen,
-  onRowClick,
   onOpenChecklist,
   groupRef,
   raiseHeld,
@@ -189,30 +210,37 @@ export default function QuantityRow({
   card: Card;
   /** The card's box copies (any box; never a binder copy). `undefined` while they load. */
   copies: Copy[] | undefined;
+  /**
+   * The checklist's common price, dollars: what a copy with no price of its
+   * own sells at. `null`: none set; `undefined`: not known yet.
+   */
+  commonPrice?: number | null;
   /** Search results span sets: say which set and variant on the subline. */
   showSet?: boolean;
   /**
-   * The row names its own columns ("In stock", "In <box>"): for a list with
-   * no `QuantityHeader` above it, such as search results.
+   * The row names its own columns ("Price", "Raw"): for a list with no
+   * `QuantityHeader` above it, such as search results.
    */
   labelled?: boolean;
   isSelected?: boolean;
   highlighted?: boolean;
-  /** Details: the card drawer, on this line item when there is one. */
-  /** `edit`: open the drawer editing the card's line (when it has exactly one). */
-  onOpen: (copyId?: CopyId, edit?: boolean) => void;
-  /** A click on the row's body. Default: put the caret in the field. */
-  onRowClick?: () => void;
+  /**
+   * Details: the card drawer. `copyId` names a line; `edit` opens that line's
+   * form when it is the card's one line, "copy" whatever else the card holds.
+   */
+  onOpen: (copyId?: CopyId, edit?: boolean | "copy") => void;
   /** Search results: the opener for the card's checklist. */
   onOpenChecklist?: () => void;
   groupRef?: Ref<HTMLLIElement>;
   /**
-   * NEO-370 — raising this box's count is held (the listing gate): `noteId` is
-   * the note saying why, which the field points at; `message` is what a typed
-   * raise says when it is refused. The + is off. Lowering always writes:
-   * taking cards out is never blocked (Jason, 2026-11-01).
+   * NEO-370, NEO-844 — raising the count is held: the listing gate, or no
+   * common price on the checklist. `noteId` is the note saying why, which the
+   * field points at (left off, the row carries the reason itself for a
+   * reader); `message` is what a typed raise says when it is refused. The +
+   * is off. Lowering always writes: taking cards out is never blocked (Jason,
+   * 2026-11-01).
    */
-  raiseHeld?: { noteId: string; message: string };
+  raiseHeld?: { noteId?: string; message: string };
 }) {
   const api = usePageApi();
   const writes = useCollectionActions();
@@ -221,25 +249,43 @@ export default function QuantityRow({
   const field = useRef<HTMLInputElement>(null);
   const errorId = useId();
   const othersId = useId();
+  const lockedId = useId();
+  const heldId = useId();
 
-  const lines = linesInBox(copies, box?.id);
   const defaultCondition = useDefaultCondition();
-  /** What the field shows: every copy in the box. */
-  const count = boxTotal(lines);
-  /** The copies in the box a typed number never changes. */
-  const detailed = detailedQuantity(lines, defaultCondition);
   const ready = copies !== undefined && box !== undefined;
-  const inStock = copies === undefined ? undefined : stockTotal(copies);
-  const setApart = ready ? setApartText(copies, box.id, defaultCondition) : null;
+  const records = ready ? rawRecords(copies, defaultCondition) : [];
+  /** What the field shows: every raw copy, in every box. */
+  const count = rawTotal(records);
+  /** Two or more records: the number is their sum, changed in Details. */
+  const locked = records.length > 1;
+  const owned = copies === undefined || copies.some((c) => c.quantity > 0);
+  const price = copies === undefined ? null : priceRange(copies, commonPrice);
+  const graded = gradedCopies(copies);
+  const notes = noteChips(copies);
+  /** The lines of the card in the target box: what Details opens on. */
+  const lines = linesInBox(copies, box?.id);
 
-  /** What is typed and not yet settled, for the box it was typed for. */
+  /** What a write reaches: a box's plain copies, or one copy. `undefined` while loading, or when locked. */
+  const routeOf = (): Route | undefined => {
+    if (!box || locked) return undefined;
+    const [only] = records;
+    if (!only) return { kind: "box", box };
+    if (only.kind === "line") return { kind: "copy", record: only };
+    if (only.boxId === box.id) return { kind: "box", box };
+    return { kind: "box", box: { id: only.boxId, kind: "box", name: only.boxName, count: null } };
+  };
+  /** The box a write goes to, for the words around it. */
+  const writeBoxName = locked ? undefined : (records[0]?.boxName ?? box?.name);
+
+  /** What is typed and not yet settled, for the target box it was typed under. */
   const [draft, setDraft] = useState<{ text: string; boxId: string } | null>(null);
   const [status, setStatus] = useState<Status>(IDLE);
   const seq = useRef(0);
   const pending = useRef(0);
   const lastSent = useRef<number | null>(null);
   /** What the row read when the write now on its way began. */
-  const before = useRef<{ stock: number; total: number } | null>(null);
+  const before = useRef<number | null>(null);
   const shownDraft = draft && box && draft.boxId === box.id ? draft.text : null;
   const value = shownDraft ?? (ready ? String(count) : "");
 
@@ -252,14 +298,14 @@ export default function QuantityRow({
   }, [status]);
   // ...and it goes sooner when the copies change from somewhere else. The
   // save's own refresh reads as the key the save expected, so it never does.
-  const readKey = ready ? `${inStock}:${count}:${detailed}` : "";
+  const readKey = ready ? count : null;
   const view: Status = status.kind === "saved" && readKey !== status.base && readKey !== status.expect ? IDLE : status;
 
   const name = showSet ? cardLabel(card) : shortCardName(card);
-  const label = box ? `Quantity of ${name} in ${box.name}` : `Quantity of ${name}`;
-  const addLabel = box ? `Add one ${name} to ${box.name}` : `Add one ${name}`;
+  const label = `Quantity of ${name}`;
+  const addLabel = writeBoxName ? `Add one ${name} to ${writeBoxName}` : `Add one ${name}`;
 
-  /** The number the next write builds on: the one still on its way, else the box's. */
+  /** The number the next write builds on: the one still on its way, else the raw count. */
   const latest = () => (pending.current > 0 && lastSent.current !== null ? lastSent.current : count);
 
   /** Refused here, as the server would: nothing written, the number back. */
@@ -271,7 +317,8 @@ export default function QuantityRow({
 
   /** Writes what is typed, if it changed. False only when it was refused. */
   const commit = (): boolean => {
-    if (shownDraft === null || !box || copies === undefined) return true;
+    const route = routeOf();
+    if (shownDraft === null || !box || copies === undefined || !route) return true;
     const base = latest();
     const quantity = parseQuantity(shownDraft);
     if (quantity === null || quantity === base) {
@@ -287,49 +334,45 @@ export default function QuantityRow({
       refuse(base, box.id, QUANTITY_RANGE_MESSAGE);
       return false;
     }
-    if (quantity < detailed) {
-      // Lower than the copies a count cannot touch: they are removed in Details.
-      refuse(base, box.id, belowDetailedMessage(lines, defaultCondition));
-      return false;
-    }
     if (raiseHeld && quantity > base) {
-      // A raise the listing gate holds: nothing written, the number goes back.
+      // A raise the listing gate or the missing common price holds: nothing written, the number goes back.
       refuse(base, box.id, raiseHeld.message);
       return false;
     }
-    send(quantity, box);
+    send(quantity, base, route, box);
     return true;
   };
 
   /**
-   * The + beside the field: one more plain copy, written exactly as a typed
+   * The + beside the field: one more raw copy, written exactly as a typed
    * number is. It builds on the newest number, the one still on its way
    * included, so rapid clicks never lose a count. Anything typed and not yet
    * left (the field keeps the focus, see `onMouseDown` below) goes first.
    */
   const addOne = () => {
-    if (!box || copies === undefined || raiseHeld) return;
+    if (!box || copies === undefined || raiseHeld || locked) return;
     // A typed number the cap refused stays refused: the + adds nothing to it.
     if (!commit()) return;
+    const route = routeOf();
+    if (!route) return;
     const base = latest();
     if (!quantityInRange(base + 1)) {
       refuse(base, box.id, QUANTITY_RANGE_MESSAGE);
       return;
     }
-    send(base + 1, box);
+    send(base + 1, base, route, box);
   };
 
   /**
-   * Writes the box's new TOTAL through the page's commit queue and reports
-   * how it went. The server sets plain copies, so it is sent the total less
-   * the detailed copies that stay as they are.
+   * Writes the new raw TOTAL (the one record's, or the target box's) through
+   * the page's commit queue and reports how it went.
    */
-  const send = (total: number, target: Container) => {
+  const send = (total: number, base: number, route: Route, target: Container) => {
     const mine = ++seq.current;
     // What the row read before the first write of a run: the save's expected
     // read (the Saved mark's own refresh) is worked from it.
-    if (pending.current === 0) before.current = { stock: inStock ?? 0, total: count };
-    const from = before.current ?? { stock: inStock ?? 0, total: count };
+    if (pending.current === 0) before.current = count;
+    const from = before.current ?? count;
     pending.current += 1;
     lastSent.current = total;
     setDraft({ text: String(total), boxId: target.id });
@@ -343,30 +386,58 @@ export default function QuantityRow({
       setDraft(null);
       return true;
     };
-    void queue
-      .enqueue(() => writes.setBoxQuantity(card, target, total - detailed))
-      .then(
-        (result) => {
-          if (settle()) {
-            setStatus({
-              kind: "saved",
-              base: `${from.stock}:${from.total}:${detailed}`,
-              expect: `${from.stock + total - from.total}:${total}:${detailed}`,
-            });
-          }
-          ticket.done(quantityMessage(shortCardName(card), target, result, detailed), result.undo);
-        },
-        (error: unknown) => {
-          const message = writeErrorMessage(error);
-          if (settle()) setStatus({ kind: "error", message });
-          ticket.refused(`${shortCardName(card)} didn't change. ${message}`);
-        },
-      );
+    const write = async (): Promise<{ message: string; undo: Undo }> => {
+      const short = shortCardName(card);
+      if (route.kind === "box") {
+        const result = await writes.setBoxQuantity(card, route.box, total);
+        return { message: quantityMessage(short, route.box, result), undo: result.undo };
+      }
+      const { copy, boxName } = route.record;
+      const result = total === 0 ? await writes.removeCopy(copy) : await writes.updateCopy(copy, { quantity: total });
+      return { message: quantityMessage(short, { name: boxName }, { before: base, after: total }), undo: result.undo };
+    };
+    void queue.enqueue(write).then(
+      (result) => {
+        if (settle()) {
+          setStatus({
+            kind: "saved",
+            base: from,
+            expect: total,
+          });
+        }
+        ticket.done(result.message, result.undo);
+      },
+      (error: unknown) => {
+        const message = writeErrorMessage(error);
+        if (settle()) setStatus({ kind: "error", message });
+        ticket.refused(`${shortCardName(card)} didn't change. ${message}`);
+      },
+    );
+  };
+
+  /**
+   * Details, as the icon opens it: the card's one line in the target box with
+   * its form (a card with several lines there highlights the first, as it
+   * always did), else just the card.
+   */
+  const openDetails = () => {
+    if (lines.length === 1) onOpen(lines[0].id, true);
+    else if (lines[0]) onOpen(lines[0].id);
+    else onOpen(undefined);
+  };
+  /** A click on the row's body is the Details icon's click; selecting text in it is not a click. */
+  const onRowBodyClick = () => {
+    if (window.getSelection()?.toString()) return;
+    openDetails();
   };
 
   const onFieldKey = (e: KeyboardEvent<HTMLInputElement>) => {
     const el = e.currentTarget;
-    if (e.key === "Enter") {
+    if (locked && (e.key === "Enter" || (/^\d$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey))) {
+      // Split across records: Enter or a digit opens the card's copies, nothing is typed or written.
+      e.preventDefault();
+      onOpen(undefined);
+    } else if (e.key === "Enter") {
       e.preventDefault();
       const next = fieldBeside(el, e.shiftKey ? -1 : 1);
       // Leaving the field commits it; with nowhere to go, commit in place.
@@ -386,10 +457,13 @@ export default function QuantityRow({
       // status line's Undo does. While typing it stays the field's own undo.
       e.preventDefault();
       api.undoLast();
-    } else if (e.key === "ArrowRight" && !e.shiftKey && el.selectionEnd === el.value.length) {
-      // At the end of the field, or with all of it selected (as it is on arrival).
+    } else if (
+      !e.shiftKey &&
+      ((e.key === "ArrowRight" && el.selectionEnd === el.value.length) || (e.key === "ArrowLeft" && el.selectionStart === 0))
+    ) {
+      // At the end (→) or the start (←) of the field, or with all of it selected (as it is on arrival).
       const controls = rowControls(el);
-      const next = controls[controls.indexOf(el) + 1];
+      const next = controls[controls.indexOf(el) + (e.key === "ArrowRight" ? 1 : -1)];
       if (next) {
         e.preventDefault();
         next.focus();
@@ -413,14 +487,12 @@ export default function QuantityRow({
   if (showSet) sub.push(setAndVariant(card));
   if (run) sub.push(run);
   if (card.cardVariation) sub.push(`${card.cardVariation} variation`);
-  const describedBy = [raiseHeld?.noteId ?? null, status.kind === "error" ? errorId : null, setApart ? othersId : null]
+  const heldNoteId = raiseHeld ? (raiseHeld.noteId ?? heldId) : undefined;
+  const describedBy = [heldNoteId ?? null, locked ? lockedId : null, status.kind === "error" ? errorId : null]
     .filter(Boolean)
     .join(" ");
-  const owned = inStock === undefined || inStock > 0;
   /** A card in a variation sits in its own indent, so the columns still line up. */
   const indent = Boolean(card.cardVariation);
-  /** A search hit's name is long (it carries its set): on a phone its controls take a line of their own. */
-  const wide = showSet;
   const microLabel = "text-xs leading-tight text-ink-3";
 
   return (
@@ -430,58 +502,30 @@ export default function QuantityRow({
         card.cardVariation ? "border-l-2 border-l-control" : ""
       } ${isSelected || highlighted ? "border-selection bg-pick-blue/10 ring-2 ring-selection" : ""}`}
     >
-      {/* In stock first, then the card; what sets its copies apart under the
-          name (beside it from md up); the box field and Details at the right.
-          A search hit's controls take the line below its name on a phone. */}
+      {/* The card and its badges, then (one strip on a phone, columns from sm)
+          the graded chips, the raw copies' price, the raw count and Details.
+          The whole row opens Details; the chips, the field cell and the
+          Checklist and Details buttons keep their own clicks. */}
       <div
         className={`${GRID} cursor-pointer items-center px-2 py-1.5 hover:bg-list-hover-raised sm:p-2.5`}
-        onClick={() => (onRowClick ? onRowClick() : field.current?.focus())}
+        onClick={onRowBodyClick}
       >
-        <span className={`${STOCK_CELL} ${wide ? "sm:row-span-2" : "row-span-2"} justify-center gap-0.5 self-center`}>
-          {labelled && (
-            <span aria-hidden="true" className={microLabel}>
-              In stock
-            </span>
-          )}
-          {inStock === undefined ? (
-            <>
-              <span aria-hidden="true" className="text-base text-ink-3">
-                –
-              </span>
-              <span className="sr-only">Loading stock</span>
-            </>
-          ) : (
-            <>
-              <span
-                aria-hidden="true"
-                className={`text-base tabular-nums ${inStock > 0 ? "font-bold text-ink" : "font-normal text-ink-3"}`}
-              >
-                {inStock}
-              </span>
-              <span className="sr-only">{inStock} in stock</span>
-            </>
-          )}
-        </span>
         <span
-          className={`min-w-12 shrink-0 whitespace-nowrap text-right font-mono text-sm text-ink-3 max-sm:hidden sm:col-start-2 sm:row-start-1 ${
+          className={`min-w-12 shrink-0 whitespace-nowrap text-right font-mono text-sm text-ink-3 max-sm:hidden sm:col-start-1 sm:row-start-1 ${
             indent ? "sm:ml-5" : ""
           }`}
         >
           #{card.cardNumber}
         </span>
-        <div
-          className={`min-w-0 row-start-1 ${wide ? "col-start-2 max-sm:col-span-2" : "col-start-2"} sm:col-start-3 ${
-            indent ? "max-sm:ml-3" : ""
-          }`}
-        >
+        <div className={`min-w-0 sm:col-start-2 sm:row-start-1 ${indent ? "max-sm:ml-3" : ""}`}>
           <div className="flex min-w-0 items-center gap-3">
             <div className="min-w-0 flex-1">
-              <div className={`min-w-0 break-words sm:truncate text-sm font-medium ${owned ? "text-ink" : "text-ink-3"}`}>
+              <div className={`min-w-0 break-words text-sm font-medium ${owned ? "text-ink" : "text-ink-3"}`}>
                 <span className="font-mono font-normal text-ink-3 sm:hidden">#{card.cardNumber} </span>
                 {cardSubject(card) || "Player unknown"}
               </div>
               <div className="flex min-h-[1rem] min-w-0 items-center gap-1.5 text-xs text-ink-3">
-                <span className="min-w-0 break-words sm:truncate">
+                <span className="min-w-0 break-words">
                   {team && (
                     <span
                       style={{ color: teamTextColor(team, panel) }}
@@ -498,38 +542,58 @@ export default function QuantityRow({
                   )}
                 </span>
                 <span className="contents sm:hidden">
-                  <FeatureBadges card={card} />
+                  <FeatureBadges card={card} chips={notes} />
                 </span>
               </div>
             </div>
             <span className="contents max-sm:hidden">
-              <FeatureBadges card={card} />
+              <FeatureBadges card={card} chips={notes} />
             </span>
           </div>
         </div>
-        {/* What sets the card's copies apart, and where the rest sit. It wraps,
-            never clips. Nothing to say, nothing drawn. */}
-        {setApart && (
-          <span
-            id={othersId}
-            className={`min-w-0 wrap-anywhere text-xs text-ink-2 ${
-              wide
-                ? "max-sm:col-span-3 max-sm:col-start-1 max-sm:row-start-2 max-sm:pt-0.5"
-                : "col-span-2 col-start-2 row-start-2 pt-0.5"
-            } sm:col-span-2 sm:col-start-3 sm:row-start-2 md:col-span-1 md:col-start-4 md:row-start-1 md:pt-0`}
-          >
-            {setApart}
-          </span>
-        )}
-        <span
-          className={`${CONTROLS_CELL} ${CONTROLS_AT} items-center ${
-            wide ? "max-sm:col-span-3 max-sm:col-start-1 max-sm:row-start-3 max-sm:justify-self-end max-sm:pt-1" : ""
+        <div
+          className={`flex flex-wrap gap-x-2 gap-y-1 max-sm:items-center sm:contents ${indent ? "max-sm:pl-3" : ""} ${
+            labelled ? "max-sm:items-end" : ""
           }`}
         >
-          <span className={`${FIELD_CELL} flex flex-col gap-0.5`} onClick={(e) => e.stopPropagation()}>
+          {graded.length > 0 && (
+            <span className="flex flex-wrap items-center gap-x-1 sm:col-start-3 sm:row-start-1 sm:justify-end">
+              {graded.map(({ copy, grade }, i) => (
+                // A button that looks like a chip: the hit area (44px on a phone) is the button's, the chip is what it holds.
+                <button
+                  key={`${copy.id}:${i}`}
+                  type="button"
+                  tabIndex={-1}
+                  data-qty-control=""
+                  onKeyDown={onControlKey}
+                  onClick={stop(() => onOpen(copy.id, "copy"))}
+                  aria-label={`${grade}, open details for this copy of ${name}`}
+                  className={`inline-flex items-center rounded-sm max-sm:min-h-11 max-sm:min-w-11 max-sm:justify-center ${FOCUS}`}
+                >
+                  <span aria-hidden="true" className={`${GRADE_CHIP} hover:brightness-110`}>
+                    {grade}
+                  </span>
+                </button>
+              ))}
+            </span>
+          )}
+          {price && (
+            <span className="flex min-w-0 flex-col sm:col-start-4 sm:row-start-1 sm:items-end">
+              {labelled && (
+                <span aria-hidden="true" className={microLabel}>
+                  Price
+                </span>
+              )}
+              <span aria-hidden="true" className="text-sm font-semibold tabular-nums text-ink">
+                {price.text}
+              </span>
+              <span className="sr-only">{price.spoken}</span>
+            </span>
+          )}
+          <span className={`${FIELD_CELL} flex flex-col gap-0.5 sm:col-start-5 sm:row-start-1`} onClick={(e) => e.stopPropagation()}>
             {labelled && (
               <span aria-hidden="true" className={`${microLabel} wrap-anywhere`}>
-                In {box?.name ?? "the box"}
+                Raw
               </span>
             )}
             <span className="relative flex items-center gap-1 sm:gap-1.5">
@@ -539,19 +603,22 @@ export default function QuantityRow({
                 surface="panel"
                 data-qty-field=""
                 aria-label={label}
+                aria-roledescription={locked ? "details opener" : undefined}
                 aria-describedby={describedBy || undefined}
                 aria-invalid={status.kind === "error" || undefined}
-                aria-keyshortcuts="Control+Z Meta+Z ArrowRight"
+                aria-keyshortcuts="Control+Z Meta+Z ArrowRight ArrowLeft"
                 inputMode="numeric"
                 pattern="[0-9]*"
                 enterKeyHint="next"
                 autoComplete="off"
                 spellCheck={false}
-                readOnly={!ready}
+                readOnly={!ready || locked}
+                title={locked ? SPLIT_RECORDS_MESSAGE : undefined}
                 value={value}
                 onFocus={(e) => e.currentTarget.select()}
+                onClick={locked ? () => onOpen(undefined) : undefined}
                 onChange={(e) => {
-                  if (!box) return;
+                  if (!box || locked) return;
                   setDraft({ text: e.target.value.replace(/\D/g, "").slice(0, QUANTITY_FIELD_DIGITS), boxId: box.id });
                   if (status.kind !== "saving") setStatus(IDLE);
                 }}
@@ -564,22 +631,24 @@ export default function QuantityRow({
               {/* Pointer-only on purpose: never a Tab stop and not in the ← → ring,
                   so the keyboard still walks field to field. A mousedown keeps the
                   focus where it was (no ring left on the +, a typed number stays
-                  in its field until the click writes it). */}
+                  in its field until the click writes it). Split across records it
+                  opens Details instead, as the field does. */}
               <NeonButton
                 type="button"
                 variant="secondary"
                 outline
                 size="1"
                 tabIndex={-1}
-                aria-label={addLabel}
-                disabled={!ready || raiseHeld !== undefined}
+                aria-label={locked ? `Open details to add one ${name}` : addLabel}
+                disabled={!ready || (!locked && raiseHeld !== undefined)}
                 // Held: the reason, for the pointer (title) and for anyone who reaches it.
-                aria-describedby={raiseHeld?.noteId}
-                title={raiseHeld?.message}
+                aria-describedby={locked ? lockedId : heldNoteId}
+                title={locked ? SPLIT_RECORDS_MESSAGE : raiseHeld?.message}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={(e) => {
                   e.stopPropagation();
-                  addOne();
+                  if (locked) onOpen(undefined);
+                  else addOne();
                 }}
                 // Square, and the field's height: 44px on a phone, 36px from sm up.
                 className="min-h-11 min-w-11 shrink-0 sm:min-h-9 sm:min-w-9"
@@ -587,10 +656,20 @@ export default function QuantityRow({
                 <PlusIcon aria-hidden="true" className="h-4 w-4" />
               </NeonButton>
               <SaveMark status={view} />
+              {locked && (
+                <span id={lockedId} className="sr-only">
+                  {SPLIT_RECORDS_MESSAGE}
+                </span>
+              )}
+              {raiseHeld && !raiseHeld.noteId && (
+                <span id={heldId} className="sr-only">
+                  {raiseHeld.message}
+                </span>
+              )}
             </span>
           </span>
-          {/* A word from sm up, an icon on a phone; the name says it either way. */}
-          <span className={`${onOpenChecklist ? "flex shrink-0 justify-end gap-1" : ACTIONS_CELL} ${labelled ? "self-end" : ""}`}>
+          {/* The Details icon at every width (the row's keyboard and reader way in); Checklist, on a search hit, is a word from sm up. */}
+          <span className={`${ACTIONS_CELL} ${labelled ? "self-end" : ""}`}>
             {onOpenChecklist && (
               <button
                 type="button"
@@ -610,15 +689,14 @@ export default function QuantityRow({
               tabIndex={-1}
               data-qty-control=""
               onKeyDown={onControlKey}
-              onClick={stop(() => (lines[0] ? onOpen(lines[0].id, true) : onOpen(undefined)))}
+              onClick={stop(openDetails)}
               aria-label={`Details for ${name}`}
-              className={`${QUIET_BUTTON} ${ROW_ICON_BUTTON}`}
+              className={DETAILS_ICON_BUTTON}
             >
-              <InformationCircleIcon aria-hidden="true" className="h-5 w-5 sm:hidden" />
-              <span className="max-sm:hidden">Details</span>
+              <InformationCircleIcon aria-hidden="true" className="h-5 w-5" />
             </button>
           </span>
-        </span>
+        </div>
       </div>
       {status.kind === "error" && (
         <p id={errorId} className="flex items-start gap-1.5 px-2.5 pb-2 text-xs text-notice-danger-ink">
@@ -671,9 +749,17 @@ function markTitle(status: Status): string | undefined {
   return undefined;
 }
 
+/** A search hit has no field for the common price: it says where to set it. */
+export const HIT_NO_PRICE_MESSAGE = "Set a common price on this card's checklist first to box more.";
+/** The common price is still on its way: nothing is raised until it is known. */
+export const PRICE_LOADING_MESSAGE = "Checking the common price. Try again in a moment.";
+
 /**
  * A search hit on the inventory side: reads its own copies (a result list
- * spans checklists) and keeps only the box ones (the hard line).
+ * spans checklists) and keeps only the box ones (the hard line), and the
+ * common price of its variant, which a raise needs (NEO-844). A click on the
+ * row opens Details, like any row; jumping to the checklist is the Checklist
+ * control's.
  */
 export function InventorySearchHitRow({
   card,
@@ -681,7 +767,6 @@ export function InventorySearchHitRow({
   showSet,
   isSelected,
   highlighted,
-  onRowClick,
   onOpenChecklist,
   groupRef,
 }: {
@@ -690,21 +775,29 @@ export function InventorySearchHitRow({
   showSet?: boolean;
   isSelected?: boolean;
   highlighted?: boolean;
-  onRowClick?: (copyId?: CopyId) => void;
   onOpenChecklist?: () => void;
   groupRef?: Ref<HTMLLIElement>;
 }) {
   const copies = inventoryCopies(useCopiesOf(card.id));
+  const prices = useCommonPrices([card.variant.id]);
+  const commonPrice = prices === undefined ? undefined : (prices[card.variant.id] ?? null);
+  const raiseHeld =
+    commonPrice === undefined
+      ? { message: PRICE_LOADING_MESSAGE }
+      : commonPrice === null
+        ? { message: HIT_NO_PRICE_MESSAGE }
+        : undefined;
   return (
     <QuantityRow
       card={card}
       copies={copies}
+      commonPrice={commonPrice}
+      raiseHeld={raiseHeld}
       showSet={showSet}
       labelled
       isSelected={isSelected}
       highlighted={highlighted}
       onOpen={(copyId, edit) => actions.open(card, copyId, undefined, edit)}
-      onRowClick={onRowClick ? () => onRowClick() : undefined}
       onOpenChecklist={onOpenChecklist}
       groupRef={groupRef}
     />

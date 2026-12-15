@@ -222,6 +222,7 @@ export default function CardDetail({
   mode = "view",
   focusCopyId,
   editCopyId,
+  editExact,
   addBinderId,
   held,
 }: {
@@ -238,6 +239,11 @@ export default function CardDetail({
    * and the collector picks.
    */
   editCopyId?: CopyId;
+  /**
+   * NEO-844: open `editCopyId`'s form whatever else the card holds (a graded
+   * chip on an inventory row names its own copy), not only when it is the one line.
+   */
+  editExact?: boolean;
   /** The home the add form picks instead of the page's scope (the hunt tray's open binder). */
   addBinderId?: string;
   /** NEO-464: why this card was held back from a sync (the dashboard's Sync status opened it). */
@@ -398,11 +404,14 @@ export default function CardDetail({
   }, [refocus]);
   const copyRefs = useRef(new Map<CopyId, HTMLLIElement>());
   const autoEdit = useRef(mode === "view" ? editCopyId : undefined);
+  const autoEditExact = useRef(editExact);
   useEffect(() => {
     if (!autoEdit.current || copies === undefined) return;
-    // Any single line, not only the clicked id: a line just marked Have can
-    // trade its optimistic id for the server's between the click and here.
-    const only = copies.length === 1 && autoEdit.current ? copies[0] : null;
+    // The named line when it is asked for exactly; else any single line, not
+    // only the clicked id: a line just marked Have can trade its optimistic
+    // id for the server's between the click and here.
+    const named = autoEditExact.current ? copies.find((c) => c.id === autoEdit.current) : undefined;
+    const only = named ?? (copies.length === 1 && autoEdit.current ? copies[0] : null);
     autoEdit.current = undefined;
     if (!only) return;
     setEditing({ key: only.id, value: toForm(only), trade: only.upForTrade });

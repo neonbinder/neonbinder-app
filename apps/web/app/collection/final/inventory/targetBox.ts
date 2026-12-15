@@ -1,7 +1,7 @@
 /**
  * NEO-364 — the inventory's quick quantity entry: which box the Checklists
  * fields count and fill (the target box), and what "the quantity" of a card
- * in a box means. Pure, so both stores and the tests read the same rules.
+ * means. Pure, so both stores and the tests read the same rules.
  *
  * The target box (D8): `box=<id>` on the URL wins; else the collector's last
  * pick on this device (`localStorage`, one key per signed-in collector, one
@@ -10,16 +10,19 @@
  * Unsorted, quietly. Every storage access is wrapped: a private window or
  * blocked site data just forgets the pick.
  *
- * The quantity (D9, NEO-844): the field shows EVERY copy of the card in the
- * box, and typing sets that total. The server still sets only the PLAIN
- * copies (`setBoxQuantity`), so the row sends the typed total less the box's
- * detailed copies. A plain line is raw (no grade), in the collector's default
- * condition (or none, stored before NEO-380), with no serial, cost, location
- * or notes, and not up for trade; its pocket or row, its acquired date and
- * whether it has photos do not matter (NEO-431: a photo alone sets no line
- * apart, so a card added by hand with photos is the line this field edits).
- * Every other copy is "detailed": the field counts it but never changes it,
- * and the row says what sets it apart ("1 PSA 9", "has a note").
+ * The quantity (D9, NEO-844): the field is the card's RAW count, every
+ * ungraded copy in every one of the dealer's boxes (a graded copy is a chip
+ * on the row, never counted here). The copies are read as raw
+ * RECORDS: all the PLAIN raw lines of one box are one record (the server's
+ * `setBoxQuantity` sets them together, whatever their acquired dates or
+ * photos), and each raw line that is not plain (a note, a cost, its own
+ * price, a serial, a condition other than the default, up for trade, a
+ * location) is a record of its own. With no record the field adds to the
+ * target box; with one it changes that record, wherever it sits; with two or
+ * more it is only their sum, and the changes are made in Details.
+ * A plain line is raw (no grade), in the collector's default condition (or
+ * none, stored before NEO-380), with no serial, cost, location or notes, and
+ * not up for trade (NEO-431: a photo alone sets no line apart).
  */
 
 import { boxesOf, systemContainer } from "../data/store";
@@ -121,113 +124,100 @@ export function linesInBox(copies: readonly Copy[] | undefined, boxId: Container
   return copies.filter((c) => c.homeId === boxId && c.quantity > 0);
 }
 
-/** The card's plain copies in the box, quantities summed: what the server's count sets. */
-export function plainQuantity(lines: readonly Copy[], defaultCondition: Condition = DEFAULT_CONDITION): number {
-  return lines.reduce((n, c) => (isPlainLine(c, defaultCondition) ? n + c.quantity : n), 0);
-}
-
-/** Every copy of the card in the box, quantities summed: what the field shows. */
-export function boxTotal(lines: readonly Copy[]): number {
-  return lines.reduce((n, c) => n + c.quantity, 0);
-}
-
-/** The copies in the box that are not plain: counted by the field, never changed by it. */
-export function detailedQuantity(lines: readonly Copy[], defaultCondition: Condition = DEFAULT_CONDITION): number {
-  return lines.reduce((n, c) => (isPlainLine(c, defaultCondition) ? n : n + c.quantity), 0);
-}
-
-/** Every copy of the card in every box handed in (the prop already leaves out binders): the in-stock number. */
-export function stockTotal(copies: readonly Copy[]): number {
-  return copies.reduce((n, c) => (c.quantity > 0 ? n + c.quantity : n), 0);
-}
-
 /**
- * What sets one detailed copy apart. A `label` is a grade, a serial, a trade
- * flag or a condition other than the default ("PSA 9", "23/50", "for trade",
- * "Raw Mint"). With none of those, the copy is set apart by details only the
- * drawer shows, and `has` names them ("a note and a cost"); a photo never
- * sets a copy apart (NEO-431).
+ * One thing the raw count can change as a unit. `plain`: all of a box's plain
+ * raw lines together (the server counts them as one). `line`: one raw line
+ * that is not plain.
  */
-type Trait = { kind: "label"; text: string } | { kind: "has"; text: string };
+export type RawRecord =
+  | { kind: "plain"; boxId: ContainerId; boxName: string; quantity: number }
+  | { kind: "line"; boxId: ContainerId; boxName: string; quantity: number; copy: Copy };
 
-/** "a note", "a note and a cost", "a note, a cost and a location". */
-function joinAnd(parts: readonly string[]): string {
-  return parts.length < 2 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
-}
-
-function traitOf(copy: Copy, defaultCondition: Condition): Trait {
-  const condition = copy.condition && copy.condition !== defaultCondition ? copy.condition : undefined;
-  const base = copy.graded ? `${copy.graded.grader} ${copy.graded.grade || "?"}`.trim() : condition ? `Raw ${condition}` : "";
-  const label = [base, copy.serialNumber, copy.upForTrade ? "for trade" : ""].filter(Boolean).join(" ");
-  if (label) return { kind: "label", text: label };
-  const has: string[] = [];
-  if (copy.notes) has.push("a note");
-  if (copy.costBasis !== undefined && copy.costBasis !== null) has.push("a cost");
-  if (copy.minPrice !== undefined) has.push("a minimum price");
-  if (copy.location) has.push("a location");
-  return { kind: "has", text: joinAnd(has) };
-}
-
-/** The box's detailed copies grouped by what sets them apart, in first-seen order. */
-function detailedGroups(lines: readonly Copy[], defaultCondition: Condition): { trait: Trait; quantity: number }[] {
-  const groups: { trait: Trait; quantity: number }[] = [];
-  for (const copy of lines) {
-    if (isPlainLine(copy, defaultCondition)) continue;
-    const trait = traitOf(copy, defaultCondition);
-    const same = groups.find((g) => g.trait.kind === trait.kind && g.trait.text === trait.text);
+/** The card's raw (ungraded) copies as records, in first-seen order. */
+export function rawRecords(copies: readonly Copy[] | undefined, defaultCondition: Condition = DEFAULT_CONDITION): RawRecord[] {
+  const out: RawRecord[] = [];
+  for (const copy of copies ?? []) {
+    if (copy.quantity <= 0 || copy.graded) continue;
+    const boxName = copy.homeName ?? "a box";
+    if (!isPlainLine(copy, defaultCondition)) {
+      out.push({ kind: "line", boxId: copy.homeId, boxName, quantity: copy.quantity, copy });
+      continue;
+    }
+    const same = out.find((r) => r.kind === "plain" && r.boxId === copy.homeId);
     if (same) same.quantity += copy.quantity;
-    else groups.push({ trait, quantity: copy.quantity });
+    else out.push({ kind: "plain", boxId: copy.homeId, boxName, quantity: copy.quantity });
   }
-  return groups;
+  return out;
+}
+
+/** The field's number: every raw copy, over every record. */
+export function rawTotal(records: readonly RawRecord[]): number {
+  return records.reduce((n, r) => n + r.quantity, 0);
+}
+
+/** Why the field cannot be typed over when the raw copies are in two or more records. */
+export const SPLIT_RECORDS_MESSAGE = "Split across more than one record. Open Details to change it.";
+
+/** One graded copy of the card: a chip, each its own line's way into Details. */
+export interface GradedCopy {
+  copy: Copy;
+  /** "PSA 9". */
+  grade: string;
 }
 
 /**
- * What sets the card's copies apart, read-only beside the row: the picked
- * box's detailed copies ("1 PSA 9", "2 with a note", or "has a note" when the
- * box's only copy carries details alone), then each other box's count ("3 in
- * Monster Box"). `null` when there is nothing to say. Plain copies are never
- * mentioned: the number they make is the in-stock number and the field.
+ * The card's in-stock graded copies, one entry per copy (a line of two is two
+ * entries, both opening the same line), in the order the lines came.
  */
-export function setApartText(
-  copies: readonly Copy[],
-  boxId: ContainerId | undefined,
-  defaultCondition: Condition = DEFAULT_CONDITION,
-): string | null {
-  const here = linesInBox(copies, boxId);
-  const groups = detailedGroups(here, defaultCondition);
-  const parts: string[] = [];
-  const only = here.length === 1 && here[0].quantity === 1 ? groups[0] : undefined;
-  if (only && only.trait.kind === "has") parts.push(`has ${only.trait.text}`);
-  else {
-    for (const g of groups) parts.push(g.trait.kind === "label" ? `${g.quantity} ${g.trait.text}` : `${g.quantity} with ${g.trait.text}`);
+export function gradedCopies(copies: readonly Copy[] | undefined): GradedCopy[] {
+  const out: GradedCopy[] = [];
+  for (const copy of copies ?? []) {
+    if (copy.quantity <= 0 || !copy.graded) continue;
+    const grade = `${copy.graded.grader} ${copy.graded.grade || "?"}`.trim();
+    for (let i = 0; i < copy.quantity; i++) out.push({ copy, grade });
   }
-  const elsewhere: { name: string; quantity: number }[] = [];
-  for (const copy of copies) {
-    if (copy.quantity <= 0 || copy.homeId === boxId) continue;
-    const name = copy.homeName ?? "a box";
-    const same = elsewhere.find((e) => e.name === name);
-    if (same) same.quantity += copy.quantity;
-    else elsewhere.push({ name, quantity: copy.quantity });
-  }
-  for (const e of elsewhere) parts.push(`${e.quantity} in ${e.name}`);
-  return parts.length > 0 ? parts.join(", ") : null;
+  return out;
+}
+
+/** The notes on the card's in-stock copies, one per copy that has one. */
+export function noteTexts(copies: readonly Copy[] | undefined): string[] {
+  return (copies ?? []).filter((c) => c.quantity > 0 && c.notes.trim() !== "").map((c) => c.notes.trim());
 }
 
 /**
- * Why a total below the box's detailed copies is refused: the copies a typed
- * number can never remove, and where to remove them ("1 has a note. Remove it
- * in Details.").
+ * The prices of the card's raw copies in stock: each copy's own minimum
+ * price, else the checklist's common price. Graded copies never enter it, and
+ * a copy with neither price says nothing. A copy is for sale exactly when its
+ * home is a box (the comment on `CopyDetails`), and the prop only ever holds
+ * box copies, so a trade flag leaves none out.
  */
-export function belowDetailedMessage(lines: readonly Copy[], defaultCondition: Condition = DEFAULT_CONDITION): string {
-  const groups = detailedGroups(lines, defaultCondition);
-  const reasons = groups.map((g) => {
-    const many = g.quantity !== 1;
-    return g.trait.kind === "label"
-      ? `${g.quantity} ${many ? "are" : "is"} ${g.trait.text}`
-      : `${g.quantity} ${many ? "have" : "has"} ${g.trait.text}`;
-  });
-  const n = groups.reduce((sum, g) => sum + g.quantity, 0);
-  return `${reasons.join(", ")}. Remove ${n === 1 ? "it" : "them"} in Details.`;
+export function rawPrices(copies: readonly Copy[] | undefined, commonPrice: number | null | undefined): number[] {
+  const out: number[] = [];
+  for (const copy of copies ?? []) {
+    if (copy.quantity <= 0 || copy.graded) continue;
+    const price = copy.minPrice ?? commonPrice ?? undefined;
+    if (price !== undefined) out.push(price);
+  }
+  return out;
+}
+
+/** "$5" for a whole number of dollars, else "$0.18". */
+function dollars(cents: number): string {
+  return cents % 100 === 0 ? `$${cents / 100}` : `$${(cents / 100).toFixed(2)}`;
+}
+
+/**
+ * What the row says the card's raw copies sell at: one price ("$0.18"), or
+ * lowest to highest when they differ ("$0.18-$5"). `null` when no raw copy has
+ * a price known, or there are none in stock.
+ */
+export function priceRange(copies: readonly Copy[] | undefined, commonPrice: number | null | undefined): { text: string; spoken: string } | null {
+  const cents = rawPrices(copies, commonPrice).map((p) => Math.round(p * 100));
+  if (cents.length === 0) return null;
+  const low = Math.min(...cents);
+  const high = Math.max(...cents);
+  if (low === high) return { text: dollars(low), spoken: `Price ${dollars(low)}` };
+  return { text: `${dollars(low)}-${dollars(high)}`, spoken: `Price ${dollars(low)} to ${dollars(high)}` };
 }
 
 /**

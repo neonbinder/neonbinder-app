@@ -137,6 +137,13 @@ function lead(missing: Pick<ListingReadiness, "needsPrice" | "needsCondition">):
 export const SETTINGS_PATH = "/profile/settings";
 const SETTINGS_WORDS = "Profile → Settings";
 
+/**
+ * NEO-844 — why the inventory checklist's counts are held when the checklist
+ * has no common price and the collector does not sync: there is no marketplace
+ * to blame, only the price tag.
+ */
+export const NO_COMMON_PRICE_LINE = "Price tag first! Set a common price above before you stock this checklist.";
+
 /** Why the inventory checklist's counts are held, and where to fix it. */
 export function checklistGateLine(homeName: string, missing: Pick<ListingReadiness, "needsPrice" | "needsCondition">): string {
   const fixes = [
