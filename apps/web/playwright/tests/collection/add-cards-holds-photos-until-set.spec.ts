@@ -163,8 +163,9 @@ test(
       const title = await pickIntakeSet(page, TOPPS_CHROME_2024);
       // The set's own checklist is the tab's last block; its Common price line is where one is cleared.
       const checklist = page.getByRole("region", { name: `Checklist, ${title}`, exact: true });
-      const main = page.getByRole("main");
       const heldNote = page.getByText(`Price tag first! ${title} has no common price yet. Set one and your photos go up.`, { exact: true });
+      // The checklist below offers the same choices; these are the run bar's.
+      const priceNote = page.getByRole("group", { name: "Price tag first", exact: true });
       const defaults = page.getByRole("button", { name: /^Defaults: / });
       // An earlier spec on this worker may have priced Base: start without a price.
       await clearCommonPriceIfSet(page, checklist, `Checklist, ${title}`);
@@ -172,7 +173,7 @@ test(
       await expect(heldNote).toBeVisible();
       await expect(defaults).toHaveAttribute("aria-expanded", "false");
       // No photos waiting: setting it clears the note, lands the keyboard on the drop zone and starts nothing.
-      await ensureCommonPrice(page, main, title);
+      await ensureCommonPrice(page, priceNote, title);
       await expect(heldNote).toHaveCount(0);
       await expect(intakeDropzone(page)).toBeFocused();
       await expect(page).not.toHaveURL(/[?&]run=/);
@@ -300,7 +301,7 @@ test(
       await expect(page).not.toHaveURL(/[?&]run=/);
 
       // 25¢ from the note: the photos go up by themselves, the run on the URL, its Min price kept.
-      await ensureCommonPrice(page, main, title);
+      await ensureCommonPrice(page, priceNote, title);
       await expect(said("Sent 2 photos.")).toBeVisible();
       await expect(page).toHaveURL(/[?&]run=/);
       await expect(heldNote).toHaveCount(0);

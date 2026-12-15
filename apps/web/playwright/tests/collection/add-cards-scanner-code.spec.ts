@@ -175,7 +175,7 @@ test(
       await expect(scannerButton).toBeDisabled();
       await expect(scannerButton).toHaveAccessibleDescription("Set a common price first, then get a code.");
       await expectAccessible(page, { label: "Add cards into a box, Use a scanner held until the set has a common price" });
-      await ensureCommonPrice(page, page.getByRole("main"), title);
+      await ensureCommonPrice(page, page.getByRole("group", { name: "Price tag first", exact: true }), title);
       await expect(note).toHaveCount(0);
       await expect(scannerButton).toBeEnabled();
       await expect(scannerButton).not.toHaveAccessibleDescription(/common price/);

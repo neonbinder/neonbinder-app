@@ -259,14 +259,14 @@ test(
 
     // --- Clean up: the four lines through the drawer, then the box (R7) --------------------------------
     await row.getByRole("button", { name: `Details for ${short}`, exact: true }).click();
-    // The two raw lines read alike, one a box: either may go first.
+    // The two raw lines read alike, so each button also names its box: either may go first.
     for (const [line, left] of [
       ["PSA 9", 0],
       ["BGS 9.5", 0],
       ["Raw, Excellent", 1],
       ["Raw, Excellent", 0],
     ] as const) {
-      const remove = yourCopies.getByRole("button", { name: `Remove ${short}, ${line}`, exact: true });
+      const remove = yourCopies.getByRole("button", { name: new RegExp(`^Remove ${escapeRe(`${short}, ${line}`)}(, in .+)?$`) });
       await remove.first().click();
       await expect(remove).toHaveCount(left);
       await confirmRemoved(drawer, `Removed ${short}, ${line}`);

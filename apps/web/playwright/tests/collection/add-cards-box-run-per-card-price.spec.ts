@@ -160,11 +160,13 @@ test(
       await page.getByRole("combobox", { name: "Put them in this box" }).selectOption({ label: boxName });
       const title = await pickIntakeSet(page, { sport: "Baseball", year: "2024", manufacturer: "Topps", set: setName }, { under: "Insert" });
       const heldNote = page.getByText(`Price tag first! ${title} has no common price yet. Set one and your photos go up.`, { exact: true });
-      const quarter = page.getByRole("button", { name: `Set the common price for ${title} to 25¢`, exact: true });
+      // The checklist below offers the same choices; these are the run bar's.
+      const priceNote = page.getByRole("group", { name: "Price tag first", exact: true });
+      const quarter = priceNote.getByRole("button", { name: `Set the common price for ${title} to 25¢`, exact: true });
       const defaults = page.getByRole("button", { name: /^Defaults: / });
       // NEO-844: a new set has no common price, so the pick puts the note up and the keyboard on its first choice.
       await expect(heldNote).toBeVisible();
-      await expect(page.getByRole("button", { name: `Set the common price for ${title} to 18¢`, exact: true })).toBeFocused();
+      await expect(priceNote.getByRole("button", { name: `Set the common price for ${title} to 18¢`, exact: true })).toBeFocused();
       // The note is the fix: Defaults stay shut, with no Min price.
       await expect(defaults).toHaveAttribute("aria-expanded", "false");
       await expect(defaults).not.toHaveAccessibleName(/\$/);
@@ -182,7 +184,7 @@ test(
       await expect(quarter).toBeVisible();
       await expect(page).not.toHaveURL(/[?&]run=/);
       // 25¢ from the note, and they go up by themselves.
-      await ensureCommonPrice(page, page.getByRole("main"), title);
+      await ensureCommonPrice(page, priceNote, title);
       await expect(heldNote).toHaveCount(0);
       // Sending is the pipeline's upload leg: its exception.
       await expect(said("Sent 4 photos.")).toBeVisible({ timeout: PIPELINE });

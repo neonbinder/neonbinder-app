@@ -237,6 +237,10 @@ test(
     await checklist.getByRole("button", { name: `Details for ${short}`, exact: true }).click();
     const drawer = page.getByRole("dialog", { name: new RegExp(`^2024 ${escapeRe(setName)}.*${short}`) });
     const yourCopies = drawer.getByRole("region", { name: `Your copies of ${short}` });
+    // Details opens a lone copy in its editor: its own price is in the field.
+    const editor = yourCopies.getByRole("form", { name: "Edit Raw, Excellent", exact: true });
+    await expect(editor.getByRole("spinbutton", { name: "Price", exact: true })).toHaveValue("0.4");
+    await editor.getByRole("button", { name: "Cancel", exact: true }).click();
     const line = yourCopies.getByRole("listitem").filter({ has: page.getByText("Raw, Excellent", { exact: true }) });
     await expect(line.getByText("For sale · Unsorted", { exact: true })).toBeVisible();
     await expect(line.getByText(/\$0\.40/)).toBeVisible();
