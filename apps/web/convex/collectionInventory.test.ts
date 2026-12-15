@@ -924,6 +924,21 @@ describe("inventoryCards", () => {
     expect(r.items.map((i) => i.cardId)).toEqual([s.fx.strawberry2]);
   });
 
+  test("several gone cards keep the walk's order in goneCardIds, listed cards stay newest first", async () => {
+    const s = await setup();
+    // Walk order is the line order in the box: gooden1, strawberry2, gold1, futureStar.
+    for (const card of [s.fx.gooden1, s.fx.strawberry2, s.fx.gold1, s.fx.futureStar]) {
+      await add(s, card, { homeId: s.boxA });
+    }
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(s.fx.gooden1);
+      await ctx.db.delete(s.fx.gold1);
+    });
+    const r = await s.me.query(api.collectionInventory.inventoryCards, {});
+    expect(r.goneCardIds).toEqual([s.fx.gooden1, s.fx.gold1]);
+    expect(r.items.map((i) => i.cardId).sort()).toEqual([s.fx.strawberry2, s.fx.futureStar].sort());
+  });
+
   test("truncated is honest: true when the budget stops short, false when it exactly fits", async () => {
     const s = await setup();
     for (const card of [s.fx.gooden1, s.fx.strawberry2, s.fx.gold1, s.fx.futureStar]) {

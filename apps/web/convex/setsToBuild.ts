@@ -125,7 +125,6 @@ async function currentYearBscSets(
   truncated: boolean;
 }> {
   let truncated = false;
-  const candidates: Candidate[] = [];
   const sportList: { sportId: Id<"selectorOptions">; label: string }[] = [];
 
   const sports = await ctx.db
@@ -134,54 +133,85 @@ async function currentYearBscSets(
     .take(MAX_SPORTS + 1);
   if (sports.length > MAX_SPORTS) truncated = true;
 
+  // NEO-845: every read below is the one the walk always made; they run
+  // together (per sport, per year, per brand) instead of one await at a time.
+  // Each level's results are joined in the walk's own order (sport, year,
+  // brand, set), so `candidates` comes out exactly as the sequential walk
+  // listed it.
+  const walked: Row[] = [];
   for (const sport of sports.slice(0, MAX_SPORTS)) {
     if (!carriesBscId(sport)) continue;
     sportList.push({ sportId: sport._id, label: sport.value });
     if (onlySportId !== undefined && sport._id !== onlySportId) continue;
+    walked.push(sport);
+  }
+
+  const walkYear = async (
+    sport: Row,
+    year: Row,
+  ): Promise<{ candidates: Candidate[]; truncated: boolean }> => {
+    let yearTruncated = false;
+    const found: Candidate[] = [];
+    const brands = await ctx.db
+      .query("selectorOptions")
+      .withIndex("by_level_and_parent", (q) =>
+        q.eq("level", "manufacturer").eq("parentId", year._id),
+      )
+      .take(MAX_BRANDS_PER_YEAR + 1);
+    if (brands.length > MAX_BRANDS_PER_YEAR) yearTruncated = true;
+
+    const setsByBrand = await Promise.all(
+      brands.slice(0, MAX_BRANDS_PER_YEAR).map(async (brand) => {
+        const sets = await ctx.db
+          .query("selectorOptions")
+          .withIndex("by_level_and_parent", (q) =>
+            q.eq("level", "setName").eq("parentId", brand._id),
+          )
+          .take(MAX_SETS_PER_BRAND + 1);
+        return { brand, sets };
+      }),
+    );
+    for (const { brand, sets } of setsByBrand) {
+      if (sets.length > MAX_SETS_PER_BRAND) yearTruncated = true;
+      for (const set of sets.slice(0, MAX_SETS_PER_BRAND)) {
+        if (!carriesBscId(set)) continue;
+        found.push({
+          set,
+          // The Set Builder's own label: year, brand, set name, space-joined
+          // (`buildSetLabel` in selectorOptions.ts, which is module-private).
+          label: [year.value, brand.value, set.value].filter(Boolean).join(" "),
+          sportLabel: sport.value,
+        });
+      }
+    }
+    return { candidates: found, truncated: yearTruncated };
+  };
+
+  const walkSport = async (
+    sport: Row,
+  ): Promise<{ candidates: Candidate[]; truncated: boolean }> => {
     const years = await ctx.db
       .query("selectorOptions")
       .withIndex("by_level_and_parent", (q) =>
         q.eq("level", "year").eq("parentId", sport._id),
       )
       .take(MAX_YEARS_PER_SPORT + 1);
-    if (years.length > MAX_YEARS_PER_SPORT) truncated = true;
+    const sportTruncated = years.length > MAX_YEARS_PER_SPORT;
+    const perYear = await Promise.all(
+      years
+        .slice(0, MAX_YEARS_PER_SPORT)
+        .filter((year) => parseYear(year.value) === currentYear)
+        .map((year) => walkYear(sport, year)),
+    );
+    return {
+      candidates: perYear.flatMap((entry) => entry.candidates),
+      truncated: sportTruncated || perYear.some((entry) => entry.truncated),
+    };
+  };
 
-    for (const year of years.slice(0, MAX_YEARS_PER_SPORT)) {
-      if (parseYear(year.value) !== currentYear) continue;
-      const brands = await ctx.db
-        .query("selectorOptions")
-        .withIndex("by_level_and_parent", (q) =>
-          q.eq("level", "manufacturer").eq("parentId", year._id),
-        )
-        .take(MAX_BRANDS_PER_YEAR + 1);
-      if (brands.length > MAX_BRANDS_PER_YEAR) truncated = true;
-
-      const setsByBrand = await Promise.all(
-        brands.slice(0, MAX_BRANDS_PER_YEAR).map(async (brand) => {
-          const sets = await ctx.db
-            .query("selectorOptions")
-            .withIndex("by_level_and_parent", (q) =>
-              q.eq("level", "setName").eq("parentId", brand._id),
-            )
-            .take(MAX_SETS_PER_BRAND + 1);
-          return { brand, sets };
-        }),
-      );
-      for (const { brand, sets } of setsByBrand) {
-        if (sets.length > MAX_SETS_PER_BRAND) truncated = true;
-        for (const set of sets.slice(0, MAX_SETS_PER_BRAND)) {
-          if (!carriesBscId(set)) continue;
-          candidates.push({
-            set,
-            // The Set Builder's own label: year, brand, set name, space-joined
-            // (`buildSetLabel` in selectorOptions.ts, which is module-private).
-            label: [year.value, brand.value, set.value].filter(Boolean).join(" "),
-            sportLabel: sport.value,
-          });
-        }
-      }
-    }
-  }
+  const perSport = await Promise.all(walked.map((sport) => walkSport(sport)));
+  const candidates: Candidate[] = perSport.flatMap((entry) => entry.candidates);
+  if (perSport.some((entry) => entry.truncated)) truncated = true;
   sportList.sort((a, b) =>
     a.label.localeCompare(b.label, "en", { sensitivity: "base" }),
   );
@@ -317,39 +347,60 @@ export const setsToBuild = query({
     };
 
     // One read per set: its Base's variant types, then one card probe.
-    for (const candidate of candidates) {
-      const variantTypes = await ctx.db
-        .query("selectorOptions")
-        .withIndex("by_level_and_parent", (q) =>
-          q.eq("level", "variantType").eq("parentId", candidate.set._id),
-        )
-        .take(MAX_VARIANT_TYPES_PER_SET + 1);
+    // NEO-845: the variant-type reads run together, then the Base card probes
+    // run together; the no-Base probes share `probeBudget`, so they stay one
+    // after another in candidate order (which sets get probed before the budget
+    // runs out depends on it). `isListed` is read in candidate order, so
+    // `listed` is exactly what the sequential loop built.
+    const variantTypesOf = await Promise.all(
+      candidates.map((candidate) =>
+        ctx.db
+          .query("selectorOptions")
+          .withIndex("by_level_and_parent", (q) =>
+            q.eq("level", "variantType").eq("parentId", candidate.set._id),
+          )
+          .take(MAX_VARIANT_TYPES_PER_SET + 1),
+      ),
+    );
+
+    const isListed: boolean[] = candidates.map(() => false);
+    const baseProbes: Promise<void>[] = [];
+    const noBase: { index: number; variantTypes: Row[] }[] = [];
+    candidates.forEach((candidate, index) => {
+      const variantTypes = variantTypesOf[index];
       // Too many variant types to tell whether there is exactly one Base.
-      if (variantTypes.length > MAX_VARIANT_TYPES_PER_SET) continue;
+      if (variantTypes.length > MAX_VARIANT_TYPES_PER_SET) return;
 
       const picked = pickBaseVariantType(variantTypes);
       if (!("base" in picked)) {
         // No Base: listed unless any one card under the set is BSC-linked (Q1).
         // Several Bases: no single Base to read, so it is not listed.
-        if (
-          picked.blockedReason === BLOCKED_NO_BASE &&
-          !(await noBaseHasLinkedCard(ctx, variantTypes, probeBudget))
-        ) {
-          listed.push(candidate);
-        }
-        continue;
+        if (picked.blockedReason === BLOCKED_NO_BASE) noBase.push({ index, variantTypes });
+        return;
       }
       // Jason, 2026-12-10: any one card from the Base is enough.
-      const probe = await ctx.db
-        .query("cardChecklist")
-        .withIndex("by_selector_option", (q) =>
-          q.eq("selectorOptionId", picked.base._id),
-        )
-        .first();
-      if (probe === null || !cardIsBscLinked(probe)) {
-        listed.push(candidate);
-      }
-    }
+      const baseId = picked.base._id;
+      baseProbes.push(
+        ctx.db
+          .query("cardChecklist")
+          .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", baseId))
+          .first()
+          .then((probe) => {
+            isListed[index] = probe === null || !cardIsBscLinked(probe);
+          }),
+      );
+    });
+    await Promise.all([
+      Promise.all(baseProbes),
+      (async () => {
+        for (const { index, variantTypes } of noBase) {
+          isListed[index] = !(await noBaseHasLinkedCard(ctx, variantTypes, probeBudget));
+        }
+      })(),
+    ]);
+    candidates.forEach((candidate, index) => {
+      if (isListed[index]) listed.push(candidate);
+    });
 
     listed.sort((a, b) => b.set._creationTime - a.set._creationTime);
     return {
