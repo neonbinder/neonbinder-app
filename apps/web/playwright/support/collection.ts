@@ -474,9 +474,36 @@ export async function clearBoxLines(page: Page, box: string, lines: number): Pro
   throw new Error(`The box still held lines after ${cleared} were cleared (${lines} seeded).`);
 }
 
-/** A checklist row's quantity field on the inventory side: "Quantity of <card> in <box>". */
-export function quantityField(scope: Locator, short: string, box: string): Locator {
-  return scope.getByRole("textbox", { name: `Quantity of ${short} in ${box}`, exact: true });
+/**
+ * A checklist row's raw count on the inventory side: "Quantity of <card>"
+ * (NEO-844). It totals the card's raw copies across every box. With none or one
+ * raw record it is edited in place (an add goes to the "Adding to" box); with
+ * more it is read-only and a click opens the card's details.
+ */
+export function quantityField(scope: Locator, short: string): Locator {
+  return scope.getByRole("textbox", { name: `Quantity of ${short}`, exact: true });
+}
+
+/** The inventory checklist's list of rows. */
+export function quantityList(checklist: Locator): Locator {
+  return checklist.getByRole("list", { name: "Quantities", exact: true });
+}
+
+/**
+ * NEO-844: no card goes in a box until its checklist has a common price. Makes
+ * sure `title`'s has one, through the 25¢ quick choice in `scope` (the
+ * inventory checklist, the card drawer's held add, the Add cards run bar).
+ * A price already set is left alone: workers keep theirs between specs. In a
+ * note the choices go once the price lands, which is what `scope` proves.
+ */
+export async function ensureCommonPrice(page: Page, scope: Locator, title: string): Promise<void> {
+  const pick = scope.getByRole("button", { name: `Set the common price for ${title} to 25¢`, exact: true });
+  const change = scope.getByRole("button", { name: `Change the common price for ${title}`, exact: true });
+  await expect(pick.or(change)).toBeVisible();
+  if (await change.isVisible()) return;
+  await pick.click();
+  await expect(page.getByRole("status").filter({ hasText: `Common price for ${title} is $0.25` }).first()).toBeVisible();
+  await expect(pick).toHaveCount(0);
 }
 
 /**
@@ -600,9 +627,9 @@ export async function emptyBoxCards(
     await expect(checklist.getByRole("heading", { level: 3, name: title })).toBeVisible();
   }
   await adding.selectOption({ label: box });
-  const boxList = checklist.getByRole("list", { name: `Quantities in ${box}` });
+  const boxList = quantityList(checklist);
   for (const short of cards) {
-    const field = quantityField(boxList, short, box);
+    const field = quantityField(boxList, short);
     await expect(field).toBeVisible();
     if ((await field.inputValue()) !== "0") {
       await field.fill("0");
