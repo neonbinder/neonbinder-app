@@ -189,6 +189,18 @@ describe("InventorySearchHitRow holds a raise by its own checklist's common pric
     expect(rig.setBoxQuantity).not.toHaveBeenCalled();
   });
 
+  it("Escape puts the choices away and gives the keyboard back, with nothing written", () => {
+    const rig = renderHit({});
+    fireEvent.click(plus());
+    fireEvent.keyDown(firstChoice(), { key: "Escape" });
+    expect(screen.queryByText(HOLD_NOTE)).toBeNull();
+    expect(document.activeElement).toBe(plus());
+    expect(rig.setBoxQuantity).not.toHaveBeenCalled();
+    // A second press asks again.
+    fireEvent.click(plus());
+    expect(document.activeElement).toBe(firstChoice());
+  });
+
   it("a keyboard the collector has moved elsewhere is not taken back", () => {
     const rig = renderHit({});
     fireEvent.click(plus());

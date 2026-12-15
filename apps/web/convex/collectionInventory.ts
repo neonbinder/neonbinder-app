@@ -521,11 +521,16 @@ export const undoBoxQuantity = mutation({
     // requirement is skipped (`undo`), since cards boxed before it may have no
     // price; one that only lowers or removes never is held.
     if (steps.some((step) => step.op === "restore" || (step.op === "set" && step.to > step.from))) {
-      await new ListingGate(ctx, ownerId).require(
-        box,
-        { variantId: (await placeOnce()).variantId, graded: false, condition: defaultCondition },
-        { undo: true },
-      );
+      const gate = new ListingGate(ctx, ownerId);
+      // `applies` first, as on main: a box that lists nothing needs no place, so a
+      // card that has left the catalog can still be put back.
+      if (await gate.applies(box)) {
+        await gate.require(
+          box,
+          { variantId: (await placeOnce()).variantId, graded: false, condition: defaultCondition },
+          { undo: true },
+        );
+      }
     }
     const before = plainIn(lines, box._id, defaultCondition).copies;
     const now = Date.now();

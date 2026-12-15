@@ -35,7 +35,8 @@
  * the writes that put cards into a box:
  *   - every add into a home (`collection.addOne`: Have, a range, a line
  *     item, an intake save);
- *   - a line put back (`collection.restoreCopy`, the undo of a removal);
+ *   - a line put back (`collection.restoreCopy`, the undo of a removal; by
+ *     main's rule only, see Undo below);
  *   - an edit that RAISES the quantity of a copy in a box
  *     (`collection.updateCopy`; the price only, its condition is the line's
  *     own and was never held there);
@@ -49,7 +50,7 @@
  *   - a quick count that raises a box's number
  *     (`collectionInventory.setBoxQuantity`), and an undo/redo of one that
  *     restores or raises a line (`undoBoxQuantity`; its inverse comes from
- *     the client, so it is checked, not trusted);
+ *     the client, so it is checked, not trusted; main's rule only);
  *   - starting a photo intake run into a box (`intakeRuns.createIntakeRun`,
  *     which first refuses any run with no set: NEO-452), and every save from
  *     a run (`intakeRuns.saveIntakeMatch`, through `addOne`).

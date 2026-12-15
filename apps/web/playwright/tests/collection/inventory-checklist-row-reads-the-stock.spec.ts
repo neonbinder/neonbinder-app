@@ -4,8 +4,9 @@
 // out; the raw copies' price, one ("$5") or lowest to highest ("$0.25-$5"); an icon
 // when a copy has a note. A click on the row itself opens Details.
 //
-// A raw copy with a note and a price of its own is still counted, and typed over in
-// place. Once the raw copies sit in two boxes the number is only their sum: the
+// A raw copy with a note and a price of its own is counted. A raise beside it boxes a
+// plain copy and leaves it alone; a lower takes it out, and Undo brings it back whole.
+// Once the raw copies sit in two boxes the number is only their sum: the
 // field, the + and a typed digit open Details, and nothing is written. My Boxes is
 // the proof, read before and after, as deltas.
 //
@@ -161,13 +162,29 @@ test(
       await expect(chip(grade)).toBeVisible();
     }
 
-    // --- The raw copy has a note and a price of its own: still typed over in place ----------
+    // --- One more of it is a PLAIN copy: the note and the $5 stay on the first alone ---------
+    const status = (text: string) => page.getByRole("status").filter({ hasText: text });
+    const undo = page.getByRole("button", { name: "Undo", exact: true });
     await field.fill("2");
     await page.keyboard.press(advance);
-    await expect(
-      page.getByRole("status").filter({ hasText: `Boxed 1 more of ${short}. 2 in Unsorted.` }),
-    ).toBeVisible();
+    await expect(status(`Boxed 1 more of ${short}. 1 in Unsorted.`)).toBeVisible();
     await expect(field).toHaveValue("2");
+    await expect(row.getByText("$0.25-$5", { exact: true })).toBeVisible();
+    await undo.click();
+    await expect(status("Undone.")).toBeVisible();
+    await expect(field).toHaveValue("1");
+    await expect(row.getByText("$5", { exact: true })).toBeVisible();
+
+    // --- Typed down to 0 it goes, note and all; Undo brings it back as it was ----------------
+    await field.fill("0");
+    await page.keyboard.press(advance);
+    await expect(status(`Pulled 1 of ${short} from Unsorted. 0 left.`)).toBeVisible();
+    await expect(field).toHaveValue("0");
+    await expect(noteChip).toHaveCount(0);
+    await undo.click();
+    await expect(status("Undone.")).toBeVisible();
+    await expect(field).toHaveValue("1");
+    await expect(noteChip).toHaveCount(1);
     await expect(row.getByText("$5", { exact: true })).toBeVisible();
 
     // --- One more raw copy, in the other box, at the common price -------------------------------
@@ -185,7 +202,7 @@ test(
     await closeDrawer();
 
     // --- Split over two boxes: the number is their sum, the price runs low to high ----------------
-    await expect(field).toHaveValue("3");
+    await expect(field).toHaveValue("2");
     await expect(row.getByText("$0.25-$5", { exact: true })).toBeVisible();
     await expect(row.getByText("Price $0.25 to $5", { exact: true })).toBeAttached();
     await expect(field).not.toBeEditable();
@@ -201,7 +218,7 @@ test(
       await expect(yourCopies.getByRole("form")).toHaveCount(0);
       await page.goBack();
       await expect(drawer).toBeHidden();
-      await expect(field).toHaveValue("3");
+      await expect(field).toHaveValue("2");
     };
     await opensDetails(() => field.click());
     await opensDetails(() => splitAdd.click());
@@ -210,13 +227,13 @@ test(
       await page.keyboard.press("7");
     });
 
-    // ... and nothing was written: two raw and two graded in Unsorted, one raw in the other box.
+    // ... and nothing was written: one raw and two graded in Unsorted, one raw in the other box.
     await tabs.getByRole("link", { name: "My Boxes", exact: true }).click();
-    await expect(unsorted(unsortedBase + 4)).toBeVisible();
+    await expect(unsorted(unsortedBase + 3)).toBeVisible();
     await expect(boxSpine(1)).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(/[?&]tab=checklists/);
-    await expect(field).toHaveValue("3");
+    await expect(field).toHaveValue("2");
 
     // --- Show: in stock (any box), not in stock, all ------------------------------------------------
     const show = checklist.getByRole("radiogroup", { name: "Show", exact: true });
@@ -240,10 +257,16 @@ test(
 
     // --- Clean up: the four lines through the drawer, then the box (R7) --------------------------------
     await row.getByRole("button", { name: `Details for ${short}`, exact: true }).click();
-    for (const line of ["PSA 9", "BGS 9.5", "Raw, Excellent ×2", "Raw, Excellent"]) {
+    // The two raw lines read alike, one a box: either may go first.
+    for (const [line, left] of [
+      ["PSA 9", 0],
+      ["BGS 9.5", 0],
+      ["Raw, Excellent", 1],
+      ["Raw, Excellent", 0],
+    ] as const) {
       const remove = yourCopies.getByRole("button", { name: `Remove ${short}, ${line}`, exact: true });
-      await remove.click();
-      await expect(remove).toHaveCount(0);
+      await remove.first().click();
+      await expect(remove).toHaveCount(left);
       await confirmRemoved(drawer, `Removed ${short}, ${line}`);
     }
     await expect(yourCopies.getByText("None yet. Fill in what you know below and add it.")).toBeVisible();

@@ -898,7 +898,21 @@ export function InventorySearchHitRow({
       copies={copies}
       commonPrice={commonPrice}
       raiseHeld={raiseHeld}
-      below={showHold && <CommonPriceHold variantId={card.variant.id} title={title} holdRef={holdRef} className="mx-2.5 mb-2.5" />}
+      below={
+        showHold && (
+          <div
+            onKeyDown={(e) => {
+              // Escape puts the choices away (the price field keeps its own Escape, which cancels the edit first).
+              if (e.key !== "Escape" || e.defaultPrevented) return;
+              e.preventDefault();
+              e.stopPropagation();
+              setHold(null);
+            }}
+          >
+            <CommonPriceHold variantId={card.variant.id} title={title} holdRef={holdRef} className="mx-2.5 mb-2.5" />
+          </div>
+        )
+      }
       showSet={showSet}
       labelled
       isSelected={isSelected}
