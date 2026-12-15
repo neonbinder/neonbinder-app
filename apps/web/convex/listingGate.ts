@@ -55,7 +55,18 @@
  *     a run (`intakeRuns.saveIntakeMatch`, through `addOne`).
  * Lowering, removing and moving out are never held.
  *
- * Not held on purpose: deleting or emptying a container (`collectionContainers`
+ * The collector's own `collectionRequests.fileAs` IS held: filing a private
+ * card as a catalog card re-points its copies, and any line in a box would
+ * become a boxed catalog copy, so a box line needs the common price for the
+ * target's variant first (price only; a binder line is never held).
+ *
+ * Not held on purpose, because the crew or the catalog moves the cards, not
+ * the collector, and a missing price of theirs must not block the crew:
+ * `collectionRequests.approveCard` and `approveSet` (they move a collector's
+ * private copies onto the card the crew picked), and the Set Builder's card
+ * moves (`setShapeMove.moveCards`, which re-points copies when a card changes
+ * rows). Both leave the line where it was; the drain's `noPrice` hold below is
+ * the backstop. Also not held: deleting or emptying a container (`collectionContainers`
  * rehomes its lines into Unsorted or Main: an owner's housekeeping, never a new
  * card), and the system paths that only lower or return cards a sale took.
  *
@@ -152,6 +163,14 @@ export interface RequireOptions {
   from?: Pick<ContainerRow, "kind" | "listedOnMarketplaces"> | null;
   /** Hold only the common price, never the condition: an edit raising a copy's quantity (its condition was never held there). */
   priceOnly?: boolean;
+  /**
+   * An undo (NEO-844): cards boxed before the common-price rule may have no
+   * common price, so putting them back must not need one. The origin/main
+   * rule stands exactly: the syncing, listed-box check with the copy's own
+   * price as a floor, `LISTING_NEEDS_DETAILS`. Only the new requirement is
+   * skipped.
+   */
+  undo?: boolean;
 }
 
 /**
@@ -205,7 +224,7 @@ export class ListingGate {
     const betweenBoxes = from?.kind === "box";
     if (from && betweenBoxes && listsOnMarketplaces(from)) return;
     const applies = !options.priceOnly && (await this.applies(home));
-    const commonPriceRequired = !betweenBoxes && copy.variantId !== undefined;
+    const commonPriceRequired = !options.undo && !betweenBoxes && copy.variantId !== undefined;
     if (!applies && !commonPriceRequired) return;
     const readiness = listingReadiness({
       applies,
