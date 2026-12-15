@@ -13,7 +13,7 @@
 //
 // Reads only: no copy is written here.
 import type { Locator, Page } from "@playwright/test";
-import { drillToCollectorBase, inventoryTabs } from "../../support/collection";
+import { drillToCollectorBase, inventoryTabs, quantityList } from "../../support/collection";
 import { expect } from "../../support/fixtures";
 
 /** A word that matches more than one catalog page (the seed's 2024 Topps Chrome Base + Gold Wave). */
@@ -30,14 +30,14 @@ export interface CardPastThePage {
   player: string;
   /** The Inventory's "2024 Topps Chrome Base" checklist region, drilled. */
   checklist: Locator;
-  /** Its "Quantities in Unsorted" list. */
-  unsortedList: Locator;
+  /** Its "Quantities" list: each row's raw count over every box (NEO-844). */
+  quantities: Locator;
 }
 
 /**
  * On `/inventory?tab=checklists`, signed in and gated: read the 50 "chrome" hits,
  * drill to the Base checklist and pick the card. Leaves the page on the drilled
- * checklist with Unsorted as the quick-entry box.
+ * checklist with Unsorted as the "Adding to" box.
  */
 export async function cardPastTheCatalogPage(page: Page): Promise<CardPastThePage> {
   const tabs = inventoryTabs(page);
@@ -68,15 +68,15 @@ export async function cardPastTheCatalogPage(page: Page): Promise<CardPastThePag
 
   // --- The Base checklist: the first registered row the 50 hits leave out ------------------
   const checklist = await drillToCollectorBase(page);
-  const unsortedList = checklist.getByRole("list", { name: "Quantities in Unsorted" });
-  await expect(unsortedList.getByRole("textbox").nth(2)).toBeVisible();
-  // An ordinary row's field reads "Quantity of #N First Last in Unsorted" (no variation, one player).
+  const quantities = quantityList(checklist);
+  await expect(quantities.getByRole("textbox").nth(2)).toBeVisible();
+  // An ordinary row's field reads "Quantity of #N First Last" (no variation, one player).
   const rows = [
-    ...(await unsortedList.ariaSnapshot()).matchAll(/textbox "Quantity of (#(\d+) [^,/"]+) in Unsorted"/g),
+    ...(await quantities.ariaSnapshot()).matchAll(/textbox "Quantity of (#(\d+) [^,/"]+)"/g),
   ].map((m) => ({ short: m[1], number: m[2], player: m[1].replace(/^#\d+ /, "") }));
   const card = rows.find(
     (r) => Number(r.number) >= FIRST && Number(r.number) <= LAST && !CLAIMED.has(r.number) && !hitNumbers.has(r.number),
   );
   expect(card, `an ordinary Base row #${FIRST}-#${LAST} the 50 "${WORD}" hits do not name`).toBeDefined();
-  return { ...card!, checklist, unsortedList };
+  return { ...card!, checklist, quantities };
 }

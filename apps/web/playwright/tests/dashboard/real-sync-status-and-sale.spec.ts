@@ -23,27 +23,36 @@
 // marketplace, a waiting card only for a boxed card and only where NB
 // does not list them). Nothing seeded makes NB call a marketplace: the order
 // poll leaves a seeded order out, and a seeded failed set claims no success.
+// The no-price hold is what an older run stored: since NEO-844 a card goes in a
+// box only once its checklist has a common price, so a new one can only be a card
+// boxed before that rule. The screens still show a stored one until a later sync
+// clears it, which is what this spec reads (the seeded record, never the card's
+// own price, is what they show).
 // The recovered set (`syncRecovered=1`) is the same record after the later clean
 // sync: one record per set and marketplace, so the later run replaces the failed one.
 //
 // R7/R7a: writes only the signed-in user's own rows: a box and one copy in it
 // on one card of the seed's 2024 Topps Chrome Base (registered in
-// SET-REGISTRY.md), and the marked test rows the seeds write. Self-cleaning:
+// SET-REGISTRY.md), that checklist's common price when the account has none
+// (left set), and the marked test rows the seeds write. Self-cleaning:
 // the seeds are cleared, the copy removed and the box deleted through the UI,
 // and an afterEach does the same on a failure (clear first: a seed left behind
 // would show on this account's dashboard to every spec that follows). The box's
 // name is a single token minted from `env.ATTEMPT_TOKEN`.
 import { pickList } from "../../support/pick-list";
 import {
+  baseChecklistTitle,
   confirmRemoved,
   createBox,
   deleteBoxNamed,
   deleteOpenBox,
   drillToCollectorBase,
+  ensureCommonPrice,
   inventoryTabs,
   ordinaryBaseRows,
   shortNameOf,
   syncStatusTab,
+  TOPPS_CHROME_2024,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import type { Page } from "@playwright/test";
@@ -128,6 +137,7 @@ test(
     await page.goto("/inventory?tab=checklists");
     await expect(inventoryTabs(page).getByRole("link", { name: "Checklists", exact: true })).toHaveAttribute("aria-current", "page");
     const stock = await drillToCollectorBase(page);
+    await ensureCommonPrice(page, stock, baseChecklistTitle(TOPPS_CHROME_2024));
     // The fourth ordinary row: the other dashboard specs on this account use the first three.
     const row = ordinaryBaseRows(stock).nth(3);
     await expect(row).toBeVisible();

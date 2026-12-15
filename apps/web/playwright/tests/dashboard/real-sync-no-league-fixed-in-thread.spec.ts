@@ -120,6 +120,7 @@ import {
   pressSync,
   putOtherBoxesInPerson,
   quantityField,
+  quantityList,
   queueSettled,
   syncRun,
   syncStatusTab,
@@ -387,28 +388,29 @@ test(
     const sync = checklist.getByRole("button", { name: `Sync ${TITLE}`, exact: true });
     await adding.selectOption({ label: boxName });
     await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
-    const boxList = checklist.getByRole("list", { name: `Quantities in ${boxName}` });
-    await expect(boxList.getByRole("textbox").first()).toBeVisible();
+    const rawCounts = quantityList(checklist);
+    await expect(rawCounts.getByRole("textbox").first()).toBeVisible();
     await expect(sync).not.toHaveAttribute("aria-disabled", "true");
 
-    // The card's short name, as the quantity field names it ("Quantity of <card> in <box>").
-    const fieldName = await nameOf(boxList.getByRole("textbox").first());
-    const named = new RegExp(`^Quantity of (.+) in ${escapeRe(boxName)}$`).exec(fieldName);
-    expect(named, `a quantity field named "Quantity of <card> in ${boxName}" (read: ${fieldName})`).not.toBeNull();
+    // The card's short name, as the quantity field names it ("Quantity of <card>").
+    const fieldName = await nameOf(rawCounts.getByRole("textbox").first());
+    const named = /^Quantity of (.+)$/.exec(fieldName);
+    expect(named, `a quantity field named "Quantity of <card>" (read: ${fieldName})`).not.toBeNull();
     const short = named![1];
     expect(short, "the checklist's one card is the fixture's").toContain(NUM);
     written.short = short;
 
-    // A common price: a listed box is held until its cards have one.
+    // A common price: no card goes in a box until its checklist has one (NEO-844).
     await checklist.getByRole("button", { name: `Set a common price for ${TITLE}`, exact: true }).click();
     const priceField = checklist.getByRole("textbox", { name: "Common price", exact: true });
     await expect(priceField).toBeFocused();
-    written.priced = true;
     await priceField.fill(COMMON_PRICE);
     await page.keyboard.press("Enter");
     await expect(said(`Common price for ${TITLE} is $${COMMON_PRICE}`)).toBeVisible();
+    // Only a price that landed is cleared by the failure hook (and only after the copy is out: a price in use stays).
+    written.priced = true;
 
-    const field = quantityField(boxList, short, boxName);
+    const field = quantityField(rawCounts, short);
     await expect(field).toHaveValue("0");
     written.copied = true;
     await field.fill("1");
@@ -660,7 +662,7 @@ test(
     const tidy = await drillToCollectorChecklist(page, target);
     await removeTheCopy(page, tidy, TITLE, short);
     written.copied = false;
-    await expect(quantityField(tidy.getByRole("list", { name: `Quantities in ${boxName}` }), short, boxName)).toHaveValue("0");
+    await expect(quantityField(quantityList(tidy), short)).toHaveValue("0");
     await clearChecklistCommonPrice(page, tidy, TITLE, COMMON_PRICE);
     written.priced = false;
 

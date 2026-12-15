@@ -5,13 +5,28 @@
 // Take it off sale and the New Listing is gone and the box counts none; the card does not
 // come back as a Fresh Pull, since it was moved and not added to the collection.
 //
+// NEO-844: a card goes from a binder into a box only once its checklist has a common price,
+// so the Base gets one on Inventory first when this account has none (left set). The Sell is
+// made at a price of its own, $5, which is what the New Listing must show.
+//
 // R7/R7a: writes only the signed-in user's own rows (`collectionContainers`,
-// `collectionCopies`) on one card of the seed's 2024 Topps Chrome Base, registered in
+// `collectionCopies`, that common price) on one card of the seed's 2024 Topps Chrome Base, registered in
 // SET-REGISTRY.md; never the set, its cards, players or teams. The fifth ordinary row (the other
 // dashboard specs on this account use the first four). Self-cleaning, and on a failure too: an
 // afterEach removes the copy and deletes the box through the UI. The box's name is a single token
 // minted from `env.ATTEMPT_TOKEN`.
-import { backToBoxes, confirmRemoved, createBox, deleteBoxNamed, drillToCollectorBase, ordinaryBaseRows, shortNameOf } from "../../support/collection";
+import {
+  backToBoxes,
+  baseChecklistTitle,
+  confirmRemoved,
+  createBox,
+  deleteBoxNamed,
+  drillToCollectorBase,
+  ensureCommonPrice,
+  ordinaryBaseRows,
+  shortNameOf,
+  TOPPS_CHROME_2024,
+} from "../../support/collection";
 import { test, expect, LAUNCH_GATE } from "../../support/fixtures";
 import type { Page } from "@playwright/test";
 
@@ -87,6 +102,10 @@ test(
     await createBox(page, box);
     written.box = box;
     await backToBoxes(page);
+
+    // --- The Base's common price, without which no card goes into a box (NEO-844) --------------------------
+    await page.goto("/inventory?tab=checklists");
+    await ensureCommonPrice(page, await drillToCollectorBase(page), baseChecklistTitle(TOPPS_CHROME_2024));
 
     // --- One copy added to the collection (Main) ---------------------------------------------------------
     await page.goto("/collection?tab=checklists");
