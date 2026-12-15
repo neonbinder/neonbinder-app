@@ -3,7 +3,7 @@
  * and for a Rule 3 fallback (a note on the field, never a walk item), Enter
  * saves, nothing over 20 or blank saves.
  */
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../../convex/_generated/api", () => ({
@@ -223,5 +223,61 @@ describe("CaptionTile when another answer rewrites the stored caption", () => {
     type("my own words");
     view.rerenderWith(cardOf("#38 Griffey"), none);
     expect(field().value).toBe("my own words");
+  });
+});
+
+describe("CaptionTile focus and announcement when a rewrite closes the box", () => {
+  const long = "1 Ada Sbtbase Cameo Pitcher";
+  const live = () => Array.from(document.querySelectorAll('[role="status"]')).map((n) => n.textContent ?? "");
+
+  it("puts focus on Edit caption when the field held it", () => {
+    const view = renderTile(cardOf(long), pink(long.length));
+    act(() => field().focus());
+    expect(document.activeElement).toBe(field());
+    view.rerenderWith(cardOf("#38 Griffey"), none);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit caption" }));
+  });
+
+  it("keeps focus on the button when the Save button held it (the node becomes Edit caption)", () => {
+    const view = renderTile(cardOf(long), pink(long.length));
+    const save = screen.getByRole("button", { name: "Save caption" });
+    act(() => save.focus());
+    view.rerenderWith(cardOf("#38 Griffey"), none);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit caption" }));
+  });
+
+  it("leaves focus alone when it was on another control", () => {
+    const other = document.createElement("button");
+    document.body.appendChild(other);
+    const view = renderTile(cardOf(long), pink(long.length));
+    act(() => other.focus());
+    view.rerenderWith(cardOf("#38 Griffey"), none);
+    expect(document.activeElement).toBe(other);
+    other.remove();
+  });
+
+  it("leaves focus on the page when nothing in the tile held it", () => {
+    const view = renderTile(cardOf(long), pink(long.length));
+    view.rerenderWith(cardOf("#38 Griffey"), none);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("says the new caption, and says nothing on mount", () => {
+    const view = renderTile(cardOf(long), pink(long.length));
+    expect(live().join("")).not.toContain("Caption is now");
+    view.rerenderWith(cardOf("#38 Griffey"), none);
+    expect(live().join("")).toContain('Caption is now "#38 Griffey"');
+  });
+
+  it("says nothing after the operator's own save", async () => {
+    const view = renderTile(cardOf("#38 Griffey"));
+    fireEvent.click(screen.getByRole("button", { name: "Edit caption" }));
+    type("Griffey");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    // The query reflects the save before the mutation's own continuation runs.
+    view.rerenderWith(cardOf("Griffey"), none);
+    await waitFor(() => expect(mockUpdateCard).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    expect(live().join("")).not.toContain("Caption is now");
   });
 });

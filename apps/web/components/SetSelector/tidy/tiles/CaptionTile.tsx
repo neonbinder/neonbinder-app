@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import {
@@ -91,10 +91,20 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
   // open box. An untouched draft follows it, and the box opens or closes with the
   // new level; a typed one is left alone.
   const [seenStored, setSeenStored] = useState(stored);
+  // The caption this operator is saving, set before the save is sent: the query
+  // can reflect it before the save's own continuation runs, and it is not a rewrite.
+  const [ownSave, setOwnSave] = useState<string | null>(null);
+  // Said (visually hidden) in the blue status line when another answer rewrote the
+  // caption under an untouched box; cleared by the operator's next move here.
+  const [rewriteNote, setRewriteNote] = useState("");
+  // Counts closes caused by a rewrite, so an effect can put focus back after one.
+  const [rewriteCloses, setRewriteCloses] = useState(0);
   if (seenStored !== stored) {
     setSeenStored(stored);
     if (!typedOwn) {
       const next = over ? stored : null;
+      if (stored !== ownSave) setRewriteNote(stored ? `Caption is now "${stored}"` : "Caption is now blank");
+      if (draft !== null && next === null) setRewriteCloses((n) => n + 1);
       setDraft(next);
       if (next === null) setOpenedByOperator(false);
       setFitsNow(false);
@@ -103,10 +113,30 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
   }
   const fieldRef = useRef<HTMLInputElement | null>(null);
   const editButtonRef = useRef<HTMLButtonElement | null>(null);
+  // Whether the field held focus as it unmounted. A callback-ref cleanup runs
+  // before the node leaves the page, so it still sees focus on it. (The Save
+  // button needs none: React reuses its node as "Edit caption", focus and all.)
+  const fieldHadFocus = useRef(false);
+  const fieldRefCallback = useCallback((node: HTMLInputElement | null) => {
+    fieldRef.current = node;
+    return () => {
+      fieldHadFocus.current = node !== null && node === document.activeElement;
+    };
+  }, []);
+  // A rewrite closed the box. If focus was in the field, it fell to the page: put it on
+  // "Edit caption". Focus that went anywhere else is left alone.
+  useEffect(() => {
+    if (rewriteCloses === 0) return;
+    const held = fieldHadFocus.current;
+    fieldHadFocus.current = false;
+    const active = document.activeElement;
+    if (held && (!active || active === document.body || !active.isConnected)) editButtonRef.current?.focus();
+  }, [rewriteCloses]);
   const editing = draft !== null;
   const text = draft ?? stored;
 
   const closeEditor = () => {
+    setRewriteNote("");
     setDraft(null);
     setOpenedByOperator(false);
     setFitsNow(false);
@@ -127,6 +157,8 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
       }
       setBusy(true);
       setError(null);
+      setRewriteNote("");
+      setOwnSave(checked.caption);
       try {
         await updateCard({ id: row._id, stickerCaption: checked.caption });
         setDraft(null);
@@ -137,6 +169,7 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
         answeredIfLost(answered);
         return true;
       } catch (e) {
+        setOwnSave(null);
         setError(userFacingMessage(e, "Didn't save, try again."));
         return false;
       } finally {
@@ -153,6 +186,7 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
     if (nowOver) setFitsNow(false);
     else if (wasOver) setFitsNow(true);
     setError(null);
+    setRewriteNote("");
     setTypedOwn(true);
     setDraft(next);
   };
@@ -175,7 +209,7 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
       {editing ? (
         <Input
           bare
-          ref={fieldRef}
+          ref={fieldRefCallback}
           type="text"
           value={text}
           onChange={(e) => changeCaption(oneLine(e.target.value))}
@@ -216,6 +250,7 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
           region that is already in the page. */}
       <p role="status" aria-atomic="true" className="text-xs text-neon-blue-text empty:hidden">
         {state.over ? "" : blueNote}
+        {rewriteNote ? <span className="sr-only"> {rewriteNote}</span> : null}
       </p>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -239,6 +274,7 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
             size="1"
             type="button"
             onClick={() => {
+              setRewriteNote("");
               setDraft(stored);
               setOpenedByOperator(true);
               requestAnimationFrame(() => fieldRef.current?.focus());
