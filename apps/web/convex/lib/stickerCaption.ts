@@ -11,7 +11,11 @@
  *    Base card has neither (never keyed on a name).
  *  Insert and parallel names always go through the title's plural trim
  *  (`singularPlurals`: its fixed list plus "Autographed" -> "Autograph"; never
- *  the set), Jason, 2026-12-14: "we should always drop plurals from this".
+ *  the set), then `captionSingular`, which makes every other plural word
+ *  singular too (caption only; Jason, 2026-12-14: "we should always drop
+ *  plurals from this", "Every plural, caption only").
+ *  The parallel says the words it shares with the insert's name once, as the
+ *  title does (`parallelAfterInsert`).
  *  - Number: "#" + the card number, the title's number token.
  *  - Last Name: `titleSurnames` joined with the title's " & ".
  *  - Print Run: the title's tokens, "/N" and/or "PR N".
@@ -34,6 +38,7 @@ import {
   unnumberedPrintRunText,
   type ListingCardInputs,
 } from "../features/generateListing";
+import { parallelAfterInsert } from "../listingShortName";
 
 /** The longest caption a save may keep: Tidy Up and the dealer override refuse more (Jason: "do not allow any saves over 20"). */
 export const STICKER_CAPTION_MAX = 20;
@@ -60,6 +65,54 @@ export function captionLevel(text: string): StickerCaptionLevel {
   return "clean";
 }
 
+/**
+ * Words that only look plural, and the plurals that are not "drop the s". One
+ * place for every exception to `captionSingular`; all lower case.
+ */
+const SINGULAR_KEEP: ReadonlySet<string> = new Set([
+  "class", "plus", "series", "species", "bonus", "chaos", "cosmos", "canvas", "atlas", "lens",
+  "christmas", "texas", "kansas", "vegas", "dallas",
+]);
+/** Plurals whose singular is not found by the suffix rules. */
+const SINGULAR_IRREGULAR: ReadonlyMap<string, string> = new Map([
+  ["heroes", "hero"],
+  ["echoes", "echo"],
+  ["potatoes", "potato"],
+  ["tomatoes", "tomato"],
+]);
+/** "-ies" plurals whose singular keeps the "ie" ("Rookies" -> "Rookie", not "Rooky"). */
+const SINGULAR_IE: ReadonlySet<string> = new Set([
+  "rookies", "cookies", "zombies", "movies", "hippies", "brownies", "goalies", "newbies", "selfies", "hoodies",
+]);
+/** Endings that take "es" as their plural ("Patches" -> "Patch"). */
+const SINGULAR_ES = /(?:ch|sh|x|z|ss)es$/;
+/** Endings that are never a plural "s" ("Class", "Bonus", "Axis"). */
+const NOT_PLURAL = /(?:ss|us|is)$/;
+/** The shortest word that can be a plural; "Gs" and "Ads" stay. */
+const SINGULAR_MIN_LENGTH = 4;
+
+function singularWordOf(word: string): string {
+  const lower = word.toLowerCase();
+  // A digit ("90s") or a possessive ("Rookie's") is not a plural word.
+  if (/[\p{N}'’]/u.test(word) || SINGULAR_KEEP.has(lower)) return word;
+  const irregular = SINGULAR_IRREGULAR.get(lower);
+  if (irregular) return word === word.toUpperCase() ? irregular.toUpperCase() : word[0] + irregular.slice(1);
+  if (word.length < SINGULAR_MIN_LENGTH || !lower.endsWith("s") || NOT_PLURAL.test(lower)) return word;
+  if (lower.endsWith("ies") && !SINGULAR_IE.has(lower)) {
+    return `${word.slice(0, -3)}${word === word.toUpperCase() ? "Y" : "y"}`;
+  }
+  return SINGULAR_ES.test(lower) ? word.slice(0, -2) : word.slice(0, -1);
+}
+
+/**
+ * An insert's or parallel's name with every plural word singular: the title's
+ * fixed list first (`singularPlurals`), then every other word by suffix. The
+ * caption's own rule; the title's trim list is not changed by it.
+ */
+export function captionSingular(text: string): string {
+  return singularPlurals(text).replace(/[\p{L}\p{N}'’]+/gu, singularWordOf);
+}
+
 /** Every piece the card has, as the title says it. */
 function piecesOf(inputs: ListingCardInputs): Partial<Record<PieceKey, string>> {
   const pieces: Partial<Record<PieceKey, string>> = {};
@@ -68,9 +121,13 @@ function piecesOf(inputs: ListingCardInputs): Partial<Record<PieceKey, string>> 
   const set = brandedSetName(inputs);
   if (set) pieces.set = set;
   const insert = inputs.insertName?.trim();
-  if (insert) pieces.insert = singularPlurals(insert);
+  if (insert) pieces.insert = captionSingular(insert);
   const parallel = inputs.parallelName?.trim();
-  if (inputs.parallelIsRole && parallel) pieces.parallel = singularPlurals(parallel);
+  if (inputs.parallelIsRole && parallel) {
+    // The title's own rule: the leading words the insert already says are said once.
+    const said = parallelAfterInsert(parallel, insert);
+    if (said) pieces.parallel = captionSingular(said);
+  }
   const number = inputs.cardNumber?.trim();
   if (number) pieces.number = number;
   const surnames = titleSurnames(inputs).filter(Boolean).join(" & ");

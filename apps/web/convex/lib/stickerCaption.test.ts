@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { generateListingTitle, type ListingCardInputs } from "../features/generateListing";
 import {
   captionLevel,
+  captionSingular,
   normalizeStickerCaption,
   STICKER_CAPTION_FIT,
   STICKER_CAPTION_MAX,
@@ -304,7 +305,7 @@ describe("Rule 3: number and name when insert and name are too long", () => {
 });
 
 describe("Rule 5: insert + parallel is a stop, and plurals always drop", () => {
-  test("insert + parallel is a two-piece stop (Refractors is not on the title's plural list, so it stays)", () => {
+  test("insert + parallel is a two-piece stop; the caption's plural is singular and the insert's words are said once", () => {
     const card: ListingCardInputs = {
       cardNumber: "7",
       playerNames: ["Ken Griffey Jr."],
@@ -315,7 +316,14 @@ describe("Rule 5: insert + parallel is a stop, and plurals always drop", () => {
       parallelName: "Black Refractors",
       parallelIsRole: true,
     };
-    expect(stickerCaptionResult(card)).toEqual({ caption: "Anime Black Refractors", level: "fix" });
+    // Parallel "Black Refractors" under insert "Anime": 21 characters, pink.
+    expect(stickerCaptionResult(card)).toEqual({ caption: "Anime Black Refractor", level: "fix" });
+    // The parallel repeating its insert says it once (parallelAfterInsert).
+    expect(stickerCaptionResult({ ...card, parallelName: "Anime Black Refractors" })).toEqual({
+      caption: "Anime Black Refractor",
+      level: "fix",
+    });
+    expect(stickerCaptionFor({ ...card, parallelName: "Anime" })).toBe("Anime 7 Griffey");
   });
 
   test("an insert + a listed-plural parallel drops the plural: Anime Gold Patches is Anime Gold Patch", () => {
@@ -344,8 +352,38 @@ describe("Rule 5: insert + parallel is a stop, and plurals always drop", () => {
     ).toBe("Autograph 1 Fox");
   });
 
-  test("the set keeps its plurals, and Heroes is never shortened", () => {
+  test("the set keeps its plurals; an insert Heroes is Hero", () => {
     expect(stickerCaptionFor({ cardNumber: "1", setName: "Jerseys" })).toBe("Jerseys #1");
-    expect(stickerCaptionFor({ cardNumber: "1", insertName: "Heroes" })).toBe("Heroes #1");
+    expect(stickerCaptionFor({ cardNumber: "1", insertName: "Heroes" })).toBe("Hero #1");
+  });
+});
+
+describe("Ruling 6: every plural word in an insert or parallel is singular, caption only", () => {
+  test("captionSingular makes plurals singular", () => {
+    expect(captionSingular("Refractors")).toBe("Refractor");
+    expect(captionSingular("Stars")).toBe("Star");
+    expect(captionSingular("Patches")).toBe("Patch");
+    expect(captionSingular("Rookies")).toBe("Rookie");
+    expect(captionSingular("Heroes")).toBe("Hero");
+    expect(captionSingular("Legacies")).toBe("Legacy");
+    expect(captionSingular("Gold Stars & Stripes")).toBe("Gold Star & Stripe");
+    expect(captionSingular("MVPs")).toBe("MVP");
+  });
+
+  test("words that only look plural stay", () => {
+    for (const word of ["Class", "Plus", "Series", "Bonus", "Chaos", "Gs", "Axis", "Rookie's", "90s", "Plus Series Class"]) {
+      expect(captionSingular(word)).toBe(word);
+    }
+  });
+
+  test("in a caption: the Class, Plus and Series cases stay as they are", () => {
+    expect(stickerCaptionFor({ cardNumber: "1", insertName: "Class" })).toBe("Class #1");
+    expect(stickerCaptionFor({ cardNumber: "1", insertName: "Plus" })).toBe("Plus #1");
+    expect(stickerCaptionFor({ cardNumber: "1", insertName: "Series" })).toBe("Series #1");
+  });
+
+  test("a parallel's plural drops without an insert too, but only by role", () => {
+    expect(stickerCaptionFor({ cardNumber: "1", parallelName: "Gold Stars", parallelIsRole: true })).toBe("Gold Star #1");
+    expect(stickerCaptionFor({ cardNumber: "1", parallelName: "Gold Stars" })).toBe("#1");
   });
 });
