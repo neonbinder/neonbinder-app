@@ -308,11 +308,14 @@ export function ReadOnlyPocket({
   pocket,
   index,
   pageNumber,
+  saleTag,
   onOpen,
 }: {
   pocket: PocketModel;
   index: number;
   pageNumber: number;
+  /** Draw the "For sale" sticker on a copy that sits in a box (a visitor's Up for Trade binder). */
+  saleTag?: boolean;
   onOpen: (copies: Copy[]) => void;
 }) {
   const { content, photos } = pocket;
@@ -379,6 +382,11 @@ export function ReadOnlyPocket({
       {copies.some((c) => c.upForTrade) && (
         <span aria-hidden="true" className="p2-tag nb-trade-tag">
           Trade
+        </span>
+      )}
+      {saleTag && copies.some(isForSale) && (
+        <span aria-hidden="true" className="p2-tag nb-sale-tag">
+          For sale
         </span>
       )}
     </button>
