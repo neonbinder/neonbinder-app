@@ -38,6 +38,7 @@ import {
   ordinaryBaseRows,
   quantityField,
   quantityList,
+  scrollToTop,
   quickPrice,
   shortNameOf,
 } from "../../support/collection";
@@ -246,6 +247,7 @@ test(
     await expect(showing("In stock")).toBeChecked();
     await expect(rowOf(unstocked)).toHaveCount(0);
     await expect(row).toBeVisible();
+    await scrollToTop(page);
     await expectAccessible(page, { within: checklist, label: "Inventory checklist, only what is in stock" });
     await showing("Not in stock").click();
     await expect(showing("Not in stock")).toBeChecked();

@@ -49,14 +49,9 @@ import {
   nameOf,
   quantityField,
   quantityList,
+  scrollToTop,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import type { Page } from "@playwright/test";
-
-/** Instant, so axe never reads the page mid-scroll, whatever the page's scroll behaviour. */
-async function scrollToTop(page: Page): Promise<void> {
-  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-}
 
 test(
   "Inventory Checklists: type a quantity, Tab on, and the box takes it; lower, Undo, pick another box",

@@ -484,6 +484,16 @@ export function quantityField(scope: Locator, short: string): Locator {
   return scope.getByRole("textbox", { name: `Quantity of ${short}`, exact: true });
 }
 
+/**
+ * Axe reads the inventory checklist from the top of the page (Jason, 2026-11-06).
+ * Focusing a row scrolls it, and the sticky "Adding to" bar can then partly cover a
+ * control above the rows, which axe reports as a small target. Instant, so axe never
+ * reads the page mid-scroll, whatever the page's scroll behaviour.
+ */
+export async function scrollToTop(page: Page): Promise<void> {
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+}
+
 /** The inventory checklist's list of rows. */
 export function quantityList(checklist: Locator): Locator {
   return checklist.getByRole("list", { name: "Quantities", exact: true });

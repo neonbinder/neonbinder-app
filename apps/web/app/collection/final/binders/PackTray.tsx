@@ -374,7 +374,7 @@ export default function PackTray(props: PackTrayProps) {
       <div className="pointer-events-auto mx-auto max-w-6xl px-2 sm:px-6">
         <div className="p2-pack px-3 pb-[max(env(safe-area-inset-bottom),10px)] pt-3 sm:px-4">
           {/* A small or short screen scrolls the tray inside itself; the padding keeps the focus rings inside the clip. */}
-          <div className="-m-1.5 max-h-[60dvh] overflow-y-auto overscroll-contain p-1.5">
+          <div className="-m-1.5 max-h-[85dvh] overflow-y-auto overscroll-contain p-1.5">
           {/* data-notice-hold: the page holds the line's timer while it is pointed at or focused. */}
           <div className={notice ? "mb-2 flex flex-wrap items-center gap-2" : ""} data-notice-hold="">
             {/* The shared live region speaks; the words shown are not a second one. */}

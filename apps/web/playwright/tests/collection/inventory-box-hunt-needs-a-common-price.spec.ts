@@ -80,7 +80,7 @@ test(
       const pressSlotIn = async () => {
         await slotIn.click();
         await tray
-          .getByRole("group", { name: `Where should ${one.short} go?`, exact: true })
+          .getByRole("group", { name: `Where should Future Stars ${one.short} go?`, exact: true })
           .getByRole("button", { name: "This box", exact: true })
           .click();
       };
