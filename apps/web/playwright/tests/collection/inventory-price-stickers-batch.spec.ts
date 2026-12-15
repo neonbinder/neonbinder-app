@@ -12,6 +12,14 @@
 // back only a batch: #3 prints from its own panel. A buyer scanning #1's decoded link gets #1 at
 // $3, and #5's gets #5 at $1.
 //
+// The dealer's caption is held to 20 characters: a 21-character draft says why (the field's
+// description), Enter keeps nothing ("Not saved. ..."), and Escape puts the saved one back (the
+// print then proves the override still stands). The batch's minimum is the seller's own, in
+// Settings -> Price stickers ("Minimum price to print a QR", default 0.90): a negative or a
+// non-amount is refused on Enter, Escape puts the saved one back, Enter saves 3 ("Saved."), a
+// reload keeps it, and the batch then holds #3, #4 and #5 to it: "Under your $3.00 minimum: #3, #4, #5".
+// "Save minimum" (shown while the draft differs) puts 0.90 back.
+//
 // Scanning is simulated by URL (support/price-stickers.ts): the print is captured
 // (support/print-capture.ts, stubbed before the page loads), each page decoded and read by the
 // app's own `parseScannedLink`, never a hard-coded link form. The stubbed dialog never fires
@@ -27,8 +35,9 @@
 // REAL Baseball > 2024 > Topps with `Insert` > `Base` and five hand-added cards, no marketplace
 // id beneath it; and the worker's own rows: its public profile's username (a fresh one per test,
 // `env.TEST_USERNAME`), a minted box, the copies, one sticker caption override and the sticker
-// tokens. Self-cleaning: the override is put back, the copies pulled (quantity 0) and the box
-// deleted through the UI; a red is reset by the harness (NEO-592). The set and its cards stand.
+// tokens, and its sticker minimum. Self-cleaning: the minimum and the override are put back, the
+// copies pulled (quantity 0) and the box deleted through the UI; a red is reset by the harness
+// (NEO-592, which deletes the minimum with the profile). The set and its cards stand.
 //
 // R3: the set builder through support/set-builder.ts and support/cards.ts, the collector side
 // through support/collection.ts, the print and the buyer through support/price-stickers.ts.
@@ -153,6 +162,24 @@ test(
       await expect(drawer.getByRole("status").filter({ hasText: "Sticker caption saved" })).toBeVisible();
       await expect(box).toHaveValue(OVERRIDE);
       await expect(drawer.getByRole("button", { name: "Use the card's caption" })).toBeVisible();
+      // Over 20 is refused: the field says why, Enter keeps nothing, Escape puts the saved one back
+      // (and the panel stays open). The print below proves the override is still what is stored.
+      const tooLong = `${OVERRIDE} Special`;
+      expect(tooLong, "one over the limit").toHaveLength(21);
+      await box.fill(tooLong);
+      await expect(box).toHaveAccessibleDescription("Caption is 21 characters; the limit is 20.");
+      await expect(box).toHaveAttribute("aria-invalid", "true");
+      await expect(drawer.getByRole("button", { name: "Use the card's caption" })).toHaveCount(0);
+      await box.press("Enter");
+      const notSaved = drawer.getByRole("alert").filter({ hasText: "Not saved. A caption holds 20 characters at most." });
+      await expect(notSaved).toBeVisible();
+      await expect(box).toHaveValue(tooLong);
+      await box.press("Escape");
+      await expect(box).toHaveValue(OVERRIDE);
+      await expect(drawer).toBeVisible();
+      await expect(notSaved).toHaveCount(0);
+      await expect(box).not.toHaveAttribute("aria-invalid", "true");
+      await expect(drawer.getByRole("button", { name: "Use the card's caption" })).toBeVisible();
       await closePanel(drawer);
     }
     // #4: $2, and a catalog caption over 20 (the pink note says it can't print).
@@ -163,8 +190,9 @@ test(
       await expect(box).toHaveValue(new RegExp(escapeRe(cards.long.name)));
       const caption = await box.inputValue();
       expect(caption.length, `#4's catalog caption is over 20 (read: ${caption})`).toBeGreaterThan(20);
-      // The note is the field's description and a visible line: either is the one shown.
-      await expect(drawer.getByText("Over 20 characters, so it can't print.").first()).toBeVisible();
+      // The pink note is the field's own description (a live sr-only copy says it too, so not by text).
+      await expect(box).toHaveAccessibleDescription("Over 20 characters, so it can't print.");
+      await expect(box).toHaveAttribute("aria-invalid", "true");
       await expect(drawer.getByRole("button", { name: "Use the card's caption" })).toHaveCount(0);
       await expectAccessible(page, { within: drawer, label: "Card panel, a catalog sticker caption over 20" });
       await closePanel(drawer);
@@ -246,9 +274,72 @@ test(
     await expect(stack.total).toHaveText("Total$4");
     await buyerCtx.close();
 
-    // --- Cleanup (R7): the override, the copies, the box --------------------------------------------
-    // The stubbed print left the dialog on "Printing...": a fresh page.
+    // --- Settings -> Price stickers: the minimum a batch holds to ------------------------------------
+    // (Leaving the page also clears the stubbed print's "Printing..." dialog.)
+    const stickerSettings = page.getByRole("region", { name: "Price stickers", exact: true });
+    const minimum = stickerSettings.getByRole("textbox", { name: "Minimum price to print a QR", exact: true });
+    const saveMinimum = stickerSettings.getByRole("button", { name: "Save minimum", exact: true });
+    const minimumSaved = stickerSettings.getByRole("status").filter({ hasText: /^Saved\.$/ });
+    await page.goto("/profile/settings");
+    await expect(minimum).toHaveValue("0.90", { timeout: LAUNCH_GATE });
+    await expect(saveMinimum).toHaveCount(0);
+    // A negative, then a non-amount: each refused on Enter, said as the field's description.
+    await minimum.fill("-1");
+    await expect(minimum).toHaveAccessibleDescription("Enter saves. Escape puts it back.");
+    await expect(saveMinimum).toBeVisible();
+    await minimum.press("Enter");
+    await expect(minimum).toHaveAccessibleDescription("The minimum can't be negative.");
+    await expect(minimum).toHaveAttribute("aria-invalid", "true");
+    await expect(minimumSaved).toHaveCount(0);
+    await expectAccessible(page, { within: stickerSettings, label: "Settings, Price stickers with a refused minimum" });
+    await minimum.fill("abc");
+    await minimum.press("Enter");
+    await expect(minimum).toHaveAccessibleDescription("Enter an amount in dollars, like 0.90.");
+    await expect(minimum).toHaveAttribute("aria-invalid", "true");
+    // Escape puts the saved one back.
+    await minimum.press("Escape");
+    await expect(minimum).toHaveValue("0.90");
+    await expect(minimum).not.toHaveAttribute("aria-invalid", "true");
+    await expect(saveMinimum).toHaveCount(0);
+    // Enter saves 3; a reload keeps it.
+    await minimum.fill("3");
+    await minimum.press("Enter");
+    await expect(minimumSaved).toBeVisible();
+    await expect(minimum).toHaveValue("3.00");
+    await expect(saveMinimum).toHaveCount(0);
     await page.reload();
+    await expect(minimum).toHaveValue("3.00", { timeout: LAUNCH_GATE });
+
+    // Back on the checklist (Back steps through the URL), the batch now leaves #5 ($1) out too, and
+    // #4 ($2) goes under the minimum's line (one reason per card; the minimum is asked first).
+    // The "Show" chip is the page's own state: picked again.
+    await page.goBack();
+    await expect(checklist.getByRole("heading", { level: 3 })).toBeVisible({ timeout: LAUNCH_GATE });
+    await inBoxChip.click();
+    await expect(inBoxChip).toBeChecked();
+    const batchButton = checklist.getByRole("button", { name: "Print price stickers", exact: true });
+    await batchButton.click();
+    await expect(dialog.getByRole("status")).toHaveText("2 stickers to print");
+    await expect(leftOut.getByRole("listitem")).toHaveText([
+      `No price yet: #${cards.bolt.n}`,
+      `Under your $3.00 minimum: #${cards.cove.n}, #${cards.long.n}, #${cards.dart.n}`,
+    ]);
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(batchButton).toBeFocused();
+
+    // "Save minimum" puts 0.90 back (the iPhone decimal pad has no Return); focus stays on the field.
+    await page.goto("/profile/settings");
+    await expect(minimum).toHaveValue("3.00", { timeout: LAUNCH_GATE });
+    await minimum.fill("0.90");
+    await saveMinimum.click();
+    await expect(minimumSaved).toBeVisible();
+    await expect(minimum).toHaveValue("0.90");
+    await expect(saveMinimum).toHaveCount(0);
+    await expect(minimum).toBeFocused();
+
+    // --- Cleanup (R7): the override, the copies, the box --------------------------------------------
+    await page.goBack();
     await expect(checklist.getByRole("heading", { level: 3 })).toBeVisible({ timeout: LAUNCH_GATE });
     // A priced copy is a line of its own ("also here: Raw with notes"), not part of the plain count:
     // it goes from its panel. The unpriced #2 is the plain count: quantity 0.
