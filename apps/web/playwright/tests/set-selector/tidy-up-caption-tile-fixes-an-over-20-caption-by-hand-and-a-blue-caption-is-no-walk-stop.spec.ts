@@ -139,6 +139,7 @@ test(
     await expect(titleAndCaption.nth(1)).toHaveAccessibleName("Caption");
     await expect(caption).toHaveAccessibleDescription(/To fix/);
     await expect(box).toHaveValue(PINK.caption);
+    await expect(box, "the caption is the only pink thing, so the walk opens on its box").toBeFocused();
     await expect(caption.getByText("22/20", { exact: true })).toBeVisible();
     await expect(caption.getByText(PINK_NOTE, { exact: true })).toBeVisible();
     await expect(saveCaption, "an over-20 caption can't be saved").toBeDisabled();

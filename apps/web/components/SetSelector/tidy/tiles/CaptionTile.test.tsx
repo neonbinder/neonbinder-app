@@ -15,6 +15,7 @@ vi.mock("convex/react", () => ({
 }));
 
 import { AnsweredProvider } from "../answered";
+import { firstFocusTarget } from "../focus-target";
 import CaptionTile, { CAPTION_BLUE_NOTE, CAPTION_FALLBACK_NOTE, CAPTION_PINK_NOTE } from "./CaptionTile";
 import type { TidyAttention, TidyRow, TidyTileProps } from "../tile-types";
 
@@ -100,6 +101,12 @@ describe("CaptionTile level", () => {
     expect(field().getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByText(CAPTION_PINK_NOTE)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Save caption" }).getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("hands the walk its text box, not the held Save caption, when only the caption is pink (NEO-842's focus rule)", () => {
+    const long = "Dugout Collection Griffey";
+    renderTile(cardOf(long), pink(long.length));
+    expect(firstFocusTarget(screen.getByRole("group", { name: "Caption" }))).toBe(field());
   });
 
   it("says there is no caption yet when the card has none", () => {
