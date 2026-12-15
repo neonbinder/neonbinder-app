@@ -138,6 +138,24 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   // The operator has typed in the title box themselves: their words stay, and a
   // set-name preview stops replacing them.
   const [typedOwn, setTypedOwn] = useState(false);
+  // NEO-839: the box follows the stored title. When it changes (another tile's
+  // answer, a scheduled set-name retitle) and the operator has not changed the
+  // box themselves, the open box takes the new stored title in this same render,
+  // so no frame shows the old text and the walk's hold never sticks to words
+  // nobody typed. An editor that opened itself closes if the new title fits and
+  // stays open on it if it is still over; one the operator opened (Edit title,
+  // a focus, a Regenerate that came back over) stays open. Typed words and a
+  // put-back (both `typedOwn`) are never replaced. A focused box is never closed
+  // (focus sets `openedByOperator`), so focus cannot fall to the page here.
+  const [storedSeen, setStoredSeen] = useState(stored);
+  if (storedSeen !== stored) {
+    setStoredSeen(stored);
+    if (draft !== null && !typedOwn) {
+      setDraft(openedByOperator || over ? stored : null);
+      setFitsNow(false);
+      setOverByKeystroke(false);
+    }
+  }
   const titleRef = useRef<HTMLTextAreaElement | null>(null);
   const editButtonRef = useRef<HTMLButtonElement | null>(null);
   const editing = draft !== null;
@@ -245,6 +263,10 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
       );
       setShortening(false);
       setDraft(null);
+      // The box is the saved title again: the next Shorten previews into it.
+      setTypedOwn(false);
+      setFitsNow(false);
+      setOpenedByOperator(false);
     } finally {
       setSetNameBusy(false);
     }

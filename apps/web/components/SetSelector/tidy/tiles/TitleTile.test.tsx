@@ -1388,6 +1388,134 @@ describe("TitleTile: a title in the box over 80 holds the walk's Save & next (NE
     expect(live).toBe(0);
   });
 
+  describe("the box follows the stored title (NEO-839)", () => {
+    const overItem = attn({ level: "fix", kind: "titleOverLimit" });
+    const LONGER = `${LONG} Parallel`;
+    const FITS_OTHER = "2024 Topps Chrome Update Aaron Judge RC";
+    const pillButton = (name: string) => screen.getByRole("button", { name: `Put back ${name}` });
+
+    it("a stored title over 80 that is rewritten to fit, its attention gone: the box closes, plain, no hold", () => {
+      const view = mountInWalk(cardOf("c1", { listingTitle: LONG }), overItem);
+      expect(titleField().value).toBe(LONG);
+      expect(level()).toBe("fix");
+      expect(live).toBe(0);
+      view.rerender(inWalk(cardOf("c1", { listingTitle: FITS_OTHER }), none));
+      expect(screen.queryByLabelText("Card title for #USC118")).toBeNull();
+      expect(screen.getByText(FITS_OTHER)).toBeTruthy();
+      expect(level()).toBe("plain");
+      expect(live).toBe(0);
+      expect(taken).toBe(0);
+      expect(screen.getByTestId("walk").getAttribute("data-inline-open")).toBe("no");
+      expect(screen.queryByText("Over the limit, so it opens ready to edit.")).toBeNull();
+      expect(screen.queryByText("Fits now. Enter saves it.")).toBeNull();
+      expect(mockUpdateCard).not.toHaveBeenCalled();
+    });
+
+    it("a stored title over 80 rewritten to another over title: the box shows the new one, counted by attention only", () => {
+      const view = mountInWalk(cardOf("c1", { listingTitle: LONG }), overItem);
+      view.rerender(inWalk(cardOf("c1", { listingTitle: LONGER }), overItem));
+      expect(titleField().value).toBe(LONGER);
+      expect(level()).toBe("fix");
+      expect(live).toBe(0);
+      expect(taken).toBe(0);
+      expect(screen.getByText(`${LONGER.length}/80`)).toBeTruthy();
+    });
+
+    it("an editor the operator opened stays open, showing the new stored title", () => {
+      const view = mountInWalk(cardOf("c1"));
+      fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+      expect(titleField().value).toBe(SHORT);
+      view.rerender(inWalk(cardOf("c1", { listingTitle: FITS_OTHER })));
+      expect(titleField().value).toBe(FITS_OTHER);
+      expect(level()).toBe("plain");
+      expect(live).toBe(0);
+      expect(screen.queryByText("Fits now. Enter saves it.")).toBeNull();
+    });
+
+    it("a self-opened editor the operator has focused stays open, and keeps focus, when the new title fits", () => {
+      const view = mountInWalk(cardOf("c1", { listingTitle: LONG }), overItem);
+      act(() => titleField().focus());
+      expect(document.activeElement).toBe(titleField());
+      view.rerender(inWalk(cardOf("c1", { listingTitle: FITS_OTHER }), none));
+      expect(titleField().value).toBe(FITS_OTHER);
+      expect(document.activeElement).toBe(titleField());
+      expect(level()).toBe("plain");
+      expect(live).toBe(0);
+    });
+
+    it("words the operator typed are never replaced, and still hold when over 80", () => {
+      const view = mountInWalk(cardOf("c1", { listingTitle: LONG }), overItem);
+      fireEvent.change(titleField(), { target: { value: LONGER } });
+      expect(live).toBe(0);
+      view.rerender(inWalk(cardOf("c1", { listingTitle: FITS_OTHER }), none));
+      expect(titleField().value).toBe(LONGER);
+      // Attention is gone, so the box alone holds it now.
+      expect(level()).toBe("fix");
+      expect(live).toBe(1);
+    });
+
+    it("typed words that fit survive too, with their note", () => {
+      const view = mountInWalk(cardOf("c1", { listingTitle: LONG }), overItem);
+      fireEvent.change(titleField(), { target: { value: "Judge RC typed" } });
+      expect(screen.getByText("Fits now. Enter saves it.")).toBeTruthy();
+      view.rerender(inWalk(cardOf("c1", { listingTitle: FITS_OTHER }), none));
+      expect(titleField().value).toBe("Judge RC typed");
+      expect(screen.getByText("Fits now. Enter saves it.")).toBeTruthy();
+      expect(live).toBe(0);
+    });
+
+    it("a put-back piece counts as the operator's own words and survives", () => {
+      previewResult = { title: SHORT, coreFits: true, dropped: [], inputs: { ...inputs, teamNames: ["Seattle Mariners"] } };
+      const view = mountInWalk(cardOf("c1", { listingTitle: LONG }), overItem);
+      fireEvent.click(pillButton("Seattle Mariners"));
+      const built = titleField().value;
+      expect(built).toContain("Seattle Mariners");
+      view.rerender(inWalk(cardOf("c1", { listingTitle: FITS_OTHER }), none));
+      expect(titleField().value).toBe(built);
+      // And on an editor the operator opened over a fitting title.
+      view.rerender(inWalk(cardOf("c2", { listingTitle: SHORT })));
+      fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+      fireEvent.click(pillButton("Seattle Mariners"));
+      const built2 = titleField().value;
+      view.rerender(inWalk(cardOf("c2", { listingTitle: FITS_OTHER })));
+      expect(titleField().value).toBe(built2);
+    });
+
+    it("an unsaved Regenerate over 80 is not typing: it follows the stored title, and the hold lets go", async () => {
+      const view = mountInWalk(cardOf("c1"));
+      await regenerate();
+      expect(titleField().value).toBe(LONG);
+      expect(live).toBe(1);
+      view.rerender(inWalk(cardOf("c1", { listingTitle: FITS_OTHER })));
+      expect(titleField().value).toBe(FITS_OTHER);
+      expect(level()).toBe("plain");
+      expect(live).toBe(0);
+      expect(mockUpdateCard).not.toHaveBeenCalled();
+    });
+  });
+
+  it("applying a set name forgets the typing, so the next Shorten previews again (NEO-839)", async () => {
+    const WORDS = "Chrome Update Series Extended Edition Collection Anniversary Platinum Sapphire Refractor Box";
+    previewResult = { title: SHORT, coreFits: true, dropped: [], inputs: { ...inputs, setName: WORDS } };
+    mountInWalk(cardOf("c1"));
+    fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    fireEvent.change(titleField(), { target: { value: "Judge typed" } });
+    const shorten = () => fireEvent.click(screen.getByRole("button", { name: "Shorten the set name for every card" }));
+    const nameBox = () => screen.getByLabelText("Set name in titles");
+    shorten();
+    fireEvent.change(nameBox(), { target: { value: "TC Update" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save and apply to all 1 card" }));
+    });
+    expect(mockApplySetName).toHaveBeenCalled();
+    expect(screen.queryByLabelText("Set name in titles")).toBeNull();
+    // Too long a name: the title previews into the box, pinks and holds.
+    shorten();
+    fireEvent.change(nameBox(), { target: { value: WORDS } });
+    expect(level()).toBe("fix");
+    expect(live).toBe(1);
+  });
+
   it("outside a walk it is a no-op", async () => {
     renderTile(cardOf("c1"));
     await regenerate();
