@@ -256,7 +256,7 @@ export const splitPlayer = internalMutation({
       return { ...p, name, aliases };
     });
     const facts = [
-      ...(player.isHallOfFame !== undefined ? ["hall of fame"] : []),
+      ...(player.isHallOfFame === true ? ["hall of fame"] : []),
       ...(player.country !== undefined ? ["country"] : []),
       ...(player.leagueId !== undefined ? ["league"] : []),
       ...(player.careerYears !== undefined ? ["career years"] : []),

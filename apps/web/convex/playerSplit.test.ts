@@ -1044,12 +1044,18 @@ describe("splitPlayer: the NFL man moves out (pro)", () => {
 
   test("a pro move is refused, naming them, when hall of fame, country, league or career years are set", async () => {
     const w = await world({ nfl: true, facts: true });
-    await w.t.run(async (ctx) => ctx.db.patch(w.player, { careerYears: { from: 2018, to: 2025 } }));
+    await w.t.run(async (ctx) => ctx.db.patch(w.player, { isHallOfFame: true, careerYears: { from: 2018, to: 2025 } }));
     const before = await snapshot(w);
     const out = await run(w, proPlan({ ...w, cards: undefined } as never));
     expect(out.status).toBe("refused");
     expect(out.reasons).toContain("A pro move is refused: the original has hall of fame, country, career years set.");
     expect(await snapshot(w)).toEqual(before);
+  });
+
+  test("a stored false hall of fame is not a fact a pro move would lose", async () => {
+    const w = await world({ nfl: true, facts: true }); // stores isHallOfFame: false beside a country
+    const out = await run(w, proPlan({ ...w, cards: undefined } as never));
+    expect(out.reasons).toContain("A pro move is refused: the original has country set.");
   });
 
   test("a pro move clears the leaving man's nflverse and cfbd name and birth-date questions", async () => {

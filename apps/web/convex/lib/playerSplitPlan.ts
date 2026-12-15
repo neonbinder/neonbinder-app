@@ -191,8 +191,8 @@ function stintListReasons(
 
 /**
  * Every reason the plan must be refused for, none of which needs a read beyond
- * the player. Empty when the plan is sound. Messages name ids, never a value
- * an operator typed beyond what the plan already carries.
+ * the player. Empty when the plan is sound. Messages go to the operator's
+ * terminal and name ids, and the aliases that would be lost or added.
  */
 export function planPlayerSplit(input: SplitPlanInput): string[] {
   const { current, expect, keep, people, limits } = input;
