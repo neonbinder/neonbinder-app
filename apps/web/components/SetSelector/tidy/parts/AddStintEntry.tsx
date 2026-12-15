@@ -19,6 +19,13 @@ import { useManagingStintLabel } from "./use-sport-value";
  * `onDraft` hears what + Add would add, so the walk's Save & next can add it as
  * shown. Closing it, or reopening with "+ Add stint", is a plain empty form
  * with no `onDraft`.
+ *
+ * NEO-842 — `addToCareer` (a career gap with a set year) swaps "+ Add stint"
+ * for "Add to career": the button opens this same form, prefilled with the
+ * gap's team and the default stint. It writes nothing. While the form is open,
+ * however it opened, neither button is rendered. The form has a Clear button;
+ * `onEmptyChange` hears when it holds nothing (Clear or by hand: the same), and
+ * `cleared` (the walk remembers a clear) keeps the form from opening by itself.
  */
 export type StintPrefill = {
   teamId: Id<"teams">;
@@ -30,6 +37,19 @@ export type StintPrefill = {
   role?: "manager";
 };
 
+export type AddToCareer = {
+  /** The gap's team and its default stint: what pressing the button opens the form holding. */
+  prefill: StintPrefill;
+  /** Another player's gap is on the card too: the button's name carries the player. */
+  multi: boolean;
+  /** This player has another gap on the card: the team joins the button's name. */
+  nameTeam?: string;
+  /** The line that says what Save & next does with the gap, for an MGR card. */
+  describedBy?: string;
+  /** Pressed: the walk forgets that this gap was cleared. */
+  onPress?: () => void;
+};
+
 export default function AddStintEntry({
   playerName,
   sportId,
@@ -37,7 +57,12 @@ export default function AddStintEntry({
   disabled,
   onAdd,
   prefill,
+  cleared = false,
   onDraft,
+  onEmptyChange,
+  addToCareer,
+  gapRow = false,
+  nameTeam,
 }: {
   playerName: string;
   sportId: Id<"selectorOptions">;
@@ -45,13 +70,28 @@ export default function AddStintEntry({
   disabled: boolean;
   onAdd: (entry: CareerTeamAdded & { teamId: Id<"teams"> }) => Promise<boolean>;
   prefill?: StintPrefill;
+  /** The walk remembers the operator emptied this form: it does not open by itself. */
+  cleared?: boolean;
   onDraft?: (draft: (CareerTeamAdded & { teamId: Id<"teams"> }) | null) => void;
+  /** While the form opened with a stint is open: whether it holds nothing at all. */
+  onEmptyChange?: (empty: boolean) => void;
+  addToCareer?: AddToCareer;
+  /**
+   * The form belongs to a career gap row, which offers "Add to career" once the
+   * set's year is known. Its form hears the draft and the emptying however it
+   * opened, so a form opened before the year arrived still counts.
+   */
+  gapRow?: boolean;
+  /** This player has another gap on the card: the team joins the names of the form and its controls. */
+  nameTeam?: string;
 }) {
-  const [open, setOpen] = useState(prefill !== undefined);
+  const [open, setOpen] = useState(prefill !== undefined && !cleared);
   // NEO-771: the Manager box reads the player's sport's own word for it.
   const managerLabel = useManagingStintLabel(sportId);
   /** The form is the one opened with the prefill and nothing has closed it. */
-  const [prefilled, setPrefilled] = useState(prefill !== undefined);
+  const [prefilled, setPrefilled] = useState(prefill !== undefined && !cleared);
+  /** The stint "Add to career" opened the form with (until the form closes). */
+  const [pressed, setPressed] = useState<StintPrefill | undefined>(undefined);
   // One instance for the row's life: the form follows the prefill prop rather
   // than being remounted, so close() finds its button to return focus to. A
   // prefill that arrives later (the card's Team answered after the player was
@@ -74,9 +114,11 @@ export default function AddStintEntry({
   const [focusTicket, setFocusTicket] = useState(0);
   if (hasPrefill !== sawPrefill) {
     setSawPrefill(hasPrefill);
-    setOpen(hasPrefill);
-    setPrefilled(hasPrefill);
-    if (!hasPrefill && scopeEl?.contains(document.activeElement)) {
+    setOpen(hasPrefill && !cleared);
+    setPrefilled(hasPrefill && !cleared);
+    if (!hasPrefill) setPressed(undefined);
+    // The form closes from outside (the prefill went, or arrived on a cleared form), so close() never runs.
+    if (!(hasPrefill && !cleared) && scopeEl?.contains(document.activeElement)) {
       setFocusTicket(focusTicket + 1);
     }
   }
@@ -89,20 +131,36 @@ export default function AddStintEntry({
       buttonRef.current?.focus({ preventScroll: true });
     });
   }, [focusTicket]);
+  // A plain form (opened before the year was known, holding no stint) starts
+  // empty: that is not a clear. Only an emptying after it held something is
+  // reported. A prefilled form starts holding its stint, so every report counts.
+  const heldSomething = useRef(false);
+  const reportEmpty = (empty: boolean) => {
+    if (!empty) heldSomething.current = true;
+    else if (!heldSomething.current) return;
+    onEmptyChange?.(empty);
+  };
+  useEffect(() => {
+    if (!open) heldSomething.current = false;
+  }, [open]);
+  const named = nameTeam ? `${playerName}, ${nameTeam}` : playerName;
   const close = () => {
     setOpen(false);
     setPrefilled(false);
+    setPressed(undefined);
     requestAnimationFrame(() => buttonRef.current?.focus({ preventScroll: true }));
   };
   useInlinePart(open, close, scopeRef);
 
   if (open) {
-    const asPrefilled = prefilled && prefill !== undefined;
+    // The stint "Add to career" opened it with wins over the card's own prefill.
+    const shown = pressed ?? prefill;
+    const asPrefilled = prefilled && shown !== undefined;
     return (
       <div
         ref={attachScope}
         {...(asPrefilled
-          ? { role: "group", "aria-label": `New stint for ${playerName}, prefilled from the card` }
+          ? { role: "group", "aria-label": `New stint for ${named}, prefilled from the card` }
           : {})}
       >
         <CareerTeamEntry
@@ -110,20 +168,26 @@ export default function AddStintEntry({
           contextOptionId={leafId}
           stagedNames={[]}
           knownTeamsOnly
-          label={playerName}
+          label={named}
           managerLabel={managerLabel}
           disabled={disabled}
+          clearable
           onDone={close}
           {...(asPrefilled
             ? {
                 load: {
                   token: 1,
-                  name: prefill.name,
-                  teamId: prefill.teamId,
-                  fromYear: prefill.fromYear,
-                  ...(prefill.toYear !== undefined ? { toYear: prefill.toYear } : {}),
-                  ...(prefill.role === "manager" ? { role: "manager" as const } : {}),
+                  name: shown.name,
+                  teamId: shown.teamId,
+                  fromYear: shown.fromYear,
+                  ...(shown.toYear !== undefined ? { toYear: shown.toYear } : {}),
+                  ...(shown.role === "manager" ? { role: "manager" as const } : {}),
                 },
+              }
+            : {})}
+          {...(asPrefilled || gapRow
+            ? {
+                onEmptyChange: asPrefilled ? onEmptyChange : reportEmpty,
                 onDraftChange: (draft: CareerTeamAdded | null) =>
                   onDraft?.(draft?.teamId ? { ...draft, teamId: draft.teamId } : null),
               }
@@ -137,13 +201,34 @@ export default function AddStintEntry({
       </div>
     );
   }
+  if (addToCareer) {
+    return (
+      <NeonButton
+        ref={buttonRef}
+        size="1"
+        aria-label={`Add to career${
+          addToCareer.multi ? ` for ${playerName}${addToCareer.nameTeam ? `, ${addToCareer.nameTeam}` : ""}` : ""
+        }`}
+        aria-describedby={addToCareer.describedBy}
+        aria-disabled={disabled ? true : undefined}
+        onClick={() => {
+          addToCareer.onPress?.();
+          setPressed(addToCareer.prefill);
+          setPrefilled(true);
+          setOpen(true);
+        }}
+      >
+        Add to career
+      </NeonButton>
+    );
+  }
   return (
     <NeonButton
       ref={buttonRef}
       size="1"
       variant="secondary"
       outline
-      aria-label={`+ Add stint for ${playerName}`}
+      aria-label={`+ Add stint for ${named}`}
       aria-disabled={disabled ? true : undefined}
       onClick={() => setOpen(true)}
     >

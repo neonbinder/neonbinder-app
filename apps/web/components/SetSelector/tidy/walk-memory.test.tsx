@@ -674,6 +674,33 @@ describe("WalkMemory answers on the open card", () => {
     expect(m.madeOnCard("c1", "p1")).toBe(false);
   });
 
+  it("a cleared career gap is keyed by card, player AND team, and survives leaving the card (NEO-842)", () => {
+    const m = new WalkMemory();
+    expect(m.gapCleared("c1", "p1", "t1")).toBe(false);
+    m.setGapCleared("c1", "p1", "t1", true);
+    expect(m.gapCleared("c1", "p1", "t1")).toBe(true);
+    expect(m.gapCleared("c1", "p1", "t2")).toBe(false);
+    expect(m.gapCleared("c1", "p2", "t1")).toBe(false);
+    expect(m.gapCleared("c2", "p1", "t1")).toBe(false);
+    // Back to the card in the same sitting still reads it.
+    m.leaveCard("c1");
+    expect(m.gapCleared("c1", "p1", "t1")).toBe(true);
+    m.setGapCleared("c1", "p1", "t1", false);
+    expect(m.gapCleared("c1", "p1", "t1")).toBe(false);
+  });
+
+  it("clearing a gap tells subscribers once, and only on a change (NEO-842)", () => {
+    const m = new WalkMemory();
+    const heard = vi.fn();
+    m.subscribe(heard);
+    m.setGapCleared("c1", "p1", "t1", true);
+    m.setGapCleared("c1", "p1", "t1", true);
+    expect(heard).toHaveBeenCalledTimes(1);
+    m.setGapCleared("c1", "p1", "t1", false);
+    m.setGapCleared("c1", "p1", "t1", false);
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+
   it("leaving a card keeps the rows it queued for the sitting (the walk may come back)", async () => {
     const m = new WalkMemory();
     m.setLeaf("leaf-1" as never);

@@ -82,6 +82,7 @@ import { WalkMemory, WalkMemoryProvider, nameKeyOf, useLinkOnOpen } from "../wal
 import { normalizeEntityName } from "@/lib/entities/normalize-name";
 import PlayerTile from "./PlayerTile";
 import { WRAP_LABEL_CLASS } from "../TidyTile";
+import { firstFocusTarget } from "../focus-target";
 import type { TidyAttentionItem } from "../../../../convex/features/cardAttention";
 import type { TidyAttention, TidyCardContext, TidyRow, TidyTileProps } from "../tile-types";
 
@@ -1141,6 +1142,172 @@ describe("PlayerTile: one filled button per tile, and long labels wrap (NEO-645 
       }),
     });
     expect(filledNames()).toEqual(["Add as new player Juan Soto"]);
+  });
+
+  // NEO-842: the walk lands focus on the control carrying `data-tidy-focus="first"`.
+  const marked = () =>
+    Array.from(document.querySelectorAll<HTMLElement>('[data-tidy-focus="first"]')).map(
+      (b) => b.getAttribute("aria-label") ?? b.textContent,
+    );
+  const exactSame = (id: string, birthYear: number) => ({
+    _id: id,
+    name: "Jackson Merrill",
+    confidence: "exact" as const,
+    birthYear,
+  });
+
+  it("NEO-842: creating marks Add as new player, and only that", () => {
+    queryResults["players.nearMatches"] = [];
+    renderTile();
+    expect(marked()).toEqual(["Add as new player"]);
+  });
+
+  it("NEO-842: the one-name label is the marked button on the fragment step", () => {
+    queryResults["players.nearMatches"] = [];
+    queryResults["players.nameFragmentCheck"] = {
+      isFragment: true,
+      matches: [{ _id: "player-3", name: "Jackson Merrill Sr.", birthYear: 1970 }],
+    };
+    renderTile();
+    expect(marked()).toEqual(["Add as a one-name player"]);
+  });
+
+  it("NEO-842: a suggested link is the marked button, not Add as new player anyway", () => {
+    queryResults["players.nearMatches"] = [];
+    renderOne(morales(setHistory));
+    expect(marked()).toEqual(["Link to Kendry Morales (Football)"]);
+  });
+
+  it("NEO-842: an exact link is the marked button, not Add as new player anyway", () => {
+    queryResults["players.nearMatches"] = [exact];
+    renderOne(morales());
+    expect(marked()).toEqual(["Link to Kendry Morales"]);
+  });
+
+  it("NEO-842: the mark follows the filled button: a card of two names marks the first row only", () => {
+    queryResults["players.nearMatches"] = [];
+    renderTile({
+      ctx: context({ names: [holiday("Jackson Merrill", 0), holiday("Juan Soto", 1)] }),
+    });
+    expect(marked()).toEqual(["Add as new player Jackson Merrill"]);
+    expect(filledNames()).toEqual(marked());
+  });
+
+  it("NEO-842: an answered first name hands the mark to the next row", () => {
+    queryResults["players.nearMatches"] = [];
+    renderTile({
+      ctx: context({
+        names: [
+          printedName({ row: nameRow({ answer: { kind: "linkPlayer", playerId: "player-1" } }) }),
+          holiday("Juan Soto", 1),
+        ],
+      }),
+    });
+    expect(marked()).toEqual(["Add as new player Juan Soto"]);
+  });
+
+  it("NEO-842: the same-name step ('Which … is this?') marks nothing", () => {
+    queryResults["players.nearMatches"] = [exactSame("player-1", 1970), exactSame("player-2", 2003)];
+    renderTile();
+    expect(screen.getByText("Which Jackson Merrill is this?")).toBeTruthy();
+    expect(marked()).toEqual([]);
+  });
+
+  it("NEO-842: the open link search marks nothing", async () => {
+    queryResults["players.nearMatches"] = [];
+    renderTile();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Link to existing…" })));
+    expect(marked()).toEqual([]);
+  });
+
+  it("NEO-842: the Edit names pencil sits in a region the walk skips, and carries no first mark", () => {
+    queryResults["players.nearMatches"] = [];
+    renderTile();
+    const pencil = screen.getByRole("button", { name: "Edit names" });
+    expect(pencil.closest('[data-tidy-focus="last"]')).not.toBeNull();
+    expect(pencil.hasAttribute("data-tidy-focus")).toBe(false);
+  });
+
+  // NEO-842: the browser clicks a button on Enter's keydown unless it is
+  // prevented, so the test clicks only when the keydown was left alone.
+  const pressEnter = (button: HTMLElement, repeat: boolean) => {
+    if (fireEvent.keyDown(button, { key: "Enter", repeat })) fireEvent.click(button);
+  };
+
+  it("NEO-842: a held Enter on Add as new player writes nothing; a fresh Enter writes", async () => {
+    queryResults["players.nearMatches"] = [];
+    renderTile();
+    const add = screen.getByRole("button", { name: "Add as new player" });
+    await act(async () => pressEnter(add, true));
+    expect(mutation("tidyNames.createPlayer")).not.toHaveBeenCalled();
+    await act(async () => pressEnter(add, false));
+    expect(mutation("tidyNames.createPlayer")).toHaveBeenCalledTimes(1);
+  });
+
+  it("NEO-842: a held Enter on Link to X writes nothing; a fresh Enter writes", async () => {
+    queryResults["players.nearMatches"] = [
+      { _id: "player-1", name: "Jackson Merrill", confidence: "exact", birthYear: 2003 },
+    ];
+    renderTile();
+    const link = screen.getByRole("button", { name: "Link to Jackson Merrill" });
+    await act(async () => pressEnter(link, true));
+    expect(mutation("tidyNames.answerName")).not.toHaveBeenCalled();
+    await act(async () => pressEnter(link, false));
+    expect(mutation("tidyNames.answerName")).toHaveBeenCalledTimes(1);
+  });
+
+  it("NEO-842: a held Enter in the row's text field is left alone", () => {
+    queryResults["players.nearMatches"] = [];
+    renderTile();
+    const group = screen.getByRole("group", { name: "Player Jackson Merrill" });
+    const field = document.createElement("input");
+    group.appendChild(field);
+    expect(fireEvent.keyDown(field, { key: "Enter", repeat: true })).toBe(true);
+  });
+
+  it("NEO-842: a linked name's row is a region the walk skips, so the next question's controls take focus", () => {
+    queryResults["players.nearMatches"] = [exactSame("player-1", 1970), exactSame("player-2", 2003)];
+    renderTile({
+      ctx: context({
+        names: [
+          printedName({ row: nameRow({ answer: { kind: "linkPlayer", playerId: "player-9" } }) }),
+          holiday("Juan Soto", 1),
+        ],
+      }),
+    });
+    expect(screen.getByText("Which Juan Soto is this?")).toBeTruthy();
+    expect(marked()).toEqual([]);
+    const edit = screen.getByRole("button", { name: "Edit Jackson Merrill" });
+    expect(edit.closest('[data-tidy-focus="last"]')).not.toBeNull();
+    // The walk's own rule, on the tile as rendered: the first same-name candidate, not the Edit.
+    const landing = firstFocusTarget(screen.getByRole("group", { name: "Player" }));
+    expect(landing).not.toBe(edit);
+    expect(landing?.closest('ul[aria-label="Players already filed under this name"]')).not.toBeNull();
+  });
+
+  it("NEO-842: an unanswered row is never inside a skipped region", () => {
+    queryResults["players.nearMatches"] = [exactSame("player-1", 1970), exactSame("player-2", 2003)];
+    renderTile();
+    expect(
+      screen.getByRole("group", { name: "Player Jackson Merrill" }).closest('[data-tidy-focus="last"]'),
+    ).toBeNull();
+  });
+
+  it("NEO-842: Add as new player is described by the 'is new to NeonBinder' sentence, while it shows", () => {
+    queryResults["players.nearMatches"] = [];
+    renderTile();
+    const add = screen.getByRole("button", { name: "Add as new player" });
+    const sentence = screen.getByText("“Jackson Merrill” is new to NeonBinder.");
+    expect(sentence.id).not.toBe("");
+    expect(add.getAttribute("aria-describedby")).toBe(sentence.id);
+  });
+
+  it("NEO-842: with the sentence not on screen (still checking), Add as new player points at nothing", () => {
+    queryResults["players.nearMatches"] = [];
+    delete queryResults["players.nameFragmentCheck"];
+    renderTile();
+    expect(screen.queryByText("“Jackson Merrill” is new to NeonBinder.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Add as new player" }).hasAttribute("aria-describedby")).toBe(false);
   });
 
   it("the buttons whose labels are a name or a long sentence wrap inside the button", () => {
