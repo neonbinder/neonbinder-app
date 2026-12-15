@@ -593,6 +593,12 @@ test(
           await expect(brantley.getByRole("button", { name: `Link to ${BRANTLEY} (Football)`, exact: true })).toBeVisible();
           await expect(brantley.getByRole("button", { name: /^Add as new player anyway( .+)?$/ })).toBeVisible();
           await expect(brantley.getByText(`We've only got one ${BRANTLEY} (Football) on file. Same one?`, { exact: true })).toBeVisible();
+          // NEO-842: the card opened with focus on that link (the tile's one filled button), not on the
+          // "Edit names" pencil above it. Nothing on this card has been clicked.
+          await expect(
+            brantley.getByRole("button", { name: `Link to ${BRANTLEY} (Football)`, exact: true }),
+            `the card opened with focus on Link to ${BRANTLEY} (Football)`,
+          ).toBeFocused();
           await expectAccessible(page, { within: tidyWalk(page), label: "Tidy Up walk, one namesake on file (rule E2)" });
           // Left unanswered: Skip writes nothing.
         }

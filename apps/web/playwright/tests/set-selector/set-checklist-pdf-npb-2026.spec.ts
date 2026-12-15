@@ -18,15 +18,17 @@
 //   3. In the walk, card #44 (Takahiro Ikeyama, a MANAGER line, Tokyo Yakult Swallows): Back and
 //      Forward step between it and the card the walk showed before it. The team and the player
 //      are made on the card (the player's one catalogue namesake, in Baseball, declined), and he
-//      has no stint on the card's team, so the Career tile shows the gap, and the "+ Add stint"
-//      under it opens prefilled from the card (team, 2026-2026) with "Manager for Takahiro
-//      Ikeyama" TICKED. Esc closes it with nothing written; a hand-opened "+ Add stint" starts with
-//      Manager unticked. "Add to career" then writes the stint: the gap is gone (any stint covers
-//      an MGR card's gap) and the Career tile with it. Save for later closes the walk.
+//      has no stint on the card's team, so the Career tile shows the gap, and the career form
+//      under it opens prefilled from the card (team, From 2026 and, the set not being from before
+//      this year, no To year: `defaultGapStint`) with "Manager for Takahiro Ikeyama" TICKED. Esc
+//      closes it with nothing written and "Add to career" (NEO-842) is back; it reopens the same
+//      prefilled form, and Clear empties it, Manager unticked included. "Add to career" once more
+//      opens it again and its "+ Add" writes the stint: the gap is gone (any stint covers an MGR
+//      card's gap) and the Career tile with it. Save for later closes the walk.
 //   4. The cards, each found by number in "Search cards" and read in its drawer's "Card
 //      attributes": #104 (a ROOKIE line) is named "Ryuta Inagawa" (the English half, the glued name
 //      split) and carries RC once and no MGR; #44 carries MGR and not RC; #105 (no tag) neither.
-//   5. Player Management: Takahiro Ikeyama's career history holds the stint "Add to career" wrote,
+//   5. Player Management: Takahiro Ikeyama's career history holds the stint the form wrote,
 //      "Tokyo Yakult Swallows · 2026–… · Manager".
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefixes `npb`/`nps`): the attempt's OWN hand-made sport
@@ -206,16 +208,19 @@ test(
     const gapRow = career.getByRole("group", { name: `Career ${MANAGER.player}`, exact: true });
     await expect(gapRow.getByText("No career on file yet.", { exact: true })).toBeVisible();
     const addToCareer = gapRow.getByRole("button", { name: "Add to career", exact: true });
-    await expect(addToCareer).toBeVisible();
 
-    // NEO-657 + NEO-715: made on this MGR card, he gets "+ Add stint" open, prefilled from the card,
-    // with the Manager box TICKED.
+    // NEO-657 + NEO-715: made on this MGR card, he gets the career form open, prefilled from the card,
+    // with the Manager box TICKED. No "Add to career" (nor "+ Add stint") while it is open.
+    await expect(addToCareer).toHaveCount(0);
     const prefilled = gapRow.getByRole("group", { name: `New stint for ${MANAGER.player}, prefilled from the card`, exact: true });
     await expect(prefilled).toBeVisible();
     await expect(prefilled.getByLabel(`Career team name for ${MANAGER.player}`, { exact: true })).toHaveValue(MANAGER.team);
     const fromYear = prefilled.getByLabel(`From year for ${MANAGER.player}`, { exact: true });
     await expect(fromYear).toHaveValue("2026");
-    await expect(prefilled.getByLabel(`To year (optional) for ${MANAGER.player}`, { exact: true })).toHaveValue("2026");
+    // NEO-842: the default stint: From the set's year alone while 2026 is the current year, else the one season.
+    await expect(prefilled.getByLabel(`To year (optional) for ${MANAGER.player}`, { exact: true })).toHaveValue(
+      new Date().getFullYear() > 2026 ? "2026" : "",
+    );
     await expect(prefilled.getByRole("checkbox", { name: `Manager for ${MANAGER.player}`, exact: true })).toBeChecked();
     await expectAccessible(page, { within: tidyWalk(page), label: "Tidy Up Career tile on an MGR card, manager prefill open" });
 
@@ -225,20 +230,28 @@ test(
     await expect(prefilled).toHaveCount(0);
     await expect(tidyWalk(page)).toBeVisible();
     await expect(addToCareer).toBeVisible();
-    // A hand-opened "+ Add stint" is the plain form: Manager starts unticked.
-    await gapRow.getByRole("button", { name: `+ Add stint for ${MANAGER.player}`, exact: true }).click();
+    // "Add to career" reopens the prefilled form (the one button for a gap); Clear empties it, the
+    // Manager box too, and leaves it open.
+    await addToCareer.click();
+    await expect(prefilled).toBeVisible();
+    await expect(prefilled.getByRole("checkbox", { name: `Manager for ${MANAGER.player}`, exact: true })).toBeChecked();
+    await gapRow.getByRole("button", { name: `Clear career team for ${MANAGER.player}`, exact: true }).click();
     const handBox = gapRow.getByRole("checkbox", { name: `Manager for ${MANAGER.player}`, exact: true });
     await expect(handBox).toBeVisible();
     await expect(handBox).not.toBeChecked();
     await expect(gapRow.getByLabel(`From year for ${MANAGER.player}`, { exact: true })).toHaveValue("");
-    await expect(prefilled).toHaveCount(0);
+    await expect(gapRow.getByRole("combobox", { name: `Career team name for ${MANAGER.player}`, exact: true })).toBeFocused();
     await gapRow.getByLabel(`From year for ${MANAGER.player}`, { exact: true }).focus();
     await page.keyboard.press("Escape");
     await expect(handBox).toHaveCount(0);
+    await expect(addToCareer).toBeVisible();
 
-    // "Add to career" writes the gap's stint (a manager stint: read back in step 5). Any stint on the
-    // team covers an MGR card's gap, so the gap and its Career tile are gone, the card still up.
+    // "Add to career" prefills again (a clear is forgotten), and the form's "+ Add" writes the gap's
+    // stint (a manager stint: read back in step 5). Any stint on the team covers an MGR card's gap,
+    // so the gap and its Career tile are gone, the card still up.
     await addToCareer.click();
+    await expect(prefilled.getByRole("checkbox", { name: `Manager for ${MANAGER.player}`, exact: true })).toBeChecked();
+    await gapRow.getByRole("button", { name: `Add career team for ${MANAGER.player}`, exact: true }).click();
     await expect(career).toHaveCount(0);
     await expect(managerHeader).toBeVisible();
     await saveForLater(page);
@@ -293,7 +306,7 @@ test(
     await expect(page.getByRole("heading", { name: MANAGER.player, exact: true })).toBeVisible();
     const history = page.getByRole("list", { name: "Career history", exact: true });
     await expect(history.getByRole("listitem")).toHaveCount(1);
-    // The default gap stint runs from the set's year; open-ended while 2026 is the current year.
+    // The form's default stint runs from the set's year; open-ended while 2026 is the current year.
     await expect(history.getByRole("button", { name: new RegExp(`^${escapeRe(MANAGER.team)} · 2026–(present|2026) · Manager$`) })).toBeVisible();
   },
 );

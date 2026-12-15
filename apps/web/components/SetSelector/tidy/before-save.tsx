@@ -9,13 +9,20 @@ import { createContext, useContext, useEffect, useRef } from "react";
  * addable in it (the new player's prefilled "+ Add stint") is the exception:
  * the walk asks each registered hook to write first, and moves on only when
  * every one reports it went through. A hook that returns false holds the card
- * (the walk says "Didn't save, try again"). A hook that wrote a stint to a
- * player says so (`wrote(playerId)`), so the walk does not also write its own
- * default stint for that player's career gap on top of what the form held.
+ * (the walk says "Didn't save, try again"). A hook that wrote a stint says
+ * which career gap its form belongs to (`wrote(playerId, teamId)`: the row's
+ * own gap, whatever team the form was changed to), so the walk does not also
+ * write its own default stint for THAT gap on top of what the form held. A
+ * player's other gaps still get theirs.
  *
  * Outside a walk (a tile rendered alone) this is a no-op.
  */
-export type BeforeSave = (wrote: (playerId: string) => void) => Promise<boolean>;
+export type BeforeSave = (wrote: (playerId: string, teamId: string) => void) => Promise<boolean>;
+
+/** One career gap, as the walk names it to `tidyCards.saveCard`. */
+export function gapKey(playerId: string, teamId: string): string {
+  return `${playerId}|${teamId}`;
+}
 
 export type BeforeSaveRegistry = {
   register: (hook: BeforeSave) => () => void;
@@ -27,7 +34,7 @@ export const BeforeSaveProvider = BeforeSaveContext.Provider;
 
 /**
  * The walk's end: a registry, and the call that runs what is registered, in
- * order. `run(wrote)` adds each player a hook wrote to into `wrote`.
+ * order. `run(wrote)` adds the `gapKey` of each gap a hook wrote for into `wrote`.
  */
 export function createBeforeSaveRegistry(): {
   registry: BeforeSaveRegistry;
@@ -45,7 +52,7 @@ export function createBeforeSaveRegistry(): {
     },
     run: async (wrote) => {
       for (const hook of [...hooks]) {
-        if (!(await hook((playerId) => wrote?.add(playerId)))) return false;
+        if (!(await hook((playerId, teamId) => wrote?.add(gapKey(playerId, teamId))))) return false;
       }
       return true;
     },

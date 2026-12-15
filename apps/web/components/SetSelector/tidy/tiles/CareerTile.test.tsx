@@ -1,8 +1,9 @@
 /**
  * NEO-645 tile 4, "Career", as NEO-656 left it: blue, only while the live data
  * holds a career gap (the item comes from `careerCoverage.careerGaps`). Stints
- * are written to the PLAYER ("Add to career", "+ Add stint"). There is no
- * "Keep as is", no new-player career review, and nothing records a look.
+ * are written to the PLAYER from the career form ("+ Add"); "Add to career"
+ * (NEO-842) only opens that form, prefilled. There is no "Keep as is", no
+ * new-player career review, and nothing records a look.
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect } from "react";
@@ -50,9 +51,11 @@ vi.mock("../../CareerTeamEntry", async (importOriginal) => ({
     onDone,
     load,
     onDraftChange,
+    onEmptyChange,
   }: {
     onAdd: (e: { name: string; fromYear: number; teamId: string; role?: "manager" }) => void;
     onDone?: () => void;
+    onEmptyChange?: (empty: boolean) => void;
     load?: { name: string; teamId?: string; fromYear: number; toYear?: number; role?: "manager" };
     onDraftChange?: (
       d: { name: string; fromYear: number; toYear?: number; teamId: string; role?: "manager" } | null,
@@ -100,6 +103,25 @@ vi.mock("../../CareerTeamEntry", async (importOriginal) => ({
         <button type="button" onClick={() => onDraftChange?.(null)}>
           Clear the form stub
         </button>
+        {/* What the real form tells its host when it is emptied: Clear and by hand are the same. */}
+        <button
+          type="button"
+          onClick={() => {
+            onDraftChange?.(null);
+            onEmptyChange?.(true);
+          }}
+        >
+          Empty the form stub
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onDraftChange?.({ name: "Texas Rangers", fromYear: 2020, teamId: "team-tex" });
+            onEmptyChange?.(false);
+          }}
+        >
+          Refill the form stub
+        </button>
         <button type="button" onClick={() => onDone?.()}>
           Close stub
         </button>
@@ -118,7 +140,7 @@ vi.mock("../../NewTeamForm", async (importOriginal) => ({
 }));
 
 import { AnsweredProvider } from "../answered";
-import { BeforeSaveProvider, createBeforeSaveRegistry } from "../before-save";
+import { BeforeSaveProvider, createBeforeSaveRegistry, gapKey } from "../before-save";
 import { WalkMemory, WalkMemoryProvider } from "../walk-memory";
 import CareerTile from "./CareerTile";
 import type { TidyAttention, TidyCardContext, TidyRow, TidyTileProps } from "../tile-types";
@@ -278,33 +300,48 @@ describe("CareerTile", () => {
       expect(screen.queryByText("No career on file yet.")).toBeNull();
     });
 
-    describe("'Add to career' writes the card's team to the PLAYER from the set's year (A8, main's default stint)", () => {
+    describe("'Add to career' opens the career form holding the gap's team and the default stint (NEO-842)", () => {
       beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-06-01T12:00:00Z") }));
       afterEach(() => vi.useRealTimers());
 
-      it("a set from a past year: that one season, 2024–2024", async () => {
+      it("a set from a past year: that one season, 2024-2024, and nothing is written", async () => {
         renderTile([gapItem]);
         await click(screen.getByRole("button", { name: "Add to career" }));
-        expect(mutation("players.addStint")).toHaveBeenCalledWith({
-          playerId: "player-1",
-          teamId: "team-pad",
-          fromYear: 2024,
-          toYear: 2024,
-        });
+        expect(screen.getByText("Prefilled San Diego Padres 2024-2024")).toBeTruthy();
+        expect(mutation("players.addStint")).not.toHaveBeenCalled();
       });
 
-      it("a set from this year, or later: an open stint, 'present' (the player's current team)", async () => {
+      it("a set from this year, or later: From the set's year alone, open ('present')", async () => {
         queryResults["selectorOptions.getAncestorChain"] = [{ _id: "y", level: "year", value: "2026" }];
         renderTile([gapItem]);
         await click(screen.getByRole("button", { name: "Add to career" }));
-        expect(mutation("players.addStint")).toHaveBeenCalledWith({
-          playerId: "player-1",
-          teamId: "team-pad",
-          fromYear: 2026,
-        });
+        expect(screen.getByText("Prefilled San Diego Padres 2026-")).toBeTruthy();
+        expect(mutation("players.addStint")).not.toHaveBeenCalled();
       });
 
-      it("tells the walk it was answered, once the stint lands", async () => {
+      it("replaces '+ Add stint' on the gap row: one button opens the form", () => {
+        renderTile([gapItem]);
+        expect(screen.getByRole("button", { name: "Add to career" })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: /\+ Add stint/ })).toBeNull();
+      });
+
+      it("is not rendered while the form is open, and is back once it closes", async () => {
+        renderTile([gapItem]);
+        await click(screen.getByRole("button", { name: "Add to career" }));
+        expect(screen.queryByRole("button", { name: "Add to career" })).toBeNull();
+        expect(screen.queryByRole("button", { name: /\+ Add stint/ })).toBeNull();
+        await click(screen.getByRole("button", { name: "Close stub" }));
+        expect(screen.getByRole("button", { name: "Add to career" })).toBeTruthy();
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add to career" })));
+      });
+
+      it("is not rendered while a form that opened by itself is open", () => {
+        renderTile([gapItem], context(), madeHere());
+        expect(screen.getByText("Prefilled San Diego Padres 2024-2024")).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Add to career" })).toBeNull();
+      });
+
+      it("the form's '+ Add' writes the stint to the player and tells the walk it was answered", async () => {
         const onAnswered = vi.fn();
         const props: TidyTileProps = {
           row: card(),
@@ -321,7 +358,20 @@ describe("CareerTile", () => {
           </AnsweredProvider>,
         );
         await click(screen.getByRole("button", { name: "Add to career" }));
+        expect(onAnswered).not.toHaveBeenCalled();
+        await click(screen.getByRole("button", { name: "Entry form stub" }));
         expect(onAnswered).toHaveBeenCalledTimes(1);
+      });
+
+      it("names the player when two gaps are on the card", () => {
+        renderTile(
+          [gapItem, { ...gapItem, playerId: "player-2", key: "careerGap:y" }],
+          context({ players: [player(), player({ playerId: "player-2", name: "Fernando Tatis" })] }),
+          undefined,
+          card({ playerIds: ["player-1", "player-2"] }),
+        );
+        expect(screen.getByRole("button", { name: "Add to career for Jackson Merrill" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Add to career for Fernando Tatis" })).toBeTruthy();
       });
     });
 
@@ -335,6 +385,8 @@ describe("CareerTile", () => {
       renderTile([gapItem]);
       expect(screen.queryByText(/Save & next adds it/)).toBeNull();
       expect(screen.queryByRole("button", { name: "Add to career" })).toBeNull();
+      // With no year there is nothing to prefill: "+ Add stint" stays.
+      expect(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" })).toBeTruthy();
     });
 
     describe("points at the Team tile's swap pills (NEO-672)", () => {
@@ -393,7 +445,8 @@ describe("CareerTile", () => {
       expect(screen.queryByRole("button", { name: "Keep as is" })).toBeNull();
     });
 
-    it("'+ Add stint' adds a team NB holds, with its years", async () => {
+    it("'+ Add stint' (a set with no year) adds a team NB holds, with its years", async () => {
+      queryResults["selectorOptions.getAncestorChain"] = [{ _id: "y", level: "year", value: "Unknown" }];
       renderTile([gapItem]);
       await click(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" }));
       await click(screen.getByRole("button", { name: "Entry form stub" }));
@@ -404,9 +457,9 @@ describe("CareerTile", () => {
       });
     });
 
-    it("'+ Add stint' with Manager ticked adds a manager stint (NEO-678)", async () => {
+    it("the form with Manager ticked adds a manager stint (NEO-678)", async () => {
       renderTile([gapItem]);
-      await click(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" }));
+      await click(screen.getByRole("button", { name: "Add to career" }));
       await click(screen.getByRole("button", { name: "Manager entry form stub" }));
       expect(mutation("players.addStint")).toHaveBeenCalledWith({
         playerId: "player-1",
@@ -420,6 +473,7 @@ describe("CareerTile", () => {
       mutation("players.addStint").mockRejectedValueOnce(new Error("Server Error"));
       renderTile([gapItem]);
       await click(screen.getByRole("button", { name: "Add to career" }));
+      await click(screen.getByRole("button", { name: "Entry form stub" }));
       expect(screen.getByRole("alert").textContent).toBe("Couldn't add that stint. Try again.");
     });
   });
@@ -427,31 +481,23 @@ describe("CareerTile", () => {
     describe("a card carrying the MGR chip is a manager career question (NEO-715)", () => {
       const mgrCard = () => card({ attributes: ["MGR"] });
 
-      describe("'Add to career' writes a manager stint", () => {
+      describe("'Add to career' opens the form as a manager stint", () => {
         beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-06-01T12:00:00Z") }));
         afterEach(() => vi.useRealTimers());
 
-        it("the default stint carries role manager", async () => {
+        it("the Manager box opens ticked, and nothing is written", async () => {
           renderTile([gapItem], context(), undefined, mgrCard());
           await click(screen.getByRole("button", { name: "Add to career" }));
-          expect(mutation("players.addStint")).toHaveBeenCalledWith({
-            playerId: "player-1",
-            teamId: "team-pad",
-            fromYear: 2024,
-            toYear: 2024,
-            role: "manager",
-          });
+          expect(screen.getByText("Prefilled San Diego Padres 2024-2024")).toBeTruthy();
+          expect(screen.getByText("Prefilled role manager")).toBeTruthy();
+          expect(mutation("players.addStint")).not.toHaveBeenCalled();
         });
 
-        it("a card without the chip writes the playing stint, as before", async () => {
+        it("a card without the chip opens a playing stint, as before", async () => {
           renderTile([gapItem], context(), undefined, card({ attributes: ["RC"] }));
           await click(screen.getByRole("button", { name: "Add to career" }));
-          expect(mutation("players.addStint")).toHaveBeenCalledWith({
-            playerId: "player-1",
-            teamId: "team-pad",
-            fromYear: 2024,
-            toYear: 2024,
-          });
+          expect(screen.getByText("Prefilled San Diego Padres 2024-2024")).toBeTruthy();
+          expect(screen.queryByText(/Prefilled role/)).toBeNull();
         });
       });
 
@@ -564,7 +610,7 @@ describe("CareerTile", () => {
           madeHere(),
         );
         expect(screen.queryByText(/Prefilled/)).toBeNull();
-        expect(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Add to career" })).toBeTruthy();
       });
 
       it("a MANAGING stint for that team in the year leaves the form closed: it counts like a playing one (NEO-738)", () => {
@@ -580,7 +626,7 @@ describe("CareerTile", () => {
           madeHere(),
         );
         expect(screen.queryByText(/Prefilled/)).toBeNull();
-        expect(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Add to career" })).toBeTruthy();
       });
 
       it("a stint for that team that starts after the year does not count", () => {
@@ -595,7 +641,8 @@ describe("CareerTile", () => {
       });
 
       it.each([
-        ["no team on the card", { teams: [] }],
+        // The context does not name the gap's team, so there is nothing to prefill: "+ Add stint".
+        ["no team on the card", { teams: [] }, "+ Add stint for Jackson Merrill"],
         [
           "two teams on the card",
           {
@@ -604,15 +651,17 @@ describe("CareerTile", () => {
               { teamId: "team-tex", name: "Texas Rangers", onCard: true, candidate: false },
             ],
           },
+          "Add to career",
         ],
         [
           "a team only a name row offered",
           { teams: [{ teamId: "team-pad", name: "San Diego Padres", onCard: false, candidate: true }] },
+          "Add to career",
         ],
-      ])("%s: nothing is prefilled", (_label, over) => {
+      ])("%s: nothing opens by itself", (_label, over, button) => {
         renderTile([gapItem], context(over), madeHere());
         expect(screen.queryByText(/Prefilled/)).toBeNull();
-        expect(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: button })).toBeTruthy();
       });
 
       it("a set with no year: nothing is prefilled", () => {
@@ -651,8 +700,8 @@ describe("CareerTile", () => {
           ok = await run(wrote);
         });
         expect(ok).toBe(true);
-        // The walk is told which player was written, so it adds no default stint on top.
-        expect([...wrote]).toEqual(["player-1"]);
+        // The walk is told which gap (player and the row's team) was written, so it adds no default stint on top.
+        expect([...wrote]).toEqual([gapKey("player-1", "team-pad")]);
         expect(mutation("players.addStint")).toHaveBeenCalledTimes(1);
         expect(mutation("players.addStint")).toHaveBeenCalledWith({
           playerId: "player-1",
@@ -690,7 +739,7 @@ describe("CareerTile", () => {
       it("closing the form writes nothing at the tile; Save & next then adds only what is open", async () => {
         const run = renderWithSave(context());
         await click(screen.getByRole("button", { name: "Close stub" }));
-        expect(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Add to career" })).toBeTruthy();
         await act(async () => {
           await run();
         });
@@ -773,12 +822,45 @@ describe("CareerTile", () => {
             fromYear: 2024,
             toYear: 2024,
           });
-          expect([...wrote].sort()).toEqual(["player-1", "player-2"]);
+          expect([...wrote].sort()).toEqual([gapKey("player-1", "team-pad"), gapKey("player-2", "team-pad")]);
         });
       });
 
-      it("a form opened by hand after closing it is not added by Save & next", async () => {
+      it("'Add to career' after closing the form opens it prefilled again, and Save & next adds what it shows (NEO-842)", async () => {
         const run = renderWithSave(context());
+        await click(screen.getByRole("button", { name: "Close stub" }));
+        await click(screen.getByRole("button", { name: "Add to career" }));
+        expect(screen.getByText("Prefilled San Diego Padres 2024-2024")).toBeTruthy();
+        await act(async () => {
+          await run();
+        });
+        expect(mutation("players.addStint")).toHaveBeenCalledTimes(1);
+        expect(mutation("players.addStint")).toHaveBeenCalledWith({
+          playerId: "player-1",
+          teamId: "team-pad",
+          fromYear: 2024,
+          toYear: 2024,
+        });
+      });
+
+      it("a plain '+ Add stint' form (a made player with no gap row) is not added by Save & next", async () => {
+        const { registry, run } = createBeforeSaveRegistry();
+        const props: TidyTileProps = {
+          row: card(),
+          context: context(),
+          attention: { level: "check", items: [] },
+          leafId: "leaf-1" as never,
+          sportId: SPORT as never,
+          leafCards: [],
+          setName: "Set",
+        };
+        render(
+          <WalkMemoryProvider value={madeHere()}>
+            <BeforeSaveProvider value={registry}>
+              <CareerTile {...props} />
+            </BeforeSaveProvider>
+          </WalkMemoryProvider>,
+        );
         await click(screen.getByRole("button", { name: "Close stub" }));
         await click(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" }));
         expect(screen.queryByText(/Prefilled/)).toBeNull();
@@ -834,9 +916,273 @@ describe("CareerTile", () => {
         // NEO-657: one instance, so focus lands on the button the form closed into.
         await waitFor(() =>
           expect(document.activeElement).toBe(
-            screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" }),
+            screen.getByRole("button", { name: "Add to career" }),
           ),
         );
       });
     });
+
+  describe("Clear: the card keeps its team and the career gets no stint (NEO-842)", () => {
+    const LEAVES = "Save & next leaves the career as it is.";
+    const ADDS = "Save & next adds it to the career.";
+    const twoTeams = () =>
+      context({
+        teams: [
+          { teamId: "team-pad", name: "San Diego Padres", onCard: true, candidate: false },
+          { teamId: "team-tex", name: "Texas Rangers", onCard: true, candidate: false },
+        ],
+      });
+    const texGap = { ...gapItem, teamId: "team-tex", key: "careerGap:tex" } as const;
+
+    /** The tile inside a walk's memory and before-save registry; `run` is the walk's Save & next hook run. */
+    function renderWalk(
+      items: TidyAttention["items"],
+      opts: { memory?: WalkMemory; ctx?: TidyCardContext; row?: TidyRow } = {},
+    ) {
+      const memory = opts.memory ?? new WalkMemory();
+      const { registry, run } = createBeforeSaveRegistry();
+      const props: TidyTileProps = {
+        row: opts.row ?? card(),
+        context: opts.ctx ?? context(),
+        attention: { level: "check", items },
+        leafId: "leaf-1" as never,
+        sportId: SPORT as never,
+        leafCards: [],
+        setName: "Set",
+      };
+      const view = render(
+        <WalkMemoryProvider value={memory}>
+          <BeforeSaveProvider value={registry}>
+            <CareerTile {...props} />
+          </BeforeSaveProvider>
+        </WalkMemoryProvider>,
+      );
+      return { memory, run, view };
+    }
+    const save = async (run: (wrote?: Set<string>) => Promise<boolean>) => {
+      const wrote = new Set<string>();
+      let ok = false;
+      await act(async () => {
+        ok = await run(wrote);
+      });
+      return { ok, wrote };
+    };
+
+    it("a form opened with 'Add to career' is added as it shows by Save & next", async () => {
+      const { run } = renderWalk([gapItem]);
+      await click(screen.getByRole("button", { name: "Add to career" }));
+      const { ok, wrote } = await save(run);
+      expect(ok).toBe(true);
+      expect([...wrote]).toEqual([gapKey("player-1", "team-pad")]);
+      expect(mutation("players.addStint")).toHaveBeenCalledWith({
+        playerId: "player-1",
+        teamId: "team-pad",
+        fromYear: 2024,
+        toYear: 2024,
+      });
+    });
+
+    it("emptied (Clear): the hint changes, the form stays open, Save & next writes nothing and names no gap", async () => {
+      const { run, memory } = renderWalk([gapItem], { memory: madeHere() });
+      expect(screen.getByText(ADDS)).toBeTruthy();
+      await click(screen.getByRole("button", { name: "Empty the form stub" }));
+      expect(screen.getByText(LEAVES).getAttribute("role")).toBe("status");
+      expect(screen.queryByText(ADDS)).toBeNull();
+      expect(screen.getByRole("button", { name: "Close stub" })).toBeTruthy();
+      expect(memory.gapCleared(CARD, "player-1", "team-pad")).toBe(true);
+      const { ok, wrote } = await save(run);
+      expect(ok).toBe(true);
+      expect(wrote.size).toBe(0);
+      expect(mutation("players.addStint")).not.toHaveBeenCalled();
+    });
+
+    it("emptied by hand reads the same as Clear: the form tells its host it is empty", async () => {
+      // The stub's button is what the real form does for both (see AddStintEntry.test, with the real form).
+      const { memory } = renderWalk([gapItem]);
+      await click(screen.getByRole("button", { name: "Add to career" }));
+      expect(memory.gapCleared(CARD, "player-1", "team-pad")).toBe(false);
+      await click(screen.getByRole("button", { name: "Empty the form stub" }));
+      expect(memory.gapCleared(CARD, "player-1", "team-pad")).toBe(true);
+      expect(screen.getByText(LEAVES)).toBeTruthy();
+    });
+
+    it("Esc after Clear: the form closes, and the gap is still left alone", async () => {
+      const { run, memory } = renderWalk([gapItem]);
+      await click(screen.getByRole("button", { name: "Add to career" }));
+      await click(screen.getByRole("button", { name: "Empty the form stub" }));
+      await click(screen.getByRole("button", { name: "Close stub" }));
+      expect(screen.getByRole("button", { name: "Add to career" })).toBeTruthy();
+      expect(memory.gapCleared(CARD, "player-1", "team-pad")).toBe(true);
+      expect(screen.getByText(LEAVES)).toBeTruthy();
+      await save(run);
+      expect(mutation("players.addStint")).not.toHaveBeenCalled();
+    });
+
+    it("a form that was NOT cleared and is closed with Esc keeps the default: the hint still says it is added", async () => {
+      const { memory } = renderWalk([gapItem]);
+      await click(screen.getByRole("button", { name: "Add to career" }));
+      await click(screen.getByRole("button", { name: "Close stub" }));
+      expect(memory.gapCleared(CARD, "player-1", "team-pad")).toBe(false);
+      expect(screen.getByText(ADDS)).toBeTruthy();
+    });
+
+    it("Back to the card in the same sitting: the form does not open by itself, and the clear holds", async () => {
+      const first = renderWalk([gapItem], { memory: madeHere() });
+      await click(screen.getByRole("button", { name: "Empty the form stub" }));
+      first.view.unmount();
+      // The walk left the card (its made-player record goes) and came back to it.
+      first.memory.leaveCard(CARD);
+      first.memory.rememberMadePlayer(CARD, "player-1");
+      const again = renderWalk([gapItem], { memory: first.memory });
+      expect(screen.queryByText(/Prefilled/)).toBeNull();
+      expect(screen.getByRole("button", { name: "Add to career" })).toBeTruthy();
+      expect(screen.getByText(LEAVES)).toBeTruthy();
+      await save(again.run);
+      expect(mutation("players.addStint")).not.toHaveBeenCalled();
+    });
+
+    it("a cleared gap is not forgotten when the walk leaves the card", () => {
+      const memory = new WalkMemory();
+      memory.setGapCleared(CARD, "player-1", "team-pad", true);
+      memory.leaveCard(CARD);
+      expect(memory.gapCleared(CARD, "player-1", "team-pad")).toBe(true);
+    });
+
+    it("'Add to career' after a clear forgets it and prefills again", async () => {
+      const { run, memory } = renderWalk([gapItem], { memory: madeHere() });
+      await click(screen.getByRole("button", { name: "Empty the form stub" }));
+      await click(screen.getByRole("button", { name: "Close stub" }));
+      await click(screen.getByRole("button", { name: "Add to career" }));
+      expect(memory.gapCleared(CARD, "player-1", "team-pad")).toBe(false);
+      expect(screen.getByText("Prefilled San Diego Padres 2024-2024")).toBeTruthy();
+      expect(screen.getByText(ADDS)).toBeTruthy();
+      await save(run);
+      expect(mutation("players.addStint")).toHaveBeenCalledWith({
+        playerId: "player-1",
+        teamId: "team-pad",
+        fromYear: 2024,
+        toYear: 2024,
+      });
+    });
+
+    it("a cleared form the operator refills with a valid stint is added as it shows", async () => {
+      const { run, memory } = renderWalk([gapItem], { memory: madeHere() });
+      await click(screen.getByRole("button", { name: "Empty the form stub" }));
+      await click(screen.getByRole("button", { name: "Refill the form stub" }));
+      expect(memory.gapCleared(CARD, "player-1", "team-pad")).toBe(false);
+      expect(screen.getByText(ADDS)).toBeTruthy();
+      const { wrote } = await save(run);
+      expect(mutation("players.addStint")).toHaveBeenCalledWith({ playerId: "player-1", teamId: "team-tex", fromYear: 2020 });
+      // The form belongs to the row's gap, not to the team it was changed to.
+      expect([...wrote]).toEqual([gapKey("player-1", "team-pad")]);
+    });
+
+    it("a stint written with '+ Add' from a form that was emptied on the way is no clear", async () => {
+      const { memory } = renderWalk([gapItem], { memory: madeHere() });
+      await click(screen.getByRole("button", { name: "Empty the form stub" }));
+      await click(screen.getByRole("button", { name: "Entry form stub" }));
+      expect(mutation("players.addStint")).toHaveBeenCalledTimes(1);
+      expect(memory.gapCleared(CARD, "player-1", "team-pad")).toBe(false);
+    });
+
+    it("a made player with no gap: Clear keeps the form from opening again, and Save & next writes nothing", async () => {
+      const { run, memory } = renderWalk([], { memory: madeHere() });
+      await click(screen.getByRole("button", { name: "Empty the form stub" }));
+      expect(memory.gapCleared(CARD, "player-1", "team-pad")).toBe(true);
+      await click(screen.getByRole("button", { name: "Close stub" }));
+      expect(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" })).toBeTruthy();
+      await save(run);
+      expect(mutation("players.addStint")).not.toHaveBeenCalled();
+    });
+
+    describe("a card with two teams: each gap is its own", () => {
+      const twoGapRows = () => {
+        const w = renderWalk([gapItem, texGap], { ctx: twoTeams() });
+        // One player, two gaps: the team tells the rows apart.
+        const pad = screen.getByRole("group", { name: "Career Jackson Merrill, San Diego Padres" });
+        const tex = screen.getByRole("group", { name: "Career Jackson Merrill, Texas Rangers" });
+        return { ...w, pad: within(pad), tex: within(tex) };
+      };
+
+      it("each row's 'Add to career' opens a form holding its own team", async () => {
+        const { pad, tex } = twoGapRows();
+        await click(pad.getByRole("button", { name: "Add to career for Jackson Merrill, San Diego Padres" }));
+        expect(pad.getByText("Prefilled San Diego Padres 2024-2024")).toBeTruthy();
+        expect(tex.queryByText(/Prefilled/)).toBeNull();
+        await click(tex.getByRole("button", { name: "Add to career for Jackson Merrill, Texas Rangers" }));
+        expect(tex.getByText("Prefilled Texas Rangers 2024-2024")).toBeTruthy();
+      });
+
+      it("two forms open at once: both are saved", async () => {
+        const { run, pad, tex } = twoGapRows();
+        await click(pad.getByRole("button", { name: "Add to career for Jackson Merrill, San Diego Padres" }));
+        await click(tex.getByRole("button", { name: "Add to career for Jackson Merrill, Texas Rangers" }));
+        const { wrote } = await save(run);
+        expect(mutation("players.addStint")).toHaveBeenCalledTimes(2);
+        expect([...wrote].sort()).toEqual([gapKey("player-1", "team-pad"), gapKey("player-1", "team-tex")]);
+      });
+
+      it("clearing one team's form leaves the other's default to the walk, and says so on its own row only", async () => {
+        const { run, memory, pad, tex } = twoGapRows();
+        await click(pad.getByRole("button", { name: "Add to career for Jackson Merrill, San Diego Padres" }));
+        await click(pad.getByRole("button", { name: "Empty the form stub" }));
+        expect(memory.gapCleared(CARD, "player-1", "team-pad")).toBe(true);
+        expect(memory.gapCleared(CARD, "player-1", "team-tex")).toBe(false);
+        expect(pad.getByText("Save & next leaves the career as it is for San Diego Padres.")).toBeTruthy();
+        expect(tex.getByText(ADDS)).toBeTruthy();
+        const { wrote } = await save(run);
+        // Nothing written, and the other team's gap is not marked as written: its default is the walk's.
+        expect(wrote.size).toBe(0);
+        expect(mutation("players.addStint")).not.toHaveBeenCalled();
+      });
+
+      it("writing one team's form does not silence the other team's default", async () => {
+        const { run, pad, tex } = twoGapRows();
+        await click(tex.getByRole("button", { name: "Add to career for Jackson Merrill, Texas Rangers" }));
+        // The form's team is changed to the Padres (the stub's draft names team-pad): still the Rangers row's gap.
+        await click(tex.getByRole("button", { name: "Edit the years stub" }));
+        const { wrote } = await save(run);
+        expect([...wrote]).toEqual([gapKey("player-1", "team-tex")]);
+        expect(wrote.has(gapKey("player-1", "team-pad"))).toBe(false);
+      });
+    });
+
+    describe("an MGR card", () => {
+      it("a cleared gap says the career is left alone, and the button is no longer described by the manager line", async () => {
+        const { memory } = renderWalk([gapItem], { row: card({ attributes: ["MGR"] }) });
+        const button = screen.getByRole("button", { name: "Add to career" });
+        expect(button.getAttribute("aria-describedby")).not.toBeNull();
+        memory.setGapCleared(CARD, "player-1", "team-pad", true);
+        await waitFor(() => expect(screen.getByText(LEAVES)).toBeTruthy());
+        expect(screen.getByRole("button", { name: "Add to career" }).hasAttribute("aria-describedby")).toBe(false);
+        expect(screen.queryByText(/as a manager/)).toBeNull();
+      });
+    });
+  });
+
+  describe("a player made on this card: the form opens with the gap's default stint (NEO-842)", () => {
+    beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-06-01T12:00:00Z") }));
+    afterEach(() => vi.useRealTimers());
+
+    it("a set from this year: From only", () => {
+      queryResults["selectorOptions.getAncestorChain"] = [{ _id: "y", level: "year", value: "2026" }];
+      renderTile([gapItem], context(), madeHere());
+      expect(screen.getByText("Prefilled San Diego Padres 2026-")).toBeTruthy();
+    });
+
+    it("a set from a past year: the single season", () => {
+      renderTile([gapItem], context(), madeHere());
+      expect(screen.getByText("Prefilled San Diego Padres 2024-2024")).toBeTruthy();
+    });
+
+    it("a stint that starts in the set's year still counts for it, so the open-ended default never reopens the form", () => {
+      queryResults["selectorOptions.getAncestorChain"] = [{ _id: "y", level: "year", value: "2026" }];
+      renderTile(
+        [],
+        context({ players: [player({ stints: [{ teamId: "team-pad", teamName: "San Diego Padres", fromYear: 2026 }] })] }),
+        madeHere(),
+      );
+      expect(screen.queryByText(/Prefilled/)).toBeNull();
+    });
+  });
 });

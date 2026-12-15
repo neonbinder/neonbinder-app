@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -140,6 +140,8 @@ export default function CareerTeamEntry({
   knownTeamsOnly = false,
   onDone,
   onDraftChange,
+  clearable = false,
+  onEmptyChange,
 }: {
   /** NEO-96: the sport-level selectorOptions row id, not its display name. */
   sportId: Id<"selectorOptions">;
@@ -240,6 +242,18 @@ export default function CareerTeamEntry({
    * away; held in a ref, so an inline handler is safe.
    */
   onDraftChange?: (draft: CareerTeamAdded | null) => void;
+  /**
+   * A "Clear" button beside + Add: it empties the team, both years and the
+   * Manager box, leaves the form open, and moves focus to the team box. It is
+   * disabled while there is nothing to clear.
+   */
+  clearable?: boolean;
+  /**
+   * Whether all three boxes (and the Manager box) are empty, on a change only
+   * (and once on mount): Clear and a form emptied by hand look the same, and
+   * the host treats them the same. Held in a ref, so an inline handler is safe.
+   */
+  onEmptyChange?: (empty: boolean) => void;
 }) {
   const suffix = label ? ` for ${label}` : "";
   const initialName = initialTeam ?? "";
@@ -344,6 +358,35 @@ export default function CareerTeamEntry({
   const blank = name.trim() === "" && fromYear.trim() === "";
   /** Nothing in any of the three boxes. */
   const isEmpty = blank && toYear.trim() === "";
+  /** Nothing to clear: the three boxes are empty and Manager is not ticked. */
+  const nothingToClear = isEmpty && !manager;
+  const onEmptyChangeRef = useRef(onEmptyChange);
+  useLayoutEffect(() => {
+    onEmptyChangeRef.current = onEmptyChange;
+  }, [onEmptyChange]);
+  const lastEmptyRef = useRef<boolean | null>(null);
+  /**
+   * `commit` empties the form because the stint was handed to `onAdd`, not
+   * because the operator cleared it: the emptying it causes is recorded here
+   * and never reported (a host would read it as "leave the career alone", and
+   * an add that is in flight or fails would silently write nothing).
+   */
+  const committedRef = useRef(false);
+  useLayoutEffect(() => {
+    if (lastEmptyRef.current === nothingToClear) return;
+    lastEmptyRef.current = nothingToClear;
+    if (committedRef.current) return;
+    onEmptyChangeRef.current?.(nothingToClear);
+  }, [nothingToClear]);
+  // Layout effects, in this order, in the commit of the render `commit()` caused: a
+  // passive effect still pending from an earlier render could otherwise run after
+  // `commit()` set the flag and reset it first, and + Add would read as a clear.
+  // After the effect above, in the same commit: an add whose form never
+  // changed "emptiness" (the parent refilled it at once) must not leave the
+  // flag set for the next real clear.
+  useLayoutEffect(() => {
+    committedRef.current = false;
+  });
   const dirty = loadedBaseline
     ? !isEmpty &&
       (name.trim() !== loadedBaseline.name ||
@@ -637,9 +680,24 @@ export default function CareerTeamEntry({
     setManager(false);
     setSuggestionsOpen(false);
     setBrowsing(false);
+    committedRef.current = true;
     justAddedRef.current = true;
     // Safe to refocus now: the list opens on TYPING, not on focus. See the
     // note on `pickSuggestion`.
+    nameInputRef.current?.focus();
+  };
+
+  /** Clear: the form goes back to empty and stays open, with focus on the team box. */
+  const clear = () => {
+    setPickedTeamId(null);
+    setLoadedBaseline(null);
+    setName("");
+    setDebouncedName("");
+    setFromYear("");
+    setToYear("");
+    setManager(false);
+    setSuggestionsOpen(false);
+    setBrowsing(false);
     nameInputRef.current?.focus();
   };
 
@@ -890,6 +948,10 @@ export default function CareerTeamEntry({
                 setName("");
                 setDebouncedName("");
                 setSuggestionsOpen(false);
+              } else if (onDone && isEmpty && !e.repeat) {
+                // NEO-842: Clear leaves focus here, so on an empty form Esc closes it,
+                // as Enter does ("done here"); it still goes no further than this field.
+                onDone();
               }
             }
           }}
@@ -1041,13 +1103,24 @@ export default function CareerTeamEntry({
         <NeonButton
           type="button"
           variant="primary"
-          outline
           onClick={commit}
           disabled={!canAdd}
           aria-label={`Add career team${suffix}`}
         >
           + Add
         </NeonButton>
+        {clearable && (
+          <NeonButton
+            type="button"
+            variant="negative"
+            outline
+            onClick={clear}
+            disabled={disabled || nothingToClear}
+            aria-label={`Clear career team${suffix}`}
+          >
+            Clear
+          </NeonButton>
+        )}
       </div>
 
       {shownQuickPicks.length > 0 && (

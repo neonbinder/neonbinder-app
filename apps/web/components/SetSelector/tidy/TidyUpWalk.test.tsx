@@ -93,7 +93,7 @@ vi.mock("./tiles/SourcesDisagreeTile", () => ({ default: () => <div data-testid=
 let playerLevel: "fix" | "plain" = "plain";
 // What the pink tile's first control is, and when it arrives: `late` mounts it
 // after the card is shown (a tile whose controls wait for the card's context).
-let playerControl: "button" | "combobox" | "edit" | "gone" = "button";
+let playerControl: "button" | "combobox" | "edit" | "gone" | "marked" | "unmarked-first" | "pencil-only" = "button";
 // NEO-706: what the "edit" stub's inline text edit saves with, and what it announces.
 const saveNames = vi.fn(async (_text: string): Promise<void> => {});
 let playerControlLate = false;
@@ -114,6 +114,8 @@ vi.mock("./tiles/PlayerTile", async () => {
     const [open, setOpen] = useState(false);
     const editRef = useRef<{ cancel: () => void; focusField: () => void } | null>(null);
     const answered = useAnswered();
+    // NEO-842: the lead button the tile marks, and the one that replaces it.
+    const [suggested, setSuggested] = useState(false);
     useInlinePart(open, () => editRef.current?.cancel());
     useEffect(() => {
       if (ready) return;
@@ -124,6 +126,25 @@ vi.mock("./tiles/PlayerTile", async () => {
     }, [ready]);
     return (
       <section data-testid="tile-player" data-tidy-level={playerLevel}>
+        {/* NEO-842: the real tile's shape: a marked pencil region first, then the controls. */}
+        {ready && (playerControl === "marked" || playerControl === "unmarked-first" || playerControl === "pencil-only") && (
+          <>
+            <div data-tidy-focus="last">
+              <button type="button">Edit names stub</button>
+            </div>
+            {playerControl !== "pencil-only" && <button type="button">Unmarked control</button>}
+            {playerControl === "marked" &&
+              (suggested ? (
+                <button type="button" data-tidy-focus="first">
+                  Suggested lead
+                </button>
+              ) : (
+                <button type="button" data-tidy-focus="first" onClick={() => setSuggested(true)}>
+                  Marked lead
+                </button>
+              ))}
+          </>
+        )}
         {ready && playerControl === "edit" && (
           <InlineTextEdit
             ref={editRef}
@@ -138,6 +159,9 @@ vi.mock("./tiles/PlayerTile", async () => {
         {ready &&
           playerControl !== "gone" &&
           playerControl !== "edit" &&
+          playerControl !== "marked" &&
+          playerControl !== "unmarked-first" &&
+          playerControl !== "pencil-only" &&
           (playerControl === "combobox" ? (
             createElement("input", {
               role: "combobox",
@@ -165,13 +189,25 @@ vi.mock("./tiles/CardNameTile", async () => {
   };
 });
 // NEO-657: a tile's before-save hook, when a test sets one (the open "+ Add stint" form's).
-let careerBeforeSave: ((wrote: (playerId: string) => void) => Promise<boolean>) | null = null;
+let careerBeforeSave: ((wrote: (playerId: string, teamId: string) => void) => Promise<boolean>) | null = null;
 vi.mock("./tiles/CareerTile", async () => {
   const { useBeforeSave } = await import("./before-save");
+  const { useWalkMemory } = await import("./walk-memory");
   return {
-    default: function CareerTile() {
+    default: function CareerTile({ row }: { row: { _id: string } }) {
       useBeforeSave(careerBeforeSave !== null, (wrote) => careerBeforeSave!(wrote));
-      return <div data-testid="tile-career" />;
+      // NEO-842: what the career form tells the walk when the operator empties it (Clear, or by hand).
+      const memory = useWalkMemory();
+      return (
+        <div data-testid="tile-career">
+          <button type="button" onClick={() => memory.setGapCleared(row._id, "p1", "t1", true)}>
+            Clear gap t1 stub
+          </button>
+          <button type="button" onClick={() => memory.setGapCleared(row._id, "p1", "t2", true)}>
+            Clear gap t2 stub
+          </button>
+        </div>
+      );
     },
   };
 });
@@ -786,10 +822,10 @@ describe("the footer", () => {
     expect(order).toEqual(["hook", "saveCard"]);
   });
 
-  it("NEO-657: a gap player the before-save hook wrote a stint to is not given the default stint on top of it", async () => {
+  it("NEO-657: a gap the before-save hook wrote a stint for is not given the default stint on top of it", async () => {
     // The open form was edited to another team: its stint is the one written.
     careerBeforeSave = vi.fn(async (wrote) => {
-      wrote(GAP.playerId);
+      wrote(GAP.playerId, GAP.teamId);
       return true;
     });
     mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
@@ -801,7 +837,7 @@ describe("the footer", () => {
 
   it("NEO-657: a hook that wrote for one player leaves the other gaps' default stints to saveCard", async () => {
     careerBeforeSave = vi.fn(async (wrote) => {
-      wrote("other-player");
+      wrote("other-player", GAP.teamId);
       return true;
     });
     mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
@@ -809,6 +845,77 @@ describe("the footer", () => {
     fireEvent.click(button("Save & next (Enter)"));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
     expect(saveCard).toHaveBeenCalledWith({ cardId: "a", gaps: [GAP] });
+  });
+
+  describe("NEO-842: one gap is one (player, team)", () => {
+    const GAP2 = { playerId: "p1", teamId: "t2" };
+    const twoGaps = () => new Map([["a", [GAP, GAP2]]]);
+    // A card that prints both teams (a gap is only live for a team the card carries).
+    const twoTeamCard = () => ({ ...gapCard("a", "1"), teamOnCardIds: ["t1", "t2"] }) as unknown as CardChecklistRow;
+
+    it("a hook that wrote for one of a player's two teams leaves the other team's default to saveCard", async () => {
+      careerBeforeSave = vi.fn(async (wrote) => {
+        wrote("p1", "t1");
+        return true;
+      });
+      mount([twoTeamCard(), pink("b", "2")], { careerGaps: twoGaps() });
+      await screen.findByTestId("tile-team");
+      fireEvent.click(button("Save & next (Enter)"));
+      await waitFor(() => expect(url()).toBe("?tidy=b"));
+      expect(saveCard).toHaveBeenCalledWith({ cardId: "a", gaps: [GAP2] });
+    });
+
+    it("a gap whose form was cleared is not named to saveCard, and no stint is written: the card moves on", async () => {
+      mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+      await screen.findByTestId("tile-team");
+      fireEvent.click(await screen.findByRole("button", { name: "Clear gap t1 stub" }));
+      fireEvent.click(button("Save & next (Enter)"));
+      await waitFor(() => expect(url()).toBe("?tidy=b"));
+      expect(saveCard).not.toHaveBeenCalled();
+    });
+
+    it("clearing one team's gap names only the other team's gap", async () => {
+      mount([twoTeamCard(), pink("b", "2")], { careerGaps: twoGaps() });
+      await screen.findByTestId("tile-team");
+      fireEvent.click(await screen.findByRole("button", { name: "Clear gap t1 stub" }));
+      fireEvent.click(button("Save & next (Enter)"));
+      await waitFor(() => expect(url()).toBe("?tidy=b"));
+      expect(saveCard).toHaveBeenCalledWith({ cardId: "a", gaps: [GAP2] });
+    });
+
+    it("both gaps cleared: nothing is named", async () => {
+      mount([twoTeamCard(), pink("b", "2")], { careerGaps: twoGaps() });
+      await screen.findByTestId("tile-team");
+      fireEvent.click(await screen.findByRole("button", { name: "Clear gap t1 stub" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Clear gap t2 stub" }));
+      fireEvent.click(button("Save & next (Enter)"));
+      await waitFor(() => expect(url()).toBe("?tidy=b"));
+      expect(saveCard).not.toHaveBeenCalled();
+    });
+
+    it("Back to the cleared card in the same sitting: Save & next still names no gap", async () => {
+      mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+      await screen.findByTestId("tile-team");
+      fireEvent.click(await screen.findByRole("button", { name: "Clear gap t1 stub" }));
+      fireEvent.click(button("Save & next (Enter)"));
+      await waitFor(() => expect(url()).toBe("?tidy=b"));
+      fireEvent.click(button("Back"));
+      await waitFor(() => expect(url()).toBe("?tidy=a"));
+      await screen.findByTestId("tile-team");
+      fireEvent.click(button("Save & next (Enter)"));
+      await waitFor(() => expect(url()).toBe("?tidy=b"));
+      expect(saveCard).not.toHaveBeenCalled();
+    });
+
+    it("a clear for one team never silences another team's gap on the card", async () => {
+      mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+      await screen.findByTestId("tile-team");
+      fireEvent.click(await screen.findByRole("button", { name: "Clear gap t2 stub" }));
+      fireEvent.click(button("Save & next (Enter)"));
+      await waitFor(() => expect(url()).toBe("?tidy=b"));
+      // The clear is for t2; this card's gap is t1.
+      expect(saveCard).toHaveBeenCalledWith({ cardId: "a", gaps: [GAP] });
+    });
   });
 
   it("NEO-657: a before-save hook that reports false holds the card, with the save-failed line, and writes nothing", async () => {
@@ -1013,6 +1120,55 @@ describe("focus", () => {
     await screen.findByRole("button", { name: "Player control" });
     await nextFrame();
     expect(document.activeElement).toBe(button("Back"));
+  });
+
+  it("NEO-842: lands on the control the tile marks, not an earlier unmarked one", async () => {
+    playerLevel = "fix";
+    playerControl = "marked";
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-team");
+    await nextFrame();
+    expect(document.activeElement).toBe(button("Marked lead"));
+  });
+
+  it("NEO-842: with no marked control, skips the marked pencil region and lands on the first other control", async () => {
+    playerLevel = "fix";
+    playerControl = "unmarked-first";
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-team");
+    await nextFrame();
+    expect(document.activeElement).toBe(button("Unmarked control"));
+  });
+
+  it("NEO-842: the pencil takes focus as a last resort, when it is the tile's only control", async () => {
+    playerLevel = "fix";
+    playerControl = "pencil-only";
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-team");
+    await nextFrame();
+    expect(document.activeElement).toBe(button("Edit names stub"));
+  });
+
+  it("NEO-842: a tile with no marks keeps landing on its first control", async () => {
+    playerLevel = "fix";
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-team");
+    await nextFrame();
+    expect(document.activeElement).toBe(playerControlButton());
+  });
+
+  it("NEO-842: when the marked control unmounts, the repair lands on the new marked control by the same rule", async () => {
+    playerLevel = "fix";
+    playerControl = "marked";
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-team");
+    await nextFrame();
+    const lead = button("Marked lead");
+    expect(document.activeElement).toBe(lead);
+    fireEvent.click(lead);
+    expect(screen.queryByRole("button", { name: "Marked lead" })).toBeNull();
+    await nextFrame();
+    await waitFor(() => expect(document.activeElement).toBe(button("Suggested lead")));
   });
 
   it("hands focus to a combobox without opening its list", async () => {
