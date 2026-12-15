@@ -133,6 +133,24 @@ describe("linkPlayerSourceId", () => {
     });
   });
 
+  test("NEO-834: one ESPN number in the NBA slot and the WNBA slot is two links to two players; each slot keeps one id", async () => {
+    const { t, a, b } = await world();
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "espnNbaAthleteId", "91"))).toBe("linked");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, b, "espnWnbaAthleteId", "91"))).toBe("linked");
+    expect(await t.run((ctx) => playerIdsBySourceId(ctx, "espnNbaAthleteId", "91"))).toEqual([a]);
+    expect(await t.run((ctx) => playerIdsBySourceId(ctx, "espnWnbaAthleteId", "91"))).toEqual([b]);
+    expect(await t.run((ctx) => sourceIdsOfPlayer(ctx, a))).toEqual({ espnNbaAthleteId: "91" });
+    // The same league's slot is still held: another player cannot take it, nor can he hold a second.
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, b, "espnNbaAthleteId", "91"))).toBe("heldByOther");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "espnNbaAthleteId", "92"))).toBe("playerHoldsOther");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, b, "espnWnbaAthleteId", "92"))).toBe("playerHoldsOther");
+    // The coach slots are single-value too, and per league.
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "espnNbaCoachId", "9100"))).toBe("linked");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "espnNbaCoachId", "9101"))).toBe("playerHoldsOther");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "espnWnbaCoachId", "9101"))).toBe("linked");
+    expect(await allRows(t)).toHaveLength(4);
+  });
+
   test("a row whose player is gone is skipped by reads and deleted in passing by a link", async () => {
     const { t, a, b } = await world();
     await t.run((ctx) => linkPlayerSourceId(ctx, a, "gsisId", GSIS_A));

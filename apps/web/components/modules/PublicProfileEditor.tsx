@@ -480,8 +480,15 @@ function PublicProfileForm({ existingProfile }: { existingProfile: PublicProfile
 
         {/* Username */}
         <div>
-          <label htmlFor="pub-username" className={labelClass}>
-            Username <span className="text-ink-3 text-xs">(neonbinder.com/u/username)</span>
+          {/* The label is the address the page will live at, filled in as the
+              username is typed ("username" until then). The screen-reader
+              prefix keeps the field's name beginning "Username". */}
+          <label htmlFor="pub-username" className={`${labelClass} wrap-anywhere`}>
+            <span className="sr-only">Username: </span>
+            neonbinder.io/u/
+            <span className={username ? "text-ink" : "text-ink-3"}>
+              {username || "username"}
+            </span>
           </label>
           <div className="relative">
             <Input

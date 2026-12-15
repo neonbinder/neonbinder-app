@@ -78,9 +78,15 @@ describe("NEO-676 invariant 4: no client code reads mlbamId", () => {
     ["cfbdTeamId", "team.externalIds?.cfbdTeamId"],
     ["npbPlayerId", "slot === 'NPBPLAYERID'"],
     ["npbTeamCode", "team.externalIds?.npbTeamCode"],
-  ])("NEO-771/772/827: the walk flags a planted file naming %s", (_name, content) => {
+    ["espnNbaAthleteId", "const n = ids.espnNbaAthleteId;"],
+    ["espnWnbaAthleteId", "slot === 'ESPNWNBAATHLETEID'"],
+    ["espnNbaCoachId", "const c = ids.espnNbaCoachId;"],
+    ["espnWnbaCoachId", "slot === 'espnWnbaCoachId'"],
+    ["espnNbaTeamId", "team.externalIds?.espnNbaTeamId"],
+    ["espnWnbaTeamId", "team.externalIds?.espnWnbaTeamId"],
+  ])("NEO-771/772/827/834: the walk flags a planted file naming %s", (_name, content) => {
     const fs = fakeFs({
-      "components/Clean.tsx": "export const credit = 'Data: nflverse, CollegeFootballData.com'; const label = 'CFBD:';",
+      "components/Clean.tsx": "export const credit = 'Data: nflverse, CollegeFootballData.com'; const label = 'CFBD:'; const labels = ['hoopR:', 'wehoop:', 'ESPN:'];",
       "app/route/page.tsx": content,
     });
     const { scanned, hits } = scanForMlbam(fs, ["components", "app"]);

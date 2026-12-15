@@ -168,6 +168,9 @@ const teamDocValidator = v.object({
     cfbdTeamId: v.optional(v.number()),
     // NEO-827: npb.jp's team code; linkage only.
     npbTeamCode: v.optional(v.string()),
+    // NEO-834: ESPN's NBA / WNBA team ids; linkage only.
+    espnNbaTeamId: v.optional(v.string()),
+    espnWnbaTeamId: v.optional(v.string()),
   })),
   lastUpdated: v.number(),
 });

@@ -1,0 +1,34 @@
+{
+  "timestamp": "2026-12-14T00:00:00Z",
+  "status": "success",
+  "season": {
+    "year": 2026,
+    "displayName": "2026",
+    "type": 4,
+    "name": "Off Season"
+  },
+  "athletes": [
+    {
+      "id": "9000101",
+      "fullName": "Juniper Kestrelby",
+      "headshot": {
+        "href": "https://example.invalid/head.png"
+      },
+      "height": 72,
+      "birthPlace": {
+        "city": "Invented City"
+      }
+    }
+  ],
+  "coach": [
+    {
+      "id": "9100001",
+      "firstName": "Rowena",
+      "lastName": "Thistledown"
+    }
+  ],
+  "team": {
+    "id": "9000101",
+    "displayName": "Prairie Wrens"
+  }
+}
