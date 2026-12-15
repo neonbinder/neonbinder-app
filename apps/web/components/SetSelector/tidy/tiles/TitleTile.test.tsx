@@ -4,6 +4,7 @@
  * trim, and the purple notes.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { ConvexError } from "convex/values";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../../convex/_generated/api", () => ({
@@ -1205,6 +1206,7 @@ describe("TitleTile set name over 80: pink tail, meter, held save (NEO-839)", ()
 describe("TitleTile: a title in the box over 80 holds the walk's Save & next (NEO-839)", () => {
   let live: number;
   let taken: number;
+  let credit: number;
   let saveForLater: number;
   const registry = {
     register: () => () => {},
@@ -1213,6 +1215,12 @@ describe("TitleTile: a title in the box over 80 holds the walk's Save & next (NE
       taken += 1;
       return () => {
         live -= 1;
+      };
+    },
+    discount: () => {
+      credit += 1;
+      return () => {
+        credit -= 1;
       };
     },
   };
@@ -1267,6 +1275,7 @@ describe("TitleTile: a title in the box over 80 holds the walk's Save & next (NE
   beforeEach(() => {
     live = 0;
     taken = 0;
+    credit = 0;
     saveForLater = 0;
     previewResult = { title: LONG, coreFits: false, dropped: [], inputs };
   });
@@ -1322,18 +1331,77 @@ describe("TitleTile: a title in the box over 80 holds the walk's Save & next (NE
     expect(saveForLater).toBe(0);
   });
 
-  it("a stored title over 80 is the one attention item it was: no hold, whatever the box holds", () => {
+  it("a stored title over 80 is the one attention item: no hold of its own, and untouched it is not credited back", () => {
     mountInWalk(cardOf("c1", { listingTitle: LONG }), attn({ level: "fix", kind: "titleOverLimit" }));
     expect(level()).toBe("fix");
     expect(live).toBe(0);
-    // Trimmed but not saved: attention still holds it, as before.
-    fireEvent.change(titleField(), { target: { value: SHORT } });
-    expect(level()).toBe("fix");
-    expect(live).toBe(0);
+    expect(credit).toBe(0);
+    // Typed over 80 again: still the one item, no second hold.
     fireEvent.change(titleField(), { target: { value: `${LONG} and more words` } });
     expect(level()).toBe("fix");
     expect(live).toBe(0);
+    expect(credit).toBe(0);
     expect(taken).toBe(0);
+  });
+
+  it("a stored title over 80 with a valid title in the box no longer holds: credited back, not pink, until the box stops fitting", () => {
+    mountInWalk(cardOf("c1", { listingTitle: LONG }), attn({ level: "fix", kind: "titleOverLimit" }));
+    fireEvent.change(titleField(), { target: { value: SHORT } });
+    expect(level()).toBe("plain");
+    expect(credit).toBe(1);
+    expect(live).toBe(0);
+    // Over again: the item holds again, counted once (the credit goes, no hold added).
+    fireEvent.change(titleField(), { target: { value: LONG } });
+    expect(level()).toBe("fix");
+    expect(credit).toBe(0);
+    expect(live).toBe(0);
+    // Blank: held.
+    fireEvent.change(titleField(), { target: { value: SHORT } });
+    expect(credit).toBe(1);
+    fireEvent.change(titleField(), { target: { value: "   " } });
+    expect(level()).toBe("fix");
+    expect(credit).toBe(0);
+    expect(live).toBe(0);
+    // Put back to the stored words: nothing to write, so nothing credited.
+    fireEvent.change(titleField(), { target: { value: LONG } });
+    expect(credit).toBe(0);
+    expect(level()).toBe("fix");
+  });
+
+  it("Esc out of a valid box over a stored title over 80 puts the item back", () => {
+    mountInWalk(cardOf("c1", { listingTitle: LONG }), attn({ level: "fix", kind: "titleOverLimit" }));
+    fireEvent.change(titleField(), { target: { value: SHORT } });
+    expect(credit).toBe(1);
+    fireEvent.keyDown(titleField(), { key: "Escape" });
+    expect(credit).toBe(0);
+    expect(level()).toBe("fix");
+    expect(live).toBe(0);
+  });
+
+  it("the credit goes with the tile (the next card never inherits it)", () => {
+    const view = mountInWalk(cardOf("c1", { listingTitle: LONG }), attn({ level: "fix", kind: "titleOverLimit" }));
+    fireEvent.change(titleField(), { target: { value: SHORT } });
+    expect(credit).toBe(1);
+    view.rerender(inWalk(cardOf("c2", { listingTitle: LONG }), attn({ level: "fix", kind: "titleOverLimit" })));
+    expect(credit).toBe(0);
+    view.unmount();
+    expect(credit).toBe(0);
+  });
+
+  it("a stored title that fits is never credited: a box over 80 holds, as before", async () => {
+    mountInWalk(cardOf("c1"));
+    await regenerate();
+    expect(credit).toBe(0);
+    expect(live).toBe(1);
+  });
+
+  it("an emptied box is flagged invalid, and a filled one is not", async () => {
+    mountInWalk(cardOf("c1", { listingTitle: LONG }), attn({ level: "fix", kind: "titleOverLimit" }));
+    fireEvent.change(titleField(), { target: { value: "" } });
+    expect(titleField().getAttribute("aria-invalid")).toBe("true");
+    expect(titleField().getAttribute("aria-describedby")).toBeNull();
+    fireEvent.change(titleField(), { target: { value: SHORT } });
+    expect(titleField().getAttribute("aria-invalid")).toBeNull();
   });
 
   it("a stored title over 80 that opened itself keeps its Esc: Save for later", () => {
@@ -1375,6 +1443,26 @@ describe("TitleTile: a title in the box over 80 holds the walk's Save & next (NE
     fireEvent.keyDown(box, { key: "Escape" });
     expect(level()).toBe("plain");
     expect(live).toBe(0);
+  });
+
+  it("a stored title over 80 whose fitting box is previewed over by a set name stays held, counted once", async () => {
+    const WORDS = "Chrome Update Series Extended Edition Collection Anniversary Platinum Sapphire Refractor Box";
+    const longInputs = { ...inputs, setName: WORDS };
+    previewResult = { title: SHORT, coreFits: true, dropped: [], inputs: longInputs };
+    mountInWalk(cardOf("c1", { listingTitle: LONG }), attn({ level: "fix", kind: "titleOverLimit" }));
+    // A Regenerate puts a fitting title in the box (its write still going): the stored one no
+    // longer holds the card.
+    mockUpdateCard.mockImplementationOnce(() => new Promise<null>(() => {}));
+    await regenerate();
+    expect(titleField().value).toBe(SHORT);
+    expect(credit).toBe(1);
+    expect(level()).toBe("plain");
+    // Trying a long set name previews the title over 80: held again, and only once.
+    fireEvent.click(screen.getByRole("button", { name: "Shorten the set name for every card" }));
+    fireEvent.change(screen.getByLabelText("Set name in titles"), { target: { value: WORDS } });
+    expect(level()).toBe("fix");
+    expect(live).toBe(1);
+    expect(credit).toBe(1);
   });
 
   it("lets go when the tile goes (the next card), and the next card starts with none", async () => {
@@ -1757,11 +1845,31 @@ describe("TitleTile: Save & next writes the title in the box first (NEO-839)", (
     type(TRIMMED);
     expect(await saveAndNext()).toBe(false);
     expect(titleField().value).toBe(TRIMMED);
-    expect(screen.getByText("Didn't save, try again.")).toBeTruthy();
+    // The walk's own line says it; the tile adds nothing with the same words.
+    expect(screen.queryByText("Didn't save, try again.")).toBeNull();
     // Pressing again writes it.
     expect(await saveAndNext()).toBe(true);
     expect(mockUpdateCard).toHaveBeenCalledTimes(2);
     expect(screen.queryByLabelText("Card title for #USC118")).toBeNull();
+  });
+
+  it("a failed Save & next with a reason from the server shows that reason on the tile", async () => {
+    mockUpdateCard.mockRejectedValueOnce(new ConvexError("That title is already used."));
+    mount(cardOf("c1"));
+    edit();
+    type(TRIMMED);
+    expect(await saveAndNext()).toBe(false);
+    expect(screen.getByText("That title is already used.")).toBeTruthy();
+    expect(titleField().value).toBe(TRIMMED);
+  });
+
+  it("a failed Save title (not Save & next) still says Didn't save, try again. on the tile", async () => {
+    mockUpdateCard.mockRejectedValueOnce(new Error("nope"));
+    mount(cardOf("c1"));
+    edit();
+    type(TRIMMED);
+    fireEvent.click(screen.getByRole("button", { name: "Save title" }));
+    expect(await screen.findByText("Didn't save, try again.")).toBeTruthy();
   });
 
   it("a title over 80 is never written (the walk is held for it)", async () => {

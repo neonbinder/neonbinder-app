@@ -379,6 +379,22 @@ function UrlProbe() {
   return <output data-testid="url">{location.search}</output>;
 }
 
+/** Unmounts the walk when it closes, as the page that hosts it does. */
+function CloseHost({
+  onClose,
+  children,
+}: {
+  onClose: () => void;
+  children: (close: () => void) => React.ReactNode;
+}) {
+  const [open, setOpen] = useState(true);
+  const close = () => {
+    onClose();
+    setOpen(false);
+  };
+  return open ? <>{children(close)}</> : null;
+}
+
 function mount(
   cards: CardChecklistRow[],
   opts: {
@@ -392,21 +408,22 @@ function mount(
     titleDrops?: { team: boolean; number: boolean };
     sportId?: string;
     skipSummary?: boolean;
+    /** The parent unmounts the walk when it closes, as the real one does. */
+    unmountOnClose?: boolean;
     onFinished?: (cleared: number) => void;
     run?: { before: number; after: number; total: number; raiseTotal: (total: number) => void };
   } = {},
 ) {
   const onClose = opts.onClose ?? vi.fn();
-  const tree = (o: typeof opts, rows: CardChecklistRow[] = cards) => (
-    <MemoryRouter initialEntries={[`/${opts.search ?? "?tidy=first"}`]}>
-      <UrlProbe />
+  const tree = (o: typeof opts, rows: CardChecklistRow[] = cards) => {
+    const walk = (close: () => void) => (
       <TidyUpWalk
         leafId={LEAF}
         {...(opts.sportId ? { sportId: opts.sportId as never } : {})}
         setName="2024 Topps Chrome"
         title="Tidy up 2024 Topps Chrome"
         cards={rows}
-        onClose={onClose}
+        onClose={close}
         {...(o.careerGaps ? { careerGaps: o.careerGaps } : {})}
         {...(o.careerGapsReady !== undefined ? { careerGapsReady: o.careerGapsReady } : {})}
         {...(opts.rowPrintRun !== undefined ? { rowPrintRun: opts.rowPrintRun } : {})}
@@ -417,8 +434,14 @@ function mount(
         {...(opts.onFinished ? { onFinished: opts.onFinished } : {})}
         {...(opts.run ? { run: opts.run } : {})}
       />
-    </MemoryRouter>
-  );
+    );
+    return (
+      <MemoryRouter initialEntries={[`/${opts.search ?? "?tidy=first"}`]}>
+        <UrlProbe />
+        {opts.unmountOnClose ? <CloseHost onClose={onClose}>{walk}</CloseHost> : walk(onClose)}
+      </MemoryRouter>
+    );
+  };
   const view = render(tree(opts));
   return {
     onClose,
@@ -1101,6 +1124,8 @@ describe("Save & next writes the title in the Listing title box first (NEO-839)"
     await editTitle(EDITED);
     fireEvent.click(button(SAVE));
     await waitFor(() => expect(screen.getAllByText(/^Didn't save, try again\.?$/).length).toBeGreaterThan(0));
+    // One line, the walk's: the tile does not say the same words again.
+    expect(screen.getAllByText(/^Didn't save, try again\.?$/)).toHaveLength(1);
     expect(url()).toBe("?tidy=a");
     expect(field().value).toBe(EDITED);
     expect(screen.getByText("Didn't save, try again")).toBeTruthy();
@@ -1226,6 +1251,194 @@ describe("Save & next writes the title in the Listing title box first (NEO-839)"
       fireEvent.click(button("Save for later (Esc)"));
       expect(onClose).toHaveBeenCalledTimes(1);
       expect(updateCard).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("a stored title over 80 with a valid title in the box lets Save & next go (NEO-839)", () => {
+  const SAVE = "Save & next (Enter)";
+  const STORED_LONG =
+    "2024 Topps Chrome Update Aaron Judge #USC118 Refractor Rookie Card RC New York Yankees Baseball Auto";
+  const EDITED = "2024 Topps Chrome #1 Trout";
+  const field = () => screen.getByLabelText(/^Card title for #/) as HTMLTextAreaElement;
+  const tileLevel = () => screen.getByRole("group", { name: "Listing title" }).getAttribute("data-tidy-level");
+  const walkFailedLines = () => screen.queryAllByText("Didn't save, try again");
+  /** Only the title is wrong: it was stored over 80. */
+  const overCard = (id: string, number: string, extra: Partial<CardChecklistRow> = {}) =>
+    ({
+      _id: id,
+      cardNumber: number,
+      cardName: "Mike Trout",
+      playerIds: ["p1"],
+      teamOnCardIds: ["t1"],
+      listingTitle: STORED_LONG,
+      ...extra,
+    }) as unknown as CardChecklistRow;
+
+  beforeEach(() => {
+    realTitleTile = true;
+    updateCard.mockResolvedValue(null);
+  });
+
+  it("holds while the box is untouched, over, blank or Esc'd, and lets go on a valid title that is written first", async () => {
+    mount([overCard("a", "1"), overCard("b", "2")]);
+    await screen.findByLabelText(/^Card title for #/);
+    // Untouched: the stored title holds the card, counted once.
+    expect(button(SAVE).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText(mustFixLine(1))).toBeTruthy();
+    expect(tileLevel()).toBe("fix");
+    // Valid: nothing to fix, the tile is not pink, Save & next is on.
+    fireEvent.change(field(), { target: { value: EDITED } });
+    expect(button(SAVE).getAttribute("aria-disabled")).toBeNull();
+    expect(screen.queryByText(/to fix before this card can save/)).toBeNull();
+    expect(tileLevel()).toBe("plain");
+    // Over again: held once.
+    fireEvent.change(field(), { target: { value: `${STORED_LONG} more` } });
+    expect(button(SAVE).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText(mustFixLine(1))).toBeTruthy();
+    expect(tileLevel()).toBe("fix");
+    // Blank: held once.
+    fireEvent.change(field(), { target: { value: EDITED } });
+    expect(button(SAVE).getAttribute("aria-disabled")).toBeNull();
+    fireEvent.change(field(), { target: { value: "" } });
+    expect(button(SAVE).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText(mustFixLine(1))).toBeTruthy();
+    // Esc: back to the stored title, held once.
+    fireEvent.change(field(), { target: { value: EDITED } });
+    expect(button(SAVE).getAttribute("aria-disabled")).toBeNull();
+    fireEvent.keyDown(field(), { key: "Escape" });
+    expect(button(SAVE).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText(mustFixLine(1))).toBeTruthy();
+    expect(updateCard).not.toHaveBeenCalled();
+    // The valid title is written by Save & next, which then moves on.
+    fireEvent.click(await screen.findByRole("button", { name: "Edit title" }));
+    fireEvent.change(field(), { target: { value: `  ${EDITED}  ` } });
+    fireEvent.click(button(SAVE));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(updateCard).toHaveBeenCalledTimes(1);
+    expect(updateCard).toHaveBeenCalledWith({ id: "a", listingTitle: EDITED });
+    expect(saveCard).not.toHaveBeenCalled();
+  });
+
+  it("never credits any other item: a card with another pink still counts it", async () => {
+    mount([overCard("a", "1", { teamOnCardIds: [] }), overCard("b", "2")]);
+    await screen.findByLabelText(/^Card title for #/);
+    expect(screen.getByText(mustFixLine(2))).toBeTruthy();
+    fireEvent.change(field(), { target: { value: EDITED } });
+    expect(screen.getByText(mustFixLine(1))).toBeTruthy();
+    expect(button(SAVE).getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button(SAVE));
+    await act(async () => {});
+    expect(updateCard).not.toHaveBeenCalled();
+    expect(url()).toBe("?tidy=a");
+  });
+
+  it("does not carry the credit to the next card", async () => {
+    mount([overCard("a", "1"), overCard("b", "2")]);
+    await screen.findByLabelText(/^Card title for #/);
+    fireEvent.change(field(), { target: { value: EDITED } });
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(field().value).toBe(STORED_LONG);
+    expect(button(SAVE).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText(mustFixLine(1))).toBeTruthy();
+  });
+
+  it("a failed write holds the card with the typed text, says it once, and a retry moves on", async () => {
+    updateCard.mockRejectedValueOnce(new Error("nope"));
+    mount([overCard("a", "1"), overCard("b", "2")]);
+    await screen.findByLabelText(/^Card title for #/);
+    fireEvent.change(field(), { target: { value: EDITED } });
+    fireEvent.click(button(SAVE));
+    await waitFor(() => expect(walkFailedLines()).toHaveLength(1));
+    // One line with those words, not one from the tile as well.
+    expect(screen.getAllByText(/^Didn't save, try again\.?$/)).toHaveLength(1);
+    expect(url()).toBe("?tidy=a");
+    expect(field().value).toBe(EDITED);
+    expect(button(SAVE).getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(button(SAVE));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(updateCard).toHaveBeenCalledTimes(2);
+    expect(walkFailedLines()).toHaveLength(0);
+  });
+
+  it("a failure with a reason from the server shows the reason on the tile and the walk's line", async () => {
+    updateCard.mockRejectedValueOnce(new ConvexError("That title is already used."));
+    mount([overCard("a", "1"), overCard("b", "2")]);
+    await screen.findByLabelText(/^Card title for #/);
+    fireEvent.change(field(), { target: { value: EDITED } });
+    fireEvent.click(button(SAVE));
+    expect(await screen.findByText("That title is already used.")).toBeTruthy();
+    expect(walkFailedLines()).toHaveLength(1);
+  });
+
+  it("Save for later while the title is being written leaves the walk closed when the write lands", async () => {
+    let land!: () => void;
+    updateCard.mockImplementationOnce(() => new Promise<null>((resolve) => (land = () => resolve(null))));
+    const { onClose } = mount([overCard("a", "1"), overCard("b", "2")], { unmountOnClose: true });
+    await screen.findByLabelText(/^Card title for #/);
+    fireEvent.change(field(), { target: { value: EDITED } });
+    fireEvent.click(button(SAVE));
+    await waitFor(() => expect(updateCard).toHaveBeenCalledTimes(1));
+    fireEvent.click(button("Save for later (Esc)"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => land());
+    await act(async () => {});
+    await nextFrame();
+    expect(url()).toBe("?tidy=a");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("Save for later while the career gaps are being written leaves the walk closed too", async () => {
+    let land!: () => void;
+    saveCard.mockImplementationOnce(() => new Promise((resolve) => (land = () => resolve({ keys: [] }))));
+    mount([gapCard("a", "1"), gapCard("b", "2")], { careerGaps: gapsFor("a", "b"), unmountOnClose: true });
+    await screen.findByTestId("tile-team");
+    fireEvent.click(button(SAVE));
+    await waitFor(() => expect(saveCard).toHaveBeenCalledTimes(1));
+    fireEvent.click(button("Save for later (Esc)"));
+    await act(async () => land());
+    await act(async () => {});
+    await nextFrame();
+    expect(url()).toBe("?tidy=a");
+  });
+
+  describe("the walk's Didn't save line clears when a tile's answer saves", () => {
+    const failFirstSave = async () => {
+      updateCard.mockRejectedValueOnce(new Error("nope"));
+      mount([overCard("a", "1"), overCard("b", "2")]);
+      await screen.findByLabelText(/^Card title for #/);
+      fireEvent.change(field(), { target: { value: EDITED } });
+      fireEvent.click(button(SAVE));
+      await waitFor(() => expect(walkFailedLines()).toHaveLength(1));
+    };
+
+    it("by Save title", async () => {
+      await failFirstSave();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save title" }));
+      });
+      await waitFor(() => expect(updateCard).toHaveBeenCalledTimes(2));
+      await nextFrame();
+      expect(walkFailedLines()).toHaveLength(0);
+      expect(url()).toBe("?tidy=a");
+    });
+
+    it("by Enter in the box", async () => {
+      await failFirstSave();
+      await act(async () => {
+        fireEvent.keyDown(field(), { key: "Enter" });
+      });
+      await waitFor(() => expect(updateCard).toHaveBeenCalledTimes(2));
+      await nextFrame();
+      expect(walkFailedLines()).toHaveLength(0);
+    });
+
+    it("but stays while nothing was answered", async () => {
+      await failFirstSave();
+      await nextFrame();
+      expect(walkFailedLines()).toHaveLength(1);
     });
   });
 });

@@ -24,7 +24,7 @@ import {
 import { useTitlePreview } from "../../useTitlePreview";
 import { SOURCES_WITH_CHECKLIST, SOURCE_KEYS } from "../../reconciliation-sources";
 import { ChoiceChip } from "../../../SetUp/ui";
-import { useBeforeSave, useWalkHold } from "../before-save";
+import { useBeforeSave, useWalkDiscount, useWalkHold } from "../before-save";
 import { useAnswered } from "../answered";
 import { useInlinePart } from "../inline-stack";
 import { titleCutReasonOf, type TitleDropWhich, type TitleDrops } from "../../card-attention";
@@ -78,6 +78,7 @@ const MAX_APPLY_CARDS = 100;
 
 const OVER_TEXT = "Over the limit, so it opens ready to edit.";
 const FITS_NOW = "Fits now. Enter saves it.";
+const TITLE_SAVE_FAILED = "Didn't save, try again.";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -214,7 +215,10 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
         }
         return true;
       } catch (e) {
-        setError({ text: userFacingMessage(e, "Didn't save, try again."), from: "title" });
+        // Save & next shows its own "Didn't save, try again": the tile adds a line only when the
+        // server said something more specific, never the same generic words twice.
+        const text = userFacingMessage(e, TITLE_SAVE_FAILED);
+        if (!quiet || text !== TITLE_SAVE_FAILED) setError({ text, from: "title" });
         return false;
       } finally {
         setBusy(false);
@@ -369,26 +373,33 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   // A box the operator has emptied (Edit title, then clear it) is held the same way: a card
   // cannot be saved with no title. Judged on the box itself, never the set-name preview.
   const blankBox = editing && oneLine(draft).trim() === "";
-  const heldByBox = (state.over || blankBox) && !over;
-  useWalkHold(heldByBox);
   // NEO-839: Save & next writes the title in the box first, so a trimmed edit is not lost
   // when the walk moves on. It writes what the box holds (never the live set-name preview),
   // only when that is a one-line title that fits and differs from the stored one; an empty
   // box writes nothing. A write already in flight (Save title, Enter, Regenerate) is waited
-  // for, not repeated. A failed write holds the card, text kept (the tile's own alert and
-  // the walk's "Didn't save, try again").
+  // for, not repeated. A failed write holds the card, text kept (the tile's own alert, when
+  // the server said why, and the walk's "Didn't save, try again").
   const boxTitle = draft === null ? "" : oneLine(draft).trim();
   const boxChanged =
     boxTitle !== "" &&
     !titleLengthState(boxTitle.length, LISTING_TITLE_MAX).over &&
     boxTitle !== oneLine(stored).trim();
+  // A STORED title over 80 is one attention item, but while the box holds a title that fits and
+  // Save & next writes it first, the title no longer holds the card: the walk does not count that
+  // item and the tile takes the level it would otherwise have. Over again, blank, put back or
+  // closed (Esc), and the item holds and counts once, as before.
+  const discounted = over && boxChanged;
+  const heldByBox = (state.over || blankBox) && (!over || discounted);
+  useWalkHold(heldByBox);
   useBeforeSave(editing && (busy || boxChanged), async () => {
     const flight = inFlight.current;
     if (flight) return flight;
     if (!boxChanged) return true;
     return saveTitle(boxTitle, false, true);
   });
-  const level: TidyTileLevel = over || state.over || blankBox ? "fix" : cut || variationOver ? "check" : "plain";
+  useWalkDiscount(discounted);
+  const level: TidyTileLevel =
+    (over && !discounted) || state.over || blankBox ? "fix" : cut || variationOver ? "check" : "plain";
   // A name still waiting for its answer (a player or team not made yet) is not
   // in the title because it is unanswered, not because it did not fit.
   const waitingNames = useMemo(
@@ -483,7 +494,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
           readOnly={busy}
           aria-disabled={busy || undefined}
           aria-label={`Card title for #${row.cardNumber}`}
-          aria-invalid={state.over || undefined}
+          aria-invalid={state.over || blankBox || undefined}
           aria-describedby={state.over ? titleAlertId : undefined}
         />
       ) : (

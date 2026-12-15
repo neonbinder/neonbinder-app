@@ -600,6 +600,16 @@ function WalkDialog({
     return () => clearTimeout(timer);
   }, [probe]);
 
+  // The walk may be closed (Esc) while the server is still answering; a late
+  // answer must not put a card back in the URL of the page it left.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   const [saveFailed, setSaveFailed] = useState(false);
   const saveCard = useMutation(api.tidyCards.saveCard);
   // NEO-657: what an open tile form still has to write before Save & next moves on.
@@ -608,11 +618,15 @@ function WalkDialog({
   // NEO-839: a tile can hold Save & next for something only the box has (a title over 80 that was
   // never stored). Each live hold counts as one more thing to fix, beside the attention items.
   const walkHolds = useWalkHolds();
+  // The other way: a stored title over 80 is one fix item, and the tile credits it back while the
+  // box holds a valid title that Save & next writes first.
   const pinkCount =
-    (attention?.items.filter((i) => i.level === "fix").length ?? 0) + walkHolds.count;
+    (attention?.items.filter((i) => i.level === "fix").length ?? 0) -
+    walkHolds.discounted +
+    walkHolds.count;
   const beforeSaveRegistry = useMemo(
-    () => ({ ...beforeSave.registry, hold: walkHolds.hold }),
-    [beforeSave.registry, walkHolds.hold],
+    () => ({ ...beforeSave.registry, hold: walkHolds.hold, discount: walkHolds.discount }),
+    [beforeSave.registry, walkHolds.hold, walkHolds.discount],
   );
   // Not while the career question is in flight: a card that just gained a team
   // shows no gap until the live answer comes back, and a Save pressed in that
@@ -652,6 +666,8 @@ function WalkDialog({
       setSaving(false);
       return;
     }
+    // Save for later (or Esc) closed the walk while the writes were going: it stays closed.
+    if (!mounted.current) return;
     // A stint written for this card's player can settle other cards of theirs
     // too, so the walk moves on only once the cards and the career gaps have
     // been read again (`afterSave` below): `order` here is from before the write.
@@ -856,16 +872,6 @@ function WalkDialog({
   useEffect(() => {
     live.current = { order, openPassed, passed, trail, reviewing };
   });
-  // The walk may be closed (Esc) while the server is still answering; a late
-  // answer must not put a card back in the URL of the page it left.
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-
   const deleteCurrent = async () => {
     if (!current || saving || skeleton || deleting !== null) return;
     const cardId = current._id as string;
@@ -1091,6 +1097,8 @@ function WalkDialog({
     if (open && open === lastInputCard.current && !skeletonRef.current) touched.current.add(open);
     // An answer is a write: the cards after this one are looked at again before they are shown.
     memory.noteWrite();
+    // A tile's answer saved: an earlier "Didn't save, try again" is out of date.
+    setSaveFailed(false);
     if (!options?.keepFocus) setAnswerTick((t) => t + 1);
     setTagLine(options?.tag && message ? message : "");
     if (message) setAnnouncement(message);
