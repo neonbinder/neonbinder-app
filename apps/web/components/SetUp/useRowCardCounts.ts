@@ -65,6 +65,8 @@ export function useRowCardCountState(
     })();
     return () => {
       cancelled = true;
+      // Reading again (the popup reopened): the links may have moved, so the last read does not stand in.
+      setFromChecklist(null);
     };
   }, [enabled, checklistId, ids, rowKey, convex]);
 

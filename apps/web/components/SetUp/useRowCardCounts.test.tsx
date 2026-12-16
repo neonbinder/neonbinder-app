@@ -98,6 +98,31 @@ describe("useRowCardCountState — settled (NEO-854)", () => {
     expect(result.current.settled).toBe(true);
   });
 
+  test("turned off and on again (the popup closed and reopened): the same rows are read afresh, never the old counts", async () => {
+    checklist = { checklistId: "c1" };
+    fetched = { lines: [] };
+    summaryQuery.mockResolvedValue({ kind: "sections", rowCount: 12 });
+    const { result, rerender } = renderHook(
+      ({ enabled }) => useRowCardCountState(SET_ID, ROWS_B, enabled),
+      { initialProps: { enabled: true } },
+    );
+    await act(async () => {});
+    expect(result.current.counts.get("b1")).toBe(12);
+
+    rerender({ enabled: false });
+    let answer!: (value: unknown) => void;
+    summaryQuery.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    rerender({ enabled: true });
+    expect(result.current.settled).toBe(false);
+    expect(result.current.counts.size).toBe(0);
+
+    await act(async () => {
+      answer({ kind: "sections", rowCount: 20 });
+    });
+    expect(result.current.settled).toBe(true);
+    expect(result.current.counts.get("b1")).toBe(20);
+  });
+
   test("no checklist settles at once, with the fetch status in", () => {
     checklist = null;
     fetched = { lines: [] };
