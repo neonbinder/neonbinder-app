@@ -84,6 +84,7 @@
  * but cannot do across two.
  */
 import type { Id } from "./_generated/dataModel";
+import type { GroupingCountMode } from "./parallelGroupingCounts";
 
 /**
  * NEO-296 — how many entries ONE `applyParallelGroupings` call may carry.
@@ -97,6 +98,13 @@ export type GroupingPlan = {
   promotions: Array<{
     insertId: Id<"selectorOptions">;
     targetInsertId: Id<"selectorOptions">;
+    /**
+     * NEO-854 — set when the dialog suggested this grouping (and the operator
+     * has not moved the row by hand since): the server then re-checks the two
+     * rows' card counts under this mode and SKIPS the promotion if they no
+     * longer qualify. Absent means a hand grouping, which is never checked.
+     */
+    automatic?: GroupingCountMode;
   }>;
   demotions: Array<{ parallelId: Id<"selectorOptions"> }>;
   reparentings: Array<{
