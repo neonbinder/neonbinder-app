@@ -36,7 +36,11 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { teamDefaultOf } from "./lib/selectorTeams";
 import { teamFullName } from "../lib/teams/team-name";
-import { newLeagueCollegeCache, titleSplitOfTeam } from "./lib/teamTitleSplit";
+import {
+  listingTeamSplitValidator,
+  newLeagueCollegeCache,
+  titleSplitOfTeam,
+} from "./lib/teamTitleSplit";
 import type { TitleContext } from "./features/listingInputs";
 import type { ListingTeamSplit } from "./features/generateListing";
 import { normalizePlayerName } from "./players";
@@ -62,11 +66,7 @@ const MAX_ANCESTOR_DEPTH = 16;
 
 // NEO-711 — `college`: the team's league is a college league, so the title
 // keeps its school and gives up its mascot (`lib/teamTitleSplit.ts`).
-const teamSplitValidator = v.object({
-  location: v.string(),
-  name: v.string(),
-  college: v.optional(v.boolean()),
-});
+const teamSplitValidator = listingTeamSplitValidator;
 
 const nameMapValidator = v.array(v.object({ printed: v.string(), name: v.string() }));
 

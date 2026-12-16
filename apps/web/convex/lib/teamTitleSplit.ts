@@ -13,12 +13,33 @@
  * league is not read at all. Every other team costs one `db.get` per DISTINCT
  * league per cache: a page of cards from one college conference reads that
  * league once.
+ *
+ * NEO-852 — a team row's `titleShortNames` rides on its split. A team with a
+ * list but no Location still gets a split, in the blank-location form
+ * (`location: ""`, never absent: an older client bundle calls
+ * `split.location.trim()`), and its league is not read either. A team with no
+ * list is exactly what it was.
  */
 
+import { v } from "convex/values";
 import type { QueryCtx } from "../_generated/server";
 import type { Doc } from "../_generated/dataModel";
 import type { ListingTeamSplit } from "../features/generateListing";
 import { teamSplitOf } from "../../lib/teams/team-name";
+
+/**
+ * The wire shape of one `ListingTeamSplit` (`teamSplits` on the title
+ * context, on the stored-card inputs and on a parallel copy's inputs). One
+ * validator for all three, so a field added to the split cannot be missing
+ * from one of them.
+ */
+export const listingTeamSplitValidator = v.object({
+  location: v.string(),
+  name: v.string(),
+  college: v.optional(v.boolean()),
+  // NEO-852 — the team row's short names for listing titles, in order.
+  titleShortNames: v.optional(v.array(v.string())),
+});
 
 /** Whether a league is college, by league id. Shared across one call's reads. */
 export type LeagueCollegeCache = Map<string, boolean>;
@@ -36,11 +57,20 @@ type ReadCtx = { db: Pick<QueryCtx["db"], "get"> };
  */
 export async function titleSplitOfTeam(
   ctx: ReadCtx,
-  team: Pick<Doc<"teams">, "location" | "name" | "leagueId">,
+  team: Pick<Doc<"teams">, "location" | "name" | "leagueId" | "titleShortNames">,
   cache?: LeagueCollegeCache,
 ): Promise<ListingTeamSplit | undefined> {
-  const split = teamSplitOf(team);
-  if (!split) return undefined;
+  const titleShortNames =
+    team.titleShortNames && team.titleShortNames.length > 0
+      ? [...team.titleShortNames]
+      : undefined;
+  const base = teamSplitOf(team);
+  if (!base) {
+    const name = team.name.trim();
+    if (!titleShortNames || !name) return undefined;
+    return { location: "", name, titleShortNames };
+  }
+  const split: ListingTeamSplit = titleShortNames ? { ...base, titleShortNames } : base;
   const leagueId = team.leagueId;
   if (!leagueId) return split;
   const key = leagueId as string;

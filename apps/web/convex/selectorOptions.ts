@@ -416,7 +416,11 @@ import { cardSubjectName, placeholderCardName } from "../lib/cards/unnamed-card"
 // for every name that leaves this file; `teamRowFields`/`findTeamByFullName`
 // are the ONE place a team row's identity fields are derived and looked up.
 import { teamFullName } from "../lib/teams/team-name";
-import { newLeagueCollegeCache, titleSplitOfTeam } from "./lib/teamTitleSplit";
+import {
+  listingTeamSplitValidator,
+  newLeagueCollegeCache,
+  titleSplitOfTeam,
+} from "./lib/teamTitleSplit";
 import {
   findCollidingTeams,
   resolveCardTeamName,
@@ -8638,11 +8642,7 @@ export const previewListingTitle = query({
       // NEO-606 — the teams' Location / Name splits (see `ListingCardInputs`),
       // so the client re-assesses with the same cuts the server makes.
       // NEO-711 — `college` keeps the school and gives up the mascot.
-      teamSplits: v.optional(
-        v.array(
-          v.object({ location: v.string(), name: v.string(), college: v.optional(v.boolean()) }),
-        ),
-      ),
+      teamSplits: v.optional(v.array(listingTeamSplitValidator)),
       sport: v.optional(v.string()),
       // NEO-773 — the description's non-default attribute lines and the card's
       // Notes (`ListingCardInputs.describedFeatures` / `.notes`). Not in the

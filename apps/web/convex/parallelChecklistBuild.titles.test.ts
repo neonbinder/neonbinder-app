@@ -397,6 +397,97 @@ describe("buildParallelChecklist — a split team gives up its location first (N
   });
 });
 
+describe("buildParallelChecklist — a team's title short names (NEO-852)", () => {
+  // Same length tuning as the NEO-606 test: the title is 70 without a team.
+  const NAME = "Qwertyuiopasdfg";
+  const PREFIX = `2024 Topps Chrome Anime Kanji Orange Wave Refractor ${NAME} #1`;
+
+  async function seedTeamCard(
+    t: T,
+    team: { location?: string; name: string; titleShortNames: string[] },
+    cardExtra: Partial<Doc<"cardChecklist">> = {},
+  ) {
+    const { anime, parallel } = await seed(t, { value: "Kanji Orange Wave Refractor" });
+    const { teamId, player } = await t.run(async (ctx) => {
+      const sport = (await ctx.db
+        .query("selectorOptions")
+        .filter((q) => q.eq(q.field("level"), "sport"))
+        .first())!;
+      const teamId = await ctx.db.insert("teams", {
+        ...team,
+        nameNormalized: normalizePlayerName(`${team.name} ${team.location ?? ""}`),
+        sportId: sport._id,
+        lastUpdated: SENTINEL,
+      });
+      const player = await ctx.db.insert("players", {
+        name: NAME,
+        nameNormalized: normalizePlayerName(NAME),
+        sportId: sport._id,
+        lastUpdated: SENTINEL,
+      });
+      return { teamId, player };
+    });
+    await addCard(t, anime, {
+      cardNumber: "1",
+      cardName: NAME,
+      playerIds: [player],
+      teamOnCardIds: [teamId],
+      ...cardExtra,
+    });
+    return { parallel, teamId };
+  }
+
+  test("a copy is born saying 'NY Mets' when the full name does not fit and the list names it", async () => {
+    const t = convexTest(schema, modules);
+    const { parallel, teamId } = await seedTeamCard(t, {
+      location: "New York",
+      name: "Mets",
+      titleShortNames: ["NY Mets"],
+    });
+
+    const result = await build(t, parallel);
+    expect(result.copied).toBe(1);
+    const [copy] = await cardsOn(t, parallel);
+    expect(copy.teamOnCardIds).toEqual([teamId]);
+    expect(copy.listingTitle).toBe(`${PREFIX} NY Mets`);
+    expect(copy.listingTitle.length).toBeLessThanOrEqual(LISTING_TITLE_MAX);
+    expect(storedTitleFails(copy)).toBe(false);
+  });
+
+  test("a team with no Location and a list is born with the listed name, keeping its team", async () => {
+    const t = convexTest(schema, modules);
+    const { parallel, teamId } = await seedTeamCard(t, {
+      name: "Tohoku Rakuten Golden Eagles",
+      titleShortNames: ["Eagles"],
+    });
+
+    const result = await build(t, parallel);
+    expect(result.copied).toBe(1);
+    const [copy] = await cardsOn(t, parallel);
+    expect(copy.teamOnCardIds).toEqual([teamId]);
+    expect(copy.listingTitle).toBe(`${PREFIX} Eagles`);
+    expect(copy.listingTitle.length).toBeLessThanOrEqual(LISTING_TITLE_MAX);
+    expect(storedTitleFails(copy)).toBe(false);
+  });
+
+  test("a source title built before the list was saved is not carried over as a hand edit", async () => {
+    const t = convexTest(schema, modules);
+    // The title the builder gave this card before the list existed: the
+    // automatic short form, "Mets".
+    const { parallel } = await seedTeamCard(
+      t,
+      { location: "New York", name: "Mets", titleShortNames: ["NY Mets"] },
+      { listingTitle: `${PREFIX} Mets` },
+    );
+
+    const result = await build(t, parallel);
+    expect(result.copied).toBe(1);
+    const [copy] = await cardsOn(t, parallel);
+    expect(copy.listingTitle).toBe(`${PREFIX} NY Mets`);
+    expect(storedTitleFails(copy)).toBe(false);
+  });
+});
+
 describe("buildParallelChecklist — Parallels name themselves (NEO-619)", () => {
   test("a copy is born without the insert's name when the insert's switch is on", async () => {
     const t = convexTest(schema, modules);

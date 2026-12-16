@@ -68,3 +68,12 @@ so any prose under a typed "Notes:" reads as generated: probe
 cost is a non-issue: the 4000-char check runs before any split or match.
 Check whether a new free-text input can contain "\n" (feature values can),
 since a line break inside a value splits a generated line.
+
+**NEO-852 addendum:** the eBay description is HTML-escaped now
+(`descriptionAsHtml`, NEO-773), so "unescaped" above is history; re-check it
+before relying on either. Title-purpose operator text has a house rule: refuse
+`[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]` (`normalizeListingShortName`, `checkOwnTitle`,
+`variantDisplayName`). Team and alias names do not follow it, so a new field
+modelled on the alias normaliser misses it. Probe a list input with a lone
+zero-width space: JS `trim()` keeps it, it counts as the SHORTEST candidate,
+and the title loses the real token while `dropped` stays empty.
