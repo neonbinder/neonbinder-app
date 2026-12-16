@@ -73,6 +73,7 @@ import PlayerMergeDialog, { type PlayerMerged } from "./PlayerMergeDialog";
 import { useTheme } from "@/src/theme/ThemeProvider";
 import { surfaceHex } from "@/src/theme/tokens";
 import type { ThemeMode } from "@/src/theme/theme-mode";
+import type { StintRole } from "@/lib/players/stint-role";
 
 /**
  * NEO-212 — Player Management, the `/admin/teams` twin.
@@ -127,7 +128,8 @@ const PLAYER_CARDS_CAP = 200;
 /** One career stint, in the shape `savePlayerFields` takes. */
 /** NEO-285 — `fromYear` absent is an undated stint (a college, years unknown). */
 /**
- * NEO-676 — `role` is absent on a playing stint and "manager" on a managing one.
+ * NEO-676 — `role` is absent on a playing stint and "manager" on a managing one
+ * (NEO-858: "coach" on a coaching one).
  * The editor round-trips what the row holds, unchanged; NEO-678: "Add stint"
  * sets it when the Manager box is ticked, and NEO-735: editing a stint loads
  * it back into that row, Manager box included.
@@ -136,7 +138,7 @@ type Stint = {
   teamId: Id<"teams">;
   fromYear?: number;
   toYear?: number;
-  role?: "manager";
+  role?: StintRole;
 };
 
 type Status = { text: string; isError: boolean } | null;

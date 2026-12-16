@@ -5226,7 +5226,7 @@ export const seedMyTestMlbSuggestion = mutation({
      * team above is the one he manages (approving writes a manager stint);
      * `draft` = a draft pick (approving writes no stint). Absent = a roster.
      */
-    source: v.optional(v.union(v.literal("manager"), v.literal("draft"))),
+    source: v.optional(v.union(v.literal("manager"), v.literal("coach"), v.literal("draft"))),
   },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {

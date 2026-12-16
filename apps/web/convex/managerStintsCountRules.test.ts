@@ -38,7 +38,7 @@ const modules = (import.meta as unknown as {
 const ADMIN = { subject: "admin_playing_stints_rules", role: "admin" };
 type T = ReturnType<typeof convexTest>;
 type Ctx = Pick<MutationCtx, "db">;
-type Stint = { teamId: Id<"teams">; fromYear?: number; toYear?: number; role?: "manager" };
+type Stint = { teamId: Id<"teams">; fromYear?: number; toYear?: number; role?: "manager" | "coach" };
 
 beforeEach(() => {
   vi.stubGlobal("fetch", (async (url: string | URL) => {
@@ -378,5 +378,34 @@ describe("a manager stint counts like a playing stint", () => {
     expect(hits.map((hit) => hit.stints.map((s) => [s.label, s.fromYear, s.toYear]).sort())).toEqual([
       [["San Diego Padres", 2020, 2026]],
     ]);
+  });
+
+  // NEO-858: a coaching stint is labelled and kept apart exactly as a managing one.
+  test("a player picker's chips leave a coaching stint out too", async () => {
+    const t = fresh();
+    await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      await addPlayer(ctx, w.sport, "Ted Skipper", [
+        { teamId: w.padres, fromYear: 2020, toYear: 2026 },
+        { teamId: w.mets, fromYear: 2024, toYear: 2024, role: "coach" },
+      ]);
+    });
+    const hits = await t.withIdentity(ADMIN).query(api.players.search, { query: "Ted Skipper" });
+    expect(hits.map((hit) => hit.stints.map((s) => [s.label, s.fromYear, s.toYear]).sort())).toEqual([
+      [["San Diego Padres", 2020, 2026]],
+    ]);
+  });
+
+  test("a player query returns a coach stint, with its role, without throwing", async () => {
+    const t = fresh();
+    const { id, w } = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const id = await addPlayer(ctx, w.sport, "Ted Skipper", [
+        { teamId: w.mets, fromYear: 2024, toYear: 2024, role: "coach" },
+      ]);
+      return { id, w };
+    });
+    const row = await t.withIdentity(ADMIN).query(api.players.get, { id });
+    expect(row?.teamYears).toEqual([{ teamId: w.mets, fromYear: 2024, toYear: 2024, role: "coach" }]);
   });
 });

@@ -18,6 +18,7 @@ import {
   nameSearchKey,
 } from "../../lib/entities/name-search";
 import NeonButton from "@/components/modules/NeonButton";
+import type { StintRole } from "../../lib/players/stint-role";
 
 /**
  * NEO-92 follow-up: manual career-team entry for a player row in the
@@ -107,8 +108,8 @@ export type CareerTeamDraft = {
   name: string;
   fromYear: number;
   toYear?: number;
-  /** NEO-678: the Manager box was ticked — a managing stint, not a playing one. */
-  role?: "manager";
+  /** NEO-678: the Manager box was ticked — a managing stint, not a playing one (NEO-858: or the Coach box). */
+  role?: StintRole;
 };
 
 /**

@@ -94,6 +94,7 @@ import {
   normalizeTeamAliasList,
   syncTeamAliases,
 } from "./teams";
+import { stintRoleValidator } from "./lib/stintRole";
 
 // ---------------------------------------------------------------------------
 // Shapes
@@ -170,7 +171,7 @@ const stintViewValidator = v.object({
   team: teamLabelValidator,
   fromYear: v.optional(v.number()),
   toYear: v.optional(v.number()),
-  role: v.optional(v.literal("manager")),
+  role: v.optional(stintRoleValidator),
 });
 
 /** One suggestion as a screen reads it. No MLB id, no external ids. */
@@ -218,7 +219,7 @@ const suggestionViewValidator = v.object({
    * roster's manager (the team above is the one he manages); `draft` = a draft
    * pick (no team). Absent = a roster entry.
    */
-  source: v.optional(v.union(v.literal("manager"), v.literal("draft"))),
+  source: v.optional(v.union(v.literal("manager"), v.literal("coach"), v.literal("draft"))),
   /**
    * NEO-771 (D18), a coach's `playerIdentity`: his first and last played week
    * on `rosterTeam` in `season`. Shown, never stored as a stint.

@@ -89,7 +89,10 @@ async function seedBase(ctx: Ctx) {
     });
   const padres = await team("San Diego", "Padres");
   const mets = await team("New York", "Mets");
-  const player = (name: string, teamYears?: Array<{ teamId: Id<"teams">; fromYear?: number; toYear?: number }>) =>
+  const player = (
+    name: string,
+    teamYears?: Array<{ teamId: Id<"teams">; fromYear?: number; toYear?: number; role?: "manager" | "coach" }>,
+  ) =>
     ctx.db.insert("players", {
       name,
       nameNormalized: normalizeEntityName(name),
@@ -165,6 +168,33 @@ describe("tidyCards.cardContext — reads", () => {
     expect(view!.cameos).toEqual([]);
     expect(view!.teams).toEqual([
       { teamId: padres, name: "San Diego Padres", onCard: true, candidate: false },
+    ]);
+  });
+
+  // NEO-858: the tile labels a coaching stint as it labels a managing one.
+  test("a coach stint and a manager stint reach the tile with their role", async () => {
+    const t = convexTest(schema, modules);
+    const { id, merrill, padres, mets } = await t.run(async (ctx) => {
+      const s = await seedBase(ctx);
+      const coach = await s.player("Pat Coach", [
+        { teamId: s.padres, fromYear: 2026, toYear: 2026, role: "coach" },
+        { teamId: s.mets, fromYear: 2027, toYear: 2027, role: "manager" },
+      ]);
+      const id = await s.card("1", {
+        playerIds: [coach],
+        playerLinks: [{ playerId: coach, nameOnCard: "Pat Coach" }],
+      });
+      return { id, merrill: coach, padres: s.padres, mets: s.mets };
+    });
+    const view = await t.withIdentity(ADMIN).query(api.tidyCards.cardContext, { cardId: id });
+    expect(view!.players).toEqual([
+      expect.objectContaining({
+        playerId: merrill,
+        stints: [
+          { teamId: padres, teamName: "San Diego Padres", fromYear: 2026, toYear: 2026, role: "coach" },
+          { teamId: mets, teamName: "New York Mets", fromYear: 2027, toYear: 2027, role: "manager" },
+        ],
+      }),
     ]);
   });
 

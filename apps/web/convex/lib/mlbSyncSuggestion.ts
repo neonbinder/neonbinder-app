@@ -31,6 +31,7 @@ import {
   playerSourceSlotValidator,
   syncSourceValidator,
 } from "./sourceSlots";
+import type { StintRole } from "../../lib/players/stint-role";
 
 /** The most players one `playerIdentity` row may list as the other candidates. */
 export const MAX_IDENTITY_CANDIDATES = 16;
@@ -112,7 +113,7 @@ const playerIdentity = v.object({
   // NEO-678: where the person came from. Absent = a roster (every row before
   // NEO-678). `manager` = a coach roster's manager (approving writes a manager
   // stint); `draft` = a draft pick (approving writes no stint).
-  source: v.optional(v.union(v.literal("manager"), v.literal("draft"))),
+  source: v.optional(v.union(v.literal("manager"), v.literal("coach"), v.literal("draft"))),
   // NEO-771 (D18): a coach question's first and last PLAYED week in `season`
   // on `rosterTeamId`. Shown, never stored as a stint (stints are seasons).
   weeks: v.optional(v.object({ first: v.number(), last: v.number() })),
@@ -346,7 +347,7 @@ export type CareerStintForSuggestion = {
   teamId: Id<"teams">;
   fromYear?: number;
   toYear?: number;
-  role?: "manager";
+  role?: StintRole;
 };
 
 /** Does the stint cover `season`? Undated covers every season. */

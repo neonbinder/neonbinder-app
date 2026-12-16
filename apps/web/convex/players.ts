@@ -97,6 +97,8 @@ import {
   isSingleToken,
   nameFragmentTokens,
 } from "../lib/players/name-fragment";
+import { stintRoleValidator } from "./lib/stintRole";
+import { roleField, type StintRole } from "../lib/players/stint-role";
 
 /**
  * The dedup key on `players.nameNormalized`.
@@ -122,8 +124,8 @@ export type PlayerTeamYear = {
   teamId: Id<"teams">;
   fromYear?: number;
   toYear?: number;
-  /** NEO-676: absent = a playing stint; "manager" = a managing stint. */
-  role?: "manager";
+  /** NEO-676: absent = a playing stint; "manager" = a managing stint; NEO-858: "coach". */
+  role?: StintRole;
 };
 
 /**
@@ -154,7 +156,7 @@ const playerDocPublicValidator = v.object({
     fromYear: v.optional(v.number()),
     toYear: v.optional(v.number()),
     // NEO-676 — absent on a playing stint; see schema.ts.
-    role: v.optional(v.literal("manager")),
+    role: v.optional(stintRoleValidator),
   }))),
   isHallOfFame: v.optional(v.boolean()),
   // NEO-254 — the other names this player's cards carry. Public because the
@@ -236,7 +238,7 @@ const playerDocValidator = v.object({
     fromYear: v.optional(v.number()),
     toYear: v.optional(v.number()),
     // NEO-676 — absent on a playing stint; see schema.ts.
-    role: v.optional(v.literal("manager")),
+    role: v.optional(stintRoleValidator),
   }))),
   isHallOfFame: v.optional(v.boolean()),
   aliases: v.optional(v.array(v.string())),
@@ -3166,7 +3168,7 @@ export const search = query({
       // the playing career (as NEO-678 had them). The filter makes the copy,
       // so the stored doc stays unsorted.
       const recent = (doc.teamYears ?? [])
-        .filter((s) => s.role !== "manager")
+        .filter((s) => s.role === undefined)
         .sort((a, b) => {
           if (a.fromYear === undefined || b.fromYear === undefined) {
             if (a.fromYear === b.fromYear) return 0;
@@ -3592,10 +3594,10 @@ export const applyEnrichmentInternal = internalMutation({
       const incomingTeams = new Set<string>(args.teamYears.map((s) => s.teamId));
       // NEO-676: a managing stint is never Wikidata's answer about a player's
       // career (`enrichPlayer` produces playing stints only), so a forced
-      // re-enrich keeps every one.
+      // re-enrich keeps every one. NEO-858: a coaching stint is no different.
       const keptUndated = (existing.teamYears ?? []).filter(
         (s) =>
-          s.role === "manager" ||
+          s.role !== undefined ||
           (s.fromYear === undefined && !incomingTeams.has(s.teamId)),
       );
       patch.teamYears = sortTeamYears([...args.teamYears, ...keptUndated]);
@@ -3948,7 +3950,7 @@ export const savePlayerFields = mutation({
           toYear: v.optional(v.number()),
           // NEO-676 — absent on a playing stint. The editor round-trips it
           // unchanged; a save that touches any stint must not drop or refuse it.
-          role: v.optional(v.literal("manager")),
+          role: v.optional(stintRoleValidator),
         }),
       ),
     ),
@@ -4117,7 +4119,7 @@ export const savePlayerFields = mutation({
             throw new ConvexError("A career stint with an end year needs a start year.");
           }
           // NEO-676: a managing stint is a different stint from a playing one.
-          const key = `${stint.teamId}:undated${stint.role === "manager" ? ":manager" : ""}`;
+          const key = `${stint.teamId}:undated${stint.role ? `:${stint.role}` : ""}`;
           if (seen.has(key)) {
             throw new ConvexError(`${team.name} is listed twice without years.`);
           }
@@ -4146,7 +4148,7 @@ export const savePlayerFields = mutation({
         // the same stint is refused. See `sortTeamYears`.
         // NEO-676: the role is part of the identity, so a player-manager can
         // hold a playing stint and a managing stint in the same season.
-        const key = `${stint.teamId}:${stint.fromYear}${stint.role === "manager" ? ":manager" : ""}`;
+        const key = `${stint.teamId}:${stint.fromYear}${stint.role ? `:${stint.role}` : ""}`;
         if (seen.has(key)) {
           throw new ConvexError(
             `${team.name} is listed twice starting in ${stint.fromYear}.`,
@@ -4467,8 +4469,8 @@ type CareerStintAppend = {
   teamId: Id<"teams">;
   fromYear: number;
   toYear?: number;
-  /** NEO-678: absent on a playing stint, "manager" on a managing one. */
-  role?: "manager";
+  /** NEO-678: absent on a playing stint, "manager" on a managing one, NEO-858: "coach". */
+  role?: StintRole;
 };
 
 /** `appendCareerStints`'s body, shared with the public `addStint`. */
@@ -4509,7 +4511,7 @@ export async function appendCareerStintsImpl(
     const current = player.teamYears ?? [];
     // NEO-676/NEO-678: the role is part of the identity, so a managing stint
     // on a team-year is never a duplicate of a playing one, nor the reverse.
-    const roleKey = (role: "manager" | undefined) => (role === "manager" ? "|manager" : "");
+    const roleKey = (role: StintRole | undefined) => (role ? `|${role}` : "");
     const seen = new Set(
       current
         .filter((s) => s.fromYear !== undefined)
@@ -4536,7 +4538,7 @@ export async function appendCareerStintsImpl(
         teamId: stint.teamId,
         fromYear: stint.fromYear,
         ...(stint.toYear !== undefined ? { toYear: stint.toYear } : {}),
-        ...(stint.role === "manager" ? { role: "manager" as const } : {}),
+        ...roleField(stint.role),
       });
       added++;
     }
@@ -4604,10 +4606,11 @@ export const addStint = mutation({
     toYear: v.optional(v.number()),
     /**
      * NEO-678 — "manager" adds a managing stint (the form's Manager box);
-     * absent, a playing stint. The role is part of the stint's identity: a
-     * managing stint on a team-year the player played is added beside it.
+     * NEO-858 — "coach" a coaching one (the Coach box); absent, a playing
+     * stint. The role is part of the stint's identity: a managing or coaching
+     * stint on a team-year the player played is added beside it.
      */
-    role: v.optional(v.literal("manager")),
+    role: v.optional(stintRoleValidator),
     /**
      * @deprecated NEO-656 — ignored. An SPA tab opened before the release still
      * sends it; removed with the next schema tightening.
@@ -4628,7 +4631,7 @@ export const addStint = mutation({
         teamId: args.teamId,
         fromYear: args.fromYear,
         ...(args.toYear !== undefined ? { toYear: args.toYear } : {}),
-        ...(args.role === "manager" ? { role: "manager" as const } : {}),
+        ...roleField(args.role),
       },
     ]);
     return result;
@@ -4767,10 +4770,11 @@ export const createCareerNewPlayers = internalMutation({
       // The stints this call may write: team still there and in this sport,
       // one per (team, fromYear), within the career cap.
       const held = adopted?.teamYears ?? [];
-      // NEO-676: a managing stint is not a duplicate of a playing one.
+      // NEO-676: a managing stint is not a duplicate of a playing one (nor,
+      // NEO-858, a coaching one).
       const seen = new Set(
         held
-          .filter((s) => s.fromYear !== undefined && s.role !== "manager")
+          .filter((s) => s.fromYear !== undefined && s.role === undefined)
           .map((s) => `${s.teamId}|${s.fromYear}`),
       );
       const next = [...held];

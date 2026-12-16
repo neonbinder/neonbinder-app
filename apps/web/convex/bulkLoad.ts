@@ -368,6 +368,8 @@ import { sortTeamYears } from "../lib/players/team-tenure";
 import { MIN_BIRTH_YEAR, maxBirthYear } from "../lib/players/career-years";
 import { nameFragmentTokens } from "../lib/players/name-fragment";
 import { earliestStintSeason, ruledOutAtSeason } from "../lib/players/stint-age";
+import { stintRoleValidator } from "./lib/stintRole";
+import type { StintRole } from "../lib/players/stint-role";
 
 // ---------------------------------------------------------------------------
 // Bounds
@@ -3188,8 +3190,8 @@ type StoredStint = {
   teamId: Id<"teams">;
   fromYear?: number;
   toYear?: number;
-  /** NEO-676 — a manager stint is a different fact from a playing one on the same team. */
-  role?: "manager";
+  /** NEO-676 — a manager stint is a different fact from a playing one on the same team (NEO-858: so is a coach stint). */
+  role?: StintRole;
 };
 
 /**
@@ -3238,8 +3240,8 @@ type StintInput = {
   school?: string;
   fromYear?: number;
   toYear?: number;
-  /** NEO-678 — a manager stint (roster loader only). Absent = a playing stint. */
-  role?: "manager";
+  /** NEO-678 — a manager stint (roster loader only; NEO-858: or a coach stint). Absent = a playing stint. */
+  role?: StintRole;
 };
 
 /** What a load did to stints, summed across the rows of one call. */
@@ -3305,7 +3307,7 @@ function cleanStints(
   school?: string;
   fromYear?: number;
   toYear?: number;
-  role?: "manager";
+  role?: StintRole;
 }> {
   if (raw.length > maxStints) {
     throw new ConvexError(`"${key}" has ${raw.length} stints; the limit is ${maxStints}.`);
@@ -3366,7 +3368,7 @@ async function resolveStintTeamId(
 function gapFillStint(
   career: StoredStint[],
   team: Doc<"teams">,
-  stint: { fromYear?: number; toYear?: number; role?: "manager" },
+  stint: { fromYear?: number; toYear?: number; role?: StintRole },
   via: { school?: string },
   write: boolean,
   tally: StintTally,
@@ -3968,8 +3970,8 @@ const rosterStintValidator = v.object({
   teamId: v.id("teams"),
   fromYear: v.optional(v.number()),
   toYear: v.optional(v.number()),
-  /** NEO-678 — a manager stint. Absent = a playing stint. */
-  role: v.optional(v.literal("manager")),
+  /** NEO-678 — a manager stint, NEO-858 a coach stint. Absent = a playing stint. */
+  role: v.optional(stintRoleValidator),
 });
 
 /** Two shapes, as for teams: "this one" and "none of those" are different answers. */

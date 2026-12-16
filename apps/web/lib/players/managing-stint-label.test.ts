@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_MANAGING_STINT_LABEL, aOrAn, inSentence, managingStintLabel } from "./managing-stint-label";
+import {
+  DEFAULT_MANAGING_STINT_LABEL,
+  aOrAn,
+  inSentence,
+  managingStintLabel,
+  stintRoleLabel,
+} from "./managing-stint-label";
 
 describe("managingStintLabel (NEO-771)", () => {
   it("reads the sport row's label", () => {
@@ -32,5 +38,21 @@ describe("aOrAn (NEO-771)", () => {
     expect(aOrAn("manager")).toBe("a");
     expect(aOrAn("2024 manager")).toBe("a");
     expect(aOrAn("")).toBe("a");
+  });
+});
+
+describe("stintRoleLabel (NEO-858)", () => {
+  const football = { sportConfig: { managingStintLabel: "Head coach" } };
+
+  it("reads the sport's managing label for a manager and Coach for a coach, in every sport", () => {
+    expect(stintRoleLabel("manager", football)).toBe("Head coach");
+    expect(stintRoleLabel("manager", {})).toBe("Manager");
+    expect(stintRoleLabel("coach", football)).toBe("Coach");
+    expect(stintRoleLabel("coach", {})).toBe("Coach");
+    expect(stintRoleLabel("coach", undefined)).toBe("Coach");
+  });
+
+  it("has no label for a playing stint", () => {
+    expect(stintRoleLabel(undefined, football)).toBeUndefined();
   });
 });

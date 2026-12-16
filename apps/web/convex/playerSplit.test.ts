@@ -31,7 +31,7 @@ const B = "9101002";
 const C = "9101003";
 const D = "9101004";
 
-async function world(opts: { nfl?: boolean; twinFirst?: boolean; facts?: boolean } = {}) {
+async function world(opts: { nfl?: boolean; twinFirst?: boolean; facts?: boolean; coach?: boolean } = {}) {
   const t = convexTest(schema, modules);
   const w = await t.run(async (ctx) => {
     const base = await seedTidyWorld(ctx, { sportValue: "Football" });
@@ -57,6 +57,8 @@ async function world(opts: { nfl?: boolean; twinFirst?: boolean; facts?: boolean
           { teamId: plinth, fromYear: 2021, toYear: 2023 },
           { teamId: mesa, fromYear: 2024, toYear: 2025 },
           { teamId: mesa, fromYear: 2026, toYear: 2026, role: "manager" as const },
+          // NEO-858: a coach stint rides with the manager stint on the original.
+          ...(opts.coach ? [{ teamId: atl, fromYear: 2027, toYear: 2027, role: "coach" as const }] : []),
         ];
     const player = await addPlayer(ctx, base, "Alder Vance", stints, {
       aliases: ["A. Vance", "Vance Jr"],
@@ -204,6 +206,29 @@ describe("splitPlayer: two people at one school", () => {
     expect(out.original?.before.cfbdAthleteIds).toEqual([A, B, C, D]);
     expect(out.original?.after?.cfbdAthleteIds).toEqual([A, C, D]);
     expect(out.people[0]).toMatchObject({ name: "Alder Vance", cfbdAthleteIds: [B], aliases: ["Vance Jr"] });
+  });
+
+  test("a coach stint stays on the original through a split (NEO-858)", async () => {
+    const w = await world({ coach: true });
+    const coach = { teamId: w.atl, fromYear: 2027, toYear: 2027, role: "coach" as const };
+    const base = plan(w);
+    const withCoach = {
+      expect: { ...base.expect, teamYears: [...base.expect.teamYears, coach] },
+      keep: { ...base.keep, teamYears: [...base.keep.teamYears, coach] },
+    };
+    const out = await run(w, withCoach);
+    expect(out.status).toBe("applied");
+    expect(((await get(w, w.player)) as Doc<"players">).teamYears).toContainEqual(coach);
+
+    // A plan that moves it off the original is refused, as for a manager stint.
+    const w2 = await world({ coach: true });
+    const base2 = plan(w2);
+    const refused = await run(w2, {
+      expect: { ...base2.expect, teamYears: [...base2.expect.teamYears, { ...coach, teamId: w2.atl }] },
+      keep: base2.keep,
+    });
+    expect(refused.status).toBe("refused");
+    expect(refused.reasons.join(" | ")).toMatch(/manager stints must stay/);
   });
 
   test("the original is renamed through the rename path when the plan renames him", async () => {

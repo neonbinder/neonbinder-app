@@ -28,6 +28,7 @@
  */
 
 import { isDatedTeamYear, sortTeamYears } from "./team-tenure";
+import type { StintRole } from "./stint-role";
 
 /**
  * How many teams a line names before it stops counting.
@@ -99,7 +100,7 @@ export function rankCareerTeams<TId extends string>(
         teamId: TId;
         fromYear?: number;
         toYear?: number;
-        role?: "manager";
+        role?: StintRole;
       }>
     | undefined,
   currentYear: number,

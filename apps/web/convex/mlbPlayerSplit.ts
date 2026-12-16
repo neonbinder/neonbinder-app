@@ -26,12 +26,13 @@ import { assertBirthDate } from "./lib/birthDate";
 import { isMlbamId } from "./lib/mlbamId";
 import { normalizePlayerAliasList, syncPlayerAliases } from "./players";
 import { sortTeamYears } from "../lib/players/team-tenure";
+import { stintRoleValidator } from "./lib/stintRole";
 
 const stintValidator = v.object({
   teamId: v.id("teams"),
   fromYear: v.optional(v.number()),
   toYear: v.optional(v.number()),
-  role: v.optional(v.literal("manager")),
+  role: v.optional(stintRoleValidator),
 });
 
 const projectionValidator = v.object({

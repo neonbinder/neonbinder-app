@@ -19,12 +19,13 @@
  * original exactly as it is.
  */
 import { normalizePlayerAliasList, normalizePlayerName } from "../players";
+import type { StintRole } from "../../lib/players/stint-role";
 
 export type SplitStint = {
   teamId: string;
   fromYear?: number;
   toYear?: number;
-  role?: "manager";
+  role?: StintRole;
 };
 
 export type SplitPlanInput = {
@@ -75,7 +76,7 @@ const stintKey = (s: SplitStint): string =>
 
 /** The identity `savePlayerFields` refuses a repeat of: team, start year (or undated), role. */
 const stintIdentity = (s: SplitStint): string =>
-  `${s.teamId}:${s.fromYear ?? "undated"}${s.role === "manager" ? ":manager" : ""}`;
+  `${s.teamId}:${s.fromYear ?? "undated"}${s.role ? `:${s.role}` : ""}`;
 
 const sortedUnique = (xs: readonly string[]): string[] => [...new Set(xs)].sort();
 
@@ -289,7 +290,8 @@ export function planPlayerSplit(input: SplitPlanInput): string[] {
   reasons.push(...stintListReasons("The original", keep.teamYears, limits));
   people.forEach((p, i) => reasons.push(...stintListReasons(`Person ${i + 1}`, p.teamYears, limits)));
 
-  const managers = (list: readonly SplitStint[]) => list.filter((s) => s.role === "manager");
+  // NEO-858: a coach stint stays with the original exactly as a manager stint does.
+  const managers = (list: readonly SplitStint[]) => list.filter((s) => s.role !== undefined);
   if (!sameStints(managers(current.teamYears), managers(keep.teamYears))) {
     reasons.push("The manager stints must stay on the original exactly as they are.");
   }

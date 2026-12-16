@@ -102,6 +102,8 @@ import { teamFullName } from "../lib/teams/team-name";
 import { playerBelongsToSport, sameNamePlayers } from "./players";
 import { baseballSportId, MLB_SYNC_SPORT } from "./lib/mlbSync/sportRow";
 import type { SyncSource } from "./lib/sourceSlots";
+import { stintRoleValidator } from "./lib/stintRole";
+import type { StintRole } from "../lib/players/stint-role";
 
 /** How long a run holds the lease; each step renews it. */
 export const MLB_SYNC_LEASE_MS = 2 * 60 * 60 * 1000;
@@ -784,7 +786,7 @@ async function identityFacts(
 }
 
 /** Which feed a person came from: it decides what his stint is (and whether he gets one). */
-type IdentifyKind = "roster" | "manager" | "draft";
+type IdentifyKind = "roster" | "manager" | "coach" | "draft";
 
 type CoreRow = {
   personId: number;
@@ -810,7 +812,7 @@ type CorePlan = {
       teamId: Id<"teams">;
       fromYear: number;
       toYear: number;
-      role?: "manager";
+      role?: StintRole;
     }>;
   };
   holder: Doc<"players"> | null;
@@ -1107,7 +1109,7 @@ export const applyRoster = internalMutation({
      * with `role: "manager"`). There are no releases and no rehab filter for it.
      * Absent = the playing roster, exactly as before.
      */
-    role: v.optional(v.literal("manager")),
+    role: v.optional(stintRoleValidator),
     /**
      * A plan only: people an earlier plan chunk already counted as created.
      * Nothing persists between plan chunks, so without this a man on two

@@ -103,7 +103,7 @@ async function seedPlayer(
   name: string,
   extra: {
     birthYear?: number;
-    teamYears?: Array<{ teamId: Id<"teams">; fromYear?: number; toYear?: number }>;
+    teamYears?: Array<{ teamId: Id<"teams">; fromYear?: number; toYear?: number; role?: "manager" | "coach" }>;
   } = {},
 ) {
   return t.run(async (ctx) =>
@@ -674,5 +674,70 @@ describe("a forced Wikidata re-enrich keeps the college load's undated stints", 
       { teamId: f.steelers, fromYear: 2010, toYear: 2012 },
       { teamId: f.wvu },
     ]);
+  });
+});
+
+describe("a coach stint (NEO-858) is a stint of its own", () => {
+  test("a forced re-enrich keeps every coach stint, as it keeps a manager stint", async () => {
+    const t = convexTest(schema, modules);
+    const f = await footballFixture(t);
+    const p = await seedPlayer(t, f.sportId, "Pat White", {
+      teamYears: [
+        { teamId: f.steelers, fromYear: 2001, toYear: 2002 },
+        { teamId: f.steelers, fromYear: 2026, toYear: 2026, role: "coach" },
+        { teamId: f.wvu, fromYear: 2027, toYear: 2027, role: "manager" },
+      ],
+    });
+    await t.mutation(internal.players.applyEnrichmentInternal, {
+      id: p,
+      teamYears: [{ teamId: f.steelers, fromYear: 2010, toYear: 2012 }],
+    });
+    expect(await careerOf(t, p)).toEqual([
+      { teamId: f.steelers, fromYear: 2010, toYear: 2012 },
+      { teamId: f.steelers, fromYear: 2026, toYear: 2026, role: "coach" },
+      { teamId: f.wvu, fromYear: 2027, toYear: 2027, role: "manager" },
+    ]);
+  });
+
+  test("savePlayerFields keeps the role and allows a playing and a coach stint on one team and year", async () => {
+    const t = convexTest(schema, modules);
+    const f = await footballFixture(t);
+    const p = await seedPlayer(t, f.sportId, "Pat White");
+    const career = [
+      { teamId: f.steelers, fromYear: 2026, toYear: 2026 },
+      { teamId: f.steelers, fromYear: 2026, toYear: 2026, role: "coach" as const },
+      { teamId: f.wvu, role: "coach" as const },
+    ];
+    await t.withIdentity(ADMIN_IDENTITY).mutation(api.players.savePlayerFields, { id: p, teamYears: career });
+    const stored = await careerOf(t, p);
+    expect(stored).toHaveLength(3);
+    expect(stored.filter((s) => s.role === "coach").map((s) => s.teamId).sort()).toEqual([f.steelers, f.wvu].sort());
+    expect(stored.filter((s) => s.role === undefined)).toEqual([career[0]]);
+  });
+
+  test("savePlayerFields still refuses a repeated coach stint, dated or undated", async () => {
+    const t = convexTest(schema, modules);
+    const f = await footballFixture(t);
+    const p = await seedPlayer(t, f.sportId, "Pat White");
+    const save = (teamYears: Array<{ teamId: Id<"teams">; fromYear?: number; role?: "coach" | "manager" }>) =>
+      t.withIdentity(ADMIN_IDENTITY).mutation(api.players.savePlayerFields, { id: p, teamYears });
+    await expect(
+      save([
+        { teamId: f.steelers, fromYear: 2026, role: "coach" },
+        { teamId: f.steelers, fromYear: 2026, role: "coach" },
+      ]),
+    ).rejects.toThrow(/listed twice starting in 2026/);
+    await expect(
+      save([
+        { teamId: f.wvu, role: "coach" },
+        { teamId: f.wvu, role: "coach" },
+      ]),
+    ).rejects.toThrow(/listed twice without years/);
+    // A coach and a manager on one team-year are two stints.
+    await save([
+      { teamId: f.steelers, fromYear: 2026, role: "coach" },
+      { teamId: f.steelers, fromYear: 2026, role: "manager" },
+    ]);
+    expect(await careerOf(t, p)).toHaveLength(2);
   });
 });
