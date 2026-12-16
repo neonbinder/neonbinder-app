@@ -201,7 +201,8 @@ test(
     const pairMiddle = box.y + box.height / 2;
     const besidePair =
       Math.abs(pairMiddle - (button.y + button.height / 2)) < button.height / 2 && coach.x + coach.width <= button.x;
-    const underPair = button.y >= box.y + box.height;
+    const pairBottom = box.y + box.height;
+    const underPair = button.y >= pairBottom && button.y - pairBottom < button.height;
     expect(besidePair || underPair, "Add stint is after the Coach box on its line, or on the line under the pair").toBe(true);
     for (const [what, b] of [["to year", to], ["Coach box", coach], ["Add stint", button]] as const) {
       expect(b.x + b.width, `${what} is inside the ${viewportWidth}px viewport`).toBeLessThanOrEqual(viewportWidth);
