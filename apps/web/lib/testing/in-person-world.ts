@@ -95,7 +95,7 @@ export async function seedInPersonWorld(t: T) {
     } as never);
     return { sport, set, variant, cardA, cardB, cardC };
   });
-  // A syncing seller's box adds need a price (`listingGate`): a common price on the variant.
+  // Box adds need the variant's common price (`listingGate`, NEO-844).
   await t.run((ctx) =>
     ctx.db.insert("variantCommonPrices", { ownerId: SELLER, variantId: ids.variant, priceCents: 300, lastUpdated: 0 }),
   );

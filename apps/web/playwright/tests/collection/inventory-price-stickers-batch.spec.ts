@@ -228,7 +228,7 @@ test(
       await closePanel(drawerOf(cards.cove.n));
     }
 
-    // --- The checklist's batch, on the box's own copies ------------------------------------------
+    // --- The checklist's batch, on the copies in stock -----------------------------------------
     const inStock = checklist.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: "In stock", exact: true });
     await inStock.click();
     await expect(inStock).toBeChecked();

@@ -288,8 +288,8 @@ export default function PrivacyPage() {
                 carries it. Anyone who scans it sees the card&apos;s set, number, players and variant, a
                 small photo of it if you have one, its current price in whole dollars and how many you
                 have, even when your for-sale cards are private. The link works while you hold the card
-                in one of your boxes with a price on it. Once you sell out, move the last copy to a
-                binder or take its price away, a scan just says &ldquo;No longer for sale&rdquo;. For
+                in one of your boxes with a price on it. Once you sell out or move the last copy to a
+                binder, a scan just says &ldquo;No longer for sale&rdquo;. For
                 each sticker we keep only which card it is for (a graded card&apos;s grader and
                 certificate number too), plus the caption you set for it and your minimum price for
                 printing a batch. The price and the count are read fresh on every scan.
