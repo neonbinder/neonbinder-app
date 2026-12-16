@@ -71,11 +71,14 @@
 //     trim 1, the refill above). Card E's team has the same
 //     length and no location: it can only go whole (step 19), and the "Left out
 //     to fit" list names it in full, one pill.
-//   * NEO-852, short names (the same step 13): card E's team is then given two
-//     short names in Team Management, in an order the panel keeps over a
+//   * NEO-852, short names (the same step 13): card E's team is then given
+//     three short names in Team Management, in an order the panel keeps over a
 //     reload. Saving them leaves card E's stored title as it was; the Listing
-//     title tile's own Regenerate tries them in that order, the first is too
-//     long, so the title names the team by the second and leaves nothing out.
+//     title tile's own Regenerate tries them in that order: the first is too
+//     long, the second and the shorter third both fit, so the title names the
+//     team by the second (the first that fits, not the shortest) and leaves
+//     nothing out. On the way there a name over 80 characters is refused under
+//     the box, which alone is marked invalid.
 //   * NEO-711, college: card K's team is card D's shape, filed in the
 //     catalogue's NCAA league (level College, read only). At the same step 13 a
 //     college team keeps its Location (the school) and drops its Name (the
@@ -127,8 +130,14 @@
 //     fails. Card E's title is read before Regenerate (the old value, the team
 //     still its one pill: a save that retitles fails) and after it, on the tile
 //     and again in the drawer (the second short name: a list the generator
-//     never got keeps the old value, and one that takes the first name
-//     whatever its length is over 80).
+//     never got keeps the old value, one that takes the first name whatever
+//     its length is over 80, and one that takes the shortest name that fits
+//     reads "Wharf Crew").
+//   * NEO-852, the refusal: its whole sentence is matched, in an alert and as
+//     the box's own description, with Location and Name read as not invalid. A
+//     refusal shown as a panel-wide save error marks those two and fails; one
+//     that outlives the next edit of the box fails on the alert's absence,
+//     which is paired with the save that follows it.
 //   * Card F's value opens with the description, not the box (a box applied to a
 //     title that left nothing out fails there), and card G's opens with the box
 //     and holds the number (a box held back from a title with pills fails).
@@ -218,11 +227,13 @@
 //   card E       the same, with ONE 31-character team name and no location:
 //                the type name, the sport, then the team whole (58); the
 //                refill puts the sport and the type name back: 74.
-//   card E, with its team's short names "Wharfside Rowing Company" (24) and
-//                "Wharf Crew" (10), NEO-852: the type name, the sport, then
-//                the team cut to the shorter name: 69. The refill: the sport
-//                (78) yes, the type name (85) no; the team whole (99) no, the
-//                first short name (92) no, the second stays: 78, "#" kept.
+//   card E, with its team's short names "Wharfside Rowing Company" (24),
+//                "Wharf Rowers" (12) and "Wharf Crew" (10), NEO-852: the type
+//                name, the sport, then the team cut to the shortest name: 69.
+//                The refill: the sport (78) yes, the type name (85) no; then
+//                the team whole (99) no, the first short name (92) no, the
+//                second (80) yes, "#" kept. The third would fit too (78): the
+//                order decides, not the length.
 //   card K       card D's shape, its team a college one: the same cuts and
 //                refill, the mascot dropped instead of the location: 80.
 //   card F       card Q's shape (a 9-character number), added once the row's
@@ -271,11 +282,16 @@ const NUM_E = "E1";
 const NUM_K = "K1";
 /**
  * NEO-852: the short names card E's team is given, in the operator's order. The
- * first never fits card E's title; the second does. They belong to that
+ * first never fits card E's title; the second and the third both do, and the
+ * second is the longer, so only the order can pick it. They belong to that
  * attempt's own team row, so they need no token.
  */
 const SHORT_NAME_LONG = "Wharfside Rowing Company"; // 24 characters
-const SHORT_NAME_FITS = "Wharf Crew"; // 10 characters
+const SHORT_NAME_FITS = "Wharf Rowers"; // 12 characters
+const SHORT_NAME_SHORTEST = "Wharf Crew"; // 10 characters
+const SHORT_NAMES = [SHORT_NAME_LONG, SHORT_NAME_FITS, SHORT_NAME_SHORTEST];
+/** NEO-852: one character over the 80 a short name may have, so never stored. */
+const SHORT_NAME_TOO_LONG = "Wharf".padEnd(81, "x");
 /** The reference catalogue's Baseball college league (level College), read only. */
 const COLLEGE_LEAGUE = "NCAA";
 const NUM_F = "F9-123456"; // card Q's shape, 9 characters
@@ -383,9 +399,12 @@ test(
     // NEO-713: the refill brings "Insert" back for the number's "#".
     const titleD = `${head} ${NUM_D} ${teamD.name}`;
     const titleE = `${head} #${NUM_E} Baseball`;
-    // NEO-852: the same card once its team has its two short names.
-    const titleEShort = `${description} ${PLAYER} #${NUM_E} ${SHORT_NAME_FITS} Baseball`;
-    expect([SHORT_NAME_LONG.length, SHORT_NAME_FITS.length, titleEShort.length]).toEqual([24, 10, 78]);
+    // NEO-852: the same card once its team has its three short names: 92 with
+    // the first, 80 with the second, 78 with the third.
+    const titleEWith = (shortName: string) => `${description} ${PLAYER} #${NUM_E} ${shortName} Baseball`;
+    const titleEShort = titleEWith(SHORT_NAME_FITS);
+    expect(SHORT_NAMES.map((shortName) => shortName.length)).toEqual([24, 12, 10]);
+    expect(SHORT_NAMES.map((shortName) => titleEWith(shortName).length)).toEqual([92, 80, 78]);
     // NEO-711: card K's team is card D's shape, in a college league.
     const teamK: NewTeam = {
       location: `Sc${env.ATTEMPT_TOKEN}`.padEnd(15, "x"),
@@ -584,7 +603,8 @@ test(
     await expect(cardTitle).toBeHidden();
 
     // ── STEP 3c (NEO-852): card E's team gets short names, tried in the operator's order ──
-    // The team is given two in Team Management, the one that cannot fit first.
+    // The team is given three in Team Management: one that cannot fit, then two
+    // that can, the longer of them first.
     const tileTitle = tidyTile(page, "Listing title");
     await expect(cardAttentionMark(page, NUM_E, cutShort)).toBeVisible();
     await page.goto("/admin/teams");
@@ -596,13 +616,34 @@ test(
     // holds it as text, which getByLabel's exact match counts as label text.
     const shortNamesBox = page.getByRole("textbox", { name: "Short names for titles", exact: true });
     const shortNames = page.getByRole("list", { name: "Current short names", exact: true });
+    const numberedShortNames = SHORT_NAMES.map((shortName, index) => `${index + 1}. ${shortName}`);
     await expect(shortNamesBox).toHaveValue("");
     await expect(shortNames).toHaveCount(0);
-    await shortNamesBox.fill(`${SHORT_NAME_LONG}, ${SHORT_NAME_FITS}`);
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    // A name over the limit is refused under its own box, and only that box is
+    // marked: Location and Name are fine.
+    const saveTeam = page.getByRole("button", { name: "Save", exact: true });
+    const tooLong = "A short name is 81 characters; the limit is 80.";
+    const tooLongAlert = page.getByRole("alert").filter({ hasText: new RegExp(`^${escapeRe(tooLong)}$`) });
+    expect(SHORT_NAME_TOO_LONG).toHaveLength(81);
+    await shortNamesBox.fill(SHORT_NAME_TOO_LONG);
+    await saveTeam.click();
+    await expect(tooLongAlert).toBeVisible();
+    await expect(shortNamesBox).toHaveAttribute("aria-invalid", "true");
+    await expect(shortNamesBox).toHaveAccessibleDescription(tooLong);
+    for (const name of ["Location", "Name"]) {
+      const field = page.getByRole("textbox", { name, exact: true });
+      await expect(field).toBeVisible();
+      await expect(field).not.toHaveAttribute("aria-invalid", "true");
+    }
+    await expectAccessible(page, { label: "Team Management, a short name refused for its length" });
+    // Typing the real list in the same box clears the refusal, and it saves.
+    await shortNamesBox.fill(SHORT_NAMES.join(", "));
+    await expect(tooLongAlert).toHaveCount(0);
+    await expect(shortNamesBox).not.toHaveAttribute("aria-invalid", "true");
+    await saveTeam.click();
     await expect(page.getByText(`Saved ${teamE.name}.`, { exact: true })).toBeVisible();
-    // Each chip leads with its visible ordinal, in order.
-    await expect(shortNames.getByRole("listitem")).toHaveText([`1. ${SHORT_NAME_LONG}`, `2. ${SHORT_NAME_FITS}`]);
+    // Each chip leads with its visible ordinal (aria-hidden), in order.
+    await expect(shortNames.getByRole("listitem")).toHaveText(numberedShortNames);
     // Checked while the list is filtered to this one team (GUIDE, axe cost).
     await expectAccessible(page, { label: "Team Management, a team with short names for titles" });
     // The order is the stored one: the address names the team, so a reload
@@ -611,9 +652,9 @@ test(
     await page.reload();
     // A reload is a cold app load that waits on the Clerk session: the launch gate (R4).
     await expect(page.getByRole("heading", { name: teamE.name })).toBeVisible({ timeout: LAUNCH_GATE });
-    await expect(shortNamesBox).toHaveValue(`${SHORT_NAME_LONG}, ${SHORT_NAME_FITS}`);
-    // Each chip leads with its visible ordinal, in order.
-    await expect(shortNames.getByRole("listitem")).toHaveText([`1. ${SHORT_NAME_LONG}`, `2. ${SHORT_NAME_FITS}`]);
+    await expect(shortNamesBox).toHaveValue(SHORT_NAMES.join(", "));
+    // Each chip leads with its visible ordinal (aria-hidden), in order.
+    await expect(shortNames.getByRole("listitem")).toHaveText(numberedShortNames);
     // Back on the checklist: the save rewrote no title. Card E still reads as it
     // was stored, its team the one thing left out.
     await page.goBack();
@@ -625,8 +666,9 @@ test(
     await expect(cardTitle).toBeHidden();
     // The Tidy Up walk shows the same title on card E, worth a check, until its
     // Listing title tile's own Regenerate: the first short name does not fit,
-    // the second does, and nothing is left out. The cards before it are skipped
-    // (a skip writes nothing).
+    // the second does (80) and is taken although the third is shorter, and
+    // nothing is left out. The cards before it are skipped (a skip writes
+    // nothing).
     await openTidyWalk(page, { title: tidyUpName({ year: "2024", set, variant: row }) });
     await skipUntil(page, tidyWalk(page).getByRole("img", { name: new RegExp(`^Card #${NUM_E}, `) }));
     await expect(tileTitle.getByText(titleE, { exact: true })).toBeVisible();

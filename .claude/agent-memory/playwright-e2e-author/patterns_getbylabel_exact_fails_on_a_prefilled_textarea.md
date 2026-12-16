@@ -26,3 +26,11 @@ then reload on `?team=` and read the box and the "Current short names" list.
 `page.goBack()` once returns to the set builder (the screen only replaces its
 address). Reach the card in the walk with `skipUntil` on its face
 (`img "Card #E1, …"`).
+
+NEO-852 "first that fits, not shortest": give three names (too long, fits,
+shorter and fits) and assert the middle one. Plant it in `planCuts` (step 13,
+`...listed.map(`), sorted by length. The same-looking map in `latentCuts` runs
+only when the title already says the team, so a plant there stays green and
+says nothing about the spec. The refusal is a `role="alert"` that is also the
+box's accessible description; plant it by also setting the panel's `saveError`
+(Location goes invalid).
