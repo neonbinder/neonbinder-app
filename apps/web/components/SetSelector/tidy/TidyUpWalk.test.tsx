@@ -1535,6 +1535,9 @@ describe("a stored title over 80 with a valid title in the box lets Save & next 
 
     it("by Save title", async () => {
       await failFirstSave();
+      // The tile answers only when no control holds the focus, and the walk's own focus frame lands
+      // before or after this by chance: say where focus is, as a Safari click leaves it (on nothing).
+      act(() => (document.activeElement as HTMLElement | null)?.blur());
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Save title" }));
       });
@@ -1546,6 +1549,7 @@ describe("a stored title over 80 with a valid title in the box lets Save & next 
 
     it("by Enter in the box", async () => {
       await failFirstSave();
+      act(() => (document.activeElement as HTMLElement | null)?.blur());
       await act(async () => {
         fireEvent.keyDown(field(), { key: "Enter" });
       });

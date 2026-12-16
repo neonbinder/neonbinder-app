@@ -48,12 +48,14 @@ const FITS_NOW = "Fits now. Enter saves it.";
 /**
  * One frame after a save closed the part the operator was in: if focus fell to
  * the page (the focused field or button unmounted), the save was an ANSWER and
- * `answered` moves focus on; if it is on a live control, leave it there.
+ * `answered` moves focus on; if it is on a live control, leave it there. The
+ * `pressed` Save caption turns into Edit caption with the focus still on it: that
+ * focus went with the save too.
  */
-function answeredIfLost(answered: () => void) {
+function answeredIfLost(answered: () => void, pressed: HTMLElement | null) {
   requestAnimationFrame(() => {
     const active = document.activeElement;
-    if (active && active !== document.body && active.isConnected) return;
+    if (active && active !== document.body && active.isConnected && active !== pressed) return;
     answered();
   });
 }
@@ -148,7 +150,7 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
   useInlinePart(editing && openedByOperator, closeEditor, fieldRef);
 
   const saveCaption = useCallback(
-    async (next: string) => {
+    async (next: string, pressed: HTMLElement | null = null) => {
       const checked = normalizeStickerCaption(oneLine(next));
       if (!checked.ok) {
         // A blank caption says so (an over-long one already says it, live, beside the field).
@@ -166,7 +168,7 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
         setFitsNow(false);
         setTypedOwn(false);
         // The field and its Save button are gone; the walk moves focus on.
-        answeredIfLost(answered);
+        answeredIfLost(answered, pressed);
         return true;
       } catch (e) {
         setOwnSave(null);
@@ -260,8 +262,8 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
             size="1"
             type="button"
             aria-disabled={cannotSave || undefined}
-            onClick={() => {
-              if (!cannotSave) void saveCaption(text);
+            onClick={(e) => {
+              if (!cannotSave) void saveCaption(text, e.currentTarget);
             }}
           >
             {busy ? "Saving…" : "Save caption"}

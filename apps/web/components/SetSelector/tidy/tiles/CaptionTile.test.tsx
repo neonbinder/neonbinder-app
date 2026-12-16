@@ -136,6 +136,18 @@ describe("CaptionTile editing", () => {
     await waitFor(() => expect(mockUpdateCard).toHaveBeenCalledWith({ id: "c1", stickerCaption: "Griffey" }));
   });
 
+  it("a pressed Save caption answers the walk, though its focus is on the Edit caption it became", async () => {
+    const onAnswered = vi.fn();
+    renderTile(cardOf("#38 Griffey"), none, undefined, onAnswered);
+    fireEvent.click(screen.getByRole("button", { name: "Edit caption" }));
+    await waitFor(() => expect(document.activeElement).toBe(field()));
+    type("Griffey");
+    const save = screen.getByRole("button", { name: "Save caption" });
+    act(() => save.focus());
+    fireEvent.click(save);
+    await waitFor(() => expect(onAnswered).toHaveBeenCalledTimes(1));
+  });
+
   it("Escape closes the field without saving", () => {
     renderTile(cardOf("#38 Griffey"));
     fireEvent.click(screen.getByRole("button", { name: "Edit caption" }));
