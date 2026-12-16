@@ -631,6 +631,114 @@ describe("TeamManagement — team aliases (NEO-284)", () => {
   });
 
   /**
+   * NEO-852 — the ordered short names for listing titles. Order is the point:
+   * the title tries them in the order typed.
+   */
+  describe("short names for titles (NEO-852)", () => {
+    const shortBox = () =>
+      screen.getByLabelText("Short names for titles") as HTMLTextAreaElement;
+    const shortChips = () =>
+      Array.from(
+        screen.getByRole("list", { name: "Current short names" }).children,
+      ).map((li) => li.textContent);
+    const savedWith = () => mockSaveTeamFields.mock.calls[0][0];
+    const save = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(mockSaveTeamFields).toHaveBeenCalled());
+    };
+    const withList = (list?: string[]) => {
+      currentTeams = [
+        { ...TEAMS[0], ...(list ? { titleShortNames: list } : {}) },
+        ...TEAMS.slice(1),
+      ];
+      renderAt("/admin/teams?team=t-yankees");
+    };
+
+    it("renders the stored order, in the box and as an ordered list", () => {
+      withList(["Nippon-Ham Fighters", "Fighters"]);
+
+      expect(shortBox().value).toBe("Nippon-Ham Fighters, Fighters");
+      expect(shortBox().getAttribute("placeholder")).toBe(
+        "Nippon-Ham Fighters, Fighters",
+      );
+      expect(
+        screen.getByRole("list", { name: "Current short names" }).tagName,
+      ).toBe("OL");
+      expect(shortChips()).toEqual(["Nippon-Ham Fighters", "Fighters"]);
+    });
+
+    it("renders no chip list while there are no short names", () => {
+      withList();
+
+      expect(shortBox().value).toBe("");
+      expect(
+        screen.queryByRole("list", { name: "Current short names" }),
+      ).toBeNull();
+    });
+
+    it("saves a new list in the typed order", async () => {
+      withList();
+
+      fireEvent.change(shortBox(), {
+        target: { value: "Rakuten Eagles, Eagles" },
+      });
+      expect(shortChips()).toEqual(["Rakuten Eagles", "Eagles"]);
+      await save();
+
+      expect(savedWith()).toMatchObject({
+        id: "t-yankees",
+        titleShortNames: ["Rakuten Eagles", "Eagles"],
+      });
+    });
+
+    it("sends a reorder on its own", async () => {
+      withList(["Nippon-Ham Fighters", "Fighters"]);
+
+      fireEvent.change(shortBox(), {
+        target: { value: "Fighters, Nippon-Ham Fighters" },
+      });
+      expect(shortChips()).toEqual(["Fighters", "Nippon-Ham Fighters"]);
+      await save();
+
+      expect(savedWith().titleShortNames).toEqual([
+        "Fighters",
+        "Nippon-Ham Fighters",
+      ]);
+    });
+
+    it("sends [] when the box is cleared", async () => {
+      withList(["Nippon-Ham Fighters", "Fighters"]);
+
+      fireEvent.change(shortBox(), { target: { value: "" } });
+      await save();
+
+      expect(savedWith().titleShortNames).toEqual([]);
+    });
+
+    it("does not send the list when it is unchanged", async () => {
+      withList(["Nippon-Ham Fighters", "Fighters"]);
+
+      fireEvent.change(screen.getByLabelText("Name"), {
+        target: { value: "Yankees" },
+      });
+      await save();
+
+      expect(savedWith()).not.toHaveProperty("titleShortNames");
+    });
+
+    it("does not send the list when an empty team's box is left empty", async () => {
+      withList();
+
+      fireEvent.change(screen.getByLabelText("Name"), {
+        target: { value: "Yankees" },
+      });
+      await save();
+
+      expect(savedWith()).not.toHaveProperty("titleShortNames");
+    });
+  });
+
+  /**
    * The "also answers to" note. Two nodes, deliberately (a11y audit, mirroring
    * League Management's counter): the VISIBLE sentence follows the query
    * synchronously, and the ANNOUNCED copy is an always-mounted `role="status"`
