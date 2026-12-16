@@ -58,13 +58,23 @@ export async function emptyListAndPickSport(page: Page, sport: string): Promise<
 
 /**
  * util-add-player-by-hand.yaml: on /admin/players (already loaded), add a
- * player under `sport`, ending with the new player's detail panel open.
+ * player under `sport`, ending with the new player's detail panel open. With
+ * `birthYear`, a second player of a name already on file is made beside the
+ * first (the form's "Create player <name> anyway"), not adopted.
  */
-export async function addPlayerByHand(page: Page, name: string, sport: string): Promise<void> {
+export async function addPlayerByHand(
+  page: Page,
+  name: string,
+  sport: string,
+  { birthYear }: { birthYear?: string } = {},
+): Promise<void> {
   await emptyListAndPickSport(page, sport);
   await page.getByRole("button", { name: "Add player" }).click();
   await expect(page.getByRole("heading", { name: "Add a player" })).toBeVisible();
   await page.getByRole("textbox", { name: "New player name" }).fill(name);
+  if (birthYear !== undefined) {
+    await page.getByRole("spinbutton", { name: /^Birth year \(optional\)/ }).fill(birthYear);
+  }
   await page.getByRole("button", { name: `Create player ${name}` }).click();
 
   // The detail panel replaces the form: heading, the "Added" confirmation and
@@ -174,10 +184,13 @@ export function careerLine(page: Page, team: string, from: number, to: number): 
  *
  * Contract: ENTRY a player's detail panel is open and `full` exists. EXIT the career list holds a
  * line `<full> · <from>–<to>` (exactly one).
+ *
+ * `role` (NEO-858) is the box to tick, by its label ("Manager" on a sport with no word of its own);
+ * the line then ends ` · <role>`. Left out, a playing stint.
  */
 export async function addCareerStint(
   page: Page,
-  stint: { search: string; full: string; from: string; to: string },
+  stint: { search: string; full: string; from: string; to: string; role?: "Manager" | "Coach" },
 ): Promise<void> {
   const escaped = stint.full.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   await page.getByRole("button", { name: "Add team" }).click();
@@ -189,11 +202,12 @@ export async function addCareerStint(
   await expect(teamChip(page, stint.full)).toBeVisible();
   await page.getByLabel(/Stint from year/).fill(stint.from);
   await page.getByLabel(/Stint to year/).fill(stint.to);
+  if (stint.role !== undefined) await page.getByRole("checkbox", { name: stint.role, exact: true }).check();
   await page.getByRole("button", { name: "Add stint" }).click();
   await expect(
     page
       .getByRole("list", { name: "Career history" })
       .getByRole("listitem")
-      .filter({ hasText: `${stint.full} · ${stint.from}–${stint.to}` }),
+      .filter({ hasText: `${stint.full} · ${stint.from}–${stint.to}${stint.role ? ` · ${stint.role}` : ""}` }),
   ).toHaveCount(1);
 }
