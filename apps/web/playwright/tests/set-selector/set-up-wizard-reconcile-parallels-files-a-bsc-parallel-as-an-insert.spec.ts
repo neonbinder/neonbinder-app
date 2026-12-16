@@ -18,7 +18,11 @@
 // - The link survives an Inserts re-sync: Reconcile inserts is reopened from the rail, lists the two
 //   filed sets in Ready, and its own "Save N sets" stores the Inserts again (the store's unlink pass
 //   runs over every Insert row: a row whose BSC id the insert list does not return would be detached).
-// - Group Parallels: the refractor goes under the autographs insert.
+// - Group Parallels: the refractor goes under the autographs insert BY HAND. Its name extends the
+//   autographs' name, but neither set's card count is known yet (their Fetch lines are not in, below),
+//   and the wizard suggests a parallel only when both counts are known and equal (NEO-854): no count on
+//   either row, no Suggested badge, no "Accept all suggestions". Grouping by hand takes any counts, so
+//   the save keeps it. (The suggestion itself is set-up-wizard-group-parallels-shows-each-rows-card-count's.)
 // - The proof that BSC's parallel filter is kept: the autographs insert's card checklist, fetched in
 //   the Set Builder with its captured checklist uploaded, saves all 76 of BSC's cards (a dropped link
 //   or a wrong filter, `variant=insert`, answers no card: the fetch would keep the checklist's rows
@@ -346,18 +350,32 @@ test(
     await expect(page).toHaveURL(/[?&]step=group(&|$)/);
 
     // ══ 6. GROUP PARALLELS: the refractor under the autographs ══
-    // The step suggests it already (the refractor's name is the autographs' name plus a colour): the
-    // refractor sits in the autographs' box, marked Suggested, and Save writes it.
+    // No suggestion (NEO-854): the refractor's name is the autographs' name plus a colour, but the step
+    // knows neither card count (both are read from Fetch lines near the end of a ~300-line background
+    // Fetch), and the wizard suggests only equal, known counts. So it is grouped the way an admin does:
+    // pick the refractor, then press the autographs' box. Both rows settled at the top level is the
+    // positive half of the negatives.
     const group = page.getByRole("group", { name: "Group Parallels", exact: true });
+    const topLevel = group.getByRole("region", { name: "Inserts", exact: true });
     const autosBox = group.getByRole("group", { name: `Parallels of "${AUTOS}"`, exact: true });
+    for (const name of [AUTOS, REFRACTOR]) {
+      const row = topLevel.getByRole("group", { name, exact: true });
+      await expect(row.getByRole("checkbox", { name: `Select ${name}`, exact: true })).toBeVisible();
+      await expect(row.getByText(/^\d[\d,]* cards?$/)).toHaveCount(0);
+    }
+    // Next is held until the counts have been read and the suggestions made: usable, there are none.
+    await expect(setUpNext(page)).not.toHaveAttribute("aria-disabled", "true");
+    await expect(group.getByText("Suggested", { exact: true })).toHaveCount(0);
+    await expect(group.getByRole("button", { name: /^Accept all suggestions/ })).toHaveCount(0);
+    await topLevel.getByRole("button", { name: REFRACTOR, exact: true }).click();
+    await autosBox.getByText(`Parallels of "${AUTOS}"`, { exact: true }).click();
     await expect(autosBox.getByRole("checkbox", { name: `Select ${REFRACTOR}`, exact: true })).toBeVisible();
-    await expect(autosBox.getByText("Suggested", { exact: true })).toBeVisible();
-    await expect(group.getByRole("button", { name: "Accept all suggestions (1)", exact: true })).toBeVisible();
+    await expect(autosBox.getByText("Suggested", { exact: true })).toHaveCount(0);
     const saveGroup = setUpFooter(page).getByRole("button", { name: /^Save 1 change$/ });
     await expect(saveGroup).not.toHaveAttribute("aria-disabled", "true");
     await saveGroup.click();
     await expect(page).toHaveURL(/[?&]step=attributes(&|$)/);
-    // Back reopens Group Parallels: the refractor is the autographs' parallel now, saved, no longer a suggestion.
+    // Back reopens Group Parallels: the refractor is the autographs' parallel now, saved.
     await page.goBack();
     await expect(page).toHaveURL(/[?&]step=group(&|$)/);
     await expect(autosBox.getByRole("checkbox", { name: `Select ${REFRACTOR}`, exact: true })).toBeVisible();
