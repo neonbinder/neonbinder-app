@@ -637,10 +637,11 @@ describe("TeamManagement — team aliases (NEO-284)", () => {
   describe("short names for titles (NEO-852)", () => {
     const shortBox = () =>
       screen.getByLabelText("Short names for titles") as HTMLTextAreaElement;
+    // The name each chip prints, without its aria-hidden ordinal.
     const shortChips = () =>
       Array.from(
         screen.getByRole("list", { name: "Current short names" }).children,
-      ).map((li) => li.textContent);
+      ).map((li) => li.textContent?.replace(/^\d+\.\s/, ""));
     const savedWith = () => mockSaveTeamFields.mock.calls[0][0];
     const save = async () => {
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -661,10 +662,18 @@ describe("TeamManagement — team aliases (NEO-284)", () => {
       expect(shortBox().getAttribute("placeholder")).toBe(
         "Nippon-Ham Fighters, Fighters",
       );
-      expect(
-        screen.getByRole("list", { name: "Current short names" }).tagName,
-      ).toBe("OL");
+      const list = screen.getByRole("list", { name: "Current short names" });
+      expect(list.tagName).toBe("OL");
+      // Explicit, so Safari's list-style:none does not drop the semantics.
+      expect(list.getAttribute("role")).toBe("list");
       expect(shortChips()).toEqual(["Nippon-Ham Fighters", "Fighters"]);
+      // The ordinal is visible, and kept out of the accessible name.
+      expect(
+        Array.from(list.children).map((li) => li.textContent),
+      ).toEqual(["1. Nippon-Ham Fighters", "2. Fighters"]);
+      const ordinals = Array.from(list.querySelectorAll("span"));
+      expect(ordinals.map((o) => o.textContent)).toEqual(["1.", "2."]);
+      for (const o of ordinals) expect(o.getAttribute("aria-hidden")).toBe("true");
     });
 
     it("renders no chip list while there are no short names", () => {
@@ -724,6 +733,96 @@ describe("TeamManagement — team aliases (NEO-284)", () => {
       await save();
 
       expect(savedWith()).not.toHaveProperty("titleShortNames");
+    });
+
+    it("takes a new line as a name break, as well as a comma", async () => {
+      withList();
+
+      fireEvent.change(shortBox(), {
+        target: { value: "Fighters\nNippon-Ham Fighters" },
+      });
+      expect(shortChips()).toEqual(["Fighters", "Nippon-Ham Fighters"]);
+      await save();
+
+      expect(savedWith().titleShortNames).toEqual([
+        "Fighters",
+        "Nippon-Ham Fighters",
+      ]);
+    });
+
+    it("leaves the alias box splitting on commas alone", () => {
+      withList();
+
+      fireEvent.change(screen.getByLabelText("Also known as"), {
+        target: { value: "Bronx Bombers\nPinstripers" },
+      });
+      expect(
+        Array.from(
+          screen.getByRole("list", { name: "Current aliases" }).children,
+        ).map((li) => li.textContent),
+      ).toEqual(["Bronx Bombers\nPinstripers"]);
+    });
+
+    describe("a refused save", () => {
+      const refuse = (sentence: string) =>
+        mockSaveTeamFields.mockRejectedValue(
+          new ConvexError(`SHORT_NAMES:${sentence}`),
+        );
+      const refusedSave = async (sentence: string) => {
+        withList();
+        refuse(sentence);
+        fireEvent.change(shortBox(), { target: { value: "A, B" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        return screen.findByText(sentence);
+      };
+
+      it("shows under the short names box, prefix stripped, and marks only that box", async () => {
+        const sentence = "A team has 9 short names; the limit is 8.";
+        const alert = await refusedSave(sentence);
+
+        expect(alert.getAttribute("role")).toBe("alert");
+        expect(alert.textContent).toBe(sentence);
+        expect(screen.queryByText(/SHORT_NAMES/)).toBeNull();
+        expect(shortBox().getAttribute("aria-invalid")).toBe("true");
+        expect(shortBox().getAttribute("aria-describedby")).toBe(alert.id);
+        for (const name of ["Location", "Name"]) {
+          const field = screen.getByLabelText(name);
+          expect(field.getAttribute("aria-invalid")).toBeNull();
+          expect(field.getAttribute("aria-describedby")).toBeNull();
+        }
+        // The panel's own alert (Location/Name) is not the one showing.
+        expect(screen.getAllByRole("alert")).toEqual([alert]);
+      });
+
+      it("clears when the operator types in the box", async () => {
+        await refusedSave("A short name is 81 characters; the limit is 80.");
+
+        fireEvent.change(shortBox(), { target: { value: "A" } });
+
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(shortBox().getAttribute("aria-invalid")).toBeNull();
+        expect(shortBox().getAttribute("aria-describedby")).toBeNull();
+      });
+
+      it("clears when Save is pressed again", async () => {
+        await refusedSave("A short name can't hold invisible characters.");
+        mockSaveTeamFields.mockReset().mockResolvedValue(null);
+
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+        await screen.findByText(/^Saved /);
+        expect(screen.queryByRole("alert")).toBeNull();
+      });
+
+      it("clears when another team is opened", async () => {
+        await refusedSave("A team has 9 short names; the limit is 8.");
+
+        fireEvent.click(
+          screen.getAllByRole("button", { name: /Mariners/ })[0],
+        );
+
+        expect(screen.queryByRole("alert")).toBeNull();
+      });
     });
 
     it("does not send the list when an empty team's box is left empty", async () => {

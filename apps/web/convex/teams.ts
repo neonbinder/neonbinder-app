@@ -70,6 +70,7 @@ import {
   type TeamEra,
 } from "../lib/teams/team-era";
 import { teamFullName } from "../lib/teams/team-name";
+import { SHORT_NAMES_REFUSAL_PREFIX } from "../lib/teams/team-short-names";
 // NEO-330: the one definition of "this team matches what was typed", shared
 // with Team Management's own one-character filter.
 import {
@@ -416,6 +417,22 @@ export const MAX_TEAM_SHORT_NAMES = 8;
 export const MAX_TEAM_SHORT_NAME_LENGTH = 80;
 
 /**
+ * NEO-852 — the most entries one save may SEND before blanks and repeats are
+ * dropped, so the loop below is bounded whatever arrives. Far above the eight
+ * names a team may keep: eight real names among stray commas must still save.
+ */
+const MAX_RAW_TEAM_SHORT_NAME_ENTRIES = 64;
+
+/**
+ * NEO-852 — a refused short-names save. The `SHORT_NAMES:` prefix is stable
+ * data for the panel (the shape of `NAME_TAKEN:<id>`): it strips it and shows
+ * the sentence under the short-names box. The sentence never echoes a value.
+ */
+function shortNamesRefusal(sentence: string): ConvexError<string> {
+  return new ConvexError(`${SHORT_NAMES_REFUSAL_PREFIX}${sentence}`);
+}
+
+/**
  * NEO-852 — clean a team's short-names list for storage. Order is the
  * operator's and is kept: the title tries the names in that order.
  *
@@ -423,15 +440,19 @@ export const MAX_TEAM_SHORT_NAME_LENGTH = 80;
  * full name (compared case-insensitively on the collapsed text). Deliberately
  * NOT `normalizeTeamName`: that key sorts words, so "Fighters Nippon-Ham"
  * would count as "Nippon-Ham Fighters", and a short name is exactly the text
- * the title prints. Refuses over the bounds without echoing any value; names
- * are operator input and these strings reach Sentry and the browser console.
+ * the title prints. Refuses a name holding a control, bidirectional,
+ * zero-width or line/paragraph-separator character (the rule
+ * `normalizeListingShortName` applies to a set's name), and a list over the
+ * bounds, counted after blanks and repeats are gone. Refuses without echoing
+ * any value; names are operator input and these strings reach Sentry and the
+ * browser console.
  */
 export function normalizeTeamShortNames(
   raw: ReadonlyArray<string>,
   fullName: string,
 ): string[] {
-  if (raw.length > MAX_TEAM_SHORT_NAMES) {
-    throw new ConvexError(
+  if (raw.length > MAX_RAW_TEAM_SHORT_NAME_ENTRIES) {
+    throw shortNamesRefusal(
       `A team has ${raw.length} short names; the limit is ${MAX_TEAM_SHORT_NAMES}.`,
     );
   }
@@ -441,8 +462,16 @@ export function normalizeTeamShortNames(
   for (const entry of raw) {
     const trimmed = entry.trim().replace(/\s+/g, " ");
     if (!trimmed) continue;
+    // One Unicode-property test, as `normalizeListingShortName`: Cc (C0 and C1
+    // controls, NEL), Cf (zero-widths, bidi overrides and isolates, the BOM),
+    // Zl/Zp. A title nobody can see the fault in.
+    if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(trimmed)) {
+      throw shortNamesRefusal(
+        "A short name can't hold line breaks, control characters or invisible characters.",
+      );
+    }
     if (trimmed.length > MAX_TEAM_SHORT_NAME_LENGTH) {
-      throw new ConvexError(
+      throw shortNamesRefusal(
         `A short name is ${trimmed.length} characters; the limit is ${MAX_TEAM_SHORT_NAME_LENGTH}.`,
       );
     }
@@ -450,6 +479,11 @@ export function normalizeTeamShortNames(
     if (key === own || seen.has(key)) continue;
     seen.add(key);
     out.push(trimmed);
+  }
+  if (out.length > MAX_TEAM_SHORT_NAMES) {
+    throw shortNamesRefusal(
+      `A team has ${out.length} short names; the limit is ${MAX_TEAM_SHORT_NAMES}.`,
+    );
   }
   return out;
 }

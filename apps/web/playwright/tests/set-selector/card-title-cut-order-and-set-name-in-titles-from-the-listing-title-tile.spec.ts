@@ -601,7 +601,8 @@ test(
     await shortNamesBox.fill(`${SHORT_NAME_LONG}, ${SHORT_NAME_FITS}`);
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText(`Saved ${teamE.name}.`, { exact: true })).toBeVisible();
-    await expect(shortNames.getByRole("listitem")).toHaveText([SHORT_NAME_LONG, SHORT_NAME_FITS]);
+    // Each chip leads with its visible ordinal, in order.
+    await expect(shortNames.getByRole("listitem")).toHaveText([`1. ${SHORT_NAME_LONG}`, `2. ${SHORT_NAME_FITS}`]);
     // Checked while the list is filtered to this one team (GUIDE, axe cost).
     await expectAccessible(page, { label: "Team Management, a team with short names for titles" });
     // The order is the stored one: the address names the team, so a reload
@@ -611,7 +612,8 @@ test(
     // A reload is a cold app load that waits on the Clerk session: the launch gate (R4).
     await expect(page.getByRole("heading", { name: teamE.name })).toBeVisible({ timeout: LAUNCH_GATE });
     await expect(shortNamesBox).toHaveValue(`${SHORT_NAME_LONG}, ${SHORT_NAME_FITS}`);
-    await expect(shortNames.getByRole("listitem")).toHaveText([SHORT_NAME_LONG, SHORT_NAME_FITS]);
+    // Each chip leads with its visible ordinal, in order.
+    await expect(shortNames.getByRole("listitem")).toHaveText([`1. ${SHORT_NAME_LONG}`, `2. ${SHORT_NAME_FITS}`]);
     // Back on the checklist: the save rewrote no title. Card E still reads as it
     // was stored, its team the one thing left out.
     await page.goBack();

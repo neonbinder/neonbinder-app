@@ -23,6 +23,10 @@ import { contrastRatio, normalizeHexColor } from "@/lib/print/contrast";
 import { teamTextColor } from "@/lib/teams/team-text-color";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { teamFullName, teamShortName } from "@/lib/teams/team-name";
+import {
+  parseShortNames,
+  shortNamesRefusalText,
+} from "@/lib/teams/team-short-names";
 import { eraLabel, teamOptionLabel } from "@/lib/teams/team-era";
 import { useFollowedParam } from "@/src/hooks/use-followed-param";
 import {
@@ -397,6 +401,13 @@ function TeamDetail({
   const [shortNameText, setShortNameText] = useState(
     (team.titleShortNames ?? []).join(", "),
   );
+  /**
+   * NEO-852 — a refused short-names save, shown under the short-names box and
+   * nowhere else: it is about that box, and marking Location and Name invalid
+   * (as `saveError` does) would send a screen reader to fields that are fine.
+   * Cleared when the operator types in the box, changes team or saves again.
+   */
+  const [shortNamesError, setShortNamesError] = useState<string | null>(null);
   const [nameTakenId, setNameTakenId] = useState<Id<"teams"> | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   /**
@@ -462,6 +473,8 @@ function TeamDetail({
   const errorId = useId();
   // NEO-284: the alias caption. On the paragraph, pointed at by the box.
   const aliasCaptionId = useId();
+  // NEO-852: the short-names refusal, pointed at by its own box only.
+  const shortNamesErrorId = useId();
 
   const storedAlias = (team.aliases ?? []).join(", ");
   const storedTo = team.yearsActive?.to ? String(team.yearsActive.to) : "";
@@ -489,6 +502,7 @@ function TeamDetail({
     setSecondary(team.colors?.secondary ?? "");
     setAliasText((team.aliases ?? []).join(", "));
     setShortNameText((team.titleShortNames ?? []).join(", "));
+    setShortNamesError(null);
     setSaveError(null);
     // NEO-284 fixed a dangling `setSaveStatus` here (NEO-260 renamed the
     // state to `panelStatus` and missed this line). Unreachable in practice —
@@ -552,19 +566,20 @@ function TeamDetail({
   const aliasesChanged =
     JSON.stringify(draftAliases) !== JSON.stringify(storedAliases);
   /**
-   * NEO-852 — the short-names box as a list. `parseAliases` is the same
-   * comma split the alias box uses: it trims, drops empties and drops repeats
-   * (case-folded) but never sorts, so the typed order survives. It does not
-   * collapse inner spaces or drop the team's own full name; the server does,
-   * and a draft it would tidy just reads as changed and is sent. Order alone
-   * counts as a change, which the stringified comparison gives for free.
+   * NEO-852 — the short-names box as a list. `parseShortNames` splits on a
+   * comma or a new line (this box only; `parseAliases` above stays comma-only),
+   * trims, drops empties and drops repeats (case-folded) but never sorts, so
+   * the typed order survives. It does not collapse inner spaces or drop the
+   * team's own full name; the server does, and a draft it would tidy just
+   * reads as changed and is sent. Order alone counts as a change, which the
+   * stringified comparison gives for free.
    *
    * The limits (8 names, 80 characters each) are enforced by
    * `normalizeTeamShortNames` in convex/teams.ts and arrive as a refusal in
-   * the panel's own error line, as the alias box's do; none is copied here.
+   * a refusal under the box itself; none is copied here.
    */
   const draftShortNames = useMemo(
-    () => parseAliases(shortNameText),
+    () => parseShortNames(shortNameText),
     [shortNameText],
   );
   const shortNamesChanged =
@@ -753,6 +768,7 @@ function TeamDetail({
     if (!canSave) return;
     setBusy("save");
     setSaveError(null);
+    setShortNamesError(null);
     setPanelStatus(null);
     setNameTakenId(null);
     try {
@@ -816,7 +832,14 @@ function TeamDetail({
             ? e.message
             : "";
       const taken = /NAME_TAKEN:([^\s"]+)/.exec(raw);
-      if (taken) {
+      // NEO-852 — `SHORT_NAMES:<sentence>`: the sentence belongs under the
+      // short-names box, the prefix to this code alone, and Location and Name
+      // are not the fields at fault.
+      const shortNamesRefusal = shortNamesRefusalText(e);
+      if (shortNamesRefusal !== null) {
+        setNameTakenId(null);
+        setShortNamesError(shortNamesRefusal);
+      } else if (taken) {
         setNameTakenId(taken[1] as Id<"teams">);
         setSaveError(
           `Another team in this sport is already called ${draftFullName}.`,
@@ -1054,26 +1077,49 @@ function TeamDetail({
             tried in the order typed. Same pattern as "Also known as" above;
             an <ol> because order is the point, and named "Current short
             names" so it never shares an accessible name with the box. No
-            caption: the label and the chips, in order, carry it. */}
+            caption: the label and the chips carry it. Each chip leads with
+            its ordinal ("1.", "2.") in an aria-hidden span, because a
+            sighted operator cannot tell wrapped chips' order from the row
+            alone, and a screen reader gets the order from the list. */}
         <div className="sm:col-span-2">
           <Textarea
             label="Short names for titles"
             value={shortNameText}
             placeholder="Nippon-Ham Fighters, Fighters"
             rows={2}
-            onChange={(e) => setShortNameText(e.target.value)}
-            className="min-h-[3.5rem] resize-y"
+            aria-describedby={shortNamesError ? shortNamesErrorId : undefined}
+            aria-invalid={shortNamesError ? true : undefined}
+            onChange={(e) => {
+              setShortNameText(e.target.value);
+              setShortNamesError(null);
+            }}
+            className="min-h-[3.5rem] resize-y aria-invalid:border-neon-pink-text"
           />
+          {shortNamesError && (
+            <div
+              id={shortNamesErrorId}
+              role="alert"
+              className="mt-2 text-sm text-neon-pink-text"
+            >
+              {shortNamesError}
+            </div>
+          )}
           {draftShortNames.length > 0 && (
             <ol
+              role="list"
               aria-label="Current short names"
               className="mt-2 flex list-none flex-wrap gap-1.5 p-0"
             >
-              {draftShortNames.map((shortName) => (
+              {draftShortNames.map((shortName, index) => (
                 <li
                   key={shortName}
                   className="max-w-full rounded-full border border-rule-strong bg-field px-2.5 py-0.5 text-xs text-ink-2 wrap-anywhere"
                 >
+                  {/* The order is announced by the list itself; the number is
+                      for the eye, so it stays out of the accessible name. */}
+                  <span aria-hidden="true" className="text-ink-3">
+                    {index + 1}.
+                  </span>{" "}
                   {shortName}
                 </li>
               ))}

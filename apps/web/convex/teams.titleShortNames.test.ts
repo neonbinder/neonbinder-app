@@ -16,6 +16,7 @@ import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { MAX_TEAM_SHORT_NAMES, MAX_TEAM_SHORT_NAME_LENGTH, normalizeTeamShortNames } from "./teams";
 import { teamRowFields } from "./lib/teamRow";
+import { SHORT_NAMES_REFUSAL_PREFIX } from "../lib/teams/team-short-names";
 import { titleSplitOfTeam } from "./lib/teamTitleSplit";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
 import { addPlayer, printCard, seedTidyWorld, stampGeneratedTitle } from "../lib/testing/tidy-world";
@@ -187,6 +188,67 @@ describe("saveTeamFields refuses a list that is too big, without echoing it", ()
     const id = await seedTeam(t);
     await rejection(save(t, id, { titleShortNames: Array.from({ length: 9 }, (_, i) => `n${i}`), location: "Sapporo" }));
     expect((await rowOf(t, id))!.location).toBeUndefined();
+  });
+});
+
+describe("a refused list carries the SHORT_NAMES: prefix and never echoes a value", () => {
+  test("nine names: the message leads with the prefix the panel strips", async () => {
+    const t = newT();
+    const id = await seedTeam(t);
+    const names = Array.from({ length: MAX_TEAM_SHORT_NAMES + 1 }, (_, i) => `n${i}`);
+    const message = await rejection(save(t, id, { titleShortNames: names }));
+    expect(message).toContain(SHORT_NAMES_REFUSAL_PREFIX);
+  });
+
+  test.each([
+    ["a zero-width space alone", "\u200B"],
+    ["a right-to-left override and text", "Secret\u202Etext"],
+    ["a C0 control", "Secret\u0001text"],
+    ["a next-line character", "Secret\u0085text"],
+  ])("%s is refused, the row is unchanged, and nothing is echoed", async (_label, bad) => {
+    const t = newT();
+    const id = await seedTeam(t, { titleShortNames: ["Fighters"] });
+    const message = await rejection(save(t, id, { titleShortNames: ["Okay", bad] }));
+    expect(message).toContain(SHORT_NAMES_REFUSAL_PREFIX);
+    expect(message).toContain("invisible characters");
+    expect(message).not.toContain("Secret");
+    expect(message).not.toContain("Okay");
+    expect(await listOf(t, id)).toEqual(["Fighters"]);
+  });
+
+  test("the function refuses each of those directly", () => {
+    for (const bad of ["\u200B", "x\u202Ey", "x\u0001y"]) {
+      expect(() => normalizeTeamShortNames([bad], FULL)).toThrow();
+    }
+  });
+
+  test("a tab or a line break between words is whitespace, collapsed to one space", () => {
+    expect(normalizeTeamShortNames(["Nippon-Ham\t \nFighters"], FULL)).toEqual(["Nippon-Ham Fighters"]);
+  });
+});
+
+describe("the limit counts names, not entries", () => {
+  test(`${MAX_TEAM_SHORT_NAMES} real names among blanks and repeats save`, async () => {
+    const t = newT();
+    const id = await seedTeam(t);
+    const real = Array.from({ length: MAX_TEAM_SHORT_NAMES }, (_, i) => `Name ${i}`);
+    const noisy = ["", ...real.flatMap((n) => [n, "", n.toUpperCase(), "  "]), FULL];
+    expect(noisy.length).toBeGreaterThan(MAX_TEAM_SHORT_NAMES);
+    await save(t, id, { titleShortNames: noisy });
+    expect(await listOf(t, id)).toEqual(real);
+  });
+
+  test("nine real names are still refused after the blanks are dropped", () => {
+    const nine = Array.from({ length: MAX_TEAM_SHORT_NAMES + 1 }, (_, i) => `Name ${i}`);
+    expect(() => normalizeTeamShortNames(["", ...nine, ""], FULL)).toThrow(/limit is 8/);
+  });
+
+  test("a runaway raw list is refused before it is walked", async () => {
+    const t = newT();
+    const id = await seedTeam(t, { titleShortNames: ["Fighters"] });
+    const message = await rejection(save(t, id, { titleShortNames: Array.from({ length: 1000 }, () => "") }));
+    expect(message).toContain(SHORT_NAMES_REFUSAL_PREFIX);
+    expect(await listOf(t, id)).toEqual(["Fighters"]);
   });
 });
 

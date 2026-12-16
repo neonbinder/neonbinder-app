@@ -131,7 +131,7 @@
 - [Neo591 prospect claims + PDF runs](patterns_neo591_prospect_claims_and_pdf_runs.md) — joined text breaks per-name cap; saturated take() is no "exactly one"; runs past parser cap
 - [Neo591 names-first pairing](patterns_neo591_names_first_pairing.md) — minted/swapped numbers reach commit number tiers; stem parent re-guessed at commit
 - [Neo555 fake eBay cutover](patterns_neo555_fake_ebay_cutover.md) — two-gate resolver; request-keyed key names; merge-deploy removals; retired lane leaves creds
-- [Listing text trust path](patterns_listing_text_trust_path.md) — generator text reaches eBay unescaped; a new input from a non-admin/marketplace write = finding
+- [Listing text trust path](patterns_listing_text_trust_path.md) — title text must refuse Cc/Cf/Zl/Zp; alias-style normalisers miss it; non-admin input = finding
 - [Neo591 retry adoption token](patterns_neo591_retry_adoption_token.md) — row-stored retry token: exclusion must match adoption predicate; pin internal userId writers
 - [Neo602 era-aware alias rule](patterns_neo602_era_aware_alias_rule.md) — era numbers are security inputs; gate/prelude share one guard; per-card overrides; a place may clear a conflict only if the row stays unanswered
 - [Review-queue read pattern](review-queue-read-pattern.md) — entityReviewQueue reads: requireAdmin then assertOwnsRow; pin + cross-admin test; team pick is per name; cardNumber unbounded
