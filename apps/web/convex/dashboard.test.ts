@@ -48,6 +48,7 @@ import {
   syncOutcome,
 } from "./dashboard";
 import { awaitingShipment } from "./listingSales";
+import { MAX_PICK_FROM } from "./lib/pickLines";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 
 const modules = (import.meta as unknown as {
@@ -1773,6 +1774,23 @@ describe("sales", () => {
       const photo = (await s.me.query(api.dashboard.sales, {})).orders[0].lines[0].photo;
       expect(photo?.front).toBeUndefined();
       expect(photo?.back?.thumbUrl).toMatch(/\/copy-photo\/g{32}\/thumb$/);
+    });
+
+    test(`only the first MAX_PICK_FROM (${MAX_PICK_FROM}) copies are read: a photo on the last of them shows, one past it does not`, async () => {
+      const s = await setup();
+      const bare = [];
+      for (let i = 0; i < MAX_PICK_FROM; i++) bare.push(await soldCopy(s, []));
+      const photographed = await soldCopy(s, [{ side: "front", token: tok("a") }]);
+      await order(s, {
+        orderNo: "P-7", status: "READY_TO_SHIP", orderDate: NOW,
+        items: [
+          { cardId: s.fx.gooden1, from: [...bare.slice(1), photographed] },
+          { cardId: s.fx.gooden1, from: [...bare, photographed] },
+        ],
+      });
+      const [last, past] = (await s.me.query(api.dashboard.sales, {})).orders[0].lines;
+      expect(last.photo?.front).toBeDefined();
+      expect(past).not.toHaveProperty("photo");
     });
   });
 
