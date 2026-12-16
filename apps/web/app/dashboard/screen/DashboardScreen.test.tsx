@@ -9,7 +9,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bindersOf, getDashboard, type DashboardData } from "../fake-data";
 import DashboardScreen, { summary } from "./DashboardScreen";
 import { priceWords } from "./NewListings";
@@ -56,6 +56,7 @@ const NO_INTAKE: DashboardData["intake"] = {
   unidentified: 0,
   uploads: [],
   sortedThisWeek: 0,
+  sortedToday: 0,
 };
 
 describe("DashboardScreen: one screen, sections by data", () => {
@@ -216,12 +217,22 @@ describe("the hopper", () => {
     expect(within(blocks[1]).getByText(drawn("2 to identify"))).toBeTruthy();
     const show = within(blocks[1]).getByRole("link", { name: "Finish this run into Show pickups on Inventory" });
     expect(show.getAttribute("href")).toBe("/demo/inventory?side=inventory&tab=add");
-    // The sorted runs are one lit number with its words, never rows, and come after every run.
+    // NEO-853: with an order to ship, the week's score is a stat widget beside Out the Door, not repeated here.
+    expect(within(hopper()).queryByText(/sorted this week/)).toBeNull();
+    expect(hopper().querySelector(".cb-numeral")).toBeNull();
+    expect(within(hopper()).queryByText(/all-time/)).toBeNull();
+  });
+
+  it("with no order to ship, the sorted runs are one lit number with its words, never rows, and come after every run (as before NEO-853)", () => {
+    const data = getDashboard();
+    draw({ ...data, sales: { ...data.sales!, unshipped: [] } });
+    const runs = within(hopper()).getByRole("list", { name: "Runs to finish" });
     const stat = within(hopper()).getByText(drawn("3 runs sorted this week"));
     expect(heardText(stat)).toBe("3 runs sorted this week");
     expect(stat.querySelector(".cb-numeral")?.textContent).toBe("3");
     expect(before(runs, stat)).toBe(true);
-    expect(within(hopper()).queryByText(/all-time/)).toBeNull();
+    // The stat widgets belong to the state with an order to ship.
+    expect(screen.queryByRole("list", { name: "Totals" })).toBeNull();
   });
 
   it("drops the old intake note, the explanation, the processing pile and the progress bars", () => {
@@ -334,7 +345,8 @@ describe("the hopper", () => {
   });
 
   it("with nothing open but a run sorted this week, the hopper is just the stat; with neither, no hopper", () => {
-    draw({ ...getDashboard(), intake: { ...NO_INTAKE, sortedThisWeek: 1 } });
+    const data = getDashboard();
+    draw({ ...data, sales: { ...data.sales!, unshipped: [] }, intake: { ...NO_INTAKE, sortedThisWeek: 1 } });
     expect(within(hopper()).getByText(drawn("1 run sorted this week"))).toBeTruthy();
     expect(within(hopper()).queryByRole("list")).toBeNull();
     expect(within(hopper()).queryByRole("link")).toBeNull();
@@ -812,5 +824,116 @@ describe("audit fixes (NEO-464)", () => {
       .getAllByRole("link")
       .find((l) => !l.getAttribute("aria-hidden") && l.getAttribute("href")?.includes("detail="))!;
     expect(order.className).toMatch(/(^| )underline( |$)/);
+  });
+});
+
+describe("NEO-853: the stat widgets beside Out the Door", () => {
+  // happy-dom has no layout, and its window is wide: stack the page, where every widget draws unmeasured.
+  // The measured fit is `ShippingBand.test.tsx`'s.
+  beforeEach(() => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  const totals = (over: Partial<NonNullable<DashboardData["salesTotals"]>> = {}) => ({
+    today: { cents: 4250, orders: 3, more: false },
+    week: { cents: 31000, orders: 11, more: false },
+    ...over,
+  });
+  const widgets = () => {
+    const list = screen.getByRole("list", { name: "Totals" });
+    return within(list)
+      .getAllByRole("listitem")
+      .map((li) => (li.textContent ?? "").trim());
+  };
+
+  it("with an order to ship: sales today, sales this week, runs sorted this week, runs sorted today, in that order", () => {
+    draw({ ...getDashboard(), salesTotals: totals(), intake: { ...getDashboard().intake, sortedThisWeek: 6, sortedToday: 2 } });
+    expect(widgets()).toEqual(["$42.50 3 orders today", "$310.00 11 orders this week", "6 runs sorted this week", "2 runs sorted today"]);
+  });
+
+  it("reads one as one, and a read that stopped early as a floor", () => {
+    draw({
+      ...getDashboard(),
+      salesTotals: totals({ today: { cents: 1000, orders: 1, more: false }, week: { cents: 99900, orders: 300, more: true } }),
+      intake: { ...getDashboard().intake, sortedThisWeek: 1, sortedToday: 1 },
+    });
+    expect(widgets()).toEqual(["$10.00 1 order today", "$999.00+ 300+ orders this week", "1 run sorted this week", "1 run sorted today"]);
+  });
+
+  it("a widget whose number is zero is not drawn", () => {
+    draw({
+      ...getDashboard(),
+      salesTotals: totals({ today: { cents: 0, orders: 0, more: false } }),
+      intake: { ...getDashboard().intake, sortedThisWeek: 4, sortedToday: 0 },
+    });
+    expect(widgets()).toEqual(["$310.00 11 orders this week", "4 runs sorted this week"]);
+  });
+
+  it("nothing sold and nothing sorted: no widgets at all, no list", () => {
+    const zero = { cents: 0, orders: 0, more: false };
+    draw({ ...getDashboard(), salesTotals: { today: zero, week: zero }, intake: { ...getDashboard().intake, sortedThisWeek: 0, sortedToday: 0 } });
+    expect(screen.queryByRole("list", { name: "Totals" })).toBeNull();
+  });
+
+  it("the actions come first: the hopper's runs and Needs a Look, then the widgets", () => {
+    draw({ ...getDashboard(), salesTotals: totals() });
+    const list = screen.getByRole("list", { name: "Totals" });
+    const hopperRegion = screen.getByRole("region", { name: "In the Hopper" });
+    const look = screen.getByRole("region", { name: "Needs a Look" });
+    expect(before(hopperRegion, look)).toBe(true);
+    expect(before(look, list)).toBe(true);
+    // Out the Door leads the band.
+    expect(before(screen.getByRole("region", { name: "Out the Door" }), hopperRegion)).toBe(true);
+  });
+
+  it("the hopper does not repeat the week's score the widget shows", () => {
+    draw({ ...getDashboard(), salesTotals: totals() });
+    expect(within(screen.getByRole("region", { name: "In the Hopper" })).queryByText(/sorted this week/)).toBeNull();
+    expect(screen.getAllByText(/runs sorted this week/)).toHaveLength(1);
+  });
+
+  it("with only runs sorted and nothing open, the hopper is not drawn, and the widgets carry the score", () => {
+    draw({
+      ...getDashboard(),
+      salesTotals: totals(),
+      intake: { ...NO_INTAKE, sortedThisWeek: 2, sortedToday: 1 },
+    });
+    expect(screen.queryByRole("region", { name: "In the Hopper" })).toBeNull();
+    expect(widgets()).toEqual(["$42.50 3 orders today", "$310.00 11 orders this week", "2 runs sorted this week", "1 run sorted today"]);
+  });
+
+  it("the sales totals not answered (or never asked): no widgets, runs ones included, and the hopper still holds only its actions", () => {
+    const { salesTotals: _unused, ...rest } = getDashboard();
+    void _unused;
+    draw(rest);
+    expect(screen.queryByRole("list", { name: "Totals" })).toBeNull();
+    expect(within(screen.getByRole("region", { name: "In the Hopper" })).queryByText(/sorted this week/)).toBeNull();
+  });
+
+  it("the demo shows the widgets, its numbers in step with its orders", () => {
+    const data = getDashboard();
+    draw(data);
+    expect(widgets()).toEqual(["$38.50 2 orders today", "$164.25 9 orders this week", "3 runs sorted this week", "1 run sorted today"]);
+    const sold = data.salesTotals!;
+    const orderedToday = data.sales!.unshipped.filter((o) => o.daysSinceSold === 0).length;
+    expect(sold.today.orders).toBe(orderedToday);
+    expect(sold.week.orders).toBeGreaterThanOrEqual(data.sales!.unshipped.length);
+    expect(sold.week.cents).toBeGreaterThanOrEqual(sold.today.cents);
+  });
+
+  it("with no order to ship nothing changes: no widgets, the hopper keeps its week, All shipped, and On the Bubble leads", () => {
+    const data = getDashboard();
+    draw({ ...data, sales: { ...data.sales!, unshipped: [] }, salesTotals: totals() });
+    expect(screen.queryByRole("list", { name: "Totals" })).toBeNull();
+    expect(screen.getByText("All shipped. Nice.")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "In the Hopper" })).getByText(drawn("3 runs sorted this week"))).toBeTruthy();
+    expect(before(screen.getByRole("region", { name: "On the Bubble" }), screen.getByRole("region", { name: "In the Hopper" }))).toBe(true);
   });
 });

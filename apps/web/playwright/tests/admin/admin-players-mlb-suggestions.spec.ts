@@ -35,8 +35,8 @@
 //     (the manager stint, an earlier stint on the club and another club's stint
 //     stay); "Keep both" changes nothing.
 // A settled player leaves the review list, and review mode is in the URL
-// (`?review=1`). The admin's Dashboard carries the same count as a "Players"
-// tile ("N to review", under "MLB sync: to review") that opens this screen in
+// (`?review=1`). The admin's Dashboard carries the same count as an "MLB players"
+// tile ("N to review", in the "Admin to-do" section) that opens this screen in
 // review mode. The panel also shows the stored birth date (NEO-676)
 // read-only, and while its year and the stored birth year disagree, a note
 // with "Use YEAR" that settles it: in the Birth date row, or, while MLB's
@@ -348,16 +348,16 @@ test(
     await expect(page.getByRole("heading", { level: 1, name: "Welcome back, slugger." })).toBeVisible({
       timeout: LAUNCH_GATE,
     });
-    const mlbTiles = page.getByRole("region", { name: "MLB sync: to review" });
+    const mlbTiles = page.getByRole("region", { name: "Admin to-do" });
     // At least this spec's own suggestions are pending (other workers' share the count), so only its words are matched.
-    const playersTile = mlbTiles.getByRole("link", { name: /^Players [\d,]+\+? to review$/ });
+    const playersTile = mlbTiles.getByRole("link", { name: /^MLB players [\d,]+\+? to review$/ });
     await expect(playersTile).toBeVisible();
     await expect(playersTile).toHaveAttribute("href", "/admin/players?review=1");
     if (isMobile) {
       // On the phone the tile fits the screen: no part of it runs off the right edge.
       await expect.poll(() => insideViewport(page, playersTile)).toBe(true);
     }
-    await expectAccessible(page, { within: mlbTiles, label: "Dashboard, MLB sync review tiles" });
+    await expectAccessible(page, { within: mlbTiles, label: "Dashboard, admin to-do tiles" });
     await playersTile.click();
     await expect(page).toHaveURL(/\/admin\/players\?review=1/);
     // "Needs review" arrives on, and the list is the pending players.

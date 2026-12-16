@@ -43,6 +43,8 @@ test(
     const toShip = page.getByText(/^[\d,]+ orders? to ship\./);
     const nothingToShip = page.getByText(/Nothing to ship\./);
     const nothingToTell = page.getByText("Your binders are right where you left them.");
+    // NEO-853: the totals beside Out the Door (its own read): the seeded order sold yesterday, so only the week has a number.
+    const totals = page.getByRole("list", { name: "Totals", exact: true });
 
     await signIn("/testing/seed-dashboard?sale=1");
     await expect(page).toHaveURL(/\/dashboard$/, { timeout: LAUNCH_GATE });
@@ -61,6 +63,7 @@ test(
     await expect(nothingToTell).toHaveCount(0);
     await expect(toShip).toHaveCount(0);
     await expect(outTheDoor).toHaveCount(0);
+    await expect(totals).toHaveCount(0);
     await expect(news).toHaveCount(0);
     await expectAccessible(page, { label: "Dashboard, sections still loading" });
     // Still loading after the check: it was the loading state that was checked.
@@ -73,6 +76,7 @@ test(
     await expect(news.getByRole("heading", { level: 2, name: "New on NeonBinder", exact: true })).toBeVisible();
     await expect(news.getByRole("link").first()).toBeVisible();
     await expect(order).toBeVisible();
+    await expect(totals.getByText(/^\d+\+? orders? this week$/)).toBeVisible();
     await expect(toShip).toBeVisible();
     await expect(nothingToShip).toHaveCount(0);
     await expect(main).toBeVisible();

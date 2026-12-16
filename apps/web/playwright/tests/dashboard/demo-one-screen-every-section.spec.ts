@@ -23,7 +23,7 @@ import { pickList } from "../../support/pick-list";
 test(
   "Dashboard demo: one screen with every section, its Sync status error reported to our crew in place, and a hopper run opens Add cards where it is finished",
   { tag: ["@smoke", "@dashboard"] },
-  async ({ page }) => {
+  async ({ page, isMobile }) => {
     // Signed out: every test starts in a fresh browser context (R4).
     await page.goto("/demo");
     await expect(page.getByRole("heading", { level: 1, name: "Welcome back, slugger." })).toBeVisible();
@@ -96,11 +96,32 @@ test(
       "/demo/collection?tab=add",
     );
     // A run sorted is only counted, never a row; no "N of M done" progress is left anywhere.
-    await expect(hopper.getByText("3 runs sorted this week", { exact: true })).toBeVisible();
+    // NEO-853: with an order to ship the week's score is a widget beside Out the Door, not repeated in the hopper.
+    await expect(hopper.getByText(/runs? sorted this week/)).toHaveCount(0);
     await expect(hopper.getByText(/all-time/)).toHaveCount(0);
     await expect(page.getByText(/\d+ of \d+ scans? done/)).toHaveCount(0);
     await expect(hopper.getByText(/still being identified/)).toHaveCount(0);
     await expect(hopper.getByText(/scans? processing/)).toHaveCount(0);
+
+    // NEO-853: under the actions, the totals that fit beside Out the Door, in order (numbers in step with the
+    // demo's orders: two sold today). Out the Door is tall, so beside it the first three fit; stacked on a
+    // phone all four draw, two across.
+    const totals = page.getByRole("list", { name: "Totals", exact: true });
+    await expect(totals).toBeVisible();
+    const widgets = totals.getByRole("listitem");
+    await expect(widgets.nth(0)).toContainText("$38.50");
+    await expect(widgets.nth(0)).toContainText("2 orders today");
+    await expect(widgets.nth(1)).toContainText("$164.25");
+    await expect(widgets.nth(1)).toContainText("9 orders this week");
+    await expect(widgets.nth(2)).toContainText("3");
+    await expect(widgets.nth(2)).toContainText("runs sorted this week");
+    if (isMobile) {
+      await expect(widgets).toHaveCount(4);
+      await expect(widgets.nth(3)).toContainText("run sorted today");
+    } else {
+      await expect(widgets).toHaveCount(3);
+      await expect(page.getByText("run sorted today", { exact: true })).toHaveCount(0);
+    }
 
     // The demo's Want List guess waits in Show pickups: the block says so, and the guess opens its card panel.
     // The flag's star is a hidden span inside it, so its text reads "★ On your Want List": one pattern

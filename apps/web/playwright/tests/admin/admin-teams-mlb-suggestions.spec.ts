@@ -14,8 +14,8 @@
 //     "Dismiss" leaves the stored parent club as it was.
 // A settled team leaves the review list. A parent club already on file
 // (NEO-676) is listed the same way, with its years. The admin's Dashboard
-// carries the same count as a "Teams" tile ("N to review", under "MLB sync: to
-// review") that opens this screen in review mode. On the phone, a question's
+// carries the same count as an "MLB teams" tile ("N to review", in the "Admin
+// to-do" section) that opens this screen in review mode. On the phone, a question's
 // buttons sit inside the viewport.
 //
 // Fixtures (GUIDE "Fixtures come from the UI"): Team Management has no "add a
@@ -109,16 +109,16 @@ test(
     await expect(page.getByRole("heading", { level: 1, name: "Welcome back, slugger." })).toBeVisible({
       timeout: LAUNCH_GATE,
     });
-    const mlbTiles = page.getByRole("region", { name: "MLB sync: to review" });
+    const mlbTiles = page.getByRole("region", { name: "Admin to-do" });
     // At least this spec's own suggestions are pending (other workers' share the count), so only its words are matched.
-    const teamsTile = mlbTiles.getByRole("link", { name: /^Teams [\d,]+\+? to review$/ });
+    const teamsTile = mlbTiles.getByRole("link", { name: /^MLB teams [\d,]+\+? to review$/ });
     await expect(teamsTile).toBeVisible();
     await expect(teamsTile).toHaveAttribute("href", "/admin/teams?review=1");
     if (isMobile) {
       // On the phone the tile fits the screen: no part of it runs off the right edge.
       await expect.poll(() => insideViewport(page, teamsTile)).toBe(true);
     }
-    await expectAccessible(page, { within: mlbTiles, label: "Dashboard, MLB sync review tiles" });
+    await expectAccessible(page, { within: mlbTiles, label: "Dashboard, admin to-do tiles" });
     await teamsTile.click();
     await expect(page.getByRole("heading", { name: "Team Management" })).toBeVisible();
     await expect(page).toHaveURL(/\/admin\/teams\?review=1/);

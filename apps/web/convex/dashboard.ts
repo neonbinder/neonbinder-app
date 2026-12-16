@@ -37,11 +37,13 @@
  * - `intake` (read once): the collector's recent runs with scans still open,
  *   counted from their match rows, each with the side its home is on (a
  *   binder's run finishes on Collection, a box's on Inventory), and how many
- *   runs were sorted this week.
+ *   runs were sorted this week and since the viewer's midnight.
  * - `newSets` (read once, a few entries): the catalog's newest checklist
  *   uploads, grouped by set, the same for everyone (New on NeonBinder).
  * - `sales` (read once): whether the account sells (the sales section shows), and
  *   its newest orders still to ship, at most `SALES_SHOWN`.
+ * - `salesTotals` (read once, at most `SALES_TOTALS_SCAN` + 1 orders): what sold
+ *   today and in the last 7 days, as numbers only (NEO-853).
  *
  * NB data only, except `sales` (and `syncAlerts`, which reads NB's records of
  * its own syncs, never a marketplace): an order's status is the platform's own word
@@ -59,7 +61,7 @@ import { MAX_CANDIDATES, parallelReader } from "./binderRules";
 import { HomeSides, MAX_VARIANT_COPIES, copyCardIdValidator, sideOfContainer, sideValidator, type Side } from "./collection";
 import { MAX_DRILL_ITEMS, MAX_VARIANT_CARDS, hiddenAsEmpty } from "./collectionCatalog";
 import { CatalogReader, setRefValidator, variantRefValidator, type SetRef, type VariantRef } from "./lib/catalogView";
-import { awaitingShipment } from "./listingSales";
+import { awaitingShipment, saleDisposition } from "./listingSales";
 import { LISTING_PLATFORMS } from "./listingOutbox";
 import { ownerPhotoUrlsByCopyId, photoUrlsValidator } from "./copyPhotos";
 import { MAX_PICK_FROM } from "./lib/pickLines";
@@ -106,6 +108,12 @@ const LINES_PER_CARD = 200;
 export const INTAKE_RUNS = 20;
 /** A run finished within this long counts as sorted this week. */
 export const INTAKE_RECENT_MS = 7 * 86_400_000;
+/**
+ * NEO-853 — how far back a client's "start of today" may sit: a local day is at
+ * most 25 hours long (a DST change), plus an hour of clock slack. A start
+ * outside [now - this, now] is refused, never trusted to widen a read.
+ */
+export const DAY_START_MAX_AGE_MS = 26 * 3_600_000;
 /** Match rows read from one run (`intakeRuns.INTAKE_SETTLE_SCAN`). */
 export const INTAKE_RUN_ROWS = 1000;
 /** Match rows `intake` reads across every run. */
@@ -116,6 +124,8 @@ export const INTAKE_PREVIEW_GUESSES = 3;
 export const INTAKE_PREVIEW_CARDS = 9;
 /** Orders `sales` looks through, newest first. */
 export const SALES_SCAN = 100;
+/** Orders `salesTotals` reads across the last 7 days, newest first (a floor past it, drawn "N+"). */
+export const SALES_TOTALS_SCAN = 300;
 /** Orders still to ship `sales` returns, newest first. */
 export const SALES_SHOWN = 10;
 /** Lines of one order returned (the rest are counted). */
@@ -1028,11 +1038,23 @@ export const couldFit = query({
 });
 
 /**
+ * NEO-853 — the viewer's start of today as the client sent it, or null when it
+ * is not a finite instant in [now - `DAY_START_MAX_AGE_MS`, now]. A bad value
+ * only loses "today"; the 7-day window is always the server's own.
+ */
+export function validDayStart(now: number, dayStartMs: number | undefined): number | null {
+  if (dayStartMs === undefined || !Number.isFinite(dayStartMs)) return null;
+  return dayStartMs >= now - DAY_START_MAX_AGE_MS && dayStartMs <= now ? dayStartMs : null;
+}
+
+/**
  * The hopper: the caller's `INTAKE_RUNS` most recently active runs, each
  * counted from its match rows (`intakeRunTally`). Every run with a scan still
  * open is returned, with its counts and a few best guesses; a sorted run is
  * only counted (`intakeRunSorted`), and only when its last activity is
- * within `INTAKE_RECENT_MS` (sorted this week). Read once on mount.
+ * within `INTAKE_RECENT_MS` (sorted this week), and again when it is since
+ * the viewer's own midnight (`dayStartMs`, optional, checked by `validDayStart`;
+ * absent or refused: sorted today is 0). Read once on mount.
  *
  * Bounded: at most `INTAKE_RUN_ROWS` match rows per run and
  * `INTAKE_READ_BUDGET` across them, one home read per run. `truncated`: a
@@ -1041,7 +1063,7 @@ export const couldFit = query({
  * Photos still being processed have no match row yet and are not counted.
  */
 export const intake = query({
-  args: {},
+  args: { dayStartMs: v.optional(v.number()) },
   returns: v.object({
     needsYou: v.number(),
     unidentified: v.number(),
@@ -1064,11 +1086,14 @@ export const intake = query({
     ),
     /** Sorted runs whose last activity is within `INTAKE_RECENT_MS`. */
     sortedThisWeek: v.number(),
+    /** Sorted runs whose last activity is since the viewer's midnight (a subset of `sortedThisWeek`). */
+    sortedToday: v.number(),
     truncated: v.boolean(),
   }),
-  handler: async (ctx) => {
+  handler: async (ctx, args) => {
     const userId = await requireSignedIn(ctx);
     const now = Date.now();
+    const dayStart = validDayStart(now, args.dayStartMs);
     const runs = await ctx.db
       .query("intakeRuns")
       .withIndex("by_user_and_activity", (q) => q.eq("userId", userId))
@@ -1087,6 +1112,7 @@ export const intake = query({
         guesses: Array<Id<"cardChecklist">>;
       }>,
       sortedThisWeek: 0,
+      sortedToday: 0,
       truncated: false,
     };
     let budget = INTAKE_READ_BUDGET;
@@ -1109,7 +1135,10 @@ export const intake = query({
       const tally = intakeRunTally(rows.slice(0, cap));
       if (tally.scans === 0) continue;
       if (intakeRunSorted(tally)) {
-        if (now - run.lastActivityAt <= INTAKE_RECENT_MS) out.sortedThisWeek += 1;
+        if (now - run.lastActivityAt <= INTAKE_RECENT_MS) {
+          out.sortedThisWeek += 1;
+          if (dayStart !== null && run.lastActivityAt >= dayStart) out.sortedToday += 1;
+        }
         continue;
       }
       out.needsYou += tally.needsYou;
@@ -1259,6 +1288,65 @@ export const sales = query({
       orders,
       more: toShip.length > SALES_SHOWN || rows.length > SALES_SCAN,
     };
+  },
+});
+
+/** What sold in one window: card prices only (before shipping and fees), in integer cents. */
+const saleWindowValidator = v.object({
+  cents: v.number(),
+  orders: v.number(),
+  /** The scan stopped inside this window: both numbers are a floor, drawn "N+". */
+  more: v.boolean(),
+});
+
+/**
+ * NEO-853 — what the caller sold today and in the last 7 days, as numbers
+ * only (no buyer, order or card detail). Read once on mount.
+ *
+ * The caller's own orders newest first through `by_owner_date`, from
+ * `now - INTAKE_RECENT_MS`, at most `SALES_TOTALS_SCAN` + 1 rows. An order
+ * counts only when `saleDisposition` says it is a sale (a cancelled order,
+ * an unconfirmed in-person sale or a status NB does not know is out), and
+ * its amount is the items' `priceCents` x `quantity`, in integer cents:
+ * what the buyer paid for the cards, never the shipping, fees or net. (An
+ * in-person sale stores the agreed price spread over its items, so an
+ * accepted offer counts as paid, not as `inPerson.listCents`.)
+ *
+ * "Today" starts at `dayStartMs`, the viewer's own midnight (`validDayStart`:
+ * absent or refused, today reads 0 and only the week answers). `more`: the
+ * scan filled before the window's start, so it is a floor.
+ */
+export const salesTotals = query({
+  args: { dayStartMs: v.optional(v.number()) },
+  returns: v.object({ today: saleWindowValidator, week: saleWindowValidator }),
+  handler: async (ctx, args) => {
+    const ownerId = await requireSignedIn(ctx);
+    const now = Date.now();
+    const dayStart = validDayStart(now, args.dayStartMs);
+    const rows = await ctx.db
+      .query("marketplaceSales")
+      .withIndex("by_owner_date", (q) => q.eq("ownerId", ownerId).gte("orderDate", now - INTAKE_RECENT_MS))
+      .order("desc")
+      .take(SALES_TOTALS_SCAN + 1);
+    const scanned = rows.slice(0, SALES_TOTALS_SCAN);
+    const full = rows.length > SALES_TOTALS_SCAN;
+    const today = { cents: 0, orders: 0, more: false };
+    const week = { cents: 0, orders: 0, more: full };
+    for (const row of scanned) {
+      if (saleDisposition(row.platform, row.status) !== "sale") continue;
+      let cents = 0;
+      for (const item of row.items) cents += item.priceCents * item.quantity;
+      week.cents += cents;
+      week.orders += 1;
+      if (dayStart !== null && row.orderDate >= dayStart) {
+        today.cents += cents;
+        today.orders += 1;
+      }
+    }
+    // Newest first: the scan filled inside today when its oldest order is still today's.
+    const oldest = scanned[scanned.length - 1];
+    today.more = full && dayStart !== null && oldest !== undefined && oldest.orderDate >= dayStart;
+    return { today, week };
   },
 });
 

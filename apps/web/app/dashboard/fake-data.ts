@@ -205,6 +205,24 @@ export interface SalesData {
   unshipped: UnshippedSale[];
 }
 
+/** What sold in one window: card prices only (before shipping and fees), in integer cents. */
+export interface SoldTotal {
+  cents: number;
+  orders: number;
+  /** The read stopped inside the window: both numbers are a floor, drawn "N+" (NEO-853). */
+  more: boolean;
+}
+
+/**
+ * NEO-853 — what the account sold today (the viewer's own calendar day) and in
+ * the last 7 days. Numbers only. Read apart from the orders to ship, so a slow
+ * one holds nothing back; `DashboardData.salesTotals` is undefined until it answers.
+ */
+export interface SalesTotals {
+  today: SoldTotal;
+  week: SoldTotal;
+}
+
 function sale(id: string, marketplace: Marketplace, orderNumber: string, daysSinceSold: number, lines: SaleLine[]): UnshippedSale {
   return {
     id,
@@ -261,6 +279,16 @@ const UNSHIPPED_AS_BUILT: UnshippedSale[] = [
 /** Oldest first: the order every sales list shows. */
 const UNSHIPPED = [...UNSHIPPED_AS_BUILT].sort((a, b) => b.daysSinceSold - a.daysSinceSold);
 const SALES: SalesData = { unshipped: UNSHIPPED };
+
+/**
+ * The demo's totals, in step with its orders: two of the six orders to ship
+ * sold today (`sale-bsc-2`, `sale-ebay-2`), and the other four, plus three
+ * already shipped, make nine in the week.
+ */
+const SALES_TOTALS: SalesTotals = {
+  today: { cents: 3850, orders: 2, more: false },
+  week: { cents: 16425, orders: 9, more: false },
+};
 
 // ---------------------------------------------------------------------------
 // Newest additions
@@ -598,6 +626,8 @@ export interface IntakeInProgress {
   uploads: IntakeUpload[];
   /** Runs sorted (every scan saved or set aside) in the last 7 days. */
   sortedThisWeek: number;
+  /** Of those, the runs last moved since the viewer's midnight (NEO-853). */
+  sortedToday: number;
 }
 
 /**
@@ -633,6 +663,7 @@ const INTAKE: IntakeInProgress = {
     },
   ],
   sortedThisWeek: 3,
+  sortedToday: 1,
 };
 
 /** A box (inventory for sale) holding cards not listed anywhere yet. */
@@ -947,6 +978,12 @@ export interface DashboardData {
   loading?: ReadonlySet<DashSection>;
   /** null when the account has no order stored: no sales section at all. */
   sales: SalesData | null;
+  /**
+   * NEO-853 — what sold today and this week. Undefined until it has answered
+   * (and for a page that never asks): the stat widgets then hold back as a
+   * group, so the sales ones never arrive above hopper ones already drawn.
+   */
+  salesTotals?: SalesTotals;
   /** Newest batch first. Empty: no Fresh Pulls section. */
   additions: AdditionBatch[];
   /** New Listings, newest first. Empty: no New Listings section. */
@@ -1003,6 +1040,7 @@ const SMART = smartBinders();
 
 const DASHBOARD: DashboardData = {
   sales: SALES,
+  salesTotals: SALES_TOTALS,
   additions: ADDITIONS,
   newListings: NEW_LISTINGS,
   syncStatus: SYNC_STATUS,
