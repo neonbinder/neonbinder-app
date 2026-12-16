@@ -29,11 +29,10 @@
 //   Autographs are not, and no count text shows anywhere in the dialog.
 // - A count that changes under a suggestion: with Black Foil suggested in this tab, a second tab
 //   adds the NEON NIGHTS section to it (Reconcile inserts, 2 cards become 4; that tab's own Group
-//   Parallels reads "4 cards" and suggests nothing). Save in the first tab groups nothing: the step
-//   stays open, a status says "1 insert stayed separate: its card count doesn't match.", and after a
-//   reload both inserts are still at the top level. Deterministic: the wizard reads a row's linked
-//   sections once per checklist and list of rows, and the second tab changes neither, so the first
-//   tab still offers the suggestion when it saves.
+//   Parallels reads "4 cards" and suggests nothing). Save in the first tab moves on to Attributes as any
+//   save does, but groups nothing: reopened, the step has both inserts still at the top level.
+//   Deterministic: the dialog suggests once, when it opens, so the first tab still offers the
+//   suggestion when it saves.
 // - A suggestion that still qualifies saves: the second tab takes NEON NIGHTS off Black Foil again
 //   (2 and 2), the first tab reloads and the suggestion is back; "Save 1 change" moves the wizard on
 //   to Attributes, and Back shows Black Foil under the signed subset with no Suggested badge.
@@ -91,7 +90,6 @@ const SECTIONS = [
 const countText = (n: number) => `${n} ${n === 1 ? "card" : "cards"}`;
 /** Every section's insert except Black Foil, which the wizard suggests under the signed subset. */
 const TOP_LEVEL = SECTIONS.filter((s) => s.name !== FOIL);
-const STAYED_SEPARATE = "1 insert stayed separate: its card count doesn't match.";
 
 test(
   "Set Up wizard Group Parallels — each insert row shows its known card count and a parallel is suggested only when the counts are equal; the Set Builder popup shows no counts and drops only known mismatches (NEO-724, NEO-854)",
@@ -299,19 +297,15 @@ test(
     ).toBeVisible();
     await expect(other.getByRole("button", { name: /^Accept all suggestions/ })).toHaveCount(0);
 
-    // The first tab still holds the suggestion it made; its save leaves the pair separate and says so.
+    // The first tab still holds the suggestion it made; its save moves on and leaves the pair separate.
     await expectOnlyFoilSuggested();
     const saveGrouping = setUpFooter(page).getByRole("button", { name: "Save 1 change", exact: true });
     await expect(saveGrouping).not.toHaveAttribute("aria-disabled", "true");
     await saveGrouping.click();
-    await expect(page.getByRole("status").filter({ hasText: "stayed separate" })).toHaveText(STAYED_SEPARATE);
-    await expect(page).toHaveURL(/[?&]step=group(&|$)/);
-    await expect(row(SIGNED)).toBeVisible();
-    await expect(row(FOIL)).toBeVisible();
-    await expect(acceptAll).toHaveCount(0);
+    await expect(page).toHaveURL(/[?&]step=attributes(&|$)/);
 
-    // Read afresh from the server: both are still inserts of their own.
-    await page.reload();
+    // Reopened, read afresh from the server: both are still inserts of their own.
+    await page.goto(groupStepUrl);
     await expect(row(FOIL).getByText("4 cards", { exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
     await expect(row(SIGNED).getByText("2 cards", { exact: true })).toBeVisible();
     await expect(signedBox.getByRole("group", { name: FOIL, exact: true })).toHaveCount(0);

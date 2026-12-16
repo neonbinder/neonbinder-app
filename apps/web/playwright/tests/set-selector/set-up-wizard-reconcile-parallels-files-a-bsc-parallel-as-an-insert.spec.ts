@@ -363,7 +363,7 @@ test(
       await expect(row.getByRole("checkbox", { name: `Select ${name}`, exact: true })).toBeVisible();
       await expect(row.getByText(/^\d[\d,]* cards?$/)).toHaveCount(0);
     }
-    // Next is held until the counts have been read and the suggestions made: usable, there are none.
+    // The rows show only once the counts have been read and any suggestions made: there are none.
     await expect(setUpNext(page)).not.toHaveAttribute("aria-disabled", "true");
     await expect(group.getByText("Suggested", { exact: true })).toHaveCount(0);
     await expect(group.getByRole("button", { name: /^Accept all suggestions/ })).toHaveCount(0);

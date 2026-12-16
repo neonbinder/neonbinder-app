@@ -1,5 +1,5 @@
 import { useCallback, useRef } from "react";
-import ParallelGroupingModal, { CHECKING_REASON, type GroupingCountCheck } from "@/components/SetSelector/ParallelGroupingModal";
+import ParallelGroupingModal, { type GroupingCountCheck } from "@/components/SetSelector/ParallelGroupingModal";
 import { StepFooter } from "./footer-host";
 import { PANE_STEP_HEIGHT } from "@/components/SetUp/ui";
 import { IDS } from "./demo-store";
@@ -44,8 +44,8 @@ export default function GroupStep({ go }: StepProps) {
               intent.current = "next";
               actions.confirm();
             }}
-            held={actions.busy || actions.checking}
-            reason={actions.busy ? "Saving…" : CHECKING_REASON}
+            held={actions.busy}
+            reason="Saving…"
             onBack={() => {
               intent.current = "back";
               actions.cancel();
