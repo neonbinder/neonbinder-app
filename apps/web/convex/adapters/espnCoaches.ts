@@ -15,7 +15,7 @@
  *    fixed host.
  *
  * Which teams to ask is the caller's: it reads the ESPN team ids off the linked
- * NB teams (as MLB's `managersOfTeam` does), so there is no team list here.
+ * NB teams (as MLB's `staffOfTeam` does), so there is no team list here.
  *
  * ESPN labels NBA seasons by their ENDING year, as hoopR does (confirmed
  * 2026-12-14: Golden State's 2014 coach is Mark Jackson, 2013-14, and 2015 is

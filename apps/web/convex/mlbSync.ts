@@ -937,7 +937,6 @@ export async function staffOfTeam(
     return;
   }
   for (const role of roles) {
-    if (carry.halted) return;
     const staff = role === "manager" ? pickManagers(res.data) : pickCoaches(res.data);
     const usable = staff.filter((m) => rosterNameIsUsable(m.fullName));
     tally("rosters", { held: staff.length - usable.length });
@@ -965,6 +964,7 @@ export async function staffOfTeam(
         }),
       ),
     );
+    if (carry.halted) return;
   }
 }
 
