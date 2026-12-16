@@ -2472,6 +2472,8 @@ describe("NEO-358: the collection and its catalog reads require a signed-in call
     ["dashboard.couldFit", (t) => t.query(api.dashboard.couldFit, { containerId: NOT_AN_ID })],
     ["dashboard.intake", (t) => t.query(api.dashboard.intake, {})],
     ["dashboard.sales", (t) => t.query(api.dashboard.sales, {})],
+    // NEO-853 — today's and the week's sold totals: numbers only, the caller's own orders.
+    ["dashboard.salesTotals", (t) => t.query(api.dashboard.salesTotals, {})],
     ["dashboard.newSets", (t) => t.query(api.dashboard.newSets, {})],
     ["dashboard.newListings", (t) => t.query(api.dashboard.newListings, { sinceMs: 0 })],
     ["dashboard.syncAlerts", (t) => t.query(api.dashboard.syncAlerts, {})],

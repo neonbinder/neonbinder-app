@@ -55,3 +55,4 @@ Radix, Tailwind, theming, sticky/scroll layout, wrapping, Clerk appearance and d
 - [Pile texture on the list, load flash](reference_pile_texture_on_the_list_and_load_flash.md) — one gradient on the row ul for sub-pixel piles; face-to-edge flash = pages landing, plan with unread lines
 - [Portalled dialogs escape a page data-theme](reference_portalled_dialogs_escape_a_pages_data_theme.md) — dark-only public page: wrap in ForceDark; DialogFrame bottom sheet recipe
 - [Grid row columns shared with header](reference_grid_row_columns_shared_with_header.md) — per-row grids: fixed-width columns + one shared constant for the header; no duplicate items-/w- classes
+- [Measure fit with an off-flow probe](measure-fit-with-an-off-flow-probe.md) — Show only widgets that fit a neighbour's height: inert probe, ResizeObserver + layout effect, pure fit fn, no text duplicates

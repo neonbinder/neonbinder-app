@@ -106,6 +106,7 @@ test("Dashboard shows the collector's own binder shelf", { tag: ["@smoke", "@das
   await expect(page.getByRole("link", { name: "Pull them on the Pick List", exact: true })).toHaveCount(0);
   const hopper = page.getByRole("region", { name: "In the Hopper" });
   await expect(hopper.getByRole("heading", { level: 2, name: "In the Hopper", exact: true })).toBeVisible();
+  // NEO-853: the week's line stands in the hopper only because this account has no order to ship (with one, it is a widget beside Out the Door).
   await expect(hopper.getByText(/^\d+ runs? sorted this week$/)).toBeVisible();
   await expect(hopper.getByText(/all-time/)).toHaveCount(0);
   await expect(hopper.getByRole("list", { name: "Runs to finish", exact: true })).toHaveCount(0);

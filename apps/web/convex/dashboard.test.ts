@@ -16,6 +16,7 @@ import schema from "./schema";
 import { createCardCountLedger } from "./cardCounts";
 import {
   COULD_FIT_CARDS,
+  DAY_START_MAX_AGE_MS,
   FILED_ONLY_ERA_END,
   FRESH_PULL_LINES,
   STAMP_SLACK_MS,
@@ -31,6 +32,7 @@ import {
   SALE_LINES,
   SET_LOAD_MS,
   SALES_SHOWN,
+  SALES_TOTALS_SCAN,
   STAMP_MIN_MS,
   VISIT_GAP_MS,
   arrivalOf,
@@ -46,6 +48,7 @@ import {
   saleLinesOf,
   smartChecklistCount,
   syncOutcome,
+  validDayStart,
 } from "./dashboard";
 import { awaitingShipment } from "./listingSales";
 import { MAX_PICK_FROM } from "./lib/pickLines";
@@ -1564,8 +1567,78 @@ describe("intake", () => {
       unidentified: 0,
       runs: [],
       sortedThisWeek: 0,
+      sortedToday: 0,
       truncated: false,
     });
+  });
+
+  describe("NEO-853: sorted today", () => {
+    const HOUR = 3_600_000;
+
+    test("counts the sorted runs since the viewer's midnight, a subset of the week's; open runs are not sorted", async () => {
+      const s = await setup();
+      const now = Date.now();
+      await run(s, ["saved"], { lastActivityAt: now - HOUR });
+      await run(s, ["saved", "aside"], { lastActivityAt: now - 2 * HOUR });
+      await run(s, ["saved"], { lastActivityAt: now - 8 * HOUR }); // before the viewer's midnight, still this week
+      await run(s, ["saved"], { lastActivityAt: now - 3 * DAY });
+      await run(s, [null], { lastActivityAt: now - 30 * 60_000 }); // open: not sorted
+      const out = await s.me.query(api.dashboard.intake, { dayStartMs: now - 5 * HOUR });
+      expect(out.sortedThisWeek).toBe(4);
+      expect(out.sortedToday).toBe(2);
+    });
+
+    test("the start of the day is inclusive", async () => {
+      const s = await setup();
+      const dayStart = Date.now() - 4 * HOUR;
+      await run(s, ["saved"], { lastActivityAt: dayStart });
+      await run(s, ["saved"], { lastActivityAt: dayStart - 1 });
+      const out = await s.me.query(api.dashboard.intake, { dayStartMs: dayStart });
+      expect(out).toMatchObject({ sortedThisWeek: 2, sortedToday: 1 });
+    });
+
+    test("no day start (an already-open older page): today reads 0 and the rest is as it was", async () => {
+      const s = await setup();
+      await run(s, ["saved"], { lastActivityAt: Date.now() - HOUR });
+      const out = await s.me.query(api.dashboard.intake, {});
+      expect(out).toMatchObject({ sortedThisWeek: 1, sortedToday: 0 });
+    });
+
+    test("a day start that is not credible is refused, never trusted to count the week as today", async () => {
+      const s = await setup();
+      await run(s, ["saved"], { lastActivityAt: Date.now() - 3 * DAY });
+      await run(s, ["saved"], { lastActivityAt: Date.now() - HOUR });
+      for (const bad of [0, -1, Date.now() - 3 * DAY, Date.now() + 10 * HOUR, Number.NaN, Number.POSITIVE_INFINITY]) {
+        const out = await s.me.query(api.dashboard.intake, { dayStartMs: bad });
+        expect(out).toMatchObject({ sortedThisWeek: 2, sortedToday: 0 });
+      }
+    });
+
+    test("another collector's sorted runs are never counted", async () => {
+      const s = await setup();
+      await run(s, ["saved"], { userId: THEM.subject, homeId: s.homes.theirMain, lastActivityAt: Date.now() - HOUR });
+      const out = await s.me.query(api.dashboard.intake, { dayStartMs: Date.now() - 5 * HOUR });
+      expect(out).toMatchObject({ sortedThisWeek: 0, sortedToday: 0 });
+    });
+  });
+});
+
+describe("validDayStart (NEO-853)", () => {
+  const now = Date.UTC(2026, 11, 16, 20);
+
+  test("a start in the last 26 hours, up to now, is kept", () => {
+    expect(validDayStart(now, now - 5 * 3_600_000)).toBe(now - 5 * 3_600_000);
+    expect(validDayStart(now, now)).toBe(now);
+    expect(validDayStart(now, now - DAY_START_MAX_AGE_MS)).toBe(now - DAY_START_MAX_AGE_MS);
+  });
+
+  test("absent, older than a day plus slack, in the future, or not a finite number: refused", () => {
+    expect(validDayStart(now, undefined)).toBeNull();
+    expect(validDayStart(now, now - DAY_START_MAX_AGE_MS - 1)).toBeNull();
+    expect(validDayStart(now, 0)).toBeNull();
+    expect(validDayStart(now, now + 1)).toBeNull();
+    expect(validDayStart(now, Number.NaN)).toBeNull();
+    expect(validDayStart(now, Number.NEGATIVE_INFINITY)).toBeNull();
   });
 });
 
@@ -1812,6 +1885,192 @@ describe("sales", () => {
 // ───────────────────────────────────────────────────────────────────────────
 // Review round 4: lines written before the stamps, New Listings, sync status
 // ───────────────────────────────────────────────────────────────────────────
+
+describe("salesTotals (NEO-853)", () => {
+  const HOUR = 3_600_000;
+  type Platform = "bsc" | "ebay" | "myslabs" | "inPerson";
+  let n = 0;
+  /** One stored order; `items` are [priceCents, quantity] pairs. */
+  function order(
+    s: S,
+    o: {
+      platform?: Platform;
+      status?: string;
+      orderDate: number;
+      items?: Array<[number, number]>;
+      ownerId?: string;
+      totals?: { subtotalCents?: number; shippingCents?: number; feesCents?: number; netCents?: number; totalCents?: number };
+      inPerson?: { listCents: number };
+    },
+  ) {
+    n += 1;
+    return s.t.run((ctx) =>
+      ctx.db.insert("marketplaceSales", {
+        ownerId: o.ownerId ?? ME.subject,
+        platform: o.platform ?? "bsc",
+        orderId: `tot-${n}`,
+        orderNo: `T-${n}`,
+        orderDate: o.orderDate,
+        status: o.status ?? "SHIPPED",
+        totals: o.totals ?? {},
+        items: (o.items ?? [[100, 1]]).map(([priceCents, quantity], i) => ({
+          platformCardId: `p${i}`,
+          condition: "NM",
+          quantity,
+          priceCents,
+          applied: true,
+        })),
+        ...(o.inPerson ? { inPerson: { method: "cash" as const, listCents: o.inPerson.listCents } } : {}),
+        firstSeenAt: o.orderDate,
+        lastUpdated: o.orderDate,
+      }),
+    );
+  }
+  const none = { cents: 0, orders: 0, more: false };
+
+  test("refuses a signed-out caller", async () => {
+    const s = await setup();
+    await expect(s.t.query(api.dashboard.salesTotals, {})).rejects.toThrow(/Not authenticated/);
+  });
+
+  test("an account with no orders: zeros, never an error", async () => {
+    const s = await setup();
+    expect(await s.me.query(api.dashboard.salesTotals, { dayStartMs: Date.now() - 3 * HOUR })).toEqual({ today: none, week: none });
+  });
+
+  test("today is since the viewer's midnight, the week the rolling 7 days; each sums price x quantity in integer cents", async () => {
+    const s = await setup();
+    const now = Date.now();
+    const dayStart = now - 6 * HOUR;
+    await order(s, { orderDate: now - HOUR, items: [[250, 2], [199, 1]] }); // 699, today
+    await order(s, { orderDate: dayStart, items: [[1000, 1]] }); // the instant of midnight is today
+    await order(s, { orderDate: dayStart - 1, items: [[500, 3]] }); // yesterday, in the week
+    await order(s, { orderDate: now - 6 * DAY - 23 * HOUR, items: [[7, 1]] }); // inside the 7 days
+    await order(s, { orderDate: now - 7 * DAY - HOUR, items: [[9999, 1]] }); // outside
+    expect(await s.me.query(api.dashboard.salesTotals, { dayStartMs: dayStart })).toEqual({
+      today: { cents: 1699, orders: 2, more: false },
+      week: { cents: 1699 + 1500 + 7, orders: 4, more: false },
+    });
+  });
+
+  test("a sale counts whatever its platform, shipped or not; a cancelled one, and a status NB does not know, do not", async () => {
+    const s = await setup();
+    const at = Date.now() - HOUR;
+    await order(s, { platform: "bsc", status: "READY_TO_SHIP", orderDate: at, items: [[100, 1]] });
+    await order(s, { platform: "bsc", status: "SHIPPED", orderDate: at, items: [[200, 1]] });
+    await order(s, { platform: "bsc", status: "CANCELLED", orderDate: at, items: [[400, 1]] });
+    await order(s, { platform: "ebay", status: "FULFILLED", orderDate: at, items: [[800, 1]] });
+    await order(s, { platform: "ebay", status: "FULLY_REFUNDED", orderDate: at, items: [[1600, 1]] });
+    await order(s, { platform: "ebay", status: "PENDING", orderDate: at, items: [[3200, 1]] }); // not a status NB knows
+    await order(s, { platform: "myslabs", status: "PAID", orderDate: at, items: [[6400, 1]] });
+    const out = await s.me.query(api.dashboard.salesTotals, { dayStartMs: Date.now() - 3 * HOUR });
+    expect(out.today).toEqual({ cents: 100 + 200 + 800 + 6400, orders: 4, more: false });
+    expect(out.week).toEqual(out.today);
+  });
+
+  test("an in-person sale counts only once confirmed, and at what the buyer paid, not the list price", async () => {
+    const s = await setup();
+    const at = Date.now() - HOUR;
+    // A confirmed sale after an accepted offer: the items carry the agreed price (the list was $20).
+    await order(s, {
+      platform: "inPerson",
+      status: "PAID",
+      orderDate: at,
+      items: [[1500, 1]],
+      totals: { subtotalCents: 1500, totalCents: 1500 },
+      inPerson: { listCents: 2000 },
+    });
+    // Waiting for the seller to confirm: no sale yet.
+    await order(s, { platform: "inPerson", status: "PENDING", orderDate: at, items: [[4000, 1]], inPerson: { listCents: 4000 } });
+    const out = await s.me.query(api.dashboard.salesTotals, { dayStartMs: Date.now() - 3 * HOUR });
+    expect(out.today).toEqual({ cents: 1500, orders: 1, more: false });
+  });
+
+  test("the amount is the cards: shipping, fees and the net on the order are never in it", async () => {
+    const s = await setup();
+    await order(s, {
+      orderDate: Date.now() - HOUR,
+      items: [[1000, 2]],
+      totals: { subtotalCents: 2000, shippingCents: 500, feesCents: 300, netCents: 1700, totalCents: 2500 },
+    });
+    expect((await s.me.query(api.dashboard.salesTotals, {})).week).toEqual({ cents: 2000, orders: 1, more: false });
+  });
+
+  test("another collector's orders are theirs", async () => {
+    const s = await setup();
+    await order(s, { ownerId: THEM.subject, orderDate: Date.now() - HOUR, items: [[5000, 1]] });
+    await order(s, { orderDate: Date.now() - HOUR, items: [[100, 1]] });
+    expect(await s.me.query(api.dashboard.salesTotals, { dayStartMs: Date.now() - 3 * HOUR })).toEqual({
+      today: { cents: 100, orders: 1, more: false },
+      week: { cents: 100, orders: 1, more: false },
+    });
+    expect((await s.them.query(api.dashboard.salesTotals, {})).week.cents).toBe(5000);
+  });
+
+  test("a start of day that is absent or not credible loses only today: the week is the server's own 7 days", async () => {
+    const s = await setup();
+    const now = Date.now();
+    await order(s, { orderDate: now - HOUR, items: [[100, 1]] });
+    await order(s, { orderDate: now - 3 * DAY, items: [[300, 1]] });
+    await order(s, { orderDate: now - 20 * DAY, items: [[900, 1]] });
+    const week = { cents: 400, orders: 2, more: false };
+    for (const bad of [undefined, 0, -5, now - 5 * DAY, now + 5 * HOUR, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const out = await s.me.query(api.dashboard.salesTotals, bad === undefined ? {} : { dayStartMs: bad });
+      expect(out).toEqual({ today: none, week });
+    }
+  });
+
+  test("it reads a bounded number of orders, newest first, and says when the count is a floor", async () => {
+    const s = await setup();
+    const now = Date.now();
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < SALES_TOTALS_SCAN + 1; i++) {
+        await ctx.db.insert("marketplaceSales", {
+          ownerId: ME.subject,
+          platform: "bsc",
+          orderId: `bulk-${i}`,
+          orderNo: `B-${i}`,
+          orderDate: now - 60_000 - i,
+          status: "SHIPPED",
+          totals: {},
+          items: [{ platformCardId: "p", condition: "NM", quantity: 1, priceCents: 100, applied: true }],
+          firstSeenAt: now,
+          lastUpdated: now,
+        });
+      }
+    });
+    const out = await s.me.query(api.dashboard.salesTotals, { dayStartMs: now - 3 * HOUR });
+    expect(out.week).toEqual({ cents: SALES_TOTALS_SCAN * 100, orders: SALES_TOTALS_SCAN, more: true });
+    // All of the newest ones are today's, so today is a floor too.
+    expect(out.today).toEqual({ cents: SALES_TOTALS_SCAN * 100, orders: SALES_TOTALS_SCAN, more: true });
+  });
+
+  test("a full scan that reaches back past today's start leaves today exact", async () => {
+    const s = await setup();
+    const now = Date.now();
+    const dayStart = now - 3 * HOUR;
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < SALES_TOTALS_SCAN + 1; i++) {
+        await ctx.db.insert("marketplaceSales", {
+          ownerId: ME.subject,
+          platform: "bsc",
+          orderId: `old-${i}`,
+          orderNo: `O-${i}`,
+          // two today, the rest earlier in the week
+          orderDate: i < 2 ? now - (i + 1) * 60_000 : now - 2 * DAY - i,
+          status: "SHIPPED",
+          totals: {},
+          items: [{ platformCardId: "p", condition: "NM", quantity: 1, priceCents: 100, applied: true }],
+          firstSeenAt: now,
+          lastUpdated: now,
+        });
+      }
+    });
+    const out = await s.me.query(api.dashboard.salesTotals, { dayStartMs: dayStart });
+    expect(out.today).toEqual({ cents: 200, orders: 2, more: false });
+    expect(out.week.more).toBe(true);
+  });
+});
 
 describe("legacyStampOf", () => {
   const MARK = FILED_ONLY_ERA_END + 30 * DAY;

@@ -30,7 +30,9 @@
  *   connected login alone never shows it), and its newest orders still to ship (`dashboard.sales`, at
  *   most 10), shown oldest first. "Shipped" is the platform's own status:
  *   NB keeps no shipped state; an unpaid order, or one in a status NB does
- *   not know, is never one to ship.
+ *   not know, is never one to ship;
+ * - what sold today and in the last 7 days (`dashboard.salesTotals`, NEO-853):
+ *   its own read, so a slow one holds nothing else back;
  * - Fresh Pulls: the cards added new to the collection in the last two
  *   weeks (`dashboard.freshPulls`; never a move; subscribed);
  * - New on NeonBinder: the latest checklist uploads, grouped by set, each
@@ -92,6 +94,7 @@ import type {
   NewSet,
   SaleLine,
   SalesData,
+  SalesTotals,
   ShelfBox,
   SmartBinderSummary,
   MoreHeldCard,
@@ -110,6 +113,7 @@ import {
   useCouldFit,
   useFreshPullLines,
   useIntakeRaw,
+  useSalesTotalsRaw,
   useJustCompletedRaw,
   useNewListingLines,
   useNewSets,
@@ -143,6 +147,7 @@ const NO_INTAKE: IntakeInProgress = {
   unidentified: 0,
   uploads: [],
   sortedThisWeek: 0,
+  sortedToday: 0,
 };
 
 /** The chase: the Want List's newest wants, at most this many (and only their cards are read). */
@@ -666,6 +671,12 @@ export function localDay(ms: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/** The first instant of this device's calendar day, in ms: what "today" starts at (NEO-853). */
+export function localDayStart(ms: number): number {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
 /**
  * Where `justCompleted` starts looking: the start of the oldest day the
  * window keeps, a day early so no time zone loses its last day (the window
@@ -847,6 +858,7 @@ export function intakeOf(raw: IntakeRaw | undefined, cards: CardsById | undefine
       }),
     })),
     sortedThisWeek: raw.sortedThisWeek,
+    sortedToday: raw.sortedToday,
   };
 }
 
@@ -934,6 +946,8 @@ export interface DashboardExtras {
   smartBinders?: SmartBinderSummary[];
   /** Null or absent: the account does not sell, so no sales section. */
   sales?: SalesData | null;
+  /** NEO-853: what sold today and this week; absent until its read answers. */
+  salesTotals?: SalesTotals;
   intake?: IntakeInProgress;
   /** Fresh Pulls, newest day first; absent or empty, no Fresh Pulls section. */
   additions?: AdditionBatch[];
@@ -957,6 +971,7 @@ export function realDashboardData(input: { binders: ShelfBinder[]; summary: Coll
   const { binders, summary } = input;
   return {
     sales: input.sales ?? null,
+    ...(input.salesTotals ? { salesTotals: input.salesTotals } : {}),
     additions: input.additions ?? [],
     newListings: input.newListings ?? [],
     syncStatus: input.syncStatus ?? null,
@@ -1100,10 +1115,14 @@ export function useRealDashboard(): DashboardData {
   );
   const smartCounts = useSmartChecklists(smartIds);
   const couldFitRaw = useCouldFit(smartIds);
-  const intakeRaw = useIntakeRaw();
+  // NEO-853: the viewer's own midnight, for "today" in the hopper and the sales totals (the server checks it).
+  const dayStartMs = useMemo(() => localDayStart(now), [now]);
+  const intakeRaw = useIntakeRaw(dayStartMs);
 
   // The sales section's gate, and the cards its orders name (their own hydration, so it settles once).
   const salesRaw = useSalesRaw();
+  // What sold today and this week: its own read, so it never holds the sales section or the page back.
+  const salesTotalsRaw = useSalesTotalsRaw(dayStartMs);
   // NEO-831: the in-person sales to confirm. Needs a Look draws from it, so only that section waits for it.
   const inPersonToConfirm = usePendingInPersonCount();
   const saleIds = useMemo(() => saleCardIdsOf(salesRaw), [salesRaw]);
@@ -1259,6 +1278,7 @@ export function useRealDashboard(): DashboardData {
       building: boardsOut?.building,
       smartBinders: smartBindersOf(binders),
       sales: salesOut ?? null,
+      salesTotals: salesTotalsRaw,
       intake: intakeOut,
       additions: pullsOut,
       newSets: newsOut,
@@ -1272,6 +1292,7 @@ export function useRealDashboard(): DashboardData {
     inPersonToConfirm,
     syncOut,
     salesOut,
+    salesTotalsRaw,
     bindersOut,
     boardsOut,
     smartOut,

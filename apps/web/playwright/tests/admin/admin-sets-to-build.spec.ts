@@ -165,7 +165,10 @@ test(
 
     // ══ The dashboard tile: at least one set to build, a link to the tab ══
     await page.goto("/dashboard");
-    const tile = page.getByRole("link", { name: /^\d[\d,]*\+? sets? to build Open Sets to Build$/ });
+    // NEO-853: in the admin's one to-do section, with the MLB review tiles.
+    const tile = page
+      .getByRole("region", { name: "Admin to-do" })
+      .getByRole("link", { name: /^\d[\d,]*\+? sets? to build Open Sets to Build$/ });
     await expect(tile).toBeVisible();
     await expect(tile).toHaveAttribute("href", SETS_TO_BUILD);
     await expectAccessible(page, { label: "Dashboard with the sets-to-build tile" });

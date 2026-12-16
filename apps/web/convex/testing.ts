@@ -3974,6 +3974,8 @@ function isSeededMyslabsLink(link: Doc<"myslabsListingLinks">): boolean {
  * recently touched boxed copy (else any catalog copy of theirs, else a line
  * NB could not tie to a card), so the sales section and Out the Door draw.
  * The copy is not lowered (`applied` is set so nothing ever applies it).
+ * It sold yesterday; `soldToday` (NEO-853) dates it now instead, so the
+ * dashboard's sales today counts it.
  *
  * No marketplace is called for it: the order goes on a platform NB does not
  * poll for the caller (`quietPlatformOf`; with both being polled it is
@@ -3987,9 +3989,9 @@ function isSeededMyslabsLink(link: Doc<"myslabsListingLinks">): boolean {
  * only (no userId argument).
  */
 export const seedMyTestSale = mutation({
-  args: {},
+  args: { soldToday: v.optional(v.boolean()) },
   returns: v.object({ platform: listingPlatformValidator, orderNo: v.string(), matched: v.boolean() }),
-  handler: async (ctx) => {
+  handler: async (ctx, args) => {
     if (!process.env.TESTING_RESET_SECRET) {
       throw new Error("Test sale seeding is not enabled on this deployment");
     }
@@ -4010,8 +4012,8 @@ export const seedMyTestSale = mutation({
       platform,
       orderId: `${TEST_SALE_ORDER_PREFIX}${token}`,
       orderNo,
-      // Sold yesterday, so the row reads "1 day".
-      orderDate: now - 86_400_000,
+      // Sold yesterday, so the row reads "1 day"; or just now, when asked.
+      orderDate: args.soldToday === true ? now : now - 86_400_000,
       status: seededSaleStatus(platform),
       totals: { subtotalCents: 500, shippingCents: 100, totalCents: 600 },
       items: [

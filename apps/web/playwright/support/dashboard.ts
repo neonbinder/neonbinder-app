@@ -12,7 +12,7 @@
  * and an admin's MLB review and sets-to-build tiles. An admin's "From
  * collectors" rows and Usage are live reads it does not wait for.
  */
-import type { Page, Route } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 import { expect } from "./fixtures";
 
 /** The page's one h1. On its own it proves the page is mounted, nothing more. */
@@ -69,4 +69,26 @@ export async function holdOneOffReads(page: Page): Promise<OneOffReadsHold> {
     },
   );
   return { held: () => held, release: () => release() };
+}
+
+/**
+ * NEO-853, desktop only (beside Out the Door, not stacked under it): the
+ * "Totals" list sits to the right of `lead` (the Out the Door region) and its
+ * last widget ends no lower than `lead` does. Polled: an order that opens or
+ * closes resizes the lead, and the list is fitted to it again.
+ */
+export async function expectTotalsWithinLead(totals: Locator, lead: Locator): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const [list, beside] = [await totals.boundingBox(), await lead.boundingBox()];
+        if (!list || !beside) return "not drawn";
+        if (list.x < beside.x + beside.width) return "not beside Out the Door";
+        const over = list.y + list.height - (beside.y + beside.height);
+        // Half a pixel of rounding between the two boxes.
+        return over <= 0.5 ? "within" : `${over}px below Out the Door`;
+      },
+      { message: "the Totals list stays beside Out the Door and never runs below it" },
+    )
+    .toBe("within");
 }
