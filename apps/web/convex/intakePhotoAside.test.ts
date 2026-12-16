@@ -11,6 +11,7 @@ import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { priceEveryVariant } from "../lib/testing/common-prices";
 import { intakePhotoPool } from "./intakePhotoPool";
 import { computePairingDiff, type PairingImageRow } from "./placeholderPairing";
 
@@ -39,6 +40,8 @@ async function world(images: ImageFields[], job: Partial<Doc<"placeholderJobs">>
   harnesses.push(t);
   // A run starts with its set picked (NEO-452).
   const fx = await seedCollectionCatalog(t);
+  await priceEveryVariant(t, ME.subject); // NEO-844: a box takes a card only with its common price
+  await priceEveryVariant(t, THEM.subject); // NEO-844: a box takes a card only with its common price
   const homeId = await t.run(async (ctx) => {
     await ctx.db.insert("placeholderJobs", {
       jobId: JOB,
@@ -355,6 +358,8 @@ describe("a pair the collector has answered is settled", () => {
     const t = convexTest(schema, modules);
     harnesses.push(t);
     const fx = await seedCollectionCatalog(t);
+    await priceEveryVariant(t, ME.subject); // NEO-844: a box takes a card only with its common price
+    await priceEveryVariant(t, THEM.subject); // NEO-844: a box takes a card only with its common price
     const { homeId, pairId } = await t.run(async (ctx) => {
       await ctx.db.insert("placeholderJobs", {
         jobId: JOB,

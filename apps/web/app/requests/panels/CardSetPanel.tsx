@@ -7,7 +7,10 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { LABEL, SELECT_PANEL } from "@/app/collection/prototypes/p1/ui";
 import { SkeletonBars } from "@/app/collection/final/catalog/Skeleton";
-import { writeErrorMessage } from "@/app/collection/final/data/store";
+import { setLabel, variantLabel } from "@/app/collection/final/data/labels";
+import { isCommonPriceRefusal, useCommonPrices, writeErrorMessage } from "@/app/collection/final/data/store";
+import CommonPriceHold from "@/app/collection/final/inventory/CommonPriceHold";
+import { variantWords } from "@/lib/collection/variant-words";
 
 type Mine = FunctionReturnType<typeof api.collectionRequests.mine>[number];
 
@@ -186,15 +189,55 @@ function Leftover({ id, label, onFiled }: { id: Id<"privateCards">; label: strin
   const [pick, setPick] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // NEO-844: filing puts copies from a box onto a card with a variant, so it needs that
+  // checklist's common price. The server refuses without one; the choices show in place.
+  const [held, setHeld] = useState(false);
+  const holdRef = useRef<HTMLDivElement>(null);
+  const fileButton = useRef<HTMLButtonElement>(null);
+  const picked = candidates?.find((c) => c._id === pick);
+  const hold = held && picked?.variant ? { variantId: picked.variant._id, title: holdTitle(picked) } : null;
+  const prices = useCommonPrices(hold ? [hold.variantId] : null);
+  const priced = hold !== null && prices !== undefined && typeof prices[hold.variantId] === "number";
+  const shown = hold !== null && !priced;
+  // The keyboard was last in the note (a disabled pick may let focus fall to the page before the note goes).
+  const inNote = useRef(false);
+  const wasShown = useRef(false);
+  const asked = useRef(false);
+  // Refused: the keyboard goes to the first choice once it is drawn. Priced: the note goes, and
+  // the keyboard returns to the action that was held (never pressed). Focus the collector moved
+  // elsewhere is left alone.
+  useEffect(() => {
+    if (shown) {
+      wasShown.current = true;
+      if (prices === undefined || asked.current) return;
+      const first = holdRef.current?.querySelector<HTMLElement>("button");
+      if (first) {
+        first.focus();
+        asked.current = true;
+      }
+      return;
+    }
+    asked.current = false;
+    if (!wasShown.current) return;
+    wasShown.current = false;
+    const active = document.activeElement;
+    if (inNote.current && (!active || active === document.body)) fileButton.current?.focus();
+    inNote.current = false;
+  }, [shown, prices]);
   const file = async () => {
     if (!pick || busy) return;
     setBusy(true);
     setProblem(null);
+    setHeld(false);
     try {
       await fileAs({ privateCardId: id, cardId: pick as Id<"cardChecklist"> });
       onFiled(label);
     } catch (err) {
-      setProblem(writeErrorMessage(err));
+      if (isCommonPriceRefusal(err)) {
+        setHeld(true);
+      } else {
+        setProblem(writeErrorMessage(err));
+      }
       setBusy(false);
     }
   };
@@ -213,7 +256,10 @@ function Leftover({ id, label, onFiled }: { id: Id<"privateCards">; label: strin
               value={pick}
               disabled={!candidates}
               aria-busy={candidates === undefined || undefined}
-              onChange={(e) => setPick(e.target.value)}
+              onChange={(e) => {
+                setPick(e.target.value);
+                setHeld(false);
+              }}
             >
               <option value="">{candidates === undefined ? "Loading…" : "Pick the card"}</option>
               {candidates?.map((c) => (
@@ -224,6 +270,7 @@ function Leftover({ id, label, onFiled }: { id: Id<"privateCards">; label: strin
             </select>
           </label>
           <NeonButton
+            ref={fileButton}
             type="button"
             variant="primary"
             aria-label={`File it: ${label}`}
@@ -234,9 +281,39 @@ function Leftover({ id, label, onFiled }: { id: Id<"privateCards">; label: strin
           </NeonButton>
         </div>
       )}
+      {hold && shown && (
+        <div
+          onFocus={() => {
+            inNote.current = true;
+          }}
+          onBlur={(e) => {
+            // Focus handed to something else is the collector's; a blur to nowhere (a disabled pick) is not.
+            if (e.relatedTarget) inNote.current = false;
+          }}
+        >
+          <CommonPriceHold variantId={hold.variantId} title={hold.title} holdRef={holdRef} className="mt-2" />
+        </div>
+      )}
       <p role="alert" className="text-sm text-neon-pink-text empty:hidden">
         {problem}
       </p>
     </li>
   );
+}
+
+/** "<set> <variant>": what the common price is for ("1986 Topps Traded Base"). */
+function holdTitle(card: FunctionReturnType<typeof api.collectionRequests.fileCandidates>[number]): string {
+  const variant = card.variant
+    ? variantLabel(
+        variantWords({
+          level: card.variant.level,
+          kind: card.variant.kind,
+          name: card.variant.name,
+          insertName: card.variant.insert?.name ?? null,
+          displayName: card.variant.displayName ?? null,
+          insertDisplayName: card.variant.insertDisplayName ?? null,
+        }),
+      )
+    : "";
+  return [card.set ? setLabel(card.set) : "", variant].filter(Boolean).join(" ");
 }

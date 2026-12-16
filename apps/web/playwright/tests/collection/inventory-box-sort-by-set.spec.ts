@@ -15,7 +15,8 @@
 // is the walk's doing, not the order they were boxed in.
 //
 // R7/R7a: writes only the signed-in user's own rows (`collectionContainers`,
-// `collectionCopies`; the bootstrap reset clears the account) on two cards of
+// `collectionCopies`, `variantCommonPrices`: 25¢ on each of the two checklists if
+// it has none, NEO-844; the bootstrap reset clears the account) on two cards of
 // the seed's 2024 Topps Chrome Base and one of its Insert › Future Stars (the
 // eighth ordinary row: the seller specs box the first five, the Pick List
 // #FS-17). It never writes the set, its cards, players or teams. Self-cleaning:
@@ -36,11 +37,13 @@ import {
   createBox,
   deleteOpenBox,
   drillToCollectorBase,
+  ensureCommonPrice,
   openBoxSettings,
   inventoryTabs,
   ordinaryBaseRows,
   quantityField,
   shortNameOf,
+  TOPPS_CHROME_2024,
   TOPPS_CHROME_2024_FUTURE_STARS,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -121,6 +124,8 @@ test(
     await adding.selectOption({ label: boxName });
     await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
     const checklist = await drillToCollectorBase(page);
+    // NEO-844: each checklist needs its common price before a card of it goes in a box.
+    await ensureCommonPrice(page, checklist, checklistTitle(TOPPS_CHROME_2024));
     const low = await shortNameOf(ordinaryBaseRows(checklist).nth(0));
     const high = await shortNameOf(ordinaryBaseRows(checklist).nth(1));
     expect(low.number, "two cards of different numbers").not.toBe(high.number);
@@ -138,8 +143,9 @@ test(
       return list;
     };
     const insertList = await toInsert();
+    await ensureCommonPrice(page, insertList, insertTitle);
     const insert = await shortNameOf(ordinaryBaseRows(insertList).nth(INSERT_ROW));
-    await quantityField(insertList, insert.short, boxName).fill("1");
+    await quantityField(insertList, insert.short).fill("1");
     await page.keyboard.press(advance);
     await expect(said(`Boxed 1 more of ${insert.short}. 1 in ${boxName}.`)).toBeVisible();
     // Back to the Base, whose rows were read above.
@@ -147,7 +153,7 @@ test(
     await drill("Variant Types", "Base");
     await expect(checklist.getByRole("heading", { level: 3, name: "2024 Topps Chrome Base" })).toBeVisible();
     for (const one of [second, first]) {
-      await quantityField(checklist, one.short, boxName).fill("1");
+      await quantityField(checklist, one.short).fill("1");
       await page.keyboard.press(advance);
       await expect(said(`Boxed 1 more of ${one.short}. 1 in ${boxName}.`)).toBeVisible();
     }
@@ -240,12 +246,12 @@ test(
     // The tab opens on the drill's top again: back down to the Base.
     const again = await drillToCollectorBase(page);
     for (const one of [first, second]) {
-      await quantityField(again, one.short, boxName).fill("0");
+      await quantityField(again, one.short).fill("0");
       await page.keyboard.press(advance);
       await expect(said(`Pulled 1 of ${one.short} from ${boxName}. 0 left.`)).toBeVisible();
     }
     const insertAgain = await toInsert();
-    await quantityField(insertAgain, insert.short, boxName).fill("0");
+    await quantityField(insertAgain, insert.short).fill("0");
     await page.keyboard.press(advance);
     await expect(said(`Pulled 1 of ${insert.short} from ${boxName}. 0 left.`)).toBeVisible();
     await tabs.getByRole("link", { name: "My Boxes", exact: true }).click();

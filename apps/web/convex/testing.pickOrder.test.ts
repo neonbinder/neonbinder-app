@@ -13,6 +13,7 @@ import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { TEST_SALE_ORDER_PREFIX } from "./lib/testSeedMarks";
+import { priceEveryVariant } from "../lib/testing/common-prices";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -96,6 +97,9 @@ async function setup() {
         .copyId as Id<"collectionCopies">;
     return { me, box, add };
   };
+  // NEO-844: a box takes a card only with its common price.
+  await priceEveryVariant(t, USER_A);
+  await priceEveryVariant(t, USER_B);
   const a = await user(USER_A);
   const b = await user(USER_B);
   return { t, cards, a, b };

@@ -60,6 +60,7 @@ import { BSC_SELLER_ID_FETCH_COOLDOWN_MS } from "./bscSellerId";
 import { R2_CALL_TIMEOUT_MS } from "./lib/r2";
 
 import { scheduledUsageEvents, usageEventEnvOff, usageEventEnvOn } from "../lib/testing/usage-events";
+import { addedWithPrice } from "../lib/testing/common-prices";
 
 // NEO-787: the scheduled capture is read from the queue; never sent.
 vi.mock("posthog-node", () => ({
@@ -353,8 +354,12 @@ const pendingDrains = (s: S) =>
     ),
   );
 
+// NEO-844: a card goes into a box only with the owner's common price in place at
+// the add; it is taken back after, so the copy is read as the test built it.
 const add = (s: S, cardId: Id<"cardChecklist">, details: Record<string, unknown>) =>
-  s.me.mutation(api.collection.addLineItem, { cardId, details: { quantity: 1, ...details } as never });
+  addedWithPrice(s.t, OWNER, [cardId], () =>
+    s.me.mutation(api.collection.addLineItem, { cardId, details: { quantity: 1, ...details } as never }),
+  );
 
 async function queue(s: S, rows: Array<{ cardId: Id<"cardChecklist">; variantId: Id<"selectorOptions">; seq?: number }>) {
   return s.t.run(async (ctx) => {

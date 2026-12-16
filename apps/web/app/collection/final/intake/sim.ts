@@ -752,12 +752,12 @@ export const DEFAULT_DETAILS: Details = {
   notes: "",
 };
 
-/** The user's common price for each variant (cents). Refractor is missing on purpose. */
+/** The demo's common price for each variant (cents): 25¢ on every checklist. */
 export const COMMON_PRICES: Record<string, number | null> = {
-  Base: 18,
-  Refractor: null,
-  "Gold Refractor": 400,
-  "Chrome Rookie Autographs": null,
+  Base: 25,
+  Refractor: 25,
+  "Gold Refractor": 25,
+  "Chrome Rookie Autographs": 25,
 };
 
 export function money(cents: number | null | undefined): string {

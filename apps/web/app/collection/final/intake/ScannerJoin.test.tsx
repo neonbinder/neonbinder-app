@@ -496,6 +496,17 @@ describe("ScannerJoin", () => {
     expect(screen.getByRole("button", { name: "Use a scanner" }).getAttribute("aria-disabled")).not.toBe("true");
   });
 
+  it("a set with no common price says to set one first, in plain words, and closes the session it opened (NEO-844)", async () => {
+    const WORDS = "Set a common price for this checklist first.";
+    calls.create.mockRejectedValue(Object.assign(new Error("[Request ID: x] Server Error"), { data: { code: "COMMON_PRICE_NEEDED", message: WORDS } }));
+    renderJoin();
+    fireEvent.click(screen.getByRole("button", { name: "Use a scanner" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Set a common price for this set first, then get a code.");
+    expect(calls.close).toHaveBeenCalledWith({ jobId: "job-1" });
+    expect(calls.mint).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Use a scanner" }).getAttribute("aria-disabled")).not.toBe("true");
+  });
+
   it("an open run's code never closes anything", async () => {
     renderJoin({ runId: RUN });
     fireEvent.click(screen.getByRole("button", { name: "Use a scanner" }));

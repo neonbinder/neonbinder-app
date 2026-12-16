@@ -5,12 +5,21 @@
  * screens that hold the add back (the inventory checklist, photo intake) all
  * read the same rule.
  *
- *   - **Price.** The copy's own floor (`minPriceCents`), else the owner's
- *     common price for the copy's variant (`variantCommonPrices`). Zero is a
- *     price (the drain raises it to the platform's minimum).
- *   - **Condition.** A raw copy needs one. A graded copy (a slab) lists
- *     another way (NEO-373) and needs neither here: the drain holds it back
- *     as `graded`, never as `noPrice` or `noCondition`.
+ *   - **Price, adding to a box (NEO-844).** Jason: "a user should not be able
+ *     to put a card in a box without a price, that could mean a blank price
+ *     on the card because then it would fall through to the common price."
+ *     So a catalog card going into ANY box needs the owner's common price for
+ *     its exact variant (`variantCommonPrices`), whether or not the owner
+ *     syncs or the box lists, and graded or raw. A price of the copy's own
+ *     does NOT stand in (`commonPriceRequired`). Zero is a price.
+ *   - **Price, the drain's floor.** The copy's own floor (`minPriceCents`),
+ *     else the owner's common price (`listingFloorCents`). The drain reads it
+ *     and so does the one door that keeps the older rule, a move between boxes
+ *     (a card already in inventory).
+ *   - **Condition.** A raw copy needs one when the owner syncs and the box
+ *     lists (`applies`). A graded copy (a slab) lists another way (NEO-373)
+ *     and needs none here: the drain holds it back as `graded`, never as
+ *     `noPrice` or `noCondition`.
  *
  * `intakeRunReadiness` adds what only photo intake asks for: a set.
  *
@@ -31,13 +40,20 @@ export function hasListingCondition(condition: string | null | undefined): boole
 }
 
 export interface ListingReadinessInput {
-  /** The gate applies: the owner syncs AND the copy's home lists on marketplaces. */
+  /** The listing rule applies: the owner syncs AND the copy's home lists on marketplaces. It asks for a condition. */
   applies: boolean;
-  /** A graded copy: never held to price or condition here. */
+  /**
+   * NEO-844: the copy is a catalog card going into a box, so the owner's common
+   * price for its variant is required, whatever `applies` says, graded or not,
+   * and the copy's own price is not a substitute. Left off, the older rule
+   * stands (own price, else common, only when `applies`).
+   */
+  commonPriceRequired?: boolean;
+  /** A graded copy: never held to a condition here, nor to a price unless `commonPriceRequired`. */
   graded?: boolean;
   /** The condition the copy will carry (its own, else the owner's default). */
   condition: string | null | undefined;
-  /** The copy's own floor, cents. */
+  /** The copy's own floor, cents. Counts only when `commonPriceRequired` is off. */
   ownPriceCents?: number | null;
   /** The owner's common price for the copy's variant, cents. */
   commonPriceCents: number | null | undefined;
@@ -52,11 +68,11 @@ export interface ListingReadiness {
 
 /** What a copy still needs before it may land in a listed home. */
 export function listingReadiness(input: ListingReadinessInput): ListingReadiness {
-  if (!input.applies || input.graded === true) {
-    return { ready: true, needsPrice: false, needsCondition: false };
-  }
-  const needsPrice = listingFloorCents(input.ownPriceCents, input.commonPriceCents) === null;
-  const needsCondition = !hasListingCondition(input.condition);
+  const listed = input.applies && input.graded !== true;
+  const needsPrice = input.commonPriceRequired
+    ? input.commonPriceCents == null
+    : listed && listingFloorCents(input.ownPriceCents, input.commonPriceCents) === null;
+  const needsCondition = listed && !hasListingCondition(input.condition);
   return { ready: !needsPrice && !needsCondition, needsPrice, needsCondition };
 }
 

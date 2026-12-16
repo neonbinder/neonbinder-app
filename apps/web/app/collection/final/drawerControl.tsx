@@ -39,8 +39,11 @@ interface DrawerExtras {
   copyId?: CopyId;
   /** The home the add form picks instead of the page's scope. */
   binderId?: string;
-  /** Open `copyId`'s Edit form when it is the card's one line (a row click). */
-  edit?: boolean;
+  /**
+   * Open `copyId`'s Edit form when it is the card's one line (a row click);
+   * "copy" (NEO-844, a graded chip) opens it whatever else the card holds.
+   */
+  edit?: boolean | "copy";
   key: number;
 }
 
@@ -81,7 +84,7 @@ export interface OpenDrawer {
   mode: "view" | "add";
   copyId?: CopyId;
   binderId?: string;
-  edit?: boolean;
+  edit?: boolean | "copy";
   key: number;
 }
 
@@ -240,6 +243,7 @@ export function OpenCardDrawer({
       mode={drawer.mode}
       focusCopyId={drawer.copyId}
       editCopyId={drawer.edit ? drawer.copyId : undefined}
+      editExact={drawer.edit === "copy"}
       addBinderId={drawer.binderId}
       openKey={drawer.key}
       notice={line.notice}

@@ -7,7 +7,7 @@ import type { ChecklistProps } from "../Checklist";
 import ChipGroup from "../ChipGroup";
 import CommonPrice from "./CommonPrice";
 import SyncButton from "./listing/SyncButton";
-import { ChecklistGateText, ListingGateNote, useListingLock } from "./listing/ListingGate";
+import { checklistGateLine, ChecklistGateText, gateNoteLabel, ListingGateNote, NO_COMMON_PRICE_LINE, useListingLock } from "./listing/ListingGate";
 import { checklistCount, isComplete, totalKnown } from "../catalog/format";
 import { copiesByCard, fold } from "../catalog/home";
 import { SkeletonBars, SkeletonPips } from "../catalog/Skeleton";
@@ -16,6 +16,7 @@ import { parseRange } from "../cards/range";
 import { playerNames, shortCardName, teamNames } from "../data/labels";
 import {
   useCollectionActions,
+  useCommonPrices,
   useCopiesInVariant,
   useDefaultCondition,
   useVariantCards,
@@ -24,11 +25,12 @@ import {
 import type { Card, CardId } from "../data/types";
 import { usePageApi } from "../pageApi";
 import { comparePlayerNames } from "../playerName";
-import QuantityRow from "./QuantityRow";
+import QuantityRow, { PRICE_LOADING_MESSAGE, QuantityHeader } from "./QuantityRow";
 import { useQuickEntry } from "./QuickEntry";
 import { rangeWords } from "./targetBox";
 import { QUICK_ENTRY_HINT_ID } from "./TargetBoxPicker";
 
+/** The stock filter's three states: no filter, those in stock, those not. */
 type Show = "all" | "in" | "out";
 type Sort = "checklist" | "number" | "player" | "team";
 
@@ -36,13 +38,16 @@ type Sort = "checklist" | "number" | "player" | "team";
  * NEO-364 (D9–D12) — a checklist on the inventory side: quick quantity
  * entry into the target box ("Adding to", above the Checklists).
  *
- * Every row is a quantity field: how many plain copies of the card sit in
- * that box. Type, Tab, type, Tab: each field writes as it is left, through
- * the page's commit queue. No Have, Want or Trade here; Details opens the
- * card for everything else.
+ * The tab shows what the dealer HAS, and adding is the lesser job. A row
+ * reads "#12 Name, team", a chip per graded copy, the raw copies' price, and
+ * a raw count with its +. Type, Tab, type, Tab: each field writes as it is
+ * left, through the page's commit queue. No Have, Want or Trade here; a click
+ * on the row, or its Details icon, opens the card for everything else (see
+ * `QuantityRow`). The column headings ("Price", "Raw") sit once above the list.
  *
- * The controls: the in-list search (as the collection's), All / In <box> /
- * Not in <box>, Sort by (checklist order, number, player, team), and
+ * The controls: the in-list search (as the collection's), a stock filter
+ * (NEO-844: All / In stock / Not in stock, across every box), Sort by
+ * (checklist order, number, player, team), and
  * "Add a range to <box>", one copy of each card the range names ("1-20,
  * skip 12": `rangeWords` reads "skip" as the range reader's "-").
  *
@@ -53,9 +58,14 @@ type Sort = "checklist" | "number" | "player" | "team";
  * that lists on marketplaces only with a price on the cards. With no common
  * price for this checklist (and no price of their own on a quick count),
  * raising a count holds (a higher number, the +, "Add a range"), and a note
- * under Common price says why; every held control points at it. Lowering a
- * count always writes: taking cards out is never blocked (Jason,
- * 2026-11-01). The server refuses the same raises and allows the lowers.
+ * under Common price says why; every held control points at it. The server
+ * refuses the same raises and allows the lowers.
+ *
+ * NEO-844: on this tab EVERY raise is held while the checklist has no common
+ * price, whether or not the collector syncs (the note then says to set one
+ * above, and never mentions marketplaces). While the price is still loading
+ * nothing is raised and no note shows. Lowering a count always writes: taking
+ * cards out is never blocked (Jason, 2026-11-01).
  *
  * The heading's subline names the target box too, so it is in sight beside
  * the checklist's name as well as on the sticky "Adding to" bar.
@@ -65,7 +75,7 @@ type Sort = "checklist" | "number" | "player" | "team";
  * inventory side, never a binder copy.
  */
 const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(function InventoryChecklist(
-  { variantId, title, actions, selectedCardId, highlightCardId },
+  { variantId, title, priceTitle, actions, selectedCardId, highlightCardId, noteInHost },
   headingRef,
 ) {
   const api = usePageApi();
@@ -77,9 +87,24 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
   const boxName = box?.name ?? "the box";
   const defaultCondition = useDefaultCondition();
   const lock = useListingLock({ homeId: box?.id ?? null, variantId, condition: defaultCondition });
+  const prices = useCommonPrices([variantId]);
+  /** The checklist's common price: `null` when none is set, `undefined` while it loads. */
+  const commonPrice = prices === undefined ? undefined : (prices[variantId] ?? null);
+  const priceLoading = commonPrice === undefined;
+  /** No common price: no raise, whoever the collector is. A syncing collector's own note leads (condition first, too). */
+  const noPrice = commonPrice === null;
+  const held = lock.locked || noPrice || priceLoading;
+  const showNote = (lock.locked || noPrice) && box !== undefined;
   const gateNoteId = useId();
-  const lockedBy = lock.locked ? gateNoteId : undefined;
-  const raiseHeld = lock.locked ? { noteId: gateNoteId, message: raiseHeldMessage(lock) } : undefined;
+  const lockedBy = showNote ? gateNoteId : undefined;
+  const raiseHeld = !held
+    ? undefined
+    : priceLoading && !lock.locked
+      ? { message: PRICE_LOADING_MESSAGE }
+      : {
+          noteId: gateNoteId,
+          message: raiseHeldMessage(lock.locked ? lock : { needsPrice: true, needsCondition: false }),
+        };
 
   const byCard = useMemo(() => copiesByCard(copies), [copies]);
   const stockedIds = useMemo(() => new Set(byCard.keys()), [byCard]);
@@ -91,7 +116,7 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
   }, [copies, box]);
   const list = useMemo(() => cards ?? [], [cards]);
 
-  const [show, setShow] = useState<Show>("all");
+  const [stock, setStock] = useState<Show>("all");
   const [sort, setSort] = useState<Sort>("checklist");
   const [query, setQuery] = useState("");
   const [rangeText, setRangeText] = useState("");
@@ -102,9 +127,9 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
 
   const needle = fold(query).replace(/^#/, "");
   const filtered = list.filter((c) => {
-    const here = inBoxIds.has(c.id);
-    if (show === "in" && !here) return false;
-    if (show === "out" && here) return false;
+    const owned = stockedIds.has(c.id);
+    if (stock === "in" && !owned) return false;
+    if (stock === "out" && owned) return false;
     if (!needle) return true;
     const hay = fold(`${c.cardNumber} ${playerNames(c)} ${teamNames(c)} ${c.cardVariation ?? ""} ${c.features.join(" ")}`);
     return needle.split(" ").every((t) => hay.includes(t));
@@ -142,7 +167,7 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
   const alreadyHere = toAdd.filter((c) => inBoxIds.has(c.id)).length;
 
   const addRange = () => {
-    if (blocked || toAdd.length === 0 || !box || lock.locked) return;
+    if (blocked || toAdd.length === 0 || !box || held) return;
     const n = toAdd.length;
     const into = box;
     void api.run(
@@ -209,10 +234,21 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
         ) : (
           <SkeletonBars rows={1} className="w-48" />
         )}
-        <CommonPrice variantId={variantId} title={title} />
-        {lock.locked && box && (
-          <ListingGateNote id={gateNoteId} line={<ChecklistGateText homeName={box.name} missing={lock} />} />
-        )}
+        <CommonPrice variantId={variantId} title={priceTitle ?? title} describedBy={showNote ? gateNoteId : undefined} />
+        {showNote &&
+          box &&
+          (noteInHost ? (
+            // The run bar above says it; the held controls still read it.
+            <p id={gateNoteId} className="sr-only">
+              {lock.locked ? checklistGateLine(box.name, lock) : NO_COMMON_PRICE_LINE}
+            </p>
+          ) : (
+            <ListingGateNote
+              id={gateNoteId}
+              label={lock.locked ? gateNoteLabel(lock) : undefined}
+              line={lock.locked ? <ChecklistGateText homeName={box.name} missing={lock} /> : NO_COMMON_PRICE_LINE}
+            />
+          ))}
         {/* Nothing stocked: no strip. A row of empty pockets reads as missing
             glyphs, and the "0 of N" line above already says it. */}
         {!cards ? <SkeletonPips /> : stockedIds.size > 0 && <StockStrip cards={cards} stockedIds={stockedIds} />}
@@ -246,18 +282,20 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
               <option value="team">Team</option>
             </select>
           </label>
-          <ChipGroup
-            label="Show"
-            value={show}
-            options={[
-              { value: "all", label: "All" },
-              { value: "in", label: `In ${boxName}` },
-              { value: "out", label: `Not in ${boxName}` },
-            ]}
-            onChange={setShow}
-            className="flex basis-full flex-wrap gap-1.5 pb-1"
-            chipClass={(on) => `${CHIP} max-sm:min-h-11 ${on ? CHIP_ON : CHIP_OFF}`}
-          />
+          <div className="flex basis-full flex-wrap gap-x-4 gap-y-1.5 pb-1">
+            <ChipGroup
+              label="Show"
+              value={stock}
+              options={[
+                { value: "all", label: "All" },
+                { value: "in", label: "In stock" },
+                { value: "out", label: "Not in stock" },
+              ]}
+              onChange={setStock}
+              className="flex flex-wrap gap-1.5"
+              chipClass={(on) => `${CHIP} max-sm:min-h-11 ${on ? CHIP_ON : CHIP_OFF}`}
+            />
+          </div>
         </div>
 
         <div className="space-y-2">
@@ -285,7 +323,7 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
                 }}
                 autoComplete="off"
                 spellCheck={false}
-                readOnly={lock.locked}
+                readOnly={held}
                 aria-invalid={range?.invalid || undefined}
                 aria-describedby={[range?.invalid ? rangeErrorId : rangePreviewId, lockedBy].filter(Boolean).join(" ")}
               />
@@ -293,7 +331,7 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
             <NeonButton
               type="button"
               variant="primary"
-              disabled={blocked || toAdd.length === 0 || !box || lock.locked}
+              disabled={blocked || toAdd.length === 0 || !box || held}
               aria-describedby={lockedBy}
               onClick={addRange}
               className={`${FOCUS} max-sm:min-h-11`}
@@ -382,41 +420,49 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
         <p className="rounded-md border border-dashed border-rule-strong px-3 py-2 text-sm text-ink-3">
           {cards.length === 0
             ? "No cards on this checklist yet."
-            : show === "in" && !query
-              ? `Nothing from this checklist in ${boxName} yet. Type a number on any row to stock it.`
-              : show === "out" && !query
-                ? `Every card here is already in ${boxName}. Stacked.`
-                : "No cards match."}
+            : emptyMessage(stock, query)}
         </p>
       ) : (
-        <ul
-          data-qty-list=""
-          aria-label={`Quantities in ${boxName}`}
-          aria-describedby={hinted ? QUICK_ENTRY_HINT_ID : undefined}
-          className="space-y-1.5"
-        >
-          {visible.map((card) => (
-            <QuantityRow
-              key={card.id}
-              card={card}
-              copies={byCard.get(card.id) ?? []}
-              onOpen={(copyId, edit) => actions.open(card, copyId, visible, edit)}
-              isSelected={card.id === selectedCardId}
-              highlighted={card.id === ringed}
-              raiseHeld={raiseHeld}
-              groupRef={(el) => {
-                if (el) rowEls.current.set(card.id, el);
-                else rowEls.current.delete(card.id);
-              }}
-            />
-          ))}
-        </ul>
+        <div>
+          <QuantityHeader />
+          <ul
+            data-qty-list=""
+            aria-label="Quantities"
+            aria-describedby={hinted ? QUICK_ENTRY_HINT_ID : undefined}
+            className="space-y-1.5"
+          >
+            {visible.map((card) => (
+              <QuantityRow
+                key={card.id}
+                card={card}
+                copies={byCard.get(card.id) ?? []}
+                commonPrice={commonPrice}
+                onOpen={(copyId, edit) => actions.open(card, copyId, visible, edit)}
+                isSelected={card.id === selectedCardId}
+                highlighted={card.id === ringed}
+                raiseHeld={raiseHeld}
+                groupRef={(el) => {
+                  if (el) rowEls.current.set(card.id, el);
+                  else rowEls.current.delete(card.id);
+                }}
+              />
+            ))}
+          </ul>
+        </div>
       )}
     </section>
   );
 });
 
 export default InventoryChecklist;
+
+/** What an empty list says. A search is just "No cards match."; the stock filter alone has its own line. */
+function emptyMessage(stock: Show, query: string): string {
+  if (query) return "No cards match.";
+  if (stock === "in") return "Nothing from this checklist is in stock yet.";
+  if (stock === "out") return "Every card here is in stock. Stacked.";
+  return "No cards match.";
+}
 
 /** What a held raise says on its row (NEO-370): what to set before boxing more. */
 function raiseHeldMessage(missing: { needsPrice: boolean; needsCondition: boolean }): string {

@@ -34,9 +34,10 @@
  *     deleted, and its photos wait an hour for the Undo (`detachPhotos`).
  *   - The same number: nothing is written.
  *
- * NEO-370: a raise into a listed box needs the variant's common price and a
- * condition when the collector is set up for syncing (`listingGate.ts`). So
- * does an undo or redo that restores or raises a line; a lower never is held.
+ * NEO-844: a raise into any box needs the variant's common price
+ * (`listingGate.ts`), and, when the collector is set up for syncing and the
+ * box lists (NEO-370), a condition. So does an undo or redo that restores or
+ * raises a line; a lower never is held.
  * A raise onto a line with photos is judged on that line's own condition, since
  * that is what the copies take.
  *
@@ -424,22 +425,19 @@ export const setBoxQuantity = mutation({
     const undo: Step[] = [];
     const changes: CountChange[] = [];
     if (args.quantity > before) {
-      // NEO-370: a raise into a listed box, by a collector set up for
-      // syncing, needs the variant's common price (a plain line has no price
-      // of its own) and the default condition (`listingGate.ts`). A lower is
-      // never held: taking cards out always works.
+      // NEO-844: a raise into any box needs the variant's common price, and,
+      // when the collector syncs and the box lists, the default condition
+      // (`listingGate.ts`). A lower is never held: taking cards out always works.
       const gate = new ListingGate(ctx, ownerId);
       let place: Promise<Place> | undefined;
       const placeOnce = () => (place ??= placeOf(ctx, args.cardId));
       const photoLine = photoLineToRaise(plain.rows);
-      if (await gate.applies(box)) {
-        // A raise onto a photo line takes that line's condition, not the default.
-        await gate.require(box, {
-          variantId: (await placeOnce()).variantId,
-          graded: false,
-          condition: photoLine ? photoLine.condition : defaultCondition,
-        });
-      }
+      // A raise onto a photo line takes that line's condition, not the default.
+      await gate.require(box, {
+        variantId: (await placeOnce()).variantId,
+        graded: false,
+        condition: photoLine ? photoLine.condition : defaultCondition,
+      });
       const adding = args.quantity - before;
       // NEO-464: a raise files cards into the box, and lists them (New Listings).
       const filed = { filedAt: now, listedAt: now };
@@ -520,11 +518,19 @@ export const undoBoxQuantity = mutation({
     const defaultCondition = await defaultConditionOf(ctx, ownerId);
     // NEO-370: the inverse comes from the client, so it is forgeable. An undo
     // that puts cards back or raises a line is held by the listing gate, once,
-    // as a raise is; one that only lowers or removes never is.
+    // as a raise is, but by origin/main's rule: NEO-844's common-price
+    // requirement is skipped (`undo`), since cards boxed before it may have no
+    // price; one that only lowers or removes never is held.
     if (steps.some((step) => step.op === "restore" || (step.op === "set" && step.to > step.from))) {
       const gate = new ListingGate(ctx, ownerId);
+      // `applies` first, as on main: a box that lists nothing needs no place, so a
+      // card that has left the catalog can still be put back.
       if (await gate.applies(box)) {
-        await gate.require(box, { variantId: (await placeOnce()).variantId, graded: false, condition: defaultCondition });
+        await gate.require(
+          box,
+          { variantId: (await placeOnce()).variantId, graded: false, condition: defaultCondition },
+          { undo: true },
+        );
       }
     }
     const before = plainIn(lines, box._id, defaultCondition).copies;

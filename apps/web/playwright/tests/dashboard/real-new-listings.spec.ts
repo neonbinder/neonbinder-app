@@ -8,10 +8,23 @@
 // R7/R7a: writes only the signed-in user's own rows (`collectionContainers`,
 // `collectionCopies`) on one card of the seed's 2024 Topps Chrome Base,
 // registered in SET-REGISTRY.md; never the set, its cards, players or teams.
-// Its own price on the copy, so it never reads a common price. Self-cleaning:
+// The checklist gets a common price first when this account has none (NEO-844: no
+// card goes in a box without one; left set), and the copy carries its own $3, which
+// is the price the tile must show. Self-cleaning:
 // the copy is removed and the box deleted through the UI. The box's name is a
 // single token minted from `env.ATTEMPT_TOKEN`.
-import { confirmRemoved, createBox, deleteOpenBox, drillToCollectorBase, inventoryTabs, ordinaryBaseRows, shortNameOf } from "../../support/collection";
+import {
+  baseChecklistTitle,
+  confirmRemoved,
+  createBox,
+  deleteOpenBox,
+  drillToCollectorBase,
+  ensureCommonPrice,
+  inventoryTabs,
+  ordinaryBaseRows,
+  shortNameOf,
+  TOPPS_CHROME_2024,
+} from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -31,6 +44,7 @@ test(
     await page.goto("/inventory?tab=checklists");
     await expect(inventoryTabs(page).getByRole("link", { name: "Checklists", exact: true })).toHaveAttribute("aria-current", "page");
     const stock = await drillToCollectorBase(page);
+    await ensureCommonPrice(page, stock, baseChecklistTitle(TOPPS_CHROME_2024));
     // The third ordinary row: the filed-since-last-visit spec uses the first two on this account.
     const row = ordinaryBaseRows(stock).nth(2);
     await expect(row).toBeVisible();

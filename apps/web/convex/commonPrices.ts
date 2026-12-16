@@ -21,13 +21,30 @@ import type { Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
 import { requireSignedIn } from "./auth";
-import { COLLECTION_ERRORS, isPriceCents, refuse } from "./collection";
+import {
+  COLLECTION_ERRORS,
+  isPriceCents,
+  MAX_CONTAINERS,
+  MAX_SYSTEM_CONTAINERS,
+  refuse,
+  sideOfContainer,
+} from "./collection";
+import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import { wakeVariantEverywhere } from "./listingOutbox";
 
 /** Variants one read may ask about (a set's scoreboard is well under this). */
 export const MAX_COMMON_PRICE_READ = 200;
 /** Common prices one collector may hold: one per variant they sell. */
 export const MAX_COMMON_PRICES = 2000;
+
+/**
+ * NEO-844: the `ConvexError` code a clear refused because cards of the
+ * checklist are still in the owner's boxes. The client hand-copies it
+ * (`app/collection/final/data/store.ts`, `isCommonPriceInUseRefusal`).
+ */
+export const COMMON_PRICE_IN_USE = "COMMON_PRICE_IN_USE";
+export const COMMON_PRICE_IN_USE_MESSAGE =
+  "Cards from this checklist are still in your boxes, so it needs a price. Change it instead.";
 
 const VARIANT_LEVELS: ReadonlySet<string> = new Set(["variantType", "insert", "parallel"]);
 
@@ -52,6 +69,45 @@ async function ownRow(ctx: Pick<QueryCtx, "db">, ownerId: string, variantId: Id<
     .query("variantCommonPrices")
     .withIndex("by_owner_and_variant", (q) => q.eq("ownerId", ownerId).eq("variantId", variantId))
     .unique();
+}
+
+/**
+ * NEO-844: does the owner hold a copy of this exact variant in any of their
+ * boxes (Unsorted included, listed on marketplaces or not)? A binder copy
+ * never counts, and neither does another owner's.
+ *
+ * Bounded: one read of the owner's containers (at most `MAX_CONTAINERS` plus
+ * the system rows), then one `.first()` per box on `by_owner_home_set_variant`
+ * (ownerId, homeId, setId, variantId), the same index `boxPages` reads. The
+ * binders' thousands of lines of the variant are never touched: the box id is
+ * in the index prefix. It reads the lines themselves, never the per-box
+ * section rows (`collectionBoxSections`) or a tally, because those are built
+ * lazily and a box mid-build has none; the index is written in the same
+ * transaction as every line, for every box.
+ */
+export async function ownerHasVariantInBox(
+  ctx: Pick<QueryCtx, "db">,
+  ownerId: string,
+  variantId: Id<"selectorOptions">,
+): Promise<boolean> {
+  const setId = await findSetForSelectorOption(ctx, variantId);
+  // A variant under no set can hold no copy: `placeOf` refuses to file one.
+  if (!setId) return false;
+  const homes = await ctx.db
+    .query("collectionContainers")
+    .withIndex("by_owner_and_system", (q) => q.eq("ownerId", ownerId))
+    .take(MAX_CONTAINERS + MAX_SYSTEM_CONTAINERS);
+  for (const home of homes) {
+    if (sideOfContainer(home) !== "inventory") continue;
+    const line = await ctx.db
+      .query("collectionCopies")
+      .withIndex("by_owner_home_set_variant", (q) =>
+        q.eq("ownerId", ownerId).eq("homeId", home._id).eq("setId", setId).eq("variantId", variantId),
+      )
+      .first();
+    if (line && line.quantity > 0) return true;
+  }
+  return false;
 }
 
 /**
@@ -81,6 +137,8 @@ export const forVariants = query({
 /**
  * Set (or with `null`, clear) the caller's common price for one variant.
  * Returns the price it replaced, so the undo is `set` with `previous`.
+ * NEO-844: clearing is refused (`COMMON_PRICE_IN_USE`) while any of the
+ * caller's boxes holds a copy of the variant; changing it never is.
  */
 export const set = mutation({
   args: { variantId: v.string(), priceCents: v.union(v.number(), v.null()) },
@@ -100,6 +158,13 @@ export const set = mutation({
     // without its own, so a change re-prices the owner's listings of it.
     if (args.priceCents === null) {
       if (row) {
+        // NEO-844: a card in a box must always have a price to fall back on.
+        // Clearing is refused while the owner has any copy of this variant in
+        // a box (their own price on that copy does not matter: the rule is
+        // per checklist). A system or admin delete is not this path.
+        if (await ownerHasVariantInBox(ctx, ownerId, variantId)) {
+          refuse(COMMON_PRICE_IN_USE, COMMON_PRICE_IN_USE_MESSAGE);
+        }
         await ctx.db.delete(row._id);
         await wakeVariantEverywhere(ctx, ownerId, variantId);
       }

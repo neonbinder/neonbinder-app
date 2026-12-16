@@ -2557,6 +2557,17 @@ export const clearMyTestBoxLines = mutation({
 });
 
 /**
+ * NEO-844: the add gate, switched off for a seed. A card goes in a box only
+ * with the owner's common price (`listingGate.ts`), and the photo-failure
+ * fixture below mints a set of its own, which has none. The seed writes the end
+ * state of a save, as `seedMyTestBoxLines` writes lines, so it bypasses the gate
+ * explicitly rather than setting a price the spec never asked for.
+ */
+class SeedGate extends ListingGate {
+  override async require(): Promise<void> {}
+}
+
+/**
  * NEO-427 — a run with one saved card whose scans failed to reach its copy, for
  * the spec that drives a Saved tile's failed states. A real attach can't be made
  * to fail on cue, so this writes the end state over a real copy.
@@ -2628,7 +2639,7 @@ export const seedMyTestSavedPhotoFailureRun = mutation({
       cardId,
       { quantity: 1, homeId },
       await defaultConditionOf(ctx, userId),
-      new ListingGate(ctx, userId),
+      new SeedGate(ctx, userId),
       { keepsOwnLine: true },
     );
     await applyCopyChanges(ctx, userId, [change]);

@@ -474,9 +474,103 @@ export async function clearBoxLines(page: Page, box: string, lines: number): Pro
   throw new Error(`The box still held lines after ${cleared} were cleared (${lines} seeded).`);
 }
 
-/** A checklist row's quantity field on the inventory side: "Quantity of <card> in <box>". */
-export function quantityField(scope: Locator, short: string, box: string): Locator {
-  return scope.getByRole("textbox", { name: `Quantity of ${short} in ${box}`, exact: true });
+/**
+ * A checklist row's raw count on the inventory side: "Quantity of <card>"
+ * (NEO-844). It totals the card's raw copies across every box. With none or one
+ * raw record it is edited in place (an add goes to the "Adding to" box); with
+ * more it is read-only and a click opens the card's details.
+ */
+export function quantityField(scope: Locator, short: string): Locator {
+  return scope.getByRole("textbox", { name: `Quantity of ${short}`, exact: true });
+}
+
+/**
+ * Axe reads the inventory checklist from the top of the page (Jason, 2026-11-06).
+ * Focusing a row scrolls it, and the sticky "Adding to" bar can then partly cover a
+ * control above the rows, which axe reports as a small target. Instant, so axe never
+ * reads the page mid-scroll, whatever the page's scroll behaviour.
+ */
+export async function scrollToTop(page: Page): Promise<void> {
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+}
+
+/** The inventory checklist's list of rows. */
+export function quantityList(checklist: Locator): Locator {
+  return checklist.getByRole("list", { name: "Quantities", exact: true });
+}
+
+/**
+ * NEO-844: no card goes in a box until its checklist has a common price. Makes
+ * sure `title`'s has one, through the 25¢ quick choice in `scope` (the
+ * inventory checklist, the card drawer's held add, the Add cards run bar).
+ * A price already set is left alone: workers keep theirs between specs. In a
+ * note the choices go once the price lands, which is what `scope` proves.
+ */
+export async function ensureCommonPrice(page: Page, scope: Locator, title: string): Promise<void> {
+  const pick = scope.getByRole("button", { name: `Set the common price for ${title} to 25¢`, exact: true });
+  const change = scope.getByRole("button", { name: `Change the common price for ${title}`, exact: true });
+  await expect(pick.or(change)).toBeVisible();
+  if (await change.isVisible()) return;
+  await pick.click();
+  await expect(page.getByRole("status").filter({ hasText: `Common price for ${title} is $0.25` }).first()).toBeVisible();
+  await expect(pick).toHaveCount(0);
+}
+
+const setButton = (scope: Locator, title: string) =>
+  scope.getByRole("button", { name: `Other common price for ${title}`, exact: true });
+const changeButton = (scope: Locator, title: string) =>
+  scope.getByRole("button", { name: `Change the common price for ${title}`, exact: true });
+
+/**
+ * NEO-844, where the 25¢ of `ensureCommonPrice` is no use (an eBay price at its
+ * floor, a BuySportsCards price no buyer pays). On the open checklist `title`: type `price` (dollars, e.g. "900") as its common
+ * price, whether or not it has one already, and see the line read it.
+ */
+export async function setCommonPrice(page: Page, checklist: Locator, title: string, price: string): Promise<void> {
+  const shown = Number(price).toFixed(2);
+  const open = setButton(checklist, title).or(changeButton(checklist, title));
+  await expect(open).toBeVisible();
+  await open.click();
+  const field = checklist.getByRole("textbox", { name: "Common price", exact: true });
+  await expect(field).toBeFocused();
+  // The same amount again closes the field and writes nothing, so nothing is said.
+  const had = await field.inputValue();
+  await field.fill(price);
+  await page.keyboard.press("Enter");
+  if (had !== shown) {
+    await expect(page.getByRole("status").filter({ hasText: `Common price for ${title} is $${shown}` })).toBeVisible();
+  }
+  await expect(changeButton(checklist, title)).toBeVisible();
+  await expect(checklist.getByText(`$${shown}`, { exact: true })).toBeVisible();
+}
+
+/**
+ * On the open checklist `title`: end with no common price, whatever it starts with.
+ * The app refuses a clear while any of the collector's boxes holds a card of the
+ * checklist, so empty the boxes first. For failure hooks, and for a spec whose
+ * subject is the missing price and so must start without one.
+ */
+export async function clearCommonPriceIfSet(page: Page, checklist: Locator, title: string): Promise<void> {
+  const change = changeButton(checklist, title);
+  const none = checklist.getByText("No common price yet", { exact: true });
+  await expect(change.or(none)).toBeVisible();
+  if (await change.isVisible()) {
+    await change.click();
+    const field = checklist.getByRole("textbox", { name: "Common price", exact: true });
+    await expect(field).toBeFocused();
+    await field.fill("");
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("status").filter({ hasText: `Cleared the common price for ${title}` }),
+      `the common price of ${title} did not clear: is a card of it still in one of this worker's boxes?`,
+    ).toBeVisible();
+  }
+  await expect(none).toBeVisible();
+}
+
+/** One of the quick prices ("18¢", "25¢", "99¢") in `scope`: the checklist, or a hold's note in the drawer. */
+export function quickPrice(scope: Locator, title: string, cents: "18¢" | "25¢" | "99¢"): Locator {
+  return scope.getByRole("button", { name: `Set the common price for ${title} to ${cents}`, exact: true });
 }
 
 /**
@@ -600,9 +694,9 @@ export async function emptyBoxCards(
     await expect(checklist.getByRole("heading", { level: 3, name: title })).toBeVisible();
   }
   await adding.selectOption({ label: box });
-  const boxList = checklist.getByRole("list", { name: `Quantities in ${box}` });
+  const boxList = quantityList(checklist);
   for (const short of cards) {
-    const field = quantityField(boxList, short, box);
+    const field = quantityField(boxList, short);
     await expect(field).toBeVisible();
     if ((await field.inputValue()) !== "0") {
       await field.fill("0");

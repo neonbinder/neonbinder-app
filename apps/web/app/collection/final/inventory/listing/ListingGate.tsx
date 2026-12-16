@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Children, createContext, useContext, type ReactNode } from "react";
 import { Link } from "react-router";
 import { TagIcon } from "@heroicons/react/24/outline";
 import {
@@ -34,9 +34,11 @@ const OPEN: ListingLock = { locked: false, syncing: false, ready: true, needsPri
 
 /**
  * Whether adds of a copy like this into `homeId` are held, by the server's
- * rule (`lib/listingReadiness`): the copy's own price, else the common price
- * for `variantId`, and its condition. Nothing is held while the gate loads
- * (the server still refuses an add that would not list).
+ * rule (`lib/listingReadiness`): the collector's common price for `variantId`
+ * when the home is one of their boxes (NEO-844: a price of the copy's own does
+ * not clear it, so `ownPriceCents` is ignored there), and a condition when
+ * they sync and the box lists. Nothing is held while the gate loads (the
+ * server still refuses an add that would not list).
  */
 export function useListingLock(input: {
   homeId: ContainerId | null;
@@ -49,6 +51,7 @@ export function useListingLock(input: {
   if (!gate) return OPEN;
   const readiness = listingReadiness({
     applies: gate.applies,
+    commonPriceRequired: gate.commonPriceRequired,
     graded: input.graded,
     condition: input.condition,
     ownPriceCents: input.ownPriceCents,
@@ -112,6 +115,7 @@ export function useIntakeRunLock(input: {
   }
   const readiness = intakeRunReadiness({
     applies: gate.applies,
+    commonPriceRequired: gate.commonPriceRequired,
     graded: input.graded,
     condition: input.condition,
     ownPriceCents: input.ownPriceCents,
@@ -129,21 +133,37 @@ export function useIntakeRunLock(input: {
 
 /** The note's lead: what is missing, as a shout. */
 function lead(missing: Pick<ListingReadiness, "needsPrice" | "needsCondition">): string {
-  if (missing.needsPrice && missing.needsCondition) return "Price and condition first!";
-  return missing.needsPrice ? "Price tag first!" : "Condition first!";
+  return `${gateNoteLabel(missing)}!`;
+}
+
+/** The note's name as a group, the lead without its shout ("Price tag first"). */
+export function gateNoteLabel(missing: Pick<ListingReadiness, "needsPrice" | "needsCondition">): string {
+  if (missing.needsPrice && missing.needsCondition) return "Price and condition first";
+  return missing.needsPrice ? "Price tag first" : "Condition first";
 }
 
 /** Where a collector sets their default condition. */
 export const SETTINGS_PATH = "/profile/settings";
 const SETTINGS_WORDS = "Profile → Settings";
 
-/** Why the inventory checklist's counts are held, and where to fix it. */
+/**
+ * NEO-844 — why the inventory checklist's counts are held when only the common
+ * price is missing. A box takes a card only with its checklist's common price,
+ * whether or not the collector syncs, so this line names no marketplace.
+ */
+export const NO_COMMON_PRICE_LINE = "Price tag first! Set a common price above before you stock this checklist.";
+
+/**
+ * Why the inventory checklist's counts are held, and where to fix it. A
+ * marketplace is named only when the condition is what's missing: that rule is
+ * about listing, and only a collector who syncs is held to it.
+ */
 export function checklistGateLine(homeName: string, missing: Pick<ListingReadiness, "needsPrice" | "needsCondition">): string {
-  const fixes = [
-    missing.needsPrice ? "set a common price above" : null,
-    missing.needsCondition ? `pick a default condition in ${SETTINGS_WORDS}` : null,
-  ].filter(Boolean);
-  return `${lead(missing)} ${homeName} sells on your marketplaces, so ${fixes.join(" and ")} before you stock it.`;
+  if (missing.needsPrice && !missing.needsCondition) return NO_COMMON_PRICE_LINE;
+  if (missing.needsPrice) {
+    return `${lead(missing)} Set a common price above, and since ${homeName} sells on your marketplaces, pick a default condition in ${SETTINGS_WORDS} before you stock it.`;
+  }
+  return `${lead(missing)} ${homeName} sells on your marketplaces, so pick a default condition in ${SETTINGS_WORDS} before you stock it.`;
 }
 
 /**
@@ -175,9 +195,11 @@ export function ChecklistGateText({
 }
 
 /**
- * Why photo intake is held, and where to fix it. While the run still takes
- * photos they go up once it's fixed; once it doesn't, the same price is still
- * what its saves need.
+ * Why photo intake is held. While the run still takes photos they go up once
+ * it's fixed; once it doesn't, the same price is still what its saves need.
+ * The price is fixed right beside the note (the common price choices), the
+ * condition in Defaults. A marketplace is named only for the condition, as in
+ * `checklistGateLine`.
  */
 export function intakeGateLine(
   homeName: string,
@@ -185,27 +207,56 @@ export function intakeGateLine(
   missing: Pick<ListingReadiness, "needsPrice" | "needsCondition">,
   { collecting = true }: { collecting?: boolean } = {},
 ): string {
-  const sells = missing.needsPrice
-    ? `${homeName} sells on your marketplaces and ${setName ?? "this set"} has no price yet.`
-    : `${homeName} sells on your marketplaces.`;
-  const what = missing.needsPrice && missing.needsCondition ? "Set both" : missing.needsPrice ? "Set one" : "Pick one";
   const then = collecting ? "and your photos go up." : "before you save these cards.";
-  return `${lead(missing)} ${sells} ${what} in Defaults ${then}`;
+  const set = setName ?? "This set";
+  if (missing.needsPrice && !missing.needsCondition) {
+    return `${lead(missing)} ${set} has no common price yet. Set one ${then}`;
+  }
+  if (missing.needsPrice) {
+    return `${lead(missing)} ${set} has no common price yet, and ${homeName} sells on your marketplaces. Set a price here and a condition in Defaults ${then}`;
+  }
+  return `${lead(missing)} ${homeName} sells on your marketplaces. Pick one in Defaults ${then}`;
 }
+
+/** The id of the enclosing `ListingGateNote`'s words, or null outside one. */
+const InGateNote = createContext<string | null>(null);
+/**
+ * The enclosing `ListingGateNote`'s id, or null outside one. Inside, the note's
+ * own words already say what is missing, so its fix need not; and the fix points
+ * at them with `aria-describedby`, so the reason is read with the control.
+ */
+export const useGateNoteId = () => useContext(InGateNote);
 
 /**
  * The held add's reason, near the control it concerns (that control points
- * here with `aria-describedby`). Text, with a tag icon for the eye only;
- * `children` is the fix when it sits right here (a button that opens the field).
+ * here with `aria-describedby`). Text, with a tag icon for the eye only. The
+ * sentence has the whole width; `children` is the fix when it sits right here
+ * (the common price choices, a button that opens the field), on a row of its
+ * own beneath.
  */
-export function ListingGateNote({ id, line, children }: { id: string; line: ReactNode; children?: ReactNode }) {
+export function ListingGateNote({
+  id,
+  line,
+  children,
+  label = "Price tag first",
+}: {
+  id: string;
+  line: ReactNode;
+  children?: ReactNode;
+  /** The note as a named group: two notes (or a note and a checklist) never carry identically named buttons unnamed. */
+  label?: string;
+}) {
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 text-sm text-notice-warn-ink">
-      <p id={id} className="m-0 flex min-w-0 flex-1 items-start gap-2">
+    <div role="group" aria-label={label} className="rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 text-sm text-notice-warn-ink">
+      <p id={id} className="m-0 flex min-w-0 items-start gap-2">
         <TagIcon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
         <span className="min-w-0">{line}</span>
       </p>
-      {children}
+      {Children.toArray(children).length > 0 && (
+        <InGateNote.Provider value={id}>
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">{children}</div>
+        </InGateNote.Provider>
+      )}
     </div>
   );
 }

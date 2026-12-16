@@ -285,9 +285,10 @@ export async function listsAnywhere(ctx: Pick<QueryCtx, "db">, ownerId: string):
 
 /**
  * NEO-370 — the owner is set up for syncing: they push counts to at least one
- * platform NB has not paused (`pushesCountsNow`). One indexed read. Copies
- * headed to a listed box need a price and a condition first
- * (`listingGate.ts`); an owner who syncs nowhere is never held to that.
+ * platform NB has not paused (`pushesCountsNow`). One indexed read. A raw copy
+ * headed to a listed box needs a condition first (`listingGate.ts`); an owner
+ * who syncs nowhere is never held to that. (NEO-844: the common price a box
+ * needs is asked of every owner, syncing or not.)
  */
 export async function listsAnywhereNow(ctx: Pick<QueryCtx, "db">, ownerId: string): Promise<boolean> {
   return (await statesOf(ctx, ownerId)).some(pushesCountsNow);

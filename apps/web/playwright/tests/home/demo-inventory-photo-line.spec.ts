@@ -2,8 +2,10 @@
 // the signed-in app does, on fake data (no Convex, no account, R7 read-only).
 // On the demo's Inventory Checklists a visitor boxes one plain Ohtani, opens the
 // card's drawer and adds a copy holding a front photo (the Add form is checked
-// for accessibility with the photo held). The photo copy is its OWN line beside
-// the identical plain one, never "Raw, Excellent x2", and the field counts both.
+// for accessibility with the photo held; the demo prices every checklist at 25¢,
+// NEO-844, so nothing is held for a price). The photo copy is its OWN line beside
+// the identical plain one, never "Raw, Excellent x2", and the field counts both (a
+// photo alone sets no copy apart, so the two are one raw record and it stays editable).
 // The + raises the plain line that was there first, typing 0 pulls every plain
 // line (the photo one too, said so) and Undo brings them back with the photo's
 // thumbnail. The real thing, with R2 and Convex, is proven signed in by
@@ -19,7 +21,7 @@ test(
     await page.goto("/demo/inventory?tab=checklists");
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible();
     await page.getByRole("searchbox", { name: "Search every card" }).fill("ohtani");
-    const field = page.getByRole("textbox", { name: /^Quantity of 2024 Topps Chrome #1 Shohei Ohtani, Dodgers in Unsorted$/ });
+    const field = page.getByRole("textbox", { name: /^Quantity of 2024 Topps Chrome #1 Shohei Ohtani, Dodgers$/ });
     await expect(field).toHaveValue("0");
     const said = (text: string | RegExp) => page.getByRole("status").filter({ hasText: text });
 

@@ -270,9 +270,13 @@ test(
     await drawer.getByRole("button", { name: `Sell ${line}` }).first().click();
     const sellForm = drawer.getByRole("form", { name: /^Sell / });
     await sellForm.getByRole("combobox", { name: "Into which box" }).selectOption({ label: "Show box" });
-    // NEO-479: going up for sale takes a price of its own; the demo has no common price to fall back on.
+    // NEO-479: going up for sale takes a price. Every demo checklist has a 25¢ common price (NEO-844), so
+    // nothing is held and the field starts at it; a blank field is refused, in words that name it.
     const price = sellForm.getByRole("textbox", { name: "Price", exact: true });
-    await expect(price).toHaveValue("");
+    await expect(price).toHaveValue("0.25");
+    await expect(sellForm.getByText(/^Price tag first!/)).toHaveCount(0);
+    await price.fill("");
+    await expect(sellForm.getByRole("alert").getByText("Blank won't sell. Put back $0.25 or name your own price.")).toBeVisible();
     await expect(sellForm.getByRole("button", { name: /^Put (it|\d+) up for sale$/ })).toBeDisabled();
     await price.fill("1.50");
     await expectAccessible(page, { within: sellForm, label: "Collection demo, the drawer's Sell panel" });
@@ -306,7 +310,7 @@ test(
     const adding = page.getByRole("combobox", { name: "Adding to" });
     await expect(adding.getByRole("option", { selected: true })).toHaveText("Unsorted");
     await page.getByRole("searchbox", { name: "Search every card" }).fill("ohtani");
-    const field = page.getByRole("textbox", { name: /^Quantity of 2024 Topps Chrome #1 Shohei Ohtani, Dodgers in Unsorted$/ });
+    const field = page.getByRole("textbox", { name: /^Quantity of 2024 Topps Chrome #1 Shohei Ohtani, Dodgers$/ });
     await expect(field).toHaveValue("0");
     await expectAccessible(page, { label: "Collection demo, the Inventory Checklists with quantity fields" });
     await field.fill("2");

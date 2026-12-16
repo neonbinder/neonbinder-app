@@ -75,6 +75,17 @@ describe("the line's Undo", () => {
     expect(result.current.notice?.message).toBe("Undone.");
   });
 
+  it("the undo of a first common price, refused because cards were boxed since, says the server's words and leaves the line to try again (NEO-844)", async () => {
+    const words = "Cards from this checklist are still in your boxes, so it needs a price. Change it instead.";
+    const refusal = Object.assign(new Error("[Request ID: abc] Server Error"), { data: { code: "COMMON_PRICE_IN_USE", message: words } });
+    const undo = vi.fn().mockRejectedValue(refusal);
+    const { result } = renderHook(() => useStatusLine());
+    act(() => result.current.notify("Common price for Base is $0.25", undo));
+    await act(async () => result.current.undo());
+    expect(result.current.notice?.message).toBe(`That undo didn't go through. ${words}`);
+    expect(result.current.notice?.kind).toBe("refusal");
+  });
+
   it("an undo that throws at once is refused the same way", () => {
     const { result } = renderHook(() => useStatusLine());
     act(() =>

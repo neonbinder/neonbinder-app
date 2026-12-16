@@ -28,7 +28,8 @@
 // still-piled neighbour is the next row's section.
 //
 // R7/R7a: writes only the signed-in user's own rows (`publicProfiles`,
-// `collectionContainers`, `collectionCopies`; the bootstrap reset clears the account): one
+// `collectionContainers`, `collectionCopies`, `variantCommonPrices`, 25¢ on each of the two
+// checklists if it has none, NEO-844; the bootstrap reset clears the account): one
 // copy each of the 11th to 14th ordinary rows of the seed's 2024 Topps Chrome Base and the
 // 11th to 13th of its Insert › Future Stars (SET-REGISTRY.md, NEO-364 notes). It never
 // writes the set, its cards, players or teams. Self-cleaning: every count is typed back to
@@ -48,6 +49,7 @@ import {
   deleteBoxNamed,
   drillToCollectorChecklist,
   emptyBoxCards,
+  ensureCommonPrice,
   inventoryTabs,
   openBoxSettings,
   ordinaryBaseRows,
@@ -117,11 +119,13 @@ test(
     await adding.selectOption({ label: boxName });
     await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
     const boxOne = async (list: Locator, one: Short) => {
-      await quantityField(list, one.short, boxName).fill("1");
+      await quantityField(list, one.short).fill("1");
       await page.keyboard.press(advance);
       await expect(said(`Boxed 1 more of ${one.short}. 1 in ${boxName}.`)).toBeVisible();
     };
     const insertList = await drillToCollectorChecklist(page, TOPPS_CHROME_2024_FUTURE_STARS);
+    // NEO-844: each checklist needs its common price before a card of it goes in a box.
+    await ensureCommonPrice(page, insertList, checklistTitle(TOPPS_CHROME_2024_FUTURE_STARS));
     const inserts: Short[] = [];
     for (const i of INSERT_ROWS) inserts.push(await shortNameOf(ordinaryBaseRows(insertList).nth(i)));
     for (const one of inserts) await boxOne(insertList, one);
@@ -131,6 +135,7 @@ test(
     const baseTitle = checklistTitle(TOPPS_CHROME_2024);
     const baseList = page.getByRole("region", { name: baseTitle });
     await expect(baseList.getByRole("heading", { level: 3, name: baseTitle })).toBeVisible();
+    await ensureCommonPrice(page, baseList, baseTitle);
     const bases: Short[] = [];
     for (const i of BASE_ROWS) bases.push(await shortNameOf(ordinaryBaseRows(baseList).nth(i)));
     for (const one of bases) await boxOne(baseList, one);

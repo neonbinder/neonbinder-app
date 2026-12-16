@@ -745,7 +745,13 @@ export function useCardListedOn(cardId: CardId | null): CardListedOnView | undef
 }
 
 /** A store that lists nowhere (the demo, a test's): never syncing, never gated. */
-export const NO_LISTING_GATE: ListingGateView = { syncing: false, applies: false, commonPriceCents: null, variantHasCards: true };
+export const NO_LISTING_GATE: ListingGateView = {
+  syncing: false,
+  applies: false,
+  commonPriceRequired: false,
+  commonPriceCents: null,
+  variantHasCards: true,
+};
 const noGate = (): ListingGateView => NO_LISTING_GATE;
 
 /**
@@ -1199,6 +1205,33 @@ export function writeErrorMessage(error: unknown): string {
   }
   if (typeof data === "string" && data) return data;
   return error instanceof Error && error.message ? error.message : "Something went wrong.";
+}
+
+/**
+ * NEO-844 — the server refused an add into a box for want of the owner's
+ * common price for the card's variant (`COMMON_PRICE_NEEDED`,
+ * `convex/listingGate.ts`). The screens that can say so offer the common price
+ * right there, so the collector sets it and carries on.
+ */
+export function isCommonPriceRefusal(error: unknown): boolean {
+  const data = (error as { data?: unknown } | null)?.data;
+  return !!data && typeof data === "object" && (data as { code?: unknown }).code === "COMMON_PRICE_NEEDED";
+}
+
+/**
+ * NEO-844 — the server refused to clear a common price because cards of that
+ * checklist are still in the collector's boxes (`COMMON_PRICE_IN_USE`,
+ * `convex/commonPrices.ts`; a client cannot import it, so the code is copied).
+ * The demo's refusal carries the same code.
+ */
+export const COMMON_PRICE_IN_USE_CODE = "COMMON_PRICE_IN_USE";
+/** The demo's words for it, the same as the server's. */
+export const COMMON_PRICE_IN_USE_MESSAGE =
+  "Cards from this checklist are still in your boxes, so it needs a price. Change it instead.";
+
+export function isCommonPriceInUseRefusal(error: unknown): boolean {
+  const data = (error as { data?: unknown } | null)?.data;
+  return !!data && typeof data === "object" && (data as { code?: unknown }).code === COMMON_PRICE_IN_USE_CODE;
 }
 
 /** Today in the viewer's own calendar, `YYYY-MM-DD`. */

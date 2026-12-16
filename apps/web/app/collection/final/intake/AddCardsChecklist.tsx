@@ -64,10 +64,12 @@ export default function AddCardsChecklist({
             setId={cards?.[0]?.set.id ?? ""}
             variantId={variantId}
             title={title ? `Checklist, ${title}` : "Checklist"}
+            priceTitle={title ?? undefined}
             actions={actions}
             selectedCardId={selectedCardId}
             highlightCardId={null}
             binderFixed={binder !== null}
+            noteInHost={homeId !== null}
           />
         </div>
       )}

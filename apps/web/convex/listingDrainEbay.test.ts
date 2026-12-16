@@ -25,6 +25,7 @@ import { EBAY_SANDBOX_TEST_PICTURE_URL } from "./lib/ebayEnv";
 import { EBAY_MAILER_PACKAGE } from "./lib/ebayListing";
 import { EBAY_PUBLISH_RETRY_PAUSE_MS } from "./adapters/ebaySeller";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
+import { addedWithPrice } from "../lib/testing/common-prices";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -377,8 +378,12 @@ async function listOnEbay(s: S, extra: Record<string, unknown> = {}) {
   });
 }
 
+// NEO-844: a card goes into a box only with the owner's common price in place at
+// the add; it is taken back after, so the copy is read as the test built it.
 const add = (s: S, cardId: Id<"cardChecklist">, details: Record<string, unknown>) =>
-  s.me.mutation(api.collection.addLineItem, { cardId, details: { quantity: 1, ...details } as never });
+  addedWithPrice(s.t, OWNER, [cardId], () =>
+    s.me.mutation(api.collection.addLineItem, { cardId, details: { quantity: 1, ...details } as never }),
+  );
 
 /** Adds a copy and gives it a live front photo. */
 async function addWithPhoto(s: S, cardId: Id<"cardChecklist">, details: Record<string, unknown>, token = `tok${cardId}`) {

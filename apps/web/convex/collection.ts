@@ -1528,10 +1528,11 @@ async function moveCounts(
  * its adds. `ownerId` must be the signed-in caller (or a row they own), never
  * a value taken from a client's arguments.
  *
- * NEO-370: an add into a listed box by a collector set up for syncing needs
- * a price and a condition (`listingGate.ts`), or it is refused before
- * anything is written. A caller adding many cards passes one `gate`, so the
- * owner's listing state and each common price are read once.
+ * NEO-844: an add into a box needs the collector's common price for the
+ * card's variant, and, when the collector syncs and the box lists, a condition
+ * (`listingGate.ts`), or it is refused before anything is written. A caller
+ * adding many cards passes one `gate`, so the owner's listing state and each
+ * common price are read once.
  *
  * `keepsOwnLine` starts a new line even when an identical one is there, and in
  * a binder takes the first open pocket rather than that line's. An add whose
@@ -1717,6 +1718,7 @@ export async function moveCopyCore(
   quantityArg: number | undefined,
   slot: number | undefined,
   price?: number | null,
+  undo = false,
 ): Promise<typeof moveResultValidator.type> {
   const quantity = quantityArg ?? row.quantity;
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > row.quantity) {
@@ -1770,22 +1772,22 @@ export async function moveCopyCore(
       source?.kind !== "box" &&
       home.kind === "box" &&
       row.minPriceCents !== undefined);
-  // NEO-370: cards moving INTO a listed box from a home that does not list
-  // (a binder, an in-person box) are an add there, held by the listing gate
-  // as `addOne` is, with the price the move gives them. A move between
-  // listed homes changes nothing it reads.
+  // NEO-370 / NEO-844: cards moving INTO a box are an add there, held by the
+  // gate as `addOne` is: from a binder they need the owner's common price for
+  // the card's variant (the price the move gives them does not stand in), and
+  // a condition when the box lists. A move from one box to another keeps the
+  // NEO-370 rule exactly (`from`): nothing is held between listed boxes.
   if (toHomeId !== row.homeId) {
-    if (!source || !listsOnMarketplaces(source)) {
-      const own = ctx.db.normalizeId("privateCards", row.cardId) !== null;
-      await new ListingGate(ctx, ownerId).require(
-        home,
-        gatedCopy(own ? {} : { variantId: row.variantId }, {
-          grading: row.grading,
-          condition: row.condition,
-          ...(ownPrice !== undefined ? { minPriceCents: ownPrice } : {}),
-        }),
-      );
-    }
+    const own = ctx.db.normalizeId("privateCards", row.cardId) !== null;
+    await new ListingGate(ctx, ownerId).require(
+      home,
+      gatedCopy(own ? {} : { variantId: row.variantId }, {
+        grading: row.grading,
+        condition: row.condition,
+        ...(ownPrice !== undefined ? { minPriceCents: ownPrice } : {}),
+      }),
+      { from: source, undo },
+    );
   }
   const lines = await ctx.db
     .query("collectionCopies")
@@ -2687,7 +2689,17 @@ export const addLineItem = mutation({
  * `moveCopy`); absent keeps it.
  */
 export const updateCopy = mutation({
-  args: { copyId: v.id("collectionCopies"), details: copyDetailsValidator },
+  args: {
+    copyId: v.id("collectionCopies"),
+    details: copyDetailsValidator,
+    /**
+     * NEO-844: sent only by a client's Undo of an edit (the lower's inverse is a
+     * raise). Origin/main held no raise here, so an undo skips the common-price
+     * requirement and cards boxed before that rule can come back. It touches only
+     * the caller's own copy, so a forged flag only lets them raise their own.
+     */
+    undo: v.optional(v.boolean()),
+  },
   returns: v.object({ previous: copyDetailsValidator }),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
@@ -2697,6 +2709,13 @@ export const updateCopy = mutation({
     }
     const cleaned = cleanDetails(args.details, await defaultConditionOf(ctx, ownerId));
     const home = await ctx.db.get(row.homeId);
+    // NEO-844: an edit that RAISES the quantity of a copy in a box puts cards
+    // in that box, so it needs the owner's common price as an add does (the
+    // price only: the line's condition was never held here). A plain edit, or
+    // a lower, or an Undo, never is.
+    if (args.undo !== true && home?.kind === "box" && cleaned.quantity > row.quantity) {
+      await new ListingGate(ctx, ownerId).require(home, gatedCopy(row, cleaned), { priceOnly: true });
+    }
     if (home) {
       checkSlot(home, cleaned.slot);
       if (cleaned.slot === undefined && keepsPockets(home)) {
@@ -2805,7 +2824,9 @@ export const restoreCopy = mutation({
     }
     const place = await placeOfCopyCard(ctx, ownerId, args.cardId);
     // NEO-370: a line put back is an add, held by the listing gate as `addOne` is.
-    await new ListingGate(ctx, ownerId).require(home, gatedCopy(place, cleaned));
+    // NEO-844: but it is only ever an Undo, and a copy boxed before the common
+    // price rule may have none, so that requirement is skipped (`undo`).
+    await new ListingGate(ctx, ownerId).require(home, gatedCopy(place, cleaned), { undo: true });
     const lines = await ctx.db
       .query("collectionCopies")
       .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", args.cardId))
@@ -2839,8 +2860,10 @@ export const restoreCopy = mutation({
  * line item holds. The trade flag travels with the cards.
  *
  * NEO-479 — `minPriceCents` is the moving cards' own price (whole cents):
- * Sell into a box sets it, and the listing gate reads it, so a priced sale
- * passes where an unpriced one is held. `null` clears it (an Undo). Absent:
+ * Sell into a box sets it. NEO-844: it no longer gets the cards into a box
+ * from a binder: that needs the owner's common price for the variant
+ * (`listingGate.ts`); between boxes the NEO-370 rule stands. `null` clears
+ * it (an Undo). Absent:
  * the cards keep theirs, except a move out of a box into a binder (Take off
  * sale), which clears it and puts the old one in `from`. A number may land
  * in any home: Sell sends one into a box, and the Undo of a Sell sends a
@@ -2856,12 +2879,19 @@ export const moveCopy = mutation({
     quantity: v.optional(v.number()),
     slot: v.optional(v.number()),
     minPriceCents: v.optional(v.union(v.number(), v.null())),
+    /**
+     * NEO-844: sent only by a client's Undo of a move. It skips the common-price
+     * requirement (the origin/main rule stands), so cards boxed before that rule
+     * can come back. It touches only the caller's own cards, so a forged flag
+     * only lets them move their own cards.
+     */
+    undo: v.optional(v.boolean()),
   },
   returns: moveResultValidator,
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
     const row = await ownCopy(ctx, ownerId, args.copyId);
-    return await moveCopyCore(ctx, ownerId, row, args.toHomeId, args.quantity, args.slot, args.minPriceCents);
+    return await moveCopyCore(ctx, ownerId, row, args.toHomeId, args.quantity, args.slot, args.minPriceCents, args.undo === true);
   },
 });
 

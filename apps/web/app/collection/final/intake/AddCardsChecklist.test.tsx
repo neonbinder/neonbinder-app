@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { Theme } from "@radix-ui/themes";
 import { CollectionModeProvider } from "../mode";
@@ -7,7 +7,7 @@ import { DemoCollectionProvider, demoVariantId } from "../data/demoStore";
 import { SideProvider, type Side } from "../data/store";
 import { DEMO_TARGET_BOX_KEY } from "../inventory/targetBox";
 import { PageApiContext, type PageApi } from "../pageApi";
-import { MAIN_BINDER_ID, SHOW_BOX_ID, UNSORTED_BOX_ID } from "../store";
+import { initialCollectionState, MAIN_BINDER_ID, SHOW_BOX_ID, UNSORTED_BOX_ID } from "../store";
 import AddCardsChecklist from "./AddCardsChecklist";
 
 /**
@@ -52,6 +52,7 @@ beforeEach(() => {
   window.sessionStorage.clear();
   window.localStorage.clear();
   openCard.mockClear();
+  vi.mocked(pageApi.run).mockReset();
 });
 afterEach(cleanup);
 
@@ -70,7 +71,8 @@ describe("AddCardsChecklist", () => {
   it("is the inventory's quantity checklist on the inventory side", () => {
     renderChecklist("inventory");
     const region = screen.getByRole("region", { name: `Checklist, ${TITLE}` });
-    expect(within(region).getByRole("list", { name: "Quantities in Unsorted" })).toBeTruthy();
+    expect(within(region).getByRole("list", { name: "Quantities" })).toBeTruthy();
+    expect(within(region).getByRole("textbox", { name: "Add a range to Unsorted" })).toBeTruthy();
     expect(within(region).queryByRole("button", { name: /^Have #/ })).toBeNull();
   });
 
@@ -91,27 +93,28 @@ describe("AddCardsChecklist", () => {
     it("counts in the run's box, not the Checklists tab's default", () => {
       renderChecklist("inventory", SHOW_BOX_ID);
       const region = screen.getByRole("region", { name: `Checklist, ${TITLE}` });
-      expect(within(region).getByRole("list", { name: "Quantities in Show box" })).toBeTruthy();
+      expect(within(region).getByRole("textbox", { name: "Add a range to Show box" })).toBeTruthy();
       expect(within(region).getByText("Show box")).toBeTruthy();
       expect(within(region).getByRole("textbox", { name: "Add a range to Show box" })).toBeTruthy();
-      expect(within(region).getByRole("radio", { name: "In Show box" })).toBeTruthy();
+      // No box filter on the checklist: the run's box is only where adds go.
+      expect(within(region).queryByRole("radio", { name: "In Show box" })).toBeNull();
       // There is no second picker.
       expect(screen.queryByRole("combobox", { name: "Adding to" })).toBeNull();
     });
 
     it("follows the run's box when it changes", () => {
       const { rerender } = renderChecklist("inventory", SHOW_BOX_ID);
-      expect(screen.getByRole("list", { name: "Quantities in Show box" })).toBeTruthy();
+      expect(screen.getByRole("textbox", { name: "Add a range to Show box" })).toBeTruthy();
       rerender(ui("inventory", UNSORTED_BOX_ID));
-      expect(screen.getByRole("list", { name: "Quantities in Unsorted" })).toBeTruthy();
+      expect(screen.getByRole("textbox", { name: "Add a range to Unsorted" })).toBeTruthy();
       rerender(ui("inventory", SHOW_BOX_ID));
-      expect(screen.getByRole("list", { name: "Quantities in Show box" })).toBeTruthy();
+      expect(screen.getByRole("textbox", { name: "Add a range to Show box" })).toBeTruthy();
     });
 
     it("writes neither the kept pick nor box= and ignores both", () => {
       window.localStorage.setItem(DEMO_TARGET_BOX_KEY, SHOW_BOX_ID);
       renderChecklist("inventory", UNSORTED_BOX_ID);
-      expect(screen.getByRole("list", { name: "Quantities in Unsorted" })).toBeTruthy();
+      expect(screen.getByRole("textbox", { name: "Add a range to Unsorted" })).toBeTruthy();
       expect(window.localStorage.getItem(DEMO_TARGET_BOX_KEY)).toBe(SHOW_BOX_ID);
       cleanup();
       window.localStorage.clear();
@@ -122,19 +125,69 @@ describe("AddCardsChecklist", () => {
     it("with no box of its own to follow, falls back to the Checklists tab's pick", () => {
       window.localStorage.setItem(DEMO_TARGET_BOX_KEY, SHOW_BOX_ID);
       renderChecklist("inventory", null);
-      expect(screen.getByRole("list", { name: "Quantities in Show box" })).toBeTruthy();
+      expect(screen.getByRole("textbox", { name: "Add a range to Show box" })).toBeTruthy();
     });
 
     it("does not point the list at the Adding to hint, which is not on this screen", () => {
       renderChecklist("inventory", SHOW_BOX_ID);
-      expect(screen.getByRole("list", { name: "Quantities in Show box" }).hasAttribute("aria-describedby")).toBe(false);
+      expect(screen.getByRole("list", { name: "Quantities" }).hasAttribute("aria-describedby")).toBe(false);
     });
 
     it("does not point the list at the hint when there is no box to follow either (no picker, so no hint on the page)", () => {
       renderChecklist("inventory", null);
-      const list = screen.getByRole("list", { name: "Quantities in Unsorted" });
+      expect(screen.getByRole("textbox", { name: "Add a range to Unsorted" })).toBeTruthy();
+      const list = screen.getByRole("list", { name: "Quantities" });
       expect(list.hasAttribute("aria-describedby")).toBe(false);
       expect(document.getElementById("nb-quick-entry-hint")).toBeNull();
+    });
+  });
+
+  describe("on the inventory, a set with no common price (NEO-844)", () => {
+    const NOTE = "Price tag first! Set a common price above before you stock this checklist.";
+
+    beforeEach(() => {
+      // The demo seeds 25¢ on every checklist; this visitor has none.
+      window.sessionStorage.setItem(
+        "nb-add-cards-checklist-test",
+        JSON.stringify({ ...initialCollectionState(), commonPrices: {} }),
+      );
+    });
+
+    it("keeps the checklist's own price line and its holds, but not a second yellow note: the run bar's is the one", () => {
+      renderChecklist("inventory", UNSORTED_BOX_ID);
+      const region = screen.getByRole("region", { name: `Checklist, ${TITLE}` });
+      // The standalone line, with its label and the choices.
+      expect(within(region).getByText("No common price yet")).toBeTruthy();
+      // Named for the set, not for the region heading: the same words as the Inventory tab.
+      expect(within(region).getByRole("button", { name: `Other common price for ${TITLE}` })).toBeTruthy();
+      expect(within(region).getByRole("group", { name: `Quick common prices for ${TITLE}` })).toBeTruthy();
+      expect(within(region).queryByRole("button", { name: /common price for Checklist, / })).toBeNull();
+      expect(within(region).getByRole("button", { name: `Set the common price for ${TITLE} to 25¢` })).toBeTruthy();
+      // No visible note: the words are for a screen reader only, and the held controls point at them.
+      const note = within(region).getByText(NOTE);
+      expect(note.className).toContain("sr-only");
+      expect(note.closest("div[class*='border-notice-warn-rule']")).toBeNull();
+      const range = within(region).getByRole("textbox", { name: "Add a range to Unsorted" }) as HTMLInputElement;
+      expect(range.readOnly).toBe(true);
+      expect((range.getAttribute("aria-describedby") ?? "").split(" ")).toContain(note.id);
+    });
+
+    it("with no run box to follow the run bar says nothing about this box, so the checklist shows its own note", () => {
+      renderChecklist("inventory", null);
+      const region = screen.getByRole("region", { name: `Checklist, ${TITLE}` });
+      const note = within(region).getByText(NOTE);
+      expect(note.className).not.toContain("sr-only");
+      expect(note.closest("div[class*='border-notice-warn-rule']")).not.toBeNull();
+    });
+
+    it("setting the price clears the hold and the words together", async () => {
+      vi.mocked(pageApi.run).mockImplementation((async (write: () => Promise<unknown>) => write()) as never);
+      renderChecklist("inventory", UNSORTED_BOX_ID);
+      const region = screen.getByRole("region", { name: `Checklist, ${TITLE}` });
+      fireEvent.click(within(region).getByRole("button", { name: `Set the common price for ${TITLE} to 25¢` }));
+      await waitFor(() => expect(within(region).queryByText(NOTE)).toBeNull());
+      expect(within(region).queryByText("No common price yet")).toBeNull();
+      expect((within(region).getByRole("textbox", { name: "Add a range to Unsorted" }) as HTMLInputElement).readOnly).toBe(false);
     });
   });
 

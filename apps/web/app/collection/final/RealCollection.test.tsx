@@ -207,7 +207,10 @@ function makeStore({
   binderMemory,
   listing,
   photos,
+  commonPrices,
 }: {
+  /** NEO-844 — the caller's common prices in dollars by variant; absent = a price on every checklist asked about. */
+  commonPrices?: Record<string, number>;
   /** NEO-377 — the store's copy-photo half; absent in a store with none. */
   photos?: CopyPhotosExtension;
   loading?: boolean;
@@ -373,7 +376,8 @@ function makeStore({
       id === null ? undefined : L({ copies: [], secondary: new Set<string>(), done: true, more: () => {} }),
     useDeclined: (id) => (id === null ? undefined : L([])),
     useRuleBrands: (id) => (id === null ? undefined : L([])),
-    useCommonPrices: (ids) => (ids === null ? undefined : L({})),
+    useCommonPrices: (ids) =>
+      ids === null ? undefined : L(commonPrices ?? Object.fromEntries(ids.map((id) => [id, 0.25]))),
   };
   const value: CollectionStoreValue = { kind: "convex", capabilities, data, actions, binderMemory, listing, photos };
   return { value, actions, undo, log };
@@ -1874,5 +1878,120 @@ describe("?ask=mine (NEO-536, NEO-720)", () => {
   it("forwards from the inventory side too", () => {
     renderAt("/inventory?tab=checklists&ask=mine");
     expect(pageUrl()).toBe("/requests");
+  });
+});
+
+describe("the drawer holds a box until the checklist has a common price (NEO-844)", () => {
+  const NO_PRICE = {};
+  const choice = (scope: HTMLElement, cents: number) =>
+    within(scope).getByRole("button", { name: new RegExp(`^Set the common price for .* to ${cents}¢$`) });
+  const addForm = (drawer: HTMLElement) => within(drawer).getByRole("form", { name: "Add a copy" });
+  const addCalls = (store: ReturnType<typeof makeStore>) =>
+    store.actions.addHave.mock.calls.length + store.actions.addLineItem.mock.calls.length;
+
+  it("an add into a box with no common price is held: the note and the choices sit by the button, and nothing is written", async () => {
+    const store = makeStore({ commonPrices: NO_PRICE });
+    renderAt(`/inventory?tab=checklists&set=${SET.id}&type=vt-base`, store);
+    fireEvent.click(screen.getByRole("button", { name: "Details for #2 Aaron Judge" }));
+    const drawer = screen.getByRole("dialog");
+    const form = addForm(drawer);
+    expect(within(form).getByText(/^Price tag first! .* has no common price yet\. Set one to put it in a box\.$/)).toBeTruthy();
+    fireEvent.click(within(form).getByRole("button", { name: "Add to inventory" }));
+    await act(async () => {});
+    expect(addCalls(store)).toBe(0);
+    // The press is answered in words and takes the keyboard to the choices.
+    expect(within(drawer).getAllByRole("status").some((s) => /^Set a common price for .* first\.$/.test(s.textContent ?? ""))).toBe(true);
+    expect(document.activeElement).toBe(within(form).getAllByRole("button").find((b) => /Set the common price for/.test(b.getAttribute("aria-label") ?? "")));
+    // The choice writes the common price, once, for this card's checklist.
+    await act(async () => {
+      fireEvent.click(choice(form, 25));
+    });
+    expect(store.actions.setCommonPrice).toHaveBeenCalledWith(BASE.id, 0.25);
+    expect(addCalls(store)).toBe(0);
+  });
+
+  it("with a common price there is no note and the add goes", async () => {
+    const store = makeStore({ commonPrices: { [BASE.id]: 0.25 } });
+    renderAt(`/inventory?tab=checklists&set=${SET.id}&type=vt-base`, store);
+    fireEvent.click(screen.getByRole("button", { name: "Details for #2 Aaron Judge" }));
+    const drawer = screen.getByRole("dialog");
+    expect(within(addForm(drawer)).queryByText(/Price tag first/)).toBeNull();
+    fireEvent.click(within(addForm(drawer)).getByRole("button", { name: "Add to inventory" }));
+    await waitFor(() => expect(addCalls(store)).toBe(1));
+  });
+
+  it("a binder add never waits for a common price", async () => {
+    const store = makeStore({ commonPrices: NO_PRICE });
+    renderAt(`/collection?tab=checklists&set=${SET.id}&type=vt-base`, store);
+    fireEvent.click(screen.getByRole("button", { name: "Details for #2 Aaron Judge" }));
+    const drawer = screen.getByRole("dialog");
+    expect(within(drawer).queryByText(/Price tag first/)).toBeNull();
+    fireEvent.click(within(addForm(drawer)).getByRole("button", { name: /^Add to collection$/ }));
+    await waitFor(() => expect(addCalls(store)).toBe(1));
+  });
+
+  it("a Sell from a binder into a box is held: a price typed there is the card's own and unlocks nothing; the choices set the common price", async () => {
+    const store = makeStore({ commonPrices: NO_PRICE });
+    renderAt(`/collection?tab=checklists&set=${SET.id}&type=vt-base`, store);
+    fireEvent.click(screen.getByRole("button", { name: "Details for #1 Shohei Ohtani" }));
+    const drawer = screen.getByRole("dialog");
+    fireEvent.click(within(drawer).getByRole("button", { name: "Sell #1 Shohei Ohtani, Raw" }));
+    const form = within(drawer).getByRole("form", { name: "Sell Raw" });
+    fireEvent.change(within(form).getByRole("combobox", { name: "Into which box" }), { target: { value: "box-show" } });
+    const go = () => within(form).getByRole("button", { name: /^Put .*up for sale$/ });
+    expect(within(form).getByText(/^Price tag first! .* has no common price yet\. Set one to put it in a box\.$/)).toBeTruthy();
+    fireEvent.change(within(form).getByRole("textbox", { name: "Price" }), { target: { value: "1.50" } });
+    expect(go().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.submit(form);
+    await act(async () => {});
+    expect(store.actions.moveCopy).not.toHaveBeenCalled();
+    // The typed price is still there once the common price is set.
+    await act(async () => {
+      fireEvent.click(choice(form, 18));
+    });
+    expect(store.actions.setCommonPrice).toHaveBeenCalledWith(BASE.id, 0.18);
+    expect((within(form).getByRole("textbox", { name: "Price" }) as HTMLInputElement).value).toBe("1.50");
+  });
+
+  it("raising a box copy's quantity is held; lowering it, or saving anything else, is not", async () => {
+    const inBox: Copy = { ...COPY_OHTANI, id: "copy-box", homeId: "box-show", homeKind: "box", homeName: "Show box", quantity: 3 };
+    const store = makeStore({ commonPrices: NO_PRICE, extraCopies: [inBox] });
+    renderAt(`/inventory?tab=checklists&set=${SET.id}&type=vt-base`, store);
+    fireEvent.click(screen.getByRole("button", { name: "Details for #1 Shohei Ohtani" }));
+    const drawer = screen.getByRole("dialog");
+    const edits = within(drawer).getAllByRole("button", { name: /^Edit #1 Shohei Ohtani/ });
+    fireEvent.click(edits[edits.length - 1]);
+    const form = within(drawer).getByRole("form", { name: /edit/i });
+    const quantity = within(form).getByRole("spinbutton", { name: /quantity/i });
+    expect(within(form).queryByText(/Price tag first/)).toBeNull();
+    fireEvent.change(quantity, { target: { value: "2" } });
+    expect(within(form).queryByText(/Price tag first/)).toBeNull();
+    fireEvent.submit(form);
+    await waitFor(() => expect(store.actions.updateCopy).toHaveBeenCalledTimes(1));
+    store.actions.updateCopy.mockClear();
+    await act(async () => {});
+    const again = within(drawer).getAllByRole("button", { name: /^Edit #1 Shohei Ohtani/ });
+    fireEvent.click(again[again.length - 1]);
+    const raise = within(drawer).getByRole("form", { name: /edit/i });
+    const raised = within(raise).getByRole("spinbutton", { name: /quantity/i });
+    fireEvent.change(raised, { target: { value: "5" } });
+    expect(within(raise).getByText(/Price tag first/)).toBeTruthy();
+    fireEvent.submit(raise);
+    await act(async () => {});
+    expect(store.actions.updateCopy).not.toHaveBeenCalled();
+    expect((raised as HTMLInputElement).value).toBe("5");
+  });
+
+  it("a Sell with a common price has no note and goes", async () => {
+    const store = makeStore({ commonPrices: { [BASE.id]: 0.25 } });
+    renderAt(`/collection?tab=checklists&set=${SET.id}&type=vt-base`, store);
+    fireEvent.click(screen.getByRole("button", { name: "Details for #1 Shohei Ohtani" }));
+    const drawer = screen.getByRole("dialog");
+    fireEvent.click(within(drawer).getByRole("button", { name: "Sell #1 Shohei Ohtani, Raw" }));
+    const form = within(drawer).getByRole("form", { name: "Sell Raw" });
+    fireEvent.change(within(form).getByRole("combobox", { name: "Into which box" }), { target: { value: "box-show" } });
+    expect(within(form).queryByText(/Price tag first/)).toBeNull();
+    fireEvent.submit(form);
+    await waitFor(() => expect(store.actions.moveCopy).toHaveBeenCalledTimes(1));
   });
 });

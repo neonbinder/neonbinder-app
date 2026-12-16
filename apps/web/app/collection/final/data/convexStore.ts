@@ -2652,6 +2652,8 @@ function useConvexActions(): CollectionActions {
           quantity: r.from.quantity,
           ...(r.from.slot !== undefined ? { slot: r.from.slot } : {}),
           ...(restore !== undefined ? { minPriceCents: restore } : {}),
+          // NEO-844: an undo puts the cards back, so it skips the common-price rule.
+          undo: true,
         });
       };
 
@@ -2724,7 +2726,8 @@ function useConvexActions(): CollectionActions {
         return {
           undo: async () => {
             know({ ...copy, ...patch });
-            await m.updateCopy({ copyId: asCopy(copy.id), details: previous });
+            // NEO-844: an undo of a lower is a raise; it skips the common-price rule.
+            await m.updateCopy({ copyId: asCopy(copy.id), details: previous, undo: true });
           },
         };
       },

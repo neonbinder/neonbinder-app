@@ -15,7 +15,9 @@
 // `collectionCopies`; the bootstrap reset clears the account) on the first three
 // rows of the seed's 2024 Topps Chrome Base, registered in SET-REGISTRY.md. It
 // never writes the set, its cards, players or teams. Self-cleaning: the copies
-// are removed through the drawer and the minted box is deleted.
+// are removed through the drawer and the minted box is deleted. A box takes a card
+// only once its checklist has a common price (NEO-844), so the spec makes sure the
+// Base has one (the signed-in user's `variantCommonPrices`); it stays.
 //
 // A phone has no Tab key: the fields' Next key is Enter, so the quick-entry
 // passes use `isMobile` to pick Tab or Enter (GUIDE "Desktop and mobile"), and
@@ -23,7 +25,7 @@
 //
 // Minted names are single tokens from `env.ATTEMPT_TOKEN`.
 import type { Locator } from "@playwright/test";
-import { backToBoxes, cardsWord, confirmRemoved, createBox, deleteOpenBox, drillToCollectorBase, forSaleOnMyBoxes, goViaShell, inventoryTabs, myBoxesStock, nameOf, openListFilters, quantityField } from "../../support/collection";
+import { backToBoxes, cardsWord, confirmRemoved, createBox, deleteOpenBox, drillToCollectorBase, ensureCommonPrice, forSaleOnMyBoxes, goViaShell, inventoryTabs, myBoxesStock, nameOf, openListFilters, quantityField, quantityList } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -67,13 +69,14 @@ test(
     const adding = page.getByRole("combobox", { name: "Adding to" });
     await expect(adding.getByRole("option", { selected: true })).toHaveText("Unsorted");
     const checklist = await drillToCollectorBase(page);
-    const unsortedList = checklist.getByRole("list", { name: "Quantities in Unsorted" });
-    await expect(unsortedList.getByRole("textbox").nth(2)).toBeVisible();
+    await ensureCommonPrice(page, checklist, "2024 Topps Chrome Base");
+    const quantities = quantityList(checklist);
+    await expect(quantities.getByRole("textbox").nth(2)).toBeVisible();
     const card = async (n: number) => {
-      const name = await nameOf(unsortedList.getByRole("textbox").nth(n));
-      const m = /^Quantity of #(\S+) ([^,]+?)(?:,.*)? in Unsorted$/.exec(name);
-      expect(m, `a quantity field named "Quantity of #N Player in Unsorted" (read: ${name})`).not.toBeNull();
-      const short = /^Quantity of (.+) in Unsorted$/.exec(name)![1];
+      const name = await nameOf(quantities.getByRole("textbox").nth(n));
+      const m = /^Quantity of #(\S+) ([^,]+?)(?:,.*)?$/.exec(name);
+      expect(m, `a quantity field named "Quantity of #N Player" (read: ${name})`).not.toBeNull();
+      const short = /^Quantity of (.+)$/.exec(name)![1];
       return { short, number: m![1], player: m![2] };
     };
     // The search step finds Y by its player, so X and Z must be someone else: the Base opens
@@ -86,15 +89,15 @@ test(
     while (z.player === y.player) z = await card(++n);
     expect(new Set([x.short, y.short, z.short]).size, "three different cards").toBe(3);
 
-    await quantityField(unsortedList, x.short, "Unsorted").fill("3");
+    await quantityField(quantities, x.short).fill("3");
     await page.keyboard.press(advance);
-    await quantityField(unsortedList, y.short, "Unsorted").fill("1");
+    await quantityField(quantities, y.short).fill("1");
     await page.keyboard.press(advance);
     await expect(said(`Boxed 1 more of ${y.short}. 1 in Unsorted.`)).toBeVisible();
     await adding.selectOption({ label: boxName });
     await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
-    const zField = quantityField(checklist.getByRole("list", { name: `Quantities in ${boxName}` }), z.short, boxName);
-    await zField.fill("2");
+    // Z has no copy yet, so it goes in the box picked.
+    await quantityField(quantities, z.short).fill("2");
     await page.keyboard.press(advance);
     await expect(said(`Boxed 2 more of ${z.short}. 2 in ${boxName}.`)).toBeVisible();
 

@@ -14,6 +14,7 @@ import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { priceEveryVariant } from "../lib/testing/common-prices";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -25,6 +26,8 @@ const THEM = { subject: "collector_publictwin_them" };
 async function publicWorld() {
   const t = convexTest(schema, modules);
   const fx = await seedCollectionCatalog(t);
+  await priceEveryVariant(t, ME.subject); // NEO-844: a box takes a card only with its common price
+  await priceEveryVariant(t, THEM.subject);
   const me = t.withIdentity(ME);
   await me.mutation(api.collectionContainers.ensureSystem, {});
   await me.mutation(api.publicProfile.upsertPublicProfile, { username: "ace815" });

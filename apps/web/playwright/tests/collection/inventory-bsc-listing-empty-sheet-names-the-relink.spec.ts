@@ -51,15 +51,17 @@
 // every other box set in-person (left that way, as the listing specs leave them), the
 // listing state, the set's sync record (left: an error) and its queue (dropped by the
 // stop). The afterEach, pass or fail, stops listing first (the sign-in removed and saved
-// again without `listing=on`), then empties and deletes the box and clears the price.
+// again without `listing=on`), then empties the box, clears the price and deletes the box, in that order.
 //
 // Minted box name: a single token from `env.ATTEMPT_TOKEN`.
 import type { Locator, Page } from "@playwright/test";
 import { BSC_PATH, bscFault } from "../../support/bscFake";
 import {
+  SELLER_ACCOUNT_CAP_MS,
+  TOPPS_CHROME_2024_FUTURE_STARS,
   backToBoxes,
   checklistTitle,
-  clearChecklistCommonPrice,
+  clearCommonPriceIfSet,
   createBox,
   deleteBoxNamed,
   drillToCollectorChecklist,
@@ -71,10 +73,10 @@ import {
   openAdminSyncStatus,
   putOtherBoxesInPerson,
   quantityField,
-  SELLER_ACCOUNT_CAP_MS,
+  quantityList,
+  setCommonPrice,
   syncRun,
   syncStatusTab,
-  TOPPS_CHROME_2024_FUTURE_STARS,
 } from "../../support/collection";
 import { removeBscSignIn, saveBscSignIn } from "../../support/credentials";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -91,8 +93,6 @@ const SET_LABEL = TITLE;
  * be priced out of any sale.
  */
 const PRICE = "900";
-const PRICE_SHOWN = "$900.00";
-const PRICE_IN_FIELD = "900.00";
 /** The stable start of NB's sentence for an empty sheet (`BSC_SELLER_COPY.variantGone`). */
 const VARIANT_GONE = /^BuySportsCards doesn't recognise this variant any more\./;
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -116,7 +116,8 @@ const written: { box?: string; card?: string; started?: boolean; removed?: boole
 
 // Pass or fail: stop listing FIRST (removing the sign-in drops the queue; it is saved
 // again without `listing=on`), so nothing the tidy-up changes is queued; then the box's
-// copy, the box and the price. The fault is still armed throughout (the fixture's
+// copy, the price (the app refuses to clear it while a box holds a card of the
+// checklist) and the box. The fault is still armed throughout (the fixture's
 // teardown runs after this hook), so no run in between can send anything.
 test.afterEach(async ({ context, isMobile }) => {
   const clean = await context.newPage();
@@ -148,7 +149,7 @@ test.afterEach(async ({ context, isMobile }) => {
           if (written.priced) {
             await clean.goto("/inventory?tab=checklists");
             await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
-            await clearChecklistCommonPrice(clean, await drillToCollectorChecklist(clean, FUTURE_STARS), TITLE, PRICE_IN_FIELD);
+            await clearCommonPriceIfSet(clean, await drillToCollectorChecklist(clean, FUTURE_STARS), TITLE);
             written.priced = false;
           }
         } finally {
@@ -227,21 +228,16 @@ test(
     const checklist = await drillToCollectorChecklist(page, FUTURE_STARS);
     await adding.selectOption({ label: boxName });
     await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
-    const boxList = checklist.getByRole("list", { name: `Quantities in ${boxName}` });
+    const boxList = quantityList(checklist);
     await expect(boxList.getByRole("textbox").first()).toBeVisible();
 
-    await checklist.getByRole("button", { name: `Set a common price for ${TITLE}`, exact: true }).click();
-    const priceField = checklist.getByRole("textbox", { name: "Common price", exact: true });
-    await expect(priceField).toBeFocused();
-    await priceField.fill(PRICE);
-    await page.keyboard.press("Enter");
-    await expect(said(`Common price for ${TITLE} is ${PRICE_SHOWN}`)).toBeVisible();
     written.priced = true;
+    await setCommonPrice(page, checklist, TITLE, PRICE);
 
     const fieldName = await nameOf(boxList.getByRole("textbox").first());
-    const card = new RegExp(`^Quantity of (.+) in ${escapeRegExp(boxName)}$`).exec(fieldName)?.[1];
-    expect(card, `a quantity field named "Quantity of <card> in ${boxName}" (read: ${fieldName})`).toBeDefined();
-    const field = quantityField(boxList, card!, boxName);
+    const card = /^Quantity of (.+)$/.exec(fieldName)?.[1];
+    expect(card, `a quantity field named "Quantity of <card>" (read: ${fieldName})`).toBeDefined();
+    const field = quantityField(boxList, card!);
     await expect(field).toHaveValue("0");
     written.card = card;
     await field.fill("1");

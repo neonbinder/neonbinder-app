@@ -1,7 +1,7 @@
 /**
  * NEO-364 — the inventory's quick quantity entry: which box the Checklists
  * fields count and fill (the target box), and what "the quantity" of a card
- * in a box means. Pure, so both stores and the tests read the same rules.
+ * means. Pure, so both stores and the tests read the same rules.
  *
  * The target box (D8): `box=<id>` on the URL wins; else the collector's last
  * pick on this device (`localStorage`, one key per signed-in collector, one
@@ -10,14 +10,20 @@
  * Unsorted, quietly. Every storage access is wrapped: a private window or
  * blocked site data just forgets the pick.
  *
- * The quantity (D9): how many PLAIN copies of the card sit in the box. A
- * plain line is raw (no grade), in the collector's default condition (or
+ * The quantity (D9, NEO-844): the field is the card's RAW count, every
+ * ungraded copy in every one of the dealer's boxes (a graded copy is a chip
+ * on the row, never counted here). The copies are read as raw
+ * RECORDS: all the PLAIN raw lines of one box are one record (the server's
+ * `setBoxQuantity` sets them together, whatever their acquired dates or
+ * photos), and each raw line that is not plain (a note, a cost, its own
+ * price, a serial, a condition other than the default, up for trade, a
+ * location) is a record of its own. With no record the field adds to the
+ * target box; with one, a raise adds plain copies to the target box and a
+ * lowering changes that record in place, wherever it sits; with two or more
+ * it is only their sum, and the changes are made in Details.
+ * A plain line is raw (no grade), in the collector's default condition (or
  * none, stored before NEO-380), with no serial, cost, location or notes, and
- * not up for trade; its pocket or row, its acquired date and whether it has
- * photos do not matter (NEO-431: a photo alone sets no line apart, so a card
- * added by hand with photos is the line this field edits). Everything else the
- * card has in the box is read-only after the field ("also here: PSA 9, Raw
- * Mint") and never touched by it.
+ * not up for trade (NEO-431: a photo alone sets no line apart).
  */
 
 import { boxesOf, systemContainer } from "../data/store";
@@ -119,41 +125,100 @@ export function linesInBox(copies: readonly Copy[] | undefined, boxId: Container
   return copies.filter((c) => c.homeId === boxId && c.quantity > 0);
 }
 
-/** The field's value: the card's plain copies in the box, quantities summed. */
-export function plainQuantity(lines: readonly Copy[], defaultCondition: Condition = DEFAULT_CONDITION): number {
-  return lines.reduce((n, c) => (isPlainLine(c, defaultCondition) ? n + c.quantity : n), 0);
+/**
+ * One thing the raw count can change as a unit. `plain`: all of a box's plain
+ * raw lines together (the server counts them as one). `line`: one raw line
+ * that is not plain.
+ */
+export type RawRecord =
+  | { kind: "plain"; boxId: ContainerId; boxName: string; quantity: number }
+  | { kind: "line"; boxId: ContainerId; boxName: string; quantity: number; copy: Copy };
+
+/** The card's raw (ungraded) copies as records, in first-seen order. */
+export function rawRecords(copies: readonly Copy[] | undefined, defaultCondition: Condition = DEFAULT_CONDITION): RawRecord[] {
+  const out: RawRecord[] = [];
+  for (const copy of copies ?? []) {
+    if (copy.quantity <= 0 || copy.graded) continue;
+    const boxName = copy.homeName ?? "a box";
+    if (!isPlainLine(copy, defaultCondition)) {
+      out.push({ kind: "line", boxId: copy.homeId, boxName, quantity: copy.quantity, copy });
+      continue;
+    }
+    const same = out.find((r) => r.kind === "plain" && r.boxId === copy.homeId);
+    if (same) same.quantity += copy.quantity;
+    else out.push({ kind: "plain", boxId: copy.homeId, boxName, quantity: copy.quantity });
+  }
+  return out;
 }
 
-/** "PSA 9", "Raw Mint ×3", "Raw 23/50", "Raw for trade", "Raw with notes": one other line, short. */
-function otherLineText(copy: Copy, defaultCondition: Condition): string {
-  // The default condition goes unsaid: it is what the field counts.
-  const condition = copy.condition !== defaultCondition ? copy.condition : undefined;
-  let text = copy.graded
-    ? `${copy.graded.grader} ${copy.graded.grade || "?"}`.trim()
-    : condition
-      ? `Raw ${condition}`
-      : "Raw";
-  if (copy.serialNumber) text += ` ${copy.serialNumber}`;
-  if (copy.upForTrade) text += " for trade";
-  // Nothing above sets it apart: the details only the drawer shows do (a photo alone never does).
-  else if (!copy.graded && !condition && !copy.serialNumber) text += " with notes";
-  if (copy.quantity > 1) text += ` ×${copy.quantity}`;
-  return text;
+/** The field's number: every raw copy, over every record. */
+export function rawTotal(records: readonly RawRecord[]): number {
+  return records.reduce((n, r) => n + r.quantity, 0);
+}
+
+/** Why the field cannot be typed over when the raw copies are in two or more records. */
+export const SPLIT_RECORDS_MESSAGE = "Split across more than one record. Open Details to change it.";
+
+/** One graded copy of the card: a chip, each its own line's way into Details. */
+export interface GradedCopy {
+  copy: Copy;
+  /** "PSA 9". */
+  grade: string;
 }
 
 /**
- * The card's other lines in the box, read-only after the field: how many
- * copies and what they are ("also here: PSA 9, Raw Mint"), never counted by
- * it. `null` when every copy there is plain.
+ * The card's in-stock graded copies, one entry per copy (a line of two is two
+ * entries, both opening the same line), in the order the lines came.
  */
-export function otherLines(
-  lines: readonly Copy[],
-  defaultCondition: Condition = DEFAULT_CONDITION,
-): { count: number; text: string } | null {
-  const others = lines.filter((c) => !isPlainLine(c, defaultCondition));
-  if (others.length === 0) return null;
-  const count = others.reduce((n, c) => n + c.quantity, 0);
-  return { count, text: `also here: ${others.map((c) => otherLineText(c, defaultCondition)).join(", ")}` };
+export function gradedCopies(copies: readonly Copy[] | undefined): GradedCopy[] {
+  const out: GradedCopy[] = [];
+  for (const copy of copies ?? []) {
+    if (copy.quantity <= 0 || !copy.graded) continue;
+    const grade = `${copy.graded.grader} ${copy.graded.grade || "?"}`.trim();
+    for (let i = 0; i < copy.quantity; i++) out.push({ copy, grade });
+  }
+  return out;
+}
+
+/** The notes on the card's in-stock copies, one per copy that has one. */
+export function noteTexts(copies: readonly Copy[] | undefined): string[] {
+  return (copies ?? []).filter((c) => c.quantity > 0 && c.notes.trim() !== "").map((c) => c.notes.trim());
+}
+
+/**
+ * The prices of the card's raw copies in stock: each copy's own minimum
+ * price, else the checklist's common price. Graded copies never enter it, and
+ * a copy with neither price says nothing. A copy is for sale exactly when its
+ * home is a box (the comment on `CopyDetails`), and the prop only ever holds
+ * box copies, so a trade flag leaves none out.
+ */
+export function rawPrices(copies: readonly Copy[] | undefined, commonPrice: number | null | undefined): number[] {
+  const out: number[] = [];
+  for (const copy of copies ?? []) {
+    if (copy.quantity <= 0 || copy.graded) continue;
+    const price = copy.minPrice ?? commonPrice ?? undefined;
+    if (price !== undefined) out.push(price);
+  }
+  return out;
+}
+
+/** "$5" for a whole number of dollars, else "$0.18". */
+function dollars(cents: number): string {
+  return cents % 100 === 0 ? `$${cents / 100}` : `$${(cents / 100).toFixed(2)}`;
+}
+
+/**
+ * What the row says the card's raw copies sell at: one price ("$0.18"), or
+ * lowest to highest when they differ ("$0.18-$5"). `null` when no raw copy has
+ * a price known, or there are none in stock.
+ */
+export function priceRange(copies: readonly Copy[] | undefined, commonPrice: number | null | undefined): { text: string; spoken: string } | null {
+  const cents = rawPrices(copies, commonPrice).map((p) => Math.round(p * 100));
+  if (cents.length === 0) return null;
+  const low = Math.min(...cents);
+  const high = Math.max(...cents);
+  if (low === high) return { text: dollars(low), spoken: `Price ${dollars(low)}` };
+  return { text: `${dollars(low)}-${dollars(high)}`, spoken: `Price ${dollars(low)} to ${dollars(high)}` };
 }
 
 /**

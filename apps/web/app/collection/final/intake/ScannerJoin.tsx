@@ -5,7 +5,7 @@ import CopyButton from "@/components/modules/CopyButton";
 import NeonButton from "@/components/modules/NeonButton";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { writeErrorMessage } from "../data/store";
+import { isCommonPriceRefusal, writeErrorMessage } from "../data/store";
 import { RING } from "./ui";
 
 /**
@@ -186,7 +186,9 @@ export function ScannerJoin({
         if (!iconPressed.current) setClip({ code: got.code, copied: ok });
       });
     } catch (error) {
-      setProblem(writeErrorMessage(error));
+      // NEO-844: the set has no common price. The held note above has its choices; this
+      // only says where the refusal came from, in this panel's words.
+      setProblem(isCommonPriceRefusal(error) ? "Set a common price for this set first, then get a code." : writeErrorMessage(error));
     } finally {
       setBusy(false);
     }

@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-rou
 import { Theme } from "@radix-ui/themes";
 import FinalCollectionPage from "../FinalCollectionPage";
 import { comparePlayerNames } from "../playerName";
+import { initialCollectionState } from "../store";
 
 /**
  * NEO-364 (D8-D12) — the inventory's Checklists on the demo store: the
@@ -72,7 +73,18 @@ describe("the inventory's checklist", () => {
     expect(within(adding()).getAllByRole("option").map((o) => o.textContent)).toEqual(["Unsorted", "Show box"]);
     expect(qty().length).toBeGreaterThan(3);
     expect(qty().every((el) => el.value === "0" || Number(el.value) > 0)).toBe(true);
-    expect(screen.getByRole("list", { name: "Quantities in Unsorted" })).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Quantities" })).toBeTruthy();
+  });
+
+  it("the demo's checklist starts with a 25¢ common price, so the + works at once", () => {
+    renderChecklist();
+    expect(screen.getByText("$0.25")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Change the common price for / })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Set the common price for .* to 18¢$/ })).toBeNull();
+    expect(screen.queryByText(/Price tag first/)).toBeNull();
+    const first = qty()[0];
+    const label = /^Quantity of (.+)$/.exec(first.getAttribute("aria-label") ?? "")![1];
+    expect((screen.getByRole("button", { name: `Add one ${label} to Unsorted` }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("the demo never lists anywhere: no Sales section and no Sync button (NEO-370); its Sync status is the NEO-759 proposal", () => {
@@ -109,9 +121,9 @@ describe("the inventory's checklist", () => {
 
   it("the list is described by the one-line hint, which never promises the keyboard a +", () => {
     renderChecklist();
-    const list = screen.getByRole("list", { name: "Quantities in Unsorted" });
+    const list = screen.getByRole("list", { name: "Quantities" });
     const hint = document.getElementById(list.getAttribute("aria-describedby") ?? "")!;
-    expect(hint.textContent).toBe("Punch in how many raw copies sit in this box and tab on. Tap + for one more.");
+    expect(hint.textContent).toBe("Punch in how many raw copies you have and tab on. Tap + for one more.");
   });
 
   it("the sleeve strip waits for a stocked card: nothing stocked shows no row of empty pockets", async () => {
@@ -136,7 +148,7 @@ describe("the inventory's checklist", () => {
   it("the + beside a field boxes one more, twice in a row makes two, and Undo takes the last one back", async () => {
     renderChecklist();
     const first = qty()[0];
-    const name = /^Quantity of (.+) in Unsorted$/.exec(first.getAttribute("aria-label") ?? "")![1];
+    const name = /^Quantity of (.+)$/.exec(first.getAttribute("aria-label") ?? "")![1];
     const plus = screen.getByRole("button", { name: `Add one ${name} to Unsorted` });
     fireEvent.click(plus);
     await flush();
@@ -201,26 +213,81 @@ describe("the inventory's checklist", () => {
     expect(qty().every((el) => el.value === "0")).toBe(true);
   });
 
-  it("the chips narrow to cards in the box, or not in it", async () => {
+  it("the stock chips narrow across every box, and there is no second filter", async () => {
     renderChecklist();
     const all = numbers();
-    const first = qty()[1];
-    fireEvent.change(first, { target: { value: "2" } });
-    fireEvent.blur(first);
+    // One card into Unsorted, another into the Show box: both are in stock.
+    const a = qty()[1];
+    fireEvent.change(a, { target: { value: "2" } });
+    fireEvent.blur(a);
+    await flush();
+    fireEvent.change(adding(), { target: { value: "box-show" } });
+    const b = qty()[3];
+    fireEvent.change(b, { target: { value: "1" } });
+    fireEvent.blur(b);
     await flush();
     const show = screen.getByRole("radiogroup", { name: "Show" });
-    fireEvent.click(within(show).getByRole("radio", { name: "In Unsorted" }));
-    expect(numbers()).toEqual([all[1]]);
-    fireEvent.click(within(show).getByRole("radio", { name: "Not in Unsorted" }));
-    expect(numbers()).toEqual(all.filter((n) => n !== all[1]));
+    expect(within(show).getAllByRole("radio").map((r) => r.textContent)).toEqual(["All", "In stock", "Not in stock"]);
+    // Only the one filter: no box chips, whichever box the dealer is adding to.
+    expect(screen.queryByRole("radiogroup", { name: "Box" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "Any" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: /^(In|Not in) (Unsorted|Show box)$/ })).toBeNull();
+
+    fireEvent.click(within(show).getByRole("radio", { name: "In stock" }));
+    expect(numbers()).toEqual([all[1], all[3]]);
+    fireEvent.click(within(show).getByRole("radio", { name: "Not in stock" }));
+    expect(numbers()).toEqual(all.filter((n) => n !== all[1] && n !== all[3]));
     fireEvent.click(within(show).getByRole("radio", { name: "All" }));
     expect(numbers()).toEqual(all);
   });
 
+  it("a card stocked in another box reads its raw count there, and its + names the picked box", async () => {
+    renderChecklist();
+    const a = qty()[1];
+    fireEvent.change(a, { target: { value: "3" } });
+    fireEvent.blur(a);
+    await flush();
+    fireEvent.change(adding(), { target: { value: "box-show" } });
+    // The raw count spans every box: the card's one record sits in Unsorted, so the field reads it; the + adds to the picked box.
+    expect(qty()[1].value).toBe("3");
+    const name = /^Quantity of (.+)$/.exec(qty()[1].getAttribute("aria-label") ?? "")![1];
+    expect(screen.getByRole("button", { name: `Add one ${name} to Show box` })).toBeTruthy();
+  });
+
+  it("a change of the Show filter is announced through the count line, with no visible text added", async () => {
+    renderChecklist();
+    const b = qty()[1];
+    fireEvent.change(b, { target: { value: "1" } });
+    fireEvent.blur(b);
+    await flush();
+    const show = screen.getByRole("radiogroup", { name: "Show" });
+    const count = () => screen.getAllByRole("status").find((s) => /\d+ (of \d+ )?cards/.test(s.textContent ?? ""))!;
+    expect(count().textContent).not.toMatch(/ of /);
+    fireEvent.click(within(show).getByRole("radio", { name: "In stock" }));
+    expect(count().textContent).toMatch(/^1 of \d+ cards/);
+    // The same region, so a reader hears the new number, and it is the line that was already on screen.
+    expect(count().className).not.toContain("sr-only");
+    fireEvent.click(within(show).getByRole("radio", { name: "All" }));
+    expect(count().textContent).not.toMatch(/ of /);
+  });
+
   it("says what an empty chip means, instead of an empty list", () => {
     renderChecklist();
-    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Show" })).getByRole("radio", { name: "In Unsorted" }));
-    expect(screen.getByText(/Nothing from this checklist in Unsorted yet/)).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Show" })).getByRole("radio", { name: "In stock" }));
+    expect(screen.getByText("Nothing from this checklist is in stock yet.")).toBeTruthy();
+  });
+
+  it("names the columns once above the list, from md up: Price and Raw", () => {
+    renderChecklist();
+    const list = screen.getByRole("list", { name: "Quantities" });
+    const header = within(list.parentElement!).getByText("Raw", { selector: "span" }).parentElement!;
+    expect(header.getAttribute("aria-hidden")).toBe("true");
+    expect(header.className).toContain("max-md:hidden");
+    expect(within(header).getByText("Price")).toBeTruthy();
+    expect(within(header).queryByText("In stock")).toBeNull();
+    // Once: the rows carry no heading of their own here.
+    expect(within(list).queryByText("Raw")).toBeNull();
+    expect(within(list).queryByText("Price")).toBeNull();
   });
 
   it("sorts by number, player and team without losing a card", () => {
@@ -233,7 +300,7 @@ describe("the inventory's checklist", () => {
     fireEvent.change(sort, { target: { value: "player" } });
     expect(numbers()).toHaveLength(all.length);
     // Filed by last name, then first, as a collector sorts a box.
-    const firstPlayers = qty().map((el) => /Quantity of #\S+ (.+) in /.exec(el.getAttribute("aria-label") ?? "")![1].split(/ \/ |, /)[0]);
+    const firstPlayers = qty().map((el) => /Quantity of #\S+ (.+)$/.exec(el.getAttribute("aria-label") ?? "")![1].split(/ \/ |, /)[0]);
     expect(new Set(firstPlayers).size).toBeGreaterThan(1);
     expect(firstPlayers).toEqual([...firstPlayers].sort(comparePlayerNames));
     fireEvent.change(sort, { target: { value: "team" } });
@@ -312,13 +379,56 @@ describe("the inventory's checklist", () => {
     expect(screen.getByText(/1 already in there get one more/)).toBeTruthy();
   });
 
+  describe("graded chips (NEO-844)", () => {
+    const seedLines = () => {
+      const state = initialCollectionState();
+      const line = (id: string, over: object) => ({
+        id,
+        cardId: "2024-topps-chrome-baseball:base:1",
+        quantity: 1,
+        acquiredAt: "2026-10-01",
+        notes: "",
+        homeId: "box-unsorted",
+        upForTrade: false,
+        ...over,
+      });
+      state.copies.push(
+        line("raw-line", { quantity: 2 }) as never,
+        line("slab-9", { graded: { grader: "PSA", grade: "9" } }) as never,
+        line("slab-10", { graded: { grader: "PSA", grade: "10" } }) as never,
+      );
+      window.sessionStorage.setItem("nb-collection-final", JSON.stringify(state));
+    };
+
+    it("a chip opens the card with THAT copy's form open, though the card holds other lines", async () => {
+      seedLines();
+      renderChecklist();
+      const chips = screen.getAllByRole("button", { name: /^PSA \d+, open details for this copy of / });
+      expect(chips.map((c) => c.textContent)).toEqual(["PSA 9", "PSA 10"]);
+      fireEvent.click(chips[1]);
+      const dialog = await screen.findByRole("dialog");
+      await waitFor(() => expect(dialog.querySelector("[data-copy-editor]")?.getAttribute("data-copy-editor")).toBe("slab-10"));
+      expect(dialog.querySelectorAll("[data-copy-editor]")).toHaveLength(1);
+    });
+
+    it("a row click opens the card, with no form open on a card with several lines", async () => {
+      seedLines();
+      renderChecklist();
+      const row = qty()[0].closest("li")!;
+      fireEvent.click(within(row).getAllByText("#1")[0]);
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByRole("region", { name: /^Your copies of / })).toBeTruthy();
+      expect(dialog.querySelector("[data-copy-editor]")).toBeNull();
+    });
+  });
+
   describe("the target box", () => {
     it("picking another box replaces box= on the URL (no Back step), counts that box, and is kept for next time", async () => {
       renderChecklist();
       const entries = url();
       fireEvent.change(adding(), { target: { value: "box-show" } });
       expect(url()).toBe(`${entries}&box=box-show`);
-      expect(screen.getByRole("list", { name: "Quantities in Show box" })).toBeTruthy();
+      expect(screen.getByRole("list", { name: "Quantities" })).toBeTruthy();
       expect(window.localStorage.getItem("nb.demo.targetBox")).toBe("box-show");
       // Not a Back step: Back leaves the page for the entry before it (none here).
       fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
@@ -343,7 +453,7 @@ describe("the inventory's checklist", () => {
     it("counts the picked box: the Show box's cards read their quantities there", () => {
       renderChecklist("/inventory?tab=checklists&set=2024-score-football&type=Base&box=box-show");
       // Unsorted is empty; the Show box holds copies, and the fields now read that box.
-      expect(screen.getByRole("list", { name: "Quantities in Show box" })).toBeTruthy();
+      expect(screen.getByRole("list", { name: "Quantities" })).toBeTruthy();
     });
 
     it("a storage that throws still lets a pick through", () => {

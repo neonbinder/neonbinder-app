@@ -16,6 +16,7 @@ import { MAX_LINES_PER_CARD } from "./collection";
 import { MAX_COPY_PHOTO_BYTES, MAX_COPY_PHOTO_UPLOADS_PER_HOUR, PHOTO_HOLD_MS, copyPhotoObjectKey } from "./copyPhotos";
 import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { priceEveryVariant } from "../lib/testing/common-prices";
 import { cancelScheduled, drainScheduled } from "../lib/testing/drain-scheduled";
 import type { Id } from "./_generated/dataModel";
 
@@ -49,6 +50,7 @@ async function setup() {
   const t = convexTest(schema, modules);
   instances.push(t);
   const fx = await seedCollectionCatalog(t);
+  await priceEveryVariant(t, ME.subject); // NEO-844: a box takes a card only with its common price
   return { t, fx, me: t.withIdentity(ME), them: t.withIdentity(THEM) };
 }
 type S = Awaited<ReturnType<typeof setup>>;

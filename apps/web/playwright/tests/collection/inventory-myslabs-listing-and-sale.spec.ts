@@ -209,6 +209,9 @@ import { fileURLToPath } from "node:url";
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { addCardViaForm, addCustomCard } from "../../support/cards";
 import {
+  type CollectorSet,
+  type FinishedRun,
+  type SyncRun,
   backToBoxes,
   cardsWord,
   checklistTitle,
@@ -225,13 +228,12 @@ import {
   pressSync,
   putOtherBoxesInPerson,
   quantityField,
+  quantityList,
   queueSettled,
+  setCommonPrice,
   syncRun,
   syncStatusTab,
   walkForCleanup,
-  type CollectorSet,
-  type FinishedRun,
-  type SyncRun,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { expectDashboardLoaded } from "../../support/dashboard";
@@ -502,29 +504,23 @@ test(
     const sync = checklist.getByRole("button", { name: `Sync ${TITLE}`, exact: true });
     await adding.selectOption({ label: boxName });
     await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
-    const boxList = checklist.getByRole("list", { name: `Quantities in ${boxName}` });
+    const boxList = quantityList(checklist);
     await expect(boxList.getByRole("textbox")).toHaveCount(3);
     await expect(sync).not.toHaveAttribute("aria-disabled", "true");
 
     // The checklist's common price, different from (and over) each copy's own: Q1, never the common price.
-    await checklist.getByRole("button", { name: `Set a common price for ${TITLE}`, exact: true }).click();
-    const commonPrice = checklist.getByRole("textbox", { name: "Common price", exact: true });
-    await expect(commonPrice).toBeFocused();
-    await commonPrice.fill(COMMON_PRICE);
-    await page.keyboard.press("Enter");
-    await expect(said(`Common price for ${TITLE} is $${COMMON_PRICE}.00`)).toBeVisible();
-    await expect(commonPrice).toBeHidden();
+    await setCommonPrice(page, checklist, TITLE, COMMON_PRICE);
 
-    // Each card's short name, as its quantity field names it ("Quantity of <card> in <box>"). The minted
+    // Each card's short name, as its quantity field names it ("Quantity of <card>"). The minted
     // name is the card's own name, not a linked player, so the row shows it ("#1 Msla...") while the
     // field's name carries the number alone (`shortCardName`, NEO-528): find the field through its row.
     // `hasText` reads the row's textContent, where the name runs straight into the next element's text
     // ("…Msla<token>Details"), so no word boundary: a plain substring, which the minted tokens make unique
-    // (Msla/Mslb/Mslc, none inside another nor inside the box's Msl<token>).
+    // (Msla/Mslb/Mslc, none inside another).
     const shortOf = async (player: string): Promise<string> => {
       const row = boxList.getByRole("listitem").filter({ hasText: player });
-      const field = row.getByRole("textbox", { name: new RegExp(`^Quantity of .+ in ${escapeRe(boxName)}$`) });
-      const named = new RegExp(`^Quantity of (.+) in ${escapeRe(boxName)}$`).exec(await nameOf(field));
+      const field = row.getByRole("textbox", { name: /^Quantity of .+$/ });
+      const named = /^Quantity of (.+)$/.exec(await nameOf(field));
       expect(named, `a quantity field for ${player}`).not.toBeNull();
       return named![1];
     };
@@ -543,7 +539,7 @@ test(
       beforeListable?: (cardId: string) => Promise<void>,
       { ownPrice = true }: { ownPrice?: boolean } = {},
     ): Promise<string> => {
-      const field = quantityField(boxList, s, boxName);
+      const field = quantityField(boxList, s);
       await expect(field).toHaveValue("0");
       await field.fill("1");
       await page.keyboard.press(leaveKey(isMobile));
@@ -1140,9 +1136,9 @@ test(
     await page.goto("/inventory?tab=checklists");
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
     const tidy = await drillToCollectorChecklist(page, target);
-    const tidyBox = tidy.getByRole("list", { name: `Quantities in ${boxName}` });
+    const tidyBox = quantityList(tidy);
     // The paid sale took card A's only copy out of the box (a sold copy's line is deleted).
-    await expect(quantityField(tidyBox, short.a, boxName)).toHaveValue("0");
+    await expect(quantityField(tidyBox, short.a)).toHaveValue("0");
     // Cards B's and C's only lines go out through their drawers' Remove, photo and all (so no copy falls into Unsorted).
     for (const s of [short.b, short.c]) {
       const drawer = cardDrawer(s);
@@ -1158,7 +1154,7 @@ test(
       await confirmRemoved(drawer, `Removed ${s}, Raw, `);
       await drawer.getByRole("button", { name: "Close card detail" }).click();
       await expect(drawer).toBeHidden();
-      await expect(quantityField(tidyBox, s, boxName)).toHaveValue("0");
+      await expect(quantityField(tidyBox, s)).toHaveValue("0");
     }
     // The common price cleared (R7): still the $20 set in step 3.
     await tidy.getByRole("button", { name: `Change the common price for ${TITLE}`, exact: true }).click();

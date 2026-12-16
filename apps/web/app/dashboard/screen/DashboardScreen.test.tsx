@@ -674,11 +674,15 @@ describe("New Listings (review round 4)", () => {
     const first = data.newListings[0];
     expect(links[0].getAttribute("href")).toBe(`/demo?detail=${encodeURIComponent(first.id)}&side=inventory`);
     expect(links[0].textContent).toContain(`${first.quantity} in ${first.boxName}`);
-    // Each tile says its own price, as the panel does: the demo leaves a few box lines unpriced.
+    // Each tile says its own price, as the panel does: the line's own, else the checklist's common price.
     shown.forEach((listing, i) => expect(links[i].textContent).toContain(priceWords(listing.priceCents, listing.quantity)));
-    const unpriced = shown.filter((l) => l.priceCents === null).length;
-    expect(unpriced).toBeGreaterThan(0);
-    expect(within(listings).getAllByText("No price yet")).toHaveLength(unpriced);
+    expect(within(listings).queryByText("No price yet")).toBeNull();
+  });
+
+  it("a New Listing with neither a price of its own nor a common one says so", () => {
+    const data = getDashboard();
+    draw({ ...data, newListings: [{ ...data.newListings[0], priceCents: null }] });
+    expect(within(screen.getByRole("region", { name: "New Listings" })).getAllByText("No price yet")).toHaveLength(1);
   });
 
   it("more than six: the rest behind Show all", () => {

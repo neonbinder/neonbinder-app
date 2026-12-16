@@ -9,8 +9,9 @@
 //      safety assert). A box of their own, every other box in-person, eBay
 //      connected (the seed hop) and its setup finished (`connectEbayAndFinishSetup`).
 //   2. Two cards of 2024 Topps Chrome Future Stars (the checklist's 4th and 5th
-//      rows: the listing spec uses the first three) in the box, a photo on each,
-//      a common price.
+//      rows: the listing spec uses the first three): a common price on the checklist
+//      first (nothing goes in a box without one, NEO-844), then a copy of each in
+//      the box and a photo on each.
 //   3. eBay turns the cards' details down (`ebayError` 400 / 25717 on the bulk
 //      item write, every entry). Sync. A refusal (`rejected`) is an ERROR on
 //      the Sync status tab (NEO-759): the set's eBay line under "Recent syncs"
@@ -104,7 +105,29 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
-import { backToBoxes, cardsWord, checklistTitle, clearChecklistCommonPrice, createBox, deleteOpenBox, drillToCollectorChecklist, emptyBoxCards, followRunToEnd, followRunToRest, inventoryTabs, nameOf, putOtherBoxesInPerson, quantityField, queueSettled, syncRun, TOPPS_CHROME_2024_FUTURE_STARS, walkForCleanup } from "../../support/collection";
+import {
+  TOPPS_CHROME_2024_FUTURE_STARS,
+  backToBoxes,
+  cardsWord,
+  checklistTitle,
+  clearChecklistCommonPrice,
+  clearCommonPriceIfSet,
+  createBox,
+  deleteOpenBox,
+  drillToCollectorChecklist,
+  emptyBoxCards,
+  followRunToEnd,
+  followRunToRest,
+  inventoryTabs,
+  nameOf,
+  putOtherBoxesInPerson,
+  quantityField,
+  quantityList,
+  queueSettled,
+  setCommonPrice,
+  syncRun,
+  walkForCleanup,
+} from "../../support/collection";
 import { connectEbayAndFinishSetup, EBAY_TEST_MODE_LINE, expectEbayHookedUp, removeEbayConnection } from "../../support/credentials";
 import { EBAY_PATH, ebayFault } from "../../support/ebayFake";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -135,13 +158,14 @@ const PHOTOS = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** What the failing run needs undone, filled as the flow goes. */
-const written: { connected?: boolean; priced?: boolean } = {};
+const written: { connected?: boolean; priced?: boolean; box?: string; cards?: readonly string[] } = {};
 
 /** NEO-759: the set's eBay sync on the Sync status tab; its `line` holds the outcome, the cards' errors and the report under them. */
 const ebayRun = (page: Page) => syncRun(page, SET_LABEL, EBAY);
 
 // On a failure: the run under way ends, eBay is disconnected (taking down
-// anything up), and the common price is cleared. The eBay fault rules go with
+// anything up), then the box is emptied and the common price cleared, in that order
+// (the app refuses a clear while a box holds a card of the checklist). The eBay fault rules go with
 // the `bscFake` teardown. On a second page, so the screenshot keeps the failure.
 test.afterEach(async ({ context }, testInfo) => {
   if (testInfo.status === testInfo.expectedStatus) return;
@@ -159,8 +183,12 @@ test.afterEach(async ({ context }, testInfo) => {
       if (written.priced) {
         await clean.goto("/inventory?tab=checklists");
         await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
-        const checklist = await drillToCollectorChecklist(clean, FUTURE_STARS);
-        await clearChecklistCommonPrice(clean, checklist, TITLE, COMMON_PRICE);
+        // Desktop only (header), so the quantity fields are left as on a desktop.
+        const checklist =
+          written.box && written.cards
+            ? await emptyBoxCards(clean, FUTURE_STARS, written.box, written.cards, false, "fresh")
+            : await drillToCollectorChecklist(clean, FUTURE_STARS);
+        await clearCommonPriceIfSet(clean, checklist, TITLE);
         written.priced = false;
       }
     }
@@ -175,6 +203,8 @@ test(
   async ({ page, signIn, env, ebayFake }) => {
     written.connected = false;
     written.priced = false;
+    written.box = undefined;
+    written.cards = undefined;
     const boxName = `Ebr${env.ATTEMPT_TOKEN}`;
     const said = (text: string | RegExp) => page.getByRole("status").filter({ hasText: text });
     const tabs = inventoryTabs(page);
@@ -202,6 +232,7 @@ test(
     await page.goto("/inventory?tab=boxes");
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
     await createBox(page, boxName);
+    written.box = boxName;
     await backToBoxes(page);
     await expect(boxSpine(0)).toBeVisible();
     await putOtherBoxesInPerson(page, boxName);
@@ -213,34 +244,30 @@ test(
     const mainUser = /^Rockin' on eBay as (.+) since /.exec((await connectedLine.textContent()) ?? "")?.[1];
     expect(mainUser, "the connected line names the eBay user").toBeTruthy();
 
-    // --- 2. Two cards in the box, a photo on each, a price -----------------------------------------------
+    // --- 2. A price, two cards in the box, a photo on each -----------------------------------------------
     await page.goto("/inventory?tab=checklists");
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
     const adding = page.getByRole("combobox", { name: "Adding to" });
     const checklist = await drillToCollectorChecklist(page, FUTURE_STARS);
     const sync = checklist.getByRole("button", { name: `Sync ${TITLE}`, exact: true });
     await adding.selectOption({ label: boxName });
-    const boxList = checklist.getByRole("list", { name: `Quantities in ${boxName}` });
+    const boxList = quantityList(checklist);
     await expect(boxList.getByRole("textbox").nth(4)).toBeVisible();
     const shortOf = async (n: number) => {
       const name = await nameOf(boxList.getByRole("textbox").nth(n));
-      const m = new RegExp(`^Quantity of (.+) in ${escapeRegExp(boxName)}$`).exec(name);
-      expect(m, `a quantity field named "Quantity of <card> in ${boxName}" (read: ${name})`).not.toBeNull();
+      const m = /^Quantity of (.+)$/.exec(name);
+      expect(m, `a quantity field named "Quantity of <card>" (read: ${name})`).not.toBeNull();
       return m![1];
     };
     // The 4th and 5th rows: the listing spec's three are the first three.
     const cards = [await shortOf(3), await shortOf(4)] as const;
     expect(cards[0], "two different cards").not.toBe(cards[1]);
+    written.cards = cards;
 
-    await checklist.getByRole("button", { name: `Set a common price for ${TITLE}`, exact: true }).click();
-    const priceField = checklist.getByRole("textbox", { name: "Common price", exact: true });
-    await expect(priceField).toBeFocused();
     written.priced = true;
-    await priceField.fill(COMMON_PRICE);
-    await page.keyboard.press("Enter");
-    await expect(said(`Common price for ${TITLE} is $${COMMON_PRICE}`)).toBeVisible();
+    await setCommonPrice(page, checklist, TITLE, COMMON_PRICE);
 
-    const fields = cards.map((short) => quantityField(boxList, short, boxName));
+    const fields = cards.map((short) => quantityField(boxList, short));
     for (const [i, short] of cards.entries()) {
       await expect(fields[i]).toHaveValue("0");
       await fields[i].fill("1");

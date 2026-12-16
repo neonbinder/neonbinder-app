@@ -74,6 +74,7 @@ import {
 } from "../../prototypes/p1/drill";
 import {
   demoOps,
+  demoVariantId,
   DemoRefusal,
   fixtureRule,
   PUBLIC_STORAGE_KEY,
@@ -86,6 +87,8 @@ import {
 import { compareCards, printRunLabel, printRunSpoken, setLabel } from "./labels";
 import {
   bySlot,
+  COMMON_PRICE_IN_USE_CODE,
+  COMMON_PRICE_IN_USE_MESSAGE,
   CollectionStoreContext,
   completionOf,
   CONTAINER_COPIES_DEFAULT_LIMIT,
@@ -156,10 +159,7 @@ export { PUBLIC_STORAGE_KEY };
 
 const KIND_OF: Record<VariantType, VariantKind> = { Base: "base", Inserts: "insert", Parallels: "parallel" };
 
-/** The demo's checklist id: `<setId>|<type>|<name>` (name blank for Base). */
-export function demoVariantId(setId: string, path: VariantPath): VariantId {
-  return `${setId}|${path.type}|${path.type === "Base" ? "" : (path.name ?? "")}`;
-}
+export { demoVariantId };
 
 /** The set and filter a demo checklist id names, or null for one that is not the demo's. */
 export function parseDemoVariantId(id: string): { setId: string; filter: VariantFilter } | null {
@@ -1075,10 +1075,18 @@ function demoActions(stateRef: { current: DemoState }): CollectionActions {
     retryBinderFits: noRules,
 
     async setCommonPrice(variantId, price) {
-      const previous = run((s) => demoOps.setCommonPrice(s, variantId, price));
+      // NEO-844: as the server does, a clear is refused while any copy of the
+      // checklist sits in a box (a binder copy never counts).
+      const setPrice = (s: CollectionState, next: number | null) => {
+        if (next === null && s.commonPrices?.[variantId] !== undefined && inventoryOf(s).some((c) => demoCard(c.cardId)?.variant.id === variantId)) {
+          throw new DemoRefusal(COMMON_PRICE_IN_USE_MESSAGE, COMMON_PRICE_IN_USE_CODE);
+        }
+        return demoOps.setCommonPrice(s, variantId, next);
+      };
+      const previous = run((s) => setPrice(s, price));
       return {
         undo: async () => {
-          run((s) => demoOps.setCommonPrice(s, variantId, previous));
+          run((s) => setPrice(s, previous));
         },
       };
     },

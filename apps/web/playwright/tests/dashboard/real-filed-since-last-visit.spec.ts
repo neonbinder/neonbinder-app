@@ -18,11 +18,22 @@
 // R7/R7a: writes only the signed-in user's own rows (`collectionContainers`,
 // `collectionCopies`, the profile's dashboard visit) on two cards of the seed's
 // 2024 Topps Chrome Base, registered in SET-REGISTRY.md; never the set, its
-// cards, players or teams. The moved card passes through Unsorted (its own
-// price on it, so it never waits on a common price) only until it is taken off
-// sale. Self-cleaning: the copies are removed and the binder deleted through
-// the UI. The binder's name is a single token minted from `env.ATTEMPT_TOKEN`.
-import { confirmRemoved, drillToCollectorBase, inventoryTabs, ordinaryBaseRows, shortNameOf } from "../../support/collection";
+// cards, players or teams. The moved card passes through Unsorted only until it
+// is taken off sale; a card goes in a box only once its checklist has a common
+// price (NEO-844), so the Base gets one first when this account has none (the
+// account's own row, left set). Self-cleaning: the copies are removed and the
+// binder deleted through the UI. The binder's name is a single token minted from
+// `env.ATTEMPT_TOKEN`.
+import {
+  baseChecklistTitle,
+  confirmRemoved,
+  drillToCollectorBase,
+  ensureCommonPrice,
+  inventoryTabs,
+  ordinaryBaseRows,
+  shortNameOf,
+  TOPPS_CHROME_2024,
+} from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { expectDashboardLoaded } from "../../support/dashboard";
 
@@ -56,6 +67,7 @@ test(
     await page.goto("/inventory?tab=checklists");
     await expect(inventoryTabs(page).getByRole("link", { name: "Checklists", exact: true })).toHaveAttribute("aria-current", "page");
     const stock = await drillToCollectorBase(page);
+    await ensureCommonPrice(page, stock, baseChecklistTitle(TOPPS_CHROME_2024));
     const row = ordinaryBaseRows(stock).first();
     await expect(row).toBeVisible();
     const card = await shortNameOf(row);

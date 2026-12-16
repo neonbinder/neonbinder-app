@@ -534,6 +534,117 @@ describe("set requests", () => {
   });
 });
 
+describe("filing a private card into a catalog card with copies in a box (NEO-844)", () => {
+  /** A requested 1986 set the crew built with two 20T cards (Base and a Tiffany parallel), and a 11T. */
+  async function setUp86() {
+    const s = await setup();
+    const { requestId, privateSetId } = await s.me.mutation(api.collectionRequests.requestSet, {
+      sportId: s.fx.sportId, year: "1986", brand: "Topps", name: "Topps Traded", notes: "Checklist: tradingcarddb",
+    });
+    const add = (cardNumber: string, player: string) =>
+      s.me.mutation(api.collectionRequests.addPrivateCard, { privateSetId, variantName: "Base", cardNumber, player });
+    const canseco = await add("20T", "Jose Canseco");
+    const bonds = await add("11T", "Barry Bonds");
+    const built = await s.t.run(async (ctx) => {
+      const base = await ctx.db.insert("selectorOptions", {
+        level: "variantType", value: "Base", parentId: s.fx.set86Id, platformData: {}, children: [], lastUpdated: 1,
+      } as never);
+      const parType = await ctx.db.insert("selectorOptions", {
+        level: "variantType", value: "Parallels", parentId: s.fx.set86Id, platformData: {}, children: [], lastUpdated: 1,
+      } as never);
+      const tiffany = await ctx.db.insert("selectorOptions", {
+        level: "insert", value: "Tiffany", parentId: parType, platformData: {}, children: [], lastUpdated: 1,
+      } as never);
+      const row = (selectorOptionId: Id<"selectorOptions">, cardNumber: string, cardName: string) =>
+        insertTestCard(ctx, { selectorOptionId, cardNumber, cardName, platformData: {}, sortOrder: 9, lastUpdated: 1 });
+      return {
+        baseId: base as Id<"selectorOptions">,
+        b11: await row(base as Id<"selectorOptions">, "11T", "Barry Bonds"),
+        b20: await row(base as Id<"selectorOptions">, "20T", "Jose Canseco"),
+        t20: await row(tiffany as Id<"selectorOptions">, "20T", "Jose Canseco"),
+        tiffanyId: tiffany as Id<"selectorOptions">,
+      };
+    });
+    const box = (await s.me.mutation(api.collectionContainers.create, { kind: "box", name: "Dime box" })).containerId;
+    const binder = (await s.me.mutation(api.collectionContainers.create, { kind: "binder", name: "PC" })).containerId;
+    const price = (variantId: Id<"selectorOptions">, priceCents = 25) =>
+      s.t.run((ctx) => ctx.db.insert("variantCommonPrices", { ownerId: ME.subject, variantId, priceCents, lastUpdated: 0 }));
+    return { s, requestId, canseco, bonds, built, box, binder, price };
+  }
+
+  test("a line in a box holds the filing until the common price of the target's variant is set", async () => {
+    const { s, canseco, built, box, price } = await setUp86();
+    await s.me.mutation(api.collection.addHave, { cardId: canseco.privateCardId, homeId: box });
+    await s.admin.mutation(api.collectionRequests.approveSet, {
+      requestId: (await s.me.query(api.collectionRequests.mine, {}))[0]._id,
+      setId: s.fx.set86Id,
+    });
+    const file = (cardId: Id<"cardChecklist">) =>
+      s.me.mutation(api.collectionRequests.fileAs, { privateCardId: canseco.privateCardId, cardId });
+    await expect(file(built.b20)).rejects.toMatchObject({ data: { code: "COMMON_PRICE_NEEDED" } });
+    // A price on another variant is no price for this one.
+    await price(built.tiffanyId);
+    await expect(file(built.b20)).rejects.toMatchObject({ data: { code: "COMMON_PRICE_NEEDED" } });
+    // Refused whole: the copy is still the private card's, the private card is still there.
+    expect((await copies(s)).map((r) => r.cardId)).toEqual([canseco.privateCardId]);
+    expect(await s.t.run((ctx) => ctx.db.get(canseco.privateCardId))).not.toBeNull();
+    await price(built.baseId, 0);
+    expect(await file(built.b20)).toEqual({ moved: 1 });
+    expect((await copies(s)).map((r) => [r.cardId, r.homeId])).toEqual([[built.b20, box]]);
+  });
+
+  test("a line only in a binder is never held", async () => {
+    const { s, canseco, built, binder } = await setUp86();
+    await s.me.mutation(api.collection.addHave, { cardId: canseco.privateCardId, homeId: binder });
+    await s.admin.mutation(api.collectionRequests.approveSet, {
+      requestId: (await s.me.query(api.collectionRequests.mine, {}))[0]._id,
+      setId: s.fx.set86Id,
+    });
+    expect(
+      await s.me.mutation(api.collectionRequests.fileAs, { privateCardId: canseco.privateCardId, cardId: built.b20 }),
+    ).toEqual({ moved: 1 });
+    expect((await copies(s)).map((r) => [r.cardId, r.homeId])).toEqual([[built.b20, binder]]);
+  });
+
+  test("one box line among binder lines holds the filing of all of them", async () => {
+    const { s, canseco, built, box, binder } = await setUp86();
+    await s.me.mutation(api.collection.addHave, { cardId: canseco.privateCardId, homeId: binder });
+    await s.me.mutation(api.collection.addHave, { cardId: canseco.privateCardId, homeId: box });
+    await s.admin.mutation(api.collectionRequests.approveSet, {
+      requestId: (await s.me.query(api.collectionRequests.mine, {}))[0]._id,
+      setId: s.fx.set86Id,
+    });
+    await expect(
+      s.me.mutation(api.collectionRequests.fileAs, { privateCardId: canseco.privateCardId, cardId: built.b20 }),
+    ).rejects.toMatchObject({ data: { code: "COMMON_PRICE_NEEDED" } });
+    expect((await copies(s)).map((r) => r.cardId)).toEqual([canseco.privateCardId, canseco.privateCardId]);
+  });
+
+  test("the crew's approvals are not held by the collector's missing price", async () => {
+    const { s, requestId, bonds, box } = await setUp86();
+    await s.me.mutation(api.collection.addHave, { cardId: bonds.privateCardId, homeId: box });
+    // 11T names exactly one card: approveSet moves the boxed copy with no common price set.
+    expect(await s.admin.mutation(api.collectionRequests.approveSet, { requestId, setId: s.fx.set86Id })).toEqual({
+      matched: 1,
+      left: 1,
+    });
+    const [row] = await copies(s);
+    expect(row).toMatchObject({ homeId: box });
+    expect(row.cardId).not.toBe(bonds.privateCardId);
+  });
+
+  test("approveCard moves a boxed copy with no common price set", async () => {
+    const s = await setup();
+    const box = (await s.me.mutation(api.collectionContainers.create, { kind: "box", name: "Dime box" })).containerId;
+    const { requestId, privateCardId } = await askBase(s);
+    await s.me.mutation(api.collection.addHave, { cardId: privateCardId, homeId: box });
+    expect(
+      await s.admin.mutation(api.collectionRequests.approveCard, { requestId, cardId: s.fx.gooden1 }),
+    ).toEqual({ moved: 1 });
+    expect((await copies(s)).map((r) => [r.cardId, r.homeId])).toEqual([[s.fx.gooden1, box]]);
+  });
+});
+
 describe("review", () => {
   test("lists the queue oldest first and flags NB cards that already carry the number", async () => {
     const s = await setup();

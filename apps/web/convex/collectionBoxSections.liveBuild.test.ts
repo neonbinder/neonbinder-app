@@ -10,6 +10,7 @@ import { api } from "./_generated/api";
 import { BOX_SECTION_STUCK_MS } from "./collectionBoxSections";
 import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { priceEveryVariant } from "../lib/testing/common-prices";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { expectSectionsMatchRecount } from "./collectionBoxSections.test-helpers";
 
@@ -34,6 +35,7 @@ const building = (token: string, lastTime: number) => ({
 async function setup() {
   const t = convexTest(schema, modules);
   const fx = await seedCollectionCatalog(t);
+  await priceEveryVariant(t, ME.subject); // NEO-844: a box takes a card only with its common price
   const me = t.withIdentity(ME);
   await me.mutation(api.collectionContainers.ensureSystem, {});
   const boxId = (await me.mutation(api.collectionContainers.create, { kind: "box", name: "Box" })).containerId;

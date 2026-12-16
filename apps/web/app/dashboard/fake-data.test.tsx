@@ -43,7 +43,9 @@ describe("the demo dashboard agrees with the demo store", () => {
       expect(containers.get(l.boxId)?.kind).toBe("box");
       expect(containers.get(l.boxId)?.name).toBe(l.boxName);
       expect(line?.quantity).toBe(l.quantity);
-      expect(l.priceCents).toBe(line?.minPrice === undefined ? null : Math.round(line.minPrice * 100));
+      // The line's own price, else its checklist's common price (the demo seeds one, NEO-844).
+      const price = line?.minPrice ?? store.commonPrices?.[l.card.variant.id];
+      expect(l.priceCents).toBe(price === undefined ? null : Math.round(price * 100));
     }
   });
 
