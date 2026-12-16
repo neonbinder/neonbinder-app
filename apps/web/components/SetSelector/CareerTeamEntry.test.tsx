@@ -34,7 +34,7 @@
  * answer) unless a test hands it ranked rows itself.
  */
 
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -91,6 +91,18 @@ function renderEntry(
     <CareerTeamEntry sportId={SPORT_ID} stagedNames={[]} onAdd={onAdd} {...props} />,
   );
   return { ...utils, onAdd };
+}
+
+/**
+ * The suggestion-count live region. The Stint role group has a status line of
+ * its own (NEO-858), so a bare `getByRole("status")` is ambiguous.
+ */
+function suggestionStatus(): HTMLElement {
+  const found = screen
+    .getAllByRole("status")
+    .filter((el) => el.previousElementSibling?.getAttribute("role") !== "group");
+  expect(found).toHaveLength(1);
+  return found[0];
 }
 
 /** Type a team name and let the search debounce elapse. */
@@ -999,7 +1011,7 @@ describe("CareerTeamEntry — list behaviour after the audit (NEO-574)", () => {
       renderEntry();
       typeName("Memphis");
       const list = listbox()!;
-      const status = screen.getByRole("status");
+      const status = suggestionStatus();
       expect(nameBox().getAttribute("aria-expanded")).toBe("true");
       expect(status.textContent).toBe("2 suggestions");
 
@@ -1124,15 +1136,15 @@ describe("CareerTeamEntry — list behaviour after the audit (NEO-574)", () => {
     it("announces the count through a status region that stays mounted", () => {
       currentTeams = [RK, RK2];
       renderEntry();
-      const status = screen.getByRole("status");
+      const status = suggestionStatus();
       expect(status.textContent).toBe("");
 
       typeName("Memphis River");
-      expect(screen.getByRole("status")).toBe(status);
+      expect(suggestionStatus()).toBe(status);
       expect(status.textContent).toBe("2 suggestions");
 
       fireEvent.keyDown(nameBox(), { key: "Escape" });
-      expect(screen.getByRole("status")).toBe(status);
+      expect(suggestionStatus()).toBe(status);
       expect(status.textContent).toBe("");
     });
 
@@ -1140,7 +1152,7 @@ describe("CareerTeamEntry — list behaviour after the audit (NEO-574)", () => {
       currentTeams = [RK];
       renderEntry();
       typeName("Memphis River");
-      expect(screen.getByRole("status").textContent).toBe("1 suggestion");
+      expect(suggestionStatus().textContent).toBe("1 suggestion");
     });
   });
 
@@ -2040,6 +2052,57 @@ describe("CareerTeamEntry — the Manager box (NEO-678)", () => {
     fireEvent.click(managerBox());
     expect(managerBox().checked).toBe(false);
     expect(coachBox().checked).toBe(false);
+  });
+
+  it("pairs the boxes in a Stint role group and says which one a tick unticked, and only then (NEO-858)", () => {
+    const { onAdd } = renderEntry({ clearable: true });
+    const group = screen.getByRole("group", { name: "Stint role" });
+    expect(within(group).getAllByRole("checkbox")).toHaveLength(2);
+    const said = group.nextElementSibling as HTMLElement;
+    expect(said.getAttribute("role")).toBe("status");
+    expect(said.textContent).toBe("");
+
+    const manager = () => managerBox();
+    const coach = () => coachBox();
+    fireEvent.click(manager());
+    expect(said.textContent).toBe("");
+    fireEvent.click(coach());
+    expect(said.textContent).toBe("Manager unticked.");
+    fireEvent.click(manager());
+    expect(said.textContent).toBe("Coach unticked.");
+    fireEvent.click(manager());
+    expect(said.textContent).toBe("");
+
+    // Clear empties it.
+    fireEvent.click(coach());
+    fireEvent.click(manager());
+    expect(said.textContent).toBe("Coach unticked.");
+    fireEvent.click(screen.getByRole("button", { name: "Clear career team" }));
+    expect(said.textContent).toBe("");
+
+    // An add empties it.
+    fillCincinnati();
+    fireEvent.click(coach());
+    fireEvent.click(manager());
+    expect(said.textContent).toBe("Coach unticked.");
+    fireEvent.click(screen.getByRole("button", { name: "Add career team" }));
+    expect(onAdd).toHaveBeenCalledTimes(1);
+    expect(said.textContent).toBe("");
+  });
+
+  it("names the Stint role group for the player, like the boxes in it (NEO-858)", () => {
+    renderEntry({ label: "Terry Francona" });
+    expect(screen.getByRole("group", { name: "Stint role for Terry Francona" })).toBeTruthy();
+  });
+
+  it("names the unticked box by the label on screen, Head coach included (NEO-858)", () => {
+    renderEntry({ managerLabel: "Head coach" });
+    const said = screen.getByRole("group", { name: "Stint role" }).nextElementSibling as HTMLElement;
+    fireEvent.click(managerBox("Head coach"));
+    fireEvent.click(coachBox());
+    expect(said.textContent).toBe("Head coach unticked.");
+    fireEvent.click(managerBox("Head coach"));
+    expect(said.textContent).toBe("Coach unticked.");
   });
 
   it("ticked, the add carries role coach, and both boxes reset after the add (NEO-858)", () => {

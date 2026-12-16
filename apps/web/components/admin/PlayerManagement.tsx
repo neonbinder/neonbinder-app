@@ -1577,6 +1577,8 @@ function PlayerDetail({
   const [pendingTo, setPendingTo] = useState("");
   /** NEO-678: the add row's Manager box — the added stint is a managing one. NEO-858: or its Coach box, a coaching one. */
   const [pendingRole, setPendingRole] = useState<StintRole | undefined>(undefined);
+  /** NEO-858 (a11y): said only when a tick clears the other role box; empty otherwise. */
+  const [roleNotice, setRoleNotice] = useState("");
   /**
    * NEO-735 — the index in `stints` of the stint the add row is editing, or
    * null when the row is adding. An index, not an identity: the list is a local
@@ -1668,6 +1670,7 @@ function PlayerDetail({
       setPendingFrom("");
       setPendingTo("");
       setPendingRole(undefined);
+      setRoleNotice("");
     }
     setSeeded({ id: row._id, signature: rowSignature(row) });
     setRowMovedUnderDraft(false);
@@ -1695,6 +1698,7 @@ function PlayerDetail({
     setPendingFrom("");
     setPendingTo("");
     setPendingRole(undefined);
+    setRoleNotice("");
     setEditingIndex(null);
     setStintError(null);
     setNameTakenId(null);
@@ -1720,6 +1724,7 @@ function PlayerDetail({
     setPendingFrom("");
     setPendingTo("");
     setPendingRole(undefined);
+    setRoleNotice("");
     setEditingIndex(null);
     setStintError(null);
     setNameTakenId(null);
@@ -1915,11 +1920,20 @@ function PlayerDetail({
     };
   };
 
+  /** NEO-858: tick or untick a role box; a tick over the other box says so. */
+  const pickPendingRole = (next: StintRole, checked: boolean) => {
+    setStintError(null);
+    const other = checked && pendingRole && pendingRole !== next ? pendingRole : undefined;
+    setPendingRole(checked ? next : undefined);
+    setRoleNotice(other ? `${other === "manager" ? stintLabel : COACH_STINT_LABEL} unticked.` : "");
+  };
+
   const clearPendingStint = () => {
     setPendingTeam(null);
     setPendingFrom("");
     setPendingTo("");
     setPendingRole(undefined);
+    setRoleNotice("");
   };
 
   /** "Add stint", or "Update stint" while a stint is being edited. */
@@ -1950,6 +1964,7 @@ function PlayerDetail({
     setPendingFrom(stint.fromYear === undefined ? "" : String(stint.fromYear));
     setPendingTo(stint.toYear === undefined ? "" : String(stint.toYear));
     setPendingRole(stint.role);
+    setRoleNotice("");
     fromYearRef.current?.focus();
   };
 
@@ -2640,28 +2655,31 @@ function PlayerDetail({
           <div className="col-span-2 flex flex-wrap items-center gap-x-6 gap-y-3 sm:col-start-2">
             {/* NEO-858 — Manager and Coach are one choice: ticking one clears
                 the other, neither is a playing stint. They wrap as a pair. */}
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <div
+              role="group"
+              aria-label="Stint role"
+              className="flex flex-wrap items-center gap-x-4 gap-y-1"
+            >
               <Checkbox
                 className="text-sm text-ink-2"
                 checked={pendingRole === "manager"}
-                onChange={(e) => {
-                  setStintError(null);
-                  setPendingRole(e.target.checked ? "manager" : undefined);
-                }}
+                onChange={(e) => pickPendingRole("manager", e.target.checked)}
               >
                 {stintLabel}
               </Checkbox>
               <Checkbox
                 className="text-sm text-ink-2"
                 checked={pendingRole === "coach"}
-                onChange={(e) => {
-                  setStintError(null);
-                  setPendingRole(e.target.checked ? "coach" : undefined);
-                }}
+                onChange={(e) => pickPendingRole("coach", e.target.checked)}
               >
                 {COACH_STINT_LABEL}
               </Checkbox>
             </div>
+            {/* NEO-858 (a11y) — always mounted so the swap is heard: ticking
+                one box unticks the other, and nothing else says so. */}
+            <p role="status" className="sr-only">
+              {roleNotice}
+            </p>
 
             <NeonButton
               ref={addStintButtonRef}

@@ -2369,6 +2369,35 @@ describe("PlayerManagement — the detail panel", () => {
       expect(coachBox().checked).toBe(false);
     });
 
+    it("pairs the boxes in a Stint role group and says which one a tick unticked, and only then", () => {
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      const group = screen.getByRole("group", { name: "Stint role" });
+      expect(within(group).getAllByRole("checkbox")).toHaveLength(2);
+      const said = group.nextElementSibling as HTMLElement;
+      expect(said.getAttribute("role")).toBe("status");
+      expect(said.textContent).toBe("");
+
+      fireEvent.click(managerBox());
+      expect(said.textContent).toBe("");
+      fireEvent.click(coachBox());
+      expect(said.textContent).toBe("Manager unticked.");
+      fireEvent.click(managerBox());
+      expect(said.textContent).toBe("Coach unticked.");
+      fireEvent.click(managerBox());
+      expect(said.textContent).toBe("");
+
+      // Update ends it too: a swap on an edited stint, then Update.
+      fireEvent.click(coachBox());
+      fireEvent.click(managerBox());
+      expect(said.textContent).toBe("Coach unticked.");
+      fireEvent.click(screen.getByRole("button", { name: "Pick Seattle Mariners" }));
+      fireEvent.change(screen.getByLabelText("Stint from year"), { target: { value: "2010" } });
+      fireEvent.click(screen.getByRole("button", { name: "Add stint" }));
+      expect(said.textContent).toBe("");
+    });
+
     it("adds a coach stint, shows it as Coach, resets both boxes and saves the role", async () => {
       render(<PlayerManagement />);
       selectGriffey();
