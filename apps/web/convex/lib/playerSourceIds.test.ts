@@ -13,6 +13,7 @@ import {
   playerIdsBySourceId,
   sourceIdsOfPlayer,
   unlinkPlayerSourceId,
+  unlinkPlayerSourceValue,
 } from "./playerSourceIds";
 
 const modules = (import.meta as unknown as {
@@ -191,6 +192,47 @@ describe("unlinkPlayerSourceId", () => {
     expect(await t.run((ctx) => unlinkPlayerSourceId(ctx, a, "gsisId"))).toBe(1);
     expect(await t.run((ctx) => unlinkPlayerSourceId(ctx, a, "gsisId"))).toBe(0);
     expect(await t.run((ctx) => sourceIdsOfPlayer(ctx, a))).toEqual({ espnAthleteId: "4431611" });
+  });
+});
+
+describe("unlinkPlayerSourceValue", () => {
+  const rowsOf = async (t: T) =>
+    (await allRows(t)).map((r) => `${r.playerId}|${r.slot}|${r.value}`).sort();
+
+  test("removes only the matching row of a many-value slot and returns 1", async () => {
+    const { t, a } = await world();
+    await t.run((ctx) => linkPlayerSourceId(ctx, a, "cfbdAthleteId", CFBD_A));
+    await t.run((ctx) => linkPlayerSourceId(ctx, a, "cfbdAthleteId", CFBD_B));
+    expect(await t.run((ctx) => unlinkPlayerSourceValue(ctx, a, "cfbdAthleteId", CFBD_A))).toBe(1);
+    expect(await rowsOf(t)).toEqual([`${a}|cfbdAthleteId|${CFBD_B}`]);
+  });
+
+  test("a value the player does not hold returns 0 and writes nothing", async () => {
+    const { t, a } = await world();
+    await t.run((ctx) => linkPlayerSourceId(ctx, a, "cfbdAthleteId", CFBD_A));
+    const before = await allRows(t);
+    expect(await t.run((ctx) => unlinkPlayerSourceValue(ctx, a, "cfbdAthleteId", CFBD_B))).toBe(0);
+    expect(await allRows(t)).toEqual(before);
+  });
+
+  test("another player's row with the same value is left alone", async () => {
+    const { t, a, b } = await world();
+    await t.run((ctx) => linkPlayerSourceId(ctx, a, "cfbdAthleteId", CFBD_A));
+    // The writer refuses a second holder, so seed the twin row directly.
+    await t.run((ctx) => ctx.db.insert("playerSourceIds", { playerId: b, slot: "cfbdAthleteId", value: CFBD_A }));
+    expect(await t.run((ctx) => unlinkPlayerSourceValue(ctx, a, "cfbdAthleteId", CFBD_A))).toBe(1);
+    expect(await rowsOf(t)).toEqual([`${b}|cfbdAthleteId|${CFBD_A}`]);
+  });
+
+  test("the same value in another slot of the same player is left alone", async () => {
+    const { t, a } = await world();
+    await t.run((ctx) => linkPlayerSourceId(ctx, a, "cfbdAthleteId", CFBD_A));
+    await t.run((ctx) => linkPlayerSourceId(ctx, a, "espnAthleteId", CFBD_A));
+    expect(await t.run((ctx) => unlinkPlayerSourceValue(ctx, a, "cfbdAthleteId", CFBD_A))).toBe(1);
+    expect(await rowsOf(t)).toEqual([`${a}|espnAthleteId|${CFBD_A}`]);
+    // And the other slot cannot be emptied through the wrong one.
+    expect(await t.run((ctx) => unlinkPlayerSourceValue(ctx, a, "cfbdAthleteId", CFBD_A))).toBe(0);
+    expect(await rowsOf(t)).toEqual([`${a}|espnAthleteId|${CFBD_A}`]);
   });
 });
 

@@ -142,6 +142,30 @@ export async function unlinkPlayerSourceId(
 }
 
 /**
+ * NEO-848 — the player split: one value of a slot taken off one player, the
+ * rest of the slot left alone (`unlinkPlayerSourceId` takes the whole slot).
+ * Returns rows deleted: 0 when the player does not hold that value.
+ */
+export async function unlinkPlayerSourceValue(
+  ctx: MutationCtx,
+  playerId: Id<"players">,
+  slot: PlayerSourceSlot,
+  value: string,
+): Promise<number> {
+  const rows = await ctx.db
+    .query("playerSourceIds")
+    .withIndex("by_player_and_slot", (q) => q.eq("playerId", playerId).eq("slot", slot))
+    .collect();
+  let deleted = 0;
+  for (const row of rows) {
+    if (row.value !== value) continue;
+    await ctx.db.delete(row._id);
+    deleted += 1;
+  }
+  return deleted;
+}
+
+/**
  * Merge, the plan: the slots where `from` and `to` both hold a value and the
  * values differ. Two ids naming two people are not a pick, so merge refuses
  * on any. A many-value slot (NEO-822) never conflicts: its values are all
