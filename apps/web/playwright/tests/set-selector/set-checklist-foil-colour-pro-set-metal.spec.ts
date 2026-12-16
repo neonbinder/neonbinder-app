@@ -330,6 +330,7 @@ test(
     // NEO-855: with its subset #89B-2's sticker caption would be "1989 Pro Set Base Serwinowski"
     // (29), so the last option stands: the number and name, 18 characters, a blue note.
     await expect(tidyTile(page, "Caption").getByText("#89B-2 Serwinowski", { exact: true })).toBeVisible();
+    await expectAccessible(page, { within: tidyTile(page, "Caption"), label: "Tidy Up walk, a blue number and name caption" });
     await skipBlueCareerGap("Los Angeles Dodgers");
 
     // #89B-3: the Dodgers came by Apply to all; only its blue career gap stops the card.

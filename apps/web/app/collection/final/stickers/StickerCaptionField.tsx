@@ -63,7 +63,7 @@ export default function StickerCaptionField({ cardId }: { cardId: CardId }) {
   const level = draft === null ? view.level : blank ? "clean" : captionLevel(squashed(draft));
 
   // What the caption is graded as, then what a draft still needs done with it.
-  // Blue is either over 15 characters or, at 15 or fewer, a Rule 3 fallback (`stickerCaptions.forCard`).
+  // Blue is either over 15 characters or, at 15 or fewer, the number and name (`stickerCaptions.forCard`).
   const blueNote = shown.length > STICKER_CAPTION_FIT ? CAPTION_BLUE_NOTE : CAPTION_FALLBACK_NOTE;
   const grade = level === "fix" ? CAPTION_PINK_NOTE : level === "check" ? blueNote : "";
   const text = refusal ?? [grade, dirty || blank ? CAPTION_EDIT_HINT : ""].filter(Boolean).join(" ");

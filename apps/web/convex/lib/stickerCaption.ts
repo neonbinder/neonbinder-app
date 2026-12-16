@@ -121,10 +121,13 @@ function piecesOf(inputs: ListingCardInputs): Piece[] {
   add("year", inputs.year?.trim());
   add("set", brandedSetName(inputs));
   let above: string | undefined;
-  for (const level of effectiveLevels(inputs)) {
+  // With the card's rows in hand, `parallelName` adds no level of its own: it is the features'
+  // snapshot, and on a variation card whose text was edited or cleared it still holds the old text.
+  const levels = effectiveLevels(inputs.titleLevels ? { ...inputs, parallelName: undefined } : inputs);
+  for (const level of levels) {
     if (level.base) continue;
     // The title's own rule: the leading words the level above already says are said once.
-    add("level", captionSingular(above === undefined ? level.name : parallelAfterInsert(level.name, above)));
+    add("level", captionSingular(parallelAfterInsert(level.name, above)));
     above = level.name;
   }
   add("number", inputs.cardNumber?.trim());

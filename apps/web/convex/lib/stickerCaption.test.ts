@@ -311,6 +311,17 @@ describe("every variant type is said the same way (NEO-855)", () => {
     }
   });
 
+  test("an edited or cleared variation's old text, still in the features' parallel name, is not said", () => {
+    const old = { ...card, parallelName: "Blue Jersey", titleLevels: [{ name: "Base", base: true as const }] };
+    expect(stickerCaptionFor({ ...old, cardVariation: "Red Jersey" })).toBe("#7 Griffey");
+    expect(stickerCaptionFor(old)).toBe("#7 Griffey");
+    expect(stickerCaptionFor({ ...old, titleLevels: [{ name: "Gold" }] })).toBe("Gold #7 Griffey");
+  });
+
+  test("a double space inside a row's name is one space", () => {
+    expect(stickerCaptionFor({ ...card, titleLevels: [{ name: "Gold  Ice" }] })).toBe("Gold Ice Griffey");
+  });
+
   test("a Base level is not said", () => {
     expect(stickerCaptionFor({ ...card, titleLevels: [{ name: "Base", base: true }] })).toBe("#7 Griffey");
   });
