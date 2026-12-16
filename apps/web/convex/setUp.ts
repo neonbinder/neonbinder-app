@@ -97,6 +97,7 @@ import {
 } from "./schema";
 import { MAX_JOB_FAILURE_CHARS } from "./lib/fetchCacheKey";
 import { armIdleCheck, touchRunActivity } from "./marketplaceFetchCache";
+import { fillSetTeamFromNameOnce } from "./setUpTeamFill";
 import { recordUsageEvent } from "./usageEvents";
 
 /** How long a claim holds a job before it reads as queued again (10 minutes). */
@@ -613,6 +614,9 @@ export async function ensureRunState(
   });
   const run = (await ctx.db.get(runId))!;
   await armIdleCheck(ctx, run);
+  // NEO-859 — the first Set Up of a set with no cards reads its name once for a
+  // whole-set team and league (a `linking` run means the set has cards).
+  if (!state.linking) await fillSetTeamFromNameOnce(ctx, set, now);
   return { run, rearm: false };
 }
 

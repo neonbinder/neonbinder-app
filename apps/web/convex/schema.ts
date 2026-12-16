@@ -636,6 +636,12 @@ export const selectorOptionFields = {
    *    moves. CLEARING the set-level team touches nothing below it — a clear
    *    means "stop defaulting", never "un-team N cards".
    *
+   * NEO-859 — a `setName` row is also born with the team its own NB name says
+   * when that name, less its year and brand, is exactly one NB team of the sport
+   * that played the season (`lib/setTeamFromName`; the same read fills a set on
+   * file once, at its first Set Up, `setUpTeamFill`). A starting value, read
+   * once: nothing stores or depends on the name's reading afterwards.
+   *
    * No adapter or sync reads or writes this field. A marketplace never names
    * a set's team (product invariant: marketplaces are input and linkage, never
    * truth), and `teamOnCardIds` is already in `NB_CONTENT_FIELDS`, so a re-sync
@@ -678,8 +684,10 @@ export const selectorOptionFields = {
    * deduped, every league in the row's own sport, at most `MAX_SET_LEAGUES`
    * (`selectorOptions.setSelectorOptionLeagues`, the one operator door). A new
    * `setName` row is born with the sport's major league
-   * (`leagues.resolveDefaultLeagueId`); nothing else writes it except the
-   * armed `leagueBackfill`.
+   * (`leagues.bornSetLeagueIds`), or, when the set's name is exactly one team,
+   * that team's league (NEO-859, `lib/setTeamFromName`); nothing else writes it
+   * except the armed `leagueBackfill` and the first Set Up of a set on file
+   * (`setUpTeamFill`, which replaces the sport's default list only).
    *
    * Read any-of: a team is "in the set's league" when it is in any of these
    * (team suggestions, the picker ranking, the wizard's Teams step). NB data

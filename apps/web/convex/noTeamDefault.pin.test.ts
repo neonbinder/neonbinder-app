@@ -86,7 +86,14 @@ describe("NEO-556 source pins", () => {
           // A variable: it must be declared from one of the helpers in this file.
           return new RegExp(
             `\\b${name}\\b[^;=]*=\\s*(?:await\\s+)?(?:inheritedTeamDefault|teamDefaultFields)\\(`,
-          ).test(text) || new RegExp(`\\b${name}\\b\\s*=\\s*[^;]*\\binheritedTeamDefault\\(`).test(text);
+          ).test(text) || new RegExp(`\\b${name}\\b\\s*=\\s*[^;]*\\binheritedTeamDefault\\(`).test(text)
+            // NEO-859 — a new set's default comes from `bornSetTeamAndLeague`, which
+            // hands the parent's (inheritedTeamDefault) unless the set's name supplied a
+            // team; a site spreads it as `born.teamDefault` or through a variable
+            // `born ? born.teamDefault : parentTeamDefault`.
+            || new RegExp(`\\b${name}\\b\\s*=\\s*[^;]*\\bborn\\.teamDefault\\b`).test(text)
+            || (name === "born" &&
+              /\bborn\b[^;=]*=\s*(?:await\s+)?bornSetTeamAndLeague\(/.test(text));
         });
         const line = text.slice(0, m.index).split("\n").length;
         sites.push(`${path}:${line}`);
