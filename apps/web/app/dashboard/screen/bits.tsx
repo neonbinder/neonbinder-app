@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import CardFace from "@/app/collection/prototypes/_shared/CardFace";
 import "@/app/collection/final/cards/cards.css";
-import type { Side } from "@/app/collection/final/data/types";
+import type { CardImage, Side } from "@/app/collection/final/data/types";
 import type { DashCard } from "../fake-data";
 import { MARKETPLACES, type Marketplace } from "../dash-labels";
 import { PanelLink } from "./panelLink";
@@ -30,12 +30,13 @@ export function count(n: number, one: string, many = `${one}s`): string {
 /**
  * A card drawn at the width of its box (`w-*` on `className`). Always beside
  * its title, so the picture is hidden from a reader: the title names the card
- * once, not twice.
+ * once, not twice. `photo` (NEO-851) is a photo to draw in place of the
+ * card's own looked-up one, for a sold copy the lookup cannot reach.
  */
-export function Thumb({ card, className = "" }: { card: DashCard; className?: string }) {
+export function Thumb({ card, photo, className = "" }: { card: DashCard; photo?: CardImage; className?: string }) {
   return (
     <div aria-hidden="true" className={`shrink-0 ${className}`}>
-      <CardFace model={card.card} size="fill" />
+      <CardFace model={card.card} size="fill" photo={photo} />
     </div>
   );
 }

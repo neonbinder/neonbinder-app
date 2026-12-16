@@ -40,6 +40,42 @@ function drawOut(orders: UnshippedSale[]) {
   return render(<OutTheDoor sales={{ unshipped: orders }} />, { wrapper });
 }
 
+describe("NEO-851: Out the Door draws the collector's photo of a sold card", () => {
+  const front = { imageUrl: "https://photos.test/sold/image", thumbUrl: "https://photos.test/sold/thumb" };
+  const own = { front };
+  const drawn = (container: HTMLElement) => Array.from(container.querySelectorAll("img")).map((i) => i.getAttribute("src"));
+
+  it("the order's lead thumb draws the photo, not the drawn card", () => {
+    const { container } = drawOut([{ ...order("o1", "11-p1", [{ card: someCard, quantity: 1, photo: own }]), firstCardPhoto: own }]);
+    expect(drawn(container)).toContain(front.thumbUrl);
+  });
+
+  it("each opened line's thumb draws its own photo", () => {
+    const other = { front: { imageUrl: "https://photos.test/other/image", thumbUrl: "https://photos.test/other/thumb" } };
+    const { container } = drawOut([
+      order("o1", "11-p2", [
+        { card: someCard, quantity: 1, photo: own },
+        { card: someCard, quantity: 1, photo: other },
+      ]),
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: /Show all 2 cards/ }));
+    // The lead has no photo here (the order set none); both lines' thumbs draw theirs.
+    expect(drawn(container)).toEqual(expect.arrayContaining([front.thumbUrl, other.front.thumbUrl]));
+  });
+
+  it("with no sold-copy photo the drawn card stays", () => {
+    const { container } = drawOut([order("o1", "11-p3", [{ card: someCard, quantity: 1 }])]);
+    expect(drawn(container)).not.toContain(front.thumbUrl);
+    expect(container.querySelector(".nb-card")).not.toBeNull();
+  });
+
+  it("a line with no card keeps the empty box, photo or not", () => {
+    const { container } = drawOut([order("o1", "11-p4", [{ card: null, quantity: 1, title: "A lot" }])]);
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector(".aspect-\\[5\\/7\\]")).not.toBeNull();
+  });
+});
+
 describe("Out the Door, a sale NB holds no card for", () => {
   it("a title-only order leads with its title, counts an item, and says nothing about a match", () => {
     drawOut([order("o1", "11-1", [{ card: null, quantity: 1, title: "2023 Topps Chrome #121 Gunnar Henderson RC" }])]);

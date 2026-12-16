@@ -989,6 +989,41 @@ describe("sales: shipped vs still to ship, and the lines", () => {
     expect(line.problem).toEqual({ kind: "oversold", sold: 3, inBoxes: 1 });
   });
 
+  it("NEO-851: a line with a card carries the photo the server read; none, none; a cardless line never", () => {
+    const photo = { front: { imageUrl: "https://x/i", thumbUrl: "https://x/t" } };
+    expect(saleLineOf({ cardId: cardA.id as never, quantity: 1, photo }, cardsAB())).toMatchObject({ card: { id: cardA.id }, photo });
+    expect(saleLineOf({ cardId: cardA.id as never, quantity: 1 }, cardsAB())).not.toHaveProperty("photo");
+    // An oversold line keeps it too.
+    expect(saleLineOf({ cardId: cardA.id as never, quantity: 3, problem: "oversold", shortBy: 2, photo }, cardsAB()).photo).toEqual(photo);
+    // No card in the catalog: the empty box, never a photo.
+    expect(saleLineOf({ cardId: "gone" as never, quantity: 1, photo }, cardsAB())).toEqual({ card: null, quantity: 1 });
+  });
+
+  it("NEO-851: the order's lead photo is the photo of the line that supplies its first card", () => {
+    const photo = { back: { imageUrl: "https://x/bi", thumbUrl: "https://x/bt" } };
+    const order = unshippedSaleOf(
+      saleRaw({
+        lines: [
+          { quantity: 1, photo },
+          { cardId: cardA.id as never, quantity: 1 },
+          { cardId: cardB.id as never, quantity: 1, photo },
+        ],
+      }),
+      cardsAB(),
+      now,
+    );
+    // The first line has no card, so its photo is not the lead's; the first tied line has none.
+    expect(order.firstCard?.id).toBe(cardA.id);
+    expect(order).not.toHaveProperty("firstCardPhoto");
+    const photographed = unshippedSaleOf(
+      saleRaw({ lines: [{ quantity: 1 }, { cardId: cardB.id as never, quantity: 1, photo }, { cardId: cardA.id as never, quantity: 1 }] }),
+      cardsAB(),
+      now,
+    );
+    expect(photographed.firstCard?.id).toBe(cardB.id);
+    expect(photographed.firstCardPhoto).toEqual(photo);
+  });
+
   it("an order leads with its first tied card, counts every line and flags a problem past the cut", () => {
     const order = unshippedSaleOf(
       saleRaw({

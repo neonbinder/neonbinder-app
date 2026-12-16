@@ -46,7 +46,7 @@ import { demoCard } from "@/app/collection/final/data/demoStore";
 import { initialCollectionState, MAIN_BINDER_ID } from "@/app/collection/final/store";
 import { problemSentence } from "@/app/collection/final/inventory/listing/copy";
 import { compareCardNumbers } from "@/app/collection/final/data/labels";
-import type { CardId, ListingProblemReason, SetId, VariantKind } from "@/app/collection/final/data/types";
+import type { CardId, CardImage, ListingProblemReason, SetId, VariantKind } from "@/app/collection/final/data/types";
 import { dashSetLabel, setRefLabel, toDash, type DashCard } from "./dash-card";
 import type { Marketplace } from "./dash-labels";
 import { DEFAULT_SPINE_FONT_ID } from "@/lib/print/spine-fonts";
@@ -163,6 +163,13 @@ export interface SaleLine {
   card: DashCard | null;
   quantity: number;
   /**
+   * NEO-851 — the collector's own photo of the card sold, kept after the sale
+   * took the last copy (the copy is gone, its photos are not). Absent when
+   * the line has no card or no copy of it was photographed; the thumbnail
+   * then draws as it always did.
+   */
+  photo?: CardImage;
+  /**
    * The sale's own words for a line with no card (the eBay listing title, or
    * the words a BuySportsCards line describes), as the Pick List writes them.
    * Set only when `card` is null and the sale carried words. Shown, never
@@ -187,6 +194,8 @@ export interface UnshippedSale {
   cardCount: number;
   /** The order's first card: its thumbnail and player lead the row. Null when no line has a card; the row then leads with the first line's title. */
   firstCard: DashCard | null;
+  /** NEO-851 — the photo of the line that supplies `firstCard`, when it has one. */
+  firstCardPhoto?: CardImage;
   /** True when any line is oversold. */
   hasProblem: boolean;
 }
