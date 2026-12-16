@@ -43,7 +43,11 @@ const TONE = {
   orange: { edge: "hover:border-neon-orange", note: "text-neon-orange-text" },
 } as const;
 
-type Slot = Tile | "pending";
+/** A blank tile; `wide` is drawn from `sm` up only, so a phone stacks two blanks, not three. */
+type Slot = Tile | "pending" | "pending-wide";
+
+/** A tile's share of the line: grows from 14rem to 20rem, so the next one wraps only when 14rem is not left for it. A phone's fills the line. */
+const CELL = "min-w-0 grow basis-56 sm:max-w-80";
 
 function reviewTile(key: string, title: string, to: string, c: MlbReviewCount | undefined): Tile[] {
   if (!c || c.count <= 0) return [];
@@ -56,7 +60,7 @@ export default function AdminTiles() {
   if (!mlb && !sets) return null;
 
   const slots: Slot[] = [];
-  if (mlb?.loading) slots.push("pending", "pending");
+  if (mlb?.loading) slots.push("pending", "pending-wide");
   else if (mlb) {
     slots.push(
       ...reviewTile("players", "MLB players", MLB_REVIEW_PLAYERS_HREF, mlb.players),
@@ -77,18 +81,18 @@ export default function AdminTiles() {
   if (slots.length === 0) return null;
 
   // Only blank tiles so far: nothing to read yet, so the whole section is hidden from a reader, heading included.
-  const blank = slots.every((slot) => slot === "pending");
+  const blank = slots.every((slot) => typeof slot === "string");
   return (
     <section aria-labelledby={blank ? undefined : HEADING_ID} aria-hidden={blank || undefined} className="min-w-0">
       {blank ? <PendingLine className="mb-3 h-7 w-32" /> : <RailHeading id={HEADING_ID}>Admin to-do</RailHeading>}
-      <ul className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,14rem),20rem))]">
+      <ul className="flex flex-wrap gap-3">
         {slots.map((slot, i) =>
-          slot === "pending" ? (
-            <li key={`pending-${i}`} aria-hidden="true" className="min-w-0">
+          typeof slot === "string" ? (
+            <li key={`pending-${i}`} aria-hidden="true" className={`${CELL} ${slot === "pending-wide" ? "max-sm:hidden" : ""}`}>
               <Pending className="h-full min-h-[5.5rem]" />
             </li>
           ) : (
-            <li key={slot.key} className="flex min-w-0">
+            <li key={slot.key} className={`flex ${CELL}`}>
               <Link
                 to={slot.to}
                 className={`shadow-offset group flex min-h-11 min-w-0 flex-1 flex-col gap-1 rounded-2xl border border-rule bg-raised p-4 focus-outline ${TONE[slot.tone].edge}`}

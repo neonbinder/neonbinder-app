@@ -5,7 +5,8 @@ import { api } from "@/convex/_generated/api";
 
 // Test-only dashboard seeds (NEO-464). Signed in, open
 //   /testing/seed-dashboard                 a paid order waiting to ship (the default)
-//   /testing/seed-dashboard?sale=1          the same, named
+//   /testing/seed-dashboard?sale=1          the same, named (it sold yesterday)
+//   /testing/seed-dashboard?sale=today      the same, sold just now (NEO-853: the dashboard's sales today)
 //   /testing/seed-dashboard?syncPending=1   one card waiting for the next sync, per marketplace
 //   /testing/seed-dashboard?syncError=1     one set whose last sync failed (a card held back), per marketplace
 //   /testing/seed-dashboard?syncRecovered=1 that set after a later sync went through (it replaces a failed one: gone from the dashboard)
@@ -86,6 +87,8 @@ function heldReasonOf(raw: string | null): SyncHeldReason | undefined {
 export function seedsAsked(params: URLSearchParams): {
   clear: boolean;
   sale: boolean;
+  /** `sale=today` (NEO-853): the sale is dated now, not yesterday. */
+  saleToday?: true;
   syncPending: boolean;
   syncError: boolean;
   syncRecovered: boolean;
@@ -107,8 +110,10 @@ export function seedsAsked(params: URLSearchParams): {
   const syncFinish = finishOutcomeOf(params.get("syncFinish"));
   const usageParam = params.get("usageSnapshot");
   const usageSnapshot = usageParam === "1" ? true : usageParam === "0" ? false : undefined;
+  const saleToday = params.get("sale") === "today";
   const sale =
     on("sale") ||
+    saleToday ||
     (!clear &&
       !syncPending &&
       !syncError &&
@@ -119,6 +124,7 @@ export function seedsAsked(params: URLSearchParams): {
   return {
     clear,
     sale: !clear && sale,
+    ...(!clear && saleToday ? { saleToday: true as const } : {}),
     syncPending: !clear && syncPending,
     syncError: !clear && syncError,
     syncRecovered: !clear && syncRecovered,
@@ -199,7 +205,7 @@ function TestingSeedDashboardContent() {
           done.push(`cleared ${r.sales} sale(s), ${r.queued} queued card(s), ${r.records} sync record(s)`);
         }
         if (asked.sale) {
-          const r = await seedSale({});
+          const r = await seedSale(asked.saleToday ? { soldToday: true } : {});
           done.push(`sale ${r.orderNo} on ${r.platform}${r.matched ? "" : " (no card to name)"}`);
         }
         if (asked.syncPending || asked.syncError || asked.syncRecovered || asked.syncHeld !== undefined) {

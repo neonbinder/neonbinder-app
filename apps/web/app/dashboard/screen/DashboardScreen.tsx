@@ -40,7 +40,7 @@ import "./combined.css";
  *      Under it, what is open with the crew (`CrewDesk`, NEO-536): the
  *      collector's open requests and reports, and for an admin every
  *      collector's. The signed-in page only (the demo has no crew).
- * *      Then, for an admin, their to-do as tiles in one section (`AdminTiles`,
+ *      Then, for an admin, their to-do as tiles in one section (`AdminTiles`,
  *      NEO-677, NEO-780, NEO-853): Players and Teams with what the MLB sync
  *      left to review, then the sets still to build, each opening its admin
  *      screen. Only the tiles that exist draw, left to right, wrapping only

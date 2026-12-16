@@ -72,15 +72,14 @@ describe("the admin tiles", () => {
     expect(screen.getByRole("link", { name: "MLB teams 4 to review" })).toBeTruthy();
   });
 
-  it("fills left to right and wraps only when it must: auto-filling columns, no early cap, tiles stretched to a shared row height", () => {
+  it("fills left to right and wraps only when it must: a wrapping line of 14rem tiles that grow, no early cap, tiles stretched to a shared row height", () => {
     const { container } = draw({ players: { count: 5, capped: false }, teams: undefined }, { count: 3, truncated: false });
     const list = container.querySelector("ul")!;
-    expect(list.className).toContain("grid");
-    expect(list.className).toContain("auto-fill");
+    expect(list.className).toContain("flex-wrap");
     expect(container.innerHTML).not.toContain("max-w-2xl");
     // Each cell is a flex box and its link grows, so the tiles in a row are one height.
     for (const li of Array.from(list.children)) {
-      expect(li.className).toContain("flex");
+      expect(li.className.split(" ")).toEqual(expect.arrayContaining(["flex", "grow", "basis-56"]));
       expect(li.firstElementChild?.className).toContain("flex-1");
     }
   });
@@ -109,6 +108,8 @@ describe("the admin tiles", () => {
     expect(container.textContent).toBe("");
     // Two for Players and Teams, one for the sets, under a blank heading: the section's own height.
     expect(container.querySelectorAll("li")).toHaveLength(3);
+    // A phone stacks two blanks, as it did before the tiles shared a section.
+    expect(container.querySelectorAll("li.max-sm\\:hidden")).toHaveLength(1);
     expect(container.querySelector("section")?.getAttribute("aria-hidden")).toBe("true");
   });
 

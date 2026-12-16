@@ -2208,6 +2208,21 @@ describe("dashboard seeds: a test sale and test sync records (NEO-464)", () => {
     expect(after.dealer).toBe(true);
   });
 
+  test("NEO-853: the sale is dated yesterday, or now when asked, so sales today counts only the second", async () => {
+    const { me } = await withBoxedCard();
+    const dayStartMs = new Date().setHours(0, 0, 0, 0);
+    await me.mutation(api.testing.seedMyTestSale, {});
+    expect(await me.query(api.dashboard.salesTotals, { dayStartMs })).toEqual({
+      today: { cents: 0, orders: 0, more: false },
+      week: { cents: 500, orders: 1, more: false },
+    });
+    await me.mutation(api.testing.seedMyTestSale, { soldToday: true });
+    expect(await me.query(api.dashboard.salesTotals, { dayStartMs })).toEqual({
+      today: { cents: 500, orders: 1, more: false },
+      week: { cents: 1000, orders: 2, more: false },
+    });
+  });
+
   test("never on a platform NB polls for the caller; refused when NB polls them all", async () => {
     const { t, me } = await withBoxedCard();
     await listing(t, "bsc");

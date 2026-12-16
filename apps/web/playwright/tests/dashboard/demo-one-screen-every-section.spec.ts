@@ -18,6 +18,7 @@
 // asks for a shout, the pink tile wears "On our crew", and the demo's Report (it sends nothing) turns
 // into "Reported to our crew" with the keyboard on that line, checked for accessibility in that state.
 import { test, expect, expectAccessible } from "../../support/fixtures";
+import { expectTotalsWithinLead } from "../../support/dashboard";
 import { pickList } from "../../support/pick-list";
 
 test(
@@ -216,6 +217,23 @@ test(
     // The button's words flip with the state, so the open one is found by its new name.
     await expect(mixed.getByRole("button", { name: /^Hide the cards/, expanded: true })).toBeVisible();
     await expect(mixed.getByText("2024 Score #333 Rome Odunze RC", { exact: true })).toBeVisible();
+
+    // NEO-853: beside Out the Door the totals follow its height. This opened order makes room for the fourth;
+    // closing it drops that one again, off the page and not just out of sight. Stacked on a phone, all four
+    // stand either way. The order is opened again for the check of the opened list below.
+    const sortedToday = page.getByText("run sorted today", { exact: true });
+    const hideCards = mixed.getByRole("button", { name: "Hide the cards in BuySportsCards order DEMO-1003", exact: true });
+    await expect(widgets).toHaveCount(4);
+    await expect(widgets.nth(3)).toContainText("run sorted today");
+    if (!isMobile) await expectTotalsWithinLead(totals, orders);
+    await hideCards.click();
+    await expect(showCards).toBeVisible();
+    await expect(widgets).toHaveCount(isMobile ? 4 : 3);
+    await expect(sortedToday).toHaveCount(isMobile ? 1 : 0);
+    await expect(widgets.nth(2)).toContainText("runs sorted this week");
+    if (!isMobile) await expectTotalsWithinLead(totals, orders);
+    await showCards.click();
+    await expect(hideCards).toBeVisible();
 
     // NEO-590: an eBay order whose FIRST line is a listing NB holds no card for, sold with no title, beside a
     // card. The row leads with the card (the order's first card, not its first line), so "A sale with no

@@ -60,6 +60,13 @@ describe("seedsAsked: what /testing/seed-dashboard seeds", () => {
     expect(ask("clear=1&syncRecovered=1")).toEqual({ clear: true, sale: false, syncPending: false, syncError: false, syncRecovered: false });
   });
 
+  it("NEO-853: sale=today is a sale dated today; sale=1 is not, and clear drops it", () => {
+    expect(ask("sale=today")).toEqual({ clear: false, sale: true, saleToday: true, syncPending: false, syncError: false, syncRecovered: false });
+    expect(ask("sale=today&syncError=1")).toMatchObject({ sale: true, saleToday: true, syncError: true });
+    expect(ask("sale=1").saleToday).toBeUndefined();
+    expect(ask("clear=1&sale=today")).toEqual({ clear: true, sale: false, syncPending: false, syncError: false, syncRecovered: false });
+  });
+
   it("only 1 means yes", () => {
     expect(ask("syncError=true")).toEqual({ clear: false, sale: true, syncPending: false, syncError: false, syncRecovered: false });
   });

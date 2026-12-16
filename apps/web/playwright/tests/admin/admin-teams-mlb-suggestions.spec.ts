@@ -15,8 +15,11 @@
 // A settled team leaves the review list. A parent club already on file
 // (NEO-676) is listed the same way, with its years. The admin's Dashboard
 // carries the same count as an "MLB teams" tile ("N to review", in the "Admin
-// to-do" section) that opens this screen in review mode. On the phone, a question's
-// buttons sit inside the viewport.
+// to-do" section) that opens this screen in review mode. That section's tiles
+// share one row on desktop (NEO-853): the spec plants a player suggestion too, so
+// all three tiles are up (players, teams, and the sets still to build the seed
+// leaves). On the phone each tile fills the line, and a question's buttons sit
+// inside the viewport.
 //
 // Fixtures (GUIDE "Fixtures come from the UI"): Team Management has no "add a
 // team", so every team is born in a hand-made player's career editor
@@ -28,7 +31,8 @@
 // nightly sync needs MLB's API), so `seedMlbSuggestion` plants them through
 // the NEO-677 testing hop, by each team's exact full name; a stored parent
 // club has no UI writer either, so `seedMlbFields` plants those the same way.
-// Every suggestion planted here is settled here, and nothing is deleted (R7).
+// Every suggestion planted here is settled here (the player's too, at the end on
+// Player Management), and nothing is deleted (R7).
 //
 // Counts are never asserted: every E2E account is an admin and other workers'
 // suggestions share the deployment.
@@ -66,6 +70,26 @@ async function insideViewport(page: Page, control: Locator): Promise<boolean> {
   return box.x >= 0 && box.y >= 0 && box.x + box.width <= size.width && box.y + box.height <= size.height;
 }
 
+/**
+ * The admin tiles as they stand: "one row" when every tile starts at one height, left to right, inside
+ * the viewport; "stacked" when each has a line of its own, all the same width, inside the viewport.
+ */
+async function tileLayout(page: Page, tiles: Locator): Promise<string> {
+  const width = page.viewportSize()!.width;
+  const boxes: { x: number; y: number; width: number; height: number }[] = [];
+  for (const tile of await tiles.all()) {
+    const box = await tile.boundingBox();
+    if (!box) return "a tile is not drawn";
+    boxes.push(box);
+  }
+  if (boxes.some((box) => box.x < 0 || box.x + box.width > width)) return "a tile runs off the screen";
+  const near = (a: number, b: number) => Math.abs(a - b) < 1;
+  const pairs = boxes.slice(1).map((box, i) => [boxes[i], box] as const);
+  if (pairs.every(([a, b]) => near(a.y, b.y) && b.x >= a.x + a.width)) return "one row";
+  if (pairs.every(([a, b]) => b.y >= a.y + a.height && near(a.x, b.x) && near(a.width, b.width))) return "stacked";
+  return "wrapped";
+}
+
 test(
   "Team Management — MLB's suggestions are reviewed from Needs review: a new name is kept as an alias or, once the team has its years, added as the next era, and a parent club is approved into the Parent club list or dismissed",
   { tag: ["@admin"] },
@@ -80,6 +104,8 @@ test(
     const child = `${location} Cub${T}`; // takes a parent club
     const kept = `${location} Kpt${T}`; // keeps its parent club
     const parent = `Big${T} Par${T}`;
+    const player = `Tom Tms${T}`;
+    const playerRenamed = `Thomas Tms${T}`;
 
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
@@ -89,7 +115,7 @@ test(
     // A player to hang the teams on, then the four teams, none with a stint.
     await page.getByRole("link", { name: "Players", exact: true }).click();
     await expectPlayersLoaded(page);
-    await addPlayerByHand(page, `Tom Tms${T}`, sport);
+    await addPlayerByHand(page, player, sport);
     await createTeamInCareerEditor(page, { search: `Mud${T}`, location });
     await createTeamInCareerEditor(page, { search: `Cub${T}`, location, from: "2001" });
     await createTeamInCareerEditor(page, { search: `Kpt${T}`, location, from: "2001" });
@@ -102,6 +128,8 @@ test(
     await seedMlbSuggestion(page, { kind: "teamParentClub", targetName: child, season, mlbParentTeamName: parent });
     // MLB lists no parent club for the kept team this season.
     await seedMlbSuggestion(page, { kind: "teamParentClub", targetName: kept, season });
+    // A player to review too, so the dashboard's players tile is up beside the teams one.
+    await seedMlbSuggestion(page, { kind: "playerName", targetName: player, season, mlbName: playerRenamed });
 
     // ── The Dashboard's tile: the count, and the way into review mode ──
     // A full load of the dashboard is a cold app load that waits on the Clerk session: the launch gate (R4).
@@ -118,6 +146,14 @@ test(
       // On the phone the tile fits the screen: no part of it runs off the right edge.
       await expect.poll(() => insideViewport(page, teamsTile)).toBe(true);
     }
+    // NEO-853: the three tiles are one section's, players then teams then sets. On desktop (the suite's 1024px,
+    // where a third tile once wrapped early) they share one row; on the phone each fills a line of its own.
+    const tiles = mlbTiles.getByRole("link");
+    await expect(tiles).toHaveCount(3);
+    await expect(tiles.nth(0)).toHaveAccessibleName(/^MLB players [\d,]+\+? to review$/);
+    await expect(tiles.nth(1)).toHaveAccessibleName(/^MLB teams [\d,]+\+? to review$/);
+    await expect(tiles.nth(2)).toHaveAccessibleName(/^\d[\d,]*\+? sets? to build Open Sets to Build$/);
+    await expect.poll(() => tileLayout(page, tiles)).toBe(isMobile ? "stacked" : "one row");
     await expectAccessible(page, { within: mlbTiles, label: "Dashboard, admin to-do tiles" });
     await teamsTile.click();
     await expect(page.getByRole("heading", { name: "Team Management" })).toBeVisible();
@@ -298,5 +334,14 @@ test(
     await expect(page).toHaveURL(childUrl);
     await expect(page.getByRole("heading", { name: child, exact: true })).toBeVisible();
     await expect(parentLink).toBeVisible();
+
+    // ── The player's suggestion settled too, so none of this spec's is left pending (R7) ──
+    await page.goto("/admin/players?review=1");
+    await expect(reviewRow(page, player)).toBeVisible({ timeout: LAUNCH_GATE });
+    await reviewRow(page, player).click();
+    const playerBlock = page.getByRole("group", { name: "MLB suggestion: name" });
+    await playerBlock.getByRole("button", { name: "Use MLB's name" }).click();
+    await expect(page.getByText(`Now named ${playerRenamed}. The old name is saved as an alias.`)).toBeVisible();
+    await expect(playerBlock).toHaveCount(0);
   },
 );
