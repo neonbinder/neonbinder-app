@@ -440,10 +440,11 @@ function shortNamesRefusal(sentence: string): ConvexError<string> {
  * full name (compared case-insensitively on the collapsed text). Deliberately
  * NOT `normalizeTeamName`: that key sorts words, so "Fighters Nippon-Ham"
  * would count as "Nippon-Ham Fighters", and a short name is exactly the text
- * the title prints. Refuses a name holding a control, bidirectional,
- * zero-width or line/paragraph-separator character (the rule
- * `normalizeListingShortName` applies to a set's name), and a list over the
- * bounds, counted after blanks and repeats are gone. Refuses without echoing
+ * the title prints. JavaScript's `\s` matches U+2028, U+2029 and U+FEFF, so
+ * those collapse to a space or are trimmed; every other control,
+ * bidirectional, zero-width or line/paragraph-separator character is refused
+ * (the rule `normalizeListingShortName` applies to a set's name), as is a list
+ * over the bounds, counted after blanks and repeats are gone. Refuses without echoing
  * any value; names are operator input and these strings reach Sentry and the
  * browser console.
  */
@@ -463,8 +464,10 @@ export function normalizeTeamShortNames(
     const trimmed = entry.trim().replace(/\s+/g, " ");
     if (!trimmed) continue;
     // One Unicode-property test, as `normalizeListingShortName`: Cc (C0 and C1
-    // controls, NEL), Cf (zero-widths, bidi overrides and isolates, the BOM),
-    // Zl/Zp. A title nobody can see the fault in.
+    // controls, NEL), Cf (zero-widths, bidi overrides and isolates), Zl/Zp. The
+    // `\s` collapse above has already turned U+2028, U+2029 and U+FEFF into a
+    // space or trimmed them, so what reaches here is the rest. A title nobody
+    // can see the fault in.
     if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(trimmed)) {
       throw shortNamesRefusal(
         "A short name can't hold line breaks, control characters or invisible characters.",

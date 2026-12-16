@@ -794,6 +794,32 @@ describe("TeamManagement — team aliases (NEO-284)", () => {
         expect(screen.getAllByRole("alert")).toEqual([alert]);
       });
 
+      it("moves focus to the box once Save is enabled again", async () => {
+        await refusedSave("A team has 9 short names; the limit is 8.");
+
+        await waitFor(() => expect(document.activeElement).toBe(shortBox()));
+        expect(
+          screen.getByRole("button", { name: "Save" }).hasAttribute("disabled"),
+        ).toBe(false);
+      });
+
+      it("does not take focus for any other kind of save error", async () => {
+        withList();
+        mockSaveTeamFields.mockRejectedValue(
+          new ConvexError("Another team in this sport is already called X."),
+        );
+        fireEvent.change(shortBox(), { target: { value: "A, B" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+        await screen.findByText("Another team in this sport is already called X.");
+        await waitFor(() =>
+          expect(
+            screen.getByRole("button", { name: "Save" }).hasAttribute("disabled"),
+          ).toBe(false),
+        );
+        expect(document.activeElement).not.toBe(shortBox());
+      });
+
       it("clears when the operator types in the box", async () => {
         await refusedSave("A short name is 81 characters; the limit is 80.");
 

@@ -408,6 +408,16 @@ function TeamDetail({
    * Cleared when the operator types in the box, changes team or saves again.
    */
   const [shortNamesError, setShortNamesError] = useState<string | null>(null);
+  /**
+   * NEO-852 — set when a Save is refused over the short names, so focus can
+   * move to that box once the busy state clears. Save is natively disabled
+   * while busy, so the focus the press left on it falls to <body>; the box the
+   * alert is about is where the operator goes next. A ref, not state: the
+   * effect that reads it runs on the busy change that follows, so setting it
+   * needs no render of its own.
+   */
+  const shortNamesRef = useRef<HTMLTextAreaElement>(null);
+  const focusShortNamesRef = useRef(false);
   const [nameTakenId, setNameTakenId] = useState<Id<"teams"> | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   /**
@@ -475,6 +485,11 @@ function TeamDetail({
   const aliasCaptionId = useId();
   // NEO-852: the short-names refusal, pointed at by its own box only.
   const shortNamesErrorId = useId();
+  useEffect(() => {
+    if (!focusShortNamesRef.current || busy !== null) return;
+    focusShortNamesRef.current = false;
+    shortNamesRef.current?.focus();
+  }, [busy]);
 
   const storedAlias = (team.aliases ?? []).join(", ");
   const storedTo = team.yearsActive?.to ? String(team.yearsActive.to) : "";
@@ -575,8 +590,8 @@ function TeamDetail({
    * stringified comparison gives for free.
    *
    * The limits (8 names, 80 characters each) are enforced by
-   * `normalizeTeamShortNames` in convex/teams.ts and arrive as a refusal in
-   * a refusal under the box itself; none is copied here.
+   * `normalizeTeamShortNames` in convex/teams.ts and arrive as a refusal shown
+   * under the box itself; none is copied here.
    */
   const draftShortNames = useMemo(
     () => parseShortNames(shortNameText),
@@ -839,6 +854,7 @@ function TeamDetail({
       if (shortNamesRefusal !== null) {
         setNameTakenId(null);
         setShortNamesError(shortNamesRefusal);
+        focusShortNamesRef.current = true;
       } else if (taken) {
         setNameTakenId(taken[1] as Id<"teams">);
         setSaveError(
@@ -1083,6 +1099,7 @@ function TeamDetail({
             alone, and a screen reader gets the order from the list. */}
         <div className="sm:col-span-2">
           <Textarea
+            ref={shortNamesRef}
             label="Short names for titles"
             value={shortNameText}
             placeholder="Nippon-Ham Fighters, Fighters"
