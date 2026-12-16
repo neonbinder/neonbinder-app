@@ -24,6 +24,8 @@ import teamsFixture from "./lib/mlbSync/__fixtures__/teams.json";
 import rosterFixture from "./lib/mlbSync/__fixtures__/roster-fullSeason.json";
 import transactionsFixture from "./lib/mlbSync/__fixtures__/transactions.json";
 import peopleChangesFixture from "./lib/mlbSync/__fixtures__/people-changes.json";
+import { CARRY_CAPS } from "./lib/mlbSync/carryCaps";
+import { DEFAULT_SAFETY_THRESHOLDS } from "./lib/mlbSync/safetyStop";
 import coachFixture from "./lib/mlbSync/__fixtures__/roster-coach.json";
 import draftFixture from "./lib/mlbSync/__fixtures__/draft.json";
 
@@ -1830,6 +1832,84 @@ describe("coaches (NEO-858)", () => {
     // And the coach list itself was fetched once for the club, not once per role.
     const coachFetches = both.calls.filter((c) => c === "/teams/900001/roster").length;
     expect(coachFetches).toBeGreaterThanOrEqual(1);
+  });
+
+  describe("the two brakes", () => {
+    const realCaps = { ...CARRY_CAPS };
+    const realThresholds = { ...DEFAULT_SAFETY_THRESHOLDS };
+    afterEach(() => {
+      Object.assign(CARRY_CAPS, realCaps);
+      Object.assign(DEFAULT_SAFETY_THRESHOLDS, realThresholds);
+    });
+    // Two coaches on one club, nobody else new: the night's only creations are coaches.
+    const twoCoaches = {
+      coaches: {
+        "900001": staff([
+          [910203, "Perrin Ashdown", "ASSM", "1975-02-14"],
+          [910204, "Lindsey Corbelow", "COAP", "1980-08-21"],
+        ]),
+      },
+    };
+
+    test("a night whose coach creations alone pass the players threshold writes nothing and says why; the override applies it", async () => {
+      const t = convexTest(schema, modules);
+      await worldThenManagers(t);
+      const before = await snapshot(t);
+      (DEFAULT_SAFETY_THRESHOLDS as { playersCreated: number }).playersCreated = 1;
+      installMlb(twoCoaches);
+      await night(t, { override: false });
+      expect(await snapshot(t)).toEqual(before);
+      expect(await playerBy(t, 910203)).toBeUndefined();
+      expect(await playerBy(t, 910204)).toBeUndefined();
+      const s = await state(t);
+      expect(s.rosters.lastRun?.outcome).toBe("failed");
+      expect(s.rosters.lastRun?.error).toMatch(/Safety stop: .*2 players created \(limit 1\)/);
+
+      installMlb(twoCoaches);
+      await night(t, { override: true });
+      expect((await playerBy(t, 910203))?.teamYears).toHaveLength(1);
+      expect((await playerBy(t, 910204))?.teamYears).toHaveLength(1);
+    });
+
+    test("managers that trip a carry cap stop that club's coach pass, and the night writes nothing", async () => {
+      const t = convexTest(schema, modules);
+      const { lanterns } = await worldThenManagers(t);
+      // A namesake with a club stint makes the coach's career worth a read, if his group ever ran.
+      await seedPlayer(t, await sportOf(t), ODELL.name, {
+        birthYear: 1968,
+        teamYears: [{ teamId: lanterns._id, fromYear: 1990 }],
+      });
+      const before = await snapshot(t);
+      CARRY_CAPS.planned = 1;
+      const mlb = installMlb({
+        coaches: {
+          "900001": staff([
+            [MANAGER.id, MANAGER.name, "MNGR", "1971-05-09"],
+            [INTERIM.id, INTERIM.name, "NTRM"],
+            [ODELL.id, ODELL.name, "COAB", ODELL.born],
+          ]),
+        },
+      });
+      await night(t, { override: true });
+      const s = await state(t);
+      expect(s.rosters.lastRun?.outcome).toBe("failed");
+      expect(s.rosters.lastRun?.error).toMatch(/more than 1 new players, more than one step can carry/);
+      expect(await snapshot(t)).toEqual(before);
+      expect(await playerBy(t, ODELL.id)).toBeUndefined();
+      expect(await playerBy(t, MANAGER.id)).toBeUndefined();
+      // The coach group never ran: his career was not even read.
+      expect(mlb.careerUrls.some((u) => (u.searchParams.get("personIds") ?? "").includes(String(ODELL.id)))).toBe(false);
+    });
+
+    test("a dry run's plan counts the coaches it would create, and writes nothing", async () => {
+      const t = convexTest(schema, modules);
+      await worldThenManagers(t);
+      const before = await snapshot(t);
+      installMlb(twoCoaches);
+      await night(t, { dryRun: true });
+      expect((await state(t)).rosters.lastRun?.detail?.counts).toMatchObject({ playersCreated: 2 });
+      expect(await snapshot(t)).toEqual(before);
+    });
   });
 });
 
