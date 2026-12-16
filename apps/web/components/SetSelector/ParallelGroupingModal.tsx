@@ -50,7 +50,16 @@ import {
 } from "../../lib/dnd/pointer-bounded-scroll";
 import { userFacingMessage } from "../../lib/errors/user-facing-message";
 import { chunkGroupingPlan } from "../../convex/parallelGroupingPlan";
+import { pairEligible, type GroupingCountMode } from "../../convex/parallelGroupingCounts";
+import { useRowCardCountState } from "../SetUp/useRowCardCounts";
 import { cardsText } from "../SetUp/FetchLedger";
+
+/** NEO-854 — DRAFT copy for sign-off: what stayed separate after a save, and why. */
+function skippedGroupingMessage(n: number): string {
+  return n === 1
+    ? "1 insert stayed separate: its card count doesn't match."
+    : `${n} inserts stayed separate: their card counts don't match.`;
+}
 
 /** "1 pending move" / "2 pending moves". */
 function plural(n: number, noun: string): string {
@@ -75,12 +84,42 @@ export type RowInfo = {
   originalHadParallels: boolean;
 };
 
+/**
+ * NEO-854 — the card counts that decide which groupings the dialog may SUGGEST
+ * (and that the server re-checks on save). Separate from `cardCounts`, which is
+ * only what rows DISPLAY: the Set Builder popup checks counts but shows none.
+ *
+ * `mode` is the host's rule (see `parallelGroupingCounts.ts`): the wizard step is
+ * `"strict"`, the popup `"mismatch"`. `settled` is false while the host is still
+ * reading counts; suggestions wait for it, the dialog is usable meanwhile.
+ */
+export type GroupingCountCheck = {
+  mode: GroupingCountMode;
+  counts: ReadonlyMap<string, number>;
+  settled: boolean;
+};
+
+/** No counts at all, nothing pending: every name match suggests (the dialog on its own). */
+const NO_COUNT_CHECK: GroupingCountCheck = { mode: "mismatch", counts: new Map(), settled: true };
+
 export type GroupingState = {
   rows: Map<RowId, RowInfo>;
   placement: Map<RowId, Placement>;
   // Rows whose current placement was set by auto-detection. Cleared per row
   // when the user explicitly accepts (Accept All) or moves the row.
   suggested: Set<RowId>;
+  /**
+   * NEO-854 — rows whose placement is still AUTOMATIC: set by detection and not
+   * moved by hand since. `suggested` is the subset not yet accepted; Accept all
+   * empties that but leaves this, because accepting is not placing. Only a hand
+   * move ends it. A saved promotion of one of these is checked again by the
+   * server against the rows' card counts.
+   */
+  auto: Set<RowId>;
+  /** NEO-854 — rows the operator has moved by hand: a late suggestion never touches them. */
+  touched: Set<RowId>;
+  /** NEO-854 — whether suggestions have been made for this build of the state. */
+  suggestionsDone: boolean;
   /**
    * NEO-300 — the rows picked to move together, in the order they were
    * picked. One row is today's single select; click-to-place and a drag of
@@ -110,8 +149,20 @@ export type GroupingAction =
       type: "INIT";
       rows: Map<RowId, RowInfo>;
       placement: Map<RowId, Placement>;
-      suggested: Set<RowId>;
+      suggested?: Set<RowId>;
     }
+  /**
+   * NEO-854 — suggest groupings, once the counts have settled. Only rows that
+   * are ungrouped and that the operator has not moved are ever placed.
+   * `declined` are rows the server refused to group this session.
+   */
+  | { type: "SUGGEST"; check: GroupingCountCheck; declined: ReadonlySet<RowId> }
+  /**
+   * NEO-854 — the live counts changed: an AUTOMATIC placement whose pair no
+   * longer qualifies goes back to ungrouped. A row the operator placed never
+   * moves.
+   */
+  | { type: "RECHECK"; check: GroupingCountCheck }
   | { type: "RESET" }
   /**
    * Every placement change, one row or many, in ONE dispatch: a drop of six
@@ -146,6 +197,9 @@ export const emptyGroupingState: State = {
   rows: new Map(),
   placement: new Map(),
   suggested: new Set(),
+  auto: new Set(),
+  touched: new Set(),
+  suggestionsDone: false,
   selected: [],
   anchor: null,
   rangeBase: [],
@@ -179,16 +233,93 @@ function uniq(ids: RowId[]): RowId[] {
   return [...new Set(ids)];
 }
 
+/**
+ * NEO-854 — the groupings detection would suggest now: [child, parent] pairs
+ * over the rows that are inserts at open and ungrouped, by name prefix as ever,
+ * each pair also passing the count rule. A row the operator moved, one the
+ * server refused, one with parallels and one currently holding parallels are
+ * never taken as a child.
+ */
+function suggestionsFor(
+  state: State,
+  check: GroupingCountCheck,
+  declined: ReadonlySet<RowId>,
+): Array<[RowId, RowId]> {
+  const holders = new Set<RowId>();
+  for (const p of state.placement.values()) {
+    if (p.kind === "child") holders.add(p.parentId);
+  }
+  const candidates: Array<{ _id: RowId; value: string }> = [];
+  const excludeAsChild = new Set<RowId>();
+  for (const [id, info] of state.rows) {
+    if (info.originalKind !== "insert") continue;
+    if (state.placement.get(id)?.kind !== "ungrouped") continue;
+    candidates.push({ _id: id, value: info.value });
+    if (
+      info.originalHadParallels ||
+      holders.has(id) ||
+      state.touched.has(id) ||
+      declined.has(id)
+    ) {
+      excludeAsChild.add(id);
+    }
+  }
+  const detection = detectGroupings(candidates, excludeAsChild, (parentId, childId) =>
+    pairEligible(check.counts.get(parentId), check.counts.get(childId), check.mode),
+  );
+  const out: Array<[RowId, RowId]> = [];
+  for (const [parentId, childIds] of detection.suggestions) {
+    for (const childId of childIds) out.push([childId, parentId]);
+  }
+  return out;
+}
+
 export function groupingReducer(state: State, action: Action): State {
   switch (action.type) {
     case "INIT":
       return {
         rows: action.rows,
         placement: action.placement,
-        suggested: action.suggested,
+        suggested: action.suggested ?? new Set(),
+        auto: new Set(action.suggested ?? []),
+        touched: new Set(),
+        suggestionsDone: false,
         ...noSelection,
         hasInitialized: true,
       };
+    case "SUGGEST": {
+      const found = suggestionsFor(state, action.check, action.declined);
+      const placement = new Map(state.placement);
+      const suggested = new Set(state.suggested);
+      const auto = new Set(state.auto);
+      for (const [childId, parentId] of found) {
+        placement.set(childId, { kind: "child", parentId });
+        suggested.add(childId);
+        auto.add(childId);
+      }
+      return { ...state, placement, suggested, auto, suggestionsDone: true };
+    }
+    case "RECHECK": {
+      const { counts, mode } = action.check;
+      let placement: Map<RowId, Placement> | null = null;
+      for (const id of state.auto) {
+        const p = state.placement.get(id);
+        if (p?.kind !== "child") continue;
+        if (pairEligible(counts.get(p.parentId), counts.get(id), mode)) continue;
+        placement ??= new Map(state.placement);
+        placement.set(id, { kind: "ungrouped" });
+      }
+      if (!placement) return state;
+      const suggested = new Set(state.suggested);
+      const auto = new Set(state.auto);
+      for (const [id, p] of placement) {
+        if (p.kind === "ungrouped" && state.placement.get(id)?.kind === "child") {
+          suggested.delete(id);
+          auto.delete(id);
+        }
+      }
+      return { ...state, placement, suggested, auto };
+    }
     case "RESET":
       return emptyState;
     case "MOVE": {
@@ -218,12 +349,17 @@ export function groupingReducer(state: State, action: Action): State {
       }
       const next = new Map(state.placement);
       const suggested = new Set(state.suggested);
+      const auto = new Set(state.auto);
+      const touched = new Set(state.touched);
       for (const id of rowIds) {
         if (!state.rows.has(id)) continue;
         next.set(id, placement);
         suggested.delete(id);
+        // A hand move ends the row's automatic origin, for good.
+        auto.delete(id);
+        touched.add(id);
       }
-      const moved: State = { ...state, placement: next, suggested };
+      const moved: State = { ...state, placement: next, suggested, auto, touched };
       if (action.fromSelection) return { ...moved, ...noSelection };
       // A row the operator ticked earlier may have just been handed a
       // parallel (an unselected row dropped under it): it can no longer move,
@@ -298,11 +434,9 @@ type Tree = FunctionReturnType<
 function buildInitialState(tree: Tree): {
   rows: Map<RowId, RowInfo>;
   placement: Map<RowId, Placement>;
-  suggested: Set<RowId>;
 } {
   const rows = new Map<RowId, RowInfo>();
   const placement = new Map<RowId, Placement>();
-  const suggested = new Set<RowId>();
 
   for (const { insert, parallels } of tree) {
     rows.set(insert._id, {
@@ -325,34 +459,17 @@ function buildInitialState(tree: Tree): {
     }
   }
 
-  // Auto-suggest groupings only among currently-ungrouped inserts. Fixed
-  // parents (had parallels at open) can be parents but can't themselves be
-  // suggested as children.
-  const candidates: Array<{ _id: RowId; value: string }> = [];
-  const excludeAsChild = new Set<RowId>();
-  for (const [id, info] of rows) {
-    if (info.originalKind !== "insert") continue;
-    if (placement.get(id)?.kind !== "ungrouped") continue;
-    candidates.push({ _id: id, value: info.value });
-    if (info.originalHadParallels) excludeAsChild.add(id);
-  }
-  const detection = detectGroupings(candidates, excludeAsChild);
-  for (const [parentId, childIds] of detection.suggestions) {
-    for (const childId of childIds) {
-      placement.set(childId, { kind: "child", parentId });
-      suggested.add(childId);
-    }
-  }
-
-  return { rows, placement, suggested };
+  // Suggestions are made separately (`SUGGEST`): only among currently-ungrouped
+  // inserts, and only once the card counts they depend on have settled.
+  return { rows, placement };
 }
 
-function computeDiff(state: State): {
-  promotions: Array<{ insertId: RowId; targetInsertId: RowId }>;
+function computeDiff(state: State, mode?: GroupingCountMode): {
+  promotions: Array<{ insertId: RowId; targetInsertId: RowId; automatic?: GroupingCountMode }>;
   demotions: Array<{ parallelId: RowId }>;
   reparentings: Array<{ parallelId: RowId; newInsertId: RowId }>;
 } {
-  const promotions: Array<{ insertId: RowId; targetInsertId: RowId }> = [];
+  const promotions: Array<{ insertId: RowId; targetInsertId: RowId; automatic?: GroupingCountMode }> = [];
   const demotions: Array<{ parallelId: RowId }> = [];
   const reparentings: Array<{ parallelId: RowId; newInsertId: RowId }> = [];
   for (const [rowId, current] of state.placement) {
@@ -360,7 +477,13 @@ function computeDiff(state: State): {
     if (!info) continue;
     if (info.originalKind === "insert") {
       if (current.kind === "child") {
-        promotions.push({ insertId: rowId, targetInsertId: current.parentId });
+        promotions.push({
+          insertId: rowId,
+          targetInsertId: current.parentId,
+          // NEO-854 — a suggested grouping the operator never moved is checked
+          // again by the server, under the host's count rule.
+          ...(mode !== undefined && state.auto.has(rowId) ? { automatic: mode } : {}),
+        });
       }
     } else {
       if (current.kind === "ungrouped") {
@@ -839,16 +962,61 @@ type ParallelGroupingModalProps = {
    * no count; without this prop (the Set Builder popup) no row shows one.
    */
   cardCounts?: ReadonlyMap<string, number>;
+  /**
+   * NEO-854 — the counts that decide which groupings are SUGGESTED, from a host
+   * that owns them (the wizard step). Without it, and without `setId`, every
+   * name match is suggested and saved as a hand grouping, as before.
+   */
+  countCheck?: GroupingCountCheck;
+  /**
+   * NEO-854 — the Set Builder popup passes its set and the dialog reads the
+   * counts itself, checking only (the popup still shows none). A suggestion is
+   * dropped only when both counts are known and differ. Ignored when
+   * `countCheck` is given.
+   */
+  setId?: RowId;
 };
 
-export default function ParallelGroupingModal({
+/**
+ * NEO-854 — the popup's counts: read here, for checking only. The wrapper
+ * exists so a host that hands counts in (or none at all) calls no extra hook.
+ */
+function PopupCountCheck(props: ParallelGroupingModalProps & { setId: RowId }) {
+  const tree = useQuery(
+    api.selectorOptions.getInsertTreeByVariantType,
+    props.isOpen ? { variantTypeId: props.variantTypeId } : "skip",
+  );
+  const rows = useMemo(
+    () => (tree ? tree.flatMap(({ insert, parallels }) => [insert, ...parallels]) : []),
+    [tree],
+  );
+  const { counts, settled } = useRowCardCountState(props.setId, rows, props.isOpen && tree !== undefined);
+  const countCheck = useMemo<GroupingCountCheck>(
+    () => ({ mode: "mismatch", counts, settled }),
+    [counts, settled],
+  );
+  return <ParallelGroupingDialog {...props} countCheck={countCheck} />;
+}
+
+export default function ParallelGroupingModal(props: ParallelGroupingModalProps) {
+  if (props.countCheck === undefined && props.setId !== undefined) {
+    return <PopupCountCheck {...props} setId={props.setId} />;
+  }
+  return <ParallelGroupingDialog {...props} />;
+}
+
+function ParallelGroupingDialog({
   isOpen,
   onClose,
   variantTypeId,
   presentation = "modal",
   renderFooter,
   cardCounts,
+  countCheck,
 }: ParallelGroupingModalProps) {
+  const check = countCheck ?? NO_COUNT_CHECK;
+  /** NEO-854 — rows the server refused to group: never suggested again this session. */
+  const declinedRef = useRef<Set<RowId>>(new Set());
   // NEO-681: inline in a wizard step the dialog takes the step's own inset and heading size.
   const embedded = presentation === "embedded";
   const tree = useQuery(
@@ -942,13 +1110,26 @@ export default function ParallelGroupingModal({
     if (state.hasInitialized) return;
     if (!tree) return;
     const init = buildInitialState(tree);
-    dispatch({
-      type: "INIT",
-      rows: init.rows,
-      placement: init.placement,
-      suggested: init.suggested,
-    });
-  }, [isOpen, tree, state.hasInitialized]);
+    dispatch({ type: "INIT", rows: init.rows, placement: init.placement });
+    // Suggestions in the same batch when the counts are in, so the dialog never
+    // paints once without them; otherwise the effect below makes them when the
+    // counts settle, and the operator can work by hand meanwhile.
+    if (check.settled) {
+      dispatch({ type: "SUGGEST", check, declined: declinedRef.current });
+    }
+  }, [isOpen, tree, state.hasInitialized, check]);
+
+  // NEO-854 — once the counts have settled: make the suggestions (once), then
+  // keep every still-automatic placement honest as live counts change. A row the
+  // operator has placed is never moved by either.
+  useEffect(() => {
+    if (!isOpen || !state.hasInitialized || !check.settled) return;
+    if (!state.suggestionsDone) {
+      dispatch({ type: "SUGGEST", check, declined: declinedRef.current });
+    } else {
+      dispatch({ type: "RECHECK", check });
+    }
+  }, [isOpen, state.hasInitialized, state.suggestionsDone, check]);
 
   // Reset reducer when the modal closes so a re-open starts fresh.
   useEffect(() => {
@@ -967,8 +1148,16 @@ export default function ParallelGroupingModal({
       setFilter("");
       setJumpedTo(null);
       setShowSelectedBoxes(false);
+      // NEO-854 — the skipped-grouping message goes with the session.
+      setError(null);
     }
   }
+
+  // NEO-854 — and so do the rows the server refused: a reopen suggests afresh
+  // from the current counts. (An effect, not render: it writes a ref.)
+  useEffect(() => {
+    if (!isOpen) declinedRef.current.clear();
+  }, [isOpen]);
 
   useEffect(
     () => () => {
@@ -1356,7 +1545,8 @@ export default function ParallelGroupingModal({
     }, JUMP_FLASH_MS);
   }, []);
 
-  const diff = useMemo(() => computeDiff(state), [state]);
+  const countMode = countCheck?.mode;
+  const diff = useMemo(() => computeDiff(state, countMode), [state, countMode]);
   const totalChanges =
     diff.promotions.length + diff.demotions.length + diff.reparentings.length;
 
@@ -1377,13 +1567,23 @@ export default function ParallelGroupingModal({
     // The in-flight guard above (ref, aria-disabled Save) spans the whole loop.
     const chunks = chunkGroupingPlan(diff);
     let applied = 0;
+    // NEO-854 — suggested groupings the server left out (card counts no longer qualify).
+    const skipped: RowId[] = [];
     try {
       for (const chunk of chunks) {
-        await apply({ variantTypeId, ...chunk });
+        const result = await apply({ variantTypeId, ...chunk });
         applied += 1;
+        if (result?.skipped) skipped.push(...result.skipped);
       }
       // Reset state so re-open rebuilds from fresh tree.
       dispatch({ type: "RESET" });
+      if (skipped.length > 0) {
+        // Stay open on the live tree, those rows are not suggested again, and
+        // the operator is told what stayed separate.
+        for (const id of skipped) declinedRef.current.add(id);
+        setError(skippedGroupingMessage(skipped.length));
+        return;
+      }
       onClose();
     } catch (err) {
       // NEO-300: the mutation's refusals are ConvexErrors carrying a sentence

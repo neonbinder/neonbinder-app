@@ -258,3 +258,19 @@ describe("chunkGroupingPlan — duplicate rows within a class collapse, last win
     expect(chunks[0].promotions).toEqual([promotion(1)]);
   });
 });
+
+describe("chunkGroupingPlan — the automatic marker (NEO-854)", () => {
+  test("a promotion keeps its marker through the cut, and one without stays without", () => {
+    const plan: GroupingPlan = {
+      promotions: [
+        { insertId: id(1), targetInsertId: id(2), automatic: "strict" },
+        { insertId: id(3), targetInsertId: id(2) },
+        { insertId: id(4), targetInsertId: id(2), automatic: "mismatch" },
+      ],
+      demotions: [],
+      reparentings: [],
+    };
+    const chunks = chunkGroupingPlan(plan, 2);
+    expect(chunks.flatMap((c) => c.promotions)).toEqual(plan.promotions);
+  });
+});

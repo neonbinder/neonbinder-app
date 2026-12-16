@@ -117,7 +117,7 @@ describe("applyParallelGroupings — a promotion writes no flag (NEO-334)", () =
       demotions: [],
     });
 
-    expect(result).toEqual({ success: true, promoted: 1, demoted: 0, reparented: 0 });
+    expect(result).toEqual({ success: true, promoted: 1, demoted: 0, reparented: 0, skipped: [] });
 
     const row = await getRow(t, source);
     expect(row?.level).toBe("parallel");
@@ -161,7 +161,7 @@ describe("applyParallelGroupings — a demotion writes no flag (NEO-334)", () =>
       demotions: [{ parallelId: parallelRow }],
     });
 
-    expect(result).toEqual({ success: true, promoted: 0, demoted: 1, reparented: 0 });
+    expect(result).toEqual({ success: true, promoted: 0, demoted: 1, reparented: 0, skipped: [] });
 
     const row = await getRow(t, parallelRow);
     expect(row?.level).toBe("insert");
@@ -386,7 +386,7 @@ describe("applyParallelGroupings — no row lands beside a parallel holding the 
       promotions: [{ insertId: copy, targetInsertId: chrome }],
       demotions: [{ parallelId: old }],
     });
-    expect(result).toEqual({ success: true, promoted: 1, demoted: 1, reparented: 0 });
+    expect(result).toEqual({ success: true, promoted: 1, demoted: 1, reparented: 0, skipped: [] });
   });
 });
 
@@ -410,7 +410,7 @@ describe("applyParallelGroupings — a row ungrouped in this save can take paral
       promotions: [{ insertId: gold, targetInsertId: autos }],
       demotions: [{ parallelId: autos }],
     });
-    expect(result).toEqual({ success: true, promoted: 1, demoted: 1, reparented: 0 });
+    expect(result).toEqual({ success: true, promoted: 1, demoted: 1, reparented: 0, skipped: [] });
 
     const [autosRow, goldRow, chromeRow, vtRow] = await Promise.all([
       getRow(t, autos),
@@ -439,7 +439,7 @@ describe("applyParallelGroupings — a row ungrouped in this save can take paral
       demotions: [{ parallelId: autos }],
       reparentings: [{ parallelId: gold, newInsertId: autos }],
     });
-    expect(result).toEqual({ success: true, promoted: 0, demoted: 1, reparented: 1 });
+    expect(result).toEqual({ success: true, promoted: 0, demoted: 1, reparented: 1, skipped: [] });
 
     const [autosRow, goldRow, chromeRow] = await Promise.all([
       getRow(t, autos),
@@ -598,7 +598,7 @@ describe("applyParallelGroupings — chains are refused, server-side (NEO-300)",
       promotions: [{ insertId: chrome, targetInsertId: prizm }],
       demotions: [{ parallelId: refractor }],
     });
-    expect(result).toEqual({ success: true, promoted: 1, demoted: 1, reparented: 0 });
+    expect(result).toEqual({ success: true, promoted: 1, demoted: 1, reparented: 0, skipped: [] });
     expect((await getRow(t, chrome))?.parentId).toBe(prizm);
     expect((await getRow(t, refractor))?.parentId).toBe(vt);
   });
@@ -960,7 +960,7 @@ describe("applyParallelGroupings — a same-parent reparenting is a no-op (NEO-4
       reparentings: [{ parallelId: s.moving, newInsertId: s.home }],
     });
 
-    expect(result).toEqual({ success: true, promoted: 0, demoted: 0, reparented: 0 });
+    expect(result).toEqual({ success: true, promoted: 0, demoted: 0, reparented: 0, skipped: [] });
     const after = await Promise.all([s.moving, s.sibling, s.home, s.other].map((id) => getRow(t, id)));
     expect(after).toEqual(before);
   });
@@ -985,7 +985,7 @@ describe("applyParallelGroupings — a same-parent reparenting is a no-op (NEO-4
         reparentings: order.map((k) => entry[k]),
       });
 
-      expect(result).toEqual({ success: true, promoted: 0, demoted: 0, reparented: 1 });
+      expect(result).toEqual({ success: true, promoted: 0, demoted: 0, reparented: 1, skipped: [] });
       expect((await getRow(t, s.moving))?.parentId).toBe(s.other);
       expect((await getRow(t, s.home))?.children).toEqual([s.sibling]);
       expect((await getRow(t, s.other))?.children).toEqual([s.moving]);
@@ -1016,7 +1016,7 @@ describe("applyParallelGroupings — a promotion and a reparenting under one tar
       reparentings: [{ parallelId: moving, newInsertId: target }],
     });
 
-    expect(result).toEqual({ success: true, promoted: 1, demoted: 0, reparented: 1 });
+    expect(result).toEqual({ success: true, promoted: 1, demoted: 0, reparented: 1, skipped: [] });
     // Promotions apply before reparentings, after what was already there.
     expect((await getRow(t, target))?.children).toEqual([existing, promoted, moving]);
     expect((await getRow(t, home))?.children).toEqual([]);
@@ -1063,7 +1063,7 @@ describe("applyParallelGroupings — a demoted target promoted onto and reparent
       reparentings: [{ parallelId: silver, newInsertId: autos }],
     });
 
-    expect(result).toEqual({ success: true, promoted: 1, demoted: 1, reparented: 1 });
+    expect(result).toEqual({ success: true, promoted: 1, demoted: 1, reparented: 1, skipped: [] });
     expect((await getRow(t, autos))?.level).toBe("insert");
     expect((await getRow(t, autos))?.children).toEqual([gold, silver]);
     expect((await getRow(t, gold))?.parentId).toBe(autos);

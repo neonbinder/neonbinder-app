@@ -40,9 +40,16 @@ export type DetectionResult<TId extends string> = {
 //    is a strict prefix of B's followed by a separator. If found, B is a
 //    candidate child of A.
 // 4. Anything with no parent and no children stays in `ungroupedSelfStanding`.
+//
+// NEO-854: `isEligible(parentId, childId)` is asked of every prefix match, in
+// the candidate loop, so a parent the pair may not use (its card count
+// differs) is skipped and NOT claimed: the child can still go under a longer
+// eligible parent, and the skipped one stays free to take children of its
+// own. Absent means every prefix match is eligible, as before.
 export function detectGroupings<TId extends string>(
   inserts: ReadonlyArray<DetectionInput<TId>>,
   excludeAsChild: ReadonlySet<TId> = new Set(),
+  isEligible?: (parentId: TId, childId: TId) => boolean,
 ): DetectionResult<TId> {
   const normalized = inserts.map((it) => ({
     _id: it._id,
@@ -70,6 +77,7 @@ export function detectGroupings<TId extends string>(
       // Don't choose a parent that is itself already a child of someone
       // — keeps the tree at depth 1 (insert → parallels, no chains).
       if (claimedAsChild.has(candidate._id)) continue;
+      if (isEligible && !isEligible(candidate._id, child._id)) continue;
       if (candidate.norm.length > bestLen) {
         bestLen = candidate.norm.length;
         bestParent = candidate._id;
