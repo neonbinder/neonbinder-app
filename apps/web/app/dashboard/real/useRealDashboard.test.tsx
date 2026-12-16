@@ -24,6 +24,7 @@ import type {
   NewSetRaw,
   NewSinceRaw,
   SalesRaw,
+  SalesTotalsRaw,
   SetBoardRaw,
   SyncAlertsRaw,
 } from "./useDashboardServer";
@@ -55,6 +56,7 @@ import {
   JUST_COMPLETED_DAYS,
   justCompletedOf,
   localDay,
+  localDayStart,
   namedNeedsOf,
   newCardsByHome,
   newSetsOf,
@@ -104,6 +106,7 @@ const server = vi.hoisted(() => ({
   couldFitAsked: [] as (readonly string[] | null)[],
   intake: undefined as IntakeRaw | undefined,
   sales: undefined as SalesRaw | undefined,
+  salesTotals: undefined as SalesTotalsRaw | undefined,
   inPerson: undefined as number | undefined,
   pulls: undefined as FreshPullsRaw | undefined,
   pullsAsked: [] as number[],
@@ -131,6 +134,7 @@ vi.mock("./useDashboardServer", () => ({
   },
   useIntakeRaw: () => server.intake,
   useSalesRaw: () => server.sales,
+  useSalesTotalsRaw: () => server.salesTotals,
   usePendingInPersonCount: () => server.inPerson,
   useFreshPullLines: (sinceMs: number) => {
     server.pullsAsked.push(sinceMs);
@@ -209,7 +213,7 @@ const SUMMARY: CollectionSummary = { copies: 3, cards: 2, exact: true, offBuild:
 
 const NOT_A_DEALER: SalesRaw = { dealer: false, orders: [], more: false };
 
-const NO_INTAKE_ANSWER: IntakeRaw = { needsYou: 0, unidentified: 0, runs: [], sortedThisWeek: 0, truncated: false };
+const NO_INTAKE_ANSWER: IntakeRaw = { needsYou: 0, unidentified: 0, runs: [], sortedThisWeek: 0, sortedToday: 0, truncated: false };
 
 const NOTHING_TO_SYNC: SyncAlertsRaw = { pending: [], sets: [], more: false };
 
@@ -241,6 +245,7 @@ beforeEach(() => {
   server.couldFitAsked = [];
   server.intake = NO_INTAKE_ANSWER;
   server.sales = NOT_A_DEALER;
+  server.salesTotals = undefined;
   server.inPerson = 0;
   server.pulls = { lines: [], truncated: false };
   server.pullsAsked = [];
@@ -1246,6 +1251,7 @@ describe("the hopper: intakeOf", () => {
     unidentified: 3,
     runs: [run1],
     sortedThisWeek: 2,
+    sortedToday: 1,
     truncated: false,
     ...over,
   });
@@ -1257,6 +1263,7 @@ describe("the hopper: intakeOf", () => {
       needsYou: 2,
       unidentified: 3,
       sortedThisWeek: 2,
+      sortedToday: 1,
       uploads: [
         {
           id: "run-1",
@@ -1281,12 +1288,13 @@ describe("the hopper: intakeOf", () => {
   });
 
   it("nothing open but runs sorted: the stats alone; nothing at all, or not read yet: empty, so the hopper stays hidden", () => {
-    const empty = { total: 0, needsYou: 0, unidentified: 0, uploads: [], sortedThisWeek: 0 };
+    const empty = { total: 0, needsYou: 0, unidentified: 0, uploads: [], sortedThisWeek: 0, sortedToday: 0 };
     expect(intakeOf(undefined, cardsAB(), NOW)).toEqual(empty);
     expect(intakeOf(raw({ needsYou: 0, unidentified: 0, runs: [], sortedThisWeek: 0 }), cardsAB(), NOW)).toEqual(empty);
     expect(intakeOf(raw({ needsYou: 0, unidentified: 0, runs: [], sortedThisWeek: 1 }), cardsAB(), NOW)).toEqual({
       ...empty,
       sortedThisWeek: 1,
+      sortedToday: 1,
     });
   });
 
@@ -1397,6 +1405,7 @@ describe("useRealDashboard: sales to ship, the hopper and what could fit", () =>
         },
       ],
       sortedThisWeek: 1,
+      sortedToday: 0,
       truncated: false,
     };
     const { result } = renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
@@ -1423,6 +1432,7 @@ describe("useRealDashboard: sales to ship, the hopper and what could fit", () =>
       unidentified: 0,
       runs: [],
       sortedThisWeek: 0,
+      sortedToday: 0,
       truncated: false,
     };
     server.couldFit = new Map();
@@ -1831,12 +1841,25 @@ describe("useRealDashboard: card hydration is held per section", () => {
         },
       ],
       sortedThisWeek: 0,
+      sortedToday: 0,
       truncated: false,
     };
   }
 
   it("with every card read answered, nothing is loading", () => {
     ready();
+    expect(loadingOf(drawHook().result.current)).toEqual([]);
+  });
+
+  it("NEO-853: the sales totals are their own read: unanswered, nothing loads and the page is not held back; answered, they ride on the data", () => {
+    ready();
+    server.salesTotals = undefined;
+    const waiting = drawHook().result.current;
+    expect(loadingOf(waiting)).toEqual([]);
+    expect(waiting.salesTotals).toBeUndefined();
+    const answer = { today: { cents: 4250, orders: 3, more: false }, week: { cents: 31000, orders: 11, more: false } };
+    server.salesTotals = answer;
+    expect(drawHook().result.current.salesTotals).toEqual(answer);
     expect(loadingOf(drawHook().result.current)).toEqual([]);
   });
 
@@ -1875,5 +1898,18 @@ describe("useRealDashboard: card hydration is held per section", () => {
     ready();
     store.cardsHeld = holding(card);
     expect(loadingOf(drawHook().result.current)).toEqual([...sections].sort());
+  });
+});
+
+describe("NEO-853: localDayStart", () => {
+  it("is the first instant of the device's own calendar day, so 'today' is the viewer's, not UTC's", () => {
+    const at = new Date(2026, 10, 9, 15, 42, 7, 123).getTime();
+    expect(localDayStart(at)).toBe(new Date(2026, 10, 9, 0, 0, 0, 0).getTime());
+    expect(localDay(localDayStart(at))).toBe(localDay(at));
+    // A moment one millisecond before midnight belongs to the day before it.
+    expect(localDayStart(localDayStart(at) - 1)).toBe(new Date(2026, 10, 8).getTime());
+    // Never in the future, and never more than a day and an hour before the instant.
+    expect(localDayStart(at)).toBeLessThanOrEqual(at);
+    expect(at - localDayStart(at)).toBeLessThan(25 * 3_600_000);
   });
 });

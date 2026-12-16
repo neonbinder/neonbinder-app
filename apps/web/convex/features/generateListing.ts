@@ -54,8 +54,11 @@
  *    fit, skipping any that do not. A team that lost part of its name comes
  *    back as that short form first, whole only if that fits too (NEO-606). A
  *    REPEAT (steps 4-6) comes back only when no real token (steps 12-13,
- *    steps 15+) is still out. The number may come back without its "#" when that
- *    is the only way it fits.
+ *    steps 15+) is still out. (NEO-852: a team whose row carries a list of
+ *    title short names comes back as the first of [its whole name, then the
+ *    list in the operator's own order] that fits, so the operator's order
+ *    decides, never the length.) The number may come back without its "#"
+ *    when that is the only way it fits.
  * 5. The result is over 80, or leaves something out ("Left out to fit":
  *    `leftOutOfTitle` is not empty, NEO-637): when the set has box text ("Set name in
  *    titles", `setShortName`), build again from it and rerun the list; that
@@ -99,8 +102,22 @@ import { foldWord, parallelAfterInsert, parallelOpensWithInsert } from "../listi
  * carries it. NEO-711 — `college`: the team's league is a college league
  * (`leagues.level === "college"`, read by the caller). At step 13 a college
  * team keeps its location (the school) and drops its name (the mascot).
+ *
+ * NEO-852 — `titleShortNames`: the names the operator chose for the team in
+ * titles, in the operator's order ("Rakuten Eagles", "Eagles"). A non-empty
+ * list REPLACES the automatic short form at step 13: the full name is always
+ * tried first and each listed name after it, in the order given, the first
+ * that fits kept (the title never reorders them by length). A team with a list
+ * and no Location carries `location: ""`; that split gives the title nothing
+ * but the list (`teamTitleShortNames`). An absent or empty list changes
+ * nothing.
  */
-export type ListingTeamSplit = { location: string; name: string; college?: boolean };
+export type ListingTeamSplit = {
+  location: string;
+  name: string;
+  college?: boolean;
+  titleShortNames?: string[];
+};
 
 /**
  * NEO-609 — one level of the card's set chain, as its variant-type rows name
@@ -573,6 +590,30 @@ function teamShortForms(splits: ReadonlyArray<ListingTeamSplit> | undefined): Ma
   return teamSplitWords(splits, (split) => (split.college ? split.location : split.name));
 }
 
+/**
+ * NEO-852 — each team's whole name -> the short names its row lists for
+ * titles, in the operator's order (trimmed, blanks dropped). Same key as
+ * `teamNicknames`, but a blank Location is allowed: a team with no Location
+ * and a list is found by its name alone. A team with no list has no entry.
+ */
+function teamTitleShortNames(
+  splits: ReadonlyArray<ListingTeamSplit> | undefined,
+): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const split of splits ?? []) {
+    const names = (split.titleShortNames ?? []).map((n) => n.trim()).filter(Boolean);
+    const name = split.name.trim();
+    if (names.length === 0 || !name) continue;
+    out.set(teamFullName({ name, location: split.location }), names);
+  }
+  return out;
+}
+
+/** NEO-852 — the shortest of the names; a tie goes to the earliest. */
+function shortestName(names: ReadonlyArray<string>): string {
+  return names.reduce((best, name) => (name.length < best.length ? name : best));
+}
+
 function teamSplitWords(
   splits: ReadonlyArray<ListingTeamSplit> | undefined,
   pick: (split: { location: string; name: string; college?: boolean }) => string,
@@ -691,23 +732,40 @@ export function preNeo773Inputs(inputs: ListingCardInputs): ListingCardInputs {
 }
 
 /**
+ * NEO-852 (existing text is never rewritten) — `inputs` as the card's title
+ * was built before a team could list its title short names: every split's
+ * `titleShortNames` is left out. No flag: their absence IS the old build.
+ * Returns `inputs` itself when no team carries a list.
+ */
+export function preNeo852Inputs(inputs: ListingCardInputs): ListingCardInputs {
+  if (!inputs.teamSplits?.some((split) => split.titleShortNames !== undefined)) return inputs;
+  return {
+    ...inputs,
+    teamSplits: inputs.teamSplits.map(({ titleShortNames: _titleShortNames, ...split }) => split),
+  };
+}
+
+/**
  * Every earlier build of the card's text, to recognise a stored title or
  * description as the builder's own: before NEO-693, before NEO-742, before
  * NEO-743, and their combinations. (Before NEO-743 on top of before NEO-693
  * reads the same as before NEO-693 alone: that build carries no other chips.)
  * NEO-773: every one of them also predates the feature lines and the Notes
  * block, so each is built without them, and so is the first form: today's
- * facts as they were described before NEO-773. Today's build is the caller's
- * own `inputs`.
+ * facts as they were described before NEO-773. NEO-852: and every one of them
+ * predates the teams' title short names, so each is derived from `inputs`
+ * without them (`preNeo852Inputs`), the first form included. Today's build is
+ * the caller's own `inputs`.
  */
 export function earlierBuildInputs(inputs: ListingCardInputs): ListingCardInputs[] {
-  const preNeo693 = preNeo693Inputs(inputs);
-  const preNeo743 = preNeo743Inputs(inputs);
+  const earlier = preNeo852Inputs(inputs);
+  const preNeo693 = preNeo693Inputs(earlier);
+  const preNeo743 = preNeo743Inputs(earlier);
   return [
-    preNeo773Inputs(inputs),
+    preNeo773Inputs(earlier),
     ...[
       preNeo693,
-      preNeo742Inputs(inputs),
+      preNeo742Inputs(earlier),
       preNeo742Inputs(preNeo693),
       preNeo743,
       preNeo742Inputs(preNeo743),
@@ -845,7 +903,7 @@ type DescriptionParts = {
  * (NEO-189 copies `cardVariation` into `features.parallelName`) is not a
  * level: the variation states itself in the tail.
  */
-function effectiveLevels(inputs: ListingCardInputs): ListingTitleLevel[] {
+export function effectiveLevels(inputs: ListingCardInputs): ListingTitleLevel[] {
   const levels: ListingTitleLevel[] = [];
   // NEO-693 (Jason, 2026-11-29: "If it is a Variation then we should never
   // include the word Base"): a variation card is never built with the Base
@@ -1090,8 +1148,16 @@ type TailToken = {
    * NEO-606 — what the title says of a team whose row is split once step 13
    * has cut part of it (`shrunk`): its nickname, or (NEO-711) a college
    * team's location, the school.
+   * NEO-852 — with a list of title short names it is the one the title says now.
    */
   short?: string;
+  /**
+   * NEO-852 — the team row's listed short names that are shorter than the
+   * whole name, in the operator's order. Step 13 cuts to the shortest of them;
+   * the refill tries the whole name, then each in order. Replaces the automatic
+   * short form.
+   */
+  shortNames?: string[];
   shrunk?: boolean;
   /** NEO-693 — a variation token's name and where it is on its way down. */
   variationName?: string;
@@ -1739,6 +1805,7 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
   if (inputs.isCaseHit) pushChip("caseHit", "Case Hit");
   const nicknames = teamNicknames(inputs.teamSplits);
   const shortForms = teamShortForms(inputs.teamSplits);
+  const shortNameLists = teamTitleShortNames(inputs.teamSplits);
   for (const team of inputs.teamNames ?? []) {
     const trimmed = team.trim();
     if (!trimmed) continue;
@@ -1749,6 +1816,18 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
     pushUnlessSaid("team", trimmed);
     // NEO-606 — a split team can give up part of its name before it goes:
     // its location, or (NEO-711) a college team's mascot.
+    // NEO-852 — a team with a list of title short names gives up its name to
+    // those, in the operator's order, instead of its automatic short form.
+    const listed = shortNameLists.get(trimmed);
+    if (listed) {
+      const shorter = listed.filter((name) => name.length < trimmed.length);
+      if (shorter.length > 0) {
+        const token = state.tail[state.tail.length - 1];
+        token.shortNames = shorter;
+        token.short = shortestName(shorter);
+      }
+      continue;
+    }
     const short = shortForms.get(trimmed);
     if (short) state.tail[state.tail.length - 1].short = short;
   }
@@ -1865,6 +1944,14 @@ function isRealRow(row: number): boolean {
   return row >= ROW.unnumberedPrintRun && row !== ROW.suffix;
 }
 
+/**
+ * What a restore reports: `false` does not apply now (the cut stays out);
+ * "partial" fits but gives back only part of the cut (NEO-852: a team said by
+ * one of its listed short names), so the cut stays out and the repeats
+ * (steps 4-6) are not put back early.
+ */
+type Restore = () => void | false | "partial";
+
 /** One cut, and how to undo it. `restores` are tried in order on refill. */
 type Cut = {
   row: number;
@@ -1890,7 +1977,7 @@ type Cut = {
   onlyIfFits?: true;
   cut: () => void;
   /** A restore that returns `false` does not apply now: the cut stays out. */
-  restores: Array<() => void | false>;
+  restores: Restore[];
 };
 
 /**
@@ -1921,6 +2008,12 @@ type Cut = {
  *      Location / Name split: a college team drops its mascot ("Michigan
  *      Wolverines" -> "Michigan"), every other team its location ("New York
  *      Yankees" -> "Yankees", NEO-606). A team with no split has none.
+ *      NEO-852: a team whose row lists title short names gives up its name to
+ *      the SHORTEST of them that is shorter than the whole name (a tie: the
+ *      earliest), in place of the automatic form, and the refill tries the
+ *      whole name, then each listed name in the operator's own order, keeping
+ *      the first that fits. A team with a list and no Location is cut here
+ *      too. None fits: the team goes whole at step 19, as ever.
  *   14 every generational suffix word (Jr, Sr, II, III, IV, as
  *      `isGenerationalSuffix` in lib/players/name-fragment reads them) in the
  *      players' and cameos' names, in one cut (NEO-711, Jason 2026-12-01;
@@ -1962,7 +2055,7 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
   const add = (
     row: number,
     cut: () => void,
-    restores: Array<() => void>,
+    restores: Restore[],
     repeat = false,
     within = 0,
   ) => {
@@ -2086,6 +2179,28 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
   // Meaningful (`real`) like the team it belongs to.
   for (const t of [...tokens("team")].reverse()) {
     if (t.short === undefined) continue;
+    const listed = t.shortNames;
+    if (listed) {
+      // NEO-852 — the cut sets the shortest listed name; the refill offers the
+      // whole name, then each listed name in the operator's order. A listed
+      // name that fits is only part of the team back, so the cut stays out.
+      const shortest = shortestName(listed);
+      add(
+        ROW.teamPart,
+        () => { t.short = shortest; t.shrunk = true; },
+        [
+          () => { t.shrunk = false; },
+          ...listed.map((name): Restore => () => {
+            t.short = name;
+            t.shrunk = true;
+            return "partial";
+          }),
+        ],
+        false,
+        teamPlace(state, t),
+      );
+      continue;
+    }
     add(
       ROW.teamPart,
       () => { t.shrunk = true; },
@@ -2180,11 +2295,19 @@ function latentCuts(state: TitleState): Cut[] {
       cut: () => { token.in = false; },
       // NEO-606 — a split team that does not fit whole is offered back as its
       // nickname, as it would have been had the cuts reached it.
+      // NEO-852 — a team with listed short names is offered back as each of
+      // them in turn, in the operator's order, after the whole name.
       restores:
         token.kind === "team" && token.short !== undefined
           ? [
               () => { token.shrunk = false; token.in = true; },
-              () => { token.shrunk = true; token.in = true; },
+              ...(token.shortNames
+                ? token.shortNames.map((name): Restore => () => {
+                    token.short = name;
+                    token.shrunk = true;
+                    token.in = true;
+                  })
+                : [() => { token.shrunk = true; token.in = true; }]),
             ]
           : [() => { token.in = true; }],
     });
@@ -2290,7 +2413,8 @@ function cutToFit(
     if (!stillOut(cut)) continue;
     if (cut.repeat && refill.some((d) => d.real && stillOut(d))) continue;
     for (const restore of cut.restores) {
-      if (restore() === false) continue;
+      const restored = restore();
+      if (restored === false) continue;
       if (!fitsNow()) {
         // NEO-713: the trims in force (if any) were the fewest for the title
         // WITHOUT this piece, so they leave no slack for it. Choose again for the
@@ -2300,7 +2424,8 @@ function cutToFit(
         state.trims = chooseForNow() ?? inForce;
       }
       if (fitsNow()) {
-        cut.out = false;
+        // NEO-852: a listed short name is only part of the team back.
+        cut.out = restored === "partial";
         break;
       }
       cut.cut();
@@ -2500,14 +2625,19 @@ export function leftOutOfTitle(
   const teams = (inputs.teamNames ?? []).map((t) => t.trim()).filter(Boolean);
   const nicknames = teamNicknames(inputs.teamSplits);
   const shortForms = teamShortForms(inputs.teamSplits);
+  const shortNameLists = teamTitleShortNames(inputs.teamSplits);
   const namesTeam = (said: string, team: string, nickname: string | undefined) =>
     titleNamesTeam(said, team, inputs.sport, nickname) ||
     titleNamesTeam(foldTrims(said), foldTrims(team), inputs.sport, nickname && foldTrims(nickname));
   for (const team of [...teams].reverse()) {
     const nickname = nicknames.get(team);
     const short = shortForms.get(team);
+    // NEO-852 — a team the title shows by any of the names its row lists is
+    // named.
     const named =
-      namesTeam(text, team, nickname) || (short !== nickname && namesTeam(text, team, short));
+      namesTeam(text, team, nickname) ||
+      (short !== nickname && namesTeam(text, team, short)) ||
+      (shortNameLists.get(team) ?? []).some((listed) => namesTeam(text, team, listed));
     if (!named) add(team);
   }
 

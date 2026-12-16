@@ -16,8 +16,9 @@ import Shelf from "./Shelf";
 import { Pending, PendingLine, PendingSpines } from "./Skeleton";
 import CrewDesk from "./CrewDesk";
 import { useCrew } from "./crew";
-import MlbReviewTiles from "./MlbReviewTiles";
-import SetsToBuildTile from "./SetsToBuildTile";
+import AdminTiles from "./AdminTiles";
+import ShippingBand from "./ShippingBand";
+import { statWidgets } from "./stats";
 import { useMlbReviewCounts } from "./mlbReview";
 import { useSetsToBuildCount } from "./setsToBuild";
 import UsageCounts from "./UsageCounts";
@@ -39,12 +40,11 @@ import "./combined.css";
  *      Under it, what is open with the crew (`CrewDesk`, NEO-536): the
  *      collector's open requests and reports, and for an admin every
  *      collector's. The signed-in page only (the demo has no crew).
- *      Then, for an admin, what the MLB sync left to review (`MlbReviewTiles`,
- *      NEO-677): a Players and a Teams tile, each with its count, opening
- *      that admin screen in review. A tile with nothing to review is not
- *      drawn; the signed-in page only. Beside them, an admin's "N sets to
- *      build" tile (`SetsToBuildTile`, NEO-780), opening /admin; not drawn
- *      at none.
+ *      Then, for an admin, their to-do as tiles in one section (`AdminTiles`,
+ *      NEO-677, NEO-780, NEO-853): Players and Teams with what the MLB sync
+ *      left to review, then the sets still to build, each opening its admin
+ *      screen. Only the tiles that exist draw, left to right, wrapping only
+ *      when they do not fit; none, none drawn. The signed-in page only.
  *   2. The top band: a lead section with a side column beside it.
  *      - Side: In the Hopper (any scans in intake, or a run sorted this
  *        week), then Needs a Look (a problem order, or a box with cards
@@ -54,6 +54,13 @@ import "./combined.css";
  *        boards, leads (Out the Door's "all shipped" line follows it).
  *        Out the Door shows only for an account that sells; the boards only
  *        when a set is being built.
+ *      NEO-853: with an order waiting to ship (and only then) the side column
+ *      is the actions first (the hopper's runs to finish, Needs a Look), then
+ *      stat widgets (`ShippingBand`): sales today, sales this week, runs
+ *      sorted this week, runs sorted today, each drawn only when its number is
+ *      above zero and only the ones that fit in Out the Door's height. The
+ *      hopper then leaves the week's score to its widget. Everything else
+ *      about the band, and the whole of it with no order to ship, is as it was.
  *      Right below the band and the section that follows it (Out the Door or
  *      the boards), an admin's usage counts (`UsageCounts`,
  *      NEO-787): users and cards in collections and inventory, the nightly
@@ -235,17 +242,18 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
       <Boards items={boards} wanted={wanted} justCompleted={data.justCompleted} onOpenBinder={openBinder} />
     ) : null;
   const ship = !waiting("sales") && data.sales ? <OutTheDoor sales={data.sales} /> : null;
+  // The one ordering rule: an order waiting to ship leads; else the boards do. Until it can be decided
+  // (the sales, and the boards when no order waits, have answered) one lead skeleton holds the place.
+  const ordersToShip = !waiting("sales") && (data.sales?.unshipped.length ?? 0) > 0;
+  // NEO-853: with an order to ship, the week's score is a stat widget beside Out the Door, not repeated in the hopper.
   const hopper = waiting("hopper") ? (
     <Pending className="h-28" />
-  ) : hopperShows(data.intake) ? (
-    <Hopper intake={data.intake} wanted={wanted} />
+  ) : hopperShows(data.intake, !ordersToShip) ? (
+    <Hopper intake={data.intake} wanted={wanted} week={!ordersToShip} />
   ) : null;
   const look = waiting("look") ? <Pending className="h-20" /> : needsALook(data) ? <NeedsALook data={data} /> : null;
   const closest = boards[0] ? { label: boards[0].label, need: boards[0].need } : null;
 
-  // The one ordering rule: an order waiting to ship leads; else the boards do. Until it can be decided
-  // (the sales, and the boards when no order waits, have answered) one lead skeleton holds the place.
-  const ordersToShip = !waiting("sales") && (data.sales?.unshipped.length ?? 0) > 0;
   const leadKnown = !waiting("sales") && (ordersToShip || !waiting("boards"));
   const shipLeads = ordersToShip || !scoreboard;
   const lead = !leadKnown ? <Pending className="h-64" /> : shipLeads ? ship : scoreboard;
@@ -257,6 +265,7 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
         {look}
       </div>
     ) : null;
+  const stats = ordersToShip ? statWidgets(data.salesTotals, waiting("hopper") ? null : data.intake) : [];
   const sync = waiting("sync") ? <Pending className="h-14 max-w-2xl" /> : data.syncStatus ? <SyncStatus status={data.syncStatus} /> : null;
   // The catalog's news shows for everyone; with nothing else up top, it leads, once everything up top has answered.
   const news = waiting("news") ? <Pending className="h-44" /> : <NewOnNeonBinder sets={data.newSets} />;
@@ -297,17 +306,19 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
       {sync}
       {/* What is open with the crew (NEO-536): the signed-in page's only; it never decides what leads. */}
       <CrewDesk />
-      {/* An admin's MLB sync review counts (NEO-677): the signed-in page's only. */}
-      <MlbReviewTiles />
-      {/* An admin's count of sets still to build (NEO-780): the signed-in page's only. */}
-      <SetsToBuildTile />
+      {/* An admin's to-do tiles (NEO-677, NEO-780, NEO-853): MLB sync review counts and sets to build, the signed-in page's only. */}
+      <AdminTiles />
       {newsLeads && news}
 
-      {(lead || side) && (
-        <div className={lead ? `grid gap-8 lg:items-start ${band}` : "max-w-2xl"}>
-          {lead}
-          {side}
-        </div>
+      {ordersToShip ? (
+        <ShippingBand lead={lead} actions={hopper || look ? <>{hopper}{look}</> : null} stats={stats} />
+      ) : (
+        (lead || side) && (
+          <div className={lead ? `grid gap-8 lg:items-start ${band}` : "max-w-2xl"}>
+            {lead}
+            {side}
+          </div>
+        )
       )}
       {after}
       {/* An admin's usage counts (NEO-787), right below anything that needs action: the signed-in page's only. */}

@@ -19,6 +19,10 @@ import { PanelLink } from "./panelLink";
  *   6 runs sorted                            only when the week has one
  *     this week
  *
+ * NEO-853: with an order waiting to ship, the week's score is not repeated
+ * here (`week` false): it is a stat widget beside Out the Door (`ShippingBand`),
+ * and the hopper keeps only the runs to finish.
+ *
  * Each block's button opens the run on the Add cards tab that finishes it:
  * Collection for a run into a binder, Inventory for one into a box (Jason,
  * 2026-11-10). A sorted run is only a count here, never a row.
@@ -31,9 +35,13 @@ const SIDE_SCREEN: Record<IntakeUpload["side"], string> = { collection: "Collect
 const FAN_TILT = [["rotate-0"], ["-rotate-6", "rotate-6"], ["-rotate-6", "rotate-0", "rotate-6"]] as const;
 const FAN_MAX = FAN_TILT.length;
 
-/** Whether the hopper has anything to show: a scan to finish, or a run sorted this week. */
-export function hopperShows(intake: IntakeInProgress): boolean {
-  return intake.total > 0 || intake.sortedThisWeek > 0;
+/**
+ * Whether the hopper has anything to show: a scan to finish, or a run sorted
+ * this week. With `week` false (NEO-853: an order waits to ship, and the stat
+ * widgets own the week's score) only a scan to finish counts.
+ */
+export function hopperShows(intake: IntakeInProgress, week = true): boolean {
+  return intake.total > 0 || (week && intake.sortedThisWeek > 0);
 }
 
 /** "5 need your yes", "1 to identify": the parts left, a zero part left out. With `noun`, the first number takes it: "7 scans need your yes". */
@@ -48,6 +56,11 @@ export function intakeCountParts(n: Pick<IntakeInProgress, "needsYou" | "unident
 /** "run sorted this week", "runs sorted this week": the words beside the week's number. */
 export function sortedLabel(sortedThisWeek: number): string {
   return `${sortedThisWeek === 1 ? "run" : "runs"} sorted this week`;
+}
+
+/** "run sorted today", "runs sorted today": the words beside today's number (NEO-853). */
+export function sortedTodayLabel(sortedToday: number): string {
+  return `${sortedToday === 1 ? "run" : "runs"} sorted today`;
 }
 
 /**
@@ -94,8 +107,17 @@ export function runTells(uploads: readonly IntakeUpload[]): Map<string, string |
   return tells;
 }
 
-export default function Hopper({ intake, wanted }: { intake: IntakeInProgress; wanted: Set<string> }) {
-  if (!hopperShows(intake)) return null;
+export default function Hopper({
+  intake,
+  wanted,
+  week = true,
+}: {
+  intake: IntakeInProgress;
+  wanted: Set<string>;
+  /** False while an order waits to ship (NEO-853): the week's score is a stat widget then, not repeated here. */
+  week?: boolean;
+}) {
+  if (!hopperShows(intake, week)) return null;
   const tells = runTells(intake.uploads);
 
   return (
@@ -125,7 +147,7 @@ export default function Hopper({ intake, wanted }: { intake: IntakeInProgress; w
           text, never flex: flex items are blockified and a reader can stop between "6" and "runs
           sorted this week". The words' inline-block would add a box for a reader too, so it is
           role="presentation" and the paragraph stays one phrase. */}
-      {intake.sortedThisWeek > 0 && (
+      {week && intake.sortedThisWeek > 0 && (
         <p
           className={`text-neon-blue-text ${
             intake.uploads.length > 0 ? "border-t border-rule pt-3" : intake.total > 0 ? "mt-3" : ""

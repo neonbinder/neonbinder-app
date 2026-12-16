@@ -8,7 +8,6 @@ import StickerCaptionField, {
   CAPTION_BLUE_NOTE,
   CAPTION_CLEARED,
   CAPTION_EDIT_HINT,
-  CAPTION_FALLBACK_NOTE,
   CAPTION_PINK_NOTE,
   CAPTION_SAVED,
   CAPTION_TOO_LONG_NOT_SAVED,
@@ -94,10 +93,10 @@ describe("Sticker caption on the card panel", () => {
     expect(field().getAttribute("aria-invalid")).toBe("true");
   });
 
-  it("says the insert or parallel didn't fit for a card's caption of 15 or fewer that the server grades blue (Rule 3)", () => {
+  it("says the full caption didn't fit for a card's caption of 15 or fewer that the server grades blue", () => {
     view = { caption: "#38 Griffey", override: false, level: "check" };
     show();
-    expect(screen.getByText(CAPTION_FALLBACK_NOTE)).toBeTruthy();
+    expect(screen.getByText("The full caption didn't fit, so this uses the number and name.")).toBeTruthy();
     expect(screen.queryByText(CAPTION_BLUE_NOTE)).toBeNull();
   });
 

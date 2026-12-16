@@ -10,7 +10,8 @@
  *   or subscription back): the completions, each set
  *   board's base checklist, each smart binder's checklist count and the
  *   cards that could fit it, what is still in intake, the sales (the
- *   sales section's gate and the orders to ship) and New on NeonBinder. Each
+ *   sales section's gate and the orders to ship), what sold today and this
+ *   week (NEO-853, its own read) and New on NeonBinder. Each
  *   walks a checklist, a binder's fits, a run's match rows, the order
  *   history or the catalog's newest cards, so none is ever subscribed. They refresh
  *   when the dashboard is opened again, or when the sets or binders asked
@@ -41,6 +42,7 @@ export type FreshPullsRaw = FunctionReturnType<typeof api.dashboard.freshPulls>;
 export type CouldFitRaw = NonNullable<FunctionReturnType<typeof api.dashboard.couldFit>>;
 export type IntakeRaw = FunctionReturnType<typeof api.dashboard.intake>;
 export type SalesRaw = FunctionReturnType<typeof api.dashboard.sales>;
+export type SalesTotalsRaw = FunctionReturnType<typeof api.dashboard.salesTotals>;
 export type NewSetRaw = FunctionReturnType<typeof api.dashboard.newSets>[number];
 export type NewListingsRaw = FunctionReturnType<typeof api.dashboard.newListings>;
 export type SyncAlertsRaw = FunctionReturnType<typeof api.dashboard.syncAlerts>;
@@ -202,12 +204,16 @@ const NO_INTAKE_RAW: IntakeRaw = {
   unidentified: 0,
   runs: [],
   sortedThisWeek: 0,
+  sortedToday: 0,
   truncated: false,
 };
 
-/** What is still in intake, read once on mount. */
-export function useIntakeRaw(): IntakeRaw | undefined {
-  return useReadOnce("intake", (query) => query(api.dashboard.intake, {}), NO_INTAKE_RAW);
+/**
+ * What is still in intake, read once on mount. `dayStartMs` is the viewer's
+ * own midnight (NEO-853), for the runs sorted today; the server checks it.
+ */
+export function useIntakeRaw(dayStartMs: number): IntakeRaw | undefined {
+  return useReadOnce("intake", (query) => query(api.dashboard.intake, { dayStartMs }), NO_INTAKE_RAW);
 }
 
 /** NEO-831: how many in-person sales wait for the seller (capped by the server at 21); `undefined` while loading. */
@@ -220,4 +226,19 @@ const NO_SALES_RAW: SalesRaw = { dealer: false, orders: [], more: false };
 /** The sales gate and the orders still to ship, read once on mount. A failed read shows no sales section. */
 export function useSalesRaw(): SalesRaw | undefined {
   return useReadOnce("sales", (query) => query(api.dashboard.sales, {}), NO_SALES_RAW);
+}
+
+const NO_SALES_TOTALS_RAW: SalesTotalsRaw = {
+  today: { cents: 0, orders: 0, more: false },
+  week: { cents: 0, orders: 0, more: false },
+};
+
+/**
+ * NEO-853 — what sold today (from `dayStartMs`, the viewer's own midnight)
+ * and in the last 7 days, read once on mount, apart from the sales read so a
+ * slow or failed one holds back nothing: a failed read answers zeros, so no
+ * sales widget draws.
+ */
+export function useSalesTotalsRaw(dayStartMs: number): SalesTotalsRaw | undefined {
+  return useReadOnce("sales-totals", (query) => query(api.dashboard.salesTotals, { dayStartMs }), NO_SALES_TOTALS_RAW);
 }

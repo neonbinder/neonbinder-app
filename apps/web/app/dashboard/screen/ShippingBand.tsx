@@ -1,0 +1,139 @@
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useMediaQuery } from "@/src/hooks/useMediaQuery";
+import { RAIL_PANEL } from "./bits";
+import { statsFit, type StatWidget } from "./stats";
+
+/**
+ * NEO-853 — the top band while an order waits to ship: Out the Door leads, and
+ * a side column sits beside it. The column is the actions first (the hopper's
+ * runs to finish, Needs a Look), which always draw, then the stat widgets
+ * (`./stats`), which are only nice to see.
+ *
+ * Beside Out the Door (`lg` and up) a widget draws only if it fits in the
+ * height Out the Door leaves it: the longest run of whole widgets, from the
+ * first, under the actions and within the lead's own height. The fit is
+ * MEASURED, not guessed from the order count, because Out the Door grows and
+ * shrinks (an order's "Show all N cards") and the width wraps text:
+ *
+ *   - a probe, a copy of every candidate laid out like the real list, sits in
+ *     the column out of flow (`h-0 overflow-hidden`, `inert`, hidden from a
+ *     reader, its words painted from `data-text` so they are not text a
+ *     search for the words finds twice). It gives each widget's bottom edge;
+ *   - a ResizeObserver on the lead, the actions, the column and the probe
+ *     re-measures when any changes, and `useLayoutEffect` measures before
+ *     the first paint, so nothing is drawn and then taken away;
+ *   - what is measured is the lead's own height (a grid cell with
+ *     `lg:items-start`, so the column never feeds back into it) and the
+ *     column's: nothing a widget does changes either, so there is no loop.
+ *
+ * A widget that does not fit is not rendered at all: not in the accessibility
+ * tree and not in the tab order. Below `lg` nothing sits beside Out the Door,
+ * so every widget draws, two across, under the actions, unmeasured.
+ */
+
+/** The column's own gap between the actions and the widgets (`gap-8`), in px. */
+const COLUMN_GAP_PX = 32;
+
+const TONE = { green: "text-neon-green-text", blue: "text-neon-blue-text" } as const;
+
+/** A widget's number and words. In the probe the words are painted from `data-text`: same wrapping, no text node. */
+function Words({ text, probe, className }: { text: string; probe: boolean; className: string }) {
+  return probe ? (
+    <span aria-hidden="true" data-text={text} className={`${className} after:content-[attr(data-text)]`} />
+  ) : (
+    <span className={className}>{text}</span>
+  );
+}
+
+function Stat({ stat, probe = false }: { stat: StatWidget; probe?: boolean }) {
+  return (
+    <li className={`${RAIL_PANEL} min-w-0`}>
+      {/* One phrase for a reader: the number, then its words. The number is lit as the hopper's score is. */}
+      <p className={TONE[stat.tone]}>
+        <Words
+          text={stat.value}
+          probe={probe}
+          className="cb-numeral cb-glow block text-3xl tabular-nums [overflow-wrap:anywhere] sm:text-4xl lg:text-5xl"
+        />{" "}
+        <Words text={stat.words} probe={probe} className="mt-1 block text-sm font-semibold text-ink [overflow-wrap:anywhere]" />
+      </p>
+    </li>
+  );
+}
+
+export default function ShippingBand({
+  lead,
+  actions,
+  stats,
+}: {
+  lead: ReactNode;
+  /** The hopper and Needs a Look, or null when neither draws. */
+  actions: ReactNode | null;
+  /** The widgets on offer, in order, zero ones already left out. */
+  stats: readonly StatWidget[];
+}) {
+  const wide = useMediaQuery("(min-width: 1024px)");
+  const sideRef = useRef<HTMLDivElement>(null);
+  const leadRef = useRef<HTMLDivElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const probeRef = useRef<HTMLUListElement>(null);
+  const [fit, setFit] = useState(0);
+
+  const hasActions = actions !== null;
+  const keys = stats.map((s) => s.key).join(",");
+  useLayoutEffect(() => {
+    if (!wide || stats.length === 0) return;
+    const lead = leadRef.current;
+    const probe = probeRef.current;
+    if (!lead || !probe) return;
+    const measure = () => {
+      const top = actionsRef.current ? actionsRef.current.getBoundingClientRect().height + COLUMN_GAP_PX : 0;
+      const origin = probe.getBoundingClientRect().top;
+      const bottoms = Array.from(probe.children, (child) => child.getBoundingClientRect().bottom - origin);
+      setFit(statsFit(lead.getBoundingClientRect().height - top, bottoms));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    for (const el of [lead, sideRef.current, actionsRef.current, probe]) if (el) observer.observe(el);
+    return () => observer.disconnect();
+    // `keys` stands for the widgets on offer: the effect re-measures when the set changes, not on every new array.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wide, keys, hasActions]);
+
+  const drawn = wide ? stats.slice(0, fit) : stats;
+  const hasSide = hasActions || stats.length > 0;
+
+  return (
+    <div className={`grid gap-8 lg:items-start ${hasSide ? "lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]" : ""}`}>
+      <div ref={leadRef} className="min-w-0">
+        {lead}
+      </div>
+      {hasSide && (
+        <div ref={sideRef} className="relative flex min-w-0 flex-col gap-8">
+          {hasActions && (
+            <div ref={actionsRef} className="flex min-w-0 flex-col gap-8">
+              {actions}
+            </div>
+          )}
+          {drawn.length > 0 && (
+            <ul aria-label="Totals" className={wide ? "flex flex-col gap-3" : "grid grid-cols-2 gap-3"}>
+              {drawn.map((stat) => (
+                <Stat key={stat.key} stat={stat} />
+              ))}
+            </ul>
+          )}
+          {wide && stats.length > 0 && (
+            <div aria-hidden="true" className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
+              <ul ref={probeRef} inert className="flex flex-col gap-3">
+                {stats.map((stat) => (
+                  <Stat key={stat.key} stat={stat} probe />
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

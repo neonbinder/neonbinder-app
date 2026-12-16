@@ -128,7 +128,7 @@ describe("DashboardScreen while sections load", () => {
       sales: null,
       building: [],
       syncStatus: null,
-      intake: { total: 0, needsYou: 0, unidentified: 0, uploads: [], sortedThisWeek: 0 },
+      intake: { total: 0, needsYou: 0, unidentified: 0, uploads: [], sortedThisWeek: 0, sortedToday: 0 },
       unlistedBoxes: [],
       // No board either: a smart binder's checklist is a board.
       binders: (getDashboard().binders ?? []).map((b) => ({ ...b, checklist: null })),

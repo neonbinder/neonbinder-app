@@ -95,6 +95,7 @@
 - [Pick List bands](patterns_pick_list_title_bands_and_probing_a_query.md) — NEO-590 band rowheaders
 - [Pick List Condensed columns](patterns_pick_list_condensed_columns_and_variant_rule.md) — NEO-753 header array, Variant cell by index, rule colour via toHaveCSS; no chip: sr-only kind measured, regex keeps trailing space
 - [Seed review state](patterns_seeding_a_review_state_for_screenshots.md) — scratchpad script over /testing hops
+- [Dashboard Totals fit](patterns_dashboard_totals_fit_and_seeds.md) — NEO-853 widgets per state at 1024px, seeds for each number, three admin tiles
 - [Out the Door](patterns_dashboard_out_the_door_handles.md) — region "eBay order #<no>"
 - [Over-cap look](patterns_over_cap_field_look_and_team_city_fixtures.md) — aria-invalid titles, city-cut fixtures; NEO-712 tile tail highlight
 - [Inline refusal alerts](patterns_inline_refusal_alerts_in_match_cards_and_titles_step.md) — where to prove them
@@ -328,3 +329,4 @@
 - [toBeVisible passes when clipped](patterns_tobevisible_passes_on_a_clipped_box.md) — measure the box against its tile; screenshot every new state
 - [Public binder pockets and drawer Move](public-binder-and-drawer-patterns.md) — hidden CardFace description matches getByText (filter visible); top loader names; wait for "Moved"; --output when two authors share a worktree
 - [Lazy inline view: URL first](patterns_lazy_inline_view_negatives_read_url_first.md) — after Back, assert URL + expanded:false before heading counts; lazy chunk makes them vacuous
+- [getByLabel vs a prefilled textarea](patterns_getbylabel_exact_fails_on_a_prefilled_textarea.md) — label wraps the box: exact match fails after a reload; use getByRole textbox; NEO-852 recipe

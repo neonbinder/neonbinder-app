@@ -46,10 +46,14 @@ import {
   useJustCompletedRaw,
   useNewSets,
   useSalesRaw,
+  useSalesTotalsRaw,
   useSetBoards,
   useSmartChecklists,
   useSyncAlertsRaw,
 } from "./useDashboardServer";
+
+/** The viewer's midnight, as the page sends it (NEO-853). */
+const DAY_START = 1_800_000_000_000;
 
 beforeEach(() => {
   h.socketQuery.mockReset();
@@ -69,7 +73,8 @@ describe("the dashboard's one-off reads", () => {
     const { result } = renderHook(() => ({
       sales: useSalesRaw(),
       sync: useSyncAlertsRaw(),
-      intake: useIntakeRaw(),
+      intake: useIntakeRaw(DAY_START),
+      totals: useSalesTotalsRaw(DAY_START),
       newSets: useNewSets(),
       done: useJustCompletedRaw(1),
       boards: useSetBoards(["s1"]),
@@ -79,13 +84,13 @@ describe("the dashboard's one-off reads", () => {
     await waitFor(() => {
       for (const value of Object.values(result.current)) expect(value).not.toBeUndefined();
     });
-    expect(h.httpQuery).toHaveBeenCalledTimes(8);
+    expect(h.httpQuery).toHaveBeenCalledTimes(9);
     expect(h.socketQuery).not.toHaveBeenCalled();
   });
 
   it("carry the Clerk convex token, asked of Clerk for each read", async () => {
     h.getToken.mockResolvedValueOnce("jwt-a").mockResolvedValueOnce("jwt-b");
-    renderHook(() => ({ sales: useSalesRaw(), intake: useIntakeRaw() }));
+    renderHook(() => ({ sales: useSalesRaw(), intake: useIntakeRaw(DAY_START) }));
     await waitFor(() => expect(h.httpQuery).toHaveBeenCalledTimes(2));
     expect(h.getToken).toHaveBeenCalledTimes(2);
     expect(h.getToken).toHaveBeenCalledWith({ template: "convex" });
@@ -117,10 +122,10 @@ describe("the dashboard's one-off reads", () => {
     h.httpQuery.mockImplementation((ref: unknown) =>
       getFunctionName(ref as never) === "dashboard:intake" ? new Promise((resolve) => (finish = resolve)) : Promise.resolve({ dealer: false, orders: [], more: false }),
     );
-    const { result } = renderHook(() => ({ sales: useSalesRaw(), intake: useIntakeRaw() }));
+    const { result } = renderHook(() => ({ sales: useSalesRaw(), intake: useIntakeRaw(DAY_START) }));
     await waitFor(() => expect(result.current.sales).toBeDefined());
     expect(result.current.intake).toBeUndefined();
-    finish({ needsYou: 1, unidentified: 0, runs: [], sortedThisWeek: 0, truncated: false });
+    finish({ needsYou: 1, unidentified: 0, runs: [], sortedThisWeek: 0, sortedToday: 0, truncated: false });
     await waitFor(() => expect(result.current.intake?.needsYou).toBe(1));
   });
 
@@ -147,5 +152,31 @@ describe("the dashboard's one-off reads", () => {
     // Asked twice (the retry too), and no request made without a token.
     expect(h.getToken).toHaveBeenCalledTimes(2);
     expect(h.httpQuery).not.toHaveBeenCalled();
+  });
+});
+
+describe("NEO-853: the sales totals and the hopper's today", () => {
+  it("send the viewer's midnight with each read, and the totals read is its own call", async () => {
+    h.httpQuery.mockImplementation(async () => ({ today: { cents: 0, orders: 0, more: false }, week: { cents: 0, orders: 0, more: false } }));
+    const { result } = renderHook(() => ({ totals: useSalesTotalsRaw(DAY_START), intake: useIntakeRaw(DAY_START) }));
+    await waitFor(() => expect(result.current.totals).toBeDefined());
+    const calls = h.httpQuery.mock.calls.map(([ref, args]) => [getFunctionName(ref as never), args]);
+    expect(calls).toEqual(
+      expect.arrayContaining([
+        ["dashboard:salesTotals", { dayStartMs: DAY_START }],
+        ["dashboard:intake", { dayStartMs: DAY_START }],
+      ]),
+    );
+    expect(h.socketQuery).not.toHaveBeenCalled();
+  });
+
+  it("answer zeros when the totals read fails, so no sales widget draws and nothing else waits", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    h.httpQuery.mockRejectedValue(new Error("boom"));
+    const { result } = renderHook(() => useSalesTotalsRaw(DAY_START));
+    await waitFor(
+      () => expect(result.current).toEqual({ today: { cents: 0, orders: 0, more: false }, week: { cents: 0, orders: 0, more: false } }),
+      { timeout: 4000 },
+    );
   });
 });

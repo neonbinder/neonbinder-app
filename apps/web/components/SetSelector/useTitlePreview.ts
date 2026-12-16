@@ -143,8 +143,15 @@ type PreviewResult = {
      * the same split, so the note and the title agree. Optional: an older
      * deploy predates it, and without it a team is only ever dropped whole.
      * NEO-711 — `college`: a college team keeps its school, gives up its mascot.
+     * NEO-852 — `titleShortNames`: the team row's short names, in order; an
+     * unsplit team with a list has `location: ""`.
      */
-    teamSplits?: Array<{ location: string; name: string; college?: boolean }>;
+    teamSplits?: Array<{
+      location: string;
+      name: string;
+      college?: boolean;
+      titleShortNames?: string[];
+    }>;
     /** e.g. "Baseball". Optional for the same reason, and genuinely absent for
      * a set whose sport was never resolved. */
     sport?: string;

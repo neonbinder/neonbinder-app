@@ -17,9 +17,9 @@
 //     fixes every other title ("Every title fits now."), and the button and
 //     the clause leave the ticker (it used to keep a button that said
 //     "Nothing to fix."). The parallel opens with the box text in its titles,
-//     the card's own title intact, and no title to fix (NEO-831: every copy
-//     is pink for its sticker caption alone, Jason's "leave it pink for now"
-//     for an insert + parallel caption over 20). NEO-656: the career-gap check reads live data, so the real players
+//     the card's own title intact, and nothing to fix (no pink, no title to
+//     fix; NEO-855: the parallel's name is too long for a sticker, so each caption
+//     is the number and name). NEO-656: the career-gap check reads live data, so the real players
 //     whose careers miss the card's team and year (Team USA, Japan, new MLB
 //     teams) keep a blue "N need you" on the copies; blue is allowed here.
 //   * `Anime Red Refractors` is renamed to a name whose description is 65
@@ -617,13 +617,9 @@ test(
     // rows are on screen, so "nothing to fix" and "no Fix card titles" are read
     // off a loaded checklist.
     await expect(page.getByRole("button", { name: /^Edit card .+/ }).first()).toBeVisible();
-    // NEO-831: every copy IS pink, for its sticker caption alone. Its caption stops at insert +
-    // parallel ("insert + parallel counts as 2 data elements"), and LONG_PARALLEL's name keeps
-    // that over 20 on every card: Jason, 2026-12-14, "leave it pink for now" (fixed by hand in
-    // the walk, `answerPinkCaptionTile`). So all COPIES need you, all of them to fix; the
-    // titles are not among the reasons (BA-1's mark, below). NEO-656: blue career gaps ride on
-    // the same cards, so the count is the copies, not more.
-    await expect(needYou).toHaveAccessibleName(`${COPIES} need you, ${COPIES} to fix`);
+    // NEO-656: blue only. The pill has no ", N to fix" suffix, so no card is pink. NEO-855:
+    // LONG_PARALLEL's name is over 20 on its own, so every sticker caption is "#BA-<n> <surname>".
+    await expect(needYou).toHaveAccessibleName(/^[1-9][0-9]* needs? you$/);
     await expect(fixCardTitles).toBeHidden();
     // NEO-581, after the reload: no door anywhere offers the fixed titles
     // again, and nothing says they need a fix.
@@ -635,8 +631,9 @@ test(
     await expect(cardTitle).toBeHidden();
     // NEO-581: the partial fix's own title was written, and the box saved after it left it alone.
     await search.fill("BA-1");
-    // NEO-831: BA-1 is pink for its caption, and its fixed title is no reason any more.
-    await expect(cardAttentionMark(page, "BA-1", "caption is over the 20-character limit")).toBeVisible();
+    // Neither its fixed title nor its caption (NEO-855) is a reason.
+    await expect(editCardButton(page, "BA-1")).toBeVisible();
+    await expect(cardAttentionMark(page, "BA-1", "caption is over the 20-character limit")).toHaveCount(0);
     await expect(cardAttentionMark(page, "BA-1", "title is over the 80-character limit")).toHaveCount(0);
     await editCardButton(page, "BA-1").click();
     await expect(cardTitle).toHaveValue(OWN_TITLE);

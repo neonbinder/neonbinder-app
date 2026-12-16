@@ -558,7 +558,7 @@ describe("tidyCards.cardContext — the sticker caption's level (NEO-831)", () =
     expect(await levelOf(t, id)).toBe("clean");
   });
 
-  test("the generator's own number and name for a too-long insert is blue (Rule 3), a hand edit of it is not", async () => {
+  test("the generator's own number and name for a too-long caption is blue, a hand edit of it is not", async () => {
     const t = convexTest(schema, modules);
     const ids = await t.run(async (ctx) => {
       const s = await seedBase(ctx);

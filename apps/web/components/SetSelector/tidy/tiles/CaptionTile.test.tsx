@@ -16,7 +16,7 @@ vi.mock("convex/react", () => ({
 
 import { AnsweredProvider } from "../answered";
 import { firstFocusTarget } from "../focus-target";
-import CaptionTile, { CAPTION_BLUE_NOTE, CAPTION_FALLBACK_NOTE, CAPTION_PINK_NOTE } from "./CaptionTile";
+import CaptionTile, { CAPTION_BLUE_NOTE, CAPTION_PINK_NOTE } from "./CaptionTile";
 import type { TidyAttention, TidyRow, TidyTileProps } from "../tile-types";
 
 const none: TidyAttention = { level: "none", items: [] };
@@ -81,10 +81,10 @@ describe("CaptionTile level", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
-  it("is blue for a Rule 3 fallback at 15 or fewer, because the server says so", () => {
+  it("is blue for the number and name at 15 or fewer, because the server says so", () => {
     renderTile(cardOf("#DC5 Thomas"), none, { stickerCaptionLevel: "check" } as TidyTileProps["context"]);
     expect(level()).toBe("check");
-    expect(screen.getByText(CAPTION_FALLBACK_NOTE)).toBeTruthy();
+    expect(screen.getByText("The full caption didn't fit, so this uses the number and name.")).toBeTruthy();
     expect(screen.queryByText(CAPTION_BLUE_NOTE)).toBeNull();
   });
 

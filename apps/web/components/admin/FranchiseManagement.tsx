@@ -7,6 +7,7 @@ import { Input } from "@/components/primitives";
 import NeonButton from "@/components/modules/NeonButton";
 import { LABEL_CLASS, FIELD_BOX_HEIGHT, type Status } from "./AddLeagueForm";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
+import { withoutShortNamesPrefix } from "@/lib/teams/team-short-names";
 import { teamFullName } from "@/lib/teams/team-name";
 import { useFollowedParam } from "@/src/hooks/use-followed-param";
 
@@ -223,7 +224,10 @@ function FranchiseDetail({
       setStatus({ text: `Took ${label} off this franchise.`, isError: false });
     } catch (e) {
       setStatus({
-        text: userFacingMessage(e, "Could not take that team off. Try again."),
+        // `saveTeamFields` prefixes a refused short-names list; never shown.
+        text: withoutShortNamesPrefix(
+          userFacingMessage(e, "Could not take that team off. Try again."),
+        ),
         isError: true,
       });
     } finally {
