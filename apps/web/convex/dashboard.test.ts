@@ -1566,7 +1566,7 @@ describe("intake", () => {
 });
 
 describe("sales", () => {
-  type Item = { cardId?: Id<"cardChecklist">; quantity?: number; problem?: "unmatched" | "linkMismatch" | "oversold"; shortBy?: number; listed?: { title?: string; players?: string }; pulledAt?: number };
+  type Item = { cardId?: Id<"cardChecklist">; quantity?: number; problem?: "unmatched" | "linkMismatch" | "oversold"; shortBy?: number; listed?: { title?: string; players?: string }; pulledAt?: number; from?: Id<"collectionCopies">[] };
   function order(s: S, o: { platform?: "bsc" | "ebay" | "myslabs"; orderNo: string; status: string; orderDate: number; items?: Item[]; ownerId?: string }) {
     return s.t.run((ctx) =>
       ctx.db.insert("marketplaceSales", {
@@ -1588,6 +1588,7 @@ describe("sales", () => {
           ...(item.shortBy !== undefined ? { shortBy: item.shortBy } : {}),
           ...(item.listed ? { listed: item.listed } : {}),
           ...(item.pulledAt !== undefined ? { pulledAt: item.pulledAt } : {}),
+          ...(item.from ? { from: item.from.map((copyId) => ({ homeId: s.homes.box, copyId, quantity: 1 })) } : {}),
         })),
         firstSeenAt: o.orderDate,
         lastUpdated: o.orderDate,
@@ -1596,6 +1597,24 @@ describe("sales", () => {
   }
   function connect(s: S, site: string) {
     return s.t.run((ctx) => ctx.db.insert("userProfiles", { userId: ME.subject, siteCredentials: [{ site, hasCredentials: true }] }));
+  }
+  /** A box copy the sale took, with live photo rows (a side, a token) and, by default, its row gone (the sale took the last one). */
+  async function soldCopy(
+    s: S,
+    photos: Array<{ side: "front" | "back"; token: string; ownerId?: string }>,
+    opts: { gone?: boolean } = {},
+  ) {
+    const copyId = await line(s, s.fx.gooden1, s.fx.baseId, { homeId: s.homes.box, lastUpdated: NOW });
+    await s.t.run(async (ctx) => {
+      for (const p of photos) {
+        await ctx.db.insert("collectionCopyPhotos", {
+          ownerId: p.ownerId ?? ME.subject, copyId, side: p.side, token: p.token, contentType: "image/jpeg",
+          imageBytes: 1, thumbBytes: 1, status: "live", since: 0,
+        });
+      }
+      if (opts.gone !== false) await ctx.db.delete(copyId);
+    });
+    return copyId;
   }
 
   test("refuses a signed-out caller", async () => {
@@ -1675,6 +1694,86 @@ describe("sales", () => {
     expect(out.dealer).toBe(true);
     expect(out.orders.map((o) => o.id)).toEqual([paid]);
     expect(out.more).toBe(false);
+  });
+
+  describe("NEO-851: the photo of a sold card", () => {
+    const tok = (c: string) => c.repeat(32);
+    test("the last copy sold and its row gone: the line carries the photo, read off the photo rows", async () => {
+      const s = await setup();
+      const copy = await soldCopy(s, [{ side: "front", token: tok("a") }, { side: "back", token: tok("b") }]);
+      await order(s, { orderNo: "P-1", status: "READY_TO_SHIP", orderDate: NOW, items: [{ cardId: s.fx.gooden1, from: [copy] }] });
+      const out = await s.me.query(api.dashboard.sales, {});
+      const photo = out.orders[0].lines[0].photo;
+      expect(photo?.front?.thumbUrl).toMatch(/\/copy-photo\/a{32}\/thumb$/);
+      expect(photo?.front?.imageUrl).toMatch(/\/copy-photo\/a{32}\/image$/);
+      expect(photo?.back?.thumbUrl).toMatch(/\/copy-photo\/b{32}\/thumb$/);
+      // No copy id leaves.
+      expect(JSON.stringify(out)).not.toContain(copy);
+    });
+
+    test("a copy still owned reads the same way", async () => {
+      const s = await setup();
+      const copy = await soldCopy(s, [{ side: "front", token: tok("a") }], { gone: false });
+      await order(s, { orderNo: "P-1b", status: "READY_TO_SHIP", orderDate: NOW, items: [{ cardId: s.fx.gooden1, from: [copy] }] });
+      expect((await s.me.query(api.dashboard.sales, {})).orders[0].lines[0].photo?.front).toBeDefined();
+    });
+
+    test("another owner's photo row is never returned", async () => {
+      const s = await setup();
+      const copy = await soldCopy(s, [{ side: "front", token: tok("c"), ownerId: THEM.subject }]);
+      await order(s, { orderNo: "P-2", status: "READY_TO_SHIP", orderDate: NOW, items: [{ cardId: s.fx.gooden1, from: [copy] }] });
+      const out = await s.me.query(api.dashboard.sales, {});
+      expect(out.orders[0].lines[0]).not.toHaveProperty("photo");
+    });
+
+    test("no photos, no from, or an item applied before from was stored: the field is absent", async () => {
+      const s = await setup();
+      const bare = await soldCopy(s, []);
+      await order(s, {
+        orderNo: "P-3", status: "READY_TO_SHIP", orderDate: NOW,
+        items: [{ cardId: s.fx.gooden1, from: [bare] }, { cardId: s.fx.gooden1, from: [] }, { cardId: s.fx.gooden1 }],
+      });
+      const lines = (await s.me.query(api.dashboard.sales, {})).orders[0].lines;
+      expect(lines).toHaveLength(3);
+      for (const l of lines) expect(l).not.toHaveProperty("photo");
+    });
+
+    test("a line with no card (unmatched or a link mismatch) carries no photo, even with a photographed copy in from", async () => {
+      const s = await setup();
+      const copy = await soldCopy(s, [{ side: "front", token: tok("d") }]);
+      await order(s, {
+        orderNo: "P-4", status: "READY_TO_SHIP", orderDate: NOW,
+        items: [
+          { cardId: s.fx.gooden1, problem: "unmatched", from: [copy] },
+          { cardId: s.fx.gooden1, problem: "linkMismatch", from: [copy] },
+          { from: [copy], listed: { title: "A card" } },
+        ],
+      });
+      const lines = (await s.me.query(api.dashboard.sales, {})).orders[0].lines;
+      expect(lines).toHaveLength(3);
+      for (const l of lines) expect(l).not.toHaveProperty("photo");
+    });
+
+    test("a back-only first copy and a front on the second: the front wins, as cardPhotos picks", async () => {
+      const s = await setup();
+      const backOnly = await soldCopy(s, [{ side: "back", token: tok("e") }]);
+      const withFront = await soldCopy(s, [{ side: "front", token: tok("f") }]);
+      await order(s, { orderNo: "P-5", status: "READY_TO_SHIP", orderDate: NOW, items: [{ cardId: s.fx.gooden1, quantity: 2, from: [backOnly, withFront] }] });
+      const photo = (await s.me.query(api.dashboard.sales, {})).orders[0].lines[0].photo;
+      expect(photo?.front?.thumbUrl).toMatch(/\/copy-photo\/f{32}\/thumb$/);
+      expect(photo?.back).toBeUndefined();
+    });
+
+    test("only back photos: the first copy with a back", async () => {
+      const s = await setup();
+      const none = await soldCopy(s, []);
+      const first = await soldCopy(s, [{ side: "back", token: tok("g") }]);
+      const second = await soldCopy(s, [{ side: "back", token: tok("h") }]);
+      await order(s, { orderNo: "P-6", status: "READY_TO_SHIP", orderDate: NOW, items: [{ cardId: s.fx.gooden1, quantity: 3, from: [none, first, second] }] });
+      const photo = (await s.me.query(api.dashboard.sales, {})).orders[0].lines[0].photo;
+      expect(photo?.front).toBeUndefined();
+      expect(photo?.back?.thumbUrl).toMatch(/\/copy-photo\/g{32}\/thumb$/);
+    });
   });
 
   test(`at most SALES_SHOWN (${SALES_SHOWN}) orders, the newest, with more said`, async () => {

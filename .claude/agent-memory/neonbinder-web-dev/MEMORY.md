@@ -1,5 +1,6 @@
 # NeonBinder Web Dev — Agent Memory Index
 
+- [Sold copy photos read off photo rows](reference_sold_copy_photos_read_off_photo_rows.md) — A sold copy's row is gone but its photo rows stay; read ownerPhotoUrlsByCopyId by from[].copyId, not cardPhotos
 - [Disambiguate duplicate aria labels by rewording](disambiguate-duplicate-aria-labels-by-rewording.md) — When two instances of the same picker/component can be on screen at once, give the second instance labels that share NO substring with the first — never a suffixed var…
 - [E2e viewport is the ux constraint](e2e-viewport-is-the-ux-constraint.md) — Admin screens are judged at the CI E2E viewport (1024x629); put status/feedback next to the control that produced it, because role="status" hides sighted-user gaps
 - [External ids must be verified live](external-ids-must-be-verified-live.md) — Wikidata/ESPN QIDs and other external identifiers shipped as constants must be checked against the live source before merge — four sportConfig hallOfFameQid values wer…

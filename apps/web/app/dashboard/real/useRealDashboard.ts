@@ -879,20 +879,23 @@ export function saleLineOf(line: SaleRaw["lines"][number], cards: CardsById): Sa
     const title = saleLineTitle(line.listed);
     return { card: null, quantity: line.quantity, ...(title ? { title } : {}) };
   }
+  const photo = line.photo ? { photo: line.photo } : {};
   if (line.problem === "oversold") {
     const short = line.shortBy ?? line.quantity;
     return {
       card: toDash(card),
       quantity: line.quantity,
+      ...photo,
       problem: { kind: "oversold", sold: line.quantity, inBoxes: Math.max(0, line.quantity - short) },
     };
   }
-  return { card: toDash(card), quantity: line.quantity };
+  return { card: toDash(card), quantity: line.quantity, ...photo };
 }
 
 /** One order still to ship, as Out the Door draws it. */
 export function unshippedSaleOf(order: SaleRaw, cards: CardsById, now: number): UnshippedSale {
   const lines = order.lines.map((l) => saleLineOf(l, cards));
+  const first = lines.find((l) => l.card);
   return {
     id: order.id,
     marketplace: order.platform,
@@ -900,7 +903,8 @@ export function unshippedSaleOf(order: SaleRaw, cards: CardsById, now: number): 
     daysSinceSold: daysSinceSold(order.orderDate, now),
     lines,
     cardCount: order.cardCount,
-    firstCard: lines.find((l) => l.card)?.card ?? null,
+    firstCard: first?.card ?? null,
+    ...(first?.photo ? { firstCardPhoto: first.photo } : {}),
     hasProblem: order.oversoldPastCut || lines.some((l) => l.problem),
   };
 }

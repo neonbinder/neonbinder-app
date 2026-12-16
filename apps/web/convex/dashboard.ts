@@ -61,6 +61,7 @@ import { MAX_DRILL_ITEMS, MAX_VARIANT_CARDS, hiddenAsEmpty } from "./collectionC
 import { CatalogReader, setRefValidator, variantRefValidator, type SetRef, type VariantRef } from "./lib/catalogView";
 import { awaitingShipment } from "./listingSales";
 import { LISTING_PLATFORMS } from "./listingOutbox";
+import { ownerPhotoUrlsByCopyId, photoUrlsValidator } from "./copyPhotos";
 import { ListingLabels, brandedSetLabel } from "./lib/listingLabels";
 import { heldBackOf, isInformationalSyncReason, isReportableSyncReason, isRetiredHold, liveHoldsOf, storedProblems } from "../lib/collection/sync-report";
 import { listingPlatformValidator, listingProblemReasonValidator, saleItemListedValidator } from "./schema";
@@ -1142,7 +1143,48 @@ const saleLineValidator = v.object({
    * List writes it). Shown, never matched to a card or written to NB.
    */
   listed: v.optional(saleItemListedValidator),
+  /**
+   * The collector's own photo of the card this line sold, so Out the Door
+   * draws it rather than a placeholder: the first copy the line was taken
+   * from with a front, else the first with a back (`cardPhotos`' pick).
+   * Read off the photo rows, because a sale that took a line's last copy
+   * deletes the copy and keeps its photos. Absent on a line with no card
+   * and on one whose copies had no photo.
+   */
+  photo: v.optional(
+    v.object({
+      front: v.optional(photoUrlsValidator),
+      back: v.optional(photoUrlsValidator),
+    }),
+  ),
 });
+
+type SalePhoto = { front?: typeof photoUrlsValidator.type; back?: typeof photoUrlsValidator.type };
+
+/**
+ * The photo of a sale line: of the copies it was taken from (`from`, in the
+ * order taken), the first with a front, else the first with a back, as
+ * `copyPhotos.cardPhotos` picks among a card's lines. Only the caller's own
+ * photo rows are read. Undefined when no copy has one.
+ */
+async function salePhotoOf(
+  ctx: QueryCtx,
+  ownerId: string,
+  from: ReadonlyArray<{ copyId: Id<"collectionCopies"> }> | undefined,
+  seen: Map<Id<"collectionCopies">, SalePhoto>,
+): Promise<SalePhoto | undefined> {
+  let pick: SalePhoto | undefined;
+  for (const { copyId } of from ?? []) {
+    let urls = seen.get(copyId);
+    if (!urls) {
+      urls = await ownerPhotoUrlsByCopyId(ctx, ownerId, copyId);
+      seen.set(copyId, urls);
+    }
+    if (urls.front) return urls;
+    if (!pick && urls.back) pick = urls;
+  }
+  return pick;
+}
 
 /**
  * Whether the caller sells, and the newest of their orders still to ship.
@@ -1159,6 +1201,12 @@ const saleLineValidator = v.object({
  * sale's own `listed` words so the screen can name it, and is never a
  * problem; only oversold is). `more`: more orders to ship than are
  * returned, or the scan stopped before the oldest order.
+ *
+ * Each line tied to a card also carries the collector's photo of it (NEO-851),
+ * read from the photo rows of the copies the line was taken from (`from`), only
+ * for the lines returned: at most `SALES_SHOWN` x `SALE_LINES` lines, each
+ * reading at most `MAX_PICK_FROM` copies' photo rows (two rows a copy), and
+ * a copy named twice is read once.
  */
 export const sales = query({
   args: {},
@@ -1186,15 +1234,28 @@ export const sales = query({
       .take(SALES_SCAN + 1);
     if (rows.length === 0) return { dealer: false, orders: [], more: false };
     const toShip = rows.slice(0, SALES_SCAN).filter((row) => awaitingShipment(row.platform, row.status, row.items));
-    return {
-      dealer: true,
-      orders: toShip.slice(0, SALES_SHOWN).map((row) => ({
+    const photos = new Map<Id<"collectionCopies">, SalePhoto>();
+    const orders = [];
+    for (const row of toShip.slice(0, SALES_SHOWN)) {
+      const sold = saleLinesOf(row.items);
+      // `saleLinesOf` keeps the items' order, so line i is item i.
+      const lines = [];
+      for (const [i, line] of sold.lines.entries()) {
+        const photo = line.cardId ? await salePhotoOf(ctx, ownerId, row.items[i].from, photos) : undefined;
+        lines.push(photo ? { ...line, photo } : line);
+      }
+      orders.push({
         id: row._id,
         platform: row.platform,
         orderNo: row.orderNo,
         orderDate: row.orderDate,
-        ...saleLinesOf(row.items),
-      })),
+        ...sold,
+        lines,
+      });
+    }
+    return {
+      dealer: true,
+      orders,
       more: toShip.length > SALES_SHOWN || rows.length > SALES_SCAN,
     };
   },

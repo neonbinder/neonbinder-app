@@ -103,7 +103,7 @@ const contentTypeValidator = v.union(v.literal("image/jpeg"), v.literal("image/w
 const sizeValidator = v.union(v.literal("image"), v.literal("thumb"));
 type Size = typeof sizeValidator.type;
 
-const photoUrlsValidator = v.object({ imageUrl: v.string(), thumbUrl: v.string() });
+export const photoUrlsValidator = v.object({ imageUrl: v.string(), thumbUrl: v.string() });
 type PhotoUrls = typeof photoUrlsValidator.type;
 
 /**

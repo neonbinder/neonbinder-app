@@ -171,7 +171,7 @@ function OrderRow({ order }: { order: UnshippedSale }) {
       <div className="flex min-w-0 flex-1 gap-3 py-3 pr-3 pl-1 sm:gap-4 sm:pr-5">
         {order.firstCard ? (
           <PanelLink cardId={order.firstCard.id} side="inventory" list={orderIds} twin className="block self-start">
-            <Thumb card={order.firstCard} className="w-11 sm:w-14" />
+            <Thumb card={order.firstCard} photo={order.firstCardPhoto} className="w-11 sm:w-14" />
           </PanelLink>
         ) : (
           <NoCardThumb className="w-11 self-start sm:w-14" />
@@ -275,7 +275,7 @@ function LineRow({ line, list }: { line: SaleLine; list: readonly string[] }) {
   return (
     <>
       <PanelLink cardId={c.id} side="inventory" list={list} twin className="block">
-        <Thumb card={c} className="w-8" />
+        <Thumb card={c} photo={line.photo} className="w-8" />
       </PanelLink>
       <span className="min-w-0 text-sm">
         <PanelLink cardId={c.id} side="inventory" list={list} className={CARD_LINK}>
