@@ -166,12 +166,14 @@ test(
     const outTheDoor = page.getByRole("region", { name: "Out the Door" });
     const order = outTheDoor.getByRole("article", { name: `BuySportsCards order #${orderNo}`, exact: true });
     await expect(order).toBeVisible();
+    // The card's listing title, found by its number: a title drops a name's accents ("Eury Perez").
+    const soldTitle = new RegExp(`2024 Topps Chrome .*#${escapeRe(card.number)}(?!\\S)`);
 
     // --- The order's lead thumbnail is the photo of the copy that sold ------------
     await expectDrawnFromCopyPhoto(order, card);
 
     // --- It was the last copy: the card's panel has none left; Back returns -------
-    await order.getByRole("link").filter({ hasText: card.player }).click();
+    await order.getByRole("link", { name: soldTitle }).click();
     await expect(page).toHaveURL(/\/dashboard\?detail=[^&]+&side=inventory$/);
     await expect(yourCopies.getByText(NO_COPIES)).toBeVisible();
     await page.goBack();
@@ -181,7 +183,7 @@ test(
 
     // --- The order opened: the card's own line draws the same photo ---------------
     await order.getByRole("button", { name: `Show all 2 cards in BuySportsCards order ${orderNo}`, exact: true }).click();
-    const line = order.getByRole("listitem").filter({ hasText: card.player });
+    const line = order.getByRole("listitem").filter({ hasText: soldTitle });
     await expect(line).toBeVisible();
     await expectDrawnFromCopyPhoto(line, card);
     // Scoped: `dashboard/real-sync-status-and-sale` checks the whole page with an order to ship.
