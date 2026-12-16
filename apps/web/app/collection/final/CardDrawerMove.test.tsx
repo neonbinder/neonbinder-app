@@ -55,7 +55,11 @@ afterEach(() => {
   window.sessionStorage.clear();
 });
 
-/** Takes `count` of the stack off sale into the slab case. */
+/**
+ * Takes `count` of the stack off sale into the slab case, and waits for the
+ * status line to say so: a notice that lands before the last one's frame has
+ * run joins it in the live region ("A B"), so the next press comes after.
+ */
 async function takeOff(drawer: HTMLElement, count: number, source = stackSell(drawer)) {
   fireEvent.click(source);
   const panel = within(drawer).getByRole("form", { name: /^Take .+ off sale$/ });
@@ -63,6 +67,7 @@ async function takeOff(drawer: HTMLElement, count: number, source = stackSell(dr
   const qty = within(panel).queryByRole("spinbutton", { name: "Quantity to take back" });
   if (qty) fireEvent.change(qty, { target: { value: String(count) } });
   fireEvent.click(within(panel).getByRole("button", { name: /^Take (\d+|it) off sale$/ }));
+  await waitFor(() => expect(status(/^Took .+ off sale\./)).toBe(true));
 }
 
 describe("the drawer's Move, Sell and Take off sale", () => {
@@ -213,6 +218,8 @@ describe("the drawer's Move, Sell and Take off sale", () => {
     // The common price is set right there, and what was typed stays.
     fireEvent.click(within(panel).getByRole("button", { name: /^Set the common price for .* to 25¢$/ }));
     await waitFor(() => expect(go().getAttribute("aria-disabled")).not.toBe("true"));
+    // Said before the sale's own words, which would otherwise join it on one line.
+    await waitFor(() => expect(status(/^Common price for .+ is \$0\.25$/)).toBe(true));
     expect((within(panel).getByRole("textbox", { name: "Price" }) as HTMLInputElement).value).toBe("1.5");
     fireEvent.click(go());
     await waitFor(() => expect(status(/^2 of #.+ are up for sale in Show box at \$1\.50\.$/)).toBe(true));
