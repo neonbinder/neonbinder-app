@@ -41,8 +41,8 @@ import type { TidyTileProps } from "../tile-types";
 /** The card panel's words (`StickerCaptionField`), hand-copied: that module reads the collection store. Keep in step. */
 export const CAPTION_BLUE_NOTE = "Over 15 characters, so it prints smaller.";
 export const CAPTION_PINK_NOTE = "Over 20 characters, so it can't print.";
-/** A caption of 15 or fewer that is the number and name, or "Dual AU", because the rest didn't fit. */
-export const CAPTION_FALLBACK_NOTE = "The full caption didn't fit, so this is the short one.";
+/** A caption of 15 or fewer that is the number and name because the rest didn't fit. */
+export const CAPTION_FALLBACK_NOTE = "The full caption didn't fit, so this uses the number and name.";
 const FITS_NOW = "Fits now. Enter saves it.";
 
 /**

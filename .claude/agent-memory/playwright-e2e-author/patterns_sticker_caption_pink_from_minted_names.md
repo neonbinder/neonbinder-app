@@ -8,7 +8,7 @@ metadata:
 **Caption arithmetic** (`convex/lib/stickerCaption.ts`): pieces year, set, insert, parallel, number, last
 name (card name for a no-player card), print run; while >15 drop year, set, number, name, insert,
 parallel, run, never below 2 pieces ("#" drops alone first). Insert/parallel + name >15 falls back to
-"#<num> <name>" if that fits 15 (blue, "so this is the short one" note); insert + parallel has no
+"#<num> <name>" if that fits 15 (blue, "uses the number and name" note); insert + parallel has no
 fallback. <=15 clean, 16-20 blue (a tile note only: no mark, no pill, no walk stop), >20 pink
 (`captionOverLimit`, mark reason "caption is over the 20-character limit").
 
@@ -23,7 +23,7 @@ insert name + any token surname is always >20). Compute before running.
 `toHaveAccessibleName`), description "To fix"/"To check", textbox "Caption for #<n>", meter text
 "N/20", button "Save caption" (aria-disabled over 20 or blank: `toBeDisabled()`), "Edit caption".
 Notes: "Over 20 characters, so it can't print." / "Over 15 characters, so it prints smaller." /
-"The full caption didn't fit, so this is the short one." (also on a "#<num> Dual AU" caption, NEO-860). The fallback note is only
+"The insert or parallel didn't fit, so this uses the number and name.". The fallback note is only
 visible on a card in the walk for another pink (e.g. no team).
 
 **Plants:** a throw in `captionLevel` breaks the server's card create (red at addCardViaForm, not at the

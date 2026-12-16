@@ -96,7 +96,7 @@ describe("Sticker caption on the card panel", () => {
   it("says the full caption didn't fit for a card's caption of 15 or fewer that the server grades blue", () => {
     view = { caption: "#38 Griffey", override: false, level: "check" };
     show();
-    expect(screen.getByText("The full caption didn't fit, so this is the short one.")).toBeTruthy();
+    expect(screen.getByText("The full caption didn't fit, so this uses the number and name.")).toBeTruthy();
     expect(screen.queryByText(CAPTION_BLUE_NOTE)).toBeNull();
   });
 

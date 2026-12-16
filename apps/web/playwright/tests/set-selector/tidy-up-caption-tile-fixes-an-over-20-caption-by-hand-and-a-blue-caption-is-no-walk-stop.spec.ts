@@ -31,10 +31,10 @@
 //      and "Save caption" saves it: the tile shows the caption as text, reads "To check" with the
 //      blue note, and Save & next is usable (blue never holds).
 //   5. Save & next lands on #3: its Caption tile reads "To check", shows "#3 Fallbackname" with
-//      "15/20" and "The full caption didn't fit, so this is the short one.".
+//      "15/20" and "The full caption didn't fit, so this uses the number and name.".
 //      "No team on this card" answers the Team tile; Save & next goes on.
 //   6. #5 (NEO-860): its Caption tile is pink on the two names. "On-card auto" on the Autograph
-//      tile rebuilds it: "To check", "#5 Dual AU", "10/20" and the same short-one note, no box.
+//      tile rebuilds it: "To check", "#5 Dual AU", "10/20" and the same note, no box.
 //      "No team on this card" leaves that caption as it is; Save & next ends the walk "All tidy"
 //      with three fixed: #102 was never planned and nothing blue is left to check.
 //   7. The checklist: no mark on #1, #3 or #5 and no pill.
@@ -83,7 +83,7 @@ const DUAL = { number: "5", caption: "#5 Dual AU" };
 const BLUE = { number: "102", name: "Middleweighter" };
 const PINK_NOTE = "Over 20 characters, so it can't print.";
 const BLUE_NOTE = "Over 15 characters, so it prints smaller.";
-const FALLBACK_NOTE = "The full caption didn't fit, so this is the short one.";
+const FALLBACK_NOTE = "The full caption didn't fit, so this uses the number and name.";
 const CAPTION_REASON = "caption is over the 20-character limit";
 /** 21 characters: one over the cap. */
 const TYPED_OVER = "Wavelength Overlongca";
@@ -267,7 +267,7 @@ test(
     // says (visually hidden) what the caption is now.
     await expect(
       caption.getByRole("status").filter({ hasText: FALLBACK_NOTE }),
-      "the short-one note, and the new caption announced",
+      "the fallback note, and the new caption announced",
     ).toHaveText(`${FALLBACK_NOTE} Caption is now "${DUAL.caption}"`);
     await expect(caption.getByRole("textbox"), "the box closes once the caption fits").toHaveCount(0);
     await expect(team).toHaveAccessibleDescription(/To fix/);

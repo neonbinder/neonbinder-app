@@ -81,10 +81,10 @@ describe("CaptionTile level", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
-  it("is blue for a short fallback caption (number and name, or Dual AU) at 15 or fewer, because the server says so", () => {
+  it("is blue for the number and name at 15 or fewer, because the server says so", () => {
     renderTile(cardOf("#DC5 Thomas"), none, { stickerCaptionLevel: "check" } as TidyTileProps["context"]);
     expect(level()).toBe("check");
-    expect(screen.getByText("The full caption didn't fit, so this is the short one.")).toBeTruthy();
+    expect(screen.getByText("The full caption didn't fit, so this uses the number and name.")).toBeTruthy();
     expect(screen.queryByText(CAPTION_BLUE_NOTE)).toBeNull();
   });
 
