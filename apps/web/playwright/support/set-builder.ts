@@ -33,7 +33,8 @@ export type Column =
   | "Variant Types"
   | "Inserts"
   | "Parallels"
-  | "Proofs"  | "Promos";
+  | "Proofs"
+  | "Promos";
 
 /** `s` as a literal inside a RegExp. */
 export function escapeRe(s: string): string {
