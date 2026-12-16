@@ -12,7 +12,13 @@ import { reviewCountOf } from "@/lib/mlb-sync/review-count";
 import { pendingGlyphTitle, type PendingSource } from "@/lib/mlb-sync/pending-note";
 import { MLB_WORDS, SOURCE_WORDS, type SourceWords } from "@/lib/mlb-sync/source-words";
 import { formatBirthDate } from "@/lib/players/birth-date";
-import { DEFAULT_MANAGING_STINT_LABEL, aOrAn, inSentence } from "@/lib/players/managing-stint-label";
+import {
+  DEFAULT_MANAGING_STINT_LABEL,
+  aOrAn,
+  inSentence,
+  stintRoleLabel,
+} from "@/lib/players/managing-stint-label";
+import { COACH_STINT_LABEL } from "@/lib/players/stint-role";
 import { stintRange } from "@/lib/players/stint-range";
 import { teamFullName } from "@/lib/teams/team-name";
 import { teamTextColor } from "@/lib/teams/team-text-color";
@@ -61,6 +67,13 @@ const KIND_LABEL: Record<Kind, string> = {
   managerPlayingOverlap: "Playing and managing",
 };
 
+/** NEO-858: an overlap row for a coach reads "Playing and coaching". */
+const COACH_OVERLAP_LABEL = "Playing and coaching";
+const kindLabelOf = (row: View): string =>
+  row.kind === "managerPlayingOverlap" && row.overlapRole === "coach"
+    ? COACH_OVERLAP_LABEL
+    : KIND_LABEL[row.kind];
+
 /** NEO-771: the source that raised this row; a row with no `syncSource` is MLB's. */
 const sourceOf = (row: View): SourceWords =>
   row.syncSource === undefined ? MLB_WORDS : SOURCE_WORDS[row.syncSource];
@@ -71,6 +84,16 @@ const sourceOf = (row: View): SourceWords =>
  */
 const stintLabelOf = (row: View, managingStintLabel: string): string =>
   row.syncSource === undefined ? DEFAULT_MANAGING_STINT_LABEL : managingStintLabel;
+
+/**
+ * NEO-858: the role word a row's own question is about. A coach question
+ * (an identity row from a coach list, an overlap with a coach stint) says
+ * "Coach" in every sport; any other row says what `stintLabelOf` says.
+ */
+const rowRoleLabelOf = (row: View, managingStintLabel: string): string =>
+  row.source === "coach" || (row.kind === "managerPlayingOverlap" && row.overlapRole === "coach")
+    ? COACH_STINT_LABEL
+    : stintLabelOf(row, managingStintLabel);
 
 /** NEO-771 (D18): a coach's first and last played week, as "weeks 6–17" or "week 6". */
 function weeksText(weeks: View["weeks"]): string | null {
@@ -253,13 +276,14 @@ export function MlbReviewList({
 }) {
   const prefix = useId();
   const targets = useMemo(() => {
-    const byId = new Map<string, { head: View; kinds: Kind[] }>();
+    const byId = new Map<string, { head: View; kinds: string[] }>();
     for (const row of rows ?? []) {
       const found = byId.get(row.targetId);
+      const label = kindLabelOf(row);
       if (found) {
-        if (!found.kinds.includes(row.kind)) found.kinds.push(row.kind);
+        if (!found.kinds.includes(label)) found.kinds.push(label);
       } else {
-        byId.set(row.targetId, { head: row, kinds: [row.kind] });
+        byId.set(row.targetId, { head: row, kinds: [label] });
       }
     }
     return [...byId.values()];
@@ -318,7 +342,7 @@ export function MlbReviewList({
                         : ""
                     }`}
                   >
-                    {kinds.map((k) => KIND_LABEL[k]).join(", ")}
+                    {kinds.join(", ")}
                   </span>
                 </span>
               </button>
@@ -417,7 +441,7 @@ function settledText(
         : "Left the birth date as it was.";
     case "playerIdentity":
       if (outcome === "dismissed") {
-        return row.source === "manager"
+        return row.source === "manager" || row.source === "coach"
           ? `Dismissed the ${row.season} ${inSentence(stintLabel)} question.`
           : `Dismissed ${nameOf(row)}.`;
       }
@@ -686,7 +710,7 @@ export function MlbSuggestionBlock({
     try {
       const result = await run();
       const text =
-        result.status === "stale" ? "Already settled." : settledText(row, outcome, choice, stintLabelOf(row, managingStintLabel));
+        result.status === "stale" ? "Already settled." : settledText(row, outcome, choice, rowRoleLabelOf(row, managingStintLabel));
       setNotice(text);
       setOpened(
         result.status === "approved" && result.teamId !== undefined && row.kind === "teamName"
@@ -813,8 +837,9 @@ function Suggestion({
 }) {
   const src = sourceOf(row);
   const stintLabel = stintLabelOf(row, managingStintLabel);
-  const managing = inSentence(stintLabel);
-  const groupName = `${src.name} suggestion: ${KIND_LABEL[row.kind].toLowerCase()}${
+  const roleLabel = rowRoleLabelOf(row, managingStintLabel);
+  const managing = inSentence(roleLabel);
+  const groupName = `${src.name} suggestion: ${kindLabelOf(row).toLowerCase()}${
     row.kind === "playerIdentity" && row.mlbName ? ` for ${row.mlbName}` : ""
   }${row.kind === "managerPlayingOverlap" ? ` with ${overlapTeamName(row)}` : ""}`;
   const frame =
@@ -943,6 +968,7 @@ function Suggestion({
       const outsideSport = row.reason === "holderOutsideSport";
       // NEO-771 (D18): a coach question says which weeks he coached.
       const weeks = row.source === "manager" ? weeksText(row.weeks) : null;
+      const isCoach = row.source === "coach";
       return (
         <fieldset aria-busy={busy} className={frame}>
           <legend className="sr-only">{groupName}</legend>
@@ -964,6 +990,21 @@ function Suggestion({
                 <>as {aOrAn(`${row.season} ${managing}`)} {row.season} {managing}</>
               )}
               {weeks ? `, ${weeks}` : ""}. Who is this?
+            </p>
+          ) : isCoach ? (
+            // NEO-858: a coach on the club's staff.
+            <p className={line}>
+              {src.name} lists {row.mlbName}
+              {born ? ` (born ${born})` : ""}{" "}
+              {row.rosterTeam ? (
+                <>
+                  as {aOrAn(`${row.season} ${managing}`)} {row.season} {managing} of the{" "}
+                  <Chip team={row.rosterTeam} />
+                </>
+              ) : (
+                <>as {aOrAn(`${row.season} ${managing}`)} {row.season} {managing}</>
+              )}
+              . Who is this?
             </p>
           ) : row.source === "draft" ? (
             // NEO-678: a draft pick has no club yet.
@@ -1006,6 +1047,8 @@ function Suggestion({
                 <dt className="text-xs text-ink-3">
                   {row.source === "manager"
                     ? stintLabel
+                    : isCoach
+                      ? roleLabel
                     : row.source === "draft"
                       ? "Draft"
                       : row.rosterTeam
@@ -1100,7 +1143,11 @@ function Suggestion({
             ) : (
               team
             )}
-            {years ? ` (${years})` : ""}, and {src.name} lists them as the {row.season} {managing}.
+            {years ? ` (${years})` : ""}, and {src.name} lists them as{" "}
+            {row.overlapRole === "coach"
+              ? `${aOrAn(`${row.season} ${managing}`)} ${row.season} ${managing}`
+              : `the ${row.season} ${managing}`}
+            .
           </p>
           <Actions
             approveLabel="Remove playing stint"
@@ -1170,12 +1217,15 @@ function Option({
       {hasDetail && (
         <ul id={detailId} className="ml-6 space-y-1 text-xs text-ink-2">
           {born && <li>Born {born}</li>}
-          {(stints ?? []).map((stint, i) => (
-            <li key={i}>
-              <Chip team={stint.team} /> {stintRange(stint)}
-              {stint.role === "manager" ? ` · ${managingStintLabel}` : ""}
-            </li>
-          ))}
+          {(stints ?? []).map((stint, i) => {
+            const roleLabel = stintRoleLabel(stint.role, { sportConfig: { managingStintLabel } });
+            return (
+              <li key={i}>
+                <Chip team={stint.team} /> {stintRange(stint)}
+                {roleLabel ? ` · ${roleLabel}` : ""}
+              </li>
+            );
+          })}
           {moreStints !== undefined && moreStints > 0 && <li>+{moreStints} more</li>}
         </ul>
       )}

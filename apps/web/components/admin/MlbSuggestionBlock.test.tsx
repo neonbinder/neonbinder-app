@@ -447,6 +447,57 @@ describe("MlbSuggestionBlock", () => {
       expect(lines).toContain("Los Angeles Dodgers 2025–2025 · Manager");
     });
 
+    it("says a coach is a coach of the club, with the Coach label, in any sport (NEO-858)", async () => {
+      rowsForTarget = [{ ...identity, source: "coach" }];
+      const { unmount } = render(
+        <MlbSuggestionBlock targetId={TARGET} ours={{}} managingStintLabel="Head coach" />,
+      );
+      const group = screen.getByRole("group", { name: "MLB suggestion: which player for Will Smith" });
+      expect(group.textContent).toContain(
+        "MLB lists Will Smith (born March 28, 1995) as a 2026 coach of the Los Angeles Dodgers. Who is this?",
+      );
+      expect(screen.getByText("Coach", { selector: "dt" })).toBeTruthy();
+      unmount();
+      rowsForTarget = [{ ...identity, source: "coach", rosterTeam: undefined }];
+      const noTeam = render(<MlbSuggestionBlock targetId={TARGET} ours={{}} />);
+      expect(
+        screen.getByRole("group", { name: "MLB suggestion: which player for Will Smith" })
+          .textContent,
+      ).toContain("MLB lists Will Smith (born March 28, 1995) as a 2026 coach. Who is this?");
+      noTeam.unmount();
+
+      rowsForTarget = [{ ...identity, source: "coach" }];
+      block();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Dismiss Will Smith" }));
+      });
+      expect(document.activeElement?.textContent).toBe("Dismissed the 2026 coach question.");
+    });
+
+    it("says Coach on a candidate's coach stint, and keeps Manager on a manager stint beside it (NEO-858)", () => {
+      rowsForTarget = [
+        {
+          ...identity,
+          source: "coach",
+          otherPlayers: [
+            {
+              _id: "p-other",
+              name: "Will Smith",
+              birthYear: 1989,
+              stints: [
+                { team: { _id: "t2", name: "Dodgers", location: "Los Angeles" }, fromYear: 2024, toYear: 2024, role: "coach" },
+                { team: { _id: "t2", name: "Dodgers", location: "Los Angeles" }, fromYear: 2025, toYear: 2025, role: "manager" },
+              ],
+            },
+          ],
+        },
+      ];
+      render(<MlbSuggestionBlock targetId={TARGET} ours={{}} />);
+      const lines = Array.from(document.querySelectorAll("ul li")).map((li) => li.textContent);
+      expect(lines).toContain("Los Angeles Dodgers 2024–2024 · Coach");
+      expect(lines).toContain("Los Angeles Dodgers 2025–2025 · Manager");
+    });
+
     it("shows the player's own birth year on its option, and leaves the team out when MLB names none", () => {
       rowsForTarget = [{ ...identity, rosterTeam: undefined, mlbBirthDate: undefined }];
       render(<MlbSuggestionBlock targetId={TARGET} ours={{ birthYear: 1995 }} />);
@@ -797,6 +848,39 @@ describe("MlbSuggestionBlock: managerPlayingOverlap", () => {
       "Greg Dicenzo has a playing stint with the Akron RubberDucks (2026–2026, 2024–present, years unknown), and MLB lists them as the 2026 manager." +
         "Remove playing stintKeep both",
     );
+  });
+
+  it("a coach overlap says Playing and coaching, and a 2026 coach (NEO-858)", async () => {
+    rowsForTarget = [overlap({ overlapRole: "coach" })];
+    block();
+    const group = screen.getByRole("group", {
+      name: "MLB suggestion: playing and coaching with the Akron RubberDucks",
+    });
+    expect(group.textContent).toBe(
+      "Greg Dicenzo has a playing stint with the Akron RubberDucks (2026–2026), and MLB lists them as a 2026 coach." +
+        "Remove playing stintKeep both",
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Keep both stints with the Akron RubberDucks" }));
+    });
+    expect(document.activeElement?.textContent).toBe("Kept both stints with the Akron RubberDucks.");
+  });
+
+  it("lists a coach overlap under Playing and coaching, beside a manager one without repeating (NEO-858)", () => {
+    render(
+      <MlbReviewList
+        variant="player"
+        rows={[
+          overlap({ _id: "x", targetId: "p1", overlapRole: "coach" }),
+          overlap({ _id: "y", targetId: "p1" }),
+          overlap({ _id: "z", targetId: "p1", overlapRole: "coach" }),
+        ] as never}
+        capped={false}
+        selectedId={null}
+        onOpen={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Playing and coaching, Playing and managing")).toBeTruthy();
   });
 
   it("Remove playing stint approves; Keep both dismisses; each names the team", async () => {
