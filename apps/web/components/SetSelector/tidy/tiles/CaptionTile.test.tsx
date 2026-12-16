@@ -148,6 +148,30 @@ describe("CaptionTile editing", () => {
     await waitFor(() => expect(onAnswered).toHaveBeenCalledTimes(1));
   });
 
+  it("a save leaves the focus alone when the operator has moved to another control", async () => {
+    const onAnswered = vi.fn();
+    renderTile(cardOf("#38 Griffey"), none, undefined, onAnswered);
+    const elsewhere = document.createElement("button");
+    document.body.append(elsewhere);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Edit caption" }));
+      await waitFor(() => expect(document.activeElement).toBe(field()));
+      type("Griffey");
+      const save = screen.getByRole("button", { name: "Save caption" });
+      act(() => save.focus());
+      fireEvent.click(save);
+      act(() => elsewhere.focus());
+      await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+      await act(async () => {
+        for (let i = 0; i < 3; i++) await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+      });
+      expect(onAnswered).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(elsewhere);
+    } finally {
+      elsewhere.remove();
+    }
+  });
+
   it("Escape closes the field without saving", () => {
     renderTile(cardOf("#38 Griffey"));
     fireEvent.click(screen.getByRole("button", { name: "Edit caption" }));
