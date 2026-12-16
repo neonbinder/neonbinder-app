@@ -6,8 +6,9 @@
  * [Print Run]". Each piece is the title's own, never re-derived:
  *  - Year: `inputs.year`.
  *  - Set: `brandedSetName` (respects `manufacturerBrandUnknown`).
- *  - Variant levels: every level the title names (`effectiveLevels`), top
- *    level first, whatever the variant type is called. Jason, 2026-12-16:
+ *  - Variant levels: every level the title names from the card's rows
+ *    (`effectiveLevels`, without the features' snapshot name), top level
+ *    first, whatever the variant type is called. Jason, 2026-12-16:
  *    "There should be no difference between varaints." A Base level is not
  *    said. A level says the leading words it shares with the one above it
  *    once, as the title does (`parallelAfterInsert`), and every plural word is
