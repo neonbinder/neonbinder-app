@@ -78,3 +78,71 @@ describe("detectGroupings — card counts", () => {
     ).toEqual({ "Angry Runs": ["Angry Runs Autographs"] });
   });
 });
+
+describe("detectGroupings — a fixed parent that fails the count check (NEO-854)", () => {
+  const SC = "Stadium Credentials";
+  const AU = "Stadium Credentials Autographs";
+  const GOLD = "Stadium Credentials Autographs Gold";
+
+  test("the longest name match is a fixed parent that fails: the child stays ungrouped, popup rule (parent 18, child 10)", () => {
+    const out = detectGroupings(
+      rows(SC, AU, GOLD),
+      new Set([AU]),
+      // Stadium Credentials is unknown in the popup: it would suggest by name.
+      byCounts({ [AU]: 18, [GOLD]: 10 }, "mismatch"),
+      new Set([AU]),
+    );
+    expect(out.suggestions.size).toBe(0);
+    expect(out.ungroupedSelfStanding.has(GOLD)).toBe(true);
+  });
+
+  test("same under the wizard's rule: Stadium Credentials 30 and Gold 30 do not pull Gold up", () => {
+    const out = detectGroupings(
+      rows(SC, AU, GOLD),
+      new Set([AU]),
+      byCounts({ [SC]: 30, [AU]: 18, [GOLD]: 30 }, "strict"),
+      new Set([AU]),
+    );
+    expect(out.suggestions.size).toBe(0);
+  });
+
+  test("a fixed parent that agrees still takes the child", () => {
+    const out = detectGroupings(
+      rows(SC, AU, GOLD),
+      new Set([AU]),
+      byCounts({ [SC]: 30, [AU]: 18, [GOLD]: 18 }, "strict"),
+      new Set([AU]),
+    );
+    expect(flat(out.suggestions)).toEqual({ [AU]: [GOLD] });
+  });
+
+  test("the fallback past a parent that is NOT fixed is kept: CP 150, CP Gold 149, CP Gold Shimmer 150 pairs Shimmer with CP", () => {
+    const out = detectGroupings(
+      rows("CP", "CP Gold", "CP Gold Shimmer"),
+      new Set(),
+      byCounts({ CP: 150, "CP Gold": 149, "CP Gold Shimmer": 150 }, "strict"),
+      new Set(),
+    );
+    expect(flat(out.suggestions)).toEqual({ CP: ["CP Gold Shimmer"] });
+  });
+
+  test("the same trio with CP Gold fixed (it had parallels): Shimmer stays ungrouped", () => {
+    const out = detectGroupings(
+      rows("CP", "CP Gold", "CP Gold Shimmer"),
+      new Set(["CP Gold"]),
+      byCounts({ CP: 150, "CP Gold": 149, "CP Gold Shimmer": 150 }, "strict"),
+      new Set(["CP Gold"]),
+    );
+    expect(out.suggestions.size).toBe(0);
+  });
+
+  test("a fixed parent that is only a SHORTER match does not block a longer eligible one", () => {
+    const out = detectGroupings(
+      rows("A", "A B", "A B C"),
+      new Set(["A"]),
+      byCounts({ A: 1, "A B": 5, "A B C": 5 }, "strict"),
+      new Set(["A"]),
+    );
+    expect(flat(out.suggestions)).toEqual({ "A B": ["A B C"] });
+  });
+});

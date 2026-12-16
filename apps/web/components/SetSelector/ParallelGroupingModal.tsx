@@ -61,6 +61,17 @@ function skippedGroupingMessage(n: number): string {
     : `${n} inserts stayed separate: their card counts don't match.`;
 }
 
+/** NEO-854 — DRAFT copy for sign-off: why Save/Next is held until the counts are in. */
+export const CHECKING_REASON = "Checking card counts…";
+
+/** NEO-854 — DRAFT copy for sign-off: said once, after the dialog is on screen. */
+function suggestionChangeText(change: SuggestionChange): string {
+  const parts: string[] = [];
+  if (change.added > 0) parts.push(`${plural(change.added, "parallel")} suggested`);
+  if (change.withdrawn > 0) parts.push(`${plural(change.withdrawn, "suggestion")} withdrawn`);
+  return parts.join(", ");
+}
+
 /** "1 pending move" / "2 pending moves". */
 function plural(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
@@ -99,8 +110,17 @@ export type GroupingCountCheck = {
   settled: boolean;
 };
 
+const NO_ROW_IDS: ReadonlySet<RowId> = new Set();
+
 /** No counts at all, nothing pending: every name match suggests (the dialog on its own). */
 const NO_COUNT_CHECK: GroupingCountCheck = { mode: "mismatch", counts: new Map(), settled: true };
+
+export type SuggestionChange = {
+  added: number;
+  withdrawn: number;
+  moved: ReadonlySet<RowId>;
+  announce: boolean;
+};
 
 export type GroupingState = {
   rows: Map<RowId, RowInfo>;
@@ -118,8 +138,15 @@ export type GroupingState = {
   auto: Set<RowId>;
   /** NEO-854 — rows the operator has moved by hand: a late suggestion never touches them. */
   touched: Set<RowId>;
-  /** NEO-854 — whether suggestions have been made for this build of the state. */
+  /** NEO-854 — whether the first suggest pass has run for this build of the state. */
   suggestionsDone: boolean;
+  /**
+   * NEO-854 — what the last suggest pass that CHANGED a placement did: how many
+   * suggestions it added and withdrew, which rows it moved, and whether the
+   * change happened after the dialog was on screen (so it is worth announcing).
+   * A new object per such pass; untouched by every other action.
+   */
+  change: SuggestionChange | null;
   /**
    * NEO-300 — the rows picked to move together, in the order they were
    * picked. One row is today's single select; click-to-place and a drag of
@@ -152,17 +179,24 @@ export type GroupingAction =
       suggested?: Set<RowId>;
     }
   /**
-   * NEO-854 — suggest groupings, once the counts have settled. Only rows that
-   * are ungrouped and that the operator has not moved are ever placed.
-   * `declined` are rows the server refused to group this session.
+   * NEO-854 — one step, once the counts have settled: an AUTOMATIC placement
+   * whose pair no longer qualifies goes back to ungrouped, then groupings are
+   * suggested again over what is ungrouped. Run on the first settle and on every
+   * later counts change, so a count that arrives late, or changes, is honoured.
+   * Only rows that are ungrouped and that the operator has not moved are ever
+   * placed; a row the operator placed never moves. `declined` are rows the
+   * server refused to group this session; `dragging` are the rows of a drag in
+   * flight, which are never placed (nor made a parent) until it ends.
+   * `announce` is false on the dialog's first paint. When nothing changes the
+   * same state comes back.
    */
-  | { type: "SUGGEST"; check: GroupingCountCheck; declined: ReadonlySet<RowId> }
-  /**
-   * NEO-854 — the live counts changed: an AUTOMATIC placement whose pair no
-   * longer qualifies goes back to ungrouped. A row the operator placed never
-   * moves.
-   */
-  | { type: "RECHECK"; check: GroupingCountCheck }
+  | {
+      type: "SUGGEST";
+      check: GroupingCountCheck;
+      declined: ReadonlySet<RowId>;
+      dragging: ReadonlySet<RowId>;
+      announce: boolean;
+    }
   | { type: "RESET" }
   /**
    * Every placement change, one row or many, in ONE dispatch: a drop of six
@@ -200,6 +234,7 @@ export const emptyGroupingState: State = {
   auto: new Set(),
   touched: new Set(),
   suggestionsDone: false,
+  change: null,
   selected: [],
   anchor: null,
   rangeBase: [],
@@ -238,12 +273,15 @@ function uniq(ids: RowId[]): RowId[] {
  * over the rows that are inserts at open and ungrouped, by name prefix as ever,
  * each pair also passing the count rule. A row the operator moved, one the
  * server refused, one with parallels and one currently holding parallels are
- * never taken as a child.
+ * never taken as a child. A row in an active drag is neither child nor parent:
+ * the operator may drop it anywhere, and a parent that is then dragged under
+ * something else would leave a chain.
  */
 function suggestionsFor(
   state: State,
   check: GroupingCountCheck,
   declined: ReadonlySet<RowId>,
+  dragging: ReadonlySet<RowId>,
 ): Array<[RowId, RowId]> {
   const holders = new Set<RowId>();
   for (const p of state.placement.values()) {
@@ -251,10 +289,15 @@ function suggestionsFor(
   }
   const candidates: Array<{ _id: RowId; value: string }> = [];
   const excludeAsChild = new Set<RowId>();
+  // Parents that already carried saved parallels at open: when the count rule
+  // refuses the longest name match among them, the child stays ungrouped.
+  const fixedParents = new Set<RowId>();
   for (const [id, info] of state.rows) {
     if (info.originalKind !== "insert") continue;
     if (state.placement.get(id)?.kind !== "ungrouped") continue;
+    if (dragging.has(id)) continue;
     candidates.push({ _id: id, value: info.value });
+    if (info.originalHadParallels) fixedParents.add(id);
     if (
       info.originalHadParallels ||
       holders.has(id) ||
@@ -264,8 +307,12 @@ function suggestionsFor(
       excludeAsChild.add(id);
     }
   }
-  const detection = detectGroupings(candidates, excludeAsChild, (parentId, childId) =>
-    pairEligible(check.counts.get(parentId), check.counts.get(childId), check.mode),
+  const detection = detectGroupings(
+    candidates,
+    excludeAsChild,
+    (parentId, childId) =>
+      pairEligible(check.counts.get(parentId), check.counts.get(childId), check.mode),
+    fixedParents,
   );
   const out: Array<[RowId, RowId]> = [];
   for (const [parentId, childIds] of detection.suggestions) {
@@ -284,41 +331,70 @@ export function groupingReducer(state: State, action: Action): State {
         auto: new Set(action.suggested ?? []),
         touched: new Set(),
         suggestionsDone: false,
+        change: null,
         ...noSelection,
         hasInitialized: true,
       };
     case "SUGGEST": {
-      const found = suggestionsFor(state, action.check, action.declined);
+      const { check, declined, dragging } = action;
+      const { counts, mode } = check;
+      // 1. Withdraw: an AUTOMATIC placement whose pair no longer qualifies goes
+      // back to ungrouped. A row the operator placed is not in `auto`.
       const placement = new Map(state.placement);
       const suggested = new Set(state.suggested);
       const auto = new Set(state.auto);
+      let withdrawn = 0;
+      for (const id of state.auto) {
+        if (dragging.has(id)) continue;
+        const p = state.placement.get(id);
+        if (p?.kind !== "child") continue;
+        if (pairEligible(counts.get(p.parentId), counts.get(id), mode)) continue;
+        placement.set(id, { kind: "ungrouped" });
+        suggested.delete(id);
+        auto.delete(id);
+        withdrawn += 1;
+      }
+      // 2. Suggest again over what is ungrouped now.
+      const found = suggestionsFor(
+        { ...state, placement, suggested, auto },
+        check,
+        declined,
+        dragging,
+      );
+      let added = 0;
       for (const [childId, parentId] of found) {
         placement.set(childId, { kind: "child", parentId });
         suggested.add(childId);
         auto.add(childId);
+        added += 1;
       }
-      return { ...state, placement, suggested, auto, suggestionsDone: true };
-    }
-    case "RECHECK": {
-      const { counts, mode } = action.check;
-      let placement: Map<RowId, Placement> | null = null;
-      for (const id of state.auto) {
-        const p = state.placement.get(id);
-        if (p?.kind !== "child") continue;
-        if (pairEligible(counts.get(p.parentId), counts.get(id), mode)) continue;
-        placement ??= new Map(state.placement);
-        placement.set(id, { kind: "ungrouped" });
-      }
-      if (!placement) return state;
-      const suggested = new Set(state.suggested);
-      const auto = new Set(state.auto);
+      const moved = new Set<RowId>();
       for (const [id, p] of placement) {
-        if (p.kind === "ungrouped" && state.placement.get(id)?.kind === "child") {
-          suggested.delete(id);
-          auto.delete(id);
-        }
+        const before = state.placement.get(id);
+        if (before?.kind !== p.kind) moved.add(id);
+        else if (before.kind === "child" && p.kind === "child" && before.parentId !== p.parentId) moved.add(id);
       }
-      return { ...state, placement, suggested, auto };
+      if (moved.size === 0) {
+        return state.suggestionsDone ? state : { ...state, suggestionsDone: true };
+      }
+      const next: State = {
+        ...state,
+        placement,
+        suggested,
+        auto,
+        suggestionsDone: true,
+        change: { added, withdrawn, moved, announce: action.announce },
+      };
+      // The same prune MOVE does: a row that just became a parent can no longer
+      // move, so it can no longer be picked.
+      const keep = (id: RowId) => isMovableIn(next, id);
+      const anchor = state.anchor && keep(state.anchor) ? state.anchor : null;
+      return {
+        ...next,
+        selected: state.selected.filter(keep),
+        anchor,
+        rangeBase: anchor ? state.rangeBase.filter(keep) : [],
+      };
     }
     case "RESET":
       return emptyState;
@@ -1024,6 +1100,7 @@ function ParallelGroupingDialog({
     isOpen ? { variantTypeId } : "skip",
   );
   const apply = useMutation(api.selectorOptions.applyParallelGroupings);
+  const checkingReasonId = useId();
   const [state, dispatch] = useReducer(reducer, emptyState);
   const [confirming, setConfirming] = useState(false);
   /**
@@ -1046,6 +1123,12 @@ function ParallelGroupingDialog({
    */
   const [discardOpen, setDiscardOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * NEO-854 — what a save left separate (card counts no longer qualify). Its own
+   * note beside the pending-changes count, not an error: it clears on the
+   * operator's first new move, a save, or close.
+   */
+  const [skipNote, setSkipNote] = useState<string | null>(null);
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   /**
@@ -1112,24 +1195,76 @@ function ParallelGroupingDialog({
     const init = buildInitialState(tree);
     dispatch({ type: "INIT", rows: init.rows, placement: init.placement });
     // Suggestions in the same batch when the counts are in, so the dialog never
-    // paints once without them; otherwise the effect below makes them when the
-    // counts settle, and the operator can work by hand meanwhile.
+    // paints once without them (and says nothing about them); otherwise the
+    // effect below makes them when the counts settle, and the operator can work
+    // by hand meanwhile.
     if (check.settled) {
-      dispatch({ type: "SUGGEST", check, declined: declinedRef.current });
+      dispatch({
+        type: "SUGGEST",
+        check,
+        declined: declinedRef.current,
+        dragging: NO_ROW_IDS,
+        announce: false,
+      });
     }
   }, [isOpen, tree, state.hasInitialized, check]);
 
-  // NEO-854 — once the counts have settled: make the suggestions (once), then
-  // keep every still-automatic placement honest as live counts change. A row the
-  // operator has placed is never moved by either.
+  /** NEO-854 — the rows of a drag in flight: never placed, until it ends. */
+  const draggingIds = useMemo<ReadonlySet<RowId>>(() => {
+    if (!activeDragId) return NO_ROW_IDS;
+    const id = activeDragId as RowId;
+    return state.selected.includes(id) ? new Set(state.selected) : new Set([id]);
+  }, [activeDragId, state.selected]);
+
+  /**
+   * NEO-854 — the control that held focus when a suggest pass ran, so focus can
+   * follow it if that pass moves its row to the other pane (the row remounts).
+   */
+  const pendingFocusRef = useRef<string | null>(null);
+
+  // NEO-854 — on the first settle and on EVERY later change of the counts (or
+  // the end of a drag): withdraw automatic placements that no longer qualify and
+  // suggest again, in one reducer step. A row the operator placed is never moved
+  // by it. Held while a save is in flight, so the save's placements stay what
+  // was saved; it catches up when the save ends. An unchanged result is the
+  // same state object, so this does not loop.
   useEffect(() => {
-    if (!isOpen || !state.hasInitialized || !check.settled) return;
-    if (!state.suggestionsDone) {
-      dispatch({ type: "SUGGEST", check, declined: declinedRef.current });
-    } else {
-      dispatch({ type: "RECHECK", check });
-    }
-  }, [isOpen, state.hasInitialized, state.suggestionsDone, check]);
+    if (!isOpen || !state.hasInitialized || !check.settled || confirming) return;
+    const active = document.activeElement;
+    pendingFocusRef.current =
+      active instanceof HTMLElement && overlayRef.current?.contains(active)
+        ? active.getAttribute("data-grouping-control")
+        : null;
+    dispatch({
+      type: "SUGGEST",
+      check,
+      declined: declinedRef.current,
+      dragging: draggingIds,
+      announce: true,
+    });
+  }, [isOpen, state.hasInitialized, check, confirming, draggingIds]);
+
+  // NEO-854 — a late suggestion or withdrawal that moved the row holding focus
+  // to the other pane remounts its controls, which drops focus to <body>. Follow
+  // the same control on the moved row; if it is not there (the filter hides it),
+  // park on the heading. Never touches focus that is still somewhere sensible.
+  useLayoutEffect(() => {
+    const key = pendingFocusRef.current;
+    pendingFocusRef.current = null;
+    const moved = state.change?.moved;
+    const overlay = overlayRef.current;
+    if (!key || !moved || !overlay) return;
+    const held = [...moved].some(
+      (id) => key === rowControlKey(id, "tick") || key === rowControlKey(id, "name"),
+    );
+    if (!held) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && overlay.contains(active)) return;
+    (
+      overlay.querySelector<HTMLElement>(`[data-grouping-control="${key}"]`) ??
+      headingRef.current
+    )?.focus();
+  }, [state.change]);
 
   // Reset reducer when the modal closes so a re-open starts fresh.
   useEffect(() => {
@@ -1148,8 +1283,8 @@ function ParallelGroupingDialog({
       setFilter("");
       setJumpedTo(null);
       setShowSelectedBoxes(false);
-      // NEO-854 — the skipped-grouping message goes with the session.
-      setError(null);
+      // NEO-854 — the skipped-grouping note goes with the session.
+      setSkipNote(null);
     }
   }
 
@@ -1550,8 +1685,17 @@ function ParallelGroupingDialog({
   const totalChanges =
     diff.promotions.length + diff.demotions.length + diff.reparentings.length;
 
+  /**
+   * NEO-854 — the first suggest pass has not run yet (the tree or the card
+   * counts are still being read). Save/Next is held until it has, so an early
+   * press cannot skip the suggestions the dialog is about to make. Back, Cancel
+   * and hand moves stay live.
+   */
+  const checking = !state.suggestionsDone;
+
   const handleConfirm = useCallback(async () => {
     if (confirmingRef.current) return;
+    if (checking) return;
     if (totalChanges === 0) {
       onClose();
       return;
@@ -1559,6 +1703,7 @@ function ParallelGroupingDialog({
     confirmingRef.current = true;
     setConfirming(true);
     setError(null);
+    setSkipNote(null);
     // NEO-308 — one call per chunk of at most the server's cap, in the order
     // `chunkGroupingPlan` gives (demotions → reparentings → promotions). Each
     // chunk is applied whole or not at all; there is deliberately no wrapper
@@ -1567,7 +1712,8 @@ function ParallelGroupingDialog({
     // The in-flight guard above (ref, aria-disabled Save) spans the whole loop.
     const chunks = chunkGroupingPlan(diff);
     let applied = 0;
-    // NEO-854 — suggested groupings the server left out (card counts no longer qualify).
+    // NEO-854 — suggested groupings the server left out (card counts no longer
+    // qualify), across every chunk that landed.
     const skipped: RowId[] = [];
     try {
       for (const chunk of chunks) {
@@ -1581,7 +1727,7 @@ function ParallelGroupingDialog({
         // Stay open on the live tree, those rows are not suggested again, and
         // the operator is told what stayed separate.
         for (const id of skipped) declinedRef.current.add(id);
-        setError(skippedGroupingMessage(skipped.length));
+        setSkipNote(skippedGroupingMessage(skipped.length));
         return;
       }
       onClose();
@@ -1597,6 +1743,13 @@ function ParallelGroupingDialog({
           err instanceof Error ? err.message : "Failed to apply changes",
         ),
       );
+      // NEO-854 — an earlier chunk may have left rows separate before a later
+      // one was refused: they are still not suggested again, and the operator
+      // hears about both.
+      if (skipped.length > 0) {
+        for (const id of skipped) declinedRef.current.add(id);
+        setSkipNote(skippedGroupingMessage(skipped.length));
+      }
       // NEO-308: landed chunks are already in `tree` (a mutation promise
       // resolves only once this client's subscriptions reflect it). Rebuild
       // from it; a refusal with nothing landed keeps the pending moves, as
@@ -1607,7 +1760,7 @@ function ParallelGroupingDialog({
       confirmingRef.current = false;
       setConfirming(false);
     }
-  }, [apply, diff, onClose, totalChanges, variantTypeId]);
+  }, [apply, checking, diff, onClose, totalChanges, variantTypeId]);
 
   // a11y: the focus-park pattern from VariantForm/ParallelForm. Should focus
   // still fall to <body> across the save (a re-render that remounts Save),
@@ -2164,6 +2317,24 @@ function ParallelGroupingDialog({
               <span className="text-ink-3">No changes yet</span>
             )}
           </div>
+          {/* NEO-854 — what a save left separate: its own element, so the
+              pending-changes count above is never replaced by it. Always
+              mounted, so it is announced when it fills; gone on the
+              operator's first new move (touched), a save, or close. */}
+          <div
+            role="status"
+            data-skipped-note
+            className={skipNote !== null && state.touched.size === 0 ? "text-xs text-ink-2" : "sr-only"}
+          >
+            {skipNote !== null && state.touched.size === 0 ? skipNote : ""}
+          </div>
+          {/* NEO-854 — while the first suggest pass is still waiting on the
+              card counts: why Save is held (a wizard host says so beside Next). Back, Cancel and moves stay live. */}
+          {checking && !isLoading && !renderFooter && (
+            <span id={checkingReasonId} className="text-xs text-ink-3">
+              {CHECKING_REASON}
+            </span>
+          )}
           {/* NEO-300 — the selection count, in the footer because the footer
               never scrolls away and never moves the rows above it. The
               status region is always mounted so each change is announced;
@@ -2184,6 +2355,13 @@ function ParallelGroupingDialog({
                 : hiddenSelectedCount > 0
                   ? `${selectedCount} selected (${hiddenSelectedCount} hidden by the filter)`
                   : `${selectedCount} selected`}
+            </span>
+            {/* NEO-854 (a11y) — says when suggestions were added or withdrawn
+                after the dialog was on screen. Always mounted so a change is
+                announced; empty (silent) on the first paint and whenever a
+                pass changed nothing. */}
+            <span role="status" data-suggestion-change className="sr-only">
+              {state.change?.announce ? suggestionChangeText(state.change) : ""}
             </span>
             {selectedCount > 0 && (
               <button
@@ -2214,6 +2392,7 @@ function ParallelGroupingDialog({
                   canConfirm: !(isLoading || totalChanges === 0),
                   confirmLabel: saveLabel,
                   busy: confirming,
+                  checking,
                 }}
               />
             </div>
@@ -2228,7 +2407,9 @@ function ParallelGroupingDialog({
               // In flight: aria-disabled, not `disabled` — see confirmingRef.
               // The not-actionable states (loading, nothing to save) keep
               // native `disabled`; focus is never on Save when they begin.
-              aria-disabled={confirming || undefined}
+              // NEO-854: held the same way until the first suggest pass is done.
+              aria-disabled={confirming || checking || undefined}
+              aria-describedby={checking && !isLoading && !renderFooter ? checkingReasonId : undefined}
               disabled={isLoading || totalChanges === 0}
             >
               {saveLabel}

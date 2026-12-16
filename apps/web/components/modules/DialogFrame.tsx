@@ -67,6 +67,12 @@ export interface DialogFooterActions {
   confirmLabel: string;
   /** True while the confirm is in flight. */
   busy: boolean;
+  /**
+   * True while the dialog is still making its first suggestions (NEO-854), so
+   * a host holds its Next/confirm the way it does while busy. Only the Group
+   * Parallels dialog sets it; absent means false.
+   */
+  checking?: boolean;
 }
 
 /** A host's replacement for the dialog's own button row. */

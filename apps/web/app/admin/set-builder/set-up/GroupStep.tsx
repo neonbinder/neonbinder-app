@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import ParallelGroupingModal, { type GroupingCountCheck } from "@/components/SetSelector/ParallelGroupingModal";
+import ParallelGroupingModal, { CHECKING_REASON, type GroupingCountCheck } from "@/components/SetSelector/ParallelGroupingModal";
 import { StepFooter } from "@/components/SetUp/footer-host";
 import { PANE_STEP_HEIGHT } from "@/components/SetUp/ui";
 import { useRowCardCountState } from "@/components/SetUp/useRowCardCounts";
@@ -51,8 +51,8 @@ export default function GroupStep({ setId, facts, go }: SetUpStepProps) {
               intent.current = "next";
               actions.confirm();
             }}
-            held={actions.busy}
-            reason="Saving…"
+            held={actions.busy || actions.checking}
+            reason={actions.busy ? "Saving…" : CHECKING_REASON}
             onBack={() => {
               intent.current = "back";
               actions.cancel();

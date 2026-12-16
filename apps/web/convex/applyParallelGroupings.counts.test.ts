@@ -9,6 +9,7 @@ import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
+import { groupingRefusal } from "./selectorOptions";
 
 const modules = (
   import.meta as unknown as {
@@ -287,5 +288,172 @@ describe("applyParallelGroupings — automatic promotions re-check the card coun
     });
     const res = await apply(t, variantTypeId, [{ insertId: child, targetInsertId: parent, automatic: "strict" }]);
     expect(res).toMatchObject({ promoted: 0, skipped: [child] });
+  });
+
+  test("a fetch still marked fetching long ago (stale) is not a count", async () => {
+    const t = convexTest(schema, modules);
+    const { setId, variantTypeId } = await seed(t);
+    const parent = await addInsert(t, variantTypeId, "Angry Runs", { bsc: { b0: "angry-runs" } });
+    const child = await addInsert(t, variantTypeId, "Angry Runs Gold", { bsc: { b0: "angry-runs-gold" } });
+    await fetchLine(t, setId, { side: "bsc", platformValue: "angry-runs", rowCount: 20 });
+    await t.run(async (ctx) => {
+      await ctx.db.insert("marketplaceFetchCache", {
+        setId,
+        side: "bsc",
+        kind: "checklist",
+        requestKey: "{\"v\":\"angry-runs-gold\"}",
+        domain: "deployment",
+        platformValue: "angry-runs-gold",
+        status: "fetching",
+        attemptStartedAt: 1,
+        generation: 0,
+        rowCount: 20,
+        createdByUserId: ADMIN.subject,
+      });
+    });
+    const res = await apply(t, variantTypeId, [{ insertId: child, targetInsertId: parent, automatic: "strict" }]);
+    expect(res).toMatchObject({ promoted: 0, skipped: [child] });
+  });
+});
+
+describe("applyParallelGroupings — the count check comes after the scope checks (NEO-854)", () => {
+  /** A second variant type under the same set, holding one insert of its own. */
+  async function otherType(t: T, setId: RowId, value: string) {
+    return t.run(async (ctx) => {
+      const vt = await ctx.db.insert("selectorOptions", {
+        level: "variantType",
+        value: "Inserts 2",
+        parentId: setId,
+        platformData: {},
+        children: [],
+        lastUpdated: NOW,
+      });
+      const id = await ctx.db.insert("selectorOptions", {
+        level: "insert",
+        value,
+        parentId: vt,
+        platformData: {},
+        children: [],
+        lastUpdated: NOW,
+      });
+      return { vt, id };
+    });
+  }
+  const parentOf = (t: T, id: RowId) => t.run(async (ctx) => (await ctx.db.get(id))!.parentId);
+
+  test("a source that belongs to another variant type is refused as moved, not reported as a count mismatch, and nothing is written", async () => {
+    const t = convexTest(schema, modules);
+    const { setId, variantTypeId } = await seed(t);
+    const parent = await addInsert(t, variantTypeId, "Angry Runs");
+    const { vt, id: stray } = await otherType(t, setId, "Angry Runs Stray");
+    await checklistCounts(t, setId, [
+      { row: parent, cards: 20 },
+      { row: stray, cards: 10 }, // would be a mismatch if it were judged
+    ]);
+
+    await expect(
+      apply(t, variantTypeId, [{ insertId: stray, targetInsertId: parent, automatic: "strict" }]),
+    ).rejects.toThrow(groupingRefusal.moved("Angry Runs Stray"));
+    expect(await levelOf(t, stray)).toBe("insert");
+    expect(await parentOf(t, stray)).toBe(vt);
+  });
+
+  test("a target that belongs to another variant type is refused as not an insert here, and nothing is written", async () => {
+    const t = convexTest(schema, modules);
+    const { setId, variantTypeId } = await seed(t);
+    const child = await addInsert(t, variantTypeId, "Angry Runs Gold");
+    const { id: stray } = await otherType(t, setId, "Angry Runs");
+    await checklistCounts(t, setId, [
+      { row: stray, cards: 20 },
+      { row: child, cards: 10 },
+    ]);
+
+    await expect(
+      apply(t, variantTypeId, [{ insertId: child, targetInsertId: stray, automatic: "strict" }]),
+    ).rejects.toThrow(groupingRefusal.notAnInsert("Angry Runs"));
+    expect(await levelOf(t, child)).toBe("insert");
+    expect(await parentOf(t, child)).toBe(variantTypeId);
+  });
+
+  test("a missing row still gets the usual refusal", async () => {
+    const t = convexTest(schema, modules);
+    const { setId, variantTypeId } = await seed(t);
+    const parent = await addInsert(t, variantTypeId, "Angry Runs");
+    const child = await addInsert(t, variantTypeId, "Angry Runs Gold");
+    await checklistCounts(t, setId, [
+      { row: parent, cards: 20 },
+      { row: child, cards: 10 },
+    ]);
+    await t.run(async (ctx) => ctx.db.delete(parent));
+
+    await expect(
+      apply(t, variantTypeId, [{ insertId: child, targetInsertId: parent, automatic: "strict" }]),
+    ).rejects.toThrow(groupingRefusal.gone());
+    expect(await levelOf(t, child)).toBe("insert");
+  });
+
+  test("a target the same plan demotes is judged, not refused", async () => {
+    const t = convexTest(schema, modules);
+    const { setId, variantTypeId } = await seed(t);
+    const grand = await addInsert(t, variantTypeId, "Angry");
+    const parentId = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("selectorOptions", {
+        level: "parallel",
+        value: "Angry Runs",
+        parentId: grand,
+        platformData: {},
+        children: [],
+        lastUpdated: NOW,
+      });
+      await ctx.db.patch(grand, { children: [id] });
+      return id;
+    });
+    const child = await addInsert(t, variantTypeId, "Angry Runs Gold");
+    await checklistCounts(t, setId, [
+      { row: parentId, cards: 20 },
+      { row: child, cards: 10 },
+    ]);
+    const res = await t.withIdentity(ADMIN).mutation(api.selectorOptions.applyParallelGroupings, {
+      variantTypeId,
+      promotions: [{ insertId: child, targetInsertId: parentId, automatic: "strict" }],
+      demotions: [{ parallelId: parentId }],
+    });
+    expect(res).toMatchObject({ demoted: 1, promoted: 0, skipped: [child] });
+  });
+
+  test("the same row named twice: the last entry decides, and it is reported once", async () => {
+    const t = convexTest(schema, modules);
+    const { setId, variantTypeId } = await seed(t);
+    const parent = await addInsert(t, variantTypeId, "Angry Runs");
+    const child = await addInsert(t, variantTypeId, "Angry Runs Gold");
+    await checklistCounts(t, setId, [
+      { row: parent, cards: 20 },
+      { row: child, cards: 10 },
+    ]);
+
+    // Automatic and failing, then by hand: the hand grouping is the last word.
+    const hand = await apply(t, variantTypeId, [
+      { insertId: child, targetInsertId: parent, automatic: "strict" },
+      { insertId: child, targetInsertId: parent },
+    ]);
+    expect(hand).toMatchObject({ promoted: 1, skipped: [] });
+    expect(await levelOf(t, child)).toBe("parallel");
+
+    const t2 = convexTest(schema, modules);
+    const s2 = await seed(t2);
+    const p2 = await addInsert(t2, s2.variantTypeId, "Angry Runs");
+    const c2 = await addInsert(t2, s2.variantTypeId, "Angry Runs Gold");
+    await checklistCounts(t2, s2.setId, [
+      { row: p2, cards: 20 },
+      { row: c2, cards: 10 },
+    ]);
+    // By hand, then automatic and failing: the skipped entry is the last word.
+    const auto = await apply(t2, s2.variantTypeId, [
+      { insertId: c2, targetInsertId: p2 },
+      { insertId: c2, targetInsertId: p2, automatic: "strict" },
+      { insertId: c2, targetInsertId: p2, automatic: "mismatch" },
+    ]);
+    expect(auto).toMatchObject({ promoted: 0, skipped: [c2] });
+    expect(await levelOf(t2, c2)).toBe("insert");
   });
 });
