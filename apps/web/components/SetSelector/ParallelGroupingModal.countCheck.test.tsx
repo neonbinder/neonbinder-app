@@ -699,3 +699,115 @@ describe("focus follows a row a late suggestion moves (NEO-854)", () => {
     expect(document.activeElement).toBe(slick);
   });
 });
+
+describe("a suggest pass runs on a real count change, not on every drag or save (NEO-854)", () => {
+  const AUT = "Angry Runs Autographs";
+  const GOLD = "Angry Runs Autographs Gold";
+  const SLICK = "Slick Swings";
+  const dragAndDrop = (id: string) => {
+    act(() => dnd.onDragStart?.({ active: { id } }));
+    act(() => dnd.onDragCancel?.());
+  };
+  /** Popup rule. Angry Runs 30, Autographs unknown, Gold 18: Autographs goes under Angry Runs; Gold stays out. */
+  const popupCounts = () => check({ [ANGRY]: 30, [GOLD]: 18 }, "mismatch");
+  /** Accept all, then ✕ Autographs by hand: Gold could now go under it, but only a pass would put it there. */
+  const afterHandRemove = () => {
+    fireEvent.click(screen.getByText(/Accept all suggestions/));
+    fireEvent.click(screen.getByLabelText(`Remove ${AUT} from parallels`));
+    expect(accept()).toBeNull();
+  };
+
+  test("a drag start and a drop of an unrelated row suggest nothing new", () => {
+    tree = flat(ANGRY, AUT, GOLD, SLICK);
+    render(ui({ countCheck: popupCounts() }));
+    expect(screen.getByText("Accept all suggestions (1)")).toBeTruthy();
+    afterHandRemove();
+
+    act(() => dnd.onDragStart?.({ active: { id: SLICK } }));
+    expect(accept()).toBeNull();
+    act(() => dnd.onDragCancel?.());
+    expect(accept()).toBeNull();
+    expect(within(box(AUT)).getByText("drop here")).toBeTruthy();
+  });
+
+  test("a new Map with the same values runs no pass", () => {
+    tree = flat(ANGRY, AUT, GOLD);
+    const { rerender } = render(ui({ countCheck: popupCounts() }));
+    afterHandRemove();
+    rerender(ui({ countCheck: popupCounts() }));
+    expect(accept()).toBeNull();
+    expect(within(box(AUT)).getByText("drop here")).toBeTruthy();
+  });
+
+  test("a row dragged under H before the counts settle, and out again after: H is not suggested on the drop", () => {
+    const H = "Angry Runs Gold";
+    tree = flat(ANGRY, H, "Slick", "Other");
+    const { rerender } = render(ui({ countCheck: check({}, "strict", false) }));
+    fireEvent.click(screen.getByText("Slick"));
+    fireEvent.click(screen.getByText(`Parallels of "${H}"`));
+
+    rerender(ui({ countCheck: check({ [ANGRY]: 20, [H]: 20 }) }));
+    // H holds Slick, so it is not a candidate child at the settle.
+    expect(accept()).toBeNull();
+
+    fireEvent.click(screen.getByLabelText("Remove Slick from parallels"));
+    dragAndDrop("Other");
+    expect(accept()).toBeNull();
+    expect(within(box(ANGRY)).getByText("drop here")).toBeTruthy();
+  });
+
+  test("a real change during a drag applies once, after it ends", () => {
+    tree = flat(ANGRY, ANGRY_AU, SLICK);
+    const { rerender } = render(ui({ countCheck: check({ [ANGRY]: 20, [ANGRY_AU]: 11 }) }));
+    expect(accept()).toBeNull();
+
+    act(() => dnd.onDragStart?.({ active: { id: SLICK } }));
+    rerender(ui({ countCheck: check({ [ANGRY]: 20, [ANGRY_AU]: 20 }) }));
+    expect(accept()).toBeNull();
+
+    act(() => dnd.onDragCancel?.());
+    expect(screen.getByText("Accept all suggestions (1)")).toBeTruthy();
+    // Taken out by hand, it is not put back by the next drag: the counts did not change again.
+    fireEvent.click(screen.getByLabelText(`Remove ${ANGRY_AU} from parallels`));
+    dragAndDrop(SLICK);
+    expect(accept()).toBeNull();
+  });
+
+  test("a real change during a save applies once, after it; a refused save suggests nothing by itself", async () => {
+    tree = flat(ANGRY, ANGRY_AU, STADIUM, STADIUM_AU);
+    let refuse!: (e: unknown) => void;
+    mockApply.mockImplementationOnce(() => new Promise((_, reject) => (refuse = reject)));
+    const { rerender } = render(ui({ countCheck: check({ [ANGRY]: 20, [ANGRY_AU]: 20, [STADIUM]: 4 }) }));
+    await save();
+    rerender(ui({ countCheck: check({ [ANGRY]: 20, [ANGRY_AU]: 20, [STADIUM]: 4, [STADIUM_AU]: 4 }) }));
+    expect(screen.getByText("Accept all suggestions (1)")).toBeTruthy();
+
+    await act(async () => refuse(new ConvexError("Something in this grouping was removed. Refresh and try again.")));
+    // The count change that landed mid-save is suggested once, now.
+    expect(screen.getByText("Accept all suggestions (2)")).toBeTruthy();
+  });
+
+  test("a refused save, with no count change, suggests nothing", async () => {
+    tree = flat(ANGRY, AUT, GOLD, SLICK);
+    mockApply.mockRejectedValueOnce(new ConvexError("Something in this grouping was removed. Refresh and try again."));
+    render(ui({ countCheck: popupCounts() }));
+    afterHandRemove();
+    fireEvent.click(screen.getByText(SLICK));
+    fireEvent.click(screen.getByText(`Parallels of "${ANGRY}"`));
+    await save();
+
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(accept()).toBeNull();
+    expect(within(box(AUT)).getByText("drop here")).toBeTruthy();
+  });
+
+  test("a rebuild after a skipped save is a first settle again", async () => {
+    tree = flat(ANGRY, ANGRY_AU, STADIUM, STADIUM_AU);
+    mockApply.mockResolvedValueOnce({ success: true, promoted: 1, demoted: 0, reparented: 0, skipped: [ANGRY_AU] });
+    render(ui({ countCheck: check({ [ANGRY]: 20, [ANGRY_AU]: 20, [STADIUM]: 4, [STADIUM_AU]: 4 }) }));
+    await save();
+    // Rebuilt from the tree: Angry Runs Autographs is declined, Stadium is suggested afresh.
+    expect(screen.getByText("Accept all suggestions (1)")).toBeTruthy();
+    expect(within(box(STADIUM)).getByText("1 parallel")).toBeTruthy();
+  });
+});

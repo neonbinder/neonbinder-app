@@ -61,6 +61,12 @@ function skippedGroupingMessage(n: number): string {
     : `${n} inserts stayed separate: their card counts don't match.`;
 }
 
+/** NEO-854 — the counts a suggest pass reads, as one comparable string (values and rule). */
+function countsKeyOf(check: GroupingCountCheck): string {
+  const entries = [...check.counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `${check.mode}|${entries.map(([id, n]) => `${id}=${n}`).join(",")}`;
+}
+
 /** NEO-854 — DRAFT copy for sign-off: why Save/Next is held until the counts are in. */
 export const CHECKING_REASON = "Checking card counts…";
 
@@ -1188,6 +1194,17 @@ function ParallelGroupingDialog({
   // from the live tree, which already holds the landed chunks. The pending
   // moves that did not land are discarded with the old state — what is on
   // screen is then exactly what is saved, plus fresh suggestions.
+  // NEO-854 — the counts as VALUES (and the host's rule), so a new Map with the
+  // same numbers is no change: `useRowCardCounts` hands out a fresh Map whenever
+  // any fetch line changes status.
+  const countsKey = useMemo(() => countsKeyOf(check), [check]);
+  /**
+   * NEO-854 — the last suggest pass that ran: for which build of the state (its
+   * `rows` Map is new per INIT) and under which counts. A pass runs on the first
+   * settle of a build and afterwards only when the counts really changed since.
+   */
+  const lastPassRef = useRef<{ rows: unknown; key: string } | null>(null);
+
   useEffect(() => {
     if (!isOpen) return;
     if (state.hasInitialized) return;
@@ -1199,6 +1216,7 @@ function ParallelGroupingDialog({
     // effect below makes them when the counts settle, and the operator can work
     // by hand meanwhile.
     if (check.settled) {
+      lastPassRef.current = { rows: init.rows, key: countsKey };
       dispatch({
         type: "SUGGEST",
         check,
@@ -1207,7 +1225,7 @@ function ParallelGroupingDialog({
         announce: false,
       });
     }
-  }, [isOpen, tree, state.hasInitialized, check]);
+  }, [isOpen, tree, state.hasInitialized, check, countsKey]);
 
   /** NEO-854 — the rows of a drag in flight: never placed, until it ends. */
   const draggingIds = useMemo<ReadonlySet<RowId>>(() => {
@@ -1222,14 +1240,20 @@ function ParallelGroupingDialog({
    */
   const pendingFocusRef = useRef<string | null>(null);
 
-  // NEO-854 — on the first settle and on EVERY later change of the counts (or
-  // the end of a drag): withdraw automatic placements that no longer qualify and
-  // suggest again, in one reducer step. A row the operator placed is never moved
-  // by it. Held while a save is in flight, so the save's placements stay what
-  // was saved; it catches up when the save ends. An unchanged result is the
-  // same state object, so this does not loop.
+  // NEO-854 — the suggest pass: withdraw automatic placements that no longer
+  // qualify and suggest again, in one reducer step. It runs on the FIRST settle
+  // of each build of the state (a rebuild after RESET counts as a first settle),
+  // and afterwards only when the card counts really changed since the last pass
+  // that ran. A drag, a hand move, or a refused save is not a reason to suggest.
+  // While a drag or a save is in flight it waits, and a real change that landed
+  // meanwhile runs once when it ends. A row the operator placed is never moved by
+  // it. An unchanged result is the same state object, so this does not loop.
   useEffect(() => {
-    if (!isOpen || !state.hasInitialized || !check.settled || confirming) return;
+    if (!isOpen || !state.hasInitialized || !check.settled) return;
+    if (confirming || draggingIds.size > 0) return;
+    const last = lastPassRef.current;
+    if (last && last.rows === state.rows && last.key === countsKey) return;
+    lastPassRef.current = { rows: state.rows, key: countsKey };
     const active = document.activeElement;
     pendingFocusRef.current =
       active instanceof HTMLElement && overlayRef.current?.contains(active)
@@ -1242,7 +1266,7 @@ function ParallelGroupingDialog({
       dragging: draggingIds,
       announce: true,
     });
-  }, [isOpen, state.hasInitialized, check, confirming, draggingIds]);
+  }, [isOpen, state.hasInitialized, state.rows, check, countsKey, confirming, draggingIds]);
 
   // NEO-854 — a late suggestion or withdrawal that moved the row holding focus
   // to the other pane remounts its controls, which drops focus to <body>. Follow
