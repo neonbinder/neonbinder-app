@@ -323,6 +323,13 @@ describe("two signers fall back to Dual AU when # and names are over 20 (NEO-860
     });
   });
 
+  test("a card with its own name counts its two players, not its one subject", () => {
+    const named = (subjectName: string) => stickerCaptionResult(signed("CS-AJ-BB", jeantyBowers, { subjectName }));
+    expect(named("Silver and Black Backfield")).toEqual({ caption: "#CS-AJ-BB Dual AU", level: "check" });
+    // A name that fits beside the number stands, as for any card.
+    expect(named("Raiders")).toEqual({ caption: "#CS-AJ-BB Raiders", level: "check" });
+  });
+
   test("when the names fit, # and names stand, unchanged", () => {
     expect(stickerCaptionResult(signed("RC-CBJL", ["Carson Beck", "Jeremiyah Love"]))).toEqual({
       caption: "#RC-CBJL Beck & Love",
