@@ -62,6 +62,7 @@ import { CatalogReader, setRefValidator, variantRefValidator, type SetRef, type 
 import { awaitingShipment } from "./listingSales";
 import { LISTING_PLATFORMS } from "./listingOutbox";
 import { ownerPhotoUrlsByCopyId, photoUrlsValidator } from "./copyPhotos";
+import { MAX_PICK_FROM } from "./lib/pickLines";
 import { ListingLabels, brandedSetLabel } from "./lib/listingLabels";
 import { heldBackOf, isInformationalSyncReason, isReportableSyncReason, isRetiredHold, liveHoldsOf, storedProblems } from "../lib/collection/sync-report";
 import { listingPlatformValidator, listingProblemReasonValidator, saleItemListedValidator } from "./schema";
@@ -1174,7 +1175,7 @@ async function salePhotoOf(
   seen: Map<Id<"collectionCopies">, SalePhoto>,
 ): Promise<SalePhoto | undefined> {
   let pick: SalePhoto | undefined;
-  for (const { copyId } of from ?? []) {
+  for (const { copyId } of (from ?? []).slice(0, MAX_PICK_FROM)) {
     let urls = seen.get(copyId);
     if (!urls) {
       urls = await ownerPhotoUrlsByCopyId(ctx, ownerId, copyId);
