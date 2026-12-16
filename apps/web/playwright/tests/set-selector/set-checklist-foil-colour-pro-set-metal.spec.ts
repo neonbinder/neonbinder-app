@@ -29,7 +29,7 @@
 //      printed: "Miami" links the Marlins by itself; "Cincinnati" (three clubs) and "Los Angeles
 //      N" (none) are pink on the Tidy Up walk's Team tile, and the operator links the Reds and
 //      the Dodgers (no alias remembered; Apply to all takes the Dodgers to #89B-3). #89B-2's
-//      sticker caption is over 20, so pink (NEO-831), and is shortened on its Caption tile. No club is in
+//      sticker caption would be over 20, so it is the number and name, blue (NEO-855). No club is in
 //      its player's career, so each card is blue (a live career gap) and is Skipped, writing
 //      nothing to the catalogue players; the end screen counts four still to check. With no name
 //      left waiting, its four parallels build; Card titles opens on the three copies whose title
@@ -63,7 +63,6 @@ import { editCardButton, escapeRe } from "../../support/cards";
 import { matchCardsDialog, savedLine, setChecklistPanel } from "../../support/published-checklist";
 import { collectorCascade } from "../../support/collection";
 import {
-  answerPinkCaptionTile,
   applyNameToAll,
   expectWalkProgress,
   expectTidyEndScreen,
@@ -328,13 +327,10 @@ test(
     await expectWalkProgress(page, 1, 4);
     expect(await applyNameToAll(page, "Team", "Los Angeles N")).toBe("Linked 1 more card.");
     await expectWalkProgress(page, 1, 4);
-    // NEO-831: #89B-2's sticker caption keeps two pieces, its subset and its surname ("1989 Pro
-    // Set Base Serwinowski", 29; "#89B-2 Serwinowski" is over 15, so no number fallback): over
-    // 20 is pink ("Stay pink, fix by hand"), so the operator shortens it before moving on. The
-    // card's career gap keeps it blue, so the bar holds.
-    await expect(pinkTile(page, "Caption")).toHaveCount(1);
-    expect(await answerPinkCaptionTile(page), "#89B-2's over-20 caption was shortened").toBeDefined();
-    await expectWalkProgress(page, 1, 4);
+    // NEO-855: with its subset #89B-2's sticker caption would be "1989 Pro Set Base Serwinowski"
+    // (29), so the last option stands: the number and name, 18 characters, a blue note.
+    await expect(tidyTile(page, "Caption").getByText("#89B-2 Serwinowski", { exact: true })).toBeVisible();
+    await expectAccessible(page, { within: tidyTile(page, "Caption"), label: "Tidy Up walk, a blue number and name caption" });
     await skipBlueCareerGap("Los Angeles Dodgers");
 
     // #89B-3: the Dodgers came by Apply to all; only its blue career gap stops the card.

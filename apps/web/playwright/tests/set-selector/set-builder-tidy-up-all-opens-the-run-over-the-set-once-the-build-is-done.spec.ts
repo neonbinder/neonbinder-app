@@ -64,8 +64,8 @@ test(
       section: "ROOKIE STARS",
       name: "Rookie Stars",
       cards: [
-        { number: "RS-1", player: `Cy Sbtrookie${T}` },
-        { number: "RS-2", player: `Di Sbtrookie${T}` },
+        { number: "RS-1", player: `Cy Sbtrookiestar${T}` },
+        { number: "RS-2", player: `Di Sbtrookiestar${T}` },
       ],
     };
     const BASE_TITLE = tidyUpName({ year: "2026", set: SET });
@@ -172,8 +172,8 @@ test(
           await answerPinkTeamTiles(page, { noTeam: "noTeamOnCard" }),
           "the card's team was answered here",
         ).toBeGreaterThan(0);
-        // NEO-831: an insert card's sticker caption keeps the insert and the minted name
-        // ("Rookie Star … Sbtrookie<token>", over 20): pink, fixed by hand (Jason: "Stay pink, fix
+        // NEO-831: an insert card's minted name is so long that even the number and name
+        // ("RS-1 Sbtrookiestar<token>") is over 20: pink, fixed by hand (Jason: "Stay pink, fix
         // by hand"), so it is answered here too. A Base card's fits ("<number> Sbtbase<token>").
         const shortened = await answerPinkCaptionTile(page);
         if (row.title === INSERT_TITLE) expect(shortened, "the insert card's over-20 caption was shortened").toBeDefined();

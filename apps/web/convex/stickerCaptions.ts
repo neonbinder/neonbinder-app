@@ -49,7 +49,7 @@ export async function stickerCaptionOf(
 /**
  * How a caption grades (`clean`, blue `check`, pink `fix`). A dealer's own is
  * graded by its length. A card's own caption that is still what the generator
- * makes from the card today takes the generator's level (Rule 3: a caption that
+ * makes from the card today takes the generator's level (a caption that
  * fell back to number + name is blue even at 15 or fewer); a hand-edited one
  * is graded by length. Read live, never stored.
  */

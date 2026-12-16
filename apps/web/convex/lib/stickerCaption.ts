@@ -1,38 +1,38 @@
 /**
- * NEO-831 — a card's sticker caption: the short line under the price
+ * NEO-831 / NEO-855 — a card's sticker caption: the short line under the price
  * sticker's code, generated "sort of like the title" (Jason, 2026-12-14).
  *
- * The full form is "[Year] [Set] [Insert] [Parallel] [card number] [Last Name]
+ * The full form is "[Year] [Set] [Variant levels] [card number] [Last Name]
  * [Print Run]". Each piece is the title's own, never re-derived:
  *  - Year: `inputs.year`.
  *  - Set: `brandedSetName` (respects `manufacturerBrandUnknown`).
- *  - Insert: `inputs.insertName` (already role-gated by the caller).
- *  - Parallel: `inputs.parallelName`, only when `parallelIsRole` is set, so a
- *    Base card has neither (never keyed on a name).
- *  Insert and parallel names always go through the title's plural trim
- *  (`singularPlurals`: its fixed list plus "Autographed" -> "Autograph"; never
- *  the set), then `captionSingular`, which makes every other plural word
- *  singular too (caption only; Jason, 2026-12-14: "we should always drop
- *  plurals from this", "Every plural, caption only").
- *  The parallel says the words it shares with the insert's name once, as the
- *  title does (`parallelAfterInsert`).
+ *  - Variant levels: every level the title names from the card's rows
+ *    (`effectiveLevels`, without the features' snapshot name), top level
+ *    first, whatever the variant type is called. Jason, 2026-12-16:
+ *    "There should be no difference between varaints." A Base level is not
+ *    said. A level says the leading words it shares with the one above it
+ *    once, as the title does (`parallelAfterInsert`), and every plural word is
+ *    singular (`captionSingular`; caption only, never the set).
  *  - Number: "#" + the card number, the title's number token.
  *  - Last Name: `titleSurnames` joined with the title's " & ".
  *  - Print Run: the title's tokens, "/N" and/or "PR N".
  *
  * Fit to 15 (Jason): while the caption is over 15 characters a piece drops, in
- * this order: 1 year, 2 set, 3 card number, 4 last name, 5 insert, 6 parallel,
- * 7 print run. It never drops below 2 pieces ("a numbered parallel at least
- * having "Gold /50" and a base card having at least "38 Griffey" (the # should
- * be there if it fits, if not it can be silently dropped)"). Before each drop
- * the "#" goes on its own when that brings the caption to 15 or less, and at
- * the 2-piece floor a caption still over 15 loses its "#".
+ * this order: year, set, card number, last name, the variant levels from the
+ * top one down, print run. It never drops below 2 pieces. Before each drop the
+ * "#" goes on its own when that brings the caption to 15 or less, and at the
+ * 2-piece floor a caption still over 15 loses its "#".
+ *
+ * The last option (Jason, 2026-12-16: "if those drops all fail the last option
+ * was # Name"): when the drops leave a caption over 20, the card number and
+ * last name are used instead, if they come to 20 or less.
  *
  * Pure and browser-safe: no Convex imports.
  */
 
 import {
   brandedSetName,
+  effectiveLevels,
   singularPlurals,
   titleSurnames,
   unnumberedPrintRunText,
@@ -50,12 +50,12 @@ export const STICKER_CAPTION_MIN_PIECES = 2;
 /** `clean` up to 15 characters, `check` (blue) 16 to 20, `fix` (pink) over 20. */
 export type StickerCaptionLevel = "clean" | "check" | "fix";
 
-type PieceKey = "year" | "set" | "insert" | "parallel" | "number" | "name" | "run";
+type PieceKind = "year" | "set" | "level" | "number" | "name" | "run";
+/** One piece of the caption. A card has one "level" piece per variant level it names. */
+type Piece = { kind: PieceKind; text: string };
 
-/** Where each piece reads in the caption, left to right. */
-const READING_ORDER: readonly PieceKey[] = ["year", "set", "insert", "parallel", "number", "name", "run"];
-/** The order pieces are given up while the caption is over 15. */
-const DROP_ORDER: readonly PieceKey[] = ["year", "set", "number", "name", "insert", "parallel", "run"];
+/** The order pieces are given up while the caption is over 15; levels go top one first. */
+const DROP_ORDER: readonly PieceKind[] = ["year", "set", "number", "name", "level", "run"];
 
 /** A caption's level, read live from its text. */
 export function captionLevel(text: string): StickerCaptionLevel {
@@ -71,7 +71,7 @@ export function captionLevel(text: string): StickerCaptionLevel {
  */
 const SINGULAR_KEEP: ReadonlySet<string> = new Set([
   "class", "plus", "series", "species", "bonus", "chaos", "cosmos", "canvas", "atlas", "lens",
-  "christmas", "texas", "kansas", "vegas", "dallas",
+  "christmas", "texas", "kansas", "vegas", "dallas", "topps",
 ]);
 /** Plurals whose singular is not found by the suffix rules. */
 const SINGULAR_IRREGULAR: ReadonlyMap<string, string> = new Map([
@@ -105,7 +105,7 @@ function singularWordOf(word: string): string {
 }
 
 /**
- * An insert's or parallel's name with every plural word singular: the title's
+ * A variant level's name with every plural word singular: the title's
  * fixed list first (`singularPlurals`), then every other word by suffix. The
  * caption's own rule; the title's trim list is not changed by it.
  */
@@ -113,98 +113,76 @@ export function captionSingular(text: string): string {
   return singularPlurals(text).replace(/[\p{L}\p{N}'’]+/gu, singularWordOf);
 }
 
-/** Every piece the card has, as the title says it. */
-function piecesOf(inputs: ListingCardInputs): Partial<Record<PieceKey, string>> {
-  const pieces: Partial<Record<PieceKey, string>> = {};
-  const year = inputs.year?.trim();
-  if (year) pieces.year = year;
-  const set = brandedSetName(inputs);
-  if (set) pieces.set = set;
-  const insert = inputs.insertName?.trim();
-  if (insert) pieces.insert = captionSingular(insert);
-  const parallel = inputs.parallelName?.trim();
-  if (inputs.parallelIsRole && parallel) {
-    // The title's own rule: the leading words the insert already says are said once.
-    const said = parallelAfterInsert(parallel, insert);
-    if (said) pieces.parallel = captionSingular(said);
+/** Every piece the card has, as the title says it, in reading order. */
+function piecesOf(inputs: ListingCardInputs): Piece[] {
+  const pieces: Piece[] = [];
+  const add = (kind: PieceKind, text: string | undefined) => {
+    if (text) pieces.push({ kind, text });
+  };
+  add("year", inputs.year?.trim());
+  add("set", brandedSetName(inputs));
+  let above: string | undefined;
+  // With the card's rows in hand, `parallelName` adds no level of its own: it is the features'
+  // snapshot, and on a variation card whose text was edited or cleared it still holds the old text.
+  const levels = effectiveLevels(inputs.titleLevels ? { ...inputs, parallelName: undefined } : inputs);
+  for (const level of levels) {
+    if (level.base) continue;
+    // The title's own rule: the leading words the level above already says are said once.
+    add("level", captionSingular(parallelAfterInsert(level.name, above)));
+    above = level.name;
   }
-  const number = inputs.cardNumber?.trim();
-  if (number) pieces.number = number;
-  const surnames = titleSurnames(inputs).filter(Boolean).join(" & ");
-  if (surnames) pieces.name = surnames;
+  add("number", inputs.cardNumber?.trim());
+  add("name", titleSurnames(inputs).filter(Boolean).join(" & "));
   const run: string[] = [];
   if (inputs.printRun) run.push(`/${inputs.printRun}`);
   if (inputs.unnumberedPrintRun) run.push(unnumberedPrintRunText(inputs.unnumberedPrintRun));
-  if (run.length > 0) pieces.run = run.join(" ");
+  add("run", run.join(" "));
   return pieces;
 }
 
-function render(
-  pieces: Partial<Record<PieceKey, string>>,
-  kept: ReadonlySet<PieceKey>,
-  hash: boolean,
-): string {
-  return READING_ORDER.filter((key) => kept.has(key))
-    .map((key) => (key === "number" && hash ? `#${pieces[key]}` : pieces[key]))
-    .join(" ");
+function render(pieces: readonly Piece[], hash: boolean): string {
+  return pieces.map(({ kind, text }) => (kind === "number" && hash ? `#${text}` : text)).join(" ");
+}
+
+/** The pieces within `limit`: with the "#", else without it, else undefined. */
+function fitted(pieces: readonly Piece[], limit: number): string | undefined {
+  return [render(pieces, true), render(pieces, false)].find((text) => text.length <= limit);
 }
 
 /** A generated caption and the level it is graded at, read live and never stored. */
 export type StickerCaptionResult = { caption: string; level: StickerCaptionLevel };
 
 /**
- * The caption a card prints under its code, fitted to 15 characters where the
- * pieces allow, and its level. The caption may come out over 15 (blue) or over
- * 20 (pink) when the 2-piece floor holds pieces that long; the caller decides
- * what to do with it. Empty only when the card has no piece at all.
- *
- * Rule 3 (Jason, 2026-12-14: "If insert/parallel + name is too long then use
- * number + name and leave blue if that fits"): when the two pieces left are an
- * insert or parallel name and the last name, and they come to more than 15, the
- * caption is "#<number> <last name>" instead (the "#" dropping silently if it
- * must), provided that comes to 15 or under, and it is graded blue (`check`) so
- * the operator is told the caption left the insert out. Otherwise the
- * insert/parallel result stands, graded by its length. The level is derived
- * here, from the card's data, every time it is asked for; no flag is stored.
- *
- * Rule 5 (Jason, 2026-12-14: "insert + parallel counts as 2 data elements"):
- * insert + parallel is a valid two-piece stop, with no fallback; Rule 3 stays
- * for insert/parallel + last name only.
+ * The caption a card prints under its code, and its level. Pieces drop until it
+ * fits 15 or 2 are left. Those 2 stand at 16 to 20 (blue). Over 20, the card
+ * number and last name are the last option, always graded blue (`check`) so the
+ * operator is told the rest was left out; a card with no number, no name, or
+ * the two over 20 keeps the dropped caption, pink. Empty only when the card has
+ * no piece at all. The level is derived here every time; no flag is stored.
  */
 export function stickerCaptionResult(inputs: ListingCardInputs): StickerCaptionResult {
-  const pieces = piecesOf(inputs);
-  const kept = new Set<PieceKey>(READING_ORDER.filter((key) => pieces[key] !== undefined));
+  const all = piecesOf(inputs);
+  let kept = all;
   for (;;) {
-    if (render(pieces, kept, true).length <= STICKER_CAPTION_FIT) {
-      const caption = render(pieces, kept, true);
-      return { caption, level: captionLevel(caption) };
-    }
-    // Before each drop, the "#" alone, if that is enough.
-    if (render(pieces, kept, false).length <= STICKER_CAPTION_FIT) {
-      const caption = render(pieces, kept, false);
-      return { caption, level: captionLevel(caption) };
-    }
-    const next = DROP_ORDER.find((key) => kept.has(key));
-    if (next === undefined || kept.size <= STICKER_CAPTION_MIN_PIECES) {
-      // At the floor, a caption still over 15 loses its "#", silently.
-      const floor = render(pieces, kept, false);
-      const insertOrParallel = kept.has("insert") || kept.has("parallel");
-      if (
-        kept.size === STICKER_CAPTION_MIN_PIECES &&
-        insertOrParallel &&
-        kept.has("name") &&
-        pieces.number !== undefined
-      ) {
-        const byNumber = new Set<PieceKey>(["number", "name"]);
-        for (const hash of [true, false]) {
-          const caption = render(pieces, byNumber, hash);
-          if (caption.length <= STICKER_CAPTION_FIT) return { caption, level: "check" };
-        }
-      }
-      return { caption: floor, level: captionLevel(floor) };
-    }
-    kept.delete(next);
+    const caption = fitted(kept, STICKER_CAPTION_FIT);
+    if (caption !== undefined) return { caption, level: captionLevel(caption) };
+    if (kept.length <= STICKER_CAPTION_MIN_PIECES) break;
+    const held = kept;
+    const next = DROP_ORDER.find((kind) => held.some((piece) => piece.kind === kind));
+    const at = held.findIndex((piece) => piece.kind === next);
+    kept = held.filter((_, index) => index !== at);
   }
+  // At the floor, a caption still over 15 loses its "#", silently.
+  const floor = render(kept, false);
+  if (floor.length > STICKER_CAPTION_MAX) {
+    const numberAndName = all.filter(({ kind }) => kind === "number" || kind === "name");
+    const caption =
+      numberAndName.length === 2
+        ? (fitted(numberAndName, STICKER_CAPTION_FIT) ?? fitted(numberAndName, STICKER_CAPTION_MAX))
+        : undefined;
+    if (caption !== undefined) return { caption, level: "check" };
+  }
+  return { caption: floor, level: captionLevel(floor) };
 }
 
 /** The caption alone, for callers that grade it by length. */

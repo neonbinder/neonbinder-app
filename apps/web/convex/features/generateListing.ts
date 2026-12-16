@@ -903,7 +903,7 @@ type DescriptionParts = {
  * (NEO-189 copies `cardVariation` into `features.parallelName`) is not a
  * level: the variation states itself in the tail.
  */
-function effectiveLevels(inputs: ListingCardInputs): ListingTitleLevel[] {
+export function effectiveLevels(inputs: ListingCardInputs): ListingTitleLevel[] {
   const levels: ListingTitleLevel[] = [];
   // NEO-693 (Jason, 2026-11-29: "If it is a Variation then we should never
   // include the word Base"): a variation card is never built with the Base

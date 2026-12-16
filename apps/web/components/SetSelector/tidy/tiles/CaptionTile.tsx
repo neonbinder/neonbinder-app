@@ -27,7 +27,7 @@ import type { TidyTileProps } from "../tile-types";
  *   and then it opens ready to edit. Over 20 it holds like every other pink and
  *   the card is not printed.
  * - Blue from 16 to 20 ("at 15 its blue"), and blue for a caption that fell
- *   back to number + name (Rule 3), which is a note on this field only: it is
+ *   back to number + name, which is a note on this field only: it is
  *   not an attention item, so it never adds a card to the walk or its count
  *   (Rulings 2). The level is read live (`cardContext.stickerCaptionLevel`),
  *   never stored; a hand-edited caption is graded by its length.
@@ -41,8 +41,8 @@ import type { TidyTileProps } from "../tile-types";
 /** The card panel's words (`StickerCaptionField`), hand-copied: that module reads the collection store. Keep in step. */
 export const CAPTION_BLUE_NOTE = "Over 15 characters, so it prints smaller.";
 export const CAPTION_PINK_NOTE = "Over 20 characters, so it can't print.";
-/** Rule 3: a caption of 15 or fewer that left the insert or parallel out to fit. */
-export const CAPTION_FALLBACK_NOTE = "The insert or parallel didn't fit, so this uses the number and name.";
+/** A caption of 15 or fewer that is the number and name because the rest didn't fit. */
+export const CAPTION_FALLBACK_NOTE = "The full caption didn't fit, so this uses the number and name.";
 const FITS_NOW = "Fits now. Enter saves it.";
 
 /**
@@ -72,8 +72,8 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
 
   const stored = row.stickerCaption ?? "";
   const over = attention.items.some((i) => i.kind === "captionOverLimit");
-  // What the stored caption is graded at: the server's read (it knows a Rule 3
-  // fallback), until it arrives or for a caption it did not grade, its length.
+  // What the stored caption is graded at: the server's read (it knows a number and
+  // name fallback), until it arrives or for a caption it did not grade, its length.
   const storedLevel: StickerCaptionLevel =
     stored === "" ? "clean" : (context?.stickerCaptionLevel ?? captionLevel(stored));
   const level: TidyTileLevel = over ? "fix" : storedLevel === "check" ? "check" : "plain";

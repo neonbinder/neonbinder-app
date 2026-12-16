@@ -27,7 +27,7 @@
 //
 // Why a hand-made set: a catalog caption over 20 characters is only made by the caption
 // generator from a long name, and no seeded card has one. #4's card name is one long token, so
-// at the generator's two-piece floor its caption is still over 20 (the pink note on its panel
+// even the number and name is over 20 (the pink note on its panel
 // says so before the print is asked).
 //
 // R7/R7a: writes a hand-made, per-attempt set (`stkb<ATTEMPT_TOKEN>`, SET-REGISTRY.md) under the
@@ -78,7 +78,7 @@ test(
       ace: { n: "1", name: "Ace", copies: 2, price: "3.00" },
       bolt: { n: "2", name: "Bolt", copies: 1 },
       cove: { n: "3", name: "Cove", copies: 1, price: "0.50" },
-      long: { n: "4", name: `Captionlong${env.ATTEMPT_TOKEN}`, copies: 1, price: "2.00" },
+      long: { n: "4", name: `Captionoverlong${env.ATTEMPT_TOKEN}`, copies: 1, price: "2.00" },
       dart: { n: "5", name: "Dart", copies: 1, price: "1.00" },
     } as const;
 

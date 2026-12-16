@@ -56,8 +56,8 @@
 // WalkC #3", 23 to 34 characters: the 70-character team never fits beside
 // it (>= 94), and the title without the team always does (at most 56 characters,
 // nothing else dropped). NEO-831: the card names carry no token (the set is per
-// attempt, so they need none): the sticker caption keeps the insert and the name
-// ("Base WalkA", 10), where a token in the name made every caption over 20, pink. The team has
+// attempt, so they need none): the sticker caption fits 20,
+// where a token in the name could take it over, pink. The team has
 // no Location, so it can only go whole: the Tidy Up cut (NEO-609), "listing
 // title was cut short", never the purple set-name note (no set name was
 // shortened).

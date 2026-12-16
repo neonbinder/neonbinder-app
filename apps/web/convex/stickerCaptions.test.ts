@@ -11,7 +11,7 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 
-// Rule 3 grades a card's own caption from the generator's live result; a test can pin that result.
+// A card's own caption is graded from the generator's live result; a test can pin that result.
 const generated = vi.hoisted(() => ({ forced: null as null | { caption: string; level: "clean" | "check" | "fix" } }));
 vi.mock("./lib/stickerCaption", async (importOriginal) => {
   const real = await importOriginal<typeof import("./lib/stickerCaption")>();
@@ -192,7 +192,7 @@ describe("stickerCaptions.forCard", () => {
     });
   });
 
-  test("Rule 3: a stored caption that is still what the generator makes takes the generator's level, even at 15 or fewer", async () => {
+  test("a stored caption that is still what the generator makes takes the generator's level, even at 15 or fewer", async () => {
     const s = await setup();
     generated.forced = { caption: "#1 One", level: "check" };
     expect(await s.me.query(api.stickerCaptions.forCard, { cardId: s.card })).toMatchObject({
@@ -202,7 +202,7 @@ describe("stickerCaptions.forCard", () => {
     });
   });
 
-  test("Rule 3: a hand-edited caption is graded by length only, and so is a dealer's own", async () => {
+  test("a hand-edited caption is graded by length only, and so is a dealer's own", async () => {
     const s = await setup();
     generated.forced = { caption: "#1 One", level: "check" };
     await s.t.run((ctx) => ctx.db.patch(s.card, { stickerCaption: "Gold /50" }));

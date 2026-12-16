@@ -22,7 +22,8 @@
 //     from the player's career", the commit-free live career check.
 //   * NEO-831: the card's sticker caption is pink too. It keeps two pieces at
 //     least, and the level's own name with "/25" ("Pre-Production Proof Lazer
-//     Red /25", 34) is over 20, so the badge "needs attention" and the pill
+//     Red /25", 34) is over 20, and so is the number and name ("PP-LR7" and a
+//     14-character surname, 21), so the badge "needs attention" and the pill
 //     says ", 1 to fix". Jason: pink stays pink and is fixed by hand, so the
 //     walk shortens the caption on its pink Caption tile first; after that
 //     nothing on the card is pink.

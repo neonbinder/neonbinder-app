@@ -63,6 +63,28 @@ describe("the caption is born with the card", () => {
     expect(captionLevel(card.stickerCaption!)).not.toBe("fix");
     expect(card.stickerCaption).toContain("38");
   });
+
+  // NEO-855 (Jason, 2026-12-16): "There should be no difference between varaints."
+  test.each(["Promo", "Mail-In", "Insert", "Parallel"])(
+    "a card on a row under a %s type is captioned with the row's name, the same for every type",
+    async (type) => {
+      const t = newT();
+      const { typeId, rowId } = await t.run(async (ctx) => {
+        const set = (await ctx.db.get((await seedTidyWorld(ctx)).base))!.parentId!;
+        const option = (level: "variantType" | "insert", value: string, parentId: Id<"selectorOptions">) =>
+          ctx.db.insert("selectorOptions", { level, value, parentId, platformData: {}, children: [], lastUpdated: 1 });
+        const typeId = await option("variantType", type, set);
+        return { typeId, rowId: await option("insert", "Stars", typeId) };
+      });
+      const add = (selectorOptionId: Id<"selectorOptions">) =>
+        t.withIdentity(ADMIN).mutation(api.selectorOptions.addCustomCard, { selectorOptionId, cardNumber: "7", cardName: "Cy" });
+      expect((await get(t, await add(rowId)))!.stickerCaption).toBe("Star #7 Cy");
+      // A card sitting directly on a type with no row of its own says the type.
+      if (type === "Promo" || type === "Mail-In") {
+        expect((await get(t, await add(typeId)))!.stickerCaption).toBe(`${type} #7 Cy`);
+      }
+    },
+  );
 });
 
 describe("rebuildListingText", () => {

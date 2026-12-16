@@ -2,21 +2,22 @@
 // over 20 characters and holds the card in the Tidy Up walk, where the "Caption" tile opens ready
 // to edit and saves only a caption of 20 or fewer; a caption of 16 to 20 is blue, a note on the
 // tile only, never a walk stop.
-//   1. Three cards are added by hand to one insert, `Wave`, each named so its generated caption
-//      lands at one level (convex/lib/stickerCaption.ts: drop year, set, then the number, never
-//      below two pieces; Rule 3 falls back to "#<number> <name>" when that fits 15):
-//        #1   `Overlongcaptioned` (17): "Wave Overlongcaptioned", 22, PINK. "#1 Overlongcaptioned"
-//             is 20, so the fallback does not fit and the floor stands (Jason: "Stay pink, fix by
-//             hand"). Born No Team, so the caption is its only stop.
-//        #3   `Fallbackname` (12): "Wave Fallbackname" is 17, so Rule 3 takes "#3 Fallbackname"
-//             (15), BLUE with the fallback note. Born with no team, so it is in the walk for its
+//   1. Three cards are added by hand to `Wavelength`, under a `Promo` type (NEO-855: the caption
+//      rule is the same for every variant type), each named so its generated caption lands at one
+//      level (convex/lib/stickerCaption.ts: drop pieces down to two; if that is still over 20, the
+//      last option is "#<number> <name>" when it fits 20):
+//        #1   `Overlongcaptionedly` (19): "Wavelength Overlongcaptionedly", 30, PINK. Even
+//             "1 Overlongcaptionedly" is 21, so the dropped caption stands (Jason: "Stay pink, fix
+//             by hand"). Born No Team, so the caption is its only stop.
+//        #3   `Fallbackname` (12): "Wavelength Fallbackname" is 23, so "#3 Fallbackname" (15) is
+//             used, BLUE with the fallback note. Born with no team, so it is in the walk for its
 //             pink Team tile and the blue caption is seen as a note on a card that stops anyway.
-//        #102 `Middleweighter` (14): "Wave Middleweighter", 19 ("#102 Middleweighter" is 19 too),
-//             BLUE by length. Born No Team: nothing else, so it is never a walk stop.
+//        #102 `Middleweighter` (14): "Wavelength Middleweighter" is 25, so "#102 Middleweighter"
+//             (19), BLUE. Born No Team: nothing else, so it is never a walk stop.
 //   2. The checklist: #1's mark names the caption, #3's names only its team (a blue caption is no
 //      reason), #102 has no mark, and the pill reads "2 need you, 2 to fix".
 //   3. The walk opens on #1. The Caption tile comes right after "Listing title", reads "To fix",
-//      holds "Wave Overlongcaptioned" in "Caption for #1" with the meter "22/20" and the note
+//      holds "Wavelength Overlongcaptionedly" in "Caption for #1" with the meter "30/20" and the note
 //      "Over 20 characters, so it can't print.", and "Save caption" is disabled; Save & next is
 //      held. Back closes the walk, Forward reopens it on the same card.
 //   4. Typed to 21 characters, Enter saves nothing (still pink, the box keeps the text). Typed to
@@ -24,7 +25,7 @@
 //      and "Save caption" saves it: the tile shows the caption as text, reads "To check" with the
 //      blue note, and Save & next is usable (blue never holds).
 //   5. Save & next lands on #3: its Caption tile reads "To check", shows "#3 Fallbackname" with
-//      "15/20" and "The insert or parallel didn't fit, so this uses the number and name.".
+//      "15/20" and "The full caption didn't fit, so this uses the number and name.".
 //      "No team on this card" answers the Team tile; Save & next ends the walk "All tidy" with
 //      two fixed: #102 was never planned and nothing blue is left to check.
 //   6. The checklist: no mark on #1 or #3 and no pill.
@@ -35,9 +36,9 @@
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `cpn`): ONE hand-made set per attempt, `cpn<token>` (one
 // token from ATTEMPT_TOKEN), under `E2E Test Sport <worker>` › 2026 › `Topps` (drillToCustomSet),
-// `Insert` › `Wave`. No marketplace id anywhere beneath it, so nothing is fetched or looked up
+// `Promo` › `Wavelength`. No marketplace id anywhere beneath it, so nothing is fetched or looked up
 // and every step is the 7 s budget. Card names, not players, so no Player row and no career.
-// Nothing is deleted; the set, its insert and the three cards stand (per attempt, read by no
+// Nothing is deleted; the set, its promo and the three cards stand (per attempt, read by no
 // other spec). Re-runnable without a re-seed.
 //
 // NOT PROVED HERE (unit tests are the proof): the generator's every drop and plural
@@ -62,32 +63,33 @@ import {
   tidyWalk,
 } from "../../support/tidy-walk";
 
-const INSERT = "Wave";
-const PINK = { number: "1", name: "Overlongcaptioned", caption: "Wave Overlongcaptioned" };
+const TYPE = "Promo";
+const VARIANT = "Wavelength";
+const PINK = { number: "1", name: "Overlongcaptionedly", caption: "Wavelength Overlongcaptionedly" };
 const FALLBACK = { number: "3", name: "Fallbackname", caption: "#3 Fallbackname" };
 const BLUE = { number: "102", name: "Middleweighter" };
 const PINK_NOTE = "Over 20 characters, so it can't print.";
 const BLUE_NOTE = "Over 15 characters, so it prints smaller.";
-const FALLBACK_NOTE = "The insert or parallel didn't fit, so this uses the number and name.";
+const FALLBACK_NOTE = "The full caption didn't fit, so this uses the number and name.";
 const CAPTION_REASON = "caption is over the 20-character limit";
 /** 21 characters: one over the cap. */
-const TYPED_OVER = "Wave Overlongcaptione";
+const TYPED_OVER = "Wavelength Overlongca";
 /** 17 characters: fits the cap, over the 15 the generator fits to, so blue. */
-const TYPED_BLUE = "Wave Overlongcapt";
+const TYPED_BLUE = "Wavelength Overlo";
 
 test(
   "Tidy Up — the Caption tile opens an over-20 sticker caption for editing and saves only 20 or fewer, and a 16-20 caption is a blue note, never a walk stop (NEO-831)",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
-    expect(PINK.caption).toHaveLength(22);
-    expect(`#${PINK.number} ${PINK.name}`).toHaveLength(20);
+    expect(PINK.caption).toHaveLength(30);
+    expect(`${PINK.number} ${PINK.name}`, "over 20 even without the #").toHaveLength(21);
     expect(FALLBACK.caption).toHaveLength(15);
-    expect(`${INSERT} ${BLUE.name}`).toHaveLength(19);
+    expect(`#${BLUE.number} ${BLUE.name}`).toHaveLength(19);
     expect(TYPED_OVER).toHaveLength(21);
     expect(TYPED_BLUE).toHaveLength(17);
 
     const SET = `cpn${env.ATTEMPT_TOKEN}`;
-    const walkName = tidyUpName({ year: "2026", set: SET, variant: INSERT });
+    const walkName = tidyUpName({ year: "2026", set: SET, variant: VARIANT });
     const noTeamToggle = (pressed: boolean) =>
       page.getByRole("button", { name: "No Team for the new card", exact: true, pressed });
     const bornNoTeam = async () => {
@@ -99,8 +101,8 @@ test(
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
 
     // ── 1. THREE CARDS BY HAND (R9: drillToCustomSet) ──
-    await drillToCustomSet(page, env, { set: SET, variantType: "Insert", variant: INSERT });
-    await expect(page.getByRole("heading", { name: `Attributes for ${INSERT} (Insert)` })).toBeVisible();
+    await drillToCustomSet(page, env, { set: SET, variantType: TYPE, variant: VARIANT });
+    await expect(page.getByRole("heading", { name: `Attributes for ${VARIANT} (Insert)` })).toBeVisible();
     await addCardViaForm(page, { cardNumber: PINK.number, playerName: PINK.name, beforeSubmit: bornNoTeam });
     await addCardViaForm(page, { cardNumber: FALLBACK.number, playerName: FALLBACK.name });
     await addCardViaForm(page, { cardNumber: BLUE.number, playerName: BLUE.name, beforeSubmit: bornNoTeam });
@@ -140,7 +142,7 @@ test(
     await expect(caption).toHaveAccessibleDescription(/To fix/);
     await expect(box).toHaveValue(PINK.caption);
     await expect(box, "the caption is the only pink thing, so the walk opens on its box").toBeFocused();
-    await expect(caption.getByText("22/20", { exact: true })).toBeVisible();
+    await expect(caption.getByText("30/20", { exact: true })).toBeVisible();
     await expect(caption.getByText(PINK_NOTE, { exact: true })).toBeVisible();
     await expect(saveCaption, "an over-20 caption can't be saved").toBeDisabled();
     // Pink holds the card.

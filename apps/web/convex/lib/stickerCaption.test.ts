@@ -82,8 +82,8 @@ describe("the full form and the drop order", () => {
       printRun: 25,
     };
     expect(stickerCaptionFor(card)).toBe("Refractor Gold /25");
-    expect(stickerCaptionFor({ ...card, parallelName: undefined })).toBe("Dugout Collection /25");
-    // Rule 3: the insert and name are too long, so the number and name stand in.
+    // 21 and 24 characters: over 20, so the number and name stand in.
+    expect(stickerCaptionFor({ ...card, parallelName: undefined })).toBe("#7 Griffey");
     expect(stickerCaptionFor({ ...card, parallelName: undefined, printRun: undefined })).toBe("#7 Griffey");
   });
 
@@ -132,8 +132,8 @@ describe("the 2-piece floor", () => {
 });
 
 describe("the pieces are the title's", () => {
-  test("a Base card says no parallel (a parallel is by role, not by name)", () => {
-    expect(stickerCaptionFor({ cardNumber: "1", year: "99", parallelName: "Gold" })).toBe("99 #1");
+  test("a Base card says no variant, and a named variant is said", () => {
+    expect(stickerCaptionFor({ cardNumber: "1", year: "99", parallelName: "Base" })).toBe("99 #1");
     expect(stickerCaptionFor({ cardNumber: "1", year: "99", parallelName: "Gold", parallelIsRole: true })).toBe(
       "99 Gold #1",
     );
@@ -228,72 +228,65 @@ describe("normalizeStickerCaption", () => {
   });
 });
 
-describe("Rule 3: number and name when insert and name are too long", () => {
+describe("the last option is # and name, when the drops leave it over 20 (NEO-855)", () => {
+  const thomas: ListingCardInputs = { cardNumber: "DC5", playerNames: ["Frank Thomas"], year: "1996", setName: "Score" };
+  const level = (...names: string[]) => names.map((name) => ({ name }));
+
   test("1996 Score Dugout Collection #DC5 Thomas is #DC5 Thomas, blue", () => {
-    const card: ListingCardInputs = {
-      cardNumber: "DC5",
-      playerNames: ["Frank Thomas"],
-      year: "1996",
-      setName: "Score",
-      insertName: "Dugout Collection",
-    };
-    expect(stickerCaptionResult(card)).toEqual({ caption: "#DC5 Thomas", level: "check" });
-    expect(stickerCaptionFor(card)).toBe("#DC5 Thomas");
-  });
-
-  test("a parallel and name too long gives the number and name, blue", () => {
-    expect(
-      stickerCaptionResult({
-        cardNumber: "12",
-        playerNames: ["Cal Ripken Jr."],
-        parallelName: "Members Only Special Edition",
-        parallelIsRole: true,
-      }),
-    ).toEqual({ caption: "#12 Ripken", level: "check" });
-  });
-
-  test("an insert 'Members Only Special Edition' #12 Ripken is #12 Ripken, blue", () => {
-    expect(
-      stickerCaptionResult({
-        cardNumber: "12",
-        playerNames: ["Cal Ripken Jr."],
-        insertName: "Members Only Special Edition",
-      }),
-    ).toEqual({ caption: "#12 Ripken", level: "check" });
-  });
-
-  test("the # drops silently when only the number and name fit without it", () => {
-    expect(
-      stickerCaptionResult({
-        cardNumber: "1234",
-        playerNames: ["Hank Griffeyson"],
-        insertName: "Members Only Special Edition",
-      }),
-    ).toEqual({ caption: "1234 Griffeyson", level: "check" });
-  });
-
-  test("number and name still over 15 keeps the insert result, graded by length", () => {
-    const result = stickerCaptionResult({
-      cardNumber: "DC5",
-      playerNames: ["Hank Schlegelsteinhausenberg"],
-      insertName: "Dugout Collection",
+    expect(stickerCaptionResult({ ...thomas, insertName: "Dugout Collection" })).toEqual({
+      caption: "#DC5 Thomas",
+      level: "check",
     });
-    expect(result.caption).toBe("Dugout Collection Schlegelsteinhausenberg");
-    expect(result.level).toBe("fix");
   });
 
-  test("an insert and name that fit 15 are not touched, and neither are base or Gold /50", () => {
-    expect(stickerCaptionResult({ cardNumber: "7", playerNames: ["Ken Griffey Jr."], insertName: "Hit" })).toEqual({
-      caption: "Hit #7 Griffey",
-      level: "clean",
+  test.each([
+    ["two levels", { titleLevels: level("Rookie Autographs", "Black & White Mini-Diamond Refractors") }],
+    ["a level and a print run", { titleLevels: level("Members Only Special Edition"), printRun: 25 }],
+    ["one level and the name", { titleLevels: level("Members Only Special Edition") }],
+    ["three levels", { titleLevels: level("1990 Pro Set", "Autographs", "Prismatic Red Minis") }],
+  ])("%s over 20 falls back the same way", (_, extra) => {
+    expect(stickerCaptionResult({ ...thomas, ...extra })).toEqual({ caption: "#DC5 Thomas", level: "check" });
+  });
+
+  test("what is left at 16 to 20 stands, blue", () => {
+    expect(stickerCaptionResult({ ...thomas, titleLevels: level("Gold Refractors"), printRun: 25 })).toEqual({
+      caption: "Gold Refractor /25",
+      level: "check",
     });
-    expect(stickerCaptionResult(griffey)).toEqual({ caption: "#38 Griffey", level: "clean" });
+    expect(stickerCaptionResult({ ...thomas, titleLevels: level("Anime", "Gold Patches") })).toEqual({
+      caption: "Anime Gold Patch",
+      level: "check",
+    });
   });
 
-  test("no number, no fallback: the insert result stands", () => {
-    expect(
-      stickerCaptionResult({ cardNumber: "", playerNames: ["Frank Thomas"], insertName: "Dugout Collection" }).caption,
-    ).toBe("Dugout Collection Thomas");
+  test("exactly 20 stands and 21 falls back", () => {
+    expect(stickerCaptionFor({ ...thomas, titleLevels: level("Anime", "Black Refracto") })).toBe("Anime Black Refracto");
+    expect(stickerCaptionFor({ ...thomas, titleLevels: level("Anime", "Black Refractors") })).toBe("#DC5 Thomas");
+  });
+
+  test("the # goes when that brings it to 15, and stays at 16 to 20", () => {
+    const long = { ...thomas, titleLevels: level("Members Only Special Edition") };
+    expect(stickerCaptionFor({ ...long, cardNumber: "1234", playerNames: ["Hank Griffeyson"] })).toBe("1234 Griffeyson");
+    expect(stickerCaptionResult({ ...long, cardNumber: "90CB-6", playerNames: ["Alex Rodriguez"] })).toEqual({
+      caption: "#90CB-6 Rodriguez",
+      level: "check",
+    });
+  });
+
+  test("# and name over 20 too, no number, or no name: the dropped caption stays, pink", () => {
+    const long = { ...thomas, titleLevels: level("Members Only Special Edition") };
+    expect(stickerCaptionResult({ ...long, playerNames: ["Hank Schlegelsteinhausenberg"] })).toEqual({
+      caption: "Member Only Special Edition Schlegelsteinhausenberg",
+      level: "fix",
+    });
+    expect(stickerCaptionResult({ ...long, cardNumber: "" })).toEqual({
+      caption: "Member Only Special Edition Thomas",
+      level: "fix",
+    });
+    expect(stickerCaptionResult({ ...long, playerNames: [], printRun: 25 })).toEqual({
+      caption: "Member Only Special Edition /25",
+      level: "fix",
+    });
   });
 
   test("a stored caption is graded by the generator's level only while it is the generated text", () => {
@@ -304,61 +297,57 @@ describe("Rule 3: number and name when insert and name are too long", () => {
   });
 });
 
-describe("Rule 5: insert + parallel is a stop, and plurals always drop", () => {
-  test("insert + parallel is a two-piece stop; the caption's plural is singular and the insert's words are said once", () => {
-    const card: ListingCardInputs = {
-      cardNumber: "7",
-      playerNames: ["Ken Griffey Jr."],
-      year: "2026",
-      manufacturer: "Bowman",
-      setName: "Bowman",
-      insertName: "Anime",
-      parallelName: "Black Refractors",
-      parallelIsRole: true,
-    };
-    // Parallel "Black Refractors" under insert "Anime": 21 characters, pink.
-    expect(stickerCaptionResult(card)).toEqual({ caption: "Anime Black Refractor", level: "fix" });
-    // The parallel repeating its insert says it once (parallelAfterInsert).
-    expect(stickerCaptionResult({ ...card, parallelName: "Anime Black Refractors" })).toEqual({
-      caption: "Anime Black Refractor",
-      level: "fix",
-    });
-    expect(stickerCaptionFor({ ...card, parallelName: "Anime" })).toBe("Anime 7 Griffey");
+describe("every variant type is said the same way (NEO-855)", () => {
+  const card: ListingCardInputs = { cardNumber: "7", playerNames: ["Ken Griffey Jr."] };
+
+  test("a card directly on a Promo or Mail-In type says it", () => {
+    expect(stickerCaptionFor({ ...card, titleLevels: [{ name: "Promo" }] })).toBe("Promo 7 Griffey");
+    expect(stickerCaptionFor({ ...card, titleLevels: [{ name: "Mail-In" }] })).toBe("Mail-In Griffey");
   });
 
-  test("an insert + a listed-plural parallel drops the plural: Anime Gold Patches is Anime Gold Patch", () => {
+  test("a row under any type gets the same caption, whatever the type is called", () => {
+    for (const typeName of ["Insert", "Parallel", "Promo", "Mail-In"]) {
+      expect(stickerCaptionFor({ ...card, titleLevels: [{ name: "Gold Stars", typeName }] })).toBe("Gold Star Griffey");
+    }
+  });
+
+  test("an edited or cleared variation's old text, still in the features' parallel name, is not said", () => {
+    const old = { ...card, parallelName: "Blue Jersey", titleLevels: [{ name: "Base", base: true as const }] };
+    expect(stickerCaptionFor({ ...old, cardVariation: "Red Jersey" })).toBe("#7 Griffey");
+    expect(stickerCaptionFor(old)).toBe("#7 Griffey");
+    expect(stickerCaptionFor({ ...old, titleLevels: [{ name: "Gold" }] })).toBe("Gold #7 Griffey");
+  });
+
+  test("a double space inside a row's name is one space", () => {
+    expect(stickerCaptionFor({ ...card, titleLevels: [{ name: "Gold  Ice" }] })).toBe("Gold Ice Griffey");
+  });
+
+  test("a Base level is not said", () => {
+    expect(stickerCaptionFor({ ...card, titleLevels: [{ name: "Base", base: true }] })).toBe("#7 Griffey");
+  });
+
+  test("the top level drops before the one under it, and shared words are said once", () => {
     expect(
-      stickerCaptionResult({
-        cardNumber: "7",
-        playerNames: ["Ken Griffey Jr."],
-        year: "2026",
-        setName: "Bowman",
-        insertName: "Anime",
-        parallelName: "Gold Patches",
-        parallelIsRole: true,
+      stickerCaptionFor({
+        ...card,
+        titleLevels: [{ name: "Dugout Collection" }, { name: "Refractor Gold" }],
+        printRun: 25,
       }),
-    ).toEqual({ caption: "Anime Gold Patch", level: "check" });
+    ).toBe("Refractor Gold /25");
+    expect(stickerCaptionFor({ ...card, titleLevels: [{ name: "Anime" }, { name: "Anime" }] })).toBe("Anime 7 Griffey");
+    expect(stickerCaptionFor({ ...card, titleLevels: [{ name: "Anime" }, { name: "Anime Gold Patches" }] })).toBe(
+      "Anime Gold Patch",
+    );
   });
 
-  test("an insert named Autographs says Autograph with a player", () => {
-    expect(
-      stickerCaptionResult({ cardNumber: "1", playerNames: ["Ken Fox"], insertName: "Autographs" }),
-    ).toEqual({ caption: "Autograph 1 Fox", level: "clean" });
-  });
-
-  test("Autographed becomes Autograph, in a parallel too", () => {
-    expect(
-      stickerCaptionFor({ cardNumber: "1", playerNames: ["Ken Fox"], parallelName: "Autographed", parallelIsRole: true }),
-    ).toBe("Autograph 1 Fox");
-  });
-
-  test("the set keeps its plurals; an insert Heroes is Hero", () => {
+  test("Autographs and Autographed say Autograph; the set keeps its plurals", () => {
+    expect(stickerCaptionFor({ ...card, playerNames: ["Ken Fox"], titleLevels: [{ name: "Autographs" }] })).toBe("Autograph 7 Fox");
+    expect(stickerCaptionFor({ ...card, playerNames: ["Ken Fox"], titleLevels: [{ name: "Autographed" }] })).toBe("Autograph 7 Fox");
     expect(stickerCaptionFor({ cardNumber: "1", setName: "Jerseys" })).toBe("Jerseys #1");
-    expect(stickerCaptionFor({ cardNumber: "1", insertName: "Heroes" })).toBe("Hero #1");
   });
 });
 
-describe("Ruling 6: every plural word in an insert or parallel is singular, caption only", () => {
+describe("Ruling 6: every plural word in a variant level is singular, caption only", () => {
   test("captionSingular makes plurals singular", () => {
     expect(captionSingular("Refractors")).toBe("Refractor");
     expect(captionSingular("Stars")).toBe("Star");
@@ -371,7 +360,7 @@ describe("Ruling 6: every plural word in an insert or parallel is singular, capt
   });
 
   test("words that only look plural stay", () => {
-    for (const word of ["Class", "Plus", "Series", "Bonus", "Chaos", "Gs", "Axis", "Rookie's", "90s", "Plus Series Class"]) {
+    for (const word of ["Class", "Plus", "Series", "Bonus", "Chaos", "Gs", "Axis", "Rookie's", "90s", "Topps", "Plus Series Class"]) {
       expect(captionSingular(word)).toBe(word);
     }
   });
@@ -382,8 +371,7 @@ describe("Ruling 6: every plural word in an insert or parallel is singular, capt
     expect(stickerCaptionFor({ cardNumber: "1", insertName: "Series" })).toBe("Series #1");
   });
 
-  test("a parallel's plural drops without an insert too, but only by role", () => {
+  test("a plural drops with one level too", () => {
     expect(stickerCaptionFor({ cardNumber: "1", parallelName: "Gold Stars", parallelIsRole: true })).toBe("Gold Star #1");
-    expect(stickerCaptionFor({ cardNumber: "1", parallelName: "Gold Stars" })).toBe("#1");
   });
 });
