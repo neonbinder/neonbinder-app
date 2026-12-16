@@ -89,10 +89,10 @@
 // rule).
 //
 // Fixture arithmetic (assessListingTitle, ATTEMPT_TOKEN 1 and 12 characters,
-// workers 0-11): on the short names #901/#902 read "<short> Tup<n><token>
-// #<n> <sport>", 35-58 characters, built from the set-name box with nothing
+// workers 0-11): on the short names #901/#902 read "<short> <name, 20>
+// #<n> <sport>", 47-60 characters, built from the set-name box with nothing
 // left out (the purple case); #904 with its team is 105-128, and without the
-// team (the only cut) 35-58 (the blue case). #903 under the parallel reads
+// team (the only cut) 47-60 (the blue case). #903 under the parallel reads
 // "<short> <parallel> Tup903<token> #903" (the box takes the parallel's name
 // after it), 65-77, the sport and the 37-character team cut. Neither parallel name starts with the
 // insert's, so the prefix rule is the only thing that can put the insert's name
@@ -186,6 +186,8 @@ test(
     const T = env.ATTEMPT_TOKEN;
     const SET = `tuplongset${"x".repeat(100 - "tuplongset".length - T.length)}${T}`;
     const HOST = `tuphost${T}`;
+    // NEO-855: 20 characters, so even the number and name is over a sticker caption's 20 (pink).
+    const who = (n: string) => `Tup${n}${T}`.padEnd(20, "x");
     // NEO-665: one token; #903's team is this plus a plural "s".
     const PARALLEL = `tupred${T}`.padEnd(36, "x");
     const RED_TEAM = `${PARALLEL}s`;
@@ -232,11 +234,11 @@ test(
     await expect(columnOption(page, "Parallels", PARALLEL)).toBeVisible();
 
     // ── The insert's checklist: three cards, each titled over 80 by the set name ──
-    await addCardViaForm(page, { cardNumber: "901", playerName: `Tup901${T}` });
-    await addCardViaForm(page, { cardNumber: "902", playerName: `Tup902${T}` });
+    await addCardViaForm(page, { cardNumber: "901", playerName: who("901") });
+    await addCardViaForm(page, { cardNumber: "902", playerName: who("902") });
     await addCardViaForm(page, {
       cardNumber: "904",
-      playerName: `Tup904${T}`,
+      playerName: who("904"),
       beforeSubmit: () => createTeamInCardForm(page, TEAM),
     });
     await expect(needsYouPill(page)).toHaveAccessibleName("3 need you, 3 to fix");
@@ -314,7 +316,7 @@ test(
       await expect(setNameSaved).toHaveCount(0);
       // The card's SAVED title is itself over 80 here, and so is the title previewed in its box: the
       // tile is pink and counts ONCE. The footer's other two are the Team tile (#901 has no team) and
-      // the Caption tile (NEO-831: the insert and the card's name are over 20).
+      // the Caption tile (NEO-831: even the number and name is over 20).
       await expect(titleTile).toHaveAccessibleDescription("To fix");
       await expect(pinkTile(page, "Team")).toBeVisible();
       await expect(pinkTile(page, "Caption")).toBeVisible();
@@ -391,7 +393,7 @@ test(
     await expect(mustFixLine(page)).toHaveCount(0);
     // NEO-839: the stored title fits, but a title typed past 80 and not saved is what the box
     // shows: the tile is pink, Save & next is held and the footer counts it once.
-    const overTitle = `${SHORT} Tup901${T} #901 ${OVER_WORD}`;
+    const overTitle = `${SHORT} ${who("901")} #901 ${OVER_WORD}`;
     expect(overTitle.length, "the typed title is over the 80 cap").toBeGreaterThan(80);
     await titleTile.getByRole("button", { name: "Edit title", exact: true }).click();
     await box901.fill(overTitle);
@@ -405,7 +407,7 @@ test(
     await expect(box901).toHaveValue(overTitle);
     await expect(tidyFooterButton(page, "saveAndNext")).toBeDisabled();
     // Trimmed to fit: the pink and the hold go (it is still unsaved, and it fits).
-    await box901.fill(`${SHORT} Tup901${T} #901`);
+    await box901.fill(`${SHORT} ${who("901")} #901`);
     await expect(titleTile).not.toHaveAccessibleDescription(/To fix/);
     await expect(mustFixLine(page)).toHaveCount(0);
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
@@ -428,7 +430,7 @@ test(
     // name tried over 80 takes it over, so the tile is pink and the card is held, as one to fix.
     await setNameBox.fill(SET);
     // The preview has no room for the number, which is offered as the one thing left out.
-    await expect(titleTile.getByText(`${SET} Tup901${T}`, { exact: true })).toBeVisible();
+    await expect(titleTile.getByText(`${SET} ${who("901")}`, { exact: true })).toBeVisible();
     await expect(leftOutPills).toHaveText([pill("#901")]);
     await expect(titleTile).toHaveAccessibleDescription("To fix");
     await expect(mustFixLine(page)).toHaveText(/^1 to fix before this card can save\./);
@@ -446,8 +448,8 @@ test(
     await expect(titleTile.getByText(titleWith(SHORT2, "901"))).toBeVisible();
     await expect(titleTile.getByText(TYPED)).toHaveCount(0);
     await expectFitsOnShortName();
-    // NEO-831: applying the set name rebuilt the sticker caption too, with the insert and the card's
-    // name ("tuphost<token> Tup901<token>", over 20): pink again, so it is shortened again, last.
+    // NEO-831: applying the set name rebuilt the sticker caption too, and the card's
+    // name alone is 20 characters: pink again, so it is shortened again, last.
     expect(await answerPinkCaptionTile(page), "#901's rebuilt caption was shortened").toBeDefined();
     await saveAndNext(page);
 

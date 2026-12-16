@@ -36,7 +36,6 @@ import { expectPlayersLoaded, PLAYERS_MATCHES, playersCounter } from "../../supp
 import { drillToCustom, escapeRe, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import {
   EDIT,
-  answerPinkCaptionTile,
   expectCardSettled,
   expectWalkProgress,
   finishTidyWalk,
@@ -140,9 +139,10 @@ test(
       await expect(row.getByRole("button", { name: `Add career team for ${who}`, exact: true })).toBeEnabled();
     }
     await expect(anyPrefilled).toHaveCount(PAIR.length);
-    // NEO-831: the sticker caption keeps both surnames ("Base Humphryes & Moreno", 23): over 20 is
-    // pink ("Stay pink, fix by hand"), so it is shortened on its Caption tile before the save.
-    expect(await answerPinkCaptionTile(page), "#1's over-20 caption was shortened").toBeDefined();
+    // NEO-855: "Base Humphryes & Moreno" (23) is over 20, so the sticker caption is the number and
+    // both surnames, 20 characters once the "#" goes: blue, a note only.
+    await expect(tidyTile(page, "Caption").getByText("1 Humphryes & Moreno", { exact: true })).toBeVisible();
+    await expect(pinkTile(page, "Caption")).toHaveCount(0);
     // Blue never holds the card.
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, two new players' prefilled stints on one card" });
