@@ -94,7 +94,7 @@ describe("Sticker caption on the card panel", () => {
     expect(field().getAttribute("aria-invalid")).toBe("true");
   });
 
-  it("says the insert or parallel didn't fit for a card's caption of 15 or fewer that the server grades blue (Rule 3)", () => {
+  it("says the full caption didn't fit for a card's caption of 15 or fewer that the server grades blue", () => {
     view = { caption: "#38 Griffey", override: false, level: "check" };
     show();
     expect(screen.getByText(CAPTION_FALLBACK_NOTE)).toBeTruthy();

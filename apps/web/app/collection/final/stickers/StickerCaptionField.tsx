@@ -7,8 +7,8 @@ import type { CardId, StickerCaptionView } from "../data/types";
 
 /** What the blue note says: the caption fits, but it prints smaller. */
 export const CAPTION_BLUE_NOTE = "Over 15 characters, so it prints smaller.";
-/** Rule 3: a caption of 15 or fewer that left the insert or parallel out to fit (the Tidy Up caption tile's words). */
-export const CAPTION_FALLBACK_NOTE = "The insert or parallel didn't fit, so this uses the number and name.";
+/** A caption of 15 or fewer that is the number and name because the rest didn't fit (the Tidy Up caption tile's words). */
+export const CAPTION_FALLBACK_NOTE = "The full caption didn't fit, so this uses the number and name.";
 /** What the pink note says: a card's own caption is too long to print until it is shortened here. */
 export const CAPTION_PINK_NOTE = "Over 20 characters, so it can't print.";
 /** What shows while the caption is edited and not yet saved. */

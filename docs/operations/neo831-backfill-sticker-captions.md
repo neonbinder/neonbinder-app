@@ -20,8 +20,8 @@ outbox. A caption is never a retitle.
 would fill):
 
 - **clean**: 15 characters or fewer.
-- **blue**: 16 to 20 characters, or a number-and-name caption standing in for a
-  too-long insert. A note on the Caption field only; the card is not in the
+- **blue**: 16 to 20 characters, or a number-and-name caption standing in because
+  the rest didn't fit. A note on the Caption field only; the card is not in the
   Tidy Up walk.
 - **pink**: over 20 characters. These join the Tidy Up walk once stored, hold
   parallel builds and count in BuildDialogs like any pink. **The pink count is
