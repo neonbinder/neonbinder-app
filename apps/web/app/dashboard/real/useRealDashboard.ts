@@ -114,6 +114,7 @@ import {
   useNewListingLines,
   useNewSets,
   useNewSince,
+  usePendingInPersonCount,
   useSalesRaw,
   useSetProblemsReader,
   useSyncAlertsRaw,
@@ -898,7 +899,8 @@ export function unshippedSaleOf(order: SaleRaw, cards: CardsById, now: number): 
   const first = lines.find((l) => l.card);
   return {
     id: order.id,
-    marketplace: order.platform,
+    // An in-person sale is never awaiting shipment (`orderShipped`), so Out the Door never gets one.
+    marketplace: order.platform as Marketplace,
     orderNumber: order.orderNo,
     daysSinceSold: daysSinceSold(order.orderDate, now),
     lines,
@@ -941,6 +943,8 @@ export interface DashboardExtras {
   syncStatus?: SyncStatusData | null;
   /** The boxes in use, for the third shelf; absent or empty, it holds binders. */
   shelfBoxes?: ShelfBox[];
+  /** NEO-831: in-person sales waiting for the seller to confirm; absent or 0 draws no action. */
+  inPersonToConfirm?: number;
   newSets?: NewSet[];
   /** How many boxes the collector has (Unsorted counts once it exists); absent reads as none. */
   boxes?: number;
@@ -964,6 +968,7 @@ export function realDashboardData(input: { binders: ShelfBinder[]; summary: Coll
     wantList: input.wantList ?? [],
     intake: input.intake ?? NO_INTAKE,
     unlistedBoxes: input.unlistedBoxes ?? [],
+    inPersonToConfirm: input.inPersonToConfirm ?? 0,
     tradePile: input.tradePile ?? NO_TRADE,
     totals: { cards: summary.cards, binders: binders.length, boxes: input.boxes ?? 0, exact: summary.exact },
     binders,
@@ -1099,6 +1104,8 @@ export function useRealDashboard(): DashboardData {
 
   // The sales section's gate, and the cards its orders name (their own hydration, so it settles once).
   const salesRaw = useSalesRaw();
+  // NEO-831: the in-person sales to confirm. Needs a Look draws from it, so only that section waits for it.
+  const inPersonToConfirm = usePendingInPersonCount();
   const saleIds = useMemo(() => saleCardIdsOf(salesRaw), [salesRaw]);
   const saleCards = useCardMap(saleIds);
 
@@ -1231,7 +1238,7 @@ export function useRealDashboard(): DashboardData {
     wait("binders", !bindersOut);
     wait("boards", !boardsOut || !bindersOut || !smartOut || !wantOut);
     wait("hopper", !intakeOut || !wantOut);
-    wait("look", salesOut === undefined || !containers);
+    wait("look", salesOut === undefined || !containers || inPersonToConfirm === undefined);
     wait("couldFit", !bindersOut || !fitOut || !wantOut);
     wait("chase", !wantOut);
     wait("pulls", !pullsOut);
@@ -1258,9 +1265,11 @@ export function useRealDashboard(): DashboardData {
       newListings: listingsOut,
       syncStatus: syncOut ?? null,
       shelfBoxes: containers ? shelfBoxesOf(containers) : [],
+      inPersonToConfirm: inPersonToConfirm ?? 0,
       loading,
     });
   }, [
+    inPersonToConfirm,
     syncOut,
     salesOut,
     bindersOut,

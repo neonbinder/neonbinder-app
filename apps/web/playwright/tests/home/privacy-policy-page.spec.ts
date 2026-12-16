@@ -35,6 +35,12 @@ test(
     const keptTracking = page.getByText("We keep the tracking number a marketplace reports for an order.");
     await expect(keptTracking).toBeVisible();
     await expect(keptTracking).toContainText("We don't store the buyer's name, address, email or phone number.");
+    // NEO-831: a price sticker's public link, the scan camera, and what an in-person sale never keeps.
+    await expect(
+      page.getByRole("heading", { level: 3, name: "Price stickers and in-person sales", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("the video is never sent to us or stored.")).toBeVisible();
+    await expect(page.getByText("We never ask for or keep a buyer's name or contact details.")).toBeVisible();
 
     // The eBay section, and the in-page nav reaching it.
     const ebay = page.getByRole("region", { name: "eBay", exact: true });

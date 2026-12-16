@@ -20,6 +20,9 @@
  *   and New Listings' (lines that landed in a box), at most 60.
  * - read once on mount, too: the sync status (the cards waiting to sync and
  *   the sets whose last sync failed or held cards back).
+ * - subscribed, NEO-831: how many in-person sales wait for the seller to
+ *   confirm (`inPersonSales.pending`: at most 21 rows, no card reads), so the
+ *   action appears while a buyer taps at the table.
  * - the visit stamp: one mutation on mount, which answers the previous visit
  *   before it stamps this one.
  */
@@ -205,6 +208,11 @@ const NO_INTAKE_RAW: IntakeRaw = {
 /** What is still in intake, read once on mount. */
 export function useIntakeRaw(): IntakeRaw | undefined {
   return useReadOnce("intake", (query) => query(api.dashboard.intake, {}), NO_INTAKE_RAW);
+}
+
+/** NEO-831: how many in-person sales wait for the seller (capped by the server at 21); `undefined` while loading. */
+export function usePendingInPersonCount(): number | undefined {
+  return useQuery(api.inPersonSales.pending, {})?.count;
 }
 
 const NO_SALES_RAW: SalesRaw = { dealer: false, orders: [], more: false };

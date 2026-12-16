@@ -5949,3 +5949,108 @@ describe("NEO-810: uploadProfilePhoto is signed-in only and cleans only the call
     expect(blobCalls.lists.some((p) => p?.startsWith("qr-logos/"))).toBe(false);
   });
 });
+
+describe("NEO-831: the buyer's side of an in-person sale is public by intent; the seller's side and the stickers are the signed-in owner's", () => {
+  const TOKEN = "Zz9_-Yy8Xx7W";
+  const CART = "cart0000000000000000aa";
+
+  test("stickerOwner, stack, cartStatus and record answer an anonymous caller, and every miss is the same answer", async () => {
+    const t = convexTest(schema, modules);
+    await expect(t.query(api.inPersonSales.stickerOwner, { token: TOKEN })).resolves.toBeNull();
+    await expect(t.query(api.inPersonSales.stack, { username: "nobody", tokens: [TOKEN] })).resolves.toEqual([
+      { token: TOKEN, state: "gone" },
+    ]);
+    await expect(t.query(api.inPersonSales.cartStatus, { username: "nobody", cartId: CART })).resolves.toBe("gone");
+    await expect(
+      t.mutation(api.inPersonSales.record, {
+        username: "nobody",
+        cartId: CART,
+        lines: [{ token: TOKEN, quantity: 1 }],
+        method: "cash",
+        expectedListCents: 100,
+      }),
+    ).resolves.toEqual({ state: "refused", reason: "gone" });
+    expect(await t.run((ctx) => ctx.db.query("marketplaceSales").collect())).toEqual([]);
+  });
+
+  test("pending, confirm, cancel and saleStickers.mint reject an anonymous caller and write nothing", async () => {
+    const t = convexTest(schema, modules);
+    const saleId = await t.run((ctx) =>
+      ctx.db.insert("marketplaceSales", {
+        ownerId: "someone",
+        platform: "inPerson",
+        orderId: CART,
+        orderNo: "CART00",
+        orderDate: 1,
+        status: "PENDING",
+        totals: {},
+        items: [],
+        inPerson: { method: "cash", listCents: 100, expiresAt: Date.now() + 60_000 },
+        firstSeenAt: 1,
+        lastUpdated: 1,
+      }),
+    );
+    await expect(t.query(api.inPersonSales.pending, {})).rejects.toThrow(/Not authenticated/);
+    await expect(t.query(api.inPersonSales.pending, { withGone: true })).rejects.toThrow(/Not authenticated/);
+    await expect(t.mutation(api.inPersonSales.confirm, { saleId, expectedLastUpdated: 1 })).rejects.toThrow(/Not authenticated/);
+    await expect(t.mutation(api.inPersonSales.cancel, { saleId })).rejects.toThrow(/Not authenticated/);
+    await expect(t.mutation(api.saleStickers.mint, { copyIds: [] })).rejects.toThrow(/Not authenticated/);
+    await expect(t.mutation(api.saleStickers.mint, { copyIds: [], applyMinimum: true })).rejects.toThrow(/Not authenticated/);
+    await expect(t.mutation(api.userProfile.setMinStickerPrice, { cents: 100 })).rejects.toThrow(/Not authenticated/);
+    expect(await t.query(api.userProfile.getMinStickerPrice, {})).toBeNull();
+    expect((await t.run((ctx) => ctx.db.get(saleId)))?.status).toBe("PENDING");
+    expect(await t.run((ctx) => ctx.db.query("saleStickers").collect())).toEqual([]);
+  });
+
+  test("a signed-in stranger cannot confirm or cancel another seller's sale", async () => {
+    const t = convexTest(schema, modules);
+    const saleId = await t.run((ctx) =>
+      ctx.db.insert("marketplaceSales", {
+        ownerId: "someone",
+        platform: "inPerson",
+        orderId: CART,
+        orderNo: "CART00",
+        orderDate: 1,
+        status: "PENDING",
+        totals: {},
+        items: [],
+        inPerson: { method: "cash", listCents: 100, expiresAt: Date.now() + 60_000 },
+        firstSeenAt: 1,
+        lastUpdated: 1,
+      }),
+    );
+    const me = t.withIdentity(SIGNED_IN);
+    await expect(me.mutation(api.inPersonSales.confirm, { saleId, expectedLastUpdated: 1 })).resolves.toMatchObject({ result: "gone" });
+    await expect(me.mutation(api.inPersonSales.cancel, { saleId })).resolves.toEqual({ result: "gone" });
+    expect((await t.run((ctx) => ctx.db.get(saleId)))?.status).toBe("PENDING");
+  });
+
+  test("inPersonSales.ts exports exactly the pinned functions; the owner's resolve the caller before any read; expire is internal", () => {
+    const src = readFileSync(join(__dirname, "inPersonSales.ts"), "utf8");
+    const exported = [...src.matchAll(/export const (\w+) = (query|mutation|action|internalQuery|internalMutation|internalAction)\(/g)].map(
+      (m) => `${m[1]}:${m[2]}`,
+    );
+    expect(exported.sort()).toEqual(
+      [
+        "stickerOwner:query",
+        "stack:query",
+        "cartStatus:query",
+        "record:mutation",
+        "pending:query",
+        "confirm:mutation",
+        "cancel:mutation",
+        "expire:internalMutation",
+      ].sort(),
+    );
+    for (const fn of ["pending", "confirm", "cancel"]) {
+      const handler = src.indexOf("handler: async (ctx", src.indexOf(`export const ${fn} = `));
+      const body = src.slice(handler);
+      const gateAt = body.indexOf("await requireSignedIn(ctx)");
+      expect(gateAt, fn).toBeGreaterThan(-1);
+      expect(body.slice(0, gateAt), fn).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+    }
+    const mint = readFileSync(join(__dirname, "saleStickers.ts"), "utf8");
+    const mintBody = mint.slice(mint.indexOf("handler: async (ctx", mint.indexOf("export const mint = ")));
+    expect(mintBody.slice(0, mintBody.indexOf("await requireSignedIn(ctx)"))).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+  });
+});

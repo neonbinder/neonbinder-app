@@ -119,4 +119,7 @@
 - [Intake set pick commits live](intake-set-pick-commits-live-so-confirmations-wait-for-fold.md) — set change patches the run in place; ask on fold, server gates (NEO-795)
 - [Non-Latin names never key](non-latin-names-never-key.md) — kanji/kana alias normalises to "" and is silently dropped; romanize, or a new field
 - [Client-sorted views can't be paged](client-sorted-views-cannot-be-paged.md) — box order/set flow need every line; paging = index order (filed); per-row counts via applyCopyChanges
+- [New sale venue skips the poll gate in the core](new-sale-venue-skips-the-poll-gate-inside-the-core.md) — skipPollGate pin allows only listingSales.ts/testing.ts; strict-returns readers need a convex-test (NEO-831)
+- [Check designer states against Jason's words and data](check-designer-states-against-jason-wording-and-data.md) — each state needs a quote and a field feeding it; else question (NEO-831 "was $5")
+- [New pink attention kind reaches every fix reader](a-new-pink-attention-kind-reaches-every-fix-level-reader.md) — parallel hold, saveCard refusal, BuildDialogs, walk counts; plan each reader (NEO-831)
 - [ESPN basketball ids per league](espn-basketball-ids-are-per-league.md) — roster files share a header; team ids collide across leagues; newest asset only; cron slots

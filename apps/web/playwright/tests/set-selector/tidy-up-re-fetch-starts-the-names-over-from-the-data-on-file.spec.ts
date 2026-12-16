@@ -13,7 +13,7 @@
 //      player (`Dal Rfa<token>`); #3 prints a different spelling (`Daul Rfa<token>`) and the
 //      operator links it by hand to that player. #3 stays pink for its blank team, so it is the
 //      one card left.
-//   2. The same checklist is fetched again (Sync). #1 prints `Chk Rfa<token>` again and nothing
+//   2. The same checklist is fetched again (Sync). #1 prints `Ck<token>` again and nothing
 //      remembers the ruling, so the walk opens on #1 asking about the name again (a pink Player
 //      row offering Not a player). The operator rules it out again.
 //   3. #3's name stays linked: the card's own saved link is data on file (set history, main's
@@ -54,7 +54,9 @@ test(
     const T = env.ATTEMPT_TOKEN;
     const SPORT = `trf${T}`;
     const SET = `trg${T}`;
-    const RULED_OUT = `Chk Rfa${T}`;
+    // NEO-831: a ruled-out name stays the card's name, and its sticker caption keeps it whole
+    // ("Base <name>"); one 14-character token keeps that within 20, so it is never pink.
+    const RULED_OUT = `Ck${T}`;
     const PLAYER = `Dal Rfa${T}`;
     const SPELLING = `Daul Rfa${T}`;
 

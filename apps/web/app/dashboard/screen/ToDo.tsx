@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
-import { ArchiveBoxIcon, CheckCircleIcon, ChevronDownIcon, ExclamationTriangleIcon } from "@heroicons/react/24/outline";
+import { ArchiveBoxIcon, BanknotesIcon, CheckCircleIcon, ChevronDownIcon, ExclamationTriangleIcon } from "@heroicons/react/24/outline";
 import { EBAY_UNTITLED_ITEM, EBAY_UNTITLED_SALE } from "@/app/collection/final/inventory/listing/copy";
 import type { DashboardData, SaleLine, SaleProblem, SalesData, UnshippedSale } from "../fake-data";
 import { daysAgoLabel, isLate, MARKETPLACES } from "../dash-labels";
@@ -55,6 +55,23 @@ export function unitOf(order: Pick<UnshippedSale, "marketplace" | "lines">): "ca
   }
 }
 
+/**
+ * NEO-831: the Sales tab, as the page itself writes it (like `pickListHref`),
+ * where a waiting in-person sale is confirmed.
+ */
+export function salesTabHref(pathname: string): string {
+  return pathname.startsWith("/demo") ? "/demo/inventory?side=inventory&tab=sales" : "/inventory?tab=sales";
+}
+
+/** The most waiting in-person sales the dashboard counts exactly (the server's open-sale cap); more reads "20+". */
+const IN_PERSON_COUNT_CAP = 20;
+
+/** "3 in-person sales to confirm", "1 in-person sale to confirm", "20+ in-person sales to confirm". */
+export function inPersonActionText(n: number): string {
+  if (n > IN_PERSON_COUNT_CAP) return `${IN_PERSON_COUNT_CAP}+ in-person sales to confirm`;
+  return `${n} in-person ${n === 1 ? "sale" : "sales"} to confirm`;
+}
+
 /** Whether Needs a Look has anything in it. */
 export function needsALook(data: DashboardData): boolean {
   return lookItems(data) > 0;
@@ -64,10 +81,10 @@ function problemOrders(data: DashboardData): UnshippedSale[] {
   return (data.sales?.unshipped ?? []).filter((o) => o.hasProblem);
 }
 
-/** How many Needs a Look items there are: problem orders and boxes to list. Scans live in the hopper. */
+/** How many Needs a Look items there are: in-person sales to confirm, problem orders and boxes to list. Scans live in the hopper. */
 function lookItems(data: DashboardData): number {
   const unlisted = data.unlistedBoxes.reduce((n, b) => n + b.unlisted, 0);
-  return problemOrders(data).length + (unlisted > 0 ? 1 : 0);
+  return problemOrders(data).length + (unlisted > 0 ? 1 : 0) + ((data.inPersonToConfirm ?? 0) > 0 ? 1 : 0);
 }
 
 // ------------------------------------------------------------- Out the Door
@@ -323,6 +340,8 @@ function problemText(line: SaleLine & { problem: SaleProblem }): string {
 export function NeedsALook({ data }: { data: DashboardData }) {
   const orders = problemOrders(data);
   const unlisted = data.unlistedBoxes.reduce((n, b) => n + b.unlisted, 0);
+  const { pathname } = useLocation();
+  const toConfirm = data.inPersonToConfirm ?? 0;
 
   return (
     <section aria-labelledby="cb-look-heading" className="min-w-0">
@@ -330,6 +349,16 @@ export function NeedsALook({ data }: { data: DashboardData }) {
         Needs a Look
       </h2>
       <ul className="mt-3 flex flex-col gap-3">
+        {toConfirm > 0 && (
+          <Snag tone="quiet" icon={<BanknotesIcon className="size-5" />}>
+            <Link
+              to={salesTabHref(pathname)}
+              className="inline-flex min-h-9 items-center rounded-md text-sm font-semibold text-neon-blue-text underline focus-outline max-sm:min-h-11"
+            >
+              {inPersonActionText(toConfirm)}
+            </Link>
+          </Snag>
+        )}
         {orders.map((order) => (
           <Snag key={order.id} tone="danger" icon={<ExclamationTriangleIcon className="size-5" />}>
             <p className="font-semibold text-notice-danger-ink">

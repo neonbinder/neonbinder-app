@@ -283,6 +283,8 @@ vi.mock("./tiles/UnknownTagTile", async () => {
   };
 });
 vi.mock("./tiles/MoreAboutTile", () => ({ default: () => <div data-testid="tile-more" /> }));
+// NEO-831: the real Caption tile is pinned in CaptionTile.test.tsx.
+vi.mock("./tiles/CaptionTile", () => ({ default: () => <div data-testid="tile-caption" /> }));
 // NEO-839: the real Listing title tile when a test asks for it, the stub otherwise.
 let realTitleTile = false;
 vi.mock("./tiles/TitleTile", async () => {
@@ -656,6 +658,7 @@ describe("opening", () => {
       "tile-print-run",
       "tile-unknown-tag",
       "tile-title",
+      "tile-caption",
       "tile-more",
     ]);
   });
@@ -1440,6 +1443,15 @@ describe("a stored title over 80 with a valid title in the box lets Save & next 
     expect(url()).toBe("?tidy=a");
   });
 
+  it("NEO-831: a caption over 20 is one more to fix, and a valid title in the box does not credit it", async () => {
+    mount([overCard("a", "1", { stickerCaption: "Midnight Thunder Trout" }), overCard("b", "2")]);
+    await screen.findByLabelText(/^Card title for #/);
+    expect(screen.getByText(mustFixLine(2))).toBeTruthy();
+    fireEvent.change(field(), { target: { value: EDITED } });
+    expect(screen.getByText(mustFixLine(1))).toBeTruthy();
+    expect(button(SAVE).getAttribute("aria-disabled")).toBe("true");
+  });
+
   it("does not carry the credit to the next card", async () => {
     mount([overCard("a", "1"), overCard("b", "2")]);
     await screen.findByLabelText(/^Card title for #/);
@@ -1523,6 +1535,9 @@ describe("a stored title over 80 with a valid title in the box lets Save & next 
 
     it("by Save title", async () => {
       await failFirstSave();
+      // The tile answers only when no control holds the focus, and the walk's own focus frame lands
+      // before or after this by chance: say where focus is, as a Safari click leaves it (on nothing).
+      act(() => (document.activeElement as HTMLElement | null)?.blur());
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Save title" }));
       });
@@ -1534,6 +1549,7 @@ describe("a stored title over 80 with a valid title in the box lets Save & next 
 
     it("by Enter in the box", async () => {
       await failFirstSave();
+      act(() => (document.activeElement as HTMLElement | null)?.blur());
       await act(async () => {
         fireEvent.keyDown(field(), { key: "Enter" });
       });

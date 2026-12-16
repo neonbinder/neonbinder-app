@@ -151,6 +151,8 @@ import {
   type BscOrder,
 } from "./lib/bscOrders";
 import { parseListingSku } from "./lib/listingSku";
+import { chooseInPersonCopies, IN_PERSON_SALE_STATUS, inPersonDisposition } from "./lib/inPersonSales";
+import { resolveSticker, stickerByToken } from "./lib/saleStickerResolve";
 import { MAX_FROM_PER_SALE, MAX_PICK_FROM, orderShipped, pullOpenOf, saleItemKey } from "./lib/pickLines";
 import { isTestSaleOrderId } from "./lib/testSeedMarks";
 import {
@@ -241,13 +243,16 @@ export function ebayOrdersFloor(stateCreationTime: number): number {
  */
 export const ORDER_READ_VERSION: Readonly<Record<Platform, number>> = { bsc: 1, ebay: 2, myslabs: 1 };
 
-type Platform = Doc<"marketplaceSales">["platform"];
+/** The platforms the poll reads: the listing platforms (never in person). */
+type Platform = typeof listingPlatformValidator.type;
+/** NEO-831: where a stored sale happened: a listing platform, or in person. */
+type SalePlatform = Doc<"marketplaceSales">["platform"];
 type SaleItem = Doc<"marketplaceSales">["items"][number];
 
 /** Statuses after which BSC will not change the order again. */
 const FINAL_STATUSES = new Set(["SHIPPED", "PARTIALLY_REFUNDED_SHIPPED", "CANCELLED"]);
 
-export function isFinalOrderStatus(status: string, platform: Platform = "bsc"): boolean {
+export function isFinalOrderStatus(status: string, platform: SalePlatform = "bsc"): boolean {
   switch (platform) {
     case "bsc":
       return FINAL_STATUSES.has(status);
@@ -255,11 +260,14 @@ export function isFinalOrderStatus(status: string, platform: Platform = "bsc"): 
       return isFinalEbayStatus(status);
     case "myslabs":
       return isFinalMyslabsStatus(status);
+    case "inPerson":
+      // A confirmed sale is the last word: nothing changes it after.
+      return status === IN_PERSON_SALE_STATUS.paid;
   }
 }
 
 /** Whether a stored order lowers NB's copies, read in the platform's own status words. */
-export function saleDisposition(platform: Platform, status: string): "sale" | "cancelled" | "unknown" {
+export function saleDisposition(platform: SalePlatform, status: string): "sale" | "cancelled" | "unknown" {
   switch (platform) {
     case "bsc":
       return bscOrderDisposition(status);
@@ -267,6 +275,8 @@ export function saleDisposition(platform: Platform, status: string): "sale" | "c
       return ebayStatusDisposition(status);
     case "myslabs":
       return myslabsStatusDisposition(status);
+    case "inPerson":
+      return inPersonDisposition(status);
   }
 }
 
@@ -280,7 +290,7 @@ export function saleDisposition(platform: Platform, status: string): "sale" | "c
  * partly refunded eBay order reads as still to ship until fulfilled.
  */
 export function awaitingShipment(
-  platform: Platform,
+  platform: SalePlatform,
   status: string,
   items: ReadonlyArray<Pick<SaleItem, "pulledAt">>,
 ): boolean {
@@ -570,7 +580,7 @@ export function projectBscOrder(order: BscOrder, fallbackDate: number | null): P
  * sign-in cleared, a seller conflict) makes a poll already under way stand
  * down at its next write: no sale stored, no copy lowered.
  */
-async function pollingOn(ctx: QueryCtx, ownerId: string, platform: Doc<"marketplaceSales">["platform"]): Promise<boolean> {
+async function pollingOn(ctx: QueryCtx, ownerId: string, platform: Platform): Promise<boolean> {
   const state = await ctx.db
     .query("marketplaceListingStates")
     .withIndex("by_owner_platform", (q) => q.eq("ownerId", ownerId).eq("platform", platform))
@@ -1133,6 +1143,71 @@ async function applyEbayLine(
   };
 }
 
+/**
+ * NEO-831 — one in-person sale line. The line's `platformCardId` is the
+ * sticker token, resolved live: the seller's boxes (listed or in person,
+ * binders never), the sticker's own group (raw, or one slab by grader and
+ * cert). Copies come off in-person boxes first, then oldest first
+ * (`chooseInPersonCopies`), through the same `lowerCopies` the marketplace
+ * applies use, so the card is queued for every listing platform afterwards.
+ * Refused `unmatched` when the sticker row or the card is gone, or the sticker
+ * is another seller's. A sticker whose copies are all gone is oversold, not
+ * unmatched (the second of two buyers for the last copy, D6): the line is
+ * applied with `problem: "oversold"` and takes nothing.
+ */
+async function applyInPersonLine(
+  scope: ApplyScope,
+  item: SaleItem,
+  refuse: (problem: "unmatched" | "linkMismatch", cardId?: Id<"cardChecklist">) => void,
+): Promise<{ item: SaleItem; lowered: number } | null> {
+  const { ctx, ownerId, now } = scope;
+  const sticker = await stickerByToken(ctx, item.platformCardId);
+  const card = sticker !== null && sticker.ownerId === ownerId ? await ctx.db.get(sticker.cardId) : null;
+  if (sticker === null || card === null) {
+    refuse("unmatched");
+    return null;
+  }
+  const resolved = await resolveSticker(ctx, sticker);
+  const lines = await ctx.db
+    .query("collectionCopies")
+    .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", sticker.cardId))
+    .take(MAX_LINES_PER_CARD + 1);
+  const candidates = resolved?.kept ?? [];
+  const inPersonBox = new Map<string, boolean>();
+  for (const row of candidates) {
+    if (inPersonBox.has(row.homeId)) continue;
+    const home = await ctx.db.get(row.homeId);
+    inPersonBox.set(row.homeId, home !== null && home.listedOnMarketplaces === false);
+  }
+  const { decrements, shortfall } = chooseInPersonCopies(
+    candidates.map((row) => ({
+      copyId: row._id,
+      homeId: row.homeId,
+      ...(row.acquiredOn !== undefined ? { acquiredOn: row.acquiredOn } : {}),
+      creationTime: row._creationTime,
+      quantity: row.quantity,
+      inPersonBox: inPersonBox.get(row.homeId) === true,
+    })),
+    item.quantity,
+  );
+  const taken = await lowerCopies(scope, lines, candidates, decrements);
+  // A raw line is stored with no condition; the lowered copy's own replaces it. A slab's "PSA 10" is already on the line.
+  const condition = sticker.grader === undefined ? (taken.from?.[0]?.condition ?? item.condition) : item.condition;
+  return {
+    item: {
+      ...item,
+      condition,
+      cardId: sticker.cardId,
+      applied: true,
+      appliedAt: now,
+      ...(shortfall > 0 ? { problem: "oversold" as const, shortBy: shortfall } : {}),
+      ...(taken.from ? { from: taken.from } : {}),
+      ...(taken.lastOnes ? { lastOnes: taken.lastOnes } : {}),
+    },
+    lowered: taken.lowered,
+  };
+}
+
 /** Slab ids one MySlabs link remembers (`myslabsListingLinks.previousSlabIds`), newest first. */
 const MYSLABS_PREVIOUS_SLAB_IDS = 5;
 
@@ -1257,7 +1332,10 @@ export async function applySaleLinesCore(
   const sale = await ctx.db.get(args.saleId);
   if (!sale || sale.ownerId !== args.ownerId) return { applied: 0, lowered: 0 };
   if (saleDisposition(sale.platform, sale.status) !== "sale") return { applied: 0, lowered: 0 };
-  if (!opts.skipPollGate && !(await pollingOn(ctx, args.ownerId, sale.platform))) return { applied: 0, lowered: 0 };
+  // NEO-831: an in-person sale has no listing state to poll, so there is no gate to pass.
+  if (sale.platform !== "inPerson" && !opts.skipPollGate && !(await pollingOn(ctx, args.ownerId, sale.platform))) {
+    return { applied: 0, lowered: 0 };
+  }
   const now = Date.now();
   const items = [...sale.items];
   // Which homes a sold copy may come from: a LISTED box (or the SKU's own
@@ -1309,6 +1387,15 @@ export async function applySaleLinesCore(
       lowered += slab.lowered;
       applied += 1;
       requeue.add(slab.cardId);
+      continue;
+    }
+
+    if (sale.platform === "inPerson") {
+      const inPerson = await applyInPersonLine(scope, item, refuse);
+      if (inPerson === null) continue;
+      items[index] = inPerson.item;
+      lowered += inPerson.lowered;
+      applied += 1;
       continue;
     }
 

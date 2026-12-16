@@ -16,6 +16,8 @@ import type { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import { SAVE_CARD_MAX_GAPS } from "./tidyCards";
+import { listingInputsForStoredCard } from "./storedCardTitle";
+import { stickerCaptionResult } from "./lib/stickerCaption";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -522,5 +524,77 @@ describe("getCardChecklist — the strict returns after NEO-656", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].sourceDisagreements).toHaveLength(1);
     expect(rows[0].sourceNumbers).toEqual({ bsc: "OV-ANFI", checklist: "NNO" });
+  });
+});
+
+describe("tidyCards.cardContext — the sticker caption's level (NEO-831)", () => {
+  const levelOf = async (t: T, id: Id<"cardChecklist">) =>
+    (await t.withIdentity(ADMIN).query(api.tidyCards.cardContext, { cardId: id }))!.stickerCaptionLevel;
+
+  test("a card with no caption has no level", async () => {
+    const t = convexTest(schema, modules);
+    const id = await t.run(async (ctx) => (await seedBase(ctx)).card("1"));
+    expect(await levelOf(t, id)).toBeUndefined();
+  });
+
+  test("a caption over 15 is graded by its length", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await t.run(async (ctx) => {
+      const { card } = await seedBase(ctx);
+      return {
+        blue: await card("1", { stickerCaption: "x".repeat(16) }),
+        edge: await card("2", { stickerCaption: "x".repeat(20) }),
+        pink: await card("3", { stickerCaption: "x".repeat(21) }),
+      };
+    });
+    expect(await levelOf(t, ids.blue)).toBe("check");
+    expect(await levelOf(t, ids.edge)).toBe("check");
+    expect(await levelOf(t, ids.pink)).toBe("fix");
+  });
+
+  test("a caption of 15 or fewer that the generator did not make is clean", async () => {
+    const t = convexTest(schema, modules);
+    const id = await t.run(async (ctx) => (await seedBase(ctx)).card("1", { stickerCaption: "My own words" }));
+    expect(await levelOf(t, id)).toBe("clean");
+  });
+
+  test("the generator's own number and name for a too-long insert is blue (Rule 3), a hand edit of it is not", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await t.run(async (ctx) => {
+      const s = await seedBase(ctx);
+      const set = (await ctx.db.get(s.base))!.parentId!;
+      const inserts = await ctx.db.insert("selectorOptions", {
+        level: "variantType",
+        value: "Inserts",
+        parentId: set,
+        platformData: {},
+        children: [],
+        lastUpdated: NOW,
+      });
+      const dugout = await ctx.db.insert("selectorOptions", {
+        level: "insert",
+        value: "Dugout Collection",
+        parentId: inserts,
+        platformData: {},
+        children: [],
+        lastUpdated: NOW,
+      });
+      const thomas = await s.player("Frank Thomas");
+      const row = {
+        selectorOptionId: dugout,
+        playerIds: [thomas],
+        playerLinks: [{ playerId: thomas, nameOnCard: "Frank Thomas" }],
+      };
+      const generated = await s.card("DC5", row);
+      const { inputs } = await listingInputsForStoredCard(ctx, (await ctx.db.get(generated))!);
+      const caption = stickerCaptionResult(inputs);
+      await ctx.db.patch(generated, { stickerCaption: caption.caption });
+      const edited = await s.card("DC6", { ...row, stickerCaption: `${caption.caption}!` });
+      return { generated, edited, caption };
+    });
+    expect(ids.caption.caption.length).toBeLessThanOrEqual(15);
+    expect(ids.caption.level).toBe("check");
+    expect(await levelOf(t, ids.generated)).toBe("check");
+    expect(await levelOf(t, ids.edited)).toBe("clean");
   });
 });

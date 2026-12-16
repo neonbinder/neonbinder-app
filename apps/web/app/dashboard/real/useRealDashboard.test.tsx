@@ -104,6 +104,7 @@ const server = vi.hoisted(() => ({
   couldFitAsked: [] as (readonly string[] | null)[],
   intake: undefined as IntakeRaw | undefined,
   sales: undefined as SalesRaw | undefined,
+  inPerson: undefined as number | undefined,
   pulls: undefined as FreshPullsRaw | undefined,
   pullsAsked: [] as number[],
   newSets: undefined as NewSetRaw[] | undefined,
@@ -130,6 +131,7 @@ vi.mock("./useDashboardServer", () => ({
   },
   useIntakeRaw: () => server.intake,
   useSalesRaw: () => server.sales,
+  usePendingInPersonCount: () => server.inPerson,
   useFreshPullLines: (sinceMs: number) => {
     server.pullsAsked.push(sinceMs);
     return server.pulls;
@@ -239,6 +241,7 @@ beforeEach(() => {
   server.couldFitAsked = [];
   server.intake = NO_INTAKE_ANSWER;
   server.sales = NOT_A_DEALER;
+  server.inPerson = 0;
   server.pulls = { lines: [], truncated: false };
   server.pullsAsked = [];
   server.newSets = [];
@@ -334,6 +337,7 @@ describe("useRealDashboard", () => {
     server.boards = undefined;
     server.smart = undefined;
     server.couldFit = undefined;
+    server.inPerson = undefined;
     const { result } = renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
     expect(result.current.binders).toEqual([]);
     expect([...result.current.loading!].sort()).toEqual(
@@ -1346,6 +1350,19 @@ describe("useRealDashboard: sales to ship, the hopper and what could fit", () =>
     expect(result.current.binders!.length).toBeGreaterThan(0);
   });
 
+  it("NEO-831: passes the in-person sales waiting to confirm; only Needs a Look waits for them", () => {
+    store.containers = smartShelf();
+    store.summary = SUMMARY;
+    server.inPerson = undefined;
+    const { result, rerender } = renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
+    expect([...result.current.loading!]).toEqual(["look"]);
+    expect(result.current!.inPersonToConfirm).toBe(0);
+    server.inPerson = 3;
+    rerender();
+    expect(result.current!.inPersonToConfirm).toBe(3);
+    expect([...result.current.loading!]).toEqual([]);
+  });
+
   it("asks could-fit for the smart binders only, and draws the strip", () => {
     store.containers = smartShelf();
     store.summary = SUMMARY;
@@ -1686,6 +1703,7 @@ describe("useRealDashboard: sections fill in on their own", () => {
   const SLOW: Array<[string, () => void, string[]]> = [
     ["the sync status", () => (server.sync = undefined), ["sync"]],
     ["the sales", () => (server.sales = undefined), ["look", "sales", "summary"]],
+    ["the in-person sales to confirm", () => (server.inPerson = undefined), ["look"]],
     ["the intake", () => (server.intake = undefined), ["hopper"]],
     ["New on NeonBinder", () => (server.newSets = undefined), ["news"]],
     ["Fresh Pulls", () => (server.pulls = undefined), ["pulls"]],

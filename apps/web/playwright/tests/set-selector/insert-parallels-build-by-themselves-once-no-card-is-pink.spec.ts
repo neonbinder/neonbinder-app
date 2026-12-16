@@ -60,7 +60,10 @@ test(
     const SET = `hpt${T}`;
     const INSERT = `hpi${T}`;
     const PARALLEL = `hpv${T}`;
-    const PLAYER = `Rookie Hps${T}`;
+    // NEO-831: the surname is the token alone, so the sticker caption fits by its number + name
+    // fallback ("#1 <token>", 14 to 16: blue, a note and no stop). With `Hps<token>` it stayed at
+    // insert + name, over 20, a third pink this spec is not about.
+    const PLAYER = `Rookie ${T}`;
 
     // The build's run lines, any phase (ParallelBuildPanel `panelHeading` / `startText`). By text,
     // not role: while the walk is open the page behind it is hidden from the accessibility tree.

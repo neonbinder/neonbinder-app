@@ -39,3 +39,4 @@
 - [Open pass drops cards before spec visits](open-pass-link-drops-cards-before-the-spec-visits-them.md) — walk-open auto-link makes link-on-open and Edit specs unreachable; bar counts shift; race needs no-wait key
 - [Fallback image proved on another surface](fallback-image-proved-on-another-surface.md) — own/stock/drawn fallback: one live assert per read path (in-app, public, demo, admin); mocked hooks hide precedence
 - [Capped shared list, crowded branch](capped-shared-list-crowded-branch.md) — crowded skip must pin shown===cap; first read crowded = whole run unproven
+- [Silent no-op walk helper](silent-noop-walk-helper-new-tile.md) — new tile answered by a helper that skips when not pink proves nothing; settings/modal/drop-path gaps

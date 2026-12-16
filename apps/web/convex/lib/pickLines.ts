@@ -21,6 +21,7 @@
 import type { Doc } from "../_generated/dataModel";
 import { bscOrderDisposition } from "./bscOrders";
 import { ebayStatusDisposition } from "./ebayListing";
+import { inPersonDisposition } from "./inPersonSales";
 import { myslabsStatusDisposition } from "./myslabsSales";
 
 type Sale = Doc<"marketplaceSales">;
@@ -114,6 +115,9 @@ export function orderShipped(
       return status === "FULFILLED";
     case "myslabs":
       return items.every((item) => item.pulledAt !== undefined);
+    case "inPerson":
+      // Handed over at the table: nothing ships, so it never waits on the Pick List (NEO-831).
+      return true;
   }
 }
 
@@ -126,6 +130,8 @@ function dispositionOf(platform: Sale["platform"], status: string): "sale" | "ca
       return ebayStatusDisposition(status);
     case "myslabs":
       return myslabsStatusDisposition(status);
+    case "inPerson":
+      return inPersonDisposition(status);
   }
 }
 

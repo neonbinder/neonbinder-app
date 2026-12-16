@@ -49,13 +49,15 @@
 // user's way back to the card).
 //
 // Fixture arithmetic for #3: a card's own name is always in its title (NEO-645;
-// "WalkC<token>" is no player's and no placeholder, and it is never cut, like a
-// surname), so the full title is "2024 Topps twk<token> Base Insert WalkC<token>
+// "WalkC" is no player's and no placeholder, and it is never cut, like a
+// surname), so the full title is "2024 Topps twk<token> Base Insert WalkC
 // #3 <team> Baseball". ATTEMPT_TOKEN is 1 to 12 characters, so the shortest core
 // the cut can leave (sport, type name and Base gone) is "2024 Topps twk<token>
-// WalkC<token> #3", 24 to 46 characters: the 70-character team never fits beside
-// it (>= 95), and the title without the team always does (computed offline with
-// `assessListingTitle`: 46 to 68 characters, nothing else dropped). The team has
+// WalkC #3", 23 to 34 characters: the 70-character team never fits beside
+// it (>= 94), and the title without the team always does (at most 56 characters,
+// nothing else dropped). NEO-831: the card names carry no token (the set is per
+// attempt, so they need none): the sticker caption keeps the insert and the name
+// ("Base WalkA", 10), where a token in the name made every caption over 20, pink. The team has
 // no Location, so it can only go whole: the Tidy Up cut (NEO-609), "listing
 // title was cut short", never the purple set-name note (no set name was
 // shortened).
@@ -108,9 +110,9 @@ test(
   async ({ page, signIn, env }) => {
     const token = env.ATTEMPT_TOKEN;
     const set = `twk${token}`;
-    const cardA = { number: "1", name: `WalkA${token}` };
-    const cardB = { number: "2", name: `WalkB${token}` };
-    const cardC = { number: "3", name: `WalkC${token}` };
+    const cardA = { number: "1", name: "WalkA" };
+    const cardB = { number: "2", name: "WalkB" };
+    const cardC = { number: "3", name: "WalkC" };
     // One token, 70 characters (see the arithmetic above).
     const longTeam = `Twk${token}`.padEnd(70, "x");
     const header = (card: { number: string; name: string }) => `#${card.number} · ${card.name}`;

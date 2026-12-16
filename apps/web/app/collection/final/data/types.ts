@@ -1133,6 +1133,18 @@ export interface CardListedOnView {
 }
 
 /**
+ * NEO-831 — the line a dealer's price sticker prints under its code for one
+ * card (`stickerCaptions.forCard`): `override` says it is the dealer's own,
+ * `level` how it grades (`check` is the blue note, 16 to 20 characters, `fix`
+ * is over 20). A dealer's own is never over 20.
+ */
+export interface StickerCaptionView {
+  caption: string;
+  override: boolean;
+  level: "clean" | "check" | "fix";
+}
+
+/**
  * NEO-370 / NEO-844 — the listing gate as a screen reads it
  * (`convex/listingGate.ts` `forHome`): whether the collector is set up for
  * syncing at all, whether adds into the home need a condition first (it lists
@@ -1377,10 +1389,13 @@ export interface SaleItem {
   title?: string;
 }
 
+/** NEO-831 — where a stored sale happened: a listing platform, or in person (a buyer at the table, through a sticker). */
+export type SalePlatform = ListingPlatform | "inPerson";
+
 /** One order a collector received on a platform. Money is integer cents. */
 export interface Sale {
   id: string;
-  platform: ListingPlatform;
+  platform: SalePlatform;
   /** The number the platform shows the seller. */
   orderNo: string;
   /** When it was ordered (ms). */
@@ -1395,6 +1410,19 @@ export interface Sale {
     totalCents?: number;
   };
   items: SaleItem[];
+  /**
+   * NEO-831 — an in-person sale only: how the buyer said they paid, the stack's
+   * list subtotal in cents, whether the seller still has to confirm it, and
+   * when it lapses (while waiting).
+   */
+  inPerson?: {
+    method: "paypal_ff" | "paypal_gs" | "venmo" | "cashapp" | "cash";
+    listCents: number;
+    pending: boolean;
+    expiresAt?: number;
+    /** When the row last changed; the confirm hands it back so it binds to the lines the seller saw. */
+    lastUpdated: number;
+  };
 }
 
 /** The Sales list, newest first, a page at a time. */

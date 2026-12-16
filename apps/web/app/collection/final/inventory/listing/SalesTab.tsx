@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowTopRightOnSquareIcon, PrinterIcon } from "@heroicons/react/24/outline";
 import NeonButton from "@/components/modules/NeonButton";
+import { ConfirmDialog } from "@/components/modules/confirm-dialog";
 import { printOrderSticker, type StickerCaption } from "@/lib/print/order-sticker-html";
 import { scanPageUrl } from "@/lib/shipping/scan-page-link";
 import { FOCUS } from "../../../prototypes/p1/ui";
@@ -8,10 +9,17 @@ import { SkeletonBars } from "../../catalog/Skeleton";
 import { cardLabel } from "../../data/labels";
 import { useCards, useListing, type ListingExtension } from "../../data/store";
 import { useSearchParams } from "react-router";
-import type { Card, CardId, EbaySetupView, ListingPlatform, Sale, SaleItem } from "../../data/types";
+import type { Card, CardId, EbaySetupView, ListingPlatform, Sale, SaleItem, SalePlatform } from "../../data/types";
 import {
   BSC_NAME,
   PLATFORM_NAME,
+  IN_PERSON_CLAIMED_METHOD_NAME,
+  IN_PERSON_METHOD_NAME,
+  SALE_VENUE_NAME,
+  inPersonCancelWords,
+  inPersonConfirmWords,
+  inPersonGoneLine,
+  inPersonGoneSentence,
   dollars,
   BSC_ORDER_DETAIL_URL,
   ebayOrderUrl,
@@ -33,13 +41,19 @@ const PLATFORM_ORDER: ListingPlatform[] = ["bsc", "ebay", "myslabs"];
  * too wide for a 1 inch sticker (Jason: "BSC to conserve space"). Only the caption; the
  * rest of the screen keeps `PLATFORM_NAME`.
  */
-const STICKER_PLATFORM_NAME: Partial<Record<ListingPlatform, string>> = { bsc: "BSC" };
+const STICKER_PLATFORM_NAME: Partial<Record<SalePlatform, string>> = { bsc: "BSC" };
 
 /** How many more pages a one-order link loads looking for its order. */
 const SEEK_PAGES = 10;
 
 /** A store without eBay has no setup to read. */
 const noEbaySetup = (): EbaySetupView | undefined => undefined;
+
+/** A store that can't say how many copies of a waiting sale are gone shows no count. */
+const noInPersonGone = (_when: {
+  waitingKey: string;
+  confirmOpens: number;
+}): ReadonlyMap<string, { gone: number; copies: number }> | undefined => undefined;
 
 /** "BuySportsCards", "BuySportsCards or eBay". */
 function either(platforms: ListingPlatform[]): string {
@@ -77,6 +91,15 @@ function either(platforms: ListingPlatform[]): string {
  * first time) and shop logo, then prints; it changes no URL. A store that
  * can't make one leaves the button out; a refusal says so beside the button.
  *
+ * NEO-831: an in-person sale (a buyer at the seller's table, through a price
+ * sticker) sits in the same list as "In person order <no>", with how the buyer
+ * said they paid and, when the agreed total differs, the list total beside it.
+ * It has no marketplace link and no QR sticker (nothing ships). A waiting one
+ * ("Waiting for you") carries Confirm, which takes the cards out of the boxes
+ * and queues the takedowns, and Not paid, which drops it; each reports in the
+ * status line above the list (a dropped sale leaves the list, so the line can't
+ * live in its row). Neither can be undone.
+ *
  * Hidden in a store with no listing (the demo): the page leaves the tab out.
  */
 export default function SalesTab() {
@@ -90,12 +113,26 @@ function Sales({ listing }: { listing: ListingExtension }) {
   const settings = listing.useSettings();
   const useEbaySetup = listing.useEbaySetup ?? noEbaySetup;
   const sandbox = useEbaySetup()?.sandbox ?? false;
+  // The sales waiting for the seller: the already-sold counts are read for these, on demand, not subscribed.
+  const waitingKey = useMemo(
+    () =>
+      (page.sales ?? [])
+        .filter((sale) => sale.inPerson?.pending)
+        .map((sale) => sale.id)
+        .sort()
+        .join(","),
+    [page.sales],
+  );
+  // Counts the Confirm dialogs raised: each one reads the counts afresh.
+  const [confirmOpens, setConfirmOpens] = useState(0);
+  const goneBy = (listing.useInPersonGone ?? noInPersonGone)({ waitingKey, confirmOpens });
   const listHeadingId = useId();
   // The platforms in play: connected ones, and any a sale came from.
   const platforms = useMemo(() => {
     const on = new Set<ListingPlatform>();
     for (const p of PLATFORM_ORDER) if (settings?.[p]?.connected) on.add(p);
-    for (const sale of page.sales ?? []) on.add(sale.platform);
+    // NEO-831: an in-person sale is no marketplace, so it never adds a platform chip.
+    for (const sale of page.sales ?? []) if (sale.platform !== "inPerson") on.add(sale.platform);
     return PLATFORM_ORDER.filter((p) => on.has(p));
   }, [settings, page.sales]);
   const cardIds = useMemo(() => {
@@ -158,6 +195,88 @@ function Sales({ listing }: { listing: ListingExtension }) {
     [makeSticker],
   );
 
+  // NEO-831: Confirm / Not paid on a waiting in-person sale. Each asks first (neither can be undone), one at
+  // a time; the line above the list says how it went.
+  const confirmInPerson = listing.confirmInPersonSale;
+  const cancelInPerson = listing.cancelInPersonSale;
+  const [working, setWorking] = useState<string | null>(null);
+  const [said, setSaid] = useState("");
+  const [failed, setFailed] = useState("");
+  // The sale the seller was asked about, as they saw it: the confirm binds to its `lastUpdated`.
+  const [asking, setAsking] = useState<{ kind: "confirm" | "cancel"; sale: Sale } | null>(null);
+  const saidRef = useRef<HTMLParagraphElement>(null);
+  // The button that raised the dialog. Raising it makes the list inert, which blurs the button, so
+  // the dialog cannot hand focus back itself: an effect below does, once the list is live again.
+  const opener = useRef<HTMLElement | null>(null);
+  const restoreOpener = useRef(false);
+  const focusSaid = useRef(false);
+  // Runs after the dialog has gone (its own cleanup puts focus back first), so what is chosen here stands.
+  useEffect(() => {
+    if (asking !== null) return;
+    if (focusSaid.current) {
+      focusSaid.current = false;
+      saidRef.current?.focus();
+    } else if (restoreOpener.current) {
+      restoreOpener.current = false;
+      if (opener.current?.isConnected) opener.current.focus();
+    }
+  }, [asking]);
+  const ask = (kind: "confirm" | "cancel", sale: Sale) => {
+    opener.current = document.activeElement as HTMLElement | null;
+    if (kind === "confirm") setConfirmOpens((n) => n + 1);
+    setAsking({ kind, sale });
+  };
+  const dismiss = () => {
+    restoreOpener.current = true;
+    setAsking(null);
+  };
+  const settleInPerson = async (sale: Sale, run: () => Promise<string>, couldnt: string) => {
+    if (working !== null) return;
+    setWorking(sale.id);
+    setFailed("");
+    let ok = false;
+    try {
+      setSaid(await run());
+      ok = true;
+    } catch {
+      setSaid("");
+      setFailed(couldnt);
+    } finally {
+      setWorking(null);
+      setAsking(null);
+      // The row's buttons are gone once it settles, so the line is where focus lands. A refusal leaves
+      // the sale in place: focus goes back to the button that was pressed, so the seller can try again.
+      if (ok) focusSaid.current = true;
+      else restoreOpener.current = true;
+    }
+  };
+  const onConfirm = confirmInPerson
+    ? (sale: Sale) => ask("confirm", sale)
+    : undefined;
+  const onCancel = cancelInPerson
+    ? (sale: Sale) => ask("cancel", sale)
+    : undefined;
+  const settleAsked = () => {
+    if (asking === null) return;
+    const { kind, sale } = asking;
+    if (kind === "confirm" && confirmInPerson && sale.inPerson) {
+      const seen = sale.inPerson.lastUpdated;
+      void settleInPerson(
+        sale,
+        async () => inPersonConfirmWords(sale.orderNo, await confirmInPerson(sale.id, seen)),
+        `Couldn't confirm order ${sale.orderNo}. Try again.`,
+      );
+    } else if (kind === "cancel" && cancelInPerson) {
+      void settleInPerson(
+        sale,
+        async () => inPersonCancelWords(sale.orderNo, await cancelInPerson(sale.id)),
+        `Couldn't drop order ${sale.orderNo}. Try again.`,
+      );
+    }
+  };
+
+  const askedGone = asking === null ? undefined : goneBy?.get(asking.sale.id);
+
   const showMore = () => {
     if (page.loadingMore) return;
     asked.current = { from: shown, sawLoading: false };
@@ -196,6 +315,21 @@ function Sales({ listing }: { listing: ListingExtension }) {
           </p>
         )}
 
+        <p
+          ref={saidRef}
+          aria-live="polite"
+          aria-atomic="true"
+          tabIndex={-1}
+          className={said ? "rounded-sm text-sm font-medium text-neon-green-text focus-outline" : "sr-only"}
+        >
+          {said}
+        </p>
+        {failed && (
+          <p role="alert" className="text-sm text-notice-danger-ink">
+            {failed}
+          </p>
+        )}
+
         {page.sales === undefined ? (
           <div aria-busy="true">
             <SkeletonBars rows={4} />
@@ -206,7 +340,7 @@ function Sales({ listing }: { listing: ListingExtension }) {
             order shows up here within about 15 minutes.
           </p>
         ) : (
-          <ol ref={listRef} aria-label="Orders, newest first" className="space-y-3">
+          <ol ref={listRef} aria-label="Orders, newest first" inert={asking !== null} className="space-y-3">
             {page.sales.map((sale) => (
               <Order
                 key={sale.id}
@@ -215,6 +349,10 @@ function Sales({ listing }: { listing: ListingExtension }) {
                 sandbox={sandbox}
                 picked={sale.id === wanted}
                 printSticker={printSticker}
+                onConfirm={onConfirm}
+                onCancel={onCancel}
+                working={working}
+                gone={goneBy?.get(sale.id)}
               />
             ))}
           </ol>
@@ -237,6 +375,22 @@ function Sales({ listing }: { listing: ListingExtension }) {
           {moreNote}
         </p>
       </section>
+      {asking !== null && (
+        <ConfirmDialog
+          title={asking.kind === "confirm" ? `Mark order ${asking.sale.orderNo} paid?` : `Drop order ${asking.sale.orderNo}?`}
+          description={
+            asking.kind === "confirm"
+              ? `${askedGone !== undefined && askedGone.gone > 0 ? `${inPersonGoneSentence(askedGone.gone, askedGone.copies)} ` : ""}The cards in this order come out of your boxes and come down from every listing. This can't be undone.`
+              : "Nothing comes off your boxes. The buyer's order is deleted. This can't be undone."
+          }
+          confirmLabel={asking.kind === "confirm" ? "Yes, I got paid" : "Yes, remove it"}
+          confirmVariant={asking.kind === "confirm" ? "primary" : "negative"}
+          busyLabel={asking.kind === "confirm" ? "Marking paid…" : "Removing…"}
+          busy={working !== null}
+          onConfirm={settleAsked}
+          onCancel={dismiss}
+        />
+      )}
     </div>
   );
 }
@@ -250,6 +404,7 @@ function Sales({ listing }: { listing: ListingExtension }) {
 function unitOf(sale: Sale): "card" | "item" {
   switch (sale.platform) {
     case "bsc":
+    case "inPerson":
       return "card";
     case "ebay":
     case "myslabs":
@@ -269,6 +424,10 @@ function Order({
   sandbox,
   picked,
   printSticker,
+  onConfirm,
+  onCancel,
+  working,
+  gone,
 }: {
   sale: Sale;
   cards: ReadonlyMap<CardId, Card>;
@@ -277,6 +436,13 @@ function Order({
   picked: boolean;
   /** Prints the order's QR sticker; absent where the store can't make one. */
   printSticker?: (saleId: string, caption: StickerCaption) => Promise<void>;
+  /** NEO-831: a waiting in-person sale's Confirm / Not paid; absent where the store has none. */
+  onConfirm?: (sale: Sale) => void;
+  onCancel?: (sale: Sale) => void;
+  /** The in-person sale being confirmed or dropped right now, if any. */
+  working: string | null;
+  /** A waiting in-person sale: its copies the boxes no longer hold, of those it asks for. */
+  gone?: { gone: number; copies: number };
 }) {
   const titleId = useId();
   const printFailedId = useId();
@@ -298,10 +464,13 @@ function Order({
   useEffect(() => {
     if (picked) headRef.current?.focus();
   }, [picked]);
-  const name = PLATFORM_NAME[sale.platform];
+  const name = SALE_VENUE_NAME[sale.platform];
   const total = sale.totals.totalCents ?? sale.totals.subtotalCents;
   const copies = sale.items.reduce((n, item) => n + item.quantity, 0);
   const unit = unitOf(sale);
+  const inPerson = sale.platform === "inPerson" ? sale.inPerson : undefined;
+  const agreed = inPerson !== undefined && total !== undefined && total !== inPerson.listCents;
+  const busy = working !== null;
   return (
     <li>
       <article
@@ -317,20 +486,26 @@ function Order({
           <span className="rounded-full border border-rule-strong px-2 py-0.5 text-xs font-medium text-ink-2">
             {orderStatus(sale.status, sale.platform)}
           </span>
+          {inPerson && (
+            <span className="rounded-full border border-rule-strong px-2 py-0.5 text-xs font-medium text-ink-2">
+              {(inPerson.pending ? IN_PERSON_CLAIMED_METHOD_NAME : IN_PERSON_METHOD_NAME)[inPerson.method]}
+            </span>
+          )}
           <span className="text-sm text-ink-3">{orderDay(sale.orderDate)}</span>
           <span className="ml-auto text-sm text-ink-2">
             {copies} {copies === 1 ? unit : `${unit}s`}
             {total !== undefined && (
               <>
-                {", "}
+                {agreed ? ", agreed " : ", "}
                 <span className="font-semibold tabular-nums text-ink">{dollars(total)}</span>
+                {agreed && <span className="text-ink-3"> (list {dollars(inPerson.listCents)})</span>}
               </>
             )}
             {sale.totals.netCents !== undefined && (
               <span className="text-ink-3">, you keep {dollars(sale.totals.netCents)}</span>
             )}
           </span>
-          {printSticker && (
+          {printSticker && sale.platform !== "inPerson" && (
             <NeonButton
               type="button"
               variant="secondary"
@@ -346,6 +521,46 @@ function Order({
               <PrinterIcon aria-hidden="true" className="h-4 w-4" />
               Print QR sticker
             </NeonButton>
+          )}
+          {inPerson?.pending && gone !== undefined && gone.gone > 0 && (
+            <p className="basis-full text-sm text-neon-yellow-text">{inPersonGoneLine(gone.gone, gone.copies)}</p>
+          )}
+          {inPerson?.pending && (onConfirm || onCancel) && (
+            <div className="flex basis-full flex-wrap gap-4">
+              {onConfirm && (
+                <NeonButton
+                  type="button"
+                  variant="primary"
+                  size="2"
+                  aria-label={`Confirm in-person sale ${sale.orderNo}`}
+                  aria-disabled={busy || undefined}
+                  aria-busy={working === sale.id || undefined}
+                  onClick={() => {
+                    if (!busy) onConfirm(sale);
+                  }}
+                  className={`${FOCUS} max-sm:min-h-11`}
+                >
+                  Confirm
+                </NeonButton>
+              )}
+              {onCancel && (
+                <NeonButton
+                  type="button"
+                  variant="negative"
+                  outline
+                  size="2"
+                  aria-label={`Not paid, drop in-person sale ${sale.orderNo}`}
+                  aria-disabled={busy || undefined}
+                  aria-busy={working === sale.id || undefined}
+                  onClick={() => {
+                    if (!busy) onCancel(sale);
+                  }}
+                  className={`${FOCUS} max-sm:min-h-11`}
+                >
+                  Not paid
+                </NeonButton>
+              )}
+            </div>
           )}
           {printFailed && (
             <p id={printFailedId} role="alert" className="basis-full text-sm text-notice-danger-ink">
@@ -405,7 +620,7 @@ function Order({
   );
 }
 
-function Line({ item, platform, card }: { item: SaleItem; platform: ListingPlatform; card: Card | undefined }) {
+function Line({ item, platform, card }: { item: SaleItem; platform: SalePlatform; card: Card | undefined }) {
   const problem = saleItemProblem(item, platform);
   // No NB card: the listing's own title when the platform sent one (eBay), else plain words that never guess.
   const name = card

@@ -94,6 +94,7 @@ import type {
   InventoryCards,
   ListingPlatform,
   CardListedOnView,
+  StickerCaptionView,
   EbaySetupView,
   ListingGateView,
   ListingSettings,
@@ -653,6 +654,35 @@ export interface ListingExtension {
    */
   orderSticker?(saleId: string): Promise<{ token: string; logoUrl?: string }>;
   /**
+   * NEO-831 — the seller confirms a waiting in-person sale: the copies come
+   * off and the marketplace takedowns queue. `shortBy` counts copies the boxes
+   * no longer held (D6: the second buyer of a last copy). `expectedLastUpdated`
+   * is the sale's `inPerson.lastUpdated` the seller saw: a buyer who re-sent the
+   * stack since makes it "changed" and nothing is written. Optional: a store
+   * without it shows no Confirm.
+   */
+  confirmInPersonSale?(saleId: string, expectedLastUpdated: number): Promise<{
+    result: "confirmed" | "already_paid" | "gone" | "changed";
+    lowered: number;
+    shortBy: number;
+    unmatched: number;
+  }>;
+  /** NEO-831 — "Not paid": the seller drops a waiting in-person sale. Optional, like `confirmInPersonSale`. */
+  cancelInPersonSale?(saleId: string): Promise<{ result: "cancelled" | "already_paid" | "gone" }>;
+  /**
+   * NEO-831 — per waiting in-person sale (by sale id), how many of its copies the
+   * boxes no longer hold (`gone`) of how many it asks for (`copies`);
+   * `undefined` while loading or when none wait. Call it every render, like a
+   * hook. It is a heavy answer, so the store reads it on demand, never as a
+   * subscription: once when the set of waiting sales (`waitingKey`, their ids
+   * joined; "" when none) changes, and again each time a Confirm dialog opens
+   * (`confirmOpens` counts them). Optional: a store without it shows no count.
+   */
+  useInPersonGone?(when: {
+    waitingKey: string;
+    confirmOpens: number;
+  }): ReadonlyMap<string, { gone: number; copies: number }> | undefined;
+  /**
    * The listing gate for adds into `homeId` (a variant's common price
    * included), and whether the collector syncs at all; `undefined` while
    * loading. Call it every render, like a hook.
@@ -672,6 +702,18 @@ export interface ListingExtension {
    * listing leaves it out.
    */
   useCardListedOn?(cardId: CardId | null): CardListedOnView | undefined;
+  /**
+   * NEO-831 — the line this dealer's price sticker prints for a card, and
+   * whether it is their own. `null` skips the read; `undefined` while loading.
+   * Call it every render, like a hook. Optional, like `setStickerCaption`.
+   */
+  useStickerCaption?(cardId: CardId | null): StickerCaptionView | null | undefined;
+  /**
+   * NEO-831 — save the dealer's own caption for a card (blank goes back to the
+   * card's own). Rejects with the server's words (over 20 characters, no
+   * copy held). Optional: a store without it shows no Sticker caption field.
+   */
+  setStickerCaption?(cardId: CardId, caption: string): Promise<void>;
 }
 
 export interface CollectionStoreValue {
@@ -742,6 +784,19 @@ const noListedOn = (): undefined => undefined;
 export function useCardListedOn(cardId: CardId | null): CardListedOnView | undefined {
   const ext = useListing();
   return (ext?.useCardListedOn ?? noListedOn)(cardId);
+}
+
+const noStickerCaption = (): undefined => undefined;
+
+/**
+ * NEO-831 — the line this dealer's price sticker prints for one card, and
+ * whether it is their own: pass `null` to skip the read. `undefined` while
+ * loading, and in a store with no listing (the demo, a test's). Call it every
+ * render, like a hook.
+ */
+export function useStickerCaption(cardId: CardId | null): StickerCaptionView | null | undefined {
+  const ext = useListing();
+  return (ext?.useStickerCaption ?? noStickerCaption)(cardId);
 }
 
 /** A store that lists nowhere (the demo, a test's): never syncing, never gated. */

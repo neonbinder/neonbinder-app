@@ -54,6 +54,12 @@ import {
 import { bornCardPrintRun } from "./features/deriveCardFeatures";
 import { printRunFromToken } from "./lib/bscAttributeTokens";
 import { refreshedListingDescription } from "./cardDescriptionRefresh";
+import {
+  STICKER_CAPTION_FIT,
+  captionLevel,
+  gradedCaptionLevel,
+  stickerCaptionResult,
+} from "./lib/stickerCaption";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import { teamFullName } from "../lib/teams/team-name";
 import {
@@ -182,6 +188,17 @@ export const cardContextValidator = v.object({
    * offer (`tidyCameo.cameoOfferFor`); absent when it is not on offer.
    */
   cameoOffer: v.optional(cameoOfferValidator),
+  /**
+   * NEO-831: the level the card's stored sticker caption shows, read live and
+   * never stored (`gradedCaptionLevel`). Absent when the card has no caption.
+   * A caption that is still what the generator makes today takes the
+   * generator's level (Rule 3: a number and name that stood in for a too-long
+   * insert or parallel is blue even at 15 characters or fewer); a hand-edited
+   * one is graded by its length.
+   */
+  stickerCaptionLevel: v.optional(
+    v.union(v.literal("clean"), v.literal("check"), v.literal("fix")),
+  ),
 });
 
 /**
@@ -315,6 +332,20 @@ export const cardContext = query({
       });
     }
 
+    // ── the caption's level (NEO-831) ──
+    // The generator is re-run only for a caption of 15 characters or fewer:
+    // over 15, the generator's level and the length's are the same, so the
+    // extra reads would change nothing.
+    let stickerCaptionLevel: Infer<typeof cardContextValidator>["stickerCaptionLevel"];
+    if (card.stickerCaption !== undefined) {
+      if (card.stickerCaption.length > STICKER_CAPTION_FIT) {
+        stickerCaptionLevel = captionLevel(card.stickerCaption);
+      } else {
+        const { inputs } = await listingInputsForStoredCard(ctx, card);
+        stickerCaptionLevel = gradedCaptionLevel(card.stickerCaption, stickerCaptionResult(inputs));
+      }
+    }
+
     return {
       cardId: card._id,
       names,
@@ -323,6 +354,7 @@ export const cardContext = query({
       cameos,
       teams,
       ...(cameoOffer ? { cameoOffer } : {}),
+      ...(stickerCaptionLevel ? { stickerCaptionLevel } : {}),
     };
   },
 });

@@ -51,7 +51,9 @@ test(
     // A trailing letter: Convex search reads the last term as a prefix, so a bare token could be the
     // prefix of a longer attempt's team.
     const TEAM = `Antn${token}t`;
-    const card = { number: "1", name: `AntOne${token}` };
+    // NEO-831: the sticker caption keeps "Base <card name>"; 2 + a 12-character token keeps it
+    // within 20 ("AntOne<token>" made it pink, a second walk stop beside the team).
+    const card = { number: "1", name: `Ao${token}` };
     const target = { sport: "Baseball", year: "2024", manufacturer: "Topps", set, variantType: "Insert", variant: "Base" };
     const header = `#${card.number} · ${card.name}`;
     const noTeamMark = page.getByRole("img", {

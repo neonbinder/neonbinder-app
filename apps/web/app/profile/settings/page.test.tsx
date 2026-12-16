@@ -36,6 +36,8 @@ vi.mock("convex/react", () => ({
 
 // The Collection section (NEO-380) has its own test.
 vi.mock("./DefaultConditionSection", () => ({ default: () => null }));
+// The Price stickers section (NEO-831) has its own test.
+vi.mock("./MinimumPrintPriceSection", () => ({ default: () => null }));
 
 vi.mock("@/src/theme/ThemeProvider", () => ({
   useTheme: () => theme,

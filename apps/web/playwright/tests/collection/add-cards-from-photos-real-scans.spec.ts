@@ -13,7 +13,8 @@
 // heading; and a card arriving on the empty lane takes focus to its Count, the
 // run's first card too, from the upload controls the collector just used.
 // A binder card has no Price, so none of the box run's quick prices either
-// ($1/$2/$5/$10, add-cards-box-run-per-card-price).
+// ($1/$2/$5/$10, add-cards-box-run-per-card-price), and once Done no
+// "Print stickers for this run" (NEO-831).
 //
 // The scans are eight real 2014 Score football photos (McFadden #160, Bowe
 // #315, Bell #174 and a re-scan of the Bowe card, front then back;
@@ -268,6 +269,11 @@ test(
     // --- Done adding photos: the session closes ---------------------------------------
     await page.getByRole("button", { name: "Done adding photos" }).click();
     await expect(page.getByText("This run's photos are all in. To add more, start a new run.")).toBeVisible();
+    // NEO-831: a binder card has no price, so a finished binder run offers no price
+    // stickers (a box run's "Print stickers for this run" waits for Done:
+    // add-cards-box-run-per-card-price). The run is done (above), so the absence means
+    // something (R2).
+    await expect(page.getByRole("button", { name: "Print stickers for this run", exact: true })).toHaveCount(0);
     // NEO-370: after Done, leaving asks while any column but Saved holds something.
     // Every pair is saved, so none does and the page loads below without a question.
     for (const column of ["Cropping & reading", "Pairing", "Matching", "Needs you"]) {

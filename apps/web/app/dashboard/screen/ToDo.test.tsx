@@ -10,7 +10,7 @@ import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import { getDashboard, type DashboardData, type SaleLine, type UnshippedSale } from "../fake-data";
 import DashboardScreen from "./DashboardScreen";
-import { OutTheDoor, unitOf } from "./ToDo";
+import { inPersonActionText, OutTheDoor, salesTabHref, unitOf } from "./ToDo";
 
 function wrapper({ children }: { children: ReactNode }) {
   return <MemoryRouter initialEntries={["/dashboard"]}>{children}</MemoryRouter>;
@@ -223,5 +223,31 @@ describe("Needs a Look", () => {
     const out = screen.getByRole("region", { name: "Out the Door" });
     expect(within(out).getByText("2023 Topps Chrome #121 Gunnar Henderson RC Orioles")).toBeTruthy();
     expect(within(out).queryByText(/matched/i)).toBeNull();
+  });
+});
+
+describe("NEO-831: Needs a Look, in-person sales to confirm", () => {
+  it("shows one action that links to the Sales tab, only when sales wait", () => {
+    const { rerender } = render(<DashboardScreen data={{ ...dataWith([]), inPersonToConfirm: 3 }} />, { wrapper });
+    expect(screen.getByRole("heading", { name: "Needs a Look", level: 2 })).toBeTruthy();
+    const link = screen.getByRole("link", { name: "3 in-person sales to confirm" });
+    expect(link.getAttribute("href")).toBe("/inventory?tab=sales");
+    rerender(<DashboardScreen data={{ ...dataWith([]), inPersonToConfirm: 0 }} />);
+    expect(screen.queryByRole("link", { name: /in-person sale/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Needs a Look", level: 2 })).toBeNull();
+  });
+
+  it("the demo carries none", () => {
+    expect(demo.inPersonToConfirm).toBe(0);
+    render(<DashboardScreen data={demo} />, { wrapper });
+    expect(screen.queryByRole("link", { name: /in-person sale/ })).toBeNull();
+  });
+
+  it("words one, many and the capped count; the demo's Sales link keeps its side", () => {
+    expect(inPersonActionText(1)).toBe("1 in-person sale to confirm");
+    expect(inPersonActionText(20)).toBe("20 in-person sales to confirm");
+    expect(inPersonActionText(21)).toBe("20+ in-person sales to confirm");
+    expect(salesTabHref("/dashboard")).toBe("/inventory?tab=sales");
+    expect(salesTabHref("/demo/dashboard")).toBe("/demo/inventory?side=inventory&tab=sales");
   });
 });

@@ -108,6 +108,12 @@ export type CardChecklistRow = {
    */
   listingTitleTruncated?: boolean;
   /**
+   * NEO-831: the card's sticker caption, stored like the title. The Tidy Up
+   * Caption tile reads and edits it; its pink item comes from
+   * `deriveCardAttention`.
+   */
+  stickerCaption?: string;
+  /**
    * NEO-711: why the generated title was cut (the whole team / the number out),
    * written with the title. Read only through `titleCutReasonOf`, which ignores
    * it once the title has changed: the Title tile's Drop chips and the

@@ -196,6 +196,7 @@
 - [Player alias box](patterns_player_alias_read_back_and_remember_box.md) — NEO-671 remember box, Aliases read-back; Possible matches via hand-made sport + Josh/Joshua
 - [sr-only is visible to PW](patterns_sr_only_counts_as_visible_and_caret_proof.md) — 1x1 box passes toBeVisible; prove hidden by boundingBox <= 1; caret = Backspace
 - [Base check: wait on filtered toggle](patterns_reconcile_base_check_wait_on_filtered_rows.md) — whole-column check overruns 7 s; wizard 2nd visit judges from kept lines; count regex
+- [Caption pink from minted names](patterns_sticker_caption_pink_from_minted_names.md) — NEO-831 >20 pink; token names, long inserts; answer caption last (answers rebuild it); plants
 - [Stale Vite serves another deployment](stale-vite-points-at-another-deployment.md) — e2e-run reuses Vite by cwd only; compare served Convex URL to .env.local
 - [Set Up wizard specs](patterns_set_up_wizard_specs_and_full_page_axe.md) — NEO-681 door/footer/ledger handles, drill-path return, a failed Build row by hand
 - [Alias-linked Player row](patterns_alias_linked_player_row_neo680.md) — NEO-680 Aliases fixture, note, title; link on open; helpers settle rows by exact name
@@ -317,6 +318,13 @@
 - [Focus park vs deferred tiles](patterns_focus_park_vs_deferred_tiles_and_prod_build_plants.md) — rAF park misses useDeferredValue tiles; round-trip busy uncatchable; prod-build plants
 - [Print markup checks offline](patterns_check_print_markup_helpers_offline_with_tsx.md) — tsx + buildDocument + plant; 5-decimal inch tolerance; QR modules from finder body
 - [Two empty statuses](patterns_two_empty_status_lines_in_one_region.md) — second sr-only status in a region: filter by the copy it reads; idle = toHaveCount(0)
+- [Setup pink, empty tally](patterns_setup_pink_with_empty_skippedfor_is_an_unknown_tile.md) — "Base cards left pink: {}" = new tile the walk can't answer
+- [Gradient banner vs axe mode](patterns_gradient_banner_breaks_the_axe_mode_read.md) — `background` gradient = transparent banner, "painted neither"; Details opens line edit form
+- [Plant restore vs commit](patterns_plant_restore_vs_a_concurrent_commit.md) — mid-plant commit captures the plant; restore reverts it; git diff HEAD after
+- [Price sticker batch specs](patterns_price_sticker_batch_specs.md) — NEO-831 over-20 caption fixture, priced copies leave the count, wait for Sticker caption, two print buttons
+- [Sticky dock, payment tabs, no camera](patterns_sticky_dock_focus_centres_and_payment_tabs.md) — focus() centres (plant static, not padding); route the pay tab; camera-less context; one-read negatives
+- [Settings refusal, batch minimum](patterns_settings_field_refusal_and_batch_minimum.md) — NEO-831: refusal by description; goto+goBack loses local chips; one reason per card
+- [Stage an intake run by hand](patterns_stage_an_intake_run_by_hand.md) — box run for a manual check: real upload URL + confirm + fake recordImageOutcome; 30 min idle limit
 - [toBeVisible passes when clipped](patterns_tobevisible_passes_on_a_clipped_box.md) — measure the box against its tile; screenshot every new state
 - [Public binder pockets and drawer Move](public-binder-and-drawer-patterns.md) — hidden CardFace description matches getByText (filter visible); top loader names; wait for "Moved"; --output when two authors share a worktree
 - [Lazy inline view: URL first](patterns_lazy_inline_view_negatives_read_url_first.md) — after Back, assert URL + expanded:false before heading counts; lazy chunk makes them vacuous

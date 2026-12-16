@@ -298,6 +298,8 @@ async function retitleCardForTag(
   if (!forms.descriptions.includes(card.listingDescription ?? "")) {
     delete patch.listingDescription;
   }
+  // NEO-831 — a tag's meaning is not a caption fact: this job leaves it be.
+  delete patch.stickerCaption;
   if (Object.keys(patch).length === 0) return false;
   await ctx.db.patch(card._id, { ...patch, lastUpdated: Date.now() });
   if (patch.listingTitle !== undefined) await queueRetitledCardNow(ctx, card._id);

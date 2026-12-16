@@ -7,7 +7,7 @@ import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 export const PRIVACY_CONTACT_EMAIL = "support@neonbinder.io";
 
 /** The date this policy last changed, shown at the top. Update it with the text. */
-const LAST_UPDATED = { iso: "2026-12-13", label: "December 13, 2026" };
+const LAST_UPDATED = { iso: "2026-12-15", label: "December 15, 2026" };
 
 /**
  * NEO-421 — the public privacy policy at /privacy. eBay asks for its URL
@@ -282,6 +282,32 @@ export default function PrivacyPage() {
                 description and cards.
               </P>
             </Sub>
+            <Sub title="Price stickers and in-person sales">
+              <P>
+                Printing a price sticker gives that card a public link, and the sticker&apos;s QR code
+                carries it. Anyone who scans it sees the card&apos;s set, number, players and variant, a
+                small photo of it if you have one, its current price in whole dollars and how many you
+                have, even when your for-sale cards are private. The link works while you hold the card
+                in one of your boxes with a price on it. Once you sell out or move the last copy to a
+                binder, a scan just says &ldquo;No longer for sale&rdquo;. For
+                each sticker we keep only which card it is for (a graded card&apos;s grader and
+                certificate number too), plus the caption you set for it and your minimum price for
+                printing a batch. The price and the count are read fresh on every scan.
+              </P>
+              <P>
+                A buyer needs no account. The stack of cards they scan is kept in their own browser, on
+                their own device, until they start a new stack or clear their browser&apos;s site data. The
+                camera reads the QR code right on the device: the video is never sent to us or stored.
+              </P>
+              <P>
+                When a buyer taps a way to pay, NeonBinder records a sale for you: the cards, the price of
+                each, the payment method they chose, the time, a short order code and a random cart code
+                their browser made. We never ask for or keep a buyer&apos;s name or contact details. The
+                payment itself happens in the payment app, or in cash, never in NeonBinder. The sale waits
+                for you to confirm it, and the cards only come out of your boxes then. One you don&apos;t
+                confirm is deleted after 24 hours.
+              </P>
+            </Sub>
             <Sub title="Set checklists">
               <P>
                 NeonBinder admins can add a card maker&apos;s official checklist to a set, as a
@@ -414,7 +440,11 @@ export default function PrivacyPage() {
                 Want a BuySportsCards or SportLots sign-in removed? Email us and we&apos;ll delete it.
               </li>
               <li>Edit or delete your cards, boxes and photos any time. Photos of copies that sold are removed on request.</li>
-              <li>Make your trade shelf or for-sale cards private from your public profile settings.</li>
+              <li>
+                Make your trade shelf or for-sale cards private from your public profile settings. A card
+                you&apos;ve printed a price sticker for stays visible to anyone with its sticker&apos;s link
+                until it&apos;s no longer for sale.
+              </li>
               <li>
                 To see what we hold about you, or to delete your account and its data, email <ContactLink />.
               </li>

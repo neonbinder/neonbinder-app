@@ -300,7 +300,7 @@ const NOTICE_HOLD_ATTR = "data-notice-hold";
  * element marked `data-notice-hold` (the status line with its Undo, wherever
  * it is drawn: the page toast, the card drawer, the pack tray).
  */
-function useNoticeHold(): boolean {
+export function useNoticeHold(): boolean {
   const [held, setHeld] = useState(false);
   useEffect(() => {
     let hover = false;

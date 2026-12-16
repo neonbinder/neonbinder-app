@@ -340,6 +340,66 @@ describe("resetMyTestState", () => {
     });
   });
 
+  test("NEO-831: deletes the caller's sale stickers, counts them with the listing rows without moving the result's shape, and leaves another user's", async () => {
+    const t = convexTest(schema, modules);
+    await seedUser(t, USER_A);
+    await seedUser(t, USER_B);
+    await t.run(async (ctx) => {
+      const card = await ctx.db.query("cardChecklist").first();
+      if (!card) throw new Error("seedUser made no card");
+      await ctx.db.insert("saleStickers", { ownerId: USER_A, token: "AAAAAAAAAAAA", cardId: card._id });
+      await ctx.db.insert("saleStickers", {
+        ownerId: USER_A,
+        token: "BBBBBBBBBBBB",
+        cardId: card._id,
+        grader: "PSA",
+        cert: "123",
+      });
+      await ctx.db.insert("saleStickers", { ownerId: USER_B, token: "CCCCCCCCCCCC", cardId: card._id });
+    });
+
+    const result = await t.withIdentity({ subject: USER_A }).action(api.testing.resetMyTestState, {});
+
+    // The five NB listing rows from `seedUser` plus the caller's two stickers.
+    expect(result.marketplaceListing).toBe(7);
+    expect(Object.keys(result).sort()).toEqual(
+      [
+        "publicProfiles",
+        "userProfiles",
+        "prizePool",
+        "collectionCopies",
+        "collectionWants",
+        "cardRequests",
+        "collectionContainers",
+        "collectionBuildingSets",
+        "variantCommonPrices",
+        "marketplaceListing",
+        "fakeBscNamespaceReset",
+      ].sort(),
+    );
+    const left = await t.run(async (ctx) => (await ctx.db.query("saleStickers").collect()).map((r) => r.ownerId));
+    expect(left).toEqual([USER_B]);
+  });
+
+  test("NEO-831: deletes the caller's sticker captions, counts them with the listing rows, and leaves another user's", async () => {
+    const t = convexTest(schema, modules);
+    await seedUser(t, USER_A);
+    await seedUser(t, USER_B);
+    await t.run(async (ctx) => {
+      const card = await ctx.db.query("cardChecklist").first();
+      if (!card) throw new Error("seedUser made no card");
+      await ctx.db.insert("stickerCaptions", { ownerId: USER_A, cardId: card._id, caption: "Gold /50", lastUpdated: 1 });
+      await ctx.db.insert("stickerCaptions", { ownerId: USER_B, cardId: card._id, caption: "Gold /25", lastUpdated: 1 });
+    });
+
+    const result = await t.withIdentity({ subject: USER_A }).action(api.testing.resetMyTestState, {});
+
+    // The five NB listing rows from `seedUser` plus the caller's one caption.
+    expect(result.marketplaceListing).toBe(6);
+    const left = await t.run(async (ctx) => (await ctx.db.query("stickerCaptions").collect()).map((r) => r.ownerId));
+    expect(left).toEqual([USER_B]);
+  });
+
   test("NEO-749: deletes the caller's MySlabs slab links and settings, counts them with the listing rows, and leaves another user's", async () => {
     const t = convexTest(schema, modules);
     await seedUser(t, USER_A);

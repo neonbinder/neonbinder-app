@@ -39,8 +39,9 @@
 //
 // R7/R7a: writes only a hand-made, per-attempt set `cph<token>` under the REAL
 // Baseball > 2024 > Topps (`Insert` > `Base`, SET-REGISTRY.md), with no
-// marketplace id beneath it: ONE hand-added card `1` (card name `Stock<token>`,
-// no player). Its stock photos are written, turned, removed and put back, then
+// marketplace id beneath it: ONE hand-added card `1` (card name `Stk<token>`,
+// no player; at most 15 characters, so its sticker caption "Base Stk<token>"
+// stays within 20 and never pink, NEO-831). Its stock photos are written, turned, removed and put back, then
 // the card is DELETED through the UI (the delete takes its stock photos with
 // it). The set stands, per attempt. No seeded or shared card ever gets a stock
 // photo: one there would change what every other worker sees. The walk replaces
@@ -74,7 +75,8 @@ test(
     const T = env.ATTEMPT_TOKEN;
     const setName = `cph${T}`;
     const number = "1";
-    const cardName = `Stock${T}`;
+    // NEO-831: the caption keeps the insert and this name; 3 + 12-character token keeps it <= 20.
+    const cardName = `Stk${T}`;
     // What the box calls the photos: "#<number> <card name>".
     const label = `#${number} ${cardName}`;
     // Six 1000x1400 scans: a front and a back to add, a back to replace with in

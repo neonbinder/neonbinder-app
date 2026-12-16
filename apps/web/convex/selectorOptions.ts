@@ -407,6 +407,7 @@ import {
 // this file used to carry two separate hand copies of it.
 import { normalizeEntityName, rosterCompareKey } from "../lib/entities/normalize-name";
 import { withoutLinkedNames } from "./lib/pendingLinkedNames";
+import { normalizeStickerCaption, stickerCaptionFor } from "./lib/stickerCaption";
 // NEO-591: the one names-first pairing core, shared with the publisher
 // checklist matcher (lib/checklists/match-published-checklist.ts).
 import { pairNamesFirst } from "../lib/cards/pair-names-first";
@@ -3243,6 +3244,11 @@ export const getCardChecklist = query({
       // because this validator is STRICT: a row carrying it would otherwise
       // fail the whole checklist with `Object contains extra field`.
       listingTitleCutReason: v.optional(listingTitleCutReasonValidator),
+      // NEO-831 — the sticker caption (see schema.ts). Listed because this
+      // validator is STRICT: a row carrying it would otherwise fail the whole
+      // checklist with `Object contains extra field`. The pink
+      // `captionOverLimit` item and the Tidy Up Caption field read it.
+      stickerCaption: v.optional(v.string()),
       imageUrls: v.optional(v.object({
         front: v.optional(v.string()),
         back: v.optional(v.string()),
@@ -7591,6 +7597,7 @@ export const addCustomCard = mutation({
     const listingTitle = assessListingTitle(listingInputs);
     // NEO-711 — why the generated title waits, written beside its flag.
     const cutReason = titleCutReasonFor(listingInputs, listingTitle, listingTitle.title);
+    const addedStickerCaption = stickerCaptionFor(listingInputs);
 
     // NEO-358 — the card's sport, stamped once at insert for the collector's
     // search. Already walked when the card carries players; the SKU below
@@ -7655,6 +7662,9 @@ export const addCustomCard = mutation({
       ...(notes ? { notes } : {}),
       listingTitle: listingTitle.title,
       listingDescription: generateListingDescription(listingInputs, { cameoNames }),
+      // NEO-831 — the sticker caption, generated here like the title; absent
+      // only when the card has no piece to caption.
+      ...(addedStickerCaption ? { stickerCaption: addedStickerCaption } : {}),
       // NEO-101: recorded only when the core actually had to be cut — the
       // field is absent, not `false`, on the overwhelming majority of rows
       // that fit fine (mean real title length is 34 characters).
@@ -7883,6 +7893,12 @@ export const updateCard = mutation({
     pendingTeamNames: v.optional(v.array(v.string())),
     listingTitle: v.optional(v.string()),
     listingDescription: v.optional(v.string()),
+    /**
+     * NEO-831 — the sticker caption, typed in Tidy Up's Caption field. Squashed
+     * to one line and refused when blank or over 20 characters (Jason: "do not
+     * allow any saves over 20"); no title or retitle follows from it.
+     */
+    stickerCaption: v.optional(v.string()),
     /**
      * NEO-535 — the card detail panel's Regenerate: rebuild the description
      * from the card's facts now, unless an operator wrote it
@@ -8162,6 +8178,15 @@ export const updateCard = mutation({
       filtered.listingDescription = trimmedDescription;
     }
 
+    // NEO-831 — a caption is never stored blank, never over 20 characters, and
+    // never with a control or hidden character: refused, never cut. The
+    // message carries the length and the limit, never the text.
+    if (typeof filtered.stickerCaption === "string") {
+      const checked = normalizeStickerCaption(filtered.stickerCaption);
+      if (!checked.ok) throw new ConvexError(checked.reason);
+      filtered.stickerCaption = checked.caption;
+    }
+
     // NEO-367 — trimmed, capped, and blank deletes the field (`undefined` in a
     // patch), so a cleared note is absent rather than stored as "".
     if (typeof filtered.notes === "string") {
@@ -8387,6 +8412,11 @@ export const updateCard = mutation({
       }
       if (args.listingDescription === undefined) {
         filtered.listingDescription = rebuilt.listingDescription ?? stored.listingDescription;
+      }
+      // NEO-831 — the caption follows the facts too, unless this call sets it
+      // (the rebuild left it alone then). Never a retitle.
+      if (args.stickerCaption === undefined && rebuilt.stickerCaption !== undefined) {
+        filtered.stickerCaption = rebuilt.stickerCaption;
       }
     }
 
@@ -12839,8 +12869,9 @@ export const resetVariantCommonPricesBatch = internalMutation({
  * `marketplaceListingSyncs`, `marketplaceListingStates`, the NEO-759
  * stored listed totals (`marketplaceListedTotals`), the NEO-415 eBay
  * link rows (`marketplaceListingLinks`), the NEO-749 MySlabs link rows
- * (`myslabsListingLinks`) and `marketplaceSales`,
- * filling one batch across them (the
+ * (`myslabsListingLinks`), the NEO-831 sale stickers (`saleStickers`),
+ * dealer sticker captions (`stickerCaptions`) and
+ * `marketplaceSales`, filling one batch across them (the
  * `resetIntakeRunsBatch` shape). Sales take a smaller share because a sale
  * carries its items array. Every collector's, across every account; armed
  * like every batch here.
@@ -12866,6 +12897,9 @@ export const resetMarketplaceListingBatch = internalMutation({
       "marketplaceListingLinks",
       // NEO-749 — so do NB's MySlabs slab links.
       "myslabsListingLinks",
+      // NEO-831 — sale stickers name a card, and so do a dealer's sticker captions.
+      "saleStickers",
+      "stickerCaptions",
     ] as const) {
       if (room <= 0) break;
       const rows = await ctx.db.query(table).take(room);

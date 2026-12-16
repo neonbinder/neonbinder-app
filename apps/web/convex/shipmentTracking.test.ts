@@ -30,7 +30,7 @@ import {
   computeEasypostSignature,
   rewriteWeightForSignature,
 } from "./lib/easypostWebhookSignature";
-import { trackerFromEvent } from "./shipmentTracking";
+import { newStickerToken, trackerFromEvent } from "./shipmentTracking";
 import { scheduledUsageEvents, usageEventEnvOff, usageEventEnvOn } from "../lib/testing/usage-events";
 
 const modules = (
@@ -1815,5 +1815,15 @@ describe("postage.buyLetterLabel", () => {
         .first(),
     );
     expect(row?.trackingStatus).toBeUndefined();
+  });
+});
+
+describe("NEO-831 newStickerToken", () => {
+  test("is exactly 12 base64url characters", () => {
+    expect(newStickerToken()).toMatch(/^[A-Za-z0-9_-]{12}$/);
+  });
+
+  test("two calls differ", () => {
+    expect(newStickerToken()).not.toBe(newStickerToken());
   });
 });

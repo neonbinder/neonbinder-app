@@ -28,7 +28,8 @@
 //   4. Commit 1989 Pro Set Base's four cards. Each City Designation is the card's team cell as
 //      printed: "Miami" links the Marlins by itself; "Cincinnati" (three clubs) and "Los Angeles
 //      N" (none) are pink on the Tidy Up walk's Team tile, and the operator links the Reds and
-//      the Dodgers (no alias remembered; Apply to all takes the Dodgers to #89B-3). No club is in
+//      the Dodgers (no alias remembered; Apply to all takes the Dodgers to #89B-3). #89B-2's
+//      sticker caption is over 20, so pink (NEO-831), and is shortened on its Caption tile. No club is in
 //      its player's career, so each card is blue (a live career gap) and is Skipped, writing
 //      nothing to the catalogue players; the end screen counts four still to check. With no name
 //      left waiting, its four parallels build; Card titles opens on the three copies whose title
@@ -62,6 +63,7 @@ import { editCardButton, escapeRe } from "../../support/cards";
 import { matchCardsDialog, savedLine, setChecklistPanel } from "../../support/published-checklist";
 import { collectorCascade } from "../../support/collection";
 import {
+  answerPinkCaptionTile,
   applyNameToAll,
   expectWalkProgress,
   expectTidyEndScreen,
@@ -277,6 +279,7 @@ test(
     async function skipBlueCareerGap(team: string) {
       await expect(teamTile.getByRole("button", { name: `Edit ${team}`, exact: true })).toBeVisible();
       await expect(pinkTile(page, "Team")).toHaveCount(0);
+      await expect(pinkTile(page, "Caption"), "no over-20 sticker caption is left pink").toHaveCount(0);
       await expect(careerTile, `${team} is not in the player's career, so the card is blue`).toHaveAccessibleDescription("To check");
       await skipCard(page);
     }
@@ -324,6 +327,13 @@ test(
     // card is then blue (the Dodgers are not in its player's career either), so it holds again.
     await expectWalkProgress(page, 1, 4);
     expect(await applyNameToAll(page, "Team", "Los Angeles N")).toBe("Linked 1 more card.");
+    await expectWalkProgress(page, 1, 4);
+    // NEO-831: #89B-2's sticker caption keeps two pieces, its subset and its surname ("1989 Pro
+    // Set Base Serwinowski", 29; "#89B-2 Serwinowski" is over 15, so no number fallback): over
+    // 20 is pink ("Stay pink, fix by hand"), so the operator shortens it before moving on. The
+    // card's career gap keeps it blue, so the bar holds.
+    await expect(pinkTile(page, "Caption")).toHaveCount(1);
+    expect(await answerPinkCaptionTile(page), "#89B-2's over-20 caption was shortened").toBeDefined();
     await expectWalkProgress(page, 1, 4);
     await skipBlueCareerGap("Los Angeles Dodgers");
 

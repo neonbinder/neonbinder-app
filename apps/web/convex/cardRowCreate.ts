@@ -64,6 +64,7 @@ import { newStoredCardReadCache } from "./storedCardTitle";
 import { tagMapForAttributes, type AttributeTagReadCache } from "./lib/attributeTagStore";
 import { MAX_CARD_PLAYERS } from "./features/cardAttention";
 import { withoutLinkedNames } from "./lib/pendingLinkedNames";
+import { stickerCaptionFor } from "./lib/stickerCaption";
 import {
   planCardPlayerDefaults,
   type CardPlayerFacts,
@@ -474,6 +475,8 @@ export function buildCardRowForInsert(
     ? titleCutReasonFor(listingInputs, listingTitle, listingTitle.title)
     : undefined;
 
+  const stickerCaption = stickerCaptionFor(listingInputs);
+
   const carried = card.carried ?? {};
   const pendingPlayerNames = withoutLinkedNames(card.pendingPlayerNames, card.playerLinks);
   const row: BuiltCardRowFields = {
@@ -512,6 +515,10 @@ export function buildCardRowForInsert(
     listingDescription: generateListingDescription(listingInputs, {
       cameoNames: cameos.map((c) => c.name),
     }),
+    // NEO-831 — the sticker caption, generated here like the title and never
+    // carried from another card (a parallel copy builds its own). Absent only
+    // when the card has no piece to caption.
+    ...(stickerCaption ? { stickerCaption } : {}),
     // NEO-535 / NEO-609: only in Tidy Up, or when the box text was used
     // (see schema.ts), and NEO-335: never over an operator's pre-save answer.
     ...(flagTruncated ? { listingTitleTruncated: true } : {}),

@@ -27,7 +27,8 @@ export const forSale = mutation({
     if (!userId) throw new Error("Not authenticated");
 
     const sale = await ctx.db.get(args.saleId);
-    if (!sale || sale.ownerId !== userId) throw new Error("Order not found");
+    // NEO-831: nothing ships from an in-person sale, so it has no envelope QR; same words as a missing order.
+    if (!sale || sale.ownerId !== userId || sale.platform === "inPerson") throw new Error("Order not found");
 
     let token = sale.trackPageToken;
     if (token === undefined) {

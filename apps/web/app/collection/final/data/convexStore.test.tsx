@@ -896,6 +896,27 @@ describe("listing extension: order sticker (NEO-810)", () => {
   });
 });
 
+describe("listing extension: in-person sales (NEO-831)", () => {
+  it("confirmInPersonSale sends the sale id and the lastUpdated the seller saw to inPersonSales:confirm and returns its result", async () => {
+    const answer = { result: "confirmed", lowered: 2, shortBy: 1, unmatched: 0 };
+    calls.answers.set("inPersonSales:confirm", answer);
+    const { result } = renderHook(() => useListing(), { wrapper });
+    expect(await result.current!.confirmInPersonSale!("sale1", 1234)).toEqual(answer);
+    expect(calls.list.filter((c) => c.name === "inPersonSales:confirm")).toEqual([
+      { name: "inPersonSales:confirm", args: { saleId: "sale1", expectedLastUpdated: 1234 } },
+    ]);
+  });
+
+  it("cancelInPersonSale sends the sale id to inPersonSales:cancel and returns its result", async () => {
+    calls.answers.set("inPersonSales:cancel", { result: "cancelled" });
+    const { result } = renderHook(() => useListing(), { wrapper });
+    expect(await result.current!.cancelInPersonSale!("sale1")).toEqual({ result: "cancelled" });
+    expect(calls.list.filter((c) => c.name === "inPersonSales:cancel")).toEqual([
+      { name: "inPersonSales:cancel", args: { saleId: "sale1" } },
+    ]);
+  });
+});
+
 describe("a write on a line drawn ahead of the server waits for its real id", () => {
   const actions = () => renderHook(() => useCollectionActions(), { wrapper }).result.current;
   const writes = () => calls.list.filter((c) => c.name !== "collectionContainers:ensureSystem");

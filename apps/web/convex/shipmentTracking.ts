@@ -625,6 +625,16 @@ export function newScanPageToken(): string {
 }
 
 /**
+ * NEO-831 — a card-show sticker token: 9 random bytes, exactly 12 base64url
+ * characters (72 bits), short enough to keep a 1-inch QR at a low version.
+ * Printed on the sticker and public; not a bearer credential for anything
+ * private (see `saleStickers`).
+ */
+export function newStickerToken(): string {
+  return randomToken(9);
+}
+
+/**
  * The `*.convex.site` base for this deployment's HTTP actions, but only on a
  * deployment that is allowed to register (see {@link REGISTERABLE_DEPLOYMENTS}).
  * `null` means "do not register from here".

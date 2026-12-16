@@ -55,7 +55,9 @@ test(
     const T = env.ATTEMPT_TOKEN;
     const SPORT = `tsk${T}`;
     const SET = `tsl${T}`;
-    const NAME = `Arena Tsk${T}`;
+    // NEO-831: a ruled-out name stays the card's name and its sticker caption keeps it whole
+    // ("Base <name>"); one 14-character token keeps that within 20, so it is never pink.
+    const NAME = `Ar${T}`;
     const OTHER = `Oth Tsk${T}`;
 
     await signIn("/set-selector");

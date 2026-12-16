@@ -61,12 +61,15 @@ import {
 } from "./listingOutbox";
 import {
   collectionCopyConditionValidator,
+  inPersonPaymentMethodValidator,
   listingPlatformValidator,
   listingProblemReasonValidator,
   listingSyncStepKindValidator,
   listingSyncStepStatusValidator,
   saleItemProblemValidator,
+  salePlatformValidator,
 } from "./schema";
+import { IN_PERSON_SALE_STATUS } from "./lib/inPersonSales";
 
 /** Copy lines one page of a queueing walk reads (a saved sign-in, a box flip, Sync). */
 export const QUEUE_PAGE_LINES = 200;
@@ -1551,7 +1554,7 @@ export const adminSyncSetProblems = query({
 
 export const saleValidator = v.object({
   _id: v.id("marketplaceSales"),
-  platform: listingPlatformValidator,
+  platform: salePlatformValidator,
   orderNo: v.string(),
   orderDate: v.number(),
   status: v.string(),
@@ -1579,7 +1582,43 @@ export const saleValidator = v.object({
       title: v.optional(v.string()),
     }),
   ),
+  /**
+   * NEO-831 — an in-person sale only: how the buyer said they paid, the stack's
+   * list subtotal, whether the seller still has to confirm it, and when it
+   * lapses (while waiting). Never the buyer's cart id.
+   */
+  inPerson: v.optional(
+    v.object({
+      method: inPersonPaymentMethodValidator,
+      listCents: v.number(),
+      pending: v.boolean(),
+      expiresAt: v.optional(v.number()),
+      /**
+       * When the row last changed. The seller's confirm hands it back, so a
+       * confirm binds to the lines the seller saw: a buyer who re-sent the
+       * stack in between makes it "changed", and nothing is written.
+       */
+      lastUpdated: v.number(),
+    }),
+  ),
 });
+
+/**
+ * NEO-831 — an in-person sale still waiting for the seller whose time is up.
+ * The scheduled `expire` deletes it; until that runs (a late job) every reader
+ * treats it as gone.
+ */
+export function isLapsedPendingSale(
+  row: Pick<Doc<"marketplaceSales">, "platform" | "status" | "inPerson">,
+  now: number,
+): boolean {
+  return (
+    row.platform === "inPerson" &&
+    row.status === IN_PERSON_SALE_STATUS.pending &&
+    row.inPerson?.expiresAt !== undefined &&
+    now >= row.inPerson.expiresAt
+  );
+}
 
 function publicSale(row: Doc<"marketplaceSales">): typeof saleValidator.type {
   return {
@@ -1599,6 +1638,17 @@ function publicSale(row: Doc<"marketplaceSales">): typeof saleValidator.type {
       ...(item.shortBy !== undefined ? { shortBy: item.shortBy } : {}),
       ...(item.listed?.title !== undefined ? { title: item.listed.title } : {}),
     })),
+    ...(row.inPerson !== undefined
+      ? {
+          inPerson: {
+            method: row.inPerson.method,
+            listCents: row.inPerson.listCents,
+            pending: row.status === IN_PERSON_SALE_STATUS.pending,
+            ...(row.inPerson.expiresAt !== undefined ? { expiresAt: row.inPerson.expiresAt } : {}),
+            lastUpdated: row.lastUpdated,
+          },
+        }
+      : {}),
   };
 }
 
@@ -1616,6 +1666,7 @@ export const listSales = query({
         ...args.paginationOpts,
         numItems: Math.max(1, Math.min(args.paginationOpts.numItems, MAX_SALES_PAGE)),
       });
-    return { ...result, page: result.page.map(publicSale) };
+    const now = Date.now();
+    return { ...result, page: result.page.filter((row) => !isLapsedPendingSale(row, now)).map(publicSale) };
   },
 });

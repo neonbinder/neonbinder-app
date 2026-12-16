@@ -55,9 +55,10 @@
 // real 2024 year is what makes "No 2024 team on file" the fallback. Per attempt because the pill
 // count and the walk are exact. Both cards are deleted at the end; the set stands.
 //
-// MINTED NAMES are single tokens: the set `mtf<token>` and the card names `TeamFixer<token>` and
-// `LegendCheck<token>` (different words from the set, so the title generator never drops one as a
-// repeat of the other).
+// MINTED NAMES are single tokens: the set `mtf<token>` and the card names `Tfx<token>` and
+// `Lgc<token>` (different words from the set, so the title generator never drops one as a
+// repeat of the other; 15 characters at most, so the sticker caption "Base <card name>" is
+// within 20 and never pink, NEO-831).
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { drillToCustom, setBuilderReady } from "../../support/set-builder";
 import { addCardViaForm, confirmDeleteCardButton, deleteCardButton, editCardButton } from "../../support/cards";
@@ -90,8 +91,8 @@ test(
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
     const set = `mtf${env.ATTEMPT_TOKEN}`;
-    const cardNameText = `TeamFixer${env.ATTEMPT_TOKEN}`;
-    const legendNameText = `LegendCheck${env.ATTEMPT_TOKEN}`;
+    const cardNameText = `Tfx${env.ATTEMPT_TOKEN}`;
+    const legendNameText = `Lgc${env.ATTEMPT_TOKEN}`;
     const drill = {
       sport: "Baseball",
       year: "2024",

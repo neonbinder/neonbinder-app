@@ -71,6 +71,7 @@ import type {
   VariantRef as RawVariantRef,
 } from "@/convex/lib/catalogView";
 import { setLabel } from "@/convex/lib/catalogView";
+import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { isOptimisticId, OPTIMISTIC_ID_PREFIX } from "../lineKeys";
 import { variantWords } from "@/lib/collection/variant-words";
 import { assignStableChunks } from "@/lib/collection/stable-chunks";
@@ -150,6 +151,7 @@ import {
   type RuleMatches,
   type SmartRule,
   type CardListedOnView,
+  type StickerCaptionView,
   type EbaySetupView,
   type ListingGateView,
   type ListingSettings,
@@ -3403,6 +3405,7 @@ function toSale(raw: RawSale): Sale {
       ...(item.shortBy !== undefined ? { shortBy: item.shortBy } : {}),
       ...(item.title !== undefined ? { title: item.title } : {}),
     })),
+    ...(raw.inPerson !== undefined ? { inPerson: raw.inPerson } : {}),
   };
 }
 
@@ -3423,6 +3426,11 @@ function useCardListedOnQuery(cardId: CardId | null): CardListedOnView | undefin
   return useQuery(api.cardListedOn.forCard, cardId ? { cardId: cardId as Id<"cardChecklist"> } : "skip");
 }
 
+/** NEO-831 — this dealer's sticker caption for one card (`stickerCaptions.forCard`): one card row and one override row, safe to subscribe. */
+function useStickerCaptionQuery(cardId: CardId | null): StickerCaptionView | null | undefined {
+  return useQuery(api.stickerCaptions.forCard, cardId ? { cardId: cardId as Id<"cardChecklist"> } : "skip");
+}
+
 /**
  * NEO-415 — the eBay connection as the inventory says it: one small read
  * (`ebayConnect.connectionState`, the collector's own settings row and
@@ -3441,6 +3449,39 @@ function useEbaySetupQuery(): EbaySetupView | undefined {
           },
     [state],
   );
+}
+
+/**
+ * NEO-831 — each waiting in-person sale's copies already gone (`inPersonSales.pending`
+ * with `withGone`: at most 21 sales, a few reads each). A heavy answer, so it is read
+ * on demand, never subscribed (a subscribed query stays small): once when the set of
+ * waiting sales changes, and again each time a Confirm dialog opens.
+ */
+function useInPersonGoneQuery({
+  waitingKey,
+  confirmOpens,
+}: {
+  waitingKey: string;
+  confirmOpens: number;
+}): ReadonlyMap<string, { gone: number; copies: number }> | undefined {
+  const convex = useConvex();
+  const [read, setRead] = useState<ReadonlyMap<string, { gone: number; copies: number }> | undefined>(undefined);
+  useEffect(() => {
+    if (waitingKey === "") return;
+    let live = true;
+    convex.query(api.inPersonSales.pending, { withGone: true }).then(
+      (raw) => {
+        if (live) setRead(new Map(raw.sales.map((s) => [s.saleId, { gone: s.gone, copies: s.copies }])));
+      },
+      () => {
+        // No count: the line stays off, as it does while this loads.
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [convex, waitingKey, confirmOpens]);
+  return waitingKey === "" ? undefined : read;
 }
 
 function useSyncStatusQuery(): SyncStatus | undefined {
@@ -3468,6 +3509,9 @@ function useConvexListing(): ListingExtension {
   const sync = useMutation(api.listingSync.syncVariant);
   const setListedBase = useMutation(api.collectionContainers.setContainerListed);
   const orderSticker = useMutation(api.orderSticker.forSale);
+  const confirmInPerson = useMutation(api.inPersonSales.confirm);
+  const cancelInPerson = useMutation(api.inPersonSales.cancel);
+  const setCaption = useMutation(api.stickerCaptions.set);
   // The box's setting flips on the shelf at once; the server's answer settles it.
   const setListed = useMemo(
     () =>
@@ -3492,10 +3536,23 @@ function useConvexListing(): ListingExtension {
       useSettings: useListingSettings,
       useSyncStatus: useSyncStatusQuery,
       useSales: useSalesPage,
+      useInPersonGone: useInPersonGoneQuery,
       useGate: useListingGateQuery,
       useEbaySetup: useEbaySetupQuery,
       useCardListedOn: useCardListedOnQuery,
+      useStickerCaption: useStickerCaptionQuery,
+      setStickerCaption: async (cardId, caption) => {
+        try {
+          await setCaption({ cardId: cardId as Id<"cardChecklist">, caption });
+        } catch (error) {
+          // A refusal is a ConvexError carrying the words to show; anything else gets the plain line.
+          throw new Error(userFacingMessage(error, "Couldn't save the caption. Try again."));
+        }
+      },
       orderSticker: (saleId) => orderSticker({ saleId: saleId as Id<"marketplaceSales"> }),
+      confirmInPersonSale: (saleId, expectedLastUpdated) =>
+        confirmInPerson({ saleId: saleId as Id<"marketplaceSales">, expectedLastUpdated }),
+      cancelInPersonSale: (saleId) => cancelInPerson({ saleId: saleId as Id<"marketplaceSales"> }),
       async syncVariant(variantId) {
         const { queued, ignored } = await sync({ variantId: variantId as Id<"selectorOptions"> });
         return { queued, ...(ignored ? { ignored } : {}) };
@@ -3512,7 +3569,7 @@ function useConvexListing(): ListingExtension {
         return toSetProblems(raw);
       },
     }),
-    [convex, sync, setListed, orderSticker],
+    [convex, sync, setListed, setCaption, orderSticker, confirmInPerson, cancelInPerson],
   );
 }
 

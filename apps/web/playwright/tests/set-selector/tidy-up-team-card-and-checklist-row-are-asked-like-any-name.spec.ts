@@ -39,15 +39,19 @@
 // FIXTURE (SET-REGISTRY.md "Custom sets", the `aut`/`auu` prefixes; R7a): a per-attempt sport
 // `aut<token>` › 2026 › Topps › `auu<token>` › Insert › Base, all hand-made with no marketplace id,
 // so the Sync is checklist-only (a pasted five-row checklist, no Match Cards, no BSC) and no name
-// reaches Wikidata (the sport has no mapping). The team `Auc<token> Club` is created on the walk's
+// reaches Wikidata (the sport has no mapping). The team `Auc<token>` is created on the walk's
 // Team tile (teams are never looked up on creation). Not fresh-only: every name carries the attempt
 // token. Nothing is deleted; the sport, its rows, the five cards and the team stand, and no player
 // is made.
 //
 // Title arithmetic (computed offline with `assessListingTitle`, ATTEMPT_TOKEN 1 and 12 characters):
-// #1 "2026 Topps auu<t> Base Insert Auc<t> Club #1 aut<t>" (45-78), #3 "2026 Topps auu<t> Base
+// #1 "2026 Topps auu<t> Base Insert Auc<t> #1 aut<t>" (40-73), #3 "2026 Topps auu<t> Base
 // Insert Checklist #3 aut<t>" (45-67). Both fit, so no Listing title check stops a card; the
 // assertions read the name beside the number.
+//
+// NEO-831: the team cards' sticker caption keeps the insert and the card's name whole ("Base
+// <name>"); over 20 is pink and a walk stop, so the club is ONE token (15 characters, the caption
+// 20: blue, a note only). "Auc<token> Club" made it 25 and held #1's Save & next.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { anyPlayerChip, closeCardDrawer, openCardDrawer } from "../../support/also-pictured";
 import { usePastedChecklist } from "../../support/published-checklist";
@@ -86,7 +90,7 @@ test(
     const T = env.ATTEMPT_TOKEN;
     const SPORT = `aut${T}`;
     const SET = `auu${T}`;
-    const CLUB = `Auc${T} Club`;
+    const CLUB = `Auc${T}`;
     const PERSON_SAME_TEAM = `Ava Auv${T}`;
     const PERSON_NO_TEAM = `Ida Auw${T}`;
 

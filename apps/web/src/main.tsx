@@ -67,6 +67,7 @@ const PublicTrade = lazy(() => publicCollection().then((m) => ({ default: m.Publ
 const PublicForSale = lazy(() => publicCollection().then((m) => ({ default: m.PublicForSalePage })));
 // NEO-764 — the buyer's scan page, logged out.
 const BuyerScanPage = lazy(() => import("@/app/track/[token]/page"));
+const StickerLinkPage = lazy(() => import("@/app/s/[token]/page"));
 const TestSignIn = lazy(() => import("@/app/testing/sign-in/page"));
 const TestReset = lazy(() => import("@/app/testing/reset/page"));
 const TestSeedCredentials = lazy(() => import("@/app/testing/seed-credentials/page"));
@@ -238,6 +239,8 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
           <Route path="/u/:username/for-sale" element={<Deferred><PublicForSale /></Deferred>} />
           {/* NEO-829 — dark from the first paint: an open binder's light rules and the card overlay read <html data-theme>. */}
           <Route path="/u/:username" element={<ForceDark><Deferred><PublicProfile /></Deferred></ForceDark>} />
+          {/* NEO-831 — a price sticker's short link: the token is case-sensitive; it replaces itself with the seller's sale page. */}
+          <Route path="/s/:token" caseSensitive element={<ForceDark><Deferred><StickerLinkPage /></Deferred></ForceDark>} />
           {/* NEO-764 — a label's private scan link. Dark from the first paint, like the public binder. */}
           <Route path="/track/:token" caseSensitive element={<ForceDark><Deferred><BuyerScanPage /></Deferred></ForceDark>} />
           <Route path="/testing/sign-in" element={<Deferred><TestSignIn /></Deferred>} />

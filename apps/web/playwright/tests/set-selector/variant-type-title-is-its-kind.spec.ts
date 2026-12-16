@@ -42,8 +42,8 @@
 // the very creates it needs. Nothing is deleted; the set is the debris.
 //
 // MINTED NAMES are single tokens: `vtk<token>` (set) and `vtkins` / `vtksub` /
-// `vtkpar` / `vtkpro` / `vtksec` + token (rows), and claim 6's Base card
-// `vtknum<token>` / `Vtkcard<token>`, from env.ATTEMPT_TOKEN, which
+// `vtkpar` / `vtkpro` / `vtksec` + token (rows), and claim 6's Base card, `1`
+// named `V<token>`, from env.ATTEMPT_TOKEN, which
 // carries the project marker, so desktop and mobile never meet. The kind words
 // themselves ("Inserts", "Insert", "Parallel", "Base", "Promos") are the inputs
 // under test and are deliberately NOT minted: the per-attempt set scopes them.
@@ -115,8 +115,12 @@ test(
     const PARALLEL_ROW = `vtkpar${T}`;
     const PROMO_TYPE = `vtkpro${T}`;
     const SECOND_TYPE = `vtksec${T}`;
-    const CARD_NUMBER = `vtknum${T}`;
-    const CARD_NAME = `Vtkcard${T}`;
+    // NEO-831: a sticker caption over 20 is pink, and any pink card on Base holds claim 6's build. A
+    // plain number and a one-letter prefix make it "1 V<token>", 15 at the longest token of 12, on Base
+    // and on the parallel's copy alike (the row's own name does not fit beside the card's, so the
+    // caption falls back to number and name). The per-attempt set keeps the number this spec's own.
+    const CARD_NUMBER = "1";
+    const CARD_NAME = `V${T}`;
     const panel = page.getByRole("region", { name: "Set attributes panel" });
     const edit = panel.getByRole("button", { name: "Edit attributes" });
     const hide = panel.getByRole("button", { name: "Hide attributes" });

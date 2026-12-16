@@ -974,6 +974,12 @@ export interface DashboardData {
   intake: IntakeInProgress;
   /** Boxes with cards held off the marketplaces; empty draws nothing. */
   unlistedBoxes: UnlistedBox[];
+  /**
+   * NEO-831: in-person sales waiting for the seller to confirm (the server
+   * counts at most 21, so more than 20 reads "20+"). Absent or 0 draws nothing;
+   * the demo holds none.
+   */
+  inPersonToConfirm?: number;
   tradePile: TradePile;
   /**
    * For a greeting line: how big the collection is. No values. `exact`
@@ -1008,6 +1014,7 @@ const DASHBOARD: DashboardData = {
   wantList: WANTS,
   intake: INTAKE,
   unlistedBoxes: UNLISTED_BOXES,
+  inPersonToConfirm: 0,
   tradePile: TRADE_PILE,
   totals: { cards: CARD_COUNT, binders: BINDER_COUNT, boxes: SHELF_BOXES.length },
 };

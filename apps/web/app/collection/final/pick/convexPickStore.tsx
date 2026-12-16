@@ -58,7 +58,7 @@ const SPORTS_PER_CALL = 20;
 /** Titles `pickList.titleSports` takes at once (the server's `MAX_TITLE_SPORTS`). */
 const TITLES_PER_CALL = 20;
 
-const VENUE: Record<RawLine["platform"], string> = { bsc: "BSC", ebay: "eBay", myslabs: "MySlabs" };
+const VENUE: Record<RawLine["platform"], string> = { bsc: "BSC", ebay: "eBay", myslabs: "MySlabs", inPerson: "In person" };
 
 /** NB's own conditions, as the list writes them. */
 const NB_CONDITION: Record<Condition, string> = {
@@ -85,6 +85,7 @@ function fromCondition(entry: { condition?: Condition; grading?: { grader: strin
 function untitledSale(platform: RawLine["platform"]): string {
   switch (platform) {
     case "bsc":
+    case "inPerson":
       return "Unmatched sale";
     case "ebay":
     case "myslabs":
@@ -96,6 +97,7 @@ function untitledSale(platform: RawLine["platform"]): string {
 function unmatchedLineProblem(platform: RawLine["platform"]): string {
   switch (platform) {
     case "bsc":
+    case "inPerson":
       return "Neon Binder couldn't match this line. Check the sales platform.";
     case "ebay":
     case "myslabs":

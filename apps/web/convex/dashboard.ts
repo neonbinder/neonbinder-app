@@ -65,7 +65,7 @@ import { ownerPhotoUrlsByCopyId, photoUrlsValidator } from "./copyPhotos";
 import { MAX_PICK_FROM } from "./lib/pickLines";
 import { ListingLabels, brandedSetLabel } from "./lib/listingLabels";
 import { heldBackOf, isInformationalSyncReason, isReportableSyncReason, isRetiredHold, liveHoldsOf, storedProblems } from "../lib/collection/sync-report";
-import { listingPlatformValidator, listingProblemReasonValidator, saleItemListedValidator } from "./schema";
+import { listingPlatformValidator, listingProblemReasonValidator, saleItemListedValidator, salePlatformValidator } from "./schema";
 import { variantTypeKind } from "./variantRole";
 import { MAX_SORTED_LINES, type StoredRule } from "../lib/collection/binder-rule";
 
@@ -1216,7 +1216,7 @@ export const sales = query({
     orders: v.array(
       v.object({
         id: v.id("marketplaceSales"),
-        platform: listingPlatformValidator,
+        platform: salePlatformValidator,
         orderNo: v.string(),
         orderDate: v.number(),
         lines: v.array(saleLineValidator),

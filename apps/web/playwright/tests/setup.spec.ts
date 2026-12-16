@@ -411,7 +411,9 @@ test(
     // First run: answer every new player and team the checklist names (D7). The walk
     // opens by itself when a card needs a person ("Tidy up 2024 Topps Chrome").
     if (await settleWalkAfterCommit(page, savedBase)) {
-      const base = await walkTidyUp(page, "2024-topps-chrome-base.csv", answerEveryPink);
+      // NEO-831: #65 Christian Encarnacion-Strand's caption is "65 Encarnacion-Strand" (21) at its
+      // two-piece floor, pink ("Stay pink, fix by hand"), so the walk must shorten at least one.
+      const base = await walkTidyUp(page, "2024-topps-chrome-base.csv", { ...answerEveryPink, captionsAtLeast: 1 });
       // Gold Wave Refractors is built from Base below, and a build refuses a source with ANY pink
       // card (NEO-661, `blocksParallelBuild`): a name, a disagreement, no team, an autograph
       // format, an over-limit title, no card name. A skipped card is still pink.

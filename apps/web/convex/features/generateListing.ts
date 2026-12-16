@@ -1233,7 +1233,7 @@ const PLURAL_WORD = new RegExp(
 );
 
 /** The listed words in `text` ("Autographs", "Autographed"), shortened, case kept. */
-function singularPlurals(text: string): string {
+export function singularPlurals(text: string): string {
   return text.replace(PLURAL_WORD, (word: string) =>
     word.slice(0, word.length - (PLURAL_TRIMS.get(word.toLowerCase()) ?? 0)),
   );
@@ -1585,6 +1585,21 @@ export function titleSubjectParts(inputs: ListingCardInputs): {
     people: naming.people.map((p) => p.full),
     byName: subjectOf(inputs) !== undefined,
   };
+}
+
+/**
+ * NEO-831 (Jason, 2026-12-14: the sticker caption's "Last Name") — who the
+ * title names, as the last names a caption can say: a card name stands whole
+ * and is never cut; otherwise each person (`titleNaming`'s people, cameos left
+ * out) is its first-name short form (`withoutFirstName`, the title's step 22
+ * cut) less its generational suffix (`withoutSuffixes`, step 14). A person
+ * with no short form (one word) keeps the name it has. Additive: no title
+ * path calls it.
+ */
+export function titleSurnames(inputs: ListingCardInputs): string[] {
+  const naming = titleNaming(inputs);
+  if (naming.subject) return [naming.subject];
+  return naming.people.map(({ full, short }) => withoutSuffixes(short ?? full));
 }
 
 /**

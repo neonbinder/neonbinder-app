@@ -40,7 +40,7 @@ describe("PrivacyPage", () => {
 
   it("shows the last-updated date", () => {
     renderPrivacy();
-    expect(screen.getByText("December 13, 2026").getAttribute("datetime")).toBe("2026-12-13");
+    expect(screen.getByText("December 15, 2026").getAttribute("datetime")).toBe("2026-12-15");
   });
 
   it("says what a buyer with the link and an order number sees, and that a linked order joins the label's address (NEO-800)", () => {
@@ -101,5 +101,30 @@ describe("PrivacyPage", () => {
   it("says it keeps the tracking number a marketplace reports for an order (NEO-810)", () => {
     renderPrivacy();
     expect(screen.getByText(/We keep the tracking number a marketplace reports for an order\./)).toBeTruthy();
+  });
+
+  it("says what a price sticker's public link shows, that it ignores private for-sale, and how it ends (NEO-831)", () => {
+    renderPrivacy();
+    const collect = within(screen.getByRole("region", { name: "What we collect" }));
+    collect.getByRole("heading", { level: 3, name: "Price stickers and in-person sales" });
+    collect.getByText(/Printing a price sticker gives that card a public link/);
+    collect.getByText(/its current price in whole dollars and how many you\s+have, even when your for-sale cards are private/);
+    collect.getByText(/a scan just says .No longer for sale./);
+    const choices = within(screen.getByRole("region", { name: "Your choices" }));
+    choices.getByText(/Make your trade shelf or for-sale cards private from your public profile settings\. A card\s+you.ve printed a price sticker for stays visible to anyone with its sticker.s link\s+until it.s no longer for sale\./);
+  });
+
+  it("says a buyer needs no account, the stack stays in their browser and the camera video never leaves the device (NEO-831)", () => {
+    renderPrivacy();
+    screen.getByText(/A buyer needs no account\. The stack of cards they scan is kept in their own browser/);
+    screen.getByText(/the video is never sent to us or stored/);
+  });
+
+  it("says what a recorded in-person sale keeps, that no buyer details are kept and payment is not in NeonBinder (NEO-831)", () => {
+    renderPrivacy();
+    screen.getByText(/the payment method they chose, the time, a short order code and a random cart code/);
+    screen.getByText(/We never ask for or keep a buyer.s name or contact details\./);
+    screen.getByText(/never in NeonBinder\./);
+    screen.getByText(/One you don.t\s+confirm is deleted after 24 hours\./);
   });
 });

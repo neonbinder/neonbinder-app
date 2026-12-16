@@ -97,7 +97,7 @@ const SVG_SIZE = 800;
 const INLINE_IMAGE_RE = /^data:image\/(png|jpeg|webp|gif)[;,]/i;
 
 /** Escapes for an attribute value and for text content alike. */
-function escapeAttr(value: string): string {
+export function escapeAttr(value: string): string {
   return value
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")

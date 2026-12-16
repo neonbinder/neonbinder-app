@@ -1,7 +1,9 @@
 import type {
   ListingPlatform,
   ListingProblemReason,
+  Sale,
   SaleItem,
+  SalePlatform,
   SellerAccountStall,
   SyncProblem,
   SyncStep,
@@ -15,6 +17,48 @@ import {
   MYSLABS_NAME,
   PLATFORM_NAME,
 } from "@/lib/marketplace/listing-copy";
+
+/**
+ * NEO-831 — where a stored sale happened, as a venue name: a listing platform's
+ * own name, or "In person" (a buyer at the seller's table).
+ */
+export const SALE_VENUE_NAME: Record<SalePlatform, string> = { ...PLATFORM_NAME, inPerson: "In person" };
+
+/**
+ * NEO-831 — how an in-person buyer said they paid, as the seller reads it.
+ * The first four are the names the buyer's sale page shows on its payment
+ * links; cash is the "Paid cash" button.
+ */
+export const IN_PERSON_METHOD_NAME: Record<NonNullable<Sale["inPerson"]>["method"], string> = {
+  paypal_ff: "PayPal (F&F)",
+  paypal_gs: "PayPal (G&S)",
+  venmo: "Venmo",
+  cashapp: "Cash App",
+  cash: "Paid cash",
+};
+
+/**
+ * NEO-831 — the method pill of a WAITING in-person sale: the buyer's word, not a
+ * fact ("Buyer says Venmo"). Once the seller confirms, the pill is the plain
+ * `IN_PERSON_METHOD_NAME`.
+ */
+export const IN_PERSON_CLAIMED_METHOD_NAME: Record<NonNullable<Sale["inPerson"]>["method"], string> = {
+  paypal_ff: "Buyer says PayPal (F&F)",
+  paypal_gs: "Buyer says PayPal (G&S)",
+  venmo: "Buyer says Venmo",
+  cashapp: "Buyer says Cash App",
+  cash: "Buyer says cash",
+};
+
+/** NEO-831 — a waiting in-person sale's row line: how many of its copies are already sold elsewhere. */
+export function inPersonGoneLine(gone: number, copies: number): string {
+  return `${gone} of ${copies} already sold`;
+}
+
+/** NEO-831 — the same, in the Confirm dialog's description. */
+export function inPersonGoneSentence(gone: number, copies: number): string {
+  return `${gone} of ${copies} cards in this order are already sold.`;
+}
 
 /**
  * NEO-500 — the Sales tab's one-order link (`?tab=sales&sorder=<sale id>`):
@@ -309,12 +353,13 @@ export const EBAY_UNTITLED_ITEM = "An item with no title";
  * line may be anything the seller listed outside NeonBinder, so it is never
  * called a card; BuySportsCards lines are always cards and keep their words.
  */
-export function unmatchedSale(platform: ListingPlatform = "bsc"): string {
+export function unmatchedSale(platform: SalePlatform = "bsc"): string {
   switch (platform) {
     case "bsc":
-      return unmatchedCard(platform);
+      return unmatchedCard("bsc");
     case "ebay":
     case "myslabs":
+    case "inPerson":
       // NEO-749: NB makes every MySlabs listing itself, like eBay's: a line it can't tie to a card isn't one of its own.
       return EBAY_UNTITLED_SALE;
   }
@@ -383,10 +428,12 @@ const EBAY_STATUS: Record<string, string> = {
 /** NEO-749: MySlabs' order words are not mapped yet; one reads as itself, tidied. */
 const MYSLABS_STATUS: Record<string, string> = {};
 
-const STATUS_WORDS: Record<ListingPlatform, Record<string, string>> = {
+const STATUS_WORDS: Record<SalePlatform, Record<string, string>> = {
   bsc: BSC_STATUS,
   ebay: EBAY_STATUS,
   myslabs: MYSLABS_STATUS,
+  // NEO-831: a buyer's tap waits for the seller; the seller's confirm makes it paid.
+  inPerson: { PENDING: "Waiting for you", PAID: "Paid" },
 };
 
 /**
@@ -394,7 +441,7 @@ const STATUS_WORDS: Record<ListingPlatform, Record<string, string>> = {
  * → "Ready to ship"). Display only: nothing decides anything on it. A word
  * NB has not seen reads as itself, tidied.
  */
-export function orderStatus(status: string, platform: ListingPlatform = "bsc"): string {
+export function orderStatus(status: string, platform: SalePlatform = "bsc"): string {
   const known = STATUS_WORDS[platform];
   const key = status.trim().toUpperCase();
   if (known[key]) return known[key];
@@ -411,7 +458,7 @@ const EBAY_CONDITION: Record<string, string> = {
 };
 
 /** A sold line's condition, tidied for reading: "near_mint" → "Near mint", eBay's "NM" → "Near Mint or better". */
-export function saleCondition(condition: string, platform: ListingPlatform = "bsc"): string {
+export function saleCondition(condition: string, platform: SalePlatform = "bsc"): string {
   if (platform === "ebay" && EBAY_CONDITION[condition.trim().toUpperCase()]) {
     return EBAY_CONDITION[condition.trim().toUpperCase()];
   }
@@ -422,9 +469,9 @@ export function saleCondition(condition: string, platform: ListingPlatform = "bs
 /** What went wrong with one sold line, or null when it came out of the boxes cleanly. */
 export function saleItemProblem(
   item: Pick<SaleItem, "problem" | "quantity" | "shortBy">,
-  platform: ListingPlatform = "bsc",
+  platform: SalePlatform = "bsc",
 ): string | null {
-  const name = PLATFORM_NAME[platform];
+  const name = SALE_VENUE_NAME[platform];
   switch (item.problem) {
     case undefined:
       return null;
@@ -435,15 +482,50 @@ export function saleItemProblem(
           return "We couldn't match this to a card in NeonBinder, so your boxes weren't touched. Pull it by hand.";
         case "ebay":
         case "myslabs":
+        case "inPerson":
           return "NeonBinder didn't list this one. Boxes untouched. Pull it by hand.";
       }
     case "linkMismatch":
       return `This sale points at a card whose ${name} link doesn't line up. We left your boxes alone; give it a look.`;
     case "oversold": {
       const short = item.shortBy ?? 0;
+      // NEO-831: the last copy went to someone else between the buyer's tap and the confirm.
+      if (platform === "inPerson") return `${short} already gone when you confirmed.`;
       const had = Math.max(0, item.quantity - short);
       return `Sold ${item.quantity} on ${name} but only ${had} in your boxes. We took ${had === 1 ? "that one" : had === 0 ? "none" : `those ${had}`}; ${short} more ${short === 1 ? "needs" : "need"} a look.`;
     }
+  }
+}
+
+/** NEO-831 — what the Sales line says after the seller confirms a waiting in-person sale. */
+export function inPersonConfirmWords(
+  orderNo: string,
+  r: { result: "confirmed" | "already_paid" | "gone" | "changed"; lowered: number; shortBy: number; unmatched: number },
+): string {
+  switch (r.result) {
+    case "changed":
+      return `Order ${orderNo} changed. Check it again.`;
+    case "gone":
+      return `Order ${orderNo} isn't waiting any more. It may have lapsed.`;
+    case "already_paid":
+      return `Order ${orderNo} was already confirmed.`;
+    case "confirmed": {
+      const came = `${r.lowered} ${r.lowered === 1 ? "card" : "cards"} came off your boxes`;
+      const gone = r.shortBy > 0 ? ` ${r.shortBy} already gone.` : "";
+      return `Order ${orderNo} confirmed. ${came}.${gone}`;
+    }
+  }
+}
+
+/** NEO-831 — what the Sales line says after the seller drops a waiting in-person sale ("Not paid"). */
+export function inPersonCancelWords(orderNo: string, r: { result: "cancelled" | "already_paid" | "gone" }): string {
+  switch (r.result) {
+    case "cancelled":
+      return `Order ${orderNo} dropped. Nothing came off your boxes.`;
+    case "already_paid":
+      return `Order ${orderNo} was already confirmed, so it stays.`;
+    case "gone":
+      return `Order ${orderNo} isn't waiting any more. It may have lapsed.`;
   }
 }
 

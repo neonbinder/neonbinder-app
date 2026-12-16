@@ -43,8 +43,19 @@
 // attempt's own set, which stands with the set. The per-card price is the card's
 // own (`intakeMatches.minPriceCents`, then the copy's `minPriceCents`). Self-cleaning on any path (the finally).
 //
+// NEO-831: once the run is done, a box run offers "Print stickers for this run" for the cards it
+// saved, never before Done (the embedded checklist's own "Print price stickers" is there
+// throughout). Its dialog, named the same, has both cards to print and nothing left out (both are
+// over the default $0.90 minimum); Print hands the printer two stickers, one per card, each page
+// decoding to a sticker link with its card's caption (support/price-stickers.ts). The sticker link
+// needs a public name, so the spec saves one first (`env.TEST_USERNAME`, fresh per test). A binder
+// run never offers it: not covered here (this spec pays for one pipeline run, a box run).
+// The print is captured (support/print-capture.ts, stubbed before the page loads); the stubbed
+// dialog never ends, so the next step loads a fresh page.
+//
 // R3: the set builder through `support/set-builder.ts`, the run's set through
-// `pickIntakeSet`, the box through `createBox` / `deleteOpenBox`.
+// `pickIntakeSet`, the box through `createBox` / `deleteOpenBox`, the print through
+// `support/price-stickers.ts`.
 //
 // R5: the upload and the reads are the placeholder pipeline's exception (real
 // crops and model reads, the ceiling add-cards-from-photos-real-scans uses);
@@ -55,6 +66,8 @@ import type { Locator } from "@playwright/test";
 import { addCardViaForm, escapeRe } from "../../support/cards";
 import { collectorCascade, confirmRemoved, createBox, deleteOpenBox, ensureCommonPrice, intakeDropzone, inventoryTabs, openBoxSettings, pickIntakeSet } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { stubPrintDialog } from "../../support/print-capture";
+import { printPriceStickers } from "../../support/price-stickers";
 import { VARIANT_TYPES_SYNC, columnHeading, drillToCustom, selectOrCreate, setBuilderReady } from "../../support/set-builder";
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake");
@@ -81,9 +94,9 @@ const TEN_FITS_TILE_PX = 164;
 const NARROW = 220;
 
 test(
-  "Add cards into a box: photos wait for the set's common price, then each card saves at its own price or the run's Min price",
+  "Add cards into a box: photos wait for the set's common price, then each card saves at its own price or the run's Min price, and the done run prints their price stickers",
   { tag: ["@collection"] },
-  async ({ page, signIn, env, isMobile }) => {
+  async ({ page, browser, signIn, env, isMobile }) => {
     const setName = `intkp-${env.ATTEMPT_TOKEN}`;
     const boxName = `Price${env.ATTEMPT_TOKEN}`;
     const mcfadden = { cardNumber: "160", playerName: "Darren McFadden" };
@@ -124,8 +137,16 @@ test(
     };
 
     try {
+      // --- The seller's public name: the sticker link carries it --------------------------------
+      await stubPrintDialog(page);
+      await signIn("/profile/public");
+      await expect(page.getByRole("heading", { name: "Profile Settings" })).toBeVisible({ timeout: LAUNCH_GATE });
+      await page.getByLabel(/^Username/).fill(env.TEST_USERNAME);
+      await page.getByRole("button", { name: "Save Public Profile" }).click();
+      await expect(page.getByText(/^Profile saved/)).toBeVisible();
+
       // --- A set of our own, holding the two cards ------------------------------------------
-      await signIn("/set-selector");
+      await page.goto("/set-selector");
       await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
       await drillToCustom(page, { sport: "Baseball", year: "2024", manufacturer: "Topps", set: setName });
       await selectOrCreate(page, "Variant Types", "Insert", { via: "list" });
@@ -337,9 +358,39 @@ test(
       await expect(saved).toHaveAccessibleName("Saved, 2");
       await expect(waiting).toHaveAccessibleName("Needs you, 0");
 
+      // NEO-831: "Print stickers for this run" waits for the run to be done. The embedded
+      // checklist's own "Print price stickers" is there throughout, inside its region.
+      const runPrint = page.getByRole("button", { name: "Print stickers for this run", exact: true });
+      const checklistPrint = page
+        .getByRole("region", { name: `Checklist, 2024 ${setName} Base`, exact: true })
+        .getByRole("button", { name: "Print price stickers", exact: true });
+      await expect(checklistPrint).toBeVisible();
+      await expect(runPrint).toHaveCount(0);
       await doneButton.click();
       doneClicked = true;
       await expect(runClosedNote).toBeVisible();
+      await expect(runPrint).toBeVisible();
+      await expect(checklistPrint).toHaveCount(1);
+
+      // Its dialog: both saved cards print (each over the $0.90 minimum), nothing left out.
+      await runPrint.click();
+      const stickers = page.getByRole("dialog", { name: "Print stickers for this run", exact: true });
+      await expect(stickers.getByRole("status")).toHaveText("2 stickers to print");
+      await expect(stickers.getByRole("checkbox", { name: "Print the price" })).toBeChecked();
+      await expect(stickers.getByRole("region", { name: "Left out" })).toHaveCount(0);
+      const printIt = stickers.getByRole("button", { name: "Print", exact: true });
+      await expect(printIt).toBeFocused();
+      await expectAccessible(page, { within: stickers, label: "Add cards, Print stickers for this run" });
+      const printed = await printPriceStickers(page, browser, new URL(env.APP_URL).origin, () => printIt.click());
+      // One copy of each card: two pages, two stickers, each under its own card's caption.
+      expect(printed.pages, "one page per saved copy").toHaveLength(2);
+      expect(new Set(printed.tokens).size, "two cards, two stickers").toBe(2);
+      for (const surname of ["McFadden", "Bowe"]) {
+        expect(
+          printed.captions.filter((c) => c?.includes(surname) === true),
+          `one page prints ${surname}'s caption (printed: ${JSON.stringify(printed.captions)})`,
+        ).toHaveLength(1);
+      }
 
       // --- The drawer shows each line's own price ----------------------------------------------
       {

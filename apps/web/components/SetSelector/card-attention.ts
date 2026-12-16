@@ -121,6 +121,7 @@ export const TIDY_ATTENTION_LABELS: Record<TidyAttentionKind, string> = {
   noTeam: "no team on this card yet",
   autograph: "autograph format not set",
   titleOverLimit: "title is over the 80-character limit",
+  captionOverLimit: "caption is over the 20-character limit",
   careerGap: "team is missing from the player's career",
   titleCut: "listing title was cut short",
   variationOverLimit: "variation text is over the 65-character limit",
