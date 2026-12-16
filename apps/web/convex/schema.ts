@@ -3702,6 +3702,15 @@ export default defineSchema({
      * editor renders; that table is how a checklist string finds this row.
      */
     aliases: v.optional(v.array(v.string())),
+    // NEO-852: the shorter names a listing title may call this team, in the
+    // operator's order ("Hokkaido Nippon-Ham Fighters" -> ["Nippon-Ham
+    // Fighters", "Fighters"]). For listing titles only: it is NEVER a matching
+    // alias (nothing reads it to find a row, `teamAliases` is never written
+    // from it) and the full name is not stored in it. A non-empty list
+    // replaces the automatic short form at title step 13. Absent behaves
+    // exactly as before; saving it rewrites no stored title. Bounded by
+    // MAX_TEAM_SHORT_NAMES / MAX_TEAM_SHORT_NAME_LENGTH in convex/teams.ts.
+    titleShortNames: v.optional(v.array(v.string())),
     yearsActive: v.optional(v.object({
       from: v.number(),
       to: v.optional(v.number()),

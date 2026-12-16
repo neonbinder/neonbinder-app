@@ -135,6 +135,9 @@ const teamDocValidator = v.object({
   // STRICT, and a row carrying a field it does not name makes every teams
   // screen throw the moment the first alias is saved.
   aliases: v.optional(v.array(v.string())),
+  // NEO-852: the shorter names a listing title may call this team, in order —
+  // see the schema. Listed here for the reason `aliases` is: STRICT validator.
+  titleShortNames: v.optional(v.array(v.string())),
   yearsActive: v.optional(v.object({
     from: v.number(),
     to: v.optional(v.number()),
@@ -399,6 +402,53 @@ export function normalizeTeamAliasList(
     if (normalized === ownNormalized) continue;
     if (seen.has(normalized)) continue;
     seen.add(normalized);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+/**
+ * NEO-852 — how many short names for listing titles one team row may carry,
+ * and how long each may be. Eight covers the real lists ("Hokkaido Nippon-Ham
+ * Fighters" -> "Nippon-Ham Fighters", "Fighters"); a title is 80 characters.
+ */
+export const MAX_TEAM_SHORT_NAMES = 8;
+export const MAX_TEAM_SHORT_NAME_LENGTH = 80;
+
+/**
+ * NEO-852 — clean a team's short-names list for storage. Order is the
+ * operator's and is kept: the title tries the names in that order.
+ *
+ * Trims and collapses spaces, drops blanks, drops repeats and the team's own
+ * full name (compared case-insensitively on the collapsed text). Deliberately
+ * NOT `normalizeTeamName`: that key sorts words, so "Fighters Nippon-Ham"
+ * would count as "Nippon-Ham Fighters", and a short name is exactly the text
+ * the title prints. Refuses over the bounds without echoing any value; names
+ * are operator input and these strings reach Sentry and the browser console.
+ */
+export function normalizeTeamShortNames(
+  raw: ReadonlyArray<string>,
+  fullName: string,
+): string[] {
+  if (raw.length > MAX_TEAM_SHORT_NAMES) {
+    throw new ConvexError(
+      `A team has ${raw.length} short names; the limit is ${MAX_TEAM_SHORT_NAMES}.`,
+    );
+  }
+  const own = fullName.trim().replace(/\s+/g, " ").toLowerCase();
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of raw) {
+    const trimmed = entry.trim().replace(/\s+/g, " ");
+    if (!trimmed) continue;
+    if (trimmed.length > MAX_TEAM_SHORT_NAME_LENGTH) {
+      throw new ConvexError(
+        `A short name is ${trimmed.length} characters; the limit is ${MAX_TEAM_SHORT_NAME_LENGTH}.`,
+      );
+    }
+    const key = trimmed.toLowerCase();
+    if (key === own || seen.has(key)) continue;
+    seen.add(key);
     out.push(trimmed);
   }
   return out;
@@ -1631,6 +1681,14 @@ export const saveTeamFields = mutation({
      */
     aliases: v.optional(v.array(v.string())),
     /**
+     * NEO-852 — the whole short-names list for listing titles, in the
+     * operator's order, replacing what is there. Omit to leave it alone; an
+     * empty array clears it. Bounded by `normalizeTeamShortNames`
+     * (MAX_TEAM_SHORT_NAMES, MAX_TEAM_SHORT_NAME_LENGTH). Never an alias:
+     * nothing is written to `teamAliases`, and no stored title is rewritten.
+     */
+    titleShortNames: v.optional(v.array(v.string())),
+    /**
      * NEO-689: `null` clears `externalIds.mlbamId`, omitting it leaves it, and a
      * number must be a positive whole number. Linkage only. Unlike a league's,
      * it is NOT unique: several era rows of one franchise share one MLB club id.
@@ -1937,6 +1995,32 @@ export const saveTeamFields = mutation({
           sportId: existing.sportId,
           aliases,
         });
+      }
+    }
+
+    /*
+     * NEO-852 — short names for listing titles, checked against the FULL name
+     * this save leaves on the row, as the aliases above are. Sent: replaces
+     * the list (`[]` clears it). Not sent: left alone, except that a save
+     * which moves the name or location drops a stored entry that now equals
+     * the new full name. The list never touches `teamAliases` and no stored
+     * title is rewritten here.
+     */
+    if (args.titleShortNames !== undefined || "name" in patch || "location" in patch) {
+      const fullName = teamFullName({ name: nextName, location: nextLocation });
+      const stored = existing.titleShortNames;
+      const shortNames =
+        args.titleShortNames !== undefined
+          ? normalizeTeamShortNames(args.titleShortNames, fullName)
+          : stored
+            ? normalizeTeamShortNames(stored, fullName)
+            : undefined;
+      if (shortNames !== undefined) {
+        const next = shortNames.length > 0 ? shortNames : undefined;
+        const unchanged =
+          (next?.length ?? 0) === (stored?.length ?? 0) &&
+          (next ?? []).every((entry, i) => entry === stored?.[i]);
+        if (!unchanged) patch.titleShortNames = next;
       }
     }
 

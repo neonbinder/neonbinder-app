@@ -45,6 +45,7 @@ import {
 } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
+import { listingTeamSplitValidator } from "./lib/teamTitleSplit";
 import { parallelSetContext, resolveBuildSource } from "./parallelChecklistBuild";
 import {
   listingInputsForStoredCard,
@@ -128,11 +129,7 @@ const listingInputsValidator = v.object({
   teamNames: v.array(v.string()),
   // NEO-606 — the teams' Location / Name splits (`ListingCardInputs.teamSplits`);
   // NEO-711 — `college` keeps the school and gives up the mascot.
-  teamSplits: v.optional(
-    v.array(
-      v.object({ location: v.string(), name: v.string(), college: v.optional(v.boolean()) }),
-    ),
-  ),
+  teamSplits: v.optional(v.array(listingTeamSplitValidator)),
   sport: v.optional(v.string()),
   // NEO-773 — the description's non-default attribute lines and the card's Notes.
   describedFeatures: v.optional(describedFeatureFactsValidator),
