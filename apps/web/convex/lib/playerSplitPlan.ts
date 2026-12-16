@@ -293,7 +293,7 @@ export function planPlayerSplit(input: SplitPlanInput): string[] {
   // NEO-858: a coach stint stays with the original exactly as a manager stint does.
   const managers = (list: readonly SplitStint[]) => list.filter((s) => s.role !== undefined);
   if (!sameStints(managers(current.teamYears), managers(keep.teamYears))) {
-    reasons.push("The manager stints must stay on the original exactly as they are.");
+    reasons.push("The manager and coach stints must stay on the original exactly as they are.");
   }
 
   const today = coverageOf(current.teamYears);

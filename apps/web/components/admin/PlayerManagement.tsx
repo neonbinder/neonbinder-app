@@ -73,7 +73,7 @@ import PlayerMergeDialog, { type PlayerMerged } from "./PlayerMergeDialog";
 import { useTheme } from "@/src/theme/ThemeProvider";
 import { surfaceHex } from "@/src/theme/tokens";
 import type { ThemeMode } from "@/src/theme/theme-mode";
-import type { StintRole } from "@/lib/players/stint-role";
+import { COACH_STINT_LABEL, roleField, type StintRole } from "@/lib/players/stint-role";
 
 /**
  * NEO-212 — Player Management, the `/admin/teams` twin.
@@ -1472,6 +1472,8 @@ function PlayerDetail({
   // NEO-771 — what a managing stint is called on this player's sport, read
   // off the sport row ("Head coach" on football; "Manager" when it has none).
   const stintLabel = managingStintLabel(sports.find((s) => s._id === player.sportId));
+  // NEO-858 — a coach stint reads "Coach" on every sport; a manager stint, the sport's word.
+  const roleLabel = (role: StintRole) => (role === "coach" ? COACH_STINT_LABEL : stintLabel);
 
   /**
    * NEO-319 — the panel's own heading takes focus whenever the player it is
@@ -1573,8 +1575,8 @@ function PlayerDetail({
   /** NEO-617: where focus goes once the stint's team is picked. */
   const fromYearRef = useRef<HTMLInputElement>(null);
   const [pendingTo, setPendingTo] = useState("");
-  /** NEO-678: the add row's Manager box — the added stint is a managing one. */
-  const [pendingManager, setPendingManager] = useState(false);
+  /** NEO-678: the add row's Manager box — the added stint is a managing one. NEO-858: or its Coach box, a coaching one. */
+  const [pendingRole, setPendingRole] = useState<StintRole | undefined>(undefined);
   /**
    * NEO-735 — the index in `stints` of the stint the add row is editing, or
    * null when the row is adding. An index, not an identity: the list is a local
@@ -1665,7 +1667,7 @@ function PlayerDetail({
       setPendingTeam(null);
       setPendingFrom("");
       setPendingTo("");
-      setPendingManager(false);
+      setPendingRole(undefined);
     }
     setSeeded({ id: row._id, signature: rowSignature(row) });
     setRowMovedUnderDraft(false);
@@ -1692,7 +1694,7 @@ function PlayerDetail({
     setPendingTeam(null);
     setPendingFrom("");
     setPendingTo("");
-    setPendingManager(false);
+    setPendingRole(undefined);
     setEditingIndex(null);
     setStintError(null);
     setNameTakenId(null);
@@ -1717,7 +1719,7 @@ function PlayerDetail({
     setPendingTeam(null);
     setPendingFrom("");
     setPendingTo("");
-    setPendingManager(false);
+    setPendingRole(undefined);
     setEditingIndex(null);
     setStintError(null);
     setNameTakenId(null);
@@ -1885,7 +1887,7 @@ function PlayerDetail({
     // (team, fromYear), NOT team: two stints at one franchise are real history
     // — traded away, re-signed later — and the server keeps both. Only a
     // literal repeat is refused, and it is refused HERE so nothing is sent.
-    const role = pendingManager ? ("manager" as const) : undefined;
+    const role = pendingRole;
     if (
       // NEO-676/NEO-678: the role is part of the stint, so a managing stint on
       // the same team-year as a playing one is not a repeat of it.
@@ -1898,7 +1900,7 @@ function PlayerDetail({
           s.role === role,
       )
     ) {
-      const kind = role ? `${inSentence(stintLabel)} stint` : "stint";
+      const kind = role ? `${inSentence(roleLabel(role))} stint` : "stint";
       return {
         problem: `${teamName(pendingTeam)} already has ${aOrAn(kind)} ${kind} starting in ${from}.`,
       };
@@ -1908,7 +1910,7 @@ function PlayerDetail({
         teamId: pendingTeam,
         fromYear: from,
         ...(to !== undefined ? { toYear: to } : {}),
-        ...(role ? { role } : {}),
+        ...roleField(role),
       },
     };
   };
@@ -1917,7 +1919,7 @@ function PlayerDetail({
     setPendingTeam(null);
     setPendingFrom("");
     setPendingTo("");
-    setPendingManager(false);
+    setPendingRole(undefined);
   };
 
   /** "Add stint", or "Update stint" while a stint is being edited. */
@@ -1947,7 +1949,7 @@ function PlayerDetail({
     setPendingTeam(stint.teamId);
     setPendingFrom(stint.fromYear === undefined ? "" : String(stint.fromYear));
     setPendingTo(stint.toYear === undefined ? "" : String(stint.toYear));
-    setPendingManager(stint.role === "manager");
+    setPendingRole(stint.role);
     fromYearRef.current?.focus();
   };
 
@@ -2542,15 +2544,15 @@ function PlayerDetail({
                   className="inline-flex min-h-6 min-w-0 items-center justify-self-start rounded-sm text-left text-neon-blue-text underline underline-offset-2 transition-colors wrap-anywhere hover:decoration-2 focus-outline"
                 >
                   {teamName(stint.teamId)} · {stintRange(stint)}
-                  {stint.role === "manager" ? ` · ${stintLabel}` : ""}
+                  {stint.role === undefined ? "" : ` · ${roleLabel(stint.role)}`}
                 </button>
                 <button
                   type="button"
                   onClick={() => removeStint(index)}
                   aria-label={
                     stint.fromYear === undefined
-                      ? `Remove ${teamName(stint.teamId)} undated ${stint.role === "manager" ? `${inSentence(stintLabel)} ` : ""}stint`
-                      : `Remove ${teamName(stint.teamId)} ${stint.fromYear} ${stint.role === "manager" ? `${inSentence(stintLabel)} ` : ""}stint`
+                      ? `Remove ${teamName(stint.teamId)} undated ${stint.role === undefined ? "" : `${inSentence(roleLabel(stint.role))} `}stint`
+                      : `Remove ${teamName(stint.teamId)} ${stint.fromYear} ${stint.role === undefined ? "" : `${inSentence(roleLabel(stint.role))} `}stint`
                   }
                   className="min-h-6 shrink-0 rounded px-2 py-1 text-xs text-neon-pink-text transition-colors hover:bg-neon-pink/10 focus-outline"
                 >
@@ -2636,16 +2638,30 @@ function PlayerDetail({
               year fields; the gap keeps the 16px box's 24px target clear of
               the button beside it and the fields above it. */}
           <div className="col-span-2 flex flex-wrap items-center gap-x-6 gap-y-3 sm:col-start-2">
-            <Checkbox
-              className="text-sm text-ink-2"
-              checked={pendingManager}
-              onChange={(e) => {
-                setStintError(null);
-                setPendingManager(e.target.checked);
-              }}
-            >
-              {stintLabel}
-            </Checkbox>
+            {/* NEO-858 — Manager and Coach are one choice: ticking one clears
+                the other, neither is a playing stint. They wrap as a pair. */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <Checkbox
+                className="text-sm text-ink-2"
+                checked={pendingRole === "manager"}
+                onChange={(e) => {
+                  setStintError(null);
+                  setPendingRole(e.target.checked ? "manager" : undefined);
+                }}
+              >
+                {stintLabel}
+              </Checkbox>
+              <Checkbox
+                className="text-sm text-ink-2"
+                checked={pendingRole === "coach"}
+                onChange={(e) => {
+                  setStintError(null);
+                  setPendingRole(e.target.checked ? "coach" : undefined);
+                }}
+              >
+                {COACH_STINT_LABEL}
+              </Checkbox>
+            </div>
 
             <NeonButton
               ref={addStintButtonRef}

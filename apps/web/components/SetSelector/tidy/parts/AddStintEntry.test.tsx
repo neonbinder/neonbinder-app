@@ -129,6 +129,42 @@ describe("AddStintEntry (NEO-657)", () => {
     });
   });
 
+  it("with Coach ticked, the stint it adds is a coach stint, and Coach and Manager clear each other (NEO-858)", async () => {
+    const { onAdd } = mount({ prefill });
+    const manager = () => screen.getByRole("checkbox", { name: "Manager for Jackson Merrill" }) as HTMLInputElement;
+    const coach = () => screen.getByRole("checkbox", { name: "Coach for Jackson Merrill" }) as HTMLInputElement;
+    fireEvent.click(manager());
+    fireEvent.click(coach());
+    expect(manager().checked).toBe(false);
+    expect(coach().checked).toBe(true);
+    await act(async () => {
+      fireEvent.keyDown(screen.getByLabelText(/^From year/), { key: "Enter" });
+    });
+    expect(onAdd).toHaveBeenCalledWith({
+      name: "San Diego Padres",
+      fromYear: 2024,
+      toYear: 2024,
+      role: "coach",
+      teamId: PADRES,
+    });
+  });
+
+  it("a coach prefill opens with the Coach box ticked and adds a coach stint (NEO-858)", async () => {
+    const { onAdd } = mount({ prefill: { ...prefill, role: "coach" } as typeof prefill });
+    expect((screen.getByRole("checkbox", { name: "Coach for Jackson Merrill" }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("checkbox", { name: "Manager for Jackson Merrill" }) as HTMLInputElement).checked).toBe(false);
+    await act(async () => {
+      fireEvent.keyDown(screen.getByLabelText(/^From year/), { key: "Enter" });
+    });
+    expect(onAdd).toHaveBeenCalledWith({
+      name: "San Diego Padres",
+      fromYear: 2024,
+      toYear: 2024,
+      role: "coach",
+      teamId: PADRES,
+    });
+  });
+
   it("a prefill without a role leaves the Manager box unticked (NEO-715)", () => {
     mount({ prefill });
     const box = screen.getByRole("checkbox", { name: "Manager for Jackson Merrill" }) as HTMLInputElement;
@@ -312,6 +348,7 @@ describe("AddStintEntry (NEO-657)", () => {
       expect((screen.getByLabelText(/^From year/) as HTMLInputElement).value).toBe("");
       expect((screen.getByLabelText(/^To year/) as HTMLInputElement).value).toBe("");
       expect((screen.getByRole("checkbox", { name: "Manager for Jackson Merrill" }) as HTMLInputElement).checked).toBe(false);
+      expect((screen.getByRole("checkbox", { name: "Coach for Jackson Merrill" }) as HTMLInputElement).checked).toBe(false);
       expect(document.activeElement).toBe(screen.getByLabelText(/^Career team name/));
       expect(onDraft).toHaveBeenLastCalledWith(null);
       expect(onEmptyChange).toHaveBeenLastCalledWith(true);

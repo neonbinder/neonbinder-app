@@ -57,7 +57,8 @@ const CARD = "card-1";
 const PAD = { teamId: "team-pad", name: "San Diego Padres", onCard: true, candidate: false };
 const TEX = { teamId: "team-tex", name: "Texas Rangers", onCard: true, candidate: false };
 const row = { _id: CARD, cardNumber: "USC42", cardName: "Jackson Merrill", playerIds: ["player-1"] } as unknown as TidyRow;
-const context = (teams = [PAD]) =>
+const EL_PASO = { teamId: "t-old", teamName: "El Paso Chihuahuas", fromYear: 2022, toYear: 2023 };
+const context = (teams = [PAD], stints: unknown[] = [EL_PASO]) =>
   ({
     cardId: CARD,
     names: [],
@@ -66,7 +67,7 @@ const context = (teams = [PAD]) =>
         playerId: "player-1",
         name: "Jackson Merrill",
         sportId: "sport-1",
-        stints: [{ teamId: "t-old", teamName: "El Paso Chihuahuas", fromYear: 2022, toYear: 2023 }],
+        stints,
         stintsMore: false,
       },
     ],
@@ -82,10 +83,12 @@ function Rows({
   setYear,
   teams = [PAD],
   multi = false,
+  stints,
 }: {
   setYear: number | undefined;
   teams?: typeof PAD[];
   multi?: boolean;
+  stints?: unknown[];
 }) {
   const write = useTidyWrite();
   return (
@@ -94,7 +97,7 @@ function Rows({
         <CareerGapRow
           key={t.teamId}
           row={row}
-          context={context(teams)}
+          context={context(teams, stints)}
           playerId="player-1"
           teamId={t.teamId}
           setYear={setYear}
@@ -108,7 +111,7 @@ function Rows({
   );
 }
 
-function mount(setYear: number | null = 2024, opts: { teams?: typeof PAD[]; multi?: boolean } = {}) {
+function mount(setYear: number | null = 2024, opts: { teams?: typeof PAD[]; multi?: boolean; stints?: unknown[] } = {}) {
   const memory = new WalkMemory();
   const { registry, run } = createBeforeSaveRegistry();
   const tree = (year: number | null) => (
@@ -212,6 +215,29 @@ describe("Clear stays cleared through a part-way refill (NEO-842)", () => {
     expect(addStint).not.toHaveBeenCalled();
   });
 
+  it("the career chips label a coach stint 'Coach' and a manager stint 'Manager' (NEO-858)", () => {
+    mount(2024, {
+      stints: [
+        { ...EL_PASO, role: "coach" },
+        { teamId: "t-reds", teamName: "Cincinnati Reds", fromYear: 2020, toYear: 2021, role: "manager" },
+      ],
+    });
+    const chips = screen.getByRole("list", { name: "Career on file for Jackson Merrill" }).textContent;
+    expect(chips).toContain("El Paso Chihuahuas");
+    expect(chips).toContain("· Coach");
+    expect(chips).toContain("· Manager");
+  });
+
+  it("ticking Coach alone does not un-clear it (NEO-858)", async () => {
+    const { save } = mount();
+    await press("Add to career");
+    await press("Clear career team for Jackson Merrill");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Coach for Jackson Merrill" }));
+    expect(screen.getByText(LEAVES)).toBeTruthy();
+    expect((await save()).named).toBe(false);
+    expect(addStint).not.toHaveBeenCalled();
+  });
+
   it("a full valid refill is saved as shown, and the gap is not named on top of it", async () => {
     const { save, memory } = mount();
     await press("Add to career");
@@ -272,6 +298,7 @@ describe("one player with two gaps: the team joins the names (NEO-842)", () => {
       "From year for Jackson Merrill, San Diego Padres",
       "To year (optional) for Jackson Merrill, San Diego Padres",
       "Manager for Jackson Merrill, San Diego Padres",
+      "Coach for Jackson Merrill, San Diego Padres",
       "Add career team for Jackson Merrill, San Diego Padres",
       "Clear career team for Jackson Merrill, San Diego Padres",
     ]) {

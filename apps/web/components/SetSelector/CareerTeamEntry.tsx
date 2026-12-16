@@ -18,7 +18,7 @@ import {
   nameSearchKey,
 } from "../../lib/entities/name-search";
 import NeonButton from "@/components/modules/NeonButton";
-import type { StintRole } from "../../lib/players/stint-role";
+import { COACH_STINT_LABEL, roleField, type StintRole } from "../../lib/players/stint-role";
 
 /**
  * NEO-92 follow-up: manual career-team entry for a player row in the
@@ -194,8 +194,8 @@ export default function CareerTeamEntry({
     teamId?: Id<"teams">;
     fromYear: number;
     toYear?: number;
-    /** NEO-715: "manager" opens the form with the Manager box ticked. */
-    role?: "manager";
+    /** NEO-715: "manager" opens the form with the Manager box ticked (NEO-858: "coach", the Coach box). */
+    role?: StintRole;
   };
   /**
    * NEO-591 — empty the form (name and both years) when this changes, as
@@ -263,8 +263,8 @@ export default function CareerTeamEntry({
   const [debouncedName, setDebouncedName] = useState(initialName);
   const [fromYear, setFromYear] = useState(initialYear);
   const [toYear, setToYear] = useState("");
-  /** NEO-678: the Manager box. Unticked is a playing stint. */
-  const [manager, setManager] = useState(false);
+  /** NEO-678: the Manager box, NEO-858: or the Coach box. Neither ticked is a playing stint. */
+  const [role, setRole] = useState<StintRole | undefined>(undefined);
   /** The saved team a suggestion was taken from (`knownTeamsOnly`); typing clears it. */
   const [pickedTeamId, setPickedTeamId] = useState<Id<"teams"> | null>(null);
   /*
@@ -311,7 +311,7 @@ export default function CareerTeamEntry({
     setDebouncedName(load.name);
     setFromYear(String(load.fromYear));
     setToYear(load.toYear === undefined ? "" : String(load.toYear));
-    setManager(load.role === "manager");
+    setRole(load.role);
     setLoadedBaseline({
       name: load.name.trim(),
       from: String(load.fromYear),
@@ -329,7 +329,7 @@ export default function CareerTeamEntry({
     setDebouncedName("");
     setFromYear("");
     setToYear("");
-    setManager(false);
+    setRole(undefined);
     setLoadedBaseline(null);
     setPickedTeamId(null);
     setSuggestionsOpen(false);
@@ -359,8 +359,8 @@ export default function CareerTeamEntry({
   const blank = name.trim() === "" && fromYear.trim() === "";
   /** Nothing in any of the three boxes. */
   const isEmpty = blank && toYear.trim() === "";
-  /** Nothing to clear: the three boxes are empty and Manager is not ticked. */
-  const nothingToClear = isEmpty && !manager;
+  /** Nothing to clear: the three boxes are empty and no role is ticked. */
+  const nothingToClear = isEmpty && role === undefined;
   const onEmptyChangeRef = useRef(onEmptyChange);
   useLayoutEffect(() => {
     onEmptyChangeRef.current = onEmptyChange;
@@ -640,7 +640,7 @@ export default function CareerTeamEntry({
   /* NEO-657 — what + Add would report, whether or not the host is `disabled`. */
   const draftReady = trimmedName !== "" && fromValid && toValid && teamKnown;
   const draftKey = draftReady
-    ? `${resolvedTeamId ?? ""}|${trimmedName}|${fromNum}|${toNum ?? ""}|${manager ? "manager" : ""}`
+    ? `${resolvedTeamId ?? ""}|${trimmedName}|${fromNum}|${toNum ?? ""}|${role ?? ""}`
     : "";
   const onDraftChangeRef = useRef(onDraftChange);
   useEffect(() => {
@@ -654,7 +654,7 @@ export default function CareerTeamEntry({
             name: trimmedName,
             fromYear: fromNum,
             ...(toNum !== undefined ? { toYear: toNum } : {}),
-            ...(manager ? { role: "manager" as const } : {}),
+            ...roleField(role),
             ...(resolvedTeamId ? { teamId: resolvedTeamId } : {}),
           },
     );
@@ -669,7 +669,7 @@ export default function CareerTeamEntry({
       name: trimmedName,
       fromYear: fromNum,
       ...(toNum !== undefined ? { toYear: toNum } : {}),
-      ...(manager ? { role: "manager" as const } : {}),
+      ...roleField(role),
       ...(resolvedTeamId ? { teamId: resolvedTeamId } : {}),
     });
     setPickedTeamId(null);
@@ -678,7 +678,7 @@ export default function CareerTeamEntry({
     setDebouncedName("");
     setFromYear("");
     setToYear("");
-    setManager(false);
+    setRole(undefined);
     setSuggestionsOpen(false);
     setBrowsing(false);
     committedRef.current = true;
@@ -696,7 +696,7 @@ export default function CareerTeamEntry({
     setDebouncedName("");
     setFromYear("");
     setToYear("");
-    setManager(false);
+    setRole(undefined);
     setSuggestionsOpen(false);
     setBrowsing(false);
     nameInputRef.current?.focus();
@@ -1094,13 +1094,22 @@ export default function CareerTeamEntry({
         />
         {/* NEO-678 — the stint is a managing one. The label is visible; the
             name carries the player like the year boxes do. */}
-        <Checkbox
-          label={managerLabel}
-          aria-label={`${managerLabel}${suffix}`}
-          checked={manager}
-          disabled={disabled}
-          onChange={(e) => setManager(e.target.checked)}
-        />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <Checkbox
+            label={managerLabel}
+            aria-label={`${managerLabel}${suffix}`}
+            checked={role === "manager"}
+            disabled={disabled}
+            onChange={(e) => setRole(e.target.checked ? "manager" : undefined)}
+          />
+          <Checkbox
+            label={COACH_STINT_LABEL}
+            aria-label={`${COACH_STINT_LABEL}${suffix}`}
+            checked={role === "coach"}
+            disabled={disabled}
+            onChange={(e) => setRole(e.target.checked ? "coach" : undefined)}
+          />
+        </div>
         <NeonButton
           type="button"
           variant="primary"

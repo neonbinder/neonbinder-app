@@ -12,6 +12,7 @@ import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { formatBirthDate } from "@/lib/players/birth-date";
 import { inSentence } from "@/lib/players/managing-stint-label";
 import { stintRange } from "@/lib/players/stint-range";
+import { COACH_STINT_LABEL } from "@/lib/players/stint-role";
 
 /**
  * NEO-726 — "Merge into…": fold a duplicate player into the one to keep.
@@ -67,7 +68,7 @@ const stintLine = (s: MergeStint, managingLabel: string) =>
   `${s.team} · ${stintRange({
     fromYear: s.fromYear ?? undefined,
     toYear: s.toYear ?? undefined,
-  })}${s.role === "manager" ? ` · ${inSentence(managingLabel)}` : ""}`;
+  })}${s.role === undefined ? "" : ` · ${inSentence(s.role === "coach" ? COACH_STINT_LABEL : managingLabel)}`}`;
 
 function birthLine(side: MergeSide): string {
   if (side.birthDate !== null) {

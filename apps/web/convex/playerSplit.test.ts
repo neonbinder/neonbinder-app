@@ -228,7 +228,7 @@ describe("splitPlayer: two people at one school", () => {
       keep: base2.keep,
     });
     expect(refused.status).toBe("refused");
-    expect(refused.reasons.join(" | ")).toMatch(/manager stints must stay/);
+    expect(refused.reasons.join(" | ")).toMatch(/manager and coach stints must stay/);
   });
 
   test("the original is renamed through the rename path when the plan renames him", async () => {
@@ -509,7 +509,7 @@ describe("splitPlayer: every refusal leaves the database unchanged", () => {
     }), /Years would be invented/],
     ["a manager stint moves off the original", (w) => ({
       keep: { ...plan(w).keep, teamYears: plan(w).keep.teamYears.slice(0, 2) },
-    }), /manager stints must stay/],
+    }), /manager and coach stints must stay/],
   ];
 
   test.each(refusals)("%s", async (_name, over, error) => {

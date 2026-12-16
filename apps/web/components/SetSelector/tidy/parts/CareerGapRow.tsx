@@ -6,6 +6,7 @@ import type { TidyCardContext, TidyRow } from "../tile-types";
 import CareerStintEntry from "./CareerStintEntry";
 import { careerSwapOptions } from "./career-swap";
 import { NO_CAREER_TEXT, careerLineText, noStintText } from "./copy";
+import { COACH_STINT_LABEL } from "../../../../lib/players/stint-role";
 import { aOrAn, inSentence } from "../../../../lib/players/managing-stint-label";
 import { useManagingStintLabel } from "./use-sport-value";
 import type { TidyWrite } from "./tidy-write";
@@ -99,7 +100,7 @@ export default function CareerGapRow({
               className="rounded-full border border-control bg-raised px-2 py-0.5 text-xs text-ink-2 wrap-anywhere"
             >
               {careerLineText(s.teamName, s.fromYear, s.toYear)}
-              {s.role === "manager" ? ` · ${managerLabel}` : ""}
+              {s.role === undefined ? "" : ` · ${s.role === "coach" ? COACH_STINT_LABEL : managerLabel}`}
             </li>
           ))}
           {player.stintsMore && <li className="text-xs text-ink-3">and more</li>}

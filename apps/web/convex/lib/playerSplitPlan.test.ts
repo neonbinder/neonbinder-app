@@ -142,7 +142,7 @@ describe("planPlayerSplit: years", () => {
     ];
     expect(planPlayerSplit(input({ currentStints: stints, keepStints: stints }))).toEqual([]);
     expect(planPlayerSplit(input({ currentStints: stints, keepStints: [stints[0]] }))).toEqual([
-      "The manager stints must stay on the original exactly as they are.",
+      "The manager and coach stints must stay on the original exactly as they are.",
     ]);
   });
 
@@ -154,7 +154,7 @@ describe("planPlayerSplit: years", () => {
     ];
     expect(planPlayerSplit(input({ currentStints: stints, keepStints: stints }))).toEqual([]);
     expect(planPlayerSplit(input({ currentStints: stints, keepStints: [stints[0]] }))).toEqual([
-      "The manager stints must stay on the original exactly as they are.",
+      "The manager and coach stints must stay on the original exactly as they are.",
     ]);
   });
 
