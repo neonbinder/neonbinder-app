@@ -396,6 +396,38 @@ describe("setsToBuild: the cap", () => {
   });
 });
 
+describe("setsToBuild: past the bounded read width (NEO-845)", () => {
+  test("more than 16 sets across two brands list exactly the unlinked and no-Base ones, newest first", async () => {
+    const t = makeT();
+    const { year, brand: topps } = await world(t);
+    const panini = await row(t, "manufacturer", "Panini", year);
+    const COUNT = 21;
+    // Kinds cycle: 0 Base-linked (not listed), 1 Base-unlinked, 2 no Base.
+    const listed: { setId: Id<"selectorOptions">; label: string }[] = [];
+    for (let i = 0; i < COUNT; i++) {
+      const [brand, brandName] = i % 2 === 0 ? [topps, "Topps"] : [panini, "Panini"];
+      const kind = i % 3;
+      const name = `Set ${i}`;
+      const { setId } =
+        kind === 0
+          ? await seedSet(t, brand, name, { cards: [{ number: "1", bsc: "ref-1" }] })
+          : kind === 1
+            ? await seedSet(t, brand, name, { cards: [{ number: "1" }] })
+            : await seedSet(t, brand, name, { cards: null });
+      if (kind !== 0) listed.push({ setId, label: `${THIS_YEAR} ${brandName} ${name}` });
+    }
+
+    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    expect(out.sets).toEqual(
+      listed.reverse().map(({ setId, label }) => ({ setId, label, sportLabel: "Baseball" })),
+    );
+    expect(out.sets).toHaveLength(14);
+    expect(out.total).toBe(14);
+    expect(out.capped).toBe(false);
+    expect(out.truncated).toBe(false);
+  });
+});
+
 describe("setsToBuild: access", () => {
   test.each([
     ["no identity", undefined, /Not authenticated/],
@@ -849,6 +881,29 @@ describe("setsToBuild: the no-Base probe is bounded (NEO-791)", () => {
     const last = await read(t);
     expect(last.truncated).toBe(true);
     expect(last.sets.map((x) => x.setId)).toContain(setId);
+  });
+
+  test("the budget is spent in candidate order: the earlier no-Base set is probed, the later one is cut off", async () => {
+    // Each probe here costs 1 insert row + 1 card; a budget of 3 pays for the
+    // first set (2) and leaves 1, which the second set's insert row takes, so
+    // its card read is refused. Probed the other way round, the first set
+    // would be the one left listed.
+    setNoBaseProbeBudgetForTest(3);
+    const t = makeT();
+    const { brand } = await world(t);
+    const linked = async (name: string) => {
+      const { setId, typeId } = await noBaseSet(t, brand, name);
+      const insert = await countedRow(t, "insert", "Aces", typeId, { cardCount: 1, subtreeCardCount: 1 });
+      await cardsOn(t, insert, [{ number: "1", bsc: `c-${name}` }]);
+      return setId;
+    };
+    const first = await linked("First");
+    const second = await linked("Second");
+    const out = await read(t);
+    expect(out.sets.map((s) => s.setId)).toEqual([second]);
+    expect(out.sets.map((s) => s.setId)).not.toContain(first);
+    expect(out.total).toBe(1);
+    expect(out.truncated).toBe(true);
   });
 });
 

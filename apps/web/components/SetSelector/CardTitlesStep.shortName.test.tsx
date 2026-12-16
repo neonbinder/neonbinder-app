@@ -129,6 +129,39 @@ describe("CardTitlesStep — the box is a wrapping one-line field (NEO-535)", ()
   });
 });
 
+describe("CardTitlesStep — the box paints what is past the cap (NEO-839)", () => {
+  const mirror = () => document.querySelector("[data-overflow-mirror]") as HTMLElement;
+  const marked = () => mirror().querySelector("mark")?.textContent ?? null;
+
+  test("a prefill over 80 shows uncut, with the characters past 80 in the pink mark and the meter over", () => {
+    setup({ cards: [card("1")], titleContext: OVER });
+    const whole = `2026 Topps ${OVER.setNameValue}`;
+    expect(whole.length).toBeGreaterThan(80);
+    const box = screen.getByRole("textbox", { name: LABEL }) as HTMLTextAreaElement;
+    expect(box.value).toBe(whole);
+    expect(marked()).toBe(whole.slice(80));
+    expect(mirror().getAttribute("data-head")).toBe(whole.slice(0, 80));
+    expect(screen.getByText(`${whole.length}/80`)).toBeTruthy();
+    expect(screen.getByText(`${whole.length - 80} over`)).toBeTruthy();
+  });
+
+  test("the mark follows the typing and goes once the text is back to 80", () => {
+    setup({ cards: [card("1")], titleContext: OVER });
+    const box = screen.getByRole("textbox", { name: LABEL }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: `${"a".repeat(80)}bc` } });
+    expect(marked()).toBe("bc");
+    fireEvent.change(box, { target: { value: "a".repeat(80) } });
+    expect(marked()).toBeNull();
+  });
+
+  test("is named by its label, which points at the box (its wrapper is a div, so the label cannot wrap it)", () => {
+    setup({ cards: [card("1")] });
+    const box = screen.getByRole("textbox", { name: LABEL });
+    expect(screen.getByLabelText(LABEL)).toBe(box);
+    expect(box.closest("label")).toBeNull();
+  });
+});
+
 describe("CardTitlesStep — typing rewrites the listed titles live", () => {
   test("the titles follow the box; the list holds still", () => {
     setup({ cards: [card("1"), card("2")] });

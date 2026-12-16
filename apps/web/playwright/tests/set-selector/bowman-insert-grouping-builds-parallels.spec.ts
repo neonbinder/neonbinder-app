@@ -34,8 +34,10 @@
 //     are longest (BA-12, BA-19, BA-20, BA-29) among them. The checklist's own
 //     "Fix card titles" reopens the dialog after a reload.
 //   * The dialog's "Set name in titles" box opens holding the full set
-//     description including the parallel's name (never a bare insert name);
-//     typing it past 80 is refused in place and again on Save; Escape after an
+//     description including the parallel's name (never a bare insert name),
+//     whole, with exactly the characters past 80 on pink (NEO-839); typing it
+//     past 80 is refused in place and again on Save, the pink following the
+//     typing and gone once the name fits; Escape after an
 //     edit asks "Toss your title edits?" and tossing forgets the edit.
 //   Both are renamed back at the end. The arithmetic (`calc` of the builder over
 //   the 29 BA- cards of fixtures/checklists/2026-bowman-insert-anime.csv) is
@@ -94,6 +96,7 @@ import {
 import { cardAttentionMark, editCardButton } from "../../support/cards";
 import { CHECKLISTS, savedLine, settleChecklistFetch, usePublishersChecklist } from "../../support/published-checklist";
 import { needsYouPill, settleWalkAfterCommit, tidyForTheParallelBuild, tidyWalk } from "../../support/tidy-walk";
+import { expectOverLimitTail, overLimitTail } from "../../support/theme";
 import type { Page } from "@playwright/test";
 
 const BOWMAN = { sport: "Baseball", year: "2026", manufacturer: "Bowman", set: "Bowman" };
@@ -434,13 +437,21 @@ test(
     const box = titlesDialog.getByRole("textbox", { name: "Set name in titles", exact: true });
     await expect(box).toHaveValue(descriptionOf(LONG_PARALLEL));
     await expect(titlesDialog.getByRole("status").filter({ hasText: "Over 80, so it's sitting out." })).toBeVisible();
+    // NEO-839: exactly the characters past 80 are on pink; the meter under the box says how many.
+    const wholeName = descriptionOf(LONG_PARALLEL);
+    const boxPanel = titlesDialog.getByRole("region", { name: "Set name hogging the title?" });
+    await expect(boxPanel.getByText("96/80", { exact: true })).toBeVisible();
+    await expectOverLimitTail(boxPanel, box, boxPanel.getByText("16 over", { exact: true }), wholeName.slice(80));
 
     // A box typed past 80 is refused in place, and again when Save is pressed
     // (naming the parallel, with focus on the box); nothing is written.
     const fixTitles = page.getByRole("button", { name: /^Fix [1-9][0-9]* card titles?$/ });
-    await box.fill(`${descriptionOf(LONG_PARALLEL)} extra`);
+    const typedName = `${wholeName} extra`;
+    await box.fill(typedName);
     await box.press("Tab");
-    await expect(titlesDialog.getByRole("alert").filter({ hasText: "Set name in titles tops out at 80 characters." })).toBeVisible();
+    const refusal = titlesDialog.getByRole("alert").filter({ hasText: "Set name in titles tops out at 80 characters." });
+    await expect(refusal).toBeVisible();
+    await expectOverLimitTail(boxPanel, box, refusal, typedName.slice(80));
     await titlesDialog.getByRole("button", { name: "Save titles" }).click();
     await expect(
       titlesDialog.getByRole("alert").filter({
@@ -449,6 +460,8 @@ test(
     ).toBeVisible();
     await expect(box).toBeFocused();
     await expect(titlesDialog).toBeVisible();
+    // The pink tail is still on screen for the accessibility check.
+    await expect(overLimitTail(boxPanel, typedName.slice(80))).toBeVisible();
     await expectAccessible(page, { within: titlesDialog, label: "Card titles dialog, a box refused" });
 
     // Escape after an edit asks first; Cancel keeps the edit, "Toss 'em" forgets it.
@@ -456,6 +469,7 @@ test(
     await box.fill(FIX_BOX);
     await box.press("Tab");
     await expect(titlesDialog.getByRole("status").filter({ hasText: "Every title fits now." })).toBeVisible();
+    await expect(overLimitTail(boxPanel, typedName.slice(80))).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(toss).toBeVisible();
     await expectAccessible(page, { within: toss, label: "Toss your title edits confirm" });

@@ -362,6 +362,77 @@ describe("collegeHistory: a run", () => {
     }
   });
 
+  test("NEO-846: a player linked to both CFBD ids on one roster raises no question, and each season is on file once", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const zed = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("players", {
+        name: "Zed Yarrowby",
+        nameNormalized: "yarrowby zed",
+        sportId,
+        lastUpdated: 1_700_000_000_000,
+      });
+      for (const value of ["9500010", "9500011"]) {
+        await ctx.db.insert("playerSourceIds", { playerId: id, slot: "cfbdAthleteId", value });
+      }
+      return id;
+    });
+    const twice = ["9500010", "9500011"].map((id) => ({
+      id,
+      firstName: "Zed",
+      lastName: "Yarrowby",
+      team: "Northern Plinth",
+    }));
+    installCfbd({ bodies: { "/roster?year=2024": twice, "/roster?year=2025": twice } });
+    await history(t, { fromSeason: 2024, toSeason: 2025 });
+    const asked = await t.run(async (ctx) =>
+      (await ctx.db.query("mlbSyncSuggestions").collect()).filter((r) => r.targetId === zed),
+    );
+    expect(asked).toEqual([]);
+    expect((await t.run(async (ctx) => ctx.db.get(zed)))?.teamYears).toEqual([
+      { teamId: teamOf[9000101], fromYear: 2024, toYear: 2025 },
+    ]);
+    const seasons = (await record(t))?.history?.seasons ?? [];
+    expect(seasons).toHaveLength(2);
+    for (const s of seasons) {
+      expect(s.counts.suggestionsRaised ?? 0).toBe(0);
+      expect(s.counts.held ?? 0).toBe(0);
+    }
+  });
+
+  test("NEO-846: beside his two linked rows, a third row that reaches him only by name is the only one asked about", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const zed = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("players", {
+        name: "Zed Yarrowby",
+        nameNormalized: "yarrowby zed",
+        sportId,
+        teamYears: [{ teamId: teamOf[9000101], fromYear: 2023, toYear: 2023 }],
+        lastUpdated: 1_700_000_000_000,
+      });
+      for (const value of ["9500010", "9500011"]) {
+        await ctx.db.insert("playerSourceIds", { playerId: id, slot: "cfbdAthleteId", value });
+      }
+      return id;
+    });
+    const rows = ["9500010", "9500011", "9500012"].map((id) => ({
+      id,
+      firstName: "Zed",
+      lastName: "Yarrowby",
+      team: "Northern Plinth",
+    }));
+    installCfbd({ bodies: { "/roster?year=2024": rows } });
+    await history(t, { fromSeason: 2024, toSeason: 2024 });
+    const asked = await t.run(async (ctx) =>
+      (await ctx.db.query("mlbSyncSuggestions").collect()).filter((r) => r.targetId === zed),
+    );
+    expect(asked.map((r) => (r.kind === "playerIdentity" ? r.sourceId?.value : r.kind))).toEqual(["9500012"]);
+    expect((await t.run(async (ctx) => ctx.db.get(zed)))?.teamYears).toEqual([
+      { teamId: teamOf[9000101], fromYear: 2023, toYear: 2024 },
+    ]);
+  });
+
   test("a failed season read stops the run and leaves the cursor at the last good season", async () => {
     const t = convexTest(schema, modules);
     await seedWorld(t);

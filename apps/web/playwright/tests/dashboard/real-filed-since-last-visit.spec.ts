@@ -24,6 +24,7 @@
 // the UI. The binder's name is a single token minted from `env.ATTEMPT_TOKEN`.
 import { confirmRemoved, drillToCollectorBase, inventoryTabs, ordinaryBaseRows, shortNameOf } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { expectDashboardLoaded } from "../../support/dashboard";
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -36,7 +37,8 @@ test(
 
     // --- The visit before: open the dashboard (stamps the visit) ------------
     await signIn("/dashboard");
-    await expect(greeting).toBeVisible({ timeout: LAUNCH_GATE });
+    // Loaded, not just greeted (NEO-845): the shelf waits for the visit's stamp, so leaving now cannot lose it.
+    await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
 
     // --- A new binder, through the Collection's New binder dialog ----------
     await page.goto("/collection?tab=binders");

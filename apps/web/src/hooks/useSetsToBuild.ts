@@ -25,7 +25,7 @@
 
 import { useConvex } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "@/convex/_generated/api";
 
 export type SetsToBuild = FunctionReturnType<typeof api.setsToBuild.setsToBuild>;
@@ -51,8 +51,17 @@ export interface SetsToBuildRead {
 /** An answer or a failure, tagged with the filter it belongs to. */
 type Held = { key: string; value: SetsToBuild } | { key: string; error: true };
 
+/** One read of the list: the admin screen's goes over the socket, the dashboard's over the one-off lane (NEO-845). */
+export type ReadSetsToBuild = (args: { sportId?: string }) => Promise<SetsToBuild>;
+
 export function useSetsToBuild(enabled: boolean, sportId?: string): SetsToBuildRead {
   const convex = useConvex();
+  const read = useCallback<ReadSetsToBuild>((args) => convex.query(api.setsToBuild.setsToBuild, args), [convex]);
+  return useSetsToBuildWith(read, enabled, sportId);
+}
+
+/** `useSetsToBuild` over any reader; `read` must keep one identity. */
+export function useSetsToBuildWith(read: ReadSetsToBuild, enabled: boolean, sportId?: string): SetsToBuildRead {
   const key = sportId ?? "";
   const [held, setHeld] = useState<Held | undefined>(undefined);
   const [sports, setSports] = useState<SetsToBuildSports | undefined>(undefined);
@@ -61,7 +70,7 @@ export function useSetsToBuild(enabled: boolean, sportId?: string): SetsToBuildR
   useEffect(() => {
     if (!enabled) return;
     let live = true;
-    convex.query(api.setsToBuild.setsToBuild, sportId ? { sportId } : {}).then(
+    read(sportId ? { sportId } : {}).then(
       (value) => {
         if (!live) return;
         setHeld({ key, value });
@@ -78,7 +87,7 @@ export function useSetsToBuild(enabled: boolean, sportId?: string): SetsToBuildR
     return () => {
       live = false;
     };
-  }, [convex, enabled, sportId, key]);
+  }, [read, enabled, sportId, key]);
   if (!enabled) {
     return { list: undefined, shown: undefined, pending: false, sports: undefined, failed: false };
   }

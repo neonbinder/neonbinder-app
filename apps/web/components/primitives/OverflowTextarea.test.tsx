@@ -71,7 +71,8 @@ describe("OverflowTextarea", () => {
     expect(field).toContain("border");
     expect(mirror).toContain("border");
     expect(mirror).toContain("border-transparent");
-    for (const cls of ["whitespace-pre-wrap", "break-words"]) expect(mirror).toContain(cls);
+    for (const cls of ["whitespace-pre-wrap", "wrap-anywhere"]) expect(mirror).toContain(cls);
+    expect(field).toContain("wrap-anywhere");
   });
 
   it("the textarea is see-through, keeps its own outline and carries what the caller passes", () => {

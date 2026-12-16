@@ -55,6 +55,7 @@ import type { MutationCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
 import { requireSignedIn } from "./auth";
 import { detachPhotos, reattachPhotos } from "./copyPhotos";
+import { mapBounded } from "./lib/boundedConcurrency";
 import { ListingGate } from "./listingGate";
 import { cardAddedEvents } from "./usageEvents";
 import {
@@ -737,10 +738,15 @@ export const inventoryCards = query({
 
     const items: Entry[] = [];
     const goneCardIds: Array<Id<"cardChecklist">> = [];
-    for (const entry of byCard.values()) {
-      if (await ctx.db.get(entry.cardId)) items.push(entry);
+    // NEO-845: the card reads run together (at most 16 in flight); the entries
+    // are folded back in the map's own order, so `items` and `goneCardIds`
+    // keep it.
+    const entries = [...byCard.values()];
+    const cards = await mapBounded(entries, (entry) => ctx.db.get(entry.cardId));
+    entries.forEach((entry, i) => {
+      if (cards[i]) items.push(entry);
       else goneCardIds.push(entry.cardId);
-    }
+    });
     items.sort((a, b) => b.lastUpdated - a.lastUpdated);
     return { items, goneCardIds, truncated };
   },

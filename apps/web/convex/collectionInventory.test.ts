@@ -14,6 +14,7 @@ import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { MAX_COPY_QUANTITY, MAX_LINES_PER_CARD } from "./collection";
 import { MAX_INVENTORY_CARD_IDS, MAX_INVENTORY_LINES } from "./collectionInventory";
+import { insertTestCard } from "../lib/testing/card-row";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { expectCountsExact, tallyTruth } from "../lib/testing/collection-counts";
 import type { Id } from "./_generated/dataModel";
@@ -922,6 +923,70 @@ describe("inventoryCards", () => {
     const r = await s.me.query(api.collectionInventory.inventoryCards, {});
     expect(r.goneCardIds).toEqual([s.fx.gooden1]);
     expect(r.items.map((i) => i.cardId)).toEqual([s.fx.strawberry2]);
+  });
+
+  test("several gone cards keep the walk's order in goneCardIds, listed cards stay newest first", async () => {
+    const s = await setup();
+    // Walk order is the line order in the box: gooden1, strawberry2, gold1, futureStar.
+    for (const card of [s.fx.gooden1, s.fx.strawberry2, s.fx.gold1, s.fx.futureStar]) {
+      await add(s, card, { homeId: s.boxA });
+    }
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(s.fx.gooden1);
+      await ctx.db.delete(s.fx.gold1);
+    });
+    const r = await s.me.query(api.collectionInventory.inventoryCards, {});
+    expect(r.goneCardIds).toEqual([s.fx.gooden1, s.fx.gold1]);
+    expect(r.items.map((i) => i.cardId).sort()).toEqual([s.fx.strawberry2, s.fx.futureStar].sort());
+  });
+
+  test("past the 16-wide read, items stay newest first and goneCardIds keep the walk's order", async () => {
+    const s = await setup();
+    const COUNT = 22;
+    const baseId = await s.t.run(async (ctx) => {
+      const rows = await ctx.db.query("selectorOptions").collect();
+      return rows.find((r) => r.level === "variantType" && r.value === "Base")!._id;
+    });
+    const cards = await s.t.run(async (ctx) => {
+      const ids: Array<Id<"cardChecklist">> = [];
+      for (let i = 0; i < COUNT; i += 1) {
+        ids.push(
+          await insertTestCard(ctx, {
+            selectorOptionId: baseId,
+            cardNumber: `Q${i}`,
+            cardName: `Bulk ${i}`,
+            platformData: {},
+            sortOrder: 100 + i,
+            lastUpdated: 1,
+          }),
+        );
+      }
+      return ids;
+    });
+    // Walk order is the line order in the box: cards[0], cards[1], ...
+    for (const card of cards) await add(s, card, { homeId: s.boxA });
+    // Distinct "Added" times in a scrambled order, so the newest-first answer
+    // is not the walk's order.
+    const stamp = (i: number) => 1_000 + ((i * 7) % COUNT);
+    await s.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("collectionCopies").collect()) {
+        const i = cards.indexOf(row.cardId as Id<"cardChecklist">);
+        await ctx.db.patch(row._id, { lastUpdated: stamp(i) });
+      }
+    });
+    // Gone cards on both sides of position 16 (index 15 is the last of the first window).
+    const goneIdx = [2, 9, 15, 16, 20];
+    await s.t.run(async (ctx) => {
+      for (const i of goneIdx) await ctx.db.delete(cards[i]);
+    });
+
+    const r = await s.me.query(api.collectionInventory.inventoryCards, {});
+    expect(r.truncated).toBe(false);
+    expect(r.goneCardIds).toEqual(goneIdx.map((i) => cards[i]));
+    const kept = cards.map((id, i) => ({ id, i })).filter(({ i }) => !goneIdx.includes(i));
+    const expected = kept.sort((a, b) => stamp(b.i) - stamp(a.i)).map(({ id }) => id);
+    expect(r.items).toHaveLength(COUNT - goneIdx.length);
+    expect(r.items.map((i) => i.cardId)).toEqual(expected);
   });
 
   test("truncated is honest: true when the budget stops short, false when it exactly fits", async () => {

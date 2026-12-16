@@ -12,6 +12,7 @@
 // two batch slots, so `afterEach` discards it through that screen rather than
 // leave it to the idle sweep for the next spec on the worker to meet.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { expectDashboardLoaded } from "../../support/dashboard";
 import { discardIfStillOpen } from "../../support/placeholder-intake";
 
 test.afterEach(async ({ page }, testInfo) => {
@@ -28,9 +29,9 @@ test(
     const runUrl = page.url();
     const runId = new URL(runUrl).searchParams.get("run")!;
 
-    // Home, to the dashboard: the greeting is the gate.
+    // Home, to the dashboard, every section loaded (NEO-845).
     await page.goto("/dashboard");
-    await expect(page.getByRole("heading", { level: 1, name: "Welcome back, slugger." })).toBeVisible({ timeout: LAUNCH_GATE });
+    await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
 
     // The seeded scan has no best guess, so it waits to be identified: the lead line says so, and
     // the run's block names its binder and the screen that finishes it (NEO-539).

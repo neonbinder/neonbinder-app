@@ -8,7 +8,7 @@ import { demoCard } from "@/app/collection/final/data/demoStore";
 import type { Card, CollectionSummary, Container, ContainerCopies, Copy, SetRef, Want } from "@/app/collection/final/data/types";
 import { RUN_PARAM } from "@/app/collection/final/intake/RealAddCardsTab";
 import { toDash } from "../dash-card";
-import { bindersOf as demoBindersOf, getDashboard } from "../fake-data";
+import { bindersOf as demoBindersOf, getDashboard, type DashboardData } from "../fake-data";
 import DashboardScreen from "../screen/DashboardScreen";
 import { PocketTitle } from "../screen/PocketPage";
 import { pageCount, POCKETS_PER_PAGE, shelfOrder } from "../screen/shelf-model";
@@ -87,6 +87,8 @@ const store = vi.hoisted(() => ({
   trade: undefined as ContainerCopies | undefined,
   tradeLimits: [] as (number | undefined)[],
   building: [] as SetRef[] | undefined,
+  /** NEO-845: a card read held pending (the map answers `undefined`) when this says so for the ids asked. */
+  cardsHeld: null as ((ids: readonly string[]) => boolean) | null,
 }));
 
 // The dashboard's own Convex reads (`./useDashboardServer`), answered by the test.
@@ -165,6 +167,7 @@ vi.mock("@/app/collection/final/data/store", async (importOriginal) => {
 vi.mock("@/app/collection/final/binders/hooks", () => ({
   useCardMap: (ids: readonly string[] | null) => {
     if (ids === null) return undefined;
+    if (store.cardsHeld?.(ids)) return undefined;
     const map = new Map<string, Card>();
     for (const id of ids) {
       const card = demoCard(id);
@@ -206,6 +209,8 @@ const SUMMARY: CollectionSummary = { copies: 3, cards: 2, exact: true, offBuild:
 
 const NOT_A_DEALER: SalesRaw = { dealer: false, orders: [], more: false };
 
+const NO_INTAKE_ANSWER: IntakeRaw = { needsYou: 0, unidentified: 0, runs: [], sortedThisWeek: 0, truncated: false };
+
 const NOTHING_TO_SYNC: SyncAlertsRaw = { pending: [], sets: [], more: false };
 
 function wrapper(url: string) {
@@ -223,22 +228,24 @@ beforeEach(() => {
   store.trade = undefined;
   store.tradeLimits = [];
   store.building = [];
-  server.since = undefined;
+  store.cardsHeld = null;
+  // NEO-845: every section draws once its own read has answered, so every read answers (empty) unless a test holds it pending.
+  server.since = null;
   server.fresh = undefined;
   server.completions = [];
-  server.boards = undefined;
-  server.smart = undefined;
+  server.boards = new Map();
+  server.smart = new Map();
   server.boardsAsked = [];
   server.smartAsked = [];
-  server.couldFit = undefined;
+  server.couldFit = new Map();
   server.couldFitAsked = [];
-  server.intake = undefined;
+  server.intake = NO_INTAKE_ANSWER;
   server.sales = NOT_A_DEALER;
-  server.inPerson = undefined;
-  server.pulls = undefined;
+  server.inPerson = 0;
+  server.pulls = { lines: [], truncated: false };
   server.pullsAsked = [];
-  server.newSets = undefined;
-  server.listings = undefined;
+  server.newSets = [];
+  server.listings = { lines: [], truncated: false };
   server.listingsAsked = [];
   server.sync = NOTHING_TO_SYNC;
 });
@@ -315,10 +322,27 @@ describe("shelfOrder on real binders", () => {
 });
 
 describe("useRealDashboard", () => {
-  it("is undefined while the shelf or the summary loads", () => {
-    store.containers = [container({ id: "main", system: "main", name: "Main" })];
+  it("is there at once, every section loading, while the shelf and the reads are out", () => {
+    store.containers = undefined;
+    store.wants = undefined;
+    store.building = undefined;
+    server.since = undefined;
+    server.sales = undefined;
+    server.sync = undefined;
+    server.intake = undefined;
+    server.pulls = undefined;
+    server.listings = undefined;
+    server.newSets = undefined;
+    server.completions = undefined;
+    server.boards = undefined;
+    server.smart = undefined;
+    server.couldFit = undefined;
+    server.inPerson = undefined;
     const { result } = renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
-    expect(result.current).toBeUndefined();
+    expect(result.current.binders).toEqual([]);
+    expect([...result.current.loading!].sort()).toEqual(
+      ["binders", "boards", "chase", "couldFit", "hopper", "listings", "look", "news", "pulls", "rail", "sales", "summary", "sync"].sort(),
+    );
   });
 
   it("shelves Main and the collector's binders, never a box, the Want List or the trade pile", () => {
@@ -495,7 +519,10 @@ describe("useRealDashboard: the Want List chase, the trade pile and boxes held o
     store.summary = SUMMARY;
     store.wants = undefined;
     const { result } = renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
-    expect(result.current).toBeUndefined();
+    expect(result.current.loading?.has("chase")).toBe(true);
+    expect(result.current.wantList).toEqual([]);
+    render(<DashboardScreen data={result.current} />, { wrapper: wrapper("/dashboard") });
+    expect(screen.queryByRole("heading", { name: "The Chase" })).toBeNull();
   });
 
   it("fills the chase, the trade pile and the in-person boxes from the store", () => {
@@ -524,6 +551,7 @@ describe("useRealDashboard: the Want List chase, the trade pile and boxes held o
     store.containers = shelf();
     store.summary = SUMMARY;
     store.wants = [{ cardId: cardA.id, binderId: "binder-1", lastUpdated: 1 }];
+    store.trade = { copies: [copy(cardB, { upForTrade: true })], truncated: true };
     const { result } = renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
     render(<DashboardScreen data={result.current!} />, { wrapper: wrapper("/dashboard") });
     expect(screen.getByRole("heading", { name: "The Chase" })).toBeTruthy();
@@ -867,7 +895,7 @@ describe("useRealDashboard: set boards, the finished-set cheer, smart binders an
     expect(data.justCompleted).toBeNull();
     expect(data.smartBinders).toEqual([]);
     expect(data.binders!.every((b) => b.newCards.length === 0)).toBe(true);
-    expect(data).toEqual(realDashboardData({ binders: data.binders!, summary: SUMMARY, wantList: [], unlistedBoxes: [] }));
+    expect(data).toEqual(realDashboardData({ binders: data.binders!, summary: SUMMARY, wantList: [], unlistedBoxes: [], loading: new Set() }));
   });
 
   it("draws the board with the full need count, the set's own wall and the cheer", () => {
@@ -1282,19 +1310,22 @@ describe("useRealDashboard: sales to ship, the hopper and what could fit", () =>
     store.summary = SUMMARY;
     server.sales = undefined;
     const { result } = renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
-    expect(result.current).toBeUndefined();
+    // The sales (and what leads, says or needs a look at) are loading; the rest has filled.
+    expect([...result.current.loading!].sort()).toEqual(["look", "sales", "summary"]);
+    expect(result.current.binders!.length).toBeGreaterThan(0);
   });
 
-  it("NEO-831: passes the in-person sales waiting to confirm, never waits for them, and reads 0 until they land", () => {
+  it("NEO-831: passes the in-person sales waiting to confirm; only Needs a Look waits for them", () => {
     store.containers = smartShelf();
     store.summary = SUMMARY;
     server.inPerson = undefined;
     const { result, rerender } = renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
-    expect(result.current).toBeDefined();
+    expect([...result.current.loading!]).toEqual(["look"]);
     expect(result.current!.inPersonToConfirm).toBe(0);
     server.inPerson = 3;
     rerender();
     expect(result.current!.inPersonToConfirm).toBe(3);
+    expect([...result.current.loading!]).toEqual([]);
   });
 
   it("asks could-fit for the smart binders only, and draws the strip", () => {
@@ -1364,7 +1395,7 @@ describe("useRealDashboard: sales to ship, the hopper and what could fit", () =>
     const data = result.current!;
     expect(data.sales).toBeNull();
     expect(data.intake.total).toBe(0);
-    expect(data).toEqual(realDashboardData({ binders: data.binders!, summary: SUMMARY, wantList: [], unlistedBoxes: [] }));
+    expect(data).toEqual(realDashboardData({ binders: data.binders!, summary: SUMMARY, wantList: [], unlistedBoxes: [], loading: new Set() }));
     render(<DashboardScreen data={data} />, { wrapper: wrapper("/dashboard") });
     expect(screen.queryByRole("heading", { name: "In the Hopper" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Could fit your smart binders" })).toBeNull();
@@ -1581,7 +1612,8 @@ describe("useRealDashboard: the sync status and New Listings", () => {
     store.summary = SUMMARY;
     server.sync = undefined;
     const { result } = renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
-    expect(result.current).toBeUndefined();
+    expect([...result.current.loading!]).toEqual(["sync"]);
+    expect(result.current.binders!.length).toBeGreaterThan(0);
   });
 
   it("asks New Listings for Fresh Pulls' two weeks, and fills it, the sync status and the boxes' shelf", () => {
@@ -1598,5 +1630,215 @@ describe("useRealDashboard: the sync status and New Listings", () => {
     expect(data.newListings.map((l) => [l.id, l.boxName, l.quantity, l.priceCents])).toEqual([[cardA.id, "Show box", 2, 150]]);
     expect(data.syncStatus?.pending).toEqual([{ marketplace: "ebay", cards: 1, more: false }]);
     expect(data.shelfBoxes?.map((b) => b.id)).toEqual(["box-1"]);
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-845: each section fills in on its own
+// ───────────────────────────────────────────────────────────────────────────
+
+describe("useRealDashboard: sections fill in on their own", () => {
+  const smart = container({
+    id: "smart",
+    name: "Contenders",
+    smartRule: { version: 1, match: "all", terms: [{ test: { kind: "set", setIds: [contenders.id] } }] },
+    ruleNames: { [contenders.id]: "1996 Playoff Contenders" },
+  });
+  const shelf = () => [container({ id: "main", system: "main", name: "Main", count: { copies: 3, lines: 3 } }), smart];
+
+  function ready() {
+    store.containers = shelf();
+    store.summary = SUMMARY;
+    store.wants = [{ cardId: cardA.id, binderId: "main", lastUpdated: 1 }];
+    store.building = [contenders];
+    server.boards = new Map([[contenders.id, board(1)]]);
+    server.sync = { pending: [{ platform: "ebay", cards: 1, more: false }], sets: [], more: false };
+  }
+  const drawHook = () => renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
+  const loadingOf = (data: DashboardData) => [...(data.loading ?? [])].sort();
+
+  it("has nothing loading once every read has answered", () => {
+    ready();
+    const { result } = drawHook();
+    expect(loadingOf(result.current)).toEqual([]);
+    expect(result.current.wantList.map((w) => w.id)).toEqual([cardA.id]);
+  });
+
+  // Each slow read held pending names only the sections that read feeds; every other section is filled.
+  const SLOW: Array<[string, () => void, string[]]> = [
+    ["the sync status", () => (server.sync = undefined), ["sync"]],
+    ["the sales", () => (server.sales = undefined), ["look", "sales", "summary"]],
+    ["the in-person sales to confirm", () => (server.inPerson = undefined), ["look"]],
+    ["the intake", () => (server.intake = undefined), ["hopper"]],
+    ["New on NeonBinder", () => (server.newSets = undefined), ["news"]],
+    ["Fresh Pulls", () => (server.pulls = undefined), ["pulls"]],
+    ["New Listings", () => (server.listings = undefined), ["listings"]],
+    ["the set boards", () => (server.boards = undefined), ["boards", "summary"]],
+    ["the completions", () => (server.completions = undefined), ["boards", "summary"]],
+    ["the smart checklists", () => (server.smart = undefined), ["boards", "summary"]],
+    ["could fit", () => (server.couldFit = undefined), ["couldFit"]],
+    ["the visit stamp", () => (server.since = undefined), ["binders", "boards", "couldFit", "rail", "summary"]],
+  ];
+  it.each(SLOW)("with %s still out, only its own sections load", (_name, hold, sections) => {
+    ready();
+    hold();
+    const { result } = drawHook();
+    expect(loadingOf(result.current)).toEqual([...sections].sort());
+    // The chase never waited on any of them.
+    expect(result.current.wantList.map((w) => w.id)).toEqual([cardA.id]);
+  });
+
+  it("draws the screen with a section's skeleton and the rest filled, then fills it when its read answers", () => {
+    ready();
+    server.sales = undefined;
+    const { result, rerender } = drawHook();
+    const screenOf = (data: DashboardData) => render(<DashboardScreen data={data} />, { wrapper: wrapper("/dashboard") });
+    const first = screenOf(result.current);
+    expect(screen.getByRole("heading", { name: "The Chase" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Sync status" })).toBeTruthy();
+    expect(screen.queryByText("Nothing to ship.")).toBeNull();
+    first.unmount();
+
+    server.sales = { dealer: true, orders: [], more: false };
+    rerender();
+    expect(loadingOf(result.current)).toEqual([]);
+    screenOf(result.current);
+    expect(screen.getByText(/Nothing to ship\./)).toBeTruthy();
+  });
+
+  it("keeps a section's last answer while a read it depends on starts over", () => {
+    ready();
+    const { result, rerender } = drawHook();
+    const sync = result.current.syncStatus;
+    const building = result.current.building;
+    expect(sync?.pending).toHaveLength(1);
+    expect(building).toHaveLength(1);
+
+    // The set boards are asked again (a set starred): the read has no answer for a moment.
+    server.sync = undefined;
+    server.boards = undefined;
+    rerender();
+    expect(loadingOf(result.current)).toEqual([]);
+    expect(result.current.syncStatus).toBe(sync);
+    expect(result.current.building).toBe(building);
+
+    // Then the new answer replaces it.
+    server.boards = new Map([[contenders.id, board(2)]]);
+    rerender();
+    expect(result.current.building[0]?.have).toBe(2);
+  });
+
+  it("an empty answer takes the section out of loading and leaves it empty", () => {
+    ready();
+    server.pulls = undefined;
+    const { result, rerender } = drawHook();
+    expect(result.current.loading?.has("pulls")).toBe(true);
+    server.pulls = { lines: [], truncated: false };
+    rerender();
+    expect(result.current.loading?.has("pulls")).toBe(false);
+    expect(result.current.additions).toEqual([]);
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-845: a section's card hydration holds only the sections that draw those cards
+// ───────────────────────────────────────────────────────────────────────────
+
+describe("useRealDashboard: card hydration is held per section", () => {
+  // One card for each list, so a held read names exactly one section's cards.
+  const [saleCard, syncCard, chaseCard, freshCard, ownedCard, neededCard, fitCard, intakeCard] = base8;
+  const smart = container({
+    id: "smart",
+    name: "Contenders",
+    smartRule: { version: 1, match: "all", terms: [{ test: { kind: "set", setIds: [contenders.id] } }] },
+    ruleNames: { [contenders.id]: "1996 Playoff Contenders" },
+  });
+  const drawHook = () => renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
+  const loadingOf = (data: DashboardData) => [...(data.loading ?? [])].sort();
+  const holding = (card: Card) => (ids: readonly string[]) => ids.includes(card.id);
+
+  function ready() {
+    store.containers = [container({ id: "main", system: "main", name: "Main", count: { copies: 3, lines: 3 } }), smart];
+    store.summary = SUMMARY;
+    store.wants = [{ cardId: chaseCard.id, binderId: "main", lastUpdated: 1 }];
+    store.building = [contenders];
+    server.boards = new Map([[contenders.id, board(1, [ownedCard, neededCard])]]);
+    server.since = 1;
+    server.fresh = { lines: [{ homeId: "main", cardId: freshCard.id, filedAt: 2 }], truncated: false } as unknown as NewSinceRaw;
+    server.sales = { dealer: true, orders: [saleRaw({ lines: [{ cardId: saleCard.id as never, quantity: 1 }] })], more: false };
+    server.sync = {
+      pending: [],
+      sets: [
+        {
+          platform: "ebay",
+          variantId: "v1",
+          setLabel: "1996 Playoff Contenders Base",
+          failed: false,
+          heldBack: 1,
+          cards: [{ cardId: syncCard.id, reason: "noPrice" }],
+        },
+      ],
+      more: false,
+    } as unknown as SyncAlertsRaw;
+    server.couldFit = new Map([["smart", { cardIds: [fitCard.id] as never, more: false }]]);
+    server.intake = {
+      needsYou: 1,
+      unidentified: 0,
+      runs: [
+        {
+          runId: "run-1" as never,
+          homeName: "Show box",
+          side: "inventory",
+          needsYou: 1,
+          unidentified: 0,
+          lastActivityAt: Date.now(),
+          guesses: [intakeCard.id as never],
+        },
+      ],
+      sortedThisWeek: 0,
+      truncated: false,
+    };
+  }
+
+  it("with every card read answered, nothing is loading", () => {
+    ready();
+    expect(loadingOf(drawHook().result.current)).toEqual([]);
+  });
+
+  it("a want starred, so the chase's cards are read again: the want list and the binders stay, nothing loads", () => {
+    ready();
+    const { result, rerender } = drawHook();
+    const wantList = result.current.wantList;
+    const binders = result.current.binders;
+    expect(wantList.map((w) => w.id)).toEqual([chaseCard.id]);
+    expect(binders!.length).toBeGreaterThan(0);
+
+    store.wants = [...(store.wants ?? []), { cardId: freshCard.id, binderId: "main", lastUpdated: 2 }];
+    store.cardsHeld = holding(freshCard);
+    rerender();
+    expect(loadingOf(result.current)).toEqual([]);
+    expect(result.current.wantList).toBe(wantList);
+    expect(result.current.binders!.map((b) => b.id)).toEqual(binders!.map((b) => b.id));
+
+    // The cards arrive: the starred card leads, the older one follows.
+    store.cardsHeld = null;
+    rerender();
+    expect(result.current.wantList.map((w) => w.id)).toEqual([freshCard.id, chaseCard.id]);
+    expect(loadingOf(result.current)).toEqual([]);
+  });
+
+  const HELD: Array<[string, Card, string[]]> = [
+    ["the sale cards", saleCard, ["look", "sales", "summary"]],
+    ["the sync cards", syncCard, ["sync"]],
+    ["the chase cards", chaseCard, ["boards", "chase", "couldFit", "hopper", "rail"]],
+    ["the fresh cards", freshCard, ["binders", "boards", "couldFit", "rail", "summary"]],
+    ["the board cards", neededCard, ["boards", "summary"]],
+    ["the could-fit cards", fitCard, ["couldFit"]],
+    ["the intake cards", intakeCard, ["hopper"]],
+  ];
+  it.each(HELD)("with %s held pending, only the sections that draw them load", (_name, card, sections) => {
+    ready();
+    store.cardsHeld = holding(card);
+    expect(loadingOf(drawHook().result.current)).toEqual([...sections].sort());
   });
 });

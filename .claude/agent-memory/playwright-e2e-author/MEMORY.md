@@ -325,5 +325,6 @@
 - [Sticky dock, payment tabs, no camera](patterns_sticky_dock_focus_centres_and_payment_tabs.md) — focus() centres (plant static, not padding); route the pay tab; camera-less context; one-read negatives
 - [Settings refusal, batch minimum](patterns_settings_field_refusal_and_batch_minimum.md) — NEO-831: refusal by description; goto+goBack loses local chips; one reason per card
 - [Stage an intake run by hand](patterns_stage_an_intake_run_by_hand.md) — box run for a manual check: real upload URL + confirm + fake recordImageOutcome; 30 min idle limit
+- [toBeVisible passes when clipped](patterns_tobevisible_passes_on_a_clipped_box.md) — measure the box against its tile; screenshot every new state
 - [Public binder pockets and drawer Move](public-binder-and-drawer-patterns.md) — hidden CardFace description matches getByText (filter visible); top loader names; wait for "Moved"; --output when two authors share a worktree
 - [Lazy inline view: URL first](patterns_lazy_inline_view_negatives_read_url_first.md) — after Back, assert URL + expanded:false before heading counts; lazy chunk makes them vacuous

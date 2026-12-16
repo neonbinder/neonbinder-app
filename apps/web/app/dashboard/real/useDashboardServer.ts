@@ -5,7 +5,9 @@
  *
  * Which read is subscribed and which is read once (CLAUDE.md, "A subscribed
  * query stays small"):
- * - read ONCE on mount (`useConvex().query`): the completions, each set
+ * - read ONCE on mount, on the one-off lane (`useOneOffQuery`, NEO-845: plain
+ *   HTTP, never the shared websocket, so a slow answer holds no other section
+ *   or subscription back): the completions, each set
  *   board's base checklist, each smart binder's checklist count and the
  *   cards that could fit it, what is still in intake, the sales (the
  *   sales section's gate and the orders to ship) and New on NeonBinder. Each
@@ -29,6 +31,7 @@ import { useConvex, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/convex/_generated/api";
+import { useOneOffQuery, type OneOffQuery } from "@/src/hooks/useOneOffQuery";
 
 export type CompletionRaw = FunctionReturnType<typeof api.dashboard.justCompleted>[number];
 export type SetBoardRaw = NonNullable<FunctionReturnType<typeof api.dashboard.setBoard>>;
@@ -46,18 +49,21 @@ export type SetProblemsRaw = FunctionReturnType<typeof api.listingSync.syncSetPr
 /**
  * Run `read` once per `key` (null: not yet), keep its answer, and drop an
  * answer to a key that is no longer asked. A read that fails answers
- * `fallback`, so its section stays empty instead of loading for ever.
+ * `fallback`, so its section stays empty instead of loading for ever. The
+ * read goes over the one-off lane, never the shared socket (NEO-845), and
+ * waits until Clerk says the user is signed in.
  */
-function useReadOnce<T>(key: string | null, read: () => Promise<T>, fallback: T): T | undefined {
+export function useReadOnce<T>(key: string | null, read: (query: OneOffQuery) => Promise<T>, fallback: T): T | undefined {
   const [held, setHeld] = useState<{ key: string; value: T } | null>(null);
+  const { query, ready } = useOneOffQuery();
   const readRef = useRef(read);
   readRef.current = read;
   const fallbackRef = useRef(fallback);
   fallbackRef.current = fallback;
   useEffect(() => {
-    if (key === null) return;
+    if (key === null || !ready) return;
     let live = true;
-    readRef.current().then(
+    readRef.current(query).then(
       (value) => {
         if (live) setHeld({ key, value });
       },
@@ -69,7 +75,7 @@ function useReadOnce<T>(key: string | null, read: () => Promise<T>, fallback: T)
     return () => {
       live = false;
     };
-  }, [key]);
+  }, [key, query, ready]);
   return held && held.key === key ? held.value : undefined;
 }
 
@@ -118,8 +124,7 @@ const NO_SYNC_ALERTS: SyncAlertsRaw = { pending: [], sets: [], more: false };
 
 /** The sync status, read once on mount. A failed read shows no sync status. */
 export function useSyncAlertsRaw(): SyncAlertsRaw | undefined {
-  const convex = useConvex();
-  return useReadOnce("sync-alerts", () => convex.query(api.dashboard.syncAlerts, {}), NO_SYNC_ALERTS);
+  return useReadOnce("sync-alerts", (query) => query(api.dashboard.syncAlerts, {}), NO_SYNC_ALERTS);
 }
 
 /**
@@ -140,25 +145,22 @@ export function useSetProblemsReader(): (
  * added anywhere in the catalog.
  */
 export function useNewSets(): NewSetRaw[] | undefined {
-  const convex = useConvex();
-  return useReadOnce("new-sets", () => convex.query(api.dashboard.newSets, {}), []);
+  return useReadOnce("new-sets", (query) => query(api.dashboard.newSets, {}), []);
 }
 
 /** The base checklists finished at or after `sinceMs`, read once. */
 export function useJustCompletedRaw(sinceMs: number): CompletionRaw[] | undefined {
-  const convex = useConvex();
-  return useReadOnce(String(sinceMs), () => convex.query(api.dashboard.justCompleted, { sinceMs }), []);
+  return useReadOnce(String(sinceMs), (query) => query(api.dashboard.justCompleted, { sinceMs }), []);
 }
 
 /** Each set's base checklist as bulbs, read once per set (null: no board for it). */
 export function useSetBoards(setIds: readonly string[] | null): Map<string, SetBoardRaw | null> | undefined {
-  const convex = useConvex();
   const key = setIds ? setIds.join("\n") : null;
   return useReadOnce(
     key,
-    async () => {
+    async (query) => {
       const ids = key ? key.split("\n") : [];
-      const boards = await Promise.all(ids.map((setId) => convex.query(api.dashboard.setBoard, { setId })));
+      const boards = await Promise.all(ids.map((setId) => query(api.dashboard.setBoard, { setId })));
       return new Map(ids.map((id, i) => [id, boards[i]]));
     },
     new Map(),
@@ -169,15 +171,12 @@ export function useSetBoards(setIds: readonly string[] | null): Map<string, SetB
 export function useSmartChecklists(
   binderIds: readonly string[] | null,
 ): Map<string, SmartChecklistRaw | null> | undefined {
-  const convex = useConvex();
   const key = binderIds ? binderIds.join("\n") : null;
   return useReadOnce(
     key,
-    async () => {
+    async (query) => {
       const ids = key ? key.split("\n") : [];
-      const counts = await Promise.all(
-        ids.map((containerId) => convex.query(api.dashboard.smartChecklist, { containerId })),
-      );
+      const counts = await Promise.all(ids.map((containerId) => query(api.dashboard.smartChecklist, { containerId })));
       return new Map(ids.map((id, i) => [id, counts[i]]));
     },
     new Map(),
@@ -186,13 +185,12 @@ export function useSmartChecklists(
 
 /** Each smart binder's could-fit cards, read once per binder (null: no honest answer). */
 export function useCouldFit(binderIds: readonly string[] | null): Map<string, CouldFitRaw | null> | undefined {
-  const convex = useConvex();
   const key = binderIds ? binderIds.join("\n") : null;
   return useReadOnce(
     key,
-    async () => {
+    async (query) => {
       const ids = key ? key.split("\n") : [];
-      const answers = await Promise.all(ids.map((containerId) => convex.query(api.dashboard.couldFit, { containerId })));
+      const answers = await Promise.all(ids.map((containerId) => query(api.dashboard.couldFit, { containerId })));
       return new Map(ids.map((id, i) => [id, answers[i]]));
     },
     new Map(),
@@ -209,8 +207,7 @@ const NO_INTAKE_RAW: IntakeRaw = {
 
 /** What is still in intake, read once on mount. */
 export function useIntakeRaw(): IntakeRaw | undefined {
-  const convex = useConvex();
-  return useReadOnce("intake", () => convex.query(api.dashboard.intake, {}), NO_INTAKE_RAW);
+  return useReadOnce("intake", (query) => query(api.dashboard.intake, {}), NO_INTAKE_RAW);
 }
 
 /** NEO-831: how many in-person sales wait for the seller (capped by the server at 21); `undefined` while loading. */
@@ -222,6 +219,5 @@ const NO_SALES_RAW: SalesRaw = { dealer: false, orders: [], more: false };
 
 /** The sales gate and the orders still to ship, read once on mount. A failed read shows no sales section. */
 export function useSalesRaw(): SalesRaw | undefined {
-  const convex = useConvex();
-  return useReadOnce("sales", () => convex.query(api.dashboard.sales, {}), NO_SALES_RAW);
+  return useReadOnce("sales", (query) => query(api.dashboard.sales, {}), NO_SALES_RAW);
 }

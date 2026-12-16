@@ -40,6 +40,7 @@ import type { Page } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { fillPublicProfile } from "../../support/profile";
 import { escapeRe } from "../../support/cards";
+import { expectDashboardLoaded } from "../../support/dashboard";
 import { cardsWord, createBox, backToBoxes, deleteOpenBox, drillToCollectorBase, inventoryTabs, nameOf, quantityField } from "../../support/collection";
 import { stubPrintDialog } from "../../support/print-capture";
 import { buyerContext, buyerStack, printPriceStickers, receiptOrderCode, rowPrice, scanSticker } from "../../support/price-stickers";
@@ -340,7 +341,8 @@ test(
     await page.goto("/dashboard");
     const toConfirm = (on: Page, n: number) =>
       on.getByRole("link", { name: `${n} in-person ${n === 1 ? "sale" : "sales"} to confirm`, exact: true });
-    await expect(toConfirm(page, 2)).toBeVisible({ timeout: LAUNCH_GATE });
+    await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
+    await expect(toConfirm(page, 2)).toBeVisible();
     await expectAccessible(page, { label: "Dashboard, in-person sales to confirm" });
     await toConfirm(page, 2).click();
     await expect(page).toHaveURL(/[?&]tab=sales/);

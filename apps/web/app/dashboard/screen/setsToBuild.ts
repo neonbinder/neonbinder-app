@@ -12,12 +12,17 @@ export interface SetsToBuildCount {
   truncated: boolean;
 }
 
-const SetsToBuildContext = createContext<SetsToBuildCount | null>(null);
+/** An admin's count is still being read (NEO-845): the tile holds its place. */
+export interface SetsToBuildLoading {
+  loading: true;
+}
+
+const SetsToBuildContext = createContext<SetsToBuildCount | SetsToBuildLoading | null>(null);
 
 export const SetsToBuildProvider = SetsToBuildContext.Provider;
 
-/** The count, or null on a page that has none (the demo), while the read settles, and for a non-admin. */
-export function useSetsToBuildCount(): SetsToBuildCount | null {
+/** The count, `loading` for an admin while the read settles, or null on a page that has none (the demo), for a non-admin and after a failed read. */
+export function useSetsToBuildCount(): SetsToBuildCount | SetsToBuildLoading | null {
   return useContext(SetsToBuildContext);
 }
 

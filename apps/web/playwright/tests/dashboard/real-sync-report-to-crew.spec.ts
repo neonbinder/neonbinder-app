@@ -87,6 +87,7 @@
 import { confirmRemoved, createBox, deleteBoxNamed, deleteOpenBox, drillToCollectorChecklist, inventoryTabs, type CollectorSet } from "../../support/collection";
 import { addCardViaForm, escapeRe } from "../../support/cards";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { expectDashboardLoaded } from "../../support/dashboard";
 import { drillToCustom } from "../../support/set-builder";
 import type { Locator, Page } from "@playwright/test";
 
@@ -784,7 +785,7 @@ test(
     // --- Clear the seeds, then cleanup through the UI: remove the copy, delete the box ---
     await page.goto("/testing/seed-dashboard?clear=1");
     await expect(page).toHaveURL(/\/dashboard$/);
-    await expect(greeting).toBeVisible();
+    await expectDashboardLoaded(page);
     // This attempt's sets only (proved on screen before the clean finish): another spec's real sync record on the
     // same account is not this spec's to judge.
     await expect(setArticles).toHaveCount(0);

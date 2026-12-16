@@ -10,7 +10,7 @@
 // ready to edit.", the box invalid, Save title and Save & next held).
 // "Shorten the set name for every card" opens "Set name in titles" inline; the
 // title box shows THIS card's title with the new set name as it is typed (it
-// moves with each name), and "Save and apply to all 2 cards" saves the name:
+// moves with each name), and "Save and apply to all 3 cards" saves the name:
 // the open card is retitled at once ("Set name saved. The other cards' titles
 // are updating.") and the other card on a schedule, so when the walk reaches
 // it, its tile is no longer pink and shows the short name without opening for
@@ -35,6 +35,25 @@
 // #904's "listing title was cut short" mark and the pill reads "1 needs you".
 // The browser's Back/Forward step through the walk's address, and the drawer
 // reads the second card's stored title back.
+//
+// NEO-839: "Set name in titles" opens on the whole description the titles use
+// (year, brand, the 100-character set name and the insert), never cut at 80:
+// exactly the characters past 80 are on pink, the meter says how far over, an
+// alert says to shorten it, and the save is held, from the button and from
+// Enter. The first name that fits clears all of it, and the save goes through.
+//
+// NEO-839: a title in the box over 80 that was never saved holds the card. On #901,
+// whose stored title fits on the short name, a hand-typed title past 80 turns the
+// Listing title tile pink at once ("Over the limit, so it opens ready to edit.",
+// Save title held), Save & next is held and the footer counts it as the one thing
+// to fix; trimming it to fit lets the card go, and typed long again, Esc closes
+// the editor back to the saved title (the walk stays open and Save & next is usable).
+// The live set-name preview holds it the same way: with #901's saved title fitting, a
+// set name tried over 80 turns the tile pink and counts one thing to fix, and a name
+// that fits clears it before anything is saved. Before the first Shorten the saved
+// title is itself over, so the tile counts once for it whatever the preview says: the
+// footer says three (the title, the Team tile's missing team and the sticker caption
+// over 20, NEO-831), and two once the applied short name brings the title under 80.
 //
 // NEO-665, a team is named in a title only by its exact words: the parallel's
 // card #903 carries a team whose one word is the parallel's name plus a plural
@@ -82,6 +101,7 @@
 // sub-variants spec makes.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { addCardViaForm, cardAttentionMark, createTeamInCardForm, editCardButton, escapeRe } from "../../support/cards";
+import { expectOverLimitTail, overLimitTail } from "../../support/theme";
 import type { Locator, Page } from "@playwright/test";
 import {
   addCustomEntry,
@@ -174,6 +194,8 @@ test(
     const SHORT2 = `tupb${T}`;
     const TYPED = `tuptyped${T}`;
     const TEAM = `Tuptm${T}`.padEnd(70, "x");
+    // NEO-839: one 90-character word, so a typed title carrying it is over 80 whatever else it says.
+    const OVER_WORD = `tupover${T}`.padEnd(90, "x");
     expect(TEAM, "#904's team is 70 characters on every runner").toHaveLength(70);
     const year = "2026";
     /** A title naming `name` before card `#n`'s number (the set name leads, the number follows). */
@@ -274,7 +296,54 @@ test(
     const setNameBox = titleTile.getByRole("textbox", { name: "Set name in titles", exact: true });
     await expect(setNameBox).toBeFocused();
     await expect(titleTile.getByText(`Was “${SET}”`, { exact: true })).toBeVisible();
+
+    // ── NEO-839: it opens on the whole description, over 80, and says so; the save is held ──
+    const wholeName = `${year} Topps ${SET} ${HOST}`;
+    const over = wholeName.length - 80;
+    const overTail = wholeName.slice(80);
+    const applyToAll = titleTile.getByRole("button", { name: "Save and apply to all 3 cards", exact: true });
+    const setNameAlert = titleTile.getByRole("alert").filter({ hasText: /^Set name is / });
+    const setNameSaved = titleTile.getByRole("status").filter({ hasText: /^Set name saved\./ });
+    const expectHeldOver80 = async () => {
+      await expect(setNameBox).toHaveValue(wholeName);
+      await expect(setNameBox).toHaveAttribute("aria-invalid", "true");
+      await expect(setNameAlert).toHaveText(
+        `Set name is ${wholeName.length} characters, ${over} over the 80-character limit. Shorten it before saving.`,
+      );
+      await expect(applyToAll).toBeDisabled();
+      await expect(setNameSaved).toHaveCount(0);
+      // The card's SAVED title is itself over 80 here, and so is the title previewed in its box: the
+      // tile is pink and counts ONCE. The footer's other two are the Team tile (#901 has no team) and
+      // the Caption tile (NEO-831: the insert and the card's name are over 20).
+      await expect(titleTile).toHaveAccessibleDescription("To fix");
+      await expect(pinkTile(page, "Team")).toBeVisible();
+      await expect(pinkTile(page, "Caption")).toBeVisible();
+      await expect(mustFixLine(page)).toHaveText(/^3 to fix before this card can save\./);
+      await expect(tidyFooterButton(page, "saveAndNext")).toBeDisabled();
+    };
+    await expectHeldOver80();
+    await expect(titleTile.getByText(`${wholeName.length}/80`, { exact: true })).toBeVisible();
+    await expect(titleTile.getByText(`${over} over`, { exact: true })).toBeVisible();
+    // Only the characters past 80 are on pink (the card's own title box, still over, has a longer tail of its own).
+    await expectOverLimitTail(titleTile, setNameBox, setNameAlert, overTail);
+    // Enter in the box, then the button itself pressed by keyboard (it is aria-disabled, so it takes focus): neither saves.
+    await setNameBox.press("Enter");
+    await expect(setNameBox).toBeFocused();
+    await applyToAll.focus();
+    await page.keyboard.press("Enter");
+    await expectAccessible(page, { within: walk, label: "Tidy Up walk, the set name over 80 and its save held" });
+    await expectHeldOver80();
+    // Laid out inside the tile, the 100-character word wrapped: the pink tail and how far over are in view, never clipped.
+    await expectInside(page, setNameBox, titleTile, "the set name box over 80");
+    await expectInside(page, titleTile.getByText(`${over} over`, { exact: true }), titleTile, "the set name's meter");
+
+    // A name that fits clears it: no pink, no alert, the meter back under 80, the save offered.
     await setNameBox.fill(FIRST_TRY);
+    await expect(titleTile.getByText(`${FIRST_TRY.length}/80`, { exact: true })).toBeVisible();
+    await expect(setNameBox).not.toHaveAttribute("aria-invalid", "true");
+    await expect(setNameAlert).toHaveCount(0);
+    await expect(overLimitTail(titleTile, overTail)).toHaveCount(0);
+    await expect(applyToAll).toBeEnabled();
     await expect(box901).toHaveValue(titleWith(FIRST_TRY, "901"));
     await expect(box901).not.toHaveValue(longSet);
     // A name that fits lets the title fit: the box is no longer invalid and the meter follows it.
@@ -289,8 +358,8 @@ test(
     await expect(box901).not.toHaveValue(new RegExp(escapeRe(FIRST_TRY)));
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, the set name being shortened" });
 
-    // ── "Save and apply to all 2 cards": this card at once, the other on a schedule ──
-    await titleTile.getByRole("button", { name: "Save and apply to all 3 cards", exact: true }).click();
+    // ── "Save and apply to all 3 cards": this card at once, the other on a schedule ──
+    await applyToAll.click();
     await expect(
       titleTile.getByRole("status").filter({ hasText: "Set name saved. The other cards' titles are updating." }),
     ).toBeVisible();
@@ -299,6 +368,9 @@ test(
     await expect(titleTile.getByText(titleWith(SHORT, "901"))).toBeVisible();
     await expect(titleTile.getByRole("button", { name: "Edit title", exact: true })).toBeVisible();
     await expect(pinkTile(page, "Listing title")).toHaveCount(0);
+    // NEO-839: the title's one is off the footer's count; only the missing team and the caption hold the card now.
+    await expect(mustFixLine(page)).toHaveText(/^2 to fix before this card can save\./);
+    await expect(pinkTile(page, "Team")).toBeVisible();
     // It fits only because the set name was shortened: the purple note, not the blue check.
     await expectFitsOnShortName();
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, a title that fits on the shortened set name" });
@@ -313,22 +385,70 @@ test(
     await expect(titleTile.getByText(TYPED)).toHaveCount(0);
     await expect(titleTile.getByText(longSet)).toHaveCount(0);
     await expectFitsOnShortName();
+    // NEO-831: the caption is the card's last pink (the team answer rebuilds it, so it is shortened
+    // after that), which leaves the title the only thing that can hold the card below.
+    expect(await answerPinkCaptionTile(page), "#901's over-20 caption was shortened").toBeDefined();
+    await expect(mustFixLine(page)).toHaveCount(0);
+    // NEO-839: the stored title fits, but a title typed past 80 and not saved is what the box
+    // shows: the tile is pink, Save & next is held and the footer counts it once.
+    const overTitle = `${SHORT} Tup901${T} #901 ${OVER_WORD}`;
+    expect(overTitle.length, "the typed title is over the 80 cap").toBeGreaterThan(80);
+    await titleTile.getByRole("button", { name: "Edit title", exact: true }).click();
+    await box901.fill(overTitle);
+    await expect(titleTile).toHaveAccessibleDescription("To fix");
+    await expect(overLine).toBeVisible();
+    await expect(titleTile.getByText(`${overTitle.length}/80`, { exact: true })).toBeVisible();
+    await expect(tidyFooterButton(page, "saveAndNext")).toBeDisabled();
+    await expect(mustFixLine(page)).toHaveText(/^1 to fix before this card can save\./);
+    await expectAccessible(page, { within: walk, label: "Tidy Up walk, Save & next held by an unsaved title over 80" });
+    await box901.press("Enter");
+    await expect(box901).toHaveValue(overTitle);
+    await expect(tidyFooterButton(page, "saveAndNext")).toBeDisabled();
+    // Trimmed to fit: the pink and the hold go (it is still unsaved, and it fits).
+    await box901.fill(`${SHORT} Tup901${T} #901`);
+    await expect(titleTile).not.toHaveAccessibleDescription(/To fix/);
+    await expect(mustFixLine(page)).toHaveCount(0);
+    await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
+    // Typed long again, Esc is the way out: back to the saved title, and the walk is still open.
+    await box901.fill(overTitle);
+    await expect(mustFixLine(page)).toBeVisible();
+    await box901.press("Escape");
+    await expect(box901).toHaveCount(0);
+    await expect(titleTile.getByText(titleWith(SHORT, "901"))).toBeVisible();
+    await expect(titleTile).not.toHaveAccessibleDescription(/To fix/);
+    await expect(mustFixLine(page)).toHaveCount(0);
+    await expect(walk).toBeVisible();
+    await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
     // C7: typed again, holding every word, then the set name shortened again from
     // the walk: the save rebuilds this card's title, the typed words gone.
     await typeOwnTitle("901", SHORT);
     await shorten.click();
     await expect(setNameBox).toBeFocused();
+    // NEO-839: the saved title fits and no editor is open, but the title shown is the preview: a set
+    // name tried over 80 takes it over, so the tile is pink and the card is held, as one to fix.
+    await setNameBox.fill(SET);
+    // The preview has no room for the number, which is offered as the one thing left out.
+    await expect(titleTile.getByText(`${SET} Tup901${T}`, { exact: true })).toBeVisible();
+    await expect(leftOutPills).toHaveText([pill("#901")]);
+    await expect(titleTile).toHaveAccessibleDescription("To fix");
+    await expect(mustFixLine(page)).toHaveText(/^1 to fix before this card can save\./);
+    await expect(tidyFooterButton(page, "saveAndNext")).toBeDisabled();
+    // A name that fits clears it before anything is saved.
     await setNameBox.fill(SHORT2);
-    await titleTile.getByRole("button", { name: "Save and apply to all 3 cards", exact: true }).click();
+    await expect(titleTile.getByText(titleWith(SHORT2, "901"))).toBeVisible();
+    await expect(titleTile).not.toHaveAccessibleDescription(/To fix/);
+    await expect(mustFixLine(page)).toHaveCount(0);
+    await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
+    await applyToAll.click();
     await expect(
       titleTile.getByRole("status").filter({ hasText: "Set name saved. The other cards' titles are updating." }),
     ).toBeVisible();
     await expect(titleTile.getByText(titleWith(SHORT2, "901"))).toBeVisible();
     await expect(titleTile.getByText(TYPED)).toHaveCount(0);
     await expectFitsOnShortName();
-    // NEO-831: the sticker caption keeps the insert and the card's name ("tuphost<token>
-    // Tup901<token>", over 20): pink, "Stay pink, fix by hand", so it is shortened last.
-    expect(await answerPinkCaptionTile(page), "#901's over-20 caption was shortened").toBeDefined();
+    // NEO-831: applying the set name rebuilt the sticker caption too, with the insert and the card's
+    // name ("tuphost<token> Tup901<token>", over 20): pink again, so it is shortened again, last.
+    expect(await answerPinkCaptionTile(page), "#901's rebuilt caption was shortened").toBeDefined();
     await saveAndNext(page);
 
     // ── #902, retitled by the schedule: no longer pink, shown with the newer short name, not opened ──

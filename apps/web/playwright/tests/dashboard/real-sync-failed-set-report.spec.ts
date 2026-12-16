@@ -48,6 +48,7 @@
 import { confirmRemoved, createBox, deleteBoxNamed, deleteOpenBox, drillToCollectorChecklist, inventoryTabs, type CollectorSet } from "../../support/collection";
 import { addCardViaForm, escapeRe } from "../../support/cards";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { expectDashboardLoaded } from "../../support/dashboard";
 import { drillToCustom } from "../../support/set-builder";
 import type { Page } from "@playwright/test";
 
@@ -209,7 +210,8 @@ test(
     // --- Seed a failed sync: the set carries NB's failure sentence and offers Report ---
     await page.goto("/testing/seed-dashboard?syncError=1");
     await expect(page).toHaveURL(/\/dashboard$/);
-    await expect(greeting).toBeVisible();
+    // Loaded, not just greeted (NEO-845): the boxes measured below do not move under the measure.
+    await expectDashboardLoaded(page);
     const set = bscSet(page, setName);
     await expect(set).toBeVisible();
     await expect(set.getByText(TEST_FAILURE, { exact: true })).toBeVisible();
@@ -344,14 +346,14 @@ test(
     await expect(row).toHaveCount(0);
     await crew.close();
     await page.reload();
-    await expect(greeting).toBeVisible();
+    await expectDashboardLoaded(page);
     await expect(setArticles).toHaveCount(0);
     await expect(page.getByText(TEST_FAILURE)).toHaveCount(0);
 
     // --- Clear the seeds, then cleanup through the UI: remove the copy, delete the box ---
     await page.goto("/testing/seed-dashboard?clear=1");
     await expect(page).toHaveURL(/\/dashboard$/);
-    await expect(greeting).toBeVisible();
+    await expectDashboardLoaded(page);
     // This attempt's sets only (proved on screen before the clean finish): another spec's real sync record on the
     // same account is not this spec's to judge.
     await expect(setArticles).toHaveCount(0);

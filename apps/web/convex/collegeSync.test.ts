@@ -626,6 +626,56 @@ describe("collegeSync: a second CFBD id for one person (NEO-822)", () => {
   });
 });
 
+describe("collegeSync: one player linked to both CFBD ids on one roster (NEO-846)", () => {
+  const twoRows = (...ids: string[]) => ({
+    bodies: {
+      [`/roster?year=${S}`]: ids.map((id) => ({ id, firstName: "Zed", lastName: "Yarrowby", team: "Northern Plinth" })),
+    },
+  });
+  const linkBoth = async (t: T, playerId: Id<"players">) =>
+    t.run(async (ctx) => {
+      await ctx.db.insert("playerSourceIds", { playerId, slot: "cfbdAthleteId", value: "9500011" });
+    });
+
+  test.each([
+    ["no stint here yet", [], [{ fromYear: S, toYear: S }]],
+    ["a stint ending last season", [{ fromYear: S - 1, toYear: S - 1 }], [{ fromYear: S - 1, toYear: S }]],
+    ["an undated stint", [{}], [{ fromYear: S, toYear: S }]],
+    ["this season already on file", [{ fromYear: S, toYear: S }], [{ fromYear: S, toYear: S }]],
+  ])("%s: no question, the season is on file once, and a rerun changes nothing", async (_name, before, after) => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const teamId = teamOf[9000101];
+    const zed = await seedPlayer(t, sportId, "Zed Yarrowby", {
+      slots: { cfbdAthleteId: "9500010" },
+      teamYears: before.map((y) => ({ teamId, ...y })),
+    });
+    await linkBoth(t, zed);
+    installCfbd(twoRows("9500010", "9500011"));
+    await night(t, { override: true });
+    expect(await suggestionsOf(t, zed)).toEqual([]);
+    expect((await t.run(async (ctx) => ctx.db.get(zed)))?.teamYears).toEqual(after.map((y) => ({ teamId, ...y })));
+    expect(await playersNamed(t, "Zed Yarrowby")).toHaveLength(1);
+    const snap = await snapshot(t);
+    await night(t, { override: true });
+    expect(await snapshot(t)).toEqual(snap);
+  });
+
+  test("a third row that reaches him only by name is the only one asked about", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const zed = await seedPlayer(t, sportId, "Zed Yarrowby", {
+      slots: { cfbdAthleteId: "9500010" },
+      teamYears: [{ teamId: teamOf[9000101], fromYear: S, toYear: S }],
+    });
+    await linkBoth(t, zed);
+    installCfbd(twoRows("9500010", "9500011", "9500012"));
+    await night(t, { override: true });
+    expect(twinQuestions(await suggestionsOf(t, zed))).toEqual([["nameTie", "9500012"]]);
+    expect(await holderOf(t, "cfbdAthleteId", "9500012")).toBeNull();
+  });
+});
+
 describe("collegeSync: D16 fill", () => {
   test("a slot holder's one undated stint of the team gets {S,S}; the next night adds nothing", async () => {
     const t = convexTest(schema, modules);

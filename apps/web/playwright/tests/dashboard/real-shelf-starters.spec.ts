@@ -20,6 +20,7 @@
 // deletes it through the UI). Its name is a single token minted from `env.ATTEMPT_TOKEN`.
 import { backToBoxes, createBox, deleteBoxNamed, nameOf } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { expectDashboardLoaded } from "../../support/dashboard";
 
 let made: string | undefined;
 
@@ -38,7 +39,8 @@ test.afterEach(async ({ context }) => {
 test("Dashboard: empty shelves lead into Add cards on Collection and on Inventory, and a box takes the third shelf", { tag: ["@dashboard"] }, async ({ page, signIn, env }) => {
   const box = `Starter${env.ATTEMPT_TOKEN}`;
   await signIn("/dashboard");
-  await expect(page.getByRole("heading", { level: 1, name: "Welcome back, slugger." })).toBeVisible({ timeout: LAUNCH_GATE });
+  // Loaded, not just greeted (NEO-845): what stands on the shelves is counted below.
+  await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
   const shelf = page.getByRole("list", { name: "Binders on the shelf" });
   await expect(shelf.getByRole("button", { name: /^Main, \d+ cards?, / })).toBeVisible();
 
@@ -63,7 +65,7 @@ test("Dashboard: empty shelves lead into Add cards on Collection and on Inventor
   }
 
   // --- Shelf 3: Inventory --------------------------------------------------
-  await expect(page.getByRole("heading", { level: 1, name: "Welcome back, slugger." })).toBeVisible();
+  await expectDashboardLoaded(page);
   // With no box in use the starter stands on shelf 3, after any binders there while the row has room
   // (review round 4); with one, the boxes stand there instead, and the binders keep two shelves.
   const boxShelf = page.getByRole("list", { name: /^Shelf \d+, boxes$/ });
@@ -94,7 +96,7 @@ test("Dashboard: empty shelves lead into Add cards on Collection and on Inventor
   made = box;
   await backToBoxes(page);
   await page.goto("/dashboard");
-  await expect(page.getByRole("heading", { level: 1, name: "Welcome back, slugger." })).toBeVisible();
+  await expectDashboardLoaded(page);
   // The boxes stand on the third shelf (a box end is one link: "<name>, box, <n> cards for sale") and the
   // Inventory starter, which stands only while no box is in use, has gone. Boxes stand in the order they were
   // made (Unsorted first), and a shelf holds a few ends (three on a phone) before "N more boxes on My Boxes", so
