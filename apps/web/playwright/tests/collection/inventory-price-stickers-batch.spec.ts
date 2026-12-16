@@ -2,11 +2,10 @@
 // box, and leaves each card it can't print out of the run with its reason.
 //
 // The seller has a public name (the sticker link needs it). A box holds five cards of a hand-made
-// set: #1 x2 at $3 (with the dealer's own caption, "Sticker caption" on the card panel), #2 with no
-// price, #3 at $0.50 (under the default $0.90 minimum), #4 at $2 whose catalog caption is over 20
-// characters, and #5 at $1. On the checklist's "In <box>" chip, "Print price stickers" says
-// 3 stickers to print and lists, under "Left out", "No price yet: #2", "Under your $0.90 minimum:
-// #3" and "Caption too long. Shorten it on the card: #4". The print is one page per copy held
+// set: #1 x2 at $3 (with the dealer's own caption, "Sticker caption" on the card panel), #2 at the
+// set's 25¢ common price (no card is boxed without one, NEO-844), #3 at $0.50 (under the default $0.90 minimum), #4 at $2 whose catalog caption is over 20
+// characters, and #5 at $1. On the checklist's "In stock" chip, "Print price stickers" says
+// 3 stickers to print and lists, under "Left out", "Under your $0.90 minimum: #2, #3" and "Caption too long. Shorten it on the card: #4". The print is one page per copy held
 // (#1 twice, #5 once): two copy groups, two stickers, #1's two pages the same link. Each page's
 // caption is what prints: #1's is the dealer's override, #5's the card's own. The minimum holds
 // back only a batch: #3 prints from its own panel. A buyer scanning #1's decoded link gets #1 at
@@ -17,7 +16,7 @@
 // print then proves the override still stands). The batch's minimum is the seller's own, in
 // Settings -> Price stickers ("Minimum price to print a QR", default 0.90): a negative or a
 // non-amount is refused on Enter, Escape puts the saved one back, Enter saves 3 ("Saved."), a
-// reload keeps it, and the batch then holds #3, #4 and #5 to it: "Under your $3.00 minimum: #3, #4, #5".
+// reload keeps it, and the batch then holds #2 to #5 to it: "Under your $3.00 minimum: #2, #3, #4, #5".
 // "Save minimum" (shown while the draft differs) puts 0.90 back.
 //
 // Scanning is simulated by URL (support/price-stickers.ts): the print is captured
@@ -36,7 +35,7 @@
 // id beneath it; and the worker's own rows: its public profile's username (a fresh one per test,
 // `env.TEST_USERNAME`), a minted box, the copies, one sticker caption override and the sticker
 // tokens, and its sticker minimum. Self-cleaning: the minimum and the override are put back, the
-// copies pulled (quantity 0) and the box deleted through the UI; a red is reset by the harness
+// copies pulled (quantity 0) and the box deleted through the UI (the set's common price stands); a red is reset by the harness
 // (NEO-592, which deletes the minimum with the profile). The set and its cards stand.
 //
 // R3: the set builder through support/set-builder.ts and support/cards.ts, the collector side
@@ -51,8 +50,10 @@ import {
   createBox,
   deleteOpenBox,
   drillToCollectorChecklist,
+  ensureCommonPrice,
   inventoryTabs,
   quantityField,
+  quantityList,
   type CollectorSet,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -64,7 +65,7 @@ import { VARIANT_TYPES_SYNC, columnHeading, drillToCustom, selectOrCreate, setBu
 const OVERRIDE = "Ace Show Deal";
 
 test(
-  "Inventory: the checklist prints a price sticker per priced copy group and leaves out the unpriced, the under-minimum and the over-long caption",
+  "Inventory: the checklist prints a price sticker per priced copy group and leaves out the under-minimum and the over-long caption",
   { tag: ["@collection"] },
   async ({ page, browser, baseURL, signIn, env, isMobile }) => {
     const setName = `stkb${env.ATTEMPT_TOKEN}`;
@@ -75,7 +76,7 @@ test(
     const said = (text: string | RegExp) => page.getByRole("status").filter({ hasText: text });
     const cards = {
       ace: { n: "1", name: "Ace", copies: 2, price: "3.00" },
-      bolt: { n: "2", name: "Bolt", copies: 1, price: null },
+      bolt: { n: "2", name: "Bolt", copies: 1 },
       cove: { n: "3", name: "Cove", copies: 1, price: "0.50" },
       long: { n: "4", name: `Captionlong${env.ATTEMPT_TOKEN}`, copies: 1, price: "2.00" },
       dart: { n: "5", name: "Dart", copies: 1, price: "1.00" },
@@ -111,9 +112,10 @@ test(
     await inventoryTabs(page).getByRole("link", { name: "Checklists", exact: true }).click();
     await page.getByRole("combobox", { name: "Adding to" }).selectOption({ label: boxName });
     const checklist = await drillToCollectorChecklist(page, target);
-    const inBox = checklist.getByRole("list", { name: `Quantities in ${boxName}` });
+    await ensureCommonPrice(page, checklist, `2024 ${setName} Base`);
+    const rows = quantityList(checklist);
     const setQuantity = async (n: string, to: number, line: string) => {
-      const field = quantityField(inBox, `#${n}`, boxName);
+      const field = quantityField(rows, `#${n}`);
       await field.fill(String(to));
       await page.keyboard.press(advance);
       await expect(said(line)).toBeVisible();
@@ -227,18 +229,17 @@ test(
     }
 
     // --- The checklist's batch, on the box's own copies ------------------------------------------
-    const inBoxChip = checklist.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: `In ${boxName}`, exact: true });
-    await inBoxChip.click();
-    await expect(inBoxChip).toBeChecked();
+    const inStock = checklist.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: "In stock", exact: true });
+    await inStock.click();
+    await expect(inStock).toBeChecked();
     await checklist.getByRole("button", { name: "Print price stickers", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Print price stickers", exact: true });
-    // #1's two copies and #5's one; #2, #3 and #4 are left out, each with its line.
+    // #1's two copies and #5's one; #2, #3 and #4 are left out, each in its line.
     await expect(dialog.getByRole("status")).toHaveText("3 stickers to print");
     await expect(dialog.getByRole("checkbox", { name: "Print the price" })).toBeChecked();
     const leftOut = dialog.getByRole("region", { name: "Left out" });
     await expect(leftOut.getByRole("listitem")).toHaveText([
-      `No price yet: #${cards.bolt.n}`,
-      `Under your $0.90 minimum: #${cards.cove.n}`,
+      `Under your $0.90 minimum: #${cards.bolt.n}, #${cards.cove.n}`,
       `Caption too long. Shorten it on the card: #${cards.long.n}`,
     ]);
     const print = dialog.getByRole("button", { name: "Print", exact: true });
@@ -315,14 +316,13 @@ test(
     // The "Show" chip is the page's own state: picked again.
     await page.goBack();
     await expect(checklist.getByRole("heading", { level: 3 })).toBeVisible({ timeout: LAUNCH_GATE });
-    await inBoxChip.click();
-    await expect(inBoxChip).toBeChecked();
+    await inStock.click();
+    await expect(inStock).toBeChecked();
     const batchButton = checklist.getByRole("button", { name: "Print price stickers", exact: true });
     await batchButton.click();
     await expect(dialog.getByRole("status")).toHaveText("2 stickers to print");
     await expect(leftOut.getByRole("listitem")).toHaveText([
-      `No price yet: #${cards.bolt.n}`,
-      `Under your $3.00 minimum: #${cards.cove.n}, #${cards.long.n}, #${cards.dart.n}`,
+      `Under your $3.00 minimum: #${cards.bolt.n}, #${cards.cove.n}, #${cards.long.n}, #${cards.dart.n}`,
     ]);
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(dialog).toHaveCount(0);
@@ -341,8 +341,7 @@ test(
     // --- Cleanup (R7): the override, the copies, the box --------------------------------------------
     await page.goBack();
     await expect(checklist.getByRole("heading", { level: 3 })).toBeVisible({ timeout: LAUNCH_GATE });
-    // A priced copy is a line of its own ("also here: Raw with notes"), not part of the plain count:
-    // it goes from its panel. The unpriced #2 is the plain count: quantity 0.
+    // The priced lines go from their panels; #2 goes by the row's count, 0.
     const removeLine = async (n: string) => {
       const drawer = await openPanel(n);
       const copies = copiesOf(drawer, n);

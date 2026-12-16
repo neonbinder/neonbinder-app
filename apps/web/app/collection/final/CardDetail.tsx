@@ -63,6 +63,7 @@ import type {
   MoveResult,
   PhotoSide,
 } from "./data/types";
+import CommonPriceHold from "./inventory/CommonPriceHold";
 import { heldBackNotice } from "./inventory/listing/copy";
 // NEO-569: the dashboard's Report, under a notice whose fix is the crew's.
 // Both are pure of the dashboard screen: a context and one form.
@@ -225,6 +226,7 @@ export default function CardDetail({
   mode = "view",
   focusCopyId,
   editCopyId,
+  editExact,
   addBinderId,
   held,
 }: {
@@ -241,6 +243,11 @@ export default function CardDetail({
    * and the collector picks.
    */
   editCopyId?: CopyId;
+  /**
+   * NEO-844: open `editCopyId`'s form whatever else the card holds (a graded
+   * chip on an inventory row names its own copy), not only when it is the one line.
+   */
+  editExact?: boolean;
   /** The home the add form picks instead of the page's scope (the hunt tray's open binder). */
   addBinderId?: string;
   /** NEO-464: why this card was held back from a sync (the dashboard's Sync status opened it). */
@@ -401,11 +408,14 @@ export default function CardDetail({
   }, [refocus]);
   const copyRefs = useRef(new Map<CopyId, HTMLLIElement>());
   const autoEdit = useRef(mode === "view" ? editCopyId : undefined);
+  const autoEditExact = useRef(editExact);
   useEffect(() => {
     if (!autoEdit.current || copies === undefined) return;
-    // Any single line, not only the clicked id: a line just marked Have can
-    // trade its optimistic id for the server's between the click and here.
-    const only = copies.length === 1 && autoEdit.current ? copies[0] : null;
+    // The named line when it is asked for exactly; else any single line, not
+    // only the clicked id: a line just marked Have can trade its optimistic
+    // id for the server's between the click and here.
+    const named = autoEditExact.current ? copies.find((c) => c.id === autoEdit.current) : undefined;
+    const only = named ?? (copies.length === 1 && autoEdit.current ? copies[0] : null);
     autoEdit.current = undefined;
     if (!only) return;
     setEditing({ key: only.id, value: toForm(only), trade: only.upForTrade });
@@ -442,6 +452,24 @@ export default function CardDetail({
 
   const homeById = (id: string | undefined) => (id ? containers?.find((c) => c.id === id) : undefined);
 
+  /**
+   * NEO-844 — a catalog card goes into a box only with the common price for its
+   * variant (`COMMON_PRICE_NEEDED`): adding a copy to a box, raising a box copy's
+   * count, and Move or Sell out of a binder. While there is none the action is
+   * held and the choices sit right by it. Still loading holds nothing here (the
+   * server refuses); binders, lowering, plain edits and box to box are never held.
+   */
+  const unpriced = !card.own && commonPrice === null;
+  const holdTitle = `${setLabel(card.set)} ${variantLabel(card.variant)}`;
+  const addHeld = unpriced && homeById(addHome)?.kind === "box";
+  const addHoldRef = useRef<HTMLDivElement>(null);
+  const editHoldRef = useRef<HTMLDivElement>(null);
+  /** A held press says why, and the keyboard goes to the choices that fix it. */
+  const heldPress = (hold: RefObject<HTMLDivElement | null>) => {
+    api.notify(`Set a common price for ${holdTitle} first.`);
+    hold.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+  };
+
   const resetDraft = () => {
     setDraft(blankForm());
     setDraftHome(undefined);
@@ -452,6 +480,7 @@ export default function CardDetail({
 
   const add = (value: FormValue) => {
     if (addingPhotos) return;
+    if (addHeld) return heldPress(addHoldRef);
     const pressedAt = performance.now();
     const home = homeById(addHome);
     const details: CopyDetails = {
@@ -551,6 +580,7 @@ export default function CardDetail({
   const clearFailedAddOn = (copy: Copy) => setFailedAdd((now) => (now?.copyId === copy.id ? null : now));
 
   const save = (copy: Copy, value: FormValue, trade: boolean, key: string) => {
+    if (unpriced && copy.homeKind === "box" && value.quantity > copy.quantity) return heldPress(editHoldRef);
     const patch: Partial<CopyDetails> = {
       ...fromForm(value, copy.homeKind === "box" || copy.minPrice !== undefined),
       ...(capabilities.trade ? { upForTrade: trade } : {}),
@@ -783,7 +813,14 @@ export default function CardDetail({
               onUpForTradeChange={capabilities.trade ? (trade) => setEditing({ ...editing, trade }) : undefined}
               heading={`Edit ${names[i]}`}
               saveLabel="Save copy"
-              extra={photos}
+              extra={
+                <>
+                  {unpriced && copy.homeKind === "box" && editing.value.quantity > copy.quantity && (
+                    <CommonPriceHold variantId={card.variant.id} title={holdTitle} holdRef={editHoldRef} />
+                  )}
+                  {photos}
+                </>
+              }
             />
           )
         }
@@ -802,6 +839,7 @@ export default function CardDetail({
         showTrade={capabilities.trade}
         showSale={capabilities.binders && capabilities.inventory}
         commonPrice={commonPrice}
+        commonPriceHold={card.own ? undefined : { variantId: card.variant.id, title: holdTitle }}
         homes={capabilities.binders ? homes : undefined}
         onMove={capabilities.binders ? move : undefined}
       />
@@ -836,17 +874,20 @@ export default function CardDetail({
             saving={addingPhotos}
             savingLabel="Adding…"
             extra={
-              photosExt ? (
-                <HeldPhotosField
-                  key={draftRound}
-                  files={heldPhotos}
-                  onChange={holdPhotos}
-                  line="your new copy"
-                  accept={COPY_PHOTO_ACCEPT}
-                  help="Stashed here until you add the copy."
-                  saving={addingPhotos ? "Saving your photos…" : undefined}
-                />
-              ) : null
+              <>
+                {addHeld && <CommonPriceHold variantId={card.variant.id} title={holdTitle} holdRef={addHoldRef} />}
+                {photosExt ? (
+                  <HeldPhotosField
+                    key={draftRound}
+                    files={heldPhotos}
+                    onChange={holdPhotos}
+                    line="your new copy"
+                    accept={COPY_PHOTO_ACCEPT}
+                    help="Stashed here until you add the copy."
+                    saving={addingPhotos ? "Saving your photos…" : undefined}
+                  />
+                ) : null}
+              </>
             }
           />
         </div>
@@ -1061,6 +1102,7 @@ export function CopyList({
   showTrade = false,
   showSale = false,
   commonPrice,
+  commonPriceHold,
   homes,
   onMove,
   openEditId,
@@ -1088,6 +1130,12 @@ export function CopyList({
    * (Sell's Price field waits for it, NEO-479).
    */
   commonPrice?: number | null;
+  /**
+   * NEO-844 — which checklist's common price a binder card needs to go into a
+   * box (a catalog card's variant, and what to call it); absent for the
+   * collector's own card, which is never held.
+   */
+  commonPriceHold?: { variantId: string; title: string };
   /** Every home a line can go to (capability `binders`): Move, Sell and Take off sale pick from it. */
   homes?: readonly Container[];
   /**
@@ -1335,7 +1383,7 @@ export function CopyList({
                     defaultTo={
                       moving.shift === "unsell" ? unsellDefault(lines, shiftHomes(copy, shelf, "unsell")) : undefined
                     }
-                    price={{ common: commonPrice }}
+                    price={{ common: commonPrice, hold: commonPriceHold }}
                     onMove={(to, quantity, minPrice) => submitMove(copy, moving.shift, to, quantity, minPrice)}
                     onCancel={() => closeMove(copy.id, moving.shift)}
                   />
@@ -1434,7 +1482,16 @@ export function MovePanel({
    * is the variant's common price in dollars (`null`: none; `undefined`:
    * still loading, and the submit waits). Without it the panel asks none.
    */
-  price?: { common: number | null | undefined };
+  price?: {
+    common: number | null | undefined;
+    /**
+     * NEO-844 — a catalog card with no common price (`common` null) is held
+     * from a box: the choices that set it show in the panel, and a price typed
+     * here (the card's own) goes on the card but unlocks nothing. Absent for
+     * the collector's own card, which is never held.
+     */
+    hold?: { variantId: string; title: string };
+  };
   /** `minPrice` (dollars): the cards' own price, only when the collector typed a new one. */
   onMove: (toHomeId: ContainerId, quantity: number, minPrice?: number) => void;
   onCancel: () => void;
@@ -1494,9 +1551,15 @@ export function MovePanel({
       : common
         ? `Your common price, ${common}. Change it to price just ${going > 1 ? `these ${going}` : "this card"}; your common price stays put.`
         : price?.common === null
-          ? "No common price on this one yet. Name your price to put it up for sale."
+          ? price.hold
+            ? "Set the common price first. A price you name here goes on just this card."
+            : "No common price on this one yet. Name your price to put it up for sale."
           : "Looking up your common price…";
-  const ready = valid && !!to && !priceLoading && (!sale || sale.ok);
+  // NEO-844: no common price, no box. The panel stays as typed; the choices set it right here.
+  const heldForPrice = pricing && !!price?.hold && price.common === null;
+  const holdRef = useRef<HTMLDivElement>(null);
+  const holdId = useId();
+  const ready = valid && !!to && !priceLoading && (!sale || sale.ok) && !heldForPrice;
 
   const note =
     shift === "sell"
@@ -1507,6 +1570,10 @@ export function MovePanel({
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (heldForPrice) {
+      holdRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+      return;
+    }
     if (sale && !sale.ok && !priceLoading) {
       // Refused for the price: say why and put the keyboard where the fix is.
       // (While the common price loads the submit just waits; it may fill the field.)
@@ -1613,6 +1680,9 @@ export function MovePanel({
           </div>
         </div>
       )}
+      {heldForPrice && price?.hold && (
+        <CommonPriceHold variantId={price.hold.variantId} title={price.hold.title} holdRef={holdRef} noteId={holdId} className="mt-3" />
+      )}
       {note && (
         <p id={helpId} className="mt-2 text-xs text-ink-3">
           {note}
@@ -1630,7 +1700,7 @@ export function MovePanel({
           aria-disabled={!ready || undefined}
           aria-busy={priceLoading || undefined}
           // Why it waits on the price: the error, else what the help says (loading, or none set).
-          aria-describedby={pricing ? (priceError ? priceErrorId : priceHelpId) : undefined}
+          aria-describedby={pricing ? (heldForPrice ? holdId : priceError ? priceErrorId : priceHelpId) : undefined}
           className="max-sm:min-h-11"
         >
           {words.go(stack && valid ? quantity : null)}

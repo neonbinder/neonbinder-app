@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { priceEveryVariant } from "../lib/testing/common-prices";
 import {
   BACKEND_FUNCTIONS,
   JOINED_RUN_FIELDS,
@@ -49,6 +50,7 @@ describe("the scanner CLI's backend contract", () => {
     const me = t.withIdentity(ME);
     // NEO-452: every new run has a set, and a set to match in holds cards.
     const fx = await seedCollectionCatalog(t);
+    await priceEveryVariant(t, ME.subject); // NEO-844: a box takes a card only with its common price
     const homeId = await t.run(async (ctx) =>
       ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "box", name: "Dimes", lastUpdated: 0 }),
     );

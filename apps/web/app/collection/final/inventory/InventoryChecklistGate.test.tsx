@@ -18,9 +18,14 @@ import { expectAccessibleInBothModes } from "@/lib/testing/axe";
  * the cards: with no common price for the checklist, every RAISE holds (a
  * higher number, the +, "Add a range"), each control pointing at the note
  * under Common price that says why. Lowering a count always writes: taking
- * cards out is never blocked (Jason, 2026-11-01). A common price, a box that does not list, or a collector who does
- * not sync: nothing held. The store is a stub; the gate is what the server's
- * `listingGate.forHome` would answer.
+ * cards out is never blocked (Jason, 2026-11-01). A common price, or a box
+ * that does not list: nothing held for a collector who syncs.
+ *
+ * NEO-844: on this tab every raise also waits for a common price whether or
+ * not the collector syncs (the note then says to set one above, with no word
+ * of marketplaces); while the price loads nothing is raised and no note shows.
+ * The store is a stub; the gate is what the server's `listingGate.forHome`
+ * would answer.
  */
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_1" }) }));
 
@@ -81,9 +86,13 @@ const STOCK: Copy[] = [
 ];
 
 /** Syncing, the box lists, no common price: held. */
-const HELD: ListingGateView = { syncing: true, applies: true, commonPriceCents: null };
+const HELD: ListingGateView = { syncing: true, applies: true, commonPriceRequired: true, commonPriceCents: null, variantHasCards: true };
 
-function setup(gate: ListingGateView | undefined) {
+/**
+ * `price`: the checklist's common price in dollars, `null` for none, or
+ * "loading" while it is on its way; by default what the gate says.
+ */
+function setup(gate: ListingGateView | undefined, stock: Copy[] = STOCK, price?: number | null | "loading") {
   const setBoxQuantity = vi.fn(async (_c: Card, _b: Container, quantity: number) => ({ before: 2, after: quantity, undo: async () => {} }));
   const addMany = vi.fn(async () => ({ undo: async () => {} }));
   const notify = vi.fn();
@@ -101,9 +110,13 @@ function setup(gate: ListingGateView | undefined) {
     useDemoExtension: () => undefined,
     useDefaultCondition: () => "Excellent",
     useVariantCards: () => CARDS,
-    useCopiesInVariant: () => STOCK,
+    useCopiesInVariant: () => stock,
     useVariantCompletion: () => ({ owned: 1, total: 2, percent: 50, ownedAll: 1, totalAll: 2 }),
-    useCommonPrices: () => (gate?.commonPriceCents ? { base1: gate.commonPriceCents / 100 } : {}),
+    useCommonPrices: () => {
+      if (price === "loading") return undefined;
+      const dollars = price === undefined ? (gate?.commonPriceCents ? gate.commonPriceCents / 100 : null) : price;
+      return dollars === null ? {} : { base1: dollars };
+    },
   } as unknown as CollectionData;
   const value = {
     kind: "convex",
@@ -142,6 +155,7 @@ const fields = () => screen.getAllByRole("textbox", { name: /^Quantity of / }) a
 const plus = () => screen.getAllByRole("button", { name: /^Add one / }) as HTMLButtonElement[];
 const range = () => screen.getByRole("textbox", { name: "Add a range to Unsorted" }) as HTMLInputElement;
 const LINE = checklistGateLine("Unsorted", { needsPrice: true, needsCondition: false });
+const NO_SYNC_LINE = "Price tag first! Set a common price above before you stock this checklist.";
 const describedBy = (el: Element) => (el.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
 
 beforeEach(() => {
@@ -153,7 +167,8 @@ afterEach(cleanup);
 describe("the inventory checklist's listing gate (NEO-370)", () => {
   it("holds every raise and the range, each pointing at the reason; the fields stay editable", () => {
     setup(HELD);
-    expect(LINE).toBe("Price tag first! Unsorted sells on your marketplaces, so set a common price above before you stock it.");
+    // A missing price never names a marketplace, syncing or not (NEO-844).
+    expect(LINE).toBe(NO_SYNC_LINE);
     const note = screen.getByText(LINE).closest("p")!;
     expect(note.id).toBeTruthy();
     for (const f of fields()) {
@@ -172,7 +187,7 @@ describe("the inventory checklist's listing gate (NEO-370)", () => {
     expect(range().readOnly).toBe(true);
     expect(describedBy(range())).toContain(note.id);
     // The fix sits right above: the common price.
-    expect(screen.getByRole("button", { name: "Set a common price for 1988 Topps Base" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Other common price for 1988 Topps Base" })).toBeTruthy();
   });
 
   it("a held raise writes nothing, typed or with +, says why, and puts the number back; a range adds nothing", async () => {
@@ -208,15 +223,32 @@ describe("the inventory checklist's listing gate (NEO-370)", () => {
     expect(setBoxQuantity.mock.calls.map((c) => c[2])).toEqual([1, 0]);
   });
 
-  it("a common price, a box that does not list, or a collector who does not sync: nothing held", async () => {
+  it("NEO-844: a graded copy is never part of the raw count: 2 raw and 1 PSA 9 read 2, a raise is held, a lower writes", async () => {
+    const slab: Copy = { ...STOCK[0], id: "slab", quantity: 1, graded: { grader: "PSA", grade: "9" } };
+    const { setBoxQuantity, notify } = setup(HELD, [...STOCK, slab]);
+    expect(fields()[0].value).toBe("2");
+    fireEvent.change(fields()[0], { target: { value: "3" } });
+    fireEvent.blur(fields()[0]);
+    await act(async () => {});
+    expect(setBoxQuantity).not.toHaveBeenCalled();
+    expect(fields()[0].value).toBe("2");
+    expect(notify).toHaveBeenCalledWith(expect.stringMatching(/didn't change\. Set a common price first to box more\.$/));
+    fireEvent.change(fields()[0], { target: { value: "1" } });
+    fireEvent.blur(fields()[0]);
+    await act(async () => {});
+    expect(setBoxQuantity.mock.calls.map((c) => c[2])).toEqual([1]);
+  });
+
+  it("a common price, or a box that does not list: nothing held, whoever the collector is", async () => {
     for (const gate of [
       { ...HELD, commonPriceCents: 25 },
-      { syncing: true, applies: false, commonPriceCents: null },
-      { syncing: false, applies: false, commonPriceCents: null },
+      { syncing: true, applies: false, commonPriceRequired: true, commonPriceCents: 25, variantHasCards: true },
+      { syncing: false, applies: false, commonPriceRequired: true, commonPriceCents: 25, variantHasCards: true },
       undefined,
     ]) {
-      const { setBoxQuantity } = setup(gate);
+      const { setBoxQuantity } = setup(gate, STOCK, 0.25);
       expect(screen.queryByText(LINE)).toBeNull();
+      expect(screen.queryByText(NO_SYNC_LINE)).toBeNull();
       const f = fields()[0];
       expect(f.readOnly).toBe(false);
       expect(plus()[0].disabled).toBe(false);
@@ -226,6 +258,98 @@ describe("the inventory checklist's listing gate (NEO-370)", () => {
       expect(setBoxQuantity).toHaveBeenCalledTimes(1);
       cleanup();
     }
+  });
+
+  describe("NEO-844: a common price is required to add, whether or not the collector syncs", () => {
+    const NO_SYNC = [
+      { syncing: false, applies: false, commonPriceRequired: true, commonPriceCents: null, variantHasCards: true } as ListingGateView,
+      { syncing: true, applies: false, commonPriceRequired: true, commonPriceCents: null, variantHasCards: true } as ListingGateView,
+      undefined,
+    ];
+
+    it("holds every raise and the range, the note naming no marketplace and each control pointing at it", () => {
+      for (const gate of NO_SYNC) {
+        setup(gate);
+        const note = screen.getByText(NO_SYNC_LINE).closest("p")!;
+        expect(note.textContent).not.toMatch(/marketplace|sells/i);
+        for (const f of fields()) {
+          expect(f.readOnly).toBe(false);
+          expect(describedBy(f)).toContain(note.id);
+        }
+        for (const b of plus()) {
+          expect(b.disabled).toBe(true);
+          expect(describedBy(b)).toContain(note.id);
+          expect(b.title).toBe("Set a common price first to box more.");
+        }
+        expect(range().readOnly).toBe(true);
+        expect(describedBy(range())).toContain(note.id);
+        expect(screen.getByRole("button", { name: "Other common price for 1988 Topps Base" })).toBeTruthy();
+        cleanup();
+      }
+    });
+
+    it("a typed raise, the + and a range write nothing and say why", async () => {
+      const { setBoxQuantity, addMany, notify } = setup(undefined);
+      fireEvent.change(fields()[0], { target: { value: "3" } });
+      fireEvent.blur(fields()[0]);
+      await act(async () => {});
+      expect(fields()[0].value).toBe("2");
+      expect(notify).toHaveBeenCalledWith(expect.stringMatching(/didn't change\. Set a common price first to box more\.$/));
+      fireEvent.click(plus()[0]);
+      fireEvent.change(range(), { target: { value: "1-2" } });
+      fireEvent.keyDown(range(), { key: "Enter" });
+      await act(async () => {});
+      expect(setBoxQuantity).not.toHaveBeenCalled();
+      expect(addMany).not.toHaveBeenCalled();
+    });
+
+    it("lowering is still allowed: down to 1, then 0", async () => {
+      const { setBoxQuantity } = setup(undefined);
+      for (const target of ["1", "0"]) {
+        fireEvent.change(fields()[0], { target: { value: target } });
+        fireEvent.blur(fields()[0]);
+        await act(async () => {});
+      }
+      expect(setBoxQuantity.mock.calls.map((c) => c[2])).toEqual([1, 0]);
+    });
+
+    it("a syncing collector missing only the price reads the same plain line, naming no marketplace", () => {
+      setup(HELD);
+      expect(screen.getByText(NO_SYNC_LINE)).toBeTruthy();
+      expect(document.body.textContent).not.toMatch(/marketplace|sells on/i);
+    });
+
+    it("setting the price frees every raise", async () => {
+      const { setBoxQuantity } = setup(undefined, STOCK, 0.25);
+      expect(plus()[0].disabled).toBe(false);
+      fireEvent.change(fields()[0], { target: { value: "3" } });
+      fireEvent.blur(fields()[0]);
+      await act(async () => {});
+      expect(setBoxQuantity.mock.calls.map((c) => c[2])).toEqual([3]);
+    });
+
+    it("while the price is loading: no note, the + inert, a raise and the range held, a lower still writes", async () => {
+      const { setBoxQuantity, addMany, notify } = setup(undefined, STOCK, "loading");
+      expect(screen.queryByText(NO_SYNC_LINE)).toBeNull();
+      expect(screen.queryByText(/Price tag first/)).toBeNull();
+      expect(plus().every((b) => b.disabled)).toBe(true);
+      expect(range().readOnly).toBe(true);
+      fireEvent.change(fields()[0], { target: { value: "3" } });
+      fireEvent.blur(fields()[0]);
+      await act(async () => {});
+      expect(setBoxQuantity).not.toHaveBeenCalled();
+      expect(notify).toHaveBeenCalledWith(expect.stringMatching(/didn't change\. Checking the common price\./));
+      fireEvent.change(fields()[0], { target: { value: "1" } });
+      fireEvent.blur(fields()[0]);
+      await act(async () => {});
+      expect(setBoxQuantity.mock.calls.map((c) => c[2])).toEqual([1]);
+      expect(addMany).not.toHaveBeenCalled();
+    });
+
+    it("the rows show the checklist's common price, once", () => {
+      setup(undefined, STOCK, 0.25);
+      expect(screen.getAllByText("$0.25").length).toBeGreaterThan(0);
+    });
   });
 
   it("passes axe in light and dark, held and open", async () => {

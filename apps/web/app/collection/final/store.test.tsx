@@ -409,10 +409,10 @@ describe("moveCopy: the cards' own price (NEO-479)", () => {
     const [s0, copy] = withCopy(initialCollectionState());
     const withCommon = demoOps.setCommonPrice(s0, "some-variant", 0.25).state;
     const sold = demoOps.moveCopy(withCommon, copy.id, SHOW_BOX_ID, undefined, undefined, 0.4);
-    expect(sold.state.commonPrices).toEqual({ "some-variant": 0.25 });
+    expect(sold.state.commonPrices).toEqual(withCommon.commonPrices);
     const { homeId, quantity, slot, minPrice } = sold.result.from;
     const back = demoOps.moveCopy(sold.state, copy.id, homeId, quantity, slot, minPrice);
-    expect(back.state.commonPrices).toEqual({ "some-variant": 0.25 });
+    expect(back.state.commonPrices).toEqual(withCommon.commonPrices);
   });
 });
 

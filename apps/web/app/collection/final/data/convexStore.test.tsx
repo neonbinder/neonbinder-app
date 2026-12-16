@@ -838,7 +838,8 @@ describe("every write's undo is the inverse write", () => {
       },
     });
     await act(result.undo);
-    expect(writes()[1]).toEqual({ name: "collection:updateCopy", args: { copyId: "copy1", details: previous } });
+    // NEO-844: an undo carries the flag that skips the common-price rule.
+    expect(writes()[1]).toEqual({ name: "collection:updateCopy", args: { copyId: "copy1", details: previous, undo: true } });
   });
 
   it("a removal's undo restores what the server removed", async () => {
@@ -1418,7 +1419,7 @@ describe("writes: moves, trade, wants and containers", () => {
     await act(result.undo);
     expect(writes()[1]).toEqual({
       name: "collection:moveCopy",
-      args: { copyId: "copy1", toHomeId: "home1", quantity: 1, slot: 4 },
+      args: { copyId: "copy1", toHomeId: "home1", quantity: 1, slot: 4, undo: true },
     });
   });
 
@@ -1457,7 +1458,7 @@ describe("writes: moves, trade, wants and containers", () => {
     await act(r.undo);
     expect(writes()[1]).toEqual({
       name: "collection:moveCopy",
-      args: { copyId: "copy1", toHomeId: "home1", quantity: 2, minPriceCents: before },
+      args: { copyId: "copy1", toHomeId: "home1", quantity: 2, minPriceCents: before, undo: true },
     });
   });
 
@@ -1473,7 +1474,7 @@ describe("writes: moves, trade, wants and containers", () => {
     const r = await actions().placeCopy(COPY, null);
     expect(writes()[0]).toEqual({ name: "collection:placeCopy", args: { copyId: "copy1", slot: null } });
     await act(r.undo);
-    expect(writes()[1]).toEqual({ name: "collection:moveCopy", args: { copyId: "copy1", toHomeId: "home1", quantity: 2, slot: 1 } });
+    expect(writes()[1]).toEqual({ name: "collection:moveCopy", args: { copyId: "copy1", toHomeId: "home1", quantity: 2, slot: 1, undo: true } });
   });
 
   it("setTrade's undo sets the flag the server said it had", async () => {
@@ -1803,7 +1804,7 @@ describe("optimistic updates: a copy is never shown in two places", () => {
       await act(r.undo);
       expect(calls.list.at(-1)).toEqual({
         name: "collection:moveCopy",
-        args: { copyId: "copy1", toHomeId: BOX, quantity: 3, minPriceCents: 150 },
+        args: { copyId: "copy1", toHomeId: BOX, quantity: 3, minPriceCents: 150, undo: true },
       });
       expect(rawIn(BOX)[0]).toMatchObject({ _id: "copy1", minPriceCents: 150 });
     });

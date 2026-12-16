@@ -13,6 +13,7 @@ import { describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { priceEveryVariant } from "../lib/testing/common-prices";
 import type { Id } from "./_generated/dataModel";
 import { MAX_PUBLIC_BOX_PAGE, MAX_PUBLIC_PAGE } from "./publicCollection";
 
@@ -27,6 +28,7 @@ const PAGE = { numItems: 20, cursor: null };
 async function setup() {
   const t = convexTest(schema, modules);
   const fx = await seedCollectionCatalog(t);
+  await priceEveryVariant(t, ME.subject); // NEO-844: a box takes a card only with its common price
   const me = t.withIdentity(ME);
   const them = t.withIdentity(THEM);
   await me.mutation(api.publicProfile.upsertPublicProfile, { username: "ace" });

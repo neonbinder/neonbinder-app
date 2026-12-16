@@ -82,8 +82,11 @@
 import type { Locator, Page } from "@playwright/test";
 import type { FlowEnv } from "../../support/env";
 import {
+  type FinishedRun,
   backToBoxes,
   cardsWord,
+  clearChecklistCommonPrice,
+  clearCommonPriceIfSet,
   collectorCascade,
   createBox,
   deleteOpenBox,
@@ -96,11 +99,12 @@ import {
   openAdminSyncStatus,
   putOtherBoxesInPerson,
   quantityField,
+  quantityList,
   queueSettled,
+  setCommonPrice,
   syncRun,
   syncStatusTab,
   walkForCleanup,
-  type FinishedRun,
 } from "../../support/collection";
 import { BSC_PATH, bscFault } from "../../support/bscFake";
 import { removeBscSignIn, saveBscSignIn } from "../../support/credentials";
@@ -269,7 +273,7 @@ async function emptyBox(page: Page, checklist: Locator, box: string, isMobile: b
   const search = checklist.getByRole("searchbox", { name: "Search this checklist" });
   for (const short of [CARD_A, CARD_B]) {
     await search.fill(short.split(" ").slice(1).join(" "));
-    const field = quantityField(checklist.getByRole("list", { name: `Quantities in ${box}` }), short, box);
+    const field = quantityField(quantityList(checklist), short);
     await expect(field).toBeVisible();
     if ((await field.inputValue()) !== "0") {
       await field.fill("0");
@@ -281,16 +285,6 @@ async function emptyBox(page: Page, checklist: Locator, box: string, isMobile: b
     }
   }
   await search.fill("");
-}
-
-/** The common price the spec sets, and clearing it. */
-async function clearCommonPrice(page: Page, checklist: Locator, was: string): Promise<void> {
-  await checklist.getByRole("button", { name: `Change the common price for ${TITLE}`, exact: true }).click();
-  const priceField = checklist.getByRole("textbox", { name: "Common price", exact: true });
-  await expect(priceField).toHaveValue(was);
-  await priceField.fill("");
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("status").filter({ hasText: `Cleared the common price for ${TITLE}` })).toBeVisible();
 }
 
 /**
@@ -520,12 +514,13 @@ test.afterEach(async ({ context, isMobile }, testInfo) => {
       }
     } finally {
       try {
-        // A common price the run set and did not clear: clear it (after the zeroing above, which needs it set).
+        // A common price the run set and did not clear: clear it (after the zeroing above, which
+        // needs it set and empties the box: the app refuses a clear while a box holds a card of the checklist).
         if (failed && written.priced) {
           await clean.goto("/inventory?tab=checklists");
           await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
           const checklist = await drillToChrome(clean);
-          await clearCommonPrice(clean, checklist, PRICE_IN_FIELD);
+          await clearCommonPriceIfSet(clean, checklist, TITLE);
           written.priced = false;
         }
       } finally {
@@ -607,17 +602,12 @@ test(
     // --- 3. The common price, BEFORE syncing starts ---
     // A price set while listing queues the variant's first card as a wake row on
     // Sync status (NEO-415), a third queued card. Listing is off here, so none is.
-    // The listing gate also wants it: a listed box is stocked only with a price on its cards.
+    // NEO-844: no card goes in a box before its checklist has one, so step 5 needs it too.
     await page.goto("/inventory?tab=checklists");
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
     const priceChecklist = await drillToChrome(page);
-    await priceChecklist.getByRole("button", { name: `Set a common price for ${TITLE}`, exact: true }).click();
-    const priceField = priceChecklist.getByRole("textbox", { name: "Common price", exact: true });
-    await expect(priceField).toBeFocused();
-    await priceField.fill(PRICE);
-    await page.keyboard.press("Enter");
-    await expect(said(`Common price for ${TITLE} is ${PRICE_SHOWN}`)).toBeVisible();
     written.priced = true;
+    await setCommonPrice(page, priceChecklist, TITLE, PRICE);
 
     // --- 4. Start syncing, as a real save does: the sign-in goes and comes back with listing on ---
     await page.goto("/profile/credentials");
@@ -640,7 +630,7 @@ test(
     const adding = page.getByRole("combobox", { name: "Adding to" });
     await adding.selectOption({ label: boxName });
     await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
-    const boxList = checklist.getByRole("list", { name: `Quantities in ${boxName}` });
+    const boxList = quantityList(checklist);
     const search = checklist.getByRole("searchbox", { name: "Search this checklist" });
 
     // The numbers NB holds on Chrome's copies of Base are bare (the prefix is a
@@ -651,9 +641,9 @@ test(
     const sync = checklist.getByRole("button", { name: `Sync ${TITLE}`, exact: true });
     await expect(sync).not.toHaveAttribute("aria-disabled", "true");
     await search.fill("Dak Prescott");
-    await expect(quantityField(boxList, CARD_A, boxName)).toBeVisible();
+    await expect(quantityField(boxList, CARD_A)).toBeVisible();
     await search.fill("Patrick Mahomes");
-    await expect(quantityField(boxList, CARD_B, boxName)).toBeVisible();
+    await expect(quantityField(boxList, CARD_B)).toBeVisible();
     for (const short of [CARD_A, CARD_B]) {
       await search.fill(`${PREFIX}${short.split(" ")[0].slice(1)}`);
       await expect(checklist.getByText("No cards match.", { exact: true })).toBeVisible();
@@ -668,16 +658,12 @@ test(
       [CARD_B, "Patrick Mahomes"],
     ]) {
       await search.fill(word);
-      const field = quantityField(boxList, short, boxName);
+      const field = quantityField(boxList, short);
       await expect(field).toHaveValue("0");
       await field.fill("1");
       await page.keyboard.press(leaveKey(isMobile));
-      await expect(
-        boxList
-          .getByRole("listitem")
-          .filter({ has: page.getByRole("textbox", { name: `Quantity of ${short} in ${boxName}`, exact: true }) })
-          .getByText("Saved"),
-      ).toBeVisible();
+      await expect(said(`Boxed 1 more of ${short}. 1 in ${boxName}.`)).toBeVisible();
+      await expect(field).toHaveValue("1");
     }
     await search.fill("");
 
@@ -703,7 +689,7 @@ test(
     await expect(page).toHaveURL(/[?&]tab=checklists/);
     await expect(checklist.getByRole("heading", { level: 3, name: TITLE })).toBeVisible();
     await search.fill("Dak Prescott");
-    await expect(quantityField(boxList, CARD_A, boxName)).toHaveValue("1");
+    await expect(quantityField(boxList, CARD_A)).toHaveValue("1");
     await search.fill("");
 
     // --- 7. Sync: BSC takes both, nothing is held back -------------------------------
@@ -776,7 +762,7 @@ test(
     await drillToChrome(page);
     await adding.selectOption({ label: boxName });
     await search.fill("Dak Prescott");
-    await expect(quantityField(boxList, CARD_A, boxName)).toHaveValue("1");
+    await expect(quantityField(boxList, CARD_A)).toHaveValue("1");
     await search.fill("");
 
     // --- 8. Take both back to 0 and Sync: BSC loses them (the rows are NB's zero again) ---
@@ -816,9 +802,10 @@ test(
     });
 
     // --- Tidy up through the product: the common price, then the box ----------------
+    // (Step 8 emptied the box: the price cannot be cleared while a box holds a card of the checklist.)
     await page.goBack();
     await expect(page).toHaveURL(/[?&]tab=checklists/);
-    await clearCommonPrice(page, checklist, PRICE_IN_FIELD);
+    await clearChecklistCommonPrice(page, checklist, TITLE, PRICE_IN_FIELD);
     written.priced = false;
     await tabs.getByRole("link", { name: "My Boxes", exact: true }).click();
     await expect(boxSpine(0)).toBeVisible();

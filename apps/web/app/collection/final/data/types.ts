@@ -1145,16 +1145,19 @@ export interface StickerCaptionView {
 }
 
 /**
- * NEO-370 — the listing gate as a screen reads it (`convex/listingGate.ts`
- * `forHome`): whether the collector is set up for syncing at all, whether
- * adds into the home need a price and a condition first (it lists on
- * marketplaces and they sync), and their common price for the variant, in
- * cents, when it does. What the copy will carry is combined with it through
+ * NEO-370 / NEO-844 — the listing gate as a screen reads it
+ * (`convex/listingGate.ts` `forHome`): whether the collector is set up for
+ * syncing at all, whether adds into the home need a condition first (it lists
+ * on marketplaces and they sync: `applies`), whether adds into it need their
+ * common price for the card's variant (`commonPriceRequired`: the home is one
+ * of their boxes, syncing or not), and that common price in cents (null when
+ * none is set). What the copy will carry is combined with it through
  * `convex/lib/listingReadiness.ts`, the rule the server enforces.
  */
 export interface ListingGateView {
   syncing: boolean;
   applies: boolean;
+  commonPriceRequired: boolean;
   commonPriceCents: number | null;
   /** NEO-452: the picked set holds a card to match against; true with no set picked. */
   variantHasCards: boolean;

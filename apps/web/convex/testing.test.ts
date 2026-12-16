@@ -15,6 +15,7 @@ import { insertTestCard } from "../lib/testing/card-row";
 import { cancelScheduled, drainScheduled } from "../lib/testing/drain-scheduled";
 import { VISIT_GAP_MS } from "./dashboard";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { priceEveryVariant } from "../lib/testing/common-prices";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -2150,6 +2151,7 @@ describe("dashboard seeds: a test sale and test sync records (NEO-464)", () => {
   async function withBoxedCard() {
     const t = convexTest(schema, modules);
     const fx = await seedCollectionCatalog(t);
+    await priceEveryVariant(t, USER_A); // NEO-844: a box takes a card only with its common price
     const me = t.withIdentity({ subject: USER_A });
     const box = await t.run((ctx) =>
       ctx.db.insert("collectionContainers", { ownerId: USER_A, kind: "box", name: "Show box", lastUpdated: 0 }),

@@ -49,6 +49,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { requireAdmin, requireSignedIn } from "./auth";
+import { ListingGate } from "./listingGate";
 import {
   COLLECTION_ERRORS,
   MAX_LINES_PER_CARD,
@@ -897,6 +898,34 @@ export const withdraw = mutation({
 });
 
 /**
+ * NEO-844: filing a private card as a catalog card re-points its copies onto
+ * a card with a variant, so any line sitting in one of the collector's boxes
+ * becomes a boxed catalog copy. That is an add into a box, and needs the
+ * owner's common price for the target's variant as every add does (price only:
+ * the line's condition was never held here). A line in a binder is not held.
+ * Only the collector's own `fileAs` asks: `approveCard` and `approveSet` move
+ * the same copies on the crew's decision and must not wait on a collector's
+ * missing price. Bounded by `linesOf` (at most `MAX_LINES_PER_CARD` + 1 lines,
+ * one read per distinct home).
+ */
+async function requireCommonPriceForBoxedLines(
+  ctx: MutationCtx,
+  ownerId: string,
+  privateCardId: Id<"privateCards">,
+  variantId: Id<"selectorOptions">,
+): Promise<void> {
+  const gate = new ListingGate(ctx, ownerId);
+  const seen = new Set<Id<"collectionContainers">>();
+  for (const line of await linesOf(ctx, ownerId, privateCardId)) {
+    if (line.quantity <= 0 || seen.has(line.homeId)) continue;
+    seen.add(line.homeId);
+    const home = await ctx.db.get(line.homeId);
+    if (home?.kind !== "box") continue;
+    await gate.require(home, { variantId, graded: false, condition: undefined }, { priceOnly: true });
+  }
+}
+
+/**
  * After a set request is added: file one of the caller's private cards from
  * it as an NB card in that set ("this is the one"). Moves every copy onto
  * the NB card and deletes the private card; the private set goes with its
@@ -921,6 +950,7 @@ export const fileAs = mutation({
     if (!target || targetSet !== addedSetId) {
       refuse(COLLECTION_ERRORS.invalid, "Pick a card from that set.");
     }
+    await requireCommonPriceForBoxedLines(ctx, ownerId, card._id, target.selectorOptionId);
     const moved = await moveOntoCatalogCard(ctx, ownerId, card._id, args.cardId);
     const privateSetId = card.privateSetId;
     await discardPrivateCard(ctx, card);

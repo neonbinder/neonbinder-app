@@ -5,13 +5,16 @@ import {
   isPlainLine,
   linesInBox,
   MAX_BOX_QUANTITY,
-  otherLines,
+  gradedCopies,
+  noteTexts,
   parseQuantity,
+  priceRange,
   QUANTITY_FIELD_DIGITS,
   QUANTITY_RANGE_MESSAGE,
   quantityInRange,
   rangeWords,
-  plainQuantity,
+  rawRecords,
+  rawTotal,
   readStoredTargetBox,
   resolveTargetBox,
   targetBoxStorageKey,
@@ -89,28 +92,50 @@ describe("a plain line (D9)", () => {
   });
 });
 
-describe("the quantity (D9)", () => {
-  it("sums the plain copies of the card in the box, whatever lines they are on", () => {
-    const lines = [copy({ id: "a", quantity: 2 }), copy({ id: "b", quantity: 3, slot: 1 }), copy({ id: "c", quantity: 5, notes: "x" })];
-    expect(plainQuantity(lines)).toBe(5);
+describe("the raw records (NEO-844)", () => {
+  const slab = { grader: "PSA" as const, grade: "9" };
+
+  it("is no record for a card with no copies, or only graded ones", () => {
+    expect(rawRecords([])).toEqual([]);
+    expect(rawRecords(undefined)).toEqual([]);
+    expect(rawRecords([copy({ graded: slab, quantity: 2 })])).toEqual([]);
+    expect(rawTotal([])).toBe(0);
   });
 
-  it("is 0 with no lines, or only lines that are not plain", () => {
-    expect(plainQuantity([])).toBe(0);
-    expect(plainQuantity([copy({ graded: { grader: "PSA", grade: "9" } })])).toBe(0);
+  it("takes all of one box's plain lines together, whatever their dates, rows or photos", () => {
+    const records = rawRecords([
+      copy({ id: "a", quantity: 2, acquiredAt: "2026-10-01" }),
+      copy({ id: "b", quantity: 3, acquiredAt: "2026-11-05", slot: 4 }),
+      copy({ id: "c", quantity: 1, hasPhotos: true }),
+    ]);
+    expect(records).toEqual([{ kind: "plain", boxId: "box1", boxName: "a box", quantity: 6 }]);
+    expect(rawTotal(records)).toBe(6);
   });
 
-  it("NEO-431: counts a line with photos like any other plain line, and names nothing beside it", () => {
-    const lines = [copy({ id: "photo", hasPhotos: true }), copy({ id: "plain", quantity: 2 })];
-    expect(plainQuantity(lines)).toBe(3);
-    expect(plainQuantity([copy({ hasPhotos: true })])).toBe(1);
-    expect(otherLines(lines)).toBeNull();
+  it("makes each box's plain lines their own record, with the box's name", () => {
+    const records = rawRecords([
+      copy({ id: "a", quantity: 2, homeName: "Show box" }),
+      copy({ id: "b", quantity: 3, homeId: "box2", homeName: "Dime box" }),
+    ]);
+    expect(records.map((r) => [r.kind, r.boxId, r.boxName, r.quantity])).toEqual([
+      ["plain", "box1", "Show box", 2],
+      ["plain", "box2", "Dime box", 3],
+    ]);
+    expect(rawTotal(records)).toBe(5);
   });
 
-  it("NEO-431: a line with photos and another detail stays out of the count", () => {
-    const lines = [copy({ id: "noted", hasPhotos: true, notes: "ding" }), copy({ id: "slab", hasPhotos: true, graded: { grader: "PSA", grade: "9" } })];
-    expect(plainQuantity(lines)).toBe(0);
-    expect(otherLines(lines)).toEqual({ count: 2, text: "also here: Raw with notes, PSA 9" });
+  it("makes each raw line that is not plain a record of its own, and leaves graded and emptied lines out", () => {
+    const noted = copy({ id: "n", notes: "ding", quantity: 2 });
+    const trade = copy({ id: "t", upForTrade: true });
+    const records = rawRecords([copy({ id: "p", quantity: 4 }), noted, trade, copy({ id: "g", graded: slab }), copy({ id: "e", quantity: 0 })]);
+    expect(records.map((r) => (r.kind === "line" ? r.copy.id : "plain"))).toEqual(["plain", "n", "t"]);
+    expect(rawTotal(records)).toBe(7);
+  });
+
+  it("reads the collector's default condition", () => {
+    const lines = [copy({ condition: "Good", quantity: 2 }), copy({ id: "b", condition: "Excellent" })];
+    expect(rawRecords(lines, "Good").map((r) => r.kind)).toEqual(["plain", "line"]);
+    expect(rawRecords(lines, "Excellent").map((r) => r.kind)).toEqual(["line", "plain"]);
   });
 
   it("linesInBox keeps this box's live lines only, and nothing while either is unknown", () => {
@@ -122,39 +147,52 @@ describe("the quantity (D9)", () => {
   });
 });
 
-describe("the other lines, read-only after the field", () => {
-  it("is null when every copy there is plain", () => {
-    expect(otherLines([copy(), copy({ id: "b", quantity: 4 })])).toBeNull();
-    expect(otherLines([])).toBeNull();
+describe("graded copies and notes (NEO-844)", () => {
+  const slab = (grade: string, over: Partial<Copy> = {}) => copy({ graded: { grader: "PSA", grade }, ...over });
+
+  it("is one entry per graded copy: a line of two is two entries on the same line", () => {
+    const entries = gradedCopies([slab("9", { id: "a", quantity: 2 }), slab("10", { id: "b" }), copy({ id: "raw" })]);
+    expect(entries.map((g) => [g.copy.id, g.grade])).toEqual([
+      ["a", "PSA 9"],
+      ["a", "PSA 9"],
+      ["b", "PSA 10"],
+    ]);
   });
 
-  it("counts the copies and names each other line, short", () => {
-    const lines = [
-      copy({ id: "a", graded: { grader: "PSA", grade: "9" } }),
-      copy({ id: "b", condition: "Mint", quantity: 2 }),
-      copy({ id: "plain", quantity: 7 }),
-    ];
-    expect(otherLines(lines)).toEqual({ count: 3, text: "also here: PSA 9, Raw Mint ×2" });
+  it("says a grade without one as '?', and skips emptied lines", () => {
+    expect(gradedCopies([copy({ graded: { grader: "BGS", grade: "" } }), slab("9", { quantity: 0 })]).map((g) => g.grade)).toEqual(["BGS ?"]);
+    expect(gradedCopies(undefined)).toEqual([]);
   });
 
-  it("says a serial, a trade flag and bare notes", () => {
-    expect(otherLines([copy({ serialNumber: "23/50" })])!.text).toBe("also here: Raw 23/50");
-    expect(otherLines([copy({ upForTrade: true })])!.text).toBe("also here: Raw for trade");
-    expect(otherLines([copy({ notes: "ding" })])!.text).toBe("also here: Raw with notes");
-    expect(otherLines([copy({ graded: { grader: "BGS", grade: "" } })])!.text).toBe("also here: BGS ?");
+  it("noteTexts lists the in-stock copies' notes", () => {
+    expect(noteTexts([copy({ notes: "ding" }), copy({ id: "b", notes: "  " }), copy({ id: "c", notes: "mine", quantity: 0 }), copy({ id: "d", notes: "tilt", graded: { grader: "PSA", grade: "9" } })])).toEqual(["ding", "tilt"]);
+    expect(noteTexts(undefined)).toEqual([]);
+  });
+});
+
+describe("the price (NEO-844)", () => {
+  it("is each raw copy's own minimum, else the common price: one price reads once", () => {
+    expect(priceRange([copy()], 0.18)).toEqual({ text: "$0.18", spoken: "Price $0.18" });
+    expect(priceRange([copy({ minPrice: 0.18 }), copy({ id: "b" })], 0.18)?.text).toBe("$0.18");
   });
 
-  it("NEO-431: never names a photo: the detail that sets the line apart is what it says", () => {
-    expect(otherLines([copy({ hasPhotos: true, notes: "ding", quantity: 2 })])!.text).toBe("also here: Raw with notes ×2");
-    expect(otherLines([copy({ hasPhotos: true, costBasis: 1 })])!.text).toBe("also here: Raw with notes");
-    expect(otherLines([copy({ hasPhotos: true, serialNumber: "23/50" })])!.text).toBe("also here: Raw 23/50");
-    expect(otherLines([copy({ hasPhotos: true, upForTrade: true })])!.text).toBe("also here: Raw for trade");
+  it("is lowest to highest when they differ, whole dollars without cents", () => {
+    expect(priceRange([copy({ id: "a" }), copy({ id: "b", minPrice: 5 })], 0.18)).toEqual({ text: "$0.18-$5", spoken: "Price $0.18 to $5" });
+    expect(priceRange([copy({ minPrice: 2.5 }), copy({ id: "b", minPrice: 12 }), copy({ id: "c", minPrice: 7.25 })], null)?.text).toBe("$2.50-$12");
   });
 
-  it("NEO-380: leaves the default condition unsaid and names any other", () => {
-    expect(otherLines([copy({ condition: "Excellent", notes: "ding" })])!.text).toBe("also here: Raw with notes");
-    expect(otherLines([copy({ condition: "Excellent" })], "Good")).toEqual({ count: 1, text: "also here: Raw Excellent" });
-    expect(plainQuantity([copy({ condition: "Good", quantity: 2 }), copy({ quantity: 1 })], "Good")).toBe(3);
+  it("never reads a graded copy, and says nothing with no raw price known or nothing in stock", () => {
+    expect(priceRange([copy({ graded: { grader: "PSA", grade: "9" }, minPrice: 90 }), copy({ id: "b" })], 0.18)?.text).toBe("$0.18");
+    expect(priceRange([copy({ graded: { grader: "PSA", grade: "9" }, minPrice: 90 })], 0.18)).toBeNull();
+    expect(priceRange([copy()], null)).toBeNull();
+    expect(priceRange([copy()], undefined)).toBeNull();
+    expect(priceRange([copy({ quantity: 0 })], 0.18)).toBeNull();
+    expect(priceRange([], 0.18)).toBeNull();
+    expect(priceRange(undefined, 0.18)).toBeNull();
+  });
+
+  it("a copy up for trade still counts: a copy is for sale exactly when its home is a box", () => {
+    expect(priceRange([copy({ upForTrade: true })], 0.18)?.text).toBe("$0.18");
   });
 });
 

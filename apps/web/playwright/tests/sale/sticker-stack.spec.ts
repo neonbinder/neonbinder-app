@@ -41,7 +41,7 @@ import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtu
 import { fillPublicProfile } from "../../support/profile";
 import { escapeRe } from "../../support/cards";
 import { expectDashboardLoaded } from "../../support/dashboard";
-import { cardsWord, createBox, backToBoxes, deleteOpenBox, drillToCollectorBase, inventoryTabs, nameOf, quantityField } from "../../support/collection";
+import { cardsWord, clearCommonPriceIfSet, createBox, backToBoxes, deleteOpenBox, drillToCollectorBase, inventoryTabs, nameOf, quantityField, quantityList, setCommonPrice } from "../../support/collection";
 import { stubPrintDialog } from "../../support/print-capture";
 import { buyerContext, buyerStack, printPriceStickers, receiptOrderCode, rowPrice, scanSticker } from "../../support/price-stickers";
 
@@ -81,13 +81,13 @@ test(
     const adding = page.getByRole("combobox", { name: "Adding to" });
     await adding.selectOption({ label: boxName });
     const checklist = await drillToCollectorBase(page);
-    const inBox = checklist.getByRole("list", { name: `Quantities in ${boxName}` });
+    const inBox = quantityList(checklist);
     await expect(inBox.getByRole("textbox").nth(1)).toBeVisible();
     const cardOf = async (n: number) => {
       const name = await nameOf(inBox.getByRole("textbox").nth(n));
-      const short = new RegExp(`^Quantity of (.+) in ${escapeRe(boxName)}$`).exec(name)?.[1] ?? "";
+      const short = /^Quantity of (.+)$/.exec(name)?.[1] ?? "";
       const m = /^#(\S+) (.+?)(?:, .+ variation)?$/.exec(short);
-      expect(m, `a quantity field named "Quantity of #N First Last[, <variation> variation] in <box>" (read: ${name})`).not.toBeNull();
+      expect(m, `a quantity field named "Quantity of #N First Last[, <variation> variation]" (read: ${name})`).not.toBeNull();
       // `player` is the players alone: the buyer's row and the drawer's name put the variation elsewhere.
       return { short, number: m![1], player: m![2] };
     };
@@ -95,14 +95,12 @@ test(
     const b = await cardOf(1);
     expect(a.short, "two different cards").not.toBe(b.short);
 
-    await checklist.getByRole("button", { name: `Set a common price for ${TITLE}`, exact: true }).click();
+    // NEO-844: no card goes in a box until its checklist has a common price.
+    await setCommonPrice(page, checklist, TITLE, "4.60");
     const priceField = checklist.getByRole("textbox", { name: "Common price", exact: true });
-    await priceField.fill("4.60");
-    await page.keyboard.press("Enter");
-    await expect(said(`Common price for ${TITLE} is $4.60`)).toBeVisible();
 
-    const fieldA = quantityField(inBox, a.short, boxName);
-    const fieldB = quantityField(inBox, b.short, boxName);
+    const fieldA = quantityField(inBox, a.short);
+    const fieldB = quantityField(inBox, b.short);
     await fieldA.fill("2");
     await page.keyboard.press(advance);
     await expect(fieldB).toBeFocused();
@@ -366,7 +364,7 @@ test(
     await inventoryTabs(page).getByRole("link", { name: "Checklists", exact: true }).click();
     await page.getByRole("combobox", { name: "Adding to" }).selectOption({ label: boxName });
     const pulling = await drillToCollectorBase(page);
-    const pullA = quantityField(pulling.getByRole("list", { name: `Quantities in ${boxName}` }), a.short, boxName);
+    const pullA = quantityField(quantityList(pulling), a.short);
     await expect(pullA).toHaveValue("2");
     await pullA.fill("1");
     await page.keyboard.press(advance);
@@ -447,12 +445,7 @@ test(
     await expect(boxSpine(0)).toHaveCount(0);
     await inventoryTabs(page).getByRole("link", { name: "Checklists", exact: true }).click();
     const again = await drillToCollectorBase(page);
-    await again.getByRole("button", { name: `Change the common price for ${TITLE}`, exact: true }).click();
-    const field = again.getByRole("textbox", { name: "Common price", exact: true });
-    await expect(field).toHaveValue("2.99");
-    await field.fill("");
-    await page.keyboard.press("Enter");
-    await expect(said(`Cleared the common price for ${TITLE}`)).toBeVisible();
+    await clearCommonPriceIfSet(page, again, TITLE);
   },
 );
 

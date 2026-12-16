@@ -188,15 +188,10 @@ describe("a checklist's stickers", () => {
   const copies = [held("a", "k1", "box1", 2), held("b", "k1", "box2", 1), held("c", "k2", "box2", 1), held("d", "k1", "binder1", 5, "binder"), held("e", "k9", "box1", 1)];
 
   it("takes every box's copies of the cards shown, never a binder's", () => {
-    expect(checklistStickerCopies(shown, copies, null)).toEqual([
+    expect(checklistStickerCopies(shown, copies)).toEqual([
       { copyId: "a", quantity: 2, caption: "#38 Griffey" },
       { copyId: "b", quantity: 1, caption: "#38 Griffey" },
       { copyId: "c", quantity: 1, caption: "#12" },
     ]);
-  });
-
-  it("counts only the shown box's copies when the checklist is on In <box>", () => {
-    expect(checklistStickerCopies(shown, copies, { boxId: "box1" }).map((c) => c.copyId)).toEqual(["a"]);
-    expect(checklistStickerCopies(shown, copies, { boxId: "box2" }).map((c) => c.copyId)).toEqual(["b", "c"]);
   });
 });

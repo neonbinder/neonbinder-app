@@ -52,8 +52,7 @@ export interface StickerCopy {
 /**
  * Q2 — how many stickers one line prints: one per copy held, so every card on
  * the table gets its own (D2: "each scan adds one, up to the quantity held").
- * The one place the count is decided; a host that shows only one box's copies
- * hands over only those copies.
+ * The one place the count is decided.
  */
 export function stickersFor(copy: Pick<StickerCopy, "quantity">): number {
   return Math.max(1, Math.floor(copy.quantity));
@@ -67,18 +66,16 @@ export function stickerCaption(cardNumber: string, playerName: string | undefine
 
 /**
  * The stickers a checklist asks for: a copy of each card shown, box copies only
- * (never a binder's). `onlyBox` is the checklist filtered to "In <box>": then
- * only that box's copies count (Q2), else every box's.
+ * (never a binder's), in every box.
  */
 export function checklistStickerCopies(
   shown: readonly Pick<Card, "id" | "cardNumber" | "players">[],
   copies: readonly Pick<Copy, "id" | "cardId" | "quantity" | "homeId" | "homeKind">[],
-  onlyBox: { boxId: string | undefined } | null,
 ): StickerCopy[] {
   const cards = new Map(shown.map((c) => [c.id, c]));
   return copies.flatMap((copy) => {
     const card = cards.get(copy.cardId);
-    if (!card || copy.homeKind !== "box" || (onlyBox !== null && copy.homeId !== onlyBox.boxId)) return [];
+    if (!card || copy.homeKind !== "box") return [];
     return [{ copyId: copy.id, quantity: copy.quantity, caption: stickerCaption(card.cardNumber, card.players[0]?.name) }];
   });
 }

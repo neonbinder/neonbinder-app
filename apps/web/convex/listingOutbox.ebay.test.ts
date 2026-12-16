@@ -23,6 +23,7 @@ import {
   sellerAccountHolder,
 } from "./listingOutbox";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { addedWithPrice } from "../lib/testing/common-prices";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 
 const modules = (import.meta as unknown as {
@@ -163,7 +164,10 @@ describe("photo changes queue the card", () => {
   // (`copyPhotos.test.ts`).
   async function copyOf(s: S) {
     const { containerId: homeId } = await s.me.mutation(api.collectionContainers.create, { kind: "box", name: "Show box" });
-    const { copyId } = await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gooden1, details: { quantity: 1, homeId } });
+    // NEO-844: the add needs the common price; it is taken back so the test reads the outbox as before.
+    const { copyId } = await addedWithPrice(s.t, ME.subject, [s.fx.gooden1], () =>
+      s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gooden1, details: { quantity: 1, homeId } }),
+    );
     return copyId;
   }
   const attach = async (s: S, copyId: Id<"collectionCopies">, side: "front" | "back" = "front") => {

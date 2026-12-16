@@ -32,7 +32,7 @@ function setup(opts: {
   const listing = stubListing({
     useSettings: () => (opts.settings === null ? undefined : { bsc: opts.settings ?? LISTING, ebay: NOT_CONNECTED, myslabs: NOT_CONNECTED }),
     syncVariant,
-    useGate: () => ({ syncing: opts.syncing ?? true, applies: false, commonPriceCents: null }),
+    useGate: () => ({ syncing: opts.syncing ?? true, applies: false, commonPriceRequired: true, commonPriceCents: null, variantHasCards: true }),
   });
   const value = {
     kind: "convex",

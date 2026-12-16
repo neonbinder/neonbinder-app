@@ -13,12 +13,22 @@
 // owned-binder-card-found-beyond-the-catalog-page).
 //
 // R7/R7a: writes only the signed-in user's own `collectionCopies` (one copy in
-// Unsorted; the bootstrap reset clears the account), never the set, its cards,
-// players or teams. Self-cleaning: the count is typed back to 0.
+// Unsorted; the bootstrap reset clears the account) and, when the account has none,
+// the checklist's common price (NEO-844: a card goes in a box only with one; left
+// set), never the set, its cards, players or teams. Self-cleaning: the count is typed
+// back to 0.
 //
 // A phone has no Tab key: the quantity field's Next key is Enter (GUIDE "Desktop
 // and mobile"), and the list's filter box folds behind "Filters" (`openListFilters`).
-import { inventoryTabs, openListFilters, quantityField } from "../../support/collection";
+import {
+  baseChecklistTitle,
+  ensureCommonPrice,
+  inventoryTabs,
+  openListFilters,
+  quantityField,
+  quantityList,
+  TOPPS_CHROME_2024,
+} from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { escapeRe } from "../../support/set-builder";
 import { cardPastTheCatalogPage, WORD } from "./owned-card-past-the-catalog-page-fixture";
@@ -34,10 +44,12 @@ test(
     await signIn("/inventory?tab=checklists");
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
     const tabs = inventoryTabs(page);
-    const { short, number, player, unsortedList } = await cardPastTheCatalogPage(page);
+    const { short, number, player, checklist, quantities } = await cardPastTheCatalogPage(page);
 
     // --- Box one copy into Unsorted -----------------------------------------------------------
-    const field = quantityField(unsortedList, short, "Unsorted");
+    const title = baseChecklistTitle(TOPPS_CHROME_2024);
+    await ensureCommonPrice(page, checklist, title);
+    const field = quantityField(quantities, short);
     await expect(field).toHaveValue("0");
     await field.fill("1");
     await page.keyboard.press(advance);
@@ -97,11 +109,7 @@ test(
 
     // --- Tidy up: the count back to 0 ----------------------------------------------------------
     await page.goto(checklistUrl);
-    const again = quantityField(
-      page.getByRole("region", { name: "2024 Topps Chrome Base" }).getByRole("list", { name: "Quantities in Unsorted" }),
-      short,
-      "Unsorted",
-    );
+    const again = quantityField(quantityList(page.getByRole("region", { name: title })), short);
     await expect(again).toHaveValue("1");
     await again.fill("0");
     await page.keyboard.press(advance);

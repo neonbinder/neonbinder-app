@@ -74,7 +74,7 @@
 //   6. They tidy up (the copy and its photo out through the card drawer's Remove,
 //      the common price cleared, the box deleted) and Disconnect eBay, which takes
 //      down anything NeonBinder put up on eBay and leaves the account not
-//      connected. The afterEach does the same on a failure.
+//      connected. On a failure the afterEach disconnects eBay the same way.
 //
 // What would turn this red: the drain cutting the title to 80 and listing it
 // ("Synced, 1 listed" at step 3, no error); a hold that names another reason
@@ -122,6 +122,8 @@ import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
 import { editCardButton } from "../../support/cards";
 import {
+  type CollectorSet,
+  type FinishedRun,
   backToBoxes,
   cardsWord,
   checklistTitle,
@@ -131,20 +133,20 @@ import {
   deleteOpenBox,
   drillToCollectorChecklist,
   expectNothingSent,
-  followRunToEnd,
   finishedRun,
+  followRunToEnd,
   followRunToRest,
   inventoryTabs,
   nameOf,
   openAdminSyncStatus,
   putOtherBoxesInPerson,
   quantityField,
+  quantityList,
   queueSettled,
+  setCommonPrice,
   syncRun,
   syncStatusTab,
   walkForCleanup,
-  type CollectorSet,
-  type FinishedRun,
 } from "../../support/collection";
 import { connectEbayAndFinishSetup, EBAY_TEST_MODE_LINE, expectEbayHookedUp, removeEbayConnection, saveEbayConnection } from "../../support/credentials";
 import type { EbayFake } from "../../support/ebayFake";
@@ -184,7 +186,7 @@ const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "
 const PHOTO = "03-bowe-front.jpg";
 
 /** What the failing run needs undone, filled as the flow goes. */
-const written: { connected?: boolean; disconnected?: boolean; priced?: boolean; target?: CollectorSet; title?: string; setLabel?: string } = {};
+const written: { connected?: boolean; disconnected?: boolean; setLabel?: string } = {};
 
 /** The key that leaves a quantity field: Tab on a desktop, Enter on a phone. */
 const leaveKey = (isMobile: boolean) => (isMobile ? "Enter" : "Tab");
@@ -214,36 +216,26 @@ interface Args {
   ebayFake: EbayFake;
 }
 
-// Pass or fail, the account ends with eBay NOT connected. On a failure the
-  // common price the run set is cleared first, and the disconnect takes down
-  // anything already up on eBay (the same product action the steps end with).
-  // Idempotent: it does only what the run got far enough to need.
-  export function installOver80Cleanup(): void {
-    test.afterEach(async ({ context }, testInfo) => {
-    const failed = testInfo.status !== testInfo.expectedStatus;
+// Pass or fail, the account ends with eBay NOT connected: on a failure the
+// disconnect takes down anything already up on eBay (the same product action the
+// steps end with). The box and the common price are left as they stood: the set is
+// this attempt's own, so nothing reads them again (in CI the failure reset clears
+// the account's rows too). Idempotent: it does only what the run got far enough to need.
+export function installOver80Cleanup(): void {
+  test.afterEach(async ({ context }) => {
     const clean = await context.newPage();
     try {
-      try {
-        if (failed && written.priced && written.target && written.title) {
-          await clean.goto("/inventory?tab=checklists");
-          await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
-          const checklist = await drillToCollectorChecklist(clean, written.target);
-          await clearChecklistCommonPrice(clean, checklist, written.title, COMMON_PRICE);
-          written.priced = false;
+      if (written.connected && !written.disconnected) {
+        // Disconnect waits out a run under way, longer than its button's budget, so
+        // the run ends first. A walk that gives up still disconnects: if the run
+        // really won't end, Disconnect refuses, and that red is the honest one.
+        await clean.goto("/inventory?tab=sync");
+        await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+        if (written.setLabel) {
+          const setLabel = written.setLabel;
+          await walkForCleanup(() => followRunToEnd(clean, syncRun(clean, setLabel, EBAY)));
         }
-      } finally {
-        if (written.connected && !written.disconnected) {
-          // Disconnect waits out a run under way, longer than its button's budget, so
-          // the run ends first. A walk that gives up still disconnects: if the run
-          // really won't end, Disconnect refuses, and that red is the honest one.
-          await clean.goto("/inventory?tab=sync");
-          await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
-          if (written.setLabel) {
-            const setLabel = written.setLabel;
-            await walkForCleanup(() => followRunToEnd(clean, syncRun(clean, setLabel, EBAY)));
-          }
-          await removeEbayConnection(clean, { gate: LAUNCH_GATE });
-        }
+        await removeEbayConnection(clean, { gate: LAUNCH_GATE });
       }
     } finally {
       await clean.close();
@@ -256,9 +248,6 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
     // The hook's record of how far this run got starts empty.
     written.connected = false;
     written.disconnected = false;
-    written.priced = false;
-    written.target = undefined;
-    written.title = undefined;
     written.setLabel = undefined;
 
     const set = `ebt${env.ATTEMPT_TOKEN}`.padEnd(SET_LEN, "x");
@@ -275,8 +264,6 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
     const TITLE = checklistTitle(target);
     // An insert reads as part of the set's name on Sync status and in the card drawer.
     const SET_LABEL = TITLE;
-    written.target = target;
-    written.title = TITLE;
     written.setLabel = SET_LABEL;
 
     // The stored title (what the generator leaves after every cut) and the one the operator types.
@@ -407,30 +394,24 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
     const sync = checklist.getByRole("button", { name: `Sync ${TITLE}`, exact: true });
     await adding.selectOption({ label: boxName });
     await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
-    const boxList = checklist.getByRole("list", { name: `Quantities in ${boxName}` });
+    const boxList = quantityList(checklist);
     await expect(boxList.getByRole("textbox").first()).toBeVisible();
     // Connected and set up: Sync is usable.
     await expect(sync).toBeVisible();
     await expect(sync).not.toHaveAttribute("aria-disabled", "true");
 
-    // The card's short name, as the quantity field names it ("Quantity of <card> in <box>").
+    // The card's short name, as the quantity field names it ("Quantity of <card>").
     const fieldName = await nameOf(boxList.getByRole("textbox").first());
-    const named = new RegExp(`^Quantity of (.+) in ${escapeRe(boxName)}$`).exec(fieldName);
-    expect(named, `a quantity field named "Quantity of <card> in ${boxName}" (read: ${fieldName})`).not.toBeNull();
+    const named = /^Quantity of (.+)$/.exec(fieldName);
+    expect(named, `a quantity field named "Quantity of <card>" (read: ${fieldName})`).not.toBeNull();
     const short = named![1];
     expect(short, "the checklist's one card is the fixture's").toContain(NUM);
     const number = short.split(" ")[0];
 
-    // A common price: a listed box is held until its cards have one.
-    await checklist.getByRole("button", { name: `Set a common price for ${TITLE}`, exact: true }).click();
-    const priceField = checklist.getByRole("textbox", { name: "Common price", exact: true });
-    await expect(priceField).toBeFocused();
-    written.priced = true;
-    await priceField.fill(COMMON_PRICE);
-    await page.keyboard.press("Enter");
-    await expect(said(`Common price for ${TITLE} is $${COMMON_PRICE}`)).toBeVisible();
+    // A common price: nothing goes in a box until its checklist has one (NEO-844).
+    await setCommonPrice(page, checklist, TITLE, COMMON_PRICE);
 
-    const field = quantityField(boxList, short, boxName);
+    const field = quantityField(boxList, short);
     await expect(field).toHaveValue("0");
     await field.fill("1");
     await page.keyboard.press(leaveKey(isMobile));
@@ -628,10 +609,9 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
       await confirmRemoved(cardDrawer, `Removed ${short}, Raw, `);
       await cardDrawer.getByRole("button", { name: "Close card detail" }).click();
       await expect(cardDrawer).toBeHidden();
-      await expect(quantityField(tidyChecklist.getByRole("list", { name: `Quantities in ${boxName}` }), short, boxName)).toHaveValue("0");
+      await expect(quantityField(quantityList(tidyChecklist), short)).toHaveValue("0");
     }
     await clearChecklistCommonPrice(page, tidyChecklist, TITLE, COMMON_PRICE);
-    written.priced = false;
 
     await tabs.getByRole("link", { name: "My Boxes", exact: true }).click();
     await expect(boxSpine(0)).toBeVisible();

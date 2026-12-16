@@ -51,7 +51,7 @@ export interface RowActions {
    * is what the drawer's ↑ ↓ step through.
    */
   /** `edit`: a row click on an owned line, which opens that line's Edit form when it is the card's one line. */
-  open: (card: Card, copyId?: CopyId, list?: Card[], edit?: boolean) => void;
+  open: (card: Card, copyId?: CopyId, list?: Card[], edit?: boolean | "copy") => void;
 }
 
 const SLOT_HAVE = "w-[4.5rem]";

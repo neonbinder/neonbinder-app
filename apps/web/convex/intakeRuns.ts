@@ -25,9 +25,10 @@
  * drain runs (`kickListingIfRunSettled`). A run whose stream the idle sweep
  * closed, or that was left without Done, waits for the 15-minute cron.
  *
- * NEO-370: a collector set up for syncing starts a run into a listed box
- * with a price and a condition, and every save from it carries them
- * (`listingGate.ts`); the run's price is the saved copy's own floor.
+ * NEO-844: a run into a box starts with the picked set's common price, and
+ * every save from it needs it (`listingGate.ts`); NEO-370: a collector set up
+ * for syncing also needs a condition for a listed box. The run's price is the
+ * saved copy's own floor, never a stand-in for the common price.
  *
  * NEO-427: a save puts the pair's scans on the saved line, server side and
  * after the save commits (`intakePhotos.attachIntakePhotos`), on a line of its
@@ -79,11 +80,9 @@ import {
 import { photoUrlsOf } from "./copyPhotos";
 import { intakePhotoPool } from "./intakePhotoPool";
 import { kickOwnerDrains, listsOnMarketplaces } from "./listingOutbox";
-import { commonPriceCentsOf, ListingGate } from "./listingGate";
+import { ListingGate } from "./listingGate";
 import { cardAddedEvents, recordUsageEvent } from "./usageEvents";
 import {
-  INTAKE_NEEDS_PRICE,
-  INTAKE_NEEDS_PRICE_LINE,
   intakeNamesFor,
   matchIntakePair,
   normalizeIntakeCardNumber,
@@ -338,20 +337,16 @@ export const createIntakeRun = mutation({
     if (!variantId) refuse(COLLECTION_ERRORS.invalid, "Pick a set first: cards are matched in it.");
     await requireVariant(ctx, variantId);
 
-    // NEO-370: a run into a listed box, by a collector set up for syncing,
-    // starts with a price (the run's own, else the picked variant's common
-    // price) and a condition, as every save from it will need
-    // (`listingGate.ts`).
+    // NEO-844: a run into a box starts with the picked variant's common
+    // price (the run's own price does not stand in), and, when the collector
+    // syncs and the box lists, a condition, as every save from it will need
+    // (`listingGate.ts`). A run into a binder is held to neither.
     const defaults = cleanDefaults(args.defaults);
-    const gate = new ListingGate(ctx, userId);
-    if (await gate.applies(home)) {
-      await gate.require(home, {
-        variantId,
-        graded: defaults?.grading !== undefined,
-        condition: defaults?.condition ?? (await defaultConditionOf(ctx, userId)),
-        ...(defaults?.minPriceCents !== undefined ? { ownPriceCents: defaults.minPriceCents } : {}),
-      });
-    }
+    await new ListingGate(ctx, userId).require(home, {
+      variantId,
+      graded: defaults?.grading !== undefined,
+      condition: defaults?.condition ?? (await defaultConditionOf(ctx, userId)),
+    });
 
     const now = Date.now();
     const runId = await ctx.db.insert("intakeRuns", {
@@ -776,8 +771,9 @@ async function requireRunRow(
  * answered first ("second copy" saves; "same card" sets it aside), so a
  * jammed feeder never counts one card twice.
  *
- * NEO-481: into a box, a card with no price (its own, the run's Min price,
- * or a common price for its set) is refused with `INTAKE_NEEDS_PRICE`. This
+ * NEO-844: into a box, a card whose set has no common price is refused with
+ * `COMMON_PRICE_NEEDED` (`listingGate.ts`, through `addOne`), before anything is
+ * written; the run's Min price or a tile's own price does not stand in. This
  * is the one save door: Yes, Enter, y, "Save this card" and "Save N matched"
  * all come here, one card per call.
  */
@@ -815,17 +811,11 @@ export const saveIntakeMatch = mutation({
     const inBox = home?.kind === "box";
     const rowPrice = row.minPriceCents !== undefined && inBox ? { minPriceCents: row.minPriceCents } : {};
     const d = cleanDefaults({ ...run.defaults, ...rowPrice, ...overrides }) ?? {};
-    // NEO-481 (Jason, 2026-11-10): a card goes in a box with a price, synced
-    // or not: the one above, else the collector's common price for the card's
-    // own set (the price its copy lists at). Refused before anything is written.
-    if (inBox && d.minPriceCents === undefined) {
-      const card = await ctx.db.get(row.cardId);
-      const common = card ? await commonPriceCentsOf(ctx, run.userId, card.selectorOptionId) : null;
-      if (common === null) refuse(INTAKE_NEEDS_PRICE, INTAKE_NEEDS_PRICE_LINE);
-    }
-    // NEO-370: the run's price goes on the copy (NEO-378's `minPriceCents`),
-    // so a listed box's saves list at it. `addOne` refuses a save into a
-    // listed box with no price and no common price (`listingGate.ts`).
+    // NEO-844: the run's price goes on the copy (NEO-378's `minPriceCents`),
+    // but it no longer stands in for the common price (it superseded NEO-481's
+    // allowance, which let a card in with a price of its own): `addOne` refuses
+    // a save into a box with no common price for the card's variant, before
+    // anything is written (`listingGate.ts`).
     const { result, change } = await addOne(
       ctx,
       run.userId,

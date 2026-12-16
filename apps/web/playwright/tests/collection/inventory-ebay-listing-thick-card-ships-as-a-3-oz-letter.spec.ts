@@ -72,6 +72,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { editCardButton } from "../../support/cards";
 import {
+  type CollectorSet,
   backToBoxes,
   cardsWord,
   checklistTitle,
@@ -87,11 +88,12 @@ import {
   pressSync,
   putOtherBoxesInPerson,
   quantityField,
+  quantityList,
   queueSettled,
+  setCommonPrice,
   syncRun,
   syncStatusTab,
   walkForCleanup,
-  type CollectorSet,
 } from "../../support/collection";
 import { connectEbayAndFinishSetup, EBAY_TEST_MODE_LINE, expectEbayHookedUp, removeEbayConnection, saveEbayConnection } from "../../support/credentials";
 import { EBAY_POLICY } from "../../support/ebayFake";
@@ -121,40 +123,30 @@ const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "
 const PHOTO = "03-bowe-front.jpg";
 
 /** What a failing run needs undone, filled as the flow goes. */
-const written: { connected?: boolean; disconnected?: boolean; priced?: boolean; target?: CollectorSet; title?: string } = {};
+const written: { connected?: boolean; disconnected?: boolean; title?: string } = {};
 
 /** The key that leaves a quantity field: Tab on a desktop, Enter on a phone. */
 const leaveKey = (isMobile: boolean) => (isMobile ? "Enter" : "Tab");
 
-// Pass or fail, the account ends with eBay NOT connected. On a failure the
-// common price the run set is cleared first, and the disconnect takes down
-// anything already up on eBay (the same product action the flow ends with).
-// Idempotent: it does only what the run got far enough to need.
-test.afterEach(async ({ context }, testInfo) => {
-  const failed = testInfo.status !== testInfo.expectedStatus;
+// Pass or fail, the account ends with eBay NOT connected: on a failure the
+// disconnect takes down anything already up on eBay (the same product action the
+// flow ends with). The box and the common price are left as they stood: the set is
+// this attempt's own, so nothing reads them again (in CI the failure reset clears
+// the account's rows too). Idempotent: it does only what the run got far enough to need.
+test.afterEach(async ({ context }) => {
   const clean = await context.newPage();
   try {
-    try {
-      if (failed && written.priced && written.target && written.title) {
-        await clean.goto("/inventory?tab=checklists");
-        await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
-        const checklist = await drillToCollectorChecklist(clean, written.target);
-        await clearChecklistCommonPrice(clean, checklist, written.title, COMMON_PRICE);
-        written.priced = false;
+    if (written.connected && !written.disconnected) {
+      // Disconnect waits out a run under way, so the run ends first. A walk that
+      // gives up still disconnects: if the run really won't end, Disconnect
+      // refuses, and that red is the honest one.
+      await clean.goto("/inventory?tab=sync");
+      await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+      if (written.title) {
+        const setLabel = written.title;
+        await walkForCleanup(() => followRunToEnd(clean, syncRun(clean, setLabel, EBAY)));
       }
-    } finally {
-      if (written.connected && !written.disconnected) {
-        // Disconnect waits out a run under way, so the run ends first. A walk that
-        // gives up still disconnects: if the run really won't end, Disconnect
-        // refuses, and that red is the honest one.
-        await clean.goto("/inventory?tab=sync");
-        await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
-        if (written.title) {
-          const setLabel = written.title;
-          await walkForCleanup(() => followRunToEnd(clean, syncRun(clean, setLabel, EBAY)));
-        }
-        await removeEbayConnection(clean, { gate: LAUNCH_GATE });
-      }
+      await removeEbayConnection(clean, { gate: LAUNCH_GATE });
     }
   } finally {
     await clean.close();
@@ -168,8 +160,6 @@ test(
     // The hook's record of how far this run got starts empty.
     written.connected = false;
     written.disconnected = false;
-    written.priced = false;
-    written.target = undefined;
     written.title = undefined;
 
     const set = `etk${env.ATTEMPT_TOKEN}`;
@@ -185,7 +175,6 @@ test(
     const TITLE = checklistTitle(target);
     // An insert reads as part of the set's name on Sync status and in the card drawer.
     const SET_LABEL = TITLE;
-    written.target = target;
     written.title = TITLE;
 
     const said = (text: string | RegExp) => page.getByRole("status").filter({ hasText: text });
@@ -359,39 +348,33 @@ test(
     const sync = checklist.getByRole("button", { name: `Sync ${TITLE}`, exact: true });
     await adding.selectOption({ label: boxName });
     await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
-    const boxList = checklist.getByRole("list", { name: `Quantities in ${boxName}` });
+    const boxList = quantityList(checklist);
     await expect(boxList.getByRole("textbox").first()).toBeVisible();
     // Connected and set up: Sync is usable.
     await expect(sync).toBeVisible();
     await expect(sync).not.toHaveAttribute("aria-disabled", "true");
 
-    // Each card's short name, as its quantity field names it ("Quantity of <card> in <box>").
+    // Each card's short name, as its quantity field names it ("Quantity of <card>").
     await expect(boxList.getByRole("textbox")).toHaveCount(3);
     const shortOf = async (num: string): Promise<string> => {
-      const quantityOf = new RegExp(`^Quantity of (.*\\b${escapeRe(num)}\\b.*) in ${escapeRe(boxName)}$`);
+      const quantityOf = new RegExp(`^Quantity of (.*\\b${escapeRe(num)}\\b.*)$`);
       const fieldName = await nameOf(boxList.getByRole("textbox", { name: quantityOf }));
       const named = quantityOf.exec(fieldName);
-      expect(named, `a quantity field named "Quantity of <card ${num}> in ${boxName}" (read: ${fieldName})`).not.toBeNull();
+      expect(named, `a quantity field named "Quantity of <card ${num}>" (read: ${fieldName})`).not.toBeNull();
       return named![1];
     };
     const short = await shortOf(NUM);
     const short20 = await shortOf(NUM20);
     const short25 = await shortOf(NUM25);
 
-    // A common price under $20: a listed box is held until its cards have one.
-    await checklist.getByRole("button", { name: `Set a common price for ${TITLE}`, exact: true }).click();
-    const priceField = checklist.getByRole("textbox", { name: "Common price", exact: true });
-    await expect(priceField).toBeFocused();
-    written.priced = true;
-    await priceField.fill(COMMON_PRICE);
-    await page.keyboard.press("Enter");
-    await expect(said(`Common price for ${TITLE} is $${COMMON_PRICE}`)).toBeVisible();
+    // A common price under $20: nothing goes in a box until its checklist has one (NEO-844).
+    await setCommonPrice(page, checklist, TITLE, COMMON_PRICE);
 
     // One copy of each card, and a photo on each, by hand in the card's drawer: a box row's Details opens
     // the drawer already editing the card's ONE line. The third copy also gets a price of its own, $25.00.
     const cardDrawer = (card: string) => page.getByRole("dialog", { name: new RegExp(`^${escapeRe(SET_LABEL)} ${escapeRe(card)}`) });
     for (const card of [short, short20, short25]) {
-      const field = quantityField(boxList, card, boxName);
+      const field = quantityField(boxList, card);
       await expect(field).toHaveValue("0");
       await field.fill("1");
       await page.keyboard.press(leaveKey(isMobile));
@@ -483,10 +466,9 @@ test(
       await confirmRemoved(opened, `Removed ${card}, Raw, `);
       await opened.getByRole("button", { name: "Close card detail" }).click();
       await expect(opened).toBeHidden();
-      await expect(quantityField(checklist.getByRole("list", { name: `Quantities in ${boxName}` }), card, boxName)).toHaveValue("0");
+      await expect(quantityField(quantityList(checklist), card)).toHaveValue("0");
     }
     await clearChecklistCommonPrice(page, checklist, TITLE, COMMON_PRICE);
-    written.priced = false;
 
     await tabs.getByRole("link", { name: "My Boxes", exact: true }).click();
     await expect(boxSpine(0)).toBeVisible();

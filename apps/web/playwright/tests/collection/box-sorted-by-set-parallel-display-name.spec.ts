@@ -65,7 +65,9 @@
 // READ). `Insert` › `Anime` › `Anime Kanji` and its card `AK<token>` are this
 // attempt's alone, so the insert and parallel names need no token. Nothing is
 // deleted on the set: it is the debris. The collector side writes only the
-// signed-in user's own rows (a box and its copies), removed through the
+// signed-in user's own rows (a box, its copies and the parallel's common price,
+// NEO-844: a card needs it to go in a box; the price stands on this attempt's own
+// parallel), the box and copies removed through the
 // inventory checklist and Box settings at the end, and the two seeded sales,
 // deleted pass or fail (`removeSeededOrders`); a deleted sale takes its link to
 // the label with it, so the label is left with no order, as labels/packing-list
@@ -88,7 +90,7 @@ import {
   setBuilderReady,
 } from "../../support/set-builder";
 import { editCardButton } from "../../support/cards";
-import { collectorCascade, createBox, deleteBoxNamed, openBoxSettings, quantityField } from "../../support/collection";
+import { collectorCascade, createBox, deleteBoxNamed, ensureCommonPrice, openBoxSettings, quantityField } from "../../support/collection";
 import { PICK_LIST_PATH, pickList, pickRow, removeSeededOrders, seedPackingOrder, seedPickOrder, variantTag } from "../../support/pick-list";
 import { stubPrintDialog } from "../../support/print-capture";
 import { buyerContext as openBuyerContext, printOrderSticker } from "../labels/order-sticker";
@@ -184,7 +186,7 @@ test(
         if ((await option(PARALLEL).count()) === 0) parallel = DISPLAY;
       }
       await drill(SUB_COLUMN, parallel);
-      return quantityField(page.getByRole("main"), short, boxName);
+      return quantityField(page.getByRole("main"), short);
     };
 
     // ── The Pick List row of the sale, and the buyer's packing list line ──
@@ -262,6 +264,8 @@ test(
 
       // Two copies of the card into the box from the inventory's checklist, by its quantity.
       const quantity = await theCardsQuantity();
+      // NEO-844: the new parallel has no common price, and no card goes in a box without it.
+      await ensureCommonPrice(page, page.getByRole("main"), `2024 ${set} ${PARALLEL}`);
       await quantity.fill("2");
       await page.keyboard.press(advance);
       await expect(said(`Boxed 2 more of ${short}. 2 in ${boxName}.`)).toBeVisible();

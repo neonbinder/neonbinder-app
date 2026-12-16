@@ -15,6 +15,7 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 import { LISTED_TITLE_MAX } from "./lib/ebayListing";
 import { TEST_SALE_ORDER_PREFIX } from "./lib/testSeedMarks";
+import { priceEveryVariant } from "../lib/testing/common-prices";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -64,6 +65,9 @@ async function setup() {
       lastUpdated: NOW,
     } as never);
   });
+  // NEO-844: a box takes a card only with its common price.
+  await priceEveryVariant(t, USER_A);
+  await priceEveryVariant(t, USER_B);
   const a = await user(USER_A);
   const b = await user(USER_B);
   // One copy of a card in the caller's box: the seed must leave it alone.

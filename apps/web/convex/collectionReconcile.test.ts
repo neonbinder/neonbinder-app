@@ -17,6 +17,7 @@ import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { priceEveryVariant } from "../lib/testing/common-prices";
 import { buildingTruth, expectCountsExact, tallyTruth } from "../lib/testing/collection-counts";
 import type { Id } from "./_generated/dataModel";
 
@@ -29,6 +30,7 @@ const ME = { subject: "collector_me_001" };
 async function setup() {
   const t = convexTest(schema, modules);
   const fx = await seedCollectionCatalog(t);
+  await priceEveryVariant(t, ME.subject); // NEO-844: a box takes a card only with its common price
   const me = t.withIdentity(ME);
   const sys = await me.mutation(api.collectionContainers.ensureSystem, {});
   const binderA = (await me.mutation(api.collectionContainers.create, { kind: "binder", name: "A" })).containerId;

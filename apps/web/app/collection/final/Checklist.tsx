@@ -52,6 +52,12 @@ export interface ChecklistProps {
   setId: string;
   variantId: string;
   title: string;
+  /**
+   * NEO-844: the set's plain name when `title` is a region heading ("Checklist,
+   * 2024 Topps Chrome Base", on Add cards). The common price line names itself
+   * by this, so its labels read as on the Inventory tab. Absent: `title`.
+   */
+  priceTitle?: string;
   actions: RowActions;
   selectedCardId: string | null;
   /** Jumped here from search: scroll to this card's row and ring it. */
@@ -62,6 +68,13 @@ export interface ChecklistProps {
    * a pick there would change nothing. The inventory side has no such picker.
    */
   binderFixed?: boolean;
+  /**
+   * NEO-844: the host already shows the held note (Add cards: in the run bar),
+   * so the inventory checklist keeps its price line and its holds but not a
+   * second yellow note; the held controls are still described for a screen
+   * reader. The Checklists tab leaves it off.
+   */
+  noteInHost?: boolean;
 }
 
 /**

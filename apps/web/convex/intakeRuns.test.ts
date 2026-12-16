@@ -20,7 +20,7 @@ import { priceEveryVariant } from "../lib/testing/common-prices";
 import { defaultConditionOf, lineAwaitingScans, MAX_INTAKE_PHOTO_ATTEMPTS } from "./collection";
 import { intakePhotoPool } from "./intakePhotoPool";
 import { INTAKE_SETTLE_SCAN, isOpenMatchedRow, noteIntakePairsChanged } from "./intakeRuns";
-import { INTAKE_NEEDS_PRICE, INTAKE_NEEDS_PRICE_LINE } from "./lib/intakeMatch";
+import { COMMON_PRICE_ERROR } from "./listingGate";
 
 import { scheduledUsageEvents, usageEventEnvOff, usageEventEnvOn } from "../lib/testing/usage-events";
 
@@ -1848,7 +1848,7 @@ describe("NEO-370 — the listing gate on photo intake saves", () => {
     expect(copy).toMatchObject({ minPriceCents: 75, condition: "Near Mint", homeId: w.boxId });
   });
 
-  test("a save into a listed box with the price taken off the run is refused, writing nothing", async () => {
+  test("a save into a listed box with the common price gone is refused, writing nothing, whatever price the run or the card carries", async () => {
     const w = await world([{ number: "1", players: ["Doc Gooden"] }]);
     await syncOn(w);
     const runId = await w.me.mutation(api.intakeRuns.createIntakeRun, {
@@ -1859,23 +1859,26 @@ describe("NEO-370 — the listing gate on photo intake saves", () => {
     });
     await drainScheduled(w.t);
     await unpriced(w);
-    await w.me.mutation(api.intakeRuns.setIntakeRunDefaults, { runId, defaults: {} });
-    // NEO-481: every box save needs a price, so that rule answers first.
+    // NEO-844: the run's own price no longer stands in for the common price.
     await expect(
       w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 1 }),
-    ).rejects.toThrow(/Price it first/);
+    ).rejects.toThrow(/Set a common price for this checklist first/);
+    // Nor does a per-card price.
+    await expect(
+      w.me.mutation(api.intakeRuns.saveIntakeMatch, {
+        runId,
+        pairId: w.pairIds[0],
+        quantity: 1,
+        details: { minPriceCents: 30 },
+      }),
+    ).rejects.toThrow(/Set a common price for this checklist first/);
     expect(await w.t.run((ctx) => ctx.db.query("collectionCopies").collect())).toEqual([]);
-    // A per-card price answers it too.
-    await w.me.mutation(api.intakeRuns.saveIntakeMatch, {
-      runId,
-      pairId: w.pairIds[0],
-      quantity: 1,
-      details: { minPriceCents: 30 },
-    });
+    await priceEveryVariant(w.t, ME.subject, 40);
+    await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 1 });
   });
 });
 
-describe("NEO-481 — a card goes in a box with a price (Jason, 2026-11-10)", () => {
+describe("NEO-844 — a card goes in a box with its set's common price (supersedes NEO-481's own-price allowance)", () => {
   type W = Awaited<ReturnType<typeof world>>;
   const save = (w: W, runId: Id<"intakeRuns">, pairId: Id<"placeholderPairs">, minPriceCents?: number) =>
     w.me.mutation(api.intakeRuns.saveIntakeMatch, {
@@ -1885,52 +1888,53 @@ describe("NEO-481 — a card goes in a box with a price (Jason, 2026-11-10)", ()
       ...(minPriceCents !== undefined ? { details: { minPriceCents } } : {}),
     });
   const copies = (w: W) => w.t.run((ctx) => ctx.db.query("collectionCopies").collect());
-  /** A box run with no Min price, for a collector with no common price, who syncs nowhere. */
+  /** A box run with no Min price, started while the set had a common price, which is then gone; the collector syncs nowhere. */
   const bare = async (scans: Scan[] = [{ number: "1", players: ["Doc Gooden"] }]) => {
     const w = await world(scans);
+    const runId = await startRun(w, w.fx.baseId);
     await unpriced(w);
-    return { w, runId: await startRun(w, w.fx.baseId) };
+    return { w, runId };
+  };
+  const refusedWith = async (p: Promise<unknown>) => {
+    const err = await p.catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConvexError);
+    return (err as ConvexError<{ code: string; message: string }>).data;
   };
 
-  test("no price anywhere: refused in the screen's words and code, writing nothing, though nothing syncs", async () => {
+  test("no common price: refused in the screen's words and code, writing nothing, though nothing syncs", async () => {
     const { w, runId } = await bare();
-    const err = await save(w, runId, w.pairIds[0]).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(ConvexError);
-    expect((err as ConvexError<{ code: string; message: string }>).data).toEqual({
-      code: INTAKE_NEEDS_PRICE,
-      message: INTAKE_NEEDS_PRICE_LINE,
+    expect(await refusedWith(save(w, runId, w.pairIds[0]))).toEqual({
+      code: COMMON_PRICE_ERROR,
+      message: "Set a common price for this checklist first.",
     });
     expect(await copies(w)).toEqual([]);
     expect((await byPair(w, runId)).get(w.pairIds[0])?.savedAt).toBeUndefined();
   });
 
-  test("the tile's own price saves it, at that price", async () => {
+  test("the tile's own price, a price typed at the save and the run's Min price do not save it", async () => {
     const { w, runId } = await bare();
     await w.me.mutation(api.intakeRuns.setIntakeMatchPrice, { runId, pairId: w.pairIds[0], priceCents: 300 });
-    await save(w, runId, w.pairIds[0]);
-    expect((await copies(w)).map((c) => c.minPriceCents)).toEqual([300]);
-  });
-
-  test("a price typed at the save saves it", async () => {
-    const { w, runId } = await bare();
-    await save(w, runId, w.pairIds[0], 0);
-    expect((await copies(w)).map((c) => c.minPriceCents)).toEqual([0]);
-  });
-
-  test("the run's Min price saves it", async () => {
-    const { w, runId } = await bare();
+    expect((await refusedWith(save(w, runId, w.pairIds[0]))).code).toBe(COMMON_PRICE_ERROR);
+    expect((await refusedWith(save(w, runId, w.pairIds[0], 0))).code).toBe(COMMON_PRICE_ERROR);
     await w.me.mutation(api.intakeRuns.setIntakeRunDefaults, { runId, defaults: { minPriceCents: 150 } });
-    await save(w, runId, w.pairIds[0]);
-    expect((await copies(w)).map((c) => c.minPriceCents)).toEqual([150]);
+    expect((await refusedWith(save(w, runId, w.pairIds[0]))).code).toBe(COMMON_PRICE_ERROR);
+    expect(await copies(w)).toEqual([]);
   });
 
   test("a common price set after the refusal saves it, with nothing retyped, and the copy keeps none of its own", async () => {
     const { w, runId } = await bare();
-    await expect(save(w, runId, w.pairIds[0])).rejects.toThrow(/Price it first/);
+    await expect(save(w, runId, w.pairIds[0])).rejects.toThrow(/Set a common price/);
     await priceEveryVariant(w.t, ME.subject, 40);
     await save(w, runId, w.pairIds[0]);
     // The copy lists at the common price; it is never written onto the copy.
     expect((await copies(w)).map((c) => c.minPriceCents)).toEqual([undefined]);
+  });
+
+  test("a common price of zero is a price", async () => {
+    const { w, runId } = await bare();
+    await priceEveryVariant(w.t, ME.subject, 0);
+    await save(w, runId, w.pairIds[0]);
+    expect(await copies(w)).toHaveLength(1);
   });
 
   test("only the card's own set's common price counts", async () => {
@@ -1938,19 +1942,19 @@ describe("NEO-481 — a card goes in a box with a price (Jason, 2026-11-10)", ()
     await w.t.run((ctx) =>
       ctx.db.insert("variantCommonPrices", { ownerId: ME.subject, variantId: w.fx.goldId, priceCents: 40, lastUpdated: 0 }),
     );
-    await expect(save(w, runId, w.pairIds[0])).rejects.toThrow(/Price it first/);
+    await expect(save(w, runId, w.pairIds[0])).rejects.toThrow(/Set a common price/);
   });
 
   test("another collector's common price never counts", async () => {
     const { w, runId } = await bare();
     await priceEveryVariant(w.t, THEM.subject, 40);
-    await expect(save(w, runId, w.pairIds[0])).rejects.toThrow(/Price it first/);
+    await expect(save(w, runId, w.pairIds[0])).rejects.toThrow(/Set a common price/);
   });
 
   test("an in-person box is held to it too", async () => {
     const { w, runId } = await bare();
     await w.t.run((ctx) => ctx.db.patch(w.boxId, { listedOnMarketplaces: false }));
-    await expect(save(w, runId, w.pairIds[0])).rejects.toThrow(/Price it first/);
+    await expect(save(w, runId, w.pairIds[0])).rejects.toThrow(/Set a common price/);
   });
 
   test("a binder card saves with no price at all", async () => {
@@ -1960,18 +1964,17 @@ describe("NEO-481 — a card goes in a box with a price (Jason, 2026-11-10)", ()
     expect(await copies(w)).toHaveLength(1);
   });
 
-  test("Save all, one card at a time: the priced card saves, the unpriced one waits on its tile", async () => {
+  test("Save all, one card at a time: with no common price none saves, and each waits on the set's price", async () => {
     const { w, runId } = await bare([
       { number: "1", players: ["Doc Gooden"] },
       { number: "2", players: ["Darryl Strawberry"] },
     ]);
-    await w.me.mutation(api.intakeRuns.setIntakeMatchPrice, { runId, pairId: w.pairIds[0], priceCents: 200 });
-    const results = await Promise.allSettled(w.pairIds.map((pairId) => save(w, runId, pairId)));
-    expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
+    const results = await Promise.allSettled(w.pairIds.map((pairId) => save(w, runId, pairId, 200)));
+    expect(results.map((r) => r.status)).toEqual(["rejected", "rejected"]);
     const rows = await byPair(w, runId);
-    expect(rows.get(w.pairIds[0])?.savedAt).toBeDefined();
+    expect(rows.get(w.pairIds[0])?.savedAt).toBeUndefined();
     expect(rows.get(w.pairIds[1])?.savedAt).toBeUndefined();
-    expect((await copies(w)).map((c) => c.cardId)).toEqual([w.fx.gooden1]);
+    expect(await copies(w)).toEqual([]);
   });
 });
 

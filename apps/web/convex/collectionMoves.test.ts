@@ -12,6 +12,7 @@ import { describe, expect, test } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { priceEveryVariant } from "../lib/testing/common-prices";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { expectCountsExact, tallyTruth, truthByContainer } from "../lib/testing/collection-counts";
 import { LINES_PER_BINDER } from "./backfillBinderPockets";
@@ -28,6 +29,8 @@ const THEM = { subject: "collector_them_002" };
 async function setup() {
   const t = convexTest(schema, modules);
   const fx = await seedCollectionCatalog(t);
+  await priceEveryVariant(t, ME.subject); // NEO-844: a box takes a card only with its common price
+  await priceEveryVariant(t, THEM.subject);
   const me = t.withIdentity(ME);
   const them = t.withIdentity(THEM);
   const sys = await me.mutation(api.collectionContainers.ensureSystem, {});
@@ -562,6 +565,8 @@ describe("counts and tally after every write path", () => {
   test("a NEO-358 Main with no count and a kept tally is derived by ensureSystem, not left absent", async () => {
     const t = convexTest(schema, modules);
     const fx = await seedCollectionCatalog(t);
+    await priceEveryVariant(t, ME.subject); // NEO-844: a box takes a card only with its common price
+    await priceEveryVariant(t, THEM.subject);
     const me = t.withIdentity(ME);
     const mainId = await t.run(async (ctx) => {
       const id = await ctx.db.insert("collectionContainers", {
@@ -581,6 +586,8 @@ describe("counts and tally after every write path", () => {
   test("a write to a collector with an uncounted NEO-358 Main recounts Main in place", async () => {
     const t = convexTest(schema, modules);
     const fx = await seedCollectionCatalog(t);
+    await priceEveryVariant(t, ME.subject); // NEO-844: a box takes a card only with its common price
+    await priceEveryVariant(t, THEM.subject);
     const me = t.withIdentity(ME);
     const mainId = await t.run(async (ctx) => {
       const id = await ctx.db.insert("collectionContainers", {
@@ -956,7 +963,10 @@ describe("backfillBinderPockets past one run", () => {
 describe("moveCopy carries the moving cards' own price (NEO-479)", () => {
   const sell = (s: S, copyId: Id<"collectionCopies">, extra: Record<string, unknown> = {}) =>
     s.me.mutation(api.collection.moveCopy, { copyId, toHomeId: s.box, ...extra } as never);
-  const commonRows = (s: S) => s.t.run((ctx) => ctx.db.query("variantCommonPrices").collect());
+  // NEO-844: `setup` gave the owners the 25-cent common price a box needs; a move
+  // never writes or changes one, so nothing but those rows may be there.
+  const commonRows = async (s: S) =>
+    (await s.t.run((ctx) => ctx.db.query("variantCommonPrices").collect())).filter((row) => row.priceCents !== 25);
 
   test("a whole line sold at a price carries it, and the result remembers there was none", async () => {
     const s = await setup();

@@ -55,6 +55,8 @@ test(
     const fewer = listings.getByRole("button", { name: "Show fewer new listings", expanded: true });
     await expect(fewer).toBeVisible();
     await expect(tiles).toHaveCount(total);
+    // Every tile says a price: its copy's own, else its checklist's 25¢ common price (the demo seeds one, NEO-844).
+    await expect(tiles.filter({ hasText: /\$\d+\.\d{2}/ })).toHaveCount(total);
     await expect(page).toHaveURL(/[?&]open=([^&]*,)?listings(,|&|$)/);
     await expectAccessible(page, { within: listings, label: "Dashboard demo, every new listing showing" });
 

@@ -35,13 +35,23 @@
 //
 // R7/R7a: writes the set, its Insert > Base rows and one hand-added card (no
 // marketplace id anywhere beneath it; they stand after the run, per attempt), and
-// the signed-in user's own rows: a box and one copy in it, the marked sync seeds,
+// the signed-in user's own rows: a box, one copy in it, the set's common price, the marked sync seeds,
 // and its own request (closed by the crew in the spec; the per-user reset clears
 // the table). Self-cleaning: the seeds are cleared, the copy removed and the box
 // deleted through the UI; an afterEach does the same on a failure, closing a
 // request left open first (an open request sits in every admin's queue). Minted
 // names are single tokens from `env.ATTEMPT_TOKEN`.
-import { confirmRemoved, createBox, deleteBoxNamed, deleteOpenBox, drillToCollectorChecklist, inventoryTabs, type CollectorSet } from "../../support/collection";
+import {
+  checklistTitle,
+  confirmRemoved,
+  createBox,
+  deleteBoxNamed,
+  deleteOpenBox,
+  drillToCollectorChecklist,
+  ensureCommonPrice,
+  inventoryTabs,
+  type CollectorSet,
+} from "../../support/collection";
 import { addCardViaForm, escapeRe } from "../../support/cards";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { expectDashboardLoaded } from "../../support/dashboard";
@@ -210,6 +220,8 @@ test(
     const addForm = drawer.getByRole("form", { name: "Add a copy", exact: true });
     await addForm.getByRole("combobox", { name: "Where it lives" }).selectOption({ label: `${box} (box, for sale)` });
     await addForm.getByRole("spinbutton", { name: "Price", exact: true }).fill("2");
+    // NEO-844: no box add without the checklist's common price. This set is new, so the form holds the add: set it there.
+    await ensureCommonPrice(page, drawer, checklistTitle(ownChecklist(setName)));
     written.copied = true;
     await addForm.getByRole("button", { name: "Add to inventory" }).click();
     await expect(drawer.getByRole("status").filter({ hasText: `Added ${card.short}, Raw, Excellent` })).toBeVisible();

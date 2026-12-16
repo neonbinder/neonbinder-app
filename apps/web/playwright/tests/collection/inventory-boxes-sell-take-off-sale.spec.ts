@@ -6,6 +6,13 @@
 // already there), then deletes the box (its copy drops into Unsorted, still for
 // sale) and removes what is left.
 //
+// NEO-844: the checklist starts with no common price (the spec clears one an
+// earlier spec left), so the Sell panel is held: its note offers the choices, a
+// price typed for these copies unlocks nothing, and Enter puts the keyboard on the
+// note's 18¢. 25¢ from the note frees the panel with what was typed kept, and sells
+// nothing by itself; the copies then go up at their own $1.50, and a blank price is
+// refused in words that name the common one.
+//
 // Collection = Binders, Inventory = Boxes (Jason: "Inventory is things for sale
 // and My Collection is things that are for your collection. They should not mix
 // on the screens"). So the spec reads the collection's headline, Main and
@@ -18,7 +25,8 @@
 // is the whole stock in one list, and the headline counts it.
 //
 // R7/R7a: writes only the signed-in user's own rows (`collectionContainers`,
-// `collectionCopies`; the bootstrap reset clears the account) on one card of the
+// `collectionCopies`, `variantCommonPrices`: Base is left at 25¢, and a spec that needs
+// none clears it first; the bootstrap reset clears the account) on one card of the
 // seed's 2024 Topps Chrome Base, registered in SET-REGISTRY.md. It never writes
 // the set, its cards, players or teams. Self-cleaning: the box is deleted and the
 // copies removed through the UI; the closing counts equal the opening ones.
@@ -26,7 +34,26 @@
 // R3: the collector's cascade and the box helpers come from `support/collection.ts`.
 // Minted names are single tokens from `env.ATTEMPT_TOKEN` (never rebuilt by hand).
 import type { Locator } from "@playwright/test";
-import { backToBoxes, cardsWord, confirmRemoved, countOf, createBox, deleteOpenBox, drillToCollectorBase, forSaleOnMyBoxes, goViaShell, inventoryTabs, myBoxesStock, numberOf, ordinaryBaseRows, shortNameOf } from "../../support/collection";
+import {
+  TOPPS_CHROME_2024,
+  backToBoxes,
+  cardsWord,
+  checklistTitle,
+  clearCommonPriceIfSet,
+  confirmRemoved,
+  countOf,
+  createBox,
+  deleteOpenBox,
+  drillToCollectorBase,
+  ensureCommonPrice,
+  forSaleOnMyBoxes,
+  goViaShell,
+  inventoryTabs,
+  myBoxesStock,
+  numberOf,
+  ordinaryBaseRows,
+  shortNameOf,
+} from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -129,6 +156,12 @@ test(
       boxes.getByRole("button", { name: `${boxName}, box, ${cardsWord(cards)} for sale`, exact: true });
     await expect(boxSpine(0)).toBeVisible();
 
+    // --- NEO-844: Base starts with no common price, whatever an earlier spec left -
+    const title = checklistTitle(TOPPS_CHROME_2024);
+    await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=checklists/);
+    await clearCommonPriceIfSet(page, await drillToCollectorBase(page), title);
+
     // --- File three copies in Main from the collection's drawer ----------------
     await goViaShell(page, isMobile, "Collection");
     await expect(page.getByRole("heading", { level: 1, name: "Collection" })).toBeVisible();
@@ -168,18 +201,33 @@ test(
     await expect(into.getByRole("option", { name: "Main", exact: true })).toHaveCount(0);
     await into.selectOption({ label: boxName });
     await sellForm.getByRole("spinbutton", { name: "Quantity to sell" }).fill("2");
-    // NEO-479: going up for sale takes a price. This account has no common price for Base
-    // and the copies have none of their own, so the field is blank and the submit waits.
+    // NEO-844: no card goes in a box until its checklist has a common price: the panel is held, and says so.
     const sellPrice = sellForm.getByRole("textbox", { name: "Price", exact: true });
-    await expect(sellPrice).toHaveValue("");
-    await expect(
-      sellForm.getByText("No common price on this one yet. Name your price to put it up for sale."),
-    ).toBeVisible();
     const putUp = sellForm.getByRole("button", { name: "Put 2 up for sale", exact: true });
+    const heldLine = `Price tag first! ${title} has no common price yet. Set one to put it in a box.`;
+    await expect(sellForm.getByText(heldLine, { exact: true })).toBeVisible();
+    await expect(sellPrice).toHaveValue("");
+    await expect(sellForm.getByText("Set the common price first. A price you name here goes on just this card.")).toBeVisible();
     await expect(putUp).toBeDisabled();
-    // Enter on the blank field is refused too, and says why: the keyboard stays on Price.
+    await expect(putUp).toHaveAccessibleDescription(heldLine);
+    // A price of the copies' own is no stand-in: still held, and Enter goes to the note's first choice.
+    await sellPrice.fill("1.50");
+    await expect(putUp).toBeDisabled();
     await sellPrice.press("Enter");
-    await expect(sellForm.getByRole("alert").getByText("Give it a price, like 1.50.")).toBeVisible();
+    await expect(sellForm.getByRole("button", { name: `Set the common price for ${title} to 18¢`, exact: true })).toBeFocused();
+    await expectAccessible(page, { within: sellForm, label: "Card drawer, the Sell panel held for a common price" });
+    // Setting it frees the panel, what was typed kept, and sells nothing by itself.
+    await ensureCommonPrice(page, sellForm, title);
+    await expect(sellForm.getByText(heldLine, { exact: true })).toHaveCount(0);
+    await expect(sellPrice).toHaveValue("1.50");
+    await expect(putUp).toBeEnabled();
+    await expect(lines(1)).toBeVisible();
+    // NEO-479: going up for sale takes a price. A field left blank is refused and says why; Enter keeps
+    // the keyboard on it.
+    await sellPrice.fill("");
+    await expect(putUp).toBeDisabled();
+    await sellPrice.press("Enter");
+    await expect(sellForm.getByRole("alert").getByText("Blank won't sell. Put back $0.25 or name your own price.")).toBeVisible();
     await expect(sellPrice).toHaveAttribute("aria-invalid", "true");
     await expect(sellPrice).toBeFocused();
     await expect(sellForm).toBeVisible();

@@ -87,8 +87,10 @@ import {
   viewKey,
   type Tally,
 } from "./binders/openView";
+import { PRICE_LOADING_MESSAGE } from "./inventory/QuantityRow";
 import PackTray, {
   AIMED_TARGET,
+  TRAY_LIMIT,
   type Choosing,
   type MoveTarget,
   type SlotTarget,
@@ -98,7 +100,7 @@ import SmartFitsStatus from "./binders/SmartFitsStatus";
 import { keepClearOfTray, trackInputModality } from "./binders/trayClear";
 import { cameoNames, cameosOn } from "./cameo";
 import { useSearchText } from "./catalog/search";
-import { shortCardName } from "./data/labels";
+import { setLabel, shortCardName, variantLabel } from "./data/labels";
 import {
   bindersOf,
   boxesOf,
@@ -117,6 +119,7 @@ import {
   useCapabilities,
   useCards,
   useCollectionActions,
+  useCommonPrices,
   useContainerCopies,
   useContainers,
   useCopiesOfCards,
@@ -767,6 +770,19 @@ export default function MyBindersTab({
     });
     return ownedShown.map((id) => byId.get(id)).filter((c): c is Card => c !== undefined);
   }, [ownedShown, trayHits, offPageIds, offPageCards]);
+  // NEO-844: a catalog card goes into a box only with the common price for its
+  // variant. My Boxes reads the prices of the cards the tray shows (and of the
+  // one a held add names), never the whole catalog; binders read none.
+  const [priceHold, setPriceHold] = useState<{ card: Card; title: string } | null>(null);
+  const priceVariantIds = useMemo(() => {
+    if (!inventory) return null;
+    const ids = new Set<string>();
+    for (const c of trayHits?.slice(0, TRAY_LIMIT) ?? []) if (!c.own) ids.add(c.variant.id);
+    for (const c of ownedCards?.slice(0, TRAY_LIMIT) ?? []) if (!c.own) ids.add(c.variant.id);
+    if (priceHold && !priceHold.card.own) ids.add(priceHold.card.variant.id);
+    return ids.size > 0 ? [...ids] : null;
+  }, [inventory, trayHits, ownedCards, priceHold]);
+  const commonPrices = useCommonPrices(priceVariantIds);
   const trayIds = useMemo(() => {
     if (!trayHits || !ownedShown) return null;
     return [...new Set([...trayHits.map((c) => c.id), ...ownedShown])];
@@ -829,6 +845,33 @@ export default function MyBindersTab({
       turn(stepOfPage(slotRefOf(homeOpen.id, slot).page, wide));
   };
 
+  /**
+   * NEO-844: a catalog card goes into a box only with the common price for its
+   * variant (`COMMON_PRICE_NEEDED`). Every way this screen files a new copy
+   * (Slot in, Put here, Add another, a drop on a row or the box, the keyboard
+   * drag) comes through `addCopy`, so it is held there: the status line says
+   * why, the note and the choices open by the tray, and the collector presses
+   * again once the price is set (nothing retries by itself). Binders, the
+   * collector's own cards and moves never come here. While the price is still
+   * loading nothing is added either; the same words as the box rows use.
+   */
+  const heldForPrice = (card: Card, home: Container): boolean => {
+    if (home.kind !== "box" || card.own) return false;
+    const price = commonPrices === undefined ? undefined : (commonPrices[card.variant.id] ?? null);
+    if (price === undefined) {
+      notify(PRICE_LOADING_MESSAGE);
+      return true;
+    }
+    if (price !== null) return false;
+    const title = `${setLabel(card.set)} ${variantLabel(card.variant)}`;
+    notify(`Set a common price for ${title} first.`);
+    setPriceHold({ card, title });
+    return true;
+  };
+  // Set (or put aside): the note goes, and the keyboard goes back to the press.
+  const holdOpen =
+    priceHold && typeof commonPrices?.[priceHold.card.variant.id] !== "number" ? priceHold : null;
+
   /** One new copy into a home (at a pocket or row), said the way the page says Have. */
   const addCopy = (
     card: Card,
@@ -836,6 +879,8 @@ export default function MyBindersTab({
     slot?: number,
     savedFor?: Card | null,
   ) => {
+    if (heldForPrice(card, home)) return Promise.resolve(null);
+    if (priceHold) setPriceHold(null);
     const details = {
       ...emptyCopyDetails(),
       homeId: home.id,
@@ -1809,6 +1854,8 @@ export default function MyBindersTab({
               activeId?.startsWith("card:") ? activeId.slice(5) : null
             }
             canMoveCopy={canMoveCopy}
+            priceHold={holdOpen}
+            onDismissPriceHold={() => setPriceHold(null)}
           />
         )}
 

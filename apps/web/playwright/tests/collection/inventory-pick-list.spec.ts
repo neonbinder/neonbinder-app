@@ -47,7 +47,9 @@
 // anywhere, and the suite's accounts never do, so nothing is pushed to one.
 //
 // R7/R7a: reads the seed's 2024 Topps Chrome Base and its Insert › Future Stars,
-// and writes ONLY the signed-in user's own rows: one box `Pick<token>`, its
+// and writes ONLY the signed-in user's own rows: a common price on each of the two
+// checklists when the account has none (NEO-844: a card goes in a box only with one;
+// left set, as any collector's is), one box `Pick<token>`, its
 // copies of #205, #211 and Future Stars #FS-17 (cards no other spec boxes, so
 // "Last ones" is this spec's alone; SET-REGISTRY.md), a
 // `collectionCopyPhotos` front on #205's copy (its R2 objects expire in the dev
@@ -65,17 +67,21 @@
 import type { Locator, Page } from "@playwright/test";
 import { escapeRe } from "../../support/cards";
 import {
+  TOPPS_CHROME_2024,
   TOPPS_CHROME_2024_FUTURE_STARS,
   backToBoxes,
+  baseChecklistTitle,
   checklistTitle,
   collectorCascade,
   createBox,
   deleteOpenBox,
   drillToCollectorBase,
+  ensureCommonPrice,
   expectPhotoServed,
   inventoryTabs,
   photoFile,
   quantityField,
+  quantityList,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
@@ -174,9 +180,10 @@ test(
       await adding.selectOption({ label: boxName });
       await expect(adding.getByRole("option", { selected: true })).toHaveText(boxName);
       const checklist = await drillToCollectorBase(page);
-      const boxList = checklist.getByRole("list", { name: `Quantities in ${boxName}` });
-      const fieldA = quantityField(boxList, CARD_A.short, boxName);
-      const fieldB = quantityField(boxList, CARD_B.short, boxName);
+      await ensureCommonPrice(page, checklist, baseChecklistTitle(TOPPS_CHROME_2024));
+      const rawCounts = quantityList(checklist);
+      const fieldA = quantityField(rawCounts, CARD_A.short);
+      const fieldB = quantityField(rawCounts, CARD_B.short);
       await expect(fieldA).toHaveValue("0");
       await expect(fieldB).toHaveValue("0");
       await fieldA.fill("1");
@@ -202,7 +209,7 @@ test(
 
       // NEO-522: one copy of the Future Stars insert in the same box, so the order's run turns
       // from Base to an insert. Variant Types reopens from its summary; Insert › Future Stars
-      // is its own checklist, with its own quantities in the box.
+      // is its own checklist, with its own counts and its own common price.
       const { cascade, drill } = collectorCascade(page);
       await cascade.getByRole("button", { name: "Variant Types: Base, change" }).click();
       await drill("Variant Types", "Insert", "Insert");
@@ -210,7 +217,8 @@ test(
       const insertTitle = checklistTitle(TOPPS_CHROME_2024_FUTURE_STARS);
       const insertList = page.getByRole("region", { name: insertTitle });
       await expect(insertList.getByRole("heading", { level: 3, name: insertTitle })).toBeVisible();
-      const fieldI = quantityField(insertList.getByRole("list", { name: `Quantities in ${boxName}` }), CARD_I.short, boxName);
+      await ensureCommonPrice(page, insertList, insertTitle);
+      const fieldI = quantityField(quantityList(insertList), CARD_I.short);
       await expect(fieldI).toHaveValue("0");
       await fieldI.fill("1");
       await page.keyboard.press(advance);
@@ -691,7 +699,7 @@ test(
       await expect(page).toHaveURL(/[?&]tab=checklists/);
       await adding.selectOption({ label: boxName });
       const again = await drillToCollectorBase(page);
-      const left = quantityField(again.getByRole("list", { name: `Quantities in ${boxName}` }), CARD_B.short, boxName);
+      const left = quantityField(quantityList(again), CARD_B.short);
       // Three boxed, one sold on each order.
       await expect(left).toHaveValue("1");
       await left.fill("0");
