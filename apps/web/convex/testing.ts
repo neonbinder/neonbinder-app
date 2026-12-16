@@ -5224,7 +5224,11 @@ export const seedMyTestMlbSuggestion = mutation({
     /**
      * NEO-678, `playerIdentity`: where the person came from. `manager` = the
      * team above is the one he manages (approving writes a manager stint);
-     * `draft` = a draft pick (approving writes no stint). Absent = a roster.
+     * `coach` (NEO-858) = the team above is the one he coaches (approving
+     * writes a coach stint); `draft` = a draft pick (approving writes no
+     * stint). Absent = a roster. On `managerPlayingOverlap`, `coach` makes it
+     * a coach overlap (the staff stint added is a coach stint and the question
+     * carries role "coach"); any other value is a manager overlap.
      */
     source: v.optional(v.union(v.literal("manager"), v.literal("coach"), v.literal("draft"))),
   },
@@ -5323,7 +5327,7 @@ export const seedMyTestMlbSuggestion = mutation({
       }
       case "managerPlayingOverlap": {
         // NEO-678: what the nightly leaves behind when it writes a manager
-        // stint beside a playing one: the manager stint (added here when the
+        // (NEO-858: or coach) stint beside a playing one: the staff stint (added here when the
         // player has none on that team for the season) and the question.
         const player = await playerNamed(args.targetName);
         // This case writes to the player, so it takes the same target check as
@@ -5340,11 +5344,12 @@ export const seedMyTestMlbSuggestion = mutation({
         if (playing.length === 0) {
           throw new Error("The MLB suggestion fixture needs a playing stint on that team in that season");
         }
-        if (!managesTeamInSeason(career, team._id, args.season)) {
+        const staffRole = args.source === "coach" ? ("coach" as const) : ("manager" as const);
+        if (!managesTeamInSeason(career, team._id, args.season, staffRole)) {
           await ctx.db.patch(player._id, {
             teamYears: sortTeamYears([
               ...career,
-              { teamId: team._id, fromYear: args.season, toYear: args.season, role: "manager" as const },
+              { teamId: team._id, fromYear: args.season, toYear: args.season, role: staffRole },
             ]),
             lastUpdated: Date.now(),
           });
@@ -5354,6 +5359,7 @@ export const seedMyTestMlbSuggestion = mutation({
           targetId: player._id,
           season: args.season,
           teamId: team._id,
+          ...(staffRole === "coach" ? { role: staffRole } : {}),
           playingStints: playing.map((s) => (s.fromYear !== undefined ? { fromYear: s.fromYear } : {})),
         };
         break;

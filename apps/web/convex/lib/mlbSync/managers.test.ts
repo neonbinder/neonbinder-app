@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { MlbCoachEntry } from "./apiTypes";
 import coachRosters from "./__fixtures__/roster-coach.json";
-import { MANAGER_JOB_CODES, pickManagers } from "./managers";
+import { MANAGER_JOB_CODES, pickCoaches, pickManagers } from "./managers";
 
 const row = (personId: number, jobId: string, extra: Partial<MlbCoachEntry> = {}): MlbCoachEntry => ({
   personId,
@@ -15,7 +15,7 @@ describe("pickManagers (NEO-678)", () => {
     expect([...MANAGER_JOB_CODES]).toEqual(["MNGR", "NTRM"]);
   });
 
-  test("keeps MNGR and NTRM rows; skips ASSM and every other coach code", () => {
+  test("keeps MNGR and NTRM rows; leaves ASSM and every other coach code to pickCoaches", () => {
     const rows = [
       row(1, "MNGR"),
       row(2, "COAB"),
@@ -67,6 +67,70 @@ describe("pickManagers (NEO-678)", () => {
     const rows = [row(1, "MNGR"), row(1, "MNGR"), row(2, "COAB")];
     const copy = structuredClone(rows);
     pickManagers(rows);
+    expect(rows).toEqual(copy);
+  });
+});
+
+describe("pickCoaches (NEO-858)", () => {
+  const fixtureRows = () =>
+    coachRosters["900001"].roster.map((r) => ({
+      personId: r.person.id,
+      fullName: r.person.fullName,
+      jobId: r.jobId,
+    }));
+
+  test("keeps every row whose code is not a manager code: ASSM and a code never seen before included", () => {
+    const rows = [
+      row(1, "MNGR"),
+      row(2, "COAB"),
+      row(3, "ASSM"),
+      row(4, "NTRM"),
+      row(5, "ZZZZ"),
+      row(6, "mngr"),
+      row(7, ""),
+    ];
+    expect(pickCoaches(rows).map((c) => c.personId)).toEqual([2, 3, 5, 6, 7]);
+  });
+
+  test("is exactly what pickManagers leaves: together they cover a roster once with no row in both", () => {
+    const rows = [row(1, "MNGR"), row(2, "COAB"), row(3, "NTRM"), row(4, "ASSM"), row(5, "COAT")];
+    const managers = pickManagers(rows).map((m) => m.personId);
+    const coaches = pickCoaches(rows).map((c) => c.personId);
+    expect([...managers, ...coaches].sort()).toEqual([1, 2, 3, 4, 5]);
+    expect(managers.filter((id) => coaches.includes(id))).toEqual([]);
+  });
+
+  test("dedupes by person id: two coach rows of one person (bench and pitching) keep the first, in roster order", () => {
+    const first = row(2, "COAB", { fullName: "First Row" });
+    const again = row(2, "COAP", { fullName: "Second Row" });
+    expect(pickCoaches([row(1, "MNGR"), first, row(3, "COAT"), again]).map((c) => [c.personId, c.jobId])).toEqual([
+      [2, "COAB"],
+      [3, "COAT"],
+    ]);
+  });
+
+  test("a person who is both manager and coach on one roster is in both lists, one row each", () => {
+    const rows = [row(1, "MNGR"), row(1, "COAB"), row(1, "COAP")];
+    expect(pickManagers(rows).map((m) => m.jobId)).toEqual(["MNGR"]);
+    expect(pickCoaches(rows).map((c) => c.jobId)).toEqual(["COAB"]);
+  });
+
+  test("an empty roster has no coaches", () => {
+    expect(pickCoaches([])).toEqual([]);
+  });
+
+  test("over the synthetic coach fixture: the associate manager and every coach once, not the managers", () => {
+    expect(pickCoaches(fixtureRows()).map((c) => [c.personId, c.jobId])).toEqual([
+      [910202, "COAB"],
+      [910203, "ASSM"],
+      [910204, "COAP"],
+    ]);
+  });
+
+  test("does not mutate its input", () => {
+    const rows = [row(1, "MNGR"), row(2, "COAB"), row(2, "COAB")];
+    const copy = structuredClone(rows);
+    pickCoaches(rows);
     expect(rows).toEqual(copy);
   });
 });
