@@ -321,7 +321,8 @@ import {
   narrowSameNamePlayersByCardYear,
   normalizePlayerName,
   playerBelongsToSport,
-  sameNamePlayers,
+  namesakesForAutoLink,
+  type NamesakeRead,
   // NEO-463 — the commit's backstop for a one-word name.
   nameFragmentMatches,
 } from "./players";
@@ -21582,10 +21583,11 @@ function boundedAliasInput(raw: ReadonlyArray<string>): string[] {
  * Convex counts one system operation per CALL, so what matters is the per-name
  * loop, not the size of anything read. Once the creates have run, a name costs:
  *
- *   players — 1 `sameNamePlayers` (two indexed reads: the `players` name index
- *             and the `playerAliases` one, plus one `db.get` per alias holder,
- *             capped at `PLAYER_AMBIGUITY_SCAN_LIMIT`), so **2 on the ordinary
- *             path**; an ambiguous name adds the card-year tie-break, itself
+ *   players — 1 `namesakesForAutoLink` (the `players` name index, the
+ *             `playerSports` one and the `playerAliases` one: up to 3 index
+ *             reads, plus one `db.get` per membership or alias holder, up to
+ *             `PLAYER_AUTO_LINK_SCAN_LIMIT` + 1 (33) gets), so **2-3 on the
+ *             ordinary path**; an ambiguous name adds the card-year tie-break, itself
  *             capped at `CARD_YEAR_TEAM_READS_PER_NAME` (8)
  *   teams   — 1 `resolveCardTeamName` → `findTeamsByFullName`, **1–2 on the
  *             ordinary path**, up to 18 when one alias key is held by many
@@ -22263,23 +22265,27 @@ export const commitCardChecklistPrelude = internalMutation({
     // answer already minted (a retry). Not a namesake; see the arg. "Its own"
     // is the ref AND the operator: `userId` is the caller's, read above.
     const excludedCreationRefs = new Set(args.excludePlayerCreationRefs ?? []);
-    const sameNameForCommit = async (
-      key: string,
-    ): Promise<Array<Doc<"players">>> => {
-      const rows = await sameNamePlayers(ctx, key, args.sportId);
-      return excludedCreationRefs.size === 0
-        ? rows
-        : rows.filter(
-            (p) =>
-              !(
-                p.creationRef !== undefined &&
-                excludedCreationRefs.has(p.creationRef) &&
-                // The same two-part test `createCareerNewPlayers` adopts by: a
-                // ref alone is a client-chosen string, so another operator's
-                // row that happens to carry it stays a namesake.
-                p.createdByUserId === userId
+    // NEO-873 — reads the auto-link window (32); `overflow` means more than 32
+    // namesakes, and every caller checks it before any size test.
+    const sameNameForCommit = async (key: string): Promise<NamesakeRead> => {
+      const { players: rows, overflow } = await namesakesForAutoLink(ctx, key, args.sportId);
+      return {
+        overflow,
+        players:
+          excludedCreationRefs.size === 0
+            ? rows
+            : rows.filter(
+                (p) =>
+                  !(
+                    p.creationRef !== undefined &&
+                    excludedCreationRefs.has(p.creationRef) &&
+                    // The same two-part test `createCareerNewPlayers` adopts by: a
+                    // ref alone is a client-chosen string, so another operator's
+                    // row that happens to carry it stays a namesake.
+                    p.createdByUserId === userId
+                  ),
               ),
-          );
+      };
     };
     const cardPlayerIdCache = new Map<string, Id<"players"> | null>();
     const cardPlayerIdFor = async (
@@ -22303,7 +22309,7 @@ export const commitCardChecklistPrelude = internalMutation({
         // does not weigh the row its own earlier attempt minted as a namesake
         // and read different evidence than the first attempt did.
         const matches = await sameNameForCommit(key);
-        found = matches.length === 1 ? matches[0]._id : null;
+        found = !matches.overflow && matches.players.length === 1 ? matches.players[0]._id : null;
       }
       cardPlayerIdCache.set(key, found);
       return found;
@@ -23755,7 +23761,7 @@ export const commitCardChecklistPrelude = internalMutation({
      * one match was merged away in between); that key's prefetched answer is
      * dropped right after, so a second spelling of it reads again.
      */
-    const sameNamePrefetch = new Map<string, Array<Doc<"players">>>();
+    const sameNamePrefetch = new Map<string, NamesakeRead>();
     if (args.phase === "resolve") {
       const start = Math.max(0, walkOffset - teamNameList.length);
       const end = Math.min(playerNameList.length, start + Math.max(0, walkBudget));
@@ -23775,7 +23781,7 @@ export const commitCardChecklistPrelude = internalMutation({
         userId,
         args.sportId,
       );
-      const lookUp = async (key: string): Promise<Array<Doc<"players">>> => {
+      const lookUp = async (key: string): Promise<NamesakeRead> => {
         const answeredId = fetchAnswers.get(key);
         if (answeredId !== undefined) {
           const answered = await ctx.db.get(answeredId);
@@ -23789,7 +23795,7 @@ export const commitCardChecklistPrelude = internalMutation({
               (answered.aliases ?? []).some((alias) => norm(alias) === key)) &&
             (await playerBelongsToSport(ctx, answered, args.sportId))
           ) {
-            return [answered];
+            return { players: [answered], overflow: false };
           }
         }
         return await sameNameForCommit(key);
@@ -23819,8 +23825,9 @@ export const commitCardChecklistPrelude = internalMutation({
         // creating, unless the operator was shown that very row and answered
         // "somebody new" anyway. See `createRejectedSingleMatch`.
         if (
-          already.length === 1 &&
-          !createRejectedSingleMatch(norm(name), already[0]._id)
+          !already.overflow &&
+          already.players.length === 1 &&
+          !createRejectedSingleMatch(norm(name), already.players[0]._id)
         ) {
           continue;
         }
@@ -23859,7 +23866,7 @@ export const commitCardChecklistPrelude = internalMutation({
       // It is what carries the ALIAS leg: a 2010 "Ron Artest" card and a 2011
       // "Metta World Peace" card have to land on one row, and a hand-rolled
       // read here would have found only the primary name.
-      const existingMatches =
+      const { players: existingMatches, overflow: namesakeOverflow } =
         sameNamePrefetch.get(normalized) ??
         (await sameNameForCommit(normalized));
       /*
@@ -23898,9 +23905,10 @@ export const commitCardChecklistPrelude = internalMutation({
       const decisionBeatsSingleMatch =
         decision !== undefined &&
         (decision.action !== "create" ||
-          (existingMatches.length === 1 &&
+          (!namesakeOverflow &&
+            existingMatches.length === 1 &&
             createRejectedSingleMatch(normalized, existingMatches[0]._id)));
-      if (existingMatches.length === 1 && !decisionBeatsSingleMatch) {
+      if (!namesakeOverflow && existingMatches.length === 1 && !decisionBeatsSingleMatch) {
         const existing = existingMatches[0];
         playerIdByName.set(name, existing._id);
         playerNameById.set(existing._id, existing.name);
@@ -23939,7 +23947,9 @@ export const commitCardChecklistPrelude = internalMutation({
        * Placed AFTER the exactly-one fast path so the ordinary name pays
        * nothing for it.
        */
-      if (!decision && existingMatches.length > 1) {
+      // NEO-873 — more than 32 namesakes is never narrowed: with no decision the
+      // name falls to the unreviewed branch below and the card stays pink.
+      if (!decision && !namesakeOverflow && existingMatches.length > 1) {
         const narrowed = await narrowSameNamePlayersByCardYear(
           ctx,
           existingMatches,

@@ -24,6 +24,7 @@ import { convexTest } from "convex-test";
 import { describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
+import { normalizeEntityName } from "../lib/entities/normalize-name";
 import type { Id } from "./_generated/dataModel";
 import type { GateLink } from "./lib/tidyAnswerDecisions";
 import {
@@ -31,10 +32,12 @@ import {
   CARD_YEAR_TEAM_READS_PER_TRANSACTION,
   MAX_CARD_TEAM_NAMES_PER_PLAYER,
   PLAYER_AMBIGUITY_SCAN_LIMIT,
+  PLAYER_AUTO_LINK_SCAN_LIMIT,
   buildExistingPlayerCandidates,
   buildExistingPlayerCandidatesForIds,
   createCardYearTeamCache,
   narrowSameNamePlayersByCardYear,
+  sameNamePlayers,
 } from "./players";
 
 const modules = (import.meta as unknown as {
@@ -2879,23 +2882,21 @@ describe("NEO-861: the card's team picks the right same-name player when only on
       expect(narrowed.viaCareerTeam).toBeUndefined();
     });
 
-    test("a full candidate scan may be missing a namesake: the active namesake links; one short of it, the legend does", async () => {
-      const t = convexTest(schema, modules);
-      const { sportId, padres, cubs } = await seedTwoClubs(t);
-      const mets = await insertTeam(t, sportId, "New York", "Mets", "mets new york");
-      const active = await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
-      const legend = await insertBobAllen(t, sportId, [{ teamId: padres, ...LEGEND }]);
-      for (let i = 0; i < PLAYER_AMBIGUITY_SCAN_LIMIT - 3; i++) {
-        await insertBobAllen(t, sportId, [{ teamId: mets, fromYear: 1930, toYear: 1937 }]);
+    test("a complete list of 8 or of 32 runs rule 5a: the legend on the card's team links over the lone active namesake", async () => {
+      for (const total of [PLAYER_AMBIGUITY_SCAN_LIMIT, PLAYER_AUTO_LINK_SCAN_LIMIT]) {
+        const t = convexTest(schema, modules);
+        const { sportId, padres, cubs } = await seedTwoClubs(t);
+        const mets = await insertTeam(t, sportId, "New York", "Mets", "mets new york");
+        await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+        const legend = await insertBobAllen(t, sportId, [{ teamId: padres, ...LEGEND }]);
+        for (let i = 0; i < total - 2; i++) {
+          await insertBobAllen(t, sportId, [{ teamId: mets, fromYear: 1930, toYear: 1937 }]);
+        }
+
+        const { narrowed } = await narrow(t, sportId, { cardTeamNames: ["Padres"] });
+
+        expect(narrowed).toMatchObject({ playerId: legend, viaCareerTeam: true });
       }
-
-      const oneShort = await narrow(t, sportId, { cardTeamNames: ["Padres"] });
-      expect(oneShort.narrowed).toMatchObject({ playerId: legend, viaCareerTeam: true });
-
-      await insertBobAllen(t, sportId, [{ teamId: mets, fromYear: 1930, toYear: 1937 }]);
-      const full = await narrow(t, sportId, { cardTeamNames: ["Padres"] });
-      expect(full.narrowed.playerId).toBe(active);
-      expect(full.narrowed.viaCareerTeam).toBeUndefined();
     });
   });
 
@@ -3015,5 +3016,147 @@ describe("NEO-861: the card's team picks the right same-name player when only on
       const alone = await page(t, seed, ["Cal Baker"], { resume: { offset: 0 }, cardYearTeamReads: 1 });
       expect(alone.playerIdByName).toEqual(second.playerIdByName);
     });
+  });
+});
+
+// ===========================================================================
+// NEO-873 — an automatic link reads up to 32 namesakes, never just the first 8
+// ===========================================================================
+
+describe("NEO-873: a namesake past the 8th still links, and more than 32 go to the operator", () => {
+  const NAME = "Chris Jones";
+  const KEY = normalizeEntityName(NAME);
+
+  /**
+   * Twelve Chris Joneses retired by 2020, then one on the Chiefs (open stint
+   * from 2016), then the one on Florida State (Southern Miss 2024-25, FSU 2026),
+   * then `after` more retired ones. The FSU man is the 14th, so the 8-row window
+   * never sees him. The set is 2026 and the card names Florida State.
+   */
+  async function seedChrisJones(t: ReturnType<typeof convexTest>, total: number) {
+    const ids = await seedSetOfYear(t, "2026");
+    const { sportId } = ids;
+    const retired = await insertTeam(t, sportId, "Old", "Timers", "old timers");
+    const chiefs = await insertTeam(t, sportId, "Kansas City", "Chiefs", "chiefs city kansas");
+    const southernMiss = await insertTeam(t, sportId, "Southern Miss", "Golden Eagles", "eagles golden miss southern");
+    const fsu = await insertTeam(
+      t,
+      sportId,
+      "Florida State",
+      "Seminoles",
+      normalizeEntityName("Florida State Seminoles"),
+    );
+    const make = (teamYears: Array<{ teamId: Id<"teams">; fromYear: number; toYear?: number }>) =>
+      t.run(async (ctx) =>
+        ctx.db.insert("players", {
+          name: NAME,
+          nameNormalized: KEY,
+          sportId,
+          teamYears,
+          lastUpdated: Date.now(),
+        }),
+      );
+    const retiredStint = [{ teamId: retired, fromYear: 2010, toYear: 2020 }];
+    for (let i = 0; i < 12; i++) await make(retiredStint);
+    await make([{ teamId: chiefs, fromYear: 2016 }]);
+    const target = await make([
+      { teamId: southernMiss, fromYear: 2024, toYear: 2025 },
+      { teamId: fsu, fromYear: 2026, toYear: 2026 },
+    ]);
+    for (let i = 14; i < total; i++) await make(retiredStint);
+    return { ...ids, target };
+  }
+
+  const resolveJones = (t: ReturnType<typeof convexTest>, sportId: Id<"selectorOptions">) =>
+    resolve(t, {
+      sportId,
+      name: NAME,
+      cardYear: 2026,
+      cardTeamNames: ["Florida State Seminoles"],
+    });
+
+  test("the 8-row window does not hold the target, so this is the case the 32 window fixes", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedChrisJones(t, 16);
+    const window = await t.run(async (ctx) => sameNamePlayers(ctx, KEY, w.sportId));
+    expect(window).toHaveLength(PLAYER_AMBIGUITY_SCAN_LIMIT);
+    expect(window.map((p) => p._id)).not.toContain(w.target);
+  });
+
+  test("gate: 16 namesakes, the 14th is the only one on the card's team: he links", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedChrisJones(t, 16);
+
+    const resolved = await resolveJones(t, w.sportId);
+
+    expect(resolved.matchCount).toBe(16);
+    expect(resolved.playerId).toBe(w.target);
+  });
+
+  test("gate: exactly 32 namesakes still link", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedChrisJones(t, PLAYER_AUTO_LINK_SCAN_LIMIT);
+
+    const resolved = await resolveJones(t, w.sportId);
+
+    expect(resolved.matchCount).toBe(PLAYER_AUTO_LINK_SCAN_LIMIT);
+    expect(resolved.playerId).toBe(w.target);
+  });
+
+  test("gate: 33 namesakes link nobody, and the operator is shown the 32 read", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedChrisJones(t, PLAYER_AUTO_LINK_SCAN_LIMIT + 1);
+
+    const resolved = await resolveJones(t, w.sportId);
+
+    expect(resolved.matchCount).toBe(PLAYER_AUTO_LINK_SCAN_LIMIT + 1);
+    expect(resolved.playerId).toBeUndefined();
+    expect(resolved.candidatePlayerIds).toHaveLength(PLAYER_AUTO_LINK_SCAN_LIMIT);
+  });
+
+  test("gate batch: resolveNamesForReview answers 33 namesakes the same way", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedChrisJones(t, PLAYER_AUTO_LINK_SCAN_LIMIT + 1);
+
+    const [answer] = await t.query(internal.players.resolveNamesForReview, {
+      names: [{ name: NAME, cardTeamNames: ["Florida State Seminoles"] }],
+      sportId: w.sportId,
+      cardYear: 2026,
+    });
+
+    expect(answer.matchCount).toBe(PLAYER_AUTO_LINK_SCAN_LIMIT + 1);
+    expect(answer.playerId).toBeUndefined();
+  });
+
+  const chrisCard = () => makeCard({ players: [NAME], teams: ["Florida State Seminoles"] });
+
+  test("commit prelude: 16 namesakes, the card's team picks the 14th", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedChrisJones(t, 16);
+
+    const cards = await commit(t, w, [chrisCard()]);
+
+    expect(cards[0].playerIds).toEqual([w.target]);
+  });
+
+  test("commit prelude: exactly 32 namesakes still link", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedChrisJones(t, PLAYER_AUTO_LINK_SCAN_LIMIT);
+
+    const cards = await commit(t, w, [chrisCard()]);
+
+    expect(cards[0].playerIds).toEqual([w.target]);
+  });
+
+  test("commit prelude: 33 namesakes leave the card unlinked and mint nobody", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedChrisJones(t, PLAYER_AUTO_LINK_SCAN_LIMIT + 1);
+
+    const cards = await commit(t, w, [chrisCard()]);
+
+    expect(cards[0].playerIds ?? []).toEqual([]);
+    expect(cards[0].pendingPlayerNames).toContain(NAME);
+    const players = await t.run(async (ctx) => ctx.db.query("players").collect());
+    expect(players).toHaveLength(PLAYER_AUTO_LINK_SCAN_LIMIT + 1);
   });
 });

@@ -1811,6 +1811,81 @@ describe("a born page shares one card-year team cache and resumes where it stopp
   });
 });
 
+describe("NEO-873: a born card reads up to 32 namesakes, and more than 32 are never matched", () => {
+  const NAME = "Chris Jones";
+
+  /**
+   * Twelve retired namesakes, one on the Chiefs (open stint), the one on Florida
+   * State (the 14th, past the 8-row window), then retired ones up to `total`.
+   * The parallel's set is 2024.
+   */
+  async function seedChrisJones(t: T, total: number) {
+    const w = await collectedParallel(t);
+    const old = await insertTeam(t, w.parallelId, "Old", "Timers");
+    const chiefs = await insertTeam(t, w.parallelId, "Kansas City", "Chiefs");
+    const southernMiss = await insertTeam(t, w.parallelId, "Southern Miss", "Golden Eagles");
+    await insertTeam(t, w.parallelId, "Florida State", "Seminoles");
+    const fsu = (await t.run((ctx) => ctx.db.query("teams").collect())).find((x) => x.name === "Seminoles")!._id;
+    const make = (teamYears: Array<{ teamId: Id<"teams">; fromYear: number; toYear?: number }>) =>
+      t.run((ctx) =>
+        ctx.db.insert("players", {
+          name: NAME,
+          nameNormalized: normalizePlayerName(NAME),
+          sportId: w.sport,
+          teamYears,
+          lastUpdated: SENTINEL,
+        }),
+      );
+    const retired = [{ teamId: old, fromYear: 2005, toYear: 2015 }];
+    for (let i = 0; i < 12; i++) await make(retired);
+    await make([{ teamId: chiefs, fromYear: 2016 }]);
+    const target = await make([
+      { teamId: southernMiss, fromYear: 2022, toYear: 2023 },
+      { teamId: fsu, fromYear: 2024, toYear: 2026 },
+    ]);
+    for (let i = 14; i < total; i++) await make(retired);
+    return { ...w, target };
+  }
+
+  const bornPage = (w: { parallelId: Id<"selectorOptions">; insert: Id<"selectorOptions"> }) => ({
+    parallelId: w.parallelId,
+    sourceId: w.insert,
+    copies: [],
+    remap: [],
+    born: [{ cardNumber: "401", cardName: NAME, players: [NAME], teams: ["Florida State Seminoles"] }],
+  });
+
+  const bornCard = async (t: T, parallelId: Id<"selectorOptions">) =>
+    (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "401")!;
+
+  test("16 namesakes: the 14th, past the 8-row window, links by the card's team", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedChrisJones(t, 16);
+    await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, bornPage(w));
+    expect((await bornCard(t, w.parallelId)).playerIds).toEqual([w.target]);
+  });
+
+  test("exactly 32 namesakes still link", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedChrisJones(t, 32);
+    await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, bornPage(w));
+    expect((await bornCard(t, w.parallelId)).playerIds).toEqual([w.target]);
+  });
+
+  test("33 namesakes: the name stays pending and no player is linked or created", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedChrisJones(t, 33);
+    const before = (await t.run((ctx) => ctx.db.query("players").collect())).length;
+
+    await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, bornPage(w));
+
+    const born = await bornCard(t, w.parallelId);
+    expect(born.playerIds ?? []).toEqual([]);
+    expect(born.pendingPlayerNames).toEqual([NAME]);
+    expect((await t.run((ctx) => ctx.db.query("players").collect())).length).toBe(before);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // NEO-752 — a born page counts its index ranges, as the commit sizes its chunks.
 // ---------------------------------------------------------------------------

@@ -41,10 +41,9 @@ import {
 import { regenerateListingNow } from "./tidyListingText";
 import { MAX_TIDY_NAME_LENGTH } from "./tidyNames";
 import {
-  PLAYER_AMBIGUITY_SCAN_LIMIT,
   createCardYearTeamCache,
+  namesakesForAutoLink,
   playersOnCardTeamInYear,
-  sameNamePlayers,
   type CardYearTeamCache,
 } from "./players";
 import {
@@ -200,7 +199,7 @@ type Resolved =
   | { state: "teamLink"; teamId: Id<"teams"> }
   | { state: "pending" };
 
-/** The index reads `sameNamePlayers` makes before it fetches any row (name, sport membership, alias). */
+/** The index reads `namesakesForAutoLink` makes before it fetches any row (name, sport membership, alias). */
 const SAME_NAME_INDEX_READS = 3;
 
 /**
@@ -248,8 +247,11 @@ export async function resolveName(
 ): Promise<Resolved> {
   const key = normalizeEntityName(name);
   if (kind === "player") {
-    const same = await sameNamePlayers(ctx, key, card.sportId);
-    if (opts.meter) opts.meter.reads += SAME_NAME_INDEX_READS + same.length;
+    const { players: same, overflow } = await namesakesForAutoLink(ctx, key, card.sportId);
+    if (opts.meter) opts.meter.reads += SAME_NAME_INDEX_READS + same.length + (overflow ? 1 : 0);
+    // NEO-873: more than 32 namesakes is never matched (Jason, 2026-12-17); the
+    // name waits for the operator. Not "fewer than two", so it is not recorded.
+    if (overflow) return { state: "pending" };
     if (same.length < 2) opts.fewerThanTwo?.add(key);
     // NEO-680: one player who answers to the name links, by its own name or an
     // alias alike; two holders are a question.
@@ -342,10 +344,11 @@ async function cardTeamSaysOtherwise(
     return answered.some((a) => a.covered);
   };
   if (await coveredAny([pickedId])) return false;
-  const same = await sameNamePlayers(ctx, key, card.sportId);
-  if (meter) meter.reads += SAME_NAME_INDEX_READS + same.length;
-  if (same.length >= PLAYER_AMBIGUITY_SCAN_LIMIT) return true;
-  const rivals = same.filter((p) => p._id !== pickedId).map((p) => p._id);
+  const scan = await namesakesForAutoLink(ctx, key, card.sportId);
+  if (meter) meter.reads += SAME_NAME_INDEX_READS + scan.players.length + (scan.overflow ? 1 : 0);
+  // NEO-873: more than 32 namesakes cannot all be checked; the operator decides.
+  if (scan.overflow) return true;
+  const rivals = scan.players.filter((p) => p._id !== pickedId).map((p) => p._id);
   // Several rivals are asked one at a time: the first one covering the team ends it.
   for (const rival of rivals) {
     if (await coveredAny([rival])) return true;

@@ -61,6 +61,7 @@ import { isWikidataQid } from "../lib/players/wikidata-id";
 import {
   MAX_PLAYER_NAME_LENGTH,
   PLAYER_AMBIGUITY_SCAN_LIMIT,
+  PLAYER_AUTO_LINK_SCAN_LIMIT,
 } from "../lib/players/name-limits";
 // NEO-254 — this file used to carry its own 1850 while
 // the review wizard refused anything under 1869. Both guard
@@ -340,7 +341,10 @@ export const findByNameAndSport = query({
  * browser bundle. Same split, same reasoning as `MAX_PLAYER_NAME_LENGTH`
  * above.
  */
-export { PLAYER_AMBIGUITY_SCAN_LIMIT } from "../lib/players/name-limits";
+export {
+  PLAYER_AMBIGUITY_SCAN_LIMIT,
+  PLAYER_AUTO_LINK_SCAN_LIMIT,
+} from "../lib/players/name-limits";
 
 /**
  * NEO-254 — the rows already filed under this exact dedup key, capped.
@@ -371,6 +375,49 @@ export async function sameNamePlayers(
   nameNormalized: string,
   sportId: Id<"selectorOptions">,
 ): Promise<Array<Doc<"players">>> {
+  return (await readNamesakes(ctx, nameNormalized, sportId, PLAYER_AMBIGUITY_SCAN_LIMIT))
+    .players;
+}
+
+/**
+ * NEO-873 — what `namesakesForAutoLink` returns: the namesakes (at most
+ * `PLAYER_AUTO_LINK_SCAN_LIMIT`, in `sameNamePlayers` order) and whether there
+ * were MORE than that. An overflowing list is incomplete: it is never
+ * "exactly one", "none" or "fewer than two", and a caller must check
+ * `overflow` before any size test.
+ */
+export type NamesakeRead = {
+  players: Array<Doc<"players">>;
+  overflow: boolean;
+};
+
+/**
+ * NEO-873 — the namesakes an auto-link decision reads: the same three legs,
+ * merge order and de-duplication as `sameNamePlayers`, over a window of
+ * `PLAYER_AUTO_LINK_SCAN_LIMIT` (Jason, 2026-12-17: "if we hit a case where
+ * there are more than 32 then don't try to match and force the user to do
+ * it"). `overflow` is true when a 33rd namesake exists, in which case the
+ * caller does not match and the card goes to the operator.
+ */
+export async function namesakesForAutoLink(
+  ctx: QueryCtx | MutationCtx,
+  nameNormalized: string,
+  sportId: Id<"selectorOptions">,
+): Promise<NamesakeRead> {
+  return readNamesakes(ctx, nameNormalized, sportId, PLAYER_AUTO_LINK_SCAN_LIMIT);
+}
+
+/**
+ * The one read behind `sameNamePlayers` (limit 8) and `namesakesForAutoLink`
+ * (limit 32). Each leg reads `limit + 1` so that "more than `limit`" is
+ * observable; `players` is the first `limit` of the merge.
+ */
+async function readNamesakes(
+  ctx: QueryCtx | MutationCtx,
+  nameNormalized: string,
+  sportId: Id<"selectorOptions">,
+  limit: number,
+): Promise<NamesakeRead> {
   /*
    * NEO-592 — the three index reads are independent (none needs another's
    * answer), so they are issued together and Convex sends them to storage as
@@ -386,19 +433,19 @@ export async function sameNamePlayers(
       .withIndex("by_name_normalized_and_sport_id", (q) =>
         q.eq("nameNormalized", nameNormalized).eq("sportId", sportId),
       )
-      .take(PLAYER_AMBIGUITY_SCAN_LIMIT),
+      .take(limit + 1),
     ctx.db
       .query("playerSports")
       .withIndex("by_name_normalized_and_sport_id", (q) =>
         q.eq("nameNormalized", nameNormalized).eq("sportId", sportId),
       )
-      .take(PLAYER_AMBIGUITY_SCAN_LIMIT),
+      .take(limit + 1),
     ctx.db
       .query("playerAliases")
       .withIndex("by_alias_normalized_and_sport_id", (q) =>
         q.eq("aliasNormalized", nameNormalized).eq("sportId", sportId),
       )
-      .take(PLAYER_AMBIGUITY_SCAN_LIMIT),
+      .take(limit + 1),
   ]);
 
   const seen = new Set<string>(byName.map((p) => p._id as string));
@@ -418,7 +465,7 @@ export async function sameNamePlayers(
    * SIZE is the decision, never a winner on its own.
    */
   for (const row of memberRows) {
-    if (merged.length >= PLAYER_AMBIGUITY_SCAN_LIMIT) break;
+    if (merged.length > limit) break;
     const key = row.playerId as string;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -451,7 +498,7 @@ export async function sameNamePlayers(
   // query is one candidate, not two. (The writer drops an own-name alias, so
   // this is belt and braces against a legacy row rather than the normal path.)
   for (const row of aliasRows) {
-    if (merged.length >= PLAYER_AMBIGUITY_SCAN_LIMIT) break;
+    if (merged.length > limit) break;
     const key = row.playerId as string;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -466,7 +513,12 @@ export async function sameNamePlayers(
     // is another sport is exactly the multi-sport case, not residue.
     if (player) merged.push(player);
   }
-  return merged;
+  const overflow =
+    merged.length > limit ||
+    byName.length > limit ||
+    memberRows.length > limit ||
+    aliasRows.length > limit;
+  return { players: merged.slice(0, limit), overflow };
 }
 
 /**
@@ -2115,7 +2167,7 @@ async function rivalsNameACardTeam(
  *    allowance blew, or evidence is missing (the pool is at
  *    `MAX_CARD_TEAM_NAMES_PER_PLAYER` so names may be dropped, a franchise
  *    lookup was cut short or names clubs that are not one franchise, a
- *    survivor stint's team row is gone, the candidate scan is full). "No Team"
+ *    survivor stint's team row is gone). "No Team"
  *    and the other no-claim cells are not teams. Each career is read once
  *    for all printed teams, under 6b's per-name allowance
  *    (`CAREER_TEAM_READS_PER_NAME`) for the survivor, the others and the
@@ -2154,6 +2206,12 @@ async function rivalsNameACardTeam(
  * the composed full name and the bare nickname, because a checklist writes
  * either ("San Diego Padres" from BSC, "Padres" from a SportLots column) and
  * the token-sorting normaliser makes those two different keys.
+ *
+ * NEO-873 — precondition: a caller that ACTS on `playerId` passes a COMPLETE
+ * list, the result of `namesakesForAutoLink` with no `overflow` (an overflowing
+ * list is never narrowed; the card goes to the operator). A caller that only
+ * displays (`buildExistingPlayerCandidates`, `careerCoverage.ts`) reads
+ * `activePlayerIds` alone and may pass the 8-row `sameNamePlayers` list.
  */
 export async function narrowSameNamePlayersByCardYear(
   ctx: QueryCtx | MutationCtx,
@@ -2322,8 +2380,6 @@ export async function narrowSameNamePlayersByCardYear(
     if (
       printed.length > 0 &&
       (opts.cardTeamNames ?? []).length < MAX_CARD_TEAM_NAMES_PER_PLAYER &&
-      // A full scan may be missing a namesake.
-      candidates.length < PLAYER_AMBIGUITY_SCAN_LIMIT &&
       activePlayerIds.includes(survivor._id) &&
       candidates.every((player) => (player.teamYears ?? []).length > 0)
     ) {
@@ -2488,8 +2544,9 @@ export async function narrowSameNamePlayersByCardYear(
  * rebuilt for the wizard by `buildExistingPlayerCandidates` below when and
  * only when a batch is really being opened.
  *
- * `matchCount` is capped at `PLAYER_AMBIGUITY_SCAN_LIMIT`; "8" means "at least
- * 8", which is the same branch as "2".
+ * `matchCount` is capped at `PLAYER_AUTO_LINK_SCAN_LIMIT` + 1 (NEO-873): 33
+ * means "more than 32", and the gate does not try to match then (no
+ * `playerId`); otherwise it is the count, and 2 or more is the same branch.
  *
  * ## `playerId`, not `matchCount`, is the answer
  *
@@ -2573,7 +2630,20 @@ async function resolveOneNameForReview(
   // stored key. Reported as no match, so it goes to review rather than being
   // silently treated as resolved.
   if (!normalized) return { matchCount: 0 };
-  const candidates = await sameNamePlayers(ctx, normalized, args.sportId);
+  const { players: candidates, overflow } = await namesakesForAutoLink(
+    ctx,
+    normalized,
+    args.sportId,
+  );
+  // NEO-873 — more than 32 namesakes: do not try to match, the operator does
+  // (Jason, 2026-12-17). Checked before any size test: an overflowing list is
+  // never "exactly one" or "fewer than two".
+  if (overflow) {
+    return {
+      matchCount: PLAYER_AUTO_LINK_SCAN_LIMIT + 1,
+      candidatePlayerIds: candidates.map((player) => player._id),
+    };
+  }
   // Only when it is unambiguous. Handing back one id out of several is the
   // exact thing this query was written to stop.
   if (candidates.length === 1) {

@@ -157,7 +157,7 @@ import { normalizeEntityName } from "../lib/entities/normalize-name";
 import {
   createCardYearTeamCache,
   narrowSameNamePlayersByCardYear,
-  sameNamePlayers,
+  namesakesForAutoLink,
 } from "./players";
 import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
 import { resolveVariationParents } from "../lib/cards/variations";
@@ -2791,9 +2791,9 @@ async function bornSetYear(ctx: MutationCtx, env: CopyPageEnv): Promise<number |
  *   - the number and the name are stored as the marketplace row gave them
  *     (the adapter has already cleaned the name), as the commit stores a
  *     card's `cardNumber` and `cardName`;
- *   - each printed name resolves to a player only when `sameNamePlayers` finds
- *     exactly one, or, for several, when `narrowSameNamePlayersByCardYear`
- *     leaves exactly one (the set's year, then the printed team); every other
+ *   - each printed name resolves to a player only when `namesakesForAutoLink`
+ *     finds exactly one (more than 32 namesakes is never matched), or, for
+ *     several, when `narrowSameNamePlayersByCardYear` leaves exactly one (the set's year, then the printed team); every other
  *     name stays a pending name for the operator (`boundPendingNames`). The
  *     narrowing shares one card-year cache per page, as the commit's prelude
  *     does; when that cache's read ceiling is spent the card is NOT born and
@@ -2849,7 +2849,14 @@ async function insertOneBorn(
   const resolvedNames: string[] = [];
   const unresolved: string[] = [];
   for (const nameOnCard of printed) {
-    let matches = await sameNamePlayers(ctx, normalizeEntityName(nameOnCard), sportId);
+    const scan = await namesakesForAutoLink(ctx, normalizeEntityName(nameOnCard), sportId);
+    // NEO-873 — more than 32 namesakes is never matched (Jason, 2026-12-17):
+    // the name stays pending for the operator.
+    if (scan.overflow) {
+      unresolved.push(nameOnCard);
+      continue;
+    }
+    let matches = scan.players;
     if (matches.length > 1) {
       // The commit's own narrowing, after its exactly-one check (NEO-254).
       const setYear = await bornSetYear(ctx, env);

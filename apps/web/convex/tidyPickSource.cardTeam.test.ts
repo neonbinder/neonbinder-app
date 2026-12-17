@@ -17,6 +17,8 @@ import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { resolveName } from "./tidyPickSource";
+import { PLAYER_AMBIGUITY_SCAN_LIMIT, PLAYER_AUTO_LINK_SCAN_LIMIT, sameNamePlayers } from "./players";
+import { normalizeEntityName } from "../lib/entities/normalize-name";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
 import {
   addPlayer,
@@ -332,5 +334,85 @@ describe("settleTeamNames: the settle on read links by the card's team, and only
       cursor: null,
     });
     expect(page.cardIds).toEqual([listed]);
+  });
+});
+
+describe("NEO-873: resolveName reads up to 32 namesakes, and more than 32 are never matched", () => {
+  const CHRIS = "Chris Jones";
+
+  /**
+   * Twelve retired namesakes, one on the Chiefs (open stint), the one on Florida
+   * State (the 14th, past the 8-row window), then retired ones up to `total`.
+   * The set is 2024; the card's team is Florida State.
+   */
+  async function seedChrisJones(t: T, total: number) {
+    return t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const old = await addTeam(ctx, w, "Old", "Timers");
+      const chiefs = await addTeam(ctx, w, "Kansas City", "Chiefs");
+      const southernMiss = await addTeam(ctx, w, "Southern Miss", "Golden Eagles");
+      const fsu = await addTeam(ctx, w, "Florida State", "Seminoles");
+      const retired = [{ teamId: old, fromYear: 2005, toYear: 2015 }];
+      for (let i = 0; i < 12; i++) await addPlayer(ctx, w, CHRIS, retired);
+      await addPlayer(ctx, w, CHRIS, [{ teamId: chiefs, fromYear: 2016 }]);
+      const target = await addPlayer(ctx, w, CHRIS, [
+        { teamId: southernMiss, fromYear: 2022, toYear: 2023 },
+        { teamId: fsu, fromYear: 2024, toYear: 2026 },
+      ]);
+      for (let i = 14; i < total; i++) await addPlayer(ctx, w, CHRIS, retired);
+      const card = await printCard(ctx, w, {
+        number: "1",
+        pendingPlayerNames: [CHRIS],
+        extra: { teamOnCardIds: [fsu] },
+      });
+      return { w, target, card };
+    });
+  }
+
+  const resolveChris = (t: T, cardId: Id<"cardChecklist">) =>
+    t.run(async (ctx) => {
+      const card = (await ctx.db.get(cardId)) as Doc<"cardChecklist">;
+      return resolveName(ctx as unknown as MutationCtx, card, "player", CHRIS, 2024);
+    });
+
+  test("16 namesakes: the 14th, past the 8-row window, links by the card's team", async () => {
+    const t = newT();
+    const { w, target, card } = await seedChrisJones(t, 16);
+    const window = await t.run((ctx) => sameNamePlayers(ctx, normalizeEntityName(CHRIS), w.sport));
+    expect(window).toHaveLength(PLAYER_AMBIGUITY_SCAN_LIMIT);
+    expect(window.map((p) => p._id)).not.toContain(target);
+
+    expect(await resolveChris(t, card)).toEqual({
+      state: "playerLink",
+      playerId: target,
+      via: "cardTeam",
+    });
+  });
+
+  test("exactly 32 namesakes still link", async () => {
+    const t = newT();
+    const { target, card } = await seedChrisJones(t, PLAYER_AUTO_LINK_SCAN_LIMIT);
+    expect(await resolveChris(t, card)).toEqual({
+      state: "playerLink",
+      playerId: target,
+      via: "cardTeam",
+    });
+  });
+
+  test("33 namesakes wait for the operator, even with one on the card's team", async () => {
+    const t = newT();
+    const { card } = await seedChrisJones(t, PLAYER_AUTO_LINK_SCAN_LIMIT + 1);
+    expect(await resolveChris(t, card)).toEqual({ state: "pending" });
+  });
+
+  test("33 namesakes are not recorded as fewer-than-two, so nothing later treats the name as new", async () => {
+    const t = newT();
+    const { card } = await seedChrisJones(t, PLAYER_AUTO_LINK_SCAN_LIMIT + 1);
+    const fewerThanTwo = new Set<string>();
+    await t.run(async (ctx) => {
+      const row = (await ctx.db.get(card)) as Doc<"cardChecklist">;
+      await resolveName(ctx as unknown as MutationCtx, row, "player", CHRIS, 2024, { fewerThanTwo });
+    });
+    expect(fewerThanTwo.size).toBe(0);
   });
 });
