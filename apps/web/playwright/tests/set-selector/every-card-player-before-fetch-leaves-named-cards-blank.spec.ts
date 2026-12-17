@@ -27,9 +27,7 @@
 //   answer reaching every card that prints it), Pete Rose himself never; a
 //   team name nobody knows (#1's high school) is "Not a team", which leaves
 //   #1 asking for a team under its own Pete Rose, and #1 is answered "No team
-//   on this card". A card whose sticker caption is over 20 (NEO-831: pink,
-//   "Stay pink, fix by hand") has it shortened on its Caption tile. No
-//   ruled-out card asks for a team. No card is skipped:
+//   on this card". No ruled-out card asks for a team. No card is skipped:
 //   Done closes the walk with nothing left pink (NEO-661, Jason 2026-11-24:
 //   "if there is anything that would cause a pink box we should hold the
 //   parallels back", and the parallel build below needs that).
@@ -102,7 +100,6 @@ import {
   syncChecklistButton,
 } from "../../support/set-builder";
 import {
-  answerPinkCaptionTile,
   expectCardSettled,
   finishTidyWalk,
   mustFixLine,
@@ -185,11 +182,6 @@ const TILES: readonly TidyTileName[] = [
   "Caption",
   "More about this card",
 ];
-/**
- * NEO-831: the cards whose generated sticker caption is over 20 (pink) on this checklist, read
- * off the walk of a run that skipped exactly these four with nothing else pink.
- */
-const CAPTIONS_OVER_20 = ["4", "10", "38a", "38b"] as const;
 /** A runaway guard: the walk shows at most the checklist's 75 cards. */
 const MAX_CARDS = 80;
 
@@ -233,8 +225,8 @@ async function fetchAndCommit(page: Page, env: FlowEnv, section: Locator): Promi
   const ruledOut: string[] = [];
   const linkedByHand: string[] = [];
   const noTeamOn: string[] = [];
+  const captionReadOn: string[] = [];
   const skipped: { number: string; pink: TidyTileName[] }[] = [];
-  const captionsShortened: string[] = [];
   const ownRow = tidyTile(page, "Player").getByRole("group", { name: `Player ${PLAYER}`, exact: true });
   for (let i = 0; i < MAX_CARDS; i++) {
     const done = tidyFooterButton(page, "done");
@@ -284,13 +276,15 @@ async function fetchAndCommit(page: Page, env: FlowEnv, section: Locator): Promi
       await expect(pinkTile(page, "Player")).toHaveCount(0);
       await expect(pinkTile(page, "Team")).toHaveCount(0);
       if (number === RULED_OUT[0].number) {
+        // #10's 20-character name doesn't fit beside its number, so its sticker caption falls back
+        // to the number alone, blue (NEO-863).
+        const caption = tidyTile(page, "Caption");
+        await expect(caption.getByText(`#${number}`, { exact: true })).toBeVisible();
+        await expect(caption).toHaveAccessibleDescription(/To check/);
+        captionReadOn.push(number);
         await expectAccessible(page, { within: walk, label: "Tidy Up walk, a caption ruled out as not a player" });
       }
     }
-
-    // NEO-831: an over-20 sticker caption is pink and holds the parallel build like any pink
-    // (NEO-661), so it is shortened by hand, after every other tile is answered.
-    if ((await answerPinkCaptionTile(page)) !== undefined) captionsShortened.push(number);
 
     // Settled into one state: the status line says what is still pink, or Save & next is usable.
     const save = tidyFooterButton(page, "saveAndNext", { usable: true });
@@ -312,12 +306,11 @@ async function fetchAndCommit(page: Page, env: FlowEnv, section: Locator): Promi
   }
   expect(ruledOut, "Pete Rose is never ruled out").not.toContain(PLAYER);
   expect(noTeamOn, "#1 asked for its team and was answered No team on this card").toEqual([HIGH_SCHOOL]);
-  // NEO-661: any pink card holds the parallel build, so no card is skipped.
+  expect(captionReadOn, "#10's blue number-only caption was read on the walk").toEqual([RULED_OUT[0].number]);
+  // NEO-661: any pink card holds the parallel build, so no card is skipped. A long storyline name
+  // is no pink sticker caption either (NEO-863: every card here has a short number to fall back to),
+  // so the walk answers no Caption tile and one left pink is named here.
   expect(skipped, "no card was skipped with a pink tile").toEqual([]);
-  // The four cards whose generated captions keep two pieces over 20 (the generator's floor).
-  expect([...captionsShortened].sort(), "the over-20 captions were shortened on the walk").toEqual(
-    [...CAPTIONS_OVER_20].sort(),
-  );
   if (linkedByHand.length > 0) {
     test.info().annotations.push({ type: "pete-rose-linked-on-the-walk", description: linkedByHand.map((n) => `#${n}`).join(", ") });
   }

@@ -52,8 +52,9 @@
 // set name tried over 80 turns the tile pink and counts one thing to fix, and a name
 // that fits clears it before anything is saved. Before the first Shorten the saved
 // title is itself over, so the tile counts once for it whatever the preview says: the
-// footer says three (the title, the Team tile's missing team and the sticker caption
-// over 20, NEO-831), and two once the applied short name brings the title under 80.
+// footer says two (the title and the Team tile's missing team), and one once the
+// applied short name brings the title under 80. The sticker caption never counts: every
+// card has a short number to fall back to, so no caption is pink (NEO-863).
 //
 // NEO-665, a team is named in a title only by its exact words: the parallel's
 // card #903 carries a team whose one word is the parallel's name plus a plural
@@ -113,7 +114,6 @@ import {
   setBuilderReady,
 } from "../../support/set-builder";
 import {
-  answerPinkCaptionTile,
   answerPinkTeamTiles,
   expectWalkProgress,
   expectTidyEndScreen,
@@ -186,7 +186,7 @@ test(
     const T = env.ATTEMPT_TOKEN;
     const SET = `tuplongset${"x".repeat(100 - "tuplongset".length - T.length)}${T}`;
     const HOST = `tuphost${T}`;
-    // NEO-855: 20 characters, so even the number and name is over a sticker caption's 20 (pink).
+    // 20 characters on every runner, so the title arithmetic above does not move with the token.
     const who = (n: string) => `Tup${n}${T}`.padEnd(20, "x");
     // NEO-665: one token; #903's team is this plus a plural "s".
     const PARALLEL = `tupred${T}`.padEnd(36, "x");
@@ -315,12 +315,10 @@ test(
       await expect(applyToAll).toBeDisabled();
       await expect(setNameSaved).toHaveCount(0);
       // The card's SAVED title is itself over 80 here, and so is the title previewed in its box: the
-      // tile is pink and counts ONCE. The footer's other two are the Team tile (#901 has no team) and
-      // the Caption tile (NEO-831: even the number and name is over 20).
+      // tile is pink and counts ONCE. The footer's other one is the Team tile (#901 has no team).
       await expect(titleTile).toHaveAccessibleDescription("To fix");
       await expect(pinkTile(page, "Team")).toBeVisible();
-      await expect(pinkTile(page, "Caption")).toBeVisible();
-      await expect(mustFixLine(page)).toHaveText(/^3 to fix before this card can save\./);
+      await expect(mustFixLine(page)).toHaveText(/^2 to fix before this card can save\./);
       await expect(tidyFooterButton(page, "saveAndNext")).toBeDisabled();
     };
     await expectHeldOver80();
@@ -370,8 +368,8 @@ test(
     await expect(titleTile.getByText(titleWith(SHORT, "901"))).toBeVisible();
     await expect(titleTile.getByRole("button", { name: "Edit title", exact: true })).toBeVisible();
     await expect(pinkTile(page, "Listing title")).toHaveCount(0);
-    // NEO-839: the title's one is off the footer's count; only the missing team and the caption hold the card now.
-    await expect(mustFixLine(page)).toHaveText(/^2 to fix before this card can save\./);
+    // NEO-839: the title's one is off the footer's count; only the missing team holds the card now.
+    await expect(mustFixLine(page)).toHaveText(/^1 to fix before this card can save\./);
     await expect(pinkTile(page, "Team")).toBeVisible();
     // It fits only because the set name was shortened: the purple note, not the blue check.
     await expectFitsOnShortName();
@@ -387,9 +385,7 @@ test(
     await expect(titleTile.getByText(TYPED)).toHaveCount(0);
     await expect(titleTile.getByText(longSet)).toHaveCount(0);
     await expectFitsOnShortName();
-    // NEO-831: the caption is the card's last pink (the team answer rebuilds it, so it is shortened
-    // after that), which leaves the title the only thing that can hold the card below.
-    expect(await answerPinkCaptionTile(page), "#901's over-20 caption was shortened").toBeDefined();
+    // The team was the card's last pink, which leaves the title the only thing that can hold the card below.
     await expect(mustFixLine(page)).toHaveCount(0);
     // NEO-839: the stored title fits, but a title typed past 80 and not saved is what the box
     // shows: the tile is pink, Save & next is held and the footer counts it once.
@@ -448,9 +444,6 @@ test(
     await expect(titleTile.getByText(titleWith(SHORT2, "901"))).toBeVisible();
     await expect(titleTile.getByText(TYPED)).toHaveCount(0);
     await expectFitsOnShortName();
-    // NEO-831: applying the set name rebuilt the sticker caption too, and the card's
-    // name alone is 20 characters: pink again, so it is shortened again, last.
-    expect(await answerPinkCaptionTile(page), "#901's rebuilt caption was shortened").toBeDefined();
     await saveAndNext(page);
 
     // ── #902, retitled by the schedule: no longer pink, shown with the newer short name, not opened ──
@@ -461,7 +454,6 @@ test(
     await expect(titleTile.getByText(longSet)).toHaveCount(0);
     await expectFitsOnShortName();
     await answerPinkTeamTiles(page, { noTeam: "noTeamOnCard" });
-    expect(await answerPinkCaptionTile(page), "#902's over-20 caption was shortened").toBeDefined();
     await saveAndNext(page);
 
     // ── #904, retitled by the schedule: its team still does not fit, so it stays BLUE ──
@@ -478,8 +470,6 @@ test(
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, a short-name title that still leaves the team out (its pill)" });
     // Blue never holds the card, and Save & next does not clear it (B20): its title is still cut,
     // so the walk ends with #904 "still to check", #901 and #902 fixed, nothing skipped.
-    // Its over-20 caption (NEO-831) is pink, so it is shortened first.
-    expect(await answerPinkCaptionTile(page), "#904's over-20 caption was shortened").toBeDefined();
     await saveAndNext(page);
     await expectTidyEndScreen(page, { fixed: 2, stillToCheck: 1 });
     await expect(walk.getByText(TIDY_ALL_CLEAR, { exact: true })).toHaveCount(0);

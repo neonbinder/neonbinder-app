@@ -43,7 +43,8 @@
 // team cell (no claim). Not fresh-only: every name is per attempt. Nothing is deleted.
 //
 // Title arithmetic: the shortest title the generator can keep is "2025 Topps tkb<t> Tkp<t> Tkq<t>
-// #1", 31-64 characters for a 1-12 character token, so neither card's title is ever pink.
+// #1", 31-64 characters for a 1-12 character token, so neither card's title is ever pink. Nor is
+// its sticker caption: the two surnames are over 20, so it falls back to "Base #<n>" (NEO-863).
 //
 // Back (house rule): the set builder -> Players is a navigation; Back returns to the set builder
 // with the drill and the empty checklist restored.
@@ -53,7 +54,6 @@ import { addCareerStint, addPlayerByHand, createTeamInCareerEditor, expectPlayer
 import { usePastedChecklist } from "../../support/published-checklist";
 import { drillToCustom, escapeRe, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import {
-  answerPinkCaptionTile,
   expectCardSettled,
   expectWalkProgress,
   mustFixLine,
@@ -153,10 +153,9 @@ test(
     await offChip(FIRST).click();
     await expect(teamRow(FIRST), "the pick saved the team on the card").toBeVisible();
     await expect(pinkTile(page, "Team"), "a team on the card answers the tile").toHaveCount(0);
-    // NEO-831: the sticker caption keeps both surnames ("Base Tkp<t> & Tkq<t>", over 20): pink,
-    // "Stay pink, fix by hand". Shortened after the team answer, because every answer rebuilds the
-    // stored caption; then nothing on the card is pink.
-    expect(await answerPinkCaptionTile(page), "#1's over-20 caption was shortened").toBeDefined();
+    // NEO-863: two surnames too long for the sticker caption leave it "Base #1", never pink, so the
+    // team was the card's only stop and Save & next is usable.
+    await expect(pinkTile(page, "Caption"), "two long surnames are no pink caption").toHaveCount(0);
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
     await expect(onChip(FIRST), "the team the card holds is the ON chip").toBeVisible();
     await expect(offChip(FIRST)).toHaveCount(0);
