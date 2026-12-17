@@ -297,6 +297,112 @@ describe("the last option is # and name, when the drops leave it over 20 (NEO-85
   });
 });
 
+describe("two signers fall back to Dual AU when # and names are over 20 (NEO-860)", () => {
+  // A long insert, so the drops end over 20 and # and names do too.
+  const long = { titleLevels: [{ name: "Members Only Special Edition" }] };
+  const signed = (cardNumber: string, playerNames: string[], extra: Partial<ListingCardInputs> = {}): ListingCardInputs => ({
+    ...long,
+    cardNumber,
+    playerNames,
+    isAutograph: true,
+    ...extra,
+  });
+  const jeantyBowers = ["Ashton Jeanty", "Brock Bowers"];
+
+  test("#CS-AJ-BB Dual AU, blue", () => {
+    expect(stickerCaptionResult(signed("CS-AJ-BB", jeantyBowers))).toEqual({
+      caption: "#CS-AJ-BB Dual AU",
+      level: "check",
+    });
+  });
+
+  test("#RC-FMMW Dual AU, blue", () => {
+    expect(stickerCaptionResult(signed("RC-FMMW", ["Fernando Mendoza", "Mike Washington"]))).toEqual({
+      caption: "#RC-FMMW Dual AU",
+      level: "check",
+    });
+  });
+
+  test("a card with its own name counts its two players, not its one subject", () => {
+    const named = (subjectName: string) => stickerCaptionResult(signed("CS-AJ-BB", jeantyBowers, { subjectName }));
+    expect(named("Silver and Black Backfield")).toEqual({ caption: "#CS-AJ-BB Dual AU", level: "check" });
+    // A name that fits beside the number stands, as for any card.
+    expect(named("Raiders")).toEqual({ caption: "#CS-AJ-BB Raiders", level: "check" });
+  });
+
+  test("when the names fit, # and names stand, unchanged", () => {
+    expect(stickerCaptionResult(signed("RC-CBJL", ["Carson Beck", "Jeremiyah Love"]))).toEqual({
+      caption: "#RC-CBJL Beck & Love",
+      level: "check",
+    });
+  });
+
+  test("15 or fewer is still blue, and keeps its # (the # goes only to reach 20)", () => {
+    expect(stickerCaptionResult(signed("CS-12", jeantyBowers))).toEqual({ caption: "#CS-12 Dual AU", level: "check" });
+    expect(stickerCaptionResult(signed("CS-123", jeantyBowers))).toEqual({ caption: "#CS-123 Dual AU", level: "check" });
+    expect(stickerCaptionResult(signed("CS-1234", jeantyBowers))).toEqual({
+      caption: "#CS-1234 Dual AU",
+      level: "check",
+    });
+  });
+
+  test("exactly 20 with the #; 21 with it drops it; 21 without it stays pink", () => {
+    expect(stickerCaptionResult(signed("ABCDEFGHIJK", jeantyBowers))).toEqual({
+      caption: "#ABCDEFGHIJK Dual AU",
+      level: "check",
+    });
+    expect(stickerCaptionResult(signed("ABCDEFGHIJKL", jeantyBowers))).toEqual({
+      caption: "ABCDEFGHIJKL Dual AU",
+      level: "check",
+    });
+    expect(stickerCaptionResult(signed("ABCDEFGHIJKLM", jeantyBowers))).toEqual({
+      caption: "Member Only Special Edition Jeanty & Bowers",
+      level: "fix",
+    });
+  });
+
+  test("unsigned two players, three signers, one signer and no number are as before, pink", () => {
+    expect(stickerCaptionResult(signed("CS-AJ-BB", jeantyBowers, { isAutograph: undefined }))).toEqual({
+      caption: "Member Only Special Edition Jeanty & Bowers",
+      level: "fix",
+    });
+    expect(stickerCaptionResult(signed("CS-AJ-BB", [...jeantyBowers, "Jeremiyah Love"]))).toEqual({
+      caption: "Member Only Special Edition Jeanty & Bowers & Love",
+      level: "fix",
+    });
+    expect(stickerCaptionResult(signed("CS-AJ-BB", ["Hank Schlegelsteinhausenberg"]))).toEqual({
+      caption: "Member Only Special Edition Schlegelsteinhausenberg",
+      level: "fix",
+    });
+    expect(stickerCaptionResult(signed("", jeantyBowers))).toEqual({
+      caption: "Member Only Special Edition Jeanty & Bowers",
+      level: "fix",
+    });
+  });
+
+  test("one player and a cameo is not two signers", () => {
+    expect(
+      stickerCaptionResult(signed("CS-AJ-BB", ["Hank Schlegelsteinhausenberg"], { cameoNames: ["Brock Bowers"] })),
+    ).toEqual({ caption: "Member Only Special Edition Schlegelsteinhausenberg", level: "fix" });
+  });
+
+  test("a format alone makes the card autographed; None does not", () => {
+    expect(stickerCaptionFor(signed("CS-AJ-BB", jeantyBowers, { isAutograph: undefined, autographed: "On Card" }))).toBe(
+      "#CS-AJ-BB Dual AU",
+    );
+    expect(
+      stickerCaptionResult(signed("CS-AJ-BB", jeantyBowers, { isAutograph: undefined, autographed: "None" })).level,
+    ).toBe("fix");
+  });
+
+  test("a stored Dual AU caption stays blue while it is the generated text", () => {
+    const generated = stickerCaptionResult(signed("CS-AJ-BB", jeantyBowers));
+    expect(gradedCaptionLevel("#CS-AJ-BB Dual AU", generated)).toBe("check");
+    expect(gradedCaptionLevel("#CS-12 Dual AU", generated)).toBe("clean");
+    expect(gradedCaptionLevel("x".repeat(21), generated)).toBe("fix");
+  });
+});
+
 describe("every variant type is said the same way (NEO-855)", () => {
   const card: ListingCardInputs = { cardNumber: "7", playerNames: ["Ken Griffey Jr."] };
 

@@ -1977,6 +1977,8 @@ export default function SetSelector() {
           isOpen={groupingOpen}
           onClose={() => setGroupingOpen(false)}
           variantTypeId={selectedVariantTypeId}
+          // NEO-854: counts read for the check only; the popup shows none.
+          setId={selectedSetId ?? undefined}
         />
       )}
     </div>

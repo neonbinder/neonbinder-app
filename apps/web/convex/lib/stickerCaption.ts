@@ -27,12 +27,18 @@
  * was # Name"): when the drops leave a caption over 20, the card number and
  * last name are used instead, if they come to 20 or less.
  *
+ * The last option after that (Jason, 2026-12-16: `yes "#CS-AJ-BB Dual AU" works
+ * for captions`): an autographed card with exactly two players of its own and a
+ * card number is "#<number> Dual AU", the "#" dropped when that is over 20 (and
+ * only then; it is not tried at 15). The names are left out, so it is blue.
+ *
  * Pure and browser-safe: no Convex imports.
  */
 
 import {
   brandedSetName,
   effectiveLevels,
+  isAutographed,
   singularPlurals,
   titleSurnames,
   unnumberedPrintRunText,
@@ -155,10 +161,12 @@ export type StickerCaptionResult = { caption: string; level: StickerCaptionLevel
 /**
  * The caption a card prints under its code, and its level. Pieces drop until it
  * fits 15 or 2 are left. Those 2 stand at 16 to 20 (blue). Over 20, the card
- * number and last name are the last option, always graded blue (`check`) so the
- * operator is told the rest was left out; a card with no number, no name, or
- * the two over 20 keeps the dropped caption, pink. Empty only when the card has
- * no piece at all. The level is derived here every time; no flag is stored.
+ * number and last name are the last option, then, for an autographed card with
+ * exactly two players and a number, "#<number> Dual AU" (without the "#" only
+ * to reach 20). Both are always graded blue (`check`) so the operator is told
+ * the rest was left out; a card none of them fits keeps the dropped caption,
+ * pink. Empty only when the card has no piece at all. The level is derived
+ * here every time; no flag is stored.
  */
 export function stickerCaptionResult(inputs: ListingCardInputs): StickerCaptionResult {
   const all = piecesOf(inputs);
@@ -181,6 +189,12 @@ export function stickerCaptionResult(inputs: ListingCardInputs): StickerCaptionR
         ? (fitted(numberAndName, STICKER_CAPTION_FIT) ?? fitted(numberAndName, STICKER_CAPTION_MAX))
         : undefined;
     if (caption !== undefined) return { caption, level: "check" };
+    // Two signers: the card's own players, not cameos and not `titleSurnames` (one subject when the card has its own name).
+    const number = inputs.cardNumber?.trim();
+    if (number && isAutographed(inputs) && inputs.playerNames?.length === 2) {
+      const dual = [`#${number} Dual AU`, `${number} Dual AU`].find((text) => text.length <= STICKER_CAPTION_MAX);
+      if (dual !== undefined) return { caption: dual, level: "check" };
+    }
   }
   return { caption: floor, level: captionLevel(floor) };
 }
@@ -193,7 +207,7 @@ export function stickerCaptionFor(inputs: ListingCardInputs): string {
 /**
  * The level a STORED caption shows: the generator's own grade when the stored
  * text is what the generator makes for the card today (so a number-and-name
- * caption stays blue), otherwise its length (a hand edit).
+ * or "Dual AU" caption stays blue), otherwise its length (a hand edit).
  */
 export function gradedCaptionLevel(stored: string, generated: StickerCaptionResult): StickerCaptionLevel {
   return stored === generated.caption ? generated.level : captionLevel(stored);

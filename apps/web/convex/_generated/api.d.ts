@@ -336,6 +336,8 @@ import type * as observability from "../observability.js";
 import type * as orderSticker from "../orderSticker.js";
 import type * as parallelChecklistBuild from "../parallelChecklistBuild.js";
 import type * as parallelCopyTitles from "../parallelCopyTitles.js";
+import type * as parallelGroupingCounts from "../parallelGroupingCounts.js";
+import type * as parallelGroupingEligibility from "../parallelGroupingEligibility.js";
 import type * as parallelGroupingPlan from "../parallelGroupingPlan.js";
 import type * as parallelTypeSource from "../parallelTypeSource.js";
 import type * as photoEditRows from "../photoEditRows.js";
@@ -756,6 +758,8 @@ declare const fullApi: ApiFromModules<{
   orderSticker: typeof orderSticker;
   parallelChecklistBuild: typeof parallelChecklistBuild;
   parallelCopyTitles: typeof parallelCopyTitles;
+  parallelGroupingCounts: typeof parallelGroupingCounts;
+  parallelGroupingEligibility: typeof parallelGroupingEligibility;
   parallelGroupingPlan: typeof parallelGroupingPlan;
   parallelTypeSource: typeof parallelTypeSource;
   photoEditRows: typeof photoEditRows;

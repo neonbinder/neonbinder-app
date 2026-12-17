@@ -195,7 +195,7 @@ export const cardContextValidator = v.object({
    * NEO-831: the level the card's stored sticker caption shows, read live and
    * never stored (`gradedCaptionLevel`). Absent when the card has no caption.
    * A caption that is still what the generator makes today takes the
-   * generator's level (a number and name that stood in because the rest
+   * generator's level (a number and name, or "Dual AU", that stood in because the rest
    * didn't fit is blue even at 15 characters or fewer); a hand-edited
    * one is graded by its length.
    */

@@ -2,20 +2,26 @@
 // over 20 characters and holds the card in the Tidy Up walk, where the "Caption" tile opens ready
 // to edit and saves only a caption of 20 or fewer; a caption of 16 to 20 is blue, a note on the
 // tile only, never a walk stop.
-//   1. Three cards are added by hand to `Wavelength`, under a `Promo` type (NEO-855: the caption
+//   1. Four cards are added by hand to `Wavelength`, under a `Promo` type (NEO-855: the caption
 //      rule is the same for every variant type), each named so its generated caption lands at one
 //      level (convex/lib/stickerCaption.ts: drop pieces down to two; if that is still over 20, the
-//      last option is "#<number> <name>" when it fits 20):
+//      last options are "#<number> <name>" when it fits 20, then, for an autographed card with
+//      exactly two players, "#<number> Dual AU", NEO-860):
 //        #1   `Overlongcaptionedly` (19): "Wavelength Overlongcaptionedly", 30, PINK. Even
 //             "1 Overlongcaptionedly" is 21, so the dropped caption stands (Jason: "Stay pink, fix
 //             by hand"). Born No Team, so the caption is its only stop.
 //        #3   `Fallbackname` (12): "Wavelength Fallbackname" is 23, so "#3 Fallbackname" (15) is
 //             used, BLUE with the fallback note. Born with no team, so it is in the walk for its
 //             pink Team tile and the blue caption is seen as a note on a card that stops anyway.
+//        #5   two linked players (`Vo<token>`, `Zu<token>`, each a one-word name, so its own
+//             surname), no card name, no team, and the AU chip turned on in its drawer. "Wavelength"
+//             and the two names are over 20, and so is "#5" and the two names, so "#5 Dual AU" (10)
+//             is used, BLUE with the fallback note. The caption is stored on the card and the walk's
+//             answers rebuild it, so the card comes to the walk with the unsigned caption, pink.
 //        #102 `Middleweighter` (14): "Wavelength Middleweighter" is 25, so "#102 Middleweighter"
 //             (19), BLUE. Born No Team: nothing else, so it is never a walk stop.
 //   2. The checklist: #1's mark names the caption, #3's names only its team (a blue caption is no
-//      reason), #102 has no mark, and the pill reads "2 need you, 2 to fix".
+//      reason), #5 has a pink mark, #102 has none, and the pill reads "3 need you, 3 to fix".
 //   3. The walk opens on #1. The Caption tile comes right after "Listing title", reads "To fix",
 //      holds "Wavelength Overlongcaptionedly" in "Caption for #1" with the meter "30/20" and the note
 //      "Over 20 characters, so it can't print.", and "Save caption" is disabled; Save & next is
@@ -26,9 +32,12 @@
 //      blue note, and Save & next is usable (blue never holds).
 //   5. Save & next lands on #3: its Caption tile reads "To check", shows "#3 Fallbackname" with
 //      "15/20" and "The full caption didn't fit, so this uses the number and name.".
-//      "No team on this card" answers the Team tile; Save & next ends the walk "All tidy" with
-//      two fixed: #102 was never planned and nothing blue is left to check.
-//   6. The checklist: no mark on #1 or #3 and no pill.
+//      "No team on this card" answers the Team tile; Save & next goes on.
+//   6. #5 (NEO-860): its Caption tile is pink on the two names. "On-card auto" on the Autograph
+//      tile rebuilds it: "To check", "#5 Dual AU", "10/20" and the same note, no box.
+//      "No team on this card" leaves that caption as it is; Save & next ends the walk "All tidy"
+//      with three fixed: #102 was never planned and nothing blue is left to check.
+//   7. The checklist: no mark on #1, #3 or #5 and no pill.
 //
 // R2: the level is read from the tile's description ("To fix"/"To check") and the mark's name,
 // never colour; each absence (no mark, no pill, no textbox) sits beside a positive on screen.
@@ -37,8 +46,10 @@
 // FIXTURE (R7a, SET-REGISTRY.md prefix `cpn`): ONE hand-made set per attempt, `cpn<token>` (one
 // token from ATTEMPT_TOKEN), under `E2E Test Sport <worker>` › 2026 › `Topps` (drillToCustomSet),
 // `Promo` › `Wavelength`. No marketplace id anywhere beneath it, so nothing is fetched or looked up
-// and every step is the 7 s budget. Card names, not players, so no Player row and no career.
-// Nothing is deleted; the set, its promo and the three cards stand (per attempt, read by no
+// and every step is the 7 s budget. Card names, not players, so no Player row and no career; only
+// #5 has players, two made in the worker's custom sport (no lookup), and it ends with no team, so
+// there is no career to check. Nothing is deleted; the set, its promo, the four cards and the two
+// players stand (per attempt, read by no
 // other spec). Re-runnable without a re-seed.
 //
 // NOT PROVED HERE (unit tests are the proof): the generator's every drop and plural
@@ -47,7 +58,7 @@
 // (components/SetSelector/tidy/tiles/CaptionTile.test.tsx).
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { drillToCustomSet, setBuilderReady } from "../../support/set-builder";
-import { addCardViaForm, cardAttentionMark, editCardButton } from "../../support/cards";
+import { addCardViaForm, cardAttentionMark, editCardButton, escapeRe } from "../../support/cards";
 import {
   expectTidyEndScreen,
   expectTidyWalkOpen,
@@ -67,6 +78,8 @@ const TYPE = "Promo";
 const VARIANT = "Wavelength";
 const PINK = { number: "1", name: "Overlongcaptionedly", caption: "Wavelength Overlongcaptionedly" };
 const FALLBACK = { number: "3", name: "Fallbackname", caption: "#3 Fallbackname" };
+/** Two signers, no card name; their names are minted per attempt in the test. */
+const DUAL = { number: "5", caption: "#5 Dual AU" };
 const BLUE = { number: "102", name: "Middleweighter" };
 const PINK_NOTE = "Over 20 characters, so it can't print.";
 const BLUE_NOTE = "Over 15 characters, so it prints smaller.";
@@ -85,6 +98,10 @@ test(
     expect(`${PINK.number} ${PINK.name}`, "over 20 even without the #").toHaveLength(21);
     expect(FALLBACK.caption).toHaveLength(15);
     expect(`#${BLUE.number} ${BLUE.name}`).toHaveLength(19);
+    const signers = [`Vo${env.ATTEMPT_TOKEN}`, `Zu${env.ATTEMPT_TOKEN}`];
+    const signerNames = signers.join(" & ");
+    expect(`${DUAL.number} ${signerNames}`.length, "the two names are over 20 even without the #").toBeGreaterThan(20);
+    expect(DUAL.caption).toHaveLength(10);
     expect(TYPED_OVER).toHaveLength(21);
     expect(TYPED_BLUE).toHaveLength(17);
 
@@ -97,15 +114,48 @@ test(
       await expect(noTeamToggle(true)).toBeVisible();
     };
 
+    // The quick-add player picker: both signers are new to this sport, so each is created.
+    const addSigners = async () => {
+      const find = page.getByRole("textbox", { name: "Find a player for the new card", exact: true });
+      for (const signer of signers) {
+        await page.getByRole("button", { name: "Add a player to the new card", exact: true }).click();
+        await find.fill(signer);
+        await page.getByRole("option", { name: `Create player ${signer}`, exact: true }).click();
+        await expect(page.getByRole("button", { name: `Remove player ${signer}`, exact: true })).toBeVisible();
+        // The results hang over the form: leaving the picker closes them.
+        await page.getByRole("textbox", { name: "Card name", exact: true }).click();
+        await expect(find).toBeHidden();
+      }
+    };
+
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
 
-    // ── 1. THREE CARDS BY HAND (R9: drillToCustomSet) ──
+    // ── 1. FOUR CARDS BY HAND (R9: drillToCustomSet) ──
     await drillToCustomSet(page, env, { set: SET, variantType: TYPE, variant: VARIANT });
     await expect(page.getByRole("heading", { name: `Attributes for ${VARIANT} (Insert)` })).toBeVisible();
     await addCardViaForm(page, { cardNumber: PINK.number, playerName: PINK.name, beforeSubmit: bornNoTeam });
     await addCardViaForm(page, { cardNumber: FALLBACK.number, playerName: FALLBACK.name });
+    await addCardViaForm(page, { cardNumber: DUAL.number, playerName: "", beforeSubmit: addSigners });
     await addCardViaForm(page, { cardNumber: BLUE.number, playerName: BLUE.name, beforeSubmit: bornNoTeam });
+
+    // The add form has no AU chip: #5 is marked autographed in its drawer. How it was signed is
+    // left for the walk's Autograph tile.
+    await editCardButton(page, DUAL.number).click();
+    const drawer = page.getByRole("dialog", { name: new RegExp(`^Card #${escapeRe(DUAL.number)}$`) });
+    const au = drawer
+      .getByRole("group", { name: "Card attributes" })
+      .getByRole("button", { name: "Toggle AU", exact: true });
+    await au.click();
+    await expect(au).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      drawer.getByRole("status").getByText("Saved Attributes. Autograph format choices added", { exact: true }),
+    ).toBeVisible();
+    for (const signer of signers) {
+      await expect(drawer.getByRole("button", { name: `Remove player ${signer}`, exact: true })).toBeVisible();
+    }
+    await drawer.getByRole("button", { name: "Done editing card" }).click();
+    await expect(drawer).toBeHidden();
 
     // ── 2. THE CHECKLIST: pink for the caption, the team; nothing for a blue caption ──
     await expect(
@@ -119,10 +169,11 @@ test(
       }),
       "#3's one reason is its team: its blue caption is no reason",
     ).toBeVisible();
+    await expect(cardAttentionMark(page, DUAL.number, "no team on this card yet")).toBeVisible();
     await expect(editCardButton(page, BLUE.number)).toBeVisible();
     await expect(cardAttentionMark(page, BLUE.number), "a blue caption raises no mark").toHaveCount(0);
-    await expect(needsYouPill(page)).toHaveAccessibleName("2 need you, 2 to fix");
-    await expectAccessible(page, { label: "Checklist with a pink caption mark and the 2 need you pill" });
+    await expect(needsYouPill(page)).toHaveAccessibleName("3 need you, 3 to fix");
+    await expectAccessible(page, { label: "Checklist with a pink caption mark and the 3 need you pill" });
 
     // ── 3. THE WALK OPENS ON #1, ITS CAPTION PINK AND OPEN ──
     await openTidyWalk(page, { title: walkName });
@@ -133,7 +184,7 @@ test(
     const box = caption.getByRole("textbox", { name: `Caption for #${PINK.number}`, exact: true });
     const saveCaption = caption.getByRole("button", { name: "Save caption", exact: true });
     await expect(face(PINK.number, PINK.name)).toBeVisible();
-    await expectWalkLeft(page, 2, 2);
+    await expectWalkLeft(page, 3, 3);
     // The tile sits right after "Listing title" (DOM order of the two groups).
     const titleAndCaption = tidyTile(page, "Listing title").or(caption);
     await expect(titleAndCaption).toHaveCount(2);
@@ -153,7 +204,7 @@ test(
     // The walk is in the URL: Back closes it onto the checklist, Forward reopens it on #1.
     await page.goBack();
     await expect(walk).toBeHidden();
-    await expect(needsYouPill(page)).toHaveAccessibleName("2 need you, 2 to fix");
+    await expect(needsYouPill(page)).toHaveAccessibleName("3 need you, 3 to fix");
     await page.goForward();
     await expectTidyWalkOpen(page, { title: walkName });
     await expect(face(PINK.number, PINK.name)).toBeVisible();
@@ -187,7 +238,7 @@ test(
     // ── 5. #3: A BLUE FALLBACK CAPTION ON A CARD THAT STOPS FOR ITS TEAM ──
     await saveAndNext(page);
     await expect(face(FALLBACK.number, FALLBACK.name)).toBeVisible();
-    await expectWalkLeft(page, 1, 2);
+    await expectWalkLeft(page, 2, 3);
     await expect(caption).toHaveAccessibleDescription(/To check/);
     await expect(caption.getByText(FALLBACK.caption, { exact: true })).toBeVisible();
     await expect(caption.getByText("15/20", { exact: true })).toBeVisible();
@@ -199,14 +250,40 @@ test(
     await team.getByRole("button", { name: "No team on this card", exact: true, disabled: false }).click();
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
     await saveAndNext(page);
-    // Two planned, two fixed, nothing still to check: #102's blue caption never joined the walk.
-    await expectTidyEndScreen(page, { fixed: 2 });
+
+    // ── 6. #5: TWO SIGNERS WHOSE NAMES DON'T FIT READ "Dual AU" (NEO-860) ──
+    await expect(walk.getByRole("img", { name: new RegExp(`^Card #${DUAL.number}, ${signers[0]}`) })).toBeVisible();
+    await expectWalkLeft(page, 1, 3);
+    // Not signed yet when its caption was made: the insert and the two names, over 20.
+    await expect(caption).toHaveAccessibleDescription(/To fix/);
+    await expect(caption.getByRole("textbox", { name: `Caption for #${DUAL.number}`, exact: true })).toHaveValue(
+      `${VARIANT} ${signerNames}`,
+    );
+    await tidyTile(page, "Autograph").getByRole("radio", { name: "On-card auto", exact: true }).click();
+    await expect(caption.getByText(DUAL.caption, { exact: true })).toBeVisible();
+    await expect(caption).toHaveAccessibleDescription(/To check/);
+    await expect(caption.getByText("10/20", { exact: true })).toBeVisible();
+    // The note's line is a live region: after another tile's answer rewrote the caption, it also
+    // says (visually hidden) what the caption is now.
+    await expect(
+      caption.getByRole("status").filter({ hasText: FALLBACK_NOTE }),
+      "the fallback note, and the new caption announced",
+    ).toHaveText(`${FALLBACK_NOTE} Caption is now "${DUAL.caption}"`);
+    await expect(caption.getByRole("textbox"), "the box closes once the caption fits").toHaveCount(0);
+    await expect(team).toHaveAccessibleDescription(/To fix/);
+    await team.getByRole("button", { name: "No team on this card", exact: true, disabled: false }).click();
+    await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
+    await expect(caption.getByText(DUAL.caption, { exact: true })).toBeVisible();
+    await saveAndNext(page);
+    // Three planned, three fixed, nothing still to check: #102's blue caption never joined the walk.
+    await expectTidyEndScreen(page, { fixed: 3 });
     await finishTidyWalk(page);
 
-    // ── 6. THE CHECKLIST: NOTHING NEEDS YOU ──
+    // ── 7. THE CHECKLIST: NOTHING NEEDS YOU ──
     await expect(editCardButton(page, PINK.number)).toBeVisible();
     await expect(cardAttentionMark(page, PINK.number), "the saved caption fits: no mark").toHaveCount(0);
     await expect(cardAttentionMark(page, FALLBACK.number), "No Team answered: no mark").toHaveCount(0);
+    await expect(cardAttentionMark(page, DUAL.number), "signed, No Team, a blue caption: no mark").toHaveCount(0);
     await expect(needsYouPill(page), "no card needs a person").toHaveCount(0);
   },
 );

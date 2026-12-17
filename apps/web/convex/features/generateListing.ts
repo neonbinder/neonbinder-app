@@ -653,7 +653,7 @@ function says(text: string, words: ReadonlySet<string>): boolean {
 const REPRINT_WORDS: ReadonlySet<string> = new Set(["reprint", "reprints"]);
 
 /** NEO-693 — AU is on (or, for a caller with only the format, a real format). */
-function isAutographed(inputs: ListingCardInputs): boolean {
+export function isAutographed(inputs: ListingCardInputs): boolean {
   if (inputs.isAutograph === true) return true;
   return !!inputs.autographed && inputs.autographed !== "None";
 }
