@@ -22,13 +22,14 @@
  * Pure: no `ctx`, no server module. Takes only types from `_generated`.
  */
 import type { Id } from "../../_generated/dataModel";
+import type { StintRole } from "../../../lib/players/stint-role";
 
 /** A stint as `players.teamYears` stores it. */
 export type UndoStint = {
   teamId: Id<"teams">;
   fromYear?: number;
   toYear?: number;
-  role?: "manager";
+  role?: StintRole;
 };
 
 export type UndoPlayer = {

@@ -23,13 +23,14 @@
 import type { Id } from "../../_generated/dataModel";
 import { stintAlreadyPresent } from "../../bulkLoad";
 import type { MlbTransaction } from "./apiTypes";
+import type { StintRole } from "../../../lib/players/stint-role";
 
 /** A stint as `players.teamYears` stores it. */
 export type StoredStint = {
   teamId: Id<"teams">;
   fromYear?: number;
   toYear?: number;
-  role?: "manager";
+  role?: StintRole;
 };
 
 export type StintClass =
@@ -45,7 +46,7 @@ export type StintClass =
   | { kind: "bridge"; index: number; laterIndex: number; toYear?: number }
   | {
       kind: "new";
-      stint: { teamId: Id<"teams">; fromYear: number; toYear: number; role?: "manager" };
+      stint: { teamId: Id<"teams">; fromYear: number; toYear: number; role?: StintRole };
     }
   | { kind: "skipped-rehab" };
 
@@ -60,7 +61,7 @@ export type StintClass =
  *
  * `rehabOnly` is `isRehabOnly(...)` for this person and the team's MLB id.
  *
- * NEO-678: `role` is the stint's role ("manager"), absent for a playing stint.
+ * NEO-678: `role` is the stint's role ("manager", NEO-858 "coach"), absent for a playing stint.
  * A stint is "the same" and extends only when its role matches, so a playing and
  * a manager stint on one team-year stay two stints. With no `role` this is the
  * playing-stint rule exactly as before.
@@ -70,7 +71,7 @@ export function classifyStint(
   candidate: {
     teamId: Id<"teams">;
     season: number;
-    role?: "manager";
+    role?: StintRole;
     rehabOnly?: boolean;
   },
 ): StintClass {
@@ -122,7 +123,7 @@ export function classifyStint(
 export function applyBackOrBridge(
   career: ReadonlyArray<StoredStint>,
   cls: StintClass,
-  where: { teamId: Id<"teams">; season: number; role?: "manager" },
+  where: { teamId: Id<"teams">; season: number; role?: StintRole },
 ): StoredStint[] | null {
   const { teamId, season, role } = where;
   if (cls.kind === "extend-back") {

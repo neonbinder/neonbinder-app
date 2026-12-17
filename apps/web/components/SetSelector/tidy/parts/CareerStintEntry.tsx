@@ -11,11 +11,12 @@ import type { TidyCardContext, TidyRow } from "../tile-types";
 import { useWalkMemory } from "../walk-memory";
 import AddStintEntry, { type AddToCareer, type StintPrefill } from "./AddStintEntry";
 import type { TidyWrite } from "./tidy-write";
+import { roleField, type StintRole } from "../../../../lib/players/stint-role";
 
 type Ctx = NonNullable<TidyCardContext>;
 
 /** One stint the form writes; NEO-678: `role` is "manager" when the Manager box is ticked. */
-type Stint = { teamId: Id<"teams">; fromYear: number; toYear?: number; role?: "manager" };
+type Stint = { teamId: Id<"teams">; fromYear: number; toYear?: number; role?: StintRole };
 
 /**
  * NEO-657 (Jason, 2026-11-23: "When adding a new player IF we know the team on
@@ -141,8 +142,8 @@ export default function CareerStintEntry({
           teamId: stint.teamId,
           fromYear: stint.fromYear,
           ...(stint.toYear !== undefined ? { toYear: stint.toYear } : {}),
-          // NEO-678: the form's Manager box.
-          ...(stint.role === "manager" ? { role: "manager" as const } : {}),
+          // NEO-678: the form's Manager box, NEO-858: or its Coach box.
+          ...roleField(stint.role),
         }),
       "Couldn't add that stint. Try again.",
     );
@@ -197,7 +198,7 @@ export default function CareerStintEntry({
           teamId: entry.teamId,
           fromYear: entry.fromYear,
           ...(entry.toYear !== undefined ? { toYear: entry.toYear } : {}),
-          ...(entry.role === "manager" ? { role: "manager" as const } : {}),
+          ...roleField(entry.role),
         });
         if (ok) {
           // Written: whatever the form was emptied to on the way is no clear.

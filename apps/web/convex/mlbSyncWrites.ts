@@ -102,6 +102,8 @@ import { teamFullName } from "../lib/teams/team-name";
 import { playerBelongsToSport, sameNamePlayers } from "./players";
 import { baseballSportId, MLB_SYNC_SPORT } from "./lib/mlbSync/sportRow";
 import type { SyncSource } from "./lib/sourceSlots";
+import { stintRoleValidator } from "./lib/stintRole";
+import type { StintRole } from "../lib/players/stint-role";
 
 /** How long a run holds the lease; each step renews it. */
 export const MLB_SYNC_LEASE_MS = 2 * 60 * 60 * 1000;
@@ -186,6 +188,11 @@ export async function raise(
  *
  * NEO-771: `syncSource` is the sync that wrote the manager stint (absent =
  * MLB), so a football head-coach stint raises its question as nflverse's.
+ *
+ * NEO-858: `role` is the staff stint written, a manager's (absent, the default
+ * every other sync passes) or an MLB coach's. It is stored on the question only
+ * for a coach ("coach"; absent = manager), so a manager's row is byte-for-byte
+ * what it was.
  */
 export async function raiseManagerOverlap(
   ctx: MutationCtx,
@@ -194,6 +201,7 @@ export async function raiseManagerOverlap(
   teamId: Id<"teams">,
   season: number,
   syncSource?: SyncSource,
+  role?: StintRole,
 ): Promise<void> {
   const playing = overlappingPlayingStints(player.teamYears ?? [], teamId, season);
   if (playing.length === 0) return;
@@ -203,6 +211,7 @@ export async function raiseManagerOverlap(
     season,
     ...(syncSource !== undefined ? { syncSource } : {}),
     teamId,
+    ...(role === "coach" ? { role } : {}),
     playingStints: playing.map((s) => (s.fromYear !== undefined ? { fromYear: s.fromYear } : {})),
   });
 }
@@ -784,7 +793,12 @@ async function identityFacts(
 }
 
 /** Which feed a person came from: it decides what his stint is (and whether he gets one). */
-type IdentifyKind = "roster" | "manager" | "draft";
+type IdentifyKind = "roster" | "manager" | "coach" | "draft";
+
+/** The role a feed's stint carries: a manager's or a coach's; a roster entry or a draft pick has none. */
+function roleOfKind(kind: IdentifyKind): StintRole | undefined {
+  return kind === "manager" || kind === "coach" ? kind : undefined;
+}
 
 type CoreRow = {
   personId: number;
@@ -810,7 +824,7 @@ type CorePlan = {
       teamId: Id<"teams">;
       fromYear: number;
       toYear: number;
-      role?: "manager";
+      role?: StintRole;
     }>;
   };
   holder: Doc<"players"> | null;
@@ -841,6 +855,7 @@ type CorePlan = {
  * What differs by `kind` and nothing else:
  *  - `roster`: a playing stint `{teamId, S, S}`; the rehab verdict applies.
  *  - `manager`: the same stint with `role: "manager"`; no rehab filter.
+ *  - `coach` (NEO-858): the same stint with `role: "coach"`; no rehab filter.
  *  - `draft`: no stint, and nothing to extend (`teamId` is null); no rehab filter.
  * The identity question carries `source` for the last two.
  */
@@ -871,7 +886,7 @@ async function identifyAndLoad(
   targets: NonNullable<ChunkResult["targets"]>;
 }> {
   const { write, counts, sportId, kind, season, teamId } = input;
-  const role = kind === "manager" ? ("manager" as const) : undefined;
+  const role = roleOfKind(kind);
   const stintOf = (): CorePlan["wire"]["stints"] =>
     teamId === null || kind === "draft"
       ? []
@@ -1071,9 +1086,10 @@ async function identifyAndLoad(
       }
       bump(counts, "stintsAdded", written.summary.stintsAdded);
       // NEO-678: a manager stint written onto a player NB already held, beside
-      // a playing stint on that team in that season, is asked about. A player
-      // this night creates has no playing stint to overlap.
-      if (kind === "manager") {
+      // a playing stint on that team in that season, is asked about; NEO-858: a
+      // coach stint the same. A player this night creates has no playing stint
+      // to overlap.
+      if (role !== undefined) {
         for (const r of written.results) {
           if ((r.status !== "adopted" && r.status !== "would-adopt") || r.playerId === null)
             continue;
@@ -1081,7 +1097,8 @@ async function identifyAndLoad(
             if ((st.outcome !== "added" && st.outcome !== "would-add") || st.teamId === undefined)
               continue;
             const player = await ctx.db.get(r.playerId);
-            if (player) await raiseManagerOverlap(ctx, counts, player, st.teamId, season);
+            if (player)
+              await raiseManagerOverlap(ctx, counts, player, st.teamId, season, undefined, role);
           }
         }
       }
@@ -1104,10 +1121,11 @@ export const applyRoster = internalMutation({
     releases: v.array(releaseValidator),
     /**
      * NEO-678: `manager` writes each row a manager stint on the team (a stint
-     * with `role: "manager"`). There are no releases and no rehab filter for it.
+     * with `role: "manager"`); NEO-858: `coach` writes a coach stint the same
+     * way. There are no releases and no rehab filter for either.
      * Absent = the playing roster, exactly as before.
      */
-    role: v.optional(v.literal("manager")),
+    role: v.optional(stintRoleValidator),
     /**
      * A plan only: people an earlier plan chunk already counted as created.
      * Nothing persists between plan chunks, so without this a man on two
@@ -1149,7 +1167,7 @@ export const applyRoster = internalMutation({
         write,
         counts,
         sportId,
-        kind: role === "manager" ? "manager" : "roster",
+        kind: role ?? "roster",
         plan: args.plan,
         season,
         teamId,
@@ -1178,8 +1196,8 @@ export const applyRoster = internalMutation({
           });
           if (!joined) continue;
           bump(counts, "stintsExtended");
-          if (role === "manager")
-            await raiseManagerOverlap(ctx, counts, fresh, teamId, season);
+          if (role !== undefined)
+            await raiseManagerOverlap(ctx, counts, fresh, teamId, season, undefined, role);
           if (write) {
             await ctx.db.patch(fresh._id, {
               teamYears: sortTeamYears(joined),
@@ -1194,14 +1212,14 @@ export const applyRoster = internalMutation({
           continue;
         const career = (fresh.teamYears ?? []).map((s) => ({ ...s }));
         const at = career[p.extend.index];
-        // A manager stint extends only from a manager stint, a playing one only from a playing one.
+        // A staff stint extends only from a stint of its own role, a playing one only from a playing one.
         if (!at || at.teamId !== teamId || at.toYear !== season - 1 || at.role !== role)
           continue;
         career[p.extend.index] = { ...at, toYear: p.extend.toYear };
         bump(counts, "stintsExtended");
-        // NEO-678: an extended manager stint is a manager write too.
-        if (role === "manager" && teamId !== null)
-          await raiseManagerOverlap(ctx, counts, fresh, teamId, season);
+        // NEO-678: an extended manager stint is a manager write too (NEO-858: a coach one).
+        if (role !== undefined && teamId !== null)
+          await raiseManagerOverlap(ctx, counts, fresh, teamId, season, undefined, role);
         if (write) {
           await ctx.db.patch(fresh._id, {
             teamYears: sortTeamYears(career),

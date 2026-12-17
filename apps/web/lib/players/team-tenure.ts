@@ -1,3 +1,4 @@
+import type { StintRole } from "./stint-role";
 /**
  * NEO-147 — picking which team's colors a player's spine label defaults to.
  *
@@ -41,8 +42,8 @@ export interface StoredTeamYear {
   teamId: string;
   fromYear?: number;
   toYear?: number;
-  /** NEO-676: absent = a playing stint; "manager" = a managing stint. */
-  role?: "manager";
+  /** NEO-676: absent = a playing stint; "manager" = a managing stint; NEO-858: "coach". */
+  role?: StintRole;
 }
 
 /*

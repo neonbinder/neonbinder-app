@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import { roleField, type StintRole } from "../../../../lib/players/stint-role";
 import NeonButton from "../../../modules/NeonButton";
 import CareerTeamEntry, { type CareerTeamAdded } from "../../CareerTeamEntry";
 import { useInlinePart } from "../inline-stack";
@@ -33,8 +34,8 @@ export type StintPrefill = {
   name: string;
   fromYear: number;
   toYear?: number;
-  /** NEO-715: "manager" for a card carrying the MGR chip; the Manager box opens ticked. */
-  role?: "manager";
+  /** NEO-715: "manager" for a card carrying the MGR chip; the Manager box opens ticked. NEO-858: a loaded "coach" opens with Coach ticked. */
+  role?: StintRole;
 };
 
 export type AddToCareer = {
@@ -181,7 +182,7 @@ export default function AddStintEntry({
                   teamId: shown.teamId,
                   fromYear: shown.fromYear,
                   ...(shown.toYear !== undefined ? { toYear: shown.toYear } : {}),
-                  ...(shown.role === "manager" ? { role: "manager" as const } : {}),
+                  ...roleField(shown.role),
                 },
               }
             : {})}

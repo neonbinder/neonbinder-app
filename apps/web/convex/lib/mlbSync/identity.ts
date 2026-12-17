@@ -123,7 +123,7 @@ export type IncomingPerson = {
   mlbBirthDate?: string;
   rosterTeamId?: Id<"teams">;
   /** NEO-678: a manager or a draft pick; absent = a roster entry. */
-  source?: "manager" | "draft";
+  source?: "manager" | "coach" | "draft";
 };
 
 export type IdentityDraft = Omit<Extract<MlbSyncSuggestion, { kind: "playerIdentity" }>, "updatedAt">;

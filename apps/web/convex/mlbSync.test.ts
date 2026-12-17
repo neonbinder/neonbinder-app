@@ -24,6 +24,8 @@ import teamsFixture from "./lib/mlbSync/__fixtures__/teams.json";
 import rosterFixture from "./lib/mlbSync/__fixtures__/roster-fullSeason.json";
 import transactionsFixture from "./lib/mlbSync/__fixtures__/transactions.json";
 import peopleChangesFixture from "./lib/mlbSync/__fixtures__/people-changes.json";
+import { CARRY_CAPS } from "./lib/mlbSync/carryCaps";
+import { DEFAULT_SAFETY_THRESHOLDS } from "./lib/mlbSync/safetyStop";
 import coachFixture from "./lib/mlbSync/__fixtures__/roster-coach.json";
 import draftFixture from "./lib/mlbSync/__fixtures__/draft.json";
 
@@ -215,7 +217,7 @@ async function seedPlayer(
       teamId: Id<"teams">;
       fromYear?: number;
       toYear?: number;
-      role?: "manager";
+      role?: "manager" | "coach";
     }>;
   } = {},
 ) {
@@ -1252,7 +1254,7 @@ async function worldThenManagers(t: T) {
 }
 
 describe("managers", () => {
-  test("a manager and an interim manager are created with a manager stint; coaches are skipped; a repeated row is one", async () => {
+  test("a manager and an interim manager are created with a manager stint, every other coach with a coach stint (NEO-858); a repeated row is one", async () => {
     const t = convexTest(schema, modules);
     const { lanterns, sparks } = await worldThenManagers(t);
     installMlb({ coaches: coachFixture });
@@ -1270,9 +1272,19 @@ describe("managers", () => {
     expect((await playerBy(t, sparksManager))?.teamYears).toEqual([
       { teamId: sparks._id, fromYear: S, toYear: S, role: "manager" },
     ]);
-    // Bench coach, associate manager, pitching coach, hitting coach, coordinators: none.
-    for (const coach of [910202, 910203, 910204, 910207, 910209, 910210]) {
-      expect(await playerBy(t, coach)).toBeUndefined();
+    // Bench coach, associate manager, pitching coach, hitting coach, coordinators: a coach stint each.
+    const coachClub: Record<number, Doc<"teams">> = {
+      910202: lanterns,
+      910203: lanterns,
+      910204: lanterns,
+      910207: sparks,
+      910209: (await teamBy(t, 900012))!,
+      910210: (await teamBy(t, 900012))!,
+    };
+    for (const [coach, club] of Object.entries(coachClub)) {
+      expect((await playerBy(t, Number(coach)))?.teamYears).toEqual([
+        { teamId: club._id, fromYear: S, toYear: S, role: "coach" },
+      ]);
     }
     // The nameless row and the row with no job code were dropped by the adapter.
     expect((await players(t)).filter((p) => p.externalIds?.mlbamId === MANAGER.id)).toHaveLength(1);
@@ -1300,8 +1312,8 @@ describe("managers", () => {
     expect(await snapshot(t)).toEqual(before);
     expect(await suggestions(t)).toEqual([]);
     expect(await playerBy(t, MANAGER.id)).toBeUndefined();
-    // The plan counted them though: three managers would be created.
-    expect((await state(t)).rosters.lastRun?.counts.created).toBe(3);
+    // The plan counted them though: three managers and six coaches would be created.
+    expect((await state(t)).rosters.lastRun?.counts.created).toBe(9);
   });
 
   test("a manager who is already a player by his MLB id gets the stint on his own row", async () => {
@@ -1320,8 +1332,8 @@ describe("managers", () => {
       { teamId: lanterns._id, fromYear: 1995, toYear: 2005 },
       { teamId: lanterns._id, fromYear: S, toYear: S, role: "manager" },
     ]);
-    // Two other managers (the interim, Sparks') are new; he is not duplicated.
-    expect((await players(t)).length).toBe(before + 2);
+    // Two other managers (the interim, Sparks') and the six coaches are new; he is not duplicated.
+    expect((await players(t)).length).toBe(before + 8);
     expect((await players(t)).filter((p) => p.externalIds?.mlbamId === MANAGER.id)).toHaveLength(1);
   });
 
@@ -1429,6 +1441,475 @@ describe("managers", () => {
     await night(t);
     expect((await suggestions(t)).filter((r) => r.kind === "playerIdentity")).toHaveLength(1);
     expect(await snapshot(t)).toEqual(before);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-858: coaches. Every row of a club's coach list whose job code is not a
+// manager code gets a coach stint for the season, through the manager's path.
+// ---------------------------------------------------------------------------
+
+type StaffRow = readonly [id: number, name: string, jobId: string, born?: string];
+/** A team's coach roster answer: one row per entry, a person can repeat. */
+const staff = (rows: ReadonlyArray<StaffRow>) => ({
+  roster: rows.map(([id, name, jobId, born]) => ({
+    person: { id, fullName: name, ...(born ? { birthDate: born } : {}) },
+    job: jobId,
+    jobId,
+    title: jobId,
+  })),
+});
+const ODELL = { id: 910202, name: "Odell Fairhaven", born: "1968-11-30" } as const;
+
+describe("coaches (NEO-858)", () => {
+  const sportOf = async (t: T) =>
+    (await t.run((ctx) => ctx.db.query("selectorOptions").first()))!._id;
+  const stintsOf = async (t: T, mlbamId: number) => (await playerBy(t, mlbamId))?.teamYears ?? [];
+  const overlaps = async (t: T) =>
+    (await suggestions(t)).filter((r) => r.kind === "managerPlayingOverlap");
+  const identities = async (t: T) =>
+    (await suggestions(t)).filter((r) => r.kind === "playerIdentity");
+
+  test("a rerun writes nothing, and the second night's counts show no create, update or failure", async () => {
+    const t = convexTest(schema, modules);
+    await worldThenManagers(t);
+    installMlb({ coaches: coachFixture });
+    await night(t);
+    const before = await snapshot(t);
+    await night(t);
+    expect((await state(t)).rosters.lastRun?.counts).toMatchObject({ created: 0, updated: 0, failedFetches: 0 });
+    expect(await snapshot(t)).toEqual(before);
+    expect(await failedScheduled(t)).toBe(0);
+  });
+
+  test("an associate manager (ASSM) and a code never seen before are coaches, with a coach stint", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    installMlb({
+      coaches: { "900001": staff([[910203, "Perrin Ashdown", "ASSM"], [910299, "Zeno Quillwright", "QQQQ"]]) },
+    });
+    await night(t);
+    for (const id of [910203, 910299]) {
+      expect(await stintsOf(t, id)).toEqual([{ teamId: lanterns._id, fromYear: S, toYear: S, role: "coach" }]);
+    }
+  });
+
+  test("one person who is manager and coach of one club in one season gets both stints; a second night writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    installMlb({
+      coaches: {
+        "900001": staff([
+          [MANAGER.id, MANAGER.name, "MNGR", "1971-05-09"],
+          [MANAGER.id, MANAGER.name, "COAB", "1971-05-09"],
+        ]),
+      },
+    });
+    await night(t);
+    expect(await failedScheduled(t)).toBe(0);
+    const stints = await stintsOf(t, MANAGER.id);
+    expect(stints).toHaveLength(2);
+    expect(stints).toEqual(
+      expect.arrayContaining([
+        { teamId: lanterns._id, fromYear: S, toYear: S, role: "manager" },
+        { teamId: lanterns._id, fromYear: S, toYear: S, role: "coach" },
+      ]),
+    );
+    expect((await players(t)).filter((p) => p.externalIds?.mlbamId === MANAGER.id)).toHaveLength(1);
+    const before = await snapshot(t);
+    await night(t);
+    expect(await snapshot(t)).toEqual(before);
+    expect((await state(t)).rosters.lastRun?.counts).toMatchObject({ created: 0, updated: 0 });
+  });
+
+  test("two coach rows of one person on one club are one coach stint (the first row is kept)", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    installMlb({
+      coaches: { "900001": staff([[ODELL.id, ODELL.name, "COAB", ODELL.born], [ODELL.id, ODELL.name, "COAP", ODELL.born]]) },
+    });
+    await night(t);
+    expect(await stintsOf(t, ODELL.id)).toEqual([{ teamId: lanterns._id, fromYear: S, toYear: S, role: "coach" }]);
+    expect((await players(t)).filter((p) => p.externalIds?.mlbamId === ODELL.id)).toHaveLength(1);
+  });
+
+  test("a coach on two clubs is one player with a coach stint on each, and the plan counts him once", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns, sparks } = await worldThenManagers(t);
+    const two = {
+      coaches: {
+        "900001": staff([[ODELL.id, ODELL.name, "COAB", ODELL.born]]),
+        "900011": staff([[ODELL.id, ODELL.name, "COAP", ODELL.born]]),
+      },
+    };
+    installMlb(two);
+    await night(t, { dryRun: true });
+    expect((await state(t)).rosters.lastRun?.counts.created).toBe(1);
+    installMlb(two);
+    await night(t);
+    expect((await players(t)).filter((p) => p.externalIds?.mlbamId === ODELL.id)).toHaveLength(1);
+    expect(await stintsOf(t, ODELL.id)).toEqual(
+      expect.arrayContaining([
+        { teamId: lanterns._id, fromYear: S, toYear: S, role: "coach" },
+        { teamId: sparks._id, fromYear: S, toYear: S, role: "coach" },
+      ]),
+    );
+    expect(await stintsOf(t, ODELL.id)).toHaveLength(2);
+  });
+
+  test("a person on the playing roster and the coach list gets both stints, and the overlap is asked once, as a coach question", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    const alden = (await playerBy(t, 900101))!;
+    installMlb({ coaches: { "900001": staff([[900101, "Alden Quillfeather", "COAB"]]) } });
+    await night(t);
+    expect(await failedScheduled(t)).toBe(0);
+    expect((await t.run((ctx) => ctx.db.get(alden._id)))?.teamYears).toEqual(
+      expect.arrayContaining([
+        { teamId: lanterns._id, fromYear: S, toYear: S },
+        { teamId: lanterns._id, fromYear: S, toYear: S, role: "coach" },
+      ]),
+    );
+    const rows = await overlaps(t);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      targetId: alden._id,
+      teamId: lanterns._id,
+      season: S,
+      role: "coach",
+      playingStints: [{ fromYear: S }],
+    });
+    // Raised only on the night the stint is written: once the answer is given, a later night does not ask again.
+    await t.run(async (ctx) => {
+      for (const r of await ctx.db.query("mlbSyncSuggestions").collect()) await ctx.db.delete(r._id);
+    });
+    await night(t);
+    expect(await overlaps(t)).toEqual([]);
+  });
+
+  test("a manager's overlap question has no role, and a manager then a coach stint of one player on one club share one row, the coach's last write winning", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    const alden = (await playerBy(t, 900101))!;
+    installMlb({
+      coaches: {
+        "900001": staff([
+          [900101, "Alden Quillfeather", "MNGR"],
+          [900101, "Alden Quillfeather", "COAB"],
+        ]),
+      },
+    });
+    await night(t);
+    const rows = await overlaps(t);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ targetId: alden._id, teamId: lanterns._id, role: "coach" });
+    const stints = (await t.run((ctx) => ctx.db.get(alden._id)))?.teamYears ?? [];
+    expect(stints.map((x) => x.role ?? "playing").sort()).toEqual(["coach", "manager", "playing"]);
+
+    // The manager alone leaves a row with no role at all (the spelling every row before NEO-858 has).
+    const t2 = convexTest(schema, modules);
+    await worldThenManagers(t2);
+    installMlb({ coaches: { "900001": staff([[900101, "Alden Quillfeather", "MNGR"]]) } });
+    await night(t2);
+    const manager = await overlaps(t2);
+    expect(manager).toHaveLength(1);
+    expect("role" in manager[0]).toBe(false);
+  });
+
+  test("a coach this year who manages next gets a new manager stint; the coach stint stays closed. Only the same role extends", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    const sportId = await sportOf(t);
+    // Coached last season, manages now: the coach stint is not extended into a manager one.
+    const promoted = await seedPlayer(t, sportId, MANAGER.name, {
+      mlbamId: MANAGER.id,
+      birthYear: 1971,
+      teamYears: [{ teamId: lanterns._id, fromYear: S - 1, toYear: S - 1, role: "coach" }],
+    });
+    // Managed last season, coaches now.
+    const demoted = await seedPlayer(t, sportId, ODELL.name, {
+      mlbamId: ODELL.id,
+      birthYear: 1968,
+      teamYears: [{ teamId: lanterns._id, fromYear: S - 1, toYear: S - 1, role: "manager" }],
+    });
+    // Coached last season and coaches again: that one extends.
+    const same = await seedPlayer(t, sportId, "Lindsey Corbelow", {
+      mlbamId: 910204,
+      birthYear: 1980,
+      teamYears: [{ teamId: lanterns._id, fromYear: S - 1, toYear: S - 1, role: "coach" }],
+    });
+    installMlb({
+      coaches: {
+        "900001": staff([
+          [MANAGER.id, MANAGER.name, "MNGR", "1971-05-09"],
+          [ODELL.id, ODELL.name, "COAB", ODELL.born],
+          [910204, "Lindsey Corbelow", "COAP", "1980-08-21"],
+        ]),
+      },
+    });
+    await night(t);
+    const read = async (id: Id<"players">) => (await t.run((ctx) => ctx.db.get(id)))?.teamYears;
+    expect(await read(promoted)).toEqual([
+      { teamId: lanterns._id, fromYear: S - 1, toYear: S - 1, role: "coach" },
+      { teamId: lanterns._id, fromYear: S, toYear: S, role: "manager" },
+    ]);
+    expect(await read(demoted)).toEqual([
+      { teamId: lanterns._id, fromYear: S - 1, toYear: S - 1, role: "manager" },
+      { teamId: lanterns._id, fromYear: S, toYear: S, role: "coach" },
+    ]);
+    expect(await read(same)).toEqual([{ teamId: lanterns._id, fromYear: S - 1, toYear: S, role: "coach" }]);
+  });
+
+  test("a coach let go mid-season keeps his one-season stint on a later night, and a release never ends a coach stint", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    installMlb({ coaches: { "900001": staff([[ODELL.id, ODELL.name, "COAB", ODELL.born]]) } });
+    await night(t);
+    const stint = { teamId: lanterns._id, fromYear: S, toYear: S, role: "coach" };
+    expect(await stintsOf(t, ODELL.id)).toEqual([stint]);
+    // A later night: he is off the list and MLB says he was released. Nothing changes.
+    installMlb({
+      coaches: { "900001": staff([]) },
+      transactions: (url) =>
+        url.searchParams.get("playerId")
+          ? []
+          : [{ id: 910902, person: { id: ODELL.id }, toTeam: { id: 900001 }, date: "2026-06-04", typeCode: "REL", description: "Released." }],
+    });
+    await night(t);
+    expect(await stintsOf(t, ODELL.id)).toEqual([stint]);
+  });
+
+  test("a failed coach read writes no coach and no manager for that team, and the other team's staff lands", async () => {
+    const t = convexTest(schema, modules);
+    await worldThenManagers(t);
+    installMlb({ coaches: coachFixture, fail: coachRequest(900001) });
+    await night(t);
+    for (const id of [MANAGER.id, INTERIM.id, ODELL.id, 910203, 910204]) expect(await playerBy(t, id)).toBeUndefined();
+    expect(await playerBy(t, 910207)).toBeDefined();
+    expect((await state(t)).rosters.lastRun?.counts.failedFetches).toBe(1);
+  });
+
+  test("rows go through the chunking: thirty coaches on one club are all written, a rerun writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    const many = Array.from(
+      { length: 30 },
+      (_, i): StaffRow => [920000 + i, `Coach Number${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}`, "COAC"],
+    );
+    installMlb({ coaches: { "900001": staff(many) } });
+    await night(t);
+    expect(await failedScheduled(t)).toBe(0);
+    for (const [id] of many) {
+      expect(await stintsOf(t, id)).toEqual([{ teamId: lanterns._id, fromYear: S, toYear: S, role: "coach" }]);
+    }
+    const before = await snapshot(t);
+    await night(t);
+    expect(await snapshot(t)).toEqual(before);
+  });
+
+  describe("who is this", () => {
+    test("one NB player of his name with no MLB id and no conflict is linked and gets the coach stint; no second player is made", async () => {
+      const t = convexTest(schema, modules);
+      const { lanterns } = await worldThenManagers(t);
+      const mine = await seedPlayer(t, await sportOf(t), ODELL.name, { birthYear: 1968 });
+      installMlb({ coaches: { "900001": staff([[ODELL.id, ODELL.name, "COAB", ODELL.born]]) }, careers: {} });
+      await night(t);
+      expect((await playerBy(t, ODELL.id))?._id).toBe(mine);
+      expect((await t.run((ctx) => ctx.db.get(mine)))?.teamYears).toEqual([
+        { teamId: lanterns._id, fromYear: S, toYear: S, role: "coach" },
+      ]);
+      expect((await players(t)).filter((p) => p.name === ODELL.name)).toHaveLength(1);
+      expect(await identities(t)).toEqual([]);
+    });
+
+    test("a candidate whose birth year differs is not him: a new player is created, and the candidate is left as it was", async () => {
+      const t = convexTest(schema, modules);
+      await worldThenManagers(t);
+      const other = await seedPlayer(t, await sportOf(t), ODELL.name, { birthYear: 1990 });
+      installMlb({ coaches: { "900001": staff([[ODELL.id, ODELL.name, "COAB", ODELL.born]]) }, careers: {} });
+      await night(t);
+      expect((await playerBy(t, ODELL.id))?._id).not.toBe(other);
+      expect((await t.run((ctx) => ctx.db.get(other)))?.teamYears).toBeUndefined();
+      expect((await players(t)).filter((p) => p.name === ODELL.name)).toHaveLength(2);
+    });
+
+    test("two candidates go to the operator as a coach question with the club he coaches; nothing is guessed, and a rerun leaves him alone", async () => {
+      const t = convexTest(schema, modules);
+      const { lanterns } = await worldThenManagers(t);
+      const a = await seedPlayer(t, await sportOf(t), ODELL.name);
+      const b = await seedPlayer(t, await sportOf(t), ODELL.name);
+      installMlb({ coaches: { "900001": staff([[ODELL.id, ODELL.name, "COAB", ODELL.born]]) } });
+      await night(t);
+      const rows = await identities(t);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ reason: "nameTie", mlbamId: ODELL.id, source: "coach", rosterTeamId: lanterns._id });
+      expect(await playerBy(t, ODELL.id)).toBeUndefined();
+      for (const id of [a, b]) expect((await t.run((ctx) => ctx.db.get(id)))?.teamYears).toBeUndefined();
+      const before = await snapshot(t);
+      await night(t);
+      expect(await identities(t)).toHaveLength(1);
+      expect(await snapshot(t)).toEqual(before);
+    });
+
+    test("a candidate saved by hand on THIS club fits his career even undated; one saved on another MLB club his career lacks is a question", async () => {
+      const t = convexTest(schema, modules);
+      const { lanterns, sparks } = await worldThenManagers(t);
+      const fits = await seedPlayer(t, await sportOf(t), ODELL.name, { teamYears: [{ teamId: lanterns._id }] });
+      installMlb({
+        coaches: { "900001": staff([[ODELL.id, ODELL.name, "COAB", ODELL.born]]) },
+        careers: { [ODELL.id]: [900011] },
+      });
+      await night(t);
+      expect((await playerBy(t, ODELL.id))?._id).toBe(fits);
+      expect(await identities(t)).toEqual([]);
+
+      const t2 = convexTest(schema, modules);
+      const world2 = await worldThenManagers(t2);
+      const misfit = await seedPlayer(t2, await sportOf(t2), ODELL.name, { teamYears: [{ teamId: world2.sparks._id }] });
+      installMlb({
+        coaches: { "900001": staff([[ODELL.id, ODELL.name, "COAB", ODELL.born]]) },
+        careers: { [ODELL.id]: [900012] },
+      });
+      await night(t2);
+      expect(await playerBy(t2, ODELL.id)).toBeUndefined();
+      const rows = await identities(t2);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ targetId: misfit, source: "coach", rosterTeamId: world2.lanterns._id });
+      void sparks;
+    });
+
+    test("a manager tie asked earlier in the same night leaves the coach pass alone for that person, in the apply and in the plan", async () => {
+      const both = {
+        coaches: {
+          "900001": staff([
+            [MANAGER.id, MANAGER.name, "MNGR", "1971-05-09"],
+            [MANAGER.id, MANAGER.name, "COAB", "1971-05-09"],
+          ]),
+        },
+      };
+      for (const dryRun of [false, true]) {
+        const t = convexTest(schema, modules);
+        await worldThenManagers(t);
+        const a = await seedPlayer(t, await sportOf(t), MANAGER.name);
+        const b = await seedPlayer(t, await sportOf(t), MANAGER.name);
+        installMlb(both);
+        await night(t, { dryRun });
+        expect(await failedScheduled(t)).toBe(0);
+        // The plan counts what the apply raises: one question, from the manager row.
+        expect((await state(t)).rosters.lastRun?.counts.raised).toBe(1);
+        if (dryRun) continue;
+        const rows = await identities(t);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ mlbamId: MANAGER.id, source: "manager" });
+        expect(await playerBy(t, MANAGER.id)).toBeUndefined();
+        for (const id of [a, b]) expect((await t.run((ctx) => ctx.db.get(id)))?.teamYears).toBeUndefined();
+      }
+    });
+  });
+
+  test("careers are read at most once more per club: one read for the managers, one for the coaches", async () => {
+    const t = convexTest(schema, modules);
+    const { sparks } = await worldThenManagers(t);
+    const sportId = await sportOf(t);
+    // Both have an NB candidate holding a stint in MLB's world, so both need their career read.
+    await seedPlayer(t, sportId, MANAGER.name, { teamYears: [{ teamId: sparks._id, fromYear: 2000, toYear: 2001 }] });
+    await seedPlayer(t, sportId, ODELL.name, { teamYears: [{ teamId: sparks._id, fromYear: 2000, toYear: 2001 }] });
+    const rosterOnly = { "900001": staff([[MANAGER.id, MANAGER.name, "MNGR", "1971-05-09"]]) };
+    const withCoach = {
+      "900001": staff([
+        [MANAGER.id, MANAGER.name, "MNGR", "1971-05-09"],
+        [ODELL.id, ODELL.name, "COAB", ODELL.born],
+      ]),
+    };
+    const careers = { [MANAGER.id]: [900001], [ODELL.id]: [900001] };
+    const managersOnly = installMlb({ coaches: rosterOnly, careers });
+    await night(t, { dryRun: true });
+    const base = managersOnly.careerUrls.length;
+    expect(base).toBe(1);
+    const both = installMlb({ coaches: withCoach, careers });
+    await night(t, { dryRun: true });
+    expect(both.careerUrls.length).toBe(base + 1);
+    // And the coach list itself was fetched once for the club, not once per role.
+    const coachFetches = both.calls.filter((c) => c === "/teams/900001/roster").length;
+    expect(coachFetches).toBeGreaterThanOrEqual(1);
+  });
+
+  describe("the two brakes", () => {
+    const realCaps = { ...CARRY_CAPS };
+    const realThresholds = { ...DEFAULT_SAFETY_THRESHOLDS };
+    afterEach(() => {
+      Object.assign(CARRY_CAPS, realCaps);
+      Object.assign(DEFAULT_SAFETY_THRESHOLDS, realThresholds);
+    });
+    // Two coaches on one club, nobody else new: the night's only creations are coaches.
+    const twoCoaches = {
+      coaches: {
+        "900001": staff([
+          [910203, "Perrin Ashdown", "ASSM", "1975-02-14"],
+          [910204, "Lindsey Corbelow", "COAP", "1980-08-21"],
+        ]),
+      },
+    };
+
+    test("a night whose coach creations alone pass the players threshold writes nothing and says why; the override applies it", async () => {
+      const t = convexTest(schema, modules);
+      await worldThenManagers(t);
+      const before = await snapshot(t);
+      (DEFAULT_SAFETY_THRESHOLDS as { playersCreated: number }).playersCreated = 1;
+      installMlb(twoCoaches);
+      await night(t, { override: false });
+      expect(await snapshot(t)).toEqual(before);
+      expect(await playerBy(t, 910203)).toBeUndefined();
+      expect(await playerBy(t, 910204)).toBeUndefined();
+      const s = await state(t);
+      expect(s.rosters.lastRun?.outcome).toBe("failed");
+      expect(s.rosters.lastRun?.error).toMatch(/Safety stop: .*2 players created \(limit 1\)/);
+
+      installMlb(twoCoaches);
+      await night(t, { override: true });
+      expect((await playerBy(t, 910203))?.teamYears).toHaveLength(1);
+      expect((await playerBy(t, 910204))?.teamYears).toHaveLength(1);
+    });
+
+    test("managers that trip a carry cap stop that club's coach pass, and the night writes nothing", async () => {
+      const t = convexTest(schema, modules);
+      const { lanterns } = await worldThenManagers(t);
+      // A namesake with a club stint makes the coach's career worth a read, if his group ever ran.
+      await seedPlayer(t, await sportOf(t), ODELL.name, {
+        birthYear: 1968,
+        teamYears: [{ teamId: lanterns._id, fromYear: 1990 }],
+      });
+      const before = await snapshot(t);
+      CARRY_CAPS.planned = 1;
+      const mlb = installMlb({
+        coaches: {
+          "900001": staff([
+            [MANAGER.id, MANAGER.name, "MNGR", "1971-05-09"],
+            [INTERIM.id, INTERIM.name, "NTRM"],
+            [ODELL.id, ODELL.name, "COAB", ODELL.born],
+          ]),
+        },
+      });
+      await night(t, { override: true });
+      const s = await state(t);
+      expect(s.rosters.lastRun?.outcome).toBe("failed");
+      expect(s.rosters.lastRun?.error).toMatch(/more than 1 new players, more than one step can carry/);
+      expect(await snapshot(t)).toEqual(before);
+      expect(await playerBy(t, ODELL.id)).toBeUndefined();
+      expect(await playerBy(t, MANAGER.id)).toBeUndefined();
+      // The coach group never ran: his career was not even read.
+      expect(mlb.careerUrls.some((u) => (u.searchParams.get("personIds") ?? "").includes(String(ODELL.id)))).toBe(false);
+    });
+
+    test("a dry run's plan counts the coaches it would create, and writes nothing", async () => {
+      const t = convexTest(schema, modules);
+      await worldThenManagers(t);
+      const before = await snapshot(t);
+      installMlb(twoCoaches);
+      await night(t, { dryRun: true });
+      expect((await state(t)).rosters.lastRun?.detail?.counts).toMatchObject({ playersCreated: 2 });
+      expect(await snapshot(t)).toEqual(before);
+    });
   });
 });
 

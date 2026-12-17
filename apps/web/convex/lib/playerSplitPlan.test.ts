@@ -142,8 +142,28 @@ describe("planPlayerSplit: years", () => {
     ];
     expect(planPlayerSplit(input({ currentStints: stints, keepStints: stints }))).toEqual([]);
     expect(planPlayerSplit(input({ currentStints: stints, keepStints: [stints[0]] }))).toEqual([
-      "The manager stints must stay on the original exactly as they are.",
+      "The manager and coach stints must stay on the original exactly as they are.",
     ]);
+  });
+
+  // NEO-858: a coach stint stays with the original exactly as a manager stint does.
+  test("coach stints stay on the original as they are", () => {
+    const stints: SplitStint[] = [
+      { teamId: "t1", fromYear: 2020, toYear: 2022 },
+      { teamId: "t1", fromYear: 2023, toYear: 2023, role: "coach" },
+    ];
+    expect(planPlayerSplit(input({ currentStints: stints, keepStints: stints }))).toEqual([]);
+    expect(planPlayerSplit(input({ currentStints: stints, keepStints: [stints[0]] }))).toEqual([
+      "The manager and coach stints must stay on the original exactly as they are.",
+    ]);
+  });
+
+  test("a coach stint and a playing stint of one team-year are two stints, not a repeat", () => {
+    const stints: SplitStint[] = [
+      { teamId: "t1", fromYear: 2023, toYear: 2023 },
+      { teamId: "t1", fromYear: 2023, toYear: 2023, role: "coach" },
+    ];
+    expect(planPlayerSplit(input({ currentStints: stints, keepStints: stints }))).toEqual([]);
   });
 });
 

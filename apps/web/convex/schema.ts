@@ -27,6 +27,7 @@ import {
 } from "./lib/basketballSync/state";
 import { npbSyncPassValidator } from "./lib/npbSync/state";
 import { tidyLookupEnrichmentValidator } from "./lib/tidyLookupEnrichment";
+import { stintRoleValidator } from "./lib/stintRole";
 
 /**
  * NEO-356 — the collector's saved theme preference, shared by the schema and
@@ -3344,11 +3345,12 @@ export default defineSchema({
       teamId: v.id("teams"),
       fromYear: v.optional(v.number()),
       toYear: v.optional(v.number()),
-      // NEO-676: absent = a playing stint. "manager" marks a managing stint.
-      // Stint identity is (teamId, fromYear, role ?? "player"), so a
-      // player-manager can hold both in one season. Readers that treat every
-      // stint as playing are NEO-678's to change.
-      role: v.optional(v.literal("manager")),
+      // NEO-676: absent = a playing stint. "manager" marks a managing stint;
+      // NEO-858: "coach" marks a coaching one. Stint identity is
+      // (teamId, fromYear, role ?? "player"), so a player-manager can hold both
+      // in one season. Readers that treat every stint as playing are NEO-678's
+      // to change.
+      role: v.optional(stintRoleValidator),
     }))),
     isHallOfFame: v.optional(v.boolean()),
     /**

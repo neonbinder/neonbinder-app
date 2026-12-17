@@ -87,6 +87,7 @@ import {
 import { planPlayerSplit, type SplitStint } from "./lib/playerSplitPlan";
 import { MIN_CAREER_YEAR, maxCareerYear } from "../lib/players/career-years";
 import { sortTeamYears } from "../lib/players/team-tenure";
+import { stintRoleValidator } from "./lib/stintRole";
 
 /** At most this many new people per call. */
 const MAX_NEW_PEOPLE = 3;
@@ -97,7 +98,7 @@ const stintValidator = v.object({
   teamId: v.id("teams"),
   fromYear: v.optional(v.number()),
   toYear: v.optional(v.number()),
-  role: v.optional(v.literal("manager")),
+  role: v.optional(stintRoleValidator),
 });
 /** A new person's stints are playing stints: no `role`, so a manager stint cannot be sent. */
 const playingStintValidator = v.object({

@@ -11,6 +11,16 @@
 // and "Add stint" on one line under them, nothing overlapping, inside the viewport; on a phone the
 // team takes the line above the years (tapped there, not clicked), on sm+ it sits left of them.
 //
+// NEO-858: beside it is a "Coach" box (the same word in every sport). The two are one choice:
+// ticking one clears the other, and neither ticked is a playing stint. Ticked, the stint is a COACH
+// stint: its own row "{team} · {from}–{to} · Coach" beside the playing and manager stints of the
+// same team and start year, removed by "Remove {team} {from} coach stint"; a repeat is refused
+// ("{team} already has a coach stint starting in {year}."), and Save keeps it across a reload. On
+// football the pair reads "Head coach" and "Coach", and a saved stint of each is told apart in
+// Career history and in the merge preview. "Head coach" contains "Coach", so every match is exact.
+// The pair shares a line; "Add stint" sits after it, or on the line under it where the team pill
+// leaves no room for all three.
+//
 // Fixtures (GUIDE "Fixtures come from the UI"): the player and his team are
 // made by hand in the worker's custom sport (`customSport(env)`: no lookup on
 // create; every name carries the attempt token). The playing stint is added and saved first, so the manager stint goes
@@ -44,11 +54,12 @@
 // the name is a recorded Football no-match, one per worker), with a hand-made
 // team (teams are not looked up; the name carries the attempt token). His
 // head-coach stint is saved and read back after a reload as "{team} ·
-// {from}–{to} · Head coach". Then a second Football player of the same name is
-// made through "Create player … anyway" (born 1970; the first has no birth
-// year, so the create forks), and the merge preview of the first into the
-// second shows the stint as "{team} · {from}–{to} · head coach" on the side
-// that goes away and under "What moves". Escape closes it; nothing is merged.
+// {from}–{to} · Head coach", beside a saved coach stint. Then a second Football
+// player of the same name is made through "Create player … anyway" (born 1970;
+// the first has no birth year, so the create forks), and the merge preview of
+// the first into the second shows the stints as "{team} · {from}–{to} · head
+// coach" and "… · coach" on the side that goes away and under "What moves".
+// Escape closes it; nothing is merged.
 // Both players are this worker's alone and stay (players have no delete).
 //
 // FRESH-ONLY (GUIDE "Fresh-only specs"): the recorded name is created once per
@@ -59,6 +70,7 @@
 // Back (house rule): Players is a real navigation from the Set Builder; choosing
 // a player replaces the URL by design, so Back leaves Player Management for the
 // Set Builder.
+import type { Locator } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
   addCareerStint,
@@ -80,7 +92,7 @@ const FOOTBALL_TEAM = "Miami Dolphins";
 const COACH_YEAR = "2001";
 
 test(
-  "Player Management — a stint added with the managing box ticked is a managing stint, named by the sport (\"Manager\" by default, football's \"Head coach\"), accepted beside a playing stint on the same team and year, a repeat is refused, Save keeps it, and the merge preview names a saved football one \"head coach\"",
+  "Player Management — a stint added with the managing box ticked is a managing stint, named by the sport (\"Manager\" by default, football's \"Head coach\"), accepted beside a playing stint on the same team and year, a repeat is refused, Save keeps it, and the merge preview names a saved football one \"head coach\"; the Coach box beside it does the same for a coach stint, and ticking one box clears the other",
   { tag: ["@admin"] },
   async ({ page, signIn, env, isMobile }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -112,10 +124,18 @@ test(
     const managerRow = career.getByRole("button", { name: `${club} · 2020–2020 · Manager`, exact: true });
     const removeManager = career.getByRole("button", { name: `Remove ${club} 2020 manager stint`, exact: true });
     const managerBox = page.getByRole("checkbox", { name: "Manager", exact: true });
+    // NEO-858: exact, because football's "Head coach" contains "Coach".
+    const coachBox = page.getByRole("checkbox", { name: "Coach", exact: true });
+    const coachStintRow = career.getByRole("button", { name: `${club} · 2020–2020 · Coach`, exact: true });
+    const removeCoachStint = career.getByRole("button", { name: `Remove ${club} 2020 coach stint`, exact: true });
     const fromYear = page.getByLabel(/Stint from year/);
     const toYear = page.getByLabel(/Stint to year/);
     const addStint = page.getByRole("button", { name: "Add stint", exact: true });
     const refusal = page.getByRole("alert").filter({ hasText: `${club} already has a manager stint starting in 2020.` });
+    const coachRefusal = page.getByRole("alert").filter({ hasText: `${club} already has a coach stint starting in 2020.` });
+
+    /** Press a box the way this project's user does: a tap on the phone, else a click. */
+    const press = (box: Locator) => (isMobile ? box.tap() : box.click());
 
     /** Pick the club in the add row's team picker. */
     const pickClub = async () => {
@@ -128,10 +148,25 @@ test(
       await expect(page.getByRole("button", { name: `Remove team ${club}` })).toBeVisible();
     };
 
-    // The box starts unticked; the playing stint is the one row.
+    // Both boxes start unticked; the playing stint is the one row.
     await expect(managerBox).not.toBeChecked();
+    await expect(coachBox).not.toBeChecked();
     await expect(career.getByRole("listitem")).toHaveCount(1);
     await expect(playingRow).toBeVisible();
+
+    // ── NEO-858: Manager and Coach are one choice; ticking one clears the other, and neither may be ticked ──
+    await press(managerBox);
+    await expect(managerBox).toBeChecked();
+    await expect(coachBox).not.toBeChecked();
+    await press(coachBox);
+    await expect(coachBox).toBeChecked();
+    await expect(managerBox).not.toBeChecked();
+    await press(managerBox);
+    await expect(managerBox).toBeChecked();
+    await expect(coachBox).not.toBeChecked();
+    await press(managerBox);
+    await expect(managerBox).not.toBeChecked();
+    await expect(coachBox).not.toBeChecked();
 
     // ── A manager stint on the club, starting the year he played there: added beside the playing stint ──
     await pickClub();
@@ -144,14 +179,15 @@ test(
 
     // ── The add row's layout with a team held and the box ticked (NEO-678 e4ee6cbd) ──
     // Both projects: the year fields sit side by side, each at least its 6rem floor (two more
-    // `auto` columns once crushed them to ~12px), and the Manager box and "Add stint" share a line
-    // UNDER them, the box left of the button, none overlapping, all inside the viewport. Phone:
-    // the team takes the first line, above the years; sm+: the team sits left of the years.
+    // `auto` columns once crushed them to ~12px), and the Manager and Coach boxes share a line UNDER
+    // them, Manager first (NEO-858). "Add stint" comes after the pair, on their line or, where the
+    // team pill leaves no room for all three, on the line under them. None overlap, all inside the
+    // viewport. Phone: the team takes the first line, above the years; sm+: the team sits left of
+    // the years.
     const heldTeam = page.getByRole("button", { name: `Remove team ${club}` });
-    for (const control of [heldTeam, fromYear, toYear, managerBox, addStint]) await expect(control).toBeVisible();
-    const [team, from, to, box, button] = (
-      await Promise.all([heldTeam, fromYear, toYear, managerBox, addStint].map((l) => l.boundingBox()))
-    ).map((b) => b!);
+    const addRow = [heldTeam, fromYear, toYear, managerBox, coachBox, addStint];
+    for (const control of addRow) await expect(control).toBeVisible();
+    const [team, from, to, box, coach, button] = (await Promise.all(addRow.map((l) => l.boundingBox()))).map((b) => b!);
     const viewportWidth = page.viewportSize()!.width;
     const yearsBottom = Math.max(from.y + from.height, to.y + to.height);
     expect(from.width, "the from year keeps its 6rem floor").toBeGreaterThanOrEqual(95);
@@ -160,12 +196,15 @@ test(
     expect(from.x + from.width, "from year left of to year, not overlapping").toBeLessThanOrEqual(to.x);
     expect(box.y, "the Manager box is under the year fields").toBeGreaterThanOrEqual(yearsBottom);
     expect(button.y, "Add stint is under the year fields").toBeGreaterThanOrEqual(yearsBottom);
-    expect(box.x + box.width, "the Manager box is left of Add stint, not overlapping").toBeLessThanOrEqual(button.x);
-    expect(
-      Math.abs(box.y + box.height / 2 - (button.y + button.height / 2)),
-      "the Manager box and Add stint share a line",
-    ).toBeLessThan(button.height / 2);
-    for (const [what, b] of [["to year", to], ["Add stint", button]] as const) {
+    expect(box.x + box.width, "the Manager box is left of the Coach box, not overlapping").toBeLessThanOrEqual(coach.x);
+    expect(Math.abs(box.y - coach.y), "the Manager and Coach boxes share a line").toBeLessThan(2);
+    const pairMiddle = box.y + box.height / 2;
+    const besidePair =
+      Math.abs(pairMiddle - (button.y + button.height / 2)) < button.height / 2 && coach.x + coach.width <= button.x;
+    const pairBottom = box.y + box.height;
+    const underPair = button.y >= pairBottom && button.y - pairBottom < button.height;
+    expect(besidePair || underPair, "Add stint is after the Coach box on its line, or on the line under the pair").toBe(true);
+    for (const [what, b] of [["to year", to], ["Coach box", coach], ["Add stint", button]] as const) {
       expect(b.x + b.width, `${what} is inside the ${viewportWidth}px viewport`).toBeLessThanOrEqual(viewportWidth);
     }
     if (isMobile) {
@@ -205,8 +244,45 @@ test(
     // Let the refused entry go (its chip off), so only the two rows are saved.
     await page.getByRole("button", { name: `Remove team ${club}` }).click();
     await expect(page.getByRole("button", { name: `Remove team ${club}` })).toHaveCount(0);
+    await expect(refusal).toHaveCount(0);
 
-    // ── Save, then reload: the manager stint is stored, beside the playing stint ──
+    // ── NEO-858: a coach stint on the same club and year, beside the playing and the manager stint ──
+    // The refused entry left Manager ticked: Coach takes its place.
+    await expect(managerBox).toBeChecked();
+    await pickClub();
+    await fromYear.fill("2020");
+    await toYear.fill("2020");
+    await press(coachBox);
+    await expect(coachBox).toBeChecked();
+    await expect(managerBox).not.toBeChecked();
+    await press(addStint);
+    await expect(coachStintRow).toBeVisible();
+    await expect(removeCoachStint).toBeVisible();
+    await expect(career.getByRole("listitem")).toHaveCount(3);
+    for (const row of [playingRow, removePlaying, managerRow, removeManager]) await expect(row).toBeVisible();
+    // The add row cleared, both boxes with it, and nothing was refused.
+    await expect(coachBox).not.toBeChecked();
+    await expect(managerBox).not.toBeChecked();
+    await expect(fromYear).toHaveValue("");
+    await expect(page.getByText(/already has a (\w+ )?stint starting in/)).toHaveCount(0);
+
+    // The same coach stint again: refused in the coach's words, nothing added.
+    await pickClub();
+    await fromYear.fill("2020");
+    await toYear.fill("2021");
+    await press(coachBox);
+    await expect(coachBox).toBeChecked();
+    await press(addStint);
+    await expect(coachRefusal).toHaveText(`${club} already has a coach stint starting in 2020.`);
+    await expect(career.getByRole("listitem")).toHaveCount(3);
+    await expect(coachStintRow).toBeVisible();
+    await expect(career.getByRole("button", { name: `${club} · 2020–2021 · Coach`, exact: true })).toHaveCount(0);
+    await expectAccessible(page, { label: "Player Management, Add stint with Coach ticked and a repeat refused" });
+    // Let the refused entry go, so only the three rows are saved.
+    await page.getByRole("button", { name: `Remove team ${club}` }).click();
+    await expect(page.getByRole("button", { name: `Remove team ${club}` })).toHaveCount(0);
+
+    // ── Save, then reload: the manager and coach stints are stored, beside the playing stint ──
     await save.click();
     await expect(page.getByText(`Saved ${player}.`)).toBeVisible();
     await expect(save).toBeDisabled();
@@ -214,11 +290,14 @@ test(
     await page.reload();
     // A reload is a cold app load that waits on the Clerk session: the launch gate (R4).
     await expect(page.getByRole("heading", { name: player, exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
-    await expect(career.getByRole("listitem")).toHaveCount(2);
+    await expect(career.getByRole("listitem")).toHaveCount(3);
     await expect(playingRow).toBeVisible();
     await expect(managerRow).toBeVisible();
     await expect(removeManager).toBeVisible();
+    await expect(coachStintRow).toBeVisible();
+    await expect(removeCoachStint).toBeVisible();
     await expect(managerBox).not.toBeChecked();
+    await expect(coachBox).not.toBeChecked();
 
     // ── NEO-771: football's own word for the managing stint, "Head coach" ──
     const sportPicker = page.getByRole("combobox", { name: "Sport", exact: true });
@@ -251,6 +330,9 @@ test(
       await expect(headCoachBox).toBeVisible();
       await expect(headCoachBox).not.toBeChecked();
       await expect(managerBox).toHaveCount(0);
+      // NEO-858: "Coach" is a box of its own beside it, the same word in every sport.
+      await expect(coachBox).toBeVisible();
+      await expect(coachBox).not.toBeChecked();
 
       // A head-coach stint, staged (never saved: he is a catalogue player).
       await page.getByRole("button", { name: "Add team" }).click();
@@ -294,6 +376,8 @@ test(
       await expect(headCoachBox).toHaveCount(0);
       await expect(managerRow).toBeVisible();
       await expect(removeManager).toBeVisible();
+      await expect(coachBox).toBeVisible();
+      await expect(coachStintRow).toBeVisible();
 
       // ── NEO-771: a Football player of the spec's own, his head-coach stint SAVED and read back ──
       const fb = recordedNoMatchName(env, "player-management-add-a-manager-stint");
@@ -301,16 +385,22 @@ test(
       const fbTeam = `Hcl${T} ${fbSearch}`;
       const fbRow = career.getByRole("button", { name: `${fbTeam} · 2010–2012 · Head coach`, exact: true });
       const fbRemove = career.getByRole("button", { name: `Remove ${fbTeam} 2010 head coach stint`, exact: true });
+      // NEO-858: his coach stint on the same team, later on.
+      const fbCoachRow = career.getByRole("button", { name: `${fbTeam} · 2014–2015 · Coach`, exact: true });
+      const fbCoachRemove = career.getByRole("button", { name: `Remove ${fbTeam} 2014 coach stint`, exact: true });
+      const pickFbTeam = async () => {
+        await page.getByRole("button", { name: "Add team" }).click();
+        await page.getByRole("textbox", { name: "Search teams" }).fill(fbSearch);
+        await page
+          .getByRole("listbox", { name: "Team typeahead results" })
+          .getByRole("option", { name: new RegExp(`^Add ${escapeRe(fbTeam)}`) })
+          .click();
+        await expect(page.getByRole("button", { name: `Remove team ${fbTeam}` })).toBeVisible();
+      };
       await addPlayerByHand(page, fb, "Football");
       await expect(headCoachBox).toBeVisible();
       await createTeamInCareerEditor(page, { search: fbSearch, location: `Hcl${T}` });
-      await page.getByRole("button", { name: "Add team" }).click();
-      await page.getByRole("textbox", { name: "Search teams" }).fill(fbSearch);
-      await page
-        .getByRole("listbox", { name: "Team typeahead results" })
-        .getByRole("option", { name: new RegExp(`^Add ${escapeRe(fbTeam)}`) })
-        .click();
-      await expect(page.getByRole("button", { name: `Remove team ${fbTeam}` })).toBeVisible();
+      await pickFbTeam();
       await fromYear.fill("2010");
       await toYear.fill("2012");
       if (isMobile) await headCoachBox.tap();
@@ -319,18 +409,30 @@ test(
       if (isMobile) await addStint.tap();
       else await addStint.click();
       await expect(fbRow).toBeVisible();
+      // NEO-858: "Coach" beside "Head coach", each its own row.
+      await pickFbTeam();
+      await fromYear.fill("2014");
+      await toYear.fill("2015");
+      await press(coachBox);
+      await expect(coachBox).toBeChecked();
+      await expect(headCoachBox).not.toBeChecked();
+      await press(addStint);
+      await expect(fbCoachRow).toBeVisible();
+      await expect(career.getByRole("listitem")).toHaveCount(2);
       await save.click();
       await expect(page.getByText(`Saved ${fb}.`)).toBeVisible();
       await expect(save).toBeDisabled();
       await page.reload();
       // A reload is a cold app load that waits on the Clerk session: the launch gate (R4).
       await expect(page.getByRole("heading", { name: fb, exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
-      await expect(career.getByRole("listitem")).toHaveCount(1);
+      await expect(career.getByRole("listitem")).toHaveCount(2);
       await expect(fbRow).toBeVisible();
       await expect(fbRemove).toBeVisible();
+      await expect(fbCoachRow).toBeVisible();
+      await expect(fbCoachRemove).toBeVisible();
       await expect(career.getByRole("button", { name: /· Manager$/ })).toHaveCount(0);
       await expect(headCoachBox).not.toBeChecked();
-      await expectAccessible(page, { label: "Player Management, Football player with a saved Head coach stint" });
+      await expectAccessible(page, { label: "Player Management, Football player with saved Head coach and Coach stints" });
 
       // ── NEO-771: the merge preview names the stint "head coach" ──
       // A twin of the same name, born 1970 ("Create anyway": the first has no birth year, so it forks).
@@ -369,8 +471,10 @@ test(
       const preview = mergeDialog.getByRole("group", { name: "Merge preview" });
       const gone = preview.getByRole("group", { name: `Merged-away player: ${fb}` });
       await expect(gone.getByText(`${fbTeam} · 2010–2012 · head coach`, { exact: true })).toBeVisible();
+      await expect(gone.getByText(`${fbTeam} · 2014–2015 · coach`, { exact: true })).toBeVisible();
       await expect(preview.getByRole("region", { name: "What moves" }).getByRole("listitem")).toHaveText([
         `Stint: ${fbTeam} · 2010–2012 · head coach`,
+        `Stint: ${fbTeam} · 2014–2015 · coach`,
       ]);
       await expect(mergeDialog.getByText(/· manager$/)).toHaveCount(0);
       await expectAccessible(page, { within: mergeDialog, label: "Player Management, merge preview with a head coach stint" });

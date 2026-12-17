@@ -46,6 +46,7 @@ import {
   type PlayerSourceIdMap,
   type PlayerSourceSlot,
 } from "./sourceSlots";
+import type { StintRole } from "../../lib/players/stint-role";
 
 /** One player's outside-source ids, slot → value (`sourceIdsOfPlayer`); a many-value slot lists its values. SERVER-ONLY. */
 export type MergeSourceIds = PlayerSourceIdMap;
@@ -71,7 +72,7 @@ export type MergeStint = {
   teamId: Id<"teams">;
   fromYear?: number;
   toYear?: number;
-  role?: "manager";
+  role?: StintRole;
 };
 
 /** One field both rows hold a value for, and the two values as text. */

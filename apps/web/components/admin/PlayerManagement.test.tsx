@@ -2339,6 +2339,177 @@ describe("PlayerManagement — the detail panel", () => {
     });
   });
 
+  describe("NEO-858: the Coach box", () => {
+    const careerLinks = () =>
+      Array.from(
+        screen.getByRole("list", { name: "Career history" }).querySelectorAll("li button:first-child"),
+      ).map((a) => a.textContent);
+    const managerBox = () => screen.getByRole("checkbox", { name: "Manager" }) as HTMLInputElement;
+    const coachBox = () => screen.getByRole("checkbox", { name: "Coach" }) as HTMLInputElement;
+
+    it("sits right after Manager, unticked, and each box clears the other", () => {
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      const names = screen
+        .getAllByRole("checkbox")
+        .map((b) => b.closest("label")?.textContent)
+        .filter((t) => t === "Manager" || t === "Coach");
+      expect(names).toEqual(["Manager", "Coach"]);
+      expect(coachBox().checked).toBe(false);
+      fireEvent.click(managerBox());
+      fireEvent.click(coachBox());
+      expect(managerBox().checked).toBe(false);
+      expect(coachBox().checked).toBe(true);
+      fireEvent.click(managerBox());
+      expect(managerBox().checked).toBe(true);
+      expect(coachBox().checked).toBe(false);
+      fireEvent.click(managerBox());
+      expect(managerBox().checked).toBe(false);
+      expect(coachBox().checked).toBe(false);
+    });
+
+    it("pairs the boxes in a Stint role group and says which one a tick unticked, and only then", () => {
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      const group = screen.getByRole("group", { name: "Stint role" });
+      expect(within(group).getAllByRole("checkbox")).toHaveLength(2);
+      const said = group.nextElementSibling as HTMLElement;
+      expect(said.getAttribute("role")).toBe("status");
+      expect(said.textContent).toBe("");
+
+      fireEvent.click(managerBox());
+      expect(said.textContent).toBe("");
+      fireEvent.click(coachBox());
+      expect(said.textContent).toBe("Manager unticked.");
+      fireEvent.click(managerBox());
+      expect(said.textContent).toBe("Coach unticked.");
+      fireEvent.click(managerBox());
+      expect(said.textContent).toBe("");
+
+      // Update ends it too: a swap on an edited stint, then Update.
+      fireEvent.click(coachBox());
+      fireEvent.click(managerBox());
+      expect(said.textContent).toBe("Coach unticked.");
+      fireEvent.click(screen.getByRole("button", { name: "Pick Seattle Mariners" }));
+      fireEvent.change(screen.getByLabelText("Stint from year"), { target: { value: "2010" } });
+      fireEvent.click(screen.getByRole("button", { name: "Add stint" }));
+      expect(said.textContent).toBe("");
+    });
+
+    it("adds a coach stint, shows it as Coach, resets both boxes and saves the role", async () => {
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      fireEvent.click(screen.getByRole("button", { name: "Pick Seattle Mariners" }));
+      fireEvent.change(screen.getByLabelText("Stint from year"), { target: { value: "2010" } });
+      fireEvent.click(coachBox());
+      fireEvent.click(screen.getByRole("button", { name: "Add stint" }));
+
+      expect(careerLinks()).toContain("Seattle Mariners · 2010–present · Coach");
+      expect(screen.getByLabelText("Remove Seattle Mariners 2010 coach stint")).toBeTruthy();
+      expect(coachBox().checked).toBe(false);
+      expect(managerBox().checked).toBe(false);
+
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(mockSavePlayerFields).toHaveBeenCalledTimes(1));
+      expect(mockSavePlayerFields.mock.calls[0][0].teamYears).toContainEqual({
+        teamId: "t-mariners",
+        fromYear: 2010,
+        role: "coach",
+      });
+    });
+
+    it("a coach stint on a team-year the player played or managed is not a repeat", () => {
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      for (const box of [managerBox, coachBox]) {
+        fireEvent.click(screen.getByRole("button", { name: "Pick Seattle Mariners" }));
+        fireEvent.change(screen.getByLabelText("Stint from year"), { target: { value: "1989" } });
+        fireEvent.click(box());
+        fireEvent.click(screen.getByRole("button", { name: "Add stint" }));
+      }
+
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(careerLinks()).toEqual([
+        "Seattle Mariners · 1989–1999",
+        "Seattle Mariners · 1989–present · Manager",
+        "Seattle Mariners · 1989–present · Coach",
+        "Seattle Mariners · 2009–present",
+      ]);
+    });
+
+    it("refuses a second coach stint on the same team and start year", () => {
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      for (let i = 0; i < 2; i++) {
+        fireEvent.click(screen.getByRole("button", { name: "Pick Seattle Mariners" }));
+        fireEvent.change(screen.getByLabelText("Stint from year"), { target: { value: "2012" } });
+        fireEvent.click(coachBox());
+        fireEvent.click(screen.getByRole("button", { name: "Add stint" }));
+      }
+
+      expect(screen.getByRole("alert").textContent).toBe(
+        "Seattle Mariners already has a coach stint starting in 2012.",
+      );
+      expect(careerLinks().filter((t) => t?.endsWith("· Coach"))).toHaveLength(1);
+    });
+
+    it("a loaded coach stint opens with Coach ticked, and Update can flip it to Manager", async () => {
+      const withCoach = {
+        ...GRIFFEY,
+        teamYears: [{ teamId: "t-reds", fromYear: 2026, toYear: 2026, role: "coach" }],
+      };
+      management = { players: [withCoach], totalCount: 1, truncated: false };
+      PLAYERS_BY_ID["p-griffey"] = withCoach;
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      expect(careerLinks()).toEqual(["Cincinnati Reds · 2026–2026 · Coach"]);
+      expect(screen.getByLabelText("Remove Cincinnati Reds 2026 coach stint")).toBeTruthy();
+      fireEvent.click(screen.getByTitle("Edit Cincinnati Reds stint"));
+      expect(coachBox().checked).toBe(true);
+      expect(managerBox().checked).toBe(false);
+
+      fireEvent.click(managerBox());
+      expect(coachBox().checked).toBe(false);
+      fireEvent.click(screen.getByRole("button", { name: "Update stint" }));
+      expect(careerLinks()).toEqual(["Cincinnati Reds · 2026–2026 · Manager"]);
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(mockSavePlayerFields).toHaveBeenCalledTimes(1));
+      expect(mockSavePlayerFields.mock.calls[0][0].teamYears).toEqual([
+        { teamId: "t-reds", fromYear: 2026, toYear: 2026, role: "manager" },
+      ]);
+    });
+
+    it("keeps its own word where the sport names the managing stint", () => {
+      const football = {
+        ...GRIFFEY,
+        sportId: "sport-football",
+        teamYears: [
+          { teamId: "t-reds", fromYear: 2026, toYear: 2027, role: "manager" },
+          { teamId: "t-reds", fromYear: 2026, toYear: 2027, role: "coach" },
+        ],
+      };
+      management = { players: [football], totalCount: 1, truncated: false };
+      PLAYERS_BY_ID["p-griffey"] = football;
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      expect(careerLinks()).toEqual([
+        "Cincinnati Reds · 2026–2027 · Head coach",
+        "Cincinnati Reds · 2026–2027 · Coach",
+      ]);
+      expect(screen.getByLabelText("Remove Cincinnati Reds 2026 head coach stint")).toBeTruthy();
+      expect(screen.getByLabelText("Remove Cincinnati Reds 2026 coach stint")).toBeTruthy();
+      expect(screen.getByRole("checkbox", { name: "Head coach" })).toBeTruthy();
+      expect(coachBox()).toBeTruthy();
+    });
+  });
+
   it("sends the whole career history — both existing stints included", async () => {
     render(<PlayerManagement />);
     selectGriffey();

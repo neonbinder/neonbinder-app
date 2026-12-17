@@ -16,7 +16,7 @@
  * the night's transactions, the counts and failures) in its arguments:
  *
  *   seasons -> teams (leagues, then MLB clubs, then MiLB) -> transactions
- *   -> rosters, one sport at a time (each club's players, then its managers)
+ *   -> rosters, one sport at a time (each club's players, then its managers, then its coaches)
  *   -> draft -> people -> (apply only) sweep -> end
  *
  * The night runs that chain TWICE. The PLAN phase counts what the night would
@@ -73,7 +73,8 @@ import {
   DEFAULT_SAFETY_THRESHOLDS,
 } from "./lib/mlbSync/safetyStop";
 import { CARRY_CAPS } from "./lib/mlbSync/carryCaps";
-import { pickManagers } from "./lib/mlbSync/managers";
+import { pickCoaches, pickManagers } from "./lib/mlbSync/managers";
+import type { StintRole } from "../lib/players/stint-role";
 import { MLB_SYNC_SPORT_IDS } from "./lib/mlbSync/sports";
 import {
   rehabIndex,
@@ -732,11 +733,11 @@ async function writeChunks<R>(
 export type RosterTeam = { mlbamId: number; teamId: Id<"teams"> | null };
 
 /**
- * Everything one club's roster and manager reads need, so the nightly and the
+ * Everything one club's roster and staff reads need, so the nightly and the
  * NEO-679 history run call the same per-club code (`playersOfTeam`,
- * `managersOfTeam`). Differences between the two are inputs, never branches:
- * the history run passes no releases, a season-end `readEnd`, and its own
- * season, rehab pairs and load start.
+ * `staffOfTeam`). Differences between the two are inputs, never branches:
+ * the history run passes no releases, a season-end `readEnd`, its own season,
+ * rehab pairs and load start, and the managers only (`staffRoles`).
  */
 export type TeamPassEnv = {
   ctx: ActionCtx;
@@ -753,6 +754,12 @@ export type TeamPassEnv = {
   readStart: string | undefined;
   /** Where that read ends; the nightly's is today. */
   readEnd?: string;
+  /**
+   * NEO-858: which staff of the coach roster are written, managers first
+   * whatever the order given. The nightly passes both; the history run passes
+   * the managers only (coaches are not a backfill).
+   */
+  staffRoles: ReadonlyArray<StintRole>;
   /** Whether the rosters pass has a cursor (a later night: the window is not the season). */
   hasCursor: boolean;
   seenPairs: Set<string>;
@@ -902,17 +909,26 @@ export async function playersOfTeam(
   );
 }
 
+/** The staff roles in the order `staffOfTeam` writes them. */
+const STAFF_ROLE_ORDER: ReadonlyArray<StintRole> = ["manager", "coach"];
+
 /**
- * NEO-678 (L10): the team's managers, from its coach roster. Every other
- * coach is skipped. A manager is a player row with a manager stint for the
- * season: no rehab filter, no release. A failed coach read writes nothing for
- * this team's managers (the player roster above is not touched).
+ * NEO-678 (L10), NEO-858: the team's staff, from its coach roster, read once.
+ * Managers (MNGR, NTRM) are a player row with a manager stint for the season;
+ * every other row is a coach, a player row with a coach stint. One write group
+ * per role in `env.staffRoles`, managers first, each through the same chunking
+ * and the same identify-and-load core: no rehab filter, no release. A person
+ * a manager group has just asked about is left alone by the coach group (his
+ * question is open). A failed coach read writes nothing for this team's staff
+ * (the player roster above is not touched).
  */
-export async function managersOfTeam(
+export async function staffOfTeam(
   env: TeamPassEnv,
   team: RosterTeam,
 ): Promise<void> {
   const { ctx, carry, tally, plan } = env;
+  const roles = STAFF_ROLE_ORDER.filter((r) => env.staffRoles.includes(r));
+  if (roles.length === 0) return;
   const res = await getCoachRoster(team.mlbamId, env.seasonId);
   tally("rosters", { fetched: 1 });
   if (!res.ok) {
@@ -920,33 +936,36 @@ export async function managersOfTeam(
     carry.failures.push({ pass: "rosters", message: res.error });
     return;
   }
-  const managers = pickManagers(res.data);
-  const usable = managers.filter((m) => rosterNameIsUsable(m.fullName));
-  tally("rosters", { held: managers.length - usable.length });
-  const read = await readCareers(ctx, carry, tally, usable);
-  const rows = usable
-    .filter((m) => !read.unreadable.has(m.personId))
-    .map((m) => ({
-      personId: m.personId,
-      fullName: m.fullName,
-      ...(m.birthDate ? { birthDate: m.birthDate } : {}),
-      mlbTeamIds: [...new Set([...(read.careers.get(m.personId) ?? []), team.mlbamId])],
-      rehab: false,
-    }));
-  await env.serial(() =>
-    writeChunks(carry, tally, plan, rows, false, env.seenPairs, (part) =>
-      ctx.runMutation(internal.mlbSyncWrites.applyRoster, {
-        plan,
-        season: env.seasonId,
-        teamId: team.teamId,
-        loadStartedAt: env.loadStartedAt,
-        rows: part,
-        releases: [],
-        role: "manager" as const,
-        ...planCarryArgs(carry, plan),
-      }),
-    ),
-  );
+  for (const role of roles) {
+    const staff = role === "manager" ? pickManagers(res.data) : pickCoaches(res.data);
+    const usable = staff.filter((m) => rosterNameIsUsable(m.fullName));
+    tally("rosters", { held: staff.length - usable.length });
+    const read = await readCareers(ctx, carry, tally, usable);
+    const rows = usable
+      .filter((m) => !read.unreadable.has(m.personId))
+      .map((m) => ({
+        personId: m.personId,
+        fullName: m.fullName,
+        ...(m.birthDate ? { birthDate: m.birthDate } : {}),
+        mlbTeamIds: [...new Set([...(read.careers.get(m.personId) ?? []), team.mlbamId])],
+        rehab: false,
+      }));
+    await env.serial(() =>
+      writeChunks(carry, tally, plan, rows, false, env.seenPairs, (part) =>
+        ctx.runMutation(internal.mlbSyncWrites.applyRoster, {
+          plan,
+          season: env.seasonId,
+          teamId: team.teamId,
+          loadStartedAt: env.loadStartedAt,
+          rows: part,
+          releases: [],
+          role,
+          ...planCarryArgs(carry, plan),
+        }),
+      ),
+    );
+    if (carry.halted) return;
+  }
 }
 
 async function rostersStep(
@@ -1012,6 +1031,7 @@ async function rostersStep(
     rehabPairs,
     releases: txn.releases,
     readStart,
+    staffRoles: ["manager", "coach"],
     hasCursor,
     seenPairs,
     serial,
@@ -1026,7 +1046,7 @@ async function rostersStep(
     }
     if (carry.halted) return;
     try {
-      await managersOfTeam(env, team);
+      await staffOfTeam(env, team);
     } catch (e) {
       carry.failures.push({ pass: "rosters", message: messageOf(e) });
     }

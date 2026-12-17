@@ -212,6 +212,52 @@ describe("addStint — a manager stint (NEO-678)", () => {
   });
 });
 
+describe("addStint — a coach stint (NEO-858)", () => {
+  const addCoach = (t: T, s: World, stint: { teamId?: Id<"teams">; fromYear: number; toYear?: number }) =>
+    t.withIdentity(ADMIN).mutation(api.players.addStint, {
+      playerId: s.merrill,
+      teamId: stint.teamId ?? s.w.padres,
+      fromYear: stint.fromYear,
+      ...(stint.toYear !== undefined ? { toYear: stint.toYear } : {}),
+      role: "coach",
+    });
+
+  test("role coach adds a coach stint, never a playing one", async () => {
+    const t = newT();
+    const s = await setup(t);
+    expect(await addCoach(t, s, { fromYear: 2026, toYear: 2026 })).toEqual({ added: 1, existing: 0, skipped: 0 });
+    expect((await player(t, s.merrill))!.teamYears).toEqual([
+      { teamId: s.w.mets, fromYear: 2020, toYear: 2023 },
+      { teamId: s.w.padres, fromYear: 2026, toYear: 2026, role: "coach" },
+    ]);
+  });
+
+  test("a playing stint, a manager stint and a coach stint on one team-year are three stints", async () => {
+    const t = newT();
+    const s = await setup(t);
+    expect(await add(t, s, { fromYear: 2026, toYear: 2026 })).toEqual({ added: 1, existing: 0, skipped: 0 });
+    expect(await addCoach(t, s, { fromYear: 2026, toYear: 2026 })).toEqual({ added: 1, existing: 0, skipped: 0 });
+    await t.withIdentity(ADMIN).mutation(api.players.addStint, {
+      playerId: s.merrill,
+      teamId: s.w.padres,
+      fromYear: 2026,
+      toYear: 2026,
+      role: "manager",
+    });
+    const stints = (await player(t, s.merrill))!.teamYears!.filter((y) => y.teamId === s.w.padres);
+    expect(stints.map((y) => y.role ?? "player").sort()).toEqual(["coach", "manager", "player"]);
+  });
+
+  test("a repeat coach stint on the same team and start year is existing", async () => {
+    const t = newT();
+    const s = await setup(t);
+    await addCoach(t, s, { fromYear: 2026 });
+    const before = (await player(t, s.merrill))!;
+    expect(await addCoach(t, s, { fromYear: 2026, toYear: 2027 })).toEqual({ added: 0, existing: 1, skipped: 0 });
+    expect((await player(t, s.merrill))!.teamYears).toEqual(before.teamYears);
+  });
+});
+
 describe("addStint — the career gap is read live (NEO-656)", () => {
   const gapsOf = (t: T, s: World, leaf = s.w.base) =>
     t.withIdentity(ADMIN).query(api.careerCoverage.careerGaps, {

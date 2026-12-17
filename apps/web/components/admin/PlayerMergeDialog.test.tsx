@@ -359,6 +359,50 @@ describe("PlayerMergeDialog preview", () => {
     expect(moves.textContent).toContain("Stint: Reds · 1990–1991 · head coach");
   });
 
+  it("reads a coach stint as 'coach' on every sport (NEO-858)", async () => {
+    const coaching = (team: string, fromYear: number) => ({
+      teamId: `t-${team}`,
+      team,
+      fromYear,
+      toYear: fromYear + 1,
+      role: "coach",
+    });
+    const keep = side({
+      name: "Ken Griffey Jr.",
+      sport: "Football",
+      managingStintLabel: "Head coach",
+      stints: [coaching("Bengals", 2001)],
+    });
+    const merge = side({ name: "Ken Griffey", stints: [coaching("Reds", 1990)] });
+    await openToPreview(
+      previewOf({ keep, merge, result: { ...keep, stints: [coaching("Bengals", 2001), coaching("Reds", 1990)] } }),
+    );
+    expect(screen.getByRole("group", { name: "Kept player: Ken Griffey Jr." }).textContent).toContain(
+      "Bengals · 2001–2002 · coach",
+    );
+    expect(screen.getByRole("group", { name: "Merged-away player: Ken Griffey" }).textContent).toContain(
+      "Reds · 1990–1991 · coach",
+    );
+  });
+
+  it("gives a playing stint no role word: the server sends its role as null (NEO-858)", async () => {
+    const playing = (team: string, fromYear: number) => ({
+      teamId: `t-${team}`,
+      team,
+      fromYear,
+      toYear: fromYear + 1,
+      role: null,
+    });
+    const keep = side({ name: "Ken Griffey Jr.", stints: [playing("Mariners", 1989)] });
+    const merge = side({ name: "Ken Griffey", stints: [playing("Reds", 1990)] });
+    await openToPreview(
+      previewOf({ keep, merge, result: { ...keep, stints: [playing("Mariners", 1989), playing("Reds", 1990)] } }),
+    );
+    expect(screen.getByText("Mariners · 1989–1990", { exact: true })).toBeTruthy();
+    expect(screen.getByText("Reds · 1990–1991", { exact: true })).toBeTruthy();
+    expect(screen.getByText("Stint: Reds · 1990–1991", { exact: true })).toBeTruthy();
+  });
+
   it("says nothing moves when the merged-away player holds nothing", async () => {
     await openToPreview(previewOf({ merge: side({ name: "Ken Griffey", cardCount: 0 }) }));
     expect(screen.getByText("No cards or details to move.")).toBeTruthy();

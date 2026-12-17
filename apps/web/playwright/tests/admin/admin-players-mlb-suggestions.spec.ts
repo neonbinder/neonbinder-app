@@ -33,7 +33,15 @@
 //     {club} ({years}), and MLB lists them as the {season} manager."): "Remove
 //     playing stint" takes away only the playing stint overlapping the season
 //     (the manager stint, an earlier stint on the club and another club's stint
-//     stay); "Keep both" changes nothing.
+//     stay); "Keep both" changes nothing;
+//   - (NEO-858) a club's coach ("MLB lists {name} (born {date}) as a {season}
+//     coach of the {club}. Who is this?"): Link on "this player" adds a
+//     one-season COACH stint, its own row ("{club} · S–S · Coach", "Remove
+//     {club} S coach stint"), even where a playing stint on the club ended the
+//     season before (that stint is not made longer);
+//   - (NEO-858) a coach stint beside a playing stint on the same club and season
+//     ("Playing and coaching"; "… and MLB lists them as a {season} coach."):
+//     "Remove playing stint" leaves the coach stint.
 // A settled player leaves the review list, and review mode is in the URL
 // (`?review=1`). The admin's Dashboard carries the same count as an "MLB players"
 // tile ("N to review", in the "Admin to-do" section) that opens this screen in
@@ -55,8 +63,8 @@
 // (`createTeamInCareerEditor`, no stint); the manager's club the same way, with
 // his playing stint and the draft pick's earlier stint added by hand
 // (`addCareerStint` + Save), as are the playing stints the two
-// playing-and-managing questions are about (the seed adds the manager stint,
-// as the nightly would). The suggestions themselves have no UI
+// playing-and-managing questions and the playing-and-coaching one are about
+// (the seed adds the manager or coach stint, as the nightly would). The suggestions themselves have no UI
 // writer (the nightly sync needs MLB's API), so `seedMlbSuggestion` plants them
 // through the NEO-677 testing hop, by each player's exact name, and the NEO-676
 // fields they disagree with (a stored birth date, an MLB id) have no UI writer
@@ -137,7 +145,7 @@ async function sitsUnder(above: Locator, below: Locator): Promise<boolean> {
 }
 
 test(
-  "Player Management — MLB's suggestions are reviewed from Needs review: a name is taken or kept as an alias, an MLB person is linked once the operator picks who he is or dismissed, a manager is linked with a manager stint and a draft pick with none, a playing stint beside a manager stint is removed or both kept, and a birth date is approved or dismissed",
+  "Player Management — MLB's suggestions are reviewed from Needs review: a name is taken or kept as an alias, an MLB person is linked once the operator picks who he is or dismissed, a manager is linked with a manager stint and a draft pick with none, a playing stint beside a manager stint is removed or both kept, a coach is asked about and given a coach stint the same way, and a birth date is approved or dismissed",
   { tag: ["@admin"] },
   async ({ page, signIn, env, isMobile }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -186,6 +194,11 @@ test(
     // keeps both.
     const overlapped = `Ola Ovr${T}`;
     const keptBoth = `Kip Ovr${T}`;
+    // NEO-858: a club's coach whose playing stint there ended last season, and a player with a
+    // coach stint beside his playing stint on the club this season.
+    const coached = `Cy Coc${T}`;
+    const coachedMlb = `Cyrus Coc${T}`;
+    const coachOverlapped = `Cal Cov${T}`;
 
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
@@ -255,6 +268,15 @@ test(
     await addCareerStint(page, { search: `Clb${T}`, full: club, from: String(season), to: String(season) });
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText(`Saved ${keptBoth}.`)).toBeVisible();
+    // NEO-858: the coach's playing stint ends the season before; the other one's covers it.
+    await addPlayerByHand(page, coached, sport);
+    await addCareerStint(page, { search: `Clb${T}`, full: club, from: String(season - 3), to: String(season - 1) });
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText(`Saved ${coached}.`)).toBeVisible();
+    await addPlayerByHand(page, coachOverlapped, sport);
+    await addCareerStint(page, { search: `Clb${T}`, full: club, from: String(season - 1), to: String(season) });
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText(`Saved ${coachOverlapped}.`)).toBeVisible();
     const holderId = mlbamIdFor(`${T}Out`);
     const twiceId = mlbamIdFor(`${T}Twc`);
     await seedMlbFields(page, { player: { name: born, birthDate: "1994-05-04", birthYear: 1993 } });
@@ -341,6 +363,24 @@ test(
     // NEO-678: what the nightly leaves when it writes a manager stint beside a playing one.
     await seedMlbSuggestion(page, { kind: "managerPlayingOverlap", targetName: overlapped, season, rosterTeamName: club });
     await seedMlbSuggestion(page, { kind: "managerPlayingOverlap", targetName: keptBoth, season, rosterTeamName: club });
+    // NEO-858: the club's coach, and what the nightly leaves when it writes a coach stint beside a playing one.
+    await seedMlbSuggestion(page, {
+      kind: "playerIdentity",
+      targetName: coached,
+      season,
+      mlbName: coachedMlb,
+      mlbamId: syntheticMlbamId(`${T}Coc`),
+      mlbBirthDate: "1985-09-12",
+      rosterTeamName: club,
+      source: "coach",
+    });
+    await seedMlbSuggestion(page, {
+      kind: "managerPlayingOverlap",
+      targetName: coachOverlapped,
+      season,
+      rosterTeamName: club,
+      source: "coach",
+    });
 
     // ── The Dashboard's tile: the count, and the way into review mode ──
     // A full load of the dashboard is a cold app load that waits on the Clerk session: the launch gate (R4).
@@ -801,6 +841,81 @@ test(
     await expect(seasonPlaying).toBeVisible();
     await expect(seasonManager).toBeVisible();
     await expect(reviewRow(page, keptBoth)).toHaveCount(0);
+
+    // ── NEO-858: a club's coach, linked to this player, gets a coach stint of its own ──
+    const coachRow = career.getByRole("button", { name: `${club} · ${season}–${season} · Coach`, exact: true });
+    const removeCoach = career.getByRole("button", { name: `Remove ${club} ${season} coach stint`, exact: true });
+    const playedBefore = career.getByRole("button", { name: `${club} · ${season - 3}–${season - 1}`, exact: true });
+    await expect(reviewRow(page, coached)).toHaveAccessibleDescription(/Which player/);
+    await reviewRow(page, coached).click();
+    await expect(page.getByRole("heading", { name: coached, exact: true })).toBeVisible();
+    // Before the link: his playing stint alone, ending the season before.
+    await expect(career.getByRole("listitem")).toHaveCount(1);
+    await expect(playedBefore).toBeVisible();
+    const coaching = page.getByRole("group", { name: `MLB suggestion: which player for ${coachedMlb}` });
+    await expect(
+      coaching.getByText(
+        `MLB lists ${coachedMlb} (born September 12, 1985) as a ${season} coach of the ${club}. Who is this?`,
+        { exact: true },
+      ),
+    ).toBeVisible();
+    // MLB's side (aria-hidden, by text alone): the club is the one he coaches.
+    await expect(coaching.getByText("Coach", { exact: true })).toBeVisible();
+    const coachingChoices = coaching.getByRole("radiogroup", { name: `Who is ${coachedMlb}` });
+    const coachHimself = coachingChoices.getByRole("radio", { name: `${coached} (this player)`, exact: true });
+    await expect(coachHimself).not.toBeChecked();
+    const linkCoach = coaching.getByRole("button", { name: `Link ${coachedMlb}` });
+    await expect(linkCoach).toBeDisabled();
+    await expectAccessible(page, { within: coaching, label: "Player Management, MLB coach question" });
+    await coachingChoices.getByText(`${coached} (this player)`, { exact: true }).click();
+    await expect(coachHimself).toBeChecked();
+    await expect(linkCoach).toBeEnabled();
+    await linkCoach.click();
+    await expect(page.getByText(`Linked ${coachedMlb}.`, { exact: true })).toBeFocused();
+    await expect(page.getByRole("heading", { name: coached, exact: true })).toBeVisible();
+    await expect(coaching).toHaveCount(0);
+    // The coach stint is its own row: the playing stint that ended last season did not grow into it.
+    await expect(coachRow).toBeVisible();
+    await expect(removeCoach).toBeVisible();
+    await expect(playedBefore).toBeVisible();
+    await expect(career.getByRole("listitem")).toHaveCount(2);
+    await expect(reviewRow(page, coached)).toHaveCount(0);
+
+    // ── NEO-858: playing and coaching the club in one season; "Remove playing stint" leaves the coach stint ──
+    await expect(reviewRow(page, coachOverlapped)).toHaveAccessibleDescription(/Playing and coaching/);
+    await reviewRow(page, coachOverlapped).click();
+    await expect(page.getByRole("heading", { name: coachOverlapped, exact: true })).toBeVisible();
+    // Before: the playing stint and the coach stint the night wrote.
+    await expect(career.getByRole("listitem")).toHaveCount(2);
+    await expect(overlapping).toBeVisible();
+    await expect(coachRow).toBeVisible();
+    const coachQuestion = page.getByRole("group", {
+      name: `MLB suggestion: playing and coaching with the ${club}`,
+      exact: true,
+    });
+    await expect(
+      coachQuestion.getByText(
+        `${coachOverlapped} has a playing stint with the ${club} (${season - 1}–${season}), and MLB lists them as a ${season} coach.`,
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      coachQuestion.getByRole("button", { name: `Keep both stints with the ${club}`, exact: true }),
+    ).toHaveText("Keep both");
+    const removePlayedStint = coachQuestion.getByRole("button", {
+      name: `Remove playing stint with the ${club}`,
+      exact: true,
+    });
+    await expect(removePlayedStint).toHaveText("Remove playing stint");
+    await expectAccessible(page, { within: coachQuestion, label: "Player Management, MLB playing-and-coaching question" });
+    await removePlayedStint.click();
+    await expect(page.getByText(`Removed the playing stint with the ${club}.`, { exact: true })).toBeFocused();
+    await expect(coachQuestion).toHaveCount(0);
+    await expect(overlapping).toHaveCount(0);
+    await expect(career.getByRole("listitem")).toHaveCount(1);
+    await expect(coachRow).toBeVisible();
+    await expect(removeCoach).toBeVisible();
+    await expect(reviewRow(page, coachOverlapped)).toHaveCount(0);
 
     // Back leaves Player Management for the Dashboard (selection replaces the URL).
     await page.goBack();
