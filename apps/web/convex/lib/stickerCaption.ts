@@ -23,14 +23,21 @@
  * "#" goes on its own when that brings the caption to 15 or less, and at the
  * 2-piece floor a caption still over 15 loses its "#".
  *
- * The last option (Jason, 2026-12-16: "if those drops all fail the last option
- * was # Name"): when the drops leave a caption over 20, the card number and
- * last name are used instead, if they come to 20 or less.
- *
- * The last option after that (Jason, 2026-12-16: `yes "#CS-AJ-BB Dual AU" works
- * for captions`): an autographed card with exactly two players of its own and a
- * card number is "#<number> Dual AU", the "#" dropped when that is over 20 (and
- * only then; it is not tried at 15). The names are left out, so it is blue.
+ * The fallbacks (Jason, 2026-12-16: "if those drops all fail the last option
+ * was # Name"): when the drops leave a caption over 20, these are tried in
+ * order and the first that comes to 20 or less stands, always blue:
+ *  1. the card number and last name;
+ *  2. the same with the spaces inside each last name closed up
+ *     ("MontesDeOca"); a card name is never closed up, so that card skips it;
+ *  3. an autographed card with exactly two players of its own, "#<number> Dual
+ *     AU" (Jason: `yes "#CS-AJ-BB Dual AU" works for captions`);
+ *  4. every variant level in full, then the number ("Insert Parallel #N");
+ *  5. the last variant level in full, then the number;
+ *  6. step 4 without the droppable words (`STICKER_CAPTION_DROPPABLE_WORDS`);
+ *  7. step 5 without the droppable words;
+ *  8. the card number alone.
+ * From step 2 on the "#" goes only to reach 20. A card with no number has none
+ * of these. The names or levels left out make the caption blue.
  *
  * Pure and browser-safe: no Convex imports.
  */
@@ -40,6 +47,7 @@ import {
   effectiveLevels,
   isAutographed,
   singularPlurals,
+  titleSubjectParts,
   titleSurnames,
   unnumberedPrintRunText,
   type ListingCardInputs,
@@ -52,6 +60,15 @@ export const STICKER_CAPTION_MAX = 20;
 export const STICKER_CAPTION_FIT = 15;
 /** The fewest pieces a caption keeps. */
 export const STICKER_CAPTION_MIN_PIECES = 2;
+
+/**
+ * Words a caption may leave out of a variant level when the full level will not
+ * fit (NEO-863; Jason: "a list of droppable words, Dual would be on that list ...
+ * We can add to that list over time"). Whole words, any case, matched after
+ * `captionSingular` ("Refractors" is "Refractor"). Level pieces only, never the
+ * set or a name. One input, so an admin table can replace it later (NEO-856).
+ */
+export const STICKER_CAPTION_DROPPABLE_WORDS: readonly string[] = ["Dual", "Refractor"];
 
 /** `clean` up to 15 characters, `check` (blue) 16 to 20, `fix` (pink) over 20. */
 export type StickerCaptionLevel = "clean" | "check" | "fix";
@@ -160,12 +177,11 @@ export type StickerCaptionResult = { caption: string; level: StickerCaptionLevel
 
 /**
  * The caption a card prints under its code, and its level. Pieces drop until it
- * fits 15 or 2 are left. Those 2 stand at 16 to 20 (blue). Over 20, the card
- * number and last name are the last option, then, for an autographed card with
- * exactly two players and a number, "#<number> Dual AU" (without the "#" only
- * to reach 20). Both are always graded blue (`check`) so the operator is told
- * the rest was left out; a card none of them fits keeps the dropped caption,
- * pink. Empty only when the card has no piece at all. The level is derived
+ * fits 15 or 2 are left. Those 2 stand at 16 to 20 (blue). Over 20, the
+ * fallbacks listed in the file header are tried in order (`fallbackCaption`) and
+ * the first that fits 20 stands, always graded blue (`check`) so the operator is
+ * told the rest was left out; a card none of them fits keeps the dropped
+ * caption, pink. Empty only when the card has no piece at all. The level is derived
  * here every time; no flag is stored.
  */
 export function stickerCaptionResult(inputs: ListingCardInputs): StickerCaptionResult {
@@ -183,20 +199,62 @@ export function stickerCaptionResult(inputs: ListingCardInputs): StickerCaptionR
   // At the floor, a caption still over 15 loses its "#", silently.
   const floor = render(kept, false);
   if (floor.length > STICKER_CAPTION_MAX) {
-    const numberAndName = all.filter(({ kind }) => kind === "number" || kind === "name");
-    const caption =
-      numberAndName.length === 2
-        ? (fitted(numberAndName, STICKER_CAPTION_FIT) ?? fitted(numberAndName, STICKER_CAPTION_MAX))
-        : undefined;
-    if (caption !== undefined) return { caption, level: "check" };
-    // Two signers: the card's own players, not cameos and not `titleSurnames` (one subject when the card has its own name).
-    const number = inputs.cardNumber?.trim();
-    if (number && isAutographed(inputs) && inputs.playerNames?.length === 2) {
-      const dual = [`#${number} Dual AU`, `${number} Dual AU`].find((text) => text.length <= STICKER_CAPTION_MAX);
-      if (dual !== undefined) return { caption: dual, level: "check" };
-    }
+    const fallback = fallbackCaption(inputs, all);
+    if (fallback !== undefined) return { caption: fallback, level: "check" };
   }
   return { caption: floor, level: captionLevel(floor) };
+}
+
+/** The pieces within 20: with the "#" if that fits, else without it. */
+function within20(pieces: readonly Piece[]): string | undefined {
+  return fitted(pieces, STICKER_CAPTION_MAX);
+}
+
+/** A level piece without its droppable words; undefined when nothing is left. */
+function withoutDroppable(piece: Piece): Piece | undefined {
+  const words = STICKER_CAPTION_DROPPABLE_WORDS.map((word) => word.toLowerCase());
+  const text = piece.text
+    .split(/\s+/)
+    .filter((word) => !words.includes(word.toLowerCase()))
+    .join(" ");
+  return text ? { ...piece, text } : undefined;
+}
+
+/**
+ * The first fallback that comes to 20 or less, in the order the file header lists
+ * them, or undefined when none does (or the card has no number).
+ */
+function fallbackCaption(inputs: ListingCardInputs, all: readonly Piece[]): string | undefined {
+  const number = all.find(({ kind }) => kind === "number");
+  if (!number) return undefined;
+  const name = all.find(({ kind }) => kind === "name");
+  const levels = all.filter(({ kind }) => kind === "level");
+  const lastLevel = levels.slice(-1);
+  // Only the level pieces lose droppable words; a level with nothing left is left out.
+  const trimmed = (pieces: readonly Piece[]) =>
+    pieces.map(withoutDroppable).filter((piece): piece is Piece => piece !== undefined);
+  const withNumber = (pieces: readonly Piece[]) => (pieces.length ? within20([...pieces, number]) : undefined);
+  // A person's last name closes up; a card-name subject (`titleSurnames` returns it whole) never does.
+  const closedName =
+    name && !titleSubjectParts(inputs).subject
+      ? { ...name, text: titleSurnames(inputs).filter(Boolean).map((surname) => surname.replace(/\s+/g, "")).join(" & ") }
+      : undefined;
+  // Two signers: the card's own players, not cameos and not `titleSurnames` (one subject when the card has its own name).
+  const dual =
+    isAutographed(inputs) && inputs.playerNames?.length === 2
+      ? [`#${number.text} Dual AU`, `${number.text} Dual AU`].find((text) => text.length <= STICKER_CAPTION_MAX)
+      : undefined;
+  const candidates: (string | undefined)[] = [
+    name && (fitted([number, name], STICKER_CAPTION_FIT) ?? within20([number, name])),
+    closedName && within20([number, closedName]),
+    dual,
+    withNumber(levels),
+    withNumber(lastLevel),
+    withNumber(trimmed(levels)),
+    withNumber(trimmed(lastLevel)),
+    within20([number]),
+  ];
+  return candidates.find((text) => text !== undefined);
 }
 
 /** The caption alone, for callers that grade it by length. */
@@ -206,8 +264,8 @@ export function stickerCaptionFor(inputs: ListingCardInputs): string {
 
 /**
  * The level a STORED caption shows: the generator's own grade when the stored
- * text is what the generator makes for the card today (so a number-and-name
- * or "Dual AU" caption stays blue), otherwise its length (a hand edit).
+ * text is what the generator makes for the card today (so a fallback caption
+ * (number and name, "Dual AU", a level and number) stays blue), otherwise its length (a hand edit).
  */
 export function gradedCaptionLevel(stored: string, generated: StickerCaptionResult): StickerCaptionLevel {
   return stored === generated.caption ? generated.level : captionLevel(stored);
