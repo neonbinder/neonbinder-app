@@ -22,3 +22,11 @@ metadata:
   stepped past. Signature: the card on screen is linked, nothing pink, Save & next green, wrong card
   for 7 s. The trace's `screencast/*.jpeg` frames showed it; the end screenshot cannot. Prove it by a
   temporary copy of the spec with a name whose unlinked caption fits 20.
+- **Two cards of one name on two players, when one pick carries:** pick on #1, finish the walk (the
+  later card takes the pick), `page.goBack()` to #1, Edit, pick the other player. A linked card is
+  never moved by another card's answer. The drawer's picker cannot do it: two same-sport namesakes
+  read the same there. Prove it on each player's `Cards for <name>` list.
+- **A carried LAST card breaks `saveAndNext`:** the address passes through the carried card before
+  `tidy=done`, so the helper waits for a card that never shows. Press the footer button directly,
+  then `expectTidyEndScreen`.
+- Leaving the Set Builder for Players drops a pasted checklist's chip: no "Remove" on return.
