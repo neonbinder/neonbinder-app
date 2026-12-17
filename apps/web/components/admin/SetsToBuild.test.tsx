@@ -67,7 +67,7 @@ describe("the Sets to Build page", () => {
     expect(screen.getByText("Football")).toBeTruthy();
 
     const setUp = await screen.findByRole("link", { name: "Set up 2026 Topps Chrome" });
-    expect(setUp.getAttribute("href")).toBe("/admin/set-builder/set-up?set=s1");
+    expect(setUp.getAttribute("href")).toBe("/admin/set-builder/set-up?set=s1&from=sets-to-build");
     expect(setUp.textContent).toBe("Set up");
 
     const sync = await screen.findByRole("link", { name: "Sync 2026 Prizm Draft Picks" });
@@ -132,7 +132,7 @@ describe("the Sets to Build page", () => {
     expect(screen.getByRole("status").textContent).toBe("Showing 1 set");
     await act(async () => resolveDoor("setUp"));
     const link = await screen.findByRole("link", { name: "Set up 2026 Topps Chrome" });
-    expect(link.getAttribute("href")).toBe("/admin/set-builder/set-up?set=s1");
+    expect(link.getAttribute("href")).toBe("/admin/set-builder/set-up?set=s1&from=sets-to-build");
   });
 
   it("falls back to the Sync link for a row whose door read fails, and warns to the console", async () => {
@@ -283,6 +283,13 @@ describe("the Sport filter (NEO-791)", () => {
     expect(screen.queryByText("2026 Prizm Draft Picks")).toBeNull();
     expect(listReads().map(([, args]) => args)).toEqual([{ sportId: "sp-bb" }]);
     expect(where()).toBe("/admin/sets-to-build?sport=sp-bb");
+  });
+
+  it("carries the chosen sport into the Set up link, and only the Set up link (NEO-872)", async () => {
+    answerBySport({ "sp-bb": BASEBALL }, list({ sports: SPORTS }));
+    drawAt("/admin/sets-to-build?sport=sp-bb");
+    const setUp = await screen.findByRole("link", { name: "Set up 2026 Topps Chrome" });
+    expect(setUp.getAttribute("href")).toBe("/admin/set-builder/set-up?set=s1&from=sets-to-build&sport=sp-bb");
   });
 
   it("choosing a sport writes ?sport=, re-reads for it, and keeps the select and the previous rows meanwhile", async () => {

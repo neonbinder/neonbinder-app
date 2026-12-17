@@ -402,6 +402,27 @@ describe("Build step", () => {
     expect(screen.getByLabelText("where").textContent).toBe(BUILDER_PATH);
   });
 
+  it("Done returns to Sets to Build when the wizard was opened from it, with the same sport (NEO-872)", () => {
+    hoisted.jobs = [ROOKIES];
+    renderStep("/admin/set-builder/set-up?set=set1&step=build&from=sets-to-build&sport=sp1");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.getByLabelText("where").textContent).toBe("/admin/sets-to-build?sport=sp1");
+  });
+
+  it("Done returns to Sets to Build with no sport when none was selected (NEO-872)", () => {
+    hoisted.jobs = [ROOKIES];
+    renderStep("/admin/set-builder/set-up?set=set1&step=build&from=sets-to-build");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.getByLabelText("where").textContent).toBe("/admin/sets-to-build");
+  });
+
+  it("Done never follows a path named in the URL (NEO-872)", () => {
+    hoisted.jobs = [ROOKIES];
+    renderStep("/admin/set-builder/set-up?set=set1&step=build&from=%2Fadmin%2Fusers");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.getByLabelText("where").textContent).toBe(BUILDER_PATH);
+  });
+
   describe("a finished run on a set that still has cards to link (NEO-779)", () => {
     it("with the fetch cache purged, offers Link remaining cards, not Done, and sends the admin back through Fetch", async () => {
       hoisted.jobs = [ROOKIES, { ...ROOKIES, jobId: "job-skipped" as Id<"setUpJobs">, status: "skipped" }];

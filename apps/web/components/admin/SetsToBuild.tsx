@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import NeonButton from "@/components/modules/NeonButton";
+import { FROM_PARAM, FROM_SETS_TO_BUILD, SPORT_PARAM } from "@/components/SetUp/steps";
 import { useIsAdmin } from "@/src/hooks/useIsAdmin";
 import { useSetsToBuild } from "@/src/hooks/useSetsToBuild";
 
@@ -11,11 +12,14 @@ const HEADING_ID = "admin-sets-to-build-heading";
 
 export type SetsToBuildDoor = "setUp" | "sync";
 
-/** Where a row's one link goes: the Set Up wizard for a set it accepts, otherwise the Set Builder on that set. */
-export function setsToBuildHref(setId: string, door: SetsToBuildDoor): string {
-  return door === "sync"
-    ? `/admin/set-builder?set=${encodeURIComponent(setId)}`
-    : `/admin/set-builder/set-up?set=${encodeURIComponent(setId)}`;
+/**
+ * Where a row's one link goes: the Set Up wizard for a set it accepts, otherwise the Set Builder on that set.
+ * The wizard link carries where it came from (NEO-872), and the Sport filter when one is set, so Done returns here.
+ */
+export function setsToBuildHref(setId: string, door: SetsToBuildDoor, sportId?: string): string {
+  if (door === "sync") return `/admin/set-builder?set=${encodeURIComponent(setId)}`;
+  const base = `/admin/set-builder/set-up?set=${encodeURIComponent(setId)}&${FROM_PARAM}=${FROM_SETS_TO_BUILD}`;
+  return sportId ? `${base}&${SPORT_PARAM}=${encodeURIComponent(sportId)}` : base;
 }
 
 /**
@@ -30,7 +34,7 @@ export function setsToBuildHref(setId: string, door: SetsToBuildDoor): string {
  * line when the list is empty or the read failed, otherwise the rows.
  * The link's name leads with its visible word and never says "Set Builder".
  */
-function SetRow({ set }: { set: { setId: Id<"selectorOptions">; label: string; sportLabel: string } }) {
+function SetRow({ set, sportId }: { set: { setId: Id<"selectorOptions">; label: string; sportLabel: string }; sportId?: string }) {
   const convex = useConvex();
   const [door, setDoor] = useState<SetsToBuildDoor | undefined>(undefined);
   useEffect(() => {
@@ -66,7 +70,7 @@ function SetRow({ set }: { set: { setId: Id<"selectorOptions">; label: string; s
       ) : (
         <NeonButton asChild variant={door === "sync" ? "secondary" : "primary"} outline size="2">
           <Link
-            to={setsToBuildHref(set.setId, door)}
+            to={setsToBuildHref(set.setId, door, sportId)}
             aria-label={`${door === "sync" ? "Sync" : "Set up"} ${set.label}`}
             aria-describedby={`${HEADING_ID}-sport-${set.setId}`}
           >
@@ -85,7 +89,6 @@ function SetRow({ set }: { set: { setId: Id<"selectorOptions">; label: string; s
  * choices. An id the sports list does not carry (a stale link) is dropped from
  * the URL once the list is known, and the page reads unfiltered.
  */
-const SPORT_PARAM = "sport";
 
 export default function SetsToBuild() {
   const { isAdmin } = useIsAdmin();
@@ -173,7 +176,7 @@ export default function SetsToBuild() {
           className={`divide-y divide-rule-strong rounded-lg border border-rule-strong bg-raised-deep/40 ${pending ? "opacity-60" : ""}`}
         >
           {shown.sets.map((set) => (
-            <SetRow key={set.setId} set={set} />
+            <SetRow key={set.setId} set={set} sportId={known ? sportParam : undefined} />
           ))}
         </ul>
       )}

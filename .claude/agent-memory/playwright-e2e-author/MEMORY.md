@@ -331,3 +331,4 @@
 - [Lazy inline view: URL first](patterns_lazy_inline_view_negatives_read_url_first.md) — after Back, assert URL + expanded:false before heading counts; lazy chunk makes them vacuous
 - [getByLabel vs a prefilled textarea](patterns_getbylabel_exact_fails_on_a_prefilled_textarea.md) — label wraps the box: exact match fails after a reload; use getByRole textbox; NEO-852 recipe
 - [Same-name pick carries](patterns_same_name_pick_carries_fixture.md) — NEO-862: three namesakes, token in the first name (blue caption), link both to stop a carry
+- [Sets to Build round trip](patterns_sets_to_build_round_trip_needs_a_real_bsc_set.md) — real BSC set only (Tennis Panini Instant); unknown players hold wizard Done; exit half via goto+from on a hand-made set
