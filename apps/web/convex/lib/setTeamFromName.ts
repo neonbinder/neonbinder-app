@@ -39,7 +39,8 @@
  * `db.get` per team the alias leg resolves, plus one `db.get` for the team's
  * league when a team is filled. A brand's scope (sport, year: a few `get`s) is
  * read once per transaction and shared by every set minted under it. `ops` reports that
- * count (an upper bound: 2 + the candidates found) so a caller that has a
+ * count (an upper bound, barring stale alias rows that resolve to no team: 2 +
+ * the candidates found) so a caller that has a
  * budget charges it instead of pretending the lookup is free. A name that
  * leaves nothing behind (or a brand with no usable year) reads nothing.
  */
@@ -47,7 +48,7 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { findDefaultLeagueId, bornSetLeagueIds } from "../leagues";
-import { stripMatchedBrandPrefix } from "../selectorSyncMatch";
+import { matchesBrandPrefix, stripMatchedBrandPrefix } from "../selectorSyncMatch";
 import { findSetYearForSelectorOption } from "./selectorAncestry";
 import { sportOfSelectorOption } from "./selectorLeagues";
 import { inheritedTeamDefault } from "./selectorTeams";
@@ -65,14 +66,17 @@ export type BrandScope = {
 };
 
 /**
- * The brand a name is read against. A row flagged `isBrandUnknown` is the
- * marketplace's all-brands option carried as a row, not a brand: it has none
- * to strip. Otherwise the row's `setNamePrefix`, falling back to its value.
+ * The brand a name is read against: the row's `setNamePrefix`, and nothing
+ * else. An absent or blank prefix means no brand to strip (schema.ts
+ * `setNamePrefix`: absent buckets nothing and nothing falls back to `value`;
+ * `selectorSyncMatch.matchesBrandPrefix` matches nothing for an empty one). A
+ * row flagged `isBrandUnknown` is the marketplace's all-brands option carried
+ * as a row, not a brand: it has none either.
  */
 export function brandPrefixOf(brand: Doc<"selectorOptions">): string | undefined {
   if (brand.metadata?.isBrandUnknown) return undefined;
-  const prefix = brand.metadata?.setNamePrefix?.trim() || brand.value.trim();
-  return prefix.length > 0 ? prefix : undefined;
+  const prefix = brand.metadata?.setNamePrefix?.trim();
+  return prefix ? prefix : undefined;
 }
 
 /**
@@ -80,8 +84,11 @@ export function brandPrefixOf(brand: Doc<"selectorOptions">): string | undefined
  *
  * The year comes off only as the LEADING whole token and only when it is the
  * set's own year (`yearTokens`); the brand comes off as `stripMatchedBrandPrefix`
- * does everywhere else (whole word, case-insensitive, never to nothing). A
- * name stored without a year or a brand is returned as it is.
+ * does everywhere else (whole word, case-insensitive). A name stored
+ * without a year or a brand is returned as it is. A name that is only its
+ * brand (with or without the year), or only the year, has nothing left: "".
+ * (`stripMatchedBrandPrefix` itself never strips to nothing and hands the brand
+ * back, which could match a team of that name by alias, so it is caught here.)
  */
 export function teamTextOfSetName(
   name: string,
@@ -93,7 +100,14 @@ export function teamTextOfSetName(
   if (lead && yearTokens.some((token) => token.toLowerCase() === lead[1].toLowerCase())) {
     rest = lead[2].trim();
   }
-  if (prefix) rest = stripMatchedBrandPrefix(rest, prefix);
+  if (rest.length === 0) return "";
+  if (yearTokens.some((token) => token.toLowerCase() === rest.toLowerCase())) return "";
+  if (prefix && matchesBrandPrefix(rest, prefix)) {
+    const stripped = stripMatchedBrandPrefix(rest, prefix);
+    // Unchanged means the prefix was the whole name (or only separators followed it).
+    if (stripped === rest) return "";
+    rest = stripped;
+  }
   return rest.trim();
 }
 
@@ -231,15 +245,20 @@ export async function bornSetTeamAndLeague(
 
 /**
  * Does `stored` count as the sport's DEFAULT league list, which a team's
- * league may replace? Only when it is empty or exactly the sport's default
- * (`findDefaultLeagueId`); anything else is a hand pick and stays.
+ * league may replace? Only when it is exactly the sport's default
+ * (`findDefaultLeagueId`), or empty in a sport that has no default league;
+ * anything else is a hand pick and stays.
  */
 export async function leaguesAreDefault(
   ctx: QueryCtx,
   sportId: Id<"selectorOptions">,
   stored: ReadonlyArray<Id<"leagues">> | undefined,
 ): Promise<boolean> {
-  if (!stored || stored.length === 0) return true;
+  if (!stored || stored.length === 0) {
+    // An empty list is the default only when the sport has none to hold; where
+    // it has one, empty is how the set stands and it is left alone.
+    return (await findDefaultLeagueId(ctx, sportId)) === undefined;
+  }
   if (stored.length !== 1) return false;
   return (await findDefaultLeagueId(ctx, sportId)) === stored[0];
 }

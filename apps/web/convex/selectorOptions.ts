@@ -3425,12 +3425,13 @@ export const SELECTOR_STORE_WRITE_BUDGET = 800;
  * A runaway guard, not a budget. `MAX_SYNC_ITEMS` (2,000) items is at most
  * three budget-full pages of plain writes, and a page that writes nothing ends
  * the walk, so a real sync finishes in one or two. NEO-859: 2,000 NEW sets also
- * spend the name-lookup reads (about 3 spent per new set, `lookupOps`), which is
- * up to 8 pages, so the guard sits at 12: past the worst honest sync, still a
+ * spend the name-lookup reads, and a set whose name is a team costs about 5 ops
+ * (its insert, the 2 index reads, the alias `get`, the league `get`), so 2,000
+ * of them are about 13 pages of 800; the guard sits at 16: past the worst honest sync, still a
  * bug when reached — a page that is not advancing must not be reported to the
  * operator as a finished sync.
  */
-export const SELECTOR_STORE_MAX_PAGES = 12;
+export const SELECTOR_STORE_MAX_PAGES = 16;
 
 /** What one `storeSelectorOptions` call reports; see its `returns` validator. */
 type StoreSelectorOptionsResult = {
@@ -9988,8 +9989,10 @@ export const setSelectorOptionLeagues = mutation({
 
 /**
  * NEO-277 — the chunked, self-rescheduling cascade behind
- * `setSelectorOptionTeams`. Internal: the only caller is that mutation, and
- * the arguments name a subtree and a previous value that only it knows.
+ * `setSelectorOptionTeams`. Internal: scheduled only by
+ * `writeSetLevelTeamDefault` (from that mutation and from the first Set Up's
+ * team fill), and the arguments name a subtree and a previous value that only
+ * those writers know.
  *
  * First invocation (no `nodeIds`): walks the subtree once, patches every
  * descendant NODE that follows (same verdict as cards, minus the card-only
@@ -10064,7 +10067,8 @@ export const cascadeSelectorOptionTeams = internalMutation({
   handler: async (ctx, args) => {
     const next = args.teamIds;
     if (args.noTeamDefault && next.length > 0) {
-      // Only `setSelectorOptionTeams` schedules this, and it refuses both.
+      // Only `writeSetLevelTeamDefault` schedules this (callers: `setSelectorOptionTeams`
+      // and the first Set Up's team fill), and it passes one or the other, never both.
       throw new Error("cascadeSelectorOptionTeams: teams and No Team together");
     }
     const nextDefault: TeamDefault | null = args.noTeamDefault
@@ -16219,8 +16223,9 @@ async function rehomeSetRowsForSyncInSlices(
  * (`chunkSlRoots`) and sums the counts, so a full review
  * (`MAX_SL_SETS_PER_SYNC` entries) is five transactions, not one. The duplicate checks read the year's `setName` rows ONCE per
  * transaction (`buildSetNameIndex`, bounded by `MAX_YEAR_SET_ROWS`) and every
- * root is filed against that index — the helper reads nothing but the brand
- * row per root. A truncated index cannot answer "exists elsewhere", so
+ * root is filed against that index. Each root also reads the brand row and, since
+ * NEO-859, its name for a team (the `MAX_SL_SETS_PER_MUTATION` note in
+ * `setFromMarketplace.ts` has that cost). A truncated index cannot answer "exists elsewhere", so
  * nothing is written against it: `indexTruncated: true` comes back with
  * every count at zero, and the action reports the roots it did not file.
  */
