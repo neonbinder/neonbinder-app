@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useConvex, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
-import { slotIds, type PlatformSide } from "@/convex/platformSlots";
+import { rowCardCount, usableCountLines } from "@/convex/parallelGroupingCounts";
 
 /**
  * NEO-681 — how many cards each row of the set has, as the wizard already knows
@@ -12,9 +12,13 @@ import { slotIds, type PlatformSide } from "@/convex/platformSlots";
  * BuySportsCards first, then SportLots, summed over the sets the row has on that
  * side). A row with neither has no entry. Read once the grid opens, never stored.
  * `rows` should be a stable (memoised) list.
+ *
+ * NEO-854 — the count rules live in `convex/parallelGroupingCounts.ts`, shared
+ * with `applyParallelGroupings`, which re-checks a grouping with the same ones.
+ * `useRowCardCountState` also says when the counts have SETTLED (every read the
+ * counts need has answered), so a caller can tell "no count" from "not read yet".
  */
 
-const SIDES: readonly PlatformSide[] = ["bsc", "sportlots"];
 const NONE: ReadonlyMap<string, number> = new Map();
 
 type RowId = Id<"selectorOptions">;
@@ -24,6 +28,14 @@ export function useRowCardCounts(
   rows: readonly Pick<Doc<"selectorOptions">, "_id" | "platformData">[],
   enabled: boolean,
 ): ReadonlyMap<string, number> {
+  return useRowCardCountState(setId, rows, enabled).counts;
+}
+
+export function useRowCardCountState(
+  setId: RowId,
+  rows: readonly Pick<Doc<"selectorOptions">, "_id" | "platformData">[],
+  enabled: boolean,
+): { counts: ReadonlyMap<string, number>; settled: boolean } {
   const convex = useConvex();
   const checklist = useQuery(api.publishedChecklists.getForSet, enabled ? { setId } : "skip");
   const fetched = useQuery(api.marketplaceFetchCache.statusForSet, enabled ? { setId } : "skip");
@@ -42,6 +54,7 @@ export function useRowCardCounts(
         ids.map(async (id) => {
           try {
             const summary = await convex.query(api.publishedChecklists.leafChecklistSummary, { selectorOptionId: id });
+            // `rowCount` is the sum of the linked sections' counts (what `checklistCountOf` is on the server).
             if (summary && summary.kind !== "none" && summary.rowCount > 0) counts.set(id, summary.rowCount);
           } catch {
             // No checklist count for this row; its marketplace count (if any) stands in.
@@ -52,33 +65,27 @@ export function useRowCardCounts(
     })();
     return () => {
       cancelled = true;
+      // Reading again (the popup reopened): the links may have moved, so the last read does not stand in.
+      setFromChecklist(null);
     };
   }, [enabled, checklistId, ids, rowKey, convex]);
 
-  return useMemo(() => {
+  const counts = useMemo(() => {
     if (!enabled) return NONE;
     const checklistCounts = fromChecklist && fromChecklist.key === `${checklistId}|${rowKey}` ? fromChecklist.counts : NONE;
-    const lines = (fetched?.lines ?? []).filter(
-      (line) => line.kind === "checklist" && line.status === "ok" && line.rowCount !== undefined && line.platformValue !== undefined,
-    );
+    const lines = usableCountLines(fetched?.lines ?? []);
     const out = new Map<string, number>();
     for (const row of rows) {
-      const fromList = checklistCounts.get(row._id);
-      if (fromList !== undefined) {
-        out.set(row._id, fromList);
-        continue;
-      }
-      for (const side of SIDES) {
-        const held = new Set(slotIds(row, side));
-        const matching = lines.filter((line) => line.side === side && held.has(line.platformValue as string));
-        if (matching.length === 0) continue;
-        const total = matching.reduce((sum, line) => sum + (line.rowCount ?? 0), 0);
-        if (total > 0) {
-          out.set(row._id, total);
-          break;
-        }
-      }
+      const count = rowCardCount(checklistCounts.get(row._id), row, lines);
+      if (count !== undefined) out.set(row._id, count);
     }
     return out;
   }, [enabled, fromChecklist, checklistId, rowKey, fetched, rows]);
+
+  // Settled: both subscriptions have answered, and the one-off per-row checklist read (only
+  // needed when the set has a ready checklist and the rows are known) is for these very rows.
+  const checklistRead =
+    checklistId === undefined || ids.length === 0 || (fromChecklist !== null && fromChecklist.key === `${checklistId}|${rowKey}`);
+  const settled = enabled && checklist !== undefined && fetched !== undefined && checklistRead;
+  return useMemo(() => ({ counts, settled }), [counts, settled]);
 }

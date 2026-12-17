@@ -74,6 +74,7 @@ export function registerSelectorAnswers(client: DemoClient, store: DemoStore) {
         promoted: args.promotions.length,
         demoted: args.demotions.length,
         reparented: (args.reparentings ?? []).length,
+        skipped: [],
       };
     })
     .answerMutation(api.selectorOptions.setSelectorOptionFeature, ({ selectorOptionId, key, value }) => {

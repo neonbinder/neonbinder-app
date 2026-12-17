@@ -40,9 +40,24 @@ export type DetectionResult<TId extends string> = {
 //    is a strict prefix of B's followed by a separator. If found, B is a
 //    candidate child of A.
 // 4. Anything with no parent and no children stays in `ungroupedSelfStanding`.
+//
+// NEO-854: `isEligible(parentId, childId)` is asked of every prefix match, in
+// the candidate loop, so a parent the pair may not use (its card count
+// differs) is skipped and NOT claimed: the child can still go under a longer
+// eligible parent, and the skipped one stays free to take children of its
+// own. Absent means every prefix match is eligible, as before.
+//
+// `fixedParents` are inserts that already carry saved parallels. When the
+// LONGEST name-matching parent is one of them and fails `isEligible`, the child
+// stays ungrouped rather than falling back to a shorter name: a saved
+// "Stadium Credentials Autographs" family says what "... Autographs Gold" is
+// not, so it must not slide up under "Stadium Credentials". The fallback past
+// any other ineligible parent is kept.
 export function detectGroupings<TId extends string>(
   inserts: ReadonlyArray<DetectionInput<TId>>,
   excludeAsChild: ReadonlySet<TId> = new Set(),
+  isEligible?: (parentId: TId, childId: TId) => boolean,
+  fixedParents: ReadonlySet<TId> = new Set(),
 ): DetectionResult<TId> {
   const normalized = inserts.map((it) => ({
     _id: it._id,
@@ -62,6 +77,10 @@ export function detectGroupings<TId extends string>(
     // Find the longest other normalized name that is a strict prefix.
     let bestParent: TId | null = null;
     let bestLen = -1;
+    // The longest parent the NAME matches, and whether it is a fixed parent
+    // the count rule refused.
+    let nameLen = -1;
+    let nameMatchRefused = false;
     for (const candidate of byLength) {
       if (candidate._id === child._id) continue;
       if (candidate.norm.length >= child.norm.length) continue;
@@ -70,12 +89,19 @@ export function detectGroupings<TId extends string>(
       // Don't choose a parent that is itself already a child of someone
       // — keeps the tree at depth 1 (insert → parallels, no chains).
       if (claimedAsChild.has(candidate._id)) continue;
+      const eligible = !isEligible || isEligible(candidate._id, child._id);
+      if (candidate.norm.length > nameLen) {
+        nameLen = candidate.norm.length;
+        nameMatchRefused = !eligible && fixedParents.has(candidate._id);
+      }
+      if (!eligible) continue;
       if (candidate.norm.length > bestLen) {
         bestLen = candidate.norm.length;
         bestParent = candidate._id;
       }
     }
 
+    if (nameMatchRefused) continue;
     if (bestParent) {
       const list = suggestions.get(bestParent) ?? [];
       list.push(child._id);

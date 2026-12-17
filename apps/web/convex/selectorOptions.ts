@@ -103,6 +103,8 @@ import { listingNamesAPlayer } from "./lib/cardPlayerDefaults";
 import { newStoredCardReadCache } from "./storedCardTitle";
 import { rebuildListingText, regenerateListingNow } from "./tidyListingText";
 import { MAX_PARALLEL_GROUPING_ENTRIES } from "./parallelGroupingPlan";
+import { pairEligible } from "./parallelGroupingCounts";
+import { loadGroupingCountReader } from "./parallelGroupingEligibility";
 import {
   blockedSideFailed,
   CARD_LOAD_PAGE,
@@ -10422,6 +10424,27 @@ export const getInsertTreeByVariantType = query({
 // rebuilds from what landed. That module's comment holds why the order is
 // enough for the checks below, and the one case where a split plan is
 // refused that a single call would have accepted. No logic here changed.
+//
+// ── NEO-854: what an AUTOMATIC promotion adds ──────────────────────────────
+//
+// A promotion the dialog suggested carries `automatic`, and the call then
+// re-checks the two rows' card counts. The check costs nothing per entry: the
+// rows are already in the wave-1 cache, and the counts come from FOUR range
+// reads made once per call, and only when some promotion is automatic — the
+// set walk (≤ 2 `db.get`, the variant type is cached), the set's ready
+// checklist header (1, `.first()`), its sections (one `.take(MAX_SECTIONS)`,
+// ≤ 1,000 documents), its links (one `.take(MAX_LINKS_PER_SET)`, ≤ 4,000) and
+// its fetch headers (one `.take(500)`) — in practice a few hundred documents,
+// all by index. Counted in operations, not documents, that is ≈ 6 on top of
+// the entries above, so 200 entries stay at the same ~1,000 worst case. The
+// documents are the real ceiling: ≈ 5,500 read in the worst case, well under
+// the transaction's 32,000-document read limit, and they are reads, not
+// writes, so the ~900 "comfortable" figure (writes and per-row operations)
+// does not move. In bytes the same worst case (every section, link and fetch
+// header at its cap, written in ASCII) is about 5 MB, under the transaction's
+// 16 MiB read limit. The loader runs only when a promotion is automatic AND
+// in scope, after the scope checks (see the NEO-854 block in the handler);
+// manual promotions, demotions and reparentings read nothing extra.
 
 /**
  * NEO-300 — every refusal `applyParallelGroupings` can hand an operator, as
@@ -10489,6 +10512,13 @@ export const applyParallelGroupings = mutation({
       v.object({
         insertId: v.id("selectorOptions"),
         targetInsertId: v.id("selectorOptions"),
+        // NEO-854 — present when the dialog SUGGESTED this grouping and the
+        // operator has not moved the row by hand since; the value is the
+        // count rule the host runs under. The two rows' card counts are then
+        // recomputed here from stored data (never taken from the client) and
+        // an ineligible promotion is skipped. Absent = a hand grouping,
+        // applied exactly as before with no extra reads.
+        automatic: v.optional(v.union(v.literal("strict"), v.literal("mismatch"))),
       }),
     ),
     demotions: v.array(
@@ -10512,6 +10542,9 @@ export const applyParallelGroupings = mutation({
     promoted: v.number(),
     demoted: v.number(),
     reparented: v.number(),
+    // NEO-854 — the automatic promotions left out because their rows' card
+    // counts do not qualify (the `insertId`s); everything else applied.
+    skipped: v.array(v.id("selectorOptions")),
   }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
@@ -10594,9 +10627,6 @@ export const applyParallelGroupings = mutation({
     // see the NEO-296 note), so a target's range is collected for a row's
     // final target only, as they do.
     const demotedIds = new Set(args.demotions.map((d) => d.parallelId));
-    const lastPromotion = new Map(
-      args.promotions.map((p) => [p.insertId, p] as const),
-    );
 
     // Wave 1: every ROW the arguments name, and no range. The variant type;
     // each demoted row; each promotion's source and target; each reparented
@@ -10638,6 +10668,55 @@ export const applyParallelGroupings = mutation({
         row.parentId === args.variantTypeId
       );
     };
+    // ---- NEO-854: automatic promotions must still qualify ----
+    //
+    // A promotion the dialog SUGGESTED carries `automatic` (the host's count
+    // rule). Its two rows' card counts are recomputed here from stored data,
+    // by the same rules the dialog used (`parallelGroupingCounts.ts`), and a
+    // pair that no longer qualifies is left out and reported in `skipped`;
+    // the rest of the call applies as always. Counts the client sent are never
+    // read, there are none.
+    //
+    // Judged only AFTER the scope check above: a promotion is judged when its
+    // source is an insert of this variant type and its target is one too, or
+    // is demoted by this plan. Anything else (a row another session moved, a
+    // row of another variant type, a missing row, a type that takes no
+    // sub-variants) is not judged and falls to the checks below, which refuse
+    // it with their own sentence, never a count mismatch. The counts are
+    // loaded ONCE for the call (see the budget note on
+    // `MAX_PARALLEL_GROUPING_ENTRIES`), and only when some promotion is judged:
+    // a hand-made plan reads nothing extra.
+    //
+    // A row named by several promotions is judged by its LAST entry, as the
+    // checks below treat it ("last one wins"), so the entries are collapsed to
+    // one per row before any is filtered.
+    const skippedIds = new Set<Id<"selectorOptions">>();
+    let promotions = args.promotions;
+    if (args.promotions.some((p) => p.automatic !== undefined)) {
+      const lastEntry = [
+        ...new Map(args.promotions.map((p) => [p.insertId, p] as const)).values(),
+      ];
+      const judged = (p: (typeof lastEntry)[number]) =>
+        p.automatic !== undefined &&
+        isInsertInScope(p.insertId) &&
+        (isInsertInScope(p.targetInsertId) || demotedIds.has(p.targetInsertId));
+      const countOf = lastEntry.some(judged)
+        ? await loadGroupingCountReader(ctx, args.variantTypeId, Date.now())
+        : undefined;
+      promotions = lastEntry.filter((p) => {
+        const mode = p.automatic;
+        if (!countOf || mode === undefined || !judged(p)) return true;
+        const source = rowCache.get(p.insertId);
+        const target = rowCache.get(p.targetInsertId);
+        if (!source || !target) return true;
+        if (pairEligible(countOf(target), countOf(source), mode)) return true;
+        skippedIds.add(p.insertId);
+        return false;
+      });
+    }
+    const lastPromotion = new Map(promotions.map((p) => [p.insertId, p] as const));
+    const skipped = [...skippedIds];
+
     const isParallelRow = (
       row: Doc<"selectorOptions"> | null | undefined,
     ): row is Doc<"selectorOptions"> & { parentId: Id<"selectorOptions"> } =>
@@ -10797,7 +10876,7 @@ export const applyParallelGroupings = mutation({
       Id<"selectorOptions">,
       { source: Doc<"selectorOptions">; target: Doc<"selectorOptions"> }
     >();
-    for (const p of args.promotions) {
+    for (const p of promotions) {
       const source = await readRow(p.insertId);
       if (!source) throw new ConvexError(groupingRefusal.gone());
       if (source.level !== "insert" || source.parentId !== args.variantTypeId) {
@@ -11068,6 +11147,7 @@ export const applyParallelGroupings = mutation({
       promoted: promotionTargets.size,
       demoted: demotionTargets.size,
       reparented: reparentingTargets.size,
+      skipped,
     };
   },
 });

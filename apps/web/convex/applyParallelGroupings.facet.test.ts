@@ -205,7 +205,7 @@ describe("applyParallelGroupings — promotion tags untagged BSC slots `variantN
     });
 
     const result = await promote(t, variantType, kanji, anime);
-    expect(result).toEqual({ success: true, promoted: 1, demoted: 0, reparented: 0 });
+    expect(result).toEqual({ success: true, promoted: 1, demoted: 0, reparented: 0, skipped: [] });
 
     const row = await getRow(t, kanji);
     expect(row.level).toBe("parallel");
@@ -344,7 +344,7 @@ describe("applyParallelGroupings — promotion tags untagged BSC slots `variantN
     });
 
     const result = await demote(t, variantType, kanji);
-    expect(result).toEqual({ success: true, promoted: 0, demoted: 1, reparented: 0 });
+    expect(result).toEqual({ success: true, promoted: 0, demoted: 1, reparented: 0, skipped: [] });
 
     const row = await getRow(t, kanji);
     expect(row.level).toBe("insert");
@@ -379,7 +379,7 @@ describe("applyParallelGroupings — promotion tags untagged BSC slots `variantN
         promotions: [{ insertId: kanji, targetInsertId: anime }],
         demotions: [{ parallelId: stranded }],
       });
-    expect(result).toEqual({ success: true, promoted: 1, demoted: 1, reparented: 0 });
+    expect(result).toEqual({ success: true, promoted: 1, demoted: 1, reparented: 0, skipped: [] });
 
     const promoted = await getRow(t, kanji);
     expect(promoted.level).toBe("parallel");
@@ -419,7 +419,7 @@ describe("applyParallelGroupings — promotion tags untagged BSC slots `variantN
         demotions: [],
         reparentings: [{ parallelId: kanji, newInsertId: glow }],
       });
-    expect(result).toEqual({ success: true, promoted: 0, demoted: 0, reparented: 1 });
+    expect(result).toEqual({ success: true, promoted: 0, demoted: 0, reparented: 1, skipped: [] });
 
     const row = await getRow(t, kanji);
     expect(row.parentId).toBe(glow);
