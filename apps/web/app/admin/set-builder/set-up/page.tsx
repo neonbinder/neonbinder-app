@@ -8,7 +8,7 @@ import SetUpCredentialsGate from "@/components/SetUp/SetUpCredentialsGate";
 import { useFetchStatus, useSetUpEligibility, useSetUpJobStatuses } from "@/components/SetUp/setUpApi";
 import { usePassedSteps } from "@/components/SetUp/usePassedSteps";
 import { useSetUpFetchDriver } from "@/components/SetUp/useSetUpFetchDriver";
-import { LINKING_CHECKLIST_SKIP, setUpDocumentTitle, type SkippedSteps, type StepKey } from "@/components/SetUp/steps";
+import { LINKING_CHECKLIST_SKIP, SET_UP_KEEP, setUpDocumentTitle, type SkippedSteps, type StepKey } from "@/components/SetUp/steps";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import AttributesStep from "./AttributesStep";
 import BaseStep from "./BaseStep";
@@ -38,8 +38,6 @@ import type { SetUpStepProps } from "./step-types";
  * pages: the app's header and nav, the Admin tabs with Set Builder lit, the
  * wizard as the page's content. The credentials gate is the Set Builder's own.
  */
-
-const KEEP: readonly string[] = ["set"];
 
 /** The server's own sentence for a set that has cards and nothing left to link (`setUp.go`'s refusal). */
 const NOT_NEW_TEXT = "Nothing to set up here: this set's cards are already linked wherever they can be.";
@@ -216,7 +214,7 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
   const refreshDone = useCallback(async () => deriveMarks(marksNow.current, await readPending()), [readPending]);
 
   // NEO-724: Next goes past the steps the rail shows checked, so the hook reads the same marks.
-  const { current, index, go, searchFor, nextBusy } = useSetUpSteps({ skipped, done, onNext: markPassed, refreshDone, keep: KEEP });
+  const { current, index, go, searchFor, nextBusy } = useSetUpSteps({ skipped, done, onNext: markPassed, refreshDone, keep: SET_UP_KEEP });
 
   const insertCount = insertRows?.length;
   const parallelCount = parallelRows?.length;

@@ -270,9 +270,9 @@ test(
     if (await ownRowJudged("the row with a hand-added card")) {
       await expect(setUpDoor).toBeVisible();
       await expect(syncDoor).toHaveCount(0);
-      await expect(setUpDoor).toHaveAttribute("href", `/admin/set-builder/set-up?set=${setId}`);
+      await expect(setUpDoor).toHaveAttribute("href", `/admin/set-builder/set-up?set=${setId}&from=sets-to-build`);
       await setUpDoor.click();
-      await expect(page).toHaveURL(new RegExp(`/admin/set-builder/set-up\\?set=${setId}(&step=checklist)?$`));
+      await expect(page).toHaveURL(new RegExp(`/admin/set-builder/set-up\\?set=${setId}&from=sets-to-build(&step=checklist)?$`));
       await expect(page.getByRole("region", { name: `Set up ${FIXTURE.year} ${FIXTURE.set}`, exact: true })).toBeVisible();
       await expect(page.getByRole("heading", { level: 2, name: "Checklist", exact: true })).toBeVisible();
       // The run the first visit started builds (the Base was empty then): its Checklist step offers the
