@@ -262,6 +262,7 @@ export function registerTidyAnswers(client: DemoClient, store: DemoStore) {
       ambiguousPlayers: [],
       autoLinkedCount: 0,
       gateItems: [],
+      setPickNames: [],
     }))
     .answerQuery(api.cardChecklist.teamSuggestionsForPreview, ({ players }) => ({
       // The set's year, so "in the window" means 2025 and 2026.
@@ -335,6 +336,8 @@ export function registerTidyAnswers(client: DemoClient, store: DemoStore) {
     // lookup reads ready with nothing to add.
     .answerMutation(api.tidyCards.linkOnOpen, () => null)
     .answerMutation(api.tidyCards.linkOnOpenCards, () => ({ linked: [], unvisited: [] }))
+    // NEO-862: nothing waits and no name is a set pick, so the walk never asks.
+    .answerAction(api.tidyCards.linkSetPicks, () => [])
     .answerMutation(api.tidyLookups.enqueue, ({ items }) =>
       items.map((_, i) => `demo_tidy_lookup_${i}` as Id<"tidyLookups">),
     )

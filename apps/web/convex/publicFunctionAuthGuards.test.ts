@@ -1395,6 +1395,14 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
         }),
     ],
     [
+      "tidyCards.linkSetPicks",
+      (c, as) =>
+        as().action(api.tidyCards.linkSetPicks, {
+          leafId: c.w.base,
+          cards: [{ cardId: c.cardId }, { cardId: c.teamCardId }],
+        }),
+    ],
+    [
       "tidyEditNames.editCardNames",
       (c, as) =>
         as().mutation(api.tidyEditNames.editCardNames, { cardId: c.cardId, text: "Newguy Rookie" }),

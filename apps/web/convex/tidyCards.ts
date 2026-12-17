@@ -36,7 +36,14 @@
  */
 
 import { ConvexError, v, type Infer } from "convex/values";
-import { internalMutation, mutation, query, type MutationCtx } from "./_generated/server";
+import {
+  action,
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+  type MutationCtx,
+} from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
@@ -79,7 +86,9 @@ import {
   writeNameChange,
   type NameWriteCache,
 } from "./tidyCardWrites";
-import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
+import { findSetForSelectorOption, findSetYearForSelectorOption } from "./lib/selectorAncestry";
+import { newCoverageMemo } from "./lib/careerCoverageFacts";
+import { onlyId, scanSetHistory } from "./setHistory";
 import { hasTeamLine, isTeamlessOnLine, teamLineKey } from "./lib/teamLine";
 import { defaultGapStint } from "./lib/careerGapStint";
 import { hasAttribute } from "./lib/cardAttributes";
@@ -684,10 +693,18 @@ export async function linkOnOpenCardsImpl(
   ctx: MutationCtx,
   userId: string,
   cards: ReadonlyArray<{ cardId: Id<"cardChecklist">; skip?: string[] }>,
+  /**
+   * NEO-862: the picks a set has made (`setPicks`, name key -> player, proven by
+   * `linkSetPicks`' own scan of `setId`'s set). Applied only to a card whose own
+   * set is `setId`; a guest card printed in another set asks as it does today.
+   */
+  sets?: { setId: Id<"selectorOptions">; setPicks: ReadonlyMap<string, Id<"players">> },
 ): Promise<LinkOnOpenCardsResult> {
   const skips = cards.map((c) => skipKeysOf(c.skip));
   const cache = newNameWriteCache(ctx);
   const teamCache = createCardYearTeamCache();
+  const coverageMemo = sets ? newCoverageMemo() : undefined;
+  const inSet = new Map<string, boolean>();
   const setYears = new Map<string, number | null>();
   const meter = { reads: 0 };
   const linked: LinkOnOpenCardsResult["linked"] = [];
@@ -706,6 +723,12 @@ export async function linkOnOpenCardsImpl(
       setYears.set(leaf, setYear);
       meter.reads += 4; // the set-year walk up the ancestry
     }
+    let ownSet = inSet.get(leaf);
+    if (sets && ownSet === undefined) {
+      ownSet = (await findSetForSelectorOption(ctx, card.selectorOptionId)) === sets.setId;
+      inSet.set(leaf, ownSet);
+      meter.reads += 4; // the set walk up the ancestry
+    }
     const done = await linkWaitingPlayerNames(ctx, card, {
       userId,
       cache,
@@ -714,6 +737,7 @@ export async function linkOnOpenCardsImpl(
       setYear,
       meter,
       dropLinkedDuplicates: true,
+      ...(sets && ownSet ? { setPicks: sets.setPicks, coverageMemo } : {}),
     });
     meter.reads += SETTLE_LINK_WRITE_READS * done.length;
     for (const l of done) {
@@ -757,6 +781,158 @@ export const linkOnOpenCards = mutation({
       throw new ConvexError(`At most ${LINK_ON_OPEN_CARDS_MAX} cards can be opened at once.`);
     }
     return await linkOnOpenCardsImpl(ctx, userId, args.cards);
+  },
+});
+
+/**
+ * NEO-862 — the names a leaf's cards have waiting, for `linkSetPicks`: the set
+ * the leaf sits in and each distinct waiting key (a name held back with `skip`
+ * is left out), so the action can skip its scan when nothing waits. Reads at
+ * most `LINK_ON_OPEN_CARDS_MAX` cards. Internal.
+ */
+export const setPickWaitingNames = internalQuery({
+  args: {
+    leafId: v.id("selectorOptions"),
+    cards: v.array(
+      v.object({ cardId: v.id("cardChecklist"), skip: v.optional(v.array(v.string())) }),
+    ),
+  },
+  returns: v.object({
+    setId: v.union(v.id("selectorOptions"), v.null()),
+    keys: v.array(v.string()),
+  }),
+  handler: async (ctx, args) => {
+    const keys = new Set<string>();
+    for (const { cardId, skip } of args.cards) {
+      const card = await ctx.db.get(cardId);
+      if (!card) continue;
+      const held = skipKeysOf(skip);
+      for (const name of card.pendingPlayerNames ?? []) {
+        const key = normalizeEntityName(name);
+        if (key && !held.has(key)) keys.add(key);
+      }
+    }
+    if (keys.size === 0) return { setId: null, keys: [] };
+    return {
+      setId: (await findSetForSelectorOption(ctx, args.leafId)) ?? null,
+      keys: [...keys],
+    };
+  },
+});
+
+/**
+ * NEO-862 — one transaction page of `linkSetPicks`: `linkOnOpenCards`' rule over
+ * `cards` with the set's picks. Internal: the picks come from the action's own
+ * scan, never from a client.
+ */
+export const linkSetPicksPage = internalMutation({
+  args: {
+    userId: v.string(),
+    setId: v.id("selectorOptions"),
+    picks: v.array(v.object({ key: v.string(), playerId: v.id("players") })),
+    cards: v.array(
+      v.object({ cardId: v.id("cardChecklist"), skip: v.optional(v.array(v.string())) }),
+    ),
+  },
+  returns: v.object({
+    linked: v.array(
+      v.object({ cardId: v.id("cardChecklist"), printed: v.string(), player: v.string() }),
+    ),
+    unvisited: v.array(v.id("cardChecklist")),
+  }),
+  handler: async (ctx, args): Promise<LinkOnOpenCardsResult> =>
+    await linkOnOpenCardsImpl(ctx, args.userId, args.cards, {
+      setId: args.setId,
+      setPicks: new Map(args.picks.map((p) => [p.key, p.playerId])),
+    }),
+});
+
+/**
+ * NEO-862 (Jason, 2026-12-16: "once a player is answered it should get picked up
+ * automatically on subsequent cards") — `linkOnOpenCards` that also uses the
+ * player this card's SET has already linked a waiting name to.
+ *
+ * ## Contract
+ *
+ * - Admin only. At most `LINK_ON_OPEN_CARDS_MAX` cards, at most `MAX_CARD_PLAYERS`
+ *   `skip` names each (the names the operator took back with Edit this sitting;
+ *   they are never linked). `leafId` is the checklist the walk is on; the set is
+ *   walked up from it.
+ * - The SERVER proves every pick, the client's call is only a hint that a scan is
+ *   worth making. One `scanSetHistory` of the leaf's set (the scan the gate and
+ *   the commit run); a name links only when the committed cards of the set hold
+ *   it linked to EXACTLY ONE player (`onlyId`). Two or more stays a question. A
+ *   scan that hit a cap (`complete: false`) writes nothing.
+ * - Nothing is scanned when no card has a waiting name, and nothing is written
+ *   when the scan names no pick: today's `linkOnOpenCards` does the rest.
+ * - A pick applies only to a name `resolveName` left waiting (a lone match or a
+ *   match the card's team settled stands, even against the pick), only on a
+ *   card whose own set is the leaf's (a guest card asks as before), and not when
+ *   the card's team says another same-name player (`cardTeamSaysOtherwise`).
+ *   Each name is decided on its own, in one pass over the card, so printed order
+ *   holds. The player may be of another sport.
+ * - Writes through `linkOnOpenCardsImpl` in pages that stay inside the read
+ *   budget; the action keeps calling until every card has been visited.
+ * - Returns the notes `linkOnOpenCards` returns (lone matches only; a set pick
+ *   and a team-settled link are silent). It stores nothing about the pick.
+ */
+export const linkSetPicks = action({
+  args: {
+    leafId: v.id("selectorOptions"),
+    cards: v.array(
+      v.object({ cardId: v.id("cardChecklist"), skip: v.optional(v.array(v.string())) }),
+    ),
+  },
+  returns: v.array(
+    v.object({ cardId: v.id("cardChecklist"), printed: v.string(), player: v.string() }),
+  ),
+  handler: async (ctx, args): Promise<LinkOnOpenCardsResult["linked"]> => {
+    const userId = await requireAdmin(ctx);
+    if (args.cards.length > LINK_ON_OPEN_CARDS_MAX) {
+      throw new ConvexError(`At most ${LINK_ON_OPEN_CARDS_MAX} cards can be opened at once.`);
+    }
+    for (const card of args.cards) skipKeysOf(card.skip);
+    const waiting: { setId: Id<"selectorOptions"> | null; keys: string[] } = await ctx.runQuery(
+      internal.tidyCards.setPickWaitingNames,
+      args,
+    );
+    if (!waiting.setId || waiting.keys.length === 0) return [];
+    const started = Date.now();
+    const history = await scanSetHistory(ctx, { selectorOptionId: args.leafId });
+    const picks: Array<{ key: string; playerId: Id<"players"> }> = [];
+    if (history.complete) {
+      for (const key of waiting.keys) {
+        const only = onlyId(history.playersByName.get(key));
+        if (only) picks.push({ key, playerId: only as Id<"players"> });
+      }
+    }
+    console.log(
+      JSON.stringify({
+        msg: "set_pick_scan",
+        selectorOptionId: args.leafId,
+        setId: waiting.setId,
+        cards: args.cards.length,
+        names: waiting.keys.length,
+        picks: picks.length,
+        complete: history.complete,
+        nodes: history.stats.nodes,
+        calls: history.stats.calls,
+        durationMs: Date.now() - started,
+      }),
+    );
+    if (picks.length === 0) return [];
+    const linked: LinkOnOpenCardsResult["linked"] = [];
+    let todo = [...args.cards];
+    for (let round = 0; todo.length > 0 && round <= args.cards.length; round += 1) {
+      const page: LinkOnOpenCardsResult = await ctx.runMutation(
+        internal.tidyCards.linkSetPicksPage,
+        { userId, setId: waiting.setId, picks, cards: todo },
+      );
+      linked.push(...page.linked);
+      const left = new Set<string>(page.unvisited as string[]);
+      todo = todo.filter((c) => left.has(c.cardId as string));
+    }
+    return linked;
   },
 });
 

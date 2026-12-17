@@ -5050,6 +5050,11 @@ describe("NEO-645: the Tidy Up surface is admin-gated", () => {
       (t, s) => t.mutation(api.tidyCards.linkOnOpenCards, { cards: [{ cardId: s.cardId }] }),
     ],
     [
+      "tidyCards.linkSetPicks",
+      (t, s) =>
+        t.action(api.tidyCards.linkSetPicks, { leafId: s.leafId, cards: [{ cardId: s.cardId }] }),
+    ],
+    [
       "tidyEditNames.editCardNames",
       (t, s) => t.mutation(api.tidyEditNames.editCardNames, { cardId: s.cardId, text: "Doc Gooden" }),
     ],

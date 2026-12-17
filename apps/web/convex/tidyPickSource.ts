@@ -41,11 +41,18 @@ import {
 import { regenerateListingNow } from "./tidyListingText";
 import { MAX_TIDY_NAME_LENGTH } from "./tidyNames";
 import {
+  PLAYER_AMBIGUITY_SCAN_LIMIT,
   createCardYearTeamCache,
   playersOnCardTeamInYear,
   sameNamePlayers,
   type CardYearTeamCache,
 } from "./players";
+import {
+  computeCoverage,
+  newCoverageMemo,
+  type CoverageMemo,
+  type CoveragePairInput,
+} from "./lib/careerCoverageFacts";
 import { cardTeamNamesOf } from "./lib/cardTeamNames";
 import { resolveTeamForSetYear } from "./lib/teamRow";
 import { stampNoTeam } from "./lib/selectorTeams";
@@ -181,6 +188,13 @@ export function pickedCardName(
     : undefined;
 }
 
+/**
+ * How a waiting name came to link: `lone` (one player answers to it, NEO-680),
+ * `cardTeam` (the card's own team settled two or more, NEO-681) or `setPick`
+ * (NEO-862: the set had already linked the name to exactly one player).
+ */
+export type LinkVia = "lone" | "cardTeam" | "setPick";
+
 type Resolved =
   | { state: "playerLink"; playerId: Id<"players">; via: "lone" | "cardTeam" }
   | { state: "teamLink"; teamId: Id<"teams"> }
@@ -263,6 +277,70 @@ export async function resolveName(
 }
 
 /**
+ * NEO-862 — does the card's team say the set's pick is the wrong namesake?
+ *
+ * The set linked the name to exactly one player (`pickedId`), but a card whose
+ * team names another same-name player is a data claim, and a claim holds a guess
+ * back (Jason's rule 8). Both halves are the production career-coverage rule
+ * (`computeCoverage`: his career covers the card's team by the card's year, by
+ * id, franchise or name, undated or begun by then):
+ *
+ *  - the card names no team (none linked, none printed): the pick stands;
+ *  - the picked player's career covers ANY of the card's teams: it stands;
+ *  - otherwise it is held back when another player answering to the name covers
+ *    one of them, or when the same-name list came back at its cap (a rival may
+ *    be unseen). Nobody covering the team leaves the pick standing. A player
+ *    with no stints covers nothing (`careerCoversCardTeam`), a rival included.
+ *
+ * `setYear` absent counts every stint (`Number.MAX_SAFE_INTEGER`, as rule 6b's
+ * reader does); `null` would switch the check off. Reads go on `meter`.
+ */
+async function cardTeamSaysOtherwise(
+  ctx: MutationCtx,
+  card: Doc<"cardChecklist">,
+  key: string,
+  pickedId: Id<"players">,
+  setYear: number | undefined,
+  memo: CoverageMemo,
+  meter: { reads: number } | undefined,
+): Promise<boolean> {
+  const claims: Array<{ teamId?: Id<"teams">; teamName?: string }> = [
+    ...(card.teamOnCardIds ?? []).map((teamId) => ({ teamId })),
+    ...(card.pendingTeamNames ?? []).map((teamName) => ({ teamName })),
+  ];
+  if (claims.length === 0) return false;
+  const year = setYear ?? Number.MAX_SAFE_INTEGER;
+  const coveredAny = async (playerIds: ReadonlyArray<Id<"players">>): Promise<boolean> => {
+    const before = memo.teams.size + memo.stintsByPlayer.size;
+    const pairs: CoveragePairInput[] = playerIds.flatMap((playerId) =>
+      claims.map((claim) => ({ playerId, ...claim })),
+    );
+    const answered = await computeCoverage(ctx, {
+      sportId: card.sportId,
+      setYear: year,
+      pairs,
+      memo,
+    });
+    if (meter) {
+      // One read per player and team the memo took on, and a team-name index read per printed team.
+      meter.reads +=
+        memo.teams.size + memo.stintsByPlayer.size - before + (card.pendingTeamNames?.length ?? 0);
+    }
+    return answered.some((a) => a.covered);
+  };
+  if (await coveredAny([pickedId])) return false;
+  const same = await sameNamePlayers(ctx, key, card.sportId);
+  if (meter) meter.reads += SAME_NAME_INDEX_READS + same.length;
+  if (same.length >= PLAYER_AMBIGUITY_SCAN_LIMIT) return true;
+  const rivals = same.filter((p) => p._id !== pickedId).map((p) => p._id);
+  // Several rivals are asked one at a time: the first one covering the team ends it.
+  for (const rival of rivals) {
+    if (await coveredAny([rival])) return true;
+  }
+  return false;
+}
+
+/**
  * NEO-680 (Jason: a lone alias match "should be automatic"): when the walk opens
  * a card, each name still WAITING on it that exactly one player answers to
  * links by itself. Same resolver as the pick (`resolveName`), same writer as an
@@ -301,10 +379,20 @@ export async function linkWaitingPlayerNames(
      * from the card, and is not resolved. Off for the settle.
      */
     dropLinkedDuplicates?: boolean;
+    /**
+     * NEO-862 — name key -> the one player this card's set has already linked
+     * the name to, PROVEN by the caller's own scan (`tidyCards.linkSetPicks`;
+     * client input is never a pick). Applied only to a name `resolveName` left
+     * waiting, and not when the card's team says another same-name player (see
+     * `cardTeamSaysOtherwise`). Ignored with `onlyCardTeam`.
+     */
+    setPicks?: ReadonlyMap<string, Id<"players">>;
+    /** The coverage reads the exception shares across cards; made here when absent. */
+    coverageMemo?: CoverageMemo;
   },
-): Promise<{ printed: string; player: string; via: "lone" | "cardTeam" }[]> {
+): Promise<{ printed: string; player: string; via: LinkVia }[]> {
   let fields = nameFieldsOf(card);
-  const linked: { printed: string; player: string; via: "lone" | "cardTeam" }[] = [];
+  const linked: { printed: string; player: string; via: LinkVia }[] = [];
   let dropped = false;
   if (args.dropLinkedDuplicates) {
     const kept = withoutLinkedNames(fields.pendingPlayerNames, fields.playerLinks);
@@ -326,6 +414,7 @@ export async function linkWaitingPlayerNames(
   // The card's team names are read once for the card, by the same test
   // `resolveName` gates its own read on, and only when a name gets that far.
   let cardTeamNames: string[] | undefined;
+  let coverageMemo: CoverageMemo | undefined;
   for (const printed of waiting) {
     const key = normalizeEntityName(printed);
     if (args.skip.has(key)) continue;
@@ -340,20 +429,35 @@ export async function linkWaitingPlayerNames(
       ...(args.fewerThanTwo ? { fewerThanTwo: args.fewerThanTwo } : {}),
       ...(args.meter ? { meter: args.meter } : {}),
     });
-    if (resolved.state !== "playerLink") continue;
-    if (args.onlyCardTeam && resolved.via !== "cardTeam") continue;
+    let playerId: Id<"players">;
+    let via: LinkVia;
+    if (resolved.state === "playerLink") {
+      if (args.onlyCardTeam && resolved.via !== "cardTeam") continue;
+      playerId = resolved.playerId;
+      via = resolved.via;
+    } else {
+      // NEO-862: today's answer first; the set's pick only for a name left waiting.
+      const pick = args.onlyCardTeam ? undefined : args.setPicks?.get(key);
+      if (!pick) continue;
+      if (args.meter) args.meter.reads += 1;
+      if (!(await ctx.db.get(pick))) continue;
+      coverageMemo ??= args.coverageMemo ?? newCoverageMemo();
+      if (await cardTeamSaysOtherwise(ctx, card, key, pick, setYear, coverageMemo, args.meter)) continue;
+      playerId = pick;
+      via = "setPick";
+    }
     const { ref, unlinkedBefore } = printedRefOf(fields, "player", key, printed);
     const plan = planNameChange(
       fields,
       ref,
-      { kind: "linkPlayer", playerId: resolved.playerId },
+      { kind: "linkPlayer", playerId },
       "any",
       { unlinkedBefore },
     );
     if (plan.status === "changed") {
       fields = plan.fields;
-      const player = await ctx.db.get(resolved.playerId);
-      linked.push({ printed, player: player?.name ?? printed, via: resolved.via });
+      const player = await ctx.db.get(playerId);
+      linked.push({ printed, player: player?.name ?? printed, via });
     }
   }
   if (linked.length > 0 || dropped) await writeNameChange(ctx, card, fields, args.cache, args.userId);
