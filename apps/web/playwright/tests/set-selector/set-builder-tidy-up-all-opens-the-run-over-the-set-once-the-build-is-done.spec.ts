@@ -29,15 +29,16 @@
 // `E2E Test Sport <worker>` › 2026 › `Topps`, made and built by `buildTwoTidyRowsInSetUp`: an empty
 // `Insert` type and a `Base` type, the checklist pasted in the wizard with `BASE CARDS` (#1, #2) and
 // `ROOKIE STARS` (#RS-1, #RS-2), every card naming a player nobody has (minted from the attempt
-// token, in a sport with no lookup) and no team, so all four cards are pink. Reconcile inserts makes
-// `Rookie Stars`; Build it COMMITS the four cards. Tidy Up All only Skips (writes nothing). Nothing is
-// deleted: the set, its rows, its cards and its run are this attempt's alone, read by no other spec.
+// token, in a sport with no lookup) and no team, so all four cards are pink on those two counts (the
+// long minted names are no pink sticker caption, NEO-863). Reconcile inserts makes `Rookie Stars`;
+// Build it COMMITS the four cards. The first Tidy Up All only Skips (writes nothing); THE CLEAR
+// creates the four players and answers each card's team. Nothing is deleted: the set, its
+// rows, its cards and its run are this attempt's alone, read by no other spec.
 // Re-runnable without a re-seed.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { columnOption, setBuilderReady } from "../../support/set-builder";
 import { buildTwoTidyRowsInSetUp } from "../../support/set-up-wizard";
 import {
-  answerPinkCaptionTile,
   answerPinkPlayerTiles,
   answerPinkTeamTiles,
   expectCardSettled,
@@ -154,8 +155,7 @@ test(
 
     // ══ THE CLEAR: a new run answers every pink card for real, row after row ══
     // Each card names its own minted player (no lookup in this sport) and no team: its own new
-    // player and "No team on this card" (and, on the insert, a shorter caption) leave nothing pink,
-    // and Save & next is then usable.
+    // player and "No team on this card" leave nothing pink, and Save & next is then usable.
     // Save & next over a Career gap adds a stint to that card's player, which is this attempt's own.
     await all.click();
     const rows = [
@@ -172,14 +172,11 @@ test(
           await answerPinkTeamTiles(page, { noTeam: "noTeamOnCard" }),
           "the card's team was answered here",
         ).toBeGreaterThan(0);
-        // NEO-831: an insert card's minted name is so long that even the number and name
-        // ("RS-1 Sbtrookiestar<token>") is over 20: pink, fixed by hand (Jason: "Stay pink, fix
-        // by hand"), so it is answered here too. A Base card's fits ("<number> Sbtbase<token>").
-        const shortened = await answerPinkCaptionTile(page);
-        if (row.title === INSERT_TITLE) expect(shortened, "the insert card's over-20 caption was shortened").toBeDefined();
         await expect(pinkTile(page, "Player")).toHaveCount(0);
         await expect(pinkTile(page, "Team")).toHaveCount(0);
-        await expect(pinkTile(page, "Caption")).toHaveCount(0);
+        // NEO-863: a name too long for the sticker caption falls back to the number ("#1") or the
+        // insert and number ("Rookie Star #RS-1"), so the caption asks for nothing.
+        await expect(pinkTile(page, "Caption"), "a long name is no pink caption").toHaveCount(0);
         if (c < row.cards - 1) {
           await saveAndNext(page);
         } else {

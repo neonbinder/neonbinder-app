@@ -655,6 +655,7 @@ describe("more fallbacks inside the over-20 branch (NEO-863)", () => {
         );
       expect(two("ABCDE")).toBe("Rainbow Flare #ABCDE");
       expect(two("ABCDEF")).toBe("Rainbow Flare ABCDEF");
+      expect(two("ABCDEFG")).toBe("#ABCDEFG");
     });
 
     test("8: the number alone is 20 with or without its #, and pink past that", () => {
