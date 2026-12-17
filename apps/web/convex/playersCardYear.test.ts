@@ -28,7 +28,7 @@ import { normalizeEntityName } from "../lib/entities/normalize-name";
 import type { Id } from "./_generated/dataModel";
 import type { GateLink } from "./lib/tidyAnswerDecisions";
 import {
-  CAREER_TEAM_READS_PER_NAME,
+  NAMESAKE_TEAM_READS_PER_NAME,
   CARD_YEAR_TEAM_READS_PER_TRANSACTION,
   MAX_CARD_TEAM_NAMES_PER_PLAYER,
   PLAYER_AMBIGUITY_SCAN_LIMIT,
@@ -160,6 +160,39 @@ function resolve(
     ...(args.cardYear !== undefined ? { cardYear: args.cardYear } : {}),
     ...(args.cardTeamNames ? { cardTeamNames: args.cardTeamNames } : {}),
   });
+}
+
+/**
+ * The narrowing itself on a cache of the caller's choosing, so the per-name
+ * allowance can be LOWERED (`perName`, NEO-873) to put its edge inside a small
+ * fixture. The gate builds its own cache, so this is the only way to reach it.
+ */
+async function narrowWith(
+  t: ReturnType<typeof convexTest>,
+  sportId: Id<"selectorOptions">,
+  args: {
+    cardYear: number;
+    cardTeamNames?: string[];
+    cache?: ReturnType<typeof createCardYearTeamCache>;
+    withSport?: boolean;
+  },
+) {
+  const cache = args.cache ?? createCardYearTeamCache();
+  const narrowed = await t.run(async (ctx) => {
+    const candidates = await ctx.db
+      .query("players")
+      .withIndex("by_name_normalized_and_sport_id", (q) =>
+        q.eq("nameNormalized", "allen bob").eq("sportId", sportId),
+      )
+      .collect();
+    return narrowSameNamePlayersByCardYear(ctx, candidates, {
+      cardYear: args.cardYear,
+      ...(args.cardTeamNames ? { cardTeamNames: args.cardTeamNames } : {}),
+      teamCache: cache,
+      ...(args.withSport ? { sportId } : {}),
+    });
+  });
+  return { narrowed, cache };
 }
 
 // ===========================================================================
@@ -808,27 +841,17 @@ describe("NEO-296: the card-team tie-break is bounded per NAME", () => {
     return teamIds;
   }
 
-  test("a name consulting more teams than the budget allows falls to a human, never to a guess", async () => {
-    // The guard the budget exists for: a corrupt or hand-edited `teamYears`
-    // with more overlapping open stints than any real player has. A partial
-    // read must not pick a winner, so the tie-break is abandoned and the year
-    // filter's answer stands — which here is "two survivors, ask someone".
+  test("a name consulting more teams than the old 8-team allowance still resolves, on the namesake's whole career", async () => {
+    // NEO-873: the allowance is no longer 8. This Bob Allen holds twelve
+    // concurrent stints and the card names his TWELFTH team, so the answer is
+    // only reachable past the eighth consultation. The other Bob Allen is on a
+    // team the card does not name and is active in 1994 too, so the teams are
+    // the only thing that separates the two.
     const t = convexTest(schema, modules);
     const { sportId } = await seedSetOfYear(t, "1994");
     const teamIds = await seedManyTeamStints(t, sportId, 12);
     const other = await insertTeam(t, sportId, "Elsewhere", "Nine", "elsewhere nine");
-    /*
-     * The fixture is built so the tie-break WOULD succeed if the budget
-     * allowed it, which is the only way this test can tell a real bound from a
-     * fixture that was never going to resolve anyway.
-     *
-     * This Bob Allen holds twelve concurrent stints and the card names his
-     * TWELFTH team, so the answer is only reachable past the eighth
-     * consultation. The other Bob Allen is on a team the card does not name,
-     * and is active in 1994 — so the year filter leaves two survivors and the
-     * teams are the only thing that could separate them.
-     */
-    await insertBobAllen(
+    const twelveClubs = await insertBobAllen(
       t,
       sportId,
       teamIds.map((teamId) => ({ teamId, fromYear: 1990, toYear: 1999 })),
@@ -843,10 +866,37 @@ describe("NEO-296: the card-team tie-break is bounded per NAME", () => {
       cardTeamNames: ["City11 Club11"],
     });
 
-    // Abandoned, not guessed: no winner, and specifically not the first row
-    // the index happened to return.
-    expect(resolved.playerId).toBeUndefined();
+    expect(resolved.playerId).toBe(twelveClubs);
+    expect(resolved.narrowedByCardYear).toBe(true);
     expect(resolved.matchCount).toBe(2);
+  });
+
+  test("a name whose careers need more teams than the per-name allowance falls to a human, never to a guess", async () => {
+    // The fail-safe twin, with the allowance lowered below the twelve stints
+    // (`perName`, a lower-only test hook). The fixture would resolve if the
+    // allowance covered it (the test above is that proof), so a null here is a
+    // real bound and not a fixture that never could resolve.
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedSetOfYear(t, "1994");
+    const teamIds = await seedManyTeamStints(t, sportId, 12);
+    const other = await insertTeam(t, sportId, "Elsewhere", "Nine", "elsewhere nine");
+    await insertBobAllen(
+      t,
+      sportId,
+      teamIds.map((teamId) => ({ teamId, fromYear: 1990, toYear: 1999 })),
+    );
+    await insertBobAllen(t, sportId, [
+      { teamId: other, fromYear: 1993, toYear: 1995 },
+    ]);
+
+    const { narrowed } = await narrowWith(t, sportId, {
+      cardYear: 1994,
+      cardTeamNames: ["City11 Club11"],
+      cache: createCardYearTeamCache({ perName: 8 }),
+    });
+
+    expect(narrowed.playerId).toBeNull();
+    expect(narrowed.viaCareerTeam).toBeUndefined();
   });
 
   test("a name inside the budget takes the tie-break and REPORTS that it did", async () => {
@@ -1252,6 +1302,24 @@ describe("NEO-296: the shared cache counts READS, and the ceiling cannot be rais
     expect(
       createCardYearTeamCache({ budget: Number.POSITIVE_INFINITY }).budget,
     ).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  test("the per-name allowance can only be lowered, never raised, and never to zero", () => {
+    expect(createCardYearTeamCache().perName).toBe(NAMESAKE_TEAM_READS_PER_NAME);
+    expect(
+      createCardYearTeamCache({ perName: NAMESAKE_TEAM_READS_PER_NAME * 10 }).perName,
+    ).toBe(NAMESAKE_TEAM_READS_PER_NAME);
+    expect(createCardYearTeamCache({ perName: 5 }).perName).toBe(5);
+    expect(createCardYearTeamCache({ perName: 0 }).perName).toBe(1);
+    expect(createCardYearTeamCache({ perName: -3 }).perName).toBe(1);
+  });
+
+  test("a transaction budget cannot be set below what one name may need", () => {
+    // The guarantee behind "a name that starts fresh never defers": the
+    // transaction's ceiling is at least a name's allowance.
+    expect(CARD_YEAR_TEAM_READS_PER_TRANSACTION).toBeGreaterThanOrEqual(
+      NAMESAKE_TEAM_READS_PER_NAME,
+    );
   });
 });
 
@@ -1692,10 +1760,11 @@ describe("NEO-490: rule 6b is bounded, and a bound always means review", () => {
     return longCareer;
   }
 
-  test("a name consulting exactly the allowance still resolves", async () => {
+  test("a career past the old 24-team allowance still resolves", async () => {
+    // NEO-873: the allowance was 24 and a 25-club career went to review.
     const t = convexTest(schema, modules);
     const { sportId } = await seedSetOfYear(t, "2024");
-    const clubs = await seedClubs(t, sportId, CAREER_TEAM_READS_PER_NAME);
+    const clubs = await seedClubs(t, sportId, 30);
     const longCareer = await seedLongCareer(t, sportId, clubs);
 
     const resolved = await resolve(t, {
@@ -1708,46 +1777,66 @@ describe("NEO-490: rule 6b is bounded, and a bound always means review", () => {
     expect(resolved.narrowedBy).toBe("careerTeam");
   });
 
-  test("one team past the allowance is review, never a guess on half the careers", async () => {
+  test("a name consulting exactly the per-name allowance still resolves", async () => {
     const t = convexTest(schema, modules);
     const { sportId } = await seedSetOfYear(t, "2024");
-    const clubs = await seedClubs(t, sportId, CAREER_TEAM_READS_PER_NAME + 1);
-    await seedLongCareer(t, sportId, clubs);
+    const clubs = await seedClubs(t, sportId, 10);
+    const longCareer = await seedLongCareer(t, sportId, clubs);
 
-    const resolved = await resolve(t, {
-      sportId,
+    const { narrowed } = await narrowWith(t, sportId, {
       cardYear: 2024,
-      cardTeamNames: [`City${clubs.length - 1} Club${clubs.length - 1}`],
+      cardTeamNames: ["City9 Club9"],
+      cache: createCardYearTeamCache({ perName: clubs.length }),
     });
 
-    expect(resolved.playerId).toBeUndefined();
-    expect(resolved.matchCount).toBe(2);
+    expect(narrowed).toMatchObject({ playerId: longCareer, viaCareerTeam: true });
+  });
+
+  test("one team past the per-name allowance is review, never a guess on half the careers", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedSetOfYear(t, "2024");
+    const clubs = await seedClubs(t, sportId, 10);
+    await seedLongCareer(t, sportId, clubs);
+
+    const { narrowed } = await narrowWith(t, sportId, {
+      cardYear: 2024,
+      cardTeamNames: ["City9 Club9"],
+      cache: createCardYearTeamCache({ perName: clubs.length - 1 }),
+    });
+
+    expect(narrowed.playerId).toBeNull();
+    expect(narrowed.viaCareerTeam).toBeUndefined();
   });
 
   test("when rule 4's allowance is already blown, 6b does not run", async () => {
-    // Same fixture as NEO-296's per-name budget test: twelve concurrent stints
-    // in the card's year, the card names the twelfth. Rule 4 is abandoned. 6b
-    // reads the same career and WOULD name him (he is the only one on that
-    // team), so a name that comes back unresolved proves it stood down.
+    // Twelve concurrent stints in the card's year, the card names the twelfth,
+    // and rule 4's allowance (lowered to 8) cannot cover them. 6b reads the
+    // same career and WOULD name him (the only one on that team; its own
+    // allowance, left at full, covers it), so a null proves it stood down.
     const t = convexTest(schema, modules);
     const { sportId } = await seedSetOfYear(t, "1994");
     const clubs = await seedClubs(t, sportId, 12);
     const other = await insertTeam(t, sportId, "Elsewhere", "Nine", "elsewhere nine");
-    await insertBobAllen(
+    const twelve = await insertBobAllen(
       t,
       sportId,
       clubs.map((teamId) => ({ teamId, fromYear: 1990, toYear: 1999 })),
     );
     await insertBobAllen(t, sportId, [{ teamId: other, fromYear: 1993, toYear: 1995 }]);
 
-    const resolved = await resolve(t, {
-      sportId,
+    const standing = await narrowWith(t, sportId, {
       cardYear: 1994,
       cardTeamNames: ["City11 Club11"],
     });
+    expect(standing.narrowed.playerId).toBe(twelve);
 
-    expect(resolved.playerId).toBeUndefined();
-    expect(resolved.narrowedBy).toBeUndefined();
+    const { narrowed } = await narrowWith(t, sportId, {
+      cardYear: 1994,
+      cardTeamNames: ["City11 Club11"],
+      cache: createCardYearTeamCache({ perName: 8 }),
+    });
+    expect(narrowed.playerId).toBeNull();
+    expect(narrowed.viaCareerTeam).toBeUndefined();
   });
 
   test("a spent shared cache defers the name whole, reading nothing", async () => {
@@ -2497,9 +2586,11 @@ describe("NEO-861: the card's team picks the right same-name player when only on
     const spent = createCardYearTeamCache({ budget: 2 });
     spent.reads = 2;
     const deferred = await narrow(t, sportId, { cardTeamNames: ["Padres"], cache: spent });
-    // Today's answer rides along, so a caller that cannot defer still gets it.
+    // A caller that cannot defer leaves the card unlinked.
     expect(deferred.narrowed.transactionBudgetExhausted).toBe(true);
-    expect(deferred.narrowed.playerId).toBe(active);
+    // NEO-873: nobody, not the survivor: that would be rule 5's answer standing
+    // in for a rule that could not read its evidence.
+    expect(deferred.narrowed.playerId).toBeNull();
     expect(deferred.narrowed.viaCareerTeam).toBeUndefined();
     expect(spent.reads).toBe(2);
 
@@ -2521,49 +2612,76 @@ describe("NEO-861: the card's team picks the right same-name player when only on
       return ids;
     }
 
-    test("the other namesake's career is the one that blows", async () => {
+    test("a legend whose career is past the old 24-team allowance still links", async () => {
       const t = convexTest(schema, modules);
       const { sportId, cubs } = await seedTwoClubs(t);
-      const exact = await seedClubs(t, sportId, CAREER_TEAM_READS_PER_NAME);
-      const active = await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+      const clubs = await seedClubs(t, sportId, 30);
+      await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+      const legend = await insertBobAllen(
+        t,
+        sportId,
+        clubs.map((teamId) => ({ teamId, fromYear: 1930, toYear: 1937 })),
+      );
+
+      const { narrowed } = await narrow(t, sportId, {
+        cardTeamNames: [`City${clubs.length - 1} Club${clubs.length - 1}`],
+      });
+
+      expect(narrowed).toMatchObject({ playerId: legend, viaCareerTeam: true });
+    });
+
+    test("the other namesake's career is the one that blows: nobody links, not the survivor", async () => {
+      const t = convexTest(schema, modules);
+      const { sportId, cubs } = await seedTwoClubs(t);
+      const exact = await seedClubs(t, sportId, 10);
+      await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
       const legend = await insertBobAllen(
         t,
         sportId,
         exact.map((teamId) => ({ teamId, fromYear: 1930, toYear: 1937 })),
       );
       const last = `City${exact.length - 1} Club${exact.length - 1}`;
+      // Both careers are read: the survivor's one club plus the legend's ten.
+      const careers = exact.length + 1;
 
       // Exactly the allowance still answers.
-      const atAllowance = await narrow(t, sportId, { cardTeamNames: [last] });
+      const atAllowance = await narrow(t, sportId, {
+        cardTeamNames: [last],
+        cache: createCardYearTeamCache({ perName: careers }),
+      });
       expect(atAllowance.narrowed).toMatchObject({ playerId: legend, viaCareerTeam: true });
 
-      // One more club on his career blows the read: the active namesake links.
-      const extra = await insertTeam(t, sportId, "Extra", "Club", "extra club");
-      await t.run(async (ctx) => {
-        const row = await ctx.db.get(legend);
-        await ctx.db.patch(legend, {
-          teamYears: [...(row!.teamYears ?? []), { teamId: extra, fromYear: 1930, toYear: 1937 }],
-        });
+      // One short of it cannot read the legend whole, so nobody is linked: the
+      // survivor would be rule 5's answer from a partial read.
+      const blown = await narrow(t, sportId, {
+        cardTeamNames: [last],
+        cache: createCardYearTeamCache({ perName: careers - 1 }),
       });
-      const blown = await narrow(t, sportId, { cardTeamNames: ["Extra Club"] });
-      expect(blown.narrowed.playerId).toBe(active);
+      expect(blown.narrowed.playerId).toBeNull();
       expect(blown.narrowed.viaCareerTeam).toBeUndefined();
     });
 
-    test("the survivor's own career blows: he links, not the legend", async () => {
+    test("the survivor's own career blows: nobody links, not the survivor and not the legend", async () => {
       const t = convexTest(schema, modules);
       const { sportId, padres } = await seedTwoClubs(t);
-      const clubs = await seedClubs(t, sportId, CAREER_TEAM_READS_PER_NAME + 1);
-      const active = await insertBobAllen(
+      const clubs = await seedClubs(t, sportId, 10);
+      await insertBobAllen(
         t,
         sportId,
         clubs.map((teamId) => ({ teamId, ...ACTIVE })),
       );
-      await insertBobAllen(t, sportId, [{ teamId: padres, ...LEGEND }]);
+      const legend = await insertBobAllen(t, sportId, [{ teamId: padres, ...LEGEND }]);
 
-      const { narrowed } = await narrow(t, sportId, { cardTeamNames: ["Padres"] });
+      // Control: with the full allowance the legend on the card's team links.
+      const whole = await narrow(t, sportId, { cardTeamNames: ["Padres"] });
+      expect(whole.narrowed).toMatchObject({ playerId: legend, viaCareerTeam: true });
 
-      expect(narrowed.playerId).toBe(active);
+      const { narrowed } = await narrow(t, sportId, {
+        cardTeamNames: ["Padres"],
+        cache: createCardYearTeamCache({ perName: 5 }),
+      });
+
+      expect(narrowed.playerId).toBeNull();
       expect(narrowed.viaCareerTeam).toBeUndefined();
     });
   });

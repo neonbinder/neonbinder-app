@@ -17,7 +17,12 @@ import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { resolveName } from "./tidyPickSource";
-import { PLAYER_AMBIGUITY_SCAN_LIMIT, PLAYER_AUTO_LINK_SCAN_LIMIT, sameNamePlayers } from "./players";
+import {
+  PLAYER_AMBIGUITY_SCAN_LIMIT,
+  PLAYER_AUTO_LINK_SCAN_LIMIT,
+  createCardYearTeamCache,
+  sameNamePlayers,
+} from "./players";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
 import {
@@ -64,10 +69,15 @@ async function twoMuncys(ctx: Parameters<Parameters<T["run"]>[0]>[0], w: TidyWor
 }
 
 describe("resolveName: the card's own team settles a name two players answer to", () => {
-  const resolve = (t: T, cardId: Id<"cardChecklist">, setYear: number | undefined) =>
+  const resolve = (
+    t: T,
+    cardId: Id<"cardChecklist">,
+    setYear: number | undefined,
+    opts: Parameters<typeof resolveName>[5] = {},
+  ) =>
     t.run(async (ctx) => {
       const card = (await ctx.db.get(cardId)) as Doc<"cardChecklist">;
-      return resolveName(ctx as unknown as MutationCtx, card, "player", MUNCY, setYear);
+      return resolveName(ctx as unknown as MutationCtx, card, "player", MUNCY, setYear, opts);
     });
 
   test("exactly one on the card's team that year links, via the card's team", async () => {
@@ -158,20 +168,82 @@ describe("resolveName: the card's own team settles a name two players answer to"
     expect(await resolve(t, id, 2024)).toEqual({ state: "pending" });
   });
 
-  test("a blown team-read allowance names nobody, so the name waits", async () => {
-    const t = newT();
-    const id = await t.run(async (ctx) => {
+  /** A first namesake with nine 2024 stints on other clubs, a second on the Padres. */
+  async function nineClubsAndPadres(t: T) {
+    return t.run(async (ctx) => {
       const w = await seedTidyWorld(ctx);
-      // The first candidate's career spends rule 4's whole allowance (8 teams) on other clubs.
       const stints: Array<{ teamId: Id<"teams">; fromYear: number; toYear: number }> = [];
       for (let i = 0; i < 9; i++) {
         stints.push({ teamId: await addTeam(ctx, w, `City ${i}`, `Club ${i}`), ...IN_2024 });
       }
       await addPlayer(ctx, w, MUNCY, stints);
-      await addPlayer(ctx, w, MUNCY, [{ teamId: w.padres, ...IN_2024 }]);
-      return printCard(ctx, w, { number: "1", pendingPlayerNames: [MUNCY], extra: { teamOnCardIds: [w.padres] } });
+      const onPadres = await addPlayer(ctx, w, MUNCY, [{ teamId: w.padres, ...IN_2024 }]);
+      const id = await printCard(ctx, w, {
+        number: "1",
+        pendingPlayerNames: [MUNCY],
+        extra: { teamOnCardIds: [w.padres] },
+      });
+      return { id, onPadres };
     });
-    expect(await resolve(t, id, 2024)).toEqual({ state: "pending" });
+  }
+
+  test("a namesake with more clubs than the old 8-team allowance is read whole, so the Padres namesake links", async () => {
+    const t = newT();
+    const { id, onPadres } = await nineClubsAndPadres(t);
+    expect(await resolve(t, id, 2024)).toEqual({
+      state: "playerLink",
+      playerId: onPadres,
+      via: "cardTeam",
+    });
+  });
+
+  test("ten namesakes active in the set's year on ten different teams: the one on the card's team links (past the old 8)", async () => {
+    const t = newT();
+    const { id, onPadres } = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const onPadres = await addPlayer(ctx, w, MUNCY, [{ teamId: w.padres, ...IN_2024 }]);
+      for (let i = 0; i < 9; i++) {
+        await addPlayer(ctx, w, MUNCY, [
+          { teamId: await addTeam(ctx, w, `City ${i}`, `Club ${i}`), ...IN_2024 },
+        ]);
+      }
+      const id = await printCard(ctx, w, {
+        number: "1",
+        pendingPlayerNames: [MUNCY],
+        extra: { teamOnCardIds: [w.padres] },
+      });
+      return { id, onPadres };
+    });
+    expect(await resolve(t, id, 2024)).toEqual({
+      state: "playerLink",
+      playerId: onPadres,
+      via: "cardTeam",
+    });
+  });
+
+  test("a team-read allowance the careers cannot fit names nobody, so the name waits", async () => {
+    const t = newT();
+    const { id } = await nineClubsAndPadres(t);
+    // Lowered below the ten clubs the two careers consult (`perName` only lowers).
+    const teamCache = createCardYearTeamCache({ perName: 9 });
+    const meter = { reads: 0 };
+    expect(await resolve(t, id, 2024, { teamCache, meter })).toEqual({ state: "pending" });
+    // Over the ceiling for good, not for want of room: nothing to ask again.
+    expect(meter).not.toHaveProperty("deferred");
+  });
+
+  test("a name that does not fit what earlier names left of the transaction waits and marks the meter deferred", async () => {
+    const t = newT();
+    const { id } = await nineClubsAndPadres(t);
+    // Earlier names already spent the budget (reads > 0, so this one is not first).
+    const teamCache = createCardYearTeamCache({ budget: 5 });
+    teamCache.reads = 5;
+    const meter: { reads: number; deferred?: boolean } = { reads: 0 };
+    expect(await resolve(t, id, 2024, { teamCache, meter })).toEqual({ state: "pending" });
+    expect(meter.deferred).toBe(true);
+    // The same name on a fresh cache answers: it was deferred, not refused.
+    const fresh = await resolve(t, id, 2024, { teamCache: createCardYearTeamCache() });
+    expect(fresh).toMatchObject({ state: "playerLink", via: "cardTeam" });
   });
 
   test("one player who answers to the name still links as before", async () => {
