@@ -521,7 +521,15 @@ const bornSetLeagueMemo = new WeakMap<object, BornSetLeagueMemo>();
  * Memoised per brand and per sport for the whole mutation, keyed on the
  * transaction's `db`, so a sync minting many sets under one brand walks to the
  * sport and resolves its league once (`insertSetWithBaseFromSl`'s per-root
- * read budget stays query-free).
+ * read budget stays query-free FOR THIS CALL).
+ *
+ * NEO-859 — creation sites no longer call this directly: they call
+ * `lib/setTeamFromName.bornSetTeamAndLeague`, which wraps it and may replace
+ * the league with the one of a team the set's name says. That lookup is NOT
+ * query-free (two indexed reads per set plus a `get` per alias hit); its reads
+ * are returned as `ops`, and `storeSelectorOptions` / `storeReconciledOptions`
+ * charge them to their budgets. `insertSetWithBaseFromSl` has no budget of its
+ * own and is bounded by `MAX_SL_SETS_PER_MUTATION` (see there).
  */
 export async function bornSetLeagueIds(
   ctx: MutationCtx,

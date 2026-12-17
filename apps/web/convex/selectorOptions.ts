@@ -308,6 +308,7 @@ import {
   teamDefaultPatch,
   type TeamDefault,
 } from "./lib/selectorTeams";
+import { teamCascadeInFlight, writeSetLevelTeamDefault } from "./lib/setLevelTeamWrite";
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS } from "./features/cardAttention";
 import {
   addPlayerSport,
@@ -439,9 +440,10 @@ import {
   findLeagueByName,
   findOrCreateLeague,
   normalizeLeagueName,
-  // NEO-569 — a new SET (not a team) is born with the sport's major league.
-  bornSetLeagueIds,
 } from "./leagues";
+// NEO-569 / NEO-859 — a new SET is born with the sport's major league, or with
+// the team its name says and that team's league.
+import { bornSetTeamAndLeague } from "./lib/setTeamFromName";
 // PR 451 (NEO-478 / NEO-487) — the publisher checklist's pairing (pure, rule
 // 7), the shared team splitter, and the "Waiting on BuySportsCards…" run key.
 import {
@@ -3405,6 +3407,16 @@ export const getCardChecklist = query({
  *
  * 800 writes plus the ~60 fixed operations lands just under the ~900 line.
  *
+ * NEO-859 — a fresh `setName` insert also spends the READS of the team lookup
+ * that reads the set's name (`lib/setTeamFromName.bornSetTeamAndLeague`): two
+ * indexed reads, a `get` per alias hit, the team's league when one is found,
+ * and the brand's year-and-sport walk once. They are charged to this budget
+ * (`lookupOps`, reported inside `writeOps`) so a year sync that mints hundreds
+ * of sets stays under the line: about 3 spent per new set instead of 1, so a
+ * page stores roughly a third as many new sets and the replay (same payload,
+ * stored prefix matching by id for free) walks into the rest. Nothing is
+ * dropped: an unreached item is `hasMore`, exactly as for writes.
+ *
  * The UNLINK pass runs AFTER the item loop, so its patches land in the
  * reported `writeOps` but are not part of the budget CHECK — it is never
  * truncated, for the reason its sibling gives: it is evidence-driven (a
@@ -3424,11 +3436,15 @@ export const SELECTOR_STORE_WRITE_BUDGET = 800;
  * gives up and says so.
  *
  * A runaway guard, not a budget. `MAX_SYNC_ITEMS` (2,000) items is at most
- * three budget-full pages, and a page that writes nothing ends the walk, so a
- * real sync finishes in one or two. Reaching 8 means a page is not advancing —
- * a bug, and one that must not be reported to the operator as a finished sync.
+ * three budget-full pages of plain writes, and a page that writes nothing ends
+ * the walk, so a real sync finishes in one or two. NEO-859: 2,000 NEW sets also
+ * spend the name-lookup reads, and a set whose name is a team costs about 5 ops
+ * (its insert, the 2 index reads, the alias `get`, the league `get`), so 2,000
+ * of them are about 13 pages of 800; the guard sits at 16: past the worst honest sync, still a
+ * bug when reached — a page that is not advancing must not be reported to the
+ * operator as a finished sync.
  */
-export const SELECTOR_STORE_MAX_PAGES = 8;
+export const SELECTOR_STORE_MAX_PAGES = 16;
 
 /** What one `storeSelectorOptions` call reports; see its `returns` validator. */
 type StoreSelectorOptionsResult = {
@@ -4063,6 +4079,17 @@ async function storeSelectorOptionsInTx(
    */
   let inserts = 0;
   const willPatch = new Set<string>();
+  /**
+   * NEO-859 — the READS a new set's team lookup spent (`bornSetTeamAndLeague`:
+   * the name and alias indexes, a `get` per alias hit, the team's league, and
+   * the brand's year and sport walk once). They are not writes, but a year
+   * sync mints hundreds of sets in one transaction and an uncounted read per
+   * set would be exactly the unbudgeted per-item cost NEO-296 exists to stop.
+   * So they spend this call's budget like a write does, and a replay re-reads
+   * only the sets it has not stored yet (a stored one matches by id and mints
+   * nothing).
+   */
+  let lookupOps = 0;
   /** Items this call reached. The rest are the caller's next call. */
   let itemsProcessed = 0;
   // NEO-300 — the subtree walk's reads, counted at the call site and
@@ -4083,7 +4110,7 @@ async function storeSelectorOptionsInTx(
     // one that spent the budget rather than the one after it. Everything
     // already decided is written by the passes below and commits with this
     // transaction; the tail is untouched, never half-applied.
-    if (inserts + willPatch.size >= writeBudget) break;
+    if (inserts + willPatch.size + lookupOps >= writeBudget) break;
     itemsProcessed = i + 1;
     const option = options[i];
     const item = items[i];
@@ -4335,8 +4362,15 @@ async function storeSelectorOptionsInTx(
     };
     // NEO-569 — a new set is born with its sport's major league (memoised
     // per brand for the whole call, so the batch resolves it once).
-    const bornLeagueIds =
-      level === "setName" && parentId ? await bornSetLeagueIds(ctx, parentId) : undefined;
+    // NEO-859 — and with the team its name says, with that team's league in
+    // place of the default (`bornSetTeamAndLeague`, shared by every creation
+    // site). The lookup's reads are charged to this call's budget below.
+    const born =
+      level === "setName" && parentRowForCopyDown
+        ? await bornSetTeamAndLeague(ctx, parentRowForCopyDown, insertValue)
+        : undefined;
+    if (born) lookupOps += born.ops;
+    const teamDefault = born ? born.teamDefault : parentTeamDefault;
     const id = await ctx.db.insert("selectorOptions", {
       ...newRowSubtreeCounts(level),
       level,
@@ -4355,8 +4389,8 @@ async function storeSelectorOptionsInTx(
         ? { metadata: insertMetadata }
         : {}),
       ...(Object.keys(features).length > 0 ? { features } : {}),
-      ...parentTeamDefault,
-      ...(bornLeagueIds ? { leagueIds: bornLeagueIds } : {}),
+      ...teamDefault,
+      ...(born?.leagueIds ? { leagueIds: born.leagueIds } : {}),
       ...(sportConfig ? { sportConfig } : {}),
       lastUpdated: Date.now(),
     });
@@ -4499,7 +4533,10 @@ async function storeSelectorOptionsInTx(
   // ancestor walk, `annotateHasCards`) are the ~60 fixed operations the
   // budget already sets aside for and are not counted here. The `children`
   // union's patch is one more and is inside that fixed allowance.
-  const writeOps = inserts + patches;
+  // NEO-859 — plus the per-set team lookup's reads (`lookupOps`), which are
+  // per item and so cannot hide in that fixed allowance. `writeOps` is the
+  // budget's unit: what a caller sums into `spent`.
+  const writeOps = inserts + patches + lookupOps;
   const hasMore = itemsProcessed < options.length;
   if (hasMore) {
     // Structured, and loud: a truncated store is the one result a caller
@@ -5174,8 +5211,13 @@ export const addCustomSelectorOption = mutation({
     }
 
     // NEO-569 — a new set is born with its sport's major league.
-    const bornLeagueIds =
-      level === "setName" && parentId ? await bornSetLeagueIds(ctx, parentId) : undefined;
+    // NEO-859 — and with the team its name says, and that team's league in
+    // its place (`bornSetTeamAndLeague`, shared by every creation site).
+    const born =
+      level === "setName" && parent
+        ? await bornSetTeamAndLeague(ctx, parent, value)
+        : undefined;
+    const teamDefault = born ? born.teamDefault : parentTeamDefault;
 
     const id = await ctx.db.insert("selectorOptions", {
       ...newRowSubtreeCounts(level),
@@ -5189,8 +5231,8 @@ export const addCustomSelectorOption = mutation({
       createdByUserId: userId,
       ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
       ...(Object.keys(features).length > 0 ? { features } : {}),
-      ...parentTeamDefault,
-      ...(bornLeagueIds ? { leagueIds: bornLeagueIds } : {}),
+      ...teamDefault,
+      ...(born?.leagueIds ? { leagueIds: born.leagueIds } : {}),
       lastUpdated: Date.now(),
     });
 
@@ -9662,15 +9704,6 @@ const TEAM_CASCADE_NODE_PAGE = 300;
 const TEAM_CASCADE_PREVIEW_CARD_CAP = 2000;
 
 /**
- * How long a `teamCascadeStartedAt` stamp is believed. A cascade over even a
- * very large set finishes in seconds — each invocation is one `runAfter(0)`
- * behind the last — so a stamp this old marks a cascade that died (a failed
- * chunk, a deploy mid-run), and the next edit overwrites it rather than
- * leaving the set locked. See the field in schema.ts.
- */
-const TEAM_CASCADE_STALE_MS = 10 * 60 * 1000;
-
-/**
  * NEO-556 — a set-level team and "No Team" are two answers to one question;
  * the one writer refuses both at once rather than picking one. Shared with
  * the preview so the dialog can never count a write that would be refused.
@@ -9873,7 +9906,7 @@ export const getSelectorOptionTeamCascadePreview = query({
  * Refused while the LAST edit's cascade is still running (a fresh
  * `teamCascadeStartedAt`, see schema.ts): a second value, or a clear, landing
  * between that cascade's chunks would race it card by card. A stamp older
- * than `TEAM_CASCADE_STALE_MS` is a cascade that died and is overwritten.
+ * than `TEAM_CASCADE_STALE_MS` (`lib/setLevelTeamWrite.ts`) is a cascade that died and is overwritten.
  *
  * Every refusal is a `ConvexError` carrying a sentence for a person (see
  * `lib/errors/user-facing-message.ts`).
@@ -9897,10 +9930,7 @@ export const setSelectorOptionTeams = mutation({
     const userId = await requireAdmin(ctx);
     const row = await requireTeamEditableRow(ctx, args.selectorOptionId);
     const now = Date.now();
-    if (
-      row.teamCascadeStartedAt !== undefined &&
-      now - row.teamCascadeStartedAt < TEAM_CASCADE_STALE_MS
-    ) {
+    if (teamCascadeInFlight(row, now)) {
       throw new ConvexError(
         "Still applying the last team change. Try again in a moment.",
       );
@@ -9925,34 +9955,7 @@ export const setSelectorOptionTeams = mutation({
       );
       next = ids.length > 0 ? { kind: "teams", teamIds: ids } : { kind: "unset" };
     }
-    const previous = teamDefaultOf(row);
-    const cascades = next.kind !== "unset";
-
-    await ctx.db.patch(row._id, {
-      // Exactly one state stored: the other field is removed in the same
-      // patch (NEO-556), and an empty array is never stored — absent IS "no
-      // set-level team".
-      ...teamDefaultPatch(next),
-      // Stamped only when a cascade is actually scheduled; a clear schedules
-      // nothing, and also wipes a stale stamp it was allowed past.
-      teamCascadeStartedAt: cascades ? now : undefined,
-      lastUpdated: now,
-    });
-
-    if (cascades) {
-      await ctx.scheduler.runAfter(
-        0,
-        internal.selectorOptions.cascadeSelectorOptionTeams,
-        {
-          rootId: row._id,
-          previousTeamIds: previous.kind === "teams" ? previous.teamIds : [],
-          ...(previous.kind === "noTeam" ? { previousNoTeam: true } : {}),
-          teamIds: next.kind === "teams" ? next.teamIds : [],
-          ...(next.kind === "noTeam" ? { noTeamDefault: next.noTeamDefault } : {}),
-          startedAt: now,
-        },
-      );
-    }
+    await writeSetLevelTeamDefault(ctx, row, next, now);
     return null;
   },
 });
@@ -9999,8 +10002,10 @@ export const setSelectorOptionLeagues = mutation({
 
 /**
  * NEO-277 — the chunked, self-rescheduling cascade behind
- * `setSelectorOptionTeams`. Internal: the only caller is that mutation, and
- * the arguments name a subtree and a previous value that only it knows.
+ * `setSelectorOptionTeams`. Internal: scheduled only by
+ * `writeSetLevelTeamDefault` (from that mutation and from the first Set Up's
+ * team fill), and the arguments name a subtree and a previous value that only
+ * those writers know.
  *
  * First invocation (no `nodeIds`): walks the subtree once, patches every
  * descendant NODE that follows (same verdict as cards, minus the card-only
@@ -10075,7 +10080,8 @@ export const cascadeSelectorOptionTeams = internalMutation({
   handler: async (ctx, args) => {
     const next = args.teamIds;
     if (args.noTeamDefault && next.length > 0) {
-      // Only `setSelectorOptionTeams` schedules this, and it refuses both.
+      // Only `writeSetLevelTeamDefault` schedules this (callers: `setSelectorOptionTeams`
+      // and the first Set Up's team fill), and it passes one or the other, never both.
       throw new Error("cascadeSelectorOptionTeams: teams and No Team together");
     }
     const nextDefault: TeamDefault | null = args.noTeamDefault
@@ -16308,8 +16314,9 @@ async function rehomeSetRowsForSyncInSlices(
  * (`chunkSlRoots`) and sums the counts, so a full review
  * (`MAX_SL_SETS_PER_SYNC` entries) is five transactions, not one. The duplicate checks read the year's `setName` rows ONCE per
  * transaction (`buildSetNameIndex`, bounded by `MAX_YEAR_SET_ROWS`) and every
- * root is filed against that index — the helper reads nothing but the brand
- * row per root. A truncated index cannot answer "exists elsewhere", so
+ * root is filed against that index. Each root also reads the brand row and, since
+ * NEO-859, its name for a team (the `MAX_SL_SETS_PER_MUTATION` note in
+ * `setFromMarketplace.ts` has that cost). A truncated index cannot answer "exists elsewhere", so
  * nothing is written against it: `indexTruncated: true` comes back with
  * every count at zero, and the action reports the roots it did not file.
  */

@@ -459,10 +459,7 @@ export async function writeSelectorOptionLeagues(
   }
   const now = Date.now();
   const lock = await leagueLockRow(ctx, row);
-  if (
-    lock.leagueCascadeStartedAt !== undefined &&
-    now - lock.leagueCascadeStartedAt < LEAGUE_CASCADE_STALE_MS
-  ) {
+  if (leagueLockIsFresh(lock, now)) {
     throw new ConvexError("Still applying the last league change. Try again in a moment.");
   }
   const ids = [...new Set(leagueIds)];
@@ -503,6 +500,29 @@ export async function writeSelectorOptionLeagues(
     ...(next ? { nextLeagueId: next } : {}),
     startedAt: now,
   });
+}
+
+function leagueLockIsFresh(
+  lock: Pick<Doc<"selectorOptions">, "leagueCascadeStartedAt">,
+  now: number,
+): boolean {
+  return (
+    lock.leagueCascadeStartedAt !== undefined &&
+    now - lock.leagueCascadeStartedAt < LEAGUE_CASCADE_STALE_MS
+  );
+}
+
+/**
+ * NEO-859 — a league cascade within this row's set is still running, so
+ * `writeSelectorOptionLeagues` would refuse. For a caller that must skip
+ * rather than throw.
+ */
+export async function leagueCascadeInFlight(
+  ctx: ReadCtx,
+  row: Doc<"selectorOptions">,
+  now: number,
+): Promise<boolean> {
+  return leagueLockIsFresh(await leagueLockRow(ctx, row), now);
 }
 
 /**
