@@ -121,7 +121,9 @@ export const settleTeamNamesPage = internalMutation({
     // page's read meter (the player leg's own reads plus the team reads).
     const teamCache = createCardYearTeamCache();
     const fewerThanTwo = new Set<string>();
-    const meter = { reads: 0 };
+    // NEO-873: `deferred` is set by `linkWaitingPlayerNames` when a name's
+    // card-team read did not fit in what the page's `teamCache` has left.
+    const meter: { reads: number; deferred?: boolean } = { reads: 0 };
     for (const [at, cardId] of args.cardIds.entries()) {
       // End the page, never the answer: a card that is reached is settled in
       // full. The first card always runs, so every page makes progress.
@@ -169,6 +171,15 @@ export const settleTeamNamesPage = internalMutation({
       });
       linked += byTeam.length;
       meter.reads += SETTLE_LINK_WRITE_READS * byTeam.length;
+      // NEO-873: a name on this card could not be read whole in what is left of
+      // the page's team reads, so it was left waiting, unanswered. End the page
+      // and hand this card (what it did link is written; only its waiting names
+      // are asked again) to the next one, where it starts fresh. Never for the
+      // first card: it starts on a fresh cache, so a deferral there would only
+      // come back round, and its waiting name is asked again on the walk's open.
+      if (meter.deferred && at > 0) {
+        return { linked, unvisited: args.cardIds.slice(at) };
+      }
     }
     return { linked };
   },

@@ -373,6 +373,19 @@ async function roomToRead(ctx: { meta: QueryCtx["meta"] }): Promise<boolean> {
  * and the next page starts from a fresh transaction. The page's first card
  * never defers, so every page advances, and that card alone costs a fraction of
  * the limit (`parallelChecklistBuild.addNew.test.ts` pins all three).
+ *
+ * NEO-873 — the card-year narrowing now reads every namesake's whole career,
+ * up to `CARD_YEAR_TEAM_READS_PER_TRANSACTION` (768) team documents a page, which
+ * is inside the 2,000 this reserve leaves, not beside it: a later card starts
+ * with at most 4,096 - 2,000 = 2,096 used (the page's narrowing reads already
+ * among them), costs at most the ~1,114 measured above for its other reads, and
+ * its own narrowing is admitted only when it fits what the page's 768 has left
+ * (`admitTeamRule`, players.ts), so at most 2,096 + 1,114 + 768 = 3,978 calls,
+ * under the limit. The first card, which is never deferred, adds its
+ * narrowing (a name starting on the fresh cache may use its whole 768-team
+ * allowance in each rule it reaches) to the same ~1,114: about 3,800 at the
+ * very worst, and nothing like it on real data (the most-shared name in
+ * production's reference data needs 35 team reads).
  */
 export const BORN_CARD_QUERY_RESERVE = 2000;
 /** Room left in this transaction's index-range budget for one more born card? */
@@ -2796,9 +2809,11 @@ async function bornSetYear(ctx: MutationCtx, env: CopyPageEnv): Promise<number |
  *     several, when `narrowSameNamePlayersByCardYear` leaves exactly one (the set's year, then the printed team); every other
  *     name stays a pending name for the operator (`boundPendingNames`). The
  *     narrowing shares one card-year cache per page, as the commit's prelude
- *     does; when that cache's read ceiling is spent the card is NOT born and
- *     the page ends before it (`deferred`), so the next page walks it from a
- *     fresh cache and answers as it would have first;
+ *     does, and reads every namesake's whole career before it answers
+ *     (NEO-873); when a name does not fit in what that cache's read ceiling
+ *     has left the card is NOT born and the page ends before it (`deferred`),
+ *     so the next page walks it from a fresh cache and answers as it would
+ *     have first;
  *   - a card whose listing printed a name never takes the "Player on every
  *     card" default (`listingNamedPlayer`, product invariant 8), the cameos
  *     still apply (`bornCardPlayers`);
@@ -2819,8 +2834,12 @@ async function bornSetYear(ctx: MutationCtx, env: CopyPageEnv): Promise<number |
  *     one the action resolved (`resolveVariationParents`), else none.
  *
  * `canDefer` is false for the first card a page handles: a page that made no
- * progress would be asked again forever, so that card takes its partial answer
- * (the commit's own livelock guard).
+ * progress would be asked again forever, so that card cannot be deferred
+ * (the commit's own livelock guard). Its first name to read teams starts on the
+ * fresh cache and finishes whole; a name that still comes back unanswered
+ * (NEO-873: it did not fit what the card's earlier names left, or its careers
+ * alone exceed `NAMESAKE_TEAM_READS_PER_NAME`) has no `playerId` and so stays a
+ * pending name for the operator, never a link from a partial read.
  */
 async function insertOneBorn(
   ctx: MutationCtx,

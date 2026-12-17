@@ -1846,6 +1846,12 @@ type NameReviewAnswer = {
   narrowedByCardYear?: boolean;
   narrowedBy?: "cardYear" | "hallOfFame" | "careerTeam";
   candidatePlayerIds?: Array<Id<"players">>;
+  /**
+   * NEO-873 — the batch had too little of its transaction's team reads left to
+   * answer this name whole, so it is UNANSWERED; the gate asks again in a later
+   * call (`askNamesForReview`). Never stored in `resolvedByNorm`.
+   */
+  deferred?: boolean;
 };
 /** PR 451 — names per `players.resolveNamesForReview` call, and calls in flight. */
 export const NAME_REVIEW_SLICE = 25;
@@ -2447,22 +2453,53 @@ export async function computeGateFacts(
   for (let i = 0; i < teamAsks.length; i += FIND_MANY_TEAMS_BY_NAME_MAX) {
     teamSlices.push(teamAsks.slice(i, i + FIND_MANY_TEAMS_BY_NAME_MAX));
   }
+  /**
+   * NEO-873 — one slice of names, answered whole. The team rules read every
+   * namesake's whole career, and a slice's names share ONE transaction's reads,
+   * so `resolveNamesForReview` may hand a name back `deferred` (unanswered):
+   * it did not fit in what the names before it left. Those names are asked
+   * again, in a new call (`NAME_REVIEW_SLICE` at most, the same function), where
+   * the first name to read teams always finishes, so every call answers at
+   * least one. Rounds repeat until nothing is deferred. A round that answers
+   * nothing (it cannot happen on a fresh transaction; the guard is for a
+   * misbehaving server) leaves the rest unanswered, which the gate reads as no
+   * match and sends to review: never a guess. The result is aligned with
+   * `slice`; `undefined` is an unanswered name.
+   */
+  const askNamesForReview = async (
+    slice: typeof playerAsks,
+  ): Promise<Array<NameReviewAnswer | undefined>> => {
+    const answers: Array<NameReviewAnswer | undefined> = slice.map(() => undefined);
+    let waiting = slice.map((_, i) => i);
+    while (waiting.length > 0) {
+      const asked = waiting;
+      const out: NameReviewAnswer[] = await gate.runQuery(internal.players.resolveNamesForReview, {
+        sportId: args.sportId,
+        ...(setYear !== undefined ? { cardYear: setYear } : {}),
+        names: asked.map((at) => {
+          const [normalized, name] = slice[at];
+          const teams = cardTeamNamesFor(normalized);
+          return teams.length > 0 ? { name, cardTeamNames: teams } : { name };
+        }),
+      });
+      const deferredAgain: number[] = [];
+      asked.forEach((at, k) => {
+        const answer = out[k];
+        if (!answer) return;
+        if (answer.deferred) deferredAgain.push(at);
+        else answers[at] = answer;
+      });
+      if (deferredAgain.length === asked.length) break;
+      waiting = deferredAgain;
+    }
+    return answers;
+  };
   const [history, playerAnswers, teamAnswers] = await timedPhase(args.timing, "resolve", () =>
-    settleAll<[SetHistory | null, NameReviewAnswer[][], Array<Array<Doc<"teams"> | null>>]>([
+    settleAll<
+      [SetHistory | null, Array<Array<NameReviewAnswer | undefined>>, Array<Array<Doc<"teams"> | null>>]
+    >([
       historyScan,
-      mapBounded(
-        playerSlices,
-        (slice) =>
-          gate.runQuery(internal.players.resolveNamesForReview, {
-            sportId: args.sportId,
-            ...(setYear !== undefined ? { cardYear: setYear } : {}),
-            names: slice.map(([normalized, name]) => {
-              const teams = cardTeamNamesFor(normalized);
-              return teams.length > 0 ? { name, cardTeamNames: teams } : { name };
-            }),
-          }),
-        NAME_REVIEW_CONCURRENCY,
-      ),
+      mapBounded(playerSlices, askNamesForReview, NAME_REVIEW_CONCURRENCY),
       mapBounded(
         teamSlices,
         (slice) =>
@@ -21587,8 +21624,10 @@ function boundedAliasInput(raw: ReadonlyArray<string>): string[] {
  *             `playerSports` one and the `playerAliases` one: up to 3 index
  *             reads, plus one `db.get` per membership or alias holder, up to
  *             `PLAYER_AUTO_LINK_SCAN_LIMIT` + 1 (33) gets), so **2-3 on the
- *             ordinary path**; an ambiguous name adds the card-year tie-break, itself
- *             capped at `CARD_YEAR_TEAM_READS_PER_NAME` (8)
+ *             ordinary path**; an ambiguous name adds the card-year tie-break,
+ *             which reads one team document per DISTINCT team across its
+ *             namesakes' stints (NEO-873: at most `NAMESAKE_TEAM_READS_PER_NAME`,
+ *             768, and 35 for the most-shared name in production's data)
  *   teams   — 1 `resolveCardTeamName` → `findTeamsByFullName`, **1–2 on the
  *             ordinary path**, up to 18 when one alias key is held by many
  *             rows (the preloaded college programs: "Miami", "Wisconsin")
@@ -21599,13 +21638,17 @@ function boundedAliasInput(raw: ReadonlyArray<string>): string[] {
  * (~1,800 strains, ~4,000 fails — `CARDS_PER_COMMIT_CHUNK`), leaving room for
  * the prelude's fixed preamble and ancestry tail on every page.
  *
- * The tie-break's 8 is PER NAME, so on its own it would put the worst case at
- * 8 × 300 = 2,400 reads — past the straining line. It is joined by a
- * transaction total, `CARD_YEAR_TEAM_READS_PER_TRANSACTION`, which the walk
- * below treats as a reason to END THE PAGE rather than to answer the
- * remaining names on a spent budget. So this page size is the ceiling on
- * names and that one is the ceiling on reads; whichever is reached first
- * stops the page, and `hasMore` carries the rest.
+ * The tie-break's allowance is PER NAME, so on its own it would put the worst
+ * case far past the straining line. It is joined by a transaction total,
+ * `CARD_YEAR_TEAM_READS_PER_TRANSACTION` (768, NEO-873), which the walk below
+ * treats as a reason to END THE PAGE rather than to answer the remaining names
+ * on a spent budget: a name whose team rules do not fit in what the page has
+ * left is deferred WHOLE (`transactionBudgetExhausted`) and the next page walks
+ * it from a fresh cache, where the first name always fits. So this page size is
+ * the ceiling on names and that one is the ceiling on reads; whichever is
+ * reached first stops the page, and `hasMore` carries the rest. A name whose
+ * namesakes alone need more than a name's allowance (768 distinct teams, never
+ * seen in real data) is answered by nobody: it stays unlinked and pink.
  *
  * ## Why the prelude needed this at all
  *
@@ -21808,7 +21851,7 @@ export const commitCardChecklistPrelude = internalMutation({
      * the page to end on it without seeding a few hundred teams.
      *
      * Same contract as `namesPerPage` directly above: it can only make the
-     * ceiling SMALLER (`createCardYearTeamCache` clamps it), because
+     * ceiling SMALLER (`createCardYearTeamCache` clamps it, to 768 at most), because
      * `CARD_YEAR_TEAM_READS_PER_TRANSACTION` is the transaction's bound and
      * nothing gets to raise it. Ignored on a whole-prelude call, which is
      * unpaged and so has no ceiling to lower.
@@ -23460,11 +23503,12 @@ export const commitCardChecklistPrelude = internalMutation({
      * collision.
      *
      * The ceiling it carries is a transaction bound and nothing else — how
-     * much EVIDENCE one name gets is `CARD_YEAR_TEAM_READS_PER_NAME`, which
-     * is per name and unshared, so an answer never depends on what came
-     * before it. Reaching the ceiling ends this PAGE (see the player loop
-     * below); the names behind it are walked by the next transaction from a
-     * fresh cache and answer identically. An unpaged whole-prelude call has
+     * much EVIDENCE one name gets is every namesake's whole career
+     * (`NAMESAKE_TEAM_READS_PER_NAME`), which is per name and unshared, so an
+     * answer never depends on what came before it. A name that does not fit
+     * in what this page has left ends the PAGE (see the player loop below);
+     * the names behind it are walked by the next transaction from a fresh
+     * cache and answer identically. An unpaged whole-prelude call has
      * nowhere to resume to, so it keeps the unbounded walk it always had —
      * the same reason its `walkBudget` is `Infinity`.
      */
@@ -23982,12 +24026,13 @@ export const commitCardChecklistPrelude = internalMutation({
          *
          * LIVELOCK GUARD: a page that ends having walked NOTHING would
          * reschedule itself forever on the same offset. Two things stop it,
-         * and the first alone is sufficient — a fresh cache starts at zero
-         * reads with a budget of at least one, so the first name of any page
-         * always gets its allowance. `walked > 1` is the structural backstop
-         * in case that ever stops being true; when it holds, this name's
-         * partial answer is simply used, which is a worse answer but never a
-         * stalled commit.
+         * and the first alone is sufficient — a name that starts on a cache
+         * with no reads is never deferred (its allowance fits the budget), so
+         * the first name of any page always finishes. `walked > 1` is the
+         * structural backstop in case that ever stops being true; when it
+         * fails, NEO-873: the name is NOT linked (a deferred narrowing carries
+         * no `playerId`), never answered from a partial read, and the commit
+         * does not stall.
          */
         if (
           narrowed.transactionBudgetExhausted &&

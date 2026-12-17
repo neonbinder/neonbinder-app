@@ -102,15 +102,18 @@ export const APPLY_TO_ALL_PAGE_SIZE = 50;
  * A page of 50 is about 500 to 650 operations before the player leg (see
  * `APPLY_TO_ALL_PAGE_SIZE`), and that leg adds, per waiting name, the index and
  * row reads of the same-name lookup, the card's team names, and the team
- * documents the card-year rule consults (up to `CARD_YEAR_TEAM_READS_PER_NAME`,
- * 8, for each name). A page of cards each waiting on several shared names could
- * therefore climb toward the transaction's limit, which production's prelude
- * avoids the same way (`CARD_YEAR_TEAM_READS_PER_TRANSACTION`, players.ts): the
- * per-name allowance bounds what a NAME may consult, this bounds what a
- * TRANSACTION may spend, and reaching it ENDS THE PAGE, never degrades an
- * answer. Every card the page reached was settled in full; every card it did
- * not is walked by the next page, from a fresh cache, with the answer it would
- * have had first in line.
+ * documents the card-year rule consults (every namesake's whole season, up to
+ * `NAMESAKE_TEAM_READS_PER_NAME`, for each name). A page of cards each waiting
+ * on several shared names could therefore climb toward the transaction's limit,
+ * which production's prelude avoids the same way
+ * (`CARD_YEAR_TEAM_READS_PER_TRANSACTION`, players.ts): the per-name allowance
+ * bounds what a NAME may consult, this bounds what a TRANSACTION may spend, and
+ * reaching it ENDS THE PAGE, never degrades an answer. Every card the page
+ * reached was settled in full; every card it did not is walked by the next
+ * page, from a fresh cache, with the answer it would have had first in line.
+ * NEO-873: that includes a card where a name did not fit in what the page's
+ * team reads had left (`meter.deferred`, set by `linkWaitingPlayerNames`): the
+ * settle hands that card to the next page, which asks its waiting names again.
  *
  * 600 keeps the player leg's own reads well inside the ~900-operation
  * comfortable band beside the team leg's. The meter is checked BEFORE each
