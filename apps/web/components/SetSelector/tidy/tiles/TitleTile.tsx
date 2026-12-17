@@ -6,6 +6,7 @@ import { assessListingTitle, titleDescription } from "../../../../convex/feature
 import { titleFitsOnShortName } from "../../../../convex/features/listingInputs";
 import { MAX_LISTING_SHORT_NAME_LENGTH } from "../../../../convex/listingShortName";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
+import { isQuietFocus } from "../../../primitives/Autocomplete";
 import { Input } from "../../../primitives/Input";
 import { OverflowTextarea } from "../../../primitives/OverflowTextarea";
 import NeonButton from "../../../modules/NeonButton";
@@ -146,16 +147,20 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   // nobody typed. An editor that opened itself closes if the new title fits and
   // stays open on it if it is still over; one the operator opened (Edit title,
   // a focus, a Regenerate that came back over) stays open. Typed words and a
-  // put-back (both `typedOwn`) are never replaced. A focused box is never closed
-  // (focus sets `openedByOperator`), so focus cannot fall to the page here. A
+  // put-back (both `typedOwn`) are never replaced. A box that holds focus is never
+  // closed here, whoever put the focus there (`holdsFocus` follows the box's own
+  // focus and blur; the walk's own focus is not a touch, so it does not set
+  // `openedByOperator`), so focus cannot fall to the page. A
   // save in flight keeps the box open too: Regenerate's first write changes
   // `stored` while its second is still going, and the save closes the box itself
   // when it finishes.
+  const [holdsFocus, setHoldsFocus] = useState(false);
+  if (draft === null && holdsFocus) setHoldsFocus(false);
   const [storedSeen, setStoredSeen] = useState(stored);
   if (storedSeen !== stored) {
     setStoredSeen(stored);
     if (draft !== null && !typedOwn) {
-      setDraft(openedByOperator || over || busy ? stored : null);
+      setDraft(openedByOperator || over || busy || holdsFocus ? stored : null);
       setFitsNow(false);
       setOverByKeystroke(false);
     }
@@ -427,6 +432,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
     if (nowOver) setFitsNow(false);
     else if (wasOver) setFitsNow(true);
     setTypedOwn(true);
+    setOpenedByOperator(true);
     setDraft(next);
   };
   // NEO-712: a pill puts its piece back into the title being edited, where the
@@ -480,8 +486,19 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
             changeTitle(oneLine(e.target.value));
             preview.cancelConfirm();
           }}
-          onFocus={() => setOpenedByOperator(true)}
+          // Focus the walk places itself is not the operator's (`placeFocus`); a key, a click or a
+          // focus they move here is, and each registers the open box.
+          onFocus={(e) => {
+            setHoldsFocus(true);
+            if (!isQuietFocus(e.currentTarget)) setOpenedByOperator(true);
+          }}
+          onBlur={() => setHoldsFocus(false)}
+          onPointerDown={() => setOpenedByOperator(true)}
+          // A screen reader or voice click on the box the walk already focused sends a click with
+          // no pointer down and no new focus; it is the operator opening the box all the same.
+          onClick={() => setOpenedByOperator(true)}
           onKeyDown={(e) => {
+            setOpenedByOperator(true);
             if (e.key === "Enter") {
               e.preventDefault();
               void saveTitle(shown);

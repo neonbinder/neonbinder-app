@@ -16,7 +16,15 @@
 // from scratch (Back from Players re-mounts it): its read settles the leaf. Only the settle on read
 // can link #1 here; nothing else writes the card in between, and the walk stays shut.
 //
+// BOTH namesakes get a card by the read (NEO-862). A name the set has linked to exactly ONE player
+// carries to its other cards (its own spec:
+// `set-up-wizard-tidy-up-all-carries-a-same-name-pick-to-later-cards-and-groups`), so were #1 the
+// only card linked, #2, #3 and #4 would all follow A as the walk opens. #5, on a team only B played
+// for, links B in the same read: the set then holds two players for NAME, nothing carries, and
+// every card left is settled by its own team or asks, which is this spec's rule.
+//
 //   #1 prints NAME at TX: A played for TX in YEAR, B never did -> links A on read, no stop.
+//   #5 prints NAME at TV: B played for TV in YEAR, A never did -> links B on the same read.
 //   #2 prints NAME at TY: A and B both played for TY in YEAR      -> a tie, still waiting.
 //   #3 prints NAME at TZ: nobody played for TZ when the page reads -> waits. A's TZ stint is then
 //      added in a second tab, with this page's read already done (the read settles once per mount,
@@ -33,21 +41,21 @@
 //
 // R2: before the stints, the pill counts every card; after the re-read it counts three with the
 // walk shut (the positive), the walk then opens on #2 (#1 is not in it), and Player Management
-// shows #1 on A's card list and nothing on B's (who it linked to, not only that it linked). At the
-// end A's list holds #1, #3 and #4.
+// shows #1 alone on A's card list and #5 alone on B's (who each linked to, not only that it
+// linked). At the end A's list holds #1, #3 and #4, and B's still #5 alone.
 //
 // FIXTURE (SET-REGISTRY.md "Custom sets", the `ctl`/`cts` prefixes; R7a): a per-attempt sport
 // `ctl<token>` › 2026 › Topps › `cts<token>` › Insert › Base, all hand-made with no marketplace id,
-// so the Sync is checklist-only (a pasted four-row checklist, no Match Cards, no BSC) and nothing is
-// looked up (a hand-made sport has no Wikidata mapping). Teams `Ctx<token>` .. `Ctw<token>` are
+// so the Sync is checklist-only (a pasted five-row checklist, no Match Cards, no BSC) and nothing is
+// looked up (a hand-made sport has no Wikidata mapping). Teams `Ctv<token>` .. `Ctz<token>` are
 // made in the career editor's New Team dialog with no stint; the two `Cam Ctl<token>` players
 // (b. 1990 and b. 1991, so the second is a fork, not an adoption) are made in Player Management.
 // Not fresh-only: every name is per attempt. Nothing is deleted.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
   addCareerStint,
+  addNamesake,
   createTeamInCareerEditor,
-  emptyListAndPickSport,
   expectPlayersLoaded,
   PLAYERS_MATCHES,
   playersCounter,
@@ -68,28 +76,10 @@ import {
   tidyUpName,
   tidyWalk,
 } from "../../support/tidy-walk";
-import type { Page } from "@playwright/test";
 
 const YEAR = "2026";
 const A = { birthYear: "1990" } as const;
 const B = { birthYear: "1991" } as const;
-
-/**
- * On /admin/players (loaded): add `name` under `sport` with a birth year, no stint. The second
- * namesake is the demoted "anyway" create (a different birth year forks him). Contract: EXIT his
- * detail panel is open with no stint.
- */
-async function addNamesake(page: Page, name: string, sport: string, birthYear: string): Promise<void> {
-  await emptyListAndPickSport(page, sport);
-  await page.getByRole("button", { name: "Add player" }).click();
-  await expect(page.getByRole("heading", { name: "Add a player" })).toBeVisible();
-  await page.getByRole("textbox", { name: "New player name" }).fill(name);
-  await page.getByRole("spinbutton", { name: /^Birth year \(optional\)/ }).fill(birthYear);
-  await page.getByRole("button", { name: new RegExp(`^Create player ${escapeRe(name)}( anyway)?$`) }).click();
-  await expect(page.getByText(`Added ${name}`)).toBeVisible();
-  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
-  await expect(page.getByText("No stints recorded yet.")).toBeVisible();
-}
 
 test(
   "Tidy Up — reading the checklist links a waiting same-name player to the one on the card's linked team that year, and a tie keeps waiting (NEO-681)",
@@ -102,6 +92,7 @@ test(
     const TY = `Cty${T}`;
     const TZ = `Ctz${T}`;
     const TW = `Ctw${T}`;
+    const TV = `Ctv${T}`;
     const NAME = `Cam Ctl${T}`;
     const rowOf = (who: { birthYear: string }) =>
       page.getByRole("main").getByRole("button", { name: new RegExp(`^${escapeRe(NAME)} .*b\\. ${who.birthYear}`) });
@@ -138,7 +129,7 @@ test(
     const empty = page.getByText("No cards in this checklist yet.");
     await expect(empty).toBeVisible();
 
-    // ── FIXTURE: the four teams (no stint on any), then two namesakes with no career ──
+    // ── FIXTURE: the five teams (no stint on any), then two namesakes with no career ──
     await page.getByRole("link", { name: "Players", exact: true }).click();
     await expectPlayersLoaded(page);
     await addNamesake(page, NAME, SPORT, A.birthYear);
@@ -146,29 +137,30 @@ test(
     await createTeamInCareerEditor(page, { search: TY });
     await createTeamInCareerEditor(page, { search: TZ });
     await createTeamInCareerEditor(page, { search: TW });
+    await createTeamInCareerEditor(page, { search: TV });
     await addNamesake(page, NAME, SPORT, B.birthYear);
     await page.getByRole("textbox", { name: "Filter players" }).fill(NAME);
     await expect(playersCounter(page, PLAYERS_MATCHES)).toBeVisible();
     await expect(rowOf(A)).toBeVisible();
     await expect(rowOf(B)).toBeVisible();
 
-    // ── The checklist: every card prints NAME, at four different teams on file ──
+    // ── The checklist: every card prints NAME, at five different teams on file ──
     await page.goBack();
     await expect(setBuilderReady(page)).toBeVisible();
     await expect(empty).toBeVisible();
-    await usePastedChecklist(page, `number,player,team\n1,${NAME},${TX}\n2,${NAME},${TY}\n3,${NAME},${TZ}\n4,${NAME},${TW}\n`, 4);
+    await usePastedChecklist(page, `number,player,team\n1,${NAME},${TX}\n2,${NAME},${TY}\n3,${NAME},${TZ}\n4,${NAME},${TW}\n5,${NAME},${TV}\n`, 5);
     await syncChecklistButton(page).click();
-    const opened = await settleWalkAfterCommit(page, page.getByText(/Saved 4 cards\./).first(), { opens: true });
+    const opened = await settleWalkAfterCommit(page, page.getByText(/Saved 5 cards\./).first(), { opens: true });
     expect(opened, "two namesakes and no career: every card waits on its player").toBe(true);
     await expect(tidyWalk(page)).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
-    await expectWalkProgress(page, 0, 4);
+    await expectWalkProgress(page, 0, 5);
     // The team on each card is linked (only the player is asked), so the card's team can settle it later.
     await expect(pinkTile(page, "Player")).toHaveCount(1);
     await expect(pinkTile(page, "Team")).toHaveCount(0);
     await saveForLater(page);
-    await expect(needsYouPill(page)).toHaveAccessibleName("4 need you, 4 to fix");
+    await expect(needsYouPill(page)).toHaveAccessibleName("5 need you, 5 to fix");
 
-    // ── Data that arrives after the build: A played for TX and TY in YEAR, B for TY only ──
+    // ── Data that arrives after the build: A played for TX and TY in YEAR, B for TY and TV ──
     await openPlayers();
     await rowOf(A).click();
     await addCareerStint(page, { search: TX, full: TX, from: YEAR, to: YEAR });
@@ -178,15 +170,16 @@ test(
     await rowOf(B).click();
     await expect(page.getByText("No stints recorded yet."), "B's own detail is open").toBeVisible();
     await addCareerStint(page, { search: TY, full: TY, from: YEAR, to: YEAR });
+    await addCareerStint(page, { search: TV, full: TV, from: YEAR, to: YEAR });
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText(`Saved ${NAME}`)).toBeVisible();
 
-    // ── STEP 1: back in the Set Builder, the read links #1 with the walk shut ──
+    // ── STEP 1: back in the Set Builder, the read links #1 and #5 with the walk shut ──
     await page.goBack();
     await expect(setBuilderReady(page)).toBeVisible();
     await expect(
       needsYouPill(page),
-      "#1 is linked by its team on read, #2 is a tie, nobody is on #3's or #4's team",
+      "#1 and #5 are linked by their teams on read, #2 is a tie, nobody is on #3's or #4's team",
     ).toHaveAccessibleName("3 need you, 3 to fix");
     await expect(tidyWalk(page), "nothing opened the walk").toBeHidden();
     await expect(page).not.toHaveURL(/[?&]tidy=/);
@@ -205,19 +198,24 @@ test(
     await expect(needsYouPill(page)).toHaveAccessibleName("3 need you, 3 to fix");
     await saveForLater(page);
 
-    // ── STEP 3: #1 is on A's card list; B has no card (#2 links nobody yet) ──
+    // ── STEP 3: #1 alone is on A's card list, #5 alone on B's (#2, the tie, links neither) ──
     await openPlayers();
     await rowOf(A).click();
     await expect(page.getByRole("button", { name: `${TX} · ${YEAR}–${YEAR}` }), "A's detail is open").toBeVisible();
-    const aCards = page.getByRole("list", { name: `Cards for ${NAME}` }).getByRole("listitem");
-    await expect(aCards).toHaveCount(1);
-    await expect(aCards).toContainText("#1");
-    await expect(aCards).toContainText(SET);
-    await rowOf(B).click();
-    await expect(page.getByRole("button", { name: `${TX} · ${YEAR}–${YEAR}` }), "B's detail is open").toHaveCount(0);
-    await expect(page.getByRole("button", { name: `${TY} · ${YEAR}–${YEAR}` })).toBeVisible();
-    await expect(page.getByText(`No cards link to ${NAME} yet. Link them from a set's checklist.`)).toBeVisible();
-    await expect(page.getByRole("list", { name: `Cards for ${NAME}` })).toHaveCount(0);
+    // The open player's card list: both namesakes' lists carry the one name.
+    const openCards = page.getByRole("list", { name: `Cards for ${NAME}` }).getByRole("listitem");
+    const expectBHoldsOnlyFive = async () => {
+      await rowOf(B).click();
+      await expect(page.getByRole("button", { name: `${TV} · ${YEAR}–${YEAR}` }), "B's detail is open").toBeVisible();
+      await expect(page.getByRole("button", { name: `${TX} · ${YEAR}–${YEAR}` })).toHaveCount(0);
+      await expect(openCards).toHaveCount(1);
+      await expect(openCards).toContainText("#5");
+      await expect(openCards).toContainText(SET);
+    };
+    await expect(openCards).toHaveCount(1);
+    await expect(openCards).toContainText("#1");
+    await expect(openCards).toContainText(SET);
+    await expectBHoldsOnlyFive();
 
     // Back leaves Player Management for the Set Builder, on the same checklist; its read settles
     // once more on this mount and finds nothing new to link.
@@ -303,14 +301,15 @@ test(
     await saveForLater(page);
     await expect(needsYouPill(page), "#3 and #4 are linked, #2 is still a tie").toHaveAccessibleName("1 needs you, 1 to fix");
 
-    // ── STEP 7: #3 and #4 are on A's card list, beside #1 ──
+    // ── STEP 7: #3 and #4 are on A's card list, beside #1; B still holds #5 alone ──
     await openPlayers();
     await rowOf(A).click();
     await expect(page.getByRole("button", { name: `${TW} · ${YEAR}–${YEAR}` }), "A's detail is open").toBeVisible();
-    await expect(aCards).toHaveCount(3);
-    await expect(aCards.filter({ hasText: "#1" })).toHaveCount(1);
-    await expect(aCards.filter({ hasText: "#3" })).toHaveCount(1);
-    await expect(aCards.filter({ hasText: "#4" })).toHaveCount(1);
+    await expect(openCards).toHaveCount(3);
+    await expect(openCards.filter({ hasText: "#1" })).toHaveCount(1);
+    await expect(openCards.filter({ hasText: "#3" })).toHaveCount(1);
+    await expect(openCards.filter({ hasText: "#4" })).toHaveCount(1);
+    await expectBHoldsOnlyFive();
 
     await page.goBack();
     await expect(setBuilderReady(page)).toBeVisible();

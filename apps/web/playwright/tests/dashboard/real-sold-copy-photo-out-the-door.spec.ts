@@ -30,6 +30,7 @@
 // sale takes the copy, the order is cleared and the box deleted, and an afterEach
 // does the same on a failure, taking the copy off too if the sale never did. The
 // photo's row outlives the copy (that is the feature) until the bootstrap reset.
+// The user's common price for the checklist is set if it has none, and stays.
 import type { Locator, Page } from "@playwright/test";
 import { escapeRe } from "../../support/cards";
 import {
@@ -37,6 +38,7 @@ import {
   createBox,
   deleteBoxNamed,
   drillToCollectorBase,
+  ensureCommonPrice,
   inventoryTabs,
   ordinaryBaseRows,
   photoFile,
@@ -135,6 +137,8 @@ test(
     await page.goto("/inventory?tab=checklists");
     await expect(inventoryTabs(page).getByRole("link", { name: "Checklists", exact: true })).toHaveAttribute("aria-current", "page");
     const stock = await drillToCollectorBase(page);
+    // No card is boxed until its checklist has a common price (NEO-844).
+    await ensureCommonPrice(page, stock, "2024 Topps Chrome Base");
     // The sixth ordinary row: the other collection and dashboard specs use the first five (SET-REGISTRY.md).
     const row = ordinaryBaseRows(stock).nth(5);
     await expect(row).toBeVisible();

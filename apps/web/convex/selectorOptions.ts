@@ -2063,6 +2063,13 @@ type GateFacts = {
   gateItems: GateItem[];
   /** NEO-402 — the exactly-one player answers, for `checklistNameResolutions`. */
   singleMatchPlayers: Array<{ nameNormalized: string; playerId: Id<"players"> }>;
+  /**
+   * NEO-862 — the player names (as `computeGateFacts` saw them) whose COMPLETE
+   * set history holds exactly one player: the verdicts `autoLink` and `agrees`.
+   * A hint only: it tells the walk a scan of the set is worth making for that
+   * name (`tidyCards.linkSetPicks`), which proves the pick again on the server.
+   */
+  setPickNames: string[];
 };
 
 /** NEO-656 — the automatic links among a gate's facts, as the commit takes them. */
@@ -2330,6 +2337,8 @@ export async function computeGateFacts(
     nameNormalized: string;
     playerId: Id<"players">;
   }> = [];
+  /** NEO-862 — see `GateFacts.setPickNames`. */
+  const setPickNames: string[] = [];
 
   /**
    * NEO-424 — what this set's committed cards already say about these names
@@ -2521,6 +2530,7 @@ export async function computeGateFacts(
     // and team (NEO-254: see `players.narrowSameNamePlayersByCardYear`).
     const resolved: NameReviewAnswer = resolvedByNorm.get(normalized) ?? { matchCount: 0 };
     const verdict = setHistoryVerdict(resolved, historyPlayers.get(normalized));
+    if (verdict.kind === "autoLink" || verdict.kind === "agrees") setPickNames.push(name);
     if (verdict.kind === "autoLink") {
       gatePlayerIdByNorm.set(normalized, verdict.playerId);
       pendingPlayerLinks.push({
@@ -3107,6 +3117,7 @@ export async function computeGateFacts(
     autoLinkedCount: autoLinks.length,
     gateItems,
     singleMatchPlayers,
+    setPickNames,
   };
 }
 
@@ -21033,6 +21044,8 @@ export const tidyLeafFacts = action({
     ambiguousPlayers: v.array(v.string()),
     autoLinkedCount: v.number(),
     gateItems: v.array(gateItemValidator),
+    /** NEO-862: pending player names whose complete set history holds exactly one player. */
+    setPickNames: v.array(v.string()),
   }),
   handler: async (ctx, args): Promise<{
     unknownPlayers: string[];
@@ -21040,6 +21053,7 @@ export const tidyLeafFacts = action({
     ambiguousPlayers: string[];
     autoLinkedCount: number;
     gateItems: GateItem[];
+    setPickNames: string[];
   }> => {
     await requireAdmin(ctx);
     const none = {
@@ -21048,6 +21062,7 @@ export const tidyLeafFacts = action({
       ambiguousPlayers: [],
       autoLinkedCount: 0,
       gateItems: [],
+      setPickNames: [],
     };
     const sportId = await ctx.runQuery(internal.selectorOptions.leafSportForGate, {
       selectorOptionId: args.selectorOptionId,
@@ -21121,6 +21136,7 @@ export const tidyLeafFacts = action({
       ambiguousPlayers: facts.ambiguousPlayers.filter((n) => isPending("player", n)),
       autoLinkedCount: gateItems.filter((item) => item.auto).length,
       gateItems,
+      setPickNames: facts.setPickNames.filter((n) => isPending("player", n)),
     };
   },
 });
