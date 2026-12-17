@@ -16,6 +16,14 @@ can prove it.
   chance (e.g. a later-created row whose fill DID land, then come back), or leave the negative to
   the unit tests that run `finishAllScheduledFunctions`.
 
+- **The shape that works** (proved red by plants): make every negative first, then one positive set
+  LAST, wait for its chip, then drill back to each negative and assert "nothing". Their jobs were
+  scheduled earlier, so the positive landing is the proof they had their turn.
+- Set names must differ across brands in one sport/year: `selectOrCreate` on a name already filed
+  under another brand stops at "already exists under …" ("Go to it" / "Create here anyway").
+- A real synced fixture (the seed's year-wide Sets sync) proves the sync creation site; its plant
+  needs `--fresh` so the planted code is what the seed's sync runs.
+
 **Why:** Jason forbids sleeps and timeout raises (QUICK hard rules 3-4), and a vacuous negative is
 a test that stopped testing ([[a-green-suite-can-mean-the-test-stopped-testing]]).
 

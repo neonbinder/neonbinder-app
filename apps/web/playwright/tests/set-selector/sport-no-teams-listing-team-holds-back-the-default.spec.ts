@@ -15,6 +15,11 @@
 //   4. Save for later; the committed card B-1 has its person and the listed team, reads no
 //      "No Team", is not badged pink, and its card editor shows the team and "No Team for this
 //      card" off. A fresh load reads it back from the server, where the stamp is decided.
+// NEO-859 rides along, read before anything is written: the set was made by the seed's year-wide
+// Sets sync, and its name holds exactly one Baseball team on file in 2026 ("Arizona State Sun
+// Devils", an alias of NB's "Arizona State Sun Devils baseball"; "ONIT Athlete" is the brand's own
+// words), so the sync's fill gave the set that team and the team's league (NCAA) in place of the
+// sport's default. Assert only: the set is opened, nothing on it is touched.
 // The other halves: BSC answering NO team leads to the default
 // (`sport-no-teams-bsc-no-team-answer-stamps-no-team-once-the-person-is-added`); a team the CHECKLIST names holds it back
 // and goes to the operator on the Team tile (`sport-no-teams-stamps-no-team-so-the-card-makes-no-walk-stop`).
@@ -33,7 +38,16 @@
 // second page if the body did not (R7).
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import type { Page } from "@playwright/test";
-import { columnOption, columnSelection, customSport, drillToBaseVariant, escapeRe, setBuilderReady } from "../../support/set-builder";
+import {
+  columnOption,
+  columnSelection,
+  customSport,
+  drillToBaseVariant,
+  drillToSet,
+  escapeRe,
+  openAttributesPanel,
+  setBuilderReady,
+} from "../../support/set-builder";
 import { editCardButton } from "../../support/cards";
 import { CHECKLISTS, checklistRows } from "../../support/published-checklist";
 import { ensureSportHasTeams, openSportAttributes, pressTeamlessToggle, teamlessToggle } from "../../support/teamless-sport";
@@ -55,6 +69,9 @@ const FETCH = { checklist: CHECKLISTS.onitArizonaState2026OneLive, firstFetch: t
 const LIVE_CARD = "B-1";
 /** The set's own sport, the one he would be born in. */
 const SET_SPORT = "Baseball";
+/** NEO-859: the one team the set's name holds (NB's full name for it), and that team's league. */
+const NAME_TEAM = "Arizona State Sun Devils baseball";
+const NAME_TEAM_LEAGUE = "NCAA";
 
 /** What the afterEach must undo, recorded before each write is made. */
 const written: { sport?: string; sportFlagged: boolean } = { sportFlagged: false };
@@ -97,6 +114,16 @@ test(
 
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
+
+    // ══ 0. THE SET AS THE SYNC MADE IT: the team its name holds, and that team's league (NEO-859) ══
+    await drillToSet(page, env, { sport: SET_SPORT, ...TARGET });
+    const panel = page.getByRole("region", { name: "Set attributes panel" });
+    await expect(panel.getByRole("heading", { name: `Attributes for ${TARGET.set} (Set)`, exact: true })).toBeVisible();
+    await openAttributesPanel(page);
+    await expect(panel.getByRole("button", { name: `Remove team ${NAME_TEAM}`, exact: true })).toBeVisible();
+    const setLeagues = panel.getByRole("group", { name: "League", exact: true }).getByRole("listitem");
+    await expect(setLeagues).toHaveCount(1);
+    await expect(setLeagues.filter({ hasText: NAME_TEAM_LEAGUE })).toBeVisible();
 
     // ══ 1. THE SPORT: the worker's own custom sport, marked teamless ══
     await openSportAttributes(page, sport);

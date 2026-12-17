@@ -2,9 +2,11 @@
 // gets that team as its whole-set team and the team's league as its league, read from the name once:
 // when the set is created, and, for a set already on file with no cards and no team, when Set Up is
 // first opened on it. Jason, 2026-12-17: the team may appear anywhere in the set's name; two teams,
-// or none, fill nothing (two-team and the brand's own leading words are unit-covered in
-// `convex/setTeamFromName.test.ts`). The creation fill is a scheduled job that lands a moment after
-// the set is made, so every "has the team" below is a web-first expect on the open panel (R5, 7 s).
+// or none, fill nothing; and "brand words don't count" (words that are only the brand's own leading
+// name never pick a team). The creation fill is a scheduled job that lands a moment after the set
+// is made, so every "has the team" below is a web-first expect on the open panel (R5, 7 s), and
+// every "fills nothing" for a set just made is read only AFTER a set made later has had its fill
+// land (a negative read right after creation would pass before the job ran).
 //
 // The flow, all in the worker's custom sport (2026 › Topps, no marketplace id anywhere, so nothing
 // is fetched or looked up):
@@ -20,13 +22,20 @@
 //    it anywhere). The set of that name still has neither: a new team changes no set by itself.
 // 6. Opening the wizard from that set's door begins its first run, and the set and its Base now have
 //    the team and the league.
+// 7. With both teams on file: `WNA<token> WNB<token>` under Topps (two teams) and `WNA<token> Gold`
+//    under a brand named `WNA<token>` (the team's name is only the brand's own words) are made, then
+//    `WNA<token> Rookies WNB<token>` under that same brand, which gets `WNB<token>` (the brand's words
+//    do not count, the other team does; its own name, as the product warns of a name already on file
+//    under another brand). Once that later fill has landed, the two earlier sets still have
+//    neither team nor league.
 //
 // R2: every "no team, no league" is read with the panel open on that set (its heading, its "Add set
 // team" and its "Add league" are on screen), and the same two handles are asserted present on the
 // sets that are filled. The sport has no default league, so a league here can only be the team's.
 //
 // R7/R7a: everything is per attempt and hand-made (SET-REGISTRY.md `WNA`, `WNB`, `wnm`, and the
-// minted-names table). No card is added; the sets, rows, teams, league and the jobless run stand.
+// minted-names table), the brand `WNA<token>` included. No card is added; the sets, rows, brand,
+// teams, league and the jobless run stand.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { expectTeamsLoaded } from "../../support/players";
 import {
@@ -50,6 +59,14 @@ test(
     const LEAGUE = `WNL${T}L`;
     // The team among other words, with a word before and after it (Jason, 2026-12-17: "anywhere").
     const AMID = `Deck ${TEAM_A} Promos`;
+    // Two teams in one name: fills nothing.
+    const BOTH = `${TEAM_A} ${TEAM_B}`;
+    // A brand whose own name is TEAM_A's (a hand-made brand's leading words are its value), and a set
+    // under it whose only team word is that brand's: fills nothing.
+    const TEAM_BRAND = TEAM_A;
+    const BRAND_ONLY = `${TEAM_A} Gold`;
+    // Under that brand, with the other team too: only TEAM_B counts, so it fills.
+    const BRAND_AND_B = `${TEAM_A} Rookies ${TEAM_B}`;
     const brand = { sport: customSport(env), year: "2026", manufacturer: "Topps" };
 
     const panel = page.getByRole("region", { name: "Set attributes panel" });
@@ -58,9 +75,9 @@ test(
     const teamChip = (team: string) => panel.getByRole("button", { name: `Remove team ${team}`, exact: true });
     const setUp = page.getByRole("link", { name: "Set up this set", exact: true });
 
-    /** Drill to the set (making it if it is new) and open its Attributes panel. */
-    async function openSet(set: string) {
-      await drillToCustom(page, { ...brand, set });
+    /** Drill to the set (making it, and its brand, if new) and open its Attributes panel. */
+    async function openSet(set: string, manufacturer = brand.manufacturer) {
+      await drillToCustom(page, { ...brand, manufacturer, set });
       await expect(panel.getByRole("heading", { name: `Attributes for ${set} (Set)`, exact: true })).toBeVisible();
       await openAttributesPanel(page);
     }
@@ -160,5 +177,18 @@ test(
     await openAttributesPanel(page);
     await expectTeamAndLeague(TEAM_B);
     await expectBaseHasTeamAndLeague(TEAM_B);
+
+    // ══ 7. TWO TEAMS, AND A TEAM THAT IS ONLY THE BRAND'S WORDS: nothing, read after a later fill landed ══
+    // The two negatives are made first; their fill jobs are scheduled before the positive's below.
+    await openSet(BOTH);
+    await openSet(BRAND_ONLY, TEAM_BRAND);
+    // Made last, under the same brand: the brand's own word is not counted, so the one team left fills.
+    await openSet(BRAND_AND_B, TEAM_BRAND);
+    await expectTeamAndLeague(TEAM_B);
+    // That fill has landed, so the earlier sets' jobs have had their turn: still neither.
+    await openSet(BOTH);
+    await expectNoTeamNoLeague();
+    await openSet(BRAND_ONLY, TEAM_BRAND);
+    await expectNoTeamNoLeague();
   },
 );
