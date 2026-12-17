@@ -276,6 +276,9 @@ export async function resolveName(
   return { state: "pending" };
 }
 
+/** NEO-862: what one printed team costs per coverage check (measured at about 6 reads). */
+const PRINTED_TEAM_READS = 6;
+
 /**
  * NEO-862 — does the card's team say the set's pick is the wrong namesake?
  *
@@ -292,6 +295,11 @@ export async function resolveName(
  *    be unseen). Nobody covering the team leaves the pick standing. A player
  *    with no stints covers nothing (`careerCoversCardTeam`), a rival included.
  *
+ * A card with an OPEN teams disagreement (`entryFor(card, "teams")`) has no
+ * settled team yet: the sources disagree about it, which is a claim nobody has
+ * ruled on, so the pick is held back until the operator settles the source (the
+ * card's link check runs again after a write).
+ *
  * `setYear` absent counts every stint (`Number.MAX_SAFE_INTEGER`, as rule 6b's
  * reader does); `null` would switch the check off. Reads go on `meter`.
  */
@@ -304,6 +312,7 @@ async function cardTeamSaysOtherwise(
   memo: CoverageMemo,
   meter: { reads: number } | undefined,
 ): Promise<boolean> {
+  if (entryFor(card, "teams")) return true;
   const claims: Array<{ teamId?: Id<"teams">; teamName?: string }> = [
     ...(card.teamOnCardIds ?? []).map((teamId) => ({ teamId })),
     ...(card.pendingTeamNames ?? []).map((teamName) => ({ teamName })),
@@ -322,9 +331,13 @@ async function cardTeamSaysOtherwise(
       memo,
     });
     if (meter) {
-      // One read per player and team the memo took on, and a team-name index read per printed team.
+      // One read per player and team the memo took on, and about `PRINTED_TEAM_READS` per printed team
+      // (the team-name index, then its rows) on every coverage check.
       meter.reads +=
-        memo.teams.size + memo.stintsByPlayer.size - before + (card.pendingTeamNames?.length ?? 0);
+        memo.teams.size +
+        memo.stintsByPlayer.size -
+        before +
+        PRINTED_TEAM_READS * (card.pendingTeamNames?.length ?? 0);
     }
     return answered.some((a) => a.covered);
   };
@@ -387,6 +400,12 @@ export async function linkWaitingPlayerNames(
      * `cardTeamSaysOtherwise`). Ignored with `onlyCardTeam`.
      */
     setPicks?: ReadonlyMap<string, Id<"players">>;
+    /**
+     * NEO-862 — when given, only a name whose key is in it is looked at (the
+     * names `linkSetPicks` was told it may touch). A name the operator
+     * re-opened with Edit after the call was sent is out of its reach.
+     */
+    only?: ReadonlySet<string>;
     /** The coverage reads the exception shares across cards; made here when absent. */
     coverageMemo?: CoverageMemo;
   },
@@ -418,6 +437,7 @@ export async function linkWaitingPlayerNames(
   for (const printed of waiting) {
     const key = normalizeEntityName(printed);
     if (args.skip.has(key)) continue;
+    if (args.only && !args.only.has(key)) continue;
     if (args.onlyCardTeam && args.fewerThanTwo?.has(key)) continue;
     if (cardTeamNames === undefined && setYear !== undefined && (card.teamOnCardIds?.length ?? 0) > 0) {
       cardTeamNames = await cardTeamNamesOf(ctx, card);
@@ -439,6 +459,9 @@ export async function linkWaitingPlayerNames(
       // NEO-862: today's answer first; the set's pick only for a name left waiting.
       const pick = args.onlyCardTeam ? undefined : args.setPicks?.get(key);
       if (!pick) continue;
+      // The picked player is already on the card (Griffey Jr. linked, "Ken Griffey"
+      // waiting): the name is left waiting, never dropped without a link.
+      if (fields.playerIds.includes(pick)) continue;
       if (args.meter) args.meter.reads += 1;
       if (!(await ctx.db.get(pick))) continue;
       coverageMemo ??= args.coverageMemo ?? newCoverageMemo();

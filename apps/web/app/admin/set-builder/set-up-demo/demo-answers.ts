@@ -337,7 +337,7 @@ export function registerTidyAnswers(client: DemoClient, store: DemoStore) {
     .answerMutation(api.tidyCards.linkOnOpen, () => null)
     .answerMutation(api.tidyCards.linkOnOpenCards, () => ({ linked: [], unvisited: [] }))
     // NEO-862: nothing waits and no name is a set pick, so the walk never asks.
-    .answerAction(api.tidyCards.linkSetPicks, () => [])
+    .answerAction(api.tidyCards.linkSetPicks, () => ({ linked: [], wrote: false }))
     .answerMutation(api.tidyLookups.enqueue, ({ items }) =>
       items.map((_, i) => `demo_tidy_lookup_${i}` as Id<"tidyLookups">),
     )

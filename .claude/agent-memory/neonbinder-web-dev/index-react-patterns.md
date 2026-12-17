@@ -73,3 +73,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Clearing state that keys an async answer](reference_clearing_state_that_keys_an_async_answer.md) — copy the key onto the receipt before clearing; clear only on success; ls before writing a test file
 - [Heavy subscribed answer -> on-demand hook](reference_heavy_subscribed_answer_becomes_an_on_demand_hook.md) — store hook takes key + open-counter triggers; Checkbox row phone height; size=3 is 40px
 - [Convex websocket Transition holds every query](convex-websocket-transition-holds-every-query.md) — slow useConvex().query delays all subscriptions; heavy one-off reads use a ConvexHttpClient lane (NEO-845)
+- [Hinted action beside a production mutation](reference_hinted_server_call_after_production_call_pattern.md) — order, allow-list, trailing mutation after an action, in-flight claims (NEO-862)
