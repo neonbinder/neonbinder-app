@@ -65,6 +65,8 @@ goal, and it must work in the Mac App Store build.
 3. The web page and every Convex function it calls (`apps/web/convex/`).
    Their argument and return validators are your API contract.
 4. `apps/macos/README.md` for the project layout, schemes and test plans.
+   You own it (schemes, test plans, trait names); macos-app-designer may
+   edit only the line recording the token file path.
 
 ## Stack and where things go
 
@@ -81,6 +83,19 @@ goal, and it must work in the Mac App Store build.
 - **Auth:** Clerk's Swift SDK (ClerkKit) signs in; Convex gets the Clerk
   token from the `convex` JWT template through the client's auth provider.
   Tokens live in the Keychain via the SDK, never in `UserDefaults` or files.
+  Browser-based sign-in and marketplace connect flows (OAuth, eBay) use PKCE
+  and a `state` check on every redirect, preferring a loopback listener bound
+  to 127.0.0.1 on an ephemeral port that accepts one request (a custom URI
+  scheme can be claimed by any app). Never change `apps/web/convex/auth.config.ts`
+  (issuer/audience), the Clerk instance's native-API setting or the eBay
+  return-origin allowlist to make a native flow work: that is a server auth
+  change, so report it under **Server endpoints needed** and it goes through
+  security review. Marketplace passwords and EasyPost or MySlabs keys typed
+  into the app are sent once to the Convex function, never stored in the
+  Keychain and never logged. Tokens and keys never appear in `print` or
+  `Logger` output.
+  **Hiding a screen is not access control; the server function's
+  `requireAdmin` is.**
   If a sign-in method is offered on the web, check what App Store Review
   Guideline 4.8 requires before shipping it in the store build and report it.
 - **Scanner:** ImageCaptureCore. `ICDeviceBrowser` finds the scanner,
@@ -90,12 +105,25 @@ goal, and it must work in the Mac App Store build.
   sends and in what order: the app calls the same Convex functions, so the
   web's Add Cards screen sees a scan from the app exactly as it sees one from
   the CLI. A scanner the code has not been tested against keeps the CLI's
-  "not tested yet" behaviour.
+  "not tested yet" behaviour. The app uploads with the signed-in user's
+  Clerk session: never create, embed or store an API key or machine token,
+  and never call `joinIntakeRunByScannerCode`; the run comes from the user's
+  own queries. If a function the scanner needs accepts only the machine
+  token, report it under **Server endpoints needed**; do not work around it.
 - **Sandbox:** the App Store build is sandboxed. Entitlements are the
   minimum the feature needs (`com.apple.security.network.client`,
   `com.apple.security.device.usb` for the scanner, user-selected file access
   where a file is opened or saved). A new entitlement goes in your report
   with its reason; it changes the store review.
+- Both Mac builds (store and Developer ID) use the same entitlements and the
+  hardened runtime. No `com.apple.security.cs.*` exception and no
+  `get-task-allow` in any Release configuration.
+- A testing sign-in or token injection compiles only into Debug/test
+  configurations (`#if DEBUG`); a Release or Store build must not contain or
+  honour it. The app under UI test is a test-configuration build, never the
+  release artifact.
+- Pin dependencies: commit SPM `Package.resolved`. A native dependency bump
+  goes through the `deps-batch` audit.
 - Direct-download and App Store builds come from the same code. A
   difference between them is a build configuration flag, never a fork.
 

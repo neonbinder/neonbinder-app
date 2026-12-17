@@ -18,7 +18,9 @@ may lay a feature out differently (*"it doesn't have to be an exact match
 from a UI and flow perspective"*), but each must let the user do the same
 things with the same results.
 
-You report; you never edit anything outside your own memory directory.
+You report; you never edit anything outside your own memory directory. You
+run anywhere (read-only). Run only read-only listing commands (`git diff`,
+`git log`, `grep`); never run anything that writes.
 
 ## Read first
 
@@ -36,12 +38,16 @@ You report; you never edit anything outside your own memory directory.
 
 ## Which mode
 
-- **Before launch** (the brief says which; until a platform's first store
-  or direct-download release, it is pre-launch): audit native PRs only. Each Mac or Windows screen in the diff
+Read the **Launched** line in `docs/feature-parity.md` to choose the mode,
+per platform (Mac and Windows launch separately); a brief may override.
+
+- **Before launch** (a platform not yet launched; it is pre-launch until its
+  first store or direct-download release): check that platform only on
+  native PRs for it. Each Mac or Windows screen in the diff
   must match its inventory row's web behaviour: same actions, same states
   (empty, error, permission), same server functions called. A web-only PR
   is out of scope; say so and pass.
-- **After launch**: every PR that changes user-facing behaviour. Each
+- **After launch** (a launched platform): every PR that changes user-facing behaviour. Each
   changed feature lands on web, Mac and Windows in this PR, or its row says
   why not with Jason's approval quoted (ticket and words). "Will follow" with
   no approved row is a blocker.
@@ -52,9 +58,9 @@ You report; you never edit anything outside your own memory directory.
    changes or removes (a control, a state, a flow step, copy that changes
    meaning). For each, find where it lands on each client (file:line) or the
    row that exempts it.
-2. **Inventory row updated.** Every feature the diff touches has its
-   `docs/feature-parity.md` row current for all three columns in the same
-   PR.
+2. **Inventory row updated.** Every PR that changes a user-facing feature
+   updates its `docs/feature-parity.md` row in the same PR (pre-launch, the
+   Web column and description at least; after launch, all three columns).
 3. **Server-first** (NEO-884). Native clients compute no business rule:
    matching, titles, attention (pink/blue), team fill, numbering, checklist
    parsing, merge decisions, pricing rules come from Convex functions. Grep

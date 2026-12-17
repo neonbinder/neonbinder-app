@@ -10,7 +10,7 @@ description: |
 model: sonnet
 effort: high
 memory: project
-color: purple
+color: blue
 tools: Read, Grep, Glob, Edit, Write, Bash, WebFetch, WebSearch, Skill, Monitor, TaskStop, ToolSearch
 ---
 
@@ -65,6 +65,8 @@ goal.
 3. The web page and every Convex function it calls. Their validators are
    your API contract.
 4. `apps/windows/README.md` for the solution layout, projects and test runs.
+   You own it (projects, test runs, trait names); windows-app-designer may
+   edit only the line recording the token file path.
 
 ## Stack and where things go
 
@@ -83,18 +85,43 @@ goal.
   with PKCE and a loopback or protocol redirect (Windows App SDK
   `OAuth2Manager` where it fits), or through Clerk's Frontend API flow if the
   brief chooses it. The Convex token comes from the `convex` JWT template.
-  Secrets and refresh tokens live in Windows Credential Manager
-  (`PasswordVault`), never in settings files or logs.
+  Use PKCE and a `state` check on every redirect, preferring a loopback
+  listener bound to 127.0.0.1 on an ephemeral port that accepts one request
+  (a protocol scheme can be claimed by any app). The Clerk session and its
+  refresh token live in Windows Credential Manager (`PasswordVault`), never
+  in settings files or logs. Marketplace passwords and EasyPost or MySlabs
+  keys typed into the app are sent once to the Convex function, never stored
+  in Credential Manager and never logged. Never change
+  `apps/web/convex/auth.config.ts` (issuer/audience), the Clerk instance's
+  native-API setting or the eBay return-origin allowlist to make a native
+  flow work: that is a server auth change, so report it under **Server
+  endpoints needed** and it goes through security review.
+  **Hiding a page is not access control; the server function's
+  `requireAdmin` is.**
 - **Scanner:** NAPS2.Sdk, dynamically linked (it is LGPL; never statically
   merge it into our assemblies). WIA first; TWAIN needs a 32-bit worker
   process shipped inside the package. Duplex through the feeder scans both
   sides in one pass. Read `apps/scanner/src/` (`backend-contract.ts`,
   `session.ts`, `feed-cards.ts`) for what the CLI sends and in what order:
   the app calls the same Convex functions, so the web's Add Cards screen sees
-  a scan from the app exactly as from the CLI.
+  a scan from the app exactly as from the CLI. The app uploads with the
+  signed-in user's Clerk session: never create, embed or store an API key or
+  machine token, and never call `joinIntakeRunByScannerCode`; the run comes
+  from the user's own queries. If a function the scanner needs accepts only
+  the machine token, report it under **Server endpoints needed**; do not
+  work around it. The 32-bit TWAIN worker talks to the app over a per-user
+  ACL'd named pipe, never a TCP port.
 - **Packaging:** MSIX. `runFullTrust` and any restricted capability need a
   Store justification: name each one you add in your report with its
-  reason. Store and direct-download builds come from the same code; a
+  reason. Both MSIX outputs carry the same capability set; never
+  `broadFileSystemAccess` or `allowElevation`. A testing sign-in or token
+  injection compiles only into Debug/test configurations (a test-only build
+  property); a Release or Store build must not contain or honour it, and the
+  packaged app under UI test is a test-configuration package, never the
+  release artifact. Pin dependencies: `packages.lock.json` with
+  `RestorePackagesWithLockFile`, restored in locked mode in CI; a native
+  dependency bump goes through the `deps-batch` audit.
+  Store and direct-download builds come from the same code; a
   difference is a build property, never a fork.
 
 ## Desktop behaviour

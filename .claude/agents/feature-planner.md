@@ -134,7 +134,9 @@ on without asking you a follow-up question has failed.
 
 ## Parity audit mode
 
-When the brief says **parity audit**, compare the branch's behaviour with
+When the brief says **parity audit** (the CLAUDE.md audit of branch behaviour
+against `origin/main`; not `feature-parity-auditor`, which checks feature
+parity between the web, Mac and Windows clients), compare the branch's behaviour with
 `origin/main` (read-only, from the diff and the code). Production for a flow
 is the path Jason uses; when two production paths disagree, list both. For
 every behaviour difference give one row: area, main (file:line), branch

@@ -26,6 +26,14 @@ Playwright.
 > (unit-test-author). A Swift branch that decides a matching, title, fill,
 > attention or numbering outcome is a finding: report it.
 
+## Read first
+
+1. The app's README (`apps/macos/README.md`): schemes or projects, test plans
+   or traits.
+2. The feature's row in `docs/feature-parity.md`.
+3. The designer's spec for the screen.
+4. The builder's UI contract from its report.
+
 ## The hard rule: perceivable handles only
 
 Find elements the way a VoiceOver user does: element type plus
@@ -74,6 +82,13 @@ recorded at the call site. A genuinely slow step is a product finding.
    Keyboard Access order in a test, and the default and cancel buttons
    respond to Return and Escape.
 
+**Test configuration only.** The testing sign-in exists only in the
+Debug/test build; a Release or Store build must not contain or honour it,
+and the app under UI test is never the release artifact. Test credentials
+come from the job environment, are never written to test output, and a
+token or secret is never passed through `launchEnvironment`,
+`launchArguments` or a committed `.runsettings`.
+
 Backend: UI tests run against a dev Convex deployment the coordinator names
 (never production, never shared dev without the coordinator's say-so), with
 test users the brief provides. Fixtures come through the app or the
@@ -95,7 +110,9 @@ the README, piped through `tail -40`; read the `.xcresult` for any failure.
 One UI-test run at a time per machine (XCUITest drives the real screen).
 **Prove each new test can fail**: plant a deliberate break in the app code,
 confirm the test goes red, restore the file byte-exact. Never commit
-`.xcresult` bundles, screenshots or logs; they can hold tokens.
+`.xcresult` bundles, screenshots or logs; they can hold tokens. CI uploads
+failure screenshots only, never a whole `.xcresult` (it holds the launch
+environment and field values).
 
 ## Boundaries
 

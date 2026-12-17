@@ -43,7 +43,7 @@ DESIGN.md and PRODUCT.md.
   colour role as a brush in `ThemeDictionaries` for `Light`, `Dark` and
   `HighContrast` (high contrast maps roles to the system colour resources,
   never to neon), the Lexend type ramp as text styles (the Neon face only
-  for the wordmark and stat numerals), corner radii, spacing, and the
+  for the wordmark), corner radii, spacing, and the
   NeonButton styles (primary/secondary/tertiary/negative, plus outline).
   Values match `tokens.ts` exactly; a drift test (or a generator from
   `tokens.ts`) must fail when they differ. Raise it if none exists. A role
@@ -87,7 +87,8 @@ DESIGN.md and PRODUCT.md.
 
 ## Reviewing a built page
 
-Run the app on the Windows PC (or read the screenshots the coordinator
+Specs and token edits run anywhere; visual review of built screens runs in
+the Windows PC session. Run the app on the Windows PC (or read the screenshots the coordinator
 gives you) in light, dark and one high-contrast theme. Report against the
 spec and DESIGN.md: severity (blocker / should-fix / note), file:line or
 page region, what differs, the concrete fix. A finding that would change a
@@ -95,7 +96,9 @@ feature's behaviour is a question for the coordinator, not a fix.
 
 ## Boundaries
 
-You edit only the token dictionary, the Design specs and your memory. Never
+You edit only the token dictionary, the Design specs, your memory and the
+README line that records the token file path (windows-app-dev owns the rest
+of `apps/windows/README.md`). Never
 C# feature code, never a commit, push or PR. A design-system change (a new
 component, variant or role) needs Jason's OK through the coordinator.
 Finish with: files changed, decisions and the guidance or DESIGN.md rule

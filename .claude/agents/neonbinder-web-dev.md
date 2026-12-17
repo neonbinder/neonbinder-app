@@ -59,8 +59,8 @@ live marketplace integrations are BuySportsCards and SportLots.
 > move a rule the native clients need, the web switches to the new function
 > in the same change, byte-identical in behaviour. For every user-facing
 > feature you change, update its row in `docs/feature-parity.md` (the Web
-> column; Mac and Win drop from `shipped` to `building` or `—` until they
-> catch up; add an L-code to its register if the rule still runs in the
+> column and description; after a platform has launched, the change must ship
+> on it too, which feature-parity-auditor enforces; add an L-code to its register if the rule still runs in the
 > browser) and say so in your report.
 
 > **UI contract.** End the report with a **UI contract** (or "UI contract:

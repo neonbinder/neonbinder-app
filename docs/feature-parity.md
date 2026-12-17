@@ -106,7 +106,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 | Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
 |---|---|---|---|---|---|---|---|---|
 | Add cards from photos | One run per home and set; lanes (Reading, Pairing, Matching, Needs you, Saved); save, swap, unpair, set aside; change set; recent runs; held tray | `?tab=add&run=` (both sides) | `intakeRuns`, `intakePhotos`, `placeholderStream`, `placeholderPairing`, `placeholderPipeline`, `adapters/placeholderUploads` | FILE, DND, KEY | L7, L8, L11 | shipped | — | — |
-| Scanner | Duplex sheet-fed scan of each card, front then back, into the open run. Web today: a separate Mac CLI (`apps/scanner`, bundled SANE) joins by six-character code using an API key. Native: drives the scanner itself, with no code, key or extra download. | Add cards → Use a scanner | today `intakeScanner`, `adapters/placeholderUploads`, `placeholderStream`; native the same minus the join | SCN | Per-model scanner settings, tone, settle, stall watchdog, release on stop (`apps/scanner/src/{scanimage,tone,session}.ts`) | shipped (CLI, Mac only) | — | — |
+| Scanner | Duplex sheet-fed scan of each card, front then back, into the open run. Web today: a separate Mac CLI (`apps/scanner`, bundled SANE) joins by six-character code using an API key. Native: drives the scanner itself, with no code, key or extra download, and uploads with the signed-in user's Clerk session (never an API key or machine token, never `joinIntakeRunByScannerCode`; a function that accepts only the machine token is a server endpoint needed). | Add cards → Use a scanner | today `intakeScanner`, `adapters/placeholderUploads`, `placeholderStream`; native the same minus the join | SCN | Per-model scanner settings, tone, settle, stall watchdog, release on stop (`apps/scanner/src/{scanimage,tone,session}.ts`) | shipped (CLI, Mac only) | — | — |
 | Placeholder sheets | Upload scans; review grid; hand-crop rescue; print a 3×3 true-size sheet | `/print/placeholders?jobId=` | `placeholderPipeline`, `placeholderPairing`, `placeholderStream` | FILE, PRT | L7, L8, L9 | shipped | — | — |
 
 ## F. Printing and shipping
@@ -175,9 +175,12 @@ inside the app (Jason, 2026-12-17).
 ## Native build order
 
 0. **Server prerequisites (web PRs, before native code).** Move L3
-   server-side; have the server mint public URLs (L10) and export shared
-   limits (L11); move printing to server-made PDFs (L9); prove a Convex client and Clerk sign-in
-   on each platform.
+   server-side; have the server mint public URLs (L10) from a fixed
+   configured origin, never a client-supplied origin, and export shared
+   limits (L11); move printing to server-made PDFs (L9), which carry buyer
+   addresses (labels), so they are owner-checked and short-lived; server-side
+   file parsing (L4) needs inflate and size caps; prove a Convex client and
+   Clerk sign-in on each platform.
 1. **Sign-in, shell, theme, profile defaults.** Every later area needs auth,
    the Convex client and the design tokens.
 2. **Intake and scanner** (the primary goal). Brings a thin slice of C and D:

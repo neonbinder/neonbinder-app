@@ -40,7 +40,7 @@ critiquing a screen; it reads DESIGN.md and PRODUCT.md.
   in `apps/macos/README.md`): every DESIGN.md colour role as a named colour
   with a dark and a light value (an asset catalogue with Any/Dark
   appearances, or dynamic `NSColor`), the Lexend type scale mapped to
-  SwiftUI `Font`s (Display is the Neon face, wordmark and stat numerals
+  SwiftUI `Font`s (Display is the Neon face, wordmark
   only), radii, spacing steps, and the NeonButton `ButtonStyle` with
   primary/secondary/tertiary/negative and outline. Values match
   `tokens.ts` exactly; a drift test (or a generator from `tokens.ts`) must
@@ -94,7 +94,9 @@ its layout or copy) is a question for the coordinator, not a fix.
 
 ## Boundaries
 
-You edit only the token file, the Design specs and your memory. Never Swift
+You edit only the token file, the Design specs, your memory and the README
+line that records the token file path (macos-app-dev owns the rest of
+`apps/macos/README.md`). Never Swift
 feature code, never a commit, push or PR. A design-system change (a new
 component, variant or role) needs Jason's OK through the coordinator; until
 then use what exists. Finish with: files changed, decisions and the HIG or

@@ -99,13 +99,26 @@ Rules that hold here:
 
 - Release is driven from `release.yml` or a workflow it calls, never a new
   `push:` trigger. Store submissions are a gated job (an environment with
-  required reviewers), never automatic on every merge, unless the
-  coordinator says otherwise.
-- Signing certificates, App Store Connect API keys, notarization
-  credentials and Store client secrets are repo or environment secrets,
-  imported into an ephemeral keychain or certificate store for the job and
-  deleted after. Never print them, never cache them, never give them to
-  `pull_request` runs from forks or Dependabot.
+  required reviewers), never automatic on every merge, unless Jason
+  approves.
+- Signing certificates, notary credentials, App Store Connect API keys,
+  Partner Center secrets and any direct-download update-feed signing key
+  (Sparkle EdDSA, App Installer) are environment secrets only, on a
+  protected environment with required reviewers and a main-only
+  deployment-branch policy. PR builds are unsigned or ad-hoc signed.
+  Secrets are imported into an ephemeral keychain or certificate store for
+  the job, deleted in an `if: always()` step. Never print them, never cache
+  them, never give them to `pull_request` runs from forks or Dependabot.
+- The repo is public: never upload whole `.xcresult` bundles or UIA tree
+  dumps as CI artifacts (they hold launch environment and field values);
+  export failure screenshots only. Never pass a token or secret through
+  `launchEnvironment`, `launchArguments` or a committed `.runsettings`; test
+  credentials come from the job environment and are never written to test
+  output.
+- Pin native dependencies in CI: Windows restores with
+  `RestorePackagesWithLockFile` in locked mode (`packages.lock.json`); Mac
+  builds resolve from the committed SPM `Package.resolved` with no
+  re-resolution. Bumps go through the `deps-batch` audit.
 - Runner minutes on macOS and Windows cost more than Linux: path-filter the
   native jobs and keep UI tests to the changed area where the harness
   allows. Say what a change costs per run when you add a job.

@@ -4,7 +4,7 @@ description: "Authors, extends and debugs the Windows app's tests in apps/window
 model: opus
 effort: high
 memory: project
-color: red
+color: orange
 tools: Read, Grep, Glob, Edit, Write, Bash, WebFetch
 ---
 
@@ -23,6 +23,13 @@ PC: use PowerShell paths and `dotnet` tooling.
 > asserts that the page shows what the server returned and sends what the
 > user chose, never a rule's internals. A C# branch that decides a matching,
 > title, fill, attention or numbering outcome is a finding: report it.
+
+## Read first
+
+1. The app's README (`apps/windows/README.md`): projects, test runs, traits.
+2. The feature's row in `docs/feature-parity.md`.
+3. The designer's spec for the page.
+4. The builder's UI contract from its report.
 
 ## The hard rule: perceivable handles only
 
@@ -69,6 +76,13 @@ sign-off recorded at the call site.
 5. **Keyboard reachability:** every new control is reached by Tab in a test;
    access keys and accelerators from the spec fire.
 
+**Test configuration only.** The testing sign-in exists only in the
+Debug/test package; a Release or Store build must not contain or honour it,
+and the packaged app under UI test is never the release artifact. Test
+credentials come from the job environment, are never written to test
+output, and a token or secret is never passed through environment variables
+the app reads in a release path or a committed `.runsettings`.
+
 Backend: UI tests run against a dev Convex deployment the coordinator names
 (never production), with test users the brief provides; fixtures come
 through the app or the existing testing endpoints. Tests are parallel-safe
@@ -87,7 +101,8 @@ Run only the tests you wrote or changed: `dotnet test <project> --filter
 real desktop: one UI run at a time on the PC, nothing else in the
 foreground. **Prove each new test can fail**: plant a deliberate break,
 confirm it goes red, restore the file byte-exact. Never commit screenshots,
-UIA dumps or logs; they can hold tokens.
+UIA dumps or logs; they can hold tokens. CI uploads failure screenshots
+only, never a UIA tree dump (it holds field values).
 
 ## Boundaries
 
