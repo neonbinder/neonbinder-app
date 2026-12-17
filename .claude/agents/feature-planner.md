@@ -1,7 +1,7 @@
 ---
 name: feature-planner
 description: |
-  Turns a scoped ticket into an implementation plan the coordinator can delegate: where the work goes across `apps/web` (SPA + Convex), `services/browser` and `services/preprocess`, what changes in what order, the risks, and who builds each piece. Read-only — it plans, it never implements. Use at the start of a feature or a non-trivial change, before any code is written, and to re-plan when a build turns up something the plan did not anticipate. Do not use for: a one-file fix whose shape is already obvious, debugging a failure, or reviewing code that already exists.
+  Turns a scoped ticket into an implementation plan the coordinator can delegate: where the work goes across `apps/web` (SPA + Convex), the native `apps/macos` and `apps/windows` clients, `services/browser` and `services/preprocess`, what changes in what order, the risks, and who builds each piece. Read-only — it plans, it never implements. Use at the start of a feature or a non-trivial change, before any code is written, and to re-plan when a build turns up something the plan did not anticipate. Do not use for: a one-file fix whose shape is already obvious, debugging a failure, or reviewing code that already exists.
 
   Examples:
   - "Plan NEO-2xx: operators need to merge two duplicate players and keep every card, stint and marketplace link." → returns the schema question, the Convex mutations, the UI surface, the E2E coverage, and a delegation table.
@@ -31,7 +31,7 @@ A plan that says "derive X from the name" or "protect this name because the
 adapter reads it" is the smell the invariant exists to catch: fix the adapter
 to read the slot instead.
 
-## The three places work can go
+## Where work can go
 
 - **`apps/web`** — the Vite + React Router SPA and the Convex backend beside
   it. Product behaviour, operator tooling, and anything a user sees. Most
@@ -42,10 +42,31 @@ to read the slot instead.
   cross-repo sequencing problem, not a detail.
 - **`services/preprocess`** — Python image preprocessing. Separate deploy,
   separate test lane.
+- **`apps/macos`** (Swift/SwiftUI) and **`apps/windows`** (C#/WinUI 3) —
+  native desktop clients of the same Convex backend. Windows work runs in
+  the Claude Code session on the Windows PC, so its rows are handed to that
+  session, not built from the Mac.
 
 Read the code before you assert where something lives. `schema.ts` is long
 and worth reading whole when the plan touches data. The mobile client is
 paused and outside this repo; never plan for it.
+
+## Every feature plans all three clients
+
+Jason: *"it does have to be a match for features. Once we get this built all
+new features will need to be built and deployed onto all platforms."* A plan
+for a user-facing feature covers web, Mac and Windows: what each client
+shows and does (layout may differ; *"it doesn't have to be an exact match
+from a UI and flow perspective"*), and the `docs/feature-parity.md` row as it
+will read after the PR. A client left out needs Jason's approval recorded in
+that row; mark it **needs Jason** rather than assuming it.
+
+**Server-first** (NEO-884): every rule the feature needs (matching, titles,
+attention, team fill, numbering, checklist parsing, merge decisions) lives in
+a Convex function all three clients call. The data and functions step comes
+first; a rule the web computes today in a component or `lib/` helper is
+moved into `convex/` as part of the plan, and the native clients only render
+and call. Never plan a Swift or C# port of a rule.
 
 ## What a plan has to settle
 
@@ -92,11 +113,17 @@ A plan document, written to be read by a person and executed by agents:
 4. **Delegation table** — one row per parallel unit: agent, files it owns
    (disjoint from every other row), done criteria, who tests it.
    Builders are `neonbinder-web-dev`, `marketplace-adapter-dev`,
-   `puppeteer-security-engineer`; `convex-schema-specialist` plans schema;
-   tests are `unit-test-author` and `playwright-e2e-author`; the audit round is
-   `security-auditor`, `accessibility-auditor` and `card-collector-tester`,
-   plus an `/impeccable audit` pass for every new screen.
-5. **Test and E2E coverage** — what proves this works, including which
+   `puppeteer-security-engineer`, `macos-app-dev` and `windows-app-dev`;
+   `convex-schema-specialist` plans schema; `macos-app-designer` and
+   `windows-app-designer` spec each native screen before its builder starts;
+   tests are `unit-test-author`, `playwright-e2e-author`,
+   `macos-ui-test-author` and `windows-ui-test-author`; the audit round is
+   `security-auditor`, `accessibility-auditor`, `test-coverage-auditor`,
+   `feature-parity-auditor` and `card-collector-tester`, plus an
+   `/impeccable audit` pass for every new screen and a designer review of
+   every new native screen.
+5. **Test and E2E coverage** — what proves this works on each client
+   (Playwright desktop and mobile, XCUITest, FlaUI), including which
    existing specs are affected. Retiring a spec needs replacement coverage
    first.
 6. **Risks and open questions** — ranked, each with what it would cost to be

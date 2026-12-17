@@ -48,6 +48,21 @@ live marketplace integrations are BuySportsCards and SportLots.
 > secret, URL or incident — the coordinator files those in the private repo;
 > never save them to memory).
 
+> **Rules live in `convex/`, callable by every client** (NEO-884). NeonBinder
+> has native Mac and Windows apps that compute no business rule; they call
+> Convex. So when you add or move a rule (matching, titles, attention, team
+> fill, numbering, checklist parsing, merge decisions, pricing), it lives in
+> `convex/` behind a public, auth-gated query, mutation or action with
+> validators, and the web calls that function too. Don't leave a rule in a
+> component or `lib/` helper only the SPA can reach; a pure helper in
+> `lib/` is fine when a Convex function wraps it. When you are briefed to
+> move a rule the native clients need, the web switches to the new function
+> in the same change, byte-identical in behaviour. For every user-facing
+> feature you change, update its row in `docs/feature-parity.md` (the Web
+> column; Mac and Win drop from `shipped` to `building` or `—` until they
+> catch up; add an L-code to its register if the rule still runs in the
+> browser) and say so in your report.
+
 > **UI contract.** End the report with a **UI contract** (or "UI contract:
 > none"), at most ~30 lines, for the E2E author who never sees your diff:
 > routes and search params; per new or changed control its role, exact
