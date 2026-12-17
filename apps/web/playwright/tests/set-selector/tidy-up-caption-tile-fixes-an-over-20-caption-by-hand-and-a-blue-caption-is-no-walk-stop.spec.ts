@@ -5,25 +5,27 @@
 //   1. Four cards are added by hand to `Wavelength`, under a `Promo` type (NEO-855: the caption
 //      rule is the same for every variant type), each named so its generated caption lands at one
 //      level (convex/lib/stickerCaption.ts: drop pieces down to two; if that is still over 20, the
-//      last options are "#<number> <name>" when it fits 20, then, for an autographed card with
-//      exactly two players, "#<number> Dual AU", NEO-860):
-//        #1   `Overlongcaptionedly` (19): "Wavelength Overlongcaptionedly", 30, PINK. Even
-//             "1 Overlongcaptionedly" is 21, so the dropped caption stands (Jason: "Stay pink, fix
-//             by hand"). Born No Team, so the caption is its only stop.
+//      first fallback that fits 20 stands, blue. Every fallback says the card's number, so since
+//      NEO-863 only a number over 20, or none, leaves a generated caption pink, and the add form
+//      needs a number):
+//        #1-WAVELENGTH-MATERIAL (a 21-character number; "#1-W…" below) `Overlongcaption` (15):
+//             "Wavelength Overlongcaption", 26, PINK (Jason: "Stay pink, fix by hand"). Born No
+//             Team, so the caption is its only stop.
 //        #3   `Fallbackname` (12): "Wavelength Fallbackname" is 23, so "#3 Fallbackname" (15) is
 //             used, BLUE with the fallback note. Born with no team, so it is in the walk for its
 //             pink Team tile and the blue caption is seen as a note on a card that stops anyway.
 //        #5   two linked players (`Vo<token>`, `Zu<token>`, each a one-word name, so its own
-//             surname), no card name, no team, and the AU chip turned on in its drawer. "Wavelength"
-//             and the two names are over 20, and so is "#5" and the two names, so "#5 Dual AU" (10)
-//             is used, BLUE with the fallback note. The caption is stored on the card and the walk's
-//             answers rebuild it, so the card comes to the walk with the unsigned caption, pink.
+//             surname), no card name, no team. "Wavelength" and the two names are over 20, and so is
+//             "#5" and the two names. Unsigned, the variant level and the number are used,
+//             "Wavelength #5" (13, NEO-863); signed in the walk, "#5 Dual AU" (10, NEO-860), tried
+//             first. Both BLUE with the fallback note. It is in the walk for its pink Team tile.
 //        #102 `Middleweighter` (14): "Wavelength Middleweighter" is 25, so "#102 Middleweighter"
 //             (19), BLUE. Born No Team: nothing else, so it is never a walk stop.
-//   2. The checklist: #1's mark names the caption, #3's names only its team (a blue caption is no
-//      reason), #5 has a pink mark, #102 has none, and the pill reads "3 need you, 3 to fix".
-//   3. The walk opens on #1. The Caption tile comes right after "Listing title", reads "To fix",
-//      holds "Wavelength Overlongcaptionedly" in "Caption for #1" with the meter "30/20" and the note
+//   2. The checklist: #1-W…'s mark names the caption, #3's names only its team (a blue caption is no
+//      reason), #5's names its team and not its caption, #102 has none, and the pill reads
+//      "3 need you, 3 to fix".
+//   3. The walk opens on #1-W…. The Caption tile comes right after "Listing title", reads "To fix",
+//      holds "Wavelength Overlongcaption" in "Caption for #1-W…" with the meter "26/20" and the note
 //      "Over 20 characters, so it can't print.", and "Save caption" is disabled; Save & next is
 //      held. Back closes the walk, Forward reopens it on the same card.
 //   4. Typed to 21 characters, Enter saves nothing (still pink, the box keeps the text). Typed to
@@ -33,11 +35,12 @@
 //   5. Save & next lands on #3: its Caption tile reads "To check", shows "#3 Fallbackname" with
 //      "15/20" and "The full caption didn't fit, so this uses the number and name.".
 //      "No team on this card" answers the Team tile; Save & next goes on.
-//   6. #5 (NEO-860): its Caption tile is pink on the two names. "On-card auto" on the Autograph
-//      tile rebuilds it: "To check", "#5 Dual AU", "10/20" and the same note, no box.
+//   6. #5: its Caption tile reads "To check", "Wavelength #5", "13/20" and the same note, no box
+//      (NEO-863). AU is turned on under "More about this card", and "On-card auto" on the Autograph
+//      tile that brings rebuilds the caption (NEO-860): "To check", "#5 Dual AU", "10/20" and the note.
 //      "No team on this card" leaves that caption as it is; Save & next ends the walk "All tidy"
 //      with three fixed: #102 was never planned and nothing blue is left to check.
-//   7. The checklist: no mark on #1, #3 or #5 and no pill.
+//   7. The checklist: no mark on #1-W…, #3 or #5 and no pill.
 //
 // R2: the level is read from the tile's description ("To fix"/"To check") and the mark's name,
 // never colour; each absence (no mark, no pill, no textbox) sits beside a positive on screen.
@@ -58,7 +61,7 @@
 // (components/SetSelector/tidy/tiles/CaptionTile.test.tsx).
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { drillToCustomSet, setBuilderReady } from "../../support/set-builder";
-import { addCardViaForm, cardAttentionMark, editCardButton, escapeRe } from "../../support/cards";
+import { addCardViaForm, cardAttentionMark, editCardButton } from "../../support/cards";
 import {
   expectTidyEndScreen,
   expectTidyWalkOpen,
@@ -76,10 +79,11 @@ import {
 
 const TYPE = "Promo";
 const VARIANT = "Wavelength";
-const PINK = { number: "1", name: "Overlongcaptionedly", caption: "Wavelength Overlongcaptionedly" };
+/** A number over 20 by itself: no fallback caption can say it, so this one is left pink (NEO-863). */
+const PINK = { number: "1-WAVELENGTH-MATERIAL", name: "Overlongcaption", caption: "Wavelength Overlongcaption" };
 const FALLBACK = { number: "3", name: "Fallbackname", caption: "#3 Fallbackname" };
 /** Two signers, no card name; their names are minted per attempt in the test. */
-const DUAL = { number: "5", caption: "#5 Dual AU" };
+const DUAL = { number: "5", unsigned: "Wavelength #5", caption: "#5 Dual AU" };
 const BLUE = { number: "102", name: "Middleweighter" };
 const PINK_NOTE = "Over 20 characters, so it can't print.";
 const BLUE_NOTE = "Over 15 characters, so it prints smaller.";
@@ -94,13 +98,14 @@ test(
   "Tidy Up — the Caption tile opens an over-20 sticker caption for editing and saves only 20 or fewer, and a 16-20 caption is a blue note, never a walk stop (NEO-831)",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
-    expect(PINK.caption).toHaveLength(30);
-    expect(`${PINK.number} ${PINK.name}`, "over 20 even without the #").toHaveLength(21);
+    expect(PINK.caption).toHaveLength(26);
+    expect(PINK.number, "the number alone is over 20 even without the #").toHaveLength(21);
     expect(FALLBACK.caption).toHaveLength(15);
     expect(`#${BLUE.number} ${BLUE.name}`).toHaveLength(19);
     const signers = [`Vo${env.ATTEMPT_TOKEN}`, `Zu${env.ATTEMPT_TOKEN}`];
     const signerNames = signers.join(" & ");
     expect(`${DUAL.number} ${signerNames}`.length, "the two names are over 20 even without the #").toBeGreaterThan(20);
+    expect(DUAL.unsigned).toHaveLength(13);
     expect(DUAL.caption).toHaveLength(10);
     expect(TYPED_OVER).toHaveLength(21);
     expect(TYPED_BLUE).toHaveLength(17);
@@ -139,28 +144,10 @@ test(
     await addCardViaForm(page, { cardNumber: DUAL.number, playerName: "", beforeSubmit: addSigners });
     await addCardViaForm(page, { cardNumber: BLUE.number, playerName: BLUE.name, beforeSubmit: bornNoTeam });
 
-    // The add form has no AU chip: #5 is marked autographed in its drawer. How it was signed is
-    // left for the walk's Autograph tile.
-    await editCardButton(page, DUAL.number).click();
-    const drawer = page.getByRole("dialog", { name: new RegExp(`^Card #${escapeRe(DUAL.number)}$`) });
-    const au = drawer
-      .getByRole("group", { name: "Card attributes" })
-      .getByRole("button", { name: "Toggle AU", exact: true });
-    await au.click();
-    await expect(au).toHaveAttribute("aria-pressed", "true");
-    await expect(
-      drawer.getByRole("status").getByText("Saved Attributes. Autograph format choices added", { exact: true }),
-    ).toBeVisible();
-    for (const signer of signers) {
-      await expect(drawer.getByRole("button", { name: `Remove player ${signer}`, exact: true })).toBeVisible();
-    }
-    await drawer.getByRole("button", { name: "Done editing card" }).click();
-    await expect(drawer).toBeHidden();
-
     // ── 2. THE CHECKLIST: pink for the caption, the team; nothing for a blue caption ──
     await expect(
       page.getByRole("img", { name: `Card ${PINK.number}, ${PINK.name} needs attention: ${CAPTION_REASON}`, exact: true }),
-      "#1's one reason is its caption",
+      "the long-numbered card's one reason is its caption",
     ).toBeVisible();
     await expect(
       page.getByRole("img", {
@@ -170,12 +157,16 @@ test(
       "#3's one reason is its team: its blue caption is no reason",
     ).toBeVisible();
     await expect(cardAttentionMark(page, DUAL.number, "no team on this card yet")).toBeVisible();
+    await expect(
+      cardAttentionMark(page, DUAL.number, CAPTION_REASON),
+      "#5's caption fits as the level and the number: no reason",
+    ).toHaveCount(0);
     await expect(editCardButton(page, BLUE.number)).toBeVisible();
     await expect(cardAttentionMark(page, BLUE.number), "a blue caption raises no mark").toHaveCount(0);
     await expect(needsYouPill(page)).toHaveAccessibleName("3 need you, 3 to fix");
     await expectAccessible(page, { label: "Checklist with a pink caption mark and the 3 need you pill" });
 
-    // ── 3. THE WALK OPENS ON #1, ITS CAPTION PINK AND OPEN ──
+    // ── 3. THE WALK OPENS ON THE LONG-NUMBERED CARD, ITS CAPTION PINK AND OPEN ──
     await openTidyWalk(page, { title: walkName });
     const walk = tidyWalk(page);
     const caption = tidyTile(page, "Caption");
@@ -193,7 +184,7 @@ test(
     await expect(caption).toHaveAccessibleDescription(/To fix/);
     await expect(box).toHaveValue(PINK.caption);
     await expect(box, "the caption is the only pink thing, so the walk opens on its box").toBeFocused();
-    await expect(caption.getByText("30/20", { exact: true })).toBeVisible();
+    await expect(caption.getByText("26/20", { exact: true })).toBeVisible();
     await expect(caption.getByText(PINK_NOTE, { exact: true })).toBeVisible();
     await expect(saveCaption, "an over-20 caption can't be saved").toBeDisabled();
     // Pink holds the card.
@@ -201,7 +192,7 @@ test(
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toHaveCount(0);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, Caption tile pink over 20" });
 
-    // The walk is in the URL: Back closes it onto the checklist, Forward reopens it on #1.
+    // The walk is in the URL: Back closes it onto the checklist, Forward reopens it on the same card.
     await page.goBack();
     await expect(walk).toBeHidden();
     await expect(needsYouPill(page)).toHaveAccessibleName("3 need you, 3 to fix");
@@ -251,15 +242,29 @@ test(
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
     await saveAndNext(page);
 
-    // ── 6. #5: TWO SIGNERS WHOSE NAMES DON'T FIT READ "Dual AU" (NEO-860) ──
+    // ── 6. #5: TWO NAMES THAT DON'T FIT READ THE LEVEL AND NUMBER (NEO-863); SIGNED, "Dual AU" (NEO-860) ──
     await expect(walk.getByRole("img", { name: new RegExp(`^Card #${DUAL.number}, ${signers[0]}`) })).toBeVisible();
     await expectWalkLeft(page, 1, 3);
-    // Not signed yet when its caption was made: the insert and the two names, over 20.
-    await expect(caption).toHaveAccessibleDescription(/To fix/);
-    await expect(caption.getByRole("textbox", { name: `Caption for #${DUAL.number}`, exact: true })).toHaveValue(
-      `${VARIANT} ${signerNames}`,
-    );
-    await tidyTile(page, "Autograph").getByRole("radio", { name: "On-card auto", exact: true }).click();
+    // Not signed: neither "Wavelength" nor "#5" fits with the two names, so it is the variant level
+    // and the number, blue.
+    await expect(caption.getByText(DUAL.unsigned, { exact: true })).toBeVisible();
+    await expect(caption).toHaveAccessibleDescription(/To check/);
+    await expect(caption.getByText("13/20", { exact: true })).toBeVisible();
+    await expect(caption.getByText(FALLBACK_NOTE, { exact: true })).toBeVisible();
+    await expect(caption.getByRole("textbox"), "a caption that fits is not opened for editing").toHaveCount(0);
+    await expectAccessible(page, { within: caption, label: "Tidy Up walk, Caption tile blue level and number" });
+    // Signed: AU goes on among the card's other fields, which brings the Autograph tile up.
+    const autograph = tidyTile(page, "Autograph");
+    await expect(autograph, "an unsigned card asks for no format").toHaveCount(0);
+    const more = tidyTile(page, "More about this card");
+    await more.getByRole("button", { name: "Card fields", exact: true, expanded: false }).click();
+    const au = more
+      .getByRole("group", { name: "Card attributes" })
+      .getByRole("button", { name: "Toggle AU", exact: true });
+    await au.click();
+    await expect(au).toHaveAttribute("aria-pressed", "true");
+    await expect(autograph).toHaveAccessibleDescription(/To fix/);
+    await autograph.getByRole("radio", { name: "On-card auto", exact: true }).click();
     await expect(caption.getByText(DUAL.caption, { exact: true })).toBeVisible();
     await expect(caption).toHaveAccessibleDescription(/To check/);
     await expect(caption.getByText("10/20", { exact: true })).toBeVisible();
@@ -269,7 +274,7 @@ test(
       caption.getByRole("status").filter({ hasText: FALLBACK_NOTE }),
       "the fallback note, and the new caption announced",
     ).toHaveText(`${FALLBACK_NOTE} Caption is now "${DUAL.caption}"`);
-    await expect(caption.getByRole("textbox"), "the box closes once the caption fits").toHaveCount(0);
+    await expect(caption.getByText(DUAL.unsigned, { exact: true }), "the unsigned caption is replaced").toHaveCount(0);
     await expect(team).toHaveAccessibleDescription(/To fix/);
     await team.getByRole("button", { name: "No team on this card", exact: true, disabled: false }).click();
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();

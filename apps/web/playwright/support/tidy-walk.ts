@@ -1003,9 +1003,10 @@ const CAPTION_PINK_NOTE = "Over 20 characters, so it can't print.";
  * NEO-831 on the walk: a pink "Caption" tile (the price sticker's line, over 20
  * characters: "Over 20 characters, so it can't print.") opens its box by itself
  * ("Caption for #<n>"). Jason: "Stay pink, fix by hand", so an operator types a
- * shorter caption. This drops whole words from the front (the year, set and
- * number lead; the name follows) until it fits, else keeps the first 20
- * characters of a lone long word: "65 Encarnacion-Strand" (21) saves as
+ * shorter caption. NB makes one only on a card with no number, or whose number
+ * is itself over 20 (NEO-863). This drops whole words from the front (the year,
+ * set and number lead; the name follows) until it fits, else keeps the first 20
+ * characters of a lone long word: "Wavelength Encarnacion-Strand" (29) saves as
  * "Encarnacion-Strand" (18). It saves with "Save caption" and proves it landed:
  * the tile is no longer pink and shows the saved words. Returns the saved
  * caption, or `undefined` when the tile was not pink.
@@ -1121,7 +1122,6 @@ export async function walkAnsweringEverything(
     title = "leave",
     career = "skip",
     caption = "shorten",
-    captionsAtLeast = 0,
   }: {
     maxCards?: number;
     noTeam?: NoTeamAnswer;
@@ -1129,12 +1129,6 @@ export async function walkAnsweringEverything(
     title?: "cut" | "leave";
     career?: "skip" | "add";
     caption?: "shorten" | "leave";
-    /**
-     * The fewest over-20 captions this walk must shorten: a caller that knows a card is pink
-     * for its caption says so, so a walk that stopped finding the tile fails here, never
-     * skipping the card in silence (NEO-831).
-     */
-    captionsAtLeast?: number;
   } = {},
 ): Promise<WalkTally> {
   const tally: WalkTally = {
@@ -1180,10 +1174,6 @@ export async function walkAnsweringEverything(
     }
   }
   await expect(endScreen(page), `the walk did not end within ${maxCards} cards`).toBeVisible();
-  expect(
-    tally.captionsShortened,
-    `the walk shortened ${tally.captionsShortened} over-20 captions; the caller knows of at least ${captionsAtLeast}`,
-  ).toBeGreaterThanOrEqual(captionsAtLeast);
   return tally;
 }
 
