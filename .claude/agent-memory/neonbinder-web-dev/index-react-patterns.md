@@ -74,3 +74,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Heavy subscribed answer -> on-demand hook](reference_heavy_subscribed_answer_becomes_an_on_demand_hook.md) — store hook takes key + open-counter triggers; Checkbox row phone height; size=3 is 40px
 - [Convex websocket Transition holds every query](convex-websocket-transition-holds-every-query.md) — slow useConvex().query delays all subscriptions; heavy one-off reads use a ConvexHttpClient lane (NEO-845)
 - [Hinted action beside a production mutation](reference_hinted_server_call_after_production_call_pattern.md) — order, allow-list, trailing mutation after an action, in-flight claims (NEO-862)
+- [Walk-placed focus is not a touch](reference_walk_placed_focus_is_not_an_operator_touch.md) — tile onFocus skips focusWithoutOpening focus (isQuietFocus); key/pointer/change register; act(async) defers a bump-driven render's effects (NEO-862)

@@ -9,6 +9,7 @@ import {
   type StickerCaptionLevel,
 } from "../../../../convex/lib/stickerCaption";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
+import { isQuietFocus } from "../../../primitives/Autocomplete";
 import { Input } from "../../../primitives/Input";
 import NeonButton from "../../../modules/NeonButton";
 import { oneLine } from "../../card-titles";
@@ -190,6 +191,7 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
     setError(null);
     setRewriteNote("");
     setTypedOwn(true);
+    setOpenedByOperator(true);
     setDraft(next);
   };
 
@@ -215,8 +217,14 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
           type="text"
           value={text}
           onChange={(e) => changeCaption(oneLine(e.target.value))}
-          onFocus={() => setOpenedByOperator(true)}
+          // Focus the walk places itself is not the operator's (`placeFocus`); a key, a click or a
+          // focus they move here is, and each registers the open box.
+          onFocus={(e) => {
+            if (!isQuietFocus(e.currentTarget)) setOpenedByOperator(true);
+          }}
+          onPointerDown={() => setOpenedByOperator(true)}
           onKeyDown={(e) => {
+            setOpenedByOperator(true);
             if (e.key === "Enter") {
               e.preventDefault();
               void saveCaption(text);

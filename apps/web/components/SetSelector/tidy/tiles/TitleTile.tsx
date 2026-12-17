@@ -6,6 +6,7 @@ import { assessListingTitle, titleDescription } from "../../../../convex/feature
 import { titleFitsOnShortName } from "../../../../convex/features/listingInputs";
 import { MAX_LISTING_SHORT_NAME_LENGTH } from "../../../../convex/listingShortName";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
+import { isQuietFocus } from "../../../primitives/Autocomplete";
 import { Input } from "../../../primitives/Input";
 import { OverflowTextarea } from "../../../primitives/OverflowTextarea";
 import NeonButton from "../../../modules/NeonButton";
@@ -427,6 +428,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
     if (nowOver) setFitsNow(false);
     else if (wasOver) setFitsNow(true);
     setTypedOwn(true);
+    setOpenedByOperator(true);
     setDraft(next);
   };
   // NEO-712: a pill puts its piece back into the title being edited, where the
@@ -480,8 +482,14 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
             changeTitle(oneLine(e.target.value));
             preview.cancelConfirm();
           }}
-          onFocus={() => setOpenedByOperator(true)}
+          // Focus the walk places itself is not the operator's (`placeFocus`); a key, a click or a
+          // focus they move here is, and each registers the open box.
+          onFocus={(e) => {
+            if (!isQuietFocus(e.currentTarget)) setOpenedByOperator(true);
+          }}
+          onPointerDown={() => setOpenedByOperator(true)}
           onKeyDown={(e) => {
+            setOpenedByOperator(true);
             if (e.key === "Enter") {
               e.preventDefault();
               void saveTitle(shown);

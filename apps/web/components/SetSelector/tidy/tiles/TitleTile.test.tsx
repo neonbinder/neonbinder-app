@@ -43,6 +43,7 @@ vi.mock("../../useTitlePreview", async (importOriginal) => {
 import { AnsweredProvider } from "../answered";
 import { BeforeSaveProvider, createBeforeSaveRegistry } from "../before-save";
 import { InlineStackProvider, useCloseTopInlinePart, useInlineStackOpen } from "../inline-stack";
+import { focusWithoutOpening } from "../../../primitives/Autocomplete";
 import type { ListingTitleCutReason, TitleDrops } from "../../card-attention";
 import TitleTile from "./TitleTile";
 import { WRAP_LABEL_CLASS } from "../TidyTile";
@@ -2127,5 +2128,71 @@ describe("TitleTile: Save & next writes the title in the box first (NEO-839)", (
       fireEvent.change(screen.getByLabelText("Set name in titles"), { target: { value: "" } });
       expect(live).toBe(0);
     });
+  });
+});
+
+/**
+ * NEO-862 — a box that opened itself (a title over 80) registers as an open inline part only
+ * once the operator touches it. Focus the walk places in it (`focusWithoutOpening`, as
+ * `placeFocus` does) is not a touch, so a card that settles beneath it can be stepped past.
+ */
+describe("TitleTile: focus the walk places is not the operator's (NEO-862)", () => {
+  function Probe() {
+    return <output data-testid="inline">{useInlineStackOpen() ? "open" : "none"}</output>;
+  }
+  const mountOpen = () => {
+    const row = cardOf("c1", { listingTitle: LONG });
+    const props: TidyTileProps = {
+      row,
+      context: undefined,
+      attention: attn({ level: "fix", kind: "titleOverLimit" }),
+      leafId: "leaf-1" as never,
+      sportId: undefined,
+      leafCards: [row],
+      setName: "Topps Chrome Update",
+    };
+    return render(
+      <InlineStackProvider>
+        <AnsweredProvider value={() => {}}>
+          <TitleTile {...props} />
+        </AnsweredProvider>
+        <Probe />
+      </InlineStackProvider>,
+    );
+  };
+  const inline = () => screen.getByTestId("inline").textContent;
+
+  it("registers nothing for the walk's own focus", () => {
+    mountOpen();
+    act(() => focusWithoutOpening(titleField()));
+    expect(document.activeElement).toBe(titleField());
+    expect(inline()).toBe("none");
+  });
+
+  it("registers a focus the operator moves there", () => {
+    mountOpen();
+    act(() => titleField().focus());
+    expect(inline()).toBe("open");
+  });
+
+  it("registers a key pressed in the box, after the walk's own focus", () => {
+    mountOpen();
+    act(() => focusWithoutOpening(titleField()));
+    fireEvent.keyDown(titleField(), { key: "a" });
+    expect(inline()).toBe("open");
+  });
+
+  it("registers a click in the box, after the walk's own focus", () => {
+    mountOpen();
+    act(() => focusWithoutOpening(titleField()));
+    fireEvent.pointerDown(titleField());
+    expect(inline()).toBe("open");
+  });
+
+  it("registers typing in the box, after the walk's own focus", () => {
+    mountOpen();
+    act(() => focusWithoutOpening(titleField()));
+    fireEvent.change(titleField(), { target: { value: `${LONG}!` } });
+    expect(inline()).toBe("open");
   });
 });

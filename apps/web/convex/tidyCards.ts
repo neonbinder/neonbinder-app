@@ -977,6 +977,15 @@ export const linkSetPicks = action({
       } catch (e) {
         // Pages already committed stay committed: say what they did, never lose it.
         if (!wrote && linked.length === 0) throw e;
+        // The cards not visited stay waiting; the error's name only, never its message.
+        console.log(
+          JSON.stringify({
+            msg: "set_pick_page_failed",
+            selectorOptionId: args.leafId,
+            cardsNotReached: todo.length,
+            error: e instanceof Error ? e.name : typeof e,
+          }),
+        );
         break;
       }
       linked.push(...page.linked);

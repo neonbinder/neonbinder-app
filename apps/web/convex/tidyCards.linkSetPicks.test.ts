@@ -922,6 +922,20 @@ describe("linkSetPicks: a failure on a later page", () => {
       const done = rows.filter((r) => r!.pendingPlayerNames === undefined).length;
       expect(done).toBe(out.linked.length);
       expect(rows.some((r) => r!.pendingPlayerNames !== undefined)).toBe(true);
+      // One line says the scan stopped short: the leaf, how many cards were not reached,
+      // and the error's name only (never its message).
+      const lines = vi
+        .mocked(console.log)
+        .mock.calls.map((c) => String(c[0]))
+        .filter((line) => line.includes("set_pick_page_failed"));
+      expect(lines).toHaveLength(1);
+      expect(JSON.parse(lines[0])).toEqual({
+        msg: "set_pick_page_failed",
+        selectorOptionId: w.base,
+        cardsNotReached: rows.filter((r) => r!.pendingPlayerNames !== undefined).length,
+        error: "Error",
+      });
+      expect(lines[0]).not.toContain("page two failed");
     } finally {
       page._handler = original;
     }
