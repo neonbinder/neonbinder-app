@@ -715,7 +715,16 @@ describe("more fallbacks inside the over-20 branch (NEO-863)", () => {
       expect(numbered(level(long), { ...signed, printRun: 25 })).toEqual(blue("#RC-CBJL Dual AU /25"));
     });
 
-    test("6 and 7: after the variant level and number (4 and 5 never fit: the level and serial number alone were over 20)", () => {
+    test("4 and 5: the full level is skipped when only the serial number makes it too long", () => {
+      // "Blue Ice Refractor 7" is 20 and would win without the "/25".
+      const blueIce = { cardNumber: "7", printRun: 25, playerNames: ["Giannis Antetokounmpo", "Victor Wembanyama"] };
+      expect(numbered(level("Blue Ice Refractors"), blueIce)).toEqual(blue("Blue Ice #7 /25"));
+      expect(numbered(level("Past to Present", "Blue Ice Refractors"), blueIce)).toEqual(blue("Blue Ice #7 /25"));
+      // With a "PR N" beside it the drops leave more than 20, and step 4 fits.
+      expect(numbered(level("Prismatic Red"), { ...blueIce, unnumberedPrintRun: 25812 })).toEqual(blue("Prismatic Red #7 /25"));
+    });
+
+    test("6 and 7: after the variant level without its droppable words and the number", () => {
       expect(numbered(level("Gold Wave Refractors"), { printRun: 50 })).toEqual(blue("Gold Wave PTP-26 /50"));
       expect(numbered(level("Past to Present", "Gold Wave Refractors"), { printRun: 50 })).toEqual(
         blue("Gold Wave PTP-26 /50"),
