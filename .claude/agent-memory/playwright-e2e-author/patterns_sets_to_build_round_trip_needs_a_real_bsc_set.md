@@ -17,4 +17,10 @@ the Tidy Up All walk answered.
 these reasons.
 **How to apply:** for any wizard-Done spec, check the set's card players and the ledger's tidy rows
 before planning; the wizard URL keeps `set`, `from`, `sport`, then `step` (`SetUpShell.searchFor`).
+The exit half needs no listed set: `set-up-wizard-builds-a-brand-new-set-from-its-checklist.spec.ts`
+reads the sport id off the Set Builder drill URL (`sport=`), re-opens the wizard with
+`from=sets-to-build&sport=<id>` added (`page.goto`), checks both survive the step moves, and after
+Done asserts `/admin/sets-to-build?sport=<id>`, the Sport select's selected option, and the status
+line "Showing N sets in <sport>"; Back reopens Build, whose "Back to the Set Builder" link carries on.
+Planting `facts.builderPath` in BuildStep turns it red at the URL assert.
 Related: [[need-you-pill-is-not-a-team-lookup-proof]].
