@@ -6,13 +6,17 @@
  * Ports") should start with that team as its set-level team, and the team's
  * league as its league, "and it would never replace one you picked by hand".
  * Jason, 2026-12-17: "Any one team in the name", and (about a brand that is
- * also a team's name) "No, brand words don't count".
+ * also a team's name) "No, brand words don't count", and "One-word alias
+ * doesn't count."
  *
  * ## The rule
  *
  * Fill when EXACTLY ONE NB team of the set's sport that played the set's
  * season has its full name or an alias appearing anywhere in the set's name,
- * as whole words. Two teams, or none, fill nothing. The set's name is never
+ * as whole words. A run of ONE word counts only as a team's own full name
+ * ("Athletics", a team with no location): a one-word alias ("Pacific" for the
+ * Pacific Tigers, "Northwest", "LSU") is not a candidate at all, so it neither
+ * fills nor counts toward "two teams". Aliases of two or more words count. Two teams, or none, fill nothing. The set's name is never
  * changed and nothing is taken off it, with one exception: words lying wholly
  * inside the BRAND's own leading name (the brand row's `setNamePrefix`, after
  * the set's year when the name leads with it) never pick a team, so a brand
@@ -70,7 +74,7 @@ import { nameTokens, normalizeEntityName } from "./entityNearMatch";
 import { findSetYearForSelectorOption } from "./selectorAncestry";
 import { sportOfSelectorOption } from "./selectorLeagues";
 import { inheritedTeamDefault } from "./selectorTeams";
-import { TEAM_ERA_SCAN_LIMIT, findTeamsByFullName } from "./teamRow";
+import { TEAM_ERA_SCAN_LIMIT, findTeamsByExactName, findTeamsByFullName } from "./teamRow";
 
 /** A set name with more words than this is not read (no fill). */
 export const SET_NAME_MAX_TOKENS = 12;
@@ -208,21 +212,30 @@ const spanMemo = new WeakMap<object, SpanMemo>();
 /**
  * The rows one run of words names, memoised per sport and key for the whole
  * transaction (keyed on `ctx.db`). `ops` is what THIS call spent, 0 on a hit.
+ *
+ * `single` is a run of ONE word. Jason, 2026-12-17: "One-word alias doesn't
+ * count." A one-word run names a team only by the team row's OWN full name
+ * (the name leg, `findTeamsByExactName`), never by an alias, so the alias leg
+ * is not read for it. A run of two or more words is read as always (name and
+ * alias). `ops` stays the module note's upper bound (2 plus the rows) for both.
  */
 async function readSpan(
   ctx: QueryCtx | MutationCtx,
   sportId: Id<"selectorOptions">,
   text: string,
+  single: boolean,
 ): Promise<{ rows: Doc<"teams">[]; ops: number }> {
   let memo = spanMemo.get(ctx.db);
   if (!memo) {
     memo = new Map();
     spanMemo.set(ctx.db, memo);
   }
-  const key = `${sportId}|${normalizeEntityName(text)}`;
+  const key = `${sportId}|${single ? "name" : "any"}|${normalizeEntityName(text)}`;
   const held = memo.get(key);
   if (held) return { rows: held, ops: 0 };
-  const rows = await findTeamsByFullName(ctx, sportId, text);
+  const rows = single
+    ? await findTeamsByExactName(ctx, sportId, text)
+    : await findTeamsByFullName(ctx, sportId, text);
   memo.set(key, rows);
   // The name read, the alias read, and a `get` per team the alias leg resolved.
   return { rows, ops: 2 + rows.length };
@@ -258,7 +271,7 @@ export async function teamFillForSetName(
     if (brand && span.from >= brand.from && span.to <= brand.to) continue;
     // The most specific match wins: inside a longer run that named a team.
     if (named.some((outer) => outer.from <= span.from && span.to <= outer.to)) continue;
-    const read = await readSpan(ctx, scope.sportId, span.text);
+    const read = await readSpan(ctx, scope.sportId, span.text, span.to - span.from === 1);
     ops += read.ops;
     if (ops > SET_NAME_FILL_MAX_OPS) return { fill: null, ops };
     // A full window may have cut a team off: never decide on it.

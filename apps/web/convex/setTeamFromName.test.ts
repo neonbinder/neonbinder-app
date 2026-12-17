@@ -298,12 +298,21 @@ describe("teamFillForSetName", () => {
   test("a team nested in a longer team's name is not a second team (the longest match wins)", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
-    // "Cardinals" is the St. Louis alias; "Palm Beach Cardinals" is the Palm Beach team's full name.
+    // "Beach" is a team's own one-word name; "Palm Beach Cardinals" is the Palm Beach team's full name.
+    await t.run((ctx) =>
+      ctx.db.insert("teams", {
+        ...teamRowFields({ location: undefined, name: "Beach" }),
+        sportId: w.sport,
+        lastUpdated: NOW,
+      }),
+    );
     expect((await bornFor(t, w, "2026 Choice Palm Beach Cardinals")).teamDefault).toEqual({
       teamIds: [w.palmBeach],
     });
-    // Without the longer name, the alias is a team of its own.
-    expect((await bornFor(t, w, "2026 Choice Cardinals Promos")).teamDefault).toEqual({ teamIds: [w.stLouis] });
+    // Without the longer name, the one-word team is a team of its own.
+    expect((await bornFor(t, w, "2026 Choice Beach Promos")).teamDefault).toEqual({
+      teamIds: [expect.any(String)],
+    });
   });
 
   test("a longer name of a team that was not active suppresses the active alias inside it: nothing", async () => {
@@ -313,19 +322,19 @@ describe("teamFillForSetName", () => {
       await ctx.db.insert("teamAliases", {
         teamId: w.stockton,
         sportId: w.sport,
-        aliasNormalized: normalizeEntityName("Ports"),
+        aliasNormalized: normalizeEntityName("Mudcats Ports"),
       });
       await ctx.db.insert("teams", {
-        ...teamRowFields({ location: "Brooklyn", name: "Ports" }),
+        ...teamRowFields({ location: "Brooklyn", name: "Mudcats Ports" }),
         sportId: w.sport,
         yearsActive: { from: 1911, to: 1957 },
         lastUpdated: NOW,
       });
     });
-    // "Ports" alone is the Stockton alias, but it lies inside "Brooklyn Ports",
-    // a team (folded) that the name says: the more specific match wins.
-    expect((await bornFor(t, w, "2026 Choice Brooklyn Ports")).teamDefault).toEqual({});
-    expect((await bornFor(t, w, "2026 Choice Ports")).teamDefault).toEqual({ teamIds: [w.stockton] });
+    // "Mudcats Ports" alone is the Stockton alias, but it lies inside "Brooklyn Mudcats Ports", a
+    // team (folded) that the name says: the more specific match wins.
+    expect((await bornFor(t, w, "2026 Choice Brooklyn Mudcats Ports")).teamDefault).toEqual({});
+    expect((await bornFor(t, w, "2026 Choice Mudcats Ports")).teamDefault).toEqual({ teamIds: [w.stockton] });
   });
 
   test("runs that overlap without nesting both count", async () => {
@@ -386,16 +395,12 @@ describe("teamFillForSetName", () => {
         metadata: { setNamePrefix: "Pacific" },
         features: { manufacturer: "Pacific", season: "1998" },
       });
+      // A team whose own full name is the brand's word (a one-word ALIAS would not count at all).
       const tigers = await ctx.db.insert("teams", {
-        ...teamRowFields({ location: "Pacific", name: "Tigers" }),
+        ...teamRowFields({ location: undefined, name: "Pacific" }),
         sportId: w.sport,
         leagueId: w.california,
         lastUpdated: NOW,
-      });
-      await ctx.db.insert("teamAliases", {
-        teamId: tigers,
-        sportId: w.sport,
-        aliasNormalized: normalizeEntityName("Pacific"),
       });
       return { brand, tigers };
     });
@@ -574,11 +579,13 @@ describe("teamFillForSetName", () => {
   test("a window that came back full is never decided on; one row short of it is", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
-    // Rows that answer to "Mudcats": all but the first folded long ago.
+    // Rows that answer to "Mudcats Nine" (a two-word alias; a one-word one never counts): all but
+    // the first folded long ago.
+    const mudcats = normalizeEntityName("Mudcats Nine");
     const add = (count: number) =>
       t.run(async (ctx) => {
         const have = (await ctx.db.query("teamAliases").collect()).filter(
-          (a) => a.aliasNormalized === "mudcats",
+          (a) => a.aliasNormalized === mudcats,
         ).length;
         for (let i = have; i < count; i++) {
           const id = await ctx.db.insert("teams", {
@@ -587,55 +594,53 @@ describe("teamFillForSetName", () => {
             yearsActive: i === 0 ? { from: 2000 } : { from: 1900, to: 1910 },
             lastUpdated: NOW,
           });
-          await ctx.db.insert("teamAliases", { teamId: id, sportId: w.sport, aliasNormalized: "mudcats" });
+          await ctx.db.insert("teamAliases", { teamId: id, sportId: w.sport, aliasNormalized: mudcats });
         }
       });
     await add(TEAM_ERA_SCAN_LIMIT - 1);
     // 15 rows, one of them played 2026: that team.
-    expect((await bornFor(t, w, "2026 Choice Mudcats")).teamDefault).toEqual({
+    expect((await bornFor(t, w, "2026 Choice Mudcats Nine")).teamDefault).toEqual({
       teamIds: [expect.any(String)],
     });
     await add(TEAM_ERA_SCAN_LIMIT);
     // 16 rows: the window is full, a team may be cut off, nothing is filled.
-    expect((await bornFor(t, w, "2026 Choice Mudcats")).teamDefault).toEqual({});
+    expect((await bornFor(t, w, "2026 Choice Mudcats Nine")).teamDefault).toEqual({});
   });
 
   test("more reads than the cap for one name: nothing is filled", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
     const words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo", "lima"];
+    let alpha: Id<"teams"> | undefined;
     await t.run(async (ctx) => {
-      // Ten teams that folded long ago answer to every word (ten rows per word).
-      const folded: Array<Id<"teams">> = [];
-      for (let i = 0; i < 10; i++) {
-        folded.push(
+      // Ten teams that folded long ago are named by every word (ten rows per word).
+      // A one-word run counts only as a team's own full name, so each word is the
+      // name of the ten folded teams (rows written with that name key directly).
+      for (const word of words) {
+        for (let i = 0; i < 10; i++) {
           await ctx.db.insert("teams", {
             ...teamRowFields({ location: `Old${String.fromCharCode(97 + i)}`, name: "Nine" }),
+            nameNormalized: normalizeEntityName(word),
             sportId: w.sport,
             yearsActive: { from: 1900, to: 1910 },
             lastUpdated: NOW,
-          }),
-        );
-      }
-      for (const word of words) {
-        for (const teamId of folded) {
-          await ctx.db.insert("teamAliases", { teamId, sportId: w.sport, aliasNormalized: normalizeEntityName(word) });
+          });
         }
       }
-      // One team of the season answers to the first word only.
-      await ctx.db.insert("teamAliases", {
-        teamId: w.stockton,
+      // One team of the season is named by the first word only.
+      alpha = await ctx.db.insert("teams", {
+        ...teamRowFields({ location: undefined, name: "Alpha" }),
         sportId: w.sport,
-        aliasNormalized: normalizeEntityName("alpha"),
+        lastUpdated: NOW,
       });
     });
-    // Without a cap the first word alone would fill Stockton; the 66 longer
+    // Without a cap the first word alone would fill that team; the 66 longer
     // runs (132 reads) plus a dozen rows per word pass 256 before the end.
     const born = await bornFor(t, w, `2026 ${words.slice(0, 11).join(" ")}`);
     expect(born.teamDefault).toEqual({});
     expect(born.ops).toBeGreaterThan(SET_NAME_FILL_MAX_OPS);
     const short = await bornFor(t, w, "2026 alpha");
-    expect(short.teamDefault).toEqual({ teamIds: [w.stockton] });
+    expect(short.teamDefault).toEqual({ teamIds: [alpha] });
   });
 });
 
@@ -788,6 +793,93 @@ describe("production set names", () => {
     const t = convexTest(schema, modules);
     const w = await seedFootball(t);
     expect((await readAt(t, w.unknownBrand, "Champions Deck Florida")).fill).toBeNull();
+  });
+});
+
+describe("a one-word alias never picks a team (NEO-859, Jason 2026-12-17)", () => {
+  /** A team of the seeded sport with the given aliases; undated, so it played every season. */
+  const addTeam = (
+    t: T,
+    w: World,
+    location: string | undefined,
+    name: string,
+    aliases: string[] = [],
+  ) =>
+    t.run(async (ctx) => {
+      const id = await ctx.db.insert("teams", {
+        ...teamRowFields({ location, name }),
+        sportId: w.sport,
+        leagueId: w.california,
+        lastUpdated: NOW,
+      });
+      for (const alias of aliases) {
+        await ctx.db.insert("teamAliases", { teamId: id, sportId: w.sport, aliasNormalized: normalizeEntityName(alias) });
+      }
+      return id;
+    });
+
+  test("Pacific League: the Pacific Tigers' one-word alias fills nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await addTeam(t, w, "Pacific", "Tigers", ["Pacific"]);
+    const name = "Bandai Professional Baseball Fan Stars League Booster Pack Pacific League (Volume 1)";
+    expect((await bornFor(t, w, name)).teamDefault).toEqual({});
+  });
+
+  test("Northwest League: a one-word alias of a college team fills nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await addTeam(t, w, "Northwest Missouri State", "Bearcats", ["Northwest"]);
+    expect((await bornFor(t, w, "Choice Northwest League Top Prospects")).teamDefault).toEqual({});
+  });
+
+  test("Safe At Home: the A&T alias, which reads as the word \"at\", fills nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await addTeam(t, w, "North Carolina A&T", "Aggies", ["A&T"]);
+    expect((await bornFor(t, w, "Topps Joe Torre Safe At Home")).teamDefault).toEqual({});
+  });
+
+  test("LSU Eunice Bengals: the LSU Tigers' one-word alias fills nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await addTeam(t, w, "LSU", "Tigers", ["LSU"]);
+    expect((await bornFor(t, w, "Juco World Series LSU Eunice Bengals")).teamDefault).toEqual({});
+  });
+
+  test("a one-word alias is no candidate: it does not count toward two teams either", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await addTeam(t, w, "Pacific", "Tigers", ["Pacific"]);
+    // Stockton Ports is a team by its full name; "Pacific" is only an alias and is not counted.
+    expect((await bornFor(t, w, "2026 Choice Pacific Stockton Ports")).teamDefault).toEqual({ teamIds: [w.stockton] });
+  });
+
+  test("a location-less team named by one word still fills: Athletics", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const athletics = await addTeam(t, w, undefined, "Athletics");
+    expect((await bornFor(t, w, "Topps Now Road to Opening Day Athletics")).teamDefault).toEqual({
+      teamIds: [athletics],
+    });
+  });
+
+  test("a team named by one word, and a one-word alias of the same team, is that one team", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const firefighters = await addTeam(t, w, undefined, "Firefighters", ["Fire"]);
+    expect((await bornFor(t, w, "2026 Choice Fire Firefighters")).teamDefault).toEqual({
+      teamIds: [firefighters],
+    });
+  });
+
+  test("a two-word alias still counts: Indiana State fills in Hoosier Lottery Indiana State Fair", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const sycamores = await addTeam(t, w, "Terre Haute", "Sycamores", ["Indiana State"]);
+    expect((await bornFor(t, w, "Hoosier Lottery Indiana State Fair")).teamDefault).toEqual({
+      teamIds: [sycamores],
+    });
   });
 });
 
