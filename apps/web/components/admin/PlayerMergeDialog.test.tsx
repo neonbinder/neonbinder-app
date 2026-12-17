@@ -385,6 +385,24 @@ describe("PlayerMergeDialog preview", () => {
     );
   });
 
+  it("gives a playing stint no role word: the server sends its role as null (NEO-858)", async () => {
+    const playing = (team: string, fromYear: number) => ({
+      teamId: `t-${team}`,
+      team,
+      fromYear,
+      toYear: fromYear + 1,
+      role: null,
+    });
+    const keep = side({ name: "Ken Griffey Jr.", stints: [playing("Mariners", 1989)] });
+    const merge = side({ name: "Ken Griffey", stints: [playing("Reds", 1990)] });
+    await openToPreview(
+      previewOf({ keep, merge, result: { ...keep, stints: [playing("Mariners", 1989), playing("Reds", 1990)] } }),
+    );
+    expect(screen.getByText("Mariners · 1989–1990", { exact: true })).toBeTruthy();
+    expect(screen.getByText("Reds · 1990–1991", { exact: true })).toBeTruthy();
+    expect(screen.getByText("Stint: Reds · 1990–1991", { exact: true })).toBeTruthy();
+  });
+
   it("says nothing moves when the merged-away player holds nothing", async () => {
     await openToPreview(previewOf({ merge: side({ name: "Ken Griffey", cardCount: 0 }) }));
     expect(screen.getByText("No cards or details to move.")).toBeTruthy();

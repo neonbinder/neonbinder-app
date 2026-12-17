@@ -68,7 +68,7 @@ const stintLine = (s: MergeStint, managingLabel: string) =>
   `${s.team} · ${stintRange({
     fromYear: s.fromYear ?? undefined,
     toYear: s.toYear ?? undefined,
-  })}${s.role === undefined ? "" : ` · ${inSentence(s.role === "coach" ? COACH_STINT_LABEL : managingLabel)}`}`;
+  })}${s.role === null ? "" : ` · ${inSentence(s.role === "coach" ? COACH_STINT_LABEL : managingLabel)}`}`;
 
 function birthLine(side: MergeSide): string {
   if (side.birthDate !== null) {
