@@ -37,6 +37,10 @@
  *  7. step 5 without the droppable words (6 and 7 are skipped when a level
  *     would lose its whole name: "Gold" alone would name the wrong card);
  *  8. the card number alone.
+ * A serial-numbered card says its "/N" last in every one of them, and a step it
+ * does not fit in fails (Jason, 2026-12-16: "Serial Number should always stay
+ * ... I would rather "#PTP-26 /10" over "Black #PTP-26""). An unnumbered "PR N"
+ * is not on the card, so the fallbacks leave it out.
  * From step 2 on the "#" goes only to reach 20. A card with no number has none
  * of these. The names or levels left out make the caption blue.
  *
@@ -231,12 +235,14 @@ function fallbackCaption(inputs: ListingCardInputs, all: readonly Piece[]): stri
   const name = all.find(({ kind }) => kind === "name");
   const levels = all.filter(({ kind }) => kind === "level");
   const lastLevel = levels.slice(-1);
+  // The serial number ("/10") always stays; "PR N" is not printed on the card, so it is left out here.
+  const serial: Piece[] = inputs.printRun ? [{ kind: "run", text: `/${inputs.printRun}` }] : [];
   // Only the level pieces lose droppable words; a level with nothing left skips the step.
   const trimmed = (pieces: readonly Piece[]) => {
     const left = pieces.map(withoutDroppable).filter((piece): piece is Piece => piece !== undefined);
     return left.length === pieces.length ? left : [];
   };
-  const withNumber = (pieces: readonly Piece[]) => (pieces.length ? within20([...pieces, number]) : undefined);
+  const withNumber = (pieces: readonly Piece[]) => (pieces.length ? within20([...pieces, number, ...serial]) : undefined);
   // A person's last name closes up; a card-name subject (`titleSurnames` returns it whole) never does.
   const closedName =
     name && !titleSubjectParts(inputs).subject
@@ -245,17 +251,17 @@ function fallbackCaption(inputs: ListingCardInputs, all: readonly Piece[]): stri
   // Two signers: the card's own players, not cameos and not `titleSurnames` (one subject when the card has its own name).
   const dual =
     isAutographed(inputs) && inputs.playerNames?.length === 2
-      ? [`#${number.text} Dual AU`, `${number.text} Dual AU`].find((text) => text.length <= STICKER_CAPTION_MAX)
+      ? within20([number, { kind: "name", text: "Dual AU" }, ...serial])
       : undefined;
   const candidates: (string | undefined)[] = [
-    name && (fitted([number, name], STICKER_CAPTION_FIT) ?? within20([number, name])),
-    closedName && within20([number, closedName]),
+    name && (fitted([number, name, ...serial], STICKER_CAPTION_FIT) ?? within20([number, name, ...serial])),
+    closedName && within20([number, closedName, ...serial]),
     dual,
     withNumber(levels),
     withNumber(lastLevel),
     withNumber(trimmed(levels)),
     withNumber(trimmed(lastLevel)),
-    within20([number]),
+    within20([number, ...serial]),
   ];
   return candidates.find((text) => text !== undefined);
 }

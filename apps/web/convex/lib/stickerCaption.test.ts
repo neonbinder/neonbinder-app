@@ -81,8 +81,8 @@ describe("the full form and the drop order", () => {
       printRun: 25,
     };
     expect(stickerCaptionFor(card)).toBe("Refractor Gold /25");
-    // 21 and 24 characters: over 20, so the number and name stand in.
-    expect(stickerCaptionFor({ ...card, parallelName: undefined })).toBe("#7 Griffey");
+    // 21 and 24 characters: over 20, so the number and name stand in; the serial number stays.
+    expect(stickerCaptionFor({ ...card, parallelName: undefined })).toBe("#7 Griffey /25");
     expect(stickerCaptionFor({ ...card, parallelName: undefined, printRun: undefined })).toBe("#7 Griffey");
   });
 
@@ -240,7 +240,7 @@ describe("the last option is # and name, when the drops leave it over 20 (NEO-85
 
   test.each([
     ["two levels", { titleLevels: level("Rookie Autographs", "Black & White Mini-Diamond Refractors") }],
-    ["a level and a print run", { titleLevels: level("Members Only Special Edition"), printRun: 25 }],
+    ["a level and an unnumbered print run", { titleLevels: level("Members Only Special Edition"), unnumberedPrintRun: 25812 }],
     ["one level and the name", { titleLevels: level("Members Only Special Edition") }],
     ["three levels", { titleLevels: level("1990 Pro Set", "Autographs", "Prismatic Red Minis") }],
   ])("%s over 20 falls back the same way", (_, extra) => {
@@ -278,7 +278,7 @@ describe("the last option is # and name, when the drops leave it over 20 (NEO-85
       caption: "#DC5",
       level: "check",
     });
-    expect(stickerCaptionResult({ ...long, playerNames: [], printRun: 25 })).toEqual({ caption: "#DC5", level: "check" });
+    expect(stickerCaptionResult({ ...long, playerNames: [], printRun: 25 })).toEqual({ caption: "#DC5 /25", level: "check" });
   });
 
   test("no number, or a number over 20 too: the dropped caption stays, pink", () => {
@@ -691,6 +691,51 @@ describe("more fallbacks inside the over-20 branch (NEO-863)", () => {
 
     test("the constant lists Dual and Refractor", () => {
       expect(STICKER_CAPTION_DROPPABLE_WORDS).toEqual(["Dual", "Refractor"]);
+    });
+  });
+
+  describe("a serial number always stays", () => {
+    const numbered = (titleLevels: { name: string }[], extra: Partial<ListingCardInputs> = {}) =>
+      stickerCaptionResult({ ...ptp, titleLevels, printRun: 10, ...extra });
+
+    test("the dropped caption that fits already says it", () => {
+      expect(numbered(level("Past to Present", "Black Refractors"))).toEqual(blue("Black Refractor /10"));
+    });
+
+    test("1 and 2: after the last name, closed up when that is what fits", () => {
+      expect(numbered(level(long), { playerNames: ["Brendan Smith"] })).toEqual(blue("#PTP-26 Smith /10"));
+      expect(numbered(level(long), { cardNumber: "1234", playerNames: ["Cristian De Los Santos"] })).toEqual(
+        blue("1234 DeLosSantos /10"),
+      );
+    });
+
+    test("3: after Dual AU, when the names no longer fit beside it", () => {
+      const signed = { cardNumber: "RC-CBJL", isAutograph: true, playerNames: ["Carson Beck", "Jeremiyah Love"] };
+      expect(numbered(level(long), { ...signed, printRun: undefined })).toEqual(blue("#RC-CBJL Beck & Love"));
+      expect(numbered(level(long), { ...signed, printRun: 25 })).toEqual(blue("#RC-CBJL Dual AU /25"));
+    });
+
+    test("6 and 7: after the variant level and number (4 and 5 never fit: the level and serial number alone were over 20)", () => {
+      expect(numbered(level("Gold Wave Refractors"), { printRun: 50 })).toEqual(blue("Gold Wave PTP-26 /50"));
+      expect(numbered(level("Past to Present", "Gold Wave Refractors"), { printRun: 50 })).toEqual(
+        blue("Gold Wave PTP-26 /50"),
+      );
+    });
+
+    test("8: the number and serial number, before any parallel without the serial number", () => {
+      // "Gold Shimmer PTP-26" (19) would fit without the "/50", and is not used.
+      expect(numbered(level("Past to Present", "Gold Shimmer Refractors"), { printRun: 50 })).toEqual(blue("#PTP-26 /50"));
+    });
+
+    test("20 with or without the #; past that it is pink, never the number without its serial number", () => {
+      const only = (cardNumber: string) => numbered(level(long), { cardNumber });
+      expect(only("A".repeat(15))).toEqual(blue(`#${"A".repeat(15)} /10`));
+      expect(only("A".repeat(16))).toEqual(blue(`${"A".repeat(16)} /10`));
+      expect(only("A".repeat(17)).level).toBe("fix");
+    });
+
+    test("an unnumbered print run is not on the card, so a fallback leaves it out beside the serial number", () => {
+      expect(numbered(level(long), { unnumberedPrintRun: 25812 })).toEqual(blue("#PTP-26 /10"));
     });
   });
 
