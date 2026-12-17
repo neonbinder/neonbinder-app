@@ -230,6 +230,11 @@ test(
     await expect(careerTile).toHaveAccessibleDescription(/To check/);
     await expect(careerTile.getByRole("group", { name: `Career ${player}`, exact: true })).toBeVisible();
     await expect(careerTile.getByText("Save & next adds it to the career.", { exact: true })).toBeVisible();
+    // The sticker caption: nothing but the number fits 20, so it is the number alone, blue (NEO-863).
+    const captionTile = tidyTile(page, "Caption");
+    await expect(captionTile.getByText(`#${NUMBER}`, { exact: true })).toBeVisible();
+    await expect(captionTile).toHaveAccessibleDescription(/To check/);
+    await expect(pinkTile(page, "Caption")).toHaveCount(0);
     // Nothing on the card is pink: Save & next is usable and no "to fix" line shows.
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
     await expect(mustFixLine(page)).toHaveCount(0);

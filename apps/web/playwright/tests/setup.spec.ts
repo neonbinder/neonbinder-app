@@ -418,6 +418,7 @@ test(
       // card (NEO-661, `blocksParallelBuild`): a name, a disagreement, no team, an autograph
       // format, an over-limit title, no card name. A skipped card is still pink.
       expect(base.skipped, `Base cards left pink: ${JSON.stringify(base.skippedFor)}`).toBe(0);
+      expect(base.captionsShortened, "no Base card's sticker caption is pink").toBe(0);
     }
     await expect(page.getByText(/^#[0-9]/).first()).toBeVisible();
     // #300 is the one Base card the captured checklist leaves out, so its team comes from its own
