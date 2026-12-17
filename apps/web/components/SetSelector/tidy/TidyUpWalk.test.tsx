@@ -284,7 +284,15 @@ vi.mock("./tiles/UnknownTagTile", async () => {
 });
 vi.mock("./tiles/MoreAboutTile", () => ({ default: () => <div data-testid="tile-more" /> }));
 // NEO-831: the real Caption tile is pinned in CaptionTile.test.tsx.
-vi.mock("./tiles/CaptionTile", () => ({ default: () => <div data-testid="tile-caption" /> }));
+// NEO-862: the real Caption tile when a test asks for it, the stub otherwise.
+let realCaptionTile = false;
+vi.mock("./tiles/CaptionTile", async () => {
+  const actual = await vi.importActual<typeof import("./tiles/CaptionTile")>("./tiles/CaptionTile");
+  return {
+    default: (props: React.ComponentProps<typeof actual.default>) =>
+      realCaptionTile ? <actual.default {...props} /> : <div data-testid="tile-caption" />,
+  };
+});
 // NEO-839: the real Listing title tile when a test asks for it, the stub otherwise.
 let realTitleTile = false;
 vi.mock("./tiles/TitleTile", async () => {
@@ -591,6 +599,7 @@ beforeEach(() => {
   saveNames.mockResolvedValue(undefined);
   realCardName = false;
   realTitleTile = false;
+  realCaptionTile = false;
   titlePreview = undefined;
   updateCard.mockReset();
   deleteCard.mockReset();
@@ -2919,6 +2928,110 @@ describe("NEO-737: a card that has nothing left to do is skipped, never shown or
     expect(url()).toBe("?tidy=b");
     view.rerenderWith({ careerGaps: new Map(), careerGapsReady: true });
     await waitFor(() => expect(url()).toBe("?tidy=c"));
+  });
+});
+
+/**
+ * NEO-862 — a card that opens with its title (or caption) box open and settles by itself (a set
+ * pick links its name) is stepped past: the focus the WALK placed in that box is not the
+ * operator's touch. A key, a click or a focus the operator moves there still keeps the card
+ * (NEO-737). The real Listing title tile runs here; the Caption tile has the same handler and is
+ * pinned in CaptionTile.test.tsx.
+ */
+describe("NEO-862: focus the walk places itself is not a touch", () => {
+  const STORED_LONG =
+    "2024 Topps Chrome Update Aaron Judge #USC118 Refractor Rookie Card RC New York Yankees Baseball Auto";
+  const field = () => screen.getByLabelText(/^Card title for #/) as HTMLTextAreaElement;
+  /** Only the title is wrong: it was stored over 80, so its box opens by itself. */
+  const overCard = (id: string, number: string) =>
+    ({
+      _id: id,
+      cardNumber: number,
+      cardName: "Mike Trout",
+      playerIds: ["p1"],
+      teamOnCardIds: ["t1"],
+      listingTitle: STORED_LONG,
+    }) as unknown as CardChecklistRow;
+  const whole = (id: string, number: string) =>
+    ({ _id: id, cardNumber: number, cardName: "Mike Trout", playerIds: ["p1"], teamOnCardIds: ["t1"] }) as unknown as CardChecklistRow;
+
+  beforeEach(() => {
+    realTitleTile = true;
+    updateCard.mockResolvedValue(null);
+  });
+
+  /** The card opens with the walk's own focus in its title box. */
+  async function opened() {
+    const view = mount([overCard("a", "1"), pink("b", "2")], { sportId: "sport-1" });
+    await screen.findByLabelText(/^Card title for #/);
+    await nextFrame();
+    expect(document.activeElement).toBe(field());
+    return view;
+  }
+
+  it("steps on when the card settles with the walk's own focus in the box, and focus lands on the next card", async () => {
+    const view = await opened();
+    playerLevel = "fix";
+    act(() => view.rerenderCards([whole("a", "1"), pink("b", "2")]));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await nextFrame();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Player control" }));
+  });
+
+  it("steps on from a caption box the walk focused (a caption over 20, the carried pick's card)", async () => {
+    realCaptionTile = true;
+    const longCaption = "Dugout Collection Griffey";
+    const captionCard = (id: string, number: string) =>
+      ({ ...whole(id, number), stickerCaption: longCaption }) as unknown as CardChecklistRow;
+    const view = mount([captionCard("a", "1"), pink("b", "2")], { sportId: "sport-1" });
+    const box = await screen.findByLabelText("Caption for #1");
+    await nextFrame();
+    expect(document.activeElement).toBe(box);
+    playerLevel = "fix";
+    act(() => view.rerenderCards([whole("a", "1"), pink("b", "2")]));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await nextFrame();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Player control" }));
+  });
+
+  it("stays on a caption card when the operator types in the box the walk focused", async () => {
+    realCaptionTile = true;
+    const captionCard = (id: string, number: string) =>
+      ({ ...whole(id, number), stickerCaption: "Dugout Collection Griffey" }) as unknown as CardChecklistRow;
+    const view = mount([captionCard("a", "1"), pink("b", "2")], { sportId: "sport-1" });
+    const box = await screen.findByLabelText("Caption for #1");
+    await nextFrame();
+    fireEvent.keyDown(box, { key: "a" });
+    act(() => view.rerenderCards([whole("a", "1"), pink("b", "2")]));
+    await nextFrame();
+    expect(url()).toBe("?tidy=a");
+  });
+
+  it("stays when the operator presses a key in the box", async () => {
+    const view = await opened();
+    fireEvent.keyDown(field(), { key: "a" });
+    act(() => view.rerenderCards([whole("a", "1"), pink("b", "2")]));
+    await nextFrame();
+    expect(url()).toBe("?tidy=a");
+  });
+
+  it("stays when the operator clicks in the box", async () => {
+    const view = await opened();
+    fireEvent.pointerDown(field());
+    act(() => view.rerenderCards([whole("a", "1"), pink("b", "2")]));
+    await nextFrame();
+    expect(url()).toBe("?tidy=a");
+  });
+
+  it("stays when the operator moves focus to the box themselves", async () => {
+    const view = await opened();
+    act(() => {
+      field().blur();
+      field().focus();
+    });
+    act(() => view.rerenderCards([whole("a", "1"), pink("b", "2")]));
+    await nextFrame();
+    expect(url()).toBe("?tidy=a");
   });
 });
 
