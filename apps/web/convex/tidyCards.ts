@@ -36,7 +36,14 @@
  */
 
 import { ConvexError, v, type Infer } from "convex/values";
-import { internalMutation, mutation, query, type MutationCtx } from "./_generated/server";
+import {
+  action,
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+  type MutationCtx,
+} from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
@@ -79,7 +86,9 @@ import {
   writeNameChange,
   type NameWriteCache,
 } from "./tidyCardWrites";
-import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
+import { findSetForSelectorOption, findSetYearForSelectorOption } from "./lib/selectorAncestry";
+import { newCoverageMemo } from "./lib/careerCoverageFacts";
+import { onlyId, scanSetHistory } from "./setHistory";
 import { hasTeamLine, isTeamlessOnLine, teamLineKey } from "./lib/teamLine";
 import { defaultGapStint } from "./lib/careerGapStint";
 import { hasAttribute } from "./lib/cardAttributes";
@@ -192,7 +201,7 @@ export const cardContextValidator = v.object({
    * NEO-831: the level the card's stored sticker caption shows, read live and
    * never stored (`gradedCaptionLevel`). Absent when the card has no caption.
    * A caption that is still what the generator makes today takes the
-   * generator's level (a number and name that stood in because the rest
+   * generator's level (a number and name, or "Dual AU", that stood in because the rest
    * didn't fit is blue even at 15 characters or fewer); a hand-edited
    * one is graded by its length.
    */
@@ -623,6 +632,20 @@ export function skipKeysOf(skip: ReadonlyArray<string> | undefined): Set<string>
 }
 
 /**
+ * NEO-862: the names `linkSetPicks` may touch on one card, as keys. Bounded like
+ * `skip` (count, then length) and checked before anything is read.
+ */
+export function mayTouchKeysOf(names: ReadonlyArray<string>): Set<string> {
+  if (names.length > LINK_ON_OPEN_MAX_SKIP) {
+    throw new ConvexError(`At most ${LINK_ON_OPEN_MAX_SKIP} names can be linked on a card.`);
+  }
+  if (names.some((name) => name.length > MAX_TIDY_NAME_LENGTH)) {
+    throw new ConvexError(`A name is at most ${MAX_TIDY_NAME_LENGTH} characters.`);
+  }
+  return new Set(names.map((name) => normalizeEntityName(name)));
+}
+
+/**
  * NEO-680 — the walk opened a card: each player name still waiting on it that
  * exactly one player answers to (own name or alias) links by itself. REAL.
  *
@@ -683,11 +706,23 @@ export type LinkOnOpenCardsResult = {
 export async function linkOnOpenCardsImpl(
   ctx: MutationCtx,
   userId: string,
-  cards: ReadonlyArray<{ cardId: Id<"cardChecklist">; skip?: string[] }>,
+  cards: ReadonlyArray<{ cardId: Id<"cardChecklist">; skip?: string[]; only?: string[] }>,
+  /**
+   * NEO-862: the picks a set has made (`setPicks`, name key -> player, proven by
+   * `linkSetPicks`' own scan of `setId`'s set). Applied only to a card whose own
+   * set is `setId`; a guest card printed in another set asks as it does today.
+   */
+  sets?: { setId: Id<"selectorOptions">; setPicks: ReadonlyMap<string, Id<"players">> },
+  /** NEO-862: counts the names this call linked (any way), so the caller knows whether it wrote. */
+  tally?: { wrote: number },
 ): Promise<LinkOnOpenCardsResult> {
   const skips = cards.map((c) => skipKeysOf(c.skip));
+  // `only` (NEO-862): the names a card's call may touch; every other name is left alone.
+  const onlys = cards.map((c) => (c.only ? mayTouchKeysOf(c.only) : undefined));
   const cache = newNameWriteCache(ctx);
   const teamCache = createCardYearTeamCache();
+  const coverageMemo = sets ? newCoverageMemo() : undefined;
+  const inSet = new Map<string, boolean>();
   const setYears = new Map<string, number | null>();
   const meter = { reads: 0 };
   const linked: LinkOnOpenCardsResult["linked"] = [];
@@ -706,6 +741,12 @@ export async function linkOnOpenCardsImpl(
       setYears.set(leaf, setYear);
       meter.reads += 4; // the set-year walk up the ancestry
     }
+    let ownSet = inSet.get(leaf);
+    if (sets && ownSet === undefined) {
+      ownSet = (await findSetForSelectorOption(ctx, card.selectorOptionId)) === sets.setId;
+      inSet.set(leaf, ownSet);
+      meter.reads += 4; // the set walk up the ancestry
+    }
     const done = await linkWaitingPlayerNames(ctx, card, {
       userId,
       cache,
@@ -713,8 +754,11 @@ export async function linkOnOpenCardsImpl(
       skip: skips[at],
       setYear,
       meter,
-      dropLinkedDuplicates: true,
+      dropLinkedDuplicates: onlys[at] === undefined,
+      ...(onlys[at] ? { only: onlys[at] } : {}),
+      ...(sets && ownSet ? { setPicks: sets.setPicks, coverageMemo } : {}),
     });
+    if (tally) tally.wrote += done.length;
     meter.reads += SETTLE_LINK_WRITE_READS * done.length;
     for (const l of done) {
       if (l.via === "lone") linked.push({ cardId, printed: l.printed, player: l.player });
@@ -757,6 +801,199 @@ export const linkOnOpenCards = mutation({
       throw new ConvexError(`At most ${LINK_ON_OPEN_CARDS_MAX} cards can be opened at once.`);
     }
     return await linkOnOpenCardsImpl(ctx, userId, args.cards);
+  },
+});
+
+/** The cards `linkSetPicks` takes: each with the names it may touch (NEO-862). */
+const setPickCardsValidator = v.array(
+  v.object({ cardId: v.id("cardChecklist"), names: v.array(v.string()) }),
+);
+
+/**
+ * NEO-862 — the names a leaf's cards have waiting that `linkSetPicks` may touch,
+ * for the action: the set the leaf sits in and each distinct key that is both on
+ * a card's `names` and still in its `pendingPlayerNames`, so the action skips its
+ * scan when nothing is left to look at. Reads at most `LINK_ON_OPEN_CARDS_MAX`
+ * cards. Internal.
+ */
+export const setPickWaitingNames = internalQuery({
+  args: { leafId: v.id("selectorOptions"), cards: setPickCardsValidator },
+  returns: v.object({
+    setId: v.union(v.id("selectorOptions"), v.null()),
+    keys: v.array(v.string()),
+  }),
+  handler: async (ctx, args) => {
+    const keys = new Set<string>();
+    for (const { cardId, names } of args.cards) {
+      const card = await ctx.db.get(cardId);
+      if (!card) continue;
+      const may = mayTouchKeysOf(names);
+      for (const name of card.pendingPlayerNames ?? []) {
+        const key = normalizeEntityName(name);
+        if (key && may.has(key)) keys.add(key);
+      }
+    }
+    if (keys.size === 0) return { setId: null, keys: [] };
+    return {
+      setId: (await findSetForSelectorOption(ctx, args.leafId)) ?? null,
+      keys: [...keys],
+    };
+  },
+});
+
+/**
+ * NEO-862 — one transaction page of `linkSetPicks`: `linkOnOpenCards`' rule over
+ * `cards`, each card limited to the names in its `names`, with the set's picks.
+ * Internal: the picks come from the action's own scan, never from a client.
+ * `wrote` is whether the page linked anything.
+ */
+export const linkSetPicksPage = internalMutation({
+  args: {
+    userId: v.string(),
+    setId: v.id("selectorOptions"),
+    picks: v.array(v.object({ key: v.string(), playerId: v.id("players") })),
+    cards: setPickCardsValidator,
+  },
+  returns: v.object({
+    linked: v.array(
+      v.object({ cardId: v.id("cardChecklist"), printed: v.string(), player: v.string() }),
+    ),
+    unvisited: v.array(v.id("cardChecklist")),
+    wrote: v.boolean(),
+  }),
+  handler: async (ctx, args): Promise<LinkOnOpenCardsResult & { wrote: boolean }> => {
+    const tally = { wrote: 0 };
+    const page = await linkOnOpenCardsImpl(
+      ctx,
+      args.userId,
+      args.cards.map((c) => ({ cardId: c.cardId, only: c.names })),
+      { setId: args.setId, setPicks: new Map(args.picks.map((p) => [p.key, p.playerId])) },
+      tally,
+    );
+    return { ...page, wrote: tally.wrote > 0 };
+  },
+});
+
+/**
+ * NEO-862 (Jason, 2026-12-16: "once a player is answered it should get picked up
+ * automatically on subsequent cards") — the player this card's SET has already
+ * linked a waiting name to, linked by itself.
+ *
+ * ## Contract
+ *
+ * - Admin only. At most `LINK_ON_OPEN_CARDS_MAX` cards; each card names the
+ *   player names this call may touch (`names`, as printed; at most
+ *   `MAX_CARD_PLAYERS` of at most `MAX_TIDY_NAME_LENGTH` characters, checked
+ *   before anything is read). Any other name on the card is left alone, so a
+ *   name the operator took back with Edit after the walk sent the call is out of
+ *   its reach. `leafId` is the checklist the walk is on; the set is walked up
+ *   from it.
+ * - The walk calls it AFTER today's `linkOnOpen`/`linkOnOpenCards`, only for
+ *   names that call left waiting and that it has a hint for. The SERVER proves
+ *   every pick, the client's call is only a hint that a scan is worth making.
+ *   One `scanSetHistory` of the leaf's set (the scan the gate and the commit
+ *   run); a name links only when the committed cards of the set hold it linked to
+ *   EXACTLY ONE player (`onlyId`). Two or more stays a question. A scan that hit
+ *   a cap (`complete: false`) writes nothing.
+ * - Nothing is scanned when none of the named names still waits on its card, and
+ *   nothing is written when the scan names no pick.
+ * - A pick applies only to a name `resolveName` left waiting (a lone match or a
+ *   match the card's team settled stands, even against the pick), only on a
+ *   card whose own set is the leaf's (a guest card asks as before), and not when
+ *   the card's team says another same-name player, or its teams source still
+ *   disagrees (`cardTeamSaysOtherwise`), or the picked player is already on the
+ *   card (the name stays waiting). Each name is decided on its own, in one pass
+ *   over the card, so printed order holds. The player may be of another sport.
+ * - Writes through `linkOnOpenCardsImpl` in pages that stay inside the read
+ *   budget; the action keeps calling until every card has been visited. A page
+ *   that fails after an earlier one committed ends the loop and the answer
+ *   still carries the earlier pages' notes; the cards not visited stay waiting.
+ * - Returns `{ linked, wrote }`: the notes `linkOnOpenCards` returns (lone
+ *   matches only; a set pick and a team-settled link are silent), and whether
+ *   anything was written. A Convex mutation resolves only after the client has
+ *   seen its writes, an action does not, so a caller that gets `wrote: true`
+ *   follows with a mutation before it releases its hold. It stores nothing
+ *   about the pick.
+ */
+export const linkSetPicks = action({
+  args: { leafId: v.id("selectorOptions"), cards: setPickCardsValidator },
+  returns: v.object({
+    linked: v.array(
+      v.object({ cardId: v.id("cardChecklist"), printed: v.string(), player: v.string() }),
+    ),
+    wrote: v.boolean(),
+  }),
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{ linked: LinkOnOpenCardsResult["linked"]; wrote: boolean }> => {
+    const userId = await requireAdmin(ctx);
+    if (args.cards.length > LINK_ON_OPEN_CARDS_MAX) {
+      throw new ConvexError(`At most ${LINK_ON_OPEN_CARDS_MAX} cards can be opened at once.`);
+    }
+    for (const card of args.cards) mayTouchKeysOf(card.names);
+    const none = { linked: [], wrote: false };
+    const waiting: { setId: Id<"selectorOptions"> | null; keys: string[] } = await ctx.runQuery(
+      internal.tidyCards.setPickWaitingNames,
+      args,
+    );
+    if (!waiting.setId || waiting.keys.length === 0) return none;
+    const started = Date.now();
+    const history = await scanSetHistory(ctx, { selectorOptionId: args.leafId });
+    const picks: Array<{ key: string; playerId: Id<"players"> }> = [];
+    if (history.complete) {
+      for (const key of waiting.keys) {
+        const only = onlyId(history.playersByName.get(key));
+        if (only) picks.push({ key, playerId: only as Id<"players"> });
+      }
+    }
+    console.log(
+      JSON.stringify({
+        msg: "set_pick_scan",
+        selectorOptionId: args.leafId,
+        setId: waiting.setId,
+        cards: args.cards.length,
+        names: waiting.keys.length,
+        picks: picks.length,
+        complete: history.complete,
+        nodes: history.stats.nodes,
+        calls: history.stats.calls,
+        durationMs: Date.now() - started,
+      }),
+    );
+    if (picks.length === 0) return none;
+    const linked: LinkOnOpenCardsResult["linked"] = [];
+    let wrote = false;
+    let todo = [...args.cards];
+    for (let round = 0; todo.length > 0 && round <= args.cards.length; round += 1) {
+      let page: LinkOnOpenCardsResult & { wrote: boolean };
+      try {
+        page = await ctx.runMutation(internal.tidyCards.linkSetPicksPage, {
+          userId,
+          setId: waiting.setId,
+          picks,
+          cards: todo,
+        });
+      } catch (e) {
+        // Pages already committed stay committed: say what they did, never lose it.
+        if (!wrote && linked.length === 0) throw e;
+        // The cards not visited stay waiting; the error's name only, never its message.
+        console.log(
+          JSON.stringify({
+            msg: "set_pick_page_failed",
+            selectorOptionId: args.leafId,
+            cardsNotReached: todo.length,
+            error: e instanceof Error ? e.name : typeof e,
+          }),
+        );
+        break;
+      }
+      linked.push(...page.linked);
+      if (page.wrote) wrote = true;
+      const left = new Set<string>(page.unvisited as string[]);
+      todo = todo.filter((c) => left.has(c.cardId as string));
+    }
+    return { linked, wrote };
   },
 });
 

@@ -18,7 +18,7 @@
  *
  * `clean`, `blue` and `pink` count the captions this run fills (on a dry run,
  * would fill) by the generator's grade: up to 15 characters, 16 to 20, over 20, and blue for a
- * caption that is the number and name standing in because the rest didn't fit. Pink
+ * caption that is the number and name, or "Dual AU", standing in because the rest didn't fit. Pink
  * is what joins Tidy Up's walk once the caption is stored, so the dry run's
  * pink count is how much walk volume the captions add; blue is the note on the
  * Caption field only.
@@ -134,7 +134,7 @@ export async function planCaption(
   const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
   const generated = stickerCaptionResult(inputs);
   if (!generated.caption) return { action: "empty", next: "", level: "clean" };
-  // The generator's own grade, so a number-and-name caption counts blue.
+  // The generator's own grade, so a number-and-name or Dual AU caption counts blue.
   return { action: "filled", next: generated.caption, level: generated.level };
 }
 

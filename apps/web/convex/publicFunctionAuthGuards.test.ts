@@ -1291,7 +1291,27 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
         pendingPlayerNames: ["Max Muncy"],
         extra: { teamOnCardIds: [w.padres] },
       });
-      return { w, cardId, playerId, angels, waitingCardId, aliasHolderId, muncyOnPadres, teamCardId };
+      // NEO-862: the set already linked "Set Pick Sam" to one of two namesakes on a committed card,
+      // so an admin `linkSetPicks` carries that pick to the card still waiting on the name.
+      const sam = await addPlayer(ctx, w, "Set Pick Sam");
+      await addPlayer(ctx, w, "Set Pick Sam");
+      await printCard(ctx, w, {
+        number: "4",
+        extra: { playerIds: [sam], playerLinks: [{ playerId: sam, nameOnCard: "Set Pick Sam" }] },
+      });
+      const pickCardId = await printCard(ctx, w, { number: "5", pendingPlayerNames: ["Set Pick Sam"] });
+      return {
+        w,
+        cardId,
+        playerId,
+        angels,
+        waitingCardId,
+        aliasHolderId,
+        muncyOnPadres,
+        teamCardId,
+        samId: sam,
+        pickCardId,
+      };
     });
     return { t, ...seeded };
   }
@@ -1395,6 +1415,18 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
         }),
     ],
     [
+      "tidyCards.linkSetPicks",
+      (c, as) =>
+        as().action(api.tidyCards.linkSetPicks, {
+          leafId: c.w.base,
+          cards: [
+            { cardId: c.cardId, names: ["Rookie Newguy"] },
+            { cardId: c.teamCardId, names: ["Max Muncy"] },
+            { cardId: c.pickCardId, names: ["Set Pick Sam"] },
+          ],
+        }),
+    ],
+    [
       "tidyEditNames.editCardNames",
       (c, as) =>
         as().mutation(api.tidyEditNames.editCardNames, { cardId: c.cardId, text: "Newguy Rookie" }),
@@ -1451,6 +1483,24 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
     expect(await snapshot(c.t, c.w.base)).not.toEqual(before);
     const card = await c.t.run((ctx) => ctx.db.get(c.cardId));
     expect(card?.playerIds).toEqual([c.aliasHolderId]);
+  });
+
+  test("the linkSetPicks row is not vacuous: an admin call carries the set's pick and reports that it wrote", async () => {
+    const c = await world();
+    const before = await snapshot(c.t, c.w.base);
+
+    const out = await c.t.withIdentity(ADMIN).action(api.tidyCards.linkSetPicks, {
+      leafId: c.w.base,
+      cards: [
+        { cardId: c.cardId, names: ["Rookie Newguy"] },
+        { cardId: c.teamCardId, names: ["Max Muncy"] },
+        { cardId: c.pickCardId, names: ["Set Pick Sam"] },
+      ],
+    });
+
+    expect(out.wrote).toBe(true);
+    expect(await snapshot(c.t, c.w.base)).not.toEqual(before);
+    expect((await c.t.run((ctx) => ctx.db.get(c.pickCardId)))?.playerIds).toEqual([c.samId]);
   });
 
   test("the linkOnOpenCards row is not vacuous: an admin call links the waiting name and says so", async () => {

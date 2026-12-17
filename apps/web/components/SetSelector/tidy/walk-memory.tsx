@@ -4,6 +4,7 @@ import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { normalizeEntityName } from "@/lib/entities/normalize-name";
+import { MAX_CARD_PLAYERS } from "../../../convex/features/cardAttention";
 
 /**
  * NEO-656 — what the Tidy Up walk keeps IN MEMORY, for the sitting.
@@ -24,6 +25,16 @@ import { normalizeEntityName } from "@/lib/entities/normalize-name";
  *    every pink card (`tidyCards.linkOnOpenCards`, 50 at a time), queues the
  *    names still pending. Cards whose names all link fall out of the walk. `pickHold` is what keeps the next-card pick off a card that
  *    is being resolved right now.
+ *  - **A name the set already answered** (NEO-862): a hint, not a claim. Today's
+ *    link call goes first, exactly as before. For a name that call left waiting,
+ *    when the leaf's facts name it (`setPickNames`) or the leaf's rows link it to
+ *    exactly one player, the walk then asks `tidyCards.linkSetPicks`, naming the
+ *    names it may touch; the server scans the set and proves the pick. If that
+ *    wrote anything, today's link call follows once more (a mutation resolves
+ *    only after the client has seen its writes, an action does not), and only
+ *    then is the card released. No hint, no extra call. A card and name are sent
+ *    by one caller at a time (an in-flight claim, held until the trailing link has
+ *    settled); nothing is remembered about a name the server declined.
  *  - **What the operator answered while a card is open**: "Not a player" (so
  *    Edit can take it back), a team link (so "Apply to all" knows what to
  *    copy) and a Sources pick (so "Using", Change and Apply-to-same still
@@ -96,6 +107,12 @@ export type NameLookup = {
 };
 
 export type LeafFacts = FunctionReturnType<typeof api.selectorOptions.tidyLeafFacts>;
+/** What `tidyCards.linkSetPicks` answers: the lone matches it linked, each with its card. */
+export type SetPickNotes = ReadonlyArray<{ cardId: string; printed: string; player: string }>;
+type LinkSetPicks = (args: {
+  leafId: Id<"selectorOptions">;
+  cards: Array<{ cardId: Id<"cardChecklist">; names: string[] }>;
+}) => Promise<{ linked: SetPickNotes; wrote: boolean } | undefined | null>;
 export type GateItem = LeafFacts["gateItems"][number];
 type FactsState = "idle" | "loading" | "ready" | "failed";
 
@@ -160,6 +177,28 @@ function fingerprint(row: unknown): string | undefined {
   return row === undefined ? undefined : JSON.stringify(row);
 }
 
+/**
+ * For every player name printed on a linked player of these rows
+ * (`playerLinks[].nameOnCard`), the players it is linked to: what the leaf has
+ * answered so far. A name counts as the leaf's pick only with exactly one.
+ */
+export function linkedPlayersByKey(rows: ReadonlyMap<string, unknown>): Map<string, Set<string>> {
+  const byKey = new Map<string, Set<string>>();
+  for (const row of rows.values()) {
+    const links = (
+      row as { playerLinks?: ReadonlyArray<{ nameOnCard: string; playerId?: string }> } | undefined
+    )?.playerLinks;
+    for (const link of links ?? []) {
+      const key = normalizeEntityName(link.nameOnCard.trim());
+      if (!key) continue;
+      const players = byKey.get(key) ?? new Set<string>();
+      players.add(link.playerId ?? "");
+      byKey.set(key, players);
+    }
+  }
+  return byKey;
+}
+
 type SettleHold = { baseline: number | undefined; timer: ReturnType<typeof setTimeout> | undefined };
 
 export class WalkMemory {
@@ -185,6 +224,11 @@ export class WalkMemory {
    * answer can be given a moment before the name links by itself.
    */
   private linkingOnOpen = new Set<string>();
+  /**
+   * The link-on-open calls out per card (Skip then Back opens a card again while the
+   * first open's calls are still in flight). The card stays held while any is out.
+   */
+  private linkClaims = new Map<string, number>();
   /**
    * NEO-694: the open pass's auto-link, per card: "queued" (its chunk has not
    * been sent), "inflight" (its chunk is out), "done". A card that is "inflight"
@@ -226,6 +270,18 @@ export class WalkMemory {
    */
   private clearedGaps = new Set<string>();
   private gateItems = new Map<string, GateItem>();
+  /**
+   * NEO-862: the keys of the pending player names the leaf's facts say the set
+   * has already linked to exactly one player (`tidyLeafFacts.setPickNames`). A
+   * HINT that a scan of the set is worth asking for (`linkSetPicks`), nothing
+   * more: the server proves every pick again. In memory only.
+   */
+  private setPickKeys = new Set<string>();
+  /**
+   * NEO-862: the `cardId|nameKey` a set-pick call is in flight for (one caller at a time),
+   * released only once the trailing link has settled (`settleSetPick`).
+   */
+  private setPickClaims = new Set<string>();
   private focusOwed: string | null = null;
   private factsState: FactsState = "idle";
   /** The walk's own facts call (this leaf), kept so a re-opened name can ask again. */
@@ -298,6 +354,7 @@ export class WalkMemory {
 
   // ── link on open ─────────────────────────────────────────────────────────
   beginLinkOnOpen(cardId: string): void {
+    this.linkClaims.set(cardId, (this.linkClaims.get(cardId) ?? 0) + 1);
     if (this.linkingOnOpen.has(cardId)) return;
     this.linkingOnOpen.add(cardId);
     this.bump();
@@ -320,15 +377,103 @@ export class WalkMemory {
   setLinkOnOpenCard(cardId: string | null): void {
     this.linkOpenedCard = cardId;
   }
-  /** Called when the call settles, whatever the outcome: a failure releases the hold. */
+  /**
+   * Called when a call (`beginLinkOnOpen`) settles, whatever the outcome: a failure releases
+   * its claim. The card stays held while another claim for it is out.
+   */
   endLinkOnOpen(cardId: string): void {
+    const left = (this.linkClaims.get(cardId) ?? 0) - 1;
+    if (left > 0) {
+      this.linkClaims.set(cardId, left);
+      return;
+    }
+    this.linkClaims.delete(cardId);
     if (this.linkingOnOpen.delete(cardId)) this.bump();
+  }
+  /** A card the walk held at render and then needs no call for: released unless a claim is out. */
+  releaseLinkHold(cardId: string): void {
+    if (this.linkClaims.has(cardId)) return;
+    if (this.linkingOnOpen.delete(cardId)) this.bump();
+  }
+  /** The walk's rows may have changed under a caller about to read them: whoever reads re-reads. */
+  refresh(): void {
+    this.bump();
   }
   isLinkingOnOpen(cardId: string): boolean {
     return this.linkingOnOpen.has(cardId) || this.bulk.get(cardId) === "inflight";
   }
 
   // ── leaf facts ────────────────────────────────────────────────────────────
+  /** Keep what a facts answer says: the name facts, and the names the set has a pick for. */
+  private takeFacts(facts: LeafFacts): void {
+    for (const item of facts.gateItems) this.gateItems.set(nameKeyOf(item.kind, item.name), item);
+    for (const name of facts.setPickNames ?? []) {
+      const key = normalizeEntityName(name.trim());
+      if (key) this.setPickKeys.add(key);
+    }
+  }
+  /**
+   * The names still waiting on `cardId`, read from the walk's live row (undefined when the
+   * memory has no row for it), so a name a call just linked is never taken for waiting.
+   */
+  waitingPlayerNames(cardId: string): readonly string[] | undefined {
+    const row = this.liveRows.get(cardId) as { pendingPlayerNames?: readonly string[] } | undefined;
+    return row ? (row.pendingPlayerNames ?? []) : undefined;
+  }
+  /** The checklist the walk is on (null before it says). */
+  currentLeaf(): Id<"selectorOptions"> | null {
+    return this.leafId ?? null;
+  }
+  /**
+   * NEO-862: of the names still waiting on `cardId`, those worth asking `linkSetPicks`
+   * about right now, claimed for the caller (give them back with `settleSetPick`). A name
+   * qualifies when the leaf's facts name it (`setPickNames`) or the leaf's rows link it to
+   * exactly one player (`linked`: `linkedPlayersByKey`), the leaf's rows do not link it to
+   * two or more (the server would only decline it, after a scan), it is not one the
+   * operator took back with Edit, and no other call has it in flight. Only a hint: it
+   * decides whether a scan is worth the reads, never what is linked.
+   */
+  claimSetPickNames(
+    cardId: string,
+    names: readonly string[],
+    linked: ReadonlyMap<string, ReadonlySet<string>> = linkedPlayersByKey(this.liveRows),
+  ): string[] {
+    const heldBack = new Set(
+      this.heldBackNames(cardId, "player").map((n) => normalizeEntityName(n.trim())),
+    );
+    const claimed: string[] = [];
+    for (const name of names) {
+      const key = normalizeEntityName(name.trim());
+      if (!key || heldBack.has(key)) continue;
+      const players = linked.get(key)?.size ?? 0;
+      if (players >= 2) continue;
+      if (!this.setPickKeys.has(key) && players !== 1) continue;
+      const id = `${cardId}|${key}`;
+      if (this.setPickClaims.has(id)) continue;
+      this.setPickClaims.add(id);
+      claimed.push(name);
+    }
+    return claimed;
+  }
+  /**
+   * The calls for `names` (from `claimSetPickNames`) are over, the trailing link
+   * included: the claims are released, and whoever reads the store re-reads.
+   */
+  settleSetPick(cardId: string, names: readonly string[]): void {
+    let released = false;
+    for (const name of names) {
+      if (this.setPickClaims.delete(`${cardId}|${normalizeEntityName(name.trim())}`)) released = true;
+    }
+    if (released) this.bump();
+  }
+  /**
+   * The names of `cardId` held back from linking, for a link call sent after the first one
+   * of a card's open: the operator may have taken a name back with Edit since the walk read
+   * the card. At most `MAX_CARD_PLAYERS`, the newest (as `CardNamesEdit` sends them).
+   */
+  heldBackForLaterCalls(cardId: string): string[] {
+    return this.heldBackNames(cardId, "player").slice(-MAX_CARD_PLAYERS);
+  }
   /** Asked once per walk: a second call, or one after a failure, does nothing. */
   loadFacts(run: () => Promise<LeafFacts>): void {
     this.runFacts = run;
@@ -337,7 +482,7 @@ export class WalkMemory {
     this.bump();
     run().then(
       (facts) => {
-        for (const item of facts.gateItems) this.gateItems.set(nameKeyOf(item.kind, item.name), item);
+        this.takeFacts(facts);
         this.factsState = "ready";
         this.bump();
       },
@@ -379,8 +524,7 @@ export class WalkMemory {
       const ok = await write();
       if (ok) {
         try {
-          const facts = await run();
-          for (const item of facts.gateItems) this.gateItems.set(nameKeyOf(item.kind, item.name), item);
+          this.takeFacts(await run());
         } catch {
           // Not a claim: the normal rules go on without it.
         }
@@ -406,8 +550,7 @@ export class WalkMemory {
     try {
       const result = await write();
       try {
-        const facts = await run();
-        for (const item of facts.gateItems) this.gateItems.set(nameKeyOf(item.kind, item.name), item);
+        this.takeFacts(await run());
       } catch {
         // Not a claim: the normal rules go on without it.
       }
@@ -864,7 +1007,10 @@ export function useLeafFacts(memory: WalkMemory, leafId: Id<"selectorOptions">) 
  * so an Edit is never undone. A failed call holds nothing back (missing data is
  * not a claim): the names simply stay waiting. While the call is in flight the
  * card's Player rows hold (`memory.isLinkingOnOpen`), and any outcome releases
- * them. When names did link, `onLinked`
+ * them. NEO-862: after that call, a name it left waiting that the set may have
+ * answered goes to `linkSetPicks` (see `WalkMemory.claimSetPickNames`); when that
+ * wrote anything the call is made once more before the release, so the linked
+ * row is on screen first. When names did link, `onLinked`
  * says so (one sentence for a screen reader) while the walk still sits on that
  * card: the row the operator may be on has just been replaced by its answer.
  */
@@ -874,10 +1020,11 @@ export function useLinkOnOpen(
   onLinked: (message: string) => void,
 ) {
   const linkOnOpen = useMutation(api.tidyCards.linkOnOpen);
+  const linkSetPicks = useAction(api.tidyCards.linkSetPicks);
   const waiting = card?.pendingPlayerNames;
-  const latest = useRef({ linkOnOpen, waiting, onLinked });
+  const latest = useRef({ linkOnOpen, linkSetPicks, waiting, onLinked });
   useEffect(() => {
-    latest.current = { linkOnOpen, waiting, onLinked };
+    latest.current = { linkOnOpen, linkSetPicks, waiting, onLinked };
   });
   const cardId = card?._id;
   // NEO-680: held from the first render of a card the effect below will ask
@@ -899,30 +1046,69 @@ export function useLinkOnOpen(
     if (names.length === 0) return;
     // Its names have been looked at since the walk's last write: nothing to ask again.
     if (memory.isCheckedSinceWrite(cardId)) {
-      memory.endLinkOnOpen(cardId);
+      memory.releaseLinkHold(cardId);
       return;
     }
     const waitingKeys = new Set(names.map((n) => normalizeEntityName(n.trim())));
-    const skip = memory
-      .heldBackNames(cardId, "player")
-      .filter((n) => waitingKeys.has(normalizeEntityName(n.trim())));
-    // The rows hold while the call is in flight; any outcome releases them.
+    // Built at the moment each call is sent. The first keeps production's args (the names that were
+    // waiting). A later one carries every name held back on the card: one linked when the card opened
+    // and taken back with Edit during the scan is not waiting then, and must never be linked again.
+    const link = (later: boolean) => {
+      const skip = later
+        ? memory.heldBackForLaterCalls(cardId)
+        : memory
+            .heldBackNames(cardId, "player")
+            .filter((n) => waitingKeys.has(normalizeEntityName(n.trim())));
+      return latest.current.linkOnOpen({ cardId, ...(skip.length > 0 ? { skip } : {}) });
+    };
+    // Each call's notes are said as it returns, so a later failure cannot drop them.
+    const say = (linked: ReadonlyArray<{ printed: string; player: string }> | null | undefined) => {
+      if (!linked || linked.length === 0 || memory.linkOnOpenCard() !== cardId) return;
+      latest.current.onLinked(linked.map((l) => `Linked ${l.printed} to ${l.player}.`).join(" "));
+    };
+    // The rows hold while the calls are in flight; any outcome releases them.
     memory.beginLinkOnOpen(cardId);
     const epoch = memory.writes();
-    latest.current
-      .linkOnOpen({ cardId, ...(skip.length > 0 ? { skip } : {}) })
-      .then((linked) => {
-        if (!linked || linked.length === 0 || memory.linkOnOpenCard() !== cardId) return;
-        latest.current.onLinked(
-          linked.map((l) => `Linked ${l.printed} to ${l.player}.`).join(" "),
-        );
-      })
-      .catch(() => {})
-      .finally(() => {
+    void (async () => {
+      let may: string[] = [];
+      try {
+        say(await link(false));
+        // NEO-862: a name that call left waiting and the set may already have answered
+        // goes to `linkSetPicks` (which the server proves). With no hint, nothing more.
+        const leafId = memory.currentLeaf();
+        if (leafId === null) return;
+        // The rows are read after the tick: tell the store they may have changed first.
+        memory.refresh();
+        await nextTick();
+        // The live row first, not the names from when the card opened: the call above may have
+        // linked one, and an Edit may have taken another back, after the walk has left the card.
+        // With no row: the open card's own waiting names, else the names it opened with.
+        const left =
+          memory.waitingPlayerNames(cardId) ??
+          (memory.linkOnOpenCard() === cardId ? (latest.current.waiting ?? []) : names);
+        may = memory.claimSetPickNames(cardId, left);
+        if (may.length === 0) return;
+        let answer: Awaited<ReturnType<typeof latest.current.linkSetPicks>> | null = null;
+        try {
+          answer = await latest.current.linkSetPicks({ leafId, cards: [{ cardId, names: may }] });
+        } catch {
+          // Not a claim: the names stay waiting.
+        }
+        say(answer?.linked.map(({ printed, player }) => ({ printed, player })));
+        // An action resolves before the client has seen its writes, a mutation after:
+        // today's call once more holds the card until the linked row is on screen.
+        if (answer?.wrote) say(await link(true));
+      } catch {
+        // Not a claim: the names simply stay waiting.
+      } finally {
+        // The claims go only now, after the trailing link has settled (a card opened again meanwhile
+        // never sends the same name at once).
+        memory.settleSetPick(cardId, may);
         // NEO-694: looked at since the walk's last write, so a pick that lands on it is no longer held for a check.
         memory.markChecked(cardId, epoch);
         memory.endLinkOnOpen(cardId);
-      });
+      }
+    })();
   }, [memory, cardId]);
 }
 
@@ -932,6 +1118,8 @@ type PassRow = {
   selectorOptionId?: Id<"selectorOptions">;
   pendingPlayerNames?: readonly string[];
   pendingTeamNames?: readonly string[];
+  /** NEO-862: what the set-pick hint reads (the players the leaf links each name to). */
+  playerLinks?: ReadonlyArray<{ nameOnCard: string; playerId?: string }>;
 };
 
 const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -992,6 +1180,12 @@ export async function runOpenPass(
       | undefined
       | null
     >;
+    /**
+     * NEO-862: `tidyCards.linkSetPicks`, asked after the chunk's link for the cards
+     * that still hold a name the set may already have answered. Absent, or failing,
+     * the cards are released as they were.
+     */
+    linkSetPicks?: LinkSetPicks;
     io: LookupIo;
     /** Said for the open card only (the others' notes wait until they open). */
     onLinked: (message: string) => void;
@@ -1003,43 +1197,21 @@ export async function runOpenPass(
     return !!row && (row.pendingPlayerNames?.length ?? 0) + (row.pendingTeamNames?.length ?? 0) > 0;
   });
   memory.queueBulk(targets);
-  for (let at = 0; at < targets.length; at += LINK_CHUNK) {
-    if (!memory.isOpen()) return;
-    const chunk = targets.slice(at, at + LINK_CHUNK);
-    const rows = pass.rows();
-    const epoch = memory.sendBulk(chunk);
-    let todo = chunk.flatMap((id) => {
-      const row = rows.get(id);
-      const waiting = row?.pendingPlayerNames ?? [];
-      if (!row || waiting.length === 0) return [];
-      const keys = new Set(waiting.map((n) => normalizeEntityName(n.trim())));
-      const skip = memory.heldBackNames(id, "player").filter((n) => keys.has(normalizeEntityName(n.trim())));
-      return [{ cardId: id as Id<"cardChecklist">, ...(skip.length > 0 ? { skip } : {}) }];
-    });
-    try {
-      for (let round = 0; todo.length > 0 && round <= chunk.length; round += 1) {
-        const result = await pass.link(todo);
-        const byCard = new Map<string, string[]>();
-        for (const l of result?.linked ?? []) {
-          byCard.set(l.cardId, [...(byCard.get(l.cardId) ?? []), `Linked ${l.printed} to ${l.player}.`]);
-        }
-        for (const [cardId, lines] of byCard) {
-          if (memory.openCardId() === cardId) pass.onLinked(lines.join(" "));
-          else memory.addLinkNote(cardId, lines.join(" "));
-        }
-        const left = new Set<string>(result?.unvisited ?? []);
-        todo = todo.filter((t) => left.has(t.cardId));
-      }
-    } catch {
-      // Not a claim: the names simply stay waiting.
+  const say = (linked: SetPickNotes | undefined | null) => {
+    const byCard = new Map<string, string[]>();
+    for (const l of linked ?? []) {
+      byCard.set(l.cardId, [...(byCard.get(l.cardId) ?? []), `Linked ${l.printed} to ${l.player}.`]);
     }
-    memory.finishBulk(chunk, epoch);
-    if (!memory.isOpen()) return;
-    // The cards say what is still waiting once the link's writes have reached the client.
-    await nextTick();
+    for (const [cardId, lines] of byCard) {
+      if (memory.openCardId() === cardId) pass.onLinked(lines.join(" "));
+      else memory.addLinkNote(cardId, lines.join(" "));
+    }
+  };
+  // The names of the chunk still waiting, queued for lookup, each in its leaf.
+  const queueLookups = async (ids: readonly string[]): Promise<boolean> => {
     const after = pass.rows();
     const leaves = new Map<string, NameItem[]>();
-    for (const id of chunk) {
+    for (const id of ids) {
       const row = after.get(id);
       if (!row) continue;
       const leafId = row.selectorOptionId ?? pass.leafId;
@@ -1063,7 +1235,7 @@ export async function runOpenPass(
     }
     for (const [leafId, items] of leaves) {
       for (const part of enqueueParts(items)) {
-        if (!memory.isOpen()) return;
+        if (!memory.isOpen()) return false;
         try {
           memory.noteRowIds(leafId as Id<"selectorOptions">, part, await pass.io.enqueue({ leafId: leafId as Id<"selectorOptions">, items: part }));
         } catch {
@@ -1071,6 +1243,109 @@ export async function runOpenPass(
         }
       }
     }
+    return true;
+  };
+  // The set-pick scans (NEO-862), one at a time and off the loop's path: a later chunk's link and
+  // lookups never wait for an earlier chunk's scan (production queues lookups as soon as the walk
+  // opens). Each scan holds only its own cards; the pass ends when the last one has.
+  let scans: Promise<void> = Promise.resolve();
+  try {
+    for (let at = 0; at < targets.length; at += LINK_CHUNK) {
+      if (!memory.isOpen()) return;
+      const chunk = targets.slice(at, at + LINK_CHUNK);
+      const rows = pass.rows();
+      const epoch = memory.sendBulk(chunk);
+      // The names each card has waiting when the chunk is sent; the first call's `skip` is built
+      // from them at the moment it is sent, so an Edit pressed meanwhile is held back.
+      const waitingKeys = new Map<string, Set<string>>();
+      for (const id of chunk) {
+        const waiting = rows.get(id)?.pendingPlayerNames ?? [];
+        if (waiting.length > 0) waitingKeys.set(id, new Set(waiting.map((n) => normalizeEntityName(n.trim()))));
+      }
+      // Today's link call, fed its `unvisited` until none is left. Only the very first call keeps
+      // production's args; every later one (another round, the call after a set pick) carries all
+      // the names held back on the card, so a name taken back with Edit meanwhile is never relinked.
+      const linkRounds = async (ids: readonly string[], first: boolean) => {
+        let todo = ids.filter((id) => waitingKeys.has(id));
+        for (let round = 0; todo.length > 0 && round <= chunk.length; round += 1) {
+          const result = await pass.link(
+            todo.map((id) => {
+              const skip =
+                first && round === 0
+                  ? memory.heldBackNames(id, "player").filter((n) => (waitingKeys.get(id) as Set<string>).has(normalizeEntityName(n.trim())))
+                  : memory.heldBackForLaterCalls(id);
+              return { cardId: id as Id<"cardChecklist">, ...(skip.length > 0 ? { skip } : {}) };
+            }),
+          );
+          say(result?.linked);
+          const left = new Set<string>(result?.unvisited ?? []);
+          todo = todo.filter((id) => left.has(id));
+        }
+      };
+      try {
+        await linkRounds(chunk, true);
+      } catch {
+        // Not a claim: the names simply stay waiting.
+      }
+      if (!memory.isOpen()) {
+        memory.finishBulk(chunk, epoch);
+        return;
+      }
+      // The cards say what is still waiting once the link's writes have reached the client:
+      // tell the store they may have changed, then read them after the tick (as production does).
+      memory.refresh();
+      await nextTick();
+      // NEO-862: of those, the cards holding a name the set may already have answered. The rest are
+      // released and their lookups queued now; a scan of the set never holds them.
+      const after = pass.rows();
+      const linkedNow = linkedPlayersByKey(after);
+      const picks = pass.linkSetPicks
+        ? chunk.flatMap((id) => {
+            const names = memory.claimSetPickNames(id, after.get(id)?.pendingPlayerNames ?? [], linkedNow);
+            return names.length > 0 ? [{ cardId: id as Id<"cardChecklist">, names }] : [];
+          })
+        : [];
+      const asking = picks.map((c) => c.cardId as string);
+      if (picks.length > 0) {
+        // Started now, whoever is in front of it: the claims and the holds below are released in
+        // its `finally`, whatever happens to the walk or the call.
+        const scan = async () => {
+          try {
+            let answer: Awaited<ReturnType<LinkSetPicks>> | null = null;
+            if (memory.isOpen()) {
+              try {
+                answer = (await pass.linkSetPicks?.({ leafId: pass.leafId, cards: picks })) ?? null;
+              } catch {
+                // Not a claim: the names stay waiting.
+              }
+              say(answer?.linked);
+              // An action resolves before the client has seen its writes, a mutation after: today's
+              // call once more holds the cards until the linked rows are on screen.
+              if (answer?.wrote) {
+                try {
+                  await linkRounds(asking, false);
+                } catch {
+                  // Not a claim: the names simply stay waiting.
+                }
+              }
+            }
+          } finally {
+            // Only now, after the trailing link has settled, do the claims and the holds go.
+            for (const c of picks) memory.settleSetPick(c.cardId, c.names);
+            memory.finishBulk(asking, epoch);
+          }
+          if (!memory.isOpen()) return;
+          await nextTick();
+          await queueLookups(asking);
+        };
+        scans = scans.then(scan).catch(() => {});
+      }
+      const free = chunk.filter((id) => !asking.includes(id));
+      memory.finishBulk(free, epoch);
+      if (!(await queueLookups(free))) return;
+    }
+  } finally {
+    await scans;
   }
 }
 
@@ -1102,9 +1377,10 @@ export function useOpenPass(
   const enqueue = useMutation(api.tidyLookups.enqueue);
   const retry = useMutation(api.tidyLookups.retry);
   const runNow = useAction(api.tidyLookups.runNow);
-  const latest = useRef({ linkCards, enqueue, retry, runNow, rows, cardIds, onLinked, setSportId });
+  const linkSetPicks = useAction(api.tidyCards.linkSetPicks);
+  const latest = useRef({ linkCards, linkSetPicks, enqueue, retry, runNow, rows, cardIds, onLinked, setSportId });
   useEffect(() => {
-    latest.current = { linkCards, enqueue, retry, runNow, rows, cardIds, onLinked, setSportId };
+    latest.current = { linkCards, linkSetPicks, enqueue, retry, runNow, rows, cardIds, onLinked, setSportId };
   });
   useEffect(() => {
     if (!ready || !memory.startPipeline()) return;
@@ -1115,6 +1391,7 @@ export function useOpenPass(
       cardIds: now.cardIds,
       rows: () => latest.current.rows,
       link: (cards) => latest.current.linkCards({ cards }),
+      linkSetPicks: (args) => latest.current.linkSetPicks(args),
       io: {
         enqueue: (args) => latest.current.enqueue(args),
         retry: (args) => latest.current.retry(args),

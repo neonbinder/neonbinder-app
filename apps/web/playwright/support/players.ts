@@ -75,6 +75,23 @@ export async function addPlayerByHand(page: Page, name: string, sport: string): 
   await expect(page.getByText(`Sport: ${sport}`).first()).toBeVisible();
 }
 
+/**
+ * On /admin/players (loaded): add `name` under `sport` with a birth year, no stint. Every namesake
+ * after the first is the demoted "anyway" create (a different birth year forks him). Contract:
+ * EXIT his detail panel is open with no stint.
+ */
+export async function addNamesake(page: Page, name: string, sport: string, birthYear: string): Promise<void> {
+  await emptyListAndPickSport(page, sport);
+  await page.getByRole("button", { name: "Add player" }).click();
+  await expect(page.getByRole("heading", { name: "Add a player" })).toBeVisible();
+  await page.getByRole("textbox", { name: "New player name" }).fill(name);
+  await page.getByRole("spinbutton", { name: /^Birth year \(optional\)/ }).fill(birthYear);
+  await page.getByRole("button", { name: new RegExp(`^Create player ${escapeRe(name)}( anyway)?$`) }).click();
+  await expect(page.getByText(`Added ${name}`)).toBeVisible();
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  await expect(page.getByText("No stints recorded yet.")).toBeVisible();
+}
+
 /** One team for `createTeamInCareerEditor`. */
 export interface CareerEditorTeam {
   /** A single token nothing on file answers to yet; the dialog opens as "New team: <search>". */

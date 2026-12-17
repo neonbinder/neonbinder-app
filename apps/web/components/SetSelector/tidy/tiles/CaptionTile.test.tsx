@@ -15,6 +15,8 @@ vi.mock("convex/react", () => ({
 }));
 
 import { AnsweredProvider } from "../answered";
+import { InlineStackProvider, useInlineStackOpen } from "../inline-stack";
+import { focusWithoutOpening } from "../../../primitives/Autocomplete";
 import { firstFocusTarget } from "../focus-target";
 import CaptionTile, { CAPTION_BLUE_NOTE, CAPTION_PINK_NOTE } from "./CaptionTile";
 import type { TidyAttention, TidyRow, TidyTileProps } from "../tile-types";
@@ -322,5 +324,80 @@ describe("CaptionTile focus and announcement when a rewrite closes the box", () 
     await waitFor(() => expect(mockUpdateCard).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
     expect(live().join("")).not.toContain("Caption is now");
+  });
+});
+
+/**
+ * NEO-862 — a box that opened itself (a caption over 20) registers as an open inline part only
+ * once the operator touches it. Focus the walk places in it (`focusWithoutOpening`, as
+ * `placeFocus` does) is not a touch, so a card that settles beneath it can be stepped past.
+ */
+describe("CaptionTile: focus the walk places is not the operator's (NEO-862)", () => {
+  const long = "Dugout Collection Griffey";
+  function Probe() {
+    return <output data-testid="inline">{useInlineStackOpen() ? "open" : "none"}</output>;
+  }
+  const mountOpen = () => {
+    const row = cardOf(long);
+    const props: TidyTileProps = {
+      row,
+      context: undefined,
+      attention: pink(long.length),
+      leafId: "leaf-1" as never,
+      sportId: undefined,
+      leafCards: [row],
+      setName: "Score",
+    };
+    return render(
+      <InlineStackProvider>
+        <AnsweredProvider value={() => {}}>
+          <CaptionTile {...props} />
+        </AnsweredProvider>
+        <Probe />
+      </InlineStackProvider>,
+    );
+  };
+  const inline = () => screen.getByTestId("inline").textContent;
+
+  it("registers nothing for the walk's own focus", () => {
+    mountOpen();
+    act(() => focusWithoutOpening(field()));
+    expect(document.activeElement).toBe(field());
+    expect(inline()).toBe("none");
+  });
+
+  it("registers a focus the operator moves there", () => {
+    mountOpen();
+    act(() => field().focus());
+    expect(inline()).toBe("open");
+  });
+
+  it("registers a key pressed in the box, after the walk's own focus", () => {
+    mountOpen();
+    act(() => focusWithoutOpening(field()));
+    fireEvent.keyDown(field(), { key: "a" });
+    expect(inline()).toBe("open");
+  });
+
+  it("registers a click in the box, after the walk's own focus", () => {
+    mountOpen();
+    act(() => focusWithoutOpening(field()));
+    fireEvent.pointerDown(field());
+    expect(inline()).toBe("open");
+  });
+
+  it("registers a click with no pointer down, after the walk's own focus (a screen reader or voice click)", () => {
+    mountOpen();
+    act(() => focusWithoutOpening(field()));
+    expect(inline()).toBe("none");
+    fireEvent.click(field());
+    expect(inline()).toBe("open");
+  });
+
+  it("registers typing in the box, after the walk's own focus", () => {
+    mountOpen();
+    act(() => focusWithoutOpening(field()));
+    type("Dugout Collection Griffe");
+    expect(inline()).toBe("open");
   });
 });

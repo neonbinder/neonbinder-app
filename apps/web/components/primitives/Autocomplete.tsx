@@ -66,6 +66,16 @@ import { Input } from "./Input";
 const QUIET_FOCUS_ATTR = "data-quiet-focus";
 
 /**
+ * NEO-862 — true while `el` is taking a focus that code handed it
+ * (`focusWithoutOpening`), so a handler can tell the walk's own focus from a
+ * person's. Only meaningful inside a `focus` handler: the flag is on for the
+ * length of that one `.focus()`.
+ */
+export function isQuietFocus(el: Element): boolean {
+  return el.hasAttribute(QUIET_FOCUS_ATTR);
+}
+
+/**
  * NEO-307 — move focus to an element WITHOUT opening a combobox's list.
  *
  * A picker-mode combobox opens on focus (`openOnEmpty`), which is right for a
