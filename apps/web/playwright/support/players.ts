@@ -3,6 +3,7 @@
  * (Maestro suite retired in NEO-341; the YAML is in git history).
  */
 import { expect, type Locator, type Page } from "@playwright/test";
+import { escapeRe } from "./cards";
 
 /**
  * The Players list counter (NEO-330: bare counts). Browsing it reads
@@ -196,4 +197,58 @@ export async function addCareerStint(
       .getByRole("listitem")
       .filter({ hasText: `${stint.full} · ${stint.from}–${stint.to}` }),
   ).toHaveCount(1);
+}
+
+/**
+ * On /admin/players (loaded): add `name` under `sport` with a birth year, and give him one stint
+ * at `team`. `newTeam` makes the team in the career editor's New Team dialog; otherwise the team
+ * on file is picked. Contract: EXIT his detail panel shows the saved stint.
+ */
+export async function addPlayerWithStint(
+  page: Page,
+  { name, sport, birthYear, team, newTeam, from, to }: {
+    name: string;
+    sport: string;
+    birthYear: string;
+    team: string;
+    newTeam: boolean;
+    from: string;
+    to: string;
+  },
+): Promise<void> {
+  await emptyListAndPickSport(page, sport);
+  await page.getByRole("button", { name: "Add player" }).click();
+  await expect(page.getByRole("heading", { name: "Add a player" })).toBeVisible();
+  await page.getByRole("textbox", { name: "New player name" }).fill(name);
+  await page.getByRole("spinbutton", { name: /^Birth year \(optional\)/ }).fill(birthYear);
+  // The second namesake is the demoted "anyway" create (the first is on file, and his birth year
+  // differs, so the server forks); the first is the plain one.
+  await page.getByRole("button", { name: new RegExp(`^Create player ${escapeRe(name)}( anyway)?$`) }).click();
+  await expect(page.getByText(`Added ${name}`)).toBeVisible();
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  await expect(page.getByText("No stints recorded yet.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Add team" }).click();
+  const search = page.getByRole("textbox", { name: "Search teams" });
+  await search.fill(team);
+  if (newTeam) {
+    await expect(page.getByText("No matches.")).toBeVisible();
+    await search.press("Enter");
+    const dialog = page.getByRole("dialog", { name: `New team: ${team}` });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: `Create team ${team}` }).click();
+    await expect(dialog).toBeHidden();
+  } else {
+    await page
+      .getByRole("listbox", { name: "Team typeahead results" })
+      .getByRole("option", { name: new RegExp(`^Add ${escapeRe(team)}`) })
+      .click();
+  }
+  await expect(page.getByRole("button", { name: `Remove team ${team}` })).toBeVisible();
+  await page.getByLabel(/Stint from year/).fill(from);
+  await page.getByLabel(/Stint to year/).fill(to);
+  await page.getByRole("button", { name: "Add stint" }).click();
+  await expect(page.getByRole("button", { name: `${team} · ${from}–${to}` })).toBeVisible();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText(`Saved ${name}`)).toBeVisible();
 }

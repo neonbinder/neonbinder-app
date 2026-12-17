@@ -25,7 +25,7 @@
 // second is a fork, not an adoption) are made in Player Management. Not fresh-only: every name is
 // per attempt. Nothing is deleted.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { emptyListAndPickSport, expectPlayersLoaded, PLAYERS_MATCHES, playersCounter } from "../../support/players";
+import { addPlayerWithStint, expectPlayersLoaded, PLAYERS_MATCHES, playersCounter } from "../../support/players";
 import { usePastedChecklist } from "../../support/published-checklist";
 import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import { escapeRe } from "../../support/cards";
@@ -39,63 +39,8 @@ import {
   tidyUpName,
   tidyWalk,
 } from "../../support/tidy-walk";
-import type { Page } from "@playwright/test";
 
 const YEAR = "2020";
-
-/**
- * On /admin/players (loaded): add `name` under `sport` with a birth year, and give him one stint
- * at `team`. `newTeam` makes the team in the career editor's New Team dialog; otherwise the team
- * on file is picked. Contract: EXIT his detail panel shows the saved stint.
- */
-async function addPlayerWithStint(
-  page: Page,
-  { name, sport, birthYear, team, newTeam, from, to }: {
-    name: string;
-    sport: string;
-    birthYear: string;
-    team: string;
-    newTeam: boolean;
-    from: string;
-    to: string;
-  },
-): Promise<void> {
-  await emptyListAndPickSport(page, sport);
-  await page.getByRole("button", { name: "Add player" }).click();
-  await expect(page.getByRole("heading", { name: "Add a player" })).toBeVisible();
-  await page.getByRole("textbox", { name: "New player name" }).fill(name);
-  await page.getByRole("spinbutton", { name: /^Birth year \(optional\)/ }).fill(birthYear);
-  // The second namesake is the demoted "anyway" create (the first is on file, and his birth year
-  // differs, so the server forks); the first is the plain one.
-  await page.getByRole("button", { name: new RegExp(`^Create player ${escapeRe(name)}( anyway)?$`) }).click();
-  await expect(page.getByText(`Added ${name}`)).toBeVisible();
-  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
-  await expect(page.getByText("No stints recorded yet.")).toBeVisible();
-
-  await page.getByRole("button", { name: "Add team" }).click();
-  const search = page.getByRole("textbox", { name: "Search teams" });
-  await search.fill(team);
-  if (newTeam) {
-    await expect(page.getByText("No matches.")).toBeVisible();
-    await search.press("Enter");
-    const dialog = page.getByRole("dialog", { name: `New team: ${team}` });
-    await expect(dialog).toBeVisible();
-    await dialog.getByRole("button", { name: `Create team ${team}` }).click();
-    await expect(dialog).toBeHidden();
-  } else {
-    await page
-      .getByRole("listbox", { name: "Team typeahead results" })
-      .getByRole("option", { name: new RegExp(`^Add ${escapeRe(team)}`) })
-      .click();
-  }
-  await expect(page.getByRole("button", { name: `Remove team ${team}` })).toBeVisible();
-  await page.getByLabel(/Stint from year/).fill(from);
-  await page.getByLabel(/Stint to year/).fill(to);
-  await page.getByRole("button", { name: "Add stint" }).click();
-  await expect(page.getByRole("button", { name: `${team} · ${from}–${to}` })).toBeVisible();
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText(`Saved ${name}`)).toBeVisible();
-}
 
 test(
   "Tidy Up — a name two players share links with no stop to the one whose stint on the printed team began by the card's year",

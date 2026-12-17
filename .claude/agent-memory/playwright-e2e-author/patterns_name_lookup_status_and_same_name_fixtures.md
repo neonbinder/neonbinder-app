@@ -24,5 +24,11 @@ metadata:
   of the spec (e.g. team card's team cell -> another team; "Checklist" -> a person), run, restore
   byte-exact (`cp` backup + `cmp`). Each must go red at the assertion it guards.
 - macOS has no `timeout` binary; run Playwright directly with the Bash tool's timeout.
+- **A namesake linked to the WRONG player shows in the walk, not only on his card list** (NEO-861):
+  the card's team is missing from his career, so the card opens the walk with a blue Career check.
+  A plant on the narrowing rule goes red at the "walk holds only #2" step; to prove the later
+  card-list assertion too, add a second plant edit that skips the walk asserts.
+- **A `convex/` plant must typecheck** or the push is refused and nothing runs: `false && cond`
+  breaks type narrowing inside the branch; use an unreachable number (`size > 1_000_000`).
 
 **How to apply:** walk specs on a per-attempt hand-made sport ([[patterns_tidy_walk_spec_on_a_per_attempt_sport]]).
