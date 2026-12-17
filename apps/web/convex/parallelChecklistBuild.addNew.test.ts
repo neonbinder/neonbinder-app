@@ -1721,6 +1721,41 @@ describe("a born page shares one card-year team cache and resumes where it stopp
     const numbers = (await cardsOn(t, parallelId)).map((c) => c.cardNumber).sort();
     expect(numbers).toEqual(["1", "201", "202", "203"]);
   });
+
+  test("NEO-861: the card's team picks the retired namesake over a lone active one who never played there", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert, parallelId } = await collectedParallel(t);
+    const lions = await insertTeam(t, parallelId, "Detroit", "Lions");
+    const bears = await insertTeam(t, parallelId, "Chicago", "Bears");
+    const [active, legend] = await t.run(async (ctx) => {
+      const name = "Jay Smith";
+      const make = (teamYears: Array<{ teamId: Id<"teams">; fromYear: number; toYear: number }>) =>
+        ctx.db.insert("players", {
+          name,
+          nameNormalized: normalizePlayerName(name),
+          sportId: sport,
+          teamYears,
+          lastUpdated: SENTINEL,
+        });
+      return [
+        await make([{ teamId: bears, fromYear: 2022, toYear: 2026 }]),
+        await make([{ teamId: lions, fromYear: 1990, toYear: 1999 }]),
+      ];
+    });
+
+    const page = (teams: string[]) => ({
+      parallelId,
+      sourceId: insert,
+      copies: [],
+      remap: [],
+      born: [{ cardNumber: "301", cardName: "Jay Smith", players: ["Jay Smith"], teams }],
+    });
+    await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, page(["Detroit Lions"]));
+
+    const bornCard = (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "301")!;
+    expect(bornCard.playerIds).toEqual([legend]);
+    expect(bornCard.playerIds).not.toContain(active);
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -1681,7 +1681,7 @@ const CARD_YEAR_TEAM_READS_PER_NAME = 8;
  *
  * ## The number, and the real worst case
  *
- * The ceiling is checked BEFORE each rule that reads teams (rules 4, 6 and
+ * The ceiling is checked BEFORE each rule that reads teams (rules 4, 5a, 6 and
  * 6b), never in the middle of one, so it can be overshot. The real worst
  * case is bounded by the last name to start: it begins at no more than
  * `budget − 1` reads, and from there spends no more than the sum of its
@@ -1690,6 +1690,12 @@ const CARD_YEAR_TEAM_READS_PER_NAME = 8;
  * rows for 6b's franchise leg (`CARD_TEAM_ROW_LOOKUPS_PER_NAME` printed
  * names, four rows each, NEO-574). That is 239 + 72, about 311 team reads in
  * one transaction, not 240.
+ *
+ * NEO-861 — rule 5a runs only for a LONE survivor, which skips rule 4 (it
+ * needs two or more) and ends the name before rules 6 and 6b. It spends two
+ * career allowances, one for the survivor and one for the others
+ * (24 + 24), plus the same 32 franchise rows: 80, not 72, so the worst case
+ * is 239 + 80, about 319 team reads.
  *
  * About 279 reads, plus ~300 name lookups and the prelude's fixed preamble,
  * lands near ~650 — still inside the ~900 comfortable line with the ancestry
@@ -1840,6 +1846,10 @@ export type CardYearNarrowing = {
    * only alongside a `playerId`. Like `viaHallOfFame` the gate shows it as a
    * decided row the operator can Change ("played for the Houston Astros"),
    * because a career is weaker evidence than the card's own year.
+   *
+   * NEO-861 — also set by rule 5a: the lone active namesake never played for
+   * the card's team and exactly one other namesake did, so the link goes to
+   * that one, shown the same way.
    */
   viaCareerTeam?: boolean;
 };
@@ -2042,6 +2052,19 @@ async function rivalsNameACardTeam(
  *    case two brothers or two contemporaries with one name produce, where the
  *    year alone cannot separate them.
  * 5. Otherwise exactly one survivor wins.
+ * 5a. NEO-861 — the card's team beats a lone active namesake. Only when rule 5
+ *    is about to link a lone survivor KNOWN to be active (he has a span), the
+ *    card names a team, and EVERY candidate has at least one stint on file
+ *    (rule 6b's guard: unknown is not absent). If the survivor never played
+ *    for a team the card names, in any year of his whole career (a first
+ *    stint with that team that begins after the card still counts as playing
+ *    for it), and exactly one OTHER candidate did (the shared coverage rule,
+ *    as 6b), that other candidate wins, reported as `viaCareerTeam`. If
+ *    nobody else played for the team, several did, the survivor played
+ *    there, or an allowance blew, rule 5's answer stands: the survivor links.
+ *    Reads under 6b's per-name allowance (`CAREER_TEAM_READS_PER_NAME`) once
+ *    for the survivor and once for the others; an exhausted shared budget
+ *    defers the name whole, as rules 4, 6 and 6b do.
  * 6. NEO-424 — the Hall of Fame tie-break. Only when nobody is KNOWN to have
  *    been active in the card's year (`activePlayerIds` is empty) and rules
  *    1–5 left no winner. The pool is the survivors when two or more stand,
@@ -2215,7 +2238,52 @@ export async function narrowSameNamePlayersByCardYear(
   }
 
   if (survivors.length === 1) {
-    return { playerId: survivors[0]._id, activePlayerIds };
+    const survivor = survivors[0];
+    /*
+     * NEO-861 — rule 5a, the card's team beats a lone active namesake. The
+     * lone survivor is KNOWN active (a survivor with no span only survived
+     * because his years are unknown, and keeps rule 5's answer), the card
+     * names a team, and every candidate has a career on file (rule 6b's own
+     * guard: unknown is not absent). Only then is the survivor's own team
+     * read, and only if he never played for it, over his WHOLE career with no
+     * year cutoff (a prospect whose first stint with the team begins after
+     * the card is still "played for it"), does exactly one other namesake
+     * with a stint on that team (the strict coverage rule, as 6b) take the
+     * link. Anything else is rule 5's answer, unchanged.
+     */
+    if (
+      teamKeys.size > 0 &&
+      activePlayerIds.includes(survivor._id) &&
+      candidates.every((player) => (player.teamYears ?? []).length > 0)
+    ) {
+      // Same contract as rules 4, 6 and 6b: evaluated whole on a fresh
+      // allowance, or deferred whole to the next transaction.
+      if (cache.reads >= cache.budget) {
+        return { playerId: null, activePlayerIds, transactionBudgetExhausted: true };
+      }
+      const cardKeys = await cardTeamKeysForRule6b(
+        ctx,
+        opts.cardTeamNames ?? [],
+        teamKeys,
+        opts.sportId,
+        cache,
+      );
+      const survivorOnTeam = await candidatesWithACardTeamStint(
+        ctx,
+        [survivor],
+        cardKeys,
+        undefined,
+        cache,
+      );
+      if (survivorOnTeam !== "blown" && survivorOnTeam.length === 0) {
+        const others = candidates.filter((player) => player._id !== survivor._id);
+        const onTeam = await candidatesWithACardTeamStint(ctx, others, cardKeys, cardYear, cache);
+        if (onTeam !== "blown" && onTeam.length === 1) {
+          return { playerId: onTeam[0]._id, activePlayerIds, viaCareerTeam: true };
+        }
+      }
+    }
+    return { playerId: survivor._id, activePlayerIds };
   }
 
   /*

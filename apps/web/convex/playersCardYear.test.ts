@@ -1622,12 +1622,14 @@ describe("NEO-490: the career-team tie-break (rule 6b) names the one namesake wh
     expect(resolved.narrowedBy).toBe("hallOfFame");
   });
 
+  // NEO-861 changed this one: a lone survivor who never played for the card's
+  // team no longer beats a rival who did (rule 5a). It still wins by rule 5
+  // when the card's team is his own, even though a rival played there too.
   test("a lone year-survivor still wins by rule 5, even when a rival ever played for the card's team", async () => {
     const t = convexTest(schema, modules);
     const { sportId } = await seedSetOfYear(t, "2024");
     const padres = await insertTeam(t, sportId, "San Diego", "Padres", "padres san diego");
-    const cubs = await insertTeam(t, sportId, "Chicago", "Cubs", "chicago cubs");
-    const active = await insertBobAllen(t, sportId, [{ teamId: cubs, fromYear: 2020 }]);
+    const active = await insertBobAllen(t, sportId, [{ teamId: padres, fromYear: 2020 }]);
     await insertBobAllen(t, sportId, [{ teamId: padres, ...LONG_AGO }]);
 
     const resolved = await resolve(t, { sportId, cardYear: 2024, cardTeamNames: ["Padres"] });
@@ -2244,5 +2246,350 @@ describe("NEO-792: careerYears decide between same-name players with no teams", 
     expect(byId.get(inRange)!.activeInSetYear).toBe(true);
     expect(byId.get(retired)!.activeInSetYear).toBeUndefined();
     expect(byId.get(bare)!.activeInSetYear).toBeUndefined();
+  });
+});
+
+// ===========================================================================
+// NEO-861 — rule 5a: the card's team beats a lone active namesake
+// ===========================================================================
+
+describe("NEO-861: the card's team picks the right same-name player when only one namesake is active", () => {
+  /** A set of 2026: the active namesake is a current college player. */
+  const ACTIVE = { fromYear: 2022, toYear: 2027 };
+  const LEGEND = { fromYear: 1994, toYear: 2001 };
+
+  async function candidatesOf(
+    ctx: Parameters<Parameters<ReturnType<typeof convexTest>["run"]>[0]>[0],
+    sportId: Id<"selectorOptions">,
+  ) {
+    return ctx.db
+      .query("players")
+      .withIndex("by_name_normalized_and_sport_id", (q) =>
+        q.eq("nameNormalized", "allen bob").eq("sportId", sportId),
+      )
+      .collect();
+  }
+
+  /** The narrowing itself, with its cache, so reads and the flag are visible. */
+  async function narrow(
+    t: ReturnType<typeof convexTest>,
+    sportId: Id<"selectorOptions">,
+    opts: {
+      cardTeamNames?: string[];
+      cache?: ReturnType<typeof createCardYearTeamCache>;
+      withSport?: boolean;
+    },
+  ) {
+    const cache = opts.cache ?? createCardYearTeamCache();
+    const narrowed = await t.run(async (ctx) =>
+      narrowSameNamePlayersByCardYear(ctx, await candidatesOf(ctx, sportId), {
+        cardYear: 2026,
+        ...(opts.cardTeamNames ? { cardTeamNames: opts.cardTeamNames } : {}),
+        teamCache: cache,
+        ...(opts.withSport ? { sportId } : {}),
+      }),
+    );
+    return { narrowed, cache };
+  }
+
+  async function seedTwoClubs(t: ReturnType<typeof convexTest>) {
+    const { sportId } = await seedSetOfYear(t, "2026");
+    const padres = await insertTeam(t, sportId, "San Diego", "Padres", "padres san diego");
+    const cubs = await insertTeam(t, sportId, "Chicago", "Cubs", "chicago cubs");
+    return { sportId, padres, cubs };
+  }
+
+  test("the legend on the card's team links, shown as careerTeam, over the active college namesake", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, padres, cubs } = await seedTwoClubs(t);
+    const active = await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+    const legend = await insertBobAllen(t, sportId, [{ teamId: padres, ...LEGEND }]);
+
+    const resolved = await resolve(t, { sportId, cardYear: 2026, cardTeamNames: ["Padres"] });
+
+    expect(resolved.playerId).toBe(legend);
+    expect(resolved.playerId).not.toBe(active);
+    expect(resolved.narrowedBy).toBe("careerTeam");
+    expect(resolved.narrowedByCardYear).toBe(true);
+    expect(resolved.matchCount).toBe(2);
+
+    const { narrowed } = await narrow(t, sportId, { cardTeamNames: ["San Diego Padres"] });
+    expect(narrowed).toMatchObject({
+      playerId: legend,
+      activePlayerIds: [active],
+      viaCareerTeam: true,
+    });
+  });
+
+  test("nobody on file played for the card's team: the active namesake links as before", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, cubs } = await seedTwoClubs(t);
+    const mets = await insertTeam(t, sportId, "New York", "Mets", "mets new york");
+    const active = await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+    await insertBobAllen(t, sportId, [{ teamId: mets, ...LEGEND }]);
+
+    const resolved = await resolve(t, { sportId, cardYear: 2026, cardTeamNames: ["Padres"] });
+    expect(resolved.playerId).toBe(active);
+    expect(resolved.narrowedBy).toBe("cardYear");
+
+    const { narrowed } = await narrow(t, sportId, { cardTeamNames: ["Padres"] });
+    expect(narrowed.viaCareerTeam).toBeUndefined();
+    expect(narrowed.playerId).toBe(active);
+  });
+
+  test("the active namesake played for the card's team: he links, even when the legend did too", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, padres } = await seedTwoClubs(t);
+    const active = await insertBobAllen(t, sportId, [{ teamId: padres, ...ACTIVE }]);
+    await insertBobAllen(t, sportId, [{ teamId: padres, ...LEGEND }]);
+
+    const resolved = await resolve(t, { sportId, cardYear: 2026, cardTeamNames: ["Padres"] });
+
+    expect(resolved.playerId).toBe(active);
+    expect(resolved.narrowedBy).toBe("cardYear");
+  });
+
+  test("the active namesake's first stint with the team begins the year after the card: he still links", async () => {
+    // The prospect case: inside the two-year tolerance, so he is the survivor,
+    // and "never played for the team" counts stints that begin after the card.
+    const t = convexTest(schema, modules);
+    const { sportId, padres } = await seedTwoClubs(t);
+    const prospect = await insertBobAllen(t, sportId, [{ teamId: padres, fromYear: 2027, toYear: 2030 }]);
+    await insertBobAllen(t, sportId, [{ teamId: padres, ...LEGEND }]);
+
+    const resolved = await resolve(t, { sportId, cardYear: 2026, cardTeamNames: ["Padres"] });
+
+    expect(resolved.playerId).toBe(prospect);
+    expect(resolved.narrowedBy).toBe("cardYear");
+    const { narrowed } = await narrow(t, sportId, { cardTeamNames: ["Padres"] });
+    expect(narrowed.viaCareerTeam).toBeUndefined();
+  });
+
+  test("two others played for the card's team: the active namesake links", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, padres, cubs } = await seedTwoClubs(t);
+    const active = await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+    await insertBobAllen(t, sportId, [{ teamId: padres, ...LEGEND }]);
+    await insertBobAllen(t, sportId, [{ teamId: padres, fromYear: 1970, toYear: 1975 }]);
+
+    const resolved = await resolve(t, { sportId, cardYear: 2026, cardTeamNames: ["Padres"] });
+
+    expect(resolved.playerId).toBe(active);
+    expect(resolved.narrowedBy).toBe("cardYear");
+  });
+
+  test("another namesake whose only stint with the team begins after the card's year does not count: the active namesake links", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, padres, cubs } = await seedTwoClubs(t);
+    const active = await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+    await insertBobAllen(t, sportId, [{ teamId: padres, fromYear: 2030, toYear: 2032 }]);
+
+    const resolved = await resolve(t, { sportId, cardYear: 2026, cardTeamNames: ["Padres"] });
+
+    expect(resolved.playerId).toBe(active);
+    expect(resolved.narrowedBy).toBe("cardYear");
+  });
+
+  test("a rival with no teams on file: the active namesake links, and no team is read", async () => {
+    // Unknown is not absent: a namesake whose career is only a span of years
+    // (no teams) might have played for the card's team too. He is outside the
+    // card's window, so the active namesake is the lone survivor, and the
+    // rule stands down rather than guess.
+    const t = convexTest(schema, modules);
+    const { sportId, padres, cubs } = await seedTwoClubs(t);
+    const active = await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+    await insertBobAllen(t, sportId, [{ teamId: padres, ...LEGEND }]);
+    await t.run(async (ctx) =>
+      ctx.db.insert("players", {
+        name: "Bob Allen",
+        nameNormalized: "allen bob",
+        sportId,
+        careerYears: { from: 1930, to: 1937 },
+        lastUpdated: Date.now(),
+      }),
+    );
+
+    const { narrowed, cache } = await narrow(t, sportId, { cardTeamNames: ["Padres"] });
+
+    expect(narrowed).toMatchObject({ playerId: active, activePlayerIds: [active] });
+    expect(narrowed.viaCareerTeam).toBeUndefined();
+    expect(cache.reads).toBe(0);
+  });
+
+  test("a lone survivor with no known years keeps today's answer and reads nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, padres } = await seedTwoClubs(t);
+    const unknown = await insertBobAllen(t, sportId);
+    await insertBobAllen(t, sportId, [{ teamId: padres, ...LEGEND }]);
+
+    const { narrowed, cache } = await narrow(t, sportId, { cardTeamNames: ["Padres"] });
+
+    expect(narrowed).toMatchObject({ playerId: unknown, activePlayerIds: [] });
+    expect(narrowed.viaCareerTeam).toBeUndefined();
+    expect(cache.reads).toBe(0);
+  });
+
+  test("a card naming no team: today's answer, zero team reads", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, padres, cubs } = await seedTwoClubs(t);
+    const active = await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+    await insertBobAllen(t, sportId, [{ teamId: padres, ...LEGEND }]);
+
+    const { narrowed, cache } = await narrow(t, sportId, {});
+
+    expect(narrowed).toMatchObject({ playerId: active });
+    expect(narrowed.viaCareerTeam).toBeUndefined();
+    expect(cache.reads).toBe(0);
+  });
+
+  test("the legend's stint is on another row of the card team's franchise: he links", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, cubs } = await seedTwoClubs(t);
+    const franchiseId = await t.run(async (ctx) =>
+      ctx.db.insert("franchises", {
+        name: "Titans / Oilers",
+        nameNormalized: "oilers titans",
+        sportId,
+        lastUpdated: Date.now(),
+      }),
+    );
+    const [oilers] = await t.run(async (ctx) => {
+      const make = (location: string, name: string, nameNormalized: string) =>
+        ctx.db.insert("teams", {
+          location,
+          name,
+          nameNormalized,
+          sportId,
+          franchiseId,
+          lastUpdated: Date.now(),
+        });
+      return [
+        await make("Houston", "Oilers", "houston oilers"),
+        await make("Tennessee", "Titans", "tennessee titans"),
+      ];
+    });
+    const active = await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+    const legend = await insertBobAllen(t, sportId, [{ teamId: oilers, ...LEGEND }]);
+
+    const withSport = await narrow(t, sportId, {
+      cardTeamNames: ["Tennessee Titans"],
+      withSport: true,
+    });
+    expect(withSport.narrowed).toMatchObject({ playerId: legend, viaCareerTeam: true });
+
+    // Without the sport there is no franchise leg, so nobody is on the team.
+    const withoutSport = await narrow(t, sportId, { cardTeamNames: ["Tennessee Titans"] });
+    expect(withoutSport.narrowed.playerId).toBe(active);
+    expect(withoutSport.narrowed.viaCareerTeam).toBeUndefined();
+  });
+
+  test("a spent shared budget defers the name whole; a fresh cache then answers", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, padres, cubs } = await seedTwoClubs(t);
+    await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+    const legend = await insertBobAllen(t, sportId, [{ teamId: padres, ...LEGEND }]);
+
+    const spent = createCardYearTeamCache({ budget: 2 });
+    spent.reads = 2;
+    const deferred = await narrow(t, sportId, { cardTeamNames: ["Padres"], cache: spent });
+    expect(deferred.narrowed.transactionBudgetExhausted).toBe(true);
+    expect(deferred.narrowed.playerId).toBeNull();
+    expect(spent.reads).toBe(2);
+
+    const fresh = await narrow(t, sportId, { cardTeamNames: ["Padres"] });
+    expect(fresh.narrowed).toMatchObject({ playerId: legend, viaCareerTeam: true });
+    expect(fresh.narrowed.transactionBudgetExhausted).toBeUndefined();
+  });
+
+  describe("a blown allowance never moves the link off the active namesake", () => {
+    async function seedClubs(
+      t: ReturnType<typeof convexTest>,
+      sportId: Id<"selectorOptions">,
+      count: number,
+    ) {
+      const ids: Id<"teams">[] = [];
+      for (let i = 0; i < count; i++) {
+        ids.push(await insertTeam(t, sportId, `City${i}`, `Club${i}`, `city${i} club${i}`));
+      }
+      return ids;
+    }
+
+    test("the other namesake's career is the one that blows", async () => {
+      const t = convexTest(schema, modules);
+      const { sportId, cubs } = await seedTwoClubs(t);
+      const exact = await seedClubs(t, sportId, CAREER_TEAM_READS_PER_NAME);
+      const active = await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+      const legend = await insertBobAllen(
+        t,
+        sportId,
+        exact.map((teamId) => ({ teamId, fromYear: 1930, toYear: 1937 })),
+      );
+      const last = `City${exact.length - 1} Club${exact.length - 1}`;
+
+      // Exactly the allowance still answers.
+      const atAllowance = await narrow(t, sportId, { cardTeamNames: [last] });
+      expect(atAllowance.narrowed).toMatchObject({ playerId: legend, viaCareerTeam: true });
+
+      // One more club on his career blows the read: the active namesake links.
+      const extra = await insertTeam(t, sportId, "Extra", "Club", "extra club");
+      await t.run(async (ctx) => {
+        const row = await ctx.db.get(legend);
+        await ctx.db.patch(legend, {
+          teamYears: [...(row!.teamYears ?? []), { teamId: extra, fromYear: 1930, toYear: 1937 }],
+        });
+      });
+      const blown = await narrow(t, sportId, { cardTeamNames: ["Extra Club"] });
+      expect(blown.narrowed.playerId).toBe(active);
+      expect(blown.narrowed.viaCareerTeam).toBeUndefined();
+    });
+
+    test("the survivor's own career blows: he links, not the legend", async () => {
+      const t = convexTest(schema, modules);
+      const { sportId, padres } = await seedTwoClubs(t);
+      const clubs = await seedClubs(t, sportId, CAREER_TEAM_READS_PER_NAME + 1);
+      const active = await insertBobAllen(
+        t,
+        sportId,
+        clubs.map((teamId) => ({ teamId, ...ACTIVE })),
+      );
+      await insertBobAllen(t, sportId, [{ teamId: padres, ...LEGEND }]);
+
+      const { narrowed } = await narrow(t, sportId, { cardTeamNames: ["Padres"] });
+
+      expect(narrowed.playerId).toBe(active);
+      expect(narrowed.viaCareerTeam).toBeUndefined();
+    });
+  });
+
+  test("the commit prelude links the legend the card's team names, not the active namesake", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seedSetOfYear(t, "2026");
+    const padres = await insertTeam(t, ids.sportId, "San Diego", "Padres", "padres san diego");
+    const cubs = await insertTeam(t, ids.sportId, "Chicago", "Cubs", "chicago cubs");
+    await insertBobAllen(t, ids.sportId, [{ teamId: cubs, ...ACTIVE }]);
+    const legend = await insertBobAllen(t, ids.sportId, [{ teamId: padres, ...LEGEND }]);
+
+    const cards = await commit(t, ids, [
+      makeCard({ players: ["Bob Allen"], teams: ["San Diego Padres"] }),
+    ]);
+
+    expect(cards).toHaveLength(1);
+    expect(cards[0].playerIds).toEqual([legend]);
+  });
+
+  test("the commit prelude keeps the active namesake when nobody on file played for the card's team", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seedSetOfYear(t, "2026");
+    const cubs = await insertTeam(t, ids.sportId, "Chicago", "Cubs", "chicago cubs");
+    const mets = await insertTeam(t, ids.sportId, "New York", "Mets", "mets new york");
+    await insertTeam(t, ids.sportId, "San Diego", "Padres", "padres san diego");
+    const active = await insertBobAllen(t, ids.sportId, [{ teamId: cubs, ...ACTIVE }]);
+    await insertBobAllen(t, ids.sportId, [{ teamId: mets, ...LEGEND }]);
+
+    const cards = await commit(t, ids, [
+      makeCard({ players: ["Bob Allen"], teams: ["San Diego Padres"] }),
+    ]);
+
+    expect(cards[0].playerIds).toEqual([active]);
   });
 });

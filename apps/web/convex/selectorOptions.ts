@@ -2597,7 +2597,10 @@ export async function computeGateFacts(
        * No same-name player was active in the set's year on a team the card
        * names and none is the lone Hall of Famer, but exactly one of them has
        * a stint (any year) on a team the card names, and every rival has a
-       * career on file that does not. The card's printed team is the data
+       * career on file that does not. NEO-861 — also the case where one
+       * namesake WAS active in the set's year but never played for the
+       * card's team, and exactly one other namesake did (rule 5a). The
+       * card's printed team is the data
        * claim; this only picks which namesake it names. Weaker than a year,
        * so never silent: a decided row the operator sees and can Change. When
        * set history named the same player (`agrees`) the name is silent.
@@ -23900,7 +23903,9 @@ export const commitCardChecklistPrelude = internalMutation({
             );
           }
           // NEO-490 — rule 6b (the one namesake with a career stint on a team
-          // the card names) reaches the commit the same way: only for a name
+          // the card names; NEO-861 — and rule 5a, the same namesake chosen
+          // over a lone active one who never played there) reaches the commit
+          // the same way: only for a name
           // with no review row, the gate having made it a visible decided row
           // otherwise. Same trace, by id, never a name.
           if (narrowed.viaCareerTeam) {
