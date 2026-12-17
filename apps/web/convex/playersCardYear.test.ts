@@ -29,6 +29,7 @@ import type { GateLink } from "./lib/tidyAnswerDecisions";
 import {
   CAREER_TEAM_READS_PER_NAME,
   CARD_YEAR_TEAM_READS_PER_TRANSACTION,
+  MAX_CARD_TEAM_NAMES_PER_PLAYER,
   buildExistingPlayerCandidates,
   buildExistingPlayerCandidatesForIds,
   createCardYearTeamCache,
@@ -2486,14 +2487,16 @@ describe("NEO-861: the card's team picks the right same-name player when only on
   test("a spent shared budget defers the name whole; a fresh cache then answers", async () => {
     const t = convexTest(schema, modules);
     const { sportId, padres, cubs } = await seedTwoClubs(t);
-    await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+    const active = await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
     const legend = await insertBobAllen(t, sportId, [{ teamId: padres, ...LEGEND }]);
 
     const spent = createCardYearTeamCache({ budget: 2 });
     spent.reads = 2;
     const deferred = await narrow(t, sportId, { cardTeamNames: ["Padres"], cache: spent });
+    // Today's answer rides along, so a caller that cannot defer still gets it.
     expect(deferred.narrowed.transactionBudgetExhausted).toBe(true);
-    expect(deferred.narrowed.playerId).toBeNull();
+    expect(deferred.narrowed.playerId).toBe(active);
+    expect(deferred.narrowed.viaCareerTeam).toBeUndefined();
     expect(spent.reads).toBe(2);
 
     const fresh = await narrow(t, sportId, { cardTeamNames: ["Padres"] });
@@ -2591,5 +2594,336 @@ describe("NEO-861: the card's team picks the right same-name player when only on
     ]);
 
     expect(cards[0].playerIds).toEqual([active]);
+  });
+
+
+  describe("several cards print different teams beside one name (the pooled team list)", () => {
+    // Card 1 "Bob Allen, Mets": the active namesake just moved and nobody on
+    // file was a Met. Card 2 "Bob Allen, Padres": the legend was a Padre. The
+    // name's pool is both teams, and the legend must not take either card.
+    async function seedPool(t: ReturnType<typeof convexTest>) {
+      const ids = await seedSetOfYear(t, "2026");
+      const padres = await insertTeam(t, ids.sportId, "San Diego", "Padres", "padres san diego");
+      const cubs = await insertTeam(t, ids.sportId, "Chicago", "Cubs", "chicago cubs");
+      const mets = await insertTeam(t, ids.sportId, "New York", "Mets", "mets new york");
+      const active = await insertBobAllen(t, ids.sportId, [{ teamId: cubs, ...ACTIVE }]);
+      const legend = await insertBobAllen(t, ids.sportId, [{ teamId: padres, ...LEGEND }]);
+      return { ...ids, padres, cubs, mets, active, legend };
+    }
+
+    const POOL = ["New York Mets", "San Diego Padres"];
+
+    test("the review gate keeps the active namesake on both cards", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedPool(t);
+
+      const gate = (teamsPerCard: string[][]) =>
+        t.withIdentity(ADMIN_IDENTITY).action(api.selectorOptions.resolveChecklistEntities, {
+          selectorOptionId: w.variantTypeId,
+          sportId: w.sportId,
+          cards: teamsPerCard.map((teams, i) =>
+            makeCard({ cardNumber: String(i + 1), players: ["Bob Allen"], teams }),
+          ),
+        });
+
+      const both = await gate([["New York Mets"], ["San Diego Padres"]]);
+      expect((both.gateLinks ?? []).filter((l) => l.kind === "player")).toEqual([]);
+      expect(both.ambiguousPlayers).toEqual([]);
+
+      // The control: the Padres card alone is the case the rule is for.
+      const padresOnly = await gate([["San Diego Padres"]]);
+      expect(padresOnly.gateLinks ?? []).toContainEqual(
+        expect.objectContaining({
+          kind: "player",
+          name: "Bob Allen",
+          playerId: w.legend,
+          origin: "careerTeam",
+        }),
+      );
+    });
+
+    test("the commit prelude keeps the active namesake on both cards", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedPool(t);
+
+      const cards = await commit(t, w, [
+        makeCard({ cardNumber: "1", players: ["Bob Allen"], teams: ["New York Mets"] }),
+        makeCard({ cardNumber: "2", players: ["Bob Allen"], teams: ["San Diego Padres"] }),
+      ]);
+
+      expect(cards.map((c) => c.playerIds)).toEqual([[w.active], [w.active]]);
+    });
+
+    test("the narrowing itself: the pool of both teams keeps the survivor", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedPool(t);
+
+      const { narrowed } = await narrow(t, w.sportId, { cardTeamNames: POOL, withSport: true });
+
+      expect(narrowed).toMatchObject({ playerId: w.active, activePlayerIds: [w.active] });
+      expect(narrowed.viaCareerTeam).toBeUndefined();
+    });
+
+    test("a legend who played for BOTH printed teams links", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedPool(t);
+      await t.run(async (ctx) =>
+        ctx.db.patch(w.legend, {
+          teamYears: [
+            { teamId: w.padres, ...LEGEND },
+            { teamId: w.mets, fromYear: 1985, toYear: 1990 },
+          ],
+        }),
+      );
+
+      const { narrowed } = await narrow(t, w.sportId, { cardTeamNames: POOL, withSport: true });
+
+      expect(narrowed).toMatchObject({ playerId: w.legend, viaCareerTeam: true });
+    });
+
+    test("two different others, one per printed team: the active namesake stays", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedPool(t);
+      await insertBobAllen(t, w.sportId, [{ teamId: w.mets, fromYear: 1985, toYear: 1990 }]);
+
+      const { narrowed } = await narrow(t, w.sportId, { cardTeamNames: POOL, withSport: true });
+
+      expect(narrowed).toMatchObject({ playerId: w.active });
+      expect(narrowed.viaCareerTeam).toBeUndefined();
+    });
+
+    test("the survivor played for ANY printed team: he stays, though the legend played for both", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedPool(t);
+      await t.run(async (ctx) => {
+        await ctx.db.patch(w.legend, {
+          teamYears: [
+            { teamId: w.padres, ...LEGEND },
+            { teamId: w.mets, fromYear: 1985, toYear: 1990 },
+          ],
+        });
+        await ctx.db.patch(w.active, {
+          teamYears: [{ teamId: w.mets, ...ACTIVE }],
+        });
+      });
+
+      const { narrowed } = await narrow(t, w.sportId, { cardTeamNames: POOL, withSport: true });
+
+      expect(narrowed).toMatchObject({ playerId: w.active });
+      expect(narrowed.viaCareerTeam).toBeUndefined();
+    });
+
+    test("text that is not a team ('No Team') does not count as a printed team", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedPool(t);
+
+      // The Padres card plus a "No Team" card: only the Padres is a claim.
+      const { narrowed } = await narrow(t, w.sportId, {
+        cardTeamNames: ["No Team", "San Diego Padres"],
+        withSport: true,
+      });
+      expect(narrowed).toMatchObject({ playerId: w.legend, viaCareerTeam: true });
+
+      // Nothing but non-claims: nothing to test, the survivor links.
+      const none = await narrow(t, w.sportId, { cardTeamNames: ["No Team", "N/A"], withSport: true });
+      expect(none.narrowed).toMatchObject({ playerId: w.active });
+      expect(none.narrowed.viaCareerTeam).toBeUndefined();
+    });
+  });
+
+  describe("missing evidence never moves the link off the active namesake", () => {
+    test("a team list at the pool's cap may have lost names: the survivor links", async () => {
+      const t = convexTest(schema, modules);
+      const { sportId } = await seedSetOfYear(t, "2026");
+      const cubs = await insertTeam(t, sportId, "Chicago", "Cubs", "chicago cubs");
+      const clubs: Id<"teams">[] = [];
+      for (let i = 0; i < MAX_CARD_TEAM_NAMES_PER_PLAYER; i++) {
+        clubs.push(await insertTeam(t, sportId, `City${i}`, `Club${i}`, `city${i} club${i}`));
+      }
+      const active = await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+      const legend = await insertBobAllen(
+        t,
+        sportId,
+        clubs.map((teamId) => ({ teamId, ...LEGEND })),
+      );
+      const names = clubs.map((_, i) => `City${i} Club${i}`);
+
+      // One name short of the cap the pool is complete, and the legend links.
+      const complete = await narrow(t, sportId, {
+        cardTeamNames: names.slice(0, MAX_CARD_TEAM_NAMES_PER_PLAYER - 1),
+        withSport: true,
+      });
+      expect(complete.narrowed).toMatchObject({ playerId: legend, viaCareerTeam: true });
+
+      // At the cap names may have been dropped: the survivor links.
+      const full = await narrow(t, sportId, { cardTeamNames: names, withSport: true });
+      expect(full.narrowed).toMatchObject({ playerId: active });
+      expect(full.narrowed.viaCareerTeam).toBeUndefined();
+    });
+
+    test("a card-side lookup that returned its full rows may have been cut: the survivor links", async () => {
+      const t = convexTest(schema, modules);
+      const { sportId, padres, cubs } = await seedTwoClubs(t);
+      // Five rows answer to "San Diego Padres" (other eras): the lookup stops at four.
+      await t.run(async (ctx) => {
+        for (let i = 0; i < 4; i++) {
+          await ctx.db.insert("teams", {
+            location: "San Diego",
+            name: "Padres",
+            nameNormalized: "diego padres san",
+            sportId,
+            yearsActive: { from: 1900 + i * 10, to: 1905 + i * 10 },
+            lastUpdated: Date.now(),
+          });
+        }
+      });
+      const active = await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+      await insertBobAllen(t, sportId, [{ teamId: padres, ...LEGEND }]);
+
+      const { narrowed } = await narrow(t, sportId, {
+        cardTeamNames: ["San Diego Padres"],
+        withSport: true,
+      });
+
+      expect(narrowed.playerId).toBe(active);
+      expect(narrowed.viaCareerTeam).toBeUndefined();
+    });
+
+    test("a survivor stint whose team row no longer exists: the survivor links", async () => {
+      const t = convexTest(schema, modules);
+      const { sportId, padres, cubs } = await seedTwoClubs(t);
+      const gone = await insertTeam(t, sportId, "Gone", "Club", "gone club");
+      const active = await insertBobAllen(t, sportId, [
+        { teamId: cubs, ...ACTIVE },
+        { teamId: gone, fromYear: 2018, toYear: 2021 },
+      ]);
+      const legend = await insertBobAllen(t, sportId, [{ teamId: padres, ...LEGEND }]);
+
+      const before = await narrow(t, sportId, { cardTeamNames: ["Padres"] });
+      expect(before.narrowed).toMatchObject({ playerId: legend, viaCareerTeam: true });
+
+      await t.run(async (ctx) => ctx.db.delete(gone));
+      const after = await narrow(t, sportId, { cardTeamNames: ["Padres"] });
+      expect(after.narrowed.playerId).toBe(active);
+      expect(after.narrowed.viaCareerTeam).toBeUndefined();
+    });
+  });
+
+  describe("only the card's sport counts for the other namesakes", () => {
+    async function seedCardinals(t: ReturnType<typeof convexTest>, legendPlaysBaseball: boolean) {
+      const { sportId, cubs } = await seedTwoClubs(t);
+      const footballId = await t.run(async (ctx) =>
+        ctx.db.insert("selectorOptions", {
+          level: "sport",
+          value: "Football",
+          platformData: {},
+          children: [],
+          lastUpdated: Date.now(),
+        }),
+      );
+      const baseballCardinals = await insertTeam(
+        t, sportId, "St. Louis", "Cardinals", "cardinals louis st",
+      );
+      const footballCardinals = await insertTeam(
+        t, footballId, "St. Louis", "Cardinals", "cardinals louis st",
+      );
+      const active = await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+      // A two-sport namesake: his Cardinals stint is the football club's.
+      const legend = await insertBobAllen(t, sportId, [
+        { teamId: legendPlaysBaseball ? baseballCardinals : footballCardinals, ...LEGEND },
+      ]);
+      return { sportId, active, legend };
+    }
+
+    test("his football 'St. Louis Cardinals' stint does not match a baseball card: the active namesake links", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedCardinals(t, false);
+
+      const { narrowed } = await narrow(t, w.sportId, {
+        cardTeamNames: ["St. Louis Cardinals"],
+        withSport: true,
+      });
+
+      expect(narrowed.playerId).toBe(w.active);
+      expect(narrowed.viaCareerTeam).toBeUndefined();
+    });
+
+    test("the control: his baseball Cardinals stint links him", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedCardinals(t, true);
+
+      const { narrowed } = await narrow(t, w.sportId, {
+        cardTeamNames: ["St. Louis Cardinals"],
+        withSport: true,
+      });
+
+      expect(narrowed).toMatchObject({ playerId: w.legend, viaCareerTeam: true });
+    });
+  });
+
+  describe("a paged commit prelude defers a lone survivor whole", () => {
+    async function seedTwoLoneSurvivors(t: ReturnType<typeof convexTest>) {
+      const { sportId, variantTypeId } = await seedSetOfYear(t, "2026");
+      const seedName = async (name: string, normalized: string, live: [string, string], old: [string, string]) => {
+        const liveTeam = await insertTeam(t, sportId, live[0], live[1], `${live[1]} ${live[0]}`.toLowerCase());
+        const oldTeam = await insertTeam(t, sportId, old[0], old[1], `${old[1]} ${old[0]}`.toLowerCase());
+        const make = (teamId: Id<"teams">, years: { fromYear: number; toYear: number }) =>
+          t.run(async (ctx) =>
+            ctx.db.insert("players", {
+              name,
+              nameNormalized: normalized,
+              sportId,
+              teamYears: [{ teamId, ...years }],
+              lastUpdated: Date.now(),
+            }),
+          );
+        await make(liveTeam, ACTIVE);
+        const legend = await make(oldTeam, LEGEND);
+        return { legend, cardTeam: `${old[0]} ${old[1]}` };
+      };
+      const first = await seedName("Bob Allen", "allen bob", ["Chicago", "Cubs"], ["San Diego", "Padres"]);
+      const second = await seedName("Cal Baker", "baker cal", ["Boston", "Red Sox"], ["New York", "Yankees"]);
+      return { sportId, variantTypeId, first, second };
+    }
+
+    const page = (
+      t: ReturnType<typeof convexTest>,
+      seed: Awaited<ReturnType<typeof seedTwoLoneSurvivors>>,
+      names: string[],
+      extra: Record<string, unknown>,
+    ) =>
+      t.withIdentity(ADMIN_IDENTITY).mutation(internal.selectorOptions.commitCardChecklistPrelude, {
+        selectorOptionId: seed.variantTypeId,
+        sportId: seed.sportId,
+        playerNames: names,
+        teamNames: [],
+        playerTeamNames: [
+          { playerNameNormalized: "allen bob", teams: [seed.first.cardTeam] },
+          { playerNameNormalized: "baker cal", teams: [seed.second.cardTeam] },
+        ],
+        phase: "resolve" as const,
+        ...extra,
+      });
+
+    test("the second name waits for the next page, answers as it would have first, and no name is lost", async () => {
+      const t = convexTest(schema, modules);
+      const seed = await seedTwoLoneSurvivors(t);
+      const names = ["Bob Allen", "Cal Baker"];
+
+      const first = await page(t, seed, names, { resume: { offset: 0 }, cardYearTeamReads: 1 });
+      expect(first.playerIdByName).toEqual([{ name: "Bob Allen", id: seed.first.legend }]);
+      expect(first.unreviewedPlayerNames ?? []).toEqual([]);
+      expect(first.hasMore).toBe(true);
+      expect(first.resume).toEqual({ offset: 1 });
+
+      const second = await page(t, seed, names, { resume: first.resume!, cardYearTeamReads: 1 });
+      expect(second.playerIdByName).toEqual([{ name: "Cal Baker", id: seed.second.legend }]);
+      expect(second.unreviewedPlayerNames ?? []).toEqual([]);
+      expect(second.hasMore).toBe(false);
+
+      // The control: the same name walked first, no page boundary in front.
+      const alone = await page(t, seed, ["Cal Baker"], { resume: { offset: 0 }, cardYearTeamReads: 1 });
+      expect(alone.playerIdByName).toEqual(second.playerIdByName);
+    });
   });
 });

@@ -31,6 +31,8 @@ import {
 import { findTeamsByFullName } from "./lib/teamRow";
 import { schedulePlayerLeagueRecompute } from "./cardLeague";
 import { teamFullName } from "../lib/teams/team-name";
+// NEO-861 — text that makes no team claim is not a team (rule 5a).
+import { isNoClaimTeamText, isNoTeamText } from "../lib/checklists/no-team";
 // NEO-254 — the card-year narrowing. Pure and shared with the unit tests; see
 // that module for why the span is min-from..max-to and why an unknown span is
 // never a reason to exclude a candidate.
@@ -1694,11 +1696,12 @@ const CARD_YEAR_TEAM_READS_PER_NAME = 8;
  * NEO-861 — rule 5a runs only for a LONE survivor, which skips rule 4 (it
  * needs two or more) and ends the name before rules 6 and 6b. It spends two
  * career allowances, one for the survivor and one for the others
- * (24 + 24), plus the same 32 franchise rows: 80, not 72, so the worst case
- * is 239 + 80, about 319 team reads.
+ * (24 + 24), however many teams are printed, plus franchise rows for at most
+ * 7 printed names (it stands down at 8): 28. That is 76, not 72, so the
+ * worst case is 239 + 76, about 315 team reads.
  *
- * About 279 reads, plus ~300 name lookups and the prelude's fixed preamble,
- * lands near ~650 — still inside the ~900 comfortable line with the ancestry
+ * About 315 reads, plus ~300 name lookups and the prelude's fixed preamble,
+ * lands near ~700 — still inside the ~900 comfortable line with the ancestry
  * tail to spare. It is also well past any real year's team vocabulary (a full MLB
  * season is ~30 rows, a college football year a couple of hundred), and the
  * memo means a team is read ONCE per transaction however many names name it.
@@ -1758,7 +1761,7 @@ export type CardYearTeamCache = {
    * 6b matches a card's team to a stint's team by franchise as well as by
    * name). `nameKeys` is what the entry used to be on its own.
    */
-  keysById: Map<string, { nameKeys: string[]; franchiseId?: string }>;
+  keysById: Map<string, { nameKeys: string[]; franchiseId?: string; sportId?: string }>;
   /**
    * NEO-574 — rule 6b's franchise leg: a printed team name -> the ids of the
    * rows it resolves to and their franchises, read once per name per
@@ -1827,6 +1830,9 @@ export type CardYearNarrowing = {
    *
    * Absent for every one-shot caller: a fresh cache starts at zero reads with
    * a budget of at least one, so the first name can never see it.
+   *
+   * NEO-861 — rule 5a sets it with the lone survivor as `playerId` (rule 5's
+   * answer), so a caller that cannot defer still gets today's answer.
    */
   transactionBudgetExhausted?: boolean;
   /**
@@ -1863,16 +1869,18 @@ async function memoTeam(
   ctx: QueryCtx | MutationCtx,
   cache: CardYearTeamCache,
   teamId: Id<"teams">,
-): Promise<{ nameKeys: string[]; franchiseId?: string }> {
+): Promise<{ nameKeys: string[]; franchiseId?: string; sportId?: string }> {
   const key = teamId as string;
   const hit = cache.keysById.get(key);
   if (hit) return hit;
   cache.reads++;
   const team = await ctx.db.get(teamId);
-  const entry: { nameKeys: string[]; franchiseId?: string } = team
+  // NEO-861 — `sportId` is the team's sport; a vanished row has none.
+  const entry: { nameKeys: string[]; franchiseId?: string; sportId?: string } = team
     ? {
         nameKeys: [normalizeEntityName(teamFullName(team)), normalizeEntityName(team.name)],
         ...(team.franchiseId ? { franchiseId: team.franchiseId as string } : {}),
+        sportId: team.sportId as string,
       }
     : { nameKeys: [] };
   cache.keysById.set(key, entry);
@@ -1883,8 +1891,19 @@ async function memoTeam(
  * NEO-574 — the most distinct printed team names whose rows rule 6b looks up
  * for its franchise leg, per name. More than this and the extra names are
  * matched on the name keys alone, which can only make 6b link FEWER cards.
+ * Rule 5a (NEO-861) moves a link on that evidence, so it stands down instead.
  */
 export const CARD_TEAM_ROW_LOOKUPS_PER_NAME = 8;
+
+/** NEO-861 — the rows one printed name's lookup reads; a full answer may have been cut. */
+const CARD_TEAM_ROWS_PER_LOOKUP = 4;
+
+/**
+ * NEO-254 — the most team names one player's cards pool (the gate and the
+ * commit prelude). A pool AT this size may have dropped names, so rule 5a
+ * (NEO-861), which needs every printed team, stands down.
+ */
+export const MAX_CARD_TEAM_NAMES_PER_PLAYER = 8;
 
 /**
  * NEO-574 — the card side of rule 6b: the printed team names as name keys,
@@ -1911,7 +1930,7 @@ async function cardTeamKeysForRule6b(
     if (!entry) {
       if (looked >= CARD_TEAM_ROW_LOOKUPS_PER_NAME) continue;
       looked++;
-      const rows = await findTeamsByFullName(ctx, sportId, raw, 4);
+      const rows = await findTeamsByFullName(ctx, sportId, raw, CARD_TEAM_ROWS_PER_LOOKUP);
       cache.reads += Math.max(1, rows.length);
       entry = {
         teamIds: rows.map((row) => row._id as string),
@@ -1957,9 +1976,30 @@ async function candidatesWithACardTeamStint(
   cardYear: number | undefined,
   cache: CardYearTeamCache,
 ): Promise<Array<Doc<"players">> | "blown"> {
+  const covered = await careerTeamCoverage(ctx, candidates, [cardKeys], cardYear, cache);
+  return covered === "blown" ? covered : candidates.filter((_, i) => covered[i][0]);
+}
+
+/**
+ * The read under `candidatesWithACardTeamStint`, for SEVERAL teams at once
+ * (NEO-861, rule 5a): per candidate, which of `keySets` his career covers. Each
+ * career is read once, against every set, under one per-call allowance, and a
+ * candidate stops being read once every set is covered. `sportId` skips a
+ * stint whose team is of another sport. `"blown"` as above.
+ */
+async function careerTeamCoverage(
+  ctx: QueryCtx | MutationCtx,
+  candidates: ReadonlyArray<Doc<"players">>,
+  keySets: ReadonlyArray<ReadonlySet<string>>,
+  cardYear: number | undefined,
+  cache: CardYearTeamCache,
+  sportId?: Id<"selectorOptions">,
+): Promise<boolean[][] | "blown"> {
   const consulted = new Set<string>();
-  const onTeam: Array<Doc<"players">> = [];
+  const covered: boolean[][] = [];
   for (const player of candidates) {
+    const mine = keySets.map(() => false);
+    covered.push(mine);
     // NEO-738 — a managing stint counts like a playing one.
     for (const stint of player.teamYears ?? []) {
       // A stint that does not count for the card's year is not even read.
@@ -1970,25 +2010,31 @@ async function candidatesWithACardTeamStint(
         consulted.add(key);
       }
       const memo = await memoTeam(ctx, cache, stint.teamId);
+      if (sportId && memo.sportId !== undefined && memo.sportId !== (sportId as string)) {
+        continue;
+      }
       // `nameKeys` are already normalized (full name, nickname).
       const stintKeys = [
         teamIdKey(key),
         ...(memo.franchiseId ? [franchiseIdKey(memo.franchiseId)] : []),
         ...memo.nameKeys.filter((k) => k.length > 0).map((k) => `n:${k}`),
       ];
-      if (
-        careerCoversCardTeam(
-          [{ keys: stintKeys, fromYear: stint.fromYear }],
-          cardKeys,
-          cardYear ?? Number.MAX_SAFE_INTEGER,
-        )
-      ) {
-        onTeam.push(player);
-        break;
-      }
+      keySets.forEach((cardKeys, i) => {
+        if (
+          !mine[i] &&
+          careerCoversCardTeam(
+            [{ keys: stintKeys, fromYear: stint.fromYear }],
+            cardKeys,
+            cardYear ?? Number.MAX_SAFE_INTEGER,
+          )
+        ) {
+          mine[i] = true;
+        }
+      });
+      if (mine.every(Boolean)) break;
     }
   }
-  return onTeam;
+  return covered;
 }
 
 /**
@@ -2056,15 +2102,22 @@ async function rivalsNameACardTeam(
  *    is about to link a lone survivor KNOWN to be active (he has a span), the
  *    card names a team, and EVERY candidate has at least one stint on file
  *    (rule 6b's guard: unknown is not absent). If the survivor never played
- *    for a team the card names, in any year of his whole career (a first
- *    stint with that team that begins after the card still counts as playing
- *    for it), and exactly one OTHER candidate did (the shared coverage rule,
- *    as 6b), that other candidate wins, reported as `viaCareerTeam`. If
- *    nobody else played for the team, several did, the survivor played
- *    there, or an allowance blew, rule 5's answer stands: the survivor links.
- *    Reads under 6b's per-name allowance (`CAREER_TEAM_READS_PER_NAME`) once
- *    for the survivor and once for the others; an exhausted shared budget
- *    defers the name whole, as rules 4, 6 and 6b do.
+ *    for ANY printed team, in any year of his whole career (a first stint
+ *    that begins after the card still counts as playing for it), and for
+ *    EVERY printed team exactly one OTHER candidate did (the shared coverage
+ *    rule, as 6b; another sport's stints do not count), the same one each
+ *    time, that other candidate wins, reported as `viaCareerTeam`. Anything
+ *    else keeps rule 5's answer, the survivor: nobody played for a team,
+ *    several did, different ones did, the survivor played there, an
+ *    allowance blew, or evidence is missing (the pool is at
+ *    `MAX_CARD_TEAM_NAMES_PER_PLAYER` so names may be dropped, a franchise
+ *    lookup was cut short, a survivor stint's team row is gone). "No Team"
+ *    and the other no-claim cells are not teams. Each career is read once
+ *    for all printed teams, under 6b's per-name allowance
+ *    (`CAREER_TEAM_READS_PER_NAME`) for the survivor and again for the
+ *    others. A spent shared budget returns the survivor WITH
+ *    `transactionBudgetExhausted`: a caller that can defer ends its page, one
+ *    that cannot takes today's answer.
  * 6. NEO-424 — the Hall of Fame tie-break. Only when nobody is KNOWN to have
  *    been active in the card's year (`activePlayerIds` is empty) and rules
  *    1–5 left no winner. The pool is the survivors when two or more stand,
@@ -2155,13 +2208,14 @@ export async function narrowSameNamePlayersByCardYear(
   );
 
   /*
-   * NEO-490 — one cache for this call's rules 4, 6 and 6b. A caller that
+   * NEO-490 — one cache for this call's rules 4, 5a, 6 and 6b. A caller that
    * shares one across names passes it; a one-shot caller gets a fresh one
    * here, ONCE, so a team rule 4 read is a memo hit for rule 6 or 6b instead
    * of a second read. It cannot move an answer: the memo returns the keys the
    * read would have, the per-name allowances are charged on consultation
-   * whatever the memo holds, and one name can read at most 8 + 8 + 24 teams,
-   * far below a fresh cache's ceiling, so a one-shot call is never deferred.
+   * whatever the memo holds, and one name can read at most 8 + 8 + 24 teams
+   * (rules 4, 6, 6b) or 24 + 24 (rule 5a), far below a fresh cache's ceiling,
+   * so a one-shot call is never deferred.
    */
   const cache = opts.teamCache ?? createCardYearTeamCache();
 
@@ -2218,7 +2272,7 @@ export async function narrowSameNamePlayersByCardYear(
         // The one place the transaction meter moves: an actual document
         // read. A memo hit costs the transaction nothing and so is charged
         // nothing. The ceiling may be overshot by at most this name's
-        // remaining per-name allowances (rules 4, 6 and 6b; see
+        // remaining per-name allowances (rules 4, 5a, 6 and 6b; see
         // `CARD_YEAR_TEAM_READS_PER_TRANSACTION`), which is what "a name is
         // evaluated whole or deferred whole" costs.
         if ((await memoTeam(ctx, cache, stint.teamId)).nameKeys.some((k) => k && teamKeys.has(k))) {
@@ -2245,41 +2299,73 @@ export async function narrowSameNamePlayersByCardYear(
      * because his years are unknown, and keeps rule 5's answer), the card
      * names a team, and every candidate has a career on file (rule 6b's own
      * guard: unknown is not absent). Only then is the survivor's own team
-     * read, and only if he never played for it, over his WHOLE career with no
-     * year cutoff (a prospect whose first stint with the team begins after
-     * the card is still "played for it"), does exactly one other namesake
-     * with a stint on that team (the strict coverage rule, as 6b) take the
-     * link. Anything else is rule 5's answer, unchanged.
+     * read, and only if he never played for ANY printed team, over his WHOLE
+     * career with no year cutoff (a prospect whose first stint with the team
+     * begins after the card is still "played for it"), does another namesake
+     * take the link: for EVERY printed team exactly one other namesake has a
+     * stint on it (the strict coverage rule, as 6b), the same one each time.
+     * Missing evidence never moves the link (see the rule list).
      */
+    // Text that makes no team claim ("No Team", "N/A") is not a team.
+    const printed = Array.from(
+      new Map(
+        (opts.cardTeamNames ?? [])
+          .filter((raw) => !isNoTeamText(raw) && !isNoClaimTeamText(raw))
+          .map((raw) => [normalizeEntityName(raw), raw] as const)
+          .filter(([norm]) => norm.length > 0),
+      ),
+    );
     if (
-      teamKeys.size > 0 &&
+      printed.length > 0 &&
+      (opts.cardTeamNames ?? []).length < MAX_CARD_TEAM_NAMES_PER_PLAYER &&
+      printed.length <= CARD_TEAM_ROW_LOOKUPS_PER_NAME &&
       activePlayerIds.includes(survivor._id) &&
       candidates.every((player) => (player.teamYears ?? []).length > 0)
     ) {
       // Same contract as rules 4, 6 and 6b: evaluated whole on a fresh
-      // allowance, or deferred whole to the next transaction.
+      // allowance, or deferred whole. A caller that cannot defer takes the
+      // survivor, rule 5's own answer.
       if (cache.reads >= cache.budget) {
-        return { playerId: null, activePlayerIds, transactionBudgetExhausted: true };
+        return { playerId: survivor._id, activePlayerIds, transactionBudgetExhausted: true };
       }
-      const cardKeys = await cardTeamKeysForRule6b(
-        ctx,
-        opts.cardTeamNames ?? [],
-        teamKeys,
-        opts.sportId,
-        cache,
-      );
-      const survivorOnTeam = await candidatesWithACardTeamStint(
-        ctx,
-        [survivor],
-        cardKeys,
-        undefined,
-        cache,
-      );
-      if (survivorOnTeam !== "blown" && survivorOnTeam.length === 0) {
+      const keySets: Array<Set<string>> = [];
+      let cut = false;
+      for (const [norm, raw] of printed) {
+        keySets.push(await cardTeamKeysForRule6b(ctx, [raw], new Set([norm]), opts.sportId, cache));
+        // A lookup that hit its row limit, or was never made, may be missing rows.
+        const rows = cache.cardTeamRows.get(norm);
+        if (opts.sportId && (!rows || rows.teamIds.length >= CARD_TEAM_ROWS_PER_LOOKUP)) {
+          cut = true;
+        }
+      }
+      // The survivor against every printed team at once (one set: the union).
+      const union = new Set(keySets.flatMap((keys) => [...keys]));
+      const mine = cut
+        ? "blown"
+        : await careerTeamCoverage(ctx, [survivor], [union], undefined, cache);
+      if (
+        mine !== "blown" &&
+        !mine[0][0] &&
+        // A stint whose team row is gone is evidence we no longer have.
+        !(survivor.teamYears ?? []).some(
+          (stint) => cache.keysById.get(stint.teamId as string)?.sportId === undefined,
+        )
+      ) {
         const others = candidates.filter((player) => player._id !== survivor._id);
-        const onTeam = await candidatesWithACardTeamStint(ctx, others, cardKeys, cardYear, cache);
-        if (onTeam !== "blown" && onTeam.length === 1) {
-          return { playerId: onTeam[0]._id, activePlayerIds, viaCareerTeam: true };
+        // The survivor's read stays loose; only the others are held to the card's sport.
+        const theirs = await careerTeamCoverage(
+          ctx,
+          others,
+          keySets,
+          cardYear,
+          cache,
+          opts.sportId,
+        );
+        if (theirs !== "blown") {
+          const winners = keySets.map((_, i) => others.filter((_o, j) => theirs[j][i]));
+          if (winners.every((w) => w.length === 1 && w[0]._id === winners[0][0]._id)) {
+            return { playerId: winners[0][0]._id, activePlayerIds, viaCareerTeam: true };
+          }
         }
       }
     }

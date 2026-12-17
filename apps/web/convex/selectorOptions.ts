@@ -313,6 +313,7 @@ import {
   MAX_CAREER_NEW_PLAYERS,
   MAX_CREATION_REF_LENGTH,
   MAX_CAREER_STINT_APPENDS,
+  MAX_CARD_TEAM_NAMES_PER_PLAYER,
   MAX_PLAYER_TEAM_YEARS,
   narrowSameNamePlayersByCardYear,
   normalizePlayerName,
@@ -1422,17 +1423,17 @@ function cardTeamNames(card: {
  *
  * A name can appear on many cards in one set (a base card, a subset, a league
  * leaders card), and a traded player's cards can legitimately name different
- * teams. Every one of them is kept: the tie-break asks "does exactly ONE
- * candidate have a stint on ANY of these teams in this year", so a wider set of
- * teams makes the tie-break LESS likely to fire, never more likely to fire
- * wrongly.
+ * teams. Every one of them is kept: rules 4 and 6b ask "does exactly ONE
+ * candidate have a stint on ANY of these teams", so a wider set of teams makes
+ * them LESS likely to fire. Rule 5a (NEO-861) asks the opposite, for EVERY
+ * team, so a wider pool must be complete: it stands down on a full pool.
  *
  * Bounded, because this is a per-name accumulator over an operator-sized card
- * batch and an unbounded one would grow with the set. The bound is far above
+ * batch and an unbounded one would grow with the set
+ * (`MAX_CARD_TEAM_NAMES_PER_PLAYER`, in `players.ts`). The bound is far above
  * what a real player's cards produce; hitting it simply stops adding, and the
  * tie-break works with what it has.
  */
-const MAX_CARD_TEAM_NAMES_PER_PLAYER = 8;
 
 function addCardTeamNames(
   target: Map<string, string[]>,

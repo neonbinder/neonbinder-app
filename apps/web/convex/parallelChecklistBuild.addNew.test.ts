@@ -19,6 +19,7 @@ import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import { normalizePlayerName } from "./players";
 import { setRowChecklistSections } from "./lib/publishedChecklistSections";
+import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
 import {
   BLOCKED_CHANGED_NOTHING_CLEARED,
   BLOCKED_PARALLEL_TOO_MANY_CARDS,
@@ -1755,6 +1756,58 @@ describe("a born page shares one card-year team cache and resumes where it stopp
     const bornCard = (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "301")!;
     expect(bornCard.playerIds).toEqual([legend]);
     expect(bornCard.playerIds).not.toContain(active);
+  });
+
+  test("NEO-861: the build traces a card-team link by id, never by name", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert, parallelId } = await collectedParallel(t);
+    const lions = await insertTeam(t, parallelId, "Detroit", "Lions");
+    const bears = await insertTeam(t, parallelId, "Chicago", "Bears");
+    const [active, legend] = await t.run(async (ctx) => {
+      const name = "Jay Smith";
+      const make = (teamYears: Array<{ teamId: Id<"teams">; fromYear: number; toYear: number }>) =>
+        ctx.db.insert("players", {
+          name,
+          nameNormalized: normalizePlayerName(name),
+          sportId: sport,
+          teamYears,
+          lastUpdated: SENTINEL,
+        });
+      return [
+        await make([{ teamId: bears, fromYear: 2022, toYear: 2026 }]),
+        await make([{ teamId: lions, fromYear: 1990, toYear: 1999 }]),
+      ];
+    });
+    const setYear = await t.run(async (ctx) => findSetYearForSelectorOption(ctx, parallelId));
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, {
+        parallelId,
+        sourceId: insert,
+        copies: [],
+        remap: [],
+        born: [
+          { cardNumber: "301", cardName: "Jay Smith", players: ["Jay Smith"], teams: ["Detroit Lions"] },
+        ],
+      });
+      const lines = log.mock.calls
+        .map(([line]) => line)
+        .filter((line): line is string => typeof line === "string" && line.includes("player_narrowed_by_career_team"));
+      expect(lines).toHaveLength(1);
+      expect(JSON.parse(lines[0])).toEqual({
+        msg: "player_narrowed_by_career_team",
+        parallelId,
+        sportId: sport,
+        ...(setYear !== undefined ? { setYear } : {}),
+        playerId: legend,
+        matchCount: 2,
+      });
+      // Ids only: neither the printed name nor the other namesake appears.
+      expect(lines[0]).not.toContain("Jay Smith");
+      expect(lines[0]).not.toContain(active);
+    } finally {
+      log.mockRestore();
+    }
   });
 });
 

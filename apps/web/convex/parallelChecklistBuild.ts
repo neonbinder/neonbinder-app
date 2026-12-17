@@ -2864,6 +2864,19 @@ async function insertOneBorn(
       // before this card; the next one starts it from a fresh cache.
       if (narrowed.transactionBudgetExhausted && canDefer) return { kind: "deferred" };
       if (narrowed.playerId) {
+        // NEO-861 — rule 5a / 6b, as the commit prelude traces it: ids only.
+        if (narrowed.viaCareerTeam) {
+          console.log(
+            JSON.stringify({
+              msg: "player_narrowed_by_career_team",
+              parallelId,
+              sportId,
+              setYear,
+              playerId: narrowed.playerId,
+              matchCount: matches.length,
+            }),
+          );
+        }
         matches = matches.filter((p) => p._id === narrowed.playerId);
       }
     }
