@@ -326,3 +326,53 @@ describe("tidyLeafFacts reads the cards cross-listed into the leaf too", () => {
     expect(walk.gateItems.find((i) => i.kind === "team")?.auto?.origin).toBe("careerTeam");
   });
 });
+
+describe("tidyLeafFacts setPickNames (NEO-862)", () => {
+  /** A set whose committed cards link four kinds of name, and a card waiting on all of them. */
+  async function pickWorld(opts: { fillerNodes?: number } = {}) {
+    const t = convexTest(schema, modules);
+    live.push(t);
+    const baseball = await node(t, { level: "sport", value: "Baseball" });
+    const now = await product(t, baseball, { year: "2013" });
+    // `agrees`: the set linked it to the one player who answers to it.
+    const agrees = await playerRow(t, baseball, "Agrees Name");
+    await committedCard(t, now.insert, "1", { printed: [["Agrees Name", agrees]] });
+    // `autoLink`: the set linked a printed name the player does not answer to.
+    const nick = await playerRow(t, baseball, "Real Nick");
+    await committedCard(t, now.insert, "2", { printed: [["Nicky Printed", nick]] });
+    // `pick`: the set linked it to two players.
+    const twinA = await playerRow(t, baseball, "Pat Twin");
+    const twinB = await playerRow(t, baseball, "Pat Twin");
+    await committedCard(t, now.insert, "3", { printed: [["Pat Twin", twinA]] });
+    await committedCard(t, now.insert, "4", { printed: [["Pat Twin", twinB]] });
+    // `none`: the set never linked it.
+    await playerRow(t, baseball, "Plain Name");
+    for (let i = 0; i < (opts.fillerNodes ?? 0); i++) {
+      await node(t, { level: "variantType", value: `Filler ${i}`, parentId: now.set });
+    }
+    await committedCard(t, now.insert, "9", {
+      pendingPlayerNames: ["Agrees Name", "Nicky Printed", "Pat Twin", "Plain Name"],
+    });
+    return { t, leaf: now.insert };
+  }
+  const facts = (w: { t: T; leaf: Id<"selectorOptions"> }) =>
+    w.t.withIdentity(ADMIN).action(api.selectorOptions.tidyLeafFacts, { selectorOptionId: w.leaf });
+
+  test("lists the names the set linked to exactly one player, autoLink and agrees alike", async () => {
+    const w = await pickWorld();
+    const out = await facts(w);
+    expect([...out.setPickNames].sort()).toEqual(["Agrees Name", "Nicky Printed"]);
+  });
+
+  test("leaves out a name the set linked to two players and a name it never linked", async () => {
+    const w = await pickWorld();
+    const out = await facts(w);
+    expect(out.setPickNames).not.toContain("Pat Twin");
+    expect(out.setPickNames).not.toContain("Plain Name");
+  });
+
+  test("is empty when the scan hit a cap", async () => {
+    const w = await pickWorld({ fillerNodes: 2001 });
+    expect((await facts(w)).setPickNames).toEqual([]);
+  }, 60_000);
+});
