@@ -386,6 +386,14 @@ describe("CaptionTile: focus the walk places is not the operator's (NEO-862)", (
     expect(inline()).toBe("open");
   });
 
+  it("registers a click with no pointer down, after the walk's own focus (a screen reader or voice click)", () => {
+    mountOpen();
+    act(() => focusWithoutOpening(field()));
+    expect(inline()).toBe("none");
+    fireEvent.click(field());
+    expect(inline()).toBe("open");
+  });
+
   it("registers typing in the box, after the walk's own focus", () => {
     mountOpen();
     act(() => focusWithoutOpening(field()));

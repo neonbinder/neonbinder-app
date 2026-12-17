@@ -412,6 +412,14 @@ export class WalkMemory {
       if (key) this.setPickKeys.add(key);
     }
   }
+  /**
+   * The names still waiting on `cardId`, read from the walk's live row (undefined when the
+   * memory has no row for it), so a name a call just linked is never taken for waiting.
+   */
+  waitingPlayerNames(cardId: string): readonly string[] | undefined {
+    const row = this.liveRows.get(cardId) as { pendingPlayerNames?: readonly string[] } | undefined;
+    return row ? (row.pendingPlayerNames ?? []) : undefined;
+  }
   /** The checklist the walk is on (null before it says). */
   currentLeaf(): Id<"selectorOptions"> | null {
     return this.leafId ?? null;
@@ -1072,7 +1080,12 @@ export function useLinkOnOpen(
         // The rows are read after the tick: tell the store they may have changed first.
         memory.refresh();
         await nextTick();
-        const left = memory.linkOnOpenCard() === cardId ? (latest.current.waiting ?? []) : names;
+        // The live row first, not the names from when the card opened: the call above may have
+        // linked one, and an Edit may have taken another back, after the walk has left the card.
+        // With no row: the open card's own waiting names, else the names it opened with.
+        const left =
+          memory.waitingPlayerNames(cardId) ??
+          (memory.linkOnOpenCard() === cardId ? (latest.current.waiting ?? []) : names);
         may = memory.claimSetPickNames(cardId, left);
         if (may.length === 0) return;
         let answer: Awaited<ReturnType<typeof latest.current.linkSetPicks>> | null = null;

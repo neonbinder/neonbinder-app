@@ -1425,6 +1425,59 @@ describe("a set pick on the open card (NEO-862, useLinkOnOpen)", () => {
     expect(linkOnOpen()).toHaveBeenLastCalledWith({ cardId: "c1", skip: ["Bo Jackson"] });
   });
 
+  describe("names left waiting are read from the memory's live row (NEO-862)", () => {
+    /** The row as the walk sees it once the first call has linked Bo Jackson: only Kim H still waits. */
+    const afterLink = new Map<string, unknown>([["c1", { _id: "c1", pendingPlayerNames: ["Kim H"] }]]);
+
+    it("the walk has left the card before the first call returns: a name that call linked is not sent", async () => {
+      const m = await hinted(["Bo Jackson", "Kim H"]);
+      const first = deferred<unknown>();
+      mutations["tidyCards.linkOnOpen"] = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue([]);
+      const { rerender } = renderHook(({ card }) => useLinkOnOpen(m, card, onLinked), {
+        initialProps: { card: row("c1", ["Bo Jackson", "Kim H"]) },
+      });
+      await settle();
+      rerender({ card: row("c2", ["Juan Soto"]) });
+      m.noteRows(afterLink);
+      first.resolve([NOTE_A]);
+      await settle();
+      expect(linkSetPicks()).toHaveBeenCalledTimes(1);
+      expect(linkSetPicks()).toHaveBeenCalledWith({ leafId: "leaf-1", cards: [{ cardId: "c1", names: ["Kim H"] }] });
+    });
+
+    it("Skip, Back, then Edit on the name still waiting: nothing is sent, so the Edit is not undone", async () => {
+      const m = await hinted(["Bo Jackson", "Kim H"]);
+      const first = deferred<unknown>();
+      const again = deferred<unknown>();
+      mutations["tidyCards.linkOnOpen"] = vi
+        .fn()
+        .mockReturnValueOnce(first.promise)
+        .mockResolvedValueOnce([])
+        .mockReturnValueOnce(again.promise)
+        .mockResolvedValue([]);
+      const { rerender } = renderHook(({ card }) => useLinkOnOpen(m, card, onLinked), {
+        initialProps: { card: row("c1", ["Bo Jackson", "Kim H"]) },
+      });
+      await settle();
+      rerender({ card: row("c2", ["Juan Soto"]) });
+      rerender({ card: row("c1", ["Bo Jackson", "Kim H"]) });
+      await settle();
+      m.noteRows(afterLink);
+      m.holdBackFromLink("c1", "player", "Kim H");
+      first.resolve([NOTE_A]);
+      again.resolve([]);
+      await settle();
+      expect(linkSetPicks()?.mock.calls ?? []).toEqual([]);
+    });
+
+    it("with no row for the card, the names from when it opened are used", async () => {
+      const m = await hinted(["Bo Jackson"]);
+      renderHook(() => useLinkOnOpen(m, row("c1", ["Bo Jackson"]), onLinked));
+      await settle();
+      expect(linkSetPicks()).toHaveBeenCalledWith({ leafId: "leaf-1", cards: [{ cardId: "c1", names: ["Bo Jackson"] }] });
+    });
+  });
+
   it("is never sent for the same card and name by the open card and the open pass at once", async () => {
     const m = await hinted();
     const action = deferred<{ linked: never[]; wrote: boolean }>();

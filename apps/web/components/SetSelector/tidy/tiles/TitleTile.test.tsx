@@ -1548,6 +1548,29 @@ describe("TitleTile: a title in the box over 80 holds the walk's Save & next (NE
       expect(live).toBe(0);
     });
 
+    it("a self-opened editor the walk focused stays open and focused when the new title fits, and is still stepped past (NEO-862)", () => {
+      const view = mountInWalk(cardOf("c1", { listingTitle: LONG }), overItem);
+      act(() => focusWithoutOpening(titleField()));
+      expect(document.activeElement).toBe(titleField());
+      expect(screen.getByTestId("walk").getAttribute("data-inline-open")).toBe("no");
+      view.rerender(inWalk(cardOf("c1", { listingTitle: FITS_OTHER }), none));
+      expect(titleField().value).toBe(FITS_OTHER);
+      expect(document.activeElement).toBe(titleField());
+      expect(level()).toBe("plain");
+      expect(live).toBe(0);
+      // The walk's focus is not a touch: the settled card is not held open by the box.
+      expect(screen.getByTestId("walk").getAttribute("data-inline-open")).toBe("no");
+    });
+
+    it("a self-opened editor the walk focused and then left closes when the new title fits (NEO-862)", () => {
+      const view = mountInWalk(cardOf("c1", { listingTitle: LONG }), overItem);
+      act(() => focusWithoutOpening(titleField()));
+      act(() => titleField().blur());
+      view.rerender(inWalk(cardOf("c1", { listingTitle: FITS_OTHER }), none));
+      expect(screen.queryByLabelText("Card title for #USC118")).toBeNull();
+      expect(screen.getByText(FITS_OTHER)).toBeTruthy();
+    });
+
     it("words the operator typed are never replaced, and still hold when over 80", () => {
       const view = mountInWalk(cardOf("c1", { listingTitle: LONG }), overItem);
       fireEvent.change(titleField(), { target: { value: LONGER } });
@@ -2186,6 +2209,14 @@ describe("TitleTile: focus the walk places is not the operator's (NEO-862)", () 
     mountOpen();
     act(() => focusWithoutOpening(titleField()));
     fireEvent.pointerDown(titleField());
+    expect(inline()).toBe("open");
+  });
+
+  it("registers a click with no pointer down, after the walk's own focus (a screen reader or voice click)", () => {
+    mountOpen();
+    act(() => focusWithoutOpening(titleField()));
+    expect(inline()).toBe("none");
+    fireEvent.click(titleField());
     expect(inline()).toBe("open");
   });
 

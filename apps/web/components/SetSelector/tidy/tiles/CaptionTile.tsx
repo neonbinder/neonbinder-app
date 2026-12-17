@@ -223,6 +223,9 @@ function CaptionTileBody({ row, attention, context }: TidyTileProps) {
             if (!isQuietFocus(e.currentTarget)) setOpenedByOperator(true);
           }}
           onPointerDown={() => setOpenedByOperator(true)}
+          // A screen reader or voice click on the box the walk already focused sends a click with
+          // no pointer down and no new focus; it is the operator opening the box all the same.
+          onClick={() => setOpenedByOperator(true)}
           onKeyDown={(e) => {
             setOpenedByOperator(true);
             if (e.key === "Enter") {
