@@ -47,10 +47,11 @@ per platform (Mac and Windows launch separately); a brief may override.
   must match its inventory row's web behaviour: same actions, same states
   (empty, error, permission), same server functions called. A web-only PR
   is out of scope; say so and pass.
-- **After launch** (a launched platform): every PR that changes user-facing behaviour. Each
-  changed feature lands on web, Mac and Windows in this PR, or its row says
-  why not with Jason's approval quoted (ticket and words). "Will follow" with
-  no approved row is a blocker.
+- **After launch** (a launched platform): every PR that changes
+  user-facing behaviour. Each changed feature lands on web and on every
+  launched platform in this PR, or its row says why not with Jason's
+  approval quoted (ticket and words). "Will follow" with no approved row is
+  a blocker.
 
 ## What to check
 
@@ -58,9 +59,11 @@ per platform (Mac and Windows launch separately); a brief may override.
    changes or removes (a control, a state, a flow step, copy that changes
    meaning). For each, find where it lands on each client (file:line) or the
    row that exempts it.
-2. **Inventory row updated.** Every PR that changes a user-facing feature
-   updates its `docs/feature-parity.md` row in the same PR (pre-launch, the
-   Web column and description at least; after launch, all three columns).
+2. **Inventory row updated.** Every in-scope PR that changes a user-facing
+   feature updates its `docs/feature-parity.md` row in the same PR: the
+   description and the column of each client the PR changes (a native PR
+   updates its own Mac or Win column; after launch, every launched
+   platform's column).
 3. **Server-first** (NEO-884). Native clients compute no business rule:
    matching, titles, attention (pink/blue), team fill, numbering, checklist
    parsing, merge decisions, pricing rules come from Convex functions. Grep

@@ -118,7 +118,7 @@ Rules that hold here:
 - Pin native dependencies in CI: Windows restores with
   `RestorePackagesWithLockFile` in locked mode (`packages.lock.json`); Mac
   builds resolve from the committed SPM `Package.resolved` with no
-  re-resolution. Bumps go through the `deps-batch` audit.
+  re-resolution (`xcodebuild -onlyUsePackageVersionsFromResolvedFile`). Bumps go through the `deps-batch` audit.
 - Runner minutes on macOS and Windows cost more than Linux: path-filter the
   native jobs and keep UI tests to the changed area where the harness
   allows. Say what a change costs per run when you add a job.

@@ -80,8 +80,8 @@ sign-off recorded at the call site.
 Debug/test package; a Release or Store build must not contain or honour it,
 and the packaged app under UI test is never the release artifact. Test
 credentials come from the job environment, are never written to test
-output, and a token or secret is never passed through environment variables
-the app reads in a release path or a committed `.runsettings`.
+output, and a token or secret is never passed through the app's environment
+or a committed `.runsettings`.
 
 Backend: UI tests run against a dev Convex deployment the coordinator names
 (never production), with test users the brief provides; fixtures come
