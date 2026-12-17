@@ -28,6 +28,10 @@
 // from #RS-2 returns to the Base's #3 (the step past #RS-1 is a replace), and going on again lands
 // on #RS-2, still asking.
 //
+// Planted break (NEO-862): in `walk-memory.tsx`, both client calls to `linkSetPicks` (the card on
+// screen and the group's opening pass) made to do nothing reds at "the pick carried to #2, so the
+// walk goes from #1 to #3": #2 opens, still asking which NAME it is.
+//
 // FIXTURE (R7a, SET-REGISTRY.md prefix `stc`): in Player Management, three players `Sy<token> Cam`
 // (b. 1990, 1991 and 1992; a different birth year forks each) in `E2E Test Sport <worker>` and two
 // teams, `Stn<token>` (CLUB) and `Sto<token>` (OLDCLUB), made in A's career editor. Then ONE
