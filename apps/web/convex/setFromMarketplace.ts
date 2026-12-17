@@ -1,7 +1,7 @@
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { deriveOwnLevelFeatures, inheritableFeatures } from "./features/deriveCardFeatures";
-import { bornSetTeamAndLeague } from "./lib/setTeamFromName";
+import { bornSetTeamAndLeague, scopeOfBrand, teamFillForSetName } from "./lib/setTeamFromName";
 import { newRowSubtreeCounts } from "./cardCounts";
 import { initialSlots } from "./platformSlots";
 import {
@@ -359,6 +359,15 @@ export async function insertSetWithBaseFromSl(
     name: string;
     sl: { id: string; label: string };
     createdByUserId?: string;
+    /**
+     * NEO-859 — read the set's name for a team at birth, as main's
+     * `bornSetTeamAndLeague` did, so the set and its Base are born with it
+     * before any card moves in. Opt-in, for `setParallelConversion`'s
+     * promotion only: every other caller leaves the reading to the fill job
+     * it schedules (`readName`). A team or No Team the brand hands down wins
+     * and nothing is looked up.
+     */
+    readNameAtBirth?: boolean;
   },
   index?: SetNameIndex,
 ): Promise<InsertSetWithBaseResult> {
@@ -424,6 +433,14 @@ export async function insertSetWithBaseFromSl(
   // NEO-859 — through `bornSetTeamAndLeague`; the name is read for a team by
   // the fill job the caller schedules (`readName`), not here.
   const born = await bornSetTeamAndLeague(ctx, brand);
+  if (args.readNameAtBirth && born.readName) {
+    const { scope } = await scopeOfBrand(ctx, brand);
+    const { fill } = await teamFillForSetName(ctx, scope, value);
+    if (fill) {
+      born.teamDefault = { teamIds: [fill.team._id] };
+      if (fill.leagueId) born.leagueIds = [fill.leagueId];
+    }
+  }
   const setId = await ctx.db.insert("selectorOptions", {
     ...newRowSubtreeCounts("setName"),
     level: "setName",

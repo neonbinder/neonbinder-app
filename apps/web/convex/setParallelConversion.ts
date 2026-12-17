@@ -1112,6 +1112,9 @@ export const promoteParallelToSet = mutation({
         name: defaultName,
         sl: { id, label },
         createdByUserId: adminUserId,
+        // NEO-859 — born with the team its name names, as on main; the fill
+        // job is not scheduled here (its cascade would reach the moved cards).
+        readNameAtBirth: true,
       });
       if (!minted.ok) {
         switch (minted.reason) {

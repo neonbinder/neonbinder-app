@@ -41,6 +41,7 @@ import { teamDefaultOf } from "./lib/selectorTeams";
 import { teamCascadeInFlight, writeSetLevelTeamDefault } from "./lib/setLevelTeamWrite";
 import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
 import {
+  SET_NAME_FILL_MAX_OPS,
   leaguesAreDefault,
   scopeOfBrand,
   teamFillForSetName,
@@ -135,7 +136,14 @@ export const fillNewSetsTeamFromName = internalMutation({
     let spent = 0;
     let reached = 0;
     for (const setId of args.setIds) {
-      if (spent >= SET_NAME_FILL_JOB_BUDGET) break;
+      // Stop before a set that could pass the budget; one set always runs, so
+      // the rescheduled job makes progress.
+      if (
+        reached > 0 &&
+        spent + SET_NAME_FILL_MAX_OPS + FILL_WRITE_OPS + 20 > SET_NAME_FILL_JOB_BUDGET
+      ) {
+        break;
+      }
       reached += 1;
       spent += 1;
       const set: Doc<"selectorOptions"> | null = await ctx.db.get(setId);

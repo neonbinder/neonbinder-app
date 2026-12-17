@@ -30,6 +30,7 @@ import { SELECTOR_STORE_WRITE_BUDGET } from "./selectorOptions";
 import { TEAM_ERA_SCAN_LIMIT } from "./lib/teamRow";
 import { teamRowFields } from "./lib/teamRow";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
+import { insertTestCard } from "../lib/testing/card-row";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -1121,6 +1122,119 @@ describe("every creation site", () => {
     await finishJobs(t);
     expect((await setNamed(t, w.brand, "2026 Choice Stockton Ports"))?.teamIds).toEqual([w.stockton]);
     expect((await setNamed(t, other, "2026 Bowman Reading Fightin Phils"))?.teamIds).toEqual([w.reading]);
+  });
+});
+
+describe("a set minted by promoting a parallel (setParallelConversion)", () => {
+  /** A BSC set with a Parallel type holding one SportLots-linked parallel and two cards. */
+  async function seedPromotable(t: T, w: World) {
+    return t.run(async (ctx) => {
+      const row = (level: "setName" | "variantType" | "insert", value: string, parentId: SO, extra = {}) =>
+        ctx.db.insert("selectorOptions", {
+          level,
+          value,
+          parentId,
+          platformData: {},
+          children: [],
+          lastUpdated: NOW,
+          ...extra,
+        });
+      const parent = await row("setName", "2026 Choice", w.brand, {
+        platformData: { bsc: { b0: "choice" } },
+        platformFacets: { bsc: { b0: "setName" } },
+        platformSlotSeq: { bsc: 1 },
+      });
+      const parallelType = await row("variantType", "Parallel", parent, {
+        platformData: { bsc: { b0: "parallel" } },
+        platformFacets: { bsc: { b0: "variant" } },
+        platformSlotSeq: { bsc: 1 },
+      });
+      await ctx.db.patch(parent, { children: [parallelType] });
+      const parallel = await row("insert", "Stockton Ports", parallelType, {
+        platformData: { sportlots: { s0: "SL-PORTS" } },
+        platformLabels: { sportlots: { s0: "Stockton Ports" } },
+        platformSlotSeq: { sportlots: 1 },
+      });
+      await ctx.db.patch(parallelType, { children: [parallel] });
+      const cards: Id<"cardChecklist">[] = [];
+      for (const n of ["1", "2"]) {
+        cards.push(
+          await insertTestCard(ctx, {
+            selectorOptionId: parallel,
+            cardNumber: n,
+            cardName: `Player ${n}`,
+            platformData: { sportlots: { ref: `#${n}`, src: "s0" } },
+            sortOrder: Number(n),
+            lastUpdated: NOW,
+          }),
+        );
+      }
+      return { parallel, cards };
+    });
+  }
+  const promote = (t: T, parallelId: SO) =>
+    t.withIdentity(ADMIN).mutation(api.setParallelConversion.promoteParallelToSet, {
+      parallelId,
+      slSlotKey: "s0",
+    });
+  const cardsOf = (t: T, rowId: SO) =>
+    t.run((ctx) =>
+      ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", rowId))
+        .collect(),
+    );
+
+  test("the set and its Base are born with the team its name names and that team's league; the moved cards are untouched", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const { parallel, cards } = await seedPromotable(t, w);
+    const before = await t.run(async (ctx) => Promise.all(cards.map((id) => ctx.db.get(id))));
+
+    const result = await promote(t, parallel);
+    expect(result.setValue).toBe("Choice Stockton Ports");
+    const set = (await get(t, result.setId))!;
+    const base = (await get(t, result.baseId))!;
+    expect(set.teamIds).toEqual([w.stockton]);
+    expect(set.leagueIds).toEqual([w.california]);
+    expect(base.teamIds).toEqual([w.stockton]);
+
+    // The cards moved onto the Base and nothing else about them changed.
+    const moved = await cardsOf(t, result.baseId);
+    expect(moved.map((c) => c._id).sort()).toEqual([...cards].sort());
+    for (const card of moved) {
+      const was = before.find((b) => b!._id === card._id)!;
+      // The move itself re-points the card, renumbers its sort order and remaps its link.
+      const { selectorOptionId, platformData, lastUpdated, sortOrder } = was;
+      expect({ ...card, selectorOptionId, platformData, lastUpdated, sortOrder }).toEqual(was);
+    }
+    // No fill job, no team cascade: nothing reaches the moved cards.
+    expect(await scheduledOf(t, FILL_JOB)).toHaveLength(0);
+    expect(await scheduledOf(t, "selectorOptions:cascadeSelectorOptionTeams")).toHaveLength(0);
+  });
+
+  test("a name that names no team is born plain, with the default league", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const { parallel } = await seedPromotable(t, w);
+    await t.run((ctx) => ctx.db.patch(parallel, { platformLabels: { sportlots: { s0: "Series 1" } } }));
+    const result = await promote(t, parallel);
+    expect(result.setValue).toBe("Choice Series 1");
+    const set = (await get(t, result.setId))!;
+    expect(set.teamIds).toBeUndefined();
+    expect(set.leagueIds).toEqual([w.mlb]);
+  });
+
+  test("a team the brand hands down wins and the name is not read", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run((ctx) => ctx.db.patch(w.brand, { teamIds: [w.reading] }));
+    const { parallel } = await seedPromotable(t, w);
+    const result = await promote(t, parallel);
+    const set = (await get(t, result.setId))!;
+    expect(set.teamIds).toEqual([w.reading]);
+    expect(set.leagueIds).toEqual([w.mlb]);
+    expect((await get(t, result.baseId))!.teamIds).toEqual([w.reading]);
   });
 });
 
