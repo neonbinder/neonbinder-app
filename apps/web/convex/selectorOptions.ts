@@ -316,6 +316,7 @@ import {
   MAX_CAREER_NEW_PLAYERS,
   MAX_CREATION_REF_LENGTH,
   MAX_CAREER_STINT_APPENDS,
+  MAX_CARD_TEAM_NAMES_PER_PLAYER,
   MAX_PLAYER_TEAM_YEARS,
   narrowSameNamePlayersByCardYear,
   normalizePlayerName,
@@ -1426,17 +1427,17 @@ function cardTeamNames(card: {
  *
  * A name can appear on many cards in one set (a base card, a subset, a league
  * leaders card), and a traded player's cards can legitimately name different
- * teams. Every one of them is kept: the tie-break asks "does exactly ONE
- * candidate have a stint on ANY of these teams in this year", so a wider set of
- * teams makes the tie-break LESS likely to fire, never more likely to fire
- * wrongly.
+ * teams. Every one of them is kept: rules 4 and 6b ask "does exactly ONE
+ * candidate have a stint on ANY of these teams", so a wider set of teams makes
+ * them LESS likely to fire. Rule 5a (NEO-861) asks the opposite, for EVERY
+ * team, so a wider pool must be complete: it stands down on a full pool.
  *
  * Bounded, because this is a per-name accumulator over an operator-sized card
- * batch and an unbounded one would grow with the set. The bound is far above
+ * batch and an unbounded one would grow with the set
+ * (`MAX_CARD_TEAM_NAMES_PER_PLAYER`, in `players.ts`). The bound is far above
  * what a real player's cards produce; hitting it simply stops adding, and the
  * tie-break works with what it has.
  */
-const MAX_CARD_TEAM_NAMES_PER_PLAYER = 8;
 
 function addCardTeamNames(
   target: Map<string, string[]>,
@@ -2611,7 +2612,10 @@ export async function computeGateFacts(
        * No same-name player was active in the set's year on a team the card
        * names and none is the lone Hall of Famer, but exactly one of them has
        * a stint (any year) on a team the card names, and every rival has a
-       * career on file that does not. The card's printed team is the data
+       * career on file that does not. NEO-861 — also the case where one
+       * namesake WAS active in the set's year but never played for the
+       * card's team, and exactly one other namesake did (rule 5a). The
+       * card's printed team is the data
        * claim; this only picks which namesake it names. Weaker than a year,
        * so never silent: a decided row the operator sees and can Change. When
        * set history named the same player (`agrees`) the name is silent.
@@ -24003,7 +24007,9 @@ export const commitCardChecklistPrelude = internalMutation({
             );
           }
           // NEO-490 — rule 6b (the one namesake with a career stint on a team
-          // the card names) reaches the commit the same way: only for a name
+          // the card names; NEO-861 — and rule 5a, the same namesake chosen
+          // over a lone active one who never played there) reaches the commit
+          // the same way: only for a name
           // with no review row, the gate having made it a visible decided row
           // otherwise. Same trace, by id, never a name.
           if (narrowed.viaCareerTeam) {
