@@ -18,9 +18,10 @@ vi.mock("convex/react", () => ({
 }));
 
 const counts = new Map([["p1", 12]]);
-const useRowCardCounts = vi.fn((..._args: unknown[]) => counts);
+let settled = true;
+const useRowCardCountState = vi.fn((..._args: unknown[]) => ({ counts, settled }));
 vi.mock("@/components/SetUp/useRowCardCounts", () => ({
-  useRowCardCounts: (...args: unknown[]) => useRowCardCounts(...args),
+  useRowCardCountState: (...args: unknown[]) => useRowCardCountState(...args),
 }));
 
 const modalProps = vi.fn();
@@ -41,7 +42,7 @@ describe("GroupStep — card counts", () => {
     const facts = { insertType: { _id: "vt1" } } as unknown as SetUpFacts;
     render(<GroupStep setId={SET_ID} facts={facts} go={go} />);
 
-    expect(useRowCardCounts).toHaveBeenCalledWith(
+    expect(useRowCardCountState).toHaveBeenCalledWith(
       SET_ID,
       [
         { _id: "i1", platformData: {} },
@@ -50,5 +51,27 @@ describe("GroupStep — card counts", () => {
       true,
     );
     expect(modalProps).toHaveBeenCalledWith(expect.objectContaining({ cardCounts: counts }));
+  });
+
+  /** NEO-854 — the wizard checks the same counts, strictly, and waits for them to settle. */
+  test("hands the dialog the same counts to check, strictly, settled once they are read", () => {
+    modalProps.mockClear();
+    const facts = { insertType: { _id: "vt1" } } as unknown as SetUpFacts;
+    settled = true;
+    render(<GroupStep setId={SET_ID} facts={facts} go={go} />);
+    expect(modalProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ countCheck: { mode: "strict", counts, settled: true } }),
+    );
+  });
+
+  test("counts still being read are not settled", () => {
+    modalProps.mockClear();
+    const facts = { insertType: { _id: "vt1" } } as unknown as SetUpFacts;
+    settled = false;
+    render(<GroupStep setId={SET_ID} facts={facts} go={go} />);
+    expect(modalProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ countCheck: { mode: "strict", counts, settled: false } }),
+    );
+    settled = true;
   });
 });

@@ -2073,7 +2073,7 @@ describe("NEO-308: applyParallelGroupings (the Group Parallels save) is admin-ga
       promotions: [{ insertId, targetInsertId: targetId }],
       demotions: [],
     });
-    expect(result).toEqual({ success: true, promoted: 1, demoted: 0, reparented: 0 });
+    expect(result).toEqual({ success: true, promoted: 1, demoted: 0, reparented: 0, skipped: [] });
   });
 });
 
