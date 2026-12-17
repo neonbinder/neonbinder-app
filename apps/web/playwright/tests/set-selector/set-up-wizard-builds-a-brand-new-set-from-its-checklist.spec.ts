@@ -406,6 +406,8 @@ test(
     if (env.SL_PAUSED) {
       // ══ NEO-872: DONE RETURNS TO SETS TO BUILD, WITH THE SAME SPORT FILTER ══ (the page's look,
       // filtered to one sport, is admin-sets-to-build.spec.ts's axe check)
+      // Paused-only: with SportLots live this run ends with cards left to link, so Done never
+      // shows. When SportLots returns, move this proof to a spec whose run finishes fully linked.
       await next("Done").click();
       await expect(page).toHaveURL(new RegExp(`/admin/sets-to-build\\?sport=${escapeRe(sportId)}$`));
       const setsToBuild = page.getByRole("region", { name: /^Sets to Build\b/ });
