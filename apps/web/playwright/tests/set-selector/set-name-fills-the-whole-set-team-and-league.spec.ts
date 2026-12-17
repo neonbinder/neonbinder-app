@@ -1,6 +1,10 @@
-// NEO-859 (R1): a set whose name is one team's name gets that team as its whole-set team and the
-// team's league as its league, read from the name once: when the set is created, and, for a set
-// already on file with no cards and no team, when Set Up is first opened on it.
+// NEO-859 (R1): a set whose name holds exactly one team's name, alone or with other words around it,
+// gets that team as its whole-set team and the team's league as its league, read from the name once:
+// when the set is created, and, for a set already on file with no cards and no team, when Set Up is
+// first opened on it. Jason, 2026-12-17: the team may appear anywhere in the set's name; two teams,
+// or none, fill nothing (two-team and the brand's own leading words are unit-covered in
+// `convex/setTeamFromName.test.ts`). The creation fill is a scheduled job that lands a moment after
+// the set is made, so every "has the team" below is a web-first expect on the open panel (R5, 7 s).
 //
 // The flow, all in the worker's custom sport (2026 › Topps, no marketplace id anywhere, so nothing
 // is fetched or looked up):
@@ -8,9 +12,10 @@
 //    league, and its row offers "Set up this set".
 // 2. `WNA<token>` is made as a team (no location) from the set `wnm<token>`'s Team row, its league
 //    `WNL<token>L` from the New Team dialog's own league form.
-// 3. A set named exactly `WNA<token>` is born with that team and that league, and its Base with the
-//    same team (its league reads as the set's). Browser Back returns to the set's row.
-// 4. A set named `WNA<token> Promos` (the team is only part of the name) is born with neither.
+// 3. A set named exactly `WNA<token>` gets that team and that league, and its Base the same team
+//    (its league reads as the set's). Browser Back returns to the set's row.
+// 4. A set named `Deck WNA<token> Promos` (the team among other words, before and after it) gets
+//    the same team and league.
 // 5. `WNB<token>` is made as a team in the same league (Team Management, so no set's Team row writes
 //    it anywhere). The set of that name still has neither: a new team changes no set by itself.
 // 6. Opening the wizard from that set's door begins its first run, and the set and its Base now have
@@ -35,7 +40,7 @@ import {
 } from "../../support/set-builder";
 
 test(
-  "A set named exactly as one team gets that team and its league, when it is created and when Set Up is first opened on a set already on file; a name with more in it gets neither (NEO-859)",
+  "A set whose name holds exactly one team, alone or among other words, gets that team and its league, when it is created and when Set Up is first opened on a set already on file (NEO-859)",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -43,7 +48,8 @@ test(
     const TEAM_B = `WNB${T}`;
     // The trailing letter keeps the typed text from sitting inside another attempt's league name.
     const LEAGUE = `WNL${T}L`;
-    const PARTLY = `${TEAM_A} Promos`;
+    // The team among other words, with a word before and after it (Jason, 2026-12-17: "anywhere").
+    const AMID = `Deck ${TEAM_A} Promos`;
     const brand = { sport: customSport(env), year: "2026", manufacturer: "Topps" };
 
     const panel = page.getByRole("region", { name: "Set attributes panel" });
@@ -114,7 +120,7 @@ test(
     await fromSet.getByRole("button", { name: `Create team ${TEAM_A}`, exact: true }).click();
     await expect(teamChip(TEAM_A)).toBeVisible();
 
-    // ══ 3. A SET CREATED WITH THE TEAM'S NAME: born with the team and its league ══
+    // ══ 3. A SET CREATED WITH THE TEAM'S NAME: the team and its league land on it ══
     await openSet(TEAM_A);
     await expectTeamAndLeague(TEAM_A);
     await expectAccessible(page, { label: "Set attributes panel, team and league filled from the set's name" });
@@ -126,9 +132,9 @@ test(
     await expectTeamAndLeague(TEAM_A);
     await expectBaseHasTeamAndLeague(TEAM_A);
 
-    // ══ 4. THE TEAM IS ONLY PART OF THE NAME: neither ══
-    await openSet(PARTLY);
-    await expectNoTeamNoLeague();
+    // ══ 4. THE TEAM AMONG OTHER WORDS IN THE NAME: the same team and league ══
+    await openSet(AMID);
+    await expectTeamAndLeague(TEAM_A);
 
     // ══ 5. THE SECOND TEAM, MADE AFTER ITS SET: the set is unchanged ══
     await page.goto("/admin/teams");
