@@ -1262,7 +1262,17 @@ describe("a set pick on the open card (NEO-862, useLinkOnOpen)", () => {
   const linkSetPicks = () => actions["tidyCards.linkSetPicks"];
   const onLinked = vi.fn();
   // The hook waits a macrotask before the action (the rows must show the first call's writes).
-  const settle = () => act(async () => new Promise<void>((r) => setTimeout(r, 5)));
+  // Virtual time, not a wall-clock wait: a real 5 ms timer races the hook's own macrotask hops
+  // (a loaded runner fires it first, before the rejection/release has happened). Advancing fake
+  // timers runs every hop the hook schedules, with the microtasks between them, deterministically
+  // (`shouldAdvanceTime` keeps a bare `await runOpenPass(...)` moving, as it did on real timers).
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(200)));
   const NOTE_A = { printed: "Kim H", player: "Hye-Seong Kim" };
   const hinted = async (names: string[] = ["Bo Jackson"]) => {
     const m = new WalkMemory();
@@ -1704,7 +1714,17 @@ describe("a set pick: the claim and the hold (NEO-862)", () => {
   const linkOnOpen = () => mutations["tidyCards.linkOnOpen"];
   const linkSetPicks = () => actions["tidyCards.linkSetPicks"];
   const onLinked = vi.fn();
-  const settle = () => act(async () => new Promise<void>((r) => setTimeout(r, 5)));
+  // Virtual time, not a wall-clock wait: a real 5 ms timer races the hook's own macrotask hops
+  // (a loaded runner fires it first, before the rejection/release has happened). Advancing fake
+  // timers runs every hop the hook schedules, with the microtasks between them, deterministically
+  // (`shouldAdvanceTime` keeps a bare `await runOpenPass(...)` moving, as it did on real timers).
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(200)));
   const hinted = async (names: string[] = ["Bo Jackson"]) => {
     const m = new WalkMemory();
     m.setLeaf("leaf-1" as never);
@@ -2044,7 +2064,8 @@ describe("a set pick: the claim and the hold (NEO-862)", () => {
       const view = renderHook(() => useLinkOnOpen(m, live, onLinked));
       m.subscribe(() => view.rerender());
       // Not inside `act`: a render the store causes must commit (and run its effects) before the tick ends.
-      await new Promise<void>((r) => setTimeout(r, 20));
+      // Virtual time (the block's fake timers), so the hook's own setTimeout(0) hop always runs first.
+      await vi.advanceTimersByTimeAsync(200);
       expect(linkOnOpen()).toHaveBeenCalledTimes(1);
       expect(linkSetPicks()?.mock.calls ?? []).toEqual([]);
     });
