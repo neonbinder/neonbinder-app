@@ -479,9 +479,7 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   "shorten" | "leave"`, default `"shorten"`, where a pink sticker caption
   (over 20, NEO-831, fixed by hand) drops whole words from the front until it
   fits and saves it, `answerPinkCaptionTile`, counted in
-  `WalkTally.captionsShortened`; a caller that knows a card's caption is pink
-  passes `captionsAtLeast: n`, so a walk that stopped finding the tile fails
-  instead of skipping the card in silence),
+  `WalkTally.captionsShortened`),
   `tidyForTheParallelBuild` (the same walk with `"prefilledElseNoTeamOnCard"`
   and `"cut"`, asserting no card was skipped: any pink card on the source
   holds a parallel build, NEO-661, so walk a source with it before a build is

@@ -20,13 +20,12 @@
 //     and the header pill counts it. Blue reads live data (NEO-656 J5, B22):
 //     the new player has no career yet, so the badge also says "team is missing
 //     from the player's career", the commit-free live career check.
-//   * NEO-831: the card's sticker caption is pink too. It keeps two pieces at
-//     least, and the level's own name with "/25" ("Pre-Production Proof Lazer
-//     Red /25", 34) is over 20, and so is the number and name ("PP-LR7" and a
-//     14-character surname, 21), so the badge "needs attention" and the pill
-//     says ", 1 to fix". Jason: pink stays pink and is fixed by hand, so the
-//     walk shortens the caption on its pink Caption tile first; after that
-//     nothing on the card is pink.
+//   * Nothing on the card is pink, so the pill reads "1 needs you" with no
+//     ", N to fix". The sticker caption is no reason either: the level and the
+//     surname don't fit it, so it falls back to the number and is never pink
+//     (NEO-863). What a numbered card's fallback says is
+//     `tidy-up-print-run-tile-flags-a-card-off-its-rows-print-run-and-uses-the-rows`'s;
+//     the number alone is `every-card-player-before-fetch-leaves-named-cards-blank`'s.
 //   * The pill opens the walk on that card. Its Listing title tile is "To
 //     check" (blue, not pink): the title is shown as text with its meter and the
 //     same "Left out to fit" pills, it does not open for editing, and Save &
@@ -87,7 +86,6 @@ import {
   expectTidyEndScreen,
   finishTidyWalk,
   mustFixLine,
-  answerPinkCaptionTile,
   pinkTile,
   saveAndNext,
   tidyFooterButton,
@@ -205,22 +203,15 @@ test(
     // A generated title still past the Tidy Up line keeps the flag: the
     // drawer's Regenerate is not the operator's answer. The minted player has no
     // stint with the team, so the live career check (B22) is the badge's first
-    // reason. NEO-831: the over-20 caption is pink, so until the walk shortens
-    // it the badge "needs attention" and the pill counts one to fix.
+    // reason. Both are blue: the badge "is worth a check" and the pill has no
+    // ", N to fix" (its whole name is the count).
     const badgeOf = (reasons: string) =>
       page.getByRole("img", { name: new RegExp(`^Card ${NUMBER}(, .*)? is worth a check: ${reasons}$`) });
     const badge = badgeOf("team is missing from the player's career; listing title was cut short");
     const titleBadge = badgeOf("listing title was cut short");
-    const pinkBadge = page.getByRole("img", {
-      name: new RegExp(
-        `^Card ${NUMBER}(, .*)? needs attention: team is missing from the player's career; listing title was cut short; caption is over the 20-character limit$`,
-      ),
-    });
-    await expect(pinkBadge).toBeVisible();
-    await expect(page.getByRole("button", { name: "1 needs you, 1 to fix", exact: true })).toBeVisible();
-    // Once the caption fits, blue only: the pill has no ", N to fix" (its whole name is the count).
+    await expect(badge).toBeVisible();
     const pill = page.getByRole("button", { name: "1 needs you", exact: true });
-    await page.getByRole("button", { name: "1 needs you, 1 to fix", exact: true }).click();
+    await pill.click();
     const walkName = tidyUpName({ year: "2026", set, variant: LEVEL });
     await expectTidyWalkOpen(page, { title: walkName });
     const walk = tidyWalk(page);
@@ -242,17 +233,18 @@ test(
     await expect(careerTile).toHaveAccessibleDescription(/To check/);
     await expect(careerTile.getByRole("group", { name: `Career ${player}`, exact: true })).toBeVisible();
     await expect(careerTile.getByText("Save & next adds it to the career.", { exact: true })).toBeVisible();
-    // NEO-831: the pink Caption tile, shortened by hand ("Stay pink, fix by hand").
-    await expect(pinkTile(page, "Caption")).toBeVisible();
-    expect(await answerPinkCaptionTile(page), "the walk shortened the over-20 caption").toBeDefined();
-    // Nothing on the card is pink now: Save & next is usable and no "to fix" line shows.
+    // The sticker caption: neither the surname nor the level fits 20, so it falls back to the number,
+    // never pink (NEO-863). Only its number is read: the print run was typed after the card was born.
+    const captionTile = tidyTile(page, "Caption");
+    await expect(captionTile.getByText(new RegExp(`^#${NUMBER}( /${PRINT_RUN})?$`))).toBeVisible();
+    await expect(pinkTile(page, "Caption")).toHaveCount(0);
+    // Nothing on the card is pink: Save & next is usable and no "to fix" line shows.
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
     await expect(mustFixLine(page)).toHaveCount(0);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, a cut title on a blue Listing title tile" });
 
-    // The walk's place is in the address: Back closes it with nothing more
-    // written (the pill still counts the card, blue only now that the caption
-    // fits), Forward opens it on the same card.
+    // The walk's place is in the address: Back closes it with nothing written
+    // (the pill still counts the card), Forward opens it on the same card.
     await page.goBack();
     await expect(walk).toBeHidden();
     await expect(page).not.toHaveURL(/[?&]tidy=/);
@@ -275,7 +267,6 @@ test(
     await expect(editCardButton(page, NUMBER)).toBeVisible();
     await expect(titleBadge).toBeVisible();
     await expect(badge).toHaveCount(0);
-    await expect(pinkBadge).toHaveCount(0);
     await expect(pill).toBeVisible();
     await editCardButton(page, NUMBER).click();
     await expect(cardTitle).toHaveValue(listedTitle);

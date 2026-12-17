@@ -3,9 +3,9 @@
 //
 // The seller has a public name (the sticker link needs it). A box holds five cards of a hand-made
 // set: #1 x2 at $3 (with the dealer's own caption, "Sticker caption" on the card panel), #2 at the
-// set's 25¢ common price (no card is boxed without one, NEO-844), #3 at $0.50 (under the default $0.90 minimum), #4 at $2 whose catalog caption is over 20
-// characters, and #5 at $1. On the checklist's "In stock" chip, "Print price stickers" says
-// 3 stickers to print and lists, under "Left out", "Under your $0.90 minimum: #2, #3" and "Caption too long. Shorten it on the card: #4". The print is one page per copy held
+// set's 25¢ common price (no card is boxed without one, NEO-844), #3 at $0.50 (under the default $0.90 minimum),
+// #4-WAVELENGTH-MATERIAL ("#4-W…" below) at $2 whose catalog caption is over 20 characters, and #5 at $1. On the checklist's "In stock" chip, "Print price stickers" says
+// 3 stickers to print and lists, under "Left out", "Under your $0.90 minimum: #2, #3" and "Caption too long. Shorten it on the card: #4-W…". The print is one page per copy held
 // (#1 twice, #5 once): two copy groups, two stickers, #1's two pages the same link. Each page's
 // caption is what prints: #1's is the dealer's override, #5's the card's own. The minimum holds
 // back only a batch: #3 prints from its own panel. A buyer scanning #1's decoded link gets #1 at
@@ -16,7 +16,7 @@
 // print then proves the override still stands). The batch's minimum is the seller's own, in
 // Settings -> Price stickers ("Minimum price to print a QR", default 0.90): a negative or a
 // non-amount is refused on Enter, Escape puts the saved one back, Enter saves 3 ("Saved."), a
-// reload keeps it, and the batch then holds #2 to #5 to it: "Under your $3.00 minimum: #2, #3, #4, #5".
+// reload keeps it, and the batch then holds #2 to #5 to it: "Under your $3.00 minimum: #2, #3, #4-W…, #5".
 // "Save minimum" (shown while the draft differs) puts 0.90 back.
 //
 // Scanning is simulated by URL (support/price-stickers.ts): the print is captured
@@ -25,10 +25,11 @@
 // `afterprint`, so the print dialog stays on "Printing..." after a capture: the page is reloaded
 // before the next print.
 //
-// Why a hand-made set: a catalog caption over 20 characters is only made by the caption
-// generator from a long name, and no seeded card has one. #4's card name is one long token, so
-// even the number and name is over 20 (the pink note on its panel
-// says so before the print is asked).
+// Why a hand-made set: the caption generator leaves a caption over 20 characters only when the
+// card's number is itself over 20 (every fallback says the number, the last one nothing else,
+// NEO-863), and no seeded card has one. #4-W…'s number is 21 characters and its card name one long
+// token, so neither the dropped caption nor any fallback fits (the pink note on its panel says so
+// before the print is asked).
 //
 // R7/R7a: writes a hand-made, per-attempt set (`stkb<ATTEMPT_TOKEN>`, SET-REGISTRY.md) under the
 // REAL Baseball > 2024 > Topps with `Insert` > `Base` and five hand-added cards, no marketplace
@@ -78,9 +79,12 @@ test(
       ace: { n: "1", name: "Ace", copies: 2, price: "3.00" },
       bolt: { n: "2", name: "Bolt", copies: 1 },
       cove: { n: "3", name: "Cove", copies: 1, price: "0.50" },
-      long: { n: "4", name: `Captionoverlong${env.ATTEMPT_TOKEN}`, copies: 1, price: "2.00" },
+      // A 21-character number: no fallback caption can say it, so the caption stays over 20 (NEO-863).
+      long: { n: "4-WAVELENGTH-MATERIAL", name: `Captionoverlong${env.ATTEMPT_TOKEN}`, copies: 1, price: "2.00" },
       dart: { n: "5", name: "Dart", copies: 1, price: "1.00" },
     } as const;
+
+    expect(cards.long.n, "the number alone is over 20 even without the #").toHaveLength(21);
 
     // --- The seller's public name: the sticker link carries it ------------------------------
     await stubPrintDialog(page);
@@ -184,14 +188,14 @@ test(
       await expect(drawer.getByRole("button", { name: "Use the card's caption" })).toBeVisible();
       await closePanel(drawer);
     }
-    // #4: $2, and a catalog caption over 20 (the pink note says it can't print).
+    // #4-W…: $2, and a catalog caption over 20 (the pink note says it can't print).
     {
       const drawer = await openPanel(cards.long.n);
       await priceLine(drawer, cards.long.n, cards.long.price);
       const box = captionBox(drawer);
       await expect(box).toHaveValue(new RegExp(escapeRe(cards.long.name)));
       const caption = await box.inputValue();
-      expect(caption.length, `#4's catalog caption is over 20 (read: ${caption})`).toBeGreaterThan(20);
+      expect(caption.length, `#${cards.long.n}'s catalog caption is over 20 (read: ${caption})`).toBeGreaterThan(20);
       // The pink note is the field's own description (a live sr-only copy says it too, so not by text).
       await expect(box).toHaveAccessibleDescription("Over 20 characters, so it can't print.");
       await expect(box).toHaveAttribute("aria-invalid", "true");
@@ -234,7 +238,7 @@ test(
     await expect(inStock).toBeChecked();
     await checklist.getByRole("button", { name: "Print price stickers", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Print price stickers", exact: true });
-    // #1's two copies and #5's one; #2, #3 and #4 are left out, each in its line.
+    // #1's two copies and #5's one; #2, #3 and #4-W… are left out, each in its line.
     await expect(dialog.getByRole("status")).toHaveText("3 stickers to print");
     await expect(dialog.getByRole("checkbox", { name: "Print the price" })).toBeChecked();
     const leftOut = dialog.getByRole("region", { name: "Left out" });
@@ -312,7 +316,7 @@ test(
     await expect(minimum).toHaveValue("3.00", { timeout: LAUNCH_GATE });
 
     // Back on the checklist (Back steps through the URL), the batch now leaves #5 ($1) out too, and
-    // #4 ($2) goes under the minimum's line (one reason per card; the minimum is asked first).
+    // #4-W… ($2) goes under the minimum's line (one reason per card; the minimum is asked first).
     // The "Show" chip is the page's own state: picked again.
     await page.goBack();
     await expect(checklist.getByRole("heading", { level: 3 })).toBeVisible({ timeout: LAUNCH_GATE });
