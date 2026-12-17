@@ -35,7 +35,10 @@
 // marketplace id anywhere. A linked card must have nothing else to tidy, pink or blue, or the walk
 // rightly stays on it: the token is in the FIRST name, so the sticker caption ("Star #RS-1 Cam") stays
 // within the 15 characters that print full size, and the names are short enough for the title to
-// keep its team in 80. Nothing is deleted: the set, its cards, its run, the players and the teams
+// keep its team in 80. Until #RS-1 links, its caption prints the whole name ("Star Sy<token> Cam",
+// 22) and is pink, with its box open and focused by the walk itself. That is on purpose: only the
+// operator's own hand may keep a card on screen, so once the pick links #RS-1 (caption 14) the walk
+// must still step past it. Do not shorten NAME to avoid it. Nothing is deleted: the set, its cards, its run, the players and the teams
 // are this attempt's alone, read by no other spec. Re-runnable without a re-seed.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { escapeRe } from "../../support/cards";

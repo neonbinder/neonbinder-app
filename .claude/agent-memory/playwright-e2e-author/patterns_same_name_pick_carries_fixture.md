@@ -16,3 +16,9 @@ metadata:
   name.** A spec about another same-name rule needs both namesakes linked in the set (one card on a
   team only B played for), else its remaining cards link as the walk opens.
 - Do not use `saveAndNext` when WHICH card comes next is the claim: it accepts any other card.
+- **Captions change when the name links.** Before the link an insert caption prints the whole printed
+  name (can be pink over 20); after it, "#<number> <last name>". The pink caption's box opens itself
+  and the walk focuses it, and that focus counted as the operator's, so the linked card was never
+  stepped past. Signature: the card on screen is linked, nothing pink, Save & next green, wrong card
+  for 7 s. The trace's `screencast/*.jpeg` frames showed it; the end screenshot cannot. Prove it by a
+  temporary copy of the spec with a name whose unlinked caption fits 20.
