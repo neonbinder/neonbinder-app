@@ -8,16 +8,18 @@
 // "Set up" whenever the wizard accepts the set (exactly one Base, and either no cards or a side some
 // part could still be linked on), "Sync" otherwise. Each row reads its door on its own, once.
 // - Set up: with no Base cards the row reads "Set up <label>" and opens the Set Up wizard on the set
-//   (`/admin/set-builder/set-up?set=<id>`, its first step); Back returns to the tab with the row.
+//   (`/admin/set-builder/set-up?set=<id>&from=sets-to-build`, its first step; NEO-872: `from` is how
+//   the wizard's Done knows to return here); Back returns to the tab with the row.
 // - Still Set up with a card: a card added by hand to the Base (no BSC link) leaves the set linkable
 //   on BSC, so the wizard still takes it and the row stays "Set up". The run the first visit started
 //   (before the card) builds, it does not link (`setUp.eligibility`: `linking` follows the run's own
 //   stamp), so the wizard opens on its Checklist upload, not on "Uses this set's cards".
 // - The Sport filter (NEO-791): "Tennis" picked in the "Sport" select puts `?sport=<id>` in the URL
 //   and lists Tennis's sets alone (every row's sport line reads Tennis; the polite status line reads
-//   "Showing N sets in Tennis" and the list N rows); a reload keeps it; Back from a row's wizard
-//   returns to the filtered URL; "All sports" drops the param. Filtered, the list holds only this
-//   spec's sport, so the reads below are never crowded.
+//   "Showing N sets in Tennis" and the list N rows); a reload keeps it; a row's Set up link carries
+//   the filter (`&from=sets-to-build&sport=<id>`, NEO-872) and the wizard opens with both in its URL;
+//   Back from a row's wizard returns to the filtered URL; "All sports" drops the param. Filtered,
+//   the list holds only this spec's sport, so the reads below are never crowded.
 // - Sync: a set of the year with no Variant Types at all (Topps Graphite: the year-wide sync made it,
 //   nothing synced its Variant Types) is one the wizard still refuses (NEO-791 accepts a set with no
 //   Base, but not one with no type), so its row reads "Sync <label>", which opens
@@ -215,7 +217,8 @@ test(
     await expect(syncDoor).toHaveCount(0);
     // The row says the set and its sport; its one door goes to the wizard on that set.
     await expect(ownRow.getByRole("link")).toHaveCount(1);
-    await expect(setUpDoor).toHaveAttribute("href", /^\/admin\/set-builder\/set-up\?set=[^&]+$/);
+    // NEO-872: the link says where it came from (no Sport filter yet, so no `sport`).
+    await expect(setUpDoor).toHaveAttribute("href", /^\/admin\/set-builder\/set-up\?set=[^&]+&from=sets-to-build$/);
     if (isMobile) {
       // The door sits inside the phone's width: nothing runs off the right edge.
       await setUpDoor.scrollIntoViewIfNeeded();
@@ -231,7 +234,7 @@ test(
 
     // ══ Set up: the wizard on the set, Back to the tab ══
     await setUpDoor.click();
-    await expect(page).toHaveURL(/\/admin\/set-builder\/set-up\?set=[^&]+(&step=checklist)?$/);
+    await expect(page).toHaveURL(/\/admin\/set-builder\/set-up\?set=[^&]+&from=sets-to-build(&step=checklist)?$/);
     // The wizard's set, read off its URL (the hand-card visit compares to it).
     const setId = new URL(page.url()).searchParams.get("set");
     expect(setId, "the wizard's URL names the set").toBeTruthy();
@@ -348,9 +351,17 @@ test(
     await expect(page).toHaveURL(ON_THE_FILTERED_TAB);
     expect(await expectTennisOnly(), "the reload lists the same Tennis sets").toBe(tennisCount);
 
+    // NEO-872: the filtered row's link carries the filter as well as where it came from, so the
+    // wizard's Done can return to this same filtered list; the wizard opens with both in its URL.
+    await expect(filteredSetUp).toHaveAttribute(
+      "href",
+      `/admin/set-builder/set-up?set=${setId}&from=sets-to-build&sport=${sportId}`,
+    );
     // Back from a row's wizard returns to the filtered list, not the unfiltered one.
     await filteredSetUp.click();
-    await expect(page).toHaveURL(/\/admin\/set-builder\/set-up\?set=[^&]+(&step=checklist)?$/);
+    await expect(page).toHaveURL(
+      new RegExp(`/admin/set-builder/set-up\\?set=${escapeRe(setId!)}&from=sets-to-build&sport=${escapeRe(sportId!)}(&step=checklist)?$`),
+    );
     await expect(page.getByRole("region", { name: `Set up ${FIXTURE.year} ${FIXTURE.set}`, exact: true })).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(ON_THE_FILTERED_TAB);
