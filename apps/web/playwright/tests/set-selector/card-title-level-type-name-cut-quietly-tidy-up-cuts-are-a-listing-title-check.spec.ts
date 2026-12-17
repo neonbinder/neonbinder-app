@@ -22,7 +22,10 @@
 //     from the player's career", the commit-free live career check.
 //   * Nothing on the card is pink, so the pill reads "1 needs you" with no
 //     ", N to fix". The sticker caption is no reason either: the level and the
-//     surname don't fit it, so it is the number alone, "#PP-LR7" (NEO-863).
+//     surname don't fit it, so it falls back to the number and is never pink
+//     (NEO-863). What a numbered card's fallback says is
+//     `tidy-up-print-run-tile-flags-a-card-off-its-rows-print-run-and-uses-the-rows`'s;
+//     the number alone is `every-card-player-before-fetch-leaves-named-cards-blank`'s.
 //   * The pill opens the walk on that card. Its Listing title tile is "To
 //     check" (blue, not pink): the title is shown as text with its meter and the
 //     same "Left out to fit" pills, it does not open for editing, and Save &
@@ -230,10 +233,10 @@ test(
     await expect(careerTile).toHaveAccessibleDescription(/To check/);
     await expect(careerTile.getByRole("group", { name: `Career ${player}`, exact: true })).toBeVisible();
     await expect(careerTile.getByText("Save & next adds it to the career.", { exact: true })).toBeVisible();
-    // The sticker caption: nothing but the number fits 20, so it is the number alone, blue (NEO-863).
+    // The sticker caption: neither the surname nor the level fits 20, so it falls back to the number,
+    // never pink (NEO-863). Only its number is read: the print run was typed after the card was born.
     const captionTile = tidyTile(page, "Caption");
-    await expect(captionTile.getByText(`#${NUMBER}`, { exact: true })).toBeVisible();
-    await expect(captionTile).toHaveAccessibleDescription(/To check/);
+    await expect(captionTile.getByText(new RegExp(`^#${NUMBER}( /${PRINT_RUN})?$`))).toBeVisible();
     await expect(pinkTile(page, "Caption")).toHaveCount(0);
     // Nothing on the card is pink: Save & next is usable and no "to fix" line shows.
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
