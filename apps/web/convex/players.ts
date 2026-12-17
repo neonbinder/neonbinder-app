@@ -1694,14 +1694,14 @@ const CARD_YEAR_TEAM_READS_PER_NAME = 8;
  * one transaction, not 240.
  *
  * NEO-861 — rule 5a runs only for a LONE survivor, which skips rule 4 (it
- * needs two or more) and ends the name before rules 6 and 6b. It spends two
- * career allowances, one for the survivor and one for the others
- * (24 + 24), however many teams are printed, plus franchise rows for at most
- * 7 printed names (it stands down at 8): 28. That is 76, not 72, so the
- * worst case is 239 + 76, about 315 team reads.
+ * needs two or more) and ends the name before rules 6 and 6b. It spends three
+ * career allowances, one each for the survivor, the others and the one
+ * winner's strict re-read (24 + 24 + 24), however many teams are printed,
+ * plus franchise rows for at most 7 printed names (it stands down at 8): 28.
+ * That is 100, not 72, so the worst case is 239 + 100, about 340 team reads.
  *
- * About 315 reads, plus ~300 name lookups and the prelude's fixed preamble,
- * lands near ~700 — still inside the ~900 comfortable line with the ancestry
+ * About 340 reads, plus ~300 name lookups and the prelude's fixed preamble,
+ * lands near ~740 — still inside the ~900 comfortable line with the ancestry
  * tail to spare. It is also well past any real year's team vocabulary (a full MLB
  * season is ~30 rows, a college football year a couple of hundred), and the
  * memo means a team is read ONCE per transaction however many names name it.
@@ -2104,18 +2104,20 @@ async function rivalsNameACardTeam(
  *    (rule 6b's guard: unknown is not absent). If the survivor never played
  *    for ANY printed team, in any year of his whole career (a first stint
  *    that begins after the card still counts as playing for it), and for
- *    EVERY printed team exactly one OTHER candidate did (the shared coverage
- *    rule, as 6b; another sport's stints do not count), the same one each
- *    time, that other candidate wins, reported as `viaCareerTeam`. Anything
+ *    EVERY printed team exactly one OTHER candidate did, over his whole
+ *    career too (another sport's stints do not count), the same one each
+ *    time, and that one also passes the strict coverage rule (as 6b) for every
+ *    team, he wins, reported as `viaCareerTeam`. Anything
  *    else keeps rule 5's answer, the survivor: nobody played for a team,
  *    several did, different ones did, the survivor played there, an
  *    allowance blew, or evidence is missing (the pool is at
  *    `MAX_CARD_TEAM_NAMES_PER_PLAYER` so names may be dropped, a franchise
- *    lookup was cut short, a survivor stint's team row is gone). "No Team"
+ *    lookup was cut short or names clubs that are not one franchise, a
+ *    survivor stint's team row is gone, the candidate scan is full). "No Team"
  *    and the other no-claim cells are not teams. Each career is read once
  *    for all printed teams, under 6b's per-name allowance
- *    (`CAREER_TEAM_READS_PER_NAME`) for the survivor and again for the
- *    others. A spent shared budget returns the survivor WITH
+ *    (`CAREER_TEAM_READS_PER_NAME`) for the survivor, the others and the
+ *    winner's strict re-read. A spent shared budget returns the survivor WITH
  *    `transactionBudgetExhausted`: a caller that can defer ends its page, one
  *    that cannot takes today's answer.
  * 6. NEO-424 — the Hall of Fame tie-break. Only when nobody is KNOWN to have
@@ -2214,7 +2216,7 @@ export async function narrowSameNamePlayersByCardYear(
    * of a second read. It cannot move an answer: the memo returns the keys the
    * read would have, the per-name allowances are charged on consultation
    * whatever the memo holds, and one name can read at most 8 + 8 + 24 teams
-   * (rules 4, 6, 6b) or 24 + 24 (rule 5a), far below a fresh cache's ceiling,
+   * (rules 4, 6, 6b) or 24 + 24 + 24 (rule 5a), far below a fresh cache's ceiling,
    * so a one-shot call is never deferred.
    */
   const cache = opts.teamCache ?? createCardYearTeamCache();
@@ -2318,7 +2320,8 @@ export async function narrowSameNamePlayersByCardYear(
     if (
       printed.length > 0 &&
       (opts.cardTeamNames ?? []).length < MAX_CARD_TEAM_NAMES_PER_PLAYER &&
-      printed.length <= CARD_TEAM_ROW_LOOKUPS_PER_NAME &&
+      // A full scan may be missing a namesake.
+      candidates.length < PLAYER_AMBIGUITY_SCAN_LIMIT &&
       activePlayerIds.includes(survivor._id) &&
       candidates.every((player) => (player.teamYears ?? []).length > 0)
     ) {
@@ -2332,9 +2335,18 @@ export async function narrowSameNamePlayersByCardYear(
       let cut = false;
       for (const [norm, raw] of printed) {
         keySets.push(await cardTeamKeysForRule6b(ctx, [raw], new Set([norm]), opts.sportId, cache));
-        // A lookup that hit its row limit, or was never made, may be missing rows.
+        // A lookup that hit its row limit, or was never made, may be missing
+        // rows; several rows that are not one franchise are different clubs
+        // (the 1972-96 and 2011-on Jets), and a name may mean either.
         const rows = cache.cardTeamRows.get(norm);
-        if (opts.sportId && (!rows || rows.teamIds.length >= CARD_TEAM_ROWS_PER_LOOKUP)) {
+        if (
+          opts.sportId &&
+          (!rows ||
+            rows.teamIds.length >= CARD_TEAM_ROWS_PER_LOOKUP ||
+            (rows.teamIds.length > 1 &&
+              (rows.franchiseIds.length !== rows.teamIds.length ||
+                new Set(rows.franchiseIds).size > 1)))
+        ) {
           cut = true;
         }
       }
@@ -2353,18 +2365,31 @@ export async function narrowSameNamePlayersByCardYear(
       ) {
         const others = candidates.filter((player) => player._id !== survivor._id);
         // The survivor's read stays loose; only the others are held to the card's sport.
+        // Counted over their WHOLE careers: a namesake who joins the team after
+        // the card still makes "exactly one" two.
         const theirs = await careerTeamCoverage(
           ctx,
           others,
           keySets,
-          cardYear,
+          undefined,
           cache,
           opts.sportId,
         );
         if (theirs !== "blown") {
           const winners = keySets.map((_, i) => others.filter((_o, j) => theirs[j][i]));
           if (winners.every((w) => w.length === 1 && w[0]._id === winners[0][0]._id)) {
-            return { playerId: winners[0][0]._id, activePlayerIds, viaCareerTeam: true };
+            // The one winner must pass the strict year rule for every printed team.
+            const strict = await careerTeamCoverage(
+              ctx,
+              [winners[0][0]],
+              keySets,
+              cardYear,
+              cache,
+              opts.sportId,
+            );
+            if (strict !== "blown" && strict[0].every(Boolean)) {
+              return { playerId: winners[0][0]._id, activePlayerIds, viaCareerTeam: true };
+            }
           }
         }
       }

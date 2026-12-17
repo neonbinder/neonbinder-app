@@ -30,6 +30,7 @@ import {
   CAREER_TEAM_READS_PER_NAME,
   CARD_YEAR_TEAM_READS_PER_TRANSACTION,
   MAX_CARD_TEAM_NAMES_PER_PLAYER,
+  PLAYER_AMBIGUITY_SCAN_LIMIT,
   buildExistingPlayerCandidates,
   buildExistingPlayerCandidatesForIds,
   createCardYearTeamCache,
@@ -2806,6 +2807,95 @@ describe("NEO-861: the card's team picks the right same-name player when only on
       const after = await narrow(t, sportId, { cardTeamNames: ["Padres"] });
       expect(after.narrowed.playerId).toBe(active);
       expect(after.narrowed.viaCareerTeam).toBeUndefined();
+    });
+  });
+
+  describe("a printed name that means more than one club, and counting the others over their whole careers", () => {
+    async function seedJets(t: ReturnType<typeof convexTest>, sharedFranchise: boolean) {
+      const { sportId, cubs } = await seedTwoClubs(t);
+      const franchiseId = sharedFranchise
+        ? await t.run(async (ctx) =>
+            ctx.db.insert("franchises", {
+              name: "Jets",
+              nameNormalized: "jets",
+              sportId,
+              lastUpdated: Date.now(),
+            }),
+          )
+        : undefined;
+      const [oldJets, newJets] = await t.run(async (ctx) => {
+        const make = (from: number, to?: number) =>
+          ctx.db.insert("teams", {
+            location: "Winnipeg",
+            name: "Jets",
+            nameNormalized: "jets winnipeg",
+            sportId,
+            yearsActive: { from, ...(to !== undefined ? { to } : {}) },
+            ...(franchiseId ? { franchiseId } : {}),
+            lastUpdated: Date.now(),
+          });
+        return [await make(1972, 1996), await make(2011)];
+      });
+      const active = await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+      const legend = await insertBobAllen(t, sportId, [{ teamId: oldJets, fromYear: 1980, toYear: 1989 }]);
+      return { sportId, active, legend, newJets };
+    }
+
+    test("two Winnipeg Jets rows that are not one franchise: the name may mean either club, so the active namesake links", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedJets(t, false);
+
+      const { narrowed } = await narrow(t, w.sportId, {
+        cardTeamNames: ["Winnipeg Jets"],
+        withSport: true,
+      });
+
+      expect(narrowed.playerId).toBe(w.active);
+      expect(narrowed.viaCareerTeam).toBeUndefined();
+    });
+
+    test("the control: both rows on one franchise, the 1980s Jet links", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedJets(t, true);
+
+      const { narrowed } = await narrow(t, w.sportId, {
+        cardTeamNames: ["Winnipeg Jets"],
+        withSport: true,
+      });
+
+      expect(narrowed).toMatchObject({ playerId: w.legend, viaCareerTeam: true });
+    });
+
+    test("a 1990s Padre and a namesake who joins the Padres after the card's year are two: the active namesake links", async () => {
+      const t = convexTest(schema, modules);
+      const { sportId, padres, cubs } = await seedTwoClubs(t);
+      const active = await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+      await insertBobAllen(t, sportId, [{ teamId: padres, ...LEGEND }]);
+      await insertBobAllen(t, sportId, [{ teamId: padres, fromYear: 2030, toYear: 2032 }]);
+
+      const { narrowed } = await narrow(t, sportId, { cardTeamNames: ["Padres"] });
+
+      expect(narrowed.playerId).toBe(active);
+      expect(narrowed.viaCareerTeam).toBeUndefined();
+    });
+
+    test("a full candidate scan may be missing a namesake: the active namesake links; one short of it, the legend does", async () => {
+      const t = convexTest(schema, modules);
+      const { sportId, padres, cubs } = await seedTwoClubs(t);
+      const mets = await insertTeam(t, sportId, "New York", "Mets", "mets new york");
+      const active = await insertBobAllen(t, sportId, [{ teamId: cubs, ...ACTIVE }]);
+      const legend = await insertBobAllen(t, sportId, [{ teamId: padres, ...LEGEND }]);
+      for (let i = 0; i < PLAYER_AMBIGUITY_SCAN_LIMIT - 3; i++) {
+        await insertBobAllen(t, sportId, [{ teamId: mets, fromYear: 1930, toYear: 1937 }]);
+      }
+
+      const oneShort = await narrow(t, sportId, { cardTeamNames: ["Padres"] });
+      expect(oneShort.narrowed).toMatchObject({ playerId: legend, viaCareerTeam: true });
+
+      await insertBobAllen(t, sportId, [{ teamId: mets, fromYear: 1930, toYear: 1937 }]);
+      const full = await narrow(t, sportId, { cardTeamNames: ["Padres"] });
+      expect(full.narrowed.playerId).toBe(active);
+      expect(full.narrowed.viaCareerTeam).toBeUndefined();
     });
   });
 
