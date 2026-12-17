@@ -6064,3 +6064,30 @@ describe("NEO-831: the buyer's side of an in-person sale is public by intent; th
     expect(mintBody.slice(0, mintBody.indexOf("await requireSignedIn(ctx)"))).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
   });
 });
+
+/**
+ * NEO-862 — `tidyCards.linkSetPicks` is the one public door. Its two helpers take
+ * the set and its picks as arguments (the action's own scan proves them), so a
+ * public export would let a caller write any pick: they must stay internal.
+ */
+describe("NEO-862: the set-pick helpers are internal, never public", () => {
+  const src = () => readFileSync(join(__dirname, "tidyCards.ts"), "utf8");
+
+  test.each([
+    ["linkSetPicksPage", "internalMutation"],
+    ["setPickWaitingNames", "internalQuery"],
+  ])("%s is declared %s (it trusts its arguments)", (fn, keyword) => {
+    expect(src()).toContain(`export const ${fn} = ${keyword}({`);
+  });
+
+  test.each([
+    ["linkSetPicksPage", "mutation"],
+    ["setPickWaitingNames", "query"],
+  ])("%s is not also exported as a public %s", (fn, keyword) => {
+    expect(src()).not.toMatch(new RegExp(`export const ${fn} = ${keyword}\\(`));
+  });
+
+  test("linkSetPicks itself is a public action", () => {
+    expect(src()).toContain("export const linkSetPicks = action({");
+  });
+});

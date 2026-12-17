@@ -18,6 +18,7 @@ import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { PLAYER_AMBIGUITY_SCAN_LIMIT, syncPlayerAliases } from "./players";
 import { LINK_ON_OPEN_CARDS_MAX, linkOnOpenCardsImpl } from "./tidyCards";
+import { MAX_TIDY_NAME_LENGTH } from "./tidyNames";
 import { SET_HISTORY_MAX_NODES } from "./setHistory";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
 import { MAX_CARD_PLAYERS } from "./lib/splitPlayerNames";
@@ -71,11 +72,27 @@ afterEach(async () => {
 });
 
 const card = (t: T, id: Id<"cardChecklist">) => t.run((ctx) => ctx.db.get(id));
-const run = (
+/**
+ * Calls the action as the admin. A card with no `names` is allowed every name it has waiting (what
+ * the walk sends when nothing was taken back); `names: []` is passed through as an empty allow-list.
+ */
+const run = async (
   t: T,
   leafId: Sel,
-  cards: Array<{ cardId: Id<"cardChecklist">; skip?: string[] }>,
-) => t.withIdentity(ADMIN).action(api.tidyCards.linkSetPicks, { leafId, cards });
+  cards: Array<{ cardId: Id<"cardChecklist">; names?: string[] }>,
+) => {
+  const full = await t.run(async (ctx) => {
+    const out: Array<{ cardId: Id<"cardChecklist">; names: string[] }> = [];
+    for (const c of cards) {
+      out.push({
+        cardId: c.cardId,
+        names: c.names ?? (await ctx.db.get(c.cardId))?.pendingPlayerNames ?? [],
+      });
+    }
+    return out;
+  });
+  return t.withIdentity(ADMIN).action(api.tidyCards.linkSetPicks, { leafId, cards: full });
+};
 
 /** A committed card of the set: the name is already linked, which is what the set's history reads. */
 const answered = (
@@ -223,7 +240,7 @@ describe("linkSetPicks: the complete-history guard", () => {
       return { w, target: await waiting(ctx, w, "2", ["Bo Jackson"]) };
     });
     scanOverride.mode = "incomplete";
-    expect(await run(t, w.base, [{ cardId: target }])).toEqual([]);
+    expect(await run(t, w.base, [{ cardId: target }])).toEqual({ linked: [], wrote: false });
     expect((await card(t, target))!.pendingPlayerNames).toEqual(["Bo Jackson"]);
   });
 });
@@ -402,7 +419,7 @@ describe("linkSetPicks: today's answer comes first", () => {
       await answered(ctx, w, w.insert, "1", "Kim H", other);
       return { w, lone, target: await waiting(ctx, w, "2", ["Kim H"]) };
     });
-    const notes = await run(t, w.base, [{ cardId: target }]);
+    const { linked: notes } = await run(t, w.base, [{ cardId: target }]);
     expect((await card(t, target))!.playerIds).toEqual([lone]);
     expect(notes).toEqual([{ cardId: target, printed: "Kim H", player: "Hye-Seong Kim" }]);
   });
@@ -429,7 +446,7 @@ describe("linkSetPicks: today's answer comes first", () => {
       await answered(ctx, w, w.insert, "1", "Bo Jackson", p.padresBo);
       return { w, target: await waiting(ctx, w, "2", ["Bo Jackson", "Kim H"]) };
     });
-    const notes = await run(t, w.base, [{ cardId: target }]);
+    const { linked: notes } = await run(t, w.base, [{ cardId: target }]);
     expect(notes).toEqual([{ cardId: target, printed: "Kim H", player: "Hye-Seong Kim" }]);
     expect((await card(t, target))!.pendingPlayerNames).toBeUndefined();
   });
@@ -595,7 +612,7 @@ describe("linkSetPicks: whose cards", () => {
       return { w, id: await waiting(ctx, w, "2", ["Bo Jackson"]) };
     });
     await expect(
-      t.withIdentity(MEMBER).action(api.tidyCards.linkSetPicks, { leafId: w.base, cards: [{ cardId: id }] }),
+      t.withIdentity(MEMBER).action(api.tidyCards.linkSetPicks, { leafId: w.base, cards: [{ cardId: id, names: ["Bo Jackson"] }] }),
     ).rejects.toThrow();
     await expect(
       run(t, w.base, Array.from({ length: LINK_ON_OPEN_CARDS_MAX + 1 }, () => ({ cardId: id }))),
@@ -660,4 +677,276 @@ describe("linkSetPicks: the page budget", () => {
     expect(first.unvisited.length).toBeLessThan(ids.length);
     expect(first.unvisited).toEqual(ids.slice(ids.length - first.unvisited.length));
   }, 60_000);
+});
+
+describe("linkSetPicks: the allow-list and what it reports", () => {
+  test("a name outside `names` stays waiting while another links", async () => {
+    const t = newT();
+    const { w, p, target } = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const p = await bos(ctx, w);
+      const a = await addPlayer(ctx, w, "Sam Twin");
+      await addPlayer(ctx, w, "Sam Twin");
+      await answered(ctx, w, w.insert, "1", "Bo Jackson", p.padresBo);
+      await answered(ctx, w, w.insert, "2", "Sam Twin", a);
+      return { w, p, target: await waiting(ctx, w, "3", ["Bo Jackson", "Sam Twin"]) };
+    });
+    const out = await run(t, w.base, [{ cardId: target, names: ["Bo Jackson"] }]);
+    const row = (await card(t, target))!;
+    expect(row.playerIds).toEqual([p.padresBo]);
+    expect(row.pendingPlayerNames).toEqual(["Sam Twin"]);
+    expect(out.wrote).toBe(true);
+  });
+
+  test("an allow-listed name is matched by its normalised key, not its exact spelling", async () => {
+    const t = newT();
+    const { w, p, target } = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const p = await bos(ctx, w);
+      await answered(ctx, w, w.insert, "1", "Bo Jackson", p.padresBo);
+      return { w, p, target: await waiting(ctx, w, "2", ["Bo Jackson"]) };
+    });
+    await run(t, w.base, [{ cardId: target, names: ["bo  JACKSON"] }]);
+    expect((await card(t, target))!.playerIds).toEqual([p.padresBo]);
+  });
+
+  test("an empty `names` scans and writes nothing", async () => {
+    const t = newT();
+    const { w, target } = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const p = await bos(ctx, w);
+      await answered(ctx, w, w.insert, "1", "Bo Jackson", p.padresBo);
+      return { w, target: await waiting(ctx, w, "2", ["Bo Jackson"]) };
+    });
+    const logs = vi.mocked(console.log);
+    logs.mockClear();
+    expect(await run(t, w.base, [{ cardId: target, names: [] }])).toEqual({ linked: [], wrote: false });
+    expect((await card(t, target))!.pendingPlayerNames).toEqual(["Bo Jackson"]);
+    expect(logs.mock.calls.some((c) => String(c[0]).includes("set_pick_scan"))).toBe(false);
+  });
+
+  test("a name the card no longer has waiting is not a reason to scan", async () => {
+    const t = newT();
+    const { w, target } = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const p = await bos(ctx, w);
+      await answered(ctx, w, w.insert, "1", "Bo Jackson", p.padresBo);
+      return { w, target: await waiting(ctx, w, "2", ["Someone Else"]) };
+    });
+    const logs = vi.mocked(console.log);
+    logs.mockClear();
+    await run(t, w.base, [{ cardId: target, names: ["Bo Jackson"] }]);
+    expect(logs.mock.calls.some((c) => String(c[0]).includes("set_pick_scan"))).toBe(false);
+  });
+
+  test("more than MAX_CARD_PLAYERS names on a card is refused before anything is written", async () => {
+    const t = newT();
+    const { w, target } = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const p = await bos(ctx, w);
+      await answered(ctx, w, w.insert, "1", "Bo Jackson", p.padresBo);
+      return { w, target: await waiting(ctx, w, "2", ["Bo Jackson"]) };
+    });
+    const names = Array.from({ length: MAX_CARD_PLAYERS + 1 }, (_, i) => `Name ${i}`);
+    await expect(run(t, w.base, [{ cardId: target, names }])).rejects.toThrow();
+    expect((await card(t, target))!.pendingPlayerNames).toEqual(["Bo Jackson"]);
+  });
+
+  test("a name longer than MAX_TIDY_NAME_LENGTH is refused", async () => {
+    const t = newT();
+    const { w, target } = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      return { w, target: await waiting(ctx, w, "2", ["Bo Jackson"]) };
+    });
+    await expect(run(t, w.base, [{ cardId: target, names: ["x".repeat(MAX_TIDY_NAME_LENGTH + 1)] }])).rejects.toThrow(
+      /characters/i,
+    );
+  });
+
+  test("a name of exactly MAX_TIDY_NAME_LENGTH characters is accepted", async () => {
+    const t = newT();
+    const { w, target } = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      return { w, target: await waiting(ctx, w, "2", ["Bo Jackson"]) };
+    });
+    await expect(
+      run(t, w.base, [{ cardId: target, names: ["x".repeat(MAX_TIDY_NAME_LENGTH)] }]),
+    ).resolves.toEqual({ linked: [], wrote: false });
+  });
+
+  test("`wrote` is true when a set pick linked a name and false when none did", async () => {
+    const t = newT();
+    const { w, linkable, unlinkable } = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const p = await bos(ctx, w);
+      await answered(ctx, w, w.insert, "1", "Bo Jackson", p.padresBo);
+      await addPlayer(ctx, w, "Nobody Known");
+      await addPlayer(ctx, w, "Nobody Known");
+      return {
+        w,
+        linkable: await waiting(ctx, w, "2", ["Bo Jackson"]),
+        unlinkable: await waiting(ctx, w, "3", ["Nobody Known"]),
+      };
+    });
+    expect((await run(t, w.base, [{ cardId: unlinkable }])).wrote).toBe(false);
+    expect((await run(t, w.base, [{ cardId: linkable }])).wrote).toBe(true);
+  });
+
+  test("`wrote` is true for a lone match alone, and the note comes back", async () => {
+    const t = newT();
+    const { w, target } = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const p = await bos(ctx, w);
+      const lone = await addPlayer(ctx, w, "Hye-Seong Kim", undefined, { aliases: ["Kim H"] });
+      await syncPlayerAliases(ctx, { playerId: lone });
+      await answered(ctx, w, w.insert, "1", "Bo Jackson", p.padresBo);
+      return { w, target: await waiting(ctx, w, "2", ["Bo Jackson", "Kim H"]) };
+    });
+    const out = await run(t, w.base, [{ cardId: target }]);
+    expect(out.wrote).toBe(true);
+    expect(out.linked).toEqual([{ cardId: target, printed: "Kim H", player: "Hye-Seong Kim" }]);
+  });
+});
+
+describe("linkSetPicks: the picked player is already on the card", () => {
+  test("Griffey Jr. linked, \"Ken Griffey\" waiting: the name stays waiting and nothing is written", async () => {
+    const t = newT();
+    const { w, jr, target } = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const jr = await addPlayer(ctx, w, "Ken Griffey Jr.");
+      await addPlayer(ctx, w, "Ken Griffey");
+      await addPlayer(ctx, w, "Ken Griffey");
+      await answered(ctx, w, w.insert, "1", "Ken Griffey", jr);
+      const target = await printCard(ctx, w, {
+        number: "2",
+        pendingPlayerNames: ["Ken Griffey"],
+        extra: { playerIds: [jr], playerLinks: [{ playerId: jr, nameOnCard: "Ken Griffey Jr." }] },
+      });
+      return { w, jr, target };
+    });
+    const out = await run(t, w.base, [{ cardId: target }]);
+    const row = (await card(t, target))!;
+    expect(row.playerIds).toEqual([jr]);
+    expect(row.playerLinks).toEqual([{ playerId: jr, nameOnCard: "Ken Griffey Jr." }]);
+    expect(row.pendingPlayerNames).toEqual(["Ken Griffey"]);
+    expect(out).toEqual({ linked: [], wrote: false });
+  });
+});
+
+describe("linkSetPicks: an open teams disagreement", () => {
+  const teamsDisagree = {
+    field: "teams",
+    values: [
+      { value: ["San Diego Padres"], sources: ["bsc"] },
+      { value: ["New York Mets"], sources: ["checklist"] },
+    ],
+  };
+
+  test("asks while the card's teams sources disagree, and links once the entry is settled", async () => {
+    const t = newT();
+    const { w, p, target } = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const p = await bos(ctx, w);
+      await answered(ctx, w, w.insert, "1", "Bo Jackson", p.padresBo);
+      const target = await printCard(ctx, w, {
+        number: "2",
+        pendingPlayerNames: ["Bo Jackson"],
+        extra: { sourceDisagreements: [teamsDisagree] },
+      });
+      return { w, p, target };
+    });
+    expect(await run(t, w.base, [{ cardId: target }])).toEqual({ linked: [], wrote: false });
+    expect((await card(t, target))!.pendingPlayerNames).toEqual(["Bo Jackson"]);
+
+    await t.run((ctx) => ctx.db.patch(target, { sourceDisagreements: undefined }));
+    const out = await run(t, w.base, [{ cardId: target }]);
+    expect(out.wrote).toBe(true);
+    expect((await card(t, target))!.playerIds).toEqual([p.padresBo]);
+  });
+
+  test("a disagreement on players, not teams, does not hold the pick back", async () => {
+    const t = newT();
+    const { w, p, target } = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const p = await bos(ctx, w);
+      await answered(ctx, w, w.insert, "1", "Bo Jackson", p.padresBo);
+      const target = await printCard(ctx, w, {
+        number: "2",
+        pendingPlayerNames: ["Bo Jackson"],
+        extra: { sourceDisagreements: [{ ...teamsDisagree, field: "players" }] },
+      });
+      return { w, p, target };
+    });
+    await run(t, w.base, [{ cardId: target }]);
+    expect((await card(t, target))!.playerIds).toEqual([p.padresBo]);
+  });
+});
+
+describe("linkSetPicks: a failure on a later page", () => {
+  test("keeps the earlier page's notes and `wrote`, and leaves the unvisited cards waiting", async () => {
+    const tidyCards = await import("./tidyCards");
+    const page = tidyCards.linkSetPicksPage as unknown as {
+      _handler: (...a: unknown[]) => Promise<unknown>;
+    };
+    const original = page._handler;
+    let calls = 0;
+    page._handler = async (...a: unknown[]) => {
+      calls += 1;
+      if (calls >= 2) throw new Error("page two failed");
+      return original(...a);
+    };
+    try {
+      const t = newT();
+      const { w, ids } = await t.run(async (ctx) => {
+        const w = await seedTidyWorld(ctx);
+        const lone = await addPlayer(ctx, w, "Hye-Seong Kim", undefined, { aliases: ["Kim H"] });
+        await syncPlayerAliases(ctx, { playerId: lone });
+        const names = Array.from({ length: 19 }, (_, i) => `Shared Name ${String.fromCharCode(97 + i)}`);
+        for (const [i, name] of names.entries()) {
+          const a = await addPlayer(ctx, w, name, undefined, { birthYear: 1980 });
+          await addPlayer(ctx, w, name, undefined, { birthYear: 1990 });
+          await answered(ctx, w, w.insert, String(100 + i), name, a);
+        }
+        const ids: Array<Id<"cardChecklist">> = [];
+        for (let n = 1; n <= 50; n++) {
+          ids.push(await waiting(ctx, w, String(n), [...names, "Kim H"], { team: PADRES }));
+        }
+        return { w, ids };
+      });
+      const out = await run(t, w.base, ids.map((cardId) => ({ cardId })));
+      expect(calls).toBe(2);
+      expect(out.wrote).toBe(true);
+      expect(out.linked.length).toBeGreaterThan(0);
+      expect(out.linked.length).toBeLessThan(ids.length);
+      const rows = await Promise.all(ids.map((id) => card(t, id)));
+      const done = rows.filter((r) => r!.pendingPlayerNames === undefined).length;
+      expect(done).toBe(out.linked.length);
+      expect(rows.some((r) => r!.pendingPlayerNames !== undefined)).toBe(true);
+    } finally {
+      page._handler = original;
+    }
+  }, 60_000);
+
+  test("a failure on the first page is thrown, not swallowed", async () => {
+    const tidyCards = await import("./tidyCards");
+    const page = tidyCards.linkSetPicksPage as unknown as {
+      _handler: (...a: unknown[]) => Promise<unknown>;
+    };
+    const original = page._handler;
+    page._handler = async () => {
+      throw new Error("page one failed");
+    };
+    try {
+      const t = newT();
+      const { w, target } = await t.run(async (ctx) => {
+        const w = await seedTidyWorld(ctx);
+        const p = await bos(ctx, w);
+        await answered(ctx, w, w.insert, "1", "Bo Jackson", p.padresBo);
+        return { w, target: await waiting(ctx, w, "2", ["Bo Jackson"]) };
+      });
+      await expect(run(t, w.base, [{ cardId: target }])).rejects.toThrow();
+    } finally {
+      page._handler = original;
+    }
+  });
 });

@@ -1247,3 +1247,395 @@ describe("WalkMemory hasOperatorWork (NEO-737)", () => {
     expect(m.hasOperatorWork("c1")).toBe(false);
   });
 });
+
+/**
+ * NEO-862 — a name the set already answered. The walk's calls are only a hint that
+ * `tidyCards.linkSetPicks` is worth a scan: today's link goes first with today's
+ * args, the action follows only for hinted names still waiting, and a trailing
+ * link (a mutation resolves after the client has seen its writes, an action does
+ * not) follows only when the action wrote.
+ */
+describe("a set pick on the open card (NEO-862, useLinkOnOpen)", () => {
+  type Card = { _id: never; pendingPlayerNames?: readonly string[] };
+  const row = (id: string, waiting?: string[]): Card => ({ _id: id as never, pendingPlayerNames: waiting });
+  const linkOnOpen = () => mutations["tidyCards.linkOnOpen"];
+  const linkSetPicks = () => actions["tidyCards.linkSetPicks"];
+  const onLinked = vi.fn();
+  // The hook waits a macrotask before the action (the rows must show the first call's writes).
+  const settle = () => act(async () => new Promise<void>((r) => setTimeout(r, 5)));
+  const NOTE_A = { printed: "Kim H", player: "Hye-Seong Kim" };
+  const hinted = async (names: string[] = ["Bo Jackson"]) => {
+    const m = new WalkMemory();
+    m.setLeaf("leaf-1" as never);
+    m.loadFacts(async () => ({ gateItems: [], setPickNames: names }) as unknown as LeafFacts);
+    await flush();
+    return m;
+  };
+  /** A leaf row that links "Bo Jackson" to the given players (what the leaf has answered). */
+  const leafRows = (...players: string[]) =>
+    new Map<string, unknown>(
+      players.map((p, i) => [`other-${i}`, { playerLinks: [{ playerId: p, nameOnCard: "Bo Jackson" }] }]),
+    );
+  beforeEach(() => onLinked.mockClear());
+
+  it("with no hint makes exactly today's call with today's args and never the action", async () => {
+    const m = new WalkMemory();
+    m.setLeaf("leaf-1" as never);
+    renderHook(() => useLinkOnOpen(m, row("c1", ["Bo Jackson", "Juan Soto"]), onLinked));
+    await settle();
+    expect(linkOnOpen()).toHaveBeenCalledTimes(1);
+    expect(linkOnOpen()).toHaveBeenCalledWith({ cardId: "c1" });
+    expect(linkSetPicks()?.mock.calls ?? []).toEqual([]);
+  });
+
+  it("makes today's link first, then the action for hinted names still waiting, and no trailing link when it wrote nothing", async () => {
+    const m = await hinted(["Bo Jackson", "Kim H"]);
+    const order: string[] = [];
+    const first = deferred<unknown>();
+    mutations["tidyCards.linkOnOpen"] = vi.fn(() => {
+      order.push("link");
+      return order.length === 1 ? first.promise : Promise.resolve([]);
+    });
+    actions["tidyCards.linkSetPicks"] = vi.fn(async () => {
+      order.push("picks");
+      return { linked: [], wrote: false };
+    });
+    const { rerender } = renderHook(({ card }) => useLinkOnOpen(m, card, onLinked), {
+      initialProps: { card: row("c1", ["Kim H", "Bo Jackson", "Unhinted Name"]) },
+    });
+    await settle();
+    expect(order).toEqual(["link"]);
+    // The link took Kim H; the action is for Bo Jackson only (hinted and still waiting).
+    rerender({ card: row("c1", ["Bo Jackson", "Unhinted Name"]) });
+    first.resolve([NOTE_A]);
+    await settle();
+    expect(order).toEqual(["link", "picks"]);
+    expect(linkSetPicks()).toHaveBeenCalledWith({ leafId: "leaf-1", cards: [{ cardId: "c1", names: ["Bo Jackson"] }] });
+    expect(linkOnOpen()).toHaveBeenCalledTimes(1);
+  });
+
+  it("follows the action with one more link only when it wrote", async () => {
+    const m = await hinted();
+    actions["tidyCards.linkSetPicks"] = vi.fn(async () => ({ linked: [], wrote: true }));
+    renderHook(() => useLinkOnOpen(m, row("c1", ["Bo Jackson"]), onLinked));
+    await settle();
+    expect(linkOnOpen()).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds the card until the last call settles, then releases it", async () => {
+    const m = await hinted();
+    const trailing = deferred<unknown>();
+    const action = deferred<{ linked: never[]; wrote: boolean }>();
+    mutations["tidyCards.linkOnOpen"] = vi.fn().mockResolvedValueOnce([]).mockReturnValueOnce(trailing.promise);
+    actions["tidyCards.linkSetPicks"] = vi.fn(() => action.promise);
+    renderHook(() => useLinkOnOpen(m, row("c1", ["Bo Jackson"]), onLinked));
+    await settle();
+    expect(m.isLinkingOnOpen("c1")).toBe(true);
+    action.resolve({ linked: [], wrote: true });
+    await settle();
+    expect(linkOnOpen()).toHaveBeenCalledTimes(2);
+    expect(m.isLinkingOnOpen("c1")).toBe(true);
+    trailing.resolve([]);
+    await settle();
+    expect(m.isLinkingOnOpen("c1")).toBe(false);
+  });
+
+  it("keeps the first call's notes and releases the card when the action fails", async () => {
+    const m = await hinted();
+    mutations["tidyCards.linkOnOpen"] = vi.fn(async () => [NOTE_A]);
+    actions["tidyCards.linkSetPicks"] = vi.fn(async () => {
+      throw new Error("offline");
+    });
+    const { result } = renderHook(() => useLinkOnOpen(m, row("c1", ["Bo Jackson"]), onLinked));
+    void result;
+    await settle();
+    expect(onLinked).toHaveBeenCalledTimes(1);
+    expect(onLinked).toHaveBeenCalledWith("Linked Kim H to Hye-Seong Kim.");
+    expect(linkOnOpen()).toHaveBeenCalledTimes(1);
+    expect(m.isLinkingOnOpen("c1")).toBe(false);
+    expect(m.isCheckedSinceWrite("c1")).toBe(true);
+  });
+
+  it("says each call's notes once: the link's, the action's and the trailing link's", async () => {
+    const m = await hinted();
+    mutations["tidyCards.linkOnOpen"] = vi
+      .fn()
+      .mockResolvedValueOnce([NOTE_A])
+      .mockResolvedValueOnce([{ printed: "Z Z", player: "Zed Zee" }]);
+    actions["tidyCards.linkSetPicks"] = vi.fn(async () => ({
+      linked: [{ cardId: "c1", printed: "Soto J", player: "Juan Soto" }],
+      wrote: true,
+    }));
+    renderHook(() => useLinkOnOpen(m, row("c1", ["Bo Jackson"]), onLinked));
+    await settle();
+    expect(onLinked.mock.calls.map((c) => c[0])).toEqual([
+      "Linked Kim H to Hye-Seong Kim.",
+      "Linked Soto J to Juan Soto.",
+      "Linked Z Z to Zed Zee.",
+    ]);
+  });
+
+  it("is triggered by the leaf's rows when they link the name to exactly one player", async () => {
+    const m = new WalkMemory();
+    m.setLeaf("leaf-1" as never);
+    m.noteRows(leafRows("p-1"));
+    renderHook(() => useLinkOnOpen(m, row("c1", ["Bo Jackson"]), onLinked));
+    await settle();
+    expect(linkSetPicks()).toHaveBeenCalledTimes(1);
+    expect(linkSetPicks()).toHaveBeenCalledWith({ leafId: "leaf-1", cards: [{ cardId: "c1", names: ["Bo Jackson"] }] });
+  });
+
+  it("is not triggered when the leaf links the name to two players", async () => {
+    const m = new WalkMemory();
+    m.setLeaf("leaf-1" as never);
+    m.noteRows(leafRows("p-1", "p-2"));
+    renderHook(() => useLinkOnOpen(m, row("c1", ["Bo Jackson"]), onLinked));
+    await settle();
+    expect(linkOnOpen()).toHaveBeenCalledTimes(1);
+    expect(linkSetPicks()?.mock.calls ?? []).toEqual([]);
+  });
+
+  it("is not triggered for a name the facts do not list and no row links", async () => {
+    const m = await hinted(["Someone Else"]);
+    renderHook(() => useLinkOnOpen(m, row("c1", ["Bo Jackson"]), onLinked));
+    await settle();
+    expect(linkSetPicks()?.mock.calls ?? []).toEqual([]);
+  });
+
+  it("never sends a name the operator took back with Edit before the calls", async () => {
+    const m = await hinted();
+    m.holdBackFromLink("c1", "player", "Bo Jackson");
+    renderHook(() => useLinkOnOpen(m, row("c1", ["Bo Jackson"]), onLinked));
+    await settle();
+    expect(linkOnOpen()).toHaveBeenCalledWith({ cardId: "c1", skip: ["Bo Jackson"] });
+    expect(linkSetPicks()?.mock.calls ?? []).toEqual([]);
+  });
+
+  it("holds a name back from the trailing link when Edit took it back while the action ran", async () => {
+    const m = await hinted();
+    const action = deferred<{ linked: never[]; wrote: boolean }>();
+    actions["tidyCards.linkSetPicks"] = vi.fn(() => action.promise);
+    renderHook(() => useLinkOnOpen(m, row("c1", ["Bo Jackson"]), onLinked));
+    await settle();
+    expect(linkSetPicks()).toHaveBeenCalledTimes(1);
+    m.holdBackFromLink("c1", "player", "Bo Jackson");
+    action.resolve({ linked: [], wrote: true });
+    await settle();
+    expect(linkOnOpen()).toHaveBeenCalledTimes(2);
+    expect(linkOnOpen()).toHaveBeenLastCalledWith({ cardId: "c1", skip: ["Bo Jackson"] });
+  });
+
+  it("is never sent for the same card and name by the open card and the open pass at once", async () => {
+    const m = await hinted();
+    const action = deferred<{ linked: never[]; wrote: boolean }>();
+    actions["tidyCards.linkSetPicks"] = vi.fn(() => action.promise);
+    renderHook(() => useLinkOnOpen(m, row("c1", ["Bo Jackson"]), onLinked));
+    await settle();
+    expect(linkSetPicks()).toHaveBeenCalledTimes(1);
+    const rows = new Map([["c1", { _id: "c1", pendingPlayerNames: ["Bo Jackson"] }]]);
+    const passPicks = vi.fn(async () => ({ linked: [], wrote: false }));
+    await runOpenPass(m, {
+      leafId: "leaf-1" as never,
+      setSportId: "sport-set" as never,
+      cardIds: ["c1"],
+      rows: () => rows as never,
+      link: vi.fn(async () => ({ linked: [], unvisited: [] })) as never,
+      linkSetPicks: passPicks,
+      io: io(),
+      onLinked: vi.fn(),
+    });
+    expect(passPicks).not.toHaveBeenCalled();
+    action.resolve({ linked: [], wrote: false });
+    await settle();
+  });
+});
+
+describe("a set pick in the open pass (NEO-862, runOpenPass)", () => {
+  type Row = {
+    _id: string;
+    selectorOptionId?: string;
+    pendingPlayerNames?: string[];
+    pendingTeamNames?: string[];
+    playerLinks?: Array<{ nameOnCard: string; playerId?: string }>;
+  };
+  const rowsOf = (list: Row[]) => new Map(list.map((r) => [r._id, r as never]));
+  const NOTE = { cardId: "a", printed: "Kim H", player: "Hye-Seong Kim" };
+  const none = { linked: [], unvisited: [] as string[] };
+
+  async function setup(
+    rows: () => Map<string, never>,
+    over: {
+      link?: ReturnType<typeof vi.fn>;
+      picks?: ReturnType<typeof vi.fn>;
+      cardIds?: string[];
+      hint?: string[];
+      m?: WalkMemory;
+    } = {},
+  ) {
+    const m = over.m ?? new WalkMemory();
+    m.setLeaf("leaf-1" as never);
+    if (over.hint) {
+      m.loadFacts(async () => ({ gateItems: [], setPickNames: over.hint }) as unknown as LeafFacts);
+      await flush();
+    }
+    const calls = io();
+    const link = over.link ?? vi.fn(async () => none);
+    const picks = over.picks ?? vi.fn(async () => ({ linked: [], wrote: false }));
+    const run = () =>
+      runOpenPass(m, {
+        leafId: "leaf-1" as never,
+        setSportId: "sport-set" as never,
+        cardIds: over.cardIds ?? ["a"],
+        rows,
+        link: link as never,
+        linkSetPicks: picks as never,
+        io: calls,
+        onLinked: vi.fn(),
+      });
+    return { m, calls, link, picks, run };
+  }
+  const bo = (id: string, extra: Partial<Row> = {}): Row => ({ _id: id, pendingPlayerNames: ["Bo Jackson"], ...extra });
+
+  it("with no hint makes today's link call with today's args and never the action", async () => {
+    const rows = rowsOf([bo("a", { pendingPlayerNames: ["Bo Jackson", "Juan Soto"] })]);
+    const { link, picks, run, m } = await setup(() => rows);
+    await run();
+    expect(link).toHaveBeenCalledTimes(1);
+    expect(link).toHaveBeenCalledWith([{ cardId: "a" }]);
+    expect(picks).not.toHaveBeenCalled();
+    expect(m.isLinkingOnOpen("a")).toBe(false);
+  });
+
+  it("links first, then asks the action for the hinted cards still waiting, and no trailing link when it wrote nothing", async () => {
+    let live = rowsOf([bo("a"), { _id: "b", pendingPlayerNames: ["Unhinted Name"] }, bo("c")]);
+    const order: string[] = [];
+    const link = vi.fn(async () => {
+      order.push("link");
+      // The link took card c's name by itself: only a still waits on a hinted name.
+      live = rowsOf([bo("a"), { _id: "b", pendingPlayerNames: ["Unhinted Name"] }, { _id: "c" }]);
+      return none;
+    });
+    const picks = vi.fn(async () => {
+      order.push("picks");
+      return { linked: [], wrote: false };
+    });
+    const { run } = await setup(() => live, { link, picks, cardIds: ["a", "b", "c"], hint: ["Bo Jackson"] });
+    await run();
+    expect(order).toEqual(["link", "picks"]);
+    expect(picks).toHaveBeenCalledWith({ leafId: "leaf-1", cards: [{ cardId: "a", names: ["Bo Jackson"] }] });
+  });
+
+  it("follows the action with one more link, for the asked cards only, when it wrote", async () => {
+    const rows = rowsOf([bo("a"), { _id: "b", pendingPlayerNames: ["Unhinted Name"] }]);
+    const picks = vi.fn(async () => ({ linked: [], wrote: true }));
+    const { link, run } = await setup(() => rows, { picks, cardIds: ["a", "b"], hint: ["Bo Jackson"] });
+    await run();
+    expect(link).toHaveBeenCalledTimes(2);
+    expect(link.mock.calls[0][0].map((c: { cardId: string }) => c.cardId)).toEqual(["a", "b"]);
+    expect(link.mock.calls[1][0].map((c: { cardId: string }) => c.cardId)).toEqual(["a"]);
+  });
+
+  it("releases the cards with no hinted leftover before the scan, and holds the asked card until the last call", async () => {
+    const rows = rowsOf([bo("a"), { _id: "b", pendingPlayerNames: ["Unhinted Name"] }]);
+    const action = deferred<{ linked: never[]; wrote: boolean }>();
+    const trailing = deferred<typeof none>();
+    const link = vi.fn().mockResolvedValueOnce(none).mockReturnValueOnce(trailing.promise);
+    const picks = vi.fn(() => action.promise);
+    const { m, calls, run } = await setup(() => rows, { link, picks, cardIds: ["a", "b"], hint: ["Bo Jackson"] });
+    const done = run();
+    await vi.waitFor(() => expect(picks).toHaveBeenCalled());
+    expect(m.isLinkingOnOpen("b")).toBe(false);
+    expect(calls.enqueue).toHaveBeenCalledWith({
+      leafId: "leaf-1",
+      items: [{ kind: "player", name: "Unhinted Name", sportId: "sport-set", cardId: "b" }],
+    });
+    expect(m.isLinkingOnOpen("a")).toBe(true);
+    action.resolve({ linked: [], wrote: true });
+    await vi.waitFor(() => expect(link).toHaveBeenCalledTimes(2));
+    expect(m.isLinkingOnOpen("a")).toBe(true);
+    trailing.resolve(none);
+    await done;
+    expect(m.isLinkingOnOpen("a")).toBe(false);
+  });
+
+  it("keeps the first call's links and notes and releases the card when the action fails", async () => {
+    const rows = rowsOf([bo("a")]);
+    const link = vi.fn(async () => ({ linked: [NOTE], unvisited: [] }));
+    const picks = vi.fn(async () => {
+      throw new Error("offline");
+    });
+    const { m, run } = await setup(() => rows, { link, picks, hint: ["Bo Jackson"] });
+    await run();
+    expect(link).toHaveBeenCalledTimes(1);
+    expect(m.takeLinkNote("a")).toBe("Linked Kim H to Hye-Seong Kim.");
+    expect(m.isLinkingOnOpen("a")).toBe(false);
+  });
+
+  it("says each call's notes once", async () => {
+    const rows = rowsOf([bo("a")]);
+    const link = vi
+      .fn()
+      .mockResolvedValueOnce({ linked: [NOTE], unvisited: [] })
+      .mockResolvedValueOnce({ linked: [{ cardId: "a", printed: "Z Z", player: "Zed Zee" }], unvisited: [] });
+    const picks = vi.fn(async () => ({
+      linked: [{ cardId: "a", printed: "Soto J", player: "Juan Soto" }],
+      wrote: true,
+    }));
+    const { m, run } = await setup(() => rows, { link, picks, hint: ["Bo Jackson"] });
+    await run();
+    expect(m.takeLinkNote("a")).toBe(
+      "Linked Kim H to Hye-Seong Kim. Linked Soto J to Juan Soto. Linked Z Z to Zed Zee.",
+    );
+  });
+
+  it("is triggered by the leaf's rows when they link the name to exactly one player", async () => {
+    const rows = rowsOf([bo("a"), { _id: "done", playerLinks: [{ playerId: "p-1", nameOnCard: "Bo Jackson" }] }]);
+    const { picks, run } = await setup(() => rows);
+    await run();
+    expect(picks).toHaveBeenCalledWith({ leafId: "leaf-1", cards: [{ cardId: "a", names: ["Bo Jackson"] }] });
+  });
+
+  it("is not triggered when the leaf's rows link the name to two players", async () => {
+    const rows = rowsOf([
+      bo("a"),
+      { _id: "d1", playerLinks: [{ playerId: "p-1", nameOnCard: "Bo Jackson" }] },
+      { _id: "d2", playerLinks: [{ playerId: "p-2", nameOnCard: "Bo Jackson" }] },
+    ]);
+    const { picks, run } = await setup(() => rows);
+    await run();
+    expect(picks).not.toHaveBeenCalled();
+  });
+
+  it("never sends a name taken back with Edit before the calls", async () => {
+    const rows = rowsOf([bo("a")]);
+    const m = new WalkMemory();
+    m.holdBackFromLink("a", "player", "Bo Jackson");
+    const { picks, link, run } = await setup(() => rows, { m, hint: ["Bo Jackson"] });
+    await run();
+    expect(picks).not.toHaveBeenCalled();
+    expect(link).toHaveBeenCalledWith([{ cardId: "a", skip: ["Bo Jackson"] }]);
+  });
+
+  it("holds a name back from the trailing link when Edit took it back while the action ran", async () => {
+    const rows = rowsOf([bo("a")]);
+    const action = deferred<{ linked: never[]; wrote: boolean }>();
+    const picks = vi.fn(() => action.promise);
+    const { m, link, run } = await setup(() => rows, { picks, hint: ["Bo Jackson"] });
+    const done = run();
+    await vi.waitFor(() => expect(picks).toHaveBeenCalled());
+    m.holdBackFromLink("a", "player", "Bo Jackson");
+    action.resolve({ linked: [], wrote: true });
+    await done;
+    expect(link).toHaveBeenCalledTimes(2);
+    expect(link).toHaveBeenLastCalledWith([{ cardId: "a", skip: ["Bo Jackson"] }]);
+  });
+
+  it("asks again after a failed call, which is not a claim", async () => {
+    const rows = rowsOf([bo("a")]);
+    const picks = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ linked: [], wrote: false });
+    const { run } = await setup(() => rows, { picks, hint: ["Bo Jackson"] });
+    await run();
+    await run();
+    expect(picks).toHaveBeenCalledTimes(2);
+  });
+});
