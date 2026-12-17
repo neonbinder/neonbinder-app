@@ -682,6 +682,38 @@ export const headerById = internalQuery({
 // ---------------------------------------------------------------------------
 
 /**
+ * NEO-854 — the set's fetch lines a card count reads (side, kind, status, the
+ * set it asked for and how many rows came back), one range read of the headers
+ * `statusForSet` shows, with the same stale-`fetching` reading. A server-side
+ * twin of what `useRowCardCounts` reads off `statusForSet`.
+ */
+export async function fetchLinesForCounts(
+  ctx: Pick<QueryCtx, "db">,
+  setId: Id<"selectorOptions">,
+  now: number,
+): Promise<
+  Array<{
+    side: Header["side"];
+    kind: Header["kind"];
+    status: Header["status"];
+    platformValue?: string;
+    rowCount?: number;
+  }>
+> {
+  const headers = await ctx.db
+    .query("marketplaceFetchCache")
+    .withIndex("by_set_side_key", (q) => q.eq("setId", setId))
+    .take(MAX_STATUS_LINES);
+  return headers.map((header) => ({
+    side: header.side,
+    kind: header.kind,
+    status: effectiveStatus(header, now),
+    ...(header.platformValue !== undefined ? { platformValue: header.platformValue } : {}),
+    ...(header.rowCount !== undefined ? { rowCount: header.rowCount } : {}),
+  }));
+}
+
+/**
  * The Fetch ledger's lines for a set: one per request, header fields only.
  * Never the domain, the request key, a chunk or a row of an answer. A line's
  * `variantTypeId` is re-verified: a row deleted since the line was declared

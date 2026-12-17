@@ -149,5 +149,16 @@ describe("Set Up demo on the shared shell", () => {
       window.sessionStorage.clear();
     }
   });
-});
 
+  /** NEO-854: the demo plays the strict wizard, and still suggests what it always did. */
+  it("the Group step still suggests Gold Refractor under Chrome Prospects, as before the count check", async () => {
+    window.sessionStorage.clear();
+    renderAt("/demo/set-up?step=group");
+    expect(await screen.findByText("Accept all suggestions (1)")).toBeTruthy();
+    const box = screen.getByRole("group", { name: 'Parallels of "Chrome Prospects"' });
+    expect(within(box).getByText("Chrome Prospects Gold Refractor /50")).toBeTruthy();
+    expect(within(box).getByText("Suggested")).toBeTruthy();
+    // And nothing else: the other inserts share no name prefix.
+    expect(screen.getByText("1 promotion, 0 demotions")).toBeTruthy();
+  });
+});
