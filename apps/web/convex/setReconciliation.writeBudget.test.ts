@@ -102,15 +102,6 @@ function batch(size: number) {
   }));
 }
 
-/**
- * NEO-859 — a new set's team lookup spends READS against the same budget. This
- * file's parent has no year or sport above it, so the only reads are the
- * brand's scope, walked once per call: the sport walk and the year walk each
- * `get` the parent (2). With a year and sport there is also a name and an alias
- * read per new set (`setTeamFromName.test.ts` pins that).
- */
-const BRAND_SCOPE_READS = 2;
-
 describe("storeReconciledOptions is bounded by its writes (NEO-296)", () => {
   test("a batch inside the budget is stored whole, reports no truncation, and counts its writes", async () => {
     const t = convexTest(schema, modules);
@@ -126,9 +117,8 @@ describe("storeReconciledOptions is bounded by its writes (NEO-296)", () => {
     expect(res.hasMore).toBe(false);
     expect(res.itemsProcessed).toBe(10);
     expect(res.optionsCount).toBe(10);
-    // Ten inserts plus the parent's one `children` union patch, plus the brand's
-    // scope reads (NEO-859).
-    expect(res.writeOps).toBe(11 + BRAND_SCOPE_READS);
+    // Ten inserts plus the parent's one `children` union patch.
+    expect(res.writeOps).toBe(11);
     expect(res.message).toContain("Successfully stored");
     expect(await setRowsUnder(t, parentId)).toHaveLength(10);
   });
@@ -172,18 +162,18 @@ describe("storeReconciledOptions is bounded by its writes (NEO-296)", () => {
 
     // The bound is checked between items, so the call admits exactly as many
     // items as it has writes for and stops on the next one.
-    const admitted = RECONCILE_STORE_WRITE_BUDGET - BRAND_SCOPE_READS;
     expect(res.hasMore).toBe(true);
-    expect(res.itemsProcessed).toBe(admitted);
-    expect(res.optionsCount).toBe(admitted);
-    // The budget's inserts and scope reads (NEO-859), plus the parent
-    // `children` patch.
+    expect(res.itemsProcessed).toBe(RECONCILE_STORE_WRITE_BUDGET);
+    expect(res.optionsCount).toBe(RECONCILE_STORE_WRITE_BUDGET);
+    // The budget's inserts, plus the parent `children` patch.
     expect(res.writeOps).toBe(RECONCILE_STORE_WRITE_BUDGET + 1);
     // Reported, never silent: the operator's own sentence names the shortfall.
-    expect(res.message).toContain(`${size - admitted}`);
+    expect(res.message).toContain(`${size - RECONCILE_STORE_WRITE_BUDGET}`);
     expect(res.message).toContain("Run the sync again");
     // And what it did store is committed, not rolled back with the tail.
-    expect(await setRowsUnder(t, parentId)).toHaveLength(admitted);
+    expect(await setRowsUnder(t, parentId)).toHaveLength(
+      RECONCILE_STORE_WRITE_BUDGET,
+    );
   });
 
   test("a replay of the SAME list finishes the job, applying nothing twice", async () => {
@@ -207,10 +197,9 @@ describe("storeReconciledOptions is bounded by its writes (NEO-296)", () => {
 
     expect(second.hasMore).toBe(false);
     expect(second.itemsProcessed).toBe(size);
-    // Only the 27 rows the first call never reached were inserted (25 + the 2
-    // its scope reads displaced), plus the one parent patch and this call's own
-    // scope reads (NEO-859) — the prefix cost nothing.
-    expect(second.writeOps).toBe(27 + 1 + BRAND_SCOPE_READS);
+    // Only the 25 rows the first call never reached were inserted, plus the
+    // one parent patch — the prefix cost nothing.
+    expect(second.writeOps).toBe(26);
 
     const rows = await setRowsUnder(t, parentId);
     expect(rows).toHaveLength(size);
@@ -240,7 +229,7 @@ describe("storeReconciledOptions is bounded by its writes (NEO-296)", () => {
     );
 
     expect(second.hasMore).toBe(false);
-    expect(second.itemsProcessed).toBe(25 + BRAND_SCOPE_READS);
+    expect(second.itemsProcessed).toBe(25);
     const rows = await setRowsUnder(t, parentId);
     expect(rows).toHaveLength(size);
     expect(new Set(rows.map((r) => r.value)).size).toBe(size);

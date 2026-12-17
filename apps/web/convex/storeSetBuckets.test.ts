@@ -45,14 +45,6 @@ afterEach(() => {
 
 const BRANDS = ["Topps", "Bowman", "Fleer"];
 
-/**
- * NEO-859 — a new set's team lookup spends reads against the shared budget. Here
- * the year has no sport above it, so a name is never looked up and a brand's
- * only cost is its scope: the sport walk (brand, year) and the year walk
- * (brand, year), 4 `get`s, once per brand per transaction.
- */
-const BRAND_SCOPE_READS = 4;
-
 /** A year, three brands, and a set already stored under the first of them. */
 async function seed(t: T) {
   return t.run(async (ctx) => {
@@ -227,14 +219,11 @@ describe("storeSetBuckets (NEO-608)", () => {
     expect(page1.results[0].result.hasMore).toBe(false);
     expect(page1.results[1].result.hasMore).toBe(true);
     // Bucket 0 spent the budget but for 10 and its fixed ops, so bucket 1 was
-    // given what was left of those 10 (the first bucket's fixed ops come out),
-    // and its own brand's scope reads (NEO-859: the sport walk and the year walk,
-    // 4 `get`s here, one set of them per brand) come out of that too.
+    // given what was left of those 10 (the first bucket's fixed ops come out).
     expect(page1.results[1].result.itemsProcessed).toBe(
       SELECTOR_STORE_WRITE_BUDGET -
         page1.results[0].result.writeOps -
-        SET_BUCKET_FIXED_OPS -
-        BRAND_SCOPE_READS,
+        SET_BUCKET_FIXED_OPS,
     );
     expect(page1.resume).toEqual({
       bucketIndex: 1,
