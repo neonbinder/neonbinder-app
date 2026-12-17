@@ -17,7 +17,7 @@
  * must be 900000 or higher (the synthetic range).
  *
  * A `managerPlayingOverlap` seed also writes what the nightly would have: the
- * manager stint on the player (NEO-678).
+ * manager stint on the player (NEO-678), or his coach stint with `source: "coach"` (NEO-858).
  *
  * TEARDOWN. A suggestion is settled (approved or dismissed) by the spec that
  * planted it; nothing here deletes one.
@@ -64,13 +64,14 @@ export type MlbSuggestionSeed =
       mlbBirthDate?: string;
       reason?: "nameTie" | "idHeldTwice" | "holdsOtherId" | "holderOutsideSport";
       otherPlayerNames?: string[];
-      /** The club's full name; a `manager` question needs it, a `draft` question has none. */
+      /** The club's full name; a `manager` or `coach` question needs it, a `draft` question has none. */
       rosterTeamName?: string;
       /**
        * NEO-678: where MLB's person came from. `manager` = he manages `rosterTeamName` (Link
-       * writes a manager stint); `draft` = a draft pick (Link writes no stint). Absent = a roster.
+       * writes a manager stint); `coach` (NEO-858) = he coaches there (Link writes a coach stint);
+       * `draft` = a draft pick (Link writes no stint). Absent = a roster.
        */
-      source?: "manager" | "draft";
+      source?: "manager" | "coach" | "draft";
     }
   | {
       /**
@@ -83,6 +84,8 @@ export type MlbSuggestionSeed =
       targetName: string;
       season: number;
       rosterTeamName: string;
+      /** NEO-858: the stint beside the playing one is a COACH stint. Absent = a manager stint. */
+      source?: "coach";
     };
 
 const STATUS = /^\[testing-seed-mlb-suggestion\] /;

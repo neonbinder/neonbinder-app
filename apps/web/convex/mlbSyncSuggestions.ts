@@ -38,6 +38,7 @@ import {
   mlbIdentityId,
   overlappingPlayingStints,
   PLAYER_SUGGESTION_KINDS,
+  roleOfSource,
   suggestionStillHolds,
   TEAM_SUGGESTION_KINDS,
   type MlbSyncSuggestion,
@@ -94,6 +95,8 @@ import {
   normalizeTeamAliasList,
   syncTeamAliases,
 } from "./teams";
+import { stintRoleValidator } from "./lib/stintRole";
+import { roleField } from "../lib/players/stint-role";
 
 // ---------------------------------------------------------------------------
 // Shapes
@@ -170,7 +173,7 @@ const stintViewValidator = v.object({
   team: teamLabelValidator,
   fromYear: v.optional(v.number()),
   toYear: v.optional(v.number()),
-  role: v.optional(v.literal("manager")),
+  role: v.optional(stintRoleValidator),
 });
 
 /** One suggestion as a screen reads it. No MLB id, no external ids. */
@@ -218,7 +221,7 @@ const suggestionViewValidator = v.object({
    * roster's manager (the team above is the one he manages); `draft` = a draft
    * pick (no team). Absent = a roster entry.
    */
-  source: v.optional(v.union(v.literal("manager"), v.literal("draft"))),
+  source: v.optional(v.union(v.literal("manager"), v.literal("coach"), v.literal("draft"))),
   /**
    * NEO-771 (D18), a coach's `playerIdentity`: his first and last played week
    * on `rosterTeam` in `season`. Shown, never stored as a stint.
@@ -232,6 +235,12 @@ const suggestionViewValidator = v.object({
   playingStints: v.optional(
     v.array(v.object({ fromYear: v.optional(v.number()), toYear: v.optional(v.number()) })),
   ),
+  /**
+   * NEO-858, `managerPlayingOverlap`: "coach" when the staff stint beside the
+   * playing one is a coach's. Absent = a manager's (project() and this
+   * validator carry it together).
+   */
+  overlapRole: v.optional(v.literal("coach")),
   /** NEO-697 (`forTarget` only, `playerIdentity`): the target's own career, at most 20 stints. */
   targetStints: v.optional(v.array(stintViewValidator)),
   /** NEO-697: how many more stints the target has past `targetStints`. */
@@ -657,6 +666,7 @@ async function project(
         ...base,
         ...(await playerFilterFields(player)),
         ...(team ? { overlapTeam: team } : {}),
+        ...(row.role !== undefined ? { overlapRole: row.role } : {}),
         playingStints: sortTeamYears(playing).map((s) => ({
           ...(s.fromYear !== undefined ? { fromYear: s.fromYear } : {}),
           ...(s.toYear !== undefined ? { toYear: s.toYear } : {}),
@@ -1894,7 +1904,7 @@ async function approvePlayerIdentity(
                       teamId: row.rosterTeamId,
                       fromYear: row.season,
                       toYear: row.season,
-                      ...(row.source === "manager" ? { role: "manager" as const } : {}),
+                      ...roleField(roleOfSource(row.source)),
                     },
                   ]
                 : [],
@@ -2018,7 +2028,7 @@ async function approvePlayerIdentity(
       const cls = classifyStint(career, {
         teamId: row.rosterTeamId,
         season: row.season,
-        ...(row.source === "manager" ? { role: "manager" as const } : {}),
+        ...roleField(roleOfSource(row.source)),
       });
       if (cls.kind === "extend") {
         career[cls.index] = { ...career[cls.index], toYear: cls.toYear };
@@ -2027,7 +2037,7 @@ async function approvePlayerIdentity(
         const joined = applyBackOrBridge(career, cls, {
           teamId: row.rosterTeamId,
           season: row.season,
-          ...(row.source === "manager" ? { role: "manager" as const } : {}),
+          ...roleField(roleOfSource(row.source)),
         });
         // `joined` is never null here: the class was read from this same `career` and `where` a few lines up, so the guards in `applyBackOrBridge` hold; the check only narrows the type.
         if (joined) patch.teamYears = sortTeamYears(joined);

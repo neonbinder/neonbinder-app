@@ -82,6 +82,8 @@ import { MERGE_PLAYER_CHANGED, planPlayerMerge, type PlayerMergePlan } from "./l
 import { movePlayerSourceIds, sourceIdsOfPlayer } from "./lib/playerSourceIds";
 import { teamFullName } from "../lib/teams/team-name";
 import { managingStintLabel } from "../lib/players/managing-stint-label";
+import { stintRoleValidator } from "./lib/stintRole";
+import type { StintRole } from "../lib/players/stint-role";
 
 /** Cards (and cameo cards) one step moves at most. The read budget decides it: see the note on `BULK_PAGE`. */
 export const MERGE_CARD_PAGE = BULK_PAGE;
@@ -103,7 +105,7 @@ const stintViewValidator = v.object({
   team: v.string(),
   fromYear: v.union(v.number(), v.null()),
   toYear: v.union(v.number(), v.null()),
-  role: v.union(v.literal("manager"), v.null()),
+  role: v.union(stintRoleValidator, v.null()),
 });
 
 const sideValidator = v.object({
@@ -303,7 +305,7 @@ export const mergePreview = query({
 
     const sports = new Map<string, string>();
     const teams = new Map<string, string>();
-    const stintsOf = async (list: ReadonlyArray<{ teamId: Id<"teams">; fromYear?: number; toYear?: number; role?: "manager" }>) => {
+    const stintsOf = async (list: ReadonlyArray<{ teamId: Id<"teams">; fromYear?: number; toYear?: number; role?: StintRole }>) => {
       const out: Array<typeof stintViewValidator.type> = [];
       for (const s of list) {
         out.push({

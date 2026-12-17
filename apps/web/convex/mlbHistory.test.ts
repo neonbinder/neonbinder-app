@@ -43,7 +43,7 @@ type ApiTeam = {
   sport: number;
   league?: { id: number; name: string };
 };
-type Person = { id: number; name: string; born?: string; status?: string };
+type Person = { id: number; name: string; born?: string; status?: string; job?: string };
 type Tx = {
   id: number;
   person: number;
@@ -58,7 +58,7 @@ type World = {
   teams: ApiTeam[];
   /** `${teamId}:${season}` -> the club's full-season roster. */
   rosters: Record<string, Person[]>;
-  /** `${teamId}:${season}` -> the club's manager(s) (job code MNGR). */
+  /** `${teamId}:${season}` -> the club's coach list: managers (job code MNGR) and, with `job` set, any other staff row. */
   coaches: Record<string, Person[]>;
   txns: Tx[];
   /** Fail a request (HTTP 404). */
@@ -126,9 +126,9 @@ function installMlb(world: World) {
         return json({
           roster: (world.coaches[key] ?? []).map((p) => ({
             person: { id: p.id, fullName: p.name, ...(p.born ? { birthDate: p.born } : {}) },
-            job: "Manager",
-            jobId: "MNGR",
-            title: "Manager",
+            job: p.job ?? "Manager",
+            jobId: p.job ?? "MNGR",
+            title: p.job ?? "Manager",
           })),
         });
       }
@@ -549,6 +549,34 @@ describe("a real two-season run", () => {
     expect(rec?.lastRun?.detail?.dryRun).toBe(false);
     expect(rec?.leaseHeldUntil).toBeUndefined();
     expect(await suggestions(t)).toEqual([]);
+  });
+
+  test("coaches are listed and none is written: the history run keeps managers only (NEO-858), in the plan and in the apply", async () => {
+    const coach = { ...person(900301, "Odell Fairhaven"), job: "COAB" };
+    const associate = { ...person(900302, "Perrin Ashdown"), job: "ASSM" };
+    const world = {
+      coaches: {
+        [`${SPARKS}:2024`]: [MANAGER, coach, associate],
+        [`${SPARKS}:2025`]: [MANAGER, coach, associate],
+      },
+    };
+    const dry = await standard(world);
+    await history(dry.t, { dryRun: true });
+    expect(await players(dry.t)).toEqual([]);
+    const real = await standard(world);
+    await history(real.t);
+    // The coach list was read (it is the manager's list) and the manager written from it.
+    expect(real.mlb.calls.some((c) => /rosterType=coach/.test(c))).toBe(true);
+    expect(await stintsOf(real.t, MANAGER.id)).toEqual([
+      { teamId: real.sparks, fromYear: 2024, toYear: 2025, role: "manager" },
+    ]);
+    expect(await playerBy(real.t, coach.id)).toBeUndefined();
+    expect(await playerBy(real.t, associate.id)).toBeUndefined();
+    expect((await players(real.t)).filter((p) => p.teamYears?.some((s) => (s.role as string) === "coach"))).toEqual([]);
+    // Only the two rostered players (the rehabber is skipped) and the manager exist.
+    expect((await players(real.t)).map((p) => p.name).sort()).toEqual(
+      ["Alden Quillfeather", "Barrett Moonwhistle", MANAGER.name].sort(),
+    );
   });
 
   test("a rehab assignment in 2009 or later is skipped: no stint, and no player is made for a man NB holds no row for", async () => {

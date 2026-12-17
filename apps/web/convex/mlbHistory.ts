@@ -9,7 +9,7 @@
  * history sport that played it (`MLB_HISTORY_SPORTS`; MLB itself is not walked,
  * Lahman holds those careers), it reads the season's clubs, the calendar
  * year's transactions, and then every club's full-season roster and manager
- * list through `playersOfTeam` and `managersOfTeam`, the same per-club code
+ * list through `playersOfTeam` and `staffOfTeam` (managers only: `staffRoles`), the same per-club code
  * the nightly calls, then writes through `applyRoster` unchanged: same
  * identify, create and link rules, one stint per club per season (a season
  * next to a stint extends it; a season between two of one club and role joins
@@ -74,8 +74,8 @@ import {
   mapLimit,
   MAX_IN_FLIGHT,
   messageOf,
-  managersOfTeam,
   playersOfTeam,
+  staffOfTeam,
   serialRunner,
   sharedTargetsOf,
   type Carry,
@@ -443,6 +443,8 @@ async function work(
     releases: [],
     readStart: `${pos.season}-01-01`,
     readEnd: `${pos.season}-12-31`,
+    // NEO-858: the backfill keeps managers only; coaches come with the nightly.
+    staffRoles: ["manager"],
     hasCursor: false,
     seenPairs: new Set((carry.targets ?? []).map(([playerId, personId]) => `${playerId}:${personId}`)),
     serial: serialRunner(),
@@ -460,7 +462,7 @@ async function work(
       }
       if (carry.halted) return;
       try {
-        await managersOfTeam(env, team);
+        await staffOfTeam(env, team);
       } catch (e) {
         carry.failures.push({ pass: "rosters", message: messageOf(e) });
       }

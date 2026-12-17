@@ -10,6 +10,7 @@ import {
   managesTeamInSeason,
   mlbIdentityId,
   overlappingPlayingStints,
+  roleOfSource,
   suggestionStillHolds,
   truncateSyncError,
   type LivePlayerForSuggestion,
@@ -392,5 +393,54 @@ describe("managerPlayingOverlap", () => {
   test("is storable only with at least one playing stint named", () => {
     expect(isStorableSuggestion(row)).toBe(true);
     expect(isStorableSuggestion({ ...row, playingStints: [] })).toBe(false);
+  });
+});
+
+describe("coach overlap and roleOfSource (NEO-858)", () => {
+  const S = 2026;
+  const mgr = { teamId: teamA, fromYear: S, toYear: S, role: "manager" as const };
+  const coach = { teamId: teamA, fromYear: S, toYear: S, role: "coach" as const };
+  const playing = { teamId: teamA, fromYear: S, toYear: S };
+  const coachRow: MlbSyncSuggestion = {
+    kind: "managerPlayingOverlap",
+    targetId: player1,
+    ...common,
+    teamId: teamA,
+    role: "coach",
+    playingStints: [{ fromYear: S }],
+  };
+  const managerRow: MlbSyncSuggestion = { ...coachRow, role: undefined } as MlbSyncSuggestion;
+
+  test("a staff stint is looked for by role: the manager default is unchanged, a coach is its own", () => {
+    expect(managesTeamInSeason([coach], teamA, S)).toBe(false);
+    expect(managesTeamInSeason([coach], teamA, S, "coach")).toBe(true);
+    expect(managesTeamInSeason([mgr], teamA, S, "coach")).toBe(false);
+    expect(managesTeamInSeason([mgr], teamA, S, "manager")).toBe(true);
+    expect(managesTeamInSeason([coach], teamB, S, "coach")).toBe(false);
+    expect(managesTeamInSeason([coach], teamA, S + 1, "coach")).toBe(false);
+  });
+
+  test("a coach question holds while a coach stint and a playing stint are on the career, and not for a manager stint", () => {
+    expect(suggestionStillHolds(coachRow, player({ teamYears: [playing, coach] }))).toBe(true);
+    // The coach stint removed: a manager stint does not keep a coach question.
+    expect(suggestionStillHolds(coachRow, player({ teamYears: [playing, mgr] }))).toBe(false);
+    expect(suggestionStillHolds(coachRow, player({ teamYears: [playing] }))).toBe(false);
+    // The playing stint removed.
+    expect(suggestionStillHolds(coachRow, player({ teamYears: [coach] }))).toBe(false);
+    // A manager question (no role) is not kept by a coach stint either.
+    expect(suggestionStillHolds(managerRow, player({ teamYears: [playing, coach] }))).toBe(false);
+    expect(suggestionStillHolds(managerRow, player({ teamYears: [playing, mgr] }))).toBe(true);
+  });
+
+  test("a coach stint is no playing stint to overlap", () => {
+    expect(overlappingPlayingStints([coach, mgr], teamA, S)).toEqual([]);
+  });
+
+  test("a coach question is storable, and roleOfSource names the role an identity source writes", () => {
+    expect(isStorableSuggestion(coachRow)).toBe(true);
+    expect(roleOfSource("manager")).toBe("manager");
+    expect(roleOfSource("coach")).toBe("coach");
+    expect(roleOfSource("draft")).toBeUndefined();
+    expect(roleOfSource(undefined)).toBeUndefined();
   });
 });

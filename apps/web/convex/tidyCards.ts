@@ -100,6 +100,8 @@ import { cameoOfferFor, cameoOfferValidator } from "./tidyCameo";
 import { listingInputsForStoredCard } from "./storedCardTitle";
 import { retitleForSetName } from "./features/setNameInTitles";
 import { LISTING_SHORT_NAME_LEVELS, normalizeListingShortName } from "./listingShortName";
+import { stintRoleValidator } from "./lib/stintRole";
+import { roleField } from "../lib/players/stint-role";
 
 /** The most cards one bulk apply can name. */
 export const MAX_APPLY_CARDS = 100;
@@ -147,8 +149,9 @@ export const contextPlayerValidator = v.object({
   sportId: v.id("selectorOptions"),
   /**
    * The player's career, playing and managing alike (NEO-738: a managing stint
-   * counts exactly like a playing one). `role: "manager"` marks a managing
-   * stint so the career row can label it, as admin Career history does.
+   * counts exactly like a playing one). `role` ("manager", NEO-858 "coach")
+   * marks a managing or coaching stint so the career row can label it, as admin
+   * Career history does.
    */
   stints: v.array(
     v.object({
@@ -156,7 +159,7 @@ export const contextPlayerValidator = v.object({
       teamName: v.string(),
       fromYear: v.optional(v.number()),
       toYear: v.optional(v.number()),
-      role: v.optional(v.literal("manager")),
+      role: v.optional(stintRoleValidator),
     }),
   ),
   /** The player has more stints than `stints` holds. */
@@ -300,7 +303,7 @@ export const cardContext = query({
           teamName: name,
           ...(s.fromYear !== undefined ? { fromYear: s.fromYear } : {}),
           ...(s.toYear !== undefined ? { toYear: s.toYear } : {}),
-          ...(s.role === "manager" ? { role: "manager" as const } : {}),
+          ...roleField(s.role),
         });
       }
       players.push({

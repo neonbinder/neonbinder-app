@@ -31,6 +31,7 @@ import {
   playerSourceSlotValidator,
   syncSourceValidator,
 } from "./sourceSlots";
+import type { StintRole } from "../../lib/players/stint-role";
 
 /** The most players one `playerIdentity` row may list as the other candidates. */
 export const MAX_IDENTITY_CANDIDATES = 16;
@@ -112,7 +113,7 @@ const playerIdentity = v.object({
   // NEO-678: where the person came from. Absent = a roster (every row before
   // NEO-678). `manager` = a coach roster's manager (approving writes a manager
   // stint); `draft` = a draft pick (approving writes no stint).
-  source: v.optional(v.union(v.literal("manager"), v.literal("draft"))),
+  source: v.optional(v.union(v.literal("manager"), v.literal("coach"), v.literal("draft"))),
   // NEO-771 (D18): a coach question's first and last PLAYED week in `season`
   // on `rosterTeamId`. Shown, never stored as a stint (stints are seasons).
   weeks: v.optional(v.object({ first: v.number(), last: v.number() })),
@@ -126,12 +127,18 @@ const playerIdentity = v.object({
  * (Jason, 2026-12-01). One row per player and team. `playingStints` names the
  * overlapping stints by `fromYear` (absent = undated) as they were at raise
  * time; the screen and approve read the live career.
+ *
+ * NEO-858: `role` is "coach" when the staff stint written was a coach's; absent
+ * means a manager's (every row before NEO-858), so one fact has one spelling.
+ * A manager and a coach stint of one player on one team and season share this
+ * one row; the last write wins.
  */
 const managerPlayingOverlap = v.object({
   kind: v.literal("managerPlayingOverlap"),
   targetId: v.id("players"),
   ...common,
   teamId: v.id("teams"),
+  role: v.optional(v.literal("coach")),
   playingStints: v.array(v.object({ fromYear: v.optional(v.number()) })),
 });
 
@@ -341,12 +348,23 @@ export function isStorableSuggestion(row: MlbSyncSuggestion): boolean {
   }
 }
 
+/**
+ * NEO-858 — the role the stint an approved identity question writes carries:
+ * a manager's or a coach's. A roster entry (absent) is a playing stint and a
+ * draft pick writes none, so both are no role.
+ */
+export function roleOfSource(
+  source: "manager" | "coach" | "draft" | undefined,
+): StintRole | undefined {
+  return source === "manager" || source === "coach" ? source : undefined;
+}
+
 /** A stint as `players.teamYears` stores it, for the overlap rule. */
 export type CareerStintForSuggestion = {
   teamId: Id<"teams">;
   fromYear?: number;
   toYear?: number;
-  role?: "manager";
+  role?: StintRole;
 };
 
 /** Does the stint cover `season`? Undated covers every season. */
@@ -370,14 +388,19 @@ export function overlappingPlayingStints<S extends CareerStintForSuggestion>(
   );
 }
 
-/** NEO-678 — does the player hold a manager stint on `teamId` covering `season`? */
+/**
+ * NEO-678 — does the player hold a manager stint on `teamId` covering `season`?
+ * NEO-858: `role` is the staff stint to look for, the question's own (default
+ * manager); a coach question is held by a coach stint.
+ */
 export function managesTeamInSeason(
   career: ReadonlyArray<CareerStintForSuggestion>,
   teamId: Id<"teams">,
   season: number,
+  role: StintRole = "manager",
 ): boolean {
   return career.some(
-    (s) => s.teamId === teamId && s.role === "manager" && coversSeason(s, season),
+    (s) => s.teamId === teamId && s.role === role && coversSeason(s, season),
   );
 }
 
@@ -506,7 +529,7 @@ export function suggestionStillHolds(
     case "managerPlayingOverlap": {
       const career = (liveTarget as LivePlayerForSuggestion).teamYears ?? [];
       return (
-        managesTeamInSeason(career, row.teamId, row.season) &&
+        managesTeamInSeason(career, row.teamId, row.season, row.role ?? "manager") &&
         overlappingPlayingStints(career, row.teamId, row.season).length > 0
       );
     }

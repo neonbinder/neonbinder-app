@@ -110,6 +110,7 @@
 
 import type { Id } from "../_generated/dataModel";
 import { sameTeamSet } from "./selectorTeams";
+import type { StintRole } from "../../lib/players/stint-role";
 
 /** Which tier answered (or, for candidates, which tier offered the team). */
 export type TeamSuggestionTier =
@@ -311,7 +312,7 @@ export type SuggestionPlayer = {
     fromYear?: number;
     toYear?: number;
     /** NEO-676: absent = a playing stint; NEO-738: both reach the career tiers. */
-    role?: "manager";
+    role?: StintRole;
   }>;
 };
 

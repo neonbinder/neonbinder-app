@@ -1,3 +1,5 @@
+import { COACH_STINT_LABEL, type StintRole } from "./stint-role";
+
 /**
  * NEO-771 — what a managing stint (`role: "manager"`) is called on a sport's
  * careers. The word is NB data on the sport row (`sportConfig.managingStintLabel`,
@@ -29,4 +31,15 @@ export function inSentence(label: string): string {
  */
 export function aOrAn(phrase: string): "a" | "an" {
   return /^[aeiou]/i.test(phrase.trimStart()) ? "an" : "a";
+}
+
+/**
+ * NEO-858 — what a stint's role is called on a sport's careers: the sport's
+ * managing-stint label for a manager, the constant "Coach" for a coach (every
+ * sport). A playing stint has no role label.
+ */
+export function stintRoleLabel(role: StintRole | undefined, sport: SportLike): string | undefined {
+  if (role === "manager") return managingStintLabel(sport);
+  if (role === "coach") return COACH_STINT_LABEL;
+  return undefined;
 }

@@ -8,8 +8,8 @@ it after the PR is green and merged. The entry is armed and inert until you arm 
 (`neo677-mlb-nightly.md`, the nightly whose roster pass this reuses); NEO-190
 (`neo190-convex-backups.md`, snapshots); NEO-689 (the tie list below).
 **Code:** `apps/web/convex/mlbHistory.ts` (the entry and the chain),
-`mlbSync.ts` (`playersOfTeam` and `managersOfTeam`, the per-club code the
-nightly and this run share), `mlbSyncWrites.ts` (`applyRoster`, the lease,
+`mlbSync.ts` (`playersOfTeam` and `staffOfTeam`, the per-club code the
+nightly and this run share; this run asks for managers only), `mlbSyncWrites.ts` (`applyRoster`, the lease,
 `recordHistory`, `readHistory`), `lib/mlbSync/` (the rules).
 
 Nothing in this document names a deployment, an id or an account. The only URL
