@@ -1,0 +1,201 @@
+# Feature parity: web, Mac, Windows
+
+NeonBinder ships on three clients: the web app (`apps/web`), a native Mac app
+(SwiftUI, `apps/macos`) and a native Windows app (WinUI 3, `apps/windows`). All
+three use the same Convex backend and share no client code. The UI and flow may
+differ per platform; the features may not (NEO-874).
+
+**How to use this file**
+
+- Every PR that adds or changes a user-facing feature adds or updates its row
+  here, in the same PR.
+- A feature counts as shipped on a platform only when that platform's column
+  says `shipped`.
+- The `feature-parity-auditor` agent checks the Web, Mac and Win columns
+  against the diff. A feature that is `shipped` on one platform and `—` on
+  another is a parity gap.
+- **Client logic** lists rules the web runs in the browser (the L-codes,
+  defined below). A native client can't import TypeScript. Before a native
+  build of that feature starts, each rule moves behind a Convex function, and
+  the web moves onto the same function. Native clients never re-implement a
+  rule.
+- Status values: `shipped`, `building`, `—` (not started).
+
+**Device codes:** SCN scanner · CAM camera · PRT print at true page size ·
+FILE file pick or drag-drop · CLIP clipboard · OAUTH browser sign-in hand-off ·
+DND drag between targets · KEY keyboard-first flow with app shortcuts.
+
+**Launched:** Mac — not yet · Windows — not yet. A platform is launched at its
+first store or direct-download release; from then on every feature PR ships
+on it (the parity auditor switches from native-PR mode to every-PR mode).
+
+Inventory taken from `origin/main` at 348d5544 (2026-12-17).
+
+## Client-side logic register
+
+| Code | What the web does in the browser today | Where |
+|---|---|---|
+| L1 | Set-build executor: the open tab drives the server's build queue | `components/SetUp/leaf-build.ts`, `useSetUpRunner.ts`, `SetSelector/ParallelBuildPanel.tsx`, `CardChecklist.tsx` |
+| L2 | Match Cards merge and the decision to skip it; the server commit trusts the result | `SetSelector/CardPairingModal.tsx`, `checklist-match-apply.ts`, `pairing-cards.ts`, `match-cards-needed.ts` |
+| L3 | Marketplace sync sends the server returnedIds/coveredSides, and the server unlinks on them (invariant 5). Move server-side before a second client exists. | `SetSelector/selector-sync-feedback.ts`, `store-reconciled-until-done.ts`, `convex/selectorSyncStore.ts` |
+| L4 | Checklist file parsing (PDF, CSV, XLSX) | `lib/checklists/*` (pdfjs-dist, fflate) |
+| L5 | Shared rule modules run in the browser: card attention, title preview, team fill, attributes and tags, expected features, base-match probe queue, Tidy walk order, career gaps | `convex/features/{cardAttention,generateListing,listingInputs,listingLimits,expectedFeatures}`, `convex/lib/{teamFill,cardAttributes,attributeTags}`, `SetSelector/base-match-probe.ts`, `tidy/walk-memory.tsx` |
+| L6 | Collection view model and optimistic write engine; box order; binder page model; smart-binder rule evaluation | `collection/final/data/convexStore.ts` (applyChange), `lib/collection/{box-order,binder-rule}`, `binders/model.ts` |
+| L7 | Intake lanes, held-intake tray, chunked uploads with retry | `intake/realLanes.ts`, `intake/heldIntake.ts`, `convex/lib/intakeMatch`, `lib/placeholders/upload-run.ts`, `lib/collection/upload-with-retry.ts`, `lib/upload/direct-upload.ts` |
+| L8 | Photo resize and re-encode before upload (HEIC included); crop and rotate geometry | `lib/collection/copy-photo-resize.ts`, `lib/photo-edit/geometry.ts`, `CardPhotoViewer/canvasRender.ts` |
+| L9 | Every printed page is laid out as HTML in the client; QR codes are drawn in the client | `lib/print/*-html.ts`, `sheet-layout.ts`, `spine-fonts.ts`, `contrast.ts`, `lib/shipping/label-formats.ts`, `components/modules/QrCode` |
+| L10 | Public links built from the page's own origin (scan pages, share links, sticker links) | `SalesTab.tsx`, `pick/PrintStickersButton.tsx`, `print/labels/page.tsx`, `binders/ShareLink.tsx`, `lib/collection/share-links.ts` |
+| L11 | Server limits hand-copied into the client (for example `MAX_PHOTOS_OF`) | `RealAddCardsTab.tsx`, `useLeafCareerGaps.ts`, `data/store.ts` |
+| L12 | Pick-list model; price-sticker plan, caption and minimum | `pick/model.ts`, `stickers/stickerPlan.ts`, `convex/lib/{stickerCaption,stickerMinimum}` |
+| L13 | Address parsing, postage error copy, tracking status and delivery progress | `lib/shipping/{parse-address,postage-error,tracking-status,delivery-progress}` |
+| L14 | eBay setup gaps, MySlabs money, marketplace pause and re-auth notices | `lib/marketplace/*`, `convex/lib/{ebayListing,listingReadiness,marketplacePause}` |
+
+## A. Sign-in, shell and profile
+
+| Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
+|---|---|---|---|---|---|---|---|---|
+| Sign in / sign up | Clerk account; JWT to Convex | `/signin`, `/sign-up` | `auth`, `userProfile` | OAUTH | — | shipped | — | — |
+| App shell | Binder tabs, phone nav, admin gate | layouts | `userProfile` | KEY | — | shipped | — | — |
+| Appearance | Light, Dark, System theme | `/profile/settings` | `userProfile` | — | tokens in `app/theme.css` | shipped | — | — |
+| Defaults | Default condition, minimum print price, how binders open | `/profile/settings` | `userProfile` | — | — | shipped | — | — |
+| Public profile | Username, avatar, bio for `/u/:username` | `/profile/public` | `publicProfile` | FILE | — | shipped | — | — |
+| Marketplace connections | BSC and SportLots (password sent once, never stored), eBay (OAuth plus policies), MySlabs (API key), BSC listing settings | `/profile/credentials`, `/profile/ebay` | `credentials`, `ebayConnect`, `myslabsConnect`, `marketplacePause` | OAUTH | L14; eBay return-origin allowlist | shipped | — | — |
+| Return address | Private ship-from address | `/profile/shipping` | `shipping` | — | L13 | shipped | — | — |
+| Postage key | EasyPost key: save, check, clear | `/profile/postage` | `postage` | — | — | shipped | — | — |
+| API keys | Self-service Clerk API keys | `/profile/api-keys` | Clerk only | CLIP | — | shipped | — | — |
+
+## B. Dashboard and requests
+
+| Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
+|---|---|---|---|---|---|---|---|---|
+| Dashboard | Stats, set board, just completed, hopper, shipping band, new listings, to-do, sync holds | `/dashboard` | `dashboard`, `listingSync`, `inPersonSales`, `syncReports` | — | L5 (title preview) | shipped | — | — |
+| Report to crew | Report a data problem from a card or set | dashboard, card drawer | `syncReports` | — | — | shipped | — | — |
+| Card and set requests | Ask the crew for a missing card or set; read the replies | `/requests?request=`, Request dialog | `requests`, `collectionRequests`, `catalogPhotos` | FILE | — | shipped | — | — |
+| Admin dashboard tiles | Crew desk, usage counts, MLB review count, sets to build | `/dashboard` (admins) | `crewDesk`, `adminUsage`, `mlbSyncSuggestions`, `setsToBuild` | — | — | shipped | — | — |
+
+## C. Collection (binders)
+
+| Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
+|---|---|---|---|---|---|---|---|---|
+| My Cards | Owned shelf, need list, quick add, find card, scoreboard | `/collection?tab=cards` | `collection`, `collectionOwnedSearch`, `collectionWants` | KEY | L6 | shipped | — | — |
+| Checklists | Sport, year, brand, set cascade; search; have and want toggles; jump to a card | `/collection?tab=checklists`, `/inventory?tab=checklists` | `collectionCatalog`, `collection`, `collectionWants` | KEY | `convex/lib/catalogView` | shipped | — | — |
+| My Binders desk | Binders, 9-pocket pages, page turns, pack tray, binder settings, label designer | `/collection?tab=binders` | `collectionContainers`, `boxPages`, `collectionBoxSections` | DND, KEY | L6 | shipped | — | — |
+| Smart binders | Rule builder; scheduled fits | binder settings | `binderRules` | — | L6 | shipped | — | — |
+| Binder scope | "Binder: All" pick narrows every view | `?scope=` | `collection` | — | L6 | shipped | — | — |
+| Card drawer | Detail, copies, condition, notes, types, also pictured, move between homes, previous and next | `?card=` on any tab | `collection`, `collectionContainers`, `cardNotes` | KEY | L6 | shipped | — | — |
+| Card photos | Copy photos and catalog photos: add, pair front and back, crop, rotate | card drawer | `copyPhotos`, `photoEdits`, `catalogPhotos` | FILE | L8 | shipped | — | — |
+| Undo | Status line undoes the last write | all tabs | `collection` (inverse writes) | KEY | L6 | shipped | — | — |
+| Share links | Make a binder, box, want list, trade or for-sale page public and copy its link | binder settings, share | `publicProfile`, `publicCollection` | CLIP | L10 | shipped | — | — |
+
+## D. Inventory (boxes) and selling
+
+| Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
+|---|---|---|---|---|---|---|---|---|
+| Inventory list | Search, quantity rows, quick entry, target box | `/inventory?tab=cards` | `collectionInventory`, `collection` | KEY | L6 | shipped | — | — |
+| Common price | Per-set price, required before boxing | inventory, intake | `commonPrices` | — | — | shipped | — | — |
+| My Boxes desk | Boxes, big box, box stack, sort, listed toggle, public box | `/inventory?tab=boxes` | `collectionContainers`, `boxPages`, `collectionBoxSections` | DND | L6 (box order) | shipped | — | — |
+| Quick count into a box | Checklist counts typed straight into a target box | `/inventory?tab=checklists&box=` | `collection`, `collectionInventory` | KEY | — | shipped | — | — |
+| Marketplace listing | Listing gate, held cards, Sync, listed-on, MySlabs hold release | card drawer, Sync status | `listingSync`, `listingGate`, `listingDrainMyslabs`, `cardListedOn` | — | L5, L14 | shipped | — | — |
+| Sync status | What is syncing, what waits, each set's last result | `/inventory?tab=sync` | `listingSync`, `syncReports` | — | — | shipped | — | — |
+| Sales | Marketplace orders; show sales pending confirm or cancel; packing list; order sticker | `/inventory?tab=sales` | `listingSales`, `inPersonSales`, `orderSticker`, `shipmentTracking` | PRT | L9, L10 | shipped | — | — |
+| Pick list | Pull sold cards: mark pulled, sold photos, print sheet | `/inventory?tab=pick` | `pickList` | PRT | L9, L12 | shipped | — | — |
+| Price stickers | QR price stickers for the show table | boxes, inventory | `saleStickers`, `stickerCaptions` | PRT | L9, L10, L12 | shipped | — | — |
+
+## E. Intake and scanner (primary native goal)
+
+| Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
+|---|---|---|---|---|---|---|---|---|
+| Add cards from photos | One run per home and set; lanes (Reading, Pairing, Matching, Needs you, Saved); save, swap, unpair, set aside; change set; recent runs; held tray | `?tab=add&run=` (both sides) | `intakeRuns`, `intakePhotos`, `placeholderStream`, `placeholderPairing`, `placeholderPipeline`, `adapters/placeholderUploads` | FILE, DND, KEY | L7, L8, L11 | shipped | — | — |
+| Scanner | Duplex sheet-fed scan of each card, front then back, into the open run. Web today: a separate Mac CLI (`apps/scanner`, bundled SANE) joins by six-character code using an API key. Native: drives the scanner itself, with no code, key or extra download, and uploads with the signed-in user's Clerk session (never an API key or machine token, never `joinIntakeRunByScannerCode`; a function that accepts only the machine token is a server endpoint needed). | Add cards → Use a scanner | today `intakeScanner`, `adapters/placeholderUploads`, `placeholderStream`; native the same minus the join | SCN | Per-model scanner settings, tone, settle, stall watchdog, release on stop (`apps/scanner/src/{scanimage,tone,session}.ts`) | shipped (CLI, Mac only) | — | — |
+| Placeholder sheets | Upload scans; review grid; hand-crop rescue; print a 3×3 true-size sheet | `/print/placeholders?jobId=` | `placeholderPipeline`, `placeholderPairing`, `placeholderStream` | FILE, PRT | L7, L8, L9 | shipped | — | — |
+
+## F. Printing and shipping
+
+| Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
+|---|---|---|---|---|---|---|---|---|
+| Print Shop hub | Lists the print tools | `/print` | — | — | — | shipped | — | — |
+| Shipping label | Address, buy USPS postage (EasyPost), print 4×6 or PWE | `/print/shipping` | `shipping`, `postage`, `usageEvents` | PRT | L9, L13 | shipped | — | — |
+| Blackout label | Solid black 4×6 to cover an old label | `/print/shipping/blackout` | — | PRT | L9 | shipped | — | — |
+| Label history | Reprint the last 25 labels; USPS scan timeline; buyer scan link | `/print/labels` | `shipping`, `shipmentTracking` | PRT, CLIP | L9, L10, L13 | shipped | — | — |
+| QR code | QR for an in-person sale | `/print/qr` | `publicProfile` | PRT | L9 | shipped | — | — |
+| Spine labels | Player name in team colours; 11 typefaces; Letter or A4 | `/print/spine-label` | `teams`, `leagues` | PRT | L9 (fonts, contrast) | shipped | — | — |
+
+## G. Set Builder, Set Up and Tidy Up (operator)
+
+| Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
+|---|---|---|---|---|---|---|---|---|
+| Set Builder drill | Sport → year → brand → set → variant types, inserts, parallels; create, rename, move set to brand, make insert or parallel, promote to set; attributes panel | `/admin/set-builder?sport=…` | `selectorOptions`, `brandView`, `setInsertConversion`, `setParallelConversion` | KEY | L5 | shipped | — | — |
+| Marketplace tree sync | Fetch BSC and SportLots; sync review; SportLots set review; attach sets; cross-listing import; re-auth and paused notices | Set Builder | `selectorOptions`, `slSetReview`, `marketplaceFetchCache`, `marketplacePause` | — | L3, L14 | shipped | — | — |
+| Card checklist | Fetch, Match Cards, commit; card editing (players, teams, features, league, prefix, notes, titles) | Set Builder leaf | `cardChecklist`, `checklistCandidates`, `cardPlayersBulk`, `cardSecondaryPlayers`, `cardFeaturesResolve`, `cardNoTeamBulk`, `cardLeague` | KEY | L2, L5 | shipped | — | — |
+| Publisher checklists | Upload a PDF, CSV or XLSX; publisher links; pairs | Set Builder, Set Up | `publishedChecklists`, `publishedChecklistPairs` | FILE | L4 | shipped | — | — |
+| Set Up wizard | Fetch, Checklist, Base, Group parallels, Reconcile, Attributes, Build | `/admin/set-builder/set-up` | `setUp`, `setUpFetch`, `parallelChecklistBuild`, `setReconciliation`, `baseMatchProbe`, `autographFormat` | KEY | L1, L2, L5 | shipped | — | — |
+| Tidy Up | Walk through names, teams, careers, tags and titles | Set Builder, Set Up | `tidyCards`, `tidyLookups`, `tidyNames`, `tidyEditNames`, `tidySettleTeamNames`, `tidyCameo`, `titleDrops`, `parallelCopyTitles` | KEY | L5 (heaviest) | shipped | — | — |
+| Sets to Build | This year's sets still unbuilt | `/admin/sets-to-build` | `setsToBuild` | — | — | shipped | — | — |
+
+## H. Admin: entities and operations
+
+| Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
+|---|---|---|---|---|---|---|---|---|
+| Players | Search, edit, merge; MLB, NFL, NBA, NPB and college suggestions; Remove Sync Links | `/admin/players` | `players`, `playerMerge`, `mlbSyncSuggestions`, `careerCoverage` | — | — | shipped | — | — |
+| Teams | Edit; New Team dialog; team colours | `/admin/teams` | `teams`, `teamColorSources` | — | — | shipped | — | — |
+| Leagues | Edit leagues | `/admin/leagues` | `leagues` | — | — | shipped | — | — |
+| Franchises | Group a club's historical team rows | `/admin/franchises` | `franchises` | — | — | shipped | — | — |
+| Tags | Card-tag vocabulary | `/admin/tags` | `attributeTags` | FILE | — | shipped | — | — |
+| Pipeline runs | Every user's photo pipeline runs; abort | `/admin/pipeline-runs` | `placeholderPipeline` | — | — | shipped | — | — |
+| Card requests | Crew replies to collectors | `/admin/card-requests`, crew desk | `collectionRequests`, `requests`, `crewDesk` | — | — | shipped | — | — |
+| Sync status (all users) | Read-only view of every collector's sync | `/admin/sync-status` | `listingSync`, `adminUsers` | — | — | shipped | — | — |
+
+## I. Public pages (web-only: native apps link to them)
+
+These pages serve buyers and visitors who have no app. A native app's parity
+duty is to create and copy their links (minted by the server, L10) and open
+them like any other link, in the system's browser. They are never shown
+inside the app (Jason, 2026-12-17).
+
+- Public profile and shared pages: `/u/:username`, `/u/:username/binders/:path`, `/boxes/:path`, `/want-list`, `/up-for-trade`, `/for-sale` (`publicProfile`, `publicCollection`).
+- Buyer show sale page: `/u/:username/sale`, with a camera QR scanner and pay sheet (`inPersonSales`).
+- Sticker short link `/s/:token` (`inPersonSales`); buyer tracking `/track/:token` (`publicTracking`).
+- Marketing and help: `/`, `/about`, `/privacy`, `/collection-tracking`, `/ai-card-identification`, `/managing-inventory`, `/shipping-labels`, `/print-shop`, `/easypost-setup`.
+
+## Not for parity
+
+- Prototypes and demos: `/collection/1`–`/5` (`app/collection/prototypes`), `/demo`, `/demo/collection`, `/demo/inventory`, `/demo/set-up`, `/binder-tracking` (demo redirect).
+- Developer and test pages: `/design/primitives`, `/testing/*`.
+- Legacy redirects: `/labels`, `/qr-code`, `/placeholders`, `/set-selector`, `/pipeline-runs`.
+
+## Decisions (Jason, 2026-12-17)
+
+- **Public pages (Group I):** links only. "open" means the system's browser,
+  never inside the app.
+- **CLI scanner** (`apps/scanner`): retired once both native apps scan.
+- **Printing (L9):** the server makes each printable page as a true-size PDF;
+  web, Mac and Windows all print that file.
+- **Prize Pool** (`/profile/prizes`): web-only for now, not in parity.
+
+## Native build order
+
+0. **Server prerequisites (web PRs, before native code).** Move L3
+   server-side; have the server mint public URLs (L10) from a fixed
+   configured origin, never a client-supplied origin, and export shared
+   limits (L11); move printing to server-made PDFs (L9), which carry buyer
+   addresses (labels), so they are owner-checked and short-lived; server-side
+   file parsing (L4) needs inflate and size caps; prove a Convex client and
+   Clerk sign-in on each platform.
+1. **Sign-in, shell, theme, profile defaults.** Every later area needs auth,
+   the Convex client and the design tokens.
+2. **Intake and scanner** (the primary goal). Brings a thin slice of C and D:
+   list and create homes, the checklist set picker, common price. Then Add
+   cards from photos, which uses the same run model and lanes (L7, L8).
+3. **Collection and inventory core.** My Cards, Checklists, the binder and box
+   desks, card drawer and photos, undo, share links. L6 is the big client
+   model to move server-side.
+4. **Selling.** Marketplace connections (OAuth hand-off), listing, Sync
+   status, Sales, pick list, price stickers.
+5. **Printing and shipping.** Print Shop tools, labels, postage.
+6. **Dashboard and requests.**
+7. **Admin entities and operations.**
+8. **Set Builder, Set Up, Tidy Up last.** Most of the client-only logic lives
+   here (L1, L2, L4, L5); each moves behind a Convex function first.
+
+Parity is reached when every row above reads `shipped` in all three columns.
+After that, every new feature ships on all three platforms.
