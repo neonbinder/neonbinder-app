@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NEXT_BUSY_AFTER_MS, useSetUpSteps } from "./SetUpShell";
-import { nextAnnouncement, type SkippedSteps, type StepKey } from "./steps";
+import { SET_UP_KEEP, nextAnnouncement, setsToBuildReturnPath, type SkippedSteps, type StepKey } from "./steps";
 
 function setup(initialStep: StepKey, done: ReadonlySet<StepKey> | undefined, skipped: SkippedSteps = {}, onNext?: (k: StepKey) => void) {
   const wrapper = ({ children }: { children: ReactNode }) => (
@@ -360,5 +360,23 @@ describe("Next says it is busy once a read is slow (NEO-724, WCAG 4.1.3)", () =>
     act(() => result.current.steps.go.next());
     expect(vi.getTimerCount()).toBe(0);
     expect(result.current.steps.nextBusy).toBe(false);
+  });
+});
+
+describe("where the wizard was opened from (NEO-872)", () => {
+  it("keeps set, from and sport across a step move, and drops the rest", () => {
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <MemoryRouter initialEntries={["/?set=s1&from=sets-to-build&sport=sp-bb&step=checklist&row=r1"]}>{children}</MemoryRouter>
+    );
+    const { result } = renderHook(() => ({ steps: useSetUpSteps({ skipped: {}, keep: SET_UP_KEEP }), location: useLocation() }), { wrapper });
+    act(() => result.current.steps.go.next());
+    expect(result.current.location.search).toBe("?set=s1&from=sets-to-build&sport=sp-bb&step=fetch");
+  });
+
+  it("returns only to Sets to Build, with the sport when there is one", () => {
+    expect(setsToBuildReturnPath(new URLSearchParams("set=s1&from=sets-to-build"))).toBe("/admin/sets-to-build");
+    expect(setsToBuildReturnPath(new URLSearchParams("set=s1&from=sets-to-build&sport=sp-bb"))).toBe("/admin/sets-to-build?sport=sp-bb");
+    expect(setsToBuildReturnPath(new URLSearchParams("set=s1&sport=sp-bb"))).toBeUndefined();
+    expect(setsToBuildReturnPath(new URLSearchParams("set=s1&from=%2Fadmin%2Fusers"))).toBeUndefined();
   });
 });

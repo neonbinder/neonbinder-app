@@ -11,8 +11,9 @@
 // all). Pink is read as painted (`neon-pink-text`, dark mode, the suite's pin), Try again beside it
 // is not pink. Each Skip is proved by the row's line, its buttons gone (paired with that positive),
 // the headline's own words and where focus lands. Done is held while a row fails and usable after.
-// A reload re-reads the jobs from the server. Done opens the Set Builder; Back returns to the Build
-// step (the step is in the URL), still skipped.
+// A reload re-reads the jobs from the server. Done opens the Set Builder on the set (its URL, not
+// Sets to Build: the wizard was opened from the Set Builder's door, NEO-872); Back returns to the
+// Build step (the step is in the URL), still skipped.
 //
 // HOW A ROW FAILS, with no product hook (the failing build is real): the insert `skshost<T>` is
 // made by hand under `Insert` with NO checklist section and no marketplace id, so its own build
@@ -173,6 +174,9 @@ test(
     await done.click();
 
     // ══ DONE opens the Set Builder; Back returns to the Build step, still skipped ══
+    // NEO-872: the wizard was opened from the Set Builder's own door (no `from=sets-to-build`), so Done
+    // goes to the Set Builder on the set's drill path, never to Sets to Build.
+    await expect(page).toHaveURL(/\/admin\/set-builder\?(.*&)?set=[^&]+/);
     await expect(setBuilderReady(page)).toBeVisible();
     await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
     await page.goBack();

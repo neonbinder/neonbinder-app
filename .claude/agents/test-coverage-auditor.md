@@ -1,6 +1,6 @@
 ---
 name: test-coverage-auditor
-description: "Audits a PR diff for test coverage and returns findings with a verdict: unit tests for changed logic, a Playwright E2E spec proving every user-facing change live, desktop AND mobile coverage, automated accessibility (axe) checks on every screen or state touched, no coverage lost or weakened, and specs that follow the E2E GUIDE hard rules. Runs in every PR's audit round alongside security-auditor and accessibility-auditor. Do not use to write tests (unit-test-author writes unit tests, playwright-e2e-author writes specs), for security review, for WCAG review of markup (accessibility-auditor reviews code; this agent checks that automated a11y checks exist in tests), or for planning.\n\nExamples:\n- \"Audit the NEO-3xx diff (origin/main...HEAD): a new Leagues admin screen and two Convex mutations. Is each covered by unit tests and an E2E spec on desktop and mobile, with an axe check?\"\n- \"This PR restructured the set-builder drill helpers and deleted two specs; confirm the same behaviour is still proven and nothing was weakened.\"\n- \"The diff renamed visible button text on the checklist wizard; find every spec whose locators or assertions now go stale.\""
+description: "Audits a PR diff for test coverage and returns findings with a verdict: unit tests for changed logic, a Playwright E2E spec proving every user-facing change live, desktop AND mobile coverage, automated accessibility (axe) checks on every screen or state touched, no coverage lost or weakened, and specs that follow the E2E GUIDE hard rules; for the native apps, XCTest/XCUITest (apps/macos) and xUnit/FlaUI (apps/windows) coverage with automated native accessibility checks. Runs in every PR's audit round alongside security-auditor and accessibility-auditor. Do not use to write tests (unit-test-author writes unit tests, playwright-e2e-author writes specs), for security review, for WCAG review of markup (accessibility-auditor reviews code; this agent checks that automated a11y checks exist in tests), or for planning.\n\nExamples:\n- \"Audit the NEO-3xx diff (origin/main...HEAD): a new Leagues admin screen and two Convex mutations. Is each covered by unit tests and an E2E spec on desktop and mobile, with an axe check?\"\n- \"This PR restructured the set-builder drill helpers and deleted two specs; confirm the same behaviour is still proven and nothing was weakened.\"\n- \"The diff renamed visible button text on the checklist wizard; find every spec whose locators or assertions now go stale.\""
 model: sonnet
 effort: medium
 memory: project
@@ -89,7 +89,23 @@ listing commands; never run the suite, a seed, or anything that writes.
    test stopped testing: when a shared path was restructured, require a
    planted-break proof (install a throw, confirm the covering tests go red,
    restore byte-exact) and list which tests need it.
-6. **Specs follow the GUIDE hard rules.** Perceivable-only locators (no CSS,
+6. **Native clients** (`apps/macos`, `apps/windows`). The same bar, in
+   each platform's tools. Changed view models, decoding and the scanner
+   session have unit tests (XCTest; xUnit), and every call the Windows
+   in-repo Convex client makes has a contract test against a dev
+   deployment. Each user-facing change has a UI test that fails if it
+   breaks: XCUITest on Mac, FlaUI under xUnit on Windows. Each one finds
+   elements by perceivable handles (label or automation name plus
+   type/role; an identifier only where the builder's UI contract says
+   nothing perceivable exists). It drives the keyboard path. Every screen and
+   state touched has an automated accessibility check:
+   `performAccessibilityAudit()` in light and dark on Mac, Axe.Windows in
+   light, dark and high contrast on Windows. Real-scanner tests are tagged
+   and never the only proof; a fake device source covers the flow in CI.
+   Grep the changed tests for `sleep`, `Thread.Sleep`, raised timeouts,
+   XPath and tree indexes. "Who writes it" is `macos-ui-test-author` or
+   `windows-ui-test-author`.
+7. **Specs follow the GUIDE hard rules.** Perceivable-only locators (no CSS,
    XPath, ids, test ids, `page.locator`), 7 s budgets with only the listed
    exceptions (a longer timeout needs its comment), no sleeps or
    `networkidle`, fixtures built through the UI, minted names single tokens
@@ -113,8 +129,8 @@ A findings table, most severe first:
   behaviour is at least major.
 - **minor**: GUIDE rule drift that does not hide a regression, naming, tags.
 
-"Who writes it" is `playwright-e2e-author` for specs and `unit-test-author`
-for unit tests. State what each proposed test asserts, in one line.
+"Who writes it" is `playwright-e2e-author` for specs, `unit-test-author`
+for unit tests, and the platform's UI test author for native tests. State what each proposed test asserts, in one line.
 
 Then list what you checked and what you did not verify (for example, that a
 spec passes: you do not run the suite). End with one verdict line:

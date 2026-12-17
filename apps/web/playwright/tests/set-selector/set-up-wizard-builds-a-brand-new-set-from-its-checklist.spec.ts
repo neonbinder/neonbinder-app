@@ -11,8 +11,16 @@
 // cards, with no Print run cell on the whole set; an empty "Set name in titles" fills its
 // placeholder in as text on focus, and leaving it untouched saves nothing), then "Build it", which
 // opens the Build step at once. The Build step's ledger runs the Base's build in this tab and
-// reaches "Built 1 of 1 · Base: Built 2 cards"; Done returns to the Set Builder opened on the set's
-// own row (its drill path), where the two cards are on the Base, each born /25 (the checklist
+// reaches "Built 1 of 1 · Base: Built 2 cards". NEO-872 (Jason: "when I click done instead of
+// leaving me on the Set Builder page it should bring me back to the Sets to Build, with the same
+// filter selected"): the wizard is opened as Sets to Build's "Set up" link opens it, with
+// `&from=sets-to-build&sport=<Baseball's id>` (the link itself, which lists only this year's BSC
+// sets, is pinned by admin-sets-to-build.spec.ts; this hand-made set can never be listed there), both
+// params ride every step move, and Done lands on `/admin/sets-to-build?sport=<id>` with the Sport
+// filter on Baseball and the list read for Baseball. (Done with no `from` opening the Set Builder is
+// pinned by set-up-wizard-build-skip-sets-a-failed-row-aside-and-done-unlocks.spec.ts.) Back returns
+// to the Build step; its "Back to the Set Builder" link opens the Set Builder on the set's own row
+// (its drill path), where the two cards are on the Base, each born /25 (the checklist
 // brings no run, so the Base's default reached the built cards), and the row has no door any more
 // (a run whose every job is built has nothing to continue, and no marketplace can link its cards).
 // NEO-779: that holds while SportLots is paused. With SportLots live (it lists the set by sport and
@@ -58,7 +66,7 @@ import {
   setBuilderReady,
 } from "../../support/set-builder";
 import { setChecklistPanel } from "../../support/published-checklist";
-import { confirmDeleteCardButton, deleteCardButton, editCardButton } from "../../support/cards";
+import { confirmDeleteCardButton, deleteCardButton, editCardButton, escapeRe } from "../../support/cards";
 
 const CARDS = [
   { number: "1", player: "Gunnar Henderson" },
@@ -161,10 +169,24 @@ test(
     const door = page.getByRole("link", { name: "Set up this set", exact: true });
     await expect(door).toBeVisible();
 
+    // NEO-872: the drill path names the sport (`sport=<id>`), the id Sets to Build's filter puts in its URL.
+    await expect(page).toHaveURL(/[?&]sport=[^&]+/);
+    const sportId = new URL(page.url()).searchParams.get("sport")!;
+
     // ══ 1. CHECKLIST ══
     await door.click();
     await expect(stepHeading("Checklist")).toBeVisible();
     await expect(page).toHaveURL(/\/admin\/set-builder\/set-up\?set=/);
+    // NEO-872: reopened as Sets to Build's "Set up" link opens it, filtered to this set's sport (that
+    // page lists only this year's BSC sets, so it can never list this hand-made one; the link's href
+    // is admin-sets-to-build.spec.ts's proof). Both params must ride every step move to reach Done.
+    const fromSetsToBuild = new URL(page.url());
+    fromSetsToBuild.searchParams.set("from", "sets-to-build");
+    fromSetsToBuild.searchParams.set("sport", sportId);
+    await page.goto(fromSetsToBuild.toString());
+    await expect(stepHeading("Checklist")).toBeVisible();
+    const keepsTheReturn = new RegExp(`[?&]from=sets-to-build&sport=${escapeRe(sportId)}(&|$)`);
+    await expect(page).toHaveURL(keepsTheReturn);
     // Held until the set has a checklist (Skip beside it is NEO-714's own spec).
     await expect(next()).toHaveAttribute("aria-disabled", "true");
     await expectAccessible(page, { label: "Set Up wizard: Checklist, none yet" });
@@ -236,6 +258,8 @@ test(
     const attributes = stepHeading("Attributes");
     await expect(attributes).toBeVisible();
     await expect(page).toHaveURL(/[?&]step=attributes(&|$)/);
+    // NEO-872: the save's own move (past three skipped steps) kept where the wizard came from.
+    await expect(page).toHaveURL(keepsTheReturn);
     await expect(attributes).toBeFocused();
     // Said to a screen reader (NEO-724): the save, and where it went. The steps it went past are
     // skipped (not in this set), not checked, so it "moved on" rather than "skipped to".
@@ -377,13 +401,36 @@ test(
       await expect(next("Done")).toHaveCount(0);
     }
     await expectAccessible(page, { label: "Set Up wizard: Build, built" });
-    if (env.SL_PAUSED) await next("Done").click();
-    else await backToBuilder.click();
+    await expect(page).toHaveURL(/[?&]step=build(&|$)/);
+    await expect(page).toHaveURL(keepsTheReturn);
+    if (env.SL_PAUSED) {
+      // ══ NEO-872: DONE RETURNS TO SETS TO BUILD, WITH THE SAME SPORT FILTER ══ (the page's look,
+      // filtered to one sport, is admin-sets-to-build.spec.ts's axe check)
+      // Paused-only: with SportLots live this run ends with cards left to link, so Done never
+      // shows. When SportLots returns, move this proof to a spec whose run finishes fully linked.
+      await next("Done").click();
+      await expect(page).toHaveURL(new RegExp(`/admin/sets-to-build\\?sport=${escapeRe(sportId)}$`));
+      const setsToBuild = page.getByRole("region", { name: /^Sets to Build\b/ });
+      await expect(setsToBuild.getByRole("heading", { name: /^Sets to Build\b/, level: 2 })).toBeVisible();
+      await expect(
+        setsToBuild.getByRole("combobox", { name: /^Sport\b/ }).getByRole("option", { selected: true }),
+      ).toHaveText(target.sport);
+      // The list is read for that sport: its one polite line names it (rows or none).
+      await expect(
+        setsToBuild.getByRole("status").filter({ hasText: /^(Showing \d|Nothing to build)/ }),
+      ).toHaveText(new RegExp(`^(Showing \\d+ sets? in ${target.sport}|Nothing to build in ${target.sport}\\. Totally caught up\\.)$`));
+      // Navigation lives in the URL: Back reopens the Build step, still finished.
+      await page.goBack();
+      await expect(stepHeading("Build")).toBeVisible();
+      await expect(page).toHaveURL(keepsTheReturn);
+      await expect(next("Done")).not.toHaveAttribute("aria-disabled", "true");
+    }
+    await backToBuilder.click();
 
     // ══ BACK IN THE SET BUILDER, ON THE SET'S OWN ROW: the cards are on the Base, and a finished run
     // has no door (SportLots paused; live, its door is "Link remaining cards") ══
     await expect(setBuilderReady(page)).toBeVisible();
-    // Done opens the set's drill path, not the Set Builder's root: the set's Base is listed with no drill.
+    // The link opens the set's drill path, not the Set Builder's root: the set's Base is listed with no drill.
     await expect(page).toHaveURL(/\/admin\/set-builder\?.*set=/);
     await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
     // Every job built: nothing to continue, and (SportLots paused) nothing any marketplace could link.

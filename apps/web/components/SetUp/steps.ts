@@ -38,6 +38,24 @@ export function stepLabel(key: StepKey): string {
 /** The Checklist step's rail line on a run that links the set's own cards instead of reading a checklist (NEO-779). */
 export const LINKING_CHECKLIST_SKIP = "Uses this set's cards";
 
+/**
+ * NEO-872 — the Sets to Build page opens the wizard with `from=sets-to-build` (and `sport=<id>` when its Sport filter
+ * is set), so Done can return there with the same filter. Both live in the URL and survive every step move
+ * (`SET_UP_KEEP`). The wizard only ever returns to the one fixed path, never to anything the URL names.
+ */
+export const SETS_TO_BUILD_PATH = "/admin/sets-to-build";
+export const FROM_PARAM = "from";
+export const FROM_SETS_TO_BUILD = "sets-to-build";
+export const SPORT_PARAM = "sport";
+export const SET_UP_KEEP: readonly string[] = ["set", FROM_PARAM, SPORT_PARAM];
+
+/** Where Done goes when the wizard was opened from Sets to Build (its sport filter kept), else undefined. */
+export function setsToBuildReturnPath(params: URLSearchParams): string | undefined {
+  if (params.get(FROM_PARAM) !== FROM_SETS_TO_BUILD) return undefined;
+  const sport = params.get(SPORT_PARAM);
+  return sport ? `${SETS_TO_BUILD_PATH}?${SPORT_PARAM}=${encodeURIComponent(sport)}` : SETS_TO_BUILD_PATH;
+}
+
 /** The steps that are skipped over, each with what the rail says about it. */
 export type SkippedSteps = Partial<Record<StepKey, string>>;
 

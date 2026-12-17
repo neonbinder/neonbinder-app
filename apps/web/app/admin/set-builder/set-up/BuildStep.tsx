@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useConvex, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "@/convex/_generated/api";
@@ -22,6 +22,7 @@ import { StepFooter } from "@/components/SetUp/footer-host";
 import { BuildTidyHosts, useBuildTidyAll } from "@/components/SetUp/useBuildTidyAll";
 import { TIDY_ALL_KEY, TIDY_ALL_PARAM, nowhereToFocus } from "@/components/SetUp/useTidyAll";
 import { useRetryJob, useSetUpEligibility, useSetUpJobStatuses, useSkipJob, useStartBuild } from "@/components/SetUp/setUpApi";
+import { setsToBuildReturnPath } from "@/components/SetUp/steps";
 import { useSetUpRunner } from "@/components/SetUp/useSetUpRunner";
 import type { SetUpStepProps } from "./step-types";
 
@@ -198,6 +199,7 @@ export default function BuildStep({
   fetchSettled: boolean;
 }) {
   const navigate = useNavigate();
+  const [urlParams] = useSearchParams();
   const jobs = useSetUpJobStatuses(setId);
   const eligibility = useSetUpEligibility(setId);
   const runner = useSetUpRunner(setId, { enabled: (jobs?.length ?? 0) > 0 });
@@ -431,7 +433,7 @@ export default function BuildStep({
 
       <StepFooter
         nextLabel={relink ? LINK_REMAINING_LABEL : offersBuild ? "Build it" : "Done"}
-        onNext={relink ? onRelink : offersBuild ? () => void buildIt() : () => navigate(facts.builderPath)}
+        onNext={relink ? onRelink : offersBuild ? () => void buildIt() : () => navigate(setsToBuildReturnPath(urlParams) ?? facts.builderPath)}
         held={relink ? false : offersBuild ? starting || pickOwed : !summary.finished}
         reason={
           offersBuild
