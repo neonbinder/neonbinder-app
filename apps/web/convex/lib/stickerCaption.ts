@@ -34,7 +34,8 @@
  *  4. every variant level in full, then the number ("Insert Parallel #N");
  *  5. the last variant level in full, then the number;
  *  6. step 4 without the droppable words (`STICKER_CAPTION_DROPPABLE_WORDS`);
- *  7. step 5 without the droppable words;
+ *  7. step 5 without the droppable words (6 and 7 are skipped when a level
+ *     would lose its whole name: "Gold" alone would name the wrong card);
  *  8. the card number alone.
  * From step 2 on the "#" goes only to reach 20. A card with no number has none
  * of these. The names or levels left out make the caption blue.
@@ -230,9 +231,11 @@ function fallbackCaption(inputs: ListingCardInputs, all: readonly Piece[]): stri
   const name = all.find(({ kind }) => kind === "name");
   const levels = all.filter(({ kind }) => kind === "level");
   const lastLevel = levels.slice(-1);
-  // Only the level pieces lose droppable words; a level with nothing left is left out.
-  const trimmed = (pieces: readonly Piece[]) =>
-    pieces.map(withoutDroppable).filter((piece): piece is Piece => piece !== undefined);
+  // Only the level pieces lose droppable words; a level with nothing left skips the step.
+  const trimmed = (pieces: readonly Piece[]) => {
+    const left = pieces.map(withoutDroppable).filter((piece): piece is Piece => piece !== undefined);
+    return left.length === pieces.length ? left : [];
+  };
   const withNumber = (pieces: readonly Piece[]) => (pieces.length ? within20([...pieces, number]) : undefined);
   // A person's last name closes up; a card-name subject (`titleSurnames` returns it whole) never does.
   const closedName =

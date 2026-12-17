@@ -595,6 +595,11 @@ describe("more fallbacks inside the over-20 branch (NEO-863)", () => {
       expect(stickerCaptionFor(twoLevels("Members Only", "Rainbow Flare"))).toBe("Rainbow Flare #7");
     });
 
+    test("5 before 6: the last level in full comes before every level without droppable words", () => {
+      // Step 6 would be "Ace Rainbow Flare #7", 20.
+      expect(stickerCaptionFor(twoLevels("Ace Dual", "Rainbow Flare"))).toBe("Rainbow Flare #7");
+    });
+
     test("6: every level without droppable words comes before the last level alone", () => {
       expect(stickerCaptionFor(twoLevels("Ace Dual", "Rainbow Flare Refractors"))).toBe("Ace Rainbow Flare #7");
     });
@@ -671,10 +676,10 @@ describe("more fallbacks inside the over-20 branch (NEO-863)", () => {
       expect(stickerCaptionFor(solo("7", level("SuperFractor Rainbow Shimmer Flare")))).toBe("#7");
     });
 
-    test("a level made only of droppable words is left out; the rest stands", () => {
-      // Step 6: the emptied last level goes and the first stays.
+    test("a level made only of droppable words skips the step: another level alone would name the wrong card", () => {
+      // Step 6: never "Gold #PTP-26", which is the insert and not its parallel.
       expect(stickerCaptionFor(solo("PTP-26", level("Gold", "Dual Refractors"), { unnumberedPrintRun: 25812 }))).toBe(
-        "Gold #PTP-26",
+        "#PTP-26",
       );
       // Step 7: the emptied last level is skipped, never replaced by the level above.
       expect(stickerCaptionFor(solo("PTP-26", level("Members Only Special", "Dual Refractors"), { unnumberedPrintRun: 25812 }))).toBe(
