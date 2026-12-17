@@ -164,7 +164,15 @@ describe("a new set's default league is linked, never created", () => {
     });
     expect((await t.run((ctx) => ctx.db.get(setId)))!.leagueIds).toBeUndefined();
     expect(await leagueRows(t)).toHaveLength(0);
-    expect((await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect()))).toHaveLength(0);
+    // NEO-859 — the one thing scheduled is the job that reads the set's name for
+    // a team; it finds none here, so no league work follows and still no league row.
+    const scheduled = async () =>
+      (await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).map((j) => j.name);
+    expect(await scheduled()).toEqual(["setUpTeamFill:fillNewSetsTeamFromName"]);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await scheduled()).toEqual(["setUpTeamFill:fillNewSetsTeamFromName"]);
+    expect((await t.run((ctx) => ctx.db.get(setId)))!.leagueIds).toBeUndefined();
+    expect(await leagueRows(t)).toHaveLength(0);
   });
 
   test("links the existing row by full name, by the abbreviation as an alias, or by a unique abbreviation", async () => {

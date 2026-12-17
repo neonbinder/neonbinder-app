@@ -32,10 +32,9 @@ import { unionChildren } from "./selectorSyncStore";
  *    `features` are the brand's plus the level's own derivation
  *    (`deriveOwnLevelFeatures("setName", name)`), its `teamIds` the brand's
  *    set-level team (or No Team) copied down (`inheritedTeamDefault`; NEO-859: when the brand
- *    hands none down and the set's name is exactly one team, that team and its league),
- *    `children: []` until
- *    the Base exists, and `createdByUserId` from the caller's identity when
- *    there is one — never a client argument.
+ *    hands none down, `readName` is true and the caller schedules the name's
+ *    reading), `children: []` until the Base exists, and `createdByUserId`
+ *    from the caller's identity when there is one — never a client argument.
  *  - The BASE is the one row that carries the marketplace link, exactly
  *    where `BaseSetPicker` would put it, so the checklist fetch, the attach
  *    pane and the source chips all find it without a second concept. It gets
@@ -147,14 +146,6 @@ export const MAX_YEAR_SET_ROWS = 3000;
  * transaction rebuilds the year index (≤ `MAX_YEAR_SET_ROWS` reads), so 40
  * keeps a chunk far inside Convex's per-transaction limits while a 200-root
  * sync (`MAX_SL_SETS_PER_SYNC`) is five chunks, not two hundred index reads.
- *
- * NEO-859 — each root now also reads its name once for a team
- * (`lib/setTeamFromName`): 2 indexed reads plus a `get` per alias hit, plus
- * the team's league when one is found, and the brand's year and sport walk
- * once per transaction. Typically 2-4 reads per root, so a full chunk adds
- * ~100-160 on top of its 160 writes; the pathological ceiling (every name
- * hitting the 16-row scan window) is 40 x 19 = 760, still under the ~900
- * line. The chunk size is unchanged and nothing is truncated.
  */
 export const MAX_SL_SETS_PER_MUTATION = 40;
 
@@ -286,7 +277,17 @@ export type InsertSetWithBaseRefusal =
   | { ok: false; reason: "exists_elsewhere"; matches: SetElsewhereMatch[] };
 
 export type InsertSetWithBaseResult =
-  | { ok: true; setId: Id<"selectorOptions">; baseId: Id<"selectorOptions"> }
+  | {
+      ok: true;
+      setId: Id<"selectorOptions">;
+      baseId: Id<"selectorOptions">;
+      /**
+       * NEO-859 — the brand handed down no team, so the set's name is still to
+       * be read for one. The caller hands `setId` to `scheduleSetNameFill`
+       * (`setUpTeamFill`), once per transaction.
+       */
+      readName: boolean;
+    }
   | InsertSetWithBaseRefusal;
 
 /**
@@ -420,10 +421,9 @@ export async function insertSetWithBaseFromSl(
     ...deriveOwnLevelFeatures("setName", value),
   };
   // NEO-569 — and born with its sport's major league.
-  // NEO-859 — or, when the set's name is exactly one team, with that team and
-  // its league (`bornSetTeamAndLeague`). The Base below inherits the SET's
-  // team, which is the brand's unless the name supplied one.
-  const born = await bornSetTeamAndLeague(ctx, brand, value);
+  // NEO-859 — through `bornSetTeamAndLeague`; the name is read for a team by
+  // the fill job the caller schedules (`readName`), not here.
+  const born = await bornSetTeamAndLeague(ctx, brand);
   const setId = await ctx.db.insert("selectorOptions", {
     ...newRowSubtreeCounts("setName"),
     level: "setName",
@@ -470,5 +470,5 @@ export async function insertSetWithBaseFromSl(
   // The next root of the batch sees this set exactly as a re-read would.
   index?.siblingKeys.set(key, { _id: setId, value });
 
-  return { ok: true, setId, baseId };
+  return { ok: true, setId, baseId, readName: born.readName };
 }

@@ -442,9 +442,10 @@ import {
   findOrCreateLeague,
   normalizeLeagueName,
 } from "./leagues";
-// NEO-569 / NEO-859 — a new SET is born with the sport's major league, or with
-// the team its name says and that team's league.
+// NEO-569 / NEO-859 — a new SET is born with the sport's major league; one that
+// inherits no team has its name read for a team just after (the fill job).
 import { bornSetTeamAndLeague } from "./lib/setTeamFromName";
+import { scheduleSetNameFill } from "./setUpTeamFill";
 // PR 451 (NEO-478 / NEO-487) — the publisher checklist's pairing (pure, rule
 // 7), the shared team splitter, and the "Waiting on BuySportsCards…" run key.
 import {
@@ -3411,16 +3412,6 @@ export const getCardChecklist = query({
  *
  * 800 writes plus the ~60 fixed operations lands just under the ~900 line.
  *
- * NEO-859 — a fresh `setName` insert also spends the READS of the team lookup
- * that reads the set's name (`lib/setTeamFromName.bornSetTeamAndLeague`): two
- * indexed reads, a `get` per alias hit, the team's league when one is found,
- * and the brand's year-and-sport walk once. They are charged to this budget
- * (`lookupOps`, reported inside `writeOps`) so a year sync that mints hundreds
- * of sets stays under the line: about 3 spent per new set instead of 1, so a
- * page stores roughly a third as many new sets and the replay (same payload,
- * stored prefix matching by id for free) walks into the rest. Nothing is
- * dropped: an unreached item is `hasMore`, exactly as for writes.
- *
  * The UNLINK pass runs AFTER the item loop, so its patches land in the
  * reported `writeOps` but are not part of the budget CHECK — it is never
  * truncated, for the reason its sibling gives: it is evidence-driven (a
@@ -3440,15 +3431,11 @@ export const SELECTOR_STORE_WRITE_BUDGET = 800;
  * gives up and says so.
  *
  * A runaway guard, not a budget. `MAX_SYNC_ITEMS` (2,000) items is at most
- * three budget-full pages of plain writes, and a page that writes nothing ends
- * the walk, so a real sync finishes in one or two. NEO-859: 2,000 NEW sets also
- * spend the name-lookup reads, and a set whose name is a team costs about 5 ops
- * (its insert, the 2 index reads, the alias `get`, the league `get`), so 2,000
- * of them are about 13 pages of 800; the guard sits at 16: past the worst honest sync, still a
- * bug when reached — a page that is not advancing must not be reported to the
- * operator as a finished sync.
+ * three budget-full pages, and a page that writes nothing ends the walk, so a
+ * real sync finishes in one or two. Reaching 8 means a page is not advancing —
+ * a bug, and one that must not be reported to the operator as a finished sync.
  */
-export const SELECTOR_STORE_MAX_PAGES = 16;
+export const SELECTOR_STORE_MAX_PAGES = 8;
 
 /** What one `storeSelectorOptions` call reports; see its `returns` validator. */
 type StoreSelectorOptionsResult = {
@@ -3718,7 +3705,15 @@ export const storeSelectorOptions = mutation({
   returns: storeSelectorOptionsResultValidator,
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    return await storeSelectorOptionsInTx(ctx, args, SELECTOR_STORE_WRITE_BUDGET);
+    const newSetIds: Array<Id<"selectorOptions">> = [];
+    const result = await storeSelectorOptionsInTx(
+      ctx,
+      args,
+      SELECTOR_STORE_WRITE_BUDGET,
+      newSetIds,
+    );
+    await scheduleSetNameFill(ctx, newSetIds);
+    return result;
   },
 });
 
@@ -3732,7 +3727,15 @@ export const storeSelectorOptionsInternal = internalMutation({
   args: storeSelectorOptionsArgs,
   returns: storeSelectorOptionsResultValidator,
   handler: async (ctx, args) => {
-    return await storeSelectorOptionsInTx(ctx, args, SELECTOR_STORE_WRITE_BUDGET);
+    const newSetIds: Array<Id<"selectorOptions">> = [];
+    const result = await storeSelectorOptionsInTx(
+      ctx,
+      args,
+      SELECTOR_STORE_WRITE_BUDGET,
+      newSetIds,
+    );
+    await scheduleSetNameFill(ctx, newSetIds);
+    return result;
   },
 });
 
@@ -3748,6 +3751,11 @@ async function storeSelectorOptionsInTx(
   ctx: MutationCtx,
   args: StoreSelectorOptionsArgs,
   budget: number,
+  /**
+   * NEO-859 — filled with the id of every new set that inherited no team; the
+   * caller hands them to `scheduleSetNameFill` once, after its last store.
+   */
+  newSetIds: Array<Id<"selectorOptions">>,
 ): Promise<Infer<typeof storeSelectorOptionsResultValidator>> {
   const { level, options, parentId } = args;
 
@@ -4083,17 +4091,6 @@ async function storeSelectorOptionsInTx(
    */
   let inserts = 0;
   const willPatch = new Set<string>();
-  /**
-   * NEO-859 — the READS a new set's team lookup spent (`bornSetTeamAndLeague`:
-   * the name and alias indexes, a `get` per alias hit, the team's league, and
-   * the brand's year and sport walk once). They are not writes, but a year
-   * sync mints hundreds of sets in one transaction and an uncounted read per
-   * set would be exactly the unbudgeted per-item cost NEO-296 exists to stop.
-   * So they spend this call's budget like a write does, and a replay re-reads
-   * only the sets it has not stored yet (a stored one matches by id and mints
-   * nothing).
-   */
-  let lookupOps = 0;
   /** Items this call reached. The rest are the caller's next call. */
   let itemsProcessed = 0;
   // NEO-300 — the subtree walk's reads, counted at the call site and
@@ -4114,7 +4111,7 @@ async function storeSelectorOptionsInTx(
     // one that spent the budget rather than the one after it. Everything
     // already decided is written by the passes below and commits with this
     // transaction; the tail is untouched, never half-applied.
-    if (inserts + willPatch.size + lookupOps >= writeBudget) break;
+    if (inserts + willPatch.size >= writeBudget) break;
     itemsProcessed = i + 1;
     const option = options[i];
     const item = items[i];
@@ -4366,14 +4363,14 @@ async function storeSelectorOptionsInTx(
     };
     // NEO-569 — a new set is born with its sport's major league (memoised
     // per brand for the whole call, so the batch resolves it once).
-    // NEO-859 — and with the team its name says, with that team's league in
-    // place of the default (`bornSetTeamAndLeague`, shared by every creation
-    // site). The lookup's reads are charged to this call's budget below.
+    // NEO-859 — through `bornSetTeamAndLeague`, shared by every creation site.
+    // It reads no name: a set that inherited no team is handed to the fill job
+    // below (`scheduleSetNameFill`), which reads the name outside this
+    // transaction.
     const born =
       level === "setName" && parentRowForCopyDown
-        ? await bornSetTeamAndLeague(ctx, parentRowForCopyDown, insertValue)
+        ? await bornSetTeamAndLeague(ctx, parentRowForCopyDown)
         : undefined;
-    if (born) lookupOps += born.ops;
     const teamDefault = born ? born.teamDefault : parentTeamDefault;
     const id = await ctx.db.insert("selectorOptions", {
       ...newRowSubtreeCounts(level),
@@ -4400,6 +4397,7 @@ async function storeSelectorOptionsInTx(
     });
     inserts++;
     linkedIds.push(id);
+    if (born?.readName) newSetIds.push(id);
   }
 
   // ── Unlink pass (NEO-211 D) ───────────────────────────────────────────
@@ -4537,10 +4535,7 @@ async function storeSelectorOptionsInTx(
   // ancestor walk, `annotateHasCards`) are the ~60 fixed operations the
   // budget already sets aside for and are not counted here. The `children`
   // union's patch is one more and is inside that fixed allowance.
-  // NEO-859 — plus the per-set team lookup's reads (`lookupOps`), which are
-  // per item and so cannot hide in that fixed allowance. `writeOps` is the
-  // budget's unit: what a caller sums into `spent`.
-  const writeOps = inserts + patches + lookupOps;
+  const writeOps = inserts + patches;
   const hasMore = itemsProcessed < options.length;
   if (hasMore) {
     // Structured, and loud: a truncated store is the one result a caller
@@ -4637,13 +4632,20 @@ export const storeSetBuckets = internalMutation({
       bucketIndex: number;
       result: Infer<typeof storeSelectorOptionsResultValidator>;
     }> = [];
+    // NEO-859 — the new sets that inherited no team, handed to the fill job
+    // once for the whole transaction, whichever way this returns.
+    const newSetIds: Array<Id<"selectorOptions">> = [];
+    const finish = async <R,>(out: R): Promise<R> => {
+      await scheduleSetNameFill(ctx, newSetIds);
+      return out;
+    };
     let spent = 0;
     let handled = 0;
     const start = args.fromBucket ?? 0;
     for (let b = start; b < args.buckets.length; b++) {
       const remaining = SELECTOR_STORE_WRITE_BUDGET - spent;
       if (remaining <= 0) {
-        return { results, resume: { bucketIndex: b, offset: 0 } };
+        return await finish({ results, resume: { bucketIndex: b, offset: 0 } });
       }
       // The write budget does not see a bucket that matches everything (no
       // writes), yet each item is still read. Past the first bucket, stop when
@@ -4655,7 +4657,7 @@ export const storeSetBuckets = internalMutation({
           (await ctx.meta.getTransactionMetrics()).bytesRead.remaining <
             WALK_BYTES_RESERVE)
       ) {
-        return { results, resume: { bucketIndex: b, offset: 0 } };
+        return await finish({ results, resume: { bucketIndex: b, offset: 0 } });
       }
       const result = await storeSelectorOptionsInTx(
         ctx,
@@ -4665,18 +4667,19 @@ export const storeSetBuckets = internalMutation({
           options: args.buckets[b].options,
         },
         remaining,
+        newSetIds,
       );
       results.push({ bucketIndex: b, result });
       spent += result.writeOps + SET_BUCKET_FIXED_OPS;
       handled += result.itemsProcessed;
       if (result.hasMore) {
-        return {
+        return await finish({
           results,
           resume: { bucketIndex: b, offset: result.itemsProcessed },
-        };
+        });
       }
     }
-    return { results, resume: null };
+    return await finish({ results, resume: null });
   },
 });
 
@@ -5215,11 +5218,12 @@ export const addCustomSelectorOption = mutation({
     }
 
     // NEO-569 — a new set is born with its sport's major league.
-    // NEO-859 — and with the team its name says, and that team's league in
-    // its place (`bornSetTeamAndLeague`, shared by every creation site).
+    // NEO-859 — through `bornSetTeamAndLeague`, shared by every creation site;
+    // a set that inherited no team has its name read by the fill job
+    // (`scheduleSetNameFill`) just after this transaction.
     const born =
       level === "setName" && parent
-        ? await bornSetTeamAndLeague(ctx, parent, value)
+        ? await bornSetTeamAndLeague(ctx, parent)
         : undefined;
     const teamDefault = born ? born.teamDefault : parentTeamDefault;
 
@@ -5239,6 +5243,7 @@ export const addCustomSelectorOption = mutation({
       ...(born?.leagueIds ? { leagueIds: born.leagueIds } : {}),
       lastUpdated: Date.now(),
     });
+    if (born?.readName) await scheduleSetNameFill(ctx, [id]);
 
     // Update parent's children array
     if (parentId && parent) {
@@ -16318,9 +16323,10 @@ async function rehomeSetRowsForSyncInSlices(
  * (`chunkSlRoots`) and sums the counts, so a full review
  * (`MAX_SL_SETS_PER_SYNC` entries) is five transactions, not one. The duplicate checks read the year's `setName` rows ONCE per
  * transaction (`buildSetNameIndex`, bounded by `MAX_YEAR_SET_ROWS`) and every
- * root is filed against that index. Each root also reads the brand row and, since
- * NEO-859, its name for a team (the `MAX_SL_SETS_PER_MUTATION` note in
- * `setFromMarketplace.ts` has that cost). A truncated index cannot answer "exists elsewhere", so
+ * root is filed against that index — the helper reads nothing but the brand
+ * row per root (NEO-859: a set that inherits no team has its name read by the
+ * fill job, scheduled once after the loop, never in this transaction). A
+ * truncated index cannot answer "exists elsewhere", so
  * nothing is written against it: `indexTruncated: true` comes back with
  * every count at zero, and the action reports the roots it did not file.
  */
@@ -16372,6 +16378,7 @@ export async function createSetsFromSlRootsImpl(
   let existsElsewhere = 0;
   let invalid = 0;
   const createdIds: string[] = [];
+  const newSetIds: Array<Id<"selectorOptions">> = [];
   const refused: SlRootRefusal[] = [];
   const seen = new Set<string>();
   for (const root of args.roots) {
@@ -16397,6 +16404,7 @@ export async function createSetsFromSlRootsImpl(
     if (result.ok) {
       created++;
       createdIds.push(root.id);
+      if (result.readName) newSetIds.push(result.setId);
       continue;
     }
     switch (result.reason) {
@@ -16438,6 +16446,7 @@ export async function createSetsFromSlRootsImpl(
         throw new Error("createSetsFromSlRoots: index truncated mid-write");
     }
   }
+  await scheduleSetNameFill(ctx, newSetIds);
   console.log(
     `[createSetsFromSlRoots] brand=${brand._id} created=${created} ` +
       `clashedAtTarget=${clashedAtTarget} existsElsewhere=${existsElsewhere} ` +
