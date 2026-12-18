@@ -280,6 +280,20 @@ describe("addMyEbayOrder", () => {
     expect(calls).toEqual([{ fn: "ebayOrders", args: { ns: fakeBscNamespaceFor(USER_B, CLOUD_URL), order } }]);
   });
 
+  test("passes refunds, a partly refunded payment status and a shipped order through (NEO-903)", async () => {
+    useFakeEnv();
+    const refunds = [{ amountCents: 98 }, { amountCents: 250, status: "PENDING" as const, lineIndex: 1 }];
+    const refunded = { ...order, paymentStatus: "PARTIALLY_REFUNDED" as const, fulfillmentStatus: "FULFILLED" as const, refunds };
+    await as(convexTest(schema, modules), USER_B).action(api.testing.addMyEbayOrder, { order: refunded });
+    expect(calls).toEqual([{ fn: "ebayOrders", args: { ns: fakeBscNamespaceFor(USER_B, CLOUD_URL), order: refunded } }]);
+  });
+
+  test("an order without refunds sends none (unchanged behaviour)", async () => {
+    useFakeEnv();
+    await as(convexTest(schema, modules)).action(api.testing.addMyEbayOrder, { order });
+    expect(Object.keys((calls[0].args as { order: object }).order)).not.toContain("refunds");
+  });
+
   test("can land on the second account", async () => {
     useFakeEnv();
     await as(convexTest(schema, modules)).action(api.testing.addMyEbayOrder, { order, seller: "alt" });
@@ -309,6 +323,13 @@ describe("addMyEbayOrder", () => {
     ["an order id with a space", { orderId: "27 12", lines: [line] }],
     ["a creation date of zero", { creationDateMs: 0, lines: [line] }],
     ["a payment status eBay has none of", { paymentStatus: "SOMETIME", lines: [line] } as never],
+    ["eleven refunds", { lines: [line], refunds: Array.from({ length: 11 }, () => ({ amountCents: 1 })) }],
+    ["a zero refund amount", { lines: [line], refunds: [{ amountCents: 0 }] }],
+    ["fractional refund cents", { lines: [line], refunds: [{ amountCents: 1.5 }] }],
+    ["a refund amount over 10,000,000", { lines: [line], refunds: [{ amountCents: 10_000_001 }] }],
+    ["a refund line index past the last line", { lines: [line], refunds: [{ amountCents: 5, lineIndex: 1 }] }],
+    ["a negative refund line index", { lines: [line], refunds: [{ amountCents: 5, lineIndex: -1 }] }],
+    ["a refund status eBay has none of", { lines: [line], refunds: [{ amountCents: 5, status: "SOMETIME" }] } as never],
   ])("refuses %s and sends nothing", async (_label, bad) => {
     useFakeEnv();
     await expect(as(convexTest(schema, modules)).action(api.testing.addMyEbayOrder, { order: bad })).rejects.toThrow();

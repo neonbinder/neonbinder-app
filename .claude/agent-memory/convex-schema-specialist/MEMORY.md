@@ -55,3 +55,4 @@
 - [Dealer-order paging without a sort key](dealer-order-paging-without-a-sort-key.md) — section count rows + catalog walk on sortOrder; key on copies breaks rule 9; counted() after-state hazard
 - [Subscribe to sums on the parent doc](subscribe-to-sums-on-the-parent-doc.md) — per-group sums + version on the doc the writer patches; list on demand, paged; two-phase push for branch rows
 - [Index-size verdict counts the writer](index-size-verdict-counts-the-writer.md) — size a table for the 100k index check from its insert sites; token index on optional field
+- [Index key from the merged value](index-projection-from-merged-value.md) — derived index key: compute from fresh ?? stored on every upsert or the catch-up never fills it

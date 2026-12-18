@@ -810,6 +810,16 @@ describe("an order's own link", () => {
     ...rest,
   });
 
+  it("NEO-903: eBay orders shipped together open as one: the heading names every order and every card is listed", () => {
+    const other = { ...LINE, quantity: 1, card: { ...LINE.card, cardNumber: "77", players: [{ name: "Corbin Carroll" }] } };
+    queries.scanPage = orderPage({ shipState: "shipped", lines: [LINE, other], groupOrderNos: ["100245", "200301"] });
+    renderAt(`/track/${TOKEN}`);
+    expect(screen.getByRole("heading", { level: 2, name: "Orders 100245 and 200301" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { level: 2, name: "Order 100245" })).toBeNull();
+    expect(screen.getAllByText("Elly De La Cruz").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Corbin Carroll").length).toBeGreaterThan(0);
+  });
+
   it("an order not yet shipped: the store, the order number and day, the cards, and 'Not marked shipped yet', with no label view", () => {
     queries.scanPage = orderPage();
     renderAt(`/track/${TOKEN}`);
