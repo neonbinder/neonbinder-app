@@ -21,7 +21,14 @@ from a caller-supplied `setId`. Three things to check on any such runner:
 - **`v.any()` in a public returns validator** (`evidence`, `detail`) means the
   validator no longer enforces field omission. Trace each producer (here
   `nameLookupAnswer`, `teamSuggestionsImpl`, `erasByNameAndSportImpl`) for audit
-  fields or marketplace ids. NEO-906 was clean, but nothing pins it.
+  fields or marketplace ids. NEO-906 pinned it with a JSON.stringify scan of the
+  whole result after seeding audit markers on every row the worklist reads.
+- **A shared per-item helper moved into a batched query multiplies its budget.**
+  `setUp.parallelClaimHold` reads up to 1,500 source cards for one job inside
+  `claim` (one mutation per job). Called per queued parallel inside a 100-leaf
+  `worklistBuild` query, it re-reads the same source once per parallel. With
+  `MAX_BUILDING_JOBS = 2`, most parallels sit queued during a run, so this
+  breaks the 16 MiB / docs read limit. Fix: memoise by source id, one source per query.
 
 `*Impl(ctx, userId, args)` extracted below a `requireAdmin` line, plus
 `internalMutation` `*As` wrappers that take `userId: v.string()`, is the house
