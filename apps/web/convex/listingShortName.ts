@@ -433,6 +433,39 @@ export function parallelAfterInsert(parallel: string, insert: string | undefined
 }
 
 /**
+ * NEO-864 — a word as the set-tail rule compares it: folded as `parallelAfterInsert`
+ * folds (case, edge punctuation, a plural "s", the autograph spellings), but a
+ * word that folds to nothing (an "&") compares as itself.
+ */
+function setTailWord(word: string): string {
+  return foldWord(word) || word.toLowerCase();
+}
+
+/**
+ * NEO-864 — an insert's name (or any variant level's) after the words the set's
+ * name ends with. Jason: "When the last words of the set's name are the first
+ * words of the insert's name, say them once. It applies to every set and every
+ * variant type." "Topps Chrome Update" + "Chrome Update Autographs" reads
+ * "Autographs" (the set keeps its words, the title says "Topps Chrome Update
+ * Autographs"). The longest leading run of `name`'s words that equals the
+ * trailing run of the set's words is dropped, whole words only, compared as
+ * `setTailWord` does. Returns "" when the name is all set words, and `name`
+ * itself when nothing overlaps. Only words side by side: a word the set says
+ * earlier is left where it is.
+ */
+export function afterSetTail(name: string, setName: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const setWords = setName.trim().split(/\s+/).filter(Boolean);
+  const keys = words.map(setTailWord);
+  const setKeys = setWords.map(setTailWord);
+  for (let run = Math.min(words.length, setWords.length); run > 0; run -= 1) {
+    const tail = setKeys.slice(setKeys.length - run);
+    if (tail.every((key, i) => key === keys[i])) return words.slice(run).join(" ");
+  }
+  return name;
+}
+
+/**
  * NEO-535 — does the parallel's name open with the insert's WHOLE name, word
  * for word and folded as `parallelAfterInsert` folds? "Anime Red Refractors"
  * under "Anime" does, and so does "Anime" under "Anime"; "Gold Refractor"

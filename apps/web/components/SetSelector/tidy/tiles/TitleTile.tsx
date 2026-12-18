@@ -98,17 +98,14 @@ const DROP_SAVED_LINES: ReadonlySet<string> = new Set(
 );
 
 /**
- * One frame after a save closed the part the operator was in: if focus fell to
- * the page (the focused field or button unmounted), the save was an ANSWER and
- * `answered` moves focus on; if it is on a live control (Regenerate, which also
- * saves), leave it there.
+ * Right after a save closed the part the operator was in: focus has fallen to
+ * the page when the focused field or button unmounted. Then the save was an
+ * ANSWER and `answered` moves focus on; focus on a live control (Regenerate,
+ * which also saves) is not an answer, and stays where it is.
  */
-function answeredIfLost(answered: () => void) {
-  requestAnimationFrame(() => {
-    const active = document.activeElement;
-    if (active && active !== document.body && active.isConnected) return;
-    answered();
-  });
+function focusIsLost(): boolean {
+  const active = document.activeElement;
+  return !(active && active !== document.body && active.isConnected);
 }
 
 export default function TitleTile(props: TidyTileProps) {
@@ -208,15 +205,23 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
           // builder's own is rebuilt; one the operator wrote is left alone.
           await updateCard({ id: row._id, regenerateDescription: true }).catch(() => undefined);
         }
-        setDraft(null);
-        setOpenedByOperator(false);
-        setFitsNow(false);
-        setTypedOwn(false);
-        // The field and its Save button are gone; the walk moves focus on.
-        if (!quiet) {
-          answeredIfLost(() => {
-            if (mounted.current) answered();
+        const closeField = () => {
+          setDraft(null);
+          setOpenedByOperator(false);
+          setFitsNow(false);
+          setTypedOwn(false);
+        };
+        if (quiet) {
+          closeField();
+        } else {
+          // The field and its Save button go in this commit, so focus is read straight after it
+          // and the walk is told then: not a frame later, when the walk's own focus repair may
+          // already have put focus on a control and the answer would be missed (NEO-909).
+          flushSync(() => {
+            closeField();
+            setBusy(false);
           });
+          if (mounted.current && focusIsLost()) answered();
         }
         return true;
       } catch (e) {

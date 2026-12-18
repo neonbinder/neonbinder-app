@@ -86,7 +86,7 @@ const addStint = (
 const playerRow = (t: T, id: Id<"players">) => t.run((ctx) => ctx.db.get(id));
 
 describe("tidyNames.createPlayer — what the lookup's career becomes (was: a player 'create' decision)", () => {
-  test("a Hall of Famer with a Wikidata id and two held teams is created with chronological teamYears, mints no team, and links the card", async () => {
+  test("a Hall of Famer with two held teams (and a Wikidata id sent, not stored) is created with chronological teamYears, mints no team, and links the card", async () => {
     const t = newT();
     const s = await openCard(t, "Mike Trout");
     const angels = await seedTeam(t, s.sportId, { name: "Los Angeles Angels" });
@@ -104,7 +104,8 @@ describe("tidyNames.createPlayer — what the lookup's career becomes (was: a pl
 
     const player = (await playerRow(t, playerId))!;
     expect(player.isHallOfFame).toBe(true);
-    expect(player.externalIds?.wikidataId).toBe("Q123456");
+    // NEO-905: the id the lookup sent is not stored.
+    expect(player.externalIds).toBeUndefined();
     expect(player.teamYears).toEqual([
       { teamId: anaheim, fromYear: 2005, toYear: 2010 },
       { teamId: angels, fromYear: 2011 },
@@ -472,7 +473,7 @@ describe("tidyNames.createPlayer — the same-name and exact-match rules at the 
 
     const players = await allOf(t, "players");
     expect(players).toHaveLength(2);
-    expect((await playerRow(t, playerId))!.externalIds?.wikidataId).toBe("Q999");
+    expect((await playerRow(t, playerId))!.externalIds).toBeUndefined(); // NEO-905
     expect((await readCards(t, s.variantTypeId))[0].playerIds).toEqual([playerId]);
   });
 
