@@ -425,6 +425,35 @@ function seasonText(row: View): string {
     : stintRange({ fromYear: row.seasonFromYear, toYear: row.season });
 }
 
+/**
+ * NEO-835: a college basketball question names its season in its accessible
+ * names, so a player with two open questions (one per season, or two sources
+ * for one season) can be told apart. Only a playerIdentity row with a season
+ * start year; every other row reads as it always has.
+ */
+function seasonSuffixOf(row: View): string {
+  return row.kind === "playerIdentity" && row.seasonFromYear !== undefined
+    ? `, ${seasonText(row)} season`
+    : "";
+}
+
+/**
+ * Where a row stands among the rows asking the same question: another
+ * playerIdentity row with a season start year, the same name and the same
+ * season, whatever its source. Set only when there are two or more.
+ */
+function questionOf(row: View, rows: View[]): { n: number; of: number } | undefined {
+  if (row.kind !== "playerIdentity" || row.seasonFromYear === undefined) return undefined;
+  const twins = rows.filter(
+    (r) =>
+      r.kind === "playerIdentity" &&
+      r.seasonFromYear !== undefined &&
+      r.mlbName === row.mlbName &&
+      seasonText(r) === seasonText(row),
+  );
+  return twins.length >= 2 ? { n: twins.indexOf(row) + 1, of: twins.length } : undefined;
+}
+
 /** The sentence the status line reads once a suggestion is settled. */
 function settledText(
   row: View,
@@ -454,7 +483,7 @@ function settledText(
       if (outcome === "dismissed") {
         return row.source === "manager" || row.source === "coach"
           ? `Dismissed the ${seasonText(row)} ${inSentence(stintLabel)} question.`
-          : `Dismissed ${nameOf(row)}.`;
+          : `Dismissed ${nameOf(row)}${seasonSuffixOf(row)}.`;
       }
       return choice === "new"
         ? `Added ${nameOf(row)} as a new player.`
@@ -814,6 +843,7 @@ export function MlbSuggestionBlock({
             problem={problem?.rowId === row._id ? problem : null}
             choice={choices[row._id]}
             managingStintLabel={managingStintLabel}
+            question={questionOf(row, rows)}
             onChoice={(value) => setChoices((c) => ({ ...c, [row._id]: value }))}
             onApprove={() => void doApprove(row)}
             onDismiss={() => void doDismiss(row)}
@@ -832,6 +862,7 @@ function Suggestion({
   problem,
   choice,
   managingStintLabel,
+  question,
   onChoice,
   onApprove,
   onDismiss,
@@ -842,6 +873,8 @@ function Suggestion({
   problem: Problem | null;
   choice: string | undefined;
   managingStintLabel: string;
+  /** NEO-835: which of several identical college questions this is. */
+  question?: { n: number; of: number };
   onChoice: (value: string) => void;
   onApprove: () => void;
   onDismiss: () => void;
@@ -850,9 +883,16 @@ function Suggestion({
   const stintLabel = stintLabelOf(row, managingStintLabel);
   const roleLabel = rowRoleLabelOf(row, managingStintLabel);
   const managing = inSentence(roleLabel);
+  // NEO-835: the season, and which of several twins this is, tell two open
+  // college questions for one player apart by name.
+  const nameSuffix = `${seasonSuffixOf(row)}${
+    question ? `, question ${question.n} of ${question.of}` : ""
+  }`;
   const groupName = `${src.name} suggestion: ${kindLabelOf(row).toLowerCase()}${
     row.kind === "playerIdentity" && row.mlbName ? ` for ${row.mlbName}` : ""
-  }${row.kind === "managerPlayingOverlap" ? ` with ${overlapTeamName(row)}` : ""}`;
+  }${row.kind === "managerPlayingOverlap" ? ` with ${overlapTeamName(row)}` : ""}${
+    row.kind === "playerIdentity" ? nameSuffix : ""
+  }`;
   const frame =
     "rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 space-y-2 shadow-offset";
   const line = "text-sm text-ink-2";
@@ -984,6 +1024,11 @@ function Suggestion({
       return (
         <fieldset aria-busy={busy} className={frame}>
           <legend className="sr-only">{groupName}</legend>
+          {question && (
+            <p className={line}>
+              Question {question.n} of {question.of}
+            </p>
+          )}
           {outsideSport ? (
             <p className={line}>
               {src.name} lists {row.mlbName} in {src.sport}; {row.targetName} isn&apos;t in{" "}
@@ -1080,7 +1125,7 @@ function Suggestion({
             </dl>
             <div
               role="radiogroup"
-              aria-label={`Who is ${row.mlbName}`}
+              aria-label={`Who is ${row.mlbName}${nameSuffix}`}
               className="space-y-2 md:col-start-1 md:row-start-1"
             >
               <Option
@@ -1126,9 +1171,9 @@ function Suggestion({
           </div>
           <Actions
             approveLabel="Link"
-            approveName={`Link ${row.mlbName}`}
+            approveName={`Link ${row.mlbName}${nameSuffix}`}
             dismissLabel="Dismiss"
-            dismissName={`Dismiss ${row.mlbName}`}
+            dismissName={`Dismiss ${row.mlbName}${nameSuffix}`}
             busy={busy}
             approveDisabled={choice === undefined}
             approveHint="Pick who this is first."

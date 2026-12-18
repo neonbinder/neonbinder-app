@@ -218,7 +218,7 @@ test(
     await expect(kDialog).toHaveCount(0);
     await expect(removeLinks).toHaveCount(0);
     await expect(careerLine(page, B, S, S)).toHaveCount(1);
-    await expect(page.getByRole("group", { name: new RegExp(`suggestion: which player for ${K}$`) })).toHaveCount(0);
+    await expect(page.getByRole("group", { name: new RegExp(`suggestion: which player for ${K}`) })).toHaveCount(0);
 
     // ── 8. D, linked to both his college and his NBA records, with an old stint at the school ──
     await addPlayerByHand(page, D, sport);
@@ -260,22 +260,25 @@ test(
     await expect(careerLine(page, U, S - 1, S)).toHaveCount(0);
     await expect(careerLine(page, B, S, S)).toHaveCount(0);
     await expect(careerLine(page, U, 2017, 2018)).toHaveCount(1);
-    // hoopR asks once for each id that came off. Both questions carry one group name ("hoopR
-    // suggestion: which player for <D>"), so each is told apart by its own sentence.
-    const dQuestions = page.getByRole("group", { name: `hoopR suggestion: which player for ${D}`, exact: true });
-    await expect(dQuestions).toHaveCount(2);
-    const college = dQuestions.filter({ hasText: `hoopR's ${S - 1}–${S} roster has ${D} on the ${U} roster. Who is this?` });
-    const pro = dQuestions.filter({ hasText: `hoopR's ${S} roster has ${D} on the ${B} roster. Who is this?` });
+    // hoopR asks once for each id that came off. The college question names its season in its
+    // accessible names; the pro one, with no season start year, keeps the plain name.
+    const college = page.getByRole("group", {
+      name: `hoopR suggestion: which player for ${D}, ${S - 1}–${S} season`,
+      exact: true,
+    });
+    const pro = page.getByRole("group", { name: `hoopR suggestion: which player for ${D}`, exact: true });
     await expect(college).toHaveCount(1);
     await expect(pro).toHaveCount(1);
+    await expect(college).toContainText(`hoopR's ${S - 1}–${S} roster has ${D} on the ${U} roster. Who is this?`);
+    await expect(pro).toContainText(`hoopR's ${S} roster has ${D} on the ${B} roster. Who is this?`);
     await expectAccessible(page, { label: "Player Management, after Remove Sync Links (college and NBA)" });
 
     // Teardown (R7): settle both questions the removal raised.
-    await college.getByRole("button", { name: `Dismiss ${D}`, exact: true }).click();
+    await college.getByRole("button", { name: `Dismiss ${D}, ${S - 1}–${S} season`, exact: true }).click();
     await expect(college).toHaveCount(0);
     await expect(pro).toHaveCount(1);
     await pro.getByRole("button", { name: `Dismiss ${D}`, exact: true }).click();
-    await expect(dQuestions).toHaveCount(0);
+    await expect(pro).toHaveCount(0);
     await expect(page.getByRole("heading", { name: D, exact: true })).toBeVisible();
 
     // Back leaves Player Management for the Set Builder (selection replaces the URL).
