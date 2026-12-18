@@ -101,8 +101,10 @@ export default function AboutPage() {
               {/* NEO-834 — hoopR and wehoop share their NBA and WNBA data under
                   CC BY 4.0 (copyright "hoopR.nba authors" and "wehoop.wnba
                   authors"). Same three asks as above: credit, a licence link and
-                  a word on changes. The ESPN pages the coach pass reads get no
-                  credit line. */}
+                  a word on changes. NEO-835 — the college basketball sync reads
+                  the same two projects' men's and women's college files, so
+                  "basketball player details" already covers it. The ESPN pages
+                  the coach pass reads get no credit line. */}
               <p className="text-lg text-ink-2 leading-relaxed mt-4">
                 Some of our basketball player details, like teams and seasons, come from{" "}
                 <a
