@@ -1,0 +1,581 @@
+/**
+ * NEO-835 (U7) - the one-time college basketball history end to end on
+ * convex-test, with sportsdataverse's files answered by a stubbed `fetch`
+ * (nothing reaches the network). Every person, school and id is invented
+ * (ids >= 9000000) but Hartford's public ESPN id, which the Division I cutoff
+ * is keyed on.
+ */
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { drainScheduled } from "../lib/testing/drain-scheduled";
+import { basketballSyncIo } from "./basketballSync";
+import { collegeHistoryIo } from "./collegeBasketballHistoryRun";
+import { linkPlayerSourceId } from "./lib/playerSourceIds";
+import type { PlayerSourceSlot } from "./lib/sourceSlots";
+import { normalizePlayerName } from "./players";
+import schema from "./schema";
+import { normalizeTeamName } from "./teams";
+
+/** Runs inside the named mutation, after it: how a test stops a run at an exact point. */
+const hooks = vi.hoisted(() => ({
+  after: {} as Record<string, ((ctx: unknown, args: Record<string, unknown>) => Promise<void>) | undefined>,
+}));
+vi.mock("./collegeBasketballHistoryWrites", async (importOriginal) => {
+  const real = await importOriginal<Record<string, unknown>>();
+  const hooked = (name: string) =>
+    Object.assign(() => undefined, real[name], {
+      _handler: async (ctx: unknown, args: Record<string, unknown>) => {
+        const out = await (real[name] as { _handler: (c: unknown, a: unknown) => Promise<unknown> })._handler(ctx, args);
+        await hooks.after[name]?.(ctx, args);
+        return out;
+      },
+    });
+  return { ...real, recordSeasons: hooked("recordSeasons"), applyPeople: hooked("applyPeople") };
+});
+
+const modules = (
+  import.meta as unknown as { glob: (pattern: string) => Record<string, () => Promise<unknown>> }
+).glob("./**/*.*s");
+
+type T = ReturnType<typeof convexTest>;
+type Stint = NonNullable<Doc<"players">["teamYears"]>[number];
+
+/** The newest roster file is 2027's. */
+const NOW = Date.UTC(2026, 11, 14, 12, 0);
+
+const headerOf = (file: string) =>
+  fs.readFileSync(path.join(__dirname, "lib", "basketballSync", "__fixtures__", file), "utf8").split("\n")[0].trim().split(",");
+const GAMES_HEADER = headerOf("wcbb_game_rosters_2024.csv");
+const CORE_HEADER = headerOf("mcbb_player_core_2005.csv");
+
+type GameRow = { team: string; id: string; name: string; jersey?: string };
+type CoreRow = { id: string; dob?: string; city?: string };
+/** A season's rows, or the HTTP status its file is refused with. */
+type World = { games: Record<number, GameRow[] | number>; core?: Record<number, CoreRow[]> };
+
+const csv = (header: string[], rows: Array<Record<string, string>>) =>
+  [header.join(","), ...rows.map((r) => header.map((c) => r[c] ?? "").join(","))].join("\n") + "\n";
+
+function install(w: World) {
+  const calls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      const method = init?.method ?? "GET";
+      const file = url.pathname.split("/").pop() as string;
+      const label = Number(/_(\d{4})\.csv$/.exec(file)?.[1]);
+      if (method === "HEAD") return new Response(null, { status: label === 2027 ? 200 : 404 });
+      calls.push(file);
+      if (file.startsWith("game_rosters_")) {
+        const rows = w.games[label] ?? 404;
+        if (typeof rows === "number") return new Response("nope", { status: rows });
+        return new Response(
+          csv(
+            GAMES_HEADER,
+            rows.map((r) => ({
+              season: String(label),
+              team_id: r.team,
+              athlete_id: r.id,
+              athlete_display_name: r.name,
+              athlete_jersey: r.jersey ?? "",
+            })),
+          ),
+        );
+      }
+      const core = [{ id: "9388888" }, ...(w.core?.[label] ?? [])] as CoreRow[];
+      return new Response(
+        csv(
+          CORE_HEADER,
+          core.map((r) => ({
+            season: String(label),
+            athlete_id: r.id,
+            date_of_birth: r.dob ? `${r.dob}T07:00Z` : "",
+            birth_city: r.city ?? "",
+          })),
+        ),
+      );
+    }),
+  );
+  return calls;
+}
+
+beforeEach(() => {
+  vi.stubEnv("ALLOW_BULK_LOAD", "true");
+  vi.stubEnv("TESTING_RESET_SECRET", "test");
+  vi.stubEnv("COLLEGE_BASKETBALL_SYNC_ENABLED", "");
+  basketballSyncIo.now = () => NOW;
+});
+const stepBudgetMs = collegeHistoryIo.stepBudgetMs;
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  hooks.after = {};
+  basketballSyncIo.now = () => Date.now();
+  collegeHistoryIo.stepBudgetMs = stepBudgetMs;
+});
+
+// ---------------------------------------------------------------------------
+
+async function seedWorld() {
+  const t = convexTest(schema, modules);
+  const ids = await t.run(async (ctx) => {
+    const sport = (value: string) =>
+      ctx.db.insert("selectorOptions", { level: "sport", value, platformData: {}, children: [], lastUpdated: 1 });
+    const sportId = await sport("Basketball");
+    const inLeague = (name: string, level: "college" | "major") =>
+      ctx.db.insert("leagues", { name, nameNormalized: name.toLowerCase(), sportId, level, lastUpdated: 1 });
+    const college = await inLeague("Invented Conference", "college");
+    const major = await inLeague("Invented Pros", "major");
+    const team = (name: string, leagueId: Id<"leagues">, externalIds?: Doc<"teams">["externalIds"]) =>
+      ctx.db.insert("teams", { name, nameNormalized: normalizeTeamName(name), sportId, leagueId, externalIds, lastUpdated: 1 });
+    return {
+      sportId,
+      otherSport: await sport("Baseball"),
+      marsh: await team("Marsh State Herons", college, { espnCollegeBasketballTeamId: "9000201" }),
+      quarry: await team("Quarry Tech Lanterns", college, { espnCollegeBasketballTeamId: "9000202" }),
+      hartford: await team("Hartford Hawks", college, { espnCollegeBasketballTeamId: "42" }),
+      tidewater: await team("Tidewater Union Gulls", college),
+      foxes: await team("Harbor Foxes", major, { espnNbaTeamId: "9000101" }),
+      wrens: await team("Prairie Wrens", major, { espnWnbaTeamId: "9000101" }),
+    };
+  });
+  return { t, ...ids };
+}
+
+async function seedPlayer(
+  t: T,
+  sportId: Id<"selectorOptions">,
+  name: string,
+  extra: { slots?: Array<[PlayerSourceSlot, string]>; birthDate?: string; teamYears?: Stint[] } = {},
+) {
+  return t.run(async (ctx) => {
+    const { slots = [], ...rest } = extra;
+    const id = await ctx.db.insert("players", { name, nameNormalized: normalizePlayerName(name), sportId, ...rest, lastUpdated: 1 });
+    for (const [slot, value] of slots) await linkPlayerSourceId(ctx, id, slot, value);
+    return id;
+  });
+}
+
+async function settle(t: T) {
+  for (let i = 0; i < 400; i++) {
+    await drainScheduled(t);
+    const jobs = await t.run(async (ctx) => ctx.db.system.query("_scheduled_functions").collect());
+    if (!jobs.some((s) => s.state.kind === "pending" || s.state.kind === "inProgress")) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error("The history chain did not finish.");
+}
+
+type Opts = { league?: "mcbb" | "wcbb"; dryRun?: boolean; fromSeason?: number; toSeason?: number };
+async function run(t: T, { league = "mcbb", fromSeason = 2004, toSeason = 2005, dryRun }: Opts = {}) {
+  const started = await t.action(internal.collegeBasketballHistory.start, {
+    confirm: "BULK_LOAD", league, fromSeason, toSeason, ...(dryRun === undefined ? {} : { dryRun }),
+  });
+  await settle(t);
+  return started;
+}
+
+const record = async (t: T, league: "mcbb" | "wcbb" = "mcbb") => {
+  const r = await t.query(internal.collegeBasketballHistory.readHistory, { league });
+  return { ...r, counts: r?.lastRun?.detail?.counts ?? {}, lines: r?.lastRun?.detail?.failures ?? [] };
+};
+const storedFiles = (t: T) => t.run(async (ctx) => ctx.db.system.query("_storage").collect());
+const snapshot = (t: T) =>
+  t.run(async (ctx) => ({
+    players: await ctx.db.query("players").collect(),
+    sourceIds: await ctx.db.query("playerSourceIds").collect(),
+    questions: await ctx.db.query("mlbSyncSuggestions").collect(),
+    teams: await ctx.db.query("teams").collect(),
+  }));
+const named = async (t: T, name: string) => (await snapshot(t)).players.filter((p) => p.name === name);
+const idsOf = async (t: T, id: Id<"players">) =>
+  (await snapshot(t)).sourceIds.filter((r) => r.playerId === id).map((r) => `${r.slot}:${r.value}`).sort();
+/** The dead or rival run's lease, as if taken two hours ago (`live: false`) or just now. */
+const leaseTo = async (ctx: MutationCtx, live: boolean) => {
+  const row = await ctx.db.query("basketballSyncState").withIndex("by_pass", (q) => q.eq("pass", "mcbbRosters")).first();
+  if (row) await ctx.db.patch(row._id, { lease: { runId: "other", expiresAt: live ? Date.now() + 60_000 : 1 } });
+};
+
+const NAME = "Dexter Quillfeather";
+const [MARSH, QUARRY, TIDEWATER, HARTFORD] = ["9000201", "9000202", "9000203", "42"];
+const at = (teamId: Id<"teams">, fromYear: number, toYear: number): Stint => ({ teamId, fromYear, toYear });
+
+describe("start", () => {
+  test("refuses unarmed, unconfirmed and out of range, before any fetch or write", async () => {
+    const { t } = await seedWorld();
+    const calls = install({ games: {} });
+    const start = (args: Record<string, unknown>) =>
+      t.action(internal.collegeBasketballHistory.start, {
+        confirm: "BULK_LOAD", league: "mcbb", fromSeason: 2003, toSeason: 2005, ...args,
+      } as never);
+    await expect(start({ confirm: "yes", dryRun: true })).rejects.toThrow('confirm: "BULK_LOAD"');
+    await expect(start({ fromSeason: 2002 })).rejects.toThrow("at least 2003");
+    await expect(start({ league: "wcbb" })).rejects.toThrow("at least 2004");
+    await expect(start({ fromSeason: 2006 })).rejects.toThrow("in order");
+    await expect(start({ toSeason: 2028 })).rejects.toThrow("at most 2027");
+    vi.stubEnv("TESTING_RESET_SECRET", "");
+    await expect(start({})).rejects.toThrow('confirmProd: "COLLEGE_BASKETBALL_HISTORY_PROD"');
+    vi.stubEnv("ALLOW_BULK_LOAD", "");
+    await expect(start({ confirmProd: "COLLEGE_BASKETBALL_HISTORY_PROD" })).rejects.toThrow("not armed");
+    expect(calls).toEqual([]);
+    expect(await t.run((ctx) => ctx.db.query("basketballSyncState").collect())).toEqual([]);
+  });
+
+  test("the night and the history refuse each other, and men's refuses women's", async () => {
+    const { t } = await seedWorld();
+    const calls = install({ games: {} });
+    await t.mutation(internal.collegeBasketballSyncWrites.takeLease, { runId: "other", now: Date.now() });
+    const refused = { started: false, reason: "Another college basketball sync run holds the lease." };
+    expect(await run(t)).toEqual(refused);
+    expect(await run(t, { league: "wcbb", dryRun: true })).toEqual(refused);
+    expect(await t.action(internal.collegeBasketballSync.runNow, { dryRun: true })).toEqual(refused);
+    expect(calls).toEqual([]);
+    expect(await record(t)).toMatchObject({ counts: {} });
+  });
+
+  test("the arm taken away in the middle stops the run before its next write", async () => {
+    const { t } = await seedWorld();
+    install({ games: { 2004: [{ team: MARSH, id: "9300001", name: NAME }] } });
+    hooks.after.recordSeasons = async () => void vi.stubEnv("ALLOW_BULK_LOAD", "");
+    await run(t, { toSeason: 2004 });
+    expect(await named(t, NAME)).toEqual([]);
+    const r = await record(t);
+    expect(r.lastRun).toMatchObject({ outcome: "failed", error: expect.stringContaining("not armed") });
+    expect(r.leaseHeldUntil).toBeUndefined();
+  });
+});
+
+describe("a whole load", () => {
+  const world = (): World => ({
+    games: {
+      2004: [
+        { team: MARSH, id: "9300001", name: NAME },
+        { team: MARSH, id: "9300002", name: "Rowan Pettibone" },
+        { team: TIDEWATER, id: "9300003", name: "Unlinked Person" },
+        { team: TIDEWATER, id: "9300004", name: "Half Linked" },
+      ],
+      2005: [
+        // ESPN gave him a new number.
+        { team: MARSH, id: "9300011", name: NAME },
+        { team: QUARRY, id: "9300002", name: "Rowan Pettibone" },
+        { team: QUARRY, id: "9300004", name: "Half Linked" },
+      ],
+    },
+    core: { 2004: [{ id: "9300001", dob: "1984-03-14" }] },
+  });
+
+  test("creates each person once with his whole career; a dry run says the same and writes nothing; a rerun writes nothing", async () => {
+    const { t, marsh, quarry } = await seedWorld();
+    install(world());
+    const empty = await snapshot(t);
+    vi.stubEnv("ALLOW_BULK_LOAD", "");
+    expect(await run(t, { dryRun: true })).toMatchObject({ started: true, resumed: false });
+    expect(await snapshot(t)).toEqual(empty);
+    const dry = await record(t);
+    expect(dry.history).toMatchObject({ dryRun: true, done: true, cursor: 2005, waitingTotal: 1 });
+
+    vi.stubEnv("ALLOW_BULK_LOAD", "true");
+    await run(t);
+    const [dexter, ...more] = await named(t, NAME);
+    expect(more).toEqual([]);
+    expect(dexter).toMatchObject({ birthDate: "1984-03-14", birthYear: 1984, teamYears: [at(marsh, 2003, 2005)] });
+    expect(await idsOf(t, dexter._id)).toEqual(["espnMcbbAthleteId:9300001", "espnMcbbAthleteId:9300011"]);
+    expect((await named(t, "Rowan Pettibone"))[0].teamYears).toEqual([at(marsh, 2003, 2004), at(quarry, 2004, 2005)]);
+    // Only the linked school's season, and nobody for a person with none.
+    expect((await named(t, "Half Linked"))[0].teamYears).toEqual([at(quarry, 2004, 2005)]);
+    expect(await named(t, "Unlinked Person")).toEqual([]);
+
+    const real = await record(t);
+    expect(real.counts).toEqual(dry.counts);
+    expect(real.lines).toEqual(dry.lines);
+    expect(real.lastRun).toMatchObject({
+      outcome: "ok", season: 2005, sourceSeason: 2005, counts: { created: 3, raised: 0 }, detail: { dryRun: false },
+    });
+    expect(real.counts).toMatchObject({
+      people: 3, idsFolded: 1, peopleDone: 3, peopleToDo: 3, playersCreated: 3, collegeIdsLinked: 4, stintsAdded: 4,
+      schoolsNotLinked: 1, skippedPlayerSeasons: 2, fetched: 4,
+    });
+    expect(real.history?.waiting).toEqual([
+      { espnTeamId: TIDEWATER, team: `ESPN college team ${TIDEWATER}, 2 game rows`, firstSeason: 2004, lastSeason: 2004, rows: 2 },
+    ]);
+    expect(real.leaseHeldUntil).toBeUndefined();
+    expect(await storedFiles(t)).toEqual([]);
+
+    const after = await snapshot(t);
+    expect(after.questions).toEqual([]);
+    await run(t);
+    expect(await snapshot(t)).toEqual(after);
+    const again = await record(t);
+    expect(again.lastRun?.counts).toMatchObject({ created: 0, updated: 0, raised: 0 });
+    expect(again.counts).toMatchObject({ playersUnchanged: 3 });
+    expect(again.counts.playersCreated).toBeUndefined();
+  });
+
+  test("a former Division I school counts up to its last season there", async () => {
+    const { t, hartford } = await seedWorld();
+    const stayed = { team: HARTFORD, id: "9300001", name: NAME };
+    install({ games: { 2023: [stayed], 2024: [stayed, { team: HARTFORD, id: "9300002", name: "Rowan Pettibone" }] } });
+    await run(t, { fromSeason: 2023, toSeason: 2024 });
+    expect((await named(t, NAME))[0].teamYears).toEqual([at(hartford, 2022, 2023)]);
+    expect(await named(t, "Rowan Pettibone")).toEqual([]);
+    const r = await record(t);
+    expect(r.counts).toMatchObject({ seasonsAfterLeavingD1: 2, schoolsNotLinked: 0 });
+    expect(r.lines).toEqual(["Left Division I after 2023: school 42, seasons 2024-2024 skipped, 2 player-seasons"]);
+  });
+
+  test("the women's load has its own slot and pros: a woman is never an NBA player of her name", async () => {
+    const { t, sportId, marsh, foxes, wrens } = await seedWorld();
+    const man = await seedPlayer(t, sportId, NAME, { slots: [["espnNbaAthleteId", "9300001"]], teamYears: [at(foxes, 2004, 2006)] });
+    const woman = await seedPlayer(t, sportId, "Juniper Kestrelby", {
+      slots: [["espnWnbaAthleteId", "9300002"]], teamYears: [at(wrens, 2004, 2006)],
+    });
+    install({ games: { 2004: [{ team: MARSH, id: "9300001", name: NAME }, { team: MARSH, id: "9300002", name: "Juniper Kestrelby" }] } });
+    await run(t, { league: "wcbb", toSeason: 2004 });
+    const other = (await named(t, NAME)).filter((p) => p._id !== man);
+    expect(other.map((p) => p.teamYears)).toEqual([[at(marsh, 2003, 2004)]]);
+    expect(await idsOf(t, other[0]._id)).toEqual(["espnWcbbAthleteId:9300001"]);
+    expect((await named(t, "Juniper Kestrelby")).map((p) => [p._id, p.teamYears])).toEqual([
+      [woman, [at(marsh, 2003, 2004), at(wrens, 2004, 2006)]],
+    ]);
+    expect(await record(t)).toMatchObject({ counts: {} });
+    expect((await record(t, "wcbb")).counts).toMatchObject({ prosProven: 1, unprovenPros: 0 });
+  });
+});
+
+describe("players NB holds", () => {
+  test("a pro gets his playing years and no college id, whatever proves him; a rerun writes nothing", async () => {
+    const { t, sportId, otherSport, marsh, quarry, tidewater, foxes } = await seedWorld();
+    const ownId = await seedPlayer(t, sportId, NAME, {
+      slots: [["espnNbaAthleteId", "9300001"]],
+      teamYears: [at(tidewater, 2001, 2002), at(foxes, 2005, 2009)],
+    });
+    // Proven by birth date; his college number is not his NBA one.
+    const byDate = await seedPlayer(t, sportId, "Rowan Pettibone", {
+      slots: [["espnNbaAthleteId", "9300900"]], birthDate: "1984-03-14", teamYears: [at(foxes, 2005, 2009)],
+    });
+    // An NBA career and no NBA id, in NB under another sport: the college id is the only link he has.
+    const noProId = await seedPlayer(t, otherSport, "Amos Thistledown", { birthDate: "1984-05-01", teamYears: [at(foxes, 2005, 2009)] });
+    await t.run((ctx) =>
+      ctx.db.insert("playerSports", { playerId: noProId, sportId, nameNormalized: normalizePlayerName("Amos Thistledown") }),
+    );
+    install({
+      games: {
+        2004: [
+          { team: MARSH, id: "9300001", name: NAME },
+          { team: MARSH, id: "9300002", name: "Rowan Pettibone" },
+          { team: MARSH, id: "9300003", name: "Amos Thistledown" },
+        ],
+        2005: [{ team: QUARRY, id: "9300002", name: "Rowan Pettibone" }],
+        // After his first NBA year: a stray.
+        2006: [{ team: MARSH, id: "9300001", name: NAME }],
+      },
+      core: { 2004: [{ id: "9300002", dob: "1984-03-14" }, { id: "9300003", dob: "1984-05-01" }] },
+    });
+    const before = await snapshot(t);
+    await run(t, { toSeason: 2006 });
+    const player = (id: Id<"players">) => t.run((ctx) => ctx.db.get(id));
+    expect((await player(ownId))?.teamYears).toEqual([at(tidewater, 2001, 2002), at(marsh, 2003, 2004), at(foxes, 2005, 2009)]);
+    expect((await player(byDate))?.teamYears).toEqual([at(marsh, 2003, 2004), at(quarry, 2004, 2005), at(foxes, 2005, 2009)]);
+    expect(await idsOf(t, ownId)).toEqual(["espnNbaAthleteId:9300001"]);
+    expect(await idsOf(t, byDate)).toEqual(["espnNbaAthleteId:9300900"]);
+    expect(await idsOf(t, noProId)).toEqual(["espnMcbbAthleteId:9300003"]);
+
+    const after = await snapshot(t);
+    expect(after.players).toHaveLength(before.players.length);
+    expect(after.questions).toEqual([]);
+    const r = await record(t);
+    expect(r.counts).toMatchObject({ prosProven: 3, prosByOwnId: 1, prosByBirthDate: 2, playersLinked: 3, straySeasons: 1, contradictingStints: 1 });
+    expect(r.lines).toEqual([
+      `Stray college season, not written: ${NAME}, college 9300001, 2006 at ${MARSH}, for ${NAME} (${ownId})`,
+      `NB stint at another school: ${NAME} (${ownId}) has unlinked:${tidewater} 2001-2002; the files have 2004 at ${MARSH}`,
+    ]);
+    await run(t, { toSeason: 2006 });
+    expect(await snapshot(t)).toEqual(after);
+    expect((await record(t)).counts).toMatchObject({ playersUnchanged: 3 });
+  });
+
+  test("a pro whose every season is a stray gets nothing, not even an id, and nobody is created for him", async () => {
+    const { t, sportId, foxes } = await seedWorld();
+    await seedPlayer(t, sportId, NAME, { slots: [["espnNbaAthleteId", "9300001"]], teamYears: [at(foxes, 1999, 2001)] });
+    install({ games: { 2005: [{ team: MARSH, id: "9300001", name: NAME }] } });
+    const before = await snapshot(t);
+    await run(t, { fromSeason: 2005 });
+    expect(await snapshot(t)).toEqual(before);
+    const { counts } = await record(t);
+    expect(counts).toMatchObject({ prosWithNoSeason: 1, straySeasons: 1 });
+    expect(counts.peopleToDo).toBeUndefined();
+  });
+
+  test("a pro with no proof is left alone and listed, beside the separate player made", async () => {
+    const { t, sportId, marsh, foxes } = await seedWorld();
+    const pro = await seedPlayer(t, sportId, NAME, { slots: [["espnNbaAthleteId", "9300900"]], teamYears: [at(foxes, 2009, 2012)] });
+    const before = await t.run((ctx) => ctx.db.get(pro));
+    install({ games: { 2004: [{ team: MARSH, id: "9300001", name: NAME }] } });
+    await run(t, { toSeason: 2004 });
+    expect(await t.run((ctx) => ctx.db.get(pro))).toEqual(before);
+    expect(await idsOf(t, pro)).toEqual(["espnNbaAthleteId:9300900"]);
+    expect((await named(t, NAME)).map((p) => p.teamYears)).toEqual([[at(foxes, 2009, 2012)], [at(marsh, 2003, 2004)]]);
+    const r = await record(t);
+    expect(r.lines).toEqual([`Unproven pro (no proof): ${NAME}, college 9300001, 2004, beside ${NAME} (${pro})`]);
+    expect((await snapshot(t)).questions).toEqual([]);
+  });
+
+  test("one found by any of his college ids is extended and gets the others; a college stint with no years is dated", async () => {
+    const { t, sportId, marsh } = await seedWorld();
+    const held = await seedPlayer(t, sportId, "Dex Quillfeather", {
+      slots: [["espnMcbbAthleteId", "9300011"]], teamYears: [{ teamId: marsh }],
+    });
+    install({ games: { 2004: [{ team: MARSH, id: "9300001", name: NAME }], 2005: [{ team: MARSH, id: "9300011", name: NAME }] } });
+    await run(t);
+    expect(await named(t, NAME)).toEqual([]);
+    expect((await t.run((ctx) => ctx.db.get(held)))?.teamYears).toEqual([at(marsh, 2003, 2005)]);
+    expect(await idsOf(t, held)).toEqual(["espnMcbbAthleteId:9300001", "espnMcbbAthleteId:9300011"]);
+    expect((await record(t)).counts).toMatchObject({ playersLinked: 1, stintsExtended: 1, collegeIdsLinked: 1 });
+  });
+
+  test("one person whose ids are on two NB players is written to neither, and listed", async () => {
+    const { t, sportId } = await seedWorld();
+    const a = await seedPlayer(t, sportId, NAME, { slots: [["espnMcbbAthleteId", "9300001"]] });
+    const b = await seedPlayer(t, sportId, NAME, { slots: [["espnMcbbAthleteId", "9300011"]] });
+    install({ games: { 2004: [{ team: MARSH, id: "9300001", name: NAME }], 2005: [{ team: MARSH, id: "9300011", name: NAME }] } });
+    const before = await snapshot(t);
+    await run(t);
+    expect(await snapshot(t)).toEqual(before);
+    const r = await record(t);
+    expect(r.counts).toMatchObject({ held: 1 });
+    expect(r.lines).toEqual([`Not written: ${NAME}, college 9300001+9300011: his ids are on 2 NB players (${a}, ${b})`]);
+  });
+});
+
+describe("a run that stops", () => {
+  /** 30 people over two seasons: two chunks. */
+  const people = (): World => {
+    const rows = Array.from({ length: 30 }, (_, i) => ({
+      team: MARSH, id: String(9300100 + i), name: `Person ${String.fromCharCode(65 + (i % 26))}${i < 26 ? "x" : "z"}`,
+    }));
+    return { games: { 2004: rows, 2005: rows } };
+  };
+  const seasonFiles = (calls: string[]) => calls.filter((c) => c.startsWith("game_rosters_"));
+
+  test("a season that can't be read ends the run; the same start reads only what is missing", async () => {
+    const { t } = await seedWorld();
+    const world = people();
+    const good = world.games[2005];
+    world.games[2005] = 404;
+    let calls = install(world);
+    await run(t);
+    let r = await record(t);
+    expect(r.lastRun).toMatchObject({ outcome: "failed", error: expect.stringMatching(/^2005: /) });
+    expect(r.history).toMatchObject({ done: false, cursor: 2004 });
+    expect(r.leaseHeldUntil).toBeUndefined();
+    expect((await snapshot(t)).players).toEqual([]);
+
+    world.games[2005] = good;
+    calls = install(world);
+    expect(await run(t)).toMatchObject({ started: true, resumed: true });
+    expect(seasonFiles(calls)).toEqual(["game_rosters_2005.csv"]);
+    r = await record(t);
+    expect(r.lastRun?.outcome).toBe("ok");
+    expect(r.lastRun?.error).toBeUndefined();
+    expect(r.counts).toMatchObject({ playersCreated: 30, fetched: 4 });
+    expect(await storedFiles(t)).toEqual([]);
+  });
+
+  /** Each phase's run dies without a word (its lease is gone), then the same start finishes it. */
+  test.each([
+    { dies: "collecting", hook: "recordSeasons", nth: 1, written: 0, reads: ["game_rosters_2005.csv"] },
+    { dies: "before resolving", hook: "recordSeasons", nth: 2, written: 0, reads: [] },
+    { dies: "writing", hook: "applyPeople", nth: 1, written: 25, reads: [] },
+  ])("$dies: goes on from there, and nobody is doubled", async ({ hook, nth, written, reads }) => {
+    const { t, marsh } = await seedWorld();
+    let calls = install(people());
+    let seen = 0;
+    hooks.after[hook] = async (ctx) => {
+      seen += 1;
+      if (seen === nth) await leaseTo(ctx as MutationCtx, true);
+    };
+    const dead = await run(t);
+    expect((await snapshot(t)).players).toHaveLength(written);
+    expect((await record(t)).history?.done).toBe(false);
+    // Nobody can start while the dead run's lease stands.
+    expect((await run(t)).started).toBe(false);
+    hooks.after = {};
+    await t.run((ctx) => leaseTo(ctx as unknown as MutationCtx, false));
+
+    calls = install(people());
+    const again = await run(t);
+    expect(again).toMatchObject({ started: true, resumed: true });
+    expect(again.runId).not.toBe(dead.runId);
+    expect(seasonFiles(calls)).toEqual(reads);
+    const { players, sourceIds } = await snapshot(t);
+    expect(new Set(players.map((p) => p.name)).size).toBe(30);
+    expect(players).toHaveLength(30);
+    expect(sourceIds).toHaveLength(30);
+    expect(players.map((p) => p.teamYears)).toEqual(players.map(() => [at(marsh, 2003, 2005)]));
+    // Counted once each, across the two runs.
+    expect((await record(t)).counts).toMatchObject({ playersCreated: 30, peopleDone: 30, fetched: 4 });
+    expect(await storedFiles(t)).toEqual([]);
+  });
+
+  test("with its stored file gone it starts over, and still doubles nobody", async () => {
+    const { t } = await seedWorld();
+    install(people());
+    hooks.after.applyPeople = async (ctx) => leaseTo(ctx as MutationCtx, false);
+    await run(t);
+    expect((await snapshot(t)).players).toHaveLength(25);
+    hooks.after = {};
+    // What the next night does when it starts.
+    await t.mutation(internal.collegeBasketballStagedBlob.clearStagedBlob, {});
+    const calls = install(people());
+    expect(await run(t)).toMatchObject({ started: true, resumed: false });
+    expect(seasonFiles(calls)).toHaveLength(2);
+    expect((await snapshot(t)).players).toHaveLength(30);
+    expect((await record(t)).counts).toMatchObject({ playersCreated: 5, playersUnchanged: 25 });
+  });
+
+  test("other arguments never take over a stopped run's file", async () => {
+    const { t } = await seedWorld();
+    install(people());
+    hooks.after.applyPeople = async (ctx) => leaseTo(ctx as MutationCtx, false);
+    await run(t, { dryRun: true });
+    hooks.after = {};
+    expect(await run(t)).toMatchObject({ started: true, resumed: false });
+    expect((await snapshot(t)).players).toHaveLength(30);
+    expect(await storedFiles(t)).toEqual([]);
+  });
+
+  test("a step out of time hands over to the next, which starts at the next person", async () => {
+    const { t } = await seedWorld();
+    install(people());
+    collegeHistoryIo.stepBudgetMs = 0;
+    const offsets: unknown[] = [];
+    hooks.after.applyPeople = async (_ctx, args) => void offsets.push(args.offset);
+    await run(t);
+    expect(offsets).toEqual([0, 25]);
+    expect((await record(t)).counts).toMatchObject({ playersCreated: 30 });
+  });
+
+  test("a chunk sent twice is written and counted once", async () => {
+    const { t } = await seedWorld();
+    install(people());
+    let sent: Record<string, unknown> | undefined;
+    hooks.after.applyPeople = async (_ctx, args) => void (sent ??= args);
+    await run(t, { toSeason: 2004 });
+    const before = await snapshot(t);
+    // The run is over, so its lease is gone: a late chunk writes nothing.
+    expect(await t.mutation(internal.collegeBasketballHistoryWrites.applyPeople, sent as never)).toBeNull();
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query("basketballSyncState").withIndex("by_pass", (q) => q.eq("pass", "mcbbRosters")).first();
+      if (row) await ctx.db.patch(row._id, { lease: { runId: sent?.runId as string, expiresAt: Date.now() + 60_000 } });
+    });
+    // Nor does one the run is already past.
+    expect(await t.mutation(internal.collegeBasketballHistoryWrites.applyPeople, sent as never)).toBe(30);
+    expect(await snapshot(t)).toEqual(before);
+  });
+});
