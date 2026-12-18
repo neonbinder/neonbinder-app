@@ -718,6 +718,18 @@ function withoutLaterAutographWords(text: string, seen: boolean): { text: string
 }
 
 /**
+ * NEO-904 — `text` with every autograph word dropped, except a word that is a
+ * person's own ("Au" the surname). Empty when nothing else is left.
+ */
+function withoutAutographWords(text: string, people: ReadonlySet<string>): string {
+  return text
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word && !(AUTO_WORDS.has(bareWord(word)) && !people.has(bareWord(word))))
+    .join(" ");
+}
+
+/**
  * NEO-904 — the box text ("Set name in titles") as a title says it: the first
  * autograph word only. Text with none or one stays verbatim. `preNeo864` says
  * it whole.
@@ -873,7 +885,10 @@ function neo864ChangesText(inputs: ListingCardInputs): boolean {
     !(inputs.titleLevels?.length || inputs.insertName?.trim() || inputs.parallelName?.trim()) &&
     !isAutographed(inputs) &&
     !inputs.cardVariation?.trim() &&
-    !inputs.setShortName?.trim()
+    !inputs.setShortName?.trim() &&
+    // The set's own words and the card's name can carry autograph words too.
+    !says(`${inputs.manufacturer ?? ""} ${inputs.setName ?? ""}`, AUTO_WORDS) &&
+    !says(inputs.subjectName ?? "", AUTO_WORDS)
   ) {
     return false;
   }
@@ -1213,7 +1228,8 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
       }
     }
   }
-  return { head: head(), levels };
+  // NEO-904 — a set name that carries two autograph words keeps the first.
+  return { head: oneAutograph ? withoutLaterAutographWords(head(), false).text : head(), levels };
 }
 
 /** The box text as a description: verbatim, no type names, nothing to shorten. */
@@ -1374,6 +1390,15 @@ type TitleState = {
    */
   oneAutograph?: true;
   nameWords?: ReadonlySet<string>;
+  /**
+   * NEO-904 — the card's own name (`subject`) without its autograph words
+   * (a person's own word aside), when it has some and keeps a word without
+   * them; and whether the never-cut description says one. The name is printed
+   * as `subjectWithout` while anything before it in the title says one
+   * (`subjectAsSaid`); what is stored is not changed.
+   */
+  subjectWithout?: string;
+  descriptionSays?: boolean;
   /**
    * NEO-711, NEO-713 — which instances of the small trims are on
    * (`TrimSelection`); none unless the cut loop chose some (`chooseTrims`).
@@ -1601,7 +1626,7 @@ function renderTitle(state: TitleState, found?: TrimInstance[]): string {
   });
   // NEO-645 — a card's own name stands where its player would, and the cameos
   // follow it as a run of their own: no "&" joins a name to a person.
-  if (state.subject) pieces.push(["subject", state.subject]);
+  if (state.subject) pieces.push(["subject", subjectAsSaid(state)]);
   // The joins act on the " & " between two people only, never on one inside a name.
   if (people.length > 0) {
     let said = people[0][1];
@@ -1618,8 +1643,15 @@ function renderTitle(state: TitleState, found?: TrimInstance[]): string {
     const hash = state.number.mode === "hash" && !trims.hash;
     pieces.push(["number", hash ? `#${state.number.text}` : state.number.text]);
   }
+  // NEO-904 — a title carries one autograph word: AUTO is not printed while a
+  // type name or the variation's name says one.
+  const autoHidden = state.oneAutograph === true && titleSaysAutograph(state);
+  // A type name that is in says its word first: the variation's name, which
+  // follows it, drops its own.
+  const typeSays = state.oneAutograph === true && typeNameSaysAutograph(state);
   state.tail.forEach((token, index) => {
     if (!token.in) return;
+    if (token.kind === "auto" && autoHidden) return;
     const key = `tail${index}`;
     if (token.shrunk && token.short) {
       // NEO-606 — a nickname the title has already said is a repeat, like a
@@ -1629,7 +1661,11 @@ function renderTitle(state: TitleState, found?: TrimInstance[]): string {
       if (alreadySaid(pieces.map(([, t]) => t).filter(Boolean).join(" "), token.short)) return;
       pieces.push([key, token.short]);
     } else if (token.kind === "variation" && token.stage) {
-      pieces.push([key, variationTokenText(token.variationName, token.stage)]);
+      const name =
+        typeSays && token.variationName
+          ? withoutLaterAutographWords(token.variationName, true).text || undefined
+          : token.variationName;
+      pieces.push([key, variationTokenText(name, token.stage)]);
     } else {
       pieces.push([key, token.text]);
     }
@@ -1928,6 +1964,11 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
   if (oneAutograph) {
     state.oneAutograph = true;
     state.nameWords = nameWords;
+    state.descriptionSays = saysAutograph(description, nameWords);
+    if (subject) {
+      const without = withoutAutographWords(subject, nameWords);
+      if (without && without !== subject) state.subjectWithout = without;
+    }
   }
   const context = [description, variation.name].filter(Boolean).join(" ");
   const repeats: Repeats = {
@@ -1951,9 +1992,20 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
     if (!legacyNaming && subject && subjectSays(subject, text)) return;
     push(kind, text);
   };
+  // What the title says so far. AUTO never counts: it is not a word of the
+  // title the other tokens could repeat (and while a name says an autograph
+  // word it is not printed at all).
+  const renderSoFar = () => {
+    if (!oneAutograph) return renderTitle(state);
+    const autos = state.tail.filter((t) => t.kind === "auto" && t.in);
+    for (const t of autos) t.in = false;
+    const text = renderTitle(state);
+    for (const t of autos) t.in = true;
+    return text;
+  };
   // A token the title already says sits out, latent, in its own place.
   const pushUnlessSaid = (kind: TailKind, text: string) => {
-    if (alreadySaid(renderTitle(state), text)) {
+    if (alreadySaid(renderSoFar(), text)) {
       state.tail.push({ kind, text, in: false, latent: true });
     } else {
       push(kind, text);
@@ -1969,16 +2021,12 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
       !(subject && saysAutograph(subject, nameWords))
     ) {
       // NEO-904 (Jason: "only AU or AUTO or Autograph should be in a title,
-      // never more than one of those") — a title that says one gets no AUTO.
-      // A type name or the variation's name is cut by the steps: while one is
-      // in the title AUTO sits out, latent, and comes back once it is cut.
-      const cuttableSays =
-        parts.levels.some(
-          (level, index) =>
-            state.levels[index].typeIn && !!level.typeName && saysAutograph(level.typeName, nameWords),
-        ) || (!!variationName && saysAutograph(variationName, nameWords));
-      if (cuttableSays) state.tail.push({ kind: "auto", text: "AUTO", in: false, latent: true });
-      else push("auto", "AUTO");
+      // never more than one of those") — the names and the card's name say
+      // none, so AUTO is given, in its usual place in the cut order. While a
+      // type name or the variation's name (which the steps cut) says one,
+      // `renderTitle` does not print it (`titleSaysAutograph`); cut, they let
+      // it appear, and the loop goes on cutting in the usual order.
+      push("auto", "AUTO");
     }
   }
   // NEO-693 (Jason, 2026-11-29: "EXCH sticks with AUTO"): EXCH sits right
@@ -2006,7 +2054,7 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
     // ("already said"). The card is still a variation, so the token reads
     // "Variation" alone, never the name twice.
     const name =
-      variationName && !alreadySaid(renderTitle(state), variationName) ? variationName : undefined;
+      variationName && !alreadySaid(renderSoFar(), variationName) ? variationName : undefined;
     const text = variationTokenText(name, "full");
     pushUnlessSaid("variation", text);
     const token = state.tail[state.tail.length - 1];
@@ -2175,11 +2223,6 @@ type Cut = {
   latentText?: string;
   /** A token an operator is shown as left out (`isRealRow`). */
   real: boolean;
-  /**
-   * NEO-904 — a latent token that is said some other way than by its own
-   * words (AUTO, said by any autograph word): true while the title says it.
-   */
-  latentSaid?: () => boolean;
   /** Steps 4-6: AUTO, RC or RELIC the title already says. */
   repeat: boolean;
   out: boolean;
@@ -2258,6 +2301,12 @@ type Cut = {
  *   25 RELIC
  *   26 "VAR: X" -> "VAR" (NEO-693; may run after 21)
  *   27 AUTO (EXCH with it)
+ *
+ * NEO-904: AUTO is in the title in its place here unless the description or the
+ * card's name says an autograph word (then it is never given, and step 4 is
+ * never made). While a type name or the variation's name says one, `renderTitle`
+ * does not print AUTO; the cut of that name lets it appear, and the steps go on
+ * in this order.
  *
  * Before every cut, while the title is over 80, the small trims are tried
  * (`chooseTrims`: the fewest characters that reach 80); they are not steps.
@@ -2486,28 +2535,48 @@ function teamPlace(state: TitleState, token: TailToken): number {
   return LAST_FIRST - state.tail.filter((t) => t.kind === "team").indexOf(token);
 }
 
+/** NEO-904 — does a type name that is in the title say an autograph word? */
+function typeNameSaysAutograph(state: TitleState): boolean {
+  return state.parts.levels.some(
+    (level, index) =>
+      state.levels[index].typeIn && !!level.typeName && saysAutograph(level.typeName, state.nameWords),
+  );
+}
+
 /**
  * NEO-904 — does a piece of the title that the steps cut say an autograph word
  * (a person's own word, a surname "Au", aside): a type name that is in, or the
  * variation's name while the token still carries it? The names, the card's own
  * name and the set are never cut, and decide at the start whether AUTO is
  * given at all (`fullTitleState`). A title carries only one autograph word, so
- * AUTO sits out while one of these says it.
+ * `renderTitle` does not print AUTO while one of these says it; cut, they let
+ * it appear.
  */
 function titleSaysAutograph(state: TitleState): boolean {
-  const said = (text: string) => saysAutograph(text, state.nameWords);
   return (
-    state.parts.levels.some(
-      (level, index) => state.levels[index].typeIn && !!level.typeName && said(level.typeName),
-    ) ||
+    typeNameSaysAutograph(state) ||
     state.tail.some(
       (t) =>
         t.kind === "variation" &&
         t.in &&
         t.stage !== undefined &&
-        said(variationTokenText(t.variationName, t.stage)),
+        saysAutograph(variationTokenText(t.variationName, t.stage), state.nameWords),
     )
   );
+}
+
+/**
+ * NEO-904 — the card's own name as the title says it. The first autograph word
+ * in reading order stays: when the description (never cut) or a type name that
+ * is in says one, the name's own autograph words go, except a word that is a
+ * person's own ("Au" the surname), and never leaving the name empty. The
+ * stored name is not changed; with nothing before it saying one, the name is
+ * said whole.
+ */
+function subjectAsSaid(state: TitleState): string {
+  const subject = state.subject ?? "";
+  if (state.subjectWithout === undefined) return subject;
+  return state.descriptionSays || typeNameSaysAutograph(state) ? state.subjectWithout : subject;
 }
 
 /**
@@ -2518,14 +2587,11 @@ function titleSaysAutograph(state: TitleState): boolean {
  * whatever said it has been cut.
  */
 const VARIATION_LATENT_ROW = ROW.auto + 1;
-function latentCuts(state: TitleState, repeats: Repeats): Cut[] {
+function latentCuts(state: TitleState): Cut[] {
   const rowOf: Partial<Record<TailKind, number>> = {
     sport: ROW.sport,
     team: ROW.team,
     variation: VARIATION_LATENT_ROW,
-    // NEO-904 — AUTO sat out because a type name or the variation's name said
-    // an autograph word; it ranks where cutting it would have.
-    auto: repeats.signature ? ROW.autoSignature : ROW.auto,
   };
   const out: Cut[] = [];
   for (const token of state.tail) {
@@ -2535,7 +2601,6 @@ function latentCuts(state: TitleState, repeats: Repeats): Cut[] {
       row,
       rank: cutRank(row, token.kind === "team" ? teamPlace(state, token) : 0),
       latentText: token.text,
-      ...(token.kind === "auto" ? { latentSaid: () => titleSaysAutograph(state) } : {}),
       real: isRealRow(row),
       repeat: false,
       out: true,
@@ -2653,30 +2718,15 @@ function cutToFit(
   // were in force.
   // Latent tokens join it in their own places: a team that sat out because
   // the variation said it comes back once the variation is cut.
-  const refill = [...done, ...latentCuts(state, repeats)].sort((a, b) => a.rank - b.rank);
+  const refill = [...done, ...latentCuts(state)].sort((a, b) => a.rank - b.rank);
   const stillOut = (c: Cut) =>
-    c.out &&
-    !(
-      c.latentText !== undefined &&
-      (c.latentSaid ? c.latentSaid() : alreadySaid(renderTitle(state), c.latentText))
-    );
-  // NEO-904 — AUTO in the title and an autograph word said by something else
-  // (a type name or the variation's name put back): a second one. A piece
-  // whose coming back makes one stays out.
-  const saysAutographTwice = () =>
-    state.oneAutograph === true &&
-    state.tail.some((t) => t.kind === "auto" && t.in) &&
-    titleSaysAutograph(state);
+    c.out && !(c.latentText !== undefined && alreadySaid(renderTitle(state), c.latentText));
   for (const cut of [...refill].reverse()) {
     if (!stillOut(cut)) continue;
     if (cut.repeat && refill.some((d) => d.real && stillOut(d))) continue;
     for (const restore of cut.restores) {
       const restored = restore();
       if (restored === false) continue;
-      if (saysAutographTwice()) {
-        cut.cut();
-        continue;
-      }
       if (!fitsNow()) {
         // NEO-713: the trims in force (if any) were the fewest for the title
         // WITHOUT this piece, so they leave no slack for it. Choose again for the
@@ -2704,8 +2754,20 @@ function cutToFit(
   // Tidy Up: a cut from the line down that the refill could not undo. Only
   // cuts actually made count: a latent token never was one, and a trim (the
   // "#" included, or a number that came back bare) is not.
+  // NEO-904: AUTO that was only hidden (a type name or the variation's name
+  // says an autograph word at the end) is no loss.
+  const autoOnlyHidden = state.oneAutograph === true && titleSaysAutograph(state);
   const tidyUpSteps = [
-    ...new Set(done.filter((c) => c.out && c.row >= TIDY_UP_ROW).map((c) => c.row)),
+    ...new Set(
+      done
+        .filter(
+          (c) =>
+            c.out &&
+            c.row >= TIDY_UP_ROW &&
+            !(autoOnlyHidden && (c.row === ROW.auto || c.row === ROW.autoSignature)),
+        )
+        .map((c) => c.row),
+    ),
   ].sort((a, b) => a - b);
   return {
     title,

@@ -19,6 +19,7 @@ import {
   type ListingCardInputs,
 } from "./generateListing";
 import { LISTING_TITLE_MAX } from "./listingLimits";
+import { titleShowsLeftOut } from "./setNameInTitles";
 
 const WORDS = new Set(["au", "auto", "autos", "autograph", "autographs", "autographed"]);
 /** How many autograph words a title carries (a person's own word aside). */
@@ -50,6 +51,11 @@ function atFullLength(inputs: ListingCardInputs, fullLength: number): ListingCar
   const base = assessListingTitle(build("S")).title;
   if (base.length > LISTING_TITLE_MAX) throw new Error(`base too long: ${base}`);
   return build("S".padEnd(1 + fullLength - base.length, "x"));
+}
+
+/** The set name padded by `n` letters (a title whose length is known to the test). */
+function padded(inputs: ListingCardInputs, n: number): ListingCardInputs {
+  return { ...inputs, setName: `${inputs.setName ?? ""} ${"x".repeat(n)}` };
 }
 
 const title = (inputs: ListingCardInputs) => assessListingTitle(inputs).title;
@@ -163,11 +169,29 @@ describe("a cuttable type name says it only while it is in the title", () => {
     expect(a.title.length).toBeLessThanOrEqual(LISTING_TITLE_MAX);
   });
 
-  test("when the type goes and AUTO does not fit, the title says no autograph word", () => {
-    const a = assessListingTitle(atFullLength({ ...typed, sport: undefined }, 88));
-    expect(a.title.length).toBeLessThanOrEqual(LISTING_TITLE_MAX);
-    expect(autographWords(a.title)).toEqual([]);
-    expect(a.dropped).toContain("AUTO");
+  test("when the type goes and AUTO does not fit yet, the steps go on in order: AUTO stays and Sport is cut", () => {
+    // "Dual Autographs" is much longer than AUTO, so it cannot come back once Sport is cut.
+    const dual: ListingCardInputs = {
+      ...CARD,
+      titleLevels: [{ name: "Gold", typeName: "Dual Autographs" }],
+      isRelic: true,
+    };
+    // Under 80 the type says it and AUTO is not printed.
+    expect(title(padded(dual, 14))).toBe(`2026 Topps Chrome ${"x".repeat(14)} Gold Dual Autograph Juan Brito 7 RELIC Baseball`);
+    // Cutting the type (step 7) lets AUTO appear, which leaves the title over until Sport (step 9) goes.
+    const a = assessListingTitle(padded(dual, 25));
+    expect(a.title).toBe(`2026 Topps Chrome ${"x".repeat(25)} Gold Juan Brito #7 AUTO RELIC`);
+    expect(autographWords(a.title)).toEqual(["auto"]);
+    expect(a.dropped).toEqual([]);
+    expect(a.tidyUp).toBe(false);
+  });
+
+  test("the refill puts the type name back in place of AUTO when it fits, and AUTO is not printed beside it", () => {
+    const typed: ListingCardInputs = { ...CARD, titleLevels: [{ name: "Gold", typeName: "Autographs" }], isRelic: true };
+    const a = assessListingTitle(padded(typed, 25));
+    expect(a.title).toBe(`2026 Topps Chrome ${"x".repeat(25)} Gold Autograph Juan Brito #7 RELIC`);
+    expect(autographWords(a.title)).toEqual(["autograph"]);
+    expect(a.dropped).toEqual([]);
   });
 
   test("a type name never lands beside names that say it", () => {
@@ -185,6 +209,175 @@ describe("a cuttable type name says it only while it is in the title", () => {
     // The name gone (VAR, step 26), the autograph word is not said and AUTO may come back.
     const long = assessListingTitle(atFullLength({ ...withName, otherAttributes: [] }, 100));
     expect(autographWords(long.title).length).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("AUTO keeps its place in the cut order while a name says the word", () => {
+  const varied: ListingCardInputs = { ...CARD, cardVariation: "Auto Sliding", isRelic: true };
+
+  test("under 80 the variation's name says it and AUTO is not printed", () => {
+    expect(title(varied)).toBe("2026 Topps Chrome Juan Brito #7 RELIC Variation: Auto Sliding Baseball");
+  });
+
+  test("the name goes at step 26, AUTO appears by itself and the steps before it cut in their usual order", () => {
+    const a = assessListingTitle(padded(varied, 40));
+    expect(a.title).toBe(`2026 Topps Chrome ${"x".repeat(40)} Brito AUTO RELIC VAR`);
+    expect(autographWords(a.title)).toEqual(["auto"]);
+    expect(a.tidyUpSteps).toEqual([20, 24, 26]);
+    expect(a.dropped).not.toContain("AUTO");
+  });
+
+  test("AUTO is cut last, at step 27, as ever, and then it is left out", () => {
+    const a = assessListingTitle(padded(varied, 50));
+    expect(a.title).toBe(`2026 Topps Chrome ${"x".repeat(50)} Brito 7 VAR`);
+    expect(a.tidyUpSteps).toEqual([24, 25, 26, 27]);
+    expect(a.dropped).toContain("AUTO");
+    expect(a.tidyUp).toBe(true);
+  });
+
+  test("a card with no autograph word anywhere is cut to Tidy Up at step 27 as on main", () => {
+    const a = assessListingTitle(padded(CARD, 60));
+    expect(a.tidyUpSteps).toEqual([20, 24, 27]);
+    expect(a.dropped).toContain("AUTO");
+    expect(a.title).toBe(assessListingTitle(preNeo864Inputs(padded(CARD, 60))).title);
+  });
+
+  test("AUTO that was only hidden is no Tidy Up: a type name that fits back says the word", () => {
+    const short: ListingCardInputs = {
+      ...CARD,
+      sport: undefined,
+      playerNames: ["Brito"],
+      titleLevels: [{ name: "Gold", typeName: "Auto" }],
+      otherAttributes: ["EXCH"],
+    };
+    // "Auto" fits where AUTO EXCH does not: AUTO is cut (step 27), the type comes back and says it.
+    const hidden = assessListingTitle(padded(short, 42));
+    expect(hidden.title).toBe(`2026 Topps Chrome ${"x".repeat(42)} Gold Auto Brito #7`);
+    expect(hidden.tidyUp).toBe(false);
+    expect(hidden.tidyUpSteps).toEqual([]);
+    expect(hidden.dropped).toEqual([]);
+    // One step further, nothing says it: AUTO is really cut and the card goes to Tidy Up.
+    const cut = assessListingTitle(padded(short, 45));
+    expect(cut.title).toBe(`2026 Topps Chrome ${"x".repeat(45)} Gold Brito #7`);
+    expect(cut.tidyUpSteps).toEqual([27]);
+    expect(cut.dropped).toContain("AUTO");
+  });
+
+  test("EXCH rides with AUTO while a name says the word: never AUTO without EXCH", () => {
+    const withExch: ListingCardInputs = {
+      ...CARD,
+      titleLevels: [{ name: "Gold", typeName: "Dual Autographs" }],
+      isRelic: true,
+      otherAttributes: ["EXCH"],
+    };
+    // The type is in: EXCH is printed, AUTO is not.
+    const under = title(padded(withExch, 8));
+    expect(under).toContain("Dual Autograph");
+    expect(under).toContain("EXCH");
+    expect(under).not.toContain("AUTO");
+    // The type goes and AUTO appears: EXCH follows it.
+    for (let n = 14; n <= 70; n += 1) {
+      const a = assessListingTitle(padded(withExch, n));
+      const words = a.title.split(/\s+/);
+      if (words.includes("AUTO")) expect(words[words.indexOf("AUTO") + 1], a.title).toBe("EXCH");
+      expect(autographWords(a.title).length, a.title).toBeLessThanOrEqual(1);
+    }
+    expect(title(padded(withExch, 17))).toBe(`2026 Topps Chrome ${"x".repeat(17)} Gold Juan Brito #7 AUTO EXCH RELIC Baseball`);
+  });
+
+  test("the variation's name too: EXCH rides with AUTO", () => {
+    const a = assessListingTitle(padded({ ...varied, otherAttributes: ["EXCH"] }, 40));
+    const words = a.title.split(/\s+/);
+    if (words.includes("AUTO")) expect(words[words.indexOf("AUTO") + 1]).toBe("EXCH");
+  });
+
+  test("a type name that is in says its word first: the variation's name drops its own, and has it back when the type goes", () => {
+    const both: ListingCardInputs = {
+      ...CARD,
+      titleLevels: [{ name: "Gold", typeName: "Dual Autographs" }],
+      cardVariation: "AU Sliding",
+    };
+    const said = title(both);
+    expect(said).toContain("Dual Autograph");
+    expect(said).toContain("Variation: Sliding");
+    expect(autographWords(said)).toEqual(["autograph"]);
+    for (let n = 0; n <= 60; n += 1) {
+      const a = assessListingTitle(padded(both, n));
+      expect(autographWords(a.title).length, `${n}: ${a.title}`).toBeLessThanOrEqual(1);
+      // A signed card says one until AUTO itself is cut (Tidy Up).
+      if (!a.dropped.includes("AUTO")) expect(autographWords(a.title).length, `${n}: ${a.title}`).toBe(1);
+    }
+  });
+
+  test("the build before it reads as it did: AUTO is a repeat of the name and the steps are main's", () => {
+    const a = assessListingTitle(preNeo864Inputs(padded(varied, 40)));
+    expect(a.title).toBe(`2026 Topps Chrome ${"x".repeat(40)} Juan Brito RELIC VAR`);
+  });
+});
+
+describe("the never-cut words keep to one too: the first in reading order stays", () => {
+  const trout: ListingCardInputs = {
+    ...CARD,
+    playerNames: ["Mike Trout"],
+    subjectName: "Mike Trout AU",
+    insertName: "Chrome Autographs",
+  };
+
+  test("a set name that carries two keeps the first", () => {
+    expect(title({ ...CARD, setName: "Topps Chrome Autographs AU" })).toBe(
+      "2026 Topps Chrome Autographs Juan Brito #7 Baseball",
+    );
+    expect(titleDescription({ ...CARD, setName: "Topps Chrome Auto Autograph" })).toBe("2026 Topps Chrome Auto");
+    // The build before it says the set whole.
+    expect(titleDescription(preNeo864Inputs({ ...CARD, setName: "Topps Chrome Autographs AU" }))).toBe(
+      "2026 Topps Chrome Autographs AU",
+    );
+  });
+
+  test("the description says one: the card's name drops its later word, in the title only", () => {
+    expect(title(trout)).toBe("2026 Topps Chrome Autographs Insert Mike Trout #7 Baseball");
+    expect(title({ ...CARD, setName: "Topps Chrome Autographs AU", subjectName: "Juan Brito Auto" })).toBe(
+      "2026 Topps Chrome Autographs Juan Brito #7 Baseball",
+    );
+    // The stored name is not changed.
+    expect(trout.subjectName).toBe("Mike Trout AU");
+    const over = assessListingTitle(atFullLength(trout, 95));
+    expect(autographWords(over.title, ["Mike Trout"])).toEqual(["autographs"]);
+  });
+
+  test("a type name that is in the title says it first: the card's name drops its word while it is, and has it back when the type goes", () => {
+    const typed: ListingCardInputs = {
+      ...CARD,
+      subjectName: "Juan Brito AU",
+      titleLevels: [{ name: "Gold", typeName: "Autographs" }],
+    };
+    expect(title(typed)).toBe("2026 Topps Chrome Gold Autograph Juan Brito #7 Baseball");
+    const over = assessListingTitle(atFullLength(typed, 84));
+    expect(over.title).toMatch(/Gold Juan Brito AU #7/);
+    expect(autographWords(over.title, ["Juan Brito"])).toEqual(["au"]);
+  });
+
+  test("with the description silent, the card's name keeps its word and AUTO is not added", () => {
+    expect(title({ ...CARD, subjectName: "Juan Brito AU" })).toBe("2026 Topps Chrome Juan Brito AU #7 Baseball");
+    expect(title({ ...CARD, subjectName: "Juan Brito AU Auto" })).toBe("2026 Topps Chrome Juan Brito AU Auto #7 Baseball");
+  });
+
+  test("a word that belongs to a linked player's name stays, and the name is never left empty", () => {
+    expect(
+      title({ ...CARD, playerNames: ["Kevin Au"], subjectName: "Kevin Au Rookie", insertName: "Autographs" }),
+    ).toBe("2026 Topps Chrome Autographs Insert Kevin Au Rookie #7 Baseball");
+    expect(title({ ...CARD, subjectName: "AU", insertName: "Autographs" })).toBe(
+      "2026 Topps Chrome Autographs Insert AU #7 Baseball",
+    );
+  });
+
+  test("the dropped word and the name are not left out", () => {
+    const a = assessListingTitle(trout);
+    expect(leftOutOfTitle(trout, a.title)).toEqual([]);
+    expect(titleShowsLeftOut(trout, a.title)).toBe(false);
+    expect(titleWithPieceBack(trout, a.title, "AU")).toBe(a.title);
+    expect(titleWithPieceBack(trout, a.title, "AUTO")).toBe(a.title);
+    expect(a.dropped).toEqual([]);
   });
 });
 
@@ -334,18 +527,19 @@ describe("a put-back never makes a second autograph word", () => {
 });
 
 describe("every combination keeps to one autograph word, and a signed card still says one", () => {
-  const sets = ["Topps Chrome", "Topps Chrome Autographs", "Topps Chrome AU"];
+  const sets = ["Topps Chrome", "Topps Chrome Autographs", "Topps Chrome AU", "Topps Chrome Autographs AU"];
   const levels: Array<ListingCardInputs["titleLevels"]> = [
     undefined,
     [{ name: "Gold", typeName: "Inserts" }],
+    [{ name: "Gold", typeName: "Autographs" }],
     [{ name: "Chrome Autographs", typeName: "Inserts" }],
     [{ name: "Autographs", typeName: "Autographs" }],
     [{ name: "Gold", typeName: "Autographs" }, { name: "Red AU Refractor", typeName: "Parallels" }],
     [{ name: "Auto Gold", typeName: "Inserts" }, { name: "Autograph Red", typeName: "Parallels" }],
     [{ name: "Gold", typeName: "Inserts" }, { name: "Update Auto Red", typeName: "Parallels" }],
   ];
-  const variations = [undefined, "Sliding", "AU Sliding", "Autographed"];
-  const subjects = [undefined, "Juan Brito Rookie", "Juan Brito AU"];
+  const variations = [undefined, "Sliding", "AU Sliding", "Autographed", "Auto"];
+  const subjects = [undefined, "Juan Brito Rookie", "Juan Brito AU", "Auto Juan Brito Rookie"];
   const boxes = [undefined, "2026 Topps Chrome Gold", "2026 Topps Chrome Autographs Gold AU Refractor"];
   const lengths = [undefined, 84, 100];
 
@@ -368,16 +562,13 @@ describe("every combination keeps to one autograph word, and a signed card still
                 const inputs = length ? atFullLength(raw, length) : raw;
                 const a = assessListingTitle(inputs);
                 const label = JSON.stringify({ setName, titleLevels, cardVariation, subjectName, setShortName, length });
-                // A card name that says one while the names do too is the card's own words
-                // and is never rewritten: the table keeps them apart.
-                const nameSays = !!subjectName?.includes("AU");
+                const nameSays = autographWords(subjectName ?? "").length > 0;
                 const namesSay = autographWords(
                   a.shortNameUsed ? titleBoxText(setShortName ?? "") : titleDescriptionOf(inputs),
                 ).length > 0;
                 const found = autographWords(a.title, ["Juan Brito"]);
-                if (!(nameSays && namesSay)) {
-                  expect(found.length, `${label} -> ${a.title}`).toBeLessThanOrEqual(1);
-                }
+                // At most one, ever: the set, the names, the card's name, the type names and the variation.
+                expect(found.length, `${label} -> ${a.title}`).toBeLessThanOrEqual(1);
                 if (!length && !nameSays && !namesSay && !setShortName && a.title.length <= LISTING_TITLE_MAX) {
                   const anyTypeSays = (titleLevels ?? []).some((l) => autographWords(l.typeName ?? "").length > 0);
                   const varSays = !!cardVariation && autographWords(cardVariation).length > 0;

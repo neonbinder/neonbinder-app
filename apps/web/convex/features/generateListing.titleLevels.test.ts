@@ -488,14 +488,30 @@ describe("repeat detection ignores the cuttable type names", () => {
           autographed: "On Card",
           isRelic: true,
         },
-        // NEO-904: the type is in the full title, AUTO is not. Three over: the "#"
-        // trim alone does not fit it, so the type goes (step 7) and AUTO fits back.
+        // NEO-904: the type is in the full title, and AUTO (in its usual place in the
+        // cut order) is not printed beside it. Three over: the "#" trim alone does not
+        // fit it, so the type goes (step 7) and AUTO appears.
         80 + 3,
       ),
     );
     expect(a.title).not.toContain("Autograph");
     expect(a.title).toMatch(/Gold Ichiro #7 AUTO RELIC$/);
     expect(a.dropped).toEqual([]);
+    expect(a.tidyUp).toBe(false);
+  });
+
+  test("an 'Autographs' type that goes lets AUTO appear, and the steps go on in their order: the number (step 20) goes, AUTO stays", () => {
+    const base = {
+      ...ichiro,
+      titleLevels: [{ name: "Gold", typeName: "Autographs" }],
+      autographed: "On Card",
+      isRelic: true,
+    };
+    const a = assessListingTitle(atFullLength(base, 80 + 8));
+    expect(a.title).toMatch(/Gold Ichiro AUTO RELIC$/);
+    expect(a.title).not.toContain("Autograph");
+    expect(a.dropped).toEqual(["#7"]);
+    expect(a.title.length).toBeLessThanOrEqual(80);
   });
 
   test("a 'Rookies' type does not make RC a repeat; a 'Relics' type does not make RELIC one", () => {

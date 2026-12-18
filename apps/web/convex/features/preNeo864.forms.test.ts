@@ -113,6 +113,28 @@ describe("earlierBuildInputs derives every form from the flag", () => {
     expect(earlierBuildInputs(SIGNED).map((b) => assessListingTitle(b).title)).toContain(SIGNED_OLD);
   });
 
+  test("a set name that carries two autograph words, or a card name that repeats the set's, is a change too", () => {
+    const plain = earlierBuildInputs(PLAIN).length;
+    // Nothing else on the card to read: no level, no signature, no variation, no box text.
+    const twoInSet: ListingCardInputs = { ...PLAIN, insertName: undefined, setName: "Topps Chrome Autographs AU" };
+    const named: ListingCardInputs = {
+      ...PLAIN,
+      insertName: undefined,
+      setName: "Topps Chrome Autographs",
+      subjectName: "Juan Brito AU",
+    };
+    expect(earlierBuildInputs(twoInSet)).toHaveLength(plain + 1);
+    expect(earlierBuildInputs(named)).toHaveLength(plain + 1);
+    expect(earlierBuildInputs(twoInSet).map((b) => assessListingTitle(b).title)).toContain(
+      "2026 Topps Chrome Autographs AU Juan Brito #7 Baseball",
+    );
+    expect(earlierBuildInputs(named).map((b) => assessListingTitle(b).title)).toContain(
+      "2026 Topps Chrome Autographs Juan Brito AU #7 Baseball",
+    );
+    // A name that says one with the set silent changes nothing: no extra form.
+    expect(earlierBuildInputs({ ...PLAIN, insertName: undefined, subjectName: "Juan Brito AU" })).toHaveLength(plain);
+  });
+
   test("a card they leave alone has no extra form (the forms it always had)", () => {
     expect(earlierBuildInputs(PLAIN)).toHaveLength(6);
     // A signed card whose names say nothing gets AUTO either way.
