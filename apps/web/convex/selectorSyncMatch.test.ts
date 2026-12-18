@@ -445,6 +445,24 @@ describe("planSelectorSync — ambiguity edge cases (NEO-211 adversarial pass)",
   });
 });
 
+describe("planSelectorSync — a repaired BSC label (NEO-867)", () => {
+  test("tier 1: the slug pairs the stored broken name with the repaired label", () => {
+    const stored = row("a", "Chromatic Co erstones Red Refractor", {
+      level: "insert",
+      platformData: { bsc: { b0: "chromatic-co-erstones-red-refractor" } },
+    });
+    const plan = planSelectorSync({
+      existing: [stored],
+      items: [
+        item("Chromatic Cornerstones Red Refractor", {
+          bsc: "chromatic-co-erstones-red-refractor",
+        }),
+      ],
+    });
+    expect(plan.outcomes[0]).toEqual({ kind: "matched", existingId: "a", tier: 1 });
+  });
+});
+
 describe("planSelectorSync tier 0 (client-supplied existingId)", () => {
   test("matches only a row in the sibling snapshot", () => {
     const a = row("a", "Topps");
