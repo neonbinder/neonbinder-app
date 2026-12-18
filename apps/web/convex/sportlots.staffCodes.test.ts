@@ -155,6 +155,8 @@ describe("a staff card's role codes come off the name on both marketplaces (NEO-
       expect(b.players, `BSC #${row.cardNumber}`).toEqual(row.players);
       expect(s.players, `SportLots #${row.cardNumber}`).toEqual(row.players);
       expect(s.cardName, `SportLots #${row.cardNumber} name`).toBe(row.name);
+      // The stored link is an identity key: it keeps the text SportLots sent.
+      expect(s.platformRef, `SportLots #${row.cardNumber} ref`).toBe(row.sl);
       expect(conflictingNames(b.cardName, s.cardName), `#${row.cardNumber} name`).toBeUndefined();
       expect(conflictingPlayers(b.players, s.players), `#${row.cardNumber} players`).toBeUndefined();
     }
