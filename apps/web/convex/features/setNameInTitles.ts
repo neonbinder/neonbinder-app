@@ -32,6 +32,8 @@ import {
   leftOutOfTitle,
   earlierBuildInputs,
   titleDescription,
+  preNeo864Inputs,
+  titleBoxText,
   type ListingCardInputs,
 } from "./generateListing";
 import { titleCutFields } from "./listingInputs";
@@ -176,7 +178,17 @@ export function retitleForSetName(args: {
   const newName = args.newShortName?.trim() || titleDescription(inputsAfter);
   const swapped =
     (args.oldShortName ? swapSetNameInTitle(stored, args.oldShortName, newName) : undefined) ??
-    swapSetNameInTitle(stored, titleDescription(inputsBefore), newName);
+    // NEO-904: a title built from the box says its first autograph word only.
+    (args.oldShortName
+      ? swapSetNameInTitle(stored, titleBoxText(args.oldShortName, inputsBefore), newName)
+      : undefined) ??
+    // NEO-864, NEO-904: a title written around the description as it read before
+    // (words said twice, a second autograph word) holds the longer one, which
+    // today's words are a part of: the longer is tried first, so none is left over.
+    [titleDescription(inputsBefore), titleDescription(preNeo864Inputs(inputsBefore))]
+      .sort((a, b) => b.length - a.length)
+      .map((description) => swapSetNameInTitle(stored, description, newName))
+      .find((swap) => swap !== undefined);
   if (swapped === undefined) return generated();
   return swapped === stored ? { kind: "leave" } : { kind: "swapped", title: swapped };
 }

@@ -47,6 +47,8 @@ import {
   earlierBuildInputs,
   titleDescription,
   titleDescriptionForms,
+  preNeo864Inputs,
+  titleBoxText,
   type ListingCardInputs,
   type ListingTitleAssessment,
 } from "./generateListing";
@@ -134,7 +136,17 @@ export function carriedTitleRest({
 
   const words = tokensOf(title);
   const box = sourceInputs.setShortName?.trim();
-  const candidates = [...new Set([...(box ? [box] : []), ...titleDescriptionForms(sourceInputs)])]
+  // NEO-864: a hand edit written around the description as it read before the
+  // set's last words were said once still holds the old wording.
+  const candidates = [
+    ...new Set([
+      // NEO-904: the box text as a title says it (its first autograph word only),
+      // and whole as an earlier build wrote it.
+      ...(box ? [box, titleBoxText(box, sourceInputs)] : []),
+      ...titleDescriptionForms(sourceInputs),
+      ...titleDescriptionForms(preNeo864Inputs(sourceInputs)),
+    ]),
+  ]
     .map(tokensOf)
     .filter((c) => c.length > 0)
     .sort((a, b) => b.length - a.length || b.join(" ").length - a.join(" ").length);

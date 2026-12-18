@@ -135,6 +135,9 @@ describe("NEO-711 the cut list, steps 1-27, one each", () => {
         cardNumber: "BA-JH",
         playerNames: ["Jackson Holliday"],
         autographed: "On Card",
+        // NEO-904: the current build never adds an AUTO the title already says;
+        // this step is the one the build before it (`preNeo864`) cut.
+        preNeo864: true,
       },
       "2024 Topps Chrome Update Series Platinum Autographs Base Jackson Holliday #BA-JH AUTO",
       "2024 Topps Chrome Update Series Platinum Autographs Jackson Holliday #BA-JH AUTO",
@@ -152,6 +155,9 @@ describe("NEO-711 the cut list, steps 1-27, one each", () => {
         playerNames: ["Elly De La Cruz"],
         autographed: "On Card",
         cardVariation: "Sliding",
+        // NEO-904: the current build never adds an AUTO the title already says;
+        // this step is the one the build before it (`preNeo864`) cut.
+        preNeo864: true,
       },
       "2024 Topps Chrome Black Gold Autographs Elly De La Cruz #CA-EC AUTO Variation: Sliding",
       "2024 Topps Chrome Black Gold Autographs Elly De La Cruz #CA-EC AUTO VAR: Sliding",
@@ -169,6 +175,9 @@ describe("NEO-711 the cut list, steps 1-27, one each", () => {
         playerNames: ["Jackson Chourio"],
         autographed: "On Card",
         isRookie: true,
+        // NEO-904: the current build never adds an AUTO the title already says;
+        // this step is the one the build before it (`preNeo864`) cut.
+        preNeo864: true,
       },
       "2024 Topps Chrome Update Series Gold Rookie Autographs Jackson Chourio #RA-JC AUTO RC",
       "2024 Topps Chrome Update Series Gold Rookie Autographs Jackson Chourio #RA-JC RC",

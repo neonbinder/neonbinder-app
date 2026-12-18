@@ -463,24 +463,23 @@ describe("a variation comes down in steps; VAR is never cut", () => {
     ).toBe("2001 Chrome Gold Ichiro #7 Variation");
   });
 
-  test("a variation's words are not a repeat of anything else: a name that says Auto lets AUTO go (step 4) after step 3", () => {
+  test("a variation's name that says Auto means AUTO is never added; step 3 still shortens the name", () => {
     const a = assessListingTitle(
       atFullLength(
         { ...ichiro, cardVariation: "Auto Sliding", autographed: "On Card", isRelic: true },
-        // 6 characters come off at step 3, 5 at step 4: exactly 80 after both.
-        80 + "Variation: ".length - "VAR: ".length + "AUTO ".length,
+        // NEO-904: no AUTO in the full title, so 6 characters come off at step 3: exactly 80.
+        80 + "Variation: ".length - "VAR: ".length,
       ),
     );
-    // Step 3 first ("VAR: ..."), then AUTO is a repeat (the name says it) and
-    // goes, the variation stays.
     expect(a.title).toMatch(/Ichiro #7 RELIC VAR: Auto Sliding$/);
     expect(a.title).not.toMatch(/\bAUTO\b/);
     expect(a.title.length).toBeLessThanOrEqual(80);
+    expect(a.dropped).toEqual([]);
   });
 });
 
 describe("repeat detection ignores the cuttable type names", () => {
-  test("an 'Autographs' TYPE does not make AUTO a repeat: the type goes (step 7), AUTO stays", () => {
+  test("an 'Autographs' TYPE says it while it is in the title (no AUTO); when the type goes (step 7), AUTO may come back", () => {
     const a = assessListingTitle(
       atFullLength(
         {
@@ -489,7 +488,9 @@ describe("repeat detection ignores the cuttable type names", () => {
           autographed: "On Card",
           isRelic: true,
         },
-        80 + "Autograph".length + 1,
+        // NEO-904: the type is in the full title, AUTO is not. Three over: the "#"
+        // trim alone does not fit it, so the type goes (step 7) and AUTO fits back.
+        80 + 3,
       ),
     );
     expect(a.title).not.toContain("Autograph");
@@ -520,11 +521,12 @@ describe("repeat detection ignores the cuttable type names", () => {
     expect(relic.title).not.toContain("Relic");
   });
 
-  test("the SAME word in a level NAME is a repeat (the name is never cut, so it is said)", () => {
+  test("the SAME word in a level NAME says it (the name is never cut): AUTO is not added at any length", () => {
     const a = assessListingTitle(
       atFullLength(
         { ...ichiro, titleLevels: [{ name: "Dual Autographs" }], autographed: "On Card", isRelic: true },
-        80 + "AUTO".length + 1,
+        // NEO-904: AUTO was part of the old full length; it is never in the title now.
+        80,
       ),
     );
     expect(a.title).not.toMatch(/\bAUTO\b/);

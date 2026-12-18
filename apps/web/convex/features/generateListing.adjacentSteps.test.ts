@@ -14,6 +14,12 @@
  * the generational suffixes (14) and above the Tidy Up line, so the cameo is
  * 18 and everything after it moved down to match.
  *
+ * NEO-904 (Jason: "only AU or AUTO or Autograph should be in a title, never
+ * more than one of those"): the current build never adds an AUTO the title
+ * already says, so step 4 has no token on it. Pairs 3/4 and 4/5 are built as
+ * the build before NEO-864 and NEO-904 (`preNeo864`), whose text a stored
+ * title may still be.
+ *
  * Not covered, because the two tokens cannot sit on one card: 2/3 (a variation
  * card never says Base, NEO-693) and 10/11 (the second Rookie is only added when
  * the title does not already say Rookie, and step 11 needs a level that says it).
@@ -50,12 +56,12 @@ const PAIRS: Pair[] = [
   },
   {
     lo: 3, hi: 4, set: "Chrome Black Gold Autographs",
-    card: base({ cardVariation: "Sliding", autographed: "On Card" }),
+    card: base({ cardVariation: "Sliding", autographed: "On Card", preNeo864: true }),
     loIn: /Variation: Sliding/, hiIn: /\bAUTO\b/,
   },
   {
     lo: 4, hi: 5, set: "Chrome Gold Rookie Autographs",
-    card: base({ autographed: "On Card", isRookie: true }),
+    card: base({ autographed: "On Card", isRookie: true, preNeo864: true }),
     loIn: /\bAUTO\b/, hiIn: /\bRC\b/,
   },
   {
