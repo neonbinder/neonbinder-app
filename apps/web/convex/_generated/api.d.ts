@@ -156,6 +156,7 @@ import type * as lib_attributeTagStore from "../lib/attributeTagStore.js";
 import type * as lib_attributeTagValidators from "../lib/attributeTagValidators.js";
 import type * as lib_attributeTags from "../lib/attributeTags.js";
 import type * as lib_baseMatchProbe from "../lib/baseMatchProbe.js";
+import type * as lib_basketballSync_bothFiles from "../lib/basketballSync/bothFiles.js";
 import type * as lib_basketballSync_college from "../lib/basketballSync/college.js";
 import type * as lib_basketballSync_collegeHistory from "../lib/basketballSync/collegeHistory.js";
 import type * as lib_basketballSync_collegeRosterSource from "../lib/basketballSync/collegeRosterSource.js";
@@ -600,6 +601,7 @@ declare const fullApi: ApiFromModules<{
   "lib/attributeTagValidators": typeof lib_attributeTagValidators;
   "lib/attributeTags": typeof lib_attributeTags;
   "lib/baseMatchProbe": typeof lib_baseMatchProbe;
+  "lib/basketballSync/bothFiles": typeof lib_basketballSync_bothFiles;
   "lib/basketballSync/college": typeof lib_basketballSync_college;
   "lib/basketballSync/collegeHistory": typeof lib_basketballSync_collegeHistory;
   "lib/basketballSync/collegeRosterSource": typeof lib_basketballSync_collegeRosterSource;

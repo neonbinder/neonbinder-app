@@ -30,6 +30,9 @@ export const COLLEGE_SLOT_OF = {
  * person. `season` is the row's stint year: NB holds nobody by the row's id, so
  * it is the first pro year NB would give him, unless the player found already
  * played in the league.
+ *
+ * A player holding college ids of both genders has a stray row in one of the two
+ * files, and nothing here says which, so only an equal whole birth date links.
  */
 export async function nameMatchMayLink(
   ctx: MutationCtx,
@@ -49,11 +52,12 @@ export async function nameMatchMayLink(
   const player = await ctx.db.get(playerId);
   if (!player) return false;
   const rowYear = datableBirthYear(row.birthDate);
+  const sameBirthDate = player.birthDate !== undefined && player.birthDate === row.birthDate;
+  if (otherGender !== undefined) return sameBirthDate;
   // The plan lets the birth year stand for the date when NB holds only the year.
   const sameBirth =
-    player.birthDate !== undefined
-      ? player.birthDate === row.birthDate
-      : player.birthYear !== undefined && player.birthYear === rowYear;
+    sameBirthDate ||
+    (player.birthDate === undefined && player.birthYear !== undefined && player.birthYear === rowYear);
   const career = await readBasketballCareer(ctx, player, sportId);
   const seasons = career.collegeStints.flatMap(seasonsOf).sort((a, b) => a.label - b.label);
   if (seasons.length === 0) return sameBirth;

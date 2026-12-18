@@ -74,6 +74,19 @@ describe("a pro of the other gender's league", () => {
     expect(both(row, [{ label: 2010, school: "B" }], [pro()]).men.leftOut).toMatchObject([{ by: "two schools in one season" }]);
   });
 
+  test.each([
+    ["birth date", { birthDate: "1990-01-01" }],
+    ["college stint", { firstYear: 2014, collegeStints: [{ school: "A", fromYear: 2009, toYear: 2011 }] }],
+    ["first pro year", { firstYear: 2011 }],
+  ] as const)("is who a row is when the women's file matched her by %s, with no pro id or another one", (proof, facts) => {
+    for (const athleteIds of [[], ["9"]]) {
+      const her = [{ label: 2010, born: "1990-01-01" }, { label: 2011 }];
+      const { men, women } = both([{ label: 2010 }], her, [pro({ athleteIds, ...facts, collegeStints: [...(facts.collegeStints ?? [])] })]);
+      expect(women.people).toMatchObject([{ pro: { playerId: "pro1", proof } }]);
+      expect(men).toMatchObject({ people: [{ otherFilePro: "pro1", seasons: [{ label: 2010 }] }], leftOut: [], inBothFiles: 1 });
+    }
+  });
+
   test("is not who a row is when its id is already on another NB player", () => {
     const mine = file("men", [{ label: 2010 }]);
     const holders = new Map([["men:1", [{ playerId: "other", nameNormalized: "juniper kestrelby" }]]]);

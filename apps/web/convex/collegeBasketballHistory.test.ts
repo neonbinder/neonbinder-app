@@ -574,6 +574,32 @@ describe("one person in both genders' files", () => {
       expect((await record(t, "wcbb")).counts).toMatchObject({ prosOfOtherGender: 1, straySeasons: 1, inBothFiles: 1 });
     });
 
+    test.each([
+      ["no ESPN pro id", [], ["espnMcbbAthleteId:9300001", "espnWcbbAthleteId:9300001"]],
+      ["a pro id that is not her college id", [["espnWnbaAthleteId", "9300009"]], ["espnWnbaAthleteId:9300009"]],
+    ] as Array<[string, Array<[PlayerSourceSlot, string]>, string[]]>)(
+      "a pro with %s, matched by birth date, is the one her stray row is, and a later row adds nothing",
+      async (_, slots, ids) => {
+        const { t, sportId, marsh, wrens } = await seedWorld();
+        const pro = await seedPlayer(t, sportId, WOMAN, { slots, birthDate: "1985-06-02", teamYears: [at(wrens, 2005, 2009)] });
+        const women: Files = {
+          games: games([2004, MARSH], [2005, MARSH]), core: { 2005: [{ id: "9300001", dob: "1985-06-02" }] },
+        };
+        const players = async () => (await snapshot(t)).players.map((p) => [p._id, p.teamYears]);
+        const hers = [[pro, [at(marsh, 2003, 2005), at(wrens, 2005, 2009)]]];
+        await both(t, order, { men: { games: games([2004, MARSH]) }, women });
+        expect(await players()).toEqual(hers);
+        expect(await idsOf(t, pro)).toEqual(ids);
+        const after = await snapshot(t);
+        await both(t, order, { men: { games: games([2004, MARSH]) }, women });
+        expect(await snapshot(t)).toEqual(after);
+        // The season labelled 2006 starts in her first pro year.
+        await both(t, order, { men: { games: games([2004, MARSH], [2006, MARSH]) }, women: { ...women, games: { ...women.games, 2006: [] } } }, 2006);
+        expect(await players()).toEqual(hers);
+        expect((await record(t)).counts).toMatchObject({ prosOfOtherGender: 1, straySeasons: 1 });
+      },
+    );
+
     test("one id under two names is two people", async () => {
       const { t, marsh } = await seedWorld();
       await both(t, order, { men: { games: games([2004, MARSH, NAME]) }, women: { games: games([2004, MARSH]) } });
@@ -637,6 +663,21 @@ describe("one person in both genders' files", () => {
     expect((await snapshot(t)).players).toHaveLength(2);
     expect((await record(t)).lines).toEqual([
       `Not written: ${NAME}, college 9300002: his id is on NB player ${apart} from the other gender's file, and two schools in one season`,
+    ]);
+  });
+
+  test("a person whose ids are on two NB players from the other gender's file is written to neither, and listed", async () => {
+    const { t, sportId, marsh } = await seedWorld();
+    const seed = (id: string) =>
+      seedPlayer(t, sportId, WOMAN, { slots: [["espnWcbbAthleteId", id]], teamYears: [at(marsh, 2003, 2004)] });
+    const [a, b] = [await seed("9300001"), await seed("9300011")];
+    const before = await snapshot(t);
+    // One person in the men's file: a new id the next season, at the same school.
+    install({ games: games([2004, MARSH], [2005, MARSH, WOMAN, "9300011"]) });
+    await run(t);
+    expect(await snapshot(t)).toEqual(before);
+    expect((await record(t)).lines).toEqual([
+      `Not written: ${WOMAN}, college 9300001+9300011: his ids are on 2 NB players (${a}, ${b})`,
     ]);
   });
 });

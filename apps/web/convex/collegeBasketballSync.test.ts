@@ -848,6 +848,13 @@ describe("collegeBasketballSync: one person in both genders' files", () => {
     }
   });
 
+  test("a row at a school NB has not linked, in the other file, says nothing: the player is made", async () => {
+    const { t, marsh } = await seedWorld();
+    install(world({ roster: [filler, stray] }, { roster: [filler, { ...stray, team: "9000203" }] }));
+    await night(t);
+    expect((await named(t, NAME)).map((p) => p.teamYears)).toEqual([[thisSeason(marsh)]]);
+  });
+
   test("a player with an id of each gender is still found by name for a new id of hers", async () => {
     const { t, sportId, marsh } = await seedWorld();
     const id = await seedPlayer(t, sportId, NAME, {

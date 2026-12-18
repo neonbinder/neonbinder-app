@@ -207,6 +207,28 @@ describe("a same-name player with a different college id", () => {
     expect((await snapshot(t)).questions).toHaveLength(1);
   });
 
+  test.each(["nba", "wnba"] as const)(
+    "%s: one holding college ids of both genders is linked on an equal whole birth date, else asked about",
+    async (league) => {
+      const w = await world();
+      const { t, sportId, ravens } = w;
+      const people = [
+        ["Dexter Quillfeather", {}, false],
+        ["Rowan Pettibone", { birthYear: 2004 }, false],
+        ["Juniper Kestrelby", { birthDate: BORN }, true],
+      ] as const;
+      for (const [i, [name, born, links]] of people.entries()) {
+        const id = await seedPlayer(t, sportId, { name, slot: ["espnMcbbAthleteId", `400${i}`], teamYears: from(ravens, S), ...born });
+        await t.run((ctx) => linkPlayerSourceId(ctx, id, "espnWcbbAthleteId", `400${i}`));
+        await apply(t, league, w[league], [{ athleteId: `500${i}`, fullName: name, birthDate: BORN }]);
+        expect(await heldBy(t, id)).toHaveLength(links ? 3 : 2);
+        const { players, questions } = await snapshot(t);
+        expect(players).toHaveLength(i + 1);
+        expect(questions.filter((q) => q.targetId === id)).toHaveLength(links ? 0 : 1);
+      }
+    },
+  );
+
   test.each([
     ["nba", "espnWcbbAthleteId"],
     ["nba", "espnWnbaAthleteId"],

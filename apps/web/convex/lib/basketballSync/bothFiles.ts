@@ -51,7 +51,10 @@ export type LeftOut = {
 };
 
 export type BothFilesResolution = Omit<HistoryResolution, "people"> & {
-  /** `otherFilePro`: the pro of the other gender's league whose own id he has. His seasons are the college ones only. */
+  /**
+   * `otherFilePro`: the pro of the other gender's league whose own id he has, or
+   * who his id's person in the other file is. His seasons are the college ones only.
+   */
   people: Array<ResolvedPerson & { otherFilePro?: string }>;
   leftOut: LeftOut[];
   /** People of this file who are also in the other one, under the same id and name. */
@@ -110,6 +113,7 @@ export function resolveBothFiles(load: {
   const proOf = new Map(
     known.flatMap((p) => p.athleteIds.map((id) => [`${p.league}:${id}`, p] as const)),
   );
+  const proByPlayer = new Map(known.map((p) => [`${p.league}:${p.playerId}`, p] as const));
   // Games, for two sides with as many seasons each.
   const gamesOf = new Map(
     [mine, theirs].flatMap((f) =>
@@ -144,9 +148,10 @@ export function resolveBothFiles(load: {
       ),
     ];
     const otherLeague = PRO_LEAGUE_OF[gender === "men" ? "women" : "men"];
-    const pro = athleteIds
-      .map((id) => proOf.get(`${otherLeague}:${id}`))
-      .find((p) => p !== undefined && namesAgree(name, p));
+    // By the pro's own id, or the pro the other file's person was matched to on any proof.
+    const pro =
+      athleteIds.map((id) => proOf.get(`${otherLeague}:${id}`)).find((p) => p !== undefined && namesAgree(name, p)) ??
+      same.map((p) => p.pro && proByPlayer.get(`${otherLeague}:${p.pro.playerId}`)).find((p) => p !== undefined);
     // His college id is on another NB player: he is that one, as in `resolveHistory`.
     if (pro && heldBy && !heldBy.includes(pro.playerId)) {
       heldElsewhere.push({ athleteIds, name, playerId: pro.playerId, heldBy });
