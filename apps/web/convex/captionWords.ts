@@ -4,13 +4,14 @@
  * Jason: "I would suggest we build a table in the admin section that holds
  * these accepted abbreviations for captions and only use those." And: "we will
  * need a list of 'droppable' words, Dual would be on that list ... We can add to
- * that list over time." Approved: Pete Crow-Armstrong -> PCA.
+ * that list over time."
  *
- * Three kinds of row in the one table (`captionWords`, schema.ts):
+ * Two kinds of row in the one table (`captionWords`, schema.ts):
  *  - `abbreviation`: a variant level's name and the short text for it;
- *  - `player`: a player's short name, used only when the last name makes the
- *    caption too long;
  *  - `droppable`: one word a caption may leave out of a variant level.
+ *
+ * A player's short name is not here: it lives on the player record
+ * (`players.shortCaptionName`, Jason, 2026-12-18).
  *
  * Every function is `requireAdmin`. A saved caption is left alone when this
  * table changes (Jason, 2026-12-18): nothing here rewrites a card.
@@ -20,11 +21,9 @@ import { ConvexError, v } from "convex/values";
 import { internalMutation, mutation, query, type MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
-import { normalizeEntityName } from "../lib/entities/normalize-name";
 import {
   CAPTION_WORDS_FULL_MESSAGE,
   CAPTION_WORD_GONE_MESSAGE,
-  CAPTION_WORD_UNKNOWN_PLAYER_MESSAGE,
   CAPTION_WORD_WRONG_KIND_MESSAGE,
   MAX_CAPTION_WORDS,
   captionWordKey,
@@ -36,26 +35,10 @@ import {
   type CaptionWordKind,
 } from "./lib/captionWords";
 import { loadCaptionWordRows } from "./lib/captionWordStore";
-import { renderExistingPlayerCandidates } from "./players";
 
 const listValidator = v.object({
   abbreviations: v.array(
     v.object({ id: v.id("captionWords"), name: v.string(), short: v.string() }),
-  ),
-  players: v.array(
-    v.object({
-      id: v.id("captionWords"),
-      playerId: v.id("players"),
-      playerName: v.string(),
-      short: v.string(),
-      /**
-       * The facts the app already shows to tell namesakes apart (a birth year,
-       * a ranked career line `Dodgers 2014–19 · Brewers 2020–21`), set ONLY on
-       * a player whose name another listed player also has.
-       */
-      birthYear: v.optional(v.number()),
-      careerSummary: v.optional(v.string()),
-    }),
   ),
   droppable: v.array(v.object({ id: v.id("captionWords"), name: v.string() })),
 });
@@ -63,13 +46,7 @@ const listValidator = v.object({
 const byName = (a: { name: string }, b: { name: string }) =>
   a.name.localeCompare(b.name, "en", { sensitivity: "base" }) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
-/**
- * Every row, each list sorted by name. A row whose player is gone is left out.
- * Two listed players with one name also come with their birth year and career
- * line (`renderExistingPlayerCandidates`, the namesake lists' own reader), so the
- * screen can tell them apart; at most `MAX_CAPTION_WORDS` players, two team
- * reads each.
- */
+/** Every row, each list sorted by name. */
 export const list = query({
   args: {},
   returns: listValidator,
@@ -78,46 +55,16 @@ export const list = query({
     const rows = await loadCaptionWordRows(ctx);
     const abbreviations: Array<{ id: Id<"captionWords">; name: string; short: string }> = [];
     const droppable: Array<{ id: Id<"captionWords">; name: string }> = [];
-    const players: Array<{
-      id: Id<"captionWords">;
-      playerId: Id<"players">;
-      playerName: string;
-      short: string;
-      birthYear?: number;
-      careerSummary?: string;
-    }> = [];
-    const playerDocs = new Map<string, Doc<"players">>();
     for (const row of rows) {
       if (row.kind === "abbreviation" && row.name && row.short) {
         abbreviations.push({ id: row._id, name: row.name, short: row.short });
       } else if (row.kind === "droppable" && row.name) {
         droppable.push({ id: row._id, name: row.name });
-      } else if (row.kind === "player" && row.playerId && row.short) {
-        const player = await ctx.db.get(row.playerId);
-        if (player) {
-          players.push({ id: row._id, playerId: row.playerId, playerName: player.name, short: row.short });
-          playerDocs.set(row.playerId as string, player);
-        }
       }
     }
     abbreviations.sort(byName);
     droppable.sort(byName);
-    players.sort((a, b) => byName({ name: a.playerName }, { name: b.playerName }));
-    const sameName = players.filter((p) => players.some((o) => o.id !== p.id && o.playerName === p.playerName));
-    if (sameName.length > 0) {
-      const facts = await renderExistingPlayerCandidates(
-        ctx,
-        sameName.map((p) => playerDocs.get(p.playerId as string)!),
-        "",
-        new Set(),
-        new Date().getFullYear(),
-      );
-      sameName.forEach((p, i) => {
-        if (facts[i].birthYear !== undefined) p.birthYear = facts[i].birthYear;
-        p.careerSummary = facts[i].careerSummary;
-      });
-    }
-    return { abbreviations, players, droppable };
+    return { abbreviations, droppable };
   },
 });
 
@@ -148,14 +95,14 @@ async function writeRow(
   own: Doc<"captionWords"> | null,
   key: string,
   heldName: string,
-  fields: { name?: string; short?: string; playerId?: Id<"players"> },
+  fields: { name?: string; short?: string },
 ): Promise<void> {
   const holder = await ctx.db
     .query("captionWords")
     .withIndex("by_kind_key", (q) => q.eq("kind", kind).eq("key", key))
     .first();
   if (holder && holder._id !== own?._id) {
-    // The row already there, as the list shows it; a player row stores no name.
+    // The row already there, as the list shows it.
     throw new ConvexError(keyHeldMessage(kind, holder.name ?? heldName));
   }
   const lastUpdated = Date.now();
@@ -183,26 +130,6 @@ export const saveAbbreviation = mutation({
     await writeRow(ctx, "abbreviation", own, captionWordKey(name.name), name.name, {
       name: name.name,
       short: short.short,
-    });
-    return null;
-  },
-});
-
-export const savePlayer = mutation({
-  args: { id: v.optional(v.id("captionWords")), playerId: v.id("players"), short: v.string() },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    await requireAdmin(ctx);
-    const short = normalizeCaptionShort(args.short);
-    if (!short.ok) throw new ConvexError(short.message);
-    const player = await ctx.db.get(args.playerId);
-    if (!player) throw new ConvexError(CAPTION_WORD_UNKNOWN_PLAYER_MESSAGE);
-    const tooLong = shortNotShorterProblem(short.short, player.name);
-    if (tooLong) throw new ConvexError(tooLong);
-    const own = await ownRow(ctx, "player", args.id);
-    await writeRow(ctx, "player", own, args.playerId as string, player.name, {
-      short: short.short,
-      playerId: args.playerId,
     });
     return null;
   },
@@ -237,12 +164,10 @@ export const remove = mutation({
 /** The rows a fresh deployment starts with (Jason: "We can add to that list over time"). */
 const STARTING_ABBREVIATIONS = [{ name: "Diamond King", short: "DK" }] as const;
 const STARTING_DROPPABLE = ["Dual", "Refractor"] as const;
-const STARTING_PLAYERS = [{ playerName: "Pete Crow-Armstrong", short: "PCA" }] as const;
 
 /**
  * Run by hand after deploy: adds the starting rows that are not there yet and
- * says what it added and what it skipped. The player row is added only when
- * exactly one player row has the name.
+ * says what it added and what it skipped.
  */
 export const seedStartingRows = internalMutation({
   args: {},
@@ -261,7 +186,7 @@ export const seedStartingRows = internalMutation({
       label: string,
       kind: CaptionWordKind,
       key: string,
-      fields: { name?: string; short?: string; playerId?: Id<"players"> },
+      fields: { name?: string; short?: string },
     ) => {
       if (await has(kind, key)) skipped.push(`${label} (already there)`);
       else if ((await count()) >= MAX_CAPTION_WORDS) skipped.push(`${label} (table full)`);
@@ -275,18 +200,6 @@ export const seedStartingRows = internalMutation({
     }
     for (const name of STARTING_DROPPABLE) {
       await add(`droppable ${name}`, "droppable", captionWordKey(name), { name });
-    }
-    for (const { playerName, short } of STARTING_PLAYERS) {
-      const label = `player ${playerName} -> ${short}`;
-      const matches = await ctx.db
-        .query("players")
-        .withIndex("by_name_normalized", (q) => q.eq("nameNormalized", normalizeEntityName(playerName)))
-        .take(2);
-      if (matches.length !== 1) {
-        skipped.push(`${label} (${matches.length === 0 ? "no player has that name" : "more than one player has that name"})`);
-        continue;
-      }
-      await add(label, "player", matches[0]._id as string, { short, playerId: matches[0]._id });
     }
     return { added, skipped };
   },

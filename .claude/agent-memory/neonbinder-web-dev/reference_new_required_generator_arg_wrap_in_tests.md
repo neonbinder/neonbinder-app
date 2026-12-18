@@ -16,5 +16,5 @@ production caller, the test files are not typechecked (convex tsconfig excludes 
   argument: forward `(...args: Parameters<typeof real.fn>)`.
 - A builder that only one production function calls but ~100 tests call (`buildCardRowForInsert`) can take the new
   argument as optional with an exported empty default; the production caller passes it explicitly.
-- Per-transaction table reads follow the `attributeTags` shape: one cache object (`{ rows? }`) threaded through
+- Per-transaction table reads follow the `attributeTags` shape: one cache object (`{ rows?, shortNames }`: the table once, each player's own short caption name once, by id) threaded through
   `CardRowIndexing` and the stored-card read cache, never a read per card.

@@ -2154,7 +2154,7 @@ async function openCopyPage(
   const leagueCache = newCardLeagueCache();
   // NEO-743 — the card-tag vocabulary, read once per page if a copy needs it.
   const tagCache = newAttributeTagReadCache();
-  // NEO-856 — the sticker caption word table, read once per page.
+  // NEO-856 — the sticker caption word table and the players' short caption names, read once per page.
   const captionCache = newCaptionWordRowsCache();
   const parallelSport = async (): Promise<Id<"selectorOptions"> | undefined> => {
     pageSport ??= {

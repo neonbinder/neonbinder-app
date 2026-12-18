@@ -9,7 +9,7 @@
  *
  * What moves, field by field (D1-D4 of the plan):
  *   - birthYear, birthDate, isHallOfFame, wikidataId, mlbamId (and, NEO-792,
- *     country, careerYears, leagueId): the kept value wins; a value only the merged-away row has moves. Two different MLB ids,
+ *     country, careerYears, leagueId; NEO-856, shortCaptionName): the kept value wins; a value only the merged-away row has moves. Two different MLB ids,
  *     or two different Wikidata ids, are two people: the plan refuses (Jason,
  *     2026-12-03; the MLB id itself is never put in a line).
  *   - stints: the union, one per `(teamId, fromYear ?? "undated", role ??
@@ -60,6 +60,7 @@ export type MergePlayer = Pick<
   | "birthYear"
   | "birthDate"
   | "country"
+  | "shortCaptionName"
   | "careerYears"
   | "leagueId"
   | "isHallOfFame"
@@ -84,6 +85,7 @@ export type PlayerMergePlan = {
     birthYear: number | undefined;
     birthDate: string | undefined;
     country: string | undefined;
+    shortCaptionName: string | undefined;
     careerYears: { from?: number; to?: number } | undefined;
     leagueId: Id<"leagues"> | undefined;
     isHallOfFame: boolean | undefined;
@@ -99,6 +101,7 @@ export type PlayerMergePlan = {
     birthYear: boolean;
     birthDate: boolean;
     country: boolean;
+    shortCaptionName: boolean;
     careerYears: boolean;
     leagueId: boolean;
     isHallOfFame: boolean;
@@ -161,6 +164,7 @@ function factsOf(
     birthYear: row.birthYear ?? null,
     birthDate: row.birthDate ?? null,
     country: row.country ?? null,
+    shortCaptionName: row.shortCaptionName ?? null,
     careerYears: row.careerYears ? [row.careerYears.from ?? null, row.careerYears.to ?? null] : null,
     leagueId: (row.leagueId as string | undefined) ?? null,
     isHallOfFame: row.isHallOfFame ?? null,
@@ -241,6 +245,7 @@ export function planPlayerMerge(
   const birthYear = pick(keep.birthYear, merge.birthYear);
   const birthDate = pick(keep.birthDate, merge.birthDate);
   const country = pick(keep.country, merge.country);
+  const shortCaptionName = pick(keep.shortCaptionName, merge.shortCaptionName);
   const careerYears = pick(keep.careerYears, merge.careerYears);
   const mergeLeagueFits =
     merge.leagueId !== undefined && leagueSportIds.get(merge.leagueId) === (keep.sportId as string);
@@ -257,6 +262,17 @@ export function planPlayerMerge(
   }
   if (keep.country !== undefined && merge.country !== undefined && keep.country !== merge.country) {
     conflicts.push({ field: "Country", kept: keep.country, dropped: merge.country });
+  }
+  if (
+    keep.shortCaptionName !== undefined &&
+    merge.shortCaptionName !== undefined &&
+    keep.shortCaptionName !== merge.shortCaptionName
+  ) {
+    conflicts.push({
+      field: "Short caption name",
+      kept: keep.shortCaptionName,
+      dropped: merge.shortCaptionName,
+    });
   }
   if (
     keep.careerYears !== undefined &&
@@ -368,6 +384,7 @@ export function planPlayerMerge(
       birthYear: birthYear.value,
       birthDate: birthDate.value,
       country: country.value,
+      shortCaptionName: shortCaptionName.value,
       careerYears: careerYears.value,
       leagueId: leagueId.value,
       isHallOfFame: hallOfFame.value,
@@ -381,6 +398,7 @@ export function planPlayerMerge(
       birthYear: birthYear.moved,
       birthDate: birthDate.moved,
       country: country.moved,
+      shortCaptionName: shortCaptionName.moved,
       careerYears: careerYears.moved,
       leagueId: leagueId.moved,
       isHallOfFame: hallOfFame.moved,

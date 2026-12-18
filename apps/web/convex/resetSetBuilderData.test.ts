@@ -154,9 +154,8 @@ async function seedEveryDrainedTable(
       lastUpdated: NOW,
     });
 
-    // captionWords: 2 (NEO-856) — the sticker caption word table. One row names
-    // a player, so it drains before the players; not in the reference seed, so
-    // every scope drains it.
+    // captionWords: 2 (NEO-856) — the sticker caption word table; not in the
+    // reference seed, so every scope drains it.
     await ctx.db.insert("captionWords", {
       kind: "abbreviation",
       key: "diamond king",
@@ -165,10 +164,9 @@ async function seedEveryDrainedTable(
       lastUpdated: NOW,
     });
     await ctx.db.insert("captionWords", {
-      kind: "player",
-      key: playerIds[0] as string,
-      short: "A1",
-      playerId: playerIds[0],
+      kind: "droppable",
+      key: "dual",
+      name: "Dual",
       lastUpdated: NOW,
     });
 

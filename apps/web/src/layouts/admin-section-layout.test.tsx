@@ -163,6 +163,6 @@ describe("AdminHub", () => {
     // NEO-743.
     expect(screen.getByText(/Rename the tags Tidy Up learned/i)).toBeTruthy();
     // NEO-856.
-    expect(screen.getByText(/abbreviations, player short names and droppable words/i)).toBeTruthy();
+    expect(screen.getByText(/abbreviations and droppable words/i)).toBeTruthy();
   });
 });

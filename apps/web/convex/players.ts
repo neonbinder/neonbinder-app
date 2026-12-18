@@ -18,6 +18,7 @@ import {
   rankPlayerCandidates,
 } from "./lib/entityNearMatch";
 import { sortTeamYears } from "../lib/players/team-tenure";
+import { normalizeCaptionShort, shortNotShorterProblem } from "./lib/captionWords";
 // NEO-574 — rule 6b's "has a stint on the card's team" is the shared coverage
 // rule: a stint counts only when undated or begun by the card's year, and a
 // team matches by id, franchise or the name keys.
@@ -196,6 +197,12 @@ const playerDocPublicValidator = v.object({
 const playerWithSportsPublicValidator = v.object({
   ...playerDocPublicValidator.fields,
   alsoSportIds: v.array(v.id("selectorOptions")),
+  /**
+   * NEO-856 — the short name a sticker caption says for the player. Only the
+   * detail read (`getByIdParam`, the admin panel's) carries it: `toPublicPlayer`
+   * strips it from every other reader.
+   */
+  shortCaptionName: v.optional(v.string()),
 });
 
 /**
@@ -250,6 +257,8 @@ const playerDocValidator = v.object({
   birthDate: v.optional(v.string()),
   // NEO-792 — see `playerDocPublicValidator`.
   country: v.optional(v.string()),
+  // NEO-856 — the caption short name; public only on the detail read (`getByIdParam`).
+  shortCaptionName: v.optional(v.string()),
   careerYears: v.optional(v.object({
     from: v.optional(v.number()),
     to: v.optional(v.number()),
@@ -274,6 +283,8 @@ const playerDocValidator = v.object({
  *
  * - `createdByUserId`, audit-only — see the comment on
  *   `playerDocPublicValidator` for rationale.
+ * - `shortCaptionName` (NEO-856), which only the admin panel's detail read
+ *   (`getByIdParam`) returns, by adding it back itself.
  * - `alsoSportIds` (NEO-318), the derived display copy of `playerSports`. A
  *   caller that shows a player's sports sets `alsoSportIds` itself — from the
  *   side table (the authority) or, on the admin list only, from this copy —
@@ -284,13 +295,20 @@ function toPublicPlayer<
     createdByUserId?: string;
     alsoSportIds?: ReadonlyArray<Id<"selectorOptions">>;
     creationRef?: string;
+    shortCaptionName?: string;
   },
->(doc: T): Omit<T, "createdByUserId" | "alsoSportIds" | "creationRef"> {
+>(doc: T): Omit<T, "createdByUserId" | "alsoSportIds" | "creationRef" | "shortCaptionName"> {
   // Destructure to peel them off — `_` slots are discarded, explicitly marked
   // unused for the linter. NEO-591: `creationRef` is a commit-retry token,
   // never part of a public shape.
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { createdByUserId: _omit, alsoSportIds: _omitSports, creationRef: _omitRef, ...rest } = doc;
+  const {
+    createdByUserId: _omit,
+    alsoSportIds: _omitSports,
+    creationRef: _omitRef,
+    shortCaptionName: _omitShort,
+    ...rest
+  } = doc;
   return rest;
 }
 
@@ -4041,6 +4059,7 @@ export const getByIdParam = query({
     return {
       ...toPublicPlayer(doc),
       alsoSportIds: await additionalSportIds(ctx, doc._id),
+      ...(doc.shortCaptionName !== undefined ? { shortCaptionName: doc.shortCaptionName } : {}),
     };
   },
 });
@@ -4511,6 +4530,13 @@ export const savePlayerFields = mutation({
     /** NEO-792 — the player's country as English text, or `null` to clear it. */
     country: v.optional(v.union(v.string(), v.null())),
     /**
+     * NEO-856 — the short name a sticker caption says for this player (Jason,
+     * 2026-12-18: "add PCA as a 'short caption name'"), or `null` to clear it.
+     * Shorter than the name this save leaves on the row, at most
+     * `CAPTION_WORD_SHORT_MAX` characters.
+     */
+    shortCaptionName: v.optional(v.union(v.string(), v.null())),
+    /**
      * NEO-792 — the years the player's career ran (either end may be absent),
      * replaced wholesale, or `null` to clear it.
      */
@@ -4544,6 +4570,7 @@ export const savePlayerFields = mutation({
       teamYears?: PlayerTeamYear[];
       birthYear?: number;
       country?: string;
+      shortCaptionName?: string;
       careerYears?: { from?: number; to?: number };
       leagueId?: Id<"leagues">;
       aliases?: string[];
@@ -4701,6 +4728,23 @@ export const savePlayerFields = mutation({
       }
 
       patch.teamYears = sortTeamYears(args.teamYears);
+    }
+
+    /*
+     * NEO-856 — the short caption name, checked against the NAME this save is
+     * leaving on the row (`patch.name` when one was sent), only when it is sent.
+     * `null` clears it (the field is dropped, as `birthYear` is).
+     */
+    if (args.shortCaptionName !== undefined) {
+      if (args.shortCaptionName === null) {
+        patch.shortCaptionName = undefined;
+      } else {
+        const short = normalizeCaptionShort(args.shortCaptionName);
+        if (!short.ok) throw new ConvexError(short.message);
+        const tooLong = shortNotShorterProblem(short.short, patch.name ?? existing.name);
+        if (tooLong) throw new ConvexError(tooLong);
+        patch.shortCaptionName = short.short;
+      }
     }
 
     /*

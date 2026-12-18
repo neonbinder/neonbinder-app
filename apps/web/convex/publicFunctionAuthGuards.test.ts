@@ -2335,7 +2335,7 @@ describe("NEO-743 — a refused attributeTags write persists and schedules nothi
   }
 });
 
-// NEO-856 — the caption word table's four writers are admin-only. A refused
+// NEO-856 — the caption word table's three writers are admin-only. A refused
 // call, the edit form (with an id) included, leaves the whole table and the
 // players exactly as they were and schedules nothing.
 describe("NEO-856 — a refused captionWords write persists and schedules nothing", () => {
@@ -2343,20 +2343,11 @@ describe("NEO-856 — a refused captionWords write persists and schedules nothin
     const t = convexTest(schema, modules);
     const seeded = await t.run(async (ctx) => {
       const w = await seedTidyWorld(ctx);
-      const playerId = await addPlayer(ctx, w, "Pete Crow-Armstrong");
-      const otherPlayerId = await addPlayer(ctx, w, "Ian Happ");
       const abbreviationId = await ctx.db.insert("captionWords", {
         kind: "abbreviation",
         key: "diamond king",
         name: "Diamond King",
         short: "DK",
-        lastUpdated: 1_000,
-      });
-      const playerRowId = await ctx.db.insert("captionWords", {
-        kind: "player",
-        key: playerId as string,
-        playerId,
-        short: "PCA",
         lastUpdated: 1_000,
       });
       const droppableId = await ctx.db.insert("captionWords", {
@@ -2365,7 +2356,7 @@ describe("NEO-856 — a refused captionWords write persists and schedules nothin
         name: "Dual",
         lastUpdated: 1_000,
       });
-      return { playerId, otherPlayerId, abbreviationId, playerRowId, droppableId };
+      return { abbreviationId, droppableId };
     });
     return { t, ...seeded };
   }
@@ -2385,14 +2376,6 @@ describe("NEO-856 — a refused captionWords write persists and schedules nothin
       "captionWords.saveAbbreviation (edit, with an id)",
       (w, t) =>
         t.mutation(api.captionWords.saveAbbreviation, { id: w.abbreviationId, name: "Diamond Kings", short: "DKS" }),
-    ],
-    [
-      "captionWords.savePlayer (new)",
-      (w, t) => t.mutation(api.captionWords.savePlayer, { playerId: w.otherPlayerId, short: "IH" }),
-    ],
-    [
-      "captionWords.savePlayer (edit, with an id)",
-      (w, t) => t.mutation(api.captionWords.savePlayer, { id: w.playerRowId, playerId: w.playerId, short: "PC" }),
     ],
     ["captionWords.saveDroppable (new)", (_w, t) => t.mutation(api.captionWords.saveDroppable, { name: "Refractor" })],
     [

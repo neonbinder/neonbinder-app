@@ -21,14 +21,13 @@ export const CAPTION_WORD_NAME_MAX = 60;
 /** The longest short text: what a caption has room for. */
 export const CAPTION_WORD_SHORT_MAX = 15;
 
-export type CaptionWordKind = "abbreviation" | "player" | "droppable";
+export type CaptionWordKind = "abbreviation" | "droppable";
 
 /** Control characters, hidden format characters and the Unicode line separators. */
 const HIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 const KIND_LABEL: Record<CaptionWordKind, string> = {
   abbreviation: "abbreviation",
-  player: "short name",
   droppable: "droppable word",
 };
 
@@ -88,7 +87,6 @@ export function keyHeldMessage(kind: CaptionWordKind, heldName: string): string 
 }
 
 export const CAPTION_WORDS_FULL_MESSAGE = `There are already ${MAX_CAPTION_WORDS} caption words. Remove one before adding another.`;
-export const CAPTION_WORD_UNKNOWN_PLAYER_MESSAGE = "That player isn't in NeonBinder any more. Refresh and try again.";
 export const CAPTION_WORD_WRONG_KIND_MESSAGE = "That word is in a different list. Refresh and try again.";
 export const CAPTION_WORD_GONE_MESSAGE = "That word is gone. Refresh and try again.";
 

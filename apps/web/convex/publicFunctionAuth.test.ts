@@ -710,8 +710,8 @@ describe("NEO-743: the card-tag vocabulary is admin-gated", () => {
 
 describe("NEO-856: the caption word table is admin-gated", () => {
   /**
-   * `captionWords.list` and the four writers read and write GLOBAL vocabulary
-   * every card's sticker caption reads, so "admin" is the gate for all five.
+   * `captionWords.list` and the three writers read and write GLOBAL vocabulary
+   * every card's sticker caption reads, so "admin" is the gate for all four.
    * Called with valid but inert arguments: the gate runs before any is used.
    */
   const WORD_ADMIN_GATED: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
@@ -721,27 +721,6 @@ describe("NEO-856: the caption word table is admin-gated", () => {
       (t) => t.mutation(api.captionWords.saveAbbreviation, { name: "Diamond King", short: "DK" }),
     ],
     ["captionWords.saveDroppable", (t) => t.mutation(api.captionWords.saveDroppable, { name: "Dual" })],
-    [
-      "captionWords.savePlayer",
-      async (t) => {
-        const playerId = await t.run(async (ctx) => {
-          const sportId = await ctx.db.insert("selectorOptions", {
-            level: "sport",
-            value: "Baseball",
-            platformData: {},
-            children: [],
-            lastUpdated: 1,
-          });
-          return await ctx.db.insert("players", {
-            name: "Pete Crow-Armstrong",
-            nameNormalized: "armstrong crow pete",
-            sportId,
-            lastUpdated: 1,
-          });
-        });
-        return await t.mutation(api.captionWords.savePlayer, { playerId, short: "PCA" });
-      },
-    ],
     [
       "captionWords.remove",
       async (t) => {

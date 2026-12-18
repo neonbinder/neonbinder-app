@@ -3403,6 +3403,13 @@ export default defineSchema({
      */
     country: v.optional(v.string()),
     /**
+     * NEO-856: the short name a sticker caption says for this player when the
+     * last name makes the caption too long ("Pete Crow-Armstrong" -> "PCA").
+     * NB data an operator edits on the player; read by the caption generator
+     * only, through the card's own player ids; never a marketplace value.
+     */
+    shortCaptionName: v.optional(v.string()),
+    /**
      * NEO-792: the years the player's career ran, for a sport whose people
      * have no team stints to date them (tennis). Either end may be absent
      * (`to` absent = still active). NB data an operator edits.
@@ -7279,10 +7286,10 @@ export default defineSchema({
    * that holds these accepted abbreviations for captions and only use those."
    * And: "we will need a list of 'droppable' words, Dual would be on that list.
    * We should attempt full titles of variants first and then try to drop the
-   * droppables. We can add to that list over time." Pete Crow-Armstrong is
-   * approved as "PCA".
+   * droppables. We can add to that list over time." A player's short name lives
+   * on the player (`players.shortCaptionName`), not here (Jason, 2026-12-18).
    *
-   * One table, three kinds, GLOBAL: no sport, set, owner or marketplace field
+   * One table, two kinds, GLOBAL: no sport, set, owner or marketplace field
    * (rules are general, never set-specific). NB's own vocabulary for NB's own
    * captions; nothing here is read from or sent to a marketplace.
    *
@@ -7292,12 +7299,6 @@ export default defineSchema({
    *   typed, `short` is the caption text.
    * - `droppable`: one word a caption may leave out of a variant level
    *   ("Dual"). `key` is the word as `captionWordKey` reads it; `name` as typed.
-   * - `player`: the short name a caption says when a player's last name makes
-   *   it too long ("Pete Crow-Armstrong" -> "PCA"). `key` is the player's id
-   *   (a string, so one index serves every kind); `playerId` is the player and
-   *   `short` the caption text. The row is NB data about a player: a player
-   *   merge repoints it to the survivor (the survivor's own row wins) and no
-   *   other path deletes a player.
    * - UNIQUE by (kind, key). Convex has no unique index, so the one writer
    *   (`captionWords.ts`, every function requireAdmin) reads `by_kind_key` eq
    *   and patches or inserts in one serialisable transaction. Readers use
@@ -7308,20 +7309,18 @@ export default defineSchema({
    * Never a per-card answer: a card's saved caption is left alone when this
    * table changes (Jason, 2026-12-18), and a card's caption is read live
    * against it everywhere else. Not in the reference-seed bundle (its rows are
-   * about players but are not reference data). The set-builder reset drains it
-   * in every scope; the per-user `/testing/reset` leaves it alone.
+   * not reference data). The set-builder reset drains it in every scope; the
+   * per-user `/testing/reset` leaves it alone.
    */
   captionWords: defineTable({
-    kind: v.union(v.literal("abbreviation"), v.literal("player"), v.literal("droppable")),
+    kind: v.union(v.literal("abbreviation"), v.literal("droppable")),
     key: v.string(),
     name: v.optional(v.string()),
     short: v.optional(v.string()),
-    playerId: v.optional(v.id("players")),
     lastUpdated: v.number(),
   })
     // Every read: the upsert (eq kind, eq key, .first()); the whole table
-    // (full range, take MAX_CAPTION_WORDS); a player merge's row
-    // lookup (eq kind "player", eq key).
+    // (full range, take MAX_CAPTION_WORDS).
     .index("by_kind_key", ["kind", "key"]),
 
   /**

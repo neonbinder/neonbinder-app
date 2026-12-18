@@ -41,9 +41,10 @@
  *  3. every variant level in full, then the number and the card's player short
  *     names (NEO-856, "Black #RVA-27 PCA"; Jason approved Pete Crow-Armstrong as
  *     "PCA": a player's short name is used only when the last name makes the
- *     caption too long, and is never invented). A player with no row in the
- *     table keeps the last name, and the steps 3 to 5 are skipped when none of
- *     the card's players has a row or the card has its own name as subject;
+ *     caption too long, and is never invented). A player with no short
+ *     caption name (a field on the player record) keeps the last name, and the
+ *     steps 3 to 5 are skipped when none of the card's players has one or the
+ *     card has its own name as subject;
  *  4. the last variant level in full, then the number and the short names;
  *  5. the card number and the short names;
  *  6. an autographed card with exactly two players of its own, "#<number> Dual
@@ -96,9 +97,10 @@ export type CaptionWords = {
   /** One-word keys (`captionWordKey`) a caption may leave out of a variant level. */
   droppable: ReadonlySet<string>;
   /**
-   * The short names of THIS card's own linked players, found by player id by the
-   * caller and keyed by the name the card's inputs carry for each (the NB name,
-   * and the name printed on the card). A player with no row is absent.
+   * The short caption names of THIS card's own linked players, read off their
+   * records by player id by the caller and keyed by the name the card's inputs
+   * carry for each (the NB name, and the name printed on the card). A player
+   * with none is absent.
    */
   playerShortNames: ReadonlyMap<string, string>;
 };
@@ -327,10 +329,10 @@ function withoutDroppable(piece: Piece, droppable: ReadonlySet<string>): Piece |
 }
 
 /**
- * The name piece with each of the card's players that has a table row saying its
- * short name, the others their last name (`titleSurnames`, in the same order as
+ * The name piece with each of the card's players that has a short caption name,
+ * the others their last name (`titleSurnames`, in the same order as
  * `titleSubjectParts`' people). Undefined when the card has its own name as
- * subject, has no name piece, or none of its players has a row.
+ * subject, has no name piece, or none of its players has a short caption name.
  */
 function shortNamePiece(inputs: ListingCardInputs, name: Piece | undefined, words: CaptionWords): Piece | undefined {
   if (!name || words.playerShortNames.size === 0) return undefined;
@@ -375,8 +377,8 @@ function fallbackCaption(
     name && !titleSubjectParts(inputs).subject
       ? { ...name, text: titleSurnames(inputs).filter(Boolean).map((surname) => surname.replace(/\s+/g, "")).join(" & ") }
       : undefined;
-  // NEO-856 — the card's players' short names, only for those with a row; the rest keep their last
-  // name. None with a row, or a card name as subject: no step.
+  // NEO-856 — the card's players' short names, only for those that have one; the rest keep their last
+  // name. None with one, or a card name as subject: no step.
   const shortName = shortNamePiece(inputs, name, words);
   const withShort = (pieces: readonly Piece[]) =>
     shortName && pieces.length ? within20([...pieces, number, shortName, ...serial]) : undefined;

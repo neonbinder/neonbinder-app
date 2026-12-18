@@ -65,12 +65,7 @@ import { tagMapForAttributes, type AttributeTagReadCache } from "./lib/attribute
 import { MAX_CARD_PLAYERS } from "./features/cardAttention";
 import { withoutLinkedNames } from "./lib/pendingLinkedNames";
 import { stickerCaptionFor, type CaptionWords } from "./lib/stickerCaption";
-import {
-  cardCaptionPlayers,
-  captionWordRows,
-  captionWordsFromRows,
-  type CaptionWordRowsCache,
-} from "./lib/captionWordStore";
+import { captionWordsForNewCard, type CaptionWordRowsCache } from "./lib/captionWordStore";
 import {
   planCardPlayerDefaults,
   type CardPlayerFacts,
@@ -610,9 +605,9 @@ export type CardRowIndexing = {
    */
   tagCache?: AttributeTagReadCache;
   /**
-   * NEO-856 — the caption word table, read once per page for the cards'
-   * sticker captions. Absent, each card reads it for itself (same answer,
-   * more reads).
+   * NEO-856 — the caption word table and the cards' players' short caption
+   * names, read once per page for the cards' sticker captions. Absent, each
+   * card reads them for itself (same answer, more reads).
    */
   captionCache?: CaptionWordRowsCache;
 };
@@ -672,10 +667,7 @@ export async function insertCardRow(
   // read through its one reader. A chip the code names never needs it.
   const attributeTags =
     set.attributeTags ?? (await tagMapForAttributes(ctx, card.attributes, indexing.tagCache));
-  const captionWords = captionWordsFromRows(
-    await captionWordRows(ctx, indexing.captionCache),
-    cardCaptionPlayers(card),
-  );
+  const captionWords = await captionWordsForNewCard(ctx, card, indexing.captionCache);
   const built = buildCardRowForInsert(
     card,
     attributeTags ? { ...set, attributeTags } : set,

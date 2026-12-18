@@ -284,6 +284,8 @@ function fieldSignature(fields: {
   birthYear: string;
   /** NEO-792: the four fields below the identity block, as typed. */
   country: string;
+  /** NEO-856: the caption short name, as typed. */
+  shortCaptionName: string;
   leagueId: string;
   careerFrom: string;
   careerTo: string;
@@ -295,6 +297,7 @@ function fieldSignature(fields: {
     fields.aliases.trim(),
     fields.birthYear.trim(),
     fields.country.trim(),
+    fields.shortCaptionName.trim(),
     fields.leagueId,
     fields.careerFrom.trim(),
     fields.careerTo.trim(),
@@ -315,6 +318,7 @@ function rowSignature(row: Player): string {
     aliases: (row.aliases ?? []).join(", "),
     birthYear: row.birthYear === undefined ? "" : String(row.birthYear),
     country: row.country ?? "",
+    shortCaptionName: row.shortCaptionName ?? "",
     leagueId: row.leagueId ?? "",
     careerFrom:
       row.careerYears?.from === undefined ? "" : String(row.careerYears.from),
@@ -1560,6 +1564,10 @@ function PlayerDetail({
    * as `null`.
    */
   const [country, setCountry] = useState(player.country ?? "");
+  /** NEO-856 — the short name a sticker caption says for this player; "" clears it. */
+  const [shortCaptionName, setShortCaptionName] = useState(
+    player.shortCaptionName ?? "",
+  );
   const [leagueId, setLeagueId] = useState<string>(player.leagueId ?? "");
   const [careerFrom, setCareerFrom] = useState(
     player.careerYears?.from === undefined ? "" : String(player.careerYears.from),
@@ -1654,6 +1662,7 @@ function PlayerDetail({
     setBirthYear(row.birthYear === undefined ? "" : String(row.birthYear));
     setAliases((row.aliases ?? []).join(", "));
     setCountry(row.country ?? "");
+    setShortCaptionName(row.shortCaptionName ?? "");
     setLeagueId(row.leagueId ?? "");
     setCareerFrom(
       row.careerYears?.from === undefined ? "" : String(row.careerYears.from),
@@ -1683,6 +1692,7 @@ function PlayerDetail({
     birthYear,
     aliases,
     country,
+    shortCaptionName,
     leagueId,
     careerFrom,
     careerTo,
@@ -1821,6 +1831,9 @@ function PlayerDetail({
 
   const trimmedCountry = country.trim();
   const countryChanged = trimmedCountry !== (player.country ?? "");
+  const trimmedShortCaptionName = shortCaptionName.trim();
+  const shortCaptionNameChanged =
+    trimmedShortCaptionName !== (player.shortCaptionName ?? "");
   const leagueChanged = leagueId !== (player.leagueId ?? "");
   // A controlled <select> whose value names no option renders blank, so the
   // stored league stays selectable while the list loads.
@@ -1858,6 +1871,7 @@ function PlayerDetail({
     birthYearChanged ||
     aliasesChanged ||
     countryChanged ||
+    shortCaptionNameChanged ||
     leagueChanged ||
     careerChanged ||
     stintsChanged;
@@ -2141,6 +2155,14 @@ function PlayerDetail({
         ...(countryChanged
           ? { country: trimmedCountry === "" ? null : trimmedCountry }
           : {}),
+        // NEO-856: `null` clears it; the server holds the rules and refuses
+        // what a caption can't use.
+        ...(shortCaptionNameChanged
+          ? {
+              shortCaptionName:
+                trimmedShortCaptionName === "" ? null : trimmedShortCaptionName,
+            }
+          : {}),
         ...(leagueChanged
           ? { leagueId: leagueId === "" ? null : (leagueId as Id<"leagues">) }
           : {}),
@@ -2391,6 +2413,12 @@ function PlayerDetail({
             label="Country"
             value={country}
             onChange={(e) => setCountry(e.target.value)}
+          />
+          <Input
+            label="Short caption name"
+            value={shortCaptionName}
+            placeholder="PCA"
+            onChange={(e) => setShortCaptionName(e.target.value)}
           />
           {showLeague && (
             <label className="block">

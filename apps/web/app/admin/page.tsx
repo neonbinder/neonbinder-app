@@ -81,7 +81,7 @@ const TOOL_DETAILS: Record<
   },
   "/admin/caption-words": {
     description:
-      "Set the abbreviations, player short names and droppable words that fit a sticker caption on its label.",
+      "Set the abbreviations and droppable words that fit a sticker caption on its label.",
     icon: PencilSquareIcon,
     accent: "text-neon-teal-text group-hover:border-neon-teal/50",
   },

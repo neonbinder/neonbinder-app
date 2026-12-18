@@ -1,11 +1,13 @@
 /**
  * NEO-856 — the sticker caption word table (convex/captionWords.ts): the list,
- * the three savers and remove with every refusal they say, the starting rows,
- * and the readers that put the table into a stored card's caption.
+ * the two savers and remove with every refusal they say, the starting rows,
+ * and the readers that put the table, and a player's own short caption name
+ * (`players.shortCaptionName`), into a stored card's caption.
  *
  * The admin gate of the public functions is pinned in
- * `publicFunctionAuth.test.ts`; a player merge's row move in `playerMerge.test.ts`;
- * the reset's drain in `resetSetBuilderData.test.ts`.
+ * `publicFunctionAuth.test.ts`; a player's short caption name saves in
+ * `players.shortCaptionName.test.ts` and merges in `playerMerge.test.ts`; the
+ * reset's drain in `resetSetBuilderData.test.ts`.
  */
 
 import { convexTest } from "convex-test";
@@ -17,6 +19,8 @@ import { cancelScheduled } from "../lib/testing/drain-scheduled";
 import { addPlayer, printCard, seedTidyWorld } from "../lib/testing/tidy-world";
 import { captionWordsForStoredCard, listingInputsForStoredCard, newStoredCardReadCache } from "./storedCardTitle";
 import { rebuildListingText } from "./tidyListingText";
+import { stickerCaptionOf } from "./stickerCaptions";
+import { planCaption } from "./backfillStickerCaptions";
 import { stickerCaptionFor } from "./lib/stickerCaption";
 import { MAX_CAPTION_WORDS } from "./lib/captionWords";
 
@@ -47,18 +51,12 @@ const refusal = async (p: Promise<unknown>): Promise<string> => {
 };
 
 describe("the savers", () => {
-  test("an abbreviation, a droppable word and a player's short name are listed, each list by name", async () => {
+  test("an abbreviation and a droppable word are listed, each list by name", async () => {
     const t = newT();
-    const playerIds = await t.run(async (ctx) => {
-      const w = await seedTidyWorld(ctx);
-      return [await addPlayer(ctx, w, "Pete Crow-Armstrong"), await addPlayer(ctx, w, "Aaron Judge")];
-    });
     await admin(t).mutation(api.captionWords.saveAbbreviation, { name: "Diamond Kings", short: "DK" });
     await admin(t).mutation(api.captionWords.saveAbbreviation, { name: "Chrome Refractor", short: "CR" });
     await admin(t).mutation(api.captionWords.saveDroppable, { name: "Refractors" });
     await admin(t).mutation(api.captionWords.saveDroppable, { name: "Dual" });
-    await admin(t).mutation(api.captionWords.savePlayer, { playerId: playerIds[0], short: "PCA" });
-    await admin(t).mutation(api.captionWords.savePlayer, { playerId: playerIds[1], short: "AJ" });
 
     const list = await admin(t).query(api.captionWords.list, {});
     expect(list.abbreviations.map((r) => [r.name, r.short])).toEqual([
@@ -66,43 +64,9 @@ describe("the savers", () => {
       ["Diamond Kings", "DK"],
     ]);
     expect(list.droppable.map((r) => r.name)).toEqual(["Dual", "Refractors"]);
-    expect(list.players.map((r) => [r.playerName, r.short])).toEqual([
-      ["Aaron Judge", "AJ"],
-      ["Pete Crow-Armstrong", "PCA"],
-    ]);
-    // The key is the name as a caption reads it; a player's is the player's id.
-    expect((await rows(t)).map((r) => r.key).sort()).toEqual(
-      ["chrome refractor", "diamond king", "dual", "refractor", ...playerIds.map(String)].sort(),
-    );
-  });
-
-  test("two listed players with one name come with the facts that tell them apart; a lone name does not", async () => {
-    const t = newT();
-    const ids = await t.run(async (ctx) => {
-      const w = await seedTidyWorld(ctx);
-      const team = await ctx.db.insert("teams", {
-        name: "Dodgers",
-        nameNormalized: "dodgers",
-        sportId: w.sport,
-        lastUpdated: 1,
-      } as never);
-      return [
-        await addPlayer(ctx, w, "Bob Allen", [{ teamId: team, fromYear: 2014, toYear: 2019 }], { birthYear: 1990 }),
-        await addPlayer(ctx, w, "Bob Allen"),
-        await addPlayer(ctx, w, "Aaron Judge", undefined, { birthYear: 1992 }),
-      ];
-    });
-    for (const playerId of ids) await admin(t).mutation(api.captionWords.savePlayer, { playerId, short: "XX" });
-    const { players } = await admin(t).query(api.captionWords.list, {});
-    const bobs = players.filter((p) => p.playerName === "Bob Allen");
-    expect(bobs).toHaveLength(2);
-    expect(bobs.map((p) => p.birthYear).sort()).toEqual([1990, undefined]);
-    const dated = bobs.find((p) => p.birthYear === 1990)!;
-    expect(dated.careerSummary).toBe("Dodgers 2014–19");
-    expect(bobs.find((p) => p.birthYear === undefined)!.careerSummary).toBe("");
-    const judge = players.find((p) => p.playerName === "Aaron Judge")!;
-    expect(judge).not.toHaveProperty("birthYear");
-    expect(judge).not.toHaveProperty("careerSummary");
+    expect(list).not.toHaveProperty("players");
+    // The key is the name as a caption reads it.
+    expect((await rows(t)).map((r) => r.key).sort()).toEqual(["chrome refractor", "diamond king", "dual", "refractor"]);
   });
 
   test("an edit with an id changes that row and keeps one row", async () => {
@@ -158,29 +122,6 @@ describe("the savers", () => {
     );
   });
 
-  test("a player: unknown player, short not shorter than the name, one row each", async () => {
-    const t = newT();
-    const { pca, bo, gone } = await t.run(async (ctx) => {
-      const w = await seedTidyWorld(ctx);
-      const pca = await addPlayer(ctx, w, "Pete Crow-Armstrong");
-      const bo = await addPlayer(ctx, w, "Bo Jackson");
-      const gone = await addPlayer(ctx, w, "Gone Player");
-      await ctx.db.delete(gone);
-      return { pca, bo, gone };
-    });
-    expect(await refusal(admin(t).mutation(api.captionWords.savePlayer, { playerId: gone, short: "GP" }))).toBe(
-      "That player isn't in NeonBinder any more. Refresh and try again.",
-    );
-    expect(await refusal(admin(t).mutation(api.captionWords.savePlayer, { playerId: bo, short: "Bo Jackson" }))).toBe(
-      '"Bo Jackson" isn\'t shorter than "Bo Jackson", so it wouldn\'t shorten anything.',
-    );
-    expect(await rows(t)).toEqual([]);
-    await admin(t).mutation(api.captionWords.savePlayer, { playerId: pca, short: "PCA" });
-    expect(await refusal(admin(t).mutation(api.captionWords.savePlayer, { playerId: pca, short: "PC" }))).toBe(
-      'There is already a short name for "Pete Crow-Armstrong".',
-    );
-  });
-
   test("an id of another kind, or a row that is gone, is refused", async () => {
     const t = newT();
     await admin(t).mutation(api.captionWords.saveDroppable, { name: "Dual" });
@@ -216,45 +157,23 @@ describe("the savers", () => {
 describe("seedStartingRows", () => {
   const seed = (t: T) => t.mutation(internal.captionWords.seedStartingRows, {});
 
-  test("adds Diamond King, Dual and Refractor, and Pete Crow-Armstrong when exactly one player has the name", async () => {
+  test("adds Diamond King, Dual and Refractor", async () => {
     const t = newT();
-    await t.run(async (ctx) => addPlayer(ctx, await seedTidyWorld(ctx), "Pete Crow-Armstrong"));
     const out = await seed(t);
-    expect(out.added).toEqual([
-      "abbreviation Diamond King -> DK",
-      "droppable Dual",
-      "droppable Refractor",
-      "player Pete Crow-Armstrong -> PCA",
-    ]);
+    expect(out.added).toEqual(["abbreviation Diamond King -> DK", "droppable Dual", "droppable Refractor"]);
     expect(out.skipped).toEqual([]);
     const list = await admin(t).query(api.captionWords.list, {});
     expect(list.abbreviations.map((r) => r.short)).toEqual(["DK"]);
     expect(list.droppable.map((r) => r.name)).toEqual(["Dual", "Refractor"]);
-    expect(list.players.map((r) => r.short)).toEqual(["PCA"]);
   });
 
   test("a second run adds nothing and says what it skipped", async () => {
     const t = newT();
-    await t.run(async (ctx) => addPlayer(ctx, await seedTidyWorld(ctx), "Pete Crow-Armstrong"));
     await seed(t);
     const again = await seed(t);
     expect(again.added).toEqual([]);
-    expect(again.skipped).toHaveLength(4);
-    expect(await rows(t)).toHaveLength(4);
-  });
-
-  test("two players with the name, or none: the player row is skipped", async () => {
-    const t = newT();
-    const none = await seed(t);
-    expect(none.skipped).toEqual(["player Pete Crow-Armstrong -> PCA (no player has that name)"]);
-    await t.run(async (ctx) => {
-      const w = await seedTidyWorld(ctx);
-      await addPlayer(ctx, w, "Pete Crow-Armstrong");
-      await addPlayer(ctx, w, "Pete Crow-Armstrong");
-    });
-    const two = await seed(t);
-    expect(two.skipped).toContain("player Pete Crow-Armstrong -> PCA (more than one player has that name)");
-    expect((await rows(t)).filter((r) => r.kind === "player")).toEqual([]);
+    expect(again.skipped).toHaveLength(3);
+    expect(await rows(t)).toHaveLength(3);
   });
 
   test("a row an admin already holds under another short text is kept", async () => {
@@ -267,10 +186,10 @@ describe("seedStartingRows", () => {
 });
 
 describe("a stored card reads the table", () => {
-  async function world(t: T) {
+  async function world(t: T, shortCaptionName?: string) {
     return await t.run(async (ctx) => {
       const w = await seedTidyWorld(ctx);
-      const real = await addPlayer(ctx, w, "Pete Crow-Armstrong");
+      const real = await addPlayer(ctx, w, "Pete Crow-Armstrong", undefined, shortCaptionName ? { shortCaptionName } : {});
       const namesake = await addPlayer(ctx, w, "Pete Crow-Armstrong");
       const diamond = await ctx.db.insert("selectorOptions", {
         level: "insert",
@@ -310,19 +229,18 @@ describe("a stored card reads the table", () => {
     expect(empty).toBe("Diamond King #RVA-27");
   });
 
-  test("the player's row is found by the player id: a namesake with no row is never shortened", async () => {
+  test("the player's short caption name is found by the player id: a namesake with none is never shortened", async () => {
     const t = newT();
-    const w = await world(t);
-    await admin(t).mutation(api.captionWords.savePlayer, { playerId: w.real, short: "PCA" });
+    const w = await world(t, "PCA");
     expect(await captionOf(t, w.cardOf)).toBe("#RVA-27 PCA");
     expect(await captionOf(t, w.namesakeCard)).toBe("Diamond King #RVA-27");
   });
 
-  test("a name the card's other player carries too is never shortened, even when that player has no row", async () => {
+  test("a name the card's other player carries too is never shortened, even when that player has no short name", async () => {
     const t = newT();
-    const { a, b, card } = await t.run(async (ctx) => {
+    const { b, card } = await t.run(async (ctx) => {
       const w = await seedTidyWorld(ctx);
-      const a = await addPlayer(ctx, w, "Kenneth Griffey");
+      const a = await addPlayer(ctx, w, "Kenneth Griffey", undefined, { shortCaptionName: "KG" });
       const b = await addPlayer(ctx, w, "Ken Griffey");
       // Player A is printed "Ken Griffey" on this card: the same text as player B's NB name.
       const card = await printCard(ctx, w, {
@@ -333,15 +251,69 @@ describe("a stored card reads the table", () => {
           playerLinks: [{ playerId: a, nameOnCard: "Ken Griffey" }],
         },
       });
-      return { a, b, card };
+      return { b, card };
     });
-    await admin(t).mutation(api.captionWords.savePlayer, { playerId: a, short: "KG" });
     const shortNames = await t.run(async (ctx) => {
       const c = (await ctx.db.get(card))!;
       return [...(await captionWordsForStoredCard(ctx, c, newStoredCardReadCache())).playerShortNames];
     });
     expect(b).toBeDefined();
     expect(shortNames).toEqual([["Kenneth Griffey", "KG"]]);
+  });
+
+  test("every stored-card caption writer reads the player's short caption name: the dealer's sticker, its grade and the backfill", async () => {
+    const t = newT();
+    const w = await world(t, "PCA");
+    await t.run(async (ctx) => {
+      const card = (await ctx.db.get(w.cardOf))!;
+      // A card with no stored caption prints the one generated from it today.
+      expect(card.stickerCaption).toBeUndefined();
+      expect((await stickerCaptionOf(ctx, "dealer", card)).caption).toBe("#RVA-27 PCA");
+      expect((await planCaption(ctx, card, newStoredCardReadCache())).next).toBe("#RVA-27 PCA");
+      // The namesake's card, with no short name, is never shortened.
+      const other = (await ctx.db.get(w.namesakeCard))!;
+      expect((await planCaption(ctx, other, newStoredCardReadCache())).next).toBe("Diamond King #RVA-27");
+    });
+    const dealer = t.withIdentity({ subject: "dealer" });
+    expect(await dealer.query(api.stickerCaptions.forCard, { cardId: w.cardOf })).toMatchObject({
+      caption: "#RVA-27 PCA",
+      override: false,
+    });
+  });
+
+  test("a rebuild of the listing text writes the caption with the short caption name", async () => {
+    const t = newT();
+    const w = await world(t, "PCA");
+    const patch = await t.run(async (ctx) => {
+      const card = (await ctx.db.get(w.cardOf))!;
+      const out: Partial<Doc<"cardChecklist">> = {};
+      await rebuildListingText(ctx, card, out, newStoredCardReadCache());
+      return out;
+    });
+    expect(patch.stickerCaption).toBe("#RVA-27 PCA");
+  });
+
+  test("a player is read once per cache: the caption reuses the read the card's inputs made", async () => {
+    const t = newT();
+    const w = await world(t, "PCA");
+    const reads = await t.run(async (ctx) => {
+      const card = (await ctx.db.get(w.cardOf))!;
+      const seen: string[] = [];
+      const counting = {
+        db: {
+          get: (id: Id<"players">) => {
+            seen.push(id as string);
+            return ctx.db.get(id);
+          },
+          query: ctx.db.query.bind(ctx.db),
+        },
+      } as unknown as typeof ctx;
+      const cache = newStoredCardReadCache();
+      await listingInputsForStoredCard(counting, card, cache);
+      await captionWordsForStoredCard(counting, card, cache);
+      return seen.filter((id) => id === (w.real as string)).length;
+    });
+    expect(reads).toBe(1);
   });
 
   test("the table's abbreviation reaches the rebuilt caption", async () => {
