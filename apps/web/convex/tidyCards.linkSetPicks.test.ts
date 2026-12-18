@@ -16,7 +16,7 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
-import { PLAYER_AMBIGUITY_SCAN_LIMIT, syncPlayerAliases } from "./players";
+import { PLAYER_AUTO_LINK_SCAN_LIMIT, syncPlayerAliases } from "./players";
 import { LINK_ON_OPEN_CARDS_MAX, linkOnOpenCardsImpl } from "./tidyCards";
 import { MAX_TIDY_NAME_LENGTH } from "./tidyNames";
 import { SET_HISTORY_MAX_NODES } from "./setHistory";
@@ -388,7 +388,7 @@ describe("linkSetPicks: the card's team", () => {
     expect((await card(t, undated.target))!.playerIds).toEqual([undated.late]);
   });
 
-  test("a same-name list at its cap holds the pick back, one short of it does not", async () => {
+  test("33 same-name players hold the pick back, exactly 32 do not", async () => {
     const t = newT();
     const make = async (count: number) =>
       t.run(async (ctx) => {
@@ -398,13 +398,13 @@ describe("linkSetPicks: the card's team", () => {
         await answered(ctx, w, w.insert, "1", "Bo Jackson", picked);
         return { w, picked, target: await waiting(ctx, w, "2", ["Bo Jackson"], { team: PADRES }) };
       });
-    const atCap = await make(PLAYER_AMBIGUITY_SCAN_LIMIT);
-    await run(t, atCap.w.base, [{ cardId: atCap.target }]);
-    expect((await card(t, atCap.target))!.pendingPlayerNames).toEqual(["Bo Jackson"]);
+    const over = await make(PLAYER_AUTO_LINK_SCAN_LIMIT + 1);
+    await run(t, over.w.base, [{ cardId: over.target }]);
+    expect((await card(t, over.target))!.pendingPlayerNames).toEqual(["Bo Jackson"]);
 
-    const below = await make(PLAYER_AMBIGUITY_SCAN_LIMIT - 1);
-    await run(t, below.w.base, [{ cardId: below.target }]);
-    expect((await card(t, below.target))!.playerIds).toEqual([below.picked]);
+    const atLimit = await make(PLAYER_AUTO_LINK_SCAN_LIMIT);
+    await run(t, atLimit.w.base, [{ cardId: atLimit.target }]);
+    expect((await card(t, atLimit.target))!.playerIds).toEqual([atLimit.picked]);
   });
 });
 

@@ -17,6 +17,7 @@ import { cancelScheduled } from "../lib/testing/drain-scheduled";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import {
   addPlayer,
+  addTeam,
   printCard,
   seedTidyWorld,
   type TidyWorld,
@@ -34,9 +35,9 @@ vi.mock("./players", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./players")>();
   return {
     ...actual,
-    sameNamePlayers: (...a: Parameters<typeof actual.sameNamePlayers>) => {
+    namesakesForAutoLink: (...a: Parameters<typeof actual.namesakesForAutoLink>) => {
       spy.sameNameKeys.push(a[1]);
-      return actual.sameNamePlayers(...a);
+      return actual.namesakesForAutoLink(...a);
     },
     createCardYearTeamCache: (...a: Parameters<typeof actual.createCardYearTeamCache>) => {
       const cache = actual.createCardYearTeamCache(...a);
@@ -252,5 +253,134 @@ describe("settleTeamNamesPage: the read budget ends a page, never an answer", ()
       expect(right.pendingPlayerNames).toEqual(left.pendingPlayerNames);
       expect(right.listingTitle).toEqual(left.listingTitle);
     }
+  });
+});
+
+describe("settleTeamNamesPage: a name that does not fit what the page has left (NEO-873)", () => {
+  /**
+   * Two heavy names, each with ten namesakes active in 2024: nine on 50 clubs
+   * of their own and one on the Padres, so the card's team settles each name
+   * once its whole field is read (~450 team reads a name). One page's cache
+   * holds 768, so the second name cannot be read whole beside the first.
+   */
+  async function heavyWorld() {
+    const t = newT();
+    spy.budget = 1_000_000;
+    const world = await t.run(async (ctx) => {
+      const w: TidyWorld = await seedTidyWorld(ctx);
+      const onPadres: Record<string, Id<"players">> = {};
+      for (const name of ["Alan Heavy", "Bert Heavy"]) {
+        onPadres[name] = await addPlayer(ctx, w, name, [{ teamId: w.padres, ...IN_2024 }]);
+        for (let p = 0; p < 9; p++) {
+          const stints: Array<{ teamId: Id<"teams">; fromYear: number; toYear: number }> = [];
+          for (let c = 0; c < 50; c++) {
+            stints.push({
+              teamId: await addTeam(ctx, w, `${name} ${p} City ${c}`, `${name} ${p} Club ${c}`),
+              ...IN_2024,
+            });
+          }
+          await addPlayer(ctx, w, name, stints);
+        }
+      }
+      const cards = [
+        await printCard(ctx, w, { number: "1", pendingPlayerNames: ["Alan Heavy"], extra: { teamOnCardIds: [w.padres] } }),
+        await printCard(ctx, w, { number: "2", pendingPlayerNames: ["Bert Heavy"], extra: { teamOnCardIds: [w.padres] } }),
+      ];
+      return { w, cards, onPadres };
+    });
+    return { t, ...world };
+  }
+
+  test("the page ends, the card in hand comes back unvisited, and its name is still waiting, unlinked", async () => {
+    const { t, w, cards, onPadres } = await heavyWorld();
+
+    const out = await page(t, w.base, cards);
+
+    expect(out).toEqual({ linked: 1, unvisited: [cards[1]] });
+    expect((await get(t, cards[0]))!.playerIds).toEqual([onPadres["Alan Heavy"]]);
+    expect((await get(t, cards[1]))!.playerIds).toBeUndefined();
+    expect((await get(t, cards[1]))!.pendingPlayerNames).toEqual(["Bert Heavy"]);
+  });
+
+  test("the action's next page, on a fresh cache, links the deferred name to the one the card's team names", async () => {
+    const { t, w, cards, onPadres } = await heavyWorld();
+
+    expect(await settle(t, w.base)).toEqual({ linked: 2 });
+
+    expect((await get(t, cards[1]))!.playerIds).toEqual([onPadres["Bert Heavy"]]);
+  });
+
+  test("the first card of a page is never ended by it: a deferral there hands nothing back", async () => {
+    const { t, w, cards, onPadres } = await heavyWorld();
+
+    // Walked alone, the heavy name is the first to read teams on a fresh cache.
+    const out = await page(t, w.base, [cards[1]]);
+
+    expect(out).toEqual({ linked: 1 });
+    expect((await get(t, cards[1]))!.playerIds).toEqual([onPadres["Bert Heavy"]]);
+  });
+});
+
+describe("settleTeamNamesPage: a deferral is per card (NEO-873)", () => {
+  /**
+   * Two heavy names on one card (the second cannot be read whole beside the
+   * first, ~450 team reads a name against 768), then cheap cards (two Muncys,
+   * one a Padre) behind it.
+   */
+  async function worldWithHeavyFirstCard() {
+    const t = newT();
+    spy.budget = 1_000_000;
+    const world = await t.run(async (ctx) => {
+      const w: TidyWorld = await seedTidyWorld(ctx);
+      const onPadres: Record<string, Id<"players">> = {};
+      for (const name of ["Alan Heavy", "Bert Heavy"]) {
+        onPadres[name] = await addPlayer(ctx, w, name, [{ teamId: w.padres, ...IN_2024 }]);
+        for (let p = 0; p < 9; p++) {
+          const stints: Array<{ teamId: Id<"teams">; fromYear: number; toYear: number }> = [];
+          for (let c = 0; c < 50; c++) {
+            stints.push({
+              teamId: await addTeam(ctx, w, `${name} ${p} City ${c}`, `${name} ${p} Club ${c}`),
+              ...IN_2024,
+            });
+          }
+          await addPlayer(ctx, w, name, stints);
+        }
+      }
+      onPadres[MUNCY] = await addPlayer(ctx, w, MUNCY, [{ teamId: w.padres, ...IN_2024 }]);
+      await addPlayer(ctx, w, MUNCY, [{ teamId: w.mets, ...IN_2024 }]);
+      const on = { teamOnCardIds: [w.padres] };
+      const cards = [
+        await printCard(ctx, w, { number: "1", pendingPlayerNames: ["Alan Heavy", "Bert Heavy"], extra: on }),
+        await printCard(ctx, w, { number: "2", pendingPlayerNames: [MUNCY], extra: on }),
+        await printCard(ctx, w, { number: "3", pendingPlayerNames: [MUNCY], extra: on }),
+      ];
+      return { w, cards, onPadres };
+    });
+    return { t, ...world };
+  }
+
+  test("a deferral on the first card does not end the page at the second: every later card is settled", async () => {
+    const { t, w, cards, onPadres } = await worldWithHeavyFirstCard();
+
+    const out = await page(t, w.base, cards);
+
+    // Card 0 links Alan and leaves Bert waiting; cards 1 and 2 link Muncy. Nothing handed back.
+    expect(out).toEqual({ linked: 3 });
+    expect((await get(t, cards[0]))!.playerIds).toEqual([onPadres["Alan Heavy"]]);
+    expect((await get(t, cards[0]))!.pendingPlayerNames).toEqual(["Bert Heavy"]);
+    expect((await get(t, cards[1]))!.playerIds).toEqual([onPadres[MUNCY]]);
+    expect((await get(t, cards[2]))!.playerIds).toEqual([onPadres[MUNCY]]);
+  });
+
+  test("the first card's deferred name is linked by the next page, from a fresh cache", async () => {
+    const { t, w, cards, onPadres } = await worldWithHeavyFirstCard();
+    await page(t, w.base, cards);
+
+    expect(await page(t, w.base, [cards[0]])).toEqual({ linked: 1 });
+
+    expect((await get(t, cards[0]))!.playerIds).toEqual([
+      onPadres["Alan Heavy"],
+      onPadres["Bert Heavy"],
+    ]);
   });
 });

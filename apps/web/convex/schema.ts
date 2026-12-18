@@ -4023,8 +4023,8 @@ export default defineSchema({
     nameNormalized: v.string(),
   })
     // The lookup: "which players in this sport are called this?" — the third
-    // leg of `sameNamePlayers`, `.take(PLAYER_AMBIGUITY_SCAN_LIMIT)` like the
-    // other two.
+    // leg of `sameNamePlayers`, bounded like the other two (`.take(limit + 1)`:
+    // the picker's 8 or the auto-link window's 32, NEO-873).
     .index("by_name_normalized_and_sport_id", ["nameNormalized", "sportId"])
     // Every row for one player: the diff `syncPlayerSports` performs, the
     // rename rewrite, the alias writer's sport set, and the Players admin's

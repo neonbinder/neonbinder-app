@@ -216,3 +216,4 @@
 - [Neo827 npb scrape sync](patterns_neo827_npb_scrape_sync.md) — HTML-scrape nightly: lazy-regex quadratic, redirect follow, real ids in tests; what held
 - [Neo861 fallback matcher as override](patterns_neo861_fallback_matcher_as_override.md) — misses on the incumbent now move the link; name keys carry no sport
 - [Native client agents](patterns_native_client_agents.md) — test hop compiled out; xcresult/UIA dumps leak; scanner via Clerk session not machine token
+- [Neo873 namesake window](patterns_neo873_namesake_window_and_fresh_admission.md) — reads===0 is not first-of-page; per-rule caps multiply; widened window voids calibration

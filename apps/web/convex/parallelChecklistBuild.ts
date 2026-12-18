@@ -155,9 +155,10 @@ import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS, parallelBuildHold } from "./features/
 import { preferCardNumber } from "../lib/cards/card-number";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import {
+  CARD_YEAR_TEAM_READS_PER_TRANSACTION,
   createCardYearTeamCache,
   narrowSameNamePlayersByCardYear,
-  sameNamePlayers,
+  namesakesForAutoLink,
 } from "./players";
 import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
 import { resolveVariationParents } from "../lib/cards/variations";
@@ -365,20 +366,105 @@ async function roomToRead(ctx: { meta: QueryCtx["meta"] }): Promise<boolean> {
  * (a dated stint over the set year plus an undated one); and 1,114 at the
  * career's own read cap (a 24-team career per player, the answers written). The
  * rest of the shapes tried (eight printed teams over 20 ambiguous names) stay
- * under 140, and the tier nodes' set scan adds at most 2 x 64 more; a typical
- * card is ~35. The reserve is 886 above that worst card, and a card is only
- * started with the reserve left, so a page has used at most 4,096 - 2,000 =
- * 2,096 before it. A page that finds less than this left
- * ends before the card (`processed` points at it, as for the card-year cache)
- * and the next page starts from a fresh transaction. The page's first card
- * never defers, so every page advances, and that card alone costs a fraction of
- * the limit (`parallelChecklistBuild.addNew.test.ts` pins all three).
+ * under 140, and the tier nodes' set scan adds at most 2 x 64 more (that scan
+ * is for teamless cards only, which never spend the 768 team reads and the 136
+ * lookup calls below: a card that prints a team name never reaches the career
+ * fill); a typical card is ~35. With the 8-namesake window the reserve was 2,000, 886 above that
+ * worst card, so a page had used at most 4,096 - 2,000 = 2,096 before a card
+ * (NEO-873 makes it per card, below). A page that finds less than the reserve
+ * left ends before the card (`processed` points at it, as for the card-year
+ * cache) and the next page starts from a fresh transaction. The page's first
+ * card never defers, so every page advances, and that card alone costs a
+ * fraction of the limit (`parallelChecklistBuild.addNew.test.ts` pins all
+ * three).
+ *
+ * NEO-873 — a card's cost grew, and the reserve is now PER CARD, not one
+ * number for every card (`bornCardQueryReserve`). A fixed reserve for the worst
+ * card (3,300) would have defeated a page of ordinary cards: most cards name one
+ * player, so each is admitted against its own worst case instead, and a page
+ * carries about what it did at the old 2,000. The 1,114 above was measured with
+ * the old 8-namesake window; it is kept as the "other reads" figure (it still
+ * contains that window's own ~3 index reads per name, so the sum below is
+ * slightly high, never low). The parts of one card's worst case:
+ *
+ *  - `BORN_CARD_OTHER_READS` = 1,114 (measured, above).
+ *  - `BORN_CARD_LOOKUP_CALLS` = 8 x 17 = 136: a card prints at most
+ *    `MAX_CARD_TEAMS` (8) team names, and a franchise lookup
+ *    (`findTeamsByFullName(..., 4)`) is 2 index reads plus up to 16 alias-row
+ *    `db.get`s (`findTeamsByAlias`, lib/teamRow.ts), which the cache meters as
+ *    max(1, rows), so of its up to 18 calls at least 1 is inside the 768 below
+ *    and up to 17 are not: up to 17 unmetered calls each.
+ *  - the page's team-read allowance still unspent:
+ *    max(0, `CARD_YEAR_TEAM_READS_PER_TRANSACTION` (768) - cache.reads). The
+ *    narrowing reads every namesake's whole career, 768 team documents for the
+ *    WHOLE page however many cards and names, because one name's rules share one
+ *    allowance (`NameTeamAllowance`) and a name that does not fit what the
+ *    page's 768 has left is deferred (`admitTeamRule`, players.ts). What earlier
+ *    cards already spent is counted in `reads`, so it is not reserved twice.
+ *  - `BORN_CARD_NAME_CALLS` = 69 for each printed name, every one
+ *    `insertOneBorn` reads (the count is not capped): `namesakesForAutoLink` reads up to 3 index
+ *    ranges (the name, `playerSports`, `playerAliases`, each 33 rows) plus one
+ *    `db.get` per membership row (33) and per alias row (33); stale rows add a
+ *    get and no namesake, so both lists can be read in full. The names counted
+ *    are the card's printed names exactly as `insertOneBorn` splits them
+ *    (`bornPrintedNames`: trimmed, deduped, empties dropped).
+ *
+ * So a one-name card needs 1,114 + 136 + 768 + 69 = 2,087 left (about the old
+ * 2,000), and a 20-name card 1,114 + 136 + 768 + 1,380 = 3,398 (a 25-name card
+ * 3,743). A card is
+ * admitted only when the transaction's remaining index-range budget is at least
+ * its own reserve. Its worst cost is at most that reserve, so with `used` calls
+ * spent before it, used + cost <= used + remaining = 4,096: a later card never
+ * passes the limit. The first card of a page is never deferred (`processed > 0`), so every
+ * page advances, and that card alone is under the limit (3,398 of 4,096 for 20
+ * names, setup and closing writes included in the measured part). On real data a card is
+ * ~35 calls and the most-shared name in production's reference data needs 35
+ * team reads, so a page still carries tens of cards;
+ * `parallelChecklistBuild.addNew.test.ts` pins the worst card against an
+ * enforced 4,096.
  */
-export const BORN_CARD_QUERY_RESERVE = 2000;
-/** Room left in this transaction's index-range budget for one more born card? */
-async function roomToReadBornCard(ctx: { meta: QueryCtx["meta"] }): Promise<boolean> {
+export const BORN_CARD_OTHER_READS = 1114;
+/**
+ * The franchise lookups' calls the team-read meter does not count: a lookup is
+ * 2 index reads + up to 16 alias-row gets (18), metered as max(1, rows), so up
+ * to 17 are unmetered; a card makes at most `MAX_CARD_TEAMS` (8) of them.
+ */
+export const BORN_CARD_LOOKUP_CALLS = MAX_CARD_TEAMS * 17;
+/** One printed name's namesake read at its worst: 3 index ranges + 33 membership gets + 33 alias gets. */
+export const BORN_CARD_NAME_CALLS = 3 + 33 + 33;
+/**
+ * The printed names of a born card, as `insertOneBorn` reads them: trimmed,
+ * deduped, empties dropped. The one split; `bornCardQueryReserve` counts it.
+ */
+function bornPrintedNames(players: ReadonlyArray<string>): string[] {
+  return Array.from(new Set(players.map((p) => p.trim()).filter(Boolean)));
+}
+/**
+ * The index-range calls one born card may cost, at its worst, given what this
+ * page's team-read allowance has already spent (`env.cardYearTeamCache.reads`).
+ * See the NEO-873 note above for each part.
+ */
+export function bornCardQueryReserve(
+  born: { players: ReadonlyArray<string> },
+  env: { cardYearTeamCache: { reads: number } },
+): number {
+  const names = bornPrintedNames(born.players).length;
   return (
-    (await ctx.meta.getTransactionMetrics()).databaseQueries.remaining >= BORN_CARD_QUERY_RESERVE
+    BORN_CARD_OTHER_READS +
+    BORN_CARD_LOOKUP_CALLS +
+    Math.max(0, CARD_YEAR_TEAM_READS_PER_TRANSACTION - env.cardYearTeamCache.reads) +
+    BORN_CARD_NAME_CALLS * names
+  );
+}
+/** Room left in this transaction's index-range budget for this born card, at its own worst case? */
+async function roomToReadBornCard(
+  ctx: { meta: QueryCtx["meta"] },
+  born: { players: ReadonlyArray<string> },
+  env: { cardYearTeamCache: { reads: number } },
+): Promise<boolean> {
+  return (
+    (await ctx.meta.getTransactionMetrics()).databaseQueries.remaining >=
+    bornCardQueryReserve(born, env)
   );
 }
 /** Bytes per delete page (`deleteParallelCardsPage`). */
@@ -2791,14 +2877,16 @@ async function bornSetYear(ctx: MutationCtx, env: CopyPageEnv): Promise<number |
  *   - the number and the name are stored as the marketplace row gave them
  *     (the adapter has already cleaned the name), as the commit stores a
  *     card's `cardNumber` and `cardName`;
- *   - each printed name resolves to a player only when `sameNamePlayers` finds
- *     exactly one, or, for several, when `narrowSameNamePlayersByCardYear`
- *     leaves exactly one (the set's year, then the printed team); every other
+ *   - each printed name resolves to a player only when `namesakesForAutoLink`
+ *     finds exactly one (more than 32 namesakes is never matched), or, for
+ *     several, when `narrowSameNamePlayersByCardYear` leaves exactly one (the set's year, then the printed team); every other
  *     name stays a pending name for the operator (`boundPendingNames`). The
  *     narrowing shares one card-year cache per page, as the commit's prelude
- *     does; when that cache's read ceiling is spent the card is NOT born and
- *     the page ends before it (`deferred`), so the next page walks it from a
- *     fresh cache and answers as it would have first;
+ *     does, and reads every namesake's whole career before it answers
+ *     (NEO-873); when a name does not fit in what that cache's read ceiling
+ *     has left the card is NOT born and the page ends before it (`deferred`),
+ *     so the next page walks it from a fresh cache and answers as it would
+ *     have first;
  *   - a card whose listing printed a name never takes the "Player on every
  *     card" default (`listingNamedPlayer`, product invariant 8), the cameos
  *     still apply (`bornCardPlayers`);
@@ -2819,8 +2907,12 @@ async function bornSetYear(ctx: MutationCtx, env: CopyPageEnv): Promise<number |
  *     one the action resolved (`resolveVariationParents`), else none.
  *
  * `canDefer` is false for the first card a page handles: a page that made no
- * progress would be asked again forever, so that card takes its partial answer
- * (the commit's own livelock guard).
+ * progress would be asked again forever, so that card cannot be deferred
+ * (the commit's own livelock guard). Its first name to read teams starts on the
+ * fresh cache and finishes whole; a name that still comes back unanswered
+ * (NEO-873: it did not fit what the card's earlier names left, or its careers
+ * alone exceed `NAMESAKE_TEAM_READS_PER_NAME`) has no `playerId` and so stays a
+ * pending name for the operator, never a link from a partial read.
  */
 async function insertOneBorn(
   ctx: MutationCtx,
@@ -2843,13 +2935,20 @@ async function insertOneBorn(
     MAX_CARD_TEAMS,
   );
 
-  const printed = Array.from(new Set(row.players.map((p) => p.trim()).filter(Boolean)));
+  const printed = bornPrintedNames(row.players);
   const playerIds: Array<Id<"players">> = [];
   const playerLinks: Array<{ playerId: Id<"players">; nameOnCard: string }> = [];
   const resolvedNames: string[] = [];
   const unresolved: string[] = [];
   for (const nameOnCard of printed) {
-    let matches = await sameNamePlayers(ctx, normalizeEntityName(nameOnCard), sportId);
+    const scan = await namesakesForAutoLink(ctx, normalizeEntityName(nameOnCard), sportId);
+    // NEO-873 — more than 32 namesakes is never matched (Jason, 2026-12-17):
+    // the name stays pending for the operator.
+    if (scan.overflow) {
+      unresolved.push(nameOnCard);
+      continue;
+    }
+    let matches = scan.players;
     if (matches.length > 1) {
       // The commit's own narrowing, after its exactly-one check (NEO-254).
       const setYear = await bornSetYear(ctx, env);
@@ -3244,7 +3343,7 @@ export const insertNewParallelCardsPage = internalMutation({
       for (const born of args.born) {
         if (
           processed > 0 &&
-          ((await copyPageIsFull(ctx, env)) || !(await roomToReadBornCard(ctx)))
+          ((await copyPageIsFull(ctx, env)) || !(await roomToReadBornCard(ctx, born, env)))
         ) {
           break;
         }

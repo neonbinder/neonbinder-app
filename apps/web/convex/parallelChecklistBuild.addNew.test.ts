@@ -27,7 +27,7 @@ import {
   BLOCKED_SCANS,
   BLOCKED_SOURCE_NOT_TIDY,
   MAX_INSERT_CARDS_FOR_BUILD,
-  BORN_CARD_QUERY_RESERVE,
+  bornCardQueryReserve,
   PARALLEL_MODE_CARDS,
   blockedAllPaused,
 } from "./parallelChecklistBuild";
@@ -38,6 +38,7 @@ import { MAX_CARD_NUMBER_LENGTH } from "./selectorOptions";
 import { insertTestCard, testCardSport } from "../lib/testing/card-row";
 import type { MutationCtx } from "./_generated/server";
 import { teamRowFields } from "./lib/teamRow";
+import { normalizeTeamName } from "./teams";
 import { recountCards } from "./cardCounts";
 import { captureBscTeamLane, type BscTeamLaneItem } from "../lib/testing/bsc-team-lane";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
@@ -134,20 +135,27 @@ vi.mock("./adapters/sportlots", async (importOriginal) => {
 
 // NEO-752 — a test may shrink the page's card-year team read ceiling (never
 // raise it), to end a born page on it as a busy set would.
-const yearBudget = vi.hoisted(() => ({ value: undefined as number | undefined }));
+const yearBudget = vi.hoisted(() => ({
+  value: undefined as number | undefined,
+  /** NEO-873 — lowers the per-name ceiling (`perName`, lower-only) the same way. */
+  perName: undefined as number | undefined,
+}));
 vi.mock("./players", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./players")>();
   return {
     ...actual,
-    createCardYearTeamCache: (opts?: { budget?: number }) =>
-      actual.createCardYearTeamCache(
-        yearBudget.value !== undefined ? { ...opts, budget: yearBudget.value } : opts,
-      ),
+    createCardYearTeamCache: (opts?: { budget?: number; perName?: number }) =>
+      actual.createCardYearTeamCache({
+        ...opts,
+        ...(yearBudget.value !== undefined ? { budget: yearBudget.value } : {}),
+        ...(yearBudget.perName !== undefined ? { perName: yearBudget.perName } : {}),
+      }),
   };
 });
 
 beforeEach(() => {
   yearBudget.value = undefined;
+  yearBudget.perName = undefined;
   bscState.success = true;
   bscState.cards = [];
   bscState.calls = [];
@@ -1304,6 +1312,12 @@ describe("a variation born beside a parent born in the same run", () => {
 // NEO-752 — a born card takes the commit's team, fill and parent rules.
 // ---------------------------------------------------------------------------
 
+/** The reserve of a card at its caps (MAX_CARD_PLAYERS names) with the page's team allowance unspent. */
+const WORST_CARD_RESERVE = bornCardQueryReserve(
+  { players: Array.from({ length: MAX_CARD_PLAYERS }, (_, i) => `Name ${i}`) },
+  { cardYearTeamCache: { reads: 0 } },
+);
+
 const insertTeam = (t: T, parallelId: Id<"selectorOptions">, location: string, name: string) =>
   t.run(async (ctx) =>
     ctx.db.insert("teams", {
@@ -1811,6 +1825,81 @@ describe("a born page shares one card-year team cache and resumes where it stopp
   });
 });
 
+describe("NEO-873: a born card reads up to 32 namesakes, and more than 32 are never matched", () => {
+  const NAME = "Chris Jones";
+
+  /**
+   * Twelve retired namesakes, one on the Chiefs (open stint), the one on Florida
+   * State (the 14th, past the 8-row window), then retired ones up to `total`.
+   * The parallel's set is 2024.
+   */
+  async function seedChrisJones(t: T, total: number) {
+    const w = await collectedParallel(t);
+    const old = await insertTeam(t, w.parallelId, "Old", "Timers");
+    const chiefs = await insertTeam(t, w.parallelId, "Kansas City", "Chiefs");
+    const southernMiss = await insertTeam(t, w.parallelId, "Southern Miss", "Golden Eagles");
+    await insertTeam(t, w.parallelId, "Florida State", "Seminoles");
+    const fsu = (await t.run((ctx) => ctx.db.query("teams").collect())).find((x) => x.name === "Seminoles")!._id;
+    const make = (teamYears: Array<{ teamId: Id<"teams">; fromYear: number; toYear?: number }>) =>
+      t.run((ctx) =>
+        ctx.db.insert("players", {
+          name: NAME,
+          nameNormalized: normalizePlayerName(NAME),
+          sportId: w.sport,
+          teamYears,
+          lastUpdated: SENTINEL,
+        }),
+      );
+    const retired = [{ teamId: old, fromYear: 2005, toYear: 2015 }];
+    for (let i = 0; i < 12; i++) await make(retired);
+    await make([{ teamId: chiefs, fromYear: 2016 }]);
+    const target = await make([
+      { teamId: southernMiss, fromYear: 2022, toYear: 2023 },
+      { teamId: fsu, fromYear: 2024, toYear: 2026 },
+    ]);
+    for (let i = 14; i < total; i++) await make(retired);
+    return { ...w, target };
+  }
+
+  const bornPage = (w: { parallelId: Id<"selectorOptions">; insert: Id<"selectorOptions"> }) => ({
+    parallelId: w.parallelId,
+    sourceId: w.insert,
+    copies: [],
+    remap: [],
+    born: [{ cardNumber: "401", cardName: NAME, players: [NAME], teams: ["Florida State Seminoles"] }],
+  });
+
+  const bornCard = async (t: T, parallelId: Id<"selectorOptions">) =>
+    (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "401")!;
+
+  test("16 namesakes: the 14th, past the 8-row window, links by the card's team", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedChrisJones(t, 16);
+    await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, bornPage(w));
+    expect((await bornCard(t, w.parallelId)).playerIds).toEqual([w.target]);
+  });
+
+  test("exactly 32 namesakes still link", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedChrisJones(t, 32);
+    await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, bornPage(w));
+    expect((await bornCard(t, w.parallelId)).playerIds).toEqual([w.target]);
+  });
+
+  test("33 namesakes: the name stays pending and no player is linked or created", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedChrisJones(t, 33);
+    const before = (await t.run((ctx) => ctx.db.query("players").collect())).length;
+
+    await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, bornPage(w));
+
+    const born = await bornCard(t, w.parallelId);
+    expect(born.playerIds ?? []).toEqual([]);
+    expect(born.pendingPlayerNames).toEqual([NAME]);
+    expect((await t.run((ctx) => ctx.db.query("players").collect())).length).toBe(before);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // NEO-752 — a born page counts its index ranges, as the commit sizes its chunks.
 // ---------------------------------------------------------------------------
@@ -2060,7 +2149,7 @@ describe("a born page stays under the transaction's index-range limit", () => {
     const t = convexTest({
       schema,
       modules,
-      transactionLimits: { databaseQueries: BORN_CARD_QUERY_RESERVE },
+      transactionLimits: { databaseQueries: WORST_CARD_RESERVE },
     });
     const { sport, insert, parallelId } = await collectedParallel(t);
     const team = await insertTeam(t, parallelId, "Detroit", "Lions");
@@ -2087,11 +2176,451 @@ describe("a born page stays under the transaction's index-range limit", () => {
   ])(
     "one card at its caps whose fill reaches every career (%s) fits inside the reserve",
     async (_label, undatedTeams) => {
-      const { pages, born, datedTeams } = await careerWorstCard(BORN_CARD_QUERY_RESERVE, undatedTeams);
+      const { pages, born, datedTeams } = await careerWorstCard(WORST_CARD_RESERVE, undatedTeams);
 
       expect(pages).toEqual([1]);
       // The career step ran and answered: every player's dated team, once each.
       expect([...(born?.teamOnCardIds ?? [])].sort()).toEqual([...datedTeams].sort());
     },
   );
+});
+
+describe("NEO-873: a born page reads every namesake's whole career", () => {
+  /**
+   * `total` namesakes of `name`: one active in 2024 on the Bears who never
+   * played for the Lions, and `total - 1` retired ones with `clubs` clubs of
+   * their own, the first of whom has the Lions stint LAST (rule 5a's target).
+   */
+  async function careers(
+    t: T,
+    sport: Id<"selectorOptions">,
+    parallelId: Id<"selectorOptions">,
+    teams: { lions: Id<"teams">; bears: Id<"teams"> },
+    name: string,
+    total: number,
+    clubs: number,
+  ) {
+    const tag = name.split(" ")[0];
+    const make = (teamYears: Array<{ teamId: Id<"teams">; fromYear: number; toYear: number }>) =>
+      t.run((ctx) =>
+        ctx.db.insert("players", {
+          name,
+          nameNormalized: normalizePlayerName(name),
+          sportId: sport,
+          teamYears,
+          lastUpdated: SENTINEL,
+        }),
+      );
+    await make([{ teamId: teams.bears, fromYear: 2022, toYear: 2026 }]);
+    let target: Id<"players"> | undefined;
+    for (let i = 0; i < total - 1; i++) {
+      const own: Id<"teams">[] = [];
+      for (let c = 0; c < clubs; c++) own.push(await insertTeam(t, parallelId, `${tag}${i} City ${c}`, `${tag}${i} Club ${c}`));
+      const stints = own.map((teamId) => ({ teamId, fromYear: 1930, toYear: 1937 }));
+      if (i === 0) {
+        target = await make([...stints, { teamId: teams.lions, fromYear: 1930, toYear: 1937 }]);
+      } else {
+        await make(stints);
+      }
+    }
+    return target!;
+  }
+
+  const bornArgs = (parallelId: Id<"selectorOptions">, insert: Id<"selectorOptions">, names: Array<[string, string]>) => ({
+    parallelId,
+    sourceId: insert,
+    copies: [],
+    remap: [],
+    born: names.map(([name, n]) => ({
+      cardNumber: n,
+      cardName: name,
+      players: [name],
+      teams: ["Detroit Lions"],
+    })),
+  });
+
+  async function seedWorld(t: T) {
+    const world = await collectedParallel(t);
+    const lions = await insertTeam(t, world.parallelId, "Detroit", "Lions");
+    const bears = await insertTeam(t, world.parallelId, "Chicago", "Bears");
+    return { ...world, teams: { lions, bears } };
+  }
+
+  test("a retired namesake whose Lions stint is past the old 24-team allowance is the born card's player", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert, parallelId, teams } = await seedWorld(t);
+    const target = await careers(t, sport, parallelId, teams, "Jay Smith", 4, 30);
+
+    await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, bornArgs(parallelId, insert, [["Jay Smith", "201"]]));
+
+    const born = (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "201")!;
+    expect(born.playerIds).toEqual([target]);
+  });
+
+  test("the second heavy card waits for the next page and is born with the same player it would have had first", async () => {
+    yearBudget.value = 120;
+    const t = convexTest(schema, modules);
+    const { sport, insert, parallelId, teams } = await seedWorld(t);
+    const a = await careers(t, sport, parallelId, teams, "Alan Smith", 8, 12);
+    const b = await careers(t, sport, parallelId, teams, "Bert Smith", 8, 12);
+    const names: Array<[string, string]> = [["Alan Smith", "201"], ["Bert Smith", "202"]];
+
+    const first = await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, bornArgs(parallelId, insert, names));
+    expect(first.processed).toBe(1);
+    const second = await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, bornArgs(parallelId, insert, names.slice(1)));
+    expect(second.processed).toBe(1);
+
+    const cards = await cardsOn(t, parallelId);
+    expect(cards.find((c) => c.cardNumber === "201")!.playerIds).toEqual([a]);
+    expect(cards.find((c) => c.cardNumber === "202")!.playerIds).toEqual([b]);
+  });
+
+  test("a name whose careers exceed the per-name allowance is born unlinked, its name pending, never the active survivor", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert, parallelId, teams } = await seedWorld(t);
+    const target = await careers(t, sport, parallelId, teams, "Jay Smith", 4, 10);
+
+    // Control: the full allowance links the retired namesake.
+    await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, bornArgs(parallelId, insert, [["Jay Smith", "201"]]));
+    expect((await cardsOn(t, parallelId)).find((c) => c.cardNumber === "201")!.playerIds).toEqual([target]);
+
+    yearBudget.perName = 10;
+    await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, bornArgs(parallelId, insert, [["Jay Smith", "202"]]));
+
+    const cut = (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "202")!;
+    expect(cut.playerIds ?? []).toEqual([]);
+    expect(cut.pendingPlayerNames).toContain("Jay Smith");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-873 audit round — heavy namesake careers under Convex's ENFORCED limit.
+// ---------------------------------------------------------------------------
+
+describe("NEO-873: a born page with heavy namesakes stays under the enforced query limit", () => {
+  const RANGE_LIMIT = 4096;
+  const enforced = () => convexTest({ schema, modules, transactionLimits: { databaseQueries: RANGE_LIMIT } });
+  type Stint = { teamId: Id<"teams">; fromYear: number; toYear: number };
+
+  const page = (
+    parallelId: Id<"selectorOptions">,
+    insert: Id<"selectorOptions">,
+    names: Array<[string, string]>,
+  ) => ({
+    parallelId,
+    sourceId: insert,
+    copies: [],
+    remap: [],
+    born: names.map(([name, n]) => ({
+      cardNumber: n,
+      cardName: name,
+      players: [name],
+      teams: ["Detroit Lions"],
+    })),
+  });
+
+  async function world(t: T) {
+    const w = await collectedParallel(t);
+    const lions = await insertTeam(t, w.parallelId, "Detroit", "Lions");
+    const bears = await insertTeam(t, w.parallelId, "Chicago", "Bears");
+    const otherSport = await t.run((ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Hockey",
+        platformData: {},
+        children: [],
+        lastUpdated: SENTINEL,
+      }),
+    );
+    return { ...w, lions, bears, otherSport };
+  }
+  type World = Awaited<ReturnType<typeof world>>;
+
+  async function clubsOf(t: T, w: World, tag: string, count: number): Promise<Stint[]> {
+    const out: Stint[] = [];
+    for (let c = 0; c < count; c++) {
+      out.push({
+        teamId: await insertTeam(t, w.parallelId, `${tag} City ${c}`, `${tag} Club ${c}`),
+        fromYear: 1930,
+        toYear: 1937,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * `total` namesakes of `name`: one active in 2024 on the Bears who never played
+   * for the Lions, the rest retired with `clubs` clubs each, the first of them
+   * with the Lions stint last (rule 5a's target). `leg` says how the namesakes
+   * answer to the name: "name" (the primary index), or the dearer legs, where
+   * the active one and half of the retired are `playerSports` members of this
+   * sport (home sport elsewhere) and the target and the rest are `playerAliases`
+   * hits (each leg row costs one more `db.get`).
+   */
+  async function careers(t: T, w: World, name: string, total: number, clubs: number, leg: "name" | "legs") {
+    const norm = normalizePlayerName(name);
+    const tag = name.split(" ")[0];
+    const insertPlayerRow = (teamYears: Stint[], home: Id<"selectorOptions">) =>
+      t.run((ctx) =>
+        ctx.db.insert("players", { name, nameNormalized: norm, sportId: home, teamYears, lastUpdated: SENTINEL }),
+      );
+    const member = (playerId: Id<"players">) =>
+      t.run((ctx) => ctx.db.insert("playerSports", { playerId, sportId: w.sport, nameNormalized: norm }));
+    const alias = (playerId: Id<"players">) =>
+      t.run((ctx) => ctx.db.insert("playerAliases", { playerId, sportId: w.sport, aliasNormalized: norm }));
+
+    // The active namesake first in merge order.
+    const active = [{ teamId: w.bears, fromYear: 2022, toYear: 2026 }];
+    if (leg === "name") await insertPlayerRow(active, w.sport);
+    else await member(await t.run((ctx) =>
+      ctx.db.insert("players", { name, nameNormalized: norm, sportId: w.otherSport, teamYears: active, lastUpdated: SENTINEL }),
+    ));
+
+    let target: Id<"players"> | undefined;
+    for (let i = 0; i < total - 1; i++) {
+      const own = await clubsOf(t, w, `${tag}${i}`, clubs);
+      const isTarget = i === total - 2;
+      const stints = isTarget ? [...own, { teamId: w.lions, fromYear: 1930, toYear: 1937 }] : own;
+      if (leg === "name") {
+        const id = await insertPlayerRow(stints, w.sport);
+        if (isTarget) target = id;
+      } else if (i < (total - 1) / 2) {
+        const id = await t.run((ctx) =>
+          ctx.db.insert("players", { name, nameNormalized: norm, sportId: w.otherSport, teamYears: stints, lastUpdated: SENTINEL }),
+        );
+        await member(id);
+      } else {
+        const id = await t.run((ctx) =>
+          ctx.db.insert("players", {
+            name: `${tag} Holder ${i}`,
+            nameNormalized: normalizePlayerName(`${tag} Holder ${i}`),
+            sportId: w.otherSport,
+            teamYears: stints,
+            lastUpdated: SENTINEL,
+          }),
+        );
+        await alias(id);
+        if (isTarget) target = id;
+      }
+    }
+    return target!;
+  }
+
+  const born = async (t: T, w: World, n: string) =>
+    (await cardsOn(t, w.parallelId)).find((c) => c.cardNumber === n)!;
+
+  test("a first card whose namesakes total hundreds of teams, then a second heavy card: the page completes, the second waits, and is born with the player it would have had first", async () => {
+    const t = enforced();
+    const w = await world(t);
+    // 10 namesakes x 45 own clubs = ~450 distinct teams a name; 768 holds one, not two.
+    const a = await careers(t, w, "Alan Smith", 10, 45, "name");
+    const b = await careers(t, w, "Bert Smith", 10, 45, "name");
+    const names: Array<[string, string]> = [["Alan Smith", "201"], ["Bert Smith", "202"]];
+
+    const first = await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, page(w.parallelId, w.insert, names));
+
+    expect(first.processed).toBe(1);
+    expect((await born(t, w, "201")).playerIds).toEqual([a]);
+    expect(await born(t, w, "202")).toBeUndefined();
+
+    const second = await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, page(w.parallelId, w.insert, names.slice(1)));
+    expect(second.processed).toBe(1);
+    expect((await born(t, w, "202")).playerIds).toEqual([b]);
+
+    // The control: the same name, asked first in a world of its own, links the same way.
+    const alone = enforced();
+    const w2 = await world(alone);
+    const b2 = await careers(alone, w2, "Bert Smith", 10, 45, "name");
+    await alone.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, page(w2.parallelId, w2.insert, [["Bert Smith", "202"]]));
+    expect((await born(alone, w2, "202")).playerIds).toEqual([b2]);
+  });
+
+  test("32 namesakes reached through the playerSports and playerAliases legs: the first card links, the second heavy card waits and links later", async () => {
+    const t = enforced();
+    const w = await world(t);
+    // 32 namesakes x 14 own clubs = ~450 teams a name.
+    const a = await careers(t, w, "Alan Smith", 32, 14, "legs");
+    const b = await careers(t, w, "Bert Smith", 32, 14, "legs");
+    const names: Array<[string, string]> = [["Alan Smith", "201"], ["Bert Smith", "202"]];
+
+    const first = await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, page(w.parallelId, w.insert, names));
+
+    expect(first.processed).toBe(1);
+    expect((await born(t, w, "201")).playerIds).toEqual([a]);
+    expect(await born(t, w, "202")).toBeUndefined();
+
+    const second = await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, page(w.parallelId, w.insert, names.slice(1)));
+    expect(second.processed).toBe(1);
+    expect((await born(t, w, "202")).playerIds).toEqual([b]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-873 — per-card admission: a card is admitted by what it can read.
+// ---------------------------------------------------------------------------
+
+describe("NEO-873: a born page admits cards by what each can read", () => {
+  const RANGE_LIMIT = 4096;
+  const enforced = () => convexTest({ schema, modules, transactionLimits: { databaseQueries: RANGE_LIMIT } });
+  const letters = (i: number) => {
+    let n = i;
+    let out = "";
+    do {
+      out = String.fromCharCode(97 + (n % 26)) + out;
+      n = Math.floor(n / 26);
+    } while (n > 0);
+    return out;
+  };
+  const args = (
+    parallelId: Id<"selectorOptions">,
+    insert: Id<"selectorOptions">,
+    cards: Array<{ cardNumber: string; players: string[] }>,
+  ) => ({
+    parallelId,
+    sourceId: insert,
+    copies: [],
+    remap: [],
+    born: cards.map((c) => ({
+      cardNumber: c.cardNumber,
+      cardName: c.players.join(" / "),
+      players: c.players,
+      teams: ["Detroit Lions"],
+    })),
+  });
+
+  test("a card's reserve is its own: one name 2,087, twenty names 3,398, twenty-five 3,743, the team allowance spent is not reserved again", () => {
+    const one = { players: ["A B"] };
+    const twenty = { players: Array.from({ length: MAX_CARD_PLAYERS }, (_, i) => `Name ${i}`) };
+    const many = { players: Array.from({ length: MAX_CARD_PLAYERS + 5 }, (_, i) => `Name ${i}`) };
+    expect(bornCardQueryReserve(one, { cardYearTeamCache: { reads: 0 } })).toBe(2087);
+    expect(bornCardQueryReserve(twenty, { cardYearTeamCache: { reads: 0 } })).toBe(3398);
+    expect(bornCardQueryReserve(many, { cardYearTeamCache: { reads: 0 } })).toBe(3743);
+    expect(bornCardQueryReserve(one, { cardYearTeamCache: { reads: 768 } })).toBe(2087 - 768);
+    expect(bornCardQueryReserve(one, { cardYearTeamCache: { reads: 5000 } })).toBe(2087 - 768);
+    // Repeated and blank names are one read each, as the card is split.
+    expect(bornCardQueryReserve({ players: ["A B", " A B ", ""] }, { cardYearTeamCache: { reads: 0 } })).toBe(2087);
+  });
+
+  test("fifty-plus one-name cards fit in one page", async () => {
+    const t = enforced();
+    const { sport, insert, parallelId } = await collectedParallel(t);
+    await insertTeam(t, parallelId, "Detroit", "Lions");
+    const COUNT = 60;
+    const cards = Array.from({ length: COUNT }, (_, i) => {
+      const name = `Qq${letters(i)} Zz${letters(i)}`;
+      return { cardNumber: String(300 + i), players: [name] };
+    });
+    await t.run(async (ctx) => {
+      for (const c of cards) {
+        await ctx.db.insert("players", {
+          name: c.players[0],
+          nameNormalized: normalizePlayerName(c.players[0]),
+          sportId: sport,
+          teamYears: [],
+          lastUpdated: SENTINEL,
+        });
+      }
+    });
+
+    const page = await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, args(parallelId, insert, cards));
+
+    expect(page.processed).toBeGreaterThanOrEqual(50);
+  });
+
+  /**
+   * Twenty names, 32 namesakes each: the active one and half the retired reach
+   * the name through `playerSports`, the rest through `playerAliases` (the last,
+   * the target, has the Lions stint). The card's printed team has 16 stale
+   * `teamAliases` rows (their holders deleted) beside the real team.
+   */
+  async function heavyWorld(t: ReturnType<typeof enforced>, tag: string) {
+    const w = await collectedParallel(t);
+    const lions = await insertTeam(t, w.parallelId, "Detroit", "Lions");
+    const bears = await insertTeam(t, w.parallelId, "Chicago", "Bears");
+    return { ...w, lions, bears, tag };
+  }
+  async function seedHeavyCard(t: ReturnType<typeof enforced>, w: Awaited<ReturnType<typeof heavyWorld>>, tag: string) {
+    const names = Array.from({ length: MAX_CARD_PLAYERS }, (_, i) => `${tag}${letters(i)} Smith`);
+    const targets = new Map<string, Id<"players">>();
+    await t.run(async (ctx) => {
+      const otherSport = await ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: `Hockey ${tag}`,
+        platformData: {},
+        children: [],
+        lastUpdated: SENTINEL,
+      });
+      const sportId = await testCardSport(ctx, w.parallelId);
+      for (const name of names) {
+        const norm = normalizePlayerName(name);
+        const row = async (teamYears: Array<{ teamId: Id<"teams">; fromYear: number; toYear: number }>, nm = name) =>
+          ctx.db.insert("players", {
+            name: nm,
+            nameNormalized: normalizePlayerName(nm),
+            sportId: otherSport,
+            teamYears,
+            lastUpdated: SENTINEL,
+          });
+        const active = await row([{ teamId: w.bears, fromYear: 2022, toYear: 2026 }]);
+        await ctx.db.insert("playerSports", { playerId: active, sportId, nameNormalized: norm });
+        for (let i = 0; i < 31; i++) {
+          const club = await ctx.db.insert("teams", {
+            ...teamRowFields({ location: `${name} ${i} City`, name: `${name} ${i} Club` }),
+            sportId,
+            lastUpdated: SENTINEL,
+          });
+          const stints = [{ teamId: club, fromYear: 1930, toYear: 1937 }];
+          const isTarget = i === 30;
+          if (isTarget) stints.push({ teamId: w.lions, fromYear: 1930, toYear: 1937 });
+          if (i < 15) {
+            const id = await row(stints);
+            await ctx.db.insert("playerSports", { playerId: id, sportId, nameNormalized: norm });
+          } else {
+            const holderName = `${name} Holder ${i}`;
+            const id = await row(stints, holderName);
+            await ctx.db.insert("playerAliases", { playerId: id, sportId, aliasNormalized: norm });
+            if (isTarget) targets.set(name, id);
+          }
+        }
+      }
+    });
+    return { names, targets };
+  }
+  async function staleLionsAliases(t: ReturnType<typeof enforced>, w: Awaited<ReturnType<typeof heavyWorld>>) {
+    await t.run(async (ctx) => {
+      const sportId = await testCardSport(ctx, w.parallelId);
+      for (let i = 0; i < 16; i++) {
+        const gone = await ctx.db.insert("teams", {
+          ...teamRowFields({ location: `Gone${i}`, name: `Gone${i}` }),
+          sportId,
+          lastUpdated: SENTINEL,
+        });
+        await ctx.db.insert("teamAliases", { teamId: gone, sportId, aliasNormalized: normalizeTeamName("Detroit Lions") });
+        await ctx.db.delete(gone);
+      }
+    });
+  }
+
+  test("a 20-name card with 32 namesakes a name and stale franchise aliases stays under the enforced limit; a heavy later card waits and is born later with the same player", async () => {
+    const t = enforced();
+    const w = await heavyWorld(t, "Aa");
+    const a = await seedHeavyCard(t, w, "Aa");
+    const b = await seedHeavyCard(t, w, "Bb");
+    await staleLionsAliases(t, w);
+    const cards = [
+      { cardNumber: "201", players: a.names },
+      { cardNumber: "202", players: b.names },
+    ];
+
+    const first = await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, args(w.parallelId, w.insert, cards));
+
+    expect(first.processed).toBe(1);
+    const held = async (n: string) => (await cardsOn(t, w.parallelId)).find((c) => c.cardNumber === n);
+    expect((await held("201"))?.playerIds).toEqual(a.names.map((n) => a.targets.get(n)));
+    expect(await held("202")).toBeUndefined();
+
+    const second = await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, args(w.parallelId, w.insert, cards.slice(1)));
+    expect(second.processed).toBe(1);
+    expect((await held("202"))?.playerIds).toEqual(b.names.map((n) => b.targets.get(n)));
+  });
 });

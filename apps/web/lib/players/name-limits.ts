@@ -23,7 +23,9 @@
 export const MAX_PLAYER_NAME_LENGTH = 120;
 
 /**
- * NEO-254 — how many same-name rows any lookup reads before it stops counting.
+ * NEO-254 — how many same-name rows the picker list, the searches and the
+ * "none / one / several" lookups read before they stop counting. (The
+ * auto-link paths read a wider window: `PLAYER_AUTO_LINK_SCAN_LIMIT`.)
  *
  * Not a page size: the server only ever branches on "none / exactly one / more
  * than one", and the third answer is settled by the second row. Reading a
@@ -39,3 +41,23 @@ export const MAX_PLAYER_NAME_LENGTH = 120;
  * so rather than imply the operator has seen everyone.
  */
 export const PLAYER_AMBIGUITY_SCAN_LIMIT = 8;
+
+/**
+ * NEO-873 — how many same-name rows an AUTO-LINK decision reads before it
+ * gives up and hands the card to the operator.
+ *
+ * The 8-row window above is enough to know "several", but an auto-link acts on
+ * a `playerId`, and a window that stopped at eight could be missing the one
+ * namesake who is the player on the card (the twelfth "Chris Jones"). So every
+ * path that links a card to a player on its own (the review gate, the commit
+ * prelude, Tidy Up's name resolution, the parallel-checklist build) reads up
+ * to this many namesakes and, when there are more, does not try to match.
+ *
+ * Jason, 2026-12-17: "32 feels reasonable I gotta think if there are more than
+ * 32 players with the same name in the same sport that would be an extreme
+ * edge case. ... if we hit a case where there are more than 32 then don't try
+ * to match and force the user to do it."
+ *
+ * The picker and every other lookup keep `PLAYER_AMBIGUITY_SCAN_LIMIT`.
+ */
+export const PLAYER_AUTO_LINK_SCAN_LIMIT = 32;
