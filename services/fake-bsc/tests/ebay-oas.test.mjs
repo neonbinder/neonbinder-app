@@ -66,6 +66,25 @@ describe("eBay OpenAPI conformance", () => {
     assert.deepEqual(invented, []);
   });
 
+  it("an order with order-level, line-level and pending refunds stays inside eBay's getOrders schema (NEO-903)", () => {
+    const base = { orderId: "12-34567-89012", creationDate: "2026-12-14T00:00:00.000Z", lastModifiedDate: "2026-12-14T00:00:00.000Z", paymentStatus: "PARTIALLY_REFUNDED", fulfillmentStatus: "NOT_STARTED", cancelled: false, fulfillments: [] };
+    const refund = (n, status, lineIndex) => ({ refundId: `000000000${n}`, refundReferenceId: `ref${n}`, amountCents: 98, status, refundDate: "2026-12-15T00:00:00.000Z", lineIndex });
+    const order = {
+      ...base,
+      lines: [{ lineItemId: "1", sku: "S", title: "T", quantity: 1, priceCents: 500, legacyItemId: "2" }],
+      refunds: [refund(1, "REFUNDED", null), refund(2, "PENDING", 0)],
+    };
+    const allowed = OAS.get(norm("GET /sell/fulfillment/v1/order"))["200"];
+    const rendered = shapeOf({ orders: [renderOrder(order, "u")] });
+    assert.ok("orders[].paymentSummary.refunds[].refundStatus" in rendered);
+    assert.ok("orders[].lineItems[].refunds[].refundReferenceId" in rendered);
+    assert.deepEqual(Object.keys(rendered).filter((p) => !(p in allowed)), []);
+    // With none, the empty array alone is rendered.
+    const empty = shapeOf({ orders: [renderOrder({ ...order, refunds: [] }, "u")] });
+    assert.ok("orders[].paymentSummary.refunds" in empty);
+    assert.deepEqual(Object.keys(empty).filter((p) => !(p in allowed)), []);
+  });
+
   it("the sample walk covers DELETE offer: a 204 with no body, so it adds nothing to the schema count below", () => {
     const del = answers["DELETE ebay/api/sell/inventory/v1/offer/:offerId"];
     assert.ok(del, "the walk answers deleteOffer");
