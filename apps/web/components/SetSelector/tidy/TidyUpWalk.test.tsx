@@ -1572,6 +1572,65 @@ describe("a stored title over 80 with a valid title in the box lets Save & next 
       await nextFrame();
       expect(walkFailedLines()).toHaveLength(1);
     });
+
+    // NEO-909: the walk's focus frame is queued by any DOM change in the panel, so while a write
+    // is out it is queued before anything the tile queues once the write lands. Held frames run
+    // it first: it puts focus on a control, and a tile that waited a frame to look would find
+    // that control and never tell the walk it was answered. The tile tells the walk as its field
+    // closes, so the line clears whichever frame runs first.
+    describe("with the animation frames held, so the walk's focus frame runs before any the tile queues", () => {
+      const saveWithFramesHeld = async (press: () => void) => {
+        await failFirstSave();
+        await nextFrame();
+        // As a Safari click leaves it: focus on nothing.
+        act(() => (document.activeElement as HTMLElement | null)?.blur());
+        expect(document.activeElement).toBe(document.body);
+        let land!: () => void;
+        updateCard.mockImplementationOnce(() => new Promise<null>((resolve) => (land = () => resolve(null))));
+        vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+        try {
+          await act(async () => press());
+          await waitFor(() => expect(updateCard).toHaveBeenCalledTimes(2));
+          // Something else changes in the panel while the write is out (a live query answering):
+          // the walk's focus frame is queued now, ahead of the write's own.
+          await act(async () => {
+            const marker = document.createElement("span");
+            screen.getByRole("group", { name: "Listing title" }).appendChild(marker);
+            // happy-dom delivers the observer's callback a task later (a browser, as a microtask).
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            marker.remove();
+          });
+          await act(async () => land());
+          // No frame has run: the answer does not wait for one.
+          await waitFor(() => expect(walkFailedLines()).toHaveLength(0));
+          await act(async () => {
+            vi.advanceTimersByTime(100);
+          });
+        } finally {
+          vi.useRealTimers();
+        }
+        await nextFrame();
+      };
+
+      it("by Save title", async () => {
+        await saveWithFramesHeld(() => fireEvent.click(screen.getByRole("button", { name: "Save title" })));
+        expect(walkFailedLines()).toHaveLength(0);
+        expect(url()).toBe("?tidy=a");
+      });
+
+      it("by Enter in the box", async () => {
+        await saveWithFramesHeld(() => fireEvent.keyDown(field(), { key: "Enter" }));
+        expect(walkFailedLines()).toHaveLength(0);
+        expect(url()).toBe("?tidy=a");
+      });
+
+      it("and focus ends on a control inside the walk, not on the page", async () => {
+        await saveWithFramesHeld(() => fireEvent.keyDown(field(), { key: "Enter" }));
+        expect(updateCard).toHaveBeenCalledTimes(2);
+        // The card is still pink in this fixture, so the walk's rule leads to the title tile's own control.
+        expect(document.activeElement).toBe(button("Edit title"));
+      });
+    });
   });
 });
 

@@ -76,7 +76,6 @@ import { resolveTeamForSetYear } from "./lib/teamRow";
 import { sortTeamYears } from "../lib/players/team-tenure";
 import { cardTeamNamesOf } from "./lib/cardTeamNames";
 import { assertCareerStintYears, maxCareerYear } from "../lib/players/career-years";
-import { isWikidataQid } from "../lib/players/wikidata-id";
 import { cleanseExternalName } from "../lib/entities/cleanse-name";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import { tidyLookupEnrichmentFields } from "./lib/tidyLookupEnrichment";
@@ -709,6 +708,8 @@ export function normalizeExcludedCareerTeamNames(names: ReadonlyArray<string>): 
 
 /** What the operator saw the lookup find, for seeding the new player (B14). */
 export const createPlayerEnrichmentValidator = v.object({
+  // Accepted and ignored (NEO-905): a new player never stores a Wikidata id. Kept
+  // so a browser tab loaded before the deploy, which still sends it, isn't refused.
   wikidataId: v.optional(v.string()),
   isHallOfFame: v.optional(v.boolean()),
   careerTeams: v.optional(
@@ -736,8 +737,9 @@ export const createPlayerEnrichmentValidator = v.object({
  * the set's (NEO-313).
  *
  * The enrichment comes from the client (the walk holds the lookup), so it is
- * checked here: at most 64 career teams, a valid Wikidata id, and a stint whose
- * years the career will not hold is dropped like an unmatched team.
+ * checked here: at most 64 career teams, and a stint whose years the career will
+ * not hold is dropped like an unmatched team. A Wikidata id that comes with it is
+ * ignored (NEO-905): the new player is stored without one.
  */
 export const createPlayer = mutation({
   args: {
@@ -781,9 +783,6 @@ export const createPlayer = mutation({
     const excluded = normalizeExcludedCareerTeamNames(args.excludedCareerTeamNames ?? []);
 
     const enrichment = args.enrichment;
-    if (enrichment?.wikidataId !== undefined && !isWikidataQid(enrichment.wikidataId)) {
-      throw new ConvexError("That Wikidata id isn't valid.");
-    }
     const careerTeams = enrichment?.careerTeams ?? [];
     if (careerTeams.length > 64) {
       throw new ConvexError(`At most 64 career teams can come with a new player.`);
@@ -822,7 +821,6 @@ export const createPlayer = mutation({
       // NEO-254: the lookup's birthYear is deliberately not written. It is what
       // tells two same-name people apart, and a Wikidata year for a name the
       // operator just said is NEW would be the previous person's.
-      ...(enrichment?.wikidataId ? { externalIds: { wikidataId: enrichment.wikidataId } } : {}),
     });
     console.log(
       JSON.stringify({ msg: "tidy_player_created", playerId, sportId: args.sportId, userId }),

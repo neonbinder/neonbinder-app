@@ -49,6 +49,7 @@ const card = (t: T, id: Id<"cardChecklist">) => t.run((ctx) => ctx.db.get(id));
 type CreateExtra = {
   oneNamePlayer?: true;
   addSetSport?: true;
+  excludedCareerTeamNames?: string[];
   enrichment?: {
     wikidataId?: string;
     isHallOfFame?: boolean;
@@ -224,10 +225,26 @@ describe("createPlayer — what the lookup gives the new player", () => {
     const made = (await players(t)).find((p) => p._id === out.playerId)!;
     expect(made.teamYears).toEqual([{ teamId: w.padres, fromYear: 2020, toYear: 2022 }]);
     expect(made.isHallOfFame).toBe(true);
-    expect(made.externalIds?.wikidataId).toBe("Q1");
+    // NEO-905: the id the lookup sent is not stored; the teams and Hall of Fame still are.
+    expect(made.externalIds).toBeUndefined();
     // NEO-254: the lookup's birth year is what tells two namesakes apart; never sent, never written.
     expect(made.birthYear).toBeUndefined();
     expect((await t.run((ctx) => ctx.db.query("teams").collect())).length).toBe(teamsBefore);
+  });
+
+  test("every career team unticked and an id sent: neither the id nor any team is stored (NEO-905)", async () => {
+    const t = newT();
+    const { open } = await setup(t, "Rookie Newguy");
+    const out = await create(t, open, "Rookie Newguy", {
+      excludedCareerTeamNames: ["San Diego Padres"],
+      enrichment: {
+        wikidataId: "Q1",
+        careerTeams: [{ name: "San Diego Padres", fromYear: 2020, toYear: 2022 }],
+      },
+    });
+    const made = (await players(t)).find((p) => p._id === out.playerId)!;
+    expect(made.externalIds).toBeUndefined();
+    expect(made.teamYears).toBeUndefined();
   });
 
   test("a player with no lookup is created with no career", async () => {
@@ -246,12 +263,17 @@ describe("createPlayer — what the lookup gives the new player", () => {
     expect((await players(t)).find((p) => p._id === out.playerId)!.teamYears).toBeUndefined();
   });
 
-  test("an enrichment from the client is checked: a bad Wikidata id and an over-long career are refused, and nobody is written", async () => {
+  test("a malformed Wikidata id is ignored: the player is made without one (NEO-905)", async () => {
     const t = newT();
     const { open } = await setup(t, "Rookie Newguy");
-    await expect(
-      create(t, open, "Rookie Newguy", { enrichment: { wikidataId: "not-a-qid" } }),
-    ).rejects.toThrow(/Wikidata id/);
+    const out = await create(t, open, "Rookie Newguy", { enrichment: { wikidataId: "not-a-qid" } });
+    const made = (await players(t)).find((p) => p._id === out.playerId)!;
+    expect(made.externalIds).toBeUndefined();
+  });
+
+  test("an over-long career from the client is refused, and nobody is written", async () => {
+    const t = newT();
+    const { open } = await setup(t, "Rookie Newguy");
     await expect(
       create(t, open, "Rookie Newguy", {
         enrichment: {
