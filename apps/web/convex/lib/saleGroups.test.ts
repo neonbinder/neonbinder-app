@@ -42,9 +42,10 @@ describe("combinedAmount", () => {
 });
 
 describe("singleAmount", () => {
-  test("its own total and refunds, each only when there", () => {
-    expect(singleAmount({ totals: { totalCents: 424, refundedCents: 98 } })).toEqual({ totalCents: 424, refundedCents: 98 });
+  test("its total less its refunds (net), each key only when there", () => {
+    expect(singleAmount({ totals: { totalCents: 424, refundedCents: 98 } })).toEqual({ totalCents: 326, refundedCents: 98 });
     expect(singleAmount({ totals: { totalCents: 424, refundedCents: 0 } })).toEqual({ totalCents: 424 });
+    expect(singleAmount({ totals: { refundedCents: 98 } })).toEqual({ refundedCents: 98 });
     expect(singleAmount({ totals: {} })).toEqual({});
   });
 });

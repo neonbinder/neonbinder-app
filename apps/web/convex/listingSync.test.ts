@@ -1815,7 +1815,7 @@ describe("listSales", () => {
     const out = await s.me.query(api.listingSync.listSales, { paginationOpts: { numItems: 5, cursor: null } });
     expect(out.page).toHaveLength(1);
     expect(out.page[0].totals.refundedCents).toBe(98);
-    expect(out.page[0].amount).toEqual({ totalCents: 424, refundedCents: 98 });
+    expect(out.page[0].amount).toEqual({ totalCents: 326, refundedCents: 98 });
     expect(out.page[0].combined).toBeUndefined();
   });
 });

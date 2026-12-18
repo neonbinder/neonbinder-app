@@ -85,11 +85,11 @@ export function combinedAmount(members: ReadonlyArray<Pick<SaleRow, "totals">>):
   };
 }
 
-/** One order's own amount: its total and what was refunded on it. */
+/** One order's own amount: its total less what was refunded on it (no total when eBay sent none). */
 export function singleAmount(row: Pick<SaleRow, "totals">): { totalCents?: number; refundedCents?: number } {
   const refunded = row.totals.refundedCents ?? 0;
   return {
-    ...(row.totals.totalCents !== undefined ? { totalCents: row.totals.totalCents } : {}),
+    ...(row.totals.totalCents !== undefined ? { totalCents: row.totals.totalCents - refunded } : {}),
     ...(refunded > 0 ? { refundedCents: refunded } : {}),
   };
 }

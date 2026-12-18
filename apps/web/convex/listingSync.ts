@@ -1574,9 +1574,10 @@ const singleSaleValidator = v.object({
     refundedCents: v.optional(v.number()),
   }),
   /**
-   * NEO-903 — the order's own amount: its total and what eBay reports refunded
-   * on it. On a group's head: the whole group's (Σ totals less Σ refunds,
-   * no total when any member lacks one).
+   * NEO-903 — the order's amount, net of refunds: `totalCents` is its total
+   * less what eBay reports refunded on it, `refundedCents` the refund. On a
+   * group's head: the whole group's (Σ totals less Σ refunds). No `totalCents`
+   * when the order (or any member) lacks a total.
    */
   amount: v.optional(saleAmountValidator),
   /** No marketplace card id and no SKU: a line with no `cardId` is one NB couldn't tie to a card. */

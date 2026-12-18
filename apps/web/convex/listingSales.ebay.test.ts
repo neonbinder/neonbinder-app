@@ -1627,12 +1627,12 @@ describe("eBay orders sharing a tracking number (NEO-903)", () => {
     expect(head.amount).toEqual({ refundedCents: 98 });
   });
 
-  test("an order alone on its number lists as today, with its own amount", async () => {
+  test("an order alone on its number lists as today, with its own amount net of its refunds", async () => {
     const s = await ebaySetup();
     await record(s, order("ONE", F + 1000, { totals: { totalCents: 424, refundedCents: 98 }, shipments: ship(TRACK) }));
     const [only] = (await listSales(s)).page;
     expect(only.combined).toBeUndefined();
-    expect(only.amount).toEqual({ totalCents: 424, refundedCents: 98 });
+    expect(only.amount).toEqual({ totalCents: 326, refundedCents: 98 });
   });
 
   test("a page of one over a two-order group: one combined entry, no duplicate, and the cursor advances", async () => {
