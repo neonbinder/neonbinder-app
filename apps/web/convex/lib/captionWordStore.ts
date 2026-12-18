@@ -93,7 +93,7 @@ export async function shortCaptionNames(
 export type CardCaptionPlayer = {
   playerId: string;
   names: ReadonlyArray<string | undefined>;
-  short?: string;
+  short: string | undefined;
 };
 
 /**

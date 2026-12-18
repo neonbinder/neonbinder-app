@@ -199,8 +199,8 @@ const playerWithSportsPublicValidator = v.object({
   alsoSportIds: v.array(v.id("selectorOptions")),
   /**
    * NEO-856 — the short name a sticker caption says for the player. Only the
-   * detail read (`getByIdParam`, the admin panel's) carries it: `toPublicPlayer`
-   * strips it from every other reader.
+   * detail read (`getByIdParam`, any signed-in caller) carries it:
+   * `toPublicPlayer` strips it from every other reader.
    */
   shortCaptionName: v.optional(v.string()),
 });
@@ -283,8 +283,8 @@ const playerDocValidator = v.object({
  *
  * - `createdByUserId`, audit-only — see the comment on
  *   `playerDocPublicValidator` for rationale.
- * - `shortCaptionName` (NEO-856), which only the admin panel's detail read
- *   (`getByIdParam`) returns, by adding it back itself.
+ * - `shortCaptionName` (NEO-856), which only the detail read (`getByIdParam`,
+ *   any signed-in caller) returns, by adding it back itself.
  * - `alsoSportIds` (NEO-318), the derived display copy of `playerSports`. A
  *   caller that shows a player's sports sets `alsoSportIds` itself — from the
  *   side table (the authority) or, on the admin list only, from this copy —

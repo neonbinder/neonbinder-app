@@ -165,7 +165,7 @@ export async function captionWordsForStoredCard(
     players.push({
       playerId: id as string,
       names: name === null ? printed : [name, ...printed],
-      ...(short !== undefined ? { short } : {}),
+      short,
     });
   }
   return captionWordsFromRows(rows, players);

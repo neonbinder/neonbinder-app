@@ -21335,6 +21335,8 @@ const STORED_TEAM_EVIDENCE_PARALLEL_CALLS = 8;
  * index ranges + writes per chunk): about 10-11.5 operations per card, 5 of
  * them these, so the chunk holds 112 cards (5 chunks, where 8 gave 90 and 7
  * chunks) at about 1,300 operations, inside the ~1,800 that strains.
+ * NEO-856 adds at most one read per distinct player of the chunk (the short
+ * caption name), charged to no card: about 1,400.
  *
  * The career tier of the team fill (`careerVerdictFor`) adds reads that are
  * charged to no card: each distinct career team's row once, plus its league and
