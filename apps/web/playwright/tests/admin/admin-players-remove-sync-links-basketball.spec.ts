@@ -218,7 +218,7 @@ test(
     await expect(kDialog).toHaveCount(0);
     await expect(removeLinks).toHaveCount(0);
     await expect(careerLine(page, B, S, S)).toHaveCount(1);
-    await expect(page.getByRole("group", { name: new RegExp(`suggestion: which player for ${K}`) })).toHaveCount(0);
+    await expect(page.getByRole("group", { name: new RegExp(`suggestion: which player for ${K}(,|$)`) })).toHaveCount(0);
 
     // ── 8. D, linked to both his college and his NBA records, with an old stint at the school ──
     await addPlayerByHand(page, D, sport);

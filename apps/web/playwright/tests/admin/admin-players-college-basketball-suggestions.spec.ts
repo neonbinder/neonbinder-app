@@ -10,7 +10,10 @@
 // player": she is made with that stint. ESPN's men's head-coach question ("ESPN
 // lists {name} as the 2025–2026 manager of the {school}. Who is this?") writes
 // the two-year head coach stint; its women's one is dismissed ("Dismissed the
-// 2025–2026 manager question.") and writes nothing.
+// 2025–2026 manager question.") and writes nothing. Two questions about one
+// name for one season, at two schools, are numbered ("Question 1 of 2", and in
+// every name a screen reader hears); once one is dismissed, the other stays and
+// carries no number.
 //
 // What the college questions share with the NBA/WNBA ones (Link held until a
 // pick, the review list, the name questions, the phone layout) is proved by
@@ -63,7 +66,7 @@ async function openAskedPlayer(page: Page, name: string, source: "hoopR" | "weho
 }
 
 test(
-  "Player Management — college basketball questions show the source, the school and both years of the season: a men's one links the pro of the name with the two-year stint, a women's one adds a new player, a head coach's writes the coaching stint, and one is dismissed",
+  "Player Management — college basketball questions show the source, the school and both years of the season: a men's one links the pro of the name with the two-year stint, a women's one adds a new player, a head coach's writes the coaching stint, one is dismissed, and two for one season are numbered until one is settled",
   { tag: ["@admin"] },
   async ({ page, signIn, env }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -85,6 +88,11 @@ test(
     const otherCoach = `Beatrix Cwc${T}`;
     const schoolPlace = `Uni${T}`;
     const school = `${schoolPlace} Sch${T}`;
+    // hoopR's two men of one name in one season, at two schools, both asked about one player.
+    const twinAsked = `Ty Ctw${T}`;
+    const twin = `Tyrus Ctw${T}`;
+    const secondPlace = `Col${T}`;
+    const secondSchool = `${secondPlace} Snd${T}`;
     const proTeam = `Pbk${T}`;
 
     await signIn("/set-selector");
@@ -95,6 +103,8 @@ test(
     await expectPlayersLoaded(page);
     await addPlayerByHand(page, asked, sport);
     await createTeamInCareerEditor(page, { search: `Sch${T}`, location: schoolPlace });
+    await createTeamInCareerEditor(page, { search: `Snd${T}`, location: secondPlace });
+    await addPlayerByHand(page, twinAsked, sport);
     await addPlayerByHand(page, near, sport);
     await addPlayerByHand(page, coached, sport);
     await addPlayerByHand(page, other, sport);
@@ -144,6 +154,18 @@ test(
       sourceName: otherCoach,
       rosterTeamName: school,
     });
+    // Two people (two ids) of one name: the questions stand in the order they were raised.
+    for (const [suffix, at] of [["Tw1", school], ["Tw2", secondSchool]]) {
+      await seedBasketballSuggestion(page, {
+        kind: "playerIdentity",
+        targetName: twinAsked,
+        season: S,
+        syncSource: "hooprCollege",
+        espnMcbbAthleteId: syntheticEspnBasketballId(`${T}${suffix}`),
+        sourceName: twin,
+        rosterTeamName: at,
+      });
+    }
 
     const collegeStint = careerLine(page, school, S - 1, S);
     const coachStint = page
@@ -259,5 +281,46 @@ test(
     await expect(page.getByText("No stints recorded yet.")).toBeVisible();
     await expect(removeLinks).toHaveCount(0);
     await expectAccessible(page, { label: "Player Management, after a college coach question is dismissed" });
+
+    // ── Two questions of one name and one season: numbered on screen and in every name ──
+    await openAskedPlayer(page, twinAsked, "hoopR");
+    const twinGroups = page.getByRole("group", { name: `hoopR suggestion: which player for ${twin}` });
+    await expect(twinGroups).toHaveCount(2);
+    const twinGroup = (n: number) =>
+      page.getByRole("group", {
+        name: `hoopR suggestion: which player for ${twin}, ${years} season, question ${n} of 2`,
+        exact: true,
+      });
+    const twinSentence = (at: string) => `hoopR's ${years} roster has ${twin} on the ${at} roster. Who is this?`;
+    for (const [n, at] of [[1, school], [2, secondSchool]] as const) {
+      const asks = twinGroup(n);
+      await expect(asks.getByText(`Question ${n} of 2`, { exact: true })).toBeVisible();
+      await expect(asks.getByText(twinSentence(at), { exact: true })).toBeVisible();
+      const suffix = `${twin}, ${years} season, question ${n} of 2`;
+      await expect(asks.getByRole("radiogroup", { name: `Who is ${suffix}`, exact: true })).toBeVisible();
+      await expect(asks.getByRole("button", { name: `Link ${suffix}`, exact: true })).toBeVisible();
+      await expect(asks.getByRole("button", { name: `Dismiss ${suffix}`, exact: true })).toBeVisible();
+    }
+    await expectAccessible(page, { label: "Player Management, two numbered college questions" });
+
+    // The first is dismissed by its own button: the second school's stays, with no number.
+    await page
+      .getByRole("button", { name: `Dismiss ${twin}, ${years} season, question 1 of 2`, exact: true })
+      .click();
+    await expect(page.getByText(`Dismissed ${twin}, ${years} season.`, { exact: true })).toBeFocused();
+    await expect(twinGroups).toHaveCount(1);
+    const left = page.getByRole("group", {
+      name: `hoopR suggestion: which player for ${twin}, ${years} season`,
+      exact: true,
+    });
+    await expect(left.getByText(twinSentence(secondSchool), { exact: true })).toBeVisible();
+    await expect(page.getByText(/^Question \d+ of \d+$/)).toHaveCount(0);
+
+    // Teardown (R7): settle the one left, by its name without a number.
+    await left.getByRole("button", { name: `Dismiss ${twin}, ${years} season`, exact: true }).click();
+    await expect(twinGroups).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: twinAsked, exact: true })).toBeVisible();
+    await expect(page.getByText("No stints recorded yet.")).toBeVisible();
+    await expect(removeLinks).toHaveCount(0);
   },
 );
