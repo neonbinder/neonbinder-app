@@ -13,6 +13,7 @@ import {
   MAX_BYTES,
   SPORTSDATAVERSE_URLS,
   birthDateOf,
+  collegeJerseyOf,
   collegePersonName,
   getCollegeGameRosterPairs,
   getCollegePlayerCore,
@@ -690,11 +691,55 @@ describe("college files", () => {
     expect(f.calls).toHaveLength(0);
   });
 
-  test("a name is nobody's only when nothing else is in it", () => {
-    for (const junk of ["", " Team", "Team", "- Team", "-  team", "NULL", "- Null", "- ", "Team Team"]) {
-      expect(collegePersonName(junk), junk).toBeUndefined();
+  test("a name that is nobody's is absent, whatever shape it takes", () => {
+    const nobody = [
+      ...["", "-", "- ", "- 99", "-  07", "3 3"],
+      ...["Team", " Team", "- Team", "-  team", "- Team2", "Team Team", "Team Player", "NULL", "- Null", "- Player"],
+      ...["Unknown", "- Unknown", "Unknown Team", "Unknown Unknown", "Unknown Vance"],
+      ...["Msu Team", "Marsh State Team"],
+    ];
+    for (const name of nobody) expect(collegePersonName(name), name).toBeUndefined();
+  });
+
+  test("a real name survives a placeholder's word or a digit in it", () => {
+    for (const name of ["Orla Player", "Orla Null", "Orla Teamer", "Teamus Vance", "Player Vance", "R2 Quimby", "X"]) {
+      expect(collegePersonName(name), name).toBe(name);
     }
-    for (const name of ["Orla Null", "Teamer Vance", "Null-Harrow Pim"]) expect(collegePersonName(name)).toBe(name);
+  });
+
+  test("a leading dash is dropped from a real name, and a hyphen inside it is kept", () => {
+    expect(collegePersonName("- Wickstead")).toBe("Wickstead");
+    expect(collegePersonName("-  Maude  Fairlight")).toBe("Maude Fairlight");
+    expect(collegePersonName("- Fairlight-Pim")).toBe("Fairlight-Pim");
+    expect(collegePersonName("Orson Pim - Vance")).toBe("Orson Pim - Vance");
+  });
+
+  test("a jersey is one or two digits as printed; 0 and 00 differ", () => {
+    for (const jersey of ["0", "00", "5", "05", "23"]) expect(collegeJerseyOf(jersey)).toBe(jersey);
+    expect(collegeJerseyOf("15 ")).toBe("15");
+    for (const bad of ["", "-1", "NA", "1.0", "123", "G"]) expect(collegeJerseyOf(bad), bad).toBeUndefined();
+  });
+
+  test.each(["mcbb", "wcbb"] as const)("%s: both files skip nobody's rows, drop the dash and blank a bad jersey", async (league) => {
+    const people = [["9300021", "- Wickstead", "-1"], ["9300022", "Orla Player", "00"], ["9300023", "- 99", "99"], ["9300024", "Msu Team", "4"]];
+    const file = (nameColumn: string, jerseyColumn: string) =>
+      [
+        `season,team_id,athlete_id,${nameColumn},${jerseyColumn},date_of_birth,birth_place_city,birth_place_state,height`,
+        ...people.map(([id, name, jersey]) => `2027,9000201,${id},${name},${jersey},,,,`),
+      ].join("\n");
+    const kept = [
+      { label: 2027, athleteId: "9300021", teamId: "9000201", fullName: "Wickstead" },
+      { label: 2027, athleteId: "9300022", teamId: "9000201", fullName: "Orla Player", jersey: "00" },
+    ];
+    expect(await getCollegeRoster(league, 2027, quiet(serve(file("full_name", "jersey"))))).toEqual({
+      ok: true,
+      data: { rows: kept, skipped: 2 },
+    });
+    const games = serve(file("athlete_display_name", "athlete_jersey"));
+    expect(await getCollegeGameRosterPairs(league, 2027, quiet(games))).toEqual({
+      ok: true,
+      data: { rows: kept.map((row) => ({ ...row, gameRows: 1 })), skipped: 2 },
+    });
   });
 
   test("height reads in both files' forms and never guesses", () => {

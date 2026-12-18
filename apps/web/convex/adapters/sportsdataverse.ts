@@ -408,13 +408,37 @@ function textOf(value: string): string | undefined {
   return text === "NA" ? undefined : text;
 }
 
-/** ESPN writes "-" for a missing first name, and "Team" or "Null" for a row that is nobody. */
-const NOT_A_NAME: ReadonlySet<string> = new Set(["team", "null", "-"]);
+/** Words that name nobody when a name holds nothing else. "Player" and "Null" are also real surnames. */
+const PLACEHOLDER_WORDS: ReadonlySet<string> = new Set(["team", "player", "null"]);
 
-/** A college person's name, cleansed; absent when it is only "Team", "null" or a dash. */
+/**
+ * A college person's name, cleansed, without the dash ESPN writes for a missing
+ * first name ("- Smith" is "Smith"). Absent when the row names no person:
+ *  - no letter is left ("-", "- 99", "3 3");
+ *  - every word is a placeholder ("- Team", "- Player", "Null");
+ *  - a word is "Unknown" ("Unknown Team");
+ *  - the last word is "Team": a team standing in as a player.
+ * A number after a word is ignored ("Team2").
+ */
 export function collegePersonName(value: string): string | undefined {
-  const name = nameOf(value);
-  return name?.split(" ").every((word) => NOT_A_NAME.has(word.toLowerCase())) ? undefined : name;
+  const name = nameOf(value)?.replace(/^[-\s]+/, "");
+  if (!name || !/\p{L}/u.test(name)) return undefined;
+  const words = name
+    .toLowerCase()
+    .split(" ")
+    .map((word) => word.replace(/\d+$/, ""))
+    .filter((word) => word !== "");
+  const namesNobody =
+    words.every((word) => PLACEHOLDER_WORDS.has(word)) ||
+    words.includes("unknown") ||
+    words[words.length - 1] === "team";
+  return namesNobody ? undefined : name;
+}
+
+/** A uniform number as printed, one or two digits: "0" and "00" are two numbers. Anything else ("-1") is blank. */
+export function collegeJerseyOf(value: string): string | undefined {
+  const jersey = value.trim();
+  return /^\d{1,2}$/.test(jersey) ? jersey : undefined;
 }
 
 /** Inches, from player_core's `79.0` or a roster file's `6' 7"`. */
@@ -490,7 +514,7 @@ export async function getCollegeRoster(
       const teamId = idIf(isEspnTeamId, r.team_id);
       const fullName = collegePersonName(r.full_name);
       if (csvInt(r.season) !== label || !athleteId || !teamId || !fullName) return null;
-      const jersey = textOf(r.jersey);
+      const jersey = collegeJerseyOf(r.jersey);
       return {
         label,
         athleteId,
@@ -553,7 +577,7 @@ export async function getCollegeGameRosterPairs(
         pairs.set(key, pair);
       }
       pair.gameRows += 1;
-      const jersey = textOf(r.athlete_jersey);
+      const jersey = collegeJerseyOf(r.athlete_jersey);
       if (jersey) pair.jerseys.set(jersey, (pair.jerseys.get(jersey) ?? 0) + 1);
       return null;
     },
