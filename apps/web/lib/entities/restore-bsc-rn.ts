@@ -23,11 +23,15 @@
  *   cornfield = co + field
  *   cornflake = co + flake
  *   cornwall  = co + wall
+ *   cornhusker = co + husker
  *   modernism = mode + ism
- *   barnyard  = ba + yard       (and every barn- word whose tail is a word
- *                                that can follow "Ba")
- *   mate+al, pate+al, be+al     (maternal, paternal, bernal: "Al" is a name)
- *   tu+bull                     (turnbull: "Tu" is Spanish for "your")
+ *   barnyard, barnstormer = ba + yard, stormer
+ *   burnout, burnside, carnage = bu + out, side; ca + age
+ *   turnover, turnpike, turnbull = tu + over, pike, bull ("Tu" is Spanish)
+ *   furnace   = fu + ace        ("Kung Fu Ace")
+ *   vernon    = ve + on         ("We've On Deck": the run after an apostrophe)
+ *   caverns   = cave + s
+ *   maternal, paternal, adorned, learned, turned, bernstein (Al, Ed, Stein are names)
  *
  * Words that START or END in "rn" (modern, northern, born, learn, turn) have
  * nothing on one side of the "rn": out of scope, and not in the list. A word
@@ -46,7 +50,7 @@
  */
 const KNOWN_WORDS: readonly string[] = `
   cornerstone cornerstones corner corners cornered cornering
-  cornerback cornerbacks cornerman cornhusker cornhuskers cornucopia
+  cornerback cornerbacks cornerman cornucopia
   cornell cornelius cornish
   international internationals internationally internationale
   internacional internazionale
@@ -57,22 +61,21 @@ const KNOWN_WORDS: readonly string[] = `
   journal journals journalist journalists
   modernist modernists modernize modernized modernizer
   morning mornings mourning mourned
-  turning turned turner turners turnover turnovers turnaround turnout
-  turnstile turnpike turns
-  burning burned burner burners burnt burnout burnouts burnside burnished
+  turning turner turners turns
+  burning burned burner burners burnt burnished
   burnley burns sunburnt
-  learning learned learner learners learns
+  learning learner learners learns
   earned earning earnings earner earnest earns
   warning warnings warned warner
   yearning discerning concerning returning governing
-  returned concerned governed adorned adorning scorned
+  returned concerned governed adorning scorned
   hornet hornets hornsby horns thorns longhorns
-  lanterns patterns returns westerns easterns caverns taverns cisterns
+  lanterns patterns returns westerns easterns taverns cisterns
   concerns unicorns barns
-  carnival carnivals carnage carnivore carnivores carnelian
+  carnival carnivals carnivore carnivores carnelian
   supernatural supernova supernovas
   inferno infernos infernal
-  furnace furnaces furnished
+  furnished
   garnet garnets garner garnered
   ornament ornaments ornamental
   tarnished
@@ -80,11 +83,10 @@ const KNOWN_WORDS: readonly string[] = `
   governor governors government governance
   fraternal fraternity paternity maternity
   nocturnal nocturne diurnal
-  barnstormer barnstormers barnstorming barnes barney barnum barnacle barnacles
+  barnes barney barnum barnacle barnacles
   afternoon afternoons
   california
-  hernandez fernandez fernando bernard bernardo bernabeu bernie bernstein
-  vernon
+  hernandez fernandez fernando bernard bernardo bernabeu bernie
   bournemouth
   kernel kernels
 `

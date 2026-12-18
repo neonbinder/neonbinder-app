@@ -151,6 +151,7 @@ describe("BSC variant labels lose no rn (NEO-867)", () => {
       setName: [
         { label: "2026 Co erstones Set", slug: "2026-co-erstones-set", count: 5 },
       ],
+      variant: [{ label: "Co erstones", slug: "co-erstones", count: 5 }],
     },
   };
 
@@ -195,6 +196,30 @@ describe("BSC variant labels lose no rn (NEO-867)", () => {
     ]);
   });
 
+  test("the variantType level (BSC's variant facet) is left as sent", async () => {
+    stubFilters();
+    const t = convexTest(schema, modules);
+    const result = await t.withIdentity(ADMIN).action(api.adapters.buysportscards.fetchBscSelectorOptions, {
+      level: "variantType",
+      parentFilters: { sport: "Baseball", year: "2026" },
+      platformFilters: { sport: ["baseball"], year: ["2026"], setName: ["topps-chrome"] },
+    });
+
+    expect(result.options).toEqual([{ value: "Co erstones", platformValue: "co-erstones" }]);
+  });
+
+  test("a failed answer at level insert passes through as it was", async () => {
+    vi.stubGlobal("fetch", (async () => new Response("no", { status: 404 })) as unknown as typeof fetch);
+    const t = convexTest(schema, modules);
+    const result = await t.withIdentity(ADMIN).action(api.adapters.buysportscards.fetchBscSelectorOptions, {
+      level: "insert",
+      parentFilters: { sport: "Baseball", year: "2026" },
+      platformFilters: { sport: ["baseball"], year: ["2026"], setName: ["topps-chrome"], variant: ["insert"] },
+    });
+
+    expect(result).toEqual({ success: false, options: [], message: "BSC API error: 404" });
+  });
+
   test("an answer kept before the fix (broken labels in the cache) comes out repaired", async () => {
     const sent = stubFilters();
     const t = convexTest(schema, modules);
@@ -223,6 +248,7 @@ describe("BSC variant labels lose no rn (NEO-867)", () => {
       });
 
     const first = await ask();
+    expect(first.options[0].value).toBe("Chromatic Cornerstones Red Refractor");
     // The cache holds what BSC sent, the labels broken: the same bytes a
     // pre-fix deployment kept.
     const kept = await t.run(async (ctx) =>

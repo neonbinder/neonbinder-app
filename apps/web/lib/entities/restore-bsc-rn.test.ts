@@ -33,6 +33,8 @@ describe("restoreLostRn: left as BSC sent it", () => {
     "Arnold Palmer", // arnold: a + old, both ordinary words
     "Cornfield Classics", // one word already
     "Co field",
+    "What We've On Deck", // vernon: the run after an apostrophe is "ve"
+    "Kung Fu Ace", // furnace
     "Born to Run",
     "Northern Lights",
     "Chromatic Refractor",
@@ -50,8 +52,7 @@ describe("restoreLostRn: left as BSC sent it", () => {
     expect(restoreLostRn("Co/erstones")).toBe("Co/erstones");
   });
 
-  test("only whole letter runs join: a piece glued to a digit or a longer word does not", () => {
-    expect(restoreLostRn("2Co erstones")).toBe("2Cornerstones");
+  test("only whole letter runs join: a piece that is part of a longer word does not", () => {
     // "Xco" is a different run from "co".
     expect(restoreLostRn("Xco erstones")).toBe("Xco erstones");
     expect(restoreLostRn("Co erstonesx")).toBe("Co erstonesx");
@@ -78,6 +79,10 @@ describe("restoreLostRn: casing, punctuation and repeats", () => {
   test("a match is case-insensitive on the whole run", () => {
     expect(restoreLostRn("TOU AMENT")).toBe("TOURNAMENT");
     expect(restoreLostRn("tou ament")).toBe("tournament");
+  });
+
+  test("a digit next to a piece is not part of the word, so the repair still applies", () => {
+    expect(restoreLostRn("2Co erstones")).toBe("2Cornerstones");
   });
 
   test("punctuation next to the word stays where it was", () => {
@@ -155,7 +160,9 @@ describe("the known word list", () => {
   });
 
   test("a word whose two pieces are ordinary words is not on the list", () => {
-    for (const out of ["tornado", "arnold", "cornfield", "cornflake", "barnyard", "maternal", "paternal", "turnbull", "ornate"]) {
+    for (const out of ["tornado", "arnold", "cornfield", "cornflake", "cornwall", "cornhusker", "modernism",
+      "barnyard", "barnstormer", "burnout", "burnside", "carnage", "turnover", "turnpike", "turnbull", "turned",
+      "furnace", "vernon", "caverns", "maternal", "paternal", "adorned", "learned", "bernstein", "ornate"]) {
       expect(KNOWN_RN_WORDS, out).not.toContain(out);
     }
   });
