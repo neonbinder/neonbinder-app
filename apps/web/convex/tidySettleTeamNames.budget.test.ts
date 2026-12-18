@@ -320,3 +320,67 @@ describe("settleTeamNamesPage: a name that does not fit what the page has left (
     expect((await get(t, cards[1]))!.playerIds).toEqual([onPadres["Bert Heavy"]]);
   });
 });
+
+describe("settleTeamNamesPage: a deferral is per card (NEO-873)", () => {
+  /**
+   * Two heavy names on one card (the second cannot be read whole beside the
+   * first, ~450 team reads a name against 768), then cheap cards (two Muncys,
+   * one a Padre) behind it.
+   */
+  async function worldWithHeavyFirstCard() {
+    const t = newT();
+    spy.budget = 1_000_000;
+    const world = await t.run(async (ctx) => {
+      const w: TidyWorld = await seedTidyWorld(ctx);
+      const onPadres: Record<string, Id<"players">> = {};
+      for (const name of ["Alan Heavy", "Bert Heavy"]) {
+        onPadres[name] = await addPlayer(ctx, w, name, [{ teamId: w.padres, ...IN_2024 }]);
+        for (let p = 0; p < 9; p++) {
+          const stints: Array<{ teamId: Id<"teams">; fromYear: number; toYear: number }> = [];
+          for (let c = 0; c < 50; c++) {
+            stints.push({
+              teamId: await addTeam(ctx, w, `${name} ${p} City ${c}`, `${name} ${p} Club ${c}`),
+              ...IN_2024,
+            });
+          }
+          await addPlayer(ctx, w, name, stints);
+        }
+      }
+      onPadres[MUNCY] = await addPlayer(ctx, w, MUNCY, [{ teamId: w.padres, ...IN_2024 }]);
+      await addPlayer(ctx, w, MUNCY, [{ teamId: w.mets, ...IN_2024 }]);
+      const on = { teamOnCardIds: [w.padres] };
+      const cards = [
+        await printCard(ctx, w, { number: "1", pendingPlayerNames: ["Alan Heavy", "Bert Heavy"], extra: on }),
+        await printCard(ctx, w, { number: "2", pendingPlayerNames: [MUNCY], extra: on }),
+        await printCard(ctx, w, { number: "3", pendingPlayerNames: [MUNCY], extra: on }),
+      ];
+      return { w, cards, onPadres };
+    });
+    return { t, ...world };
+  }
+
+  test("a deferral on the first card does not end the page at the second: every later card is settled", async () => {
+    const { t, w, cards, onPadres } = await worldWithHeavyFirstCard();
+
+    const out = await page(t, w.base, cards);
+
+    // Card 0 links Alan and leaves Bert waiting; cards 1 and 2 link Muncy. Nothing handed back.
+    expect(out).toEqual({ linked: 3 });
+    expect((await get(t, cards[0]))!.playerIds).toEqual([onPadres["Alan Heavy"]]);
+    expect((await get(t, cards[0]))!.pendingPlayerNames).toEqual(["Bert Heavy"]);
+    expect((await get(t, cards[1]))!.playerIds).toEqual([onPadres[MUNCY]]);
+    expect((await get(t, cards[2]))!.playerIds).toEqual([onPadres[MUNCY]]);
+  });
+
+  test("the first card's deferred name is linked by the next page, from a fresh cache", async () => {
+    const { t, w, cards, onPadres } = await worldWithHeavyFirstCard();
+    await page(t, w.base, cards);
+
+    expect(await page(t, w.base, [cards[0]])).toEqual({ linked: 1 });
+
+    expect((await get(t, cards[0]))!.playerIds).toEqual([
+      onPadres["Alan Heavy"],
+      onPadres["Bert Heavy"],
+    ]);
+  });
+});
