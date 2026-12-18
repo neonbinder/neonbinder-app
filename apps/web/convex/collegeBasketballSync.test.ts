@@ -741,6 +741,126 @@ describe("collegeBasketballSync: who a new id is", () => {
   });
 });
 
+describe("collegeBasketballSync: one person in both genders' files", () => {
+  const stray: Row = { team: "9000201", id: "9300001", name: NAME };
+  const filler: Row = { team: "9000201", id: "9499999", name: "Other Filler" };
+
+  test.each([
+    ["a man's stray row in the women's file", "mcbb", "wcbb", "espnMcbbAthleteId", "espnWcbbAthleteId", "wcbbRosters"],
+    ["a woman's stray row in the men's file", "wcbb", "mcbb", "espnWcbbAthleteId", "espnMcbbAthleteId", "mcbbRosters"],
+  ] as const)("%s goes on the player NB holds by that id; a rerun writes nothing", async (_, own, other, ownSlot, otherSlot, pass) => {
+    const { t, sportId, marsh } = await seedWorld();
+    const id = await seedPlayer(t, sportId, NAME, {
+      slots: { [ownSlot]: "9300001" }, teamYears: [{ teamId: marsh, fromYear: L - 2, toYear: L - 1 }],
+    });
+    const w = world();
+    w[own].roster = [filler, stray];
+    w[other].roster = [filler, stray];
+    install(w);
+    await night(t);
+    expect((await named(t, NAME)).map((p) => [p._id, p.teamYears])).toEqual([[id, [{ teamId: marsh, fromYear: L - 2, toYear: L }]]]);
+    expect(await idsOf(t, id)).toEqual([`${ownSlot}:9300001`, `${otherSlot}:9300001`].sort());
+    expect((await state(t))[pass].lastRun?.outcome).toBe("ok");
+    const after = await snapshot(t);
+    await night(t);
+    expect(await snapshot(t)).toEqual(after);
+  });
+
+  test("new in both files the same night: one player with both ids", async () => {
+    const { t, marsh } = await seedWorld();
+    install(world({ roster: [filler, stray] }, { roster: [filler, stray] }));
+    await night(t);
+    const [one, ...more] = await named(t, NAME);
+    expect(more).toEqual([]);
+    expect(one.teamYears).toEqual([thisSeason(marsh)]);
+    expect(await idsOf(t, one._id)).toEqual(["espnMcbbAthleteId:9300001", "espnWcbbAthleteId:9300001"]);
+    expect((await snapshot(t)).questions).toEqual([]);
+  });
+
+  test("a pro's row in the other gender's file adds his season there and no college id; one after he turned pro adds nothing", async () => {
+    const { t, sportId, marsh, foxes } = await seedWorld();
+    const pro = (name: string, espnNbaAthleteId: string, fromYear: number) =>
+      seedPlayer(t, sportId, name, { slots: { espnNbaAthleteId }, teamYears: [{ teamId: foxes, fromYear }] });
+    const now = await pro(NAME, "9300001", L);
+    const before = await pro("Rowan Pettibone", "9300002", L - 3);
+    install(world({}, { roster: [filler, stray, { ...stray, id: "9300002", name: "Rowan Pettibone" }] }));
+    await night(t);
+    expect((await named(t, NAME)).map((p) => [p._id, p.teamYears])).toEqual([[now, [thisSeason(marsh), { teamId: foxes, fromYear: L }]]]);
+    expect((await named(t, "Rowan Pettibone")).map((p) => [p._id, p.teamYears])).toEqual([[before, [{ teamId: foxes, fromYear: L - 3 }]]]);
+    expect(await idsOf(t, now)).toEqual(["espnNbaAthleteId:9300001"]);
+    expect(await idsOf(t, before)).toEqual(["espnNbaAthleteId:9300002"]);
+    expect((await state(t)).wcbbRosters.lastRun?.detail?.counts).toMatchObject({ straySeasons: 1 });
+  });
+
+  test("the same id under another name is another person", async () => {
+    const { t, sportId, marsh } = await seedWorld();
+    await seedPlayer(t, sportId, "Juniper Kestrelby", {
+      slots: { espnWcbbAthleteId: "9300001" }, teamYears: [{ teamId: marsh, fromYear: L - 2, toYear: L - 1 }],
+    });
+    install(world({ roster: [filler, stray] }));
+    await night(t);
+    const [one, ...more] = await named(t, NAME);
+    expect(more).toEqual([]);
+    expect(await idsOf(t, one._id)).toEqual(["espnMcbbAthleteId:9300001"]);
+  });
+
+  test("a row that can't be the player who holds its id is left out and listed, and makes nobody", async () => {
+    const { t, sportId, marsh } = await seedWorld();
+    const season = { teamId: marsh, fromYear: L - 2, toYear: L - 1 };
+    // Told apart by tonight's other file, by the birth date, and by the years.
+    const at = await seedPlayer(t, sportId, NAME, { slots: { espnWcbbAthleteId: "9300001" }, teamYears: [season] });
+    const born = await seedPlayer(t, sportId, "Rowan Pettibone", {
+      slots: { espnWcbbAthleteId: "9300002" }, birthDate: "2006-03-14", teamYears: [season],
+    });
+    const old = await seedPlayer(t, sportId, "Amos Thistledown", {
+      slots: { espnWcbbAthleteId: "9300003" }, teamYears: [{ teamId: marsh, fromYear: L - 9, toYear: L - 8 }],
+    });
+    const row = (n: number, name: string, over: Partial<Row> = {}): Row => ({ team: "9000201", id: `930000${n}`, name, ...over });
+    install(world(
+      { roster: [filler, row(1, NAME, { team: "9000202" }), row(2, "Rowan Pettibone", { dob: "2005-01-02" }), row(3, "Amos Thistledown")] },
+      { roster: [filler, stray] },
+    ));
+    await night(t);
+    const players = async (name: string) => (await named(t, name)).map((p) => [p._id, p.teamYears]);
+    expect(await players(NAME)).toEqual([[at, [{ ...season, toYear: L }]]]);
+    expect(await players("Rowan Pettibone")).toEqual([[born, [season]]]);
+    expect(await players("Amos Thistledown")).toEqual([[old, [{ teamId: marsh, fromYear: L - 9, toYear: L - 8 }]]]);
+    const { outcome, detail } = (await state(t)).mcbbRosters.lastRun ?? {};
+    expect(outcome).toBe("ok");
+    expect(detail?.counts).toMatchObject({ leftOutOtherFile: 3 });
+    const line = (by: string, name: string, n: number) =>
+      `Left out, ${by}: ${name}, 930000${n}; the same id and name is in the women's college file or slot.`;
+    expect([...(detail?.failures ?? [])].filter((l) => l.startsWith("Left out")).sort()).toEqual([
+      line("birth dates differ", "Rowan Pettibone", 2),
+      line("too many seasons", "Amos Thistledown", 3),
+      line("two schools in one season", NAME, 1),
+    ]);
+  });
+
+  test("new in both files at two schools: nothing says which row is real, so neither is written", async () => {
+    const { t } = await seedWorld();
+    install(world({ roster: [filler, stray] }, { roster: [filler, { ...stray, team: "9000202" }] }));
+    await night(t);
+    expect(await named(t, NAME)).toEqual([]);
+    const s = await state(t);
+    for (const pass of ["mcbbRosters", "wcbbRosters"]) {
+      expect(s[pass].lastRun?.detail?.counts).toMatchObject({ leftOutOtherFile: 1 });
+    }
+  });
+
+  test("a player with an id of each gender is still found by name for a new id of hers", async () => {
+    const { t, sportId, marsh } = await seedWorld();
+    const id = await seedPlayer(t, sportId, NAME, {
+      slots: { espnWcbbAthleteId: "9300001", espnMcbbAthleteId: "9300001" },
+      teamYears: [{ teamId: marsh, fromYear: L - 2, toYear: L - 1 }],
+    });
+    install(world({}, { roster: [filler, { ...stray, id: "9300009" }] }));
+    await night(t);
+    expect((await named(t, NAME)).map((p) => p._id)).toEqual([id]);
+    expect(await idsOf(t, id)).toContain("espnWcbbAthleteId:9300009");
+  });
+});
+
 describe("collegeBasketballSync: the sweep", () => {
   /** One question per source key, each settled: another player has since been given the id it asks about. */
   async function plantSettled(t: T, sportId: Id<"selectorOptions">) {

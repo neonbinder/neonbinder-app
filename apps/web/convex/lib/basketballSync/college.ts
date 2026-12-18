@@ -15,16 +15,20 @@ import { COLLEGE_LEAGUE_FACTS, type CollegeBasketballLeague } from "./collegeRos
 import { seasonsOf } from "./proCollegeMatch";
 import {
   collegeRecords,
+  collegeRuleOut,
   decideNewPerson,
   resolveHistory,
+  splitAtPro,
   type BioRow,
   type CollegeGender,
   type CollegeRecord,
+  type CollegeRuleOut,
   type Namesake,
   type NewPersonDecision,
   type SchoolSeasonRow,
 } from "./samePerson";
-import { compareIds, groupBy, type RecordSeason } from "./samePersonRecords";
+import { compareIds, groupBy, plausibleBirthDate, type RecordSeason } from "./samePersonRecords";
+import { normalizePlayerName } from "../../players";
 
 /** The nightly's passes (each history has its own row). */
 export const COLLEGE_BASKETBALL_NIGHT_PASSES = ["mcbbRosters", "wcbbRosters", "mcbbCoaches", "wcbbCoaches"] as const;
@@ -101,7 +105,11 @@ export function parseStagedNight(text: string): StagedNight | null {
 // Who a new id is
 // ---------------------------------------------------------------------------
 
-/** What NB's own rows say of a player who answers to a new person's name. Players of the other gender are never listed. */
+/**
+ * What NB's own rows say of a player, as one college league reads him. Of the
+ * players who answer to a new person's name, those of the other gender are never
+ * listed.
+ */
 export const namesakeFactsValidator = v.object({
   playerId: v.id("players"),
   name: v.string(),
@@ -138,6 +146,14 @@ export type DecideNewIdsInput = {
   namesakes: ReadonlyMap<string, NamesakeFactsRead>;
   /** The older player_core rows, or none when nobody needed them. */
   olderBios: ReadonlyArray<CollegePlayerCoreRow>;
+  /** Every usable row of the OTHER gender's file tonight, one per athlete id; empty when it was not read. */
+  otherFile?: ReadonlyMap<string, CollegeRosterRow>;
+  /**
+   * New ids NB holds in one of the other gender's slots, on a player of the same
+   * name: that person, whichever file the row came from. The facts are as the
+   * other gender's league reads them.
+   */
+  sameIdPlayers?: ReadonlyMap<string, ReadonlyArray<NamesakeFacts>>;
 };
 
 export type DecidedRow = { birthDate?: string; decision: CollegeRowDecision; alsoIds?: string[] };
@@ -147,12 +163,16 @@ export type DecidedIds = {
   rows: Map<string, DecidedRow>;
   /** Ids whose season is a stray one of the pro they belong to (`splitAtPro`): nothing is written for them. */
   stray: string[];
+  /** Ids that are in the other gender's file or slots under the same name and can't be that person: nothing is written. */
+  leftOut: Array<{ athleteId: string; by: CollegeRuleOut }>;
 };
 
 /**
- * Each new id's decision. Ids of tonight's file that the college rule proves to
- * be one person are decided together: when they agree, one row carries them all;
- * when they do not, each is asked about.
+ * Each new id's decision. An id NB holds in the other gender's slots under the
+ * same name is that player, unless a college rule-out says not; then it is left
+ * out, never made into a second player. Ids of tonight's file that the college
+ * rule proves to be one person are decided together: when they agree, one row
+ * carries them all; when they do not, each is asked about.
  */
 export function decideNewIds(input: DecideNewIdsInput): DecidedIds {
   const { league, label, file } = input;
@@ -227,7 +247,39 @@ export function decideNewIds(input: DecideNewIdsInput): DecidedIds {
   });
   const newBios = input.newIds.flatMap(biosOf);
   const records = new Map(collegeRecords(newRows, newBios).map((r) => [r.athleteId, r]));
-  const decide = (record: CollegeRecord): NewPersonDecision => {
+  const seasonIn = (from: CollegeRosterRow | undefined) => (from ? [{ label: from.label, school: from.teamId }] : []);
+  /** Who the id is by the other gender's slots and file; nothing when they don't know it under this name. */
+  const decideSameId = (record: CollegeRecord): NewPersonDecision | { kind: "left-out"; by: CollegeRuleOut } | undefined => {
+    const held = input.sameIdPlayers?.get(record.athleteId) ?? [];
+    if (held.length > 1) return { kind: "undecided", candidates: held.map((h) => h.playerId) };
+    const row = input.otherFile?.get(record.athleteId);
+    const inFile = row && normalizePlayerName(row.fullName) === normalizePlayerName(record.name) ? row : undefined;
+    const [player] = held;
+    if (!player && !inFile) return undefined;
+    const { seasons, stray } = splitAtPro(record.seasons, player?.pro ?? {});
+    const by = collegeRuleOut(
+      { birthDate: record.birthDate, seasons },
+      {
+        birthDate: player?.birthDate ?? plausibleBirthDate(inFile?.birthDate, inFile?.label ?? label),
+        seasons: player
+          ? [
+              ...player.collegeStints.flatMap(seasonsOf),
+              // Tonight's, which NB does not hold yet: his rows in the other file.
+              ...splitAtPro(
+                [inFile, ...player.collegeIds.map((id) => input.otherFile?.get(id))].flatMap(seasonIn),
+                player.pro ?? {},
+              ).seasons,
+            ]
+          : seasonIn(inFile),
+      },
+    );
+    if (by) return { kind: "left-out", by };
+    // New in both files tonight: whichever is written second finds him by id (`applyRoster`).
+    return player ? { kind: "linked", playerId: player.playerId, proof: "own id", seasons, stray } : undefined;
+  };
+  const decide = (record: CollegeRecord): ReturnType<typeof decideSameId> & object => {
+    const sameId = decideSameId(record);
+    if (sameId) return sameId;
     const name = (file.get(record.athleteId) as CollegeRosterRow).fullName;
     const read = input.namesakes.get(name);
     if (!read) throw new Error("A new player's name was not looked up.");
@@ -235,11 +287,16 @@ export function decideNewIds(input: DecideNewIdsInput): DecidedIds {
     return decideNewPerson(record, read.namesakes.map(namesakeOf));
   };
 
-  const out: DecidedIds = { rows: new Map(), stray: [] };
+  const out: DecidedIds = { rows: new Map(), stray: [], leftOut: [] };
   // The college rule across tonight's new ids: two ids proven to be one person are one.
   for (const person of resolveHistory({ rows: newRows, bios: newBios, pros: [] }).people) {
     const [first, ...others] = person.athleteIds;
     const verdicts = person.athleteIds.map((id) => decide(records.get(id) as CollegeRecord));
+    const ruledOut = verdicts.find((d) => d.kind === "left-out");
+    if (ruledOut) {
+      out.leftOut.push(...person.athleteIds.map((athleteId) => ({ athleteId, by: ruledOut.by })));
+      continue;
+    }
     const asked = new Set(
       verdicts.flatMap((d) => (d.kind === "linked" ? [d.playerId] : d.kind === "undecided" ? d.candidates : [])),
     );

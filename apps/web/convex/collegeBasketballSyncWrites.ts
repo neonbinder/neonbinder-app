@@ -19,8 +19,8 @@
  * ## Who a new id is
  *
  * The caller has decided (`decideNewIds`, staged with the row), because among
- * 80,000 players a name is too weak a match. `newAthleteIds` and `namesakeFacts`
- * are the reads that decision is made from.
+ * 80,000 players a name is too weak a match. `newAthleteIds`, `namesakeFacts`
+ * and `sameIdPlayers` are the reads that decision is made from.
  *
  * ## What is never done here
  *
@@ -31,7 +31,7 @@
  */
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, internalQuery } from "./_generated/server";
+import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { StintFactCaches } from "./bulkLoad";
 import { BASKETBALL_ROWS_PER_CALL, BASKETBALL_SYNC_LEASE_MS, basketballPassRow, scopedResult } from "./basketballSyncWrites";
 import { footballChunkResultValidator, type FootballChunkResult } from "./footballSyncWrites";
@@ -44,6 +44,8 @@ import {
   COLLEGE_LEAGUE_FACTS,
   collegeBasketballCoachSource,
   collegeBasketballRosterSource,
+  otherCollegeLeague,
+  type CollegeBasketballLeague,
 } from "./lib/basketballSync/collegeRosterSource";
 import { keysInSlot, LEAGUE_FACTS } from "./lib/basketballSync/leagues";
 import { readBasketballCareer } from "./lib/basketballSync/nbCareer";
@@ -59,10 +61,11 @@ import { emptyCounts, lastRunCounts, type SyncCounts } from "./lib/mlbSync/runCo
 import { truncateSyncError } from "./lib/mlbSyncSuggestion";
 import { linkPlayerSourceId, playerIdsBySourceId, sourceIdsOfPlayer } from "./lib/playerSourceIds";
 import { applyCollegeRows, collegeRowDecisionValidator } from "./lib/sourceCollegeWrites";
-import { applyCoachRows } from "./lib/sourceRosterWrites";
+import { applyCoachRows, namesAgree } from "./lib/sourceRosterWrites";
+import type { PlayerSourceIdMap } from "./lib/sourceSlots";
 import { openSourceIdentityKeys } from "./mlbSyncSuggestions";
 import { bump, type Counter } from "./mlbSyncWrites";
-import { namesakesForAutoLink, normalizePlayerName } from "./players";
+import { namesakesForAutoLink, normalizePlayerName, playerBelongsToSport } from "./players";
 import { teamsActiveInYear } from "../lib/teams/team-era";
 
 /** Roster ids asked about per `newAthleteIds` query: one index read and one player each. */
@@ -146,10 +149,86 @@ export const newAthleteIds = internalQuery({
   },
 });
 
+/** A player as `league` reads him: his ids in its college slot, his college stints, his career in its pro league. */
+function playerFacts(
+  player: Doc<"players">,
+  ids: PlayerSourceIdMap,
+  career: Awaited<ReturnType<typeof readBasketballCareer>>,
+  league: CollegeBasketballLeague,
+): NamesakeFacts {
+  const { rosterSlot, proLeague } = COLLEGE_LEAGUE_FACTS[league];
+  const idsIn = (slot: typeof rosterSlot) => [ids[slot] ?? []].flat();
+  const proIds = idsIn(LEAGUE_FACTS[proLeague].rosterSlot);
+  const pro = career.pro[proLeague];
+  return {
+    playerId: player._id,
+    name: player.name,
+    nameNormalized: player.nameNormalized,
+    ...(player.aliases ? { aliases: player.aliases } : {}),
+    ...(player.birthDate !== undefined ? { birthDate: player.birthDate } : {}),
+    ...(player.birthYear !== undefined ? { birthYear: player.birthYear } : {}),
+    collegeIds: idsIn(rosterSlot),
+    collegeStints: career.collegeStints,
+    ...(pro || proIds.length > 0 ? { pro: { athleteIds: proIds, ...pro } } : {}),
+  };
+}
+
+/** The players whose name agrees and who hold one of `athleteIds` in the slots of the gender `league` is not. */
+async function playersOfSameId(
+  ctx: QueryCtx | MutationCtx,
+  league: CollegeBasketballLeague,
+  sportId: Id<"selectorOptions">,
+  athleteIds: ReadonlyArray<string>,
+  name: string,
+): Promise<Doc<"players">[]> {
+  const other = COLLEGE_LEAGUE_FACTS[otherCollegeLeague(league)];
+  const found = new Map<Id<"players">, Doc<"players">>();
+  for (const id of athleteIds) {
+    for (const slot of [other.rosterSlot, LEAGUE_FACTS[other.proLeague].rosterSlot]) {
+      for (const playerId of await playerIdsBySourceId(ctx, slot, id)) {
+        const player = found.has(playerId) ? null : await ctx.db.get(playerId);
+        if (player && namesAgree(name, player) && (await playerBelongsToSport(ctx, player, sportId))) {
+          found.set(playerId, player);
+        }
+      }
+    }
+  }
+  return [...found.values()];
+}
+
+/**
+ * Of these new ids, the ones NB holds in the other gender's college or pro slot
+ * on a player of the same name, with what the rule reads of him as that gender's
+ * league does. An id held under another name is not listed: the two files share
+ * thousands of ids between strangers.
+ */
+export const sameIdPlayers = internalQuery({
+  args: {
+    league: collegeLeagueValidator,
+    people: v.array(v.object({ athleteId: v.string(), name: v.string() })),
+  },
+  returns: v.array(v.object({ athleteId: v.string(), players: v.array(namesakeFactsValidator) })),
+  handler: async (ctx, args) => {
+    const sportId = await basketballSportId(ctx);
+    const caches: StintFactCaches = { teams: new Map(), leagueLevels: new Map() };
+    const out = [];
+    for (const { athleteId, name } of args.people) {
+      const players: NamesakeFacts[] = [];
+      for (const player of await playersOfSameId(ctx, args.league, sportId, [athleteId], name)) {
+        const career = await readBasketballCareer(ctx, player, sportId, caches);
+        players.push(playerFacts(player, await sourceIdsOfPlayer(ctx, player._id), career, otherCollegeLeague(args.league)));
+      }
+      if (players.length > 0) out.push({ athleteId, players });
+    }
+    return out;
+  },
+});
+
 /**
  * The NB players each name could be, with what the same-player rule reads of
- * them (D6). A player of the other gender is left out first (D7): he holds an
- * athlete id in her college or pro slot, or has played in that pro league.
+ * them (D6). A player of the other gender is left out first (D7): he has played
+ * in that pro league, or holds an athlete id in her college or pro slot and none
+ * in his own. One holding ids of both is in both files (`bothFiles.ts`).
  */
 export const namesakeFacts = internalQuery({
   args: { league: collegeLeagueValidator, names: v.array(v.string()) },
@@ -159,7 +238,7 @@ export const namesakeFacts = internalQuery({
   handler: async (ctx, args) => {
     const sportId = await basketballSportId(ctx);
     const mine = COLLEGE_LEAGUE_FACTS[args.league];
-    const other = COLLEGE_LEAGUE_FACTS[args.league === "mcbb" ? "wcbb" : "mcbb"];
+    const other = COLLEGE_LEAGUE_FACTS[otherCollegeLeague(args.league)];
     const caches: StintFactCaches = { teams: new Map(), leagueLevels: new Map() };
     const out = [];
     for (const name of args.names) {
@@ -168,27 +247,10 @@ export const namesakeFacts = internalQuery({
       for (const player of read.players) {
         const ids = await sourceIdsOfPlayer(ctx, player._id);
         const career = await readBasketballCareer(ctx, player, sportId, caches);
-        if (
-          ids[other.rosterSlot] !== undefined ||
-          ids[LEAGUE_FACTS[other.proLeague].rosterSlot] !== undefined ||
-          career.pro[other.proLeague] !== undefined
-        ) {
-          continue;
-        }
-        const idsIn = (slot: typeof mine.rosterSlot) => [ids[slot] ?? []].flat();
-        const proIds = idsIn(LEAGUE_FACTS[mine.proLeague].rosterSlot);
-        const pro = career.pro[mine.proLeague];
-        namesakes.push({
-          playerId: player._id,
-          name: player.name,
-          nameNormalized: player.nameNormalized,
-          ...(player.aliases ? { aliases: player.aliases } : {}),
-          ...(player.birthDate !== undefined ? { birthDate: player.birthDate } : {}),
-          ...(player.birthYear !== undefined ? { birthYear: player.birthYear } : {}),
-          collegeIds: idsIn(mine.rosterSlot),
-          collegeStints: career.collegeStints,
-          ...(pro || proIds.length > 0 ? { pro: { athleteIds: proIds, ...pro } } : {}),
-        });
+        const holdsIdOf = (f: typeof mine) =>
+          ids[f.rosterSlot] !== undefined || ids[LEAGUE_FACTS[f.proLeague].rosterSlot] !== undefined;
+        if (career.pro[other.proLeague] !== undefined || (holdsIdOf(other) && !holdsIdOf(mine))) continue;
+        namesakes.push(playerFacts(player, ids, career, args.league));
       }
       out.push({ name, overflow: read.overflow, namesakes });
     }
@@ -214,6 +276,11 @@ const rosterRowValidator = v.object({
  * description. A row's `alsoIds` are then attached, in the same transaction, to
  * the player holding the row's own id. Where nobody does (the row became a
  * question, or a pro got the season only) they are not attached either.
+ *
+ * A row to be created is first looked up in the other gender's slots: a person
+ * new in both files tonight was decided before either was written, and the first
+ * of the two has made the player by now. The decision has already ruled out two
+ * people who can't be one.
  */
 export const applyRoster = internalMutation({
   args: {
@@ -237,6 +304,20 @@ export const applyRoster = internalMutation({
   handler: async (ctx, args) =>
     planOrApply(args.plan, async () => {
       const slot = COLLEGE_LEAGUE_FACTS[args.league].rosterSlot;
+      const sportId = await basketballSportId(ctx);
+      const rows = [];
+      for (const { athleteId, name, birthDate, decision, alsoIds = [] } of args.rows) {
+        const [same, ...more] =
+          decision?.kind === "create"
+            ? await playersOfSameId(ctx, args.league, sportId, [athleteId, ...alsoIds], name)
+            : [];
+        rows.push({
+          key: athleteId,
+          name,
+          birthDate,
+          decision: same && more.length === 0 ? { kind: "linked" as const, playerId: same._id } : decision,
+        });
+      }
       const out = await applyCollegeRows(ctx, collegeBasketballRosterSource(args.league), {
         plan: args.plan,
         season: args.season,
@@ -244,12 +325,7 @@ export const applyRoster = internalMutation({
         teamCode: args.teamCode,
         creates: args.creates,
         loadStartedAt: args.loadStartedAt,
-        rows: args.rows.map(({ athleteId, name, birthDate, decision }) => ({
-          key: athleteId,
-          name,
-          birthDate,
-          decision,
-        })),
+        rows,
         plannedKeys: keysInSlot(slot, args.plannedKeys),
         plannedAskedKeys: keysInSlot(slot, args.plannedAskedKeys),
         nightShared: args.nightShared,

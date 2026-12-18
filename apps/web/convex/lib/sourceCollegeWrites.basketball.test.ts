@@ -413,11 +413,14 @@ describe("a new id that comes with no decision", () => {
 
 describe("the description of each league", () => {
   test.each([
-    ["mcbb", "espnMcbbAthleteId", "espnNbaAthleteId", "hooprCollege", "womensBasketball"],
-    ["wcbb", "espnWcbbAthleteId", "espnWnbaAthleteId", "wehoopCollege", "mensBasketball"],
-  ] as const)("%s", (league, rosterSlot, proSlot, syncSource, candidateDrop) => {
+    ["mcbb", "espnMcbbAthleteId", "hooprCollege", "womensBasketball"],
+    ["wcbb", "espnWcbbAthleteId", "wehoopCollege", "mensBasketball"],
+  ] as const)("%s", (league, rosterSlot, syncSource, candidateDrop) => {
     const source = collegeBasketballRosterSource(league);
-    expect(source).toMatchObject({ rosterSlot, syncSource, span: 1, newPeople: { by: "decision", proSlot } });
+    expect(source).toMatchObject({
+      rosterSlot, syncSource, span: 1,
+      newPeople: { by: "decision", proSlots: ["espnNbaAthleteId", "espnWnbaAthleteId"] },
+    });
     expect(source.twinAnchorSlot).toBeUndefined();
     const team = "team" as Id<"teams">;
     expect(source.loaderRow({ key: "5001", name: NAME }, "9001", team, L)).toEqual({

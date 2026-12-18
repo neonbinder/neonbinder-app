@@ -34,11 +34,12 @@ import {
   COLLEGE_LEAGUE_PASSES,
   needsOlderBios,
   stagedNightText,
+  type NamesakeFacts,
   type NamesakeFactsRead,
   type StagedLeague,
   type StagedPassReport,
 } from "./lib/basketballSync/college";
-import type { CollegeBasketballLeague } from "./lib/basketballSync/collegeRosterSource";
+import { otherCollegeLeague, type CollegeBasketballLeague } from "./lib/basketballSync/collegeRosterSource";
 import { routeTeamRows } from "./lib/collegeSync/rows";
 import { COLLEGE_IDS_PER_QUERY, COLLEGE_NAMES_PER_QUERY } from "./collegeBasketballSyncWrites";
 import { chunk, mapLimit, MAX_IN_FLIGHT, messageOf } from "./mlbSync";
@@ -121,6 +122,25 @@ async function readOlderBios(
   return files.some((f) => f === undefined) ? undefined : files.flatMap((f) => f ?? []);
 }
 
+/** One league's newest label and roster file, read once and needed by both: the other league's says who is in both files. */
+async function readRosterFile(league: CollegeBasketballLeague) {
+  const label = await getLatestCollegeRosterLabel(league, { now: collegeBasketballFetchIo.now });
+  return label.ok ? { label, roster: await getCollegeRoster(league, label.data) } : { label };
+}
+type RosterFile = Awaited<ReturnType<typeof readRosterFile>>;
+
+/** One row per athlete id, the first; a name the loader would refuse is dropped and counted. */
+function usableRows(rows: ReadonlyArray<CollegeRosterRow>): { file: Map<string, CollegeRosterRow>; refused: number } {
+  const file = new Map<string, CollegeRosterRow>();
+  const refused = new Set<string>();
+  for (const r of rows) {
+    if (file.has(r.athleteId)) continue;
+    if (rosterNameIsUsable(r.fullName)) file.set(r.athleteId, r);
+    else refused.add(r.athleteId);
+  }
+  return { file, refused: refused.size };
+}
+
 /** One league's rosters: the linked schools' rows, each new id with its decision. */
 async function readRosters(
   ctx: ActionCtx,
@@ -129,17 +149,11 @@ async function readRosters(
   rows: ReadonlyArray<CollegeRosterRow>,
   linked: ReadonlyMap<string, Id<"teams">>,
   d1: ReadonlySet<string>,
+  otherFile: ReadonlyMap<string, CollegeRosterRow>,
 ): Promise<void> {
   const { label, rosterReport: report } = out;
-  // One row per athlete id, the first; names the loader would refuse are dropped and counted.
-  const file = new Map<string, CollegeRosterRow>();
-  const refused = new Set<string>();
-  for (const r of rows) {
-    if (file.has(r.athleteId)) continue;
-    if (rosterNameIsUsable(r.fullName)) file.set(r.athleteId, r);
-    else refused.add(r.athleteId);
-  }
-  bump(report.counts, "held", refused.size);
+  const { file, refused } = usableRows(rows);
+  bump(report.counts, "held", refused);
   const routed = routeTeamRows([...file.values()], (r) => r.teamId, (r) => d1.has(r.teamId), linked);
   bump(report.counts, "skippedNotD1", routed.skipped.reduce((n, s) => n + s.rows, 0));
 
@@ -149,6 +163,12 @@ async function readRosters(
     fresh.push(...(await ctx.runQuery(internal.collegeBasketballSyncWrites.newAthleteIds, { league, athleteIds: part })));
   }
   const nameOf = (id: string) => (file.get(id) as CollegeRosterRow).fullName;
+  const sameIdPlayers = new Map<string, NamesakeFacts[]>();
+  for (const part of chunk(fresh, COLLEGE_IDS_PER_QUERY)) {
+    const people = part.map((athleteId) => ({ athleteId, name: nameOf(athleteId) }));
+    const found = await ctx.runQuery(internal.collegeBasketballSyncWrites.sameIdPlayers, { league, people });
+    for (const f of found) sameIdPlayers.set(f.athleteId, f.players);
+  }
   const namesakes = new Map<string, NamesakeFactsRead>();
   for (const part of chunk([...new Set(fresh.map(nameOf))], COLLEGE_NAMES_PER_QUERY)) {
     const found = await ctx.runQuery(internal.collegeBasketballSyncWrites.namesakeFacts, { league, names: part });
@@ -175,8 +195,16 @@ async function readRosters(
     newIds: fresh.filter((id) => !left.has(id)),
     namesakes,
     olderBios: olderBios ?? [],
+    // Only a school NB has linked counts, as in this league's own rows.
+    otherFile: new Map([...otherFile].filter(([, r]) => linked.has(r.teamId))),
+    sameIdPlayers,
   });
   bump(report.counts, "straySeasons", decided.stray.length);
+  bump(report.counts, "leftOutOtherFile", decided.leftOut.length);
+  for (const { athleteId, by } of decided.leftOut) {
+    const other = COLLEGE_LEAGUE_PASSES[otherCollegeLeague(league)].label;
+    report.notes.push(`Left out, ${by}: ${nameOf(athleteId)}, ${athleteId}; the same id and name is in the ${other} file or slot.`);
+  }
 
   const isNew = new Set(fresh);
   out.teams = routed.teams
@@ -186,7 +214,8 @@ async function readRosters(
       creates: route === "full",
       rows: mine.flatMap((r) => {
         const decision = decided.rows.get(r.athleteId);
-        // A new id with no decision is left out: a stray season, files that failed, or another row's second id.
+        // A new id with no decision is left out: a stray season, files that failed, another row's second id, or
+        // a row that can't be the person NB or the other file has under its id.
         if (isNew.has(r.athleteId) && !decision) return [];
         return [{ athleteId: r.athleteId, name: r.fullName, ...decision }];
       }),
@@ -195,7 +224,12 @@ async function readRosters(
     .sort((a, b) => a.code.localeCompare(b.code));
 }
 
-async function readLeague(ctx: ActionCtx, league: CollegeBasketballLeague, startedAt: number): Promise<StagedLeague> {
+async function readLeague(
+  ctx: ActionCtx,
+  league: CollegeBasketballLeague,
+  files: Record<CollegeBasketballLeague, Promise<RosterFile>>,
+  startedAt: number,
+): Promise<StagedLeague> {
   const read: StagedLeague = {
     teams: [],
     coaches: [],
@@ -203,20 +237,20 @@ async function readLeague(ctx: ActionCtx, league: CollegeBasketballLeague, start
     rosterReport: emptyReport(),
     coachReport: emptyReport(),
   };
-  const label = settle(read.rosterReport, await getLatestCollegeRosterLabel(league, { now: collegeBasketballFetchIo.now }));
+  const mine = await files[league];
+  const label = settle(read.rosterReport, mine.label);
   if (label === undefined) {
     const error = `The ${COLLEGE_LEAGUE_PASSES[league].label} season read failed, so no coach was read.`;
     settle(read.coachReport, { ok: false, error });
     return read;
   }
   const out = Object.assign(read, { label });
-  const [rosterRead, d1Read, linkedRows] = await Promise.all([
-    getCollegeRoster(league, label),
+  const [d1Read, linkedRows] = await Promise.all([
     getCollegeD1Teams(league),
     ctx.runQuery(internal.collegeBasketballSyncWrites.linkedSchools, { season: label }),
   ]);
   const linked = new Map(linkedRows.map((s) => [s.code, s.teamId]));
-  const roster = settle(out.rosterReport, rosterRead);
+  const roster = mine.roster && settle(out.rosterReport, mine.roster);
   // D8: no list, so nothing says who is D1 and nobody is created.
   const d1 = settle(out.rosterReport, d1Read);
   if (d1) {
@@ -227,7 +261,9 @@ async function readLeague(ctx: ActionCtx, league: CollegeBasketballLeague, start
   if (roster) {
     bump(out.rosterReport.counts, "held", roster.skipped);
     try {
-      await readRosters(ctx, league, out, roster.rows, linked, d1Ids);
+      const theirs = (await files[otherCollegeLeague(league)]).roster;
+      const otherFile = usableRows(theirs?.ok ? theirs.data.rows : []).file;
+      await readRosters(ctx, league, out, roster.rows, linked, d1Ids, otherFile);
     } catch (e) {
       out.rosterReport.failures.push(messageOf(e));
     }
@@ -246,7 +282,11 @@ export const fetchNight = internalAction({
   ),
   handler: async (ctx, args): Promise<{ ok: true; storageId: Id<"_storage"> } | { ok: false; error: string }> => {
     const startedAt = Date.now();
-    const [mcbb, wcbb] = await Promise.all([readLeague(ctx, "mcbb", startedAt), readLeague(ctx, "wcbb", startedAt)]);
+    const files = { mcbb: readRosterFile("mcbb"), wcbb: readRosterFile("wcbb") };
+    const [mcbb, wcbb] = await Promise.all([
+      readLeague(ctx, "mcbb", files, startedAt),
+      readLeague(ctx, "wcbb", files, startedAt),
+    ]);
     const text = stagedNightText({ mcbb, wcbb });
     let storageId: Id<"_storage">;
     try {

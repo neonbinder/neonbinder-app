@@ -6,10 +6,12 @@
  * ## What a write does, per person
  *
  *  1. Find him: the NB player holding any of his college ids; else the pro the
- *     rule proved him to be; else he is nobody NB holds and is created, with an
- *     explicit `{ create: true }` so the loader never asks.
+ *     rule proved him to be; else the player of his name holding one of his ids
+ *     from the other gender's file, whom a college rule-out may still tell apart
+ *     (then he is left out and listed); else he is nobody NB holds and is
+ *     created, with an explicit `{ create: true }` so the loader never asks.
  *  2. Give him his seasons (`careerWithSeasons`) and his college ids. A player
- *     who holds an id of the league's pro slot gets the seasons and no college id.
+ *     who holds an NBA or WNBA id gets the seasons and no college id.
  *
  * Nothing is deleted, renamed or overwritten, no birth date is written on a
  * player NB holds, and no suggestion is ever raised. A person one of whose teams
@@ -30,10 +32,17 @@ import { assertBulkLoadArmed, loadRosterPlayers, type StintFactCaches } from "./
 import { basketballPassRow, BASKETBALL_ROWS_PER_CALL } from "./basketballSyncWrites";
 import { collegeLeagueValidator } from "./collegeBasketballSyncWrites";
 import { careerWithSeasons } from "./lib/basketballSync/collegeHistory";
-import { COLLEGE_LEAGUE_FACTS, type CollegeBasketballLeague } from "./lib/basketballSync/collegeRosterSource";
+import {
+  COLLEGE_LEAGUE_FACTS,
+  otherCollegeLeague,
+  PRO_ATHLETE_SLOTS,
+  type CollegeBasketballLeague,
+} from "./lib/basketballSync/collegeRosterSource";
 import { historyLastRun, type HistoryOutcome } from "./lib/basketballSync/historyRun";
-import { LEAGUE_FACTS } from "./lib/basketballSync/leagues";
+import { BASKETBALL_LEAGUES, LEAGUE_FACTS } from "./lib/basketballSync/leagues";
 import { readBasketballCareer } from "./lib/basketballSync/nbCareer";
+import { seasonsOf } from "./lib/basketballSync/proCollegeMatch";
+import { collegeRuleOut } from "./lib/basketballSync/samePersonEvidence";
 import { basketballSportId, BASKETBALL_SYNC_SPORT } from "./lib/basketballSync/sportRow";
 import {
   COLLEGE_BASKETBALL_LEASE_PASS,
@@ -66,13 +75,12 @@ export const HISTORY_PASS_OF = {
 // ---------------------------------------------------------------------------
 
 /**
- * One page of the NB players who have played in, or hold an id of, the league's
- * pro league, with every college stint NB has on them. `leg: "member"` reads
+ * One page of the NB players who have played in, or hold an id of, the NBA or the
+ * WNBA, with every college stint NB has on them. `leg: "member"` reads
  * the players whose home sport is another one.
  */
 export const prosPage = internalQuery({
   args: {
-    league: collegeLeagueValidator,
     leg: v.union(v.literal("home"), v.literal("member")),
     cursor: v.union(v.string(), v.null()),
   },
@@ -80,6 +88,7 @@ export const prosPage = internalQuery({
     pros: v.array(
       v.object({
         playerId: v.id("players"),
+        league: v.union(v.literal("nba"), v.literal("wnba")),
         name: v.string(),
         nameNormalized: v.string(),
         aliases: v.optional(v.array(v.string())),
@@ -97,7 +106,6 @@ export const prosPage = internalQuery({
   }),
   handler: async (ctx, args) => {
     const sportId = await basketballSportId(ctx);
-    const { proLeague } = COLLEGE_LEAGUE_FACTS[args.league];
     let players: Doc<"players">[];
     let page: { isDone: boolean; continueCursor: string };
     if (args.leg === "home") {
@@ -121,20 +129,24 @@ export const prosPage = internalQuery({
     const pros = [];
     for (const player of players) {
       const career = await readBasketballCareer(ctx, player, sportId, caches);
-      const athleteIds = [(await sourceIdsOfPlayer(ctx, player._id))[LEAGUE_FACTS[proLeague].rosterSlot] ?? []].flat();
-      const pro = career.pro[proLeague];
-      if (!pro && athleteIds.length === 0) continue;
-      pros.push({
-        playerId: player._id,
-        name: player.name,
-        nameNormalized: player.nameNormalized,
-        ...(player.aliases ? { aliases: player.aliases } : {}),
-        ...(player.birthDate !== undefined ? { birthDate: player.birthDate } : {}),
-        ...(player.birthYear !== undefined ? { birthYear: player.birthYear } : {}),
-        athleteIds,
-        ...pro,
-        collegeStints: career.collegeStints,
-      });
+      const ids = await sourceIdsOfPlayer(ctx, player._id);
+      for (const league of BASKETBALL_LEAGUES) {
+        const athleteIds = [ids[LEAGUE_FACTS[league].rosterSlot] ?? []].flat();
+        const pro = career.pro[league];
+        if (!pro && athleteIds.length === 0) continue;
+        pros.push({
+          playerId: player._id,
+          league,
+          name: player.name,
+          nameNormalized: player.nameNormalized,
+          ...(player.aliases ? { aliases: player.aliases } : {}),
+          ...(player.birthDate !== undefined ? { birthDate: player.birthDate } : {}),
+          ...(player.birthYear !== undefined ? { birthYear: player.birthYear } : {}),
+          athleteIds,
+          ...pro,
+          collegeStints: career.collegeStints,
+        });
+      }
     }
     return { pros, isDone: page.isDone, continueCursor: page.continueCursor };
   },
@@ -342,9 +354,8 @@ export const applyPeople = internalMutation({
     const done = before.peopleDone ?? 0;
     if (done !== args.offset) return done;
 
-    const facts = COLLEGE_LEAGUE_FACTS[args.league];
-    const slot = facts.rosterSlot;
-    const proSlot = LEAGUE_FACTS[facts.proLeague].rosterSlot;
+    const slot = COLLEGE_LEAGUE_FACTS[args.league].rosterSlot;
+    const otherSlot = COLLEGE_LEAGUE_FACTS[otherCollegeLeague(args.league)].rosterSlot;
     const sportId = await basketballSportId(ctx);
     const counts: Counter = {};
     const lines: string[] = [];
@@ -354,12 +365,12 @@ export const applyPeople = internalMutation({
       lines.push(`Not written: ${person.name}, college ${person.athleteIds.join("+")}: ${why}`);
     };
 
-    const teamStands = new Map<Id<"teams">, boolean>();
+    const teams = new Map<Id<"teams">, Doc<"teams"> | null>();
     for (const person of args.people) {
       let gone: Id<"teams"> | undefined;
       for (const { teamId } of person.seasons) {
-        if (!teamStands.has(teamId)) teamStands.set(teamId, (await ctx.db.get(teamId)) !== null);
-        if (!teamStands.get(teamId)) gone ??= teamId;
+        if (!teams.has(teamId)) teams.set(teamId, await ctx.db.get(teamId));
+        if (!teams.get(teamId)) gone ??= teamId;
       }
       if (gone) {
         holdBack(person, `NB team ${gone} is gone`);
@@ -374,7 +385,43 @@ export const applyPeople = internalMutation({
         continue;
       }
       const [holder] = holders;
-      const playerId = holder ?? person.playerId;
+      let playerId = holder ?? person.playerId;
+      if (playerId === undefined) {
+        // The same id and name in the other gender's file: one person, unless a college rule-out says not.
+        const same = new Map<Id<"players">, Doc<"players">>();
+        for (const id of person.athleteIds) {
+          for (const other of await playerIdsBySourceId(ctx, otherSlot, id)) {
+            const player = await ctx.db.get(other);
+            if (player && namesAgree(person.name, player)) same.set(other, player);
+          }
+        }
+        if (same.size > 1) {
+          holdBack(person, `his ids are on ${same.size} NB players (${[...same.keys()].join(", ")})`);
+          continue;
+        }
+        const [found] = same.values();
+        if (found) {
+          const career = await readBasketballCareer(ctx, found, sportId);
+          const by = collegeRuleOut(
+            {
+              ...(person.birthDate ? { birthDate: person.birthDate } : {}),
+              seasons: person.seasons.map(({ label, teamId }) => ({
+                label,
+                school: teams.get(teamId)?.externalIds?.espnCollegeBasketballTeamId ?? `unlinked:${teamId}`,
+              })),
+            },
+            {
+              ...(found.birthDate ? { birthDate: found.birthDate } : {}),
+              seasons: career.collegeStints.flatMap(seasonsOf),
+            },
+          );
+          if (by) {
+            holdBack(person, `his id is on NB player ${found._id} from the other gender's file, and ${by}`);
+            continue;
+          }
+          playerId = found._id;
+        }
+      }
       if (playerId === undefined) {
         toCreate.push(person);
         continue;
@@ -404,7 +451,7 @@ export const applyPeople = internalMutation({
         }
       }
       const mine = [(await sourceIdsOfPlayer(ctx, player._id))[slot] ?? []].flat();
-      const missing = (await holdsProId(ctx, player._id, proSlot))
+      const missing = (await holdsProId(ctx, player._id, PRO_ATHLETE_SLOTS))
         ? []
         : person.athleteIds.filter((id) => !mine.includes(id));
       bump(counts, "collegeIdsLinked", missing.length);

@@ -10,6 +10,10 @@
  * whole careers. So it asks no question: what can't be proven becomes a separate
  * player, and the run's record lists it.
  *
+ * Each run reads both genders' files, though it writes only its own: a player
+ * who is in both under one ESPN id and name is one person, and a row that can't
+ * be hers is left out and listed (`lib/basketballSync/bothFiles.ts`).
+ *
  * The files are an input and a link, never NB's truth: the run adds seasons to
  * players NB holds, creates the ones it lacks and attaches ESPN ids as links. It
  * deletes nothing, renames nobody and creates no team. Only schools linked in NB
@@ -29,7 +33,7 @@ import { basketballSyncIo } from "./basketballSync";
 import { assertBulkLoadArmed } from "./bulkLoad";
 import { HISTORY_PASS_OF } from "./collegeBasketballHistoryWrites";
 import { collegeLeagueValidator } from "./collegeBasketballSyncWrites";
-import type { CollegeBasketballLeague } from "./lib/basketballSync/collegeRosterSource";
+import { otherCollegeLeague, type CollegeBasketballLeague } from "./lib/basketballSync/collegeRosterSource";
 import {
   basketballLastRunValidator,
   COLLEGE_BASKETBALL_LEASE_PASS,
@@ -101,6 +105,11 @@ export const start = internalAction({
       throw new ConvexError(`toSeason must be at most ${latest.data}, the newest roster file.`);
     }
 
+    // The other gender's files are read too, to find the people who are in both.
+    const other = otherCollegeLeague(league);
+    const otherLatest = await getLatestCollegeRosterLabel(other, { now: basketballSyncIo.now });
+    if (!otherLatest.ok) return { started: false, reason: otherLatest.error };
+
     const now = Date.now();
     const runId = `cbh-${now.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const lease = await ctx.runMutation(internal.collegeBasketballSyncWrites.takeLease, { runId, now });
@@ -109,7 +118,9 @@ export const start = internalAction({
     const { resumed } = await ctx.runMutation(internal.collegeBasketballHistoryWrites.openRun, run);
     // Any other run's blob is an orphan now that this one holds the lease.
     if (!resumed) await ctx.runMutation(internal.collegeBasketballStagedBlob.clearStagedBlob, {});
-    await ctx.scheduler.runAfter(0, internal.collegeBasketballHistoryRun.step, { run });
+    await ctx.scheduler.runAfter(0, internal.collegeBasketballHistoryRun.step, {
+      run: { ...run, otherSeasons: { from: COLLEGE_HISTORY_FIRST_SEASON[other], to: otherLatest.data } },
+    });
     return { started: true, runId, resumed };
   },
 });

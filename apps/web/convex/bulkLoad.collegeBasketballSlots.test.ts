@@ -338,6 +338,15 @@ describe.each(BOTH)("candidateDrop on a %s's row: the other gender is never its 
     expect(out.results[0]).toMatchObject({ playerId: holder, status: "adopted" });
   });
 
+  test("a holder of an id of each gender, one player in both files, stays a candidate", async () => {
+    const { t, sportId, school } = await world();
+    const holder = await seedPlayer(t, sportId, {
+      stints: [{ teamId: school }], slots: { [g.own]: "9500009", [g.other]: "9500009" },
+    });
+    const out = await players(t, [rowOf(gender)]);
+    expect(out.results[0]).toMatchObject({ playerId: holder, status: "adopted" });
+  });
+
   test("a playing stint in the other pro league does not fit; one in its own does", async () => {
     const no = await world();
     const other = await seedPlayer(no.t, no.sportId, { stints: [{ teamId: no.school }, { teamId: no[g.otherTeam] }] });

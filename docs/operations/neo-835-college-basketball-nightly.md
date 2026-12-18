@@ -38,6 +38,16 @@ id) reach NB; the rest of a file is dropped at the adapter.
   (`mcbbRosters`, `wcbbRosters`, `mcbbCoaches`, `wcbbCoaches`) and its own roster
   file. One gender failing fails its own passes only; the other is applied. A
   school has one ESPN team id for both genders.
+- **One person in both files.** ESPN sometimes files a women's game under the men's
+  season, or the reverse, which puts a player in the other gender's file under her own
+  athlete id. A new id that NB already holds in the other gender's college or pro slot,
+  on a player of the same name, is that player: she gets the id in this file's slot too,
+  and the season if NB lacks it. An NBA or WNBA player gets the college season and no
+  college id. If the birth dates differ, the two schools differ in one season, or the
+  seasons span more than seven, the row is left out and listed, and nobody is created
+  from it. An id under another name is another person: the two files share thousands. A
+  person new in both files the same night is one player, unless the two rows are ruled
+  out, and then neither is written.
 - **Which schools.** A school is found by its ESPN team id in
   `teams.externalIds.espnCollegeBasketballTeamId` and the season. An id with no
   NB row active that season, or with several, names no single NB team and is
@@ -99,7 +109,8 @@ school) and writes nothing but its summary.
 `lastRun.counts`, and `lastRun.detail.counts` with every counter
 (`playersCreated`, `stintsAdded`, `stintsExtended`, `birthDatesFilled`,
 `teamsWaiting`, `held`, `suggestionsRaised`, `suggestionsCleared`,
-`failedFetches`, and the college ones `skippedNotD1`, `straySeasons`, `noCoach`
+`failedFetches`, and the college ones `skippedNotD1`, `straySeasons`,
+`leftOutOtherFile` (ids left out because of the other gender's file), `noCoach`
 and `severalCoaches`). A real run also carries `detail.planCounts`, what its plan
 counted, and `detail.failures`, the lines below. `lastSuccessStartedAt` moves
 only on an `ok` real run of that pass. The `mcbbRosters` row is the lease row: it
@@ -122,6 +133,7 @@ A pass keeps at most 25 lines; `teamsWaiting` counts every waiting school.
 |---|---|
 | `Safety stop: the night would write ... Nothing was written; rerun with the override to go through.` | The plan went over a limit (section 3). Every pass is `failed`, nothing written. |
 | `Waiting: <school>` | A D1 school on ESPN's list that no NB team is linked to (section 5). Listed after the failures, so a long list never hides one. |
+| `Left out, <rule>: <name>, <id>; the same id and name is in the women's college file or slot.` | Not an error: the row can't be the person who has that id in the other gender's file or in NB (section 0). It repeats while the file has the row. |
 | `Off season: the men's college <label> regular season runs <start> to <end>, so no coach was read.` | Not an error: the coach pass succeeded and read nothing (section 4). |
 | `The men's college <label> D1 list failed, so no coach was read.` | The D1 list read failed (section 6); the coach pass fails. |
 | `<n> entries of the D1 list could not be read.` | ESPN's list had entries with no usable id or name; they were dropped. |
@@ -325,6 +337,18 @@ time. A player NB holds, by his college id or proven to be an NBA or WNBA player
 has, gets the seasons he lacks; anyone else is created with his whole career. A player
 with an ESPN id of his pro league gets the seasons and no college id.
 
+**A person in both genders' files is one player.** Each run reads both genders' files
+and writes only its own, so the result is the same whichever runs first. An id in both
+files under one name, or held by an NBA or WNBA player of the same name, is one person:
+the second run finds the player the first one made, adds its own id and any season NB
+lacks (a pro gets the college seasons only, and no college id). When the birth dates
+differ, the schools differ in one season, or the seasons span more than seven, the two
+can't be one career: the side with fewer seasons (then fewer games) is left out and
+listed, and makes nobody. Equal on both, neither side is written. An id in both files
+under two names is two people. In an offline replay of the files of 2026-12-18, 206
+people were in both: 150 became one player with both ids, 48 had their stray row left
+out, and 8 were pros.
+
 It asks no question, deletes and renames nothing, creates no team and reads no coach
 (head coaches come from the nightly only). A school counts only while it was in
 Division I and linked in NB.
@@ -368,7 +392,9 @@ nothing else. Compare the two before going on:
 - `lastRun.detail.counts`: `people`, `idsFolded` (extra ids joined to one person),
   `playersCreated`, `playersLinked`, `playersUnchanged`, `stintsAdded`,
   `stintsExtended`, `collegeIdsLinked`, `prosProven`, `unprovenPros`,
-  `spareCollegeIds` (second ids of a pro, below), `held`,
+  `spareCollegeIds` (second ids of a pro, below), `inBothFiles` (people of this file who
+  are also in the other gender's, or are a pro of its league), `prosOfOtherGender`,
+  `leftOutOtherFile`, `held`,
   `schoolsNotLinked`, `seasonsAfterLeavingD1`.
 - `history.waiting`: schools with no NB link, the most games first (`waitingTotal`
   counts them all). The top of the list is where a Division I school that should have
@@ -381,11 +407,12 @@ nothing else. Compare the two before going on:
 | `Unproven pro (no proof): ...` / `(contested)` | A separate player was made beside a same-name pro who could not be proven, or ruled out, as the same person. |
 | `Second college id of a pro (<proof>): ...` | The files give the pro two college ids. This one's seasons went to him as well and no second player was made. It had its own proof (a birth year alone is not one), and nothing on it disagreed with NB's pro or with his first id: birth date, birthplace, height, jersey, or a school neither has (allowed when the birth dates are equal). `spareCollegeIds` counts these lines. One that did disagree is an `Unproven pro (contested)` line. |
 | `Shared id, other name: ...` | A pro's ESPN id is on a college player of another name. Not linked. |
+| `Left out, <rule>: ...; the same id and name is in the women's file` (or is an NB pro) | A row of this file that can't be that person. Nothing was written for it and nobody was created. |
 | `Stray college season, not written: ...` | The season starts in or after the pro's first pro year. |
 | `NB stint at another school: ...` | NB has the pro at a school the files do not. NB's stint stays. |
 | `Already on another player: ...` | He is proven to be one NB player and his college id is on another; the one with the id got the seasons. |
 | `Left Division I after <label>: ...` | The school's later seasons were skipped. |
-| `Not written: <name>, college <ids>: ...` | Nothing was written for him: his ids are on several NB players, the NB player is gone, renamed or not in basketball, the loader refused him, or `NB team <id> is gone`. |
+| `Not written: <name>, college <ids>: ...` | Nothing was written for him: his ids are on several NB players, his id is on a player from the other gender's file and the rules tell the two apart, the NB player is gone, renamed or not in basketball, the loader refused him, or `NB team <id> is gone`. |
 
 For `NB team <id> is gone` (a team deleted after its season was read), start the history
 again once it has finished: it reads the schools afresh.

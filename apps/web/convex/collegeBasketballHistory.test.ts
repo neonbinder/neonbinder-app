@@ -61,7 +61,9 @@ const CORE_HEADER = headerOf("mcbb_player_core_2005.csv");
 type GameRow = { team: string; id: string; name: string; jersey?: string };
 type CoreRow = { id: string; dob?: string; city?: string };
 /** A season's rows, or the HTTP status its file is refused with. */
-type World = { games: Record<number, GameRow[] | number>; core?: Record<number, CoreRow[]> };
+type Files = { games: Record<number, GameRow[] | number>; core?: Record<number, CoreRow[]> };
+/** `games` and `core` are the men's, or `league`'s; `other` is the other gender's, a filler person where it says nothing. */
+type World = Files & { league?: "mcbb" | "wcbb"; other?: Files };
 
 const csv = (header: string[], rows: Array<Record<string, string>>) =>
   [header.join(","), ...rows.map((r) => header.map((c) => r[c] ?? "").join(","))].join("\n") + "\n";
@@ -76,9 +78,11 @@ function install(w: World) {
       const file = url.pathname.split("/").pop() as string;
       const label = Number(/_(\d{4})\.csv$/.exec(file)?.[1]);
       if (method === "HEAD") return new Response(null, { status: label === 2027 ? 200 : 404 });
-      calls.push(file);
+      const isOther = url.pathname.includes("/espn_womens_") !== (w.league === "wcbb");
+      const files = isOther ? (w.other ?? { games: {} }) : w;
+      calls.push(isOther ? `other ${file}` : file);
       if (file.startsWith("game_rosters_")) {
-        const rows = w.games[label] ?? 404;
+        const rows = files.games[label] ?? (isOther ? [{ team: "9000299", id: "9388889", name: "Other Filler" }] : 404);
         if (typeof rows === "number") return new Response("nope", { status: rows });
         return new Response(
           csv(
@@ -93,7 +97,7 @@ function install(w: World) {
           ),
         );
       }
-      const core = [{ id: "9388888" }, ...(w.core?.[label] ?? [])] as CoreRow[];
+      const core = [{ id: "9388888" }, ...(files.core?.[label] ?? [])] as CoreRow[];
       return new Response(
         csv(
           CORE_HEADER,
@@ -336,11 +340,14 @@ describe("a whole load", () => {
 
   test("the women's load has its own slot and pros: a woman is never an NBA player of her name", async () => {
     const { t, sportId, marsh, foxes, wrens } = await seedWorld();
-    const man = await seedPlayer(t, sportId, NAME, { slots: [["espnNbaAthleteId", "9300001"]], teamYears: [at(foxes, 2004, 2006)] });
+    const man = await seedPlayer(t, sportId, NAME, { slots: [["espnNbaAthleteId", "9300009"]], teamYears: [at(foxes, 2004, 2006)] });
     const woman = await seedPlayer(t, sportId, "Juniper Kestrelby", {
       slots: [["espnWnbaAthleteId", "9300002"]], teamYears: [at(wrens, 2004, 2006)],
     });
-    install({ games: { 2004: [{ team: MARSH, id: "9300001", name: NAME }, { team: MARSH, id: "9300002", name: "Juniper Kestrelby" }] } });
+    install({
+      league: "wcbb",
+      games: { 2004: [{ team: MARSH, id: "9300001", name: NAME }, { team: MARSH, id: "9300002", name: "Juniper Kestrelby" }] },
+    });
     await run(t, { league: "wcbb", toSeason: 2004 });
     const other = (await named(t, NAME)).filter((p) => p._id !== man);
     expect(other.map((p) => p.teamYears)).toEqual([[at(marsh, 2003, 2004)]]);
@@ -501,6 +508,136 @@ describe("players NB holds", () => {
     const r = await record(t);
     expect(r.counts).toMatchObject({ held: 1 });
     expect(r.lines).toEqual([`Not written: ${NAME}, college 9300001+9300011: his ids are on 2 NB players (${a}, ${b})`]);
+  });
+});
+
+describe("one person in both genders' files", () => {
+  const WOMAN = "Juniper Kestrelby";
+  type Load = { men: Files; women: Files };
+  /** Both loads, in the order given, over one world; the second sees what the first wrote. */
+  async function both(t: T, order: Array<"mcbb" | "wcbb">, { men, women }: Load, toSeason = 2005) {
+    for (const league of order) {
+      install(league === "mcbb" ? { ...men, league, other: women } : { ...women, league, other: men });
+      await run(t, { league, toSeason });
+    }
+  }
+  const ORDERS: Array<["mcbb" | "wcbb", "mcbb" | "wcbb"]> = [["mcbb", "wcbb"], ["wcbb", "mcbb"]];
+  const players = async (t: T) =>
+    Promise.all((await snapshot(t)).players.map(async (p) => ({
+      name: p.name, birthDate: p.birthDate, teamYears: p.teamYears ?? [], ids: await idsOf(t, p._id),
+    })));
+  const games = (...rows: Array<[label: number, team: string, name?: string, id?: string]>): Files["games"] => {
+    const out: Record<number, GameRow[]> = { 2004: [], 2005: [] };
+    for (const [label, team, name = WOMAN, id = "9300001"] of rows) (out[label] ??= []).push({ team, id, name });
+    return out;
+  };
+
+  describe.each(ORDERS)("%s loaded first, then %s", (...order) => {
+    test("a woman with a stray men's row is one player with both ids", async () => {
+      const { t, marsh } = await seedWorld();
+      await both(t, order, {
+        men: { games: games([2004, MARSH]) },
+        women: { games: games([2004, MARSH], [2005, MARSH]), core: { 2005: [{ id: "9300001", dob: "1985-06-02" }] } },
+      });
+      expect(await players(t)).toEqual([{
+        name: WOMAN, birthDate: "1985-06-02", teamYears: [at(marsh, 2003, 2005)],
+        ids: ["espnMcbbAthleteId:9300001", "espnWcbbAthleteId:9300001"],
+      }]);
+      const after = await snapshot(t);
+      const [second] = order.slice(1);
+      expect((await record(t, second)).counts).toMatchObject({ inBothFiles: 1, playersLinked: 1, leftOutOtherFile: 0 });
+      // Both again: nothing to write, whichever goes first.
+      await both(t, order, { men: { games: games([2004, MARSH]) }, women: { games: games([2004, MARSH], [2005, MARSH]) } });
+      expect(await snapshot(t)).toEqual(after);
+    });
+
+    test("a season only the stray row has is added", async () => {
+      const { t, marsh, quarry } = await seedWorld();
+      await both(t, order, { men: { games: games([2005, QUARRY]) }, women: { games: games([2004, MARSH]) } });
+      expect((await players(t)).map((p) => p.teamYears)).toEqual([[at(marsh, 2003, 2004), at(quarry, 2004, 2005)]]);
+    });
+
+    test("a pro whose stray row is in the other gender's file gets the college season, no college id and no double", async () => {
+      const { t, sportId, marsh, foxes } = await seedWorld();
+      const pro = await seedPlayer(t, sportId, NAME, {
+        slots: [["espnNbaAthleteId", "9300001"]], teamYears: [at(foxes, 2005, 2009)],
+      });
+      await both(t, order, {
+        men: { games: games() },
+        // The second season starts in his first pro year: not his.
+        women: { games: games([2005, MARSH, NAME], [2006, MARSH, NAME]) },
+      }, 2006);
+      expect((await t.run((ctx) => ctx.db.query("players").collect())).map((p) => [p._id, p.teamYears])).toEqual([
+        [pro, [at(marsh, 2004, 2005), at(foxes, 2005, 2009)]],
+      ]);
+      expect(await idsOf(t, pro)).toEqual(["espnNbaAthleteId:9300001"]);
+      expect((await record(t, "wcbb")).counts).toMatchObject({ prosOfOtherGender: 1, straySeasons: 1, inBothFiles: 1 });
+    });
+
+    test("one id under two names is two people", async () => {
+      const { t, marsh } = await seedWorld();
+      await both(t, order, { men: { games: games([2004, MARSH, NAME]) }, women: { games: games([2004, MARSH]) } });
+      const found = await players(t);
+      expect(found.map((p) => [p.name, p.teamYears, p.ids]).sort()).toEqual([
+        [NAME, [at(marsh, 2003, 2004)], ["espnMcbbAthleteId:9300001"]],
+        [WOMAN, [at(marsh, 2003, 2004)], ["espnWcbbAthleteId:9300001"]],
+      ]);
+    });
+
+    test("one name under two ids is two people", async () => {
+      const { t } = await seedWorld();
+      await both(t, order, {
+        men: { games: games([2004, MARSH, WOMAN, "9300002"]) }, women: { games: games([2004, MARSH]) },
+      });
+      expect((await players(t)).map((p) => p.ids).sort()).toEqual([
+        ["espnMcbbAthleteId:9300002"], ["espnWcbbAthleteId:9300001"],
+      ]);
+    });
+
+    test("a row at another school in one season is left out and listed, and her career is the one written", async () => {
+      const { t, marsh } = await seedWorld();
+      await both(t, order, { men: { games: games([2004, QUARRY]) }, women: { games: games([2004, MARSH], [2005, MARSH]) } });
+      expect(await players(t)).toEqual([
+        { name: WOMAN, birthDate: undefined, teamYears: [at(marsh, 2003, 2005)], ids: ["espnWcbbAthleteId:9300001"] },
+      ]);
+      const r = await record(t, "mcbb");
+      expect(r.counts).toMatchObject({ leftOutOtherFile: 1, people: 0 });
+      expect(r.lines).toEqual([
+        `Left out, two schools in one season: ${WOMAN}, college 9300001, 2004 at ${QUARRY}; the same id and name is in the women's file`,
+      ]);
+      expect((await record(t, "wcbb")).lines).toEqual([]);
+    });
+
+    test("a stray row that can't be the pro who holds its id is left out, and makes nobody", async () => {
+      const { t, sportId, quarry, wrens } = await seedWorld();
+      const pro = await seedPlayer(t, sportId, WOMAN, {
+        slots: [["espnWnbaAthleteId", "9300001"]], teamYears: [at(quarry, 2003, 2005), at(wrens, 2005, 2009)],
+      });
+      const before = await snapshot(t);
+      await both(t, order, { men: { games: games([2004, MARSH]) }, women: { games: games() } });
+      expect(await snapshot(t)).toEqual(before);
+      expect((await record(t)).lines).toEqual([
+        `Left out, two schools in one season: ${WOMAN}, college 9300001, 2004 at ${MARSH}; the same id and name is ${WOMAN} (${pro})`,
+      ]);
+    });
+  });
+
+  test("a player NB holds by the other gender's id, and that gender's file no longer has, is found or told apart by NB's own facts", async () => {
+    const { t, sportId, marsh } = await seedWorld();
+    const held = await seedPlayer(t, sportId, WOMAN, {
+      slots: [["espnWcbbAthleteId", "9300001"]], teamYears: [at(marsh, 2003, 2004)],
+    });
+    const apart = await seedPlayer(t, sportId, NAME, {
+      slots: [["espnWcbbAthleteId", "9300002"]], teamYears: [at(marsh, 2004, 2005)],
+    });
+    install({ games: games([2005, MARSH], [2005, QUARRY, NAME, "9300002"]) });
+    await run(t);
+    expect((await t.run((ctx) => ctx.db.get(held)))?.teamYears).toEqual([at(marsh, 2003, 2005)]);
+    expect((await t.run((ctx) => ctx.db.get(apart)))?.teamYears).toEqual([at(marsh, 2004, 2005)]);
+    expect((await snapshot(t)).players).toHaveLength(2);
+    expect((await record(t)).lines).toEqual([
+      `Not written: ${NAME}, college 9300002: his id is on NB player ${apart} from the other gender's file, and two schools in one season`,
+    ]);
   });
 });
 

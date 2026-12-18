@@ -98,12 +98,12 @@ export type CollegeRosterSource<TeamCode> = {
    *    agreeing, else the loader's name rule.
    *  - `decision`: the row's `decision`. A row without one still goes through the
    *    loader's name rule, but a name alone never links: a match it finds is a
-   *    question. A linked player who holds an id in `proSlot` gets the season
+   *    question. A linked player who holds an id in one of `proSlots` gets the season
    *    only, never a `rosterSlot` id.
    */
   newPeople:
     | { by: "bridge"; bridgeSlot: PlayerSourceSlot }
-    | { by: "decision"; proSlot: PlayerSourceSlot };
+    | { by: "decision"; proSlots: ReadonlyArray<PlayerSourceSlot> };
   /**
    * NEO-806: the pro slot that marks a player NB found by `rosterSlot` as the
    * anchor of a doubled person (football: `gsisId`). Absent: the source has no
@@ -134,13 +134,14 @@ export type ApplyCollegeRowsArgs<TeamCode> = {
   nightShared?: ReadonlyArray<Id<"players">>;
 };
 
-/** He holds an id in the pro slot, so no college id is written on him. */
+/** He holds an id in a pro slot, so no college id is written on him. */
 export async function holdsProId(
   ctx: QueryCtx | MutationCtx,
   playerId: Id<"players">,
-  proSlot: PlayerSourceSlot,
+  proSlots: ReadonlyArray<PlayerSourceSlot>,
 ): Promise<boolean> {
-  return (await sourceIdsOfPlayer(ctx, playerId))[proSlot] !== undefined;
+  const ids = await sourceIdsOfPlayer(ctx, playerId);
+  return proSlots.some((slot) => ids[slot] !== undefined);
 }
 
 /** One person after step 1: what he does to a career NB already holds (`footballSyncWrites.CorePlan`). */
@@ -330,7 +331,7 @@ export async function applyCollegeRows<TeamCode>(
         // The season only: nothing the row says of his birth is written on him.
         delete wire.birthYear;
         delete wire.birthDate;
-        if (await holdsProId(ctx, player._id, source.newPeople.proSlot)) delete wire.sourceId;
+        if (await holdsProId(ctx, player._id, source.newPeople.proSlots)) delete wire.sourceId;
       }
     } else if (holderIds.length === 0 && source.newPeople.by === "bridge") {
       // D8 step 2, the id bridge (the pro slot's id is a link; this is its one read).

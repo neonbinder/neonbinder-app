@@ -34,6 +34,29 @@ const differ = (a: string | undefined, b: string | undefined): boolean => !!a &&
 const heightsDiffer = (a: CollegeRecord, b: CollegeRecord): boolean =>
   !!a.heightInches && !!b.heightInches && Math.abs(a.heightInches - b.heightInches) > HEIGHT_TOLERANCE_INCHES;
 
+/** What the college rule-outs read of one person. `seasons` may be empty. */
+export type CollegeFacts = { birthDate?: string; seasons: ReadonlyArray<{ label: number; school: string }> };
+
+/**
+ * The college rule-out that tells two sets of facts apart, whichever file each
+ * came from. Men and women apart is not here: two records of one ESPN id and one
+ * name are one person in both files (`bothFiles.ts`), and only these tell them apart.
+ */
+export function collegeRuleOut(a: CollegeFacts, b: CollegeFacts): Exclude<CollegeRuleOut, "other gender"> | undefined {
+  if (differ(a.birthDate, b.birthDate)) return "birth dates differ";
+  if (a.seasons.length === 0 || b.seasons.length === 0) return undefined;
+  const schoolsB = new Map<number, Set<string>>();
+  for (const { label, school } of b.seasons) schoolsB.set(label, (schoolsB.get(label) ?? new Set()).add(school));
+  const shared = new Map<number, boolean>();
+  for (const { label, school } of a.seasons) {
+    const his = schoolsB.get(label);
+    if (his) shared.set(label, shared.get(label) === true || his.has(school));
+  }
+  if ([...shared.values()].includes(false)) return "two schools in one season";
+  const labels = [...a.seasons, ...b.seasons].map((s) => s.label);
+  return Math.max(...labels) - Math.min(...labels) + 1 > MAX_CAREER_SEASONS ? "too many seasons" : undefined;
+}
+
 /**
  * What the facts say about two records THAT SHARE A NAME (the caller has
  * grouped by it).
@@ -45,25 +68,11 @@ const heightsDiffer = (a: CollegeRecord, b: CollegeRecord): boolean =>
  */
 export function collegeEvidence(a: CollegeRecord, b: CollegeRecord): CollegeEvidence {
   if (a.gender !== b.gender) return { kind: "ruled-out", by: "other gender" };
-  if (differ(a.birthDate, b.birthDate)) return { kind: "ruled-out", by: "birth dates differ" };
-
-  const sharedSeasons = new Set<number>();
-  const sharedSchoolSeasons = new Set<number>();
-  let sameJersey = false;
-  for (const x of a.seasons) {
-    for (const y of b.seasons) {
-      if (x.label !== y.label) continue;
-      sharedSeasons.add(x.label);
-      if (x.school !== y.school) continue;
-      sharedSchoolSeasons.add(x.label);
-      if (x.jersey && x.jersey === y.jersey) sameJersey = true;
-    }
-  }
-  if (sharedSchoolSeasons.size < sharedSeasons.size)
-    return { kind: "ruled-out", by: "two schools in one season" };
-  const first = Math.min(firstLabel(a.seasons), firstLabel(b.seasons));
-  const last = Math.max(lastLabel(a.seasons), lastLabel(b.seasons));
-  if (last - first + 1 > MAX_CAREER_SEASONS) return { kind: "ruled-out", by: "too many seasons" };
+  const ruledOut = collegeRuleOut(a, b);
+  if (ruledOut) return { kind: "ruled-out", by: ruledOut };
+  const sameJersey = a.seasons.some((x) =>
+    b.seasons.some((y) => x.label === y.label && x.school === y.school && x.jersey && x.jersey === y.jersey),
+  );
 
   if (a.birthDate && a.birthDate === b.birthDate) return { kind: "proven", by: "birth date" };
   const sameBirthplace =

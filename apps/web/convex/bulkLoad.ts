@@ -4089,6 +4089,9 @@ const rosterDecisionValidator = v.union(
  *    playing stint on a WNBA team does not fit;
  *  - `"mensBasketball"` (send it on a women's row): the same for
  *    `espnMcbbAthleteId`, `espnNbaAthleteId` and the NBA.
+ * A player who also holds an id of the row's OWN gender stays a candidate: ESPN
+ * lists some players in both college files under one id (`bothFiles.ts`), and an
+ * id in the other file does not take them out of their own.
  * The stint half is part of the team test, so it needs the row's
  * `sourceTeamIds`. Athlete slots and playing stints only: a former player may
  * coach or manage in the other gender's league.
@@ -4107,6 +4110,12 @@ const CANDIDATE_DROP_SLOTS: Record<CandidateDrop, ReadonlyArray<PlayerSourceSlot
   cfbd: ["cfbdAthleteId"],
   womensBasketball: ["espnWcbbAthleteId", "espnWnbaAthleteId"],
   mensBasketball: ["espnMcbbAthleteId", "espnNbaAthleteId"],
+};
+
+/** NEO-835 — the slots of the gender a gender branch's row IS: a holder of one is never set aside. */
+const CANDIDATE_KEEP_SLOTS: Partial<Record<CandidateDrop, ReadonlyArray<PlayerSourceSlot>>> = {
+  womensBasketball: CANDIDATE_DROP_SLOTS.mensBasketball,
+  mensBasketball: CANDIDATE_DROP_SLOTS.womensBasketball,
 };
 
 /** NEO-835 — the pro league a gender branch refuses a playing stint in, as its team slot. */
@@ -4821,6 +4830,7 @@ export async function loadRosterPlayers(
       // identity rule, when the row asks. A full scan is never filtered, as above.
       if (row.candidateDrop !== undefined && found.length < PLAYER_AMBIGUITY_SCAN_LIMIT) {
         const dropSlots = CANDIDATE_DROP_SLOTS[row.candidateDrop];
+        const keepSlots = CANDIDATE_KEEP_SLOTS[row.candidateDrop] ?? [];
         for (let i = candidates.length - 1; i >= 0; i--) {
           const held = candidates[i].player;
           if (!held) {
@@ -4832,7 +4842,8 @@ export async function loadRosterPlayers(
           }
           ops += 1;
           const ids = await sourceIdsOfPlayer(ctx, held._id);
-          if (dropSlots.some((slot) => ids[slot] !== undefined)) candidates.splice(i, 1);
+          const holds = (slots: ReadonlyArray<PlayerSourceSlot>) => slots.some((slot) => ids[slot] !== undefined);
+          if (holds(dropSlots) && !holds(keepSlots)) candidates.splice(i, 1);
         }
       }
       // NEO-701 — the team test: a candidate fits when every MLB-world team in

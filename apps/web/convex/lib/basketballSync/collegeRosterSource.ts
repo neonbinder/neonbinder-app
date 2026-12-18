@@ -48,6 +48,12 @@ export const COLLEGE_LEAGUE_FACTS: Record<CollegeBasketballLeague, CollegeLeague
   },
 };
 
+export const otherCollegeLeague = (league: CollegeBasketballLeague): CollegeBasketballLeague =>
+  league === "mcbb" ? "wcbb" : "mcbb";
+
+/** The slots that mark a player as an NBA or WNBA one: he gets no college id, whichever file his row is in. */
+export const PRO_ATHLETE_SLOTS: ReadonlyArray<PlayerSourceSlot> = [LEAGUE_FACTS.nba.rosterSlot, LEAGUE_FACTS.wnba.rosterSlot];
+
 /** A college league's roster description; `TeamCode` is the school's `espnCollegeBasketballTeamId`. */
 export function collegeBasketballRosterSource(league: CollegeBasketballLeague): CollegeRosterSource<string> {
   const f = COLLEGE_LEAGUE_FACTS[league];
@@ -57,7 +63,7 @@ export function collegeBasketballRosterSource(league: CollegeBasketballLeague): 
     sportId: basketballSportId,
     syncSource: f.rosterSource,
     rosterSlot: f.rosterSlot,
-    newPeople: { by: "decision", proSlot: LEAGUE_FACTS[f.proLeague].rosterSlot },
+    newPeople: { by: "decision", proSlots: PRO_ATHLETE_SLOTS },
     span,
     notCreatedCount: "skippedNotD1",
     loaderRow: (row, teamCode, teamId, season) => {
