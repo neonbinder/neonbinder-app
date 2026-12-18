@@ -299,6 +299,8 @@ describe("repeats stay held back when a short name is restored", () => {
         teamNames: [EAGLES],
         setTail: "Autographs",
         autographed: "On Card",
+        // NEO-904: built as the build before it (`preNeo864`), which cut a repeated AUTO.
+        preNeo864: true,
         ...(splits ? { teamSplits: splits } : {}),
       },
       88,

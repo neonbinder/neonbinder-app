@@ -468,6 +468,46 @@ describe("PlayerTile", () => {
       });
     });
 
+    it("a lookup that carries a Wikidata id and career teams sends the teams, never the id (NEO-905)", async () => {
+      queryResults["players.nearMatches"] = [];
+      renderTile({
+        ctx: context({
+          names: [
+            printedName({
+              row: nameRow({
+                enrichment: {
+                  wikidataId: "Q42",
+                  careerTeams: [{ name: "San Diego Padres", fromYear: 2024 }],
+                },
+              }),
+            }),
+          ],
+        }),
+      });
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add as new player" })));
+      expect(mutation("tidyNames.createPlayer")).toHaveBeenCalledWith({
+        cardId: CARD,
+        name: "Jackson Merrill",
+        sportId: SPORT,
+        enrichment: { careerTeams: [{ name: "San Diego Padres", fromYear: 2024 }] },
+      });
+    });
+
+    it("a lookup with only a Wikidata id sends no enrichment at all (NEO-905)", async () => {
+      queryResults["players.nearMatches"] = [];
+      renderTile({
+        ctx: context({
+          names: [printedName({ row: nameRow({ enrichment: { wikidataId: "Q42" } }) })],
+        }),
+      });
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add as new player" })));
+      expect(mutation("tidyNames.createPlayer")).toHaveBeenCalledWith({
+        cardId: CARD,
+        name: "Jackson Merrill",
+        sportId: SPORT,
+      });
+    });
+
     it("shows no list for a lookup with no career", () => {
       queryResults["players.nearMatches"] = [];
       renderTile();
