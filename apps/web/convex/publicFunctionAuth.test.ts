@@ -6217,3 +6217,62 @@ describe("NEO-906: tidyOpenPass.runLeaf and runSet are admin-gated", () => {
     }
   });
 });
+
+/**
+ * NEO-906 (1c) — `tidyWorklist.setWorklist` is an operator action (`requireAdmin`
+ * before any read), and everything it calls is internal. The two public queries
+ * whose bodies it shares keep their own gates. Behaviour is pinned in
+ * `tidyWorklist.test.ts`.
+ */
+describe("NEO-906: tidyWorklist.setWorklist is admin-gated", () => {
+  const src = () => readFileSync(join(__dirname, "tidyWorklist.ts"), "utf8");
+
+  test("setWorklist is a public action and calls requireAdmin before any work", () => {
+    expect(src()).toContain("export const setWorklist = action({");
+    const body = src().slice(src().indexOf("export const setWorklist = action("));
+    const guard = body.indexOf("await requireAdmin(ctx)");
+    expect(guard).toBeGreaterThan(-1);
+    expect(guard).toBeLessThan(body.indexOf("setWorklistPass(ctx"));
+  });
+
+  test.each([
+    ["setWorklistAs", "internalAction"],
+    ["worklistLeafPage", "internalQuery"],
+    ["worklistGapCards", "internalQuery"],
+    ["worklistLabels", "internalQuery"],
+    ["worklistBuild", "internalQuery"],
+    ["worklistNames", "internalQuery"],
+    ["worklistNameEvidence", "internalQuery"],
+    ["worklistTeamEvidence", "internalQuery"],
+  ])("%s trusts its arguments, so it is internal", (fn, kind) => {
+    expect(src()).toContain(`export const ${fn} = ${kind}({`);
+    expect(src()).not.toMatch(new RegExp(`export const ${fn} = (action|query|mutation)\\(`));
+  });
+
+  test("the public queries whose bodies the worklist shares keep their gates", () => {
+    for (const [file, fn, gate] of [
+      ["cardChecklist.ts", "teamSuggestionsForPreview", "await requireAdmin(ctx)"],
+      ["teams.ts", "erasByNameAndSport", "await getCurrentUserId(ctx)"],
+    ]) {
+      const source = readFileSync(join(__dirname, file), "utf8");
+      const body = source.slice(source.indexOf(`export const ${fn} = query(`));
+      const guard = body.indexOf(gate);
+      expect(guard, `${file} ${fn}`).toBeGreaterThan(-1);
+      expect(guard, `${file} ${fn}`).toBeLessThan(body.indexOf("Impl(ctx"));
+    }
+  });
+
+  test("an anonymous call is refused", async () => {
+    const t = convexTest(schema, modules);
+    const id = await seedSport(t);
+    await expect(t.action(api.tidyWorklist.setWorklist, { setId: id })).rejects.toThrow(/not authenticated/i);
+  });
+
+  test("a signed-in non-admin is refused", async () => {
+    const t = convexTest(schema, modules);
+    const id = await seedSport(t);
+    await expect(t.withIdentity(SIGNED_IN).action(api.tidyWorklist.setWorklist, { setId: id })).rejects.toThrow(
+      /admin access required/i,
+    );
+  });
+});

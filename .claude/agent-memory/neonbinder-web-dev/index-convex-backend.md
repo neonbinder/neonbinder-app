@@ -94,3 +94,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Read free text for a team in a scheduled job](pattern_read_free_text_for_a_team_in_a_scheduled_job_not_the_insert.md) — span lookups cost 20-70 reads: creation sites schedule one fill job, never read in the insert transaction
 - [api.d.ts is tracked; add new modules by hand](reference_convex_api_d_ts_is_tracked_add_new_modules_by_hand.md) — import + fullApi line, typecheck stays green without
 - [Share a browser pass with the server](pattern_share_a_browser_pass_with_the_server_by_injecting_its_waits.md) — PassMemory interface, inject the tick, *Impl after requireAdmin, equivalence test drives the browser class in convex-test
+- [Whole-set read is an action paging per leaf](pattern_whole_set_read_is_an_action_paging_per_leaf.md) — per-leaf paged internal queries, pure grouping in lib/, Impl extraction by hoisting args/returns, caps say what they left

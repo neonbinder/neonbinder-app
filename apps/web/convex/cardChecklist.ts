@@ -30,7 +30,7 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
-import { v } from "convex/values";
+import { v, type Infer, type ObjectType } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { requireAdmin } from "./auth";
@@ -1507,375 +1507,393 @@ const suggestionStintValidator = v.object({
  * Whether a suggestion may PRE-FILL a card is the browser's call per card
  * (`teams-on-cards.ts`), because only it can see what the card's listing said.
  */
+/** `teamSuggestionsForPreview`'s arguments (NEO-906: shared with `teamSuggestionsImpl`). */
+const teamSuggestionsArgs = {
+  /** The node the incoming cards will be saved under. */
+  selectorOptionId: v.id("selectorOptions"),
+  players: v.array(
+    v.object({
+      playerId: v.optional(v.id("players")),
+      name: v.optional(v.string()),
+    }),
+  ),
+  /** Team names to resolve to existing NB teams. See "teamNames" above. */
+  teamNames: v.optional(v.array(v.string())),
+  /** NEO-591 — names in `teamNames` that also get the location leg. */
+  locationNames: v.optional(v.array(v.string())),
+};
+
+/** `teamSuggestionsForPreview`'s answer. */
+const teamSuggestionsReturns = v.object({
+  /** The year the career tiers compared against, so the browser's own
+   *  career answer (players created in the wizard) uses the same one. */
+  setYear: v.union(v.number(), v.null()),
+  /** The set's sport — the browser's team search and New Team dialog file
+   *  under it, and the commit refuses any other. */
+  sportId: v.union(v.id("selectorOptions"), v.null()),
+  /** NEO-569 — the set's effective leagues (C2b, any-of), in the set's order. */
+  setLeagueIds: v.array(v.id("leagues")),
+  /** The first of `setLeagueIds`, or null: kept for a bundle older than NEO-569. */
+  setLeagueId: v.union(v.id("leagues"), v.null()),
+  players: v.array(
+    v.object({
+      playerId: v.union(v.id("players"), v.null()),
+      answer: v.union(
+        v.null(),
+        v.object({
+          tier: teamSuggestionTierValidator,
+          teams: v.array(suggestedTeamValidator),
+        }),
+      ),
+      candidates: v.array(suggestedTeamValidator),
+      /** NEO-639 — the player's dated stints, for display. See "Stints" above. */
+      stints: v.optional(v.array(suggestionStintValidator)),
+    }),
+  ),
+  /** One entry per `teamNames` input, in order; empty when none were asked. */
+  teamNames: v.array(v.object({ teams: v.array(suggestedTeamValidator) })),
+});
+
 export const teamSuggestionsForPreview = query({
-  args: {
-    /** The node the incoming cards will be saved under. */
-    selectorOptionId: v.id("selectorOptions"),
-    players: v.array(
-      v.object({
-        playerId: v.optional(v.id("players")),
-        name: v.optional(v.string()),
-      }),
-    ),
-    /** Team names to resolve to existing NB teams. See "teamNames" above. */
-    teamNames: v.optional(v.array(v.string())),
-    /** NEO-591 — names in `teamNames` that also get the location leg. */
-    locationNames: v.optional(v.array(v.string())),
-  },
-  returns: v.object({
-    /** The year the career tiers compared against, so the browser's own
-     *  career answer (players created in the wizard) uses the same one. */
-    setYear: v.union(v.number(), v.null()),
-    /** The set's sport — the browser's team search and New Team dialog file
-     *  under it, and the commit refuses any other. */
-    sportId: v.union(v.id("selectorOptions"), v.null()),
-    /** NEO-569 — the set's effective leagues (C2b, any-of), in the set's order. */
-    setLeagueIds: v.array(v.id("leagues")),
-    /** The first of `setLeagueIds`, or null: kept for a bundle older than NEO-569. */
-    setLeagueId: v.union(v.id("leagues"), v.null()),
-    players: v.array(
-      v.object({
-        playerId: v.union(v.id("players"), v.null()),
-        answer: v.union(
-          v.null(),
-          v.object({
-            tier: teamSuggestionTierValidator,
-            teams: v.array(suggestedTeamValidator),
-          }),
-        ),
-        candidates: v.array(suggestedTeamValidator),
-        /** NEO-639 — the player's dated stints, for display. See "Stints" above. */
-        stints: v.optional(v.array(suggestionStintValidator)),
-      }),
-    ),
-    /** One entry per `teamNames` input, in order; empty when none were asked. */
-    teamNames: v.array(v.object({ teams: v.array(suggestedTeamValidator) })),
-  }),
+  args: teamSuggestionsArgs,
+  returns: teamSuggestionsReturns,
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    if (args.players.length > TEAM_SUGGESTION_MAX_PLAYERS) {
-      throw new ConvexError(
-        `Too many players to suggest teams for at once (${args.players.length}; max ${TEAM_SUGGESTION_MAX_PLAYERS}).`,
-      );
-    }
-    const teamNameArgs = args.teamNames ?? [];
-    if (teamNameArgs.length > TEAM_SUGGESTION_MAX_TEAM_NAMES) {
-      throw new ConvexError(
-        `Too many team names to look up at once (${teamNameArgs.length}; max ${TEAM_SUGGESTION_MAX_TEAM_NAMES}).`,
-      );
-    }
-    // Security audit N1 — `locationNames` is a subset of `teamNames`, so it
-    // takes the same count bound. (Its entries are bounded by length below,
-    // before they are normalized.)
-    if ((args.locationNames ?? []).length > TEAM_SUGGESTION_MAX_TEAM_NAMES) {
-      throw new ConvexError(
-        `Too many place names to look up at once (${(args.locationNames ?? []).length}; max ${TEAM_SUGGESTION_MAX_TEAM_NAMES}).`,
-      );
-    }
-    // NEO-335 security audit — the read budget. Each cap above is sized for a
-    // call that does ONE of the two jobs; a full player slice plus a full name
-    // slice in one transaction stacks both budgets. The browser already sends
-    // them as separate calls (TeamsOnCardsSection's `p…` and `n…` queries),
-    // so a call carrying both is refused rather than served.
-    if (args.players.length > 0 && teamNameArgs.length > 0) {
-      throw new ConvexError(
-        "Ask for players or team names in one call, not both.",
-      );
-    }
-
-    const empty = (): PlayerSuggestionResult => ({
-      playerId: null,
-      answer: null,
-      candidates: [],
-    });
-    const noTeams = () => ({ teams: [] as Array<SuggestedTeam> });
-
-    const node = await ctx.db.get(args.selectorOptionId);
-    if (!node) {
-      return {
-        setYear: null,
-        sportId: null,
-        setLeagueIds: [],
-        setLeagueId: null,
-        players: args.players.map(empty),
-        teamNames: teamNameArgs.map(noTeams),
-      };
-    }
-
-    // The sport, the base checklist and the node a parallel copies: one walk,
-    // shared with the commit's own stored-evidence read (`storedTeamEvidence`).
-    const { sportId, parallelOfNodeId, baseNodeId } = await storedTierNodes(ctx, node);
-    const setYear = await findSetYearForSelectorOption(ctx, node._id);
-
-    // C2b / NEO-569 — the set's leagues, by NB's own field and NB's own rows,
-    // any-of. A league of another sport (or one that is gone) is not ranked by.
-    const setLeagues: Array<Doc<"leagues">> = [];
-    for (const leagueId of await effectiveSetLeagueIds(ctx, node._id)) {
-      const league = await ctx.db.get(leagueId);
-      if (league && league.sportId === sportId) setLeagues.push(league);
-    }
-    const setPreference =
-      setLeagues.length > 0
-        ? {
-            leagueIds: setLeagues.map((league) => league._id as string),
-            levels: setLeagues.map((league) => league.level ?? null),
-          }
-        : null;
-
-    const relevantNodes = new Set<string>(
-      [node._id, parallelOfNodeId, baseNodeId].filter(
-        (id): id is Id<"selectorOptions"> => id !== null,
-      ),
-    );
-    const currentYear = new Date().getFullYear();
-
-    const leagueLevelCache = new Map<string, string | null>();
-    const leagueLevel = async (leagueId: Id<"leagues">): Promise<string | null> => {
-      if (!leagueLevelCache.has(leagueId)) {
-        const league = await ctx.db.get(leagueId);
-        leagueLevelCache.set(leagueId, league?.level ?? null);
-      }
-      return leagueLevelCache.get(leagueId) ?? null;
-    };
-
-    // Team reads, cached. `null` = cannot be offered: deleted, or another
-    // sport's team (the commit refuses a whole save that names one —
-    // `validateOperatorTeamIds` — so it is never something to offer).
-    const teamCache = new Map<string, { team: SuggestedTeam; rank: TeamPreferenceRank } | null>();
-    const readTeamRow = async (
-      team: Doc<"teams"> | null,
-      teamId: Id<"teams">,
-    ): Promise<{ team: SuggestedTeam; rank: TeamPreferenceRank } | null> => {
-      if (!teamCache.has(teamId)) {
-        if (!team || team.sportId !== sportId) {
-          teamCache.set(teamId, null);
-        } else {
-          const level = team.leagueId ? await leagueLevel(team.leagueId) : null;
-          const rank = setPreference
-            ? teamPreferenceRank(
-                { leagueId: team.leagueId ?? null, leagueLevel: level },
-                setPreference,
-              )
-            : UNRANKED;
-          teamCache.set(teamId, {
-            team: {
-              teamId,
-              name: teamFullName(team),
-              ...(team.colors ? { colors: team.colors } : {}),
-              // Only when there is a league to prefer: an unranked answer
-              // stays byte-identical to what it was before C2b.
-              ...(setPreference ? { rank } : {}),
-            },
-            rank,
-          });
-        }
-      }
-      return teamCache.get(teamId) ?? null;
-    };
-    const readTeam = async (teamId: Id<"teams">) =>
-      teamCache.has(teamId)
-        ? (teamCache.get(teamId) ?? null)
-        : readTeamRow(await ctx.db.get(teamId), teamId);
-
-    const byPlayerId = new Map<string, PlayerSuggestionResult>();
-    const answerFor = async (
-      playerId: Id<"players">,
-      preloaded?: Doc<"players">,
-    ): Promise<PlayerSuggestionResult> => {
-      const cached = byPlayerId.get(playerId);
-      if (cached) return cached;
-
-      const player = preloaded ?? (await ctx.db.get(playerId)) ?? undefined;
-      const cards: Array<SuggestionCard> = [];
-      if (sportId) {
-        const cardIds = await recentCardIdsForPlayer(
-          ctx,
-          playerId,
-          sportId,
-          TEAM_SUGGESTION_LINKS_PER_PLAYER,
-        );
-        for (const cardId of cardIds) {
-          const card = await ctx.db.get(cardId);
-          if (card && relevantNodes.has(card.selectorOptionId)) cards.push(card);
-        }
-      }
-
-      // The career, sport-checked and ranked BEFORE the window is counted: a
-      // two-sport athlete's football stint must not make his baseball window
-      // a tie, and a deleted team is not a team.
-      // NEO-738 — every read below (the window, the answer, the chips'
-      // years) is the whole career: a managing stint counts like a playing one.
-      const careerStints = (player?.teamYears ?? []);
-      const careerIds = [...new Set(careerStints.map((entry) => entry.teamId))];
-      const known = new Map<string, TeamPreferenceRank | null>();
-      for (const teamId of careerIds.slice(0, TEAM_SUGGESTION_CAREER_TEAMS_READ)) {
-        const read = await readTeam(teamId);
-        known.set(teamId, read ? read.rank : null);
-      }
-      const usablePlayer = player
-        ? {
-            // NEO-569 — undated stints go through too: the career rule counts
-            // one only when it is the player's ONE team in the set's leagues
-            // (Jason, 2026-11-16), and ignores every undated stint otherwise,
-            // as NEO-285's filter here used to.
-            teamYears: careerStints.filter((entry) => known.get(entry.teamId) !== null),
-          }
-        : undefined;
-
-      const suggestion = suggestTeamsForPlayer({
-        playerId,
-        player: usablePlayer,
-        cards,
-        nodeId: node._id,
-        parallelOfNodeId,
-        baseNodeId,
-        year: setYear,
-        currentYear,
-        maxCandidates: TEAM_SUGGESTION_MAX_CANDIDATES,
-        rankOf: (teamId) => known.get(teamId) ?? UNRANKED,
-        setHasLeagues: setPreference !== null,
-      });
-
-      let answer: PlayerSuggestionResult["answer"] = null;
-      const candidates: Array<SuggestedTeam> = [];
-      if (suggestion.answer) {
-        const teams: Array<SuggestedTeam> = [];
-        for (const teamId of suggestion.answer.teamIds) {
-          const read = await readTeam(teamId);
-          if (read) teams.push(read.team);
-        }
-        // A dangling team in the answer makes it no longer the whole answer;
-        // offer what is left to pick from instead of a partial pre-fill.
-        if (teams.length === suggestion.answer.teamIds.length) {
-          answer = { tier: suggestion.answer.tier, teams };
-        } else {
-          candidates.push(...teams);
-        }
-      }
-      for (const teamId of suggestion.candidates) {
-        const read = await readTeam(teamId);
-        if (read) candidates.push(read.team);
-      }
-      // NEO-639 — the years the chips print. The career the window just read,
-      // dated stints only, in the row's order, and only at a team already
-      // read and found in this sport (`teamCache`: every team a chip can show
-      // has been through it by now). No reads.
-      const stints: Array<SuggestionStint> = [];
-      for (const entry of usablePlayer?.teamYears ?? []) {
-        if (stints.length >= TEAM_SUGGESTION_MAX_STINTS) break;
-        if (entry.fromYear === undefined) continue;
-        if (!teamCache.get(entry.teamId)) continue;
-        stints.push({
-          teamId: entry.teamId,
-          fromYear: entry.fromYear,
-          ...(entry.toYear !== undefined ? { toYear: entry.toYear } : {}),
-        });
-      }
-      const result: PlayerSuggestionResult = {
-        playerId,
-        answer,
-        candidates,
-        // Absent rather than empty: most callers never print years, and an
-        // answer with none stays the shape it was before NEO-639.
-        ...(stints.length > 0 ? { stints } : {}),
-      };
-      byPlayerId.set(playerId, result);
-      return result;
-    };
-
-    const players: Array<PlayerSuggestionResult> = [];
-    for (const entry of args.players) {
-      if (entry.playerId) {
-        players.push(await answerFor(entry.playerId));
-        continue;
-      }
-      const trimmed = entry.name?.trim() ?? "";
-      if (!sportId || !trimmed || trimmed.length > TEAM_SUGGESTION_MAX_NAME_LENGTH) {
-        players.push(empty());
-        continue;
-      }
-      const normalized = normalizeEntityName(trimmed);
-      const matches = normalized ? await sameNamePlayers(ctx, normalized, sportId) : [];
-      // Exactly one, or no evidence: two same-name players is a question for
-      // the operator, and this query does not get to answer it.
-      players.push(
-        matches.length === 1 ? await answerFor(matches[0]._id, matches[0]) : empty(),
-      );
-    }
-
-    // Names → existing NB teams, every era, as choices. Never a pick: the
-    // order is only "the era covering the set year first, then the set's
-    // league first".
-    const teamNames: Array<{ teams: Array<SuggestedTeam> }> = [];
-    const byName = new Map<string, Array<SuggestedTeam>>();
-    const locationKeys = new Set(
-      (args.locationNames ?? [])
-        .map((n) => n.trim())
-        // Skipped BEFORE normalizing: an over-long entry is never matched
-        // (`teamNames` skips the same names), so it must not cost the work.
-        .filter((n) => n.length > 0 && n.length <= TEAM_SUGGESTION_MAX_NAME_LENGTH)
-        .map((n) => normalizeEntityName(n))
-        .filter(Boolean),
-    );
-    let locationLegs = 0;
-    for (const raw of teamNameArgs) {
-      const trimmed = raw.trim();
-      if (!sportId || !trimmed || trimmed.length > TEAM_SUGGESTION_MAX_NAME_LENGTH) {
-        teamNames.push(noTeams());
-        continue;
-      }
-      const key = normalizeEntityName(trimmed);
-      const cached = byName.get(key);
-      if (cached) {
-        teamNames.push({ teams: cached });
-        continue;
-      }
-      const rows = await findTeamsByFullName(ctx, sportId, trimmed);
-      const coveringId = pickTeamForYear(rows, setYear, { allowPastEra: true })?.row._id;
-      // NEO-591 — the location leg, for a name the caller asked it for: the
-      // rows whose location IS the name. Only ever more choices.
-      //
-      // Security audit S2: unlike the fetch-time resolvers, this read decides
-      // nothing, it only lists. A window that came back full (16 hits) can cut
-      // a choice off the list, never settle a card on a guess, so it is
-      // deliberately not turned into a hold here.
-      let located: Array<Doc<"teams">> = [];
-      const term = nameTokens(trimmed).join(" ");
-      if (term && locationKeys.has(key) && locationLegs < TEAM_SUGGESTION_MAX_LOCATION_NAMES) {
-        locationLegs++;
-        const hits = await ctx.db
-          .query("teams")
-          .withSearchIndex("search_name", (q) => q.search("nameNormalized", term).eq("sportId", sportId))
-          .take(TEAM_SUGGESTION_LOCATION_HITS);
-        located = hits.filter(
-          (row) => teamLocationIs(row, trimmed) && !rows.some((r) => r._id === row._id),
-        );
-      }
-      const resolved: Array<{ team: SuggestedTeam; rank: TeamPreferenceRank; covers: boolean }> =
-        [];
-      for (const row of [...rows, ...located]) {
-        const read = await readTeamRow(row, row._id);
-        if (read) resolved.push({ ...read, covers: row._id === coveringId });
-      }
-      const teams = resolved
-        .map((entry, i) => ({ ...entry, i }))
-        .sort((a, b) => Number(b.covers) - Number(a.covers) || a.rank - b.rank || a.i - b.i)
-        .slice(0, TEAM_SUGGESTION_MAX_CANDIDATES)
-        .map((entry) => entry.team);
-      byName.set(key, teams);
-      teamNames.push({ teams });
-    }
-
-    return {
-      setYear: setYear ?? null,
-      sportId: sportId ?? null,
-      setLeagueIds: setLeagues.map((league) => league._id),
-      setLeagueId: setLeagues[0]?._id ?? null,
-      players,
-      teamNames,
-    };
+    return await teamSuggestionsImpl(ctx, args);
   },
 });
+
+/**
+ * NEO-906: `teamSuggestionsForPreview`'s body after the auth check (it reads no
+ * user), so the server's whole-set worklist reads the same team evidence the
+ * Tidy Up team tile does.
+ */
+export async function teamSuggestionsImpl(
+  ctx: QueryCtx,
+  args: ObjectType<typeof teamSuggestionsArgs>,
+): Promise<Infer<typeof teamSuggestionsReturns>> {
+  if (args.players.length > TEAM_SUGGESTION_MAX_PLAYERS) {
+    throw new ConvexError(
+      `Too many players to suggest teams for at once (${args.players.length}; max ${TEAM_SUGGESTION_MAX_PLAYERS}).`,
+    );
+  }
+  const teamNameArgs = args.teamNames ?? [];
+  if (teamNameArgs.length > TEAM_SUGGESTION_MAX_TEAM_NAMES) {
+    throw new ConvexError(
+      `Too many team names to look up at once (${teamNameArgs.length}; max ${TEAM_SUGGESTION_MAX_TEAM_NAMES}).`,
+    );
+  }
+  // Security audit N1 — `locationNames` is a subset of `teamNames`, so it
+  // takes the same count bound. (Its entries are bounded by length below,
+  // before they are normalized.)
+  if ((args.locationNames ?? []).length > TEAM_SUGGESTION_MAX_TEAM_NAMES) {
+    throw new ConvexError(
+      `Too many place names to look up at once (${(args.locationNames ?? []).length}; max ${TEAM_SUGGESTION_MAX_TEAM_NAMES}).`,
+    );
+  }
+  // NEO-335 security audit — the read budget. Each cap above is sized for a
+  // call that does ONE of the two jobs; a full player slice plus a full name
+  // slice in one transaction stacks both budgets. The browser already sends
+  // them as separate calls (TeamsOnCardsSection's `p…` and `n…` queries),
+  // so a call carrying both is refused rather than served.
+  if (args.players.length > 0 && teamNameArgs.length > 0) {
+    throw new ConvexError(
+      "Ask for players or team names in one call, not both.",
+    );
+  }
+
+  const empty = (): PlayerSuggestionResult => ({
+    playerId: null,
+    answer: null,
+    candidates: [],
+  });
+  const noTeams = () => ({ teams: [] as Array<SuggestedTeam> });
+
+  const node = await ctx.db.get(args.selectorOptionId);
+  if (!node) {
+    return {
+      setYear: null,
+      sportId: null,
+      setLeagueIds: [],
+      setLeagueId: null,
+      players: args.players.map(empty),
+      teamNames: teamNameArgs.map(noTeams),
+    };
+  }
+
+  // The sport, the base checklist and the node a parallel copies: one walk,
+  // shared with the commit's own stored-evidence read (`storedTeamEvidence`).
+  const { sportId, parallelOfNodeId, baseNodeId } = await storedTierNodes(ctx, node);
+  const setYear = await findSetYearForSelectorOption(ctx, node._id);
+
+  // C2b / NEO-569 — the set's leagues, by NB's own field and NB's own rows,
+  // any-of. A league of another sport (or one that is gone) is not ranked by.
+  const setLeagues: Array<Doc<"leagues">> = [];
+  for (const leagueId of await effectiveSetLeagueIds(ctx, node._id)) {
+    const league = await ctx.db.get(leagueId);
+    if (league && league.sportId === sportId) setLeagues.push(league);
+  }
+  const setPreference =
+    setLeagues.length > 0
+      ? {
+          leagueIds: setLeagues.map((league) => league._id as string),
+          levels: setLeagues.map((league) => league.level ?? null),
+        }
+      : null;
+
+  const relevantNodes = new Set<string>(
+    [node._id, parallelOfNodeId, baseNodeId].filter(
+      (id): id is Id<"selectorOptions"> => id !== null,
+    ),
+  );
+  const currentYear = new Date().getFullYear();
+
+  const leagueLevelCache = new Map<string, string | null>();
+  const leagueLevel = async (leagueId: Id<"leagues">): Promise<string | null> => {
+    if (!leagueLevelCache.has(leagueId)) {
+      const league = await ctx.db.get(leagueId);
+      leagueLevelCache.set(leagueId, league?.level ?? null);
+    }
+    return leagueLevelCache.get(leagueId) ?? null;
+  };
+
+  // Team reads, cached. `null` = cannot be offered: deleted, or another
+  // sport's team (the commit refuses a whole save that names one —
+  // `validateOperatorTeamIds` — so it is never something to offer).
+  const teamCache = new Map<string, { team: SuggestedTeam; rank: TeamPreferenceRank } | null>();
+  const readTeamRow = async (
+    team: Doc<"teams"> | null,
+    teamId: Id<"teams">,
+  ): Promise<{ team: SuggestedTeam; rank: TeamPreferenceRank } | null> => {
+    if (!teamCache.has(teamId)) {
+      if (!team || team.sportId !== sportId) {
+        teamCache.set(teamId, null);
+      } else {
+        const level = team.leagueId ? await leagueLevel(team.leagueId) : null;
+        const rank = setPreference
+          ? teamPreferenceRank(
+              { leagueId: team.leagueId ?? null, leagueLevel: level },
+              setPreference,
+            )
+          : UNRANKED;
+        teamCache.set(teamId, {
+          team: {
+            teamId,
+            name: teamFullName(team),
+            ...(team.colors ? { colors: team.colors } : {}),
+            // Only when there is a league to prefer: an unranked answer
+            // stays byte-identical to what it was before C2b.
+            ...(setPreference ? { rank } : {}),
+          },
+          rank,
+        });
+      }
+    }
+    return teamCache.get(teamId) ?? null;
+  };
+  const readTeam = async (teamId: Id<"teams">) =>
+    teamCache.has(teamId)
+      ? (teamCache.get(teamId) ?? null)
+      : readTeamRow(await ctx.db.get(teamId), teamId);
+
+  const byPlayerId = new Map<string, PlayerSuggestionResult>();
+  const answerFor = async (
+    playerId: Id<"players">,
+    preloaded?: Doc<"players">,
+  ): Promise<PlayerSuggestionResult> => {
+    const cached = byPlayerId.get(playerId);
+    if (cached) return cached;
+
+    const player = preloaded ?? (await ctx.db.get(playerId)) ?? undefined;
+    const cards: Array<SuggestionCard> = [];
+    if (sportId) {
+      const cardIds = await recentCardIdsForPlayer(
+        ctx,
+        playerId,
+        sportId,
+        TEAM_SUGGESTION_LINKS_PER_PLAYER,
+      );
+      for (const cardId of cardIds) {
+        const card = await ctx.db.get(cardId);
+        if (card && relevantNodes.has(card.selectorOptionId)) cards.push(card);
+      }
+    }
+
+    // The career, sport-checked and ranked BEFORE the window is counted: a
+    // two-sport athlete's football stint must not make his baseball window
+    // a tie, and a deleted team is not a team.
+    // NEO-738 — every read below (the window, the answer, the chips'
+    // years) is the whole career: a managing stint counts like a playing one.
+    const careerStints = (player?.teamYears ?? []);
+    const careerIds = [...new Set(careerStints.map((entry) => entry.teamId))];
+    const known = new Map<string, TeamPreferenceRank | null>();
+    for (const teamId of careerIds.slice(0, TEAM_SUGGESTION_CAREER_TEAMS_READ)) {
+      const read = await readTeam(teamId);
+      known.set(teamId, read ? read.rank : null);
+    }
+    const usablePlayer = player
+      ? {
+          // NEO-569 — undated stints go through too: the career rule counts
+          // one only when it is the player's ONE team in the set's leagues
+          // (Jason, 2026-11-16), and ignores every undated stint otherwise,
+          // as NEO-285's filter here used to.
+          teamYears: careerStints.filter((entry) => known.get(entry.teamId) !== null),
+        }
+      : undefined;
+
+    const suggestion = suggestTeamsForPlayer({
+      playerId,
+      player: usablePlayer,
+      cards,
+      nodeId: node._id,
+      parallelOfNodeId,
+      baseNodeId,
+      year: setYear,
+      currentYear,
+      maxCandidates: TEAM_SUGGESTION_MAX_CANDIDATES,
+      rankOf: (teamId) => known.get(teamId) ?? UNRANKED,
+      setHasLeagues: setPreference !== null,
+    });
+
+    let answer: PlayerSuggestionResult["answer"] = null;
+    const candidates: Array<SuggestedTeam> = [];
+    if (suggestion.answer) {
+      const teams: Array<SuggestedTeam> = [];
+      for (const teamId of suggestion.answer.teamIds) {
+        const read = await readTeam(teamId);
+        if (read) teams.push(read.team);
+      }
+      // A dangling team in the answer makes it no longer the whole answer;
+      // offer what is left to pick from instead of a partial pre-fill.
+      if (teams.length === suggestion.answer.teamIds.length) {
+        answer = { tier: suggestion.answer.tier, teams };
+      } else {
+        candidates.push(...teams);
+      }
+    }
+    for (const teamId of suggestion.candidates) {
+      const read = await readTeam(teamId);
+      if (read) candidates.push(read.team);
+    }
+    // NEO-639 — the years the chips print. The career the window just read,
+    // dated stints only, in the row's order, and only at a team already
+    // read and found in this sport (`teamCache`: every team a chip can show
+    // has been through it by now). No reads.
+    const stints: Array<SuggestionStint> = [];
+    for (const entry of usablePlayer?.teamYears ?? []) {
+      if (stints.length >= TEAM_SUGGESTION_MAX_STINTS) break;
+      if (entry.fromYear === undefined) continue;
+      if (!teamCache.get(entry.teamId)) continue;
+      stints.push({
+        teamId: entry.teamId,
+        fromYear: entry.fromYear,
+        ...(entry.toYear !== undefined ? { toYear: entry.toYear } : {}),
+      });
+    }
+    const result: PlayerSuggestionResult = {
+      playerId,
+      answer,
+      candidates,
+      // Absent rather than empty: most callers never print years, and an
+      // answer with none stays the shape it was before NEO-639.
+      ...(stints.length > 0 ? { stints } : {}),
+    };
+    byPlayerId.set(playerId, result);
+    return result;
+  };
+
+  const players: Array<PlayerSuggestionResult> = [];
+  for (const entry of args.players) {
+    if (entry.playerId) {
+      players.push(await answerFor(entry.playerId));
+      continue;
+    }
+    const trimmed = entry.name?.trim() ?? "";
+    if (!sportId || !trimmed || trimmed.length > TEAM_SUGGESTION_MAX_NAME_LENGTH) {
+      players.push(empty());
+      continue;
+    }
+    const normalized = normalizeEntityName(trimmed);
+    const matches = normalized ? await sameNamePlayers(ctx, normalized, sportId) : [];
+    // Exactly one, or no evidence: two same-name players is a question for
+    // the operator, and this query does not get to answer it.
+    players.push(
+      matches.length === 1 ? await answerFor(matches[0]._id, matches[0]) : empty(),
+    );
+  }
+
+  // Names → existing NB teams, every era, as choices. Never a pick: the
+  // order is only "the era covering the set year first, then the set's
+  // league first".
+  const teamNames: Array<{ teams: Array<SuggestedTeam> }> = [];
+  const byName = new Map<string, Array<SuggestedTeam>>();
+  const locationKeys = new Set(
+    (args.locationNames ?? [])
+      .map((n) => n.trim())
+      // Skipped BEFORE normalizing: an over-long entry is never matched
+      // (`teamNames` skips the same names), so it must not cost the work.
+      .filter((n) => n.length > 0 && n.length <= TEAM_SUGGESTION_MAX_NAME_LENGTH)
+      .map((n) => normalizeEntityName(n))
+      .filter(Boolean),
+  );
+  let locationLegs = 0;
+  for (const raw of teamNameArgs) {
+    const trimmed = raw.trim();
+    if (!sportId || !trimmed || trimmed.length > TEAM_SUGGESTION_MAX_NAME_LENGTH) {
+      teamNames.push(noTeams());
+      continue;
+    }
+    const key = normalizeEntityName(trimmed);
+    const cached = byName.get(key);
+    if (cached) {
+      teamNames.push({ teams: cached });
+      continue;
+    }
+    const rows = await findTeamsByFullName(ctx, sportId, trimmed);
+    const coveringId = pickTeamForYear(rows, setYear, { allowPastEra: true })?.row._id;
+    // NEO-591 — the location leg, for a name the caller asked it for: the
+    // rows whose location IS the name. Only ever more choices.
+    //
+    // Security audit S2: unlike the fetch-time resolvers, this read decides
+    // nothing, it only lists. A window that came back full (16 hits) can cut
+    // a choice off the list, never settle a card on a guess, so it is
+    // deliberately not turned into a hold here.
+    let located: Array<Doc<"teams">> = [];
+    const term = nameTokens(trimmed).join(" ");
+    if (term && locationKeys.has(key) && locationLegs < TEAM_SUGGESTION_MAX_LOCATION_NAMES) {
+      locationLegs++;
+      const hits = await ctx.db
+        .query("teams")
+        .withSearchIndex("search_name", (q) => q.search("nameNormalized", term).eq("sportId", sportId))
+        .take(TEAM_SUGGESTION_LOCATION_HITS);
+      located = hits.filter(
+        (row) => teamLocationIs(row, trimmed) && !rows.some((r) => r._id === row._id),
+      );
+    }
+    const resolved: Array<{ team: SuggestedTeam; rank: TeamPreferenceRank; covers: boolean }> =
+      [];
+    for (const row of [...rows, ...located]) {
+      const read = await readTeamRow(row, row._id);
+      if (read) resolved.push({ ...read, covers: row._id === coveringId });
+    }
+    const teams = resolved
+      .map((entry, i) => ({ ...entry, i }))
+      .sort((a, b) => Number(b.covers) - Number(a.covers) || a.rank - b.rank || a.i - b.i)
+      .slice(0, TEAM_SUGGESTION_MAX_CANDIDATES)
+      .map((entry) => entry.team);
+    byName.set(key, teams);
+    teamNames.push({ teams });
+  }
+
+  return {
+    setYear: setYear ?? null,
+    sportId: sportId ?? null,
+    setLeagueIds: setLeagues.map((league) => league._id),
+    setLeagueId: setLeagues[0]?._id ?? null,
+    players,
+    teamNames,
+  };
+}
 
 /** How many players one `storedTeamEvidence` call reads (each is up to ~50 reads). */
 export const STORED_TEAM_EVIDENCE_PLAYERS_PER_CALL = 16;
