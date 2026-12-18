@@ -131,6 +131,27 @@ describe("groupQuestions: the other scopes", () => {
     expect(questions.every((q) => q.kind === "noTeam")).toBe(true);
   });
 
+  test("noTeam is shared only by cards Apply to all reaches: a no-players card or a card with a name waiting asks on its own", () => {
+    const noTeam: TidyAttentionItem = { level: "fix", kind: "noTeam" };
+    const questions = groupQuestions(
+      [
+        card({ playerIds: ["p1"], items: [noTeam] }),
+        card({ playerIds: ["p1"], items: [noTeam] }),
+        // Nobody on the line: never applied to, so one question each.
+        card({ items: [noTeam] }),
+        card({ items: [noTeam] }),
+        // A player name still waiting: `isTeamlessOnLine` refuses it, so it stands alone.
+        card({ playerIds: ["p1"], pendingPlayerNames: ["Somebody"], items: [playerName("Somebody"), noTeam] }),
+        card({ playerIds: ["p1"], pendingPlayerNames: ["Somebody"], items: [playerName("Somebody"), noTeam] }),
+      ],
+      options,
+    );
+    const teamQuestions = questions.filter((q) => q.kind === "noTeam");
+    expect(teamQuestions.map((q) => q.cardCount)).toEqual([2, 1, 1, 1, 1]);
+    expect(new Set(teamQuestions.map((q) => q.key)).size).toBe(5);
+    expect(teamQuestions.filter((q) => q.key.startsWith("noTeam|leafA|players:")).length).toBe(1);
+  });
+
   test("one autograph question per row, however many cards carry the token", () => {
     const au: TidyAttentionItem = { level: "fix", kind: "autograph" };
     const questions = groupQuestions(

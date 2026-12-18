@@ -15,7 +15,9 @@
  *    (`teamsDiffer`), so two players of one name on different teams read as
  *    two lists, and an answer takes the cards it is for (NEO-862);
  *  - `noTeam` groups by leaf and the card's team line (`teamLineKey`), the
- *    cards Tidy Up's "Apply to all" shares one answer between;
+ *    cards Tidy Up's "Apply to all" shares one answer between: a real team line
+ *    (`hasTeamLine`) and a card still teamless on it (`isTeamlessOnLine`). A card
+ *    with no players, or with a player name waiting, asks its own question;
  *  - autograph, print run and title cut are about the row, so one per leaf;
  *  - an unknown tag token is one question across the whole call
  *    (`unknownTag|<normalizeTagToken>`): an answer saves the token's meaning
@@ -35,7 +37,7 @@ import { LISTING_TITLE_MAX } from "../features/listingLimits";
 import { normalizeTagToken } from "./attributeTags";
 import { nameKeyOf } from "./tidyOpenPass";
 import { idSetKey } from "./teamFill";
-import { teamLineKey } from "./teamLine";
+import { hasTeamLine, isTeamlessOnLine, teamLineKey } from "./teamLine";
 
 /** Cards one question lists; `cardsMore` says how many it left off. */
 export const QUESTION_CARDS_MAX = 200;
@@ -52,6 +54,8 @@ export type WorklistCard = {
   level: "fix" | "check";
   items: readonly TidyAttentionItem[];
   playerIds: readonly string[];
+  /** Names still waiting on the card (`isTeamlessOnLine` reads them). */
+  pendingPlayerNames?: readonly string[];
   teamIds: readonly string[];
   bscTeamName?: string;
   teamCheckOutcome?: string;
@@ -179,7 +183,17 @@ export function groupQuestions(cards: readonly WorklistCard[], options: GroupOpt
           break;
         }
         case "noTeam": {
-          const draft = draftFor(`noTeam|${card.leafId}|${teamLineKey(card)}`, {
+          // Tidy Up's "Apply to all" reaches only a card on a real team line that is still
+          // teamless (`tidyCards.cardTakesLineTeams`); any other card is its own question.
+          const lineKey = teamLineKey(card);
+          const shared =
+            hasTeamLine(lineKey) &&
+            isTeamlessOnLine({
+              playerIds: card.playerIds,
+              pendingPlayerNames: card.pendingPlayerNames,
+              teamOnCardIds: card.teamIds,
+            });
+          const draft = draftFor(shared ? `noTeam|${card.leafId}|${lineKey}` : `noTeam|${card.cardId}`, {
             level: "fix",
             kind: "noTeam",
             leafId: card.leafId,

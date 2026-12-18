@@ -146,7 +146,10 @@ export const setLeaves = internalQuery({
   args: { setId: v.id("selectorOptions") },
   returns: v.array(v.id("selectorOptions")),
   handler: async (ctx, args) => {
-    if (!(await ctx.db.get(args.setId))) throw new ConvexError("That set is gone.");
+    const set = await ctx.db.get(args.setId);
+    if (!set) throw new ConvexError("That set is gone.");
+    // Only a set: a year or a sport id would walk a far larger tree.
+    if (set.level !== "setName") throw new ConvexError("Pick a set.");
     const out: Array<Id<"selectorOptions">> = [];
     for (const id of await collectDescendantIds(ctx, args.setId)) {
       const row = await ctx.db.get(id);
@@ -222,6 +225,19 @@ export async function runLeafPass(
   };
 }
 
+/** `runLeafPass`, with a throw turned into that leaf's `failed: true` summary. */
+async function runLeafPassOrFail(
+  ctx: ActionCtx,
+  userId: string,
+  leafId: Id<"selectorOptions">,
+): Promise<LeafPassSummary> {
+  try {
+    return await runLeafPass(ctx, userId, leafId);
+  } catch {
+    return { leafId, pink: 0, settled: 0, facts: "failed", cardsLinked: 0, lookupsQueued: 0, failed: true };
+  }
+}
+
 /**
  * `runSet`'s loop for `userId`: the set's card-bearing leaves after `cursor` (the
  * last leaf a call finished), at least one, then more while the budget lasts.
@@ -240,7 +256,9 @@ export async function runSetPass(
   let at = after + 1;
   for (; at < all.length; at += 1) {
     if (leaves.length > 0 && Date.now() - started >= budget) break;
-    leaves.push(await runLeafPass(ctx, userId, all[at]));
+    // One leaf that throws (a leaf over the card cap, one deleted mid-run) is that leaf's
+    // failed summary; the loop carries on and the cursor advances past it.
+    leaves.push(await runLeafPassOrFail(ctx, userId, all[at]));
   }
   const complete = at >= all.length;
   return {

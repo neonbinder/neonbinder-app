@@ -10,8 +10,9 @@
  * every number here is read from the cards as they stand. The attention is the
  * per-card rule Tidy Up uses (`deriveCardAttention` with the live reads of
  * `cardAttentionLive`), so a leaf's `fix` + `check` is `leafAttention`'s for the
- * same leaf; the grouping is `lib/tidyQuestions.ts` (pure); the evidence is what
- * the Tidy Up tiles read (`nameLookupAnswer`, `teamSuggestionsImpl` through
+ * same leaf, except a leaf with guest cards: a guest counts in its home leaf here,
+ * where `leafAttention` cross-lists it into the leaf it visits; the grouping is
+ * `lib/tidyQuestions.ts` (pure); the evidence is what the Tidy Up tiles read (`nameLookupAnswer`, `teamSuggestionsImpl` through
  * `teamPrefillInputs` and `buildTeamLine`). A marketplace's team name is shown
  * as a choice and never written or preselected (invariant 8).
  *
@@ -50,7 +51,7 @@ import { nameLookupAnswer } from "./tidyLookups";
 import type { Enrichment } from "./tidyNames";
 import { tidyLeafFactsImpl } from "./selectorOptions";
 import { CARD_LOAD_PAGE, CARD_LOAD_PAGE_BYTES, resolveBuildSource } from "./parallelChecklistBuild";
-import { displayStatus } from "./setUp";
+import { displayStatus, parallelClaimHold, type ParallelClaimHold } from "./setUp";
 import {
   deriveCardAttention,
   isAwaitingTeamLookup,
@@ -66,7 +67,8 @@ import { COVERAGE_PAIRS_PER_INTERNAL_READ } from "./careerCoverage";
 import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
 import { teamDefaultOf } from "./lib/selectorTeams";
 import { buildTeamLine, teamPrefillInputs, type PlayerEvidence, type TeamHold } from "./lib/teamPrefill";
-import { nameKeyOf, defaultSportFrom, withHoldFactsFrom } from "./lib/tidyOpenPass";
+import { nameKeyOf, defaultSportFrom, takeFactsInto, withHoldFactsFrom } from "./lib/tidyOpenPass";
+import { normalizeEntityName } from "../lib/entities/normalize-name";
 import {
   WORKLIST_QUESTIONS_MAX,
   answersFor,
@@ -108,6 +110,8 @@ const flaggedCardValidator = v.object({
   level: levelValidator,
   items: v.array(v.any()),
   playerIds: v.array(v.string()),
+  /** Names still waiting on the card: `isTeamlessOnLine` reads them (the line's "Apply to all"). */
+  pendingPlayerNames: v.optional(v.array(v.string())),
   teamIds: v.array(v.string()),
   bscTeamName: v.optional(v.string()),
   teamCheckOutcome: v.optional(v.string()),
@@ -126,6 +130,7 @@ type FlaggedCard = {
   level: "fix" | "check";
   items: TidyAttentionItem[];
   playerIds: string[];
+  pendingPlayerNames?: string[];
   teamIds: string[];
   bscTeamName?: string;
   teamCheckOutcome?: string;
@@ -167,8 +172,6 @@ const pageValidator = v.object({
   fix: v.number(),
   check: v.number(),
   awaiting: v.number(),
-  holdFix: v.boolean(),
-  holdLookup: v.boolean(),
   isDone: v.boolean(),
   continueCursor: v.string(),
 });
@@ -180,8 +183,6 @@ type LeafPage = {
   fix: number;
   check: number;
   awaiting: number;
-  holdFix: boolean;
-  holdLookup: boolean;
   isDone: boolean;
   continueCursor: string;
 };
@@ -198,6 +199,9 @@ function flaggedOf(
     level: attention.level as "fix" | "check",
     items: attention.items,
     playerIds: [...(card.playerIds ?? [])],
+    ...(card.pendingPlayerNames && card.pendingPlayerNames.length > 0
+      ? { pendingPlayerNames: [...card.pendingPlayerNames] }
+      : {}),
     teamIds: [...(card.teamOnCardIds ?? [])],
     ...(card.bscTeamName !== undefined ? { bscTeamName: card.bscTeamName } : {}),
     ...(card.teamCheckOutcome !== undefined ? { teamCheckOutcome: card.teamCheckOutcome } : {}),
@@ -218,14 +222,12 @@ function flaggedOf(
  * One page of a leaf's OWN cards (CARD_LOAD_PAGE rows / 4 MiB, the bounds the
  * checklist loaders page by): the cards with anything for a person, the compact
  * rows the career rule and the team batch read, and the counts over every card
- * of the page. The first page also answers the leaf's own facts. `holdOnly`
- * answers the counts and the holds alone. Internal.
+ * of the page. The first page also answers the leaf's own facts. Internal.
  */
 export const worklistLeafPage = internalQuery({
   args: {
     leafId: v.id("selectorOptions"),
     cursor: v.union(v.string(), v.null()),
-    holdOnly: v.optional(v.boolean()),
   },
   returns: pageValidator,
   handler: async (ctx, args): Promise<LeafPage> => {
@@ -250,8 +252,6 @@ export const worklistLeafPage = internalQuery({
       fix: 0,
       check: 0,
       awaiting: 0,
-      holdFix: false,
-      holdLookup: false,
       isDone: page.isDone,
       continueCursor: page.continueCursor,
     };
@@ -261,12 +261,8 @@ export const worklistLeafPage = internalQuery({
         liveAttentionFor(card, args.leafId, undefined, printRun, drops, knownTags),
       );
       if (isAwaitingTeamLookup(card)) out.awaiting += 1;
-      const held = parallelBuildHold(card);
-      if (held === "fix") out.holdFix = true;
-      if (held === "lookup") out.holdLookup = true;
       if (attention.level === "fix") out.fix += 1;
       else if (attention.level === "check") out.check += 1;
-      if (args.holdOnly) continue;
       if (attention.level !== "none") out.cards.push(flaggedOf(card, attention));
       if ((card.playerIds?.length ?? 0) > 0 && (card.teamOnCardIds?.length ?? 0) > 0) {
         out.lite.push({
@@ -369,6 +365,13 @@ export const worklistLabels = internalQuery({
   },
 });
 
+const claimHoldValidator = v.union(
+  v.literal("waitingOnSource"),
+  v.literal("tidyUpFirst"),
+  v.literal("lookingUpTeams"),
+  v.null(),
+);
+
 const buildValidator = v.object({
   leafId: v.id("selectorOptions"),
   job: v.union(
@@ -379,20 +382,19 @@ const buildValidator = v.object({
       failure: v.optional(v.string()),
     }),
   ),
-  /** An unbuilt parallel job whose source resolves: the leaf its cards are copied from. */
-  source: v.optional(
-    v.object({ leafId: v.id("selectorOptions"), jobStatus: v.optional(v.string()) }),
-  ),
+  /** A queued parallel job whose source resolves: the leaf its cards are copied from, and `setUp.claim`'s hold on it. */
+  source: v.optional(v.object({ leafId: v.id("selectorOptions"), hold: claimHoldValidator })),
 });
 type BuildRead = {
   leafId: Id<"selectorOptions">;
   job: { kind: "checklist" | "parallel"; status: string; failure?: string } | null;
-  source?: { leafId: Id<"selectorOptions">; jobStatus?: string };
+  source?: { leafId: Id<"selectorOptions">; hold: ParallelClaimHold | null };
 };
 
 /**
- * Each leaf's set-up job, and for every unbuilt parallel job the source it
- * waits on (`resolveBuildSource`, the call `setUp.claim` makes). Internal.
+ * Each leaf's set-up job, and for every queued parallel job the source it
+ * waits on (`resolveBuildSource`) with the hold `setUp.claim` would answer
+ * (`parallelClaimHold`, the same function). Internal.
  */
 export const worklistBuild = internalQuery({
   args: { leafIds: v.array(v.id("selectorOptions")) },
@@ -418,17 +420,13 @@ export const worklistBuild = internalQuery({
           ...(job.failure !== undefined ? { failure: job.failure } : {}),
         },
       };
-      if (job.kind === "parallel" && status !== "built" && status !== "skipped") {
+      if (job.kind === "parallel" && status === "queued") {
         const leaf = await ctx.db.get(leafId);
         const resolved = leaf ? await resolveBuildSource(ctx, leaf) : null;
-        if (resolved && resolved.status === "ok") {
-          const sourceJob = await ctx.db
-            .query("setUpJobs")
-            .withIndex("by_leaf", (q) => q.eq("leafId", resolved.source._id))
-            .first();
+        if (leaf && resolved && resolved.status === "ok") {
           read.source = {
             leafId: resolved.source._id,
-            ...(sourceJob ? { jobStatus: sourceJob.status } : {}),
+            hold: await parallelClaimHold(ctx, job, leaf, now),
           };
         }
       }
@@ -669,8 +667,6 @@ type LeafScan = {
   fix: number;
   check: number;
   awaiting: number;
-  holdFix: boolean;
-  holdLookup: boolean;
   cards: Map<string, FlaggedCard>;
   lite: LiteCard[];
   gateItems: Map<string, GateItem>;
@@ -701,8 +697,6 @@ async function scanLeaf(ctx: ActionCtx, leafId: Id<"selectorOptions">): Promise<
     fix: 0,
     check: 0,
     awaiting: 0,
-    holdFix: false,
-    holdLookup: false,
     cards: new Map(),
     lite: [],
     gateItems: new Map(),
@@ -719,8 +713,6 @@ async function scanLeaf(ctx: ActionCtx, leafId: Id<"selectorOptions">): Promise<
     scan.fix += page.fix;
     scan.check += page.check;
     scan.awaiting += page.awaiting;
-    scan.holdFix = scan.holdFix || page.holdFix;
-    scan.holdLookup = scan.holdLookup || page.holdLookup;
     for (const card of page.cards) scan.cards.set(card.cardId, card);
     scan.lite.push(...page.lite);
     if (scan.total > WORKLIST_LEAF_CARDS_MAX) {
@@ -732,28 +724,6 @@ async function scanLeaf(ctx: ActionCtx, leafId: Id<"selectorOptions">): Promise<
     cursor = page.continueCursor;
   }
   return scan;
-}
-
-/** A leaf's hold alone (a source leaf this call did not scan). */
-async function holdOfLeaf(
-  ctx: ActionCtx,
-  leafId: Id<"selectorOptions">,
-): Promise<{ fix: boolean; lookup: boolean }> {
-  let fix = false;
-  let lookup = false;
-  let cursor: string | null = null;
-  for (;;) {
-    const page: LeafPage = await ctx.runQuery(internal.tidyWorklist.worklistLeafPage, {
-      leafId,
-      cursor,
-      holdOnly: true,
-    });
-    fix = fix || page.holdFix;
-    lookup = lookup || page.holdLookup;
-    if (page.isDone) break;
-    cursor = page.continueCursor;
-  }
-  return { fix, lookup };
 }
 
 /**
@@ -868,8 +838,7 @@ async function readFacts(ctx: ActionCtx, scan: LeafScan): Promise<void> {
   if (![...scan.cards.values()].some(hasPendingNames)) return;
   try {
     const facts = await tidyLeafFactsImpl(ctx, { selectorOptionId: scan.leafId });
-    for (const item of facts.gateItems) scan.gateItems.set(nameKeyOf(item.kind, item.name), item);
-    for (const name of facts.setPickNames) scan.setPickNames.add(name);
+    takeFactsInto(facts, scan.gateItems, scan.setPickNames);
   } catch {
     // Missing data is not a claim: the names are asked without it.
   }
@@ -895,6 +864,7 @@ function questionsOf(
         level: card.level,
         items: card.items,
         playerIds: card.playerIds,
+        ...(card.pendingPlayerNames ? { pendingPlayerNames: card.pendingPlayerNames } : {}),
         teamIds: card.teamIds,
         ...(card.bscTeamName !== undefined ? { bscTeamName: card.bscTeamName } : {}),
         ...(card.teamCheckOutcome !== undefined ? { teamCheckOutcome: card.teamCheckOutcome } : {}),
@@ -1059,6 +1029,11 @@ export async function setWorklistPass(
   const questionsMax = args.questionsMax ?? WORKLIST_QUESTIONS_MAX;
 
   // 1. The leaves, in tree order. Past the cap the call is refused, not cut short.
+  if (args.leafIds && args.leafIds.length > WORKLIST_LEAVES_MAX) {
+    throw new ConvexError(
+      `That is ${args.leafIds.length} checklists, more than ${WORKLIST_LEAVES_MAX} a worklist reads. Ask for fewer.`,
+    );
+  }
   const all = await ctx.runQuery(internal.tidyOpenPass.setLeaves, { setId: args.setId });
   if (all.length > WORKLIST_LEAVES_MAX) {
     throw new ConvexError(
@@ -1127,14 +1102,14 @@ export async function setWorklistPass(
     )
   ).flat();
   const scanOf = new Map(accepted.map((s) => [s.leafId as string, s] as const));
-  const holdOf = new Map<string, { fix: boolean; lookup: boolean }>();
-  for (const build of builds) {
-    const sourceId = build.source?.leafId;
-    if (!sourceId || holdOf.has(sourceId)) continue;
-    const scan = scanOf.get(sourceId);
-    holdOf.set(sourceId, scan ? { fix: scan.holdFix, lookup: scan.holdLookup } : await holdOfLeaf(ctx, sourceId));
-  }
-  const holdLeaves = new Set<string>(builds.flatMap((b) => (b.source ? [b.source.leafId as string] : [])));
+  // A source whose cards hold the parallels back (`setUp.claim`'s answer): pink, or a lookup waiting.
+  const holdLeaves = new Set<string>(
+    builds.flatMap((b) =>
+      b.source && (b.source.hold === "tidyUpFirst" || b.source.hold === "lookingUpTeams")
+        ? [b.source.leafId as string]
+        : [],
+    ),
+  );
 
   const needTeams = new Set<string>();
   const needPlayers = new Set<string>();
@@ -1205,7 +1180,7 @@ export async function setWorklistPass(
       const extra: Record<string, unknown> = {};
       if (fact?.noExistingMatch) extra.noExistingMatch = true;
       if (fact?.candidatePlace) extra.candidatePlace = true;
-      if (kind === "player" && scan?.setPickNames.has(q.printed ?? "")) extra.setPick = true;
+      if (kind === "player" && scan?.setPickNames.has(normalizeEntityName((q.printed ?? "").trim()))) extra.setPick = true;
       if (Object.keys(extra).length > 0) evidence.set(q.key, extra);
     } else if (q.kind === "noTeam") {
       const row = rows.get(first.cardId);
@@ -1252,15 +1227,7 @@ export async function setWorklistPass(
     if (b?.job) {
       build = { status: b.job.status, ...(b.job.failure !== undefined ? { failure: b.job.failure } : {}) };
       if (b.source) {
-        const sourceJobBuilt = b.source.jobStatus === undefined || b.source.jobStatus === "built";
-        const hold = holdOf.get(b.source.leafId);
-        const reason = !sourceJobBuilt
-          ? ("waitingOnSource" as const)
-          : hold?.fix
-            ? ("tidyUpFirst" as const)
-            : hold?.lookup
-              ? ("lookingUpTeams" as const)
-              : undefined;
+        const reason = b.source.hold ?? undefined;
         if (reason) build.holdBy = { leafId: b.source.leafId, reason };
       }
     }

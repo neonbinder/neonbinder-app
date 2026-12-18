@@ -25,6 +25,45 @@ import {
   runOpenPass as webRunOpenPass,
 } from "../components/SetSelector/tidy/walk-memory";
 
+// Faults the tests switch on: the server's own calls (what `tidyOpenPass.ts` imports) throw on
+// demand. The browser's path reaches the same functions through the module's own references,
+// which a mock of the module's exports does not touch, so the two worlds stay comparable.
+const faults = vi.hoisted(() => ({
+  facts: false,
+  /** `loadLeafChecklistCards` throws for this leaf from its `from`th call on (1 = the first read). */
+  leaf: null as { id: string; from: number } | null,
+  leafCalls: 0,
+  enqueueName: null as string | null,
+}));
+vi.mock("./selectorOptions", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./selectorOptions")>();
+  return {
+    ...original,
+    tidyLeafFactsImpl: (...args: Parameters<typeof original.tidyLeafFactsImpl>) => {
+      if (faults.facts) throw new Error("facts are down");
+      return original.tidyLeafFactsImpl(...args);
+    },
+    loadLeafChecklistCards: (...args: Parameters<typeof original.loadLeafChecklistCards>) => {
+      if (faults.leaf !== null && (args[1] as string) === faults.leaf.id) {
+        faults.leafCalls += 1;
+        if (faults.leafCalls >= faults.leaf.from) throw new Error("leaf is too big");
+      }
+      return original.loadLeafChecklistCards(...args);
+    },
+  };
+});
+// Every enqueue (the browser's public one and the server's) normalises each name through this.
+vi.mock("./tidyNames", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./tidyNames")>();
+  return {
+    ...original,
+    nameAndKey: (raw: string) => {
+      if (faults.enqueueName !== null && raw === faults.enqueueName) throw new Error("enqueue is down");
+      return original.nameAndKey(raw);
+    },
+  };
+});
+
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
 }).glob("./**/*.*s");
@@ -46,6 +85,10 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout"] });
 });
 afterEach(async () => {
+  faults.facts = false;
+  faults.leaf = null;
+  faults.leafCalls = 0;
+  faults.enqueueName = null;
   // Cancel before the real timers come back (a held job would hang the drain).
   for (const t of live.splice(0)) await cancelScheduled(t);
   vi.useRealTimers();
@@ -80,7 +123,10 @@ async function seed(t: T) {
       }),
       insert: await printCard(ctx, w, { leaf: w.insert, number: "I1", pendingPlayerNames: ["Tony Gwynn"] }),
     };
-    return { w: { base: w.base, insert: w.insert, parallel: w.parallel, set: w.set, sport: w.sport }, cards };
+    return {
+      w: { base: w.base, insert: w.insert, parallel: w.parallel, set: w.set, sport: w.sport, year: w.year },
+      cards,
+    };
   });
 }
 
@@ -217,6 +263,27 @@ describe("runLeaf: the browser's open pass, on the server", () => {
     expect(out.cardsLinked).toBeGreaterThanOrEqual(1);
   });
 
+  test("a lookup enqueue that fails leaves the browser's world and the server's the same", async () => {
+    faults.enqueueName = "Nobody Known";
+    const browserT = newT();
+    const serverT = newT();
+    const browserWorld = await seed(browserT);
+    const serverWorld = await seed(serverT);
+
+    await runInBrowser(browserT, browserWorld.w.base);
+    const out = await serverT.withIdentity(ADMIN).action(api.tidyOpenPass.runLeaf, { leafId: serverWorld.w.base });
+
+    const browser = await snapshot(browserT);
+    const server = await snapshot(serverT);
+    expect(server).toEqual(browser);
+    // Nothing queued (the failed call held every name of the leaf's batch), and the links stand.
+    expect(server.lookups).toEqual([]);
+    expect(server.cards.find((c) => c.number === "1")!.players).toEqual(["Tony Gwynn=>Tony Gwynn"]);
+    expect(server.cards.find((c) => c.number === "4")!.pendingPlayers).toEqual(["Nobody Known"]);
+    expect(out.failed).toBe(false);
+    expect(out.lookupsQueued).toBe(0);
+  });
+
   test("a second pass finds nothing left to link and leaves the cards as they are", async () => {
     const t = newT();
     const world = await seed(t);
@@ -239,6 +306,22 @@ describe("runLeaf: the browser's open pass, on the server", () => {
     expect(out.failed).toBe(false);
     const snap = await snapshot(t);
     expect(snap.cards.find((c) => c.number === "1")!.players).toEqual(["Tony Gwynn=>Tony Gwynn"]);
+  });
+
+  test("a facts call that throws still links the lone-match names and holds nothing back", async () => {
+    faults.facts = true;
+    const t = newT();
+    const world = await seed(t);
+    const out = await t.withIdentity(ADMIN).action(api.tidyOpenPass.runLeaf, { leafId: world.w.base });
+    expect(out.facts).toBe("failed");
+    expect(out.failed).toBe(false);
+    expect(out.cardsLinked).toBeGreaterThanOrEqual(1);
+    const snap = await snapshot(t);
+    expect(snap.cards.find((c) => c.number === "1")!.players).toEqual(["Tony Gwynn=>Tony Gwynn"]);
+    // The names nobody knows are still queued for lookup.
+    expect(snap.lookups).toEqual(
+      expect.arrayContaining(["player|known nobody|queued", "team|mystery team|queued"]),
+    );
   });
 
   test("a leaf that is gone is refused", async () => {
@@ -314,6 +397,58 @@ describe("runSet: the set's card-bearing leaves, a budget and a cursor", () => {
     });
     expect(out.leaves).toHaveLength(3);
     expect(await snapshot(t)).toEqual(once);
+  });
+
+  test("a pass that throws part-way is that leaf's failed summary and runSet carries on to the next leaf", async () => {
+    const t = newT();
+    const world = await seed(t);
+    // The leaf's cards read for the start and the first rows; a later re-read fails.
+    faults.leaf = { id: world.w.base as string, from: 3 };
+    const out = await t.withIdentity(ADMIN).action(api.tidyOpenPass.runSet, { setId: world.w.set });
+    expect(out.complete).toBe(true);
+    expect(out.leaves.map((l) => l.leafId)).toEqual([world.w.base, world.w.insert, world.w.parallel]);
+    expect(out.leaves.map((l) => l.failed)).toEqual([true, false, false]);
+    // The leaf after the failed one was reached.
+    const snap = await snapshot(t);
+    expect(snap.cards.find((c) => c.number === "I1")!.players).toEqual(["Tony Gwynn=>Tony Gwynn"]);
+  });
+
+  test("a leaf whose reads throw (over the card cap, deleted mid-run) is its failed summary and the cursor advances", async () => {
+    const t = newT();
+    const world = await seed(t);
+    faults.leaf = { id: world.w.base as string, from: 1 };
+    const first = await t.action(internal.tidyOpenPass.runSetAs, {
+      userId: ADMIN.subject,
+      setId: world.w.set,
+      budgetMs: 0,
+    });
+    expect(first.leaves).toEqual([
+      { leafId: world.w.base, pink: 0, settled: 0, facts: "failed", cardsLinked: 0, lookupsQueued: 0, failed: true },
+    ]);
+    expect(first.complete).toBe(false);
+    expect(first.continueCursor).toBe(world.w.base);
+    const rest = await t.action(internal.tidyOpenPass.runSetAs, {
+      userId: ADMIN.subject,
+      setId: world.w.set,
+      cursor: first.continueCursor!,
+    });
+    expect(rest.complete).toBe(true);
+    expect(rest.leaves.map((l) => [l.leafId, l.failed])).toEqual([
+      [world.w.insert, false],
+      [world.w.parallel, false],
+    ]);
+  });
+
+  test("a year or a sport id is refused: it is not a set", async () => {
+    const t = newT();
+    const world = await seed(t);
+    const asAdmin = t.withIdentity(ADMIN);
+    for (const id of [world.w.year, world.w.sport]) {
+      await expect(asAdmin.action(api.tidyOpenPass.runSet, { setId: id })).rejects.toThrow(/pick a set/i);
+      await expect(
+        t.action(internal.tidyOpenPass.runSetAs, { userId: ADMIN.subject, setId: id }),
+      ).rejects.toThrow(/pick a set/i);
+    }
   });
 
   test("a signed-in non-admin is refused", async () => {

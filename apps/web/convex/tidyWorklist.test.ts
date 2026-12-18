@@ -12,6 +12,7 @@ import { cancelScheduled } from "../lib/testing/drain-scheduled";
 import { addPlayer, addTeam, printCard, seedTidyWorld } from "../lib/testing/tidy-world";
 import { insertTestCard } from "../lib/testing/card-row";
 import { nameKeyOf } from "./lib/tidyOpenPass";
+import { WORKLIST_LEAVES_MAX } from "./tidyWorklist";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -279,6 +280,31 @@ describe("setWorklist: unknown tags", () => {
   });
 });
 
+describe("setWorklist: the set pick", () => {
+  test("a set pick is found whichever way the question's first spelling is cased or accented", async () => {
+    const t = newT();
+    const w = await world(t);
+    await t.run(async (ctx) => {
+      const padresBo = await addPlayer(ctx, w, "Bo Jackson", [{ teamId: w.padres, fromYear: 2020, toYear: 2025 }]);
+      await addPlayer(ctx, w, "Bo Jackson", [{ teamId: w.mets, fromYear: 2020, toYear: 2025 }]);
+      // The set already answered this name (card 3); two cards still print it, in two spellings.
+      // The facts first see the card stored first ("Bo Jackson", number 10); the worklist
+      // sorts by number, so its question is named by the other ("BÓ  JACKSON").
+      await printCard(ctx, w, { number: "10", pendingPlayerNames: ["Bo Jackson"] });
+      await printCard(ctx, w, { number: "2", pendingPlayerNames: ["BÓ  JACKSON"] });
+      await printCard(ctx, w, {
+        number: "3",
+        extra: { playerIds: [padresBo], playerLinks: [{ playerId: padresBo, nameOnCard: "Bo Jackson" }] },
+      });
+    });
+    const out = await worklist(t, w.set);
+    const names = byKind(out.questions, "playerName");
+    expect(names).toHaveLength(1);
+    expect(names[0].printed).toBe("BÓ  JACKSON".trim());
+    expect(names[0].evidence).toMatchObject({ setPick: true });
+  });
+});
+
 describe("setWorklist: noTeam and the team evidence", () => {
   test("a teamless card with a linked player offers the career's team; a card whose listing printed a team holds the pick back and offers it as a choice", async () => {
     const t = newT();
@@ -319,6 +345,30 @@ describe("setWorklist: noTeam and the team evidence", () => {
     expect(listedEvidence.options.every((o) => !o.preselected)).toBe(true);
     expect(listedEvidence.options.map((o) => o.teamId)).toContain(w.padres);
     expect(listedEvidence.listed.choices.map((c) => c.teamId)).toEqual([w.padres]);
+  });
+
+  test("a card with a player name waiting, or with nobody on it, is its own noTeam question", async () => {
+    const t = newT();
+    const w = await world(t);
+    const cards = await t.run(async (ctx) => {
+      const gwynn = await addPlayer(ctx, w, "Tony Gwynn", [{ teamId: w.padres, fromYear: 2020, toYear: 2025 }]);
+      const link = { playerIds: [gwynn], playerLinks: [{ playerId: gwynn, nameOnCard: "Tony Gwynn" }], cardName: "Tony Gwynn" };
+      return {
+        a: await printCard(ctx, w, { number: "1", extra: link }),
+        b: await printCard(ctx, w, { number: "2", extra: link }),
+        waiting: await printCard(ctx, w, { number: "3", extra: link, pendingPlayerNames: ["Somebody Else"] }),
+        none1: await printCard(ctx, w, { number: "4", extra: { cardName: "Team Card" } }),
+        none2: await printCard(ctx, w, { number: "5", extra: { cardName: "Team Card Two" } }),
+      };
+    });
+    const out = await worklist(t, w.set);
+    const noTeam = byKind(out.questions, "noTeam");
+    const groups = noTeam.map((q) => q.cards.map((c) => c.cardId));
+    expect(groups).toContainEqual([cards.a, cards.b]);
+    expect(groups).toContainEqual([cards.waiting]);
+    expect(groups).toContainEqual([cards.none1]);
+    expect(groups).toContainEqual([cards.none2]);
+    expect(noTeam).toHaveLength(4);
   });
 
   test("cards waiting on the team lookup are counted, never asked", async () => {
@@ -368,6 +418,7 @@ describe("setWorklist: the build", () => {
         leafId: parallelInsert,
         kind: "parallel",
         status: jobStatus,
+        ...(jobStatus === "building" ? { leaseExpiresAt: Date.now() + 60 * 60 * 1000 } : {}),
         attempts: 0,
         updatedAt: 1,
       });
@@ -438,6 +489,19 @@ describe("setWorklist: the build", () => {
       leafId: w.base,
       reason: "lookingUpTeams",
     });
+  });
+
+  test("only a queued parallel job is held, as setUp.claim holds it", async () => {
+    const t = newT();
+    const w = await world(t);
+    const { parallelInsert } = await withParallel(t, w, "building");
+    await t.run(async (ctx) => {
+      await printCard(ctx, w, { number: "1", pendingPlayerNames: ["Base Name"] });
+    });
+    const out = await worklist(t, w.set);
+    expect(out.leaves.find((l) => l.leafId === parallelInsert)?.build).toEqual({ status: "building" });
+    // Nothing is held, so no question sorts first for it.
+    expect(out.questions.every((q) => !q.holdsParallels)).toBe(true);
   });
 
   test("a source leaf outside leafIds is still read for the hold", async () => {
@@ -626,6 +690,27 @@ describe("setWorklist: cursor, budget and caps", () => {
     const t = newT();
     const w = await world(t);
     await expect(worklist(t, w.set, { leafIds: [w.sport] })).rejects.toThrow(/not in this set/);
+  });
+
+  test("a year or a sport id is refused: it is not a set", async () => {
+    const t = newT();
+    const w = await world(t);
+    for (const id of [w.year, w.sport]) {
+      await expect(worklist(t, id)).rejects.toThrow(/pick a set/i);
+      await expect(
+        t.action(internal.tidyWorklist.setWorklistAs, { userId: ADMIN.subject, setId: id }),
+      ).rejects.toThrow(/pick a set/i);
+    }
+  });
+
+  test("more leafIds than the leaf cap is refused before anything is read", async () => {
+    const t = newT();
+    const w = await world(t);
+    const leafIds = Array.from({ length: WORKLIST_LEAVES_MAX + 1 }, () => w.base);
+    await expect(worklist(t, w.set, { leafIds })).rejects.toThrow(/more than 1000/);
+    await expect(
+      t.action(internal.tidyWorklist.setWorklistAs, { userId: ADMIN.subject, setId: w.set, leafIds }),
+    ).rejects.toThrow(/more than 1000/);
   });
 });
 
