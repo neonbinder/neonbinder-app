@@ -2441,17 +2441,6 @@ function PlayerDetail({
             value={country}
             onChange={(e) => setCountry(e.target.value)}
           />
-          <Input
-            ref={shortCaptionNameRef}
-            label="Short caption name"
-            value={shortCaptionName}
-            placeholder="PCA"
-            error={shortCaptionNameError ?? undefined}
-            onChange={(e) => {
-              setShortCaptionName(e.target.value);
-              setShortCaptionNameError(null);
-            }}
-          />
           {showLeague && (
             <label className="block">
               <span className="mb-1 block text-sm font-medium text-ink-2">
@@ -2474,6 +2463,17 @@ function PlayerDetail({
               </select>
             </label>
           )}
+          <Input
+            ref={shortCaptionNameRef}
+            label="Short caption name"
+            value={shortCaptionName}
+            placeholder="PCA"
+            error={shortCaptionNameError ?? undefined}
+            onChange={(e) => {
+              setShortCaptionName(e.target.value);
+              setShortCaptionNameError(null);
+            }}
+          />
         </div>
 
         {showCareerYears && (
