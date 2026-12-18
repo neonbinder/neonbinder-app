@@ -89,6 +89,19 @@ vi.mock("@/components/SetSelector/card-attention", async () => {
   };
 });
 
+// NEO-906: `walkOrder` moved to `convex/lib/tidyWalkOrder.ts`, which reads these straight from
+// `convex/`, so the same stand-ins sit at that seam too.
+vi.mock("../../convex/features/cardAttention", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../convex/features/cardAttention")>()),
+  deriveCardAttention: (card: { level?: "fix" | "check" | "none" }) => ({ level: card.level ?? "none" }),
+  isAwaitingTeamLookup: () => false,
+}));
+vi.mock("../../convex/features/cardAttentionLive", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../convex/features/cardAttentionLive")>()),
+  liveAttentionFor: () => ({}),
+  leafDefaultPrintRun: () => undefined,
+}));
+
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {

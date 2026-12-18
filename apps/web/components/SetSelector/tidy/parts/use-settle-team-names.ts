@@ -2,7 +2,11 @@ import { useCallback, useEffect, useRef } from "react";
 import { useAction } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import { cardWaitsOnSettle, type SettleCardFacts } from "../../../../convex/lib/settleWaiting";
 import { useWalkMemory } from "../walk-memory";
+
+// NEO-906: the settle predicate lives in `convex/lib/settleWaiting.ts`.
+export { cardWaitsOnSettle, type SettleCardFacts };
 
 /**
  * NEO-681 — settle the walk's leaf after the operator makes a team or saves an
@@ -25,23 +29,6 @@ export function useSettleTeamNames(leafId: Id<"selectorOptions">): () => void {
       .catch(() => 0)
       .then((linked) => memory.endSettle(linked));
   }, [settle, leafId, memory]);
-}
-
-/** The part of a card the settle's "is anything waiting" test reads. */
-export type SettleCardFacts = {
-  pendingTeamNames?: readonly string[];
-  pendingPlayerNames?: readonly string[];
-  teamOnCardIds?: readonly unknown[];
-};
-
-/**
- * NEO-681 — a card the server can settle: a team name waiting (a team or alias
- * may answer to it now), or a player name waiting beside a linked team (two
- * players answer to the name and the card's team may separate them).
- */
-export function cardWaitsOnSettle(card: SettleCardFacts): boolean {
-  if ((card.pendingTeamNames?.length ?? 0) > 0) return true;
-  return (card.pendingPlayerNames?.length ?? 0) > 0 && (card.teamOnCardIds?.length ?? 0) > 0;
 }
 
 /**

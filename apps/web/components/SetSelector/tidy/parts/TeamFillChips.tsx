@@ -3,7 +3,7 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { MAX_CARD_TEAMS } from "../../../../convex/features/cardAttention";
-import { idSetKey } from "../../../../convex/lib/teamFill";
+import { buildTeamLine, teamPrefillInputs, type PlayerEvidence } from "../../../../convex/lib/teamPrefill";
 import { teamOptionLabel } from "../../../../lib/teams/team-era";
 import { teamFullName } from "../../../../lib/teams/team-name";
 import NeonButton from "../../../modules/NeonButton";
@@ -15,7 +15,6 @@ import { careerHeading, chipYearsText, marketplaceHeading, outcomeHeading, playe
 import InlineNewTeam from "./InlineNewTeam";
 import TeamChipButton from "./TeamChip";
 import { useSettleTeamNames } from "./use-settle-team-names";
-import { buildTeamLine, type PlayerEvidence, type TeamHold } from "./team-line";
 import type { TidyWrite } from "./tidy-write";
 
 type ContextPlayer = NonNullable<TidyCardContext>["players"][number];
@@ -25,9 +24,6 @@ type TeamChip = {
   label: string;
   playerNames: string[];
 };
-
-/** `teamSuggestionsForPreview` answers for at most this many players; a card has a handful. */
-const EVIDENCE_MAX_PLAYERS = 32;
 
 /**
  * NEO-645 — a card with NO team: the chips, the search, New team, and "No team
@@ -84,9 +80,15 @@ export default function TeamFillChips({
   /** ADD mode (NEO-692): the teams the card already has. Absent on a card with no team. */
   onCardTeamIds?: readonly Id<"teams">[];
 }) {
-  const playerIds = useMemo(
-    () => [...new Set<string>(row.playerIds ?? [])].slice(0, EVIDENCE_MAX_PLAYERS),
-    [row.playerIds],
+  const { _id: rowId, playerIds: rowPlayerIds, bscTeamName, teamCheckOutcome } = row;
+  const { playerIds, batchSets, held } = useMemo(
+    () =>
+      teamPrefillInputs({
+        row: { _id: rowId, playerIds: rowPlayerIds, bscTeamName, teamCheckOutcome },
+        leafCards,
+        setNoTeam,
+      }),
+    [rowId, rowPlayerIds, bscTeamName, teamCheckOutcome, leafCards, setNoTeam],
   );
   const evidenceRes = useQuery(
     api.cardChecklist.teamSuggestionsForPreview,
@@ -130,30 +132,6 @@ export default function TeamFillChips({
   };
   useInlinePart(searchOpen, closeSearch, searchScopeRef);
 
-  // Batch: the distinct team sets the checklist's OTHER cards of this player set carry.
-  const batchSets = useMemo(() => {
-    if (playerIds.length === 0) return [];
-    const key = idSetKey(playerIds);
-    const sets = new Map<string, Array<Id<"teams">>>();
-    for (const card of leafCards) {
-      if (card._id === row._id) continue;
-      const teams = card.teamOnCardIds ?? [];
-      // A team on a card is the card's team, whoever wrote it (NEO-656, J8).
-      if (teams.length === 0 || idSetKey(card.playerIds ?? []) !== key) continue;
-      const teamKey = idSetKey(teams);
-      if (!sets.has(teamKey)) sets.set(teamKey, [...new Set(teams)]);
-    }
-    return [...sets.values()];
-  }, [leafCards, playerIds, row._id]);
-
-  // The claim standing on the card, if any (rule 8). A failed lookup is none.
-  const held: TeamHold | null = setNoTeam
-    ? "setNoTeam"
-    : bscName !== ""
-      ? "listing"
-      : row.teamCheckOutcome === "checklist"
-        ? "checklist"
-        : null;
   const line = useMemo(
     () =>
       buildTeamLine({

@@ -26,6 +26,7 @@ import {
   stintsWithKeys,
   type TeamFactsMemo,
 } from "./lib/careerCoverageFacts";
+import { CAREER_GAPS_MAX_LEAVES, CAREER_GAPS_MAX_PAIRS } from "./lib/careerGapPairs";
 import { CAREER_COVERAGE_MAX_PAIRS, careerCoversCardTeam } from "./lib/careerCoverage";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
@@ -189,21 +190,8 @@ export const coverageForPairs = internalQuery({
   },
 });
 
-/**
- * NEO-656 (J5/J6) — the most pairs one `careerGaps` call answers. One subscribed
- * query serves a leaf's cards (the client de-duplicates the pairs), so this
- * bounds the read, not the leaf: each distinct player and team is one document,
- * and nothing here ever reads a card.
- */
-export const CAREER_GAPS_MAX_PAIRS = 1024;
-
-/**
- * NEO-656 (security audit, S7) — the most distinct leaves (`selectorOptionId`s)
- * one `careerGaps` call answers. Each leaf is about ten ancestry reads, so the
- * pair cap alone would let 1024 pairs on 1024 leaves read ten thousand
- * documents. A walk's pairs sit in one leaf (and the checklist's in a few).
- */
-export const CAREER_GAPS_MAX_LEAVES = 64;
+// NEO-906: the caps live with the pair building (`lib/careerGapPairs.ts`), which the web hook imports too.
+export { CAREER_GAPS_MAX_PAIRS, CAREER_GAPS_MAX_LEAVES };
 
 /**
  * NEO-656 (Jason: "it should read real data and display pink/blue as
