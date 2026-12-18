@@ -4801,16 +4801,22 @@ describe("NEO-856: short caption name", () => {
     );
   });
 
-  it("a server refusal shows as the panel's save error, and the typing stays", async () => {
+  it("a server refusal shows at the field, which takes focus, and typing clears it", async () => {
+    const refusal = `"Ken Griffey Jr." isn't shorter than "Ken Griffey Jr.", so it wouldn't shorten anything.`;
     mockSavePlayerFields.mockRejectedValue(
-      new ConvexError(`"Ken Griffey Jr." isn't shorter than "Ken Griffey Jr.", so it wouldn't shorten anything.`),
+      new ConvexError({ code: "SHORT_CAPTION_NAME", message: refusal }),
     );
     render(<PlayerManagement />);
     selectGriffey();
     fireEvent.change(field(), { target: { value: "Ken Griffey Jr." } });
     save();
-    const said = await screen.findByText(/isn't shorter than "Ken Griffey Jr\."/);
-    expect(said.getAttribute("role")).toBe("alert");
+    const said = await screen.findByText(refusal);
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+    expect(field().getAttribute("aria-describedby")).toBe(said.id);
+    expect(document.activeElement).toBe(field());
     expect(field().value).toBe("Ken Griffey Jr.");
+    fireEvent.change(field(), { target: { value: "KGJ" } });
+    expect(screen.queryByText(refusal)).toBeNull();
+    expect(field().getAttribute("aria-invalid")).toBeNull();
   });
 });

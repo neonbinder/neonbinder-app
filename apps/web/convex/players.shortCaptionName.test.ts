@@ -47,7 +47,10 @@ const refusal = async (p: Promise<unknown>): Promise<string> => {
   try {
     await p;
   } catch (e) {
-    return (e as { data?: string }).data ?? String(e);
+    // Structured, so the panel can tell it from any other refusal and show it at the field.
+    const { data } = e as { data?: { code?: string; message?: string } };
+    if (data?.code === "SHORT_CAPTION_NAME" && data.message) return data.message;
+    return String(e);
   }
   throw new Error("expected a refusal");
 };

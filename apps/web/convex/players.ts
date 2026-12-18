@@ -4459,6 +4459,14 @@ export const createByAdmin = mutation({
 });
 
 /**
+ * NEO-856 — a refused short caption name. Structured, like SPORT_HAS_CARDS, so
+ * the player panel can show the sentence at the field it is about.
+ */
+function shortCaptionNameRefused(message: string) {
+  return new ConvexError({ code: "SHORT_CAPTION_NAME", message });
+}
+
+/**
  * NEO-212: manual field entry for the player editor — the counterpart of
  * `teams.saveTeamFields`.
  *
@@ -4740,9 +4748,9 @@ export const savePlayerFields = mutation({
         patch.shortCaptionName = undefined;
       } else {
         const short = normalizeCaptionShort(args.shortCaptionName);
-        if (!short.ok) throw new ConvexError(short.message);
+        if (!short.ok) throw shortCaptionNameRefused(short.message);
         const tooLong = shortNotShorterProblem(short.short, patch.name ?? existing.name);
-        if (tooLong) throw new ConvexError(tooLong);
+        if (tooLong) throw shortCaptionNameRefused(tooLong);
         patch.shortCaptionName = short.short;
       }
     }
