@@ -57,19 +57,20 @@ function stubLayout(wide: boolean) {
 }
 
 const STATS: StatWidget[] = [
-  { key: "salesToday", value: "$42.50", words: "3 orders today", tone: "green" },
-  { key: "salesWeek", value: "$310.00", words: "11 orders this week", tone: "green" },
+  { key: "salesToday", value: "$42.50", words: "3 orders sold today", tone: "green" },
+  { key: "salesWeek", value: "$310.00", words: "11 orders sold this week", tone: "green" },
   { key: "runsWeek", value: "6", words: "runs sorted this week", tone: "blue" },
   { key: "runsToday", value: "2", words: "runs sorted today", tone: "blue" },
 ];
 
-function band(actions: boolean, stats: readonly StatWidget[] = STATS) {
+function band(actions: boolean, stats: readonly StatWidget[] = STATS, hold = false) {
   return (
     <TopBand
       lead={<section data-lead>Out the Door</section>}
       columns={COLUMNS}
       actions={actions ? <section data-actions>In the Hopper</section> : null}
       stats={stats}
+      hold={hold}
     />
   );
 }
@@ -128,7 +129,7 @@ describe("TopBand beside its lead (lg and up)", () => {
     actionsHeight = 150;
     render(band(true));
     // 500 - (150 + 32) = 318: bottoms 100, 212 fit; 324 does not.
-    expect(drawn()).toEqual(["$42.50 3 orders today", "$310.00 11 orders this week"]);
+    expect(drawn()).toEqual(["$42.50 3 orders sold today", "$310.00 11 orders sold this week"]);
     // The widgets that do not fit are not in the document at all: not in the tree, not in the tab order.
     expect(screen.queryByText("runs sorted this week")).toBeNull();
     expect(screen.queryByText("runs sorted today")).toBeNull();
@@ -213,10 +214,48 @@ describe("TopBand beside its lead (lg and up)", () => {
     leadHeight = 400;
     const { container, rerender } = render(band(true));
     expect(container.firstElementChild?.className).toContain(COLUMNS);
-    // Only widgets on offer is still a side column; neither is none.
+    // Only widgets that fit is still a side column; neither is none.
     rerender(band(false, [STATS[0]]));
     expect(container.firstElementChild?.className).toContain(COLUMNS);
     rerender(band(false, []));
+    expect(container.firstElementChild?.className).not.toContain(COLUMNS);
+  });
+
+  it("widgets on offer, none fitting and no actions: the lead takes the full width, and the probe is still there measuring", () => {
+    stubLayout(true);
+    leadHeight = 50;
+    const { container, rerender } = render(band(false));
+    expect(drawn()).toEqual([]);
+    expect(container.firstElementChild?.className).not.toContain(COLUMNS);
+    // The probe stays mounted, on the columns' own grid, so it measures at the side column's real width.
+    const probe = container.querySelector("ul[inert]")!;
+    expect(probe).toBeTruthy();
+    expect(probe.parentElement?.className).toContain(COLUMNS);
+    expect(probe.parentElement?.getAttribute("aria-hidden")).toBe("true");
+    expect(probe.querySelectorAll("li")).toHaveLength(4);
+    // The lead grows (it is re-measured): the first widget fits, and the column comes back.
+    leadHeight = 150;
+    act(() => observers.forEach((o) => o.callback()));
+    expect(drawn()).toHaveLength(1);
+    expect(container.firstElementChild?.className).toContain(COLUMNS);
+    // And shrinks again: back to the full width, no swing in between.
+    leadHeight = 50;
+    act(() => observers.forEach((o) => o.callback()));
+    expect(drawn()).toEqual([]);
+    expect(container.firstElementChild?.className).not.toContain(COLUMNS);
+    // With an action beside it the column is kept whatever the fit.
+    rerender(band(true));
+    expect(container.firstElementChild?.className).toContain(COLUMNS);
+  });
+
+  it("hold keeps the column reserved while what sits in it is still to come, with nothing in it yet", () => {
+    stubLayout(true);
+    leadHeight = 400;
+    const { container, rerender } = render(band(false, [], true));
+    expect(container.firstElementChild?.className).toContain(COLUMNS);
+    expect(screen.queryByRole("list", { name: "Totals" })).toBeNull();
+    // The hold ends with nothing to draw: the lead widens.
+    rerender(band(false, [], false));
     expect(container.firstElementChild?.className).not.toContain(COLUMNS);
   });
 
@@ -231,6 +270,31 @@ describe("TopBand beside its lead (lg and up)", () => {
     // One more measure: lead, actions, probe and four widgets, and no re-render storm after it.
     expect(spy.mock.calls.length - after).toBeLessThan(10);
     expect(drawn()).toHaveLength(2);
+  });
+});
+
+describe("TopBand with no lead", () => {
+  it("is the narrow column of actions, no grid columns, and its actions keep their place when a lead arrives or goes", () => {
+    stubLayout(true);
+    const bare = (lead: boolean) => (
+      <TopBand
+        lead={lead ? <section data-lead>Out the Door</section> : null}
+        columns={COLUMNS}
+        actions={<section data-actions>In the Hopper</section>}
+        stats={[]}
+        hold
+      />
+    );
+    const { container, rerender } = render(bare(true));
+    const actions = screen.getByText("In the Hopper");
+    expect(container.firstElementChild?.className).toContain(COLUMNS);
+    rerender(bare(false));
+    expect(screen.getByText("In the Hopper")).toBe(actions);
+    expect(container.firstElementChild?.className).toContain("max-w-2xl");
+    expect(container.firstElementChild?.className).not.toContain("grid-cols");
+    expect(screen.queryByText("Out the Door")).toBeNull();
+    rerender(bare(true));
+    expect(screen.getByText("In the Hopper")).toBe(actions);
   });
 });
 
@@ -249,6 +313,6 @@ describe("TopBand stacked (below lg)", () => {
     stubLayout(false);
     render(band(false, [STATS[0]]));
     const p = screen.getByText("$42.50").closest("p")!;
-    expect(p.textContent).toBe("$42.50 3 orders today");
+    expect(p.textContent).toBe("$42.50 3 orders sold today");
   });
 });

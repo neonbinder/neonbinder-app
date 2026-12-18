@@ -263,8 +263,15 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
         {hopper}
       </>
     ) : null;
-  // The widgets fill beside whatever leads, once the lead is decided (NEO-912); with no lead there is nothing to match.
-  const stats = leadKnown && lead ? statWidgets(data.salesTotals, waiting("hopper") ? null : data.intake) : [];
+  // The widgets fill beside whatever leads (NEO-912), offered only once both actions have answered, so a tile is
+  // never drawn and then pushed out by an action that arrives; with no lead there is nothing to match.
+  const sideKnown = !waiting("hopper") && !waiting("look");
+  const offered = sideKnown ? statWidgets(data.salesTotals, data.intake) : [];
+  const stats = leadKnown && lead ? offered : [];
+  // The side column stays reserved while the totals are unanswered (a real page: `loading` is set; the demo has none)
+  // or the lead is still to be decided with widgets on offer, so the lead is never drawn full width and then narrowed.
+  const totalsPending = data.loading !== undefined && data.salesTotals === undefined;
+  const hold = totalsPending || (!leadKnown && offered.length > 0);
   const sync = waiting("sync") ? <Pending className="h-14 max-w-2xl" /> : data.syncStatus ? <SyncStatus status={data.syncStatus} /> : null;
   // The catalog's news shows for everyone; with nothing else up top, it leads, once everything up top has answered.
   const news = waiting("news") ? <Pending className="h-44" /> : <NewOnNeonBinder sets={data.newSets} />;
@@ -309,11 +316,8 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
       <AdminTiles />
       {newsLeads && news}
 
-      {lead ? (
-        <TopBand lead={lead} columns={columns} actions={actions} stats={stats} />
-      ) : (
-        actions && <div className="flex max-w-2xl min-w-0 flex-col gap-8">{actions}</div>
-      )}
+      {/* One TopBand whatever resolves, so a lead settling on none never remounts the actions (a focused link keeps focus). */}
+      {(lead || actions) && <TopBand lead={lead} columns={columns} actions={actions} stats={stats} hold={hold} />}
       {after}
       {/* An admin's usage counts (NEO-787), right below anything that needs action: the signed-in page's only. */}
       <UsageCounts />

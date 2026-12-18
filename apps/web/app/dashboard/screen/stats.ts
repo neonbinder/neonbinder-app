@@ -17,7 +17,7 @@ export interface StatWidget {
   key: "salesToday" | "salesWeek" | "runsWeek" | "runsToday";
   /** The big number: "$42.50", "6". A floor reads "$42.50+". */
   value: string;
-  /** Its words beside it: "3 orders today", "runs sorted this week". */
+  /** Its words beside it: "3 orders sold today", "runs sorted this week". */
   words: string;
   /** Sales are lit green (Out the Door's), runs blue (the hopper's score). */
   tone: "green" | "blue";
@@ -53,10 +53,10 @@ export function statWidgets(totals: SalesTotals | undefined, intake: IntakeInPro
   if (!totals) return [];
   const out: StatWidget[] = [];
   if (totals.today.cents > 0) {
-    out.push({ key: "salesToday", value: amount(totals.today), words: `${orders(totals.today)} today`, tone: "green" });
+    out.push({ key: "salesToday", value: amount(totals.today), words: `${orders(totals.today)} sold today`, tone: "green" });
   }
   if (totals.week.cents > 0) {
-    out.push({ key: "salesWeek", value: amount(totals.week), words: `${orders(totals.week)} this week`, tone: "green" });
+    out.push({ key: "salesWeek", value: amount(totals.week), words: `${orders(totals.week)} sold this week`, tone: "green" });
   }
   if (intake && intake.sortedThisWeek > 0) {
     out.push({ key: "runsWeek", value: String(intake.sortedThisWeek), words: sortedLabel(intake.sortedThisWeek), tone: "blue" });

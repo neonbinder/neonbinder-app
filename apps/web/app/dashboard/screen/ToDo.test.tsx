@@ -226,6 +226,27 @@ describe("Needs a Look", () => {
   });
 });
 
+describe("NEO-912: Needs a Look is a panel like the hopper's", () => {
+  it("a rail panel with a rail heading, its snags parted by rules and never a card inside the card", () => {
+    const over = order("o2", "11-7", [{ card: someCard, quantity: 2, problem: { kind: "oversold", sold: 2, inBoxes: 1 } }]);
+    render(<DashboardScreen data={{ ...dataWith([over]), inPersonToConfirm: 2, unlistedBoxes: [{ id: "box-show", name: "Show box", unlisted: 5 }] }} />, { wrapper });
+    const look = screen.getByRole("region", { name: "Needs a Look" });
+    expect(look.className).toContain("rounded-2xl");
+    expect(look.className).toContain("bg-raised");
+    expect(look.className).toContain("p-4");
+    const title = within(look).getByRole("heading", { level: 2, name: "Needs a Look" });
+    expect(title.id).toBe("cb-look-heading");
+    expect(title.className).toContain("text-lg");
+    const rows = within(look).getAllByRole("listitem").filter((li) => li.parentElement?.parentElement === look);
+    expect(rows).toHaveLength(3);
+    expect(rows[0].parentElement?.className).toContain("divide-y");
+    for (const row of rows) {
+      expect(row.className).not.toContain("border");
+      expect(row.className).not.toContain("bg-raised");
+    }
+  });
+});
+
 describe("NEO-831: Needs a Look, in-person sales to confirm", () => {
   it("shows one action that links to the Sales tab, only when sales wait", () => {
     const { rerender } = render(<DashboardScreen data={{ ...dataWith([]), inPersonToConfirm: 3 }} />, { wrapper });

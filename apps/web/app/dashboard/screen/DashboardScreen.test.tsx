@@ -341,13 +341,23 @@ describe("the hopper", () => {
     expect(link.querySelector(".outline-dashed")).not.toBeNull();
   });
 
-  it("with nothing open but a run sorted, no hopper (the runs are stat widgets); with neither, none either", () => {
-    const data = getDashboard();
-    draw({ ...data, intake: { ...NO_INTAKE, sortedThisWeek: 1, sortedToday: 1 } });
-    expect(screen.queryByRole("region", { name: "In the Hopper" })).toBeNull();
-    cleanup();
-    draw({ ...data, intake: NO_INTAKE });
-    expect(screen.queryByRole("region", { name: "In the Hopper" })).toBeNull();
+  it("with nothing open but a run sorted, no hopper: the runs are stat widgets beside the lead; with neither, none either", () => {
+    // happy-dom has no layout, and its window is wide: stack the page, where every widget draws unmeasured.
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+    try {
+      const data = getDashboard();
+      draw({ ...data, sales: { unshipped: [] }, intake: { ...NO_INTAKE, sortedThisWeek: 1, sortedToday: 1 } });
+      expect(screen.queryByRole("region", { name: "In the Hopper" })).toBeNull();
+      const totals = within(screen.getByRole("list", { name: "Totals" }));
+      expect(totals.getByText("run sorted this week")).toBeTruthy();
+      expect(totals.getByText("run sorted today")).toBeTruthy();
+      cleanup();
+      draw({ ...data, sales: { unshipped: [] }, intake: NO_INTAKE });
+      expect(screen.queryByRole("region", { name: "In the Hopper" })).toBeNull();
+      expect(screen.queryByText(/sorted (this week|today)/)).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("hopperShows: only a scan still open counts", () => {
@@ -878,7 +888,7 @@ describe("NEO-853, NEO-912: the stat widgets beside the lead", () => {
 
   it("with an order to ship: sales today, sales this week, runs sorted this week, runs sorted today, in that order", () => {
     draw({ ...getDashboard(), salesTotals: totals(), intake: { ...getDashboard().intake, sortedThisWeek: 6, sortedToday: 2 } });
-    expect(widgets()).toEqual(["$42.50 3 orders today", "$310.00 11 orders this week", "6 runs sorted this week", "2 runs sorted today"]);
+    expect(widgets()).toEqual(["$42.50 3 orders sold today", "$310.00 11 orders sold this week", "6 runs sorted this week", "2 runs sorted today"]);
   });
 
   it("reads one as one, and a read that stopped early as a floor", () => {
@@ -887,7 +897,7 @@ describe("NEO-853, NEO-912: the stat widgets beside the lead", () => {
       salesTotals: totals({ today: { cents: 1000, orders: 1, more: false }, week: { cents: 99900, orders: 300, more: true } }),
       intake: { ...getDashboard().intake, sortedThisWeek: 1, sortedToday: 1 },
     });
-    expect(widgets()).toEqual(["$10.00 1 order today", "$999.00+ 300+ orders this week", "1 run sorted this week", "1 run sorted today"]);
+    expect(widgets()).toEqual(["$10.00 1 order sold today", "$999.00+ 300+ orders sold this week", "1 run sorted this week", "1 run sorted today"]);
   });
 
   it("a widget whose number is zero is not drawn", () => {
@@ -896,7 +906,7 @@ describe("NEO-853, NEO-912: the stat widgets beside the lead", () => {
       salesTotals: totals({ today: zero }),
       intake: { ...getDashboard().intake, sortedThisWeek: 4, sortedToday: 0 },
     });
-    expect(widgets()).toEqual(["$310.00 11 orders this week", "4 runs sorted this week"]);
+    expect(widgets()).toEqual(["$310.00 11 orders sold this week", "4 runs sorted this week"]);
   });
 
   it("nothing sold and nothing sorted: no widgets at all, no list", () => {
@@ -925,7 +935,7 @@ describe("NEO-853, NEO-912: the stat widgets beside the lead", () => {
       intake: { ...NO_INTAKE, sortedThisWeek: 2, sortedToday: 1 },
     });
     expect(screen.queryByRole("region", { name: "In the Hopper" })).toBeNull();
-    expect(widgets()).toEqual(["$42.50 3 orders today", "$310.00 11 orders this week", "2 runs sorted this week", "1 run sorted today"]);
+    expect(widgets()).toEqual(["$42.50 3 orders sold today", "$310.00 11 orders sold this week", "2 runs sorted this week", "1 run sorted today"]);
   });
 
   it("the sales totals not answered (or never asked): no widgets, runs ones included, and the hopper still holds only its actions", () => {
@@ -939,7 +949,7 @@ describe("NEO-853, NEO-912: the stat widgets beside the lead", () => {
   it("the demo shows the widgets, its numbers in step with its orders", () => {
     const data = getDashboard();
     draw(data);
-    expect(widgets()).toEqual(["$38.50 2 orders today", "$164.25 9 orders this week", "3 runs sorted this week", "1 run sorted today"]);
+    expect(widgets()).toEqual(["$38.50 2 orders sold today", "$164.25 9 orders sold this week", "3 runs sorted this week", "1 run sorted today"]);
     const sold = data.salesTotals!;
     const orderedToday = data.sales!.unshipped.filter((o) => o.daysSinceSold === 0).length;
     expect(sold.today.orders).toBe(orderedToday);
@@ -950,7 +960,7 @@ describe("NEO-853, NEO-912: the stat widgets beside the lead", () => {
   it("with no order to ship the boards lead and the widgets fill beside them, the actions first", () => {
     const data = getDashboard();
     draw({ ...data, ...BOX, sales: { ...data.sales!, unshipped: [] }, salesTotals: totals() });
-    expect(widgets()).toEqual(["$42.50 3 orders today", "$310.00 11 orders this week", "3 runs sorted this week", "1 run sorted today"]);
+    expect(widgets()).toEqual(["$42.50 3 orders sold today", "$310.00 11 orders sold this week", "3 runs sorted this week", "1 run sorted today"]);
     const list = screen.getByRole("list", { name: "Totals" });
     const board = screen.getByRole("region", { name: "On the Bubble" });
     expect(before(board, look())).toBe(true);
@@ -967,7 +977,7 @@ describe("NEO-853, NEO-912: the stat widgets beside the lead", () => {
     expect(heading("On the Bubble")).toBeNull();
     const tile = screen.getByRole("region", { name: "Out the Door" });
     expect(within(tile).getByText("All shipped. Nice!")).toBeTruthy();
-    expect(widgets()).toEqual(["$42.50 3 orders today", "$310.00 11 orders this week", "3 runs sorted this week", "1 run sorted today"]);
+    expect(widgets()).toEqual(["$42.50 3 orders sold today", "$310.00 11 orders sold this week", "3 runs sorted this week", "1 run sorted today"]);
     expect(before(tile, look())).toBe(true);
     expect(before(look(), screen.getByRole("list", { name: "Totals" }))).toBe(true);
     // The band's columns are the all-shipped lead's: the same split as Out the Door's.
@@ -1002,8 +1012,23 @@ describe("NEO-853, NEO-912: the stat widgets beside the lead", () => {
     expect(screen.queryByRole("list", { name: "Totals" })).toBeNull();
     expect(screen.queryByText(/sorted this week/)).toBeNull();
     expect(before(look(), hopperRegion())).toBe(true);
-    const column = look().parentElement!;
-    expect(column.className).toContain("max-w-2xl");
-    expect(column.className).not.toContain("grid");
+    const band = look().closest(".grid")!;
+    expect(band.className).toContain("max-w-2xl");
+    expect(band.className).not.toContain("grid-cols");
+  });
+
+  it("a lead that settles on none leaves the actions where they are: the same elements, so a focused link keeps its focus", () => {
+    const data = noBoards();
+    const { rerender } = render(<DashboardScreen data={{ ...data, ...BOX, sales: { unshipped: [] }, salesTotals: totals() }} />, { wrapper });
+    const lookBefore = look();
+    const hopperBefore = hopperRegion();
+    const link = within(hopperBefore).getAllByRole("link", { name: /Finish this run/ })[0];
+    link.focus();
+    expect(document.activeElement).toBe(link);
+    rerender(<DashboardScreen data={{ ...data, ...BOX, sales: null, salesTotals: totals() }} />);
+    expect(screen.queryByRole("region", { name: "Out the Door" })).toBeNull();
+    expect(look()).toBe(lookBefore);
+    expect(hopperRegion()).toBe(hopperBefore);
+    expect(document.activeElement).toBe(link);
   });
 });

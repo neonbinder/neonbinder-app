@@ -4,7 +4,7 @@ import { ArchiveBoxIcon, BanknotesIcon, CheckCircleIcon, ChevronDownIcon, Exclam
 import { EBAY_UNTITLED_ITEM, EBAY_UNTITLED_SALE } from "@/app/collection/final/inventory/listing/copy";
 import type { DashboardData, SaleLine, SaleProblem, SalesData, UnshippedSale } from "../fake-data";
 import { daysAgoLabel, isLate, MARKETPLACES } from "../dash-labels";
-import { CardTitle, count, MarketBadge, orderAnchor, Thumb } from "./bits";
+import { CardTitle, count, MarketBadge, orderAnchor, RAIL_PANEL, RailHeading, Thumb } from "./bits";
 import { PanelLink } from "./panelLink";
 
 /**
@@ -106,8 +106,8 @@ export function OutTheDoor({ sales }: { sales: SalesData }) {
 
   if (orders.length === 0) {
     // NEO-912: the all-shipped state is a tile in Out the Door's own shell, so it leads the top band like
-    // any lead and the stat widgets fill the column beside it. Its body is padded to stand taller than the
-    // first widget (heading 64px + body 64px against a widget's 106px).
+    // any lead and the stat widgets fill the column beside it. It stands a little taller than the first
+    // widget (heading 64px + body 48px + 2px border, about 115px, against a widget's 101px), so that widget fits.
     return (
       <section aria-labelledby="cb-ship-heading" className="shadow-offset min-w-0 overflow-hidden rounded-2xl border border-rule bg-raised">
         <div className="border-b-4 border-neon-green px-4 pt-4 pb-3 sm:px-5">
@@ -115,7 +115,7 @@ export function OutTheDoor({ sales }: { sales: SalesData }) {
             Out the Door
           </h2>
         </div>
-        <p className="flex items-center gap-2 px-4 py-5 text-base font-semibold text-neon-green-text sm:px-5">
+        <p className="flex items-center gap-2 px-4 py-3 text-base font-semibold text-neon-green-text sm:px-5">
           <CheckCircleIcon aria-hidden="true" className="size-5 shrink-0" />
           All shipped. Nice!
         </p>
@@ -349,11 +349,10 @@ export function NeedsALook({ data }: { data: DashboardData }) {
   const toConfirm = data.inPersonToConfirm ?? 0;
 
   return (
-    <section aria-labelledby="cb-look-heading" className="min-w-0">
-      <h2 id="cb-look-heading" tabIndex={-1} className="rounded-sm text-2xl font-bold text-ink focus-outline">
-        Needs a Look
-      </h2>
-      <ul className="mt-3 flex flex-col gap-3">
+    <section aria-labelledby="cb-look-heading" className={`${RAIL_PANEL} min-w-0`}>
+      <RailHeading id="cb-look-heading">Needs a Look</RailHeading>
+      {/* Rules between the snags, never a card inside the card (as the hopper's runs are). */}
+      <ul className="divide-y divide-rule">
         {toConfirm > 0 && (
           <Snag tone="quiet" icon={<BanknotesIcon className="size-5" />}>
             <Link
@@ -408,10 +407,10 @@ const TONE = {
   quiet: "text-ink-3",
 } as const;
 
-/** One snag: an icon coloured for its kind, and what to do, in a plain rounded box. */
+/** One snag: an icon coloured for its kind, and what to do, a row of the panel. */
 function Snag({ tone, icon, children }: { tone: keyof typeof TONE; icon: ReactNode; children: ReactNode }) {
   return (
-    <li className={`flex gap-3 rounded-lg border border-rule bg-raised p-3 ${TONE[tone]}`}>
+    <li className={`flex gap-3 py-3 first:pt-0 last:pb-0 ${TONE[tone]}`}>
       <span aria-hidden="true" className="mt-0.5 shrink-0">
         {icon}
       </span>

@@ -257,6 +257,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe("pocketsOfPages: a binder's slots become the screen's pockets", () => {
@@ -1390,6 +1391,12 @@ describe("useRealDashboard: sales to ship, the hopper and what could fit", () =>
   it("fills the hopper from the intake read, and draws it", () => {
     store.containers = smartShelf();
     store.summary = SUMMARY;
+    // A seller with nothing to ship: the all-shipped tile leads, and the sales totals have answered (nothing sold),
+    // so the stat widgets are on offer beside it.
+    server.sales = { dealer: true, orders: [], more: false };
+    // happy-dom has no layout, and its window is wide: stack the page, where every widget draws unmeasured.
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+    server.salesTotals = { today: { cents: 0, orders: 0, more: false }, week: { cents: 0, orders: 0, more: false } };
     server.intake = {
       needsYou: 1,
       unidentified: 2,
@@ -1418,8 +1425,12 @@ describe("useRealDashboard: sales to ship, the hopper and what could fit", () =>
     expect(screen.queryByText(/processing/)).toBeNull();
     const run = screen.getByRole("link", { name: "Finish this run into Show box on Inventory" });
     expect(run.getAttribute("href")).toBe("/inventory?tab=add&run=run-1");
-    // NEO-912: the week's sorted runs are a stat widget beside the lead, never part of the hopper.
+    // NEO-912: the real run count reaches the screen as a stat widget beside the lead, never as part of the hopper.
     expect(within(screen.getByRole("region", { name: "In the Hopper" })).queryByText(/sorted this week/)).toBeNull();
+    const totals = screen.getByRole("list", { name: "Totals" });
+    const stat = within(totals).getByText("run sorted this week").closest("p")!;
+    expect(stat.textContent).toBe("1 run sorted this week");
+    expect(stat.querySelector(".cb-numeral")?.textContent).toBe("1");
     expect(screen.queryByText(/all-time/)).toBeNull();
   });
 

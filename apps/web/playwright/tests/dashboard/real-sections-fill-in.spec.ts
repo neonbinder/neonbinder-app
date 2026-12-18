@@ -15,17 +15,22 @@
 // summary must count it once it knows. The order is the account's own marked test row
 // (/testing/seed-dashboard?sale=1, R7), taken back at the end and after a failure.
 //
-// NEO-853: the last sections to fill in beside Out the Door are the Totals: sales today, sales this
+// NEO-853, NEO-912: the last sections to fill in, beside whatever leads the page, are the Totals: sales today, sales this
 // week, runs sorted this week, runs sorted today, in that order and only the ones above zero. The
 // numbers are this account's own and are pinned exactly, so the spec starts from the account's reset
 // (support/worker-reset.ts, the bootstrap's route) and then makes what it counts: a run sorted today
 // (a seeded scan, then set aside) and one order sold yesterday; later a run with one scan to identify,
-// then four orders sold today (sale=today). With the orders waiting, the hopper holds only a run to
-// finish and leaves the week's count of sorted runs to its widget. On desktop only as many widgets
-// draw as fit beside Out the Door, from the first (measured at the suite's 1024px): one order leaves
+// then four orders sold today (sale=today). The hopper holds only a run to finish and never counts the
+// sorted ones: those are widgets. On desktop only as many widgets draw as fit beside Out the Door, from the first (measured at the suite's 1024px): one order leaves
 // room for the week's sales alone, a run to finish beside that one order takes the room for any, five
 // orders beside that run leave room for three, and for all four once the run is sorted. Stacked on a
 // phone every one with a number draws.
+//
+// NEO-912: with every order shipped Out the Door is a tile that says so, and the Totals stand beside it
+// like any lead: today's sales on desktop, where the short tile has room for one, and all four on a phone.
+// Its one order is seeded already SHIPPED (`seedPackingOrder`: one copy of the reference seed's 2024 Topps
+// Chrome Base #3 at $1.00, the card only named, no copy taken; SET-REGISTRY.md) and the same clear takes it
+// back. With no order at all nothing leads, and there are no Totals.
 //
 // Every wait is 7 s (R5) after the sign-in gate (R4).
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -36,6 +41,7 @@ import {
   expectTotalsWithinLead,
   holdOneOffReads,
 } from "../../support/dashboard";
+import { seedPackingOrder } from "../../support/pick-list";
 import { discardIfStillOpen } from "../../support/placeholder-intake";
 import { expectWorkerReset, WORKER_RESET_REDIRECT } from "../../support/worker-reset";
 
@@ -118,8 +124,8 @@ test(
     await expect(needsALook).toHaveCount(0);
     // Sold yesterday: the week has a number and today has none, so no widget gives today's sales.
     await expect(widgets).toHaveCount(isMobile ? 3 : 1);
-    await expect(widgets.nth(0)).toHaveText("$5.00 1 order this week");
-    await expect(page.getByText(/^\d+ orders? today$/)).toHaveCount(0);
+    await expect(widgets.nth(0)).toHaveText("$5.00 1 order sold this week");
+    await expect(page.getByText(/^\d+ orders? sold today$/)).toHaveCount(0);
     if (isMobile) {
       await expect(widgets.nth(1)).toHaveText("1 run sorted this week");
       await expect(widgets.nth(2)).toHaveText("1 run sorted today");
@@ -128,7 +134,7 @@ test(
     }
 
     // A run to finish comes first: beside one order it leaves no room for a widget. It is only the run to
-    // finish; the week's sorted runs are never counted in the hopper while an order waits.
+    // finish; the week's sorted runs are never counted in the hopper.
     await page.goto("/testing/seed-placeholder-run?hopperScan=1");
     await expect(page).toHaveURL(/\/collection\?tab=add&run=\w+/, { timeout: LAUNCH_GATE });
     await page.goto("/dashboard");
@@ -149,8 +155,8 @@ test(
     await expect(hopper.getByText("1 scan to identify", { exact: true })).toBeVisible();
     await expect(hopper.getByText(/runs? sorted this week/)).toHaveCount(0);
     await expect(widgets).toHaveCount(isMobile ? 4 : 3);
-    await expect(widgets.nth(0)).toHaveText("$20.00 4 orders today");
-    await expect(widgets.nth(1)).toHaveText("$25.00 5 orders this week");
+    await expect(widgets.nth(0)).toHaveText("$20.00 4 orders sold today");
+    await expect(widgets.nth(1)).toHaveText("$25.00 5 orders sold this week");
     await expect(widgets.nth(2)).toHaveText("1 run sorted this week");
     await expect(page.getByText("run sorted today", { exact: true })).toHaveCount(isMobile ? 1 : 0);
     if (!isMobile) await expectTotalsWithinLead(totals, outTheDoor);
@@ -163,20 +169,53 @@ test(
     await expect(order).toHaveCount(5);
     await expect(hopper).toHaveCount(0);
     await expect(widgets).toHaveCount(4);
-    await expect(widgets.nth(0)).toHaveText("$20.00 4 orders today");
-    await expect(widgets.nth(1)).toHaveText("$25.00 5 orders this week");
+    await expect(widgets.nth(0)).toHaveText("$20.00 4 orders sold today");
+    await expect(widgets.nth(1)).toHaveText("$25.00 5 orders sold this week");
     await expect(widgets.nth(2)).toHaveText("2 runs sorted this week");
     await expect(widgets.nth(3)).toHaveText("2 runs sorted today");
     if (!isMobile) await expectTotalsWithinLead(totals, outTheDoor);
     await expectAccessible(page, { label: "Dashboard, orders to ship and all four totals" });
 
-    // --- Clean up: the orders off ------------------------------------------------------
+    // --- NEO-912: every order shipped -------------------------------------------------
+    // The orders to ship taken off, then one that has shipped, sold today: the account sells and nothing waits.
     await page.goto("/testing/seed-dashboard?clear=1");
     await expect(page).toHaveURL(/\/dashboard$/);
-    await expectDashboardLoaded(page);
+    await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
     await expect(order).toHaveCount(0);
-    // NEO-853: with no order to ship there are no totals, and the week's count is back in the hopper.
+    await seedPackingOrder(page, { orderNo: `shp${env.ATTEMPT_TOKEN}`, cards: [{ cardNumber: "3", quantity: 1 }] }, "/dashboard");
+    await expect(page).toHaveURL(/\/dashboard$/, { timeout: LAUNCH_GATE });
+    await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
+    // Out the Door is a tile that names itself on screen and says all is shipped, with nothing to pull.
+    await expect(outTheDoor.getByRole("heading", { level: 2, name: "Out the Door", exact: true })).toBeVisible();
+    const doorHeading = await outTheDoor.getByRole("heading", { level: 2 }).boundingBox();
+    expect(doorHeading!.height, "the heading is drawn, not for a reader alone").toBeGreaterThan(16);
+    await expect(outTheDoor.getByText("All shipped. Nice!", { exact: true })).toBeVisible();
+    await expect(outTheDoor.getByRole("link")).toHaveCount(0);
+    await expect(order).toHaveCount(0);
+    await expect(nothingToShip).toBeVisible();
+    // The sales stand beside it all the same, today's first; no run is open, so there is no hopper.
+    await expect(hopper).toHaveCount(0);
+    await expect(needsALook).toHaveCount(0);
+    await expect(widgets).toHaveCount(isMobile ? 4 : 1);
+    await expect(widgets.nth(0)).toHaveText("$1.00 1 order sold today");
+    if (isMobile) {
+      await expect(widgets.nth(1)).toHaveText("$1.00 1 order sold this week");
+      await expect(widgets.nth(2)).toHaveText("2 runs sorted this week");
+      await expect(widgets.nth(3)).toHaveText("2 runs sorted today");
+    } else {
+      await expectTotalsWithinLead(totals, outTheDoor);
+    }
+    await expectAccessible(page, { label: "Dashboard, every order shipped, beside the totals" });
+
+    // --- Clean up: the shipped order off -----------------------------------------------
+    await page.goto("/testing/seed-dashboard?clear=1");
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
+    // NEO-912: no order of any kind and no set being built, so nothing leads: no tile and no totals, though
+    // two runs were sorted today.
+    await expect(main).toBeVisible();
+    await expect(outTheDoor).toHaveCount(0);
     await expect(totals).toHaveCount(0);
-    await expect(hopper.getByText(/^2 runs sorted this week$/)).toBeVisible();
+    await expect(hopper).toHaveCount(0);
   },
 );

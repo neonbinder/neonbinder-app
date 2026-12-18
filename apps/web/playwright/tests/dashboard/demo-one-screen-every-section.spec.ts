@@ -72,6 +72,9 @@ test(
     const order = await sections.allInnerTexts();
     expect(order.indexOf("Out the Door")).toBeGreaterThanOrEqual(0);
     expect(order.indexOf("Out the Door")).toBeLessThan(order.indexOf("On the Bubble"));
+    // NEO-912: the column beside Out the Door is Needs a Look, then the hopper, read in that order too.
+    expect(order.indexOf("Needs a Look")).toBe(order.indexOf("Out the Door") + 1);
+    expect(order.indexOf("In the Hopper")).toBe(order.indexOf("Needs a Look") + 1);
 
     // The hopper leads with what waits on the collector, then one block per run still open (NEO-539).
     // The fake collector's two runs: Show pickups (into a box: Inventory) and Garage shoebox (a binder:
@@ -97,7 +100,7 @@ test(
       "/demo/collection?tab=add",
     );
     // A run sorted is only counted, never a row; no "N of M done" progress is left anywhere.
-    // NEO-853: with an order to ship the week's score is a widget beside Out the Door, not repeated in the hopper.
+    // NEO-912: the week's score is a widget beside Out the Door, never in the hopper.
     await expect(hopper.getByText(/runs? sorted this week/)).toHaveCount(0);
     await expect(hopper.getByText(/all-time/)).toHaveCount(0);
     await expect(page.getByText(/\d+ of \d+ scans? done/)).toHaveCount(0);
@@ -109,11 +112,16 @@ test(
     // phone all four draw, two across.
     const totals = page.getByRole("list", { name: "Totals", exact: true });
     await expect(totals).toBeVisible();
+    // NEO-912: top to bottom, Needs a Look, the hopper, the totals.
+    const needsALook = page.getByRole("region", { name: "Needs a Look" });
+    const [lookBox, hopperBox, totalsBox] = [await needsALook.boundingBox(), await hopper.boundingBox(), await totals.boundingBox()];
+    expect(lookBox!.y + lookBox!.height, "the hopper under Needs a Look").toBeLessThanOrEqual(hopperBox!.y);
+    expect(hopperBox!.y + hopperBox!.height, "the totals under the hopper").toBeLessThanOrEqual(totalsBox!.y);
     const widgets = totals.getByRole("listitem");
     await expect(widgets.nth(0)).toContainText("$38.50");
-    await expect(widgets.nth(0)).toContainText("2 orders today");
+    await expect(widgets.nth(0)).toContainText("2 orders sold today");
     await expect(widgets.nth(1)).toContainText("$164.25");
-    await expect(widgets.nth(1)).toContainText("9 orders this week");
+    await expect(widgets.nth(1)).toContainText("9 orders sold this week");
     await expect(widgets.nth(2)).toContainText("3");
     await expect(widgets.nth(2)).toContainText("runs sorted this week");
     if (isMobile) {
