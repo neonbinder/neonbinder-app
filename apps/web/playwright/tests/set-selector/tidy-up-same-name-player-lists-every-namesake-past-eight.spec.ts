@@ -82,11 +82,15 @@ test(
     // ── STEP 2: "Link to existing…" opens on the printed name and lists all nine too ──
     await row.getByRole("button", { name: "Link to existing…", exact: true }).click();
     await expect(row.getByRole("textbox", { name: "Search existing players" })).toHaveValue(NAME);
-    // Every option reads the same (the search names a player by name alone), so they are counted.
+    // Every option is named the same (`Link to <name>`), so they are counted; what tells them apart
+    // is the line under the name, which leads with the birth year (no career on file to follow it).
     const options = row
       .getByRole("listbox", { name: "Search existing players" })
       .getByRole("option", { name: `Link to ${NAME}`, exact: true });
     await expect(options, "the search lists every namesake").toHaveCount(BIRTH_YEARS.length);
+    for (const birthYear of BIRTH_YEARS) {
+      await expect(options.filter({ hasText: `b. ${birthYear}` }), `the search shows b. ${birthYear}`).toHaveCount(1);
+    }
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, Link to existing on a name nine players share" });
     // Cancel links nobody: the question and its nine are back.
     await row.getByRole("button", { name: "Cancel linking", exact: true }).click();

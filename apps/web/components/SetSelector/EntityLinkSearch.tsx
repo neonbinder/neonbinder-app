@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
+import { formatPlayerDescription, speakPlayerDescription } from "../../lib/players/player-description";
 import { teamFullName } from "../../lib/teams/team-name";
 import { leagueShortName, teamDetailLine } from "../../lib/teams/team-detail";
 import { contrastRatio, normalizeHexColor } from "../../lib/print/contrast";
@@ -239,6 +240,9 @@ export default function EntityLinkSearch({
         // NEO-313 — players only: whose sport they are, and where they played.
         sportValue?: string;
         stints?: ResultStint[];
+        // NEO-865 — players only: leads the career line ("b. 1984"), so two
+        // namesakes with no teams on file can still be told apart.
+        birthYear?: number;
         // NEO-865 — players only: answers to the typed text exactly (the
         // server's say, since an alias row shows its own name).
         exactName?: true;
@@ -389,6 +393,11 @@ export default function EntityLinkSearch({
           const stints = m.stints ?? [];
           const shown = stints.slice(0, MAX_STINTS_SHOWN);
           const more = stints.length - shown.length;
+          // NEO-865 — "b. 1984", through the formatter the "Which <name> is
+          // this?" list prints with, and its spoken twin ("born 1984").
+          const born = formatPlayerDescription({ birthYear: m.birthYear });
+          const bornSpoken = speakPlayerDescription({ birthYear: m.birthYear });
+          const hasCareerLine = born !== "" || shown.length > 0;
           return (
             <button
               key={m._id}
@@ -408,7 +417,7 @@ export default function EntityLinkSearch({
                 [
                   m.detail ? `${uid}-detail-${idx}` : null,
                   m.sportValue ? `${uid}-sport-${idx}` : null,
-                  shown.length > 0 ? `${uid}-career-${idx}` : null,
+                  hasCareerLine ? `${uid}-career-${idx}` : null,
                 ]
                   .filter(Boolean)
                   .join(" ") || undefined
@@ -444,11 +453,25 @@ export default function EntityLinkSearch({
                   {m.detail}
                 </span>
               )}
-              {shown.length > 0 && (
+              {hasCareerLine && (
                 <span
                   id={`${uid}-career-${idx}`}
                   className={`block truncate text-xs ${idx === highlightIdx ? "text-ink-2" : "text-ink-3"}`}
                 >
+                  {/* Leads the line, which truncates at its end, so the birth
+                      year is always visible. A screen reader hears "born". */}
+                  {born && (
+                    <>
+                      <span aria-hidden="true">
+                        {born}
+                        {shown.length > 0 && " · "}
+                      </span>
+                      <span className="sr-only">
+                        {bornSpoken}
+                        {shown.length > 0 && ", "}
+                      </span>
+                    </>
+                  )}
                   {shown.map((st, i) => {
                     const color = stintColor(st.primaryColor, mode);
                     return (

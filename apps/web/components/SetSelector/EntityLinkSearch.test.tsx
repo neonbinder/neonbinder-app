@@ -844,6 +844,72 @@ describe("EntityLinkSearch — namesakes told apart (NEO-865)", () => {
     expect((second.getAttribute("aria-describedby") ?? "").split(" ")).toHaveLength(1);
   });
 
+  it("leads the career line with the birth year, before the teams", () => {
+    currentPlayers = [
+      {
+        _id: "p1",
+        name: "Chris Jones",
+        sportValue: "Football",
+        exactName: true,
+        birthYear: 1984,
+        stints: [{ label: "Chiefs", fromYear: 2016 }],
+      },
+    ];
+    renderSearch();
+    typeAndSettle("Search existing players", "Chris Jones");
+
+    const option = screen.getByRole("option", { name: "Link to Chris Jones" });
+    const line = option.querySelector("span.block") as HTMLElement;
+    // Visible: "b. 1984 · Chiefs 2016–present", the year first.
+    const visible = Array.from(line.childNodes)
+      .filter((n) => !(n instanceof HTMLElement && n.classList.contains("sr-only")))
+      .map((n) => n.textContent)
+      .join("");
+    expect(visible).toBe("b. 1984 · Chiefs 2016–present");
+    // Spoken: "born 1984, Chiefs ...", and the line is described.
+    expect(line.querySelector(".sr-only")?.textContent).toBe("born 1984, ");
+    const described = (option.getAttribute("aria-describedby") ?? "").split(" ");
+    expect(described).toContain(line.id);
+  });
+
+  it("with a birth year and no teams the line is just 'b. 1984', and it is described", () => {
+    currentPlayers = [
+      { _id: "p1", name: "Chris Jones", sportValue: "Football", exactName: true, birthYear: 1984, stints: [] },
+    ];
+    renderSearch();
+    typeAndSettle("Search existing players", "Chris Jones");
+
+    const option = screen.getByRole("option", { name: "Link to Chris Jones" });
+    const line = option.querySelector("span.block") as HTMLElement;
+    expect(line.querySelector("[aria-hidden='true']")?.textContent).toBe("b. 1984");
+    expect(line.querySelector(".sr-only")?.textContent).toBe("born 1984");
+    expect(line.textContent).toBe("b. 1984born 1984");
+    const described = (option.getAttribute("aria-describedby") ?? "").split(" ");
+    expect(described).toEqual([expect.any(String), line.id]);
+    expect(option.getAttribute("aria-label")).toBe("Link to Chris Jones");
+  });
+
+  it("with no birth year the career line is exactly as before", () => {
+    currentPlayers = [
+      {
+        _id: "p1",
+        name: "Chris Jones",
+        sportValue: "Football",
+        exactName: true,
+        stints: [{ label: "Chiefs", fromYear: 2016 }],
+      },
+    ];
+    renderSearch();
+    typeAndSettle("Search existing players", "Chris Jones");
+
+    const line = screen
+      .getByRole("option", { name: "Link to Chris Jones" })
+      .querySelector("span.block") as HTMLElement;
+    expect(line.textContent).toBe("Chiefs 2016–present");
+    expect(line.querySelector(".sr-only")).toBeNull();
+    expect(screen.queryByText(/b\. /)).toBeNull();
+  });
+
   it("a row with neither sport nor career has no description", () => {
     currentPlayers = [makeCandidate("p1", "Mike Trout")];
     renderSearch();
