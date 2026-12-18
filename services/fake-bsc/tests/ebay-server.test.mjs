@@ -500,6 +500,14 @@ describe("fake eBay: the seller flow NB drives (rows 1-4, 6, 9-12)", () => {
     assert.equal(replaced.fulfillmentHrefs.length, 2);
     assert.equal(replaced.orderFulfillmentStatus, "FULFILLED");
     assert.deepEqual(replaced.lineItems.map((l) => l.lineItemId), after.lineItems.map((l) => l.lineItemId));
+    // Title-only lines keep their item ids too (NB keys sale lines by them); a new order still mints its own.
+    assert.deepEqual(replaced.lineItems.map((l) => l.legacyItemId), after.lineItems.map((l) => l.legacyItemId));
+    assert.equal(new Set(replaced.lineItems.map((l) => l.legacyItemId)).size, 2);
+    const other = await fake.call("POST", "/__fake/ebay/orders", { body: { ns: NS, order: { lines: [{ title: "Ship me", quantity: 1, priceCents: 100 }] } } });
+    const all = (await ebay(fake, "GET", "/ebay/api/sell/fulfillment/v1/order?filter=" + encodeURIComponent("lastmodifieddate:[2020-01-01T00:00:00.000Z..]") + "&limit=100&offset=0", { token: tok })).body.orders;
+    const minted = all.find((o) => o.orderId === other.body.orderIds[0]);
+    assert.match(minted.lineItems[0].legacyItemId, /^\d{12}$/);
+    assert.ok(!replaced.lineItems.some((l) => l.legacyItemId === minted.lineItems[0].legacyItemId));
   });
 
   it("shipping fulfilments: an unknown order is 404 (32100) on both calls, a bad request 400, and another seller sees nothing", async () => {
