@@ -6,7 +6,8 @@
  * waiting name can settle, and a single-player card with a career gap.
  */
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import { LEAF_ATTENTION_MAX_CARDS } from "./tidyAttention";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
@@ -24,6 +25,25 @@ import { careerGapPairs, careerGapsByCardFrom } from "./lib/careerGapPairs";
 import { cardWaitsOnSettle } from "./lib/settleWaiting";
 import { tagMapFromRows } from "./lib/attributeTags";
 import { walkOrder } from "./lib/tidyWalkOrder";
+
+// The cap counts the walk's entries, and 4,000 seeded cards would only slow the
+// suite, so one test swaps in a walk of the length it needs. Everything else
+// runs the real `walkOrder`: `walkLength.n` is undefined outside that test.
+const walkLength = vi.hoisted(() => ({ n: undefined as number | undefined, row: undefined as unknown }));
+vi.mock("./lib/tidyWalkOrder", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/tidyWalkOrder")>();
+  return {
+    ...actual,
+    walkOrder: ((...args: Parameters<typeof actual.walkOrder>) => {
+      if (walkLength.n === undefined) return actual.walkOrder(...args);
+      return Array.from({ length: walkLength.n }, () => ({
+        row: walkLength.row,
+        attention: { level: "fix", items: [] },
+        ready: true,
+      }));
+    }) as typeof actual.walkOrder,
+  };
+});
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -279,5 +299,56 @@ describe("tidyAttention.leafAttention", () => {
     await expect(
       t.withIdentity(MEMBER).query(api.tidyAttention.leafAttention, { leafId }),
     ).rejects.toThrow(/admin/i);
+  });
+
+  describe("the card list cap", () => {
+    async function withWalkOf(n: number, run: () => Promise<void>) {
+      walkLength.n = n;
+      try {
+        await run();
+      } finally {
+        walkLength.n = undefined;
+      }
+    }
+    const ask = (t: T, leafId: Id<"selectorOptions">, args: { cards?: boolean }) =>
+      t.withIdentity(ADMIN).query(api.tidyAttention.leafAttention, { leafId, ...args });
+
+    test("the cap is 4,000", () => {
+      expect(LEAF_ATTENTION_MAX_CARDS).toBe(4000);
+    });
+
+    test("a card list over the cap is refused with the limit in the message", async () => {
+      const t = convexTest(schema, modules);
+      const { leafId, cards } = await seed(t);
+      walkLength.row = { _id: cards.pink };
+      await withWalkOf(4001, async () => {
+        await expect(ask(t, leafId, { cards: true })).rejects.toThrow(
+          "leafAttention: 4001 cards need attention, over the 4000-card limit",
+        );
+      });
+    });
+
+    test("a count-only call on the same over-cap leaf still answers", async () => {
+      const t = convexTest(schema, modules);
+      const { leafId, cards } = await seed(t);
+      walkLength.row = { _id: cards.pink };
+      await withWalkOf(4001, async () => {
+        const out = await ask(t, leafId, {});
+        expect(out.walk).toBe(4001);
+        expect(out.total).toBe(6);
+        expect(out.cards).toBeUndefined();
+      });
+    });
+
+    test("a card list at exactly the cap is answered in full", async () => {
+      const t = convexTest(schema, modules);
+      const { leafId, cards } = await seed(t);
+      walkLength.row = { _id: cards.pink };
+      await withWalkOf(4000, async () => {
+        const out = await ask(t, leafId, { cards: true });
+        expect(out.walk).toBe(4000);
+        expect(out.cards).toHaveLength(4000);
+      });
+    });
   });
 });
