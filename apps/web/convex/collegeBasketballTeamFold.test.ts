@@ -18,6 +18,7 @@ import { convexTest } from "convex-test";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
 import {
   BASKETBALL_TEAM_FOLD_PROD_PHRASE,
   foldStints,
@@ -49,6 +50,8 @@ beforeEach(() => {
 async function world(t: T, womenExtra: Partial<Doc<"teams">> = {}, schoolExtra: Partial<Doc<"teams">> = {}) {
   return t.run(async (ctx) => {
     const w = await seedTidyWorld(ctx, { sportValue: "Basketball" });
+    // The school's league: a college one, as the fold's rerun checks of the school row read it.
+    await ctx.db.patch(w.league, { level: "college", name: "NCAA", nameNormalized: "ncaa" });
     const school = await addTeam(ctx, w, "Larkmoor", "Lanterns", {
       aliases: ["University of Larkmoor"],
       ...schoolExtra,
@@ -623,6 +626,63 @@ describe("late references", () => {
     const after = await snapshot(t);
     expect((await t.action(run, { pairs: w.pairs, ...ARMED })).pairs[0].status).toBe("nothing-to-do");
     expect(await snapshot(t)).toEqual(after);
+  });
+
+  describe("a rerun after the old row is gone checks the school row", () => {
+    // The old row is deleted by the fold that died; the rerun then names the wrong school row.
+    const rerunRefused = async (t: T, w: World, wrongSchool: (ctx: MutationCtx) => Promise<void>, reason: RegExp) => {
+      const [pair] = w.pairs;
+      const remove = internal.collegeBasketballTeamFold.deleteFoldedTeam;
+      expect(await t.mutation(remove, { pair, confirm: "BULK_LOAD", playerIds: [] })).toMatchObject({ deleted: true });
+      await t.run(wrongSchool);
+      const late = await player(t, w, "Late Arrival", [{ teamId: w.women, fromYear: 2025, toYear: 2026 }]);
+      const card = await addCard(t, w, 1, [w.women]);
+      const before = await snapshot(t);
+      await expect(t.action(run, { pairs: w.pairs, ...ARMED })).rejects.toThrow(reason);
+      expect(await snapshot(t)).toEqual(before);
+      expect((await get(t, late))?.teamYears).toEqual([{ teamId: w.women, fromYear: 2025, toYear: 2026 }]);
+      expect((await get(t, card))?.teamOnCardIds).toEqual([w.women]);
+    };
+
+    test("a school row in another sport is refused and nothing moves", async () => {
+      const t = convexTest(schema, modules);
+      const w = await world(t);
+      await rerunRefused(
+        t,
+        w,
+        async (ctx) => {
+          const sport = await ctx.db.insert("selectorOptions", {
+            level: "sport",
+            value: "Football",
+            platformData: {},
+            children: [],
+            lastUpdated: 1,
+          });
+          await ctx.db.patch(w.school, { sportId: sport });
+        },
+        /not in basketball/,
+      );
+    });
+
+    test("a school row in a professional basketball league is refused and nothing moves", async () => {
+      const t = convexTest(schema, modules);
+      const w = await world(t);
+      await rerunRefused(
+        t,
+        w,
+        async (ctx) => {
+          const pro = await ctx.db.insert("leagues", {
+            level: "major",
+            name: "Eastern Hoops Association",
+            nameNormalized: "eastern hoops association",
+            sportId: w.sport,
+            lastUpdated: 1,
+          });
+          await ctx.db.patch(w.school, { leagueId: pro });
+        },
+        /not in a college league/,
+      );
+    });
   });
 
   test("with the school gone as well, a late stint stays where it is", async () => {

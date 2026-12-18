@@ -80,6 +80,7 @@ import { newCardLeagueCache } from "./cardLeague";
 import { cardTeamLinkPage, syncCardTeamLinks, teamHasCardTeamLinks } from "./cardTeamLinks";
 import { COLLEGE_LEAGUE_PASSES } from "./lib/basketballSync/college";
 import { COLLEGE_BASKETBALL_LEAGUES } from "./lib/basketballSync/collegeRosterSource";
+import { findBasketballSportId } from "./lib/basketballSync/sportRow";
 import { COLLEGE_BASKETBALL_LEASE_PASS, type BasketballSyncPass } from "./lib/basketballSync/state";
 import { stintRoleValidator } from "./lib/stintRole";
 import type { StoredStint } from "./lib/mlbSync/stints";
@@ -369,9 +370,22 @@ async function requirePair(
   const from = await ctx.db.get(pair.fromTeamId);
   const to = await ctx.db.get(pair.toTeamId);
   if (!to) throw new ConvexError("The school's row is gone.");
-  const [reason] = from ? mismatchReasons(from, to) : [];
+  // With the old row gone nothing says the two were a pair, so the school row
+  // answers for itself: a rerun with the wrong `to` would move late references to it.
+  const [reason] = from ? mismatchReasons(from, to) : await schoolReasons(ctx, to);
   if (reason) throw new ConvexError(reason);
   return { from, to };
+}
+
+/** Why a row is not a college basketball school, or nothing. */
+async function schoolReasons(ctx: ReadCtx, to: Doc<"teams">): Promise<string[]> {
+  const reasons: string[] = [];
+  if (to.sportId !== (await findBasketballSportId(ctx as QueryCtx))) {
+    reasons.push("The school's row is not in basketball.");
+  }
+  const league = to.leagueId === undefined ? null : await ctx.db.get(to.leagueId);
+  if (league?.level !== "college") reasons.push("The school's row is not in a college league.");
+  return reasons;
 }
 
 // ---------------------------------------------------------------------------

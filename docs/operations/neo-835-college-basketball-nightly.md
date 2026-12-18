@@ -300,8 +300,12 @@ A real run refuses, writing nothing, in two cases, and the message says which:
 **A run that died** is finished by the same command, wherever it stopped. If the old
 row was already deleted, `fromName` is null and its sport and league can no longer be
 compared, so do a dry run first and check `toName` and the listed players: the real
-run moves the stints and cards on exactly that old id to that school. **A rerun of a
-finished fold writes nothing** and answers `nothing-to-do`.
+run moves the stints and cards on exactly that old id to that school. For a rerun
+after the old row is gone, reuse the original command's exact pair and check it
+against the `team_fold_deleted` log line, which records both ids (`fromTeamId` and
+`toTeamId`). The school row must be a basketball team in a college league, and a
+rerun refuses, moving nothing, when it is not. **A rerun of a finished fold writes
+nothing** and answers `nothing-to-do`.
 
 ### 10.3 Linking the schools
 
