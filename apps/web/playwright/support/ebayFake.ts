@@ -144,7 +144,13 @@ export type EbaySeller = "main" | "alt";
  * refuse otherwise.
  */
 export type EbayOrderLine =
-  | { title: string; quantity: number; priceCents?: number }
+  /**
+   * `listingId` (digits): the eBay item the line sold, synthesised when absent. A spec
+   * that re-posts an order (`addOrder` with the same `orderId`) gives it: the fake
+   * keeps a replaced order's line ids but synthesises a title line's item id anew,
+   * and NB keys an order's lines by that id, so a fresh one reads as a new line.
+   */
+  | { title: string; quantity: number; priceCents?: number; listingId?: string }
   | { listedCardNumber: string; quantity: number; priceCents?: number };
 
 /** What `EbayFake.item` reads back of one listed card's eBay item (NEO-773). */
