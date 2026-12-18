@@ -12,7 +12,9 @@
  *     who holds an id of the league's pro slot gets the seasons and no college id.
  *
  * Nothing is deleted, renamed or overwritten, no birth date is written on a
- * player NB holds, and no suggestion is ever raised.
+ * player NB holds, and no suggestion is ever raised. A person one of whose teams
+ * is gone since the plan was made (`collegeBasketballTeamFold` deletes rows) is
+ * not written at all, and is listed.
  *
  * ## Why a crash can't double anybody
  *
@@ -352,7 +354,17 @@ export const applyPeople = internalMutation({
       lines.push(`Not written: ${person.name}, college ${person.athleteIds.join("+")}: ${why}`);
     };
 
+    const teamStands = new Map<Id<"teams">, boolean>();
     for (const person of args.people) {
+      let gone: Id<"teams"> | undefined;
+      for (const { teamId } of person.seasons) {
+        if (!teamStands.has(teamId)) teamStands.set(teamId, (await ctx.db.get(teamId)) !== null);
+        if (!teamStands.get(teamId)) gone ??= teamId;
+      }
+      if (gone) {
+        holdBack(person, `NB team ${gone} is gone`);
+        continue;
+      }
       const holders = new Set<Id<"players">>();
       for (const id of person.athleteIds) {
         for (const holder of await playerIdsBySourceId(ctx, slot, id)) holders.add(holder);

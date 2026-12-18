@@ -1033,7 +1033,7 @@ describe("MlbSuggestionBlock: another source's questions (NEO-771)", () => {
   });
 
   it("a college basketball question shows its source, the school and both years of the season (NEO-835)", () => {
-    const terriers = { _id: "t-bu", name: "Terriers", location: "Boston University" };
+    const herons = { _id: "t-ms", name: "Herons", location: "Marsh State" };
     rowsForTarget = [
       row({
         kind: "playerIdentity",
@@ -1041,7 +1041,7 @@ describe("MlbSuggestionBlock: another source's questions (NEO-771)", () => {
         season: 2026,
         seasonFromYear: 2025,
         mlbName: "Quill Ferrent",
-        rosterTeam: terriers,
+        rosterTeam: herons,
         otherPlayers: [],
       }),
     ];
@@ -1050,14 +1050,14 @@ describe("MlbSuggestionBlock: another source's questions (NEO-771)", () => {
       name: "hoopR suggestion: which player for Quill Ferrent, 2025–2026 season",
     });
     expect(group.textContent).toContain(
-      "hoopR's 2025–2026 roster has Quill Ferrent on the Boston University Terriers roster. Who is this?",
+      "hoopR's 2025–2026 roster has Quill Ferrent on the Marsh State Herons roster. Who is this?",
     );
     expect(screen.getByRole("radiogroup", { name: "Who is Quill Ferrent, 2025–2026 season" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Link Quill Ferrent, 2025–2026 season" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Dismiss Quill Ferrent, 2025–2026 season" })).toBeTruthy();
     expect(group.textContent).not.toMatch(/Question \d of/);
     expect(screen.getByText("Roster", { selector: "dt" }).nextElementSibling?.textContent).toBe(
-      "Boston University Terriers 2025–2026",
+      "Marsh State Herons 2025–2026",
     );
   });
 
@@ -1137,19 +1137,27 @@ describe("MlbSuggestionBlock: another source's questions (NEO-771)", () => {
   it("a college basketball coach question shows both years, and so does dismissing it (NEO-835)", async () => {
     const { weeks: _weeks, ...noWeeks } = coach as typeof coach & { weeks?: unknown };
     rowsForTarget = [
-      { ...noWeeks, syncSource: "espnCollegeBasketball", season: 2026, seasonFromYear: 2025 },
+      {
+        ...noWeeks,
+        syncSource: "espnCollegeBasketball",
+        season: 2026,
+        seasonFromYear: 2025,
+        mlbName: "Orson Pim",
+        rosterTeam: { _id: "t-ms", name: "Herons", location: "Marsh State" },
+        otherPlayers: [],
+      },
     ];
     render(<MlbSuggestionBlock targetId={TARGET} ours={{}} managingStintLabel="Head coach" />);
     expect(
       screen.getByRole("group", {
-        name: "ESPN suggestion: which player for Bill Callahan, 2025–2026 season",
+        name: "ESPN suggestion: which player for Orson Pim, 2025–2026 season",
       }).textContent,
     ).toContain(
-      "ESPN lists Bill Callahan as the 2025–2026 head coach of the Las Vegas Raiders. Who is this?",
+      "ESPN lists Orson Pim as the 2025–2026 head coach of the Marsh State Herons. Who is this?",
     );
     await act(async () => {
       fireEvent.click(
-        screen.getByRole("button", { name: "Dismiss Bill Callahan, 2025–2026 season" }),
+        screen.getByRole("button", { name: "Dismiss Orson Pim, 2025–2026 season" }),
       );
     });
     expect(document.activeElement?.textContent).toBe("Dismissed the 2025–2026 head coach question.");

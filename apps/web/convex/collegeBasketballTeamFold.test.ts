@@ -8,7 +8,11 @@
  *   - every reference the fold does not move refuses the pair by name;
  *   - the delete refuses while a card or stint names the row, and a stint written
  *     during the delete is moved afterwards;
- *   - a stopped run is finished by running it again, and a third run does nothing.
+ *   - a stopped run is finished by running it again, also one that died after the
+ *     delete, and a third run does nothing;
+ *   - a real run refuses beside a college run that may still write team ids.
+ *
+ * Every person and school is invented.
  */
 import { convexTest } from "convex-test";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -45,12 +49,12 @@ beforeEach(() => {
 async function world(t: T, womenExtra: Partial<Doc<"teams">> = {}, schoolExtra: Partial<Doc<"teams">> = {}) {
   return t.run(async (ctx) => {
     const w = await seedTidyWorld(ctx, { sportValue: "Basketball" });
-    const school = await addTeam(ctx, w, "Iowa", "Hawkeyes", {
-      aliases: ["University of Iowa"],
+    const school = await addTeam(ctx, w, "Larkmoor", "Lanterns", {
+      aliases: ["University of Larkmoor"],
       ...schoolExtra,
     });
-    const women = await addTeam(ctx, w, "Iowa", "Hawkeyes women's basketball", {
-      aliases: ["Iowa Women", "Hawkeyes Iowa", "university of iowa"],
+    const women = await addTeam(ctx, w, "Larkmoor", "Lanterns women's basketball", {
+      aliases: ["Larkmoor Women", "Lanterns Larkmoor", "university of larkmoor"],
       ...womenExtra,
     });
     for (const id of [school, women]) {
@@ -183,7 +187,7 @@ describe("the dry run and the arms", () => {
       { externalIds: { wikidataId: "Q1", espnId: "9" }, yearsActive: { from: 1974 } },
       { externalIds: { espnId: "2" } },
     );
-    const clark = await player(t, w, "Caitlin Clark", [
+    const marrowby = await player(t, w, "Odette Marrowby", [
       { teamId: w.women, fromYear: 2020, toYear: 2024 },
       { teamId: w.school, fromYear: 2023, toYear: 2024 },
     ]);
@@ -196,23 +200,23 @@ describe("the dry run and the arms", () => {
       {
         fromTeamId: w.women,
         toTeamId: w.school,
-        fromName: "Iowa Hawkeyes women's basketball",
-        toName: "Iowa Hawkeyes",
+        fromName: "Larkmoor Lanterns women's basketball",
+        toName: "Larkmoor Lanterns",
         status: "would-fold",
         reasons: [],
         found: { players: 1, stints: 1, joined: 1, cards: 1 },
         moved: { players: 0, stints: 0, joined: 0, cards: 0 },
         players: [
           {
-            playerId: clark,
-            name: "Caitlin Clark",
+            playerId: marrowby,
+            name: "Odette Marrowby",
             stints: [{ fromYear: 2020, toYear: 2024 }],
             schoolStints: [{ fromYear: 2020, toYear: 2024 }],
             joined: 1,
           },
         ],
-        // "Hawkeyes Iowa" is the school's own name and "university of iowa" it already has.
-        aliasesToAdd: ["Iowa Hawkeyes women's basketball", "Iowa Women"],
+        // "Lanterns Larkmoor" is the school's own name and "university of larkmoor" it already has.
+        aliasesToAdd: ["Larkmoor Lanterns women's basketball", "Larkmoor Women"],
         aliasesSkipped: [],
         dropped: [
           { field: "externalIds.espnId", dropped: '"9"', kept: '"2"' },
@@ -228,7 +232,7 @@ describe("the dry run and the arms", () => {
   test("a real run refuses without each arm, and writes nothing", async () => {
     const t = convexTest(schema, modules);
     const w = await world(t);
-    await player(t, w, "Caitlin Clark", [{ teamId: w.women, fromYear: 2020, toYear: 2024 }]);
+    await player(t, w, "Odette Marrowby", [{ teamId: w.women, fromYear: 2020, toYear: 2024 }]);
     const before = await snapshot(t);
 
     await expect(t.action(run, { pairs: w.pairs, dryRun: false })).rejects.toThrow(/BULK_LOAD/);
@@ -260,12 +264,12 @@ describe("the fold", () => {
   test("moves stints, cards and names, deletes the old row, and a rerun does nothing", async () => {
     const t = convexTest(schema, modules);
     const w = await world(t, { externalIds: { wikidataId: "Q1" } });
-    const joined = await player(t, w, "Caitlin Clark", [
+    const joined = await player(t, w, "Odette Marrowby", [
       { teamId: w.school, fromYear: 2020, toYear: 2021 },
       { teamId: w.women, fromYear: 2021, toYear: 2024 },
       { teamId: w.mets, fromYear: 2024 },
     ]);
-    const coach = await player(t, w, "Lisa Bluder", [{ teamId: w.women, role: "coach" }]);
+    const coach = await player(t, w, "Maude Fairlight", [{ teamId: w.women, role: "coach" }]);
     const own = await addCard(t, w, 1, [w.women]);
     const both = await addCard(t, w, 2, [w.mets, w.women, w.school]);
 
@@ -289,9 +293,9 @@ describe("the fold", () => {
     expect(await get(t, w.women)).toBeNull();
     const school = await get(t, w.school);
     expect(school?.aliases).toEqual([
-      "University of Iowa",
-      "Iowa Hawkeyes women's basketball",
-      "Iowa Women",
+      "University of Larkmoor",
+      "Larkmoor Lanterns women's basketball",
+      "Larkmoor Women",
     ]);
     expect(school?.externalIds).toBeUndefined();
     const aliasRows = await t.run((ctx) => ctx.db.query("teamAliases").collect());
@@ -310,8 +314,8 @@ describe("the fold", () => {
   test("a run stopped after some moves is finished by running it again", async () => {
     const t = convexTest(schema, modules);
     const w = await world(t);
-    const first = await player(t, w, "Caitlin Clark", [{ teamId: w.women, fromYear: 2020, toYear: 2024 }]);
-    const second = await player(t, w, "Kate Martin", [{ teamId: w.women, fromYear: 2019, toYear: 2024 }]);
+    const first = await player(t, w, "Odette Marrowby", [{ teamId: w.women, fromYear: 2020, toYear: 2024 }]);
+    const second = await player(t, w, "Philippa Thornquist", [{ teamId: w.women, fromYear: 2019, toYear: 2024 }]);
     const count = TEAM_FOLD_CARD_PAGE + 3;
     for (let n = 1; n <= count; n++) await addCard(t, w, n, [w.women]);
     const [pair] = w.pairs;
@@ -348,7 +352,7 @@ describe("the fold", () => {
 
   test("an alias that is a third team's own name is left out and reported", async () => {
     const t = convexTest(schema, modules);
-    const w = await world(t, { aliases: ["New York Mets", "Iowa Women"] });
+    const w = await world(t, { aliases: ["New York Mets", "Larkmoor Women"] });
     const { pairs } = await t.action(run, { pairs: w.pairs, ...ARMED });
     expect(pairs[0].aliasesSkipped).toEqual([
       { alias: "New York Mets", reason: "It is another team's own name (New York Mets)." },
@@ -359,7 +363,7 @@ describe("the fold", () => {
 
 describe("refusals", () => {
   const refused = async (t: T, w: World, reason: RegExp) => {
-    const stint = await player(t, w, "Caitlin Clark", [{ teamId: w.women, fromYear: 2020, toYear: 2024 }]);
+    const stint = await player(t, w, "Odette Marrowby", [{ teamId: w.women, fromYear: 2020, toYear: 2024 }]);
     const before = await snapshot(t);
     const { pairs } = await t.action(run, { pairs: w.pairs, ...ARMED });
     expect(pairs[0].status).toBe("refused");
@@ -407,7 +411,7 @@ describe("refusals", () => {
   test("more names than one team may hold", async () => {
     const t = convexTest(schema, modules);
     const w = await world(t, {}, {
-      aliases: Array.from({ length: MAX_TEAM_ALIASES }, (_, i) => `Iowa name ${i}`),
+      aliases: Array.from({ length: MAX_TEAM_ALIASES }, (_, i) => `Larkmoor name ${i}`),
     });
     await refused(t, w, /aliases; the limit is/);
   });
@@ -426,7 +430,7 @@ describe("refusals", () => {
       ctx.db.insert("collectionContainers", {
         ownerId: "user_1",
         kind: "binder",
-        name: "Hawkeyes",
+        name: "Lanterns",
         lastUpdated: 1,
         rule: { version: 1, match: "any", terms: [{ test: { kind, teamIds: [w.women] } }] },
       } as never),
@@ -452,7 +456,7 @@ describe("refusals", () => {
       await ctx.db.insert("mlbSyncSuggestions", {
         kind: "teamName",
         targetId: w.women,
-        mlbName: "Hawks",
+        mlbName: "Lamps",
         ...common,
       });
       await ctx.db.insert("mlbSyncSuggestions", {
@@ -525,11 +529,11 @@ describe("late references", () => {
     const w = await world(t);
     const args = { pair: w.pairs[0], confirm: "BULK_LOAD" };
     const remove = internal.collegeBasketballTeamFold.deleteFoldedTeam;
-    const clark = await player(t, w, "Caitlin Clark", [{ teamId: w.women }]);
-    expect(await t.mutation(remove, { ...args, playerIds: [clark] })).toMatchObject({ deleted: false });
-    await t.run((ctx) => ctx.db.patch(clark, { teamYears: [] }));
+    const marrowby = await player(t, w, "Odette Marrowby", [{ teamId: w.women }]);
+    expect(await t.mutation(remove, { ...args, playerIds: [marrowby] })).toMatchObject({ deleted: false });
+    await t.run((ctx) => ctx.db.patch(marrowby, { teamYears: [] }));
     await addCard(t, w, 1, [w.women]);
-    expect(await t.mutation(remove, { ...args, playerIds: [clark] })).toMatchObject({ deleted: false });
+    expect(await t.mutation(remove, { ...args, playerIds: [marrowby] })).toMatchObject({ deleted: false });
     expect(await get(t, w.women)).not.toBeNull();
   });
 
@@ -561,7 +565,7 @@ describe("late references", () => {
           ctx.db.insert("collectionContainers", {
             ownerId: "user_1",
             kind: "binder",
-            name: "Hawkeyes",
+            name: "Lanterns",
             lastUpdated: 1,
             rule: { version: 1, match: "any", terms: [{ test: { kind: "team", teamIds: [w.women] } }] },
           } as never),
@@ -577,14 +581,115 @@ describe("late references", () => {
     expect(await get(t, w.women)).toBeNull();
   });
 
-  test("a rerun reports a reference to the gone row and writes nothing", async () => {
+  test("a run that died after the delete: the rerun moves the late stint and card, and only that id's", async () => {
     const t = convexTest(schema, modules);
     const w = await world(t);
-    await t.action(run, { pairs: w.pairs, ...ARMED });
+    const otherGone = await t.run((ctx) => addTeam(ctx, w, "Larkmoor", "Otters"));
+    const [pair] = w.pairs;
+    const remove = internal.collegeBasketballTeamFold.deleteFoldedTeam;
+    expect(await t.mutation(remove, { pair, confirm: "BULK_LOAD", playerIds: [] })).toMatchObject({ deleted: true });
+    await t.run((ctx) => ctx.db.delete(otherGone));
+    const late = await player(t, w, "Late Arrival", [
+      { teamId: w.school, fromYear: 2024, toYear: 2025 },
+      { teamId: w.women, fromYear: 2025, toYear: 2026 },
+      { teamId: otherGone, fromYear: 2020, toYear: 2021 },
+    ]);
+    const card = await addCard(t, w, 1, [w.women]);
+    const otherCard = await addCard(t, w, 2, [otherGone]);
+
+    const before = await snapshot(t);
+    const dry = await t.action(run, { pairs: w.pairs });
+    expect(dry.pairs[0]).toMatchObject({
+      status: "leftover",
+      fromName: null,
+      toName: "Larkmoor Lanterns",
+      reasons: [expect.stringMatching(/A real run moves them/)],
+      found: { players: 1, stints: 1, cards: 1 },
+      moved: { players: 0, cards: 0 },
+      players: [{ playerId: late, name: "Late Arrival" }],
+    });
+    expect(await snapshot(t)).toEqual(before);
+
+    const { pairs } = await t.action(run, { pairs: w.pairs, ...ARMED });
+    expect(pairs[0]).toMatchObject({ status: "folded", reasons: [], moved: { players: 1, stints: 1, joined: 1, cards: 1 } });
+    expect((await get(t, late))?.teamYears).toEqual([
+      { teamId: otherGone, fromYear: 2020, toYear: 2021 },
+      { teamId: w.school, fromYear: 2024, toYear: 2026 },
+    ]);
+    expect((await get(t, card))?.teamOnCardIds).toEqual([w.school]);
+    expect((await get(t, otherCard))?.teamOnCardIds).toEqual([otherGone]);
+    expect(await linksOf(t, w.women)).toEqual([]);
+
+    const after = await snapshot(t);
+    expect((await t.action(run, { pairs: w.pairs, ...ARMED })).pairs[0].status).toBe("nothing-to-do");
+    expect(await snapshot(t)).toEqual(after);
+  });
+
+  test("with the school gone as well, a late stint stays where it is", async () => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    await t.run(async (ctx) => {
+      await ctx.db.delete(w.women);
+      await ctx.db.delete(w.school);
+    });
     await player(t, w, "Late Arrival", [{ teamId: w.women, fromYear: 2025, toYear: 2026 }]);
     const before = await snapshot(t);
     const { pairs } = await t.action(run, { pairs: w.pairs, ...ARMED });
-    expect(pairs[0]).toMatchObject({ status: "leftover", found: { players: 1 }, moved: { players: 0 } });
+    expect(pairs[0]).toMatchObject({ status: "refused", moved: { players: 0 } });
     expect(await snapshot(t)).toEqual(before);
+  });
+});
+
+describe("beside a college run", () => {
+  type Pass = Doc<"basketballSyncState">["pass"];
+  const HOUR = 3_600_000;
+  const state = (t: T, pass: Pass, fields: Partial<Doc<"basketballSyncState">>) =>
+    t.run(async (ctx) => void (await ctx.db.insert("basketballSyncState", { pass, ...fields })));
+  const blobOf = async (t: T, runId: string) => ({
+    runId,
+    storageId: await t.run((ctx) => ctx.storage.store(new Blob(["{}"]))),
+  });
+  const history = (runId: string, done: boolean) => ({
+    collegeRosterHistory: {
+      runId, done, fromSeason: 2004, toSeason: 2005, dryRun: false, loadStartedAt: 1, seasons: [], waiting: [], waitingTotal: 0,
+    },
+  });
+  /** The run refuses, and so does the delete on its own; a dry run still answers. */
+  const refuses = async (t: T, w: World, reason: RegExp) => {
+    await player(t, w, "Odette Marrowby", [{ teamId: w.women, fromYear: 2020, toYear: 2024 }]);
+    const before = await snapshot(t);
+    await expect(t.action(run, { pairs: w.pairs, ...ARMED })).rejects.toThrow(reason);
+    await expect(
+      t.mutation(internal.collegeBasketballTeamFold.deleteFoldedTeam, { pair: w.pairs[0], confirm: "BULK_LOAD", playerIds: [] }),
+    ).rejects.toThrow(reason);
+    expect(await snapshot(t)).toEqual(before);
+    expect((await t.action(run, { pairs: w.pairs })).pairs[0].status).toBe("would-fold");
+  };
+
+  test("a real run refuses while the college lease is held", async () => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    await state(t, "mcbbRosters", { lease: { runId: "night", expiresAt: Date.now() + HOUR } });
+    await refuses(t, w, /holds the lease until .* Wait for it to finish/);
+  });
+
+  test.each([
+    ["mcbbRosterHistory", /The men's college basketball history stopped/],
+    ["wcbbRosterHistory", /The women's college basketball history stopped/],
+  ] as const)("a real run refuses while a stopped %s has its file on record", async (pass, reason) => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    await state(t, "mcbbRosters", { stagedBlob: await blobOf(t, "h1"), lease: { runId: "h1", expiresAt: 1 } });
+    await state(t, pass, history("h1", false));
+    await refuses(t, w, reason);
+  });
+
+  test("an expired lease, a finished history and a dead night's file stop nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    await state(t, "mcbbRosters", { stagedBlob: await blobOf(t, "night"), lease: { runId: "night", expiresAt: 1 } });
+    await state(t, "mcbbRosterHistory", history("h1", true));
+    await state(t, "wcbbRosterHistory", history("h2", false));
+    expect((await t.action(run, { pairs: w.pairs, ...ARMED })).pairs[0].status).toBe("folded");
   });
 });

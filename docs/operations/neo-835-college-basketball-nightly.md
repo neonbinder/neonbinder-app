@@ -1,8 +1,9 @@
-# NEO-835 — the nightly college basketball sync: nightly run, rollout
+# NEO-835 — the college basketball sync: nightly run, rollout, one-time history
 
 **Status:** Operations runbook for the nightly men's and women's college
 basketball sync (the hoopR and wehoop college roster files, and ESPN's head
-coaches). Written with the code; the PR ships it with the flag off.
+coaches), and for the two one-time jobs before it: the team fold and the history
+load (section 10). Written with the code; the PR ships it with the flag off.
 **Related:** [NEO-835](https://linear.app/neonbinder/issue/NEO-835);
 `neo-834-basketball-nightly.md` (the pro night this follows step for step, and
 the rules it shares); `neo-772-college-nightly.md` (college football, the
@@ -12,6 +13,8 @@ safety stop, apply), `collegeBasketballSyncFetch.ts` (the one fetch, a Node
 action), `collegeBasketballSyncWrites.ts` (every database read and write),
 `collegeBasketballStagedBlob.ts` (the staged file), `adapters/sportsdataverse.ts`
 and `adapters/espnCoaches.ts` (the reads), `lib/basketballSync/` (the rules).
+One-time: `collegeBasketballTeamFold.ts`; `collegeBasketballHistory.ts`,
+`collegeBasketballHistoryRun.ts` and `collegeBasketballHistoryWrites.ts`.
 
 Nothing in this document names a deployment or an account. The roster files are
 public (sportsdataverse's release assets, CC BY 4.0) and ESPN's calls need no
@@ -49,7 +52,7 @@ id) reach NB; the rest of a file is dropped at the adapter.
   matched to that player. `straySeasons` counts ids whose season belongs to the
   pro career, for which nothing is written.
 - **Asks, never writes:** a name or birth date that differs from NB's, a person
-  two or more NB players answer to, and a coach whose name an NB player already
+  who may be a same-name NB player and is neither proven nor ruled out, and a coach whose name an NB player already
   carries (a coach is never linked by name). These are suggestions in Player
   Management, labelled by source (`hoopR`, `wehoop`, `ESPN`).
 - **Never:** deletes or renames an NB row, creates a team, closes a stint (a
@@ -101,7 +104,8 @@ and `severalCoaches`). A real run also carries `detail.planCounts`, what its pla
 counted, and `detail.failures`, the lines below. `lastSuccessStartedAt` moves
 only on an `ok` real run of that pass. The `mcbbRosters` row is the lease row: it
 shows `leaseHeldUntil` while a night runs and `blobStaged` while its staged file
-is on hand (a run in flight, or an orphan the next run clears).
+is on hand (a run in flight, an orphan the next run clears, or a stopped
+history's file, section 10.5).
 
 - `ok`: every read and write of the pass succeeded.
 - `partial`: something was read and something failed. What was read is written;
@@ -112,6 +116,8 @@ is on hand (a run in flight, or an orphan the next run clears).
 
 ### What each line in `detail.failures` means
 
+A pass keeps at most 25 lines; `teamsWaiting` counts every waiting school.
+
 | Line | Means |
 |---|---|
 | `Safety stop: the night would write ... Nothing was written; rerun with the override to go through.` | The plan went over a limit (section 3). Every pass is `failed`, nothing written. |
@@ -121,7 +127,7 @@ is on hand (a run in flight, or an orphan the next run clears).
 | `<n> entries of the D1 list could not be read.` | ESPN's list had entries with no usable id or name; they were dropped. |
 | `The men's college season read failed, so no coach was read.` | The label check found no roster file for next year, this year or last year. That gender's passes fail; the other gender is unaffected. |
 | `<n> school(s) were not asked for a coach: the reads ran out of time.` | The coach reads hit their six-minute budget. The schools left are asked tomorrow. |
-| `The college basketball blob could not be stored` / `... recorded ...` / `... lost the lease` | The fetch could not stage its file. All four passes fail; nothing is written. |
+| `The college basketball blob could not be stored` / `... recorded ...` / `... lost the lease` | The fetch could not stage its file. All four passes fail; no player, stint or coach is written (a real run still clears questions already answered). |
 | `The staged college basketball blob is gone.` / `... is not readable.` | A later step could not read the staged file; that step's pass fails. |
 | `The suggestion sweep did not finish.` | The clean-up of answered questions ran out of pages; the next night continues. |
 | `The next step could not be scheduled: ...` | The chain broke; the run finishes `failed` and releases the lease. Nothing further was written. |
@@ -174,20 +180,20 @@ counted (`skippedNotD1`), never listed.
 
 The D1 list is what says who may be created. When ESPN's list fails or names no
 team, the roster pass records the failure (`partial`), players NB already holds
-still get the season, **nobody is created**, and the coach pass fails with
-`The ... D1 list failed, so no coach was read.` The next night asks again. A school
-ESPN's list omits although its pages answer is added by the code
-(`D1_TEAMS_ESPN_OMITS`).
+still get the season, **nobody is created**, and, in season, the coach pass fails
+with `The ... D1 list failed, so no coach was read.` The next night asks again.
 
 ## 7. Rollout
 
 1. The PR merges with the flag off: the cron is inert.
-2. The rollout scripts run first (a private ops run): the schools with their ESPN
-   team ids, so a night's rows land on NB teams and `Waiting:` stays short.
-3. The one-time history load (section 10), so the nightly creates only the new.
-4. Dry run on production, read `lastRun`: the created and raised counts, the
+2. The team fold (section 10.2), so each school is one row.
+3. The schools are linked to their ESPN team ids (section 10.3), so rows land on NB
+   teams and `Waiting:` stays short.
+4. The men's history, then the women's (section 10.4), so the nightly creates only
+   the new. The flag stays off until both are finished.
+5. Dry run on production, read `lastRun`: the created and raised counts, the
    `Waiting:` lines and any pass that failed.
-5. Set `COLLEGE_BASKETBALL_SYNC_ENABLED=true`. If the first real night stops on
+6. Set `COLLEGE_BASKETBALL_SYNC_ENABLED=true`. If the first real night stops on
    the safety stop, read why (section 3), then rerun with the override.
 
 ## 8. When it goes wrong
@@ -195,12 +201,13 @@ ESPN's list omits although its pages answer is added by the code
 - **`outcome: failed` with a "Safety stop" reason:** nothing was written. Read the
   numbers; if expected, run with `{"override": true}`.
 - **Both rosters and coaches `failed`, a blob line:** the fetch could not stage its
-  file. Nothing was written; the next night tries again.
+  file. No player, stint or coach was written; the next night tries again.
 - **One gender `failed`, the other `ok`:** its label read failed. The other gender
   was applied.
 - **A stuck lease** (a run died): wait for it to expire (two hours), or clear
   `lease` on the `mcbbRosters` row of `basketballSyncState` in the dashboard. The
-  next run deletes any staged file the dead run left.
+  next run deletes any staged file the dead run left (a history started again with
+  the same arguments takes its own over instead, section 10.5).
 - **A wrong link:** Player Management's Remove Sync Links takes a sync id off a
   player.
 
@@ -213,11 +220,192 @@ is refused from then on, and the run carries on to its end reporting those
 refusals as failures. Nothing the night wrote is undone, and the next enabled
 night reads the current files again.
 
-## 10. The one-time history load
+## 10. The one-time jobs: fold, link, history
 
-TODO: the history load's code is being built in this ticket (the men's rosters
-from the hoopR college files back to 2003, the women's from wehoop, the heads
-coaches, and the four women's-only team rows folded into their school rows). Fill
-in its commands, arming flags, the dry run, the record to read, resume and the
-rerun after questions are answered when it lands. It will share the nightly's
-lease, so a night that meets a running history is refused.
+In this order, each finished before the next:
+
+1. **Fold** the duplicate women's-only team rows into their school's row (10.2).
+2. **Link the schools** to their ESPN team ids (10.3).
+3. **Men's history** (10.4).
+4. **Women's history** (10.4).
+
+The fold comes first because the history writes stints by team id, and because one
+school's id on two rows names no single team. Take a backup
+(`neo190-convex-backups.md`) before the first real run: none of these has an undo.
+
+### 10.1 Arming and disarming
+
+Both jobs are internal actions with no screen and no cron. A real run needs:
+
+| | Dry run | Real run | Real run on production also |
+|---|---|---|---|
+| Fold | the default; no arm, no phrase | `"dryRun": false`, `"confirm": "BULK_LOAD"`, `ALLOW_BULK_LOAD=true` | `"confirmProd": "BASKETBALL_TEAM_FOLD_PROD"` |
+| History | `"dryRun": true`, `"confirm": "BULK_LOAD"` | `"confirm": "BULK_LOAD"`, `ALLOW_BULK_LOAD=true` | `"confirmProd": "COLLEGE_BASKETBALL_HISTORY_PROD"` |
+
+**The defaults are opposite:** the fold without `dryRun` is a dry run, the history
+without `dryRun` is a real one. Production is a deployment without
+`TESTING_RESET_SECRET`. `COLLEGE_BASKETBALL_SYNC_ENABLED` is the nightly's flag and
+neither job reads it.
+
+```bash
+npx convex env set ALLOW_BULK_LOAD true
+npx convex env remove ALLOW_BULK_LOAD
+```
+
+Every write checks `ALLOW_BULK_LOAD` again, so **disarm only once the job is over**:
+the fold when its command has printed its report, a history when `readHistory` shows
+`history.done: true`. It may be removed between jobs, and must be after the last one:
+while it is set, every bulk loader on the deployment needs only its phrases. Removed
+in the middle, it stops the job at its next write; nothing already written is undone,
+and the job is finished by arming again and running the same command (10.2, 10.5).
+
+### 10.2 The team fold
+
+`collegeBasketballTeamFold:run` takes up to 20 pairs of team ids, never names. For
+each pair it moves the old row's stints onto the school's row (stints that overlap or
+touch become one, no year or role is lost), moves its cards, adds its full name and
+aliases to the school's aliases, and deletes the old row. The school's own values
+stay; what the old row held that differs (outside ids, years, colours) is listed as
+`dropped` and not copied.
+
+```bash
+# dry run: writes nothing
+npx convex run collegeBasketballTeamFold:run \
+  '{"pairs": [{"fromTeamId": "<old row>", "toTeamId": "<school row>"}]}'
+# real run (production adds "confirmProd": "BASKETBALL_TEAM_FOLD_PROD")
+npx convex run collegeBasketballTeamFold:run \
+  '{"pairs": [{"fromTeamId": "<old row>", "toTeamId": "<school row>"}], "dryRun": false, "confirm": "BULK_LOAD"}'
+```
+
+The command waits and prints one report per pair. In the dry run read `fromName` and
+`toName` first (they are the check that the ids are the right way round), then
+`players`, `found`, `aliasesToAdd`, `aliasesSkipped` and `dropped`. `status` is:
+
+| Status | Means |
+|---|---|
+| `would-fold` | Dry run: nothing stands in the way. |
+| `folded` | Moved, and the old row is gone. `moved` has the counts. |
+| `refused` | See `reasons`; the old row stays. The two are in different sports or leagues, the school would pass the alias limit, or something the fold does not move still names the old row: a set or checklist row's team, a smart binder's rule, an open sync question, another team's parent club. Settle that, then run again. The other pairs go on. |
+| `leftover` | The old row is gone and something still names it. For stints and cards (a dry run only) a real run moves them; `otherReferences` names anything else, to be fixed by hand. |
+| `nothing-to-do` | The old row is gone and nothing names it. |
+
+A real run refuses, writing nothing, in two cases, and the message says which:
+
+- **A college run holds the lease** (a night or a history). Wait for it to finish.
+- **A history stopped before it finished and its stored file is on record.** The file
+  names teams by id. Finish that history first (10.5), or drop the file with
+  `npx convex run collegeBasketballStagedBlob:clearStagedBlob '{}'` and load that
+  history from the start after the fold. A stopped dry run counts too.
+
+**A run that died** is finished by the same command, wherever it stopped. If the old
+row was already deleted, `fromName` is null and its sport and league can no longer be
+compared, so do a dry run first and check `toName` and the listed players: the real
+run moves the stints and cards on exactly that old id to that school. **A rerun of a
+finished fold writes nothing** and answers `nothing-to-do`.
+
+### 10.3 Linking the schools
+
+A private ops run through the bulk loader, not a command of this document. It puts
+each school's ESPN team id in `teams.externalIds.espnCollegeBasketballTeamId`; men and
+women share it. The history reads it season by season, and a school without it is
+skipped and listed as waiting.
+
+### 10.4 The history
+
+`collegeBasketballHistory:start` loads every Division I roster player of every season
+the files cover, one gender per run: the men from 2003, the women from 2004 (a label
+is the season's ending year). For each season it reads `game_rosters_<label>.csv` (who
+was on a game roster) and `player_core_<label>.csv` (birth date, birthplace, height).
+Then it decides who everybody is, over all seasons at once, and writes 25 people at a
+time. A player NB holds, by his college id or proven to be an NBA or WNBA player NB
+has, gets the seasons he lacks; anyone else is created with his whole career. A player
+with an ESPN id of his pro league gets the seasons and no college id.
+
+It asks no question, deletes and renames nothing, creates no team and reads no coach
+(head coaches come from the nightly only). A school counts only while it was in
+Division I and linked in NB.
+
+```bash
+# dry run
+npx convex run collegeBasketballHistory:start \
+  '{"confirm": "BULK_LOAD", "dryRun": true, "league": "mcbb", "fromSeason": 2003, "toSeason": <newest men's label>}'
+# real run (production adds "confirmProd": "COLLEGE_BASKETBALL_HISTORY_PROD")
+npx convex run collegeBasketballHistory:start \
+  '{"confirm": "BULK_LOAD", "league": "mcbb", "fromSeason": 2003, "toSeason": <newest men's label>}'
+# the women's, once the men's is done
+npx convex run collegeBasketballHistory:start \
+  '{"confirm": "BULK_LOAD", "league": "wcbb", "fromSeason": 2004, "toSeason": <newest women's label>}'
+# read the record
+npx convex run collegeBasketballHistory:readHistory '{"league": "mcbb"}'
+```
+
+**Cover every season in one run.** The same-player rule compares the seasons it is
+given, so a split range makes two players of one person whose ESPN id changed between
+the parts. A `toSeason` past the newest roster file is refused with that label in the
+message.
+
+`start` answers `{ started: true, runId, resumed }` once the run is scheduled, or
+`{ started: false, reason }` when another college run holds the lease or the newest
+label could not be read. The run takes the nightly's lease and renews it at every
+step, so no night and no other history runs beside it.
+
+**Progress.** `readHistory` answers `null` before the league's first run, then:
+
+- `history.cursor`: the last season read, and `history.seasons` a row for each;
+- `lastRun.detail.counts.peopleDone` of `peopleToDo`: the write's place (both absent
+  until writing starts);
+- `history.done: true` with `lastRun.outcome: "ok"`: finished. `history.done: false`
+  with `outcome: "failed"`: stopped, `lastRun.error` says why. No `outcome`: in
+  flight, or dead if `leaseHeldUntil` has passed.
+
+**The finished record.** A dry run leaves the same record as the real run and writes
+nothing else. Compare the two before going on:
+
+- `lastRun.detail.counts`: `people`, `idsFolded` (extra ids joined to one person),
+  `playersCreated`, `playersLinked`, `playersUnchanged`, `stintsAdded`,
+  `stintsExtended`, `collegeIdsLinked`, `prosProven`, `unprovenPros`, `held`,
+  `schoolsNotLinked`, `seasonsAfterLeavingD1`.
+- `history.waiting`: schools with no NB link, the most games first (`waitingTotal`
+  counts them all). The top of the list is where a Division I school that should have
+  been linked shows; link it and run again.
+- `lastRun.detail.failures`: one line per finding, at most 2,000 (`linesListed` counts
+  them all).
+
+| Line | Means |
+|---|---|
+| `Unproven pro (no proof): ...` / `(contested)` | A separate player was made beside a same-name pro who could not be proven, or ruled out, as the same person. |
+| `Shared id, other name: ...` | A pro's ESPN id is on a college player of another name. Not linked. |
+| `Stray college season, not written: ...` | The season starts in or after the pro's first pro year. |
+| `NB stint at another school: ...` | NB has the pro at a school the files do not. NB's stint stays. |
+| `Already on another player: ...` | He is proven to be one NB player and his college id is on another; the one with the id got the seasons. |
+| `Left Division I after <label>: ...` | The school's later seasons were skipped. |
+| `Not written: <name>, college <ids>: ...` | Nothing was written for him: his ids are on several NB players, the NB player is gone, renamed or not in basketball, the loader refused him, or `NB team <id> is gone`. |
+
+For `NB team <id> is gone` (a team deleted after its season was read), start the history
+again once it has finished: it reads the schools afresh.
+
+### 10.5 Stopping, resuming, rerunning
+
+**Resume with the same `league`, `fromSeason`, `toSeason` and `dryRun`.** `resumed:
+true` means it took over the stored file: seasons already read are not read again and
+writing goes on at the next person. `resumed: false` means it started over, which is as
+safe: everyone already written is found by his ids.
+
+- **It ended `failed`** (a file that could not be read, or the arm removed): the lease is
+  already released. Fix the cause and start it again.
+- **It died without a word** (no `outcome`, `peopleDone` not moving): start it again once
+  `leaseHeldUntil` has passed, two hours after its last step. Before that, `start`
+  answers that the lease is held.
+- **`The run's stored file is gone or not readable.`** on every start: drop the record
+  with `npx convex run collegeBasketballStagedBlob:clearStagedBlob '{}'`, then start
+  again.
+- **To stop it,** remove `ALLOW_BULK_LOAD`. A dry run is not stopped by that.
+
+The stored file is lost when any other college run starts: a night, a night's dry run,
+the other gender's history, or this one with other arguments. The next start then
+begins from zero.
+
+**A rerun of a finished history writes nothing.** It reads every file again, and its
+record must show `lastRun.counts` with `created: 0` and `updated: 0`, and
+`playersUnchanged` in place of `playersCreated` and `playersLinked`. Run it once after
+each real run as the check.

@@ -68,13 +68,24 @@ async function readBlob(ctx: ActionCtx, storageId: Id<"_storage">): Promise<Hist
   return blob;
 }
 
-/** Store the blob in place of the one before it. Rows and place move together: the blob is the place. */
+/**
+ * Store the blob in place of the one before it. Rows and place move together: the
+ * blob is the place. A file that could not be recorded is deleted, since nothing
+ * else names it; the blob before it stays on the record for the resume.
+ */
 async function stage(ctx: ActionCtx, run: CollegeHistoryRun, blob: HistoryBlob): Promise<void> {
   const storageId = await ctx.storage.store(new Blob([JSON.stringify(blob)], { type: "application/json" }));
-  const { recorded } = await ctx.runMutation(internal.collegeBasketballStagedBlob.recordStagedBlob, {
-    runId: run.runId,
-    storageId,
-  });
+  let recorded: boolean;
+  try {
+    ({ recorded } = await ctx.runMutation(internal.collegeBasketballStagedBlob.recordStagedBlob, {
+      runId: run.runId,
+      storageId,
+    }));
+  } catch (e) {
+    await ctx.storage.delete(storageId).catch(() => undefined);
+    throw e;
+  }
+  // The mutation has already deleted the file.
   if (!recorded) throw new LeaseLost();
 }
 

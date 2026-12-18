@@ -48,8 +48,20 @@
  * table is walked after the last move, the delete's own transaction re-reads the
  * card index and the players just moved, and every table is walked once more
  * after the delete. A stint or card written in between is moved then; anything
- * else is reported as `leftover`. A rerun walks again and says "nothing-to-do"
- * once the old row is gone and nothing names it.
+ * else is reported as `leftover`.
+ *
+ * A run that dies between the delete and that last walk is finished by the same
+ * rerun as any other: with the old row gone, stints and cards on exactly that id
+ * go to the pair's school, and the pair is "nothing-to-do" once nothing names it.
+ * The old row's sport and league can't be compared any more, so the dry run,
+ * which lists every such stint and counts the cards, is the check on the pair. No
+ * other code deletes a team, and an id no row ever had is named by nothing.
+ *
+ * ## Not beside a college run
+ *
+ * The nightly's and the histories' stored files name teams by id. A real run
+ * refuses while the college lease is held or an unfinished history has its file
+ * on record, and the delete checks again in its own transaction.
  */
 import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
@@ -62,9 +74,13 @@ import {
 } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { assertBulkLoadArmed, stintAlreadyPresent } from "./bulkLoad";
+import { HISTORY_PASS_OF } from "./collegeBasketballHistoryWrites";
 import { refreshedListingDescription } from "./cardDescriptionRefresh";
 import { newCardLeagueCache } from "./cardLeague";
 import { cardTeamLinkPage, syncCardTeamLinks, teamHasCardTeamLinks } from "./cardTeamLinks";
+import { COLLEGE_LEAGUE_PASSES } from "./lib/basketballSync/college";
+import { COLLEGE_BASKETBALL_LEAGUES } from "./lib/basketballSync/collegeRosterSource";
+import { COLLEGE_BASKETBALL_LEASE_PASS, type BasketballSyncPass } from "./lib/basketballSync/state";
 import { stintRoleValidator } from "./lib/stintRole";
 import type { StoredStint } from "./lib/mlbSync/stints";
 import { isProductionDeployment } from "./mlbHistory";
@@ -108,6 +124,42 @@ function assertFoldArmed(args: { confirm?: string; confirmProd?: string }): void
     );
   }
 }
+
+/**
+ * Why a real run can't go now, and what to do about it; `null` when it can. A
+ * college run in flight, or a history to be resumed, holds team ids it read
+ * earlier and would write onto a row this fold deletes.
+ */
+async function collegeRunInTheWay(ctx: Pick<QueryCtx, "db">, now: number): Promise<string | null> {
+  const read = (pass: BasketballSyncPass) =>
+    ctx.db
+      .query("basketballSyncState")
+      .withIndex("by_pass", (q) => q.eq("pass", pass))
+      .first();
+  const anchor = await read(COLLEGE_BASKETBALL_LEASE_PASS);
+  if (anchor?.lease && anchor.lease.expiresAt > now) {
+    return `A college basketball run holds the lease until ${new Date(anchor.lease.expiresAt).toISOString()}. Wait for it to finish, then run the team fold again.`;
+  }
+  const staged = anchor?.stagedBlob;
+  if (!staged) return null;
+  for (const league of COLLEGE_BASKETBALL_LEAGUES) {
+    const history = (await read(HISTORY_PASS_OF[league]))?.collegeRosterHistory;
+    if (!history || history.done || history.runId !== staged.runId) continue;
+    return (
+      `The ${COLLEGE_LEAGUE_PASSES[league].label} basketball history stopped before it finished, and its stored file names teams by id. ` +
+      `Finish it (collegeBasketballHistory:start with the same arguments), or drop the file ` +
+      `(collegeBasketballStagedBlob:clearStagedBlob '{}') and load that history from the start after the fold. Then run the team fold again.`
+    );
+  }
+  return null;
+}
+
+/** `collegeRunInTheWay`, for the run's start. */
+export const readCollegeRunInTheWay = internalQuery({
+  args: { now: v.number() },
+  returns: v.union(v.null(), v.string()),
+  handler: (ctx, { now }) => collegeRunInTheWay(ctx, now),
+});
 
 // ---------------------------------------------------------------------------
 // The stint rule (pure)
@@ -307,7 +359,7 @@ export const readPair = internalQuery({
 
 /**
  * The pair as a write must find it. The old row may already be gone: the walk
- * after the delete moves a late stint or card onto the school row.
+ * after the delete, or a rerun's, moves a late stint or card onto the school row.
  */
 async function requirePair(
   ctx: ReadCtx,
@@ -579,6 +631,8 @@ export const deleteFoldedTeam = internalMutation({
   returns: v.object({ deleted: v.boolean(), aliasesAdded: v.array(v.string()) }),
   handler: async (ctx, args) => {
     assertFoldArmed(args);
+    const inTheWay = await collegeRunInTheWay(ctx, Date.now());
+    if (inTheWay) throw new ConvexError(inTheWay);
     const { from, to } = await requirePair(ctx, args.pair);
     if (!from) return { deleted: true, aliasesAdded: [] };
     const held = { deleted: false, aliasesAdded: [] };
@@ -620,7 +674,8 @@ const pairReportValidator = v.object({
   /**
    * `would-fold` (dry run) / `folded`; `nothing-to-do`: the old row is gone and
    * nothing names it; `refused`: see `reasons`, the old row stays; `leftover`:
-   * the old row is gone and something still names it.
+   * the old row is gone and something still names it (in a dry run, also the
+   * stints and cards a real run would move).
    */
   status: v.union(
     v.literal("would-fold"),
@@ -742,6 +797,13 @@ export const run = internalAction({
     const dryRun = args.dryRun !== false;
     if (!dryRun) assertFoldArmed(args);
     assertDistinctPairs(args.pairs);
+    if (!dryRun) {
+      const inTheWay: string | null = await ctx.runQuery(
+        internal.collegeBasketballTeamFold.readCollegeRunInTheWay,
+        { now: Date.now() },
+      );
+      if (inTheWay) throw new ConvexError(inTheWay);
+    }
     const arming = {
       confirm: args.confirm ?? "",
       ...(args.confirmProd !== undefined ? { confirmProd: args.confirmProd } : {}),
@@ -773,9 +835,10 @@ export const run = internalAction({
         otherReferences,
       };
       if (facts.fromName === null && facts.toName !== null) {
-        // Its sport and league can no longer be checked, so a rerun only reports.
         if (isMovable(found)) {
-          report.reasons.push("The old team is gone, but players or cards still name it.");
+          report.reasons.push(
+            "The old team is gone, but players or cards still name it. A real run moves them to the school.",
+          );
         }
         report.status = report.reasons.length > 0 ? "leftover" : "nothing-to-do";
       } else if (report.reasons.length > 0) {
@@ -821,7 +884,11 @@ export const run = internalAction({
 
     // Move, walk again, and delete a row only after a walk that found nothing.
     let open = args.pairs.filter((p) => reports.get(p.fromTeamId)!.status === "would-fold");
-    const deleted: Pair[] = [];
+    // A row an earlier run deleted before its last walk: only that walk is left to do.
+    const deleted = args.pairs.filter((p) => {
+      const { fromName, toName } = reports.get(p.fromTeamId)!;
+      return fromName === null && toName !== null && isMovable(refsOf(p));
+    });
     for (let round = 0; open.length > 0; round++) {
       const next: Pair[] = [];
       for (const pair of open) {
@@ -857,7 +924,7 @@ export const run = internalAction({
       if (open.length > 0) refs = await gatherReferences(ctx, open);
     }
 
-    // What was written while the rows were being deleted.
+    // What was written while the rows were being deleted, by this run or the one that died.
     refs = await gatherReferences(ctx, deleted);
     for (const pair of deleted) {
       if (isMovable(refsOf(pair))) await movePair(pair);

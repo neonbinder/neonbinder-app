@@ -21,21 +21,26 @@ import { normalizePlayerName } from "./players";
 import schema from "./schema";
 import { normalizeTeamName } from "./teams";
 
-/** Runs inside the named mutation, after it: how a test stops a run at an exact point. */
+/** Runs inside the named mutation, after it: how a test stops a run at an exact point. A throw undoes the mutation. */
 const hooks = vi.hoisted(() => ({
   after: {} as Record<string, ((ctx: unknown, args: Record<string, unknown>) => Promise<void>) | undefined>,
 }));
+const hooked = vi.hoisted(() => (real: Record<string, unknown>, name: string) =>
+  Object.assign(() => undefined, real[name], {
+    _handler: async (ctx: unknown, args: Record<string, unknown>) => {
+      const out = await (real[name] as { _handler: (c: unknown, a: unknown) => Promise<unknown> })._handler(ctx, args);
+      await hooks.after[name]?.(ctx, args);
+      return out;
+    },
+  }),
+);
 vi.mock("./collegeBasketballHistoryWrites", async (importOriginal) => {
   const real = await importOriginal<Record<string, unknown>>();
-  const hooked = (name: string) =>
-    Object.assign(() => undefined, real[name], {
-      _handler: async (ctx: unknown, args: Record<string, unknown>) => {
-        const out = await (real[name] as { _handler: (c: unknown, a: unknown) => Promise<unknown> })._handler(ctx, args);
-        await hooks.after[name]?.(ctx, args);
-        return out;
-      },
-    });
-  return { ...real, recordSeasons: hooked("recordSeasons"), applyPeople: hooked("applyPeople") };
+  return { ...real, recordSeasons: hooked(real, "recordSeasons"), applyPeople: hooked(real, "applyPeople") };
+});
+vi.mock("./collegeBasketballStagedBlob", async (importOriginal) => {
+  const real = await importOriginal<Record<string, unknown>>();
+  return { ...real, recordStagedBlob: hooked(real, "recordStagedBlob") };
 });
 
 const modules = (
@@ -472,6 +477,48 @@ describe("players NB holds", () => {
   });
 });
 
+describe("a team deleted under the plan", () => {
+  test.each([{ dryRun: false }, { dryRun: true }])(
+    "nobody with a season there is written, not even his other seasons, and each is listed (dry run: $dryRun)",
+    async ({ dryRun }) => {
+      const { t, sportId, marsh, quarry } = await seedWorld();
+      // One to be created, one NB holds, and one who never played there.
+      const held = await seedPlayer(t, sportId, "Rowan Pettibone", { slots: [["espnMcbbAthleteId", "9300002"]] });
+      install({
+        games: {
+          2004: [
+            { team: MARSH, id: "9300001", name: NAME },
+            { team: MARSH, id: "9300002", name: "Rowan Pettibone" },
+            { team: MARSH, id: "9300003", name: "Amos Thistledown" },
+          ],
+          2005: [
+            { team: QUARRY, id: "9300001", name: NAME },
+            { team: QUARRY, id: "9300002", name: "Rowan Pettibone" },
+          ],
+        },
+      });
+      // Both seasons are in the run's file by then, with the team's id.
+      hooks.after.recordSeasons = async (ctx, args) => {
+        if ((args.seasons as unknown[]).length === 2 && (await (ctx as MutationCtx).db.get(quarry))) {
+          await (ctx as MutationCtx).db.delete(quarry);
+        }
+      };
+      const before = await t.run((ctx) => ctx.db.get(held));
+      await run(t, { dryRun });
+      expect(await t.run((ctx) => ctx.db.get(held))).toEqual(before);
+      expect(await named(t, NAME)).toEqual([]);
+      expect((await named(t, "Amos Thistledown")).map((p) => p.teamYears)).toEqual(dryRun ? [] : [[at(marsh, 2003, 2004)]]);
+      const r = await record(t);
+      expect(r.lastRun?.outcome).toBe("ok");
+      expect(r.counts).toMatchObject({ held: 2, playersCreated: 1, peopleDone: 3 });
+      expect([...r.lines].sort()).toEqual([
+        `Not written: ${NAME}, college 9300001: NB team ${quarry} is gone`,
+        `Not written: Rowan Pettibone, college 9300002: NB team ${quarry} is gone`,
+      ]);
+    },
+  );
+});
+
 describe("a run that stops", () => {
   /** 30 people over two seasons: two chunks. */
   const people = (): World => {
@@ -503,6 +550,30 @@ describe("a run that stops", () => {
     expect(r.lastRun?.outcome).toBe("ok");
     expect(r.lastRun?.error).toBeUndefined();
     expect(r.counts).toMatchObject({ playersCreated: 30, fetched: 4 });
+    expect(await storedFiles(t)).toEqual([]);
+  });
+
+  test("a file that can't be recorded is deleted, the one before it stays, and the same start goes on from that", async () => {
+    const { t } = await seedWorld();
+    install(people());
+    let recorded = 0;
+    hooks.after.recordStagedBlob = async () => {
+      recorded += 1;
+      if (recorded === 2) throw new Error("the record failed");
+    };
+    await run(t);
+    const r = await record(t);
+    expect(r.lastRun).toMatchObject({ outcome: "failed", error: expect.stringContaining("the record failed") });
+    const row = await t.run((ctx) =>
+      ctx.db.query("basketballSyncState").withIndex("by_pass", (q) => q.eq("pass", "mcbbRosters")).first(),
+    );
+    expect((await storedFiles(t)).map((f) => f._id)).toEqual([row?.stagedBlob?.storageId]);
+
+    hooks.after = {};
+    const calls = install(people());
+    expect(await run(t)).toMatchObject({ started: true, resumed: true });
+    expect(seasonFiles(calls)).toEqual(["game_rosters_2005.csv"]);
+    expect((await record(t)).counts).toMatchObject({ playersCreated: 30 });
     expect(await storedFiles(t)).toEqual([]);
   });
 
