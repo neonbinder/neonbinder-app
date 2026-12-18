@@ -1,15 +1,16 @@
 /**
- * NEO-853 — the top band with an order to ship: Out the Door beside the actions
- * and the stat widgets that FIT. happy-dom has no layout, so the boxes' sizes
+ * NEO-853, NEO-912 — the top band: whatever leads (Out the Door, the boards, the
+ * all-shipped tile) beside the actions and the stat widgets that FIT. happy-dom has no layout, so the boxes' sizes
  * are stand-ins: the lead's and the actions' heights are set per test, and each
  * probe widget is a fixed height with a fixed gap, laid out top to bottom.
  */
 
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import ShippingBand from "./ShippingBand";
+import TopBand from "./TopBand";
 import { statsFit, type StatWidget } from "./stats";
 
+const COLUMNS = "lg:grid-cols-[minmax(0,1fr)_22rem]";
 const WIDGET_H = 100;
 const GAP = 12;
 
@@ -64,8 +65,9 @@ const STATS: StatWidget[] = [
 
 function band(actions: boolean, stats: readonly StatWidget[] = STATS) {
   return (
-    <ShippingBand
+    <TopBand
       lead={<section data-lead>Out the Door</section>}
+      columns={COLUMNS}
       actions={actions ? <section data-actions>In the Hopper</section> : null}
       stats={stats}
     />
@@ -113,13 +115,13 @@ describe("statsFit: whole widgets from the first, never clipped", () => {
     expect(statsFit(500, [])).toBe(0);
   });
 
-  it("a fraction of a pixel over is a miss, so the band never grows past Out the Door", () => {
+  it("a fraction of a pixel over is a miss, so the band never grows past its lead", () => {
     expect(statsFit(99.4, [99.6])).toBe(0);
     expect(statsFit(100.4, [99.6])).toBe(1);
   });
 });
 
-describe("ShippingBand beside Out the Door (lg and up)", () => {
+describe("TopBand beside its lead (lg and up)", () => {
   it("draws the widgets that fit under the actions, and no others, before anything is read back", () => {
     stubLayout(true);
     leadHeight = 500;
@@ -156,14 +158,14 @@ describe("ShippingBand beside Out the Door (lg and up)", () => {
     expect(probe.querySelector("a, button, input")).toBeNull();
   });
 
-  it("re-measures when Out the Door grows or shrinks, and when the column resizes", () => {
+  it("re-measures when the lead grows or shrinks, and when the column resizes", () => {
     stubLayout(true);
     leadHeight = 300;
     actionsHeight = 100;
     render(band(true));
     // 300 - 132 = 168: one widget.
     expect(drawn()).toHaveLength(1);
-    // An order opens ("Show all N cards"): Out the Door grows; its observer fires.
+    // An order opens ("Show all N cards"), or a board gains a row: the lead grows; its observer fires.
     leadHeight = 700;
     act(() => observers.forEach((o) => o.callback()));
     expect(drawn()).toHaveLength(4);
@@ -206,6 +208,18 @@ describe("ShippingBand beside Out the Door (lg and up)", () => {
     expect(observers).toHaveLength(0);
   });
 
+  it("the lead's columns come with a side column, and only then", () => {
+    stubLayout(true);
+    leadHeight = 400;
+    const { container, rerender } = render(band(true));
+    expect(container.firstElementChild?.className).toContain(COLUMNS);
+    // Only widgets on offer is still a side column; neither is none.
+    rerender(band(false, [STATS[0]]));
+    expect(container.firstElementChild?.className).toContain(COLUMNS);
+    rerender(band(false, []));
+    expect(container.firstElementChild?.className).not.toContain(COLUMNS);
+  });
+
   it("does not loop: a re-measure that finds the same fit changes nothing", () => {
     stubLayout(true);
     leadHeight = 500;
@@ -220,7 +234,7 @@ describe("ShippingBand beside Out the Door (lg and up)", () => {
   });
 });
 
-describe("ShippingBand stacked (below lg)", () => {
+describe("TopBand stacked (below lg)", () => {
   it("draws every widget, two across under the actions, with nothing to measure", () => {
     stubLayout(false);
     const { container } = render(band(true));

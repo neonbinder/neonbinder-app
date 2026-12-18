@@ -4,16 +4,17 @@ import { RAIL_PANEL } from "./bits";
 import { statsFit, type StatWidget } from "./stats";
 
 /**
- * NEO-853 — the top band while an order waits to ship: Out the Door leads, and
- * a side column sits beside it. The column is the actions first (the hopper's
- * runs to finish, Needs a Look), which always draw, then the stat widgets
- * (`./stats`), which are only nice to see.
+ * NEO-853, NEO-912 — the top band: a lead section on the left (Out the Door,
+ * the set boards, or the all-shipped tile) with a side column beside it. The
+ * column is the actions first (Needs a Look, then the hopper's runs to
+ * finish), which always draw, then the stat widgets (`./stats`), which are
+ * only nice to see and fill whatever room the lead leaves.
  *
- * Beside Out the Door (`lg` and up) a widget draws only if it fits in the
- * height Out the Door leaves it: the longest run of whole widgets, from the
- * first, under the actions and within the lead's own height. The fit is
- * MEASURED, not guessed from the order count, because Out the Door grows and
- * shrinks (an order's "Show all N cards") and the width wraps text:
+ * Beside the lead (`lg` and up) a widget draws only if it fits in the height
+ * the lead leaves it: the longest run of whole widgets, from the first, under
+ * the actions and within the lead's own height. The fit is MEASURED, not
+ * guessed from a count, because the lead grows and shrinks (an order's "Show
+ * all N cards", a board's rows) and the width wraps text:
  *
  *   - a probe, a copy of every candidate laid out like the real list, sits in
  *     the column out of flow (`h-0 overflow-hidden`, `inert`, hidden from a
@@ -27,8 +28,8 @@ import { statsFit, type StatWidget } from "./stats";
  *     column's: nothing a widget does changes either, so there is no loop.
  *
  * A widget that does not fit is not rendered at all: not in the accessibility
- * tree and not in the tab order. Below `lg` nothing sits beside Out the Door,
- * so every widget draws, two across, under the actions, unmeasured.
+ * tree and not in the tab order. Below `lg` nothing sits beside the lead, so
+ * every widget draws, two across, under the actions, unmeasured.
  */
 
 /** The column's own gap between the actions and the widgets (`gap-8`), in px. */
@@ -61,13 +62,16 @@ function Stat({ stat, probe = false }: { stat: StatWidget; probe?: boolean }) {
   );
 }
 
-export default function ShippingBand({
+export default function TopBand({
   lead,
+  columns,
   actions,
   stats,
 }: {
   lead: ReactNode;
-  /** The hopper and Needs a Look, or null when neither draws. */
+  /** The grid's columns at `lg`, per lead, as a literal class (so Tailwind finds it): drawn only with a side column. */
+  columns: string;
+  /** Needs a Look and the hopper, or null when neither draws. */
   actions: ReactNode | null;
   /** The widgets on offer, in order, zero ones already left out. */
   stats: readonly StatWidget[];
@@ -105,7 +109,7 @@ export default function ShippingBand({
   const hasSide = hasActions || stats.length > 0;
 
   return (
-    <div className={`grid gap-8 lg:items-start ${hasSide ? "lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]" : ""}`}>
+    <div className={`grid gap-8 lg:items-start ${hasSide ? columns : ""}`}>
       <div ref={leadRef} className="min-w-0">
         {lead}
       </div>

@@ -17,7 +17,8 @@ import { HELD_PREVIEW, syncFrame } from "./SyncStatus";
 import type { ShelfBinder } from "./shelf-model";
 import { boxLabel, spineCssWidth, STARTER_ROOM_NARROW } from "./Shelf";
 import { NEED_CHIPS } from "./Boards";
-import { intakeCountParts, runTells, sortedLabel } from "./Hopper";
+import { hopperShows, intakeCountParts, runTells } from "./Hopper";
+import { sortedLabel } from "./stats";
 import { pickListHref } from "./ToDo";
 
 /** An element's text as drawn: the reader-only words left out. */
@@ -86,9 +87,9 @@ describe("DashboardScreen: one screen, sections by data", () => {
     expect(before(heading("Out the Door")!, heading("On the Bubble")!)).toBe(true);
   });
 
-  it("nothing waiting to ship: the boards lead, and the all-shipped line follows them", () => {
+  it("nothing waiting to ship: the boards lead, and the all-shipped tile follows them", () => {
     draw({ ...getDashboard(), sales: { unshipped: [] } });
-    const shipped = screen.getByText("All shipped. Nice.");
+    const shipped = screen.getByText("All shipped. Nice!");
     expect(before(heading("On the Bubble")!, shipped)).toBe(true);
   });
 
@@ -96,7 +97,7 @@ describe("DashboardScreen: one screen, sections by data", () => {
     // The demo store keeps no box off the marketplaces, so the account here brings its own.
     draw({ ...getDashboard(), sales: null, unlistedBoxes: [{ id: "box-show", name: "Show box", unlisted: 5 }] });
     expect(heading("Out the Door")).toBeNull();
-    expect(screen.queryByText("All shipped. Nice.")).toBeNull();
+    expect(screen.queryByText("All shipped. Nice!")).toBeNull();
     const look = screen.getByRole("region", { name: "Needs a Look" });
     expect(within(look).getByText("5 boxed cards not listed yet")).toBeTruthy();
     expect(screen.queryByText(/to ship\./)).toBeNull();
@@ -217,22 +218,18 @@ describe("the hopper", () => {
     expect(within(blocks[1]).getByText(drawn("2 to identify"))).toBeTruthy();
     const show = within(blocks[1]).getByRole("link", { name: "Finish this run into Show pickups on Inventory" });
     expect(show.getAttribute("href")).toBe("/demo/inventory?side=inventory&tab=add");
-    // NEO-853: with an order to ship, the week's score is a stat widget beside Out the Door, not repeated here.
+    // NEO-912: the week's score is a stat widget, never part of the hopper.
     expect(within(hopper()).queryByText(/sorted this week/)).toBeNull();
     expect(hopper().querySelector(".cb-numeral")).toBeNull();
     expect(within(hopper()).queryByText(/all-time/)).toBeNull();
   });
 
-  it("with no order to ship, the sorted runs are one lit number with its words, never rows, and come after every run (as before NEO-853)", () => {
+  it("with no order to ship the hopper is still only its runs: the sorted runs are a stat widget, never rows or part of the hopper", () => {
     const data = getDashboard();
     draw({ ...data, sales: { ...data.sales!, unshipped: [] } });
-    const runs = within(hopper()).getByRole("list", { name: "Runs to finish" });
-    const stat = within(hopper()).getByText(drawn("3 runs sorted this week"));
-    expect(heardText(stat)).toBe("3 runs sorted this week");
-    expect(stat.querySelector(".cb-numeral")?.textContent).toBe("3");
-    expect(before(runs, stat)).toBe(true);
-    // The stat widgets belong to the state with an order to ship.
-    expect(screen.queryByRole("list", { name: "Totals" })).toBeNull();
+    expect(within(hopper()).getByRole("list", { name: "Runs to finish" })).toBeTruthy();
+    expect(within(hopper()).queryByText(/sorted this week/)).toBeNull();
+    expect(hopper().querySelector(".cb-numeral")).toBeNull();
   });
 
   it("drops the old intake note, the explanation, the processing pile and the progress bars", () => {
@@ -344,12 +341,18 @@ describe("the hopper", () => {
     expect(link.querySelector(".outline-dashed")).not.toBeNull();
   });
 
-  it("with nothing open but a run sorted this week, the hopper is just the stat; with neither, no hopper", () => {
+  it("with nothing open but a run sorted, no hopper (the runs are stat widgets); with neither, none either", () => {
     const data = getDashboard();
-    draw({ ...data, sales: { ...data.sales!, unshipped: [] }, intake: { ...NO_INTAKE, sortedThisWeek: 1 } });
-    expect(within(hopper()).getByText(drawn("1 run sorted this week"))).toBeTruthy();
-    expect(within(hopper()).queryByRole("list")).toBeNull();
-    expect(within(hopper()).queryByRole("link")).toBeNull();
+    draw({ ...data, intake: { ...NO_INTAKE, sortedThisWeek: 1, sortedToday: 1 } });
+    expect(screen.queryByRole("region", { name: "In the Hopper" })).toBeNull();
+    cleanup();
+    draw({ ...data, intake: NO_INTAKE });
+    expect(screen.queryByRole("region", { name: "In the Hopper" })).toBeNull();
+  });
+
+  it("hopperShows: only a scan still open counts", () => {
+    expect(hopperShows({ ...NO_INTAKE, sortedThisWeek: 4, sortedToday: 2 })).toBe(false);
+    expect(hopperShows({ ...NO_INTAKE, total: 1, needsYou: 1 })).toBe(true);
   });
 
   it("with scans open but nothing sorted this week, no stat at all", () => {
@@ -379,10 +382,20 @@ describe("Out the Door", () => {
     expect(pickListHref("/demo")).toBe("/demo/inventory?side=inventory&tab=pick");
   });
 
-  it("all shipped: no Pick List link", () => {
+  it("all shipped: a tile in Out the Door's own shell, its heading drawn with the green rule, the words in the body, no Pick List link", () => {
     const data = getDashboard();
     draw({ ...data, sales: { ...data.sales!, unshipped: [] } });
-    expect(screen.getByText("All shipped. Nice.")).toBeTruthy();
+    const tile = screen.getByRole("region", { name: "Out the Door" });
+    const title = within(tile).getByRole("heading", { level: 2, name: "Out the Door" });
+    expect(title.className).not.toContain("sr-only");
+    expect(title.parentElement?.className).toContain("border-neon-green");
+    const shipped = within(tile).getByText("All shipped. Nice!");
+    expect(before(title, shipped)).toBe(true);
+    expect(shipped.querySelector("svg")).not.toBeNull();
+    // Out the Door's own shell, as the open-orders panel has it.
+    expect(tile.className).toContain("rounded-2xl");
+    expect(tile.className).toContain("bg-raised");
+    expect(screen.queryByText("All shipped. Nice.")).toBeNull();
     expect(screen.queryByRole("link", { name: "Pull them on the Pick List" })).toBeNull();
   });
 });
@@ -827,9 +840,9 @@ describe("audit fixes (NEO-464)", () => {
   });
 });
 
-describe("NEO-853: the stat widgets beside Out the Door", () => {
+describe("NEO-853, NEO-912: the stat widgets beside the lead", () => {
   // happy-dom has no layout, and its window is wide: stack the page, where every widget draws unmeasured.
-  // The measured fit is `ShippingBand.test.tsx`'s.
+  // The measured fit is `TopBand.test.tsx`'s.
   beforeEach(() => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: false,
@@ -846,12 +859,22 @@ describe("NEO-853: the stat widgets beside Out the Door", () => {
     week: { cents: 31000, orders: 11, more: false },
     ...over,
   });
+  const zero = { cents: 0, orders: 0, more: false };
   const widgets = () => {
     const list = screen.getByRole("list", { name: "Totals" });
     return within(list)
       .getAllByRole("listitem")
       .map((li) => (li.textContent ?? "").trim());
   };
+  /** An account with nothing on the boards and nothing up top but what the test brings. */
+  const noBoards = (): DashboardData => {
+    const data = getDashboard();
+    return { ...data, binders: bindersOf(data).filter((b) => !b.checklist), building: [] };
+  };
+  /** With no order to ship there is no problem order: a box with unlisted cards brings Needs a Look. */
+  const BOX = { unlistedBoxes: [{ id: "box-show", name: "Show box", unlisted: 5 }] };
+  const look = () => screen.getByRole("region", { name: "Needs a Look" });
+  const hopperRegion = () => screen.getByRole("region", { name: "In the Hopper" });
 
   it("with an order to ship: sales today, sales this week, runs sorted this week, runs sorted today, in that order", () => {
     draw({ ...getDashboard(), salesTotals: totals(), intake: { ...getDashboard().intake, sortedThisWeek: 6, sortedToday: 2 } });
@@ -870,32 +893,28 @@ describe("NEO-853: the stat widgets beside Out the Door", () => {
   it("a widget whose number is zero is not drawn", () => {
     draw({
       ...getDashboard(),
-      salesTotals: totals({ today: { cents: 0, orders: 0, more: false } }),
+      salesTotals: totals({ today: zero }),
       intake: { ...getDashboard().intake, sortedThisWeek: 4, sortedToday: 0 },
     });
     expect(widgets()).toEqual(["$310.00 11 orders this week", "4 runs sorted this week"]);
   });
 
   it("nothing sold and nothing sorted: no widgets at all, no list", () => {
-    const zero = { cents: 0, orders: 0, more: false };
     draw({ ...getDashboard(), salesTotals: { today: zero, week: zero }, intake: { ...getDashboard().intake, sortedThisWeek: 0, sortedToday: 0 } });
     expect(screen.queryByRole("list", { name: "Totals" })).toBeNull();
   });
 
-  it("the actions come first: the hopper's runs and Needs a Look, then the widgets", () => {
+  it("the side column's order: Needs a Look, then the hopper, then the widgets; Out the Door leads", () => {
     draw({ ...getDashboard(), salesTotals: totals() });
     const list = screen.getByRole("list", { name: "Totals" });
-    const hopperRegion = screen.getByRole("region", { name: "In the Hopper" });
-    const look = screen.getByRole("region", { name: "Needs a Look" });
-    expect(before(hopperRegion, look)).toBe(true);
-    expect(before(look, list)).toBe(true);
-    // Out the Door leads the band.
-    expect(before(screen.getByRole("region", { name: "Out the Door" }), hopperRegion)).toBe(true);
+    expect(before(look(), hopperRegion())).toBe(true);
+    expect(before(hopperRegion(), list)).toBe(true);
+    expect(before(screen.getByRole("region", { name: "Out the Door" }), look())).toBe(true);
   });
 
   it("the hopper does not repeat the week's score the widget shows", () => {
     draw({ ...getDashboard(), salesTotals: totals() });
-    expect(within(screen.getByRole("region", { name: "In the Hopper" })).queryByText(/sorted this week/)).toBeNull();
+    expect(within(hopperRegion()).queryByText(/sorted this week/)).toBeNull();
     expect(screen.getAllByText(/runs sorted this week/)).toHaveLength(1);
   });
 
@@ -914,7 +933,7 @@ describe("NEO-853: the stat widgets beside Out the Door", () => {
     void _unused;
     draw(rest);
     expect(screen.queryByRole("list", { name: "Totals" })).toBeNull();
-    expect(within(screen.getByRole("region", { name: "In the Hopper" })).queryByText(/sorted this week/)).toBeNull();
+    expect(within(hopperRegion()).queryByText(/sorted this week/)).toBeNull();
   });
 
   it("the demo shows the widgets, its numbers in step with its orders", () => {
@@ -928,12 +947,63 @@ describe("NEO-853: the stat widgets beside Out the Door", () => {
     expect(sold.week.cents).toBeGreaterThanOrEqual(sold.today.cents);
   });
 
-  it("with no order to ship nothing changes: no widgets, the hopper keeps its week, All shipped, and On the Bubble leads", () => {
+  it("with no order to ship the boards lead and the widgets fill beside them, the actions first", () => {
+    const data = getDashboard();
+    draw({ ...data, ...BOX, sales: { ...data.sales!, unshipped: [] }, salesTotals: totals() });
+    expect(widgets()).toEqual(["$42.50 3 orders today", "$310.00 11 orders this week", "3 runs sorted this week", "1 run sorted today"]);
+    const list = screen.getByRole("list", { name: "Totals" });
+    const board = screen.getByRole("region", { name: "On the Bubble" });
+    expect(before(board, look())).toBe(true);
+    expect(before(look(), hopperRegion())).toBe(true);
+    expect(before(hopperRegion(), list)).toBe(true);
+    expect(screen.getByText("All shipped. Nice!")).toBeTruthy();
+    // The hopper keeps no score of its own, with or without an order to ship.
+    expect(within(hopperRegion()).queryByText(/sorted this week/)).toBeNull();
+  });
+
+  it("all shipped and no boards: the all-shipped tile leads and the widgets fill beside it", () => {
+    const data = noBoards();
+    draw({ ...data, ...BOX, sales: { ...data.sales!, unshipped: [] }, salesTotals: totals() });
+    expect(heading("On the Bubble")).toBeNull();
+    const tile = screen.getByRole("region", { name: "Out the Door" });
+    expect(within(tile).getByText("All shipped. Nice!")).toBeTruthy();
+    expect(widgets()).toEqual(["$42.50 3 orders today", "$310.00 11 orders this week", "3 runs sorted this week", "1 run sorted today"]);
+    expect(before(tile, look())).toBe(true);
+    expect(before(look(), screen.getByRole("list", { name: "Totals" }))).toBe(true);
+    // The band's columns are the all-shipped lead's: the same split as Out the Door's.
+    expect(tile.parentElement?.parentElement?.className).toContain("lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]");
+  });
+
+  it("beside the boards, the column is the boards' 22rem one", () => {
     const data = getDashboard();
     draw({ ...data, sales: { ...data.sales!, unshipped: [] }, salesTotals: totals() });
+    const board = screen.getByRole("region", { name: "On the Bubble" });
+    expect(board.parentElement?.parentElement?.className).toContain("lg:grid-cols-[minmax(0,1fr)_22rem]");
+  });
+
+  it("an account with no sales falls through to the runs widgets, beside the boards", () => {
+    const data = getDashboard();
+    draw({ ...data, sales: null, salesTotals: { today: zero, week: zero } });
+    expect(heading("Out the Door")).toBeNull();
+    expect(widgets()).toEqual(["3 runs sorted this week", "1 run sorted today"]);
+  });
+
+  it("an account with no sales and no runs sorted draws no widgets, and only its actions", () => {
+    const data = getDashboard();
+    draw({ ...data, ...BOX, sales: null, salesTotals: { today: zero, week: zero }, intake: { ...data.intake, sortedThisWeek: 0, sortedToday: 0 } });
     expect(screen.queryByRole("list", { name: "Totals" })).toBeNull();
-    expect(screen.getByText("All shipped. Nice.")).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "In the Hopper" })).getByText(drawn("3 runs sorted this week"))).toBeTruthy();
-    expect(before(screen.getByRole("region", { name: "On the Bubble" }), screen.getByRole("region", { name: "In the Hopper" }))).toBe(true);
+    expect(look()).toBeTruthy();
+    expect(hopperRegion()).toBeTruthy();
+  });
+
+  it("with no lead at all (no sales, no board) there is nothing to match: only the actions, narrow, and no widgets", () => {
+    const data = noBoards();
+    draw({ ...data, ...BOX, sales: null, salesTotals: totals() });
+    expect(screen.queryByRole("list", { name: "Totals" })).toBeNull();
+    expect(screen.queryByText(/sorted this week/)).toBeNull();
+    expect(before(look(), hopperRegion())).toBe(true);
+    const column = look().parentElement!;
+    expect(column.className).toContain("max-w-2xl");
+    expect(column.className).not.toContain("grid");
   });
 });

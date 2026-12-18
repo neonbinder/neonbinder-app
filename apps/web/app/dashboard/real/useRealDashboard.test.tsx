@@ -1,4 +1,4 @@
-import { fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1418,8 +1418,8 @@ describe("useRealDashboard: sales to ship, the hopper and what could fit", () =>
     expect(screen.queryByText(/processing/)).toBeNull();
     const run = screen.getByRole("link", { name: "Finish this run into Show box on Inventory" });
     expect(run.getAttribute("href")).toBe("/inventory?tab=add&run=run-1");
-    const stat = screen.getByText((_, el) => el?.tagName === "P" && el.textContent === "1 run sorted this week");
-    expect(stat.querySelector(".cb-numeral")?.textContent).toBe("1");
+    // NEO-912: the week's sorted runs are a stat widget beside the lead, never part of the hopper.
+    expect(within(screen.getByRole("region", { name: "In the Hopper" })).queryByText(/sorted this week/)).toBeNull();
     expect(screen.queryByText(/all-time/)).toBeNull();
   });
 

@@ -8,24 +8,20 @@ import { PanelLink } from "./panelLink";
 /**
  * NEO-464 combined dashboard — In the Hopper. The dashboard holds only stats
  * worth a look and the things to do (Jason, 2026-11-13, NEO-539), so the
- * hopper is a run to finish per row (rules between them, no card in the
- * card), and under them the week's score, lit like Out the Door's day block:
+ * hopper is a run to finish per row (rules between them, no card in the card):
  *
  *   7 scans need your yes · 1 to identify
  *   Unsorted → Inventory               ▯▯▯
  *   5 need your yes · 1 to identify          one row per run with a scan
  *   [Finish this run]                        still open, newest first
- *   ─────────────────────────────────────
- *   6 runs sorted                            only when the week has one
- *     this week
  *
- * NEO-853: with an order waiting to ship, the week's score is not repeated
- * here (`week` false): it is a stat widget beside Out the Door (`ShippingBand`),
- * and the hopper keeps only the runs to finish.
+ * NEO-853, NEO-912: it draws only when there is something to act on (a scan
+ * still open). The runs sorted this week and today are stat widgets, not part
+ * of the hopper (`./stats`, placed by `TopBand`), in every state.
  *
  * Each block's button opens the run on the Add cards tab that finishes it:
  * Collection for a run into a binder, Inventory for one into a box (Jason,
- * 2026-11-10). A sorted run is only a count here, never a row.
+ * 2026-11-10).
  */
 
 /** The screen a run is finished on, as the shell's tab names it. */
@@ -35,13 +31,9 @@ const SIDE_SCREEN: Record<IntakeUpload["side"], string> = { collection: "Collect
 const FAN_TILT = [["rotate-0"], ["-rotate-6", "rotate-6"], ["-rotate-6", "rotate-0", "rotate-6"]] as const;
 const FAN_MAX = FAN_TILT.length;
 
-/**
- * Whether the hopper has anything to show: a scan to finish, or a run sorted
- * this week. With `week` false (NEO-853: an order waits to ship, and the stat
- * widgets own the week's score) only a scan to finish counts.
- */
-export function hopperShows(intake: IntakeInProgress, week = true): boolean {
-  return intake.total > 0 || (week && intake.sortedThisWeek > 0);
+/** Whether the hopper has anything to act on: a scan to finish. A run sorted is a stat widget, never the hopper (NEO-912). */
+export function hopperShows(intake: IntakeInProgress): boolean {
+  return intake.total > 0;
 }
 
 /** "5 need your yes", "1 to identify": the parts left, a zero part left out. With `noun`, the first number takes it: "7 scans need your yes". */
@@ -51,16 +43,6 @@ export function intakeCountParts(n: Pick<IntakeInProgress, "needsYou" | "unident
   if (n.needsYou > 0) parts.push(`${first(n.needsYou)} ${n.needsYou === 1 ? "needs" : "need"} your yes`);
   if (n.unidentified > 0) parts.push(`${parts.length > 0 ? n.unidentified : first(n.unidentified)} to identify`);
   return parts;
-}
-
-/** "run sorted this week", "runs sorted this week": the words beside the week's number. */
-export function sortedLabel(sortedThisWeek: number): string {
-  return `${sortedThisWeek === 1 ? "run" : "runs"} sorted this week`;
-}
-
-/** "run sorted today", "runs sorted today": the words beside today's number (NEO-853). */
-export function sortedTodayLabel(sortedToday: number): string {
-  return `${sortedToday === 1 ? "run" : "runs"} sorted today`;
 }
 
 /**
@@ -107,30 +89,19 @@ export function runTells(uploads: readonly IntakeUpload[]): Map<string, string |
   return tells;
 }
 
-export default function Hopper({
-  intake,
-  wanted,
-  week = true,
-}: {
-  intake: IntakeInProgress;
-  wanted: Set<string>;
-  /** False while an order waits to ship (NEO-853): the week's score is a stat widget then, not repeated here. */
-  week?: boolean;
-}) {
-  if (!hopperShows(intake, week)) return null;
+export default function Hopper({ intake, wanted }: { intake: IntakeInProgress; wanted: Set<string> }) {
+  if (!hopperShows(intake)) return null;
   const tells = runTells(intake.uploads);
 
   return (
     <section aria-labelledby="cb-hopper-heading" className={RAIL_PANEL}>
       <RailHeading id="cb-hopper-heading">In the Hopper</RailHeading>
 
-      {intake.total > 0 && (
-        <p className="text-sm font-bold text-ink">
-          <Parts parts={intakeCountParts(intake, "scan")} />
-        </p>
-      )}
+      <p className="text-sm font-bold text-ink">
+        <Parts parts={intakeCountParts(intake, "scan")} />
+      </p>
 
-      {/* The runs and the week's score are parted by rules, not cards in the card. */}
+      {/* The runs are parted by rules, not cards in the card. */}
       {intake.uploads.length > 0 && (
         <ul aria-label="Runs to finish" className="mt-1 divide-y divide-rule">
           {intake.uploads.map((u) => (
@@ -139,23 +110,6 @@ export default function Hopper({
             </li>
           ))}
         </ul>
-      )}
-
-      {/* The week's score: the number lit in blue, as the Boards' percentages are, so the green
-          button above stays the one thing to press. Its words lock up beside it in two lines on its
-          baseline (cb-numeral-words), not one small line drifting at its foot. One inline run of
-          text, never flex: flex items are blockified and a reader can stop between "6" and "runs
-          sorted this week". The words' inline-block would add a box for a reader too, so it is
-          role="presentation" and the paragraph stays one phrase. */}
-      {week && intake.sortedThisWeek > 0 && (
-        <p
-          className={`text-neon-blue-text ${
-            intake.uploads.length > 0 ? "border-t border-rule pt-3" : intake.total > 0 ? "mt-3" : ""
-          }`}
-        >
-          <span className="cb-numeral cb-glow text-4xl tabular-nums sm:text-5xl">{intake.sortedThisWeek}</span>{" "}
-          <span role="presentation" className="cb-numeral-words ml-0.5 text-sm font-semibold text-ink sm:text-base">{sortedLabel(intake.sortedThisWeek)}</span>
-        </p>
       )}
     </section>
   );

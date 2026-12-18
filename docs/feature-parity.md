@@ -68,7 +68,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 
 | Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
 |---|---|---|---|---|---|---|---|---|
-| Dashboard | Stats, set board, just completed, hopper, shipping band, new listings, to-do, sync holds | `/dashboard` | `dashboard`, `listingSync`, `inPersonSales`, `syncReports` | — | L5 (title preview) | shipped | — | — |
+| Dashboard | Stats, set board, just completed, hopper, top band (Out the Door, boards or all-shipped tile, with sales and runs-sorted stat tiles filling the column beside it), new listings, to-do, sync holds | `/dashboard` | `dashboard`, `listingSync`, `inPersonSales`, `syncReports` | — | L5 (title preview) | shipped | — | — |
 | Report to crew | Report a data problem from a card or set | dashboard, card drawer | `syncReports` | — | — | shipped | — | — |
 | Card and set requests | Ask the crew for a missing card or set; read the replies | `/requests?request=`, Request dialog | `requests`, `collectionRequests`, `catalogPhotos` | FILE | — | shipped | — | — |
 | Admin dashboard tiles | Crew desk, usage counts, MLB review count, sets to build | `/dashboard` (admins) | `crewDesk`, `adminUsage`, `mlbSyncSuggestions`, `setsToBuild` | — | — | shipped | — | — |

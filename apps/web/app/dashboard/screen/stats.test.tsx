@@ -1,13 +1,12 @@
 /**
- * NEO-853 — which stat widgets are on offer, in Jason's order, with their
+ * NEO-853, NEO-912 — which stat widgets are on offer, in Jason's order, with their
  * numbers and words: sales today, sales this week, runs sorted this week, runs
  * sorted today. A zero is left out; the sales totals not answered offers none.
  */
 
 import { describe, expect, it } from "vitest";
 import type { IntakeInProgress, SalesTotals } from "../fake-data";
-import { sortedTodayLabel } from "./Hopper";
-import { statWidgets } from "./stats";
+import { sortedLabel, sortedTodayLabel, statWidgets } from "./stats";
 
 const intake = (week: number, today: number): IntakeInProgress => ({
   total: 0,
@@ -53,6 +52,8 @@ describe("statWidgets", () => {
     expect(w[2].words).toBe("run sorted this week");
     expect(w[3].words).toBe("run sorted today");
     expect(sortedTodayLabel(2)).toBe("runs sorted today");
+    expect(sortedLabel(1)).toBe("run sorted this week");
+    expect(sortedLabel(20)).toBe("runs sorted this week");
   });
 
   it("draws a read that stopped early as a floor: N+ orders, and a plus on the dollars", () => {

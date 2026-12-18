@@ -105,14 +105,19 @@ export function OutTheDoor({ sales }: { sales: SalesData }) {
   const orders = sales.unshipped;
 
   if (orders.length === 0) {
+    // NEO-912: the all-shipped state is a tile in Out the Door's own shell, so it leads the top band like
+    // any lead and the stat widgets fill the column beside it. Its body is padded to stand taller than the
+    // first widget (heading 64px + body 64px against a widget's 106px).
     return (
-      <section aria-labelledby="cb-ship-heading">
-        <h2 id="cb-ship-heading" className="sr-only">
-          Out the Door
-        </h2>
-        <p className="flex items-center gap-2 text-base font-semibold text-neon-green-text">
+      <section aria-labelledby="cb-ship-heading" className="shadow-offset min-w-0 overflow-hidden rounded-2xl border border-rule bg-raised">
+        <div className="border-b-4 border-neon-green px-4 pt-4 pb-3 sm:px-5">
+          <h2 id="cb-ship-heading" tabIndex={-1} className="rounded-sm text-2xl font-bold text-ink focus-outline">
+            Out the Door
+          </h2>
+        </div>
+        <p className="flex items-center gap-2 px-4 py-5 text-base font-semibold text-neon-green-text sm:px-5">
           <CheckCircleIcon aria-hidden="true" className="size-5 shrink-0" />
-          All shipped. Nice.
+          All shipped. Nice!
         </p>
       </section>
     );
