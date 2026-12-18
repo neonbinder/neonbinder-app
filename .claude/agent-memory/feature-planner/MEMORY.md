@@ -125,4 +125,5 @@
 - [ESPN basketball ids per league](espn-basketball-ids-are-per-league.md) — roster files share a header; team ids collide across leagues; newest asset only; cron slots
 - [Per-item admission beats a fixed reserve](per-item-admission-beats-a-fixed-worst-case-reserve.md) — raising a page reserve for a rare worst case cuts ordinary throughput; admit each item on its own worst case (NEO-873)
 - [Team in free text = span lookups, off the store txn](team-in-free-text-is-span-lookups-keep-it-out-of-store-transactions.md) — spans x name+alias index ~2 ops/span; search index saturates; schedule, don't charge sync stores
+- [Same-name identity needs ground-truth pairs](same-name-identity-needs-ground-truth-pairs.md) — score fields on known pairs; birth city strong, position and jersey weak; resolve careers before writing (NEO-835)
 - [College basketball stints span two years](college-basketball-stints-span-two-years.md) — season L is {L-1, L}; classify, approve and undo all assume {S,S} (NEO-835)
