@@ -275,7 +275,7 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
   const ADMIN_GATED: Array<
     [string, (t: ReturnType<typeof convexTest>, sportId: Id<"selectorOptions">) => Promise<unknown>]
   > = [
-    ["players.nearMatches", (t, sportId) => t.query(api.players.nearMatches, { name: "Trout", sportId })],
+    ["players.nearMatches", (t, sportId) => t.query(api.players.nearMatches, { name: "Trout", sportId, allNamesakes: true })],
     ["players.listForManagement", (t) => t.query(api.players.listForManagement, {})],
     ["players.createByAdmin", (t, sportId) => t.mutation(api.players.createByAdmin, { name: "Nobody", sportId })],
     // NEO-220 raised this one from signed-in to admin — see the note under the
@@ -545,6 +545,28 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
     expect(
       await t.withIdentity(ADMIN).query(api.teams.search, { query: "Yankees" }),
     ).toEqual([]);
+  });
+
+  test("players.search with allNamesakes answers empty signed out and the row signed in", async () => {
+    // NEO-865: the namesake widening sits behind the same signed-in gate as
+    // the plain search, so the extra reads are never offered to a signed-out
+    // caller.
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    await t.run(async (ctx) =>
+      ctx.db.insert("players", {
+        name: "Mike Trout",
+        nameNormalized: "mike trout",
+        sportId,
+        createdByUserId: "seed",
+        lastUpdated: 1_700_000_000_000,
+      }),
+    );
+    const args = { query: "Mike Trout", sportId, allNamesakes: true as const };
+
+    expect(await t.query(api.players.search, args)).toEqual([]);
+    const rows = await t.withIdentity(SIGNED_IN).query(api.players.search, args);
+    expect(rows.map((r) => r.name)).toEqual(["Mike Trout"]);
   });
 
   test("teams.pickerCandidates is signed-in, not admin, and answers empty rather than throwing", async () => {

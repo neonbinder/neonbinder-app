@@ -257,14 +257,41 @@ export function candidateLinkLabel(
 }
 
 /**
+ * NEO-865 — every row's accessible name. Two rows can say the same thing (same
+ * birth year, same career), and a screen-reader user would hear one option
+ * twice; each of those gets its position appended. A name that is already
+ * unique is exactly what `candidateLinkLabel` gives.
+ */
+export function candidateLinkLabels(
+  candidates: ReadonlyArray<SameNameCandidate>,
+  setSportValue?: string | null,
+  suggestedId?: string | null,
+): string[] {
+  const labels = candidates.map((candidate, index) =>
+    candidateLinkLabel(
+      candidate,
+      index,
+      candidates.length,
+      setSportValue,
+      candidate.playerId === suggestedId,
+    ),
+  );
+  const counts = new Map<string, number>();
+  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
+  return labels.map((label, index) =>
+    (counts.get(label) ?? 0) > 1 ? `${label}, option ${index + 1} of ${candidates.length}` : label,
+  );
+}
+
+/**
  * NEO-332 — the sentence under the pick step's heading. Exported for the test
  * and kept as ONE string, so the E2E driver (which matches a node's direct
  * text) reads the whole line. Copy approved by Jason, 2026-10-10.
  *
  * The capped variant names the way out — the full search, one link away in
  * the footer — because a silently truncated list is worse than no list: the
- * operator reads eight names, concludes none is the man on the card, and
- * creates a ninth.
+ * operator reads the names, concludes none is the man on the card, and
+ * creates a duplicate.
  */
 export function pickStepIntro(count: number, scanCapped: boolean): string {
   return scanCapped
@@ -298,6 +325,7 @@ export default function SameNamePlayerPanel({
 }) {
   if (candidates.length === 0) return null;
   const suggestedId = suggestedCandidateId(candidates);
+  const linkLabels = candidateLinkLabels(candidates, setSportValue, suggestedId);
 
   return (
     <div className="mt-2 rounded-md border border-neon-blue-text/40 border-l-4 border-l-selection bg-neon-blue/5 p-3 space-y-2">
@@ -320,13 +348,7 @@ export default function SameNamePlayerPanel({
                 // so a keyboard operator who had tabbed here would be thrown
                 // out of the list for the length of a round-trip.
                 aria-disabled={disabled}
-                aria-label={candidateLinkLabel(
-                  candidate,
-                  index,
-                  candidates.length,
-                  setSportValue,
-                  suggested,
-                )}
+                aria-label={linkLabels[index]}
                 onClick={() => {
                   if (disabled) return;
                   onPick(candidate.playerId);

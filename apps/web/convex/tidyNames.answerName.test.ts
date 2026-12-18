@@ -119,6 +119,26 @@ describe("answerName — this card, and only this card", () => {
     expect((await card(t, other))!.pendingPlayerNames).toEqual([BO]);
   });
 
+  // NEO-865: the pick list now offers every namesake, so a pick past the 8th must link.
+  test("a 13th same-name player links, the same as the first", async () => {
+    const t = newT();
+    const w = await world(t);
+    const [open, thirteenth] = await t.run(async (ctx) => {
+      const ids: Id<"players">[] = [];
+      for (let i = 0; i < 13; i++) ids.push(await addPlayer(ctx, w, "Chris Jones"));
+      return [
+        await printCard(ctx, w, { number: "1", printed: [{ kind: "player", name: "Chris Jones" }] }),
+        ids[12],
+      ] as const;
+    });
+
+    await answerPlayer(t, w, open, thirteenth, "Chris Jones");
+
+    const linked = (await card(t, open))!;
+    expect(linked.playerIds).toEqual([thirteenth]);
+    expect(linked.pendingPlayerNames).toBeUndefined();
+  });
+
   test("answering with the same answer again writes nothing", async () => {
     const t = newT();
     const w = await world(t);
