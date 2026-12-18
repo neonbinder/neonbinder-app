@@ -105,7 +105,7 @@ interface AddLead {
   focusAsk: { target: "add" | "add-lead"; n: number } | null;
 }
 
-const fieldClass = "min-w-0 flex-1 basis-40 px-3 py-1.5 text-sm";
+const fieldClass = "min-w-0 flex-1 basis-40 px-3 py-2 text-base";
 
 /** Focus a target, or the first field inside a wrapper that holds one. */
 function focusTarget(el: HTMLElement | null | undefined) {
@@ -226,7 +226,7 @@ function CaptionRow({
   return (
     <li
       ref={rowRef}
-      className="flex flex-wrap items-start gap-x-4 gap-y-3 rounded-lg border border-rule bg-raised-deep/40 p-4 shadow-offset"
+      className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-rule bg-raised-deep/40 p-4 shadow-offset"
     >
       {editing ? (
         <div className="min-w-0 flex-1 basis-80 space-y-2">
