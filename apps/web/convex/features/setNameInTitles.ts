@@ -32,6 +32,11 @@ import {
   leftOutOfTitle,
   earlierBuildInputs,
   titleDescription,
+  preNeo864Inputs,
+  titleBoxText,
+  leavesDroppedAutographWord,
+  autographWordCount,
+  withOneAutographWord,
   type ListingCardInputs,
 } from "./generateListing";
 import { titleCutFields } from "./listingInputs";
@@ -56,6 +61,8 @@ export function swapSetNameInTitle(
   text: string,
   oldName: string,
   newName: string,
+  /** NEO-904 — the words after the match, when a match there is no match. */
+  refuses?: (following: string) => boolean,
 ): string | undefined {
   const old = oldName.trim();
   if (!old) return undefined;
@@ -73,6 +80,7 @@ export function swapSetNameInTitle(
   const opening = text.length - text.trimStart().length;
   const at = runs.includes(opening) ? opening : runs.length === 1 ? runs[0] : undefined;
   if (at === undefined) return undefined;
+  if (refuses?.(text.slice(at + want.length))) return undefined;
   return oneLine(`${text.slice(0, at)}${newName.trim()}${text.slice(at + want.length)}`);
 }
 
@@ -173,10 +181,38 @@ export function retitleForSetName(args: {
   }
   // A hand edit: only one that shows the line is touched.
   if (!titleShowsLeftOut(inputsBefore, stored)) return { kind: "leave" };
-  const newName = args.newShortName?.trim() || titleDescription(inputsAfter);
+  // NEO-904: box text goes into a title as the title says it.
+  const newName = args.newShortName
+    ? titleBoxText(args.newShortName, inputsAfter) || titleDescription(inputsAfter)
+    : titleDescription(inputsAfter);
+  // NEO-904: the text as an earlier build said it (the whole box, the longer
+  // description); today's shorter form of it is no match when the hand edit
+  // goes on with an autograph word the shorter one dropped.
+  const wholes = [
+    ...(args.oldShortName ? [args.oldShortName] : []),
+    titleDescription(preNeo864Inputs(inputsBefore)),
+  ];
+  const swap = (name: string) =>
+    swapSetNameInTitle(stored, name, newName, (following) =>
+      leavesDroppedAutographWord(inputsBefore, name, wholes, following),
+    );
   const swapped =
-    (args.oldShortName ? swapSetNameInTitle(stored, args.oldShortName, newName) : undefined) ??
-    swapSetNameInTitle(stored, titleDescription(inputsBefore), newName);
+    (args.oldShortName ? swap(args.oldShortName) : undefined) ??
+    // NEO-904: a title built from the box says its first autograph word only.
+    (args.oldShortName ? swap(titleBoxText(args.oldShortName, inputsBefore)) : undefined) ??
+    // NEO-864, NEO-904: a title written around the description as it read before
+    // (words said twice, a second autograph word) holds the longer one, which
+    // today's words are a part of: the longer is tried first, so none is left over.
+    [titleDescription(inputsBefore), titleDescription(preNeo864Inputs(inputsBefore))]
+      .sort((a, b) => b.length - a.length)
+      .map(swap)
+      .find((result) => result !== undefined);
   if (swapped === undefined) return generated();
-  return swapped === stored ? { kind: "leave" } : { kind: "swapped", title: swapped };
+  // NEO-904: words the hand edit carries on must not add a second autograph
+  // word to the title; the first in reading order stays.
+  const once =
+    autographWordCount(inputsAfter, newName) > 0 && autographWordCount(inputsAfter, swapped) > 1
+      ? withOneAutographWord(inputsAfter, swapped, false)
+      : swapped;
+  return once === stored ? { kind: "leave" } : { kind: "swapped", title: once };
 }

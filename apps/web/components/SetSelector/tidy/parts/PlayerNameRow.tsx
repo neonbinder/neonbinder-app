@@ -448,11 +448,8 @@ function UnansweredPlayerName({
   // What the operator saw the lookup find seeds the new player (B14).
   const seen =
     enrichment &&
-    (enrichment.wikidataId !== undefined ||
-      enrichment.isHallOfFame !== undefined ||
-      (enrichment.careerTeams?.length ?? 0) > 0)
+    (enrichment.isHallOfFame !== undefined || (enrichment.careerTeams?.length ?? 0) > 0)
       ? {
-          ...(enrichment.wikidataId !== undefined ? { wikidataId: enrichment.wikidataId } : {}),
           ...(enrichment.isHallOfFame !== undefined ? { isHallOfFame: enrichment.isHallOfFame } : {}),
           ...(enrichment.careerTeams ? { careerTeams: enrichment.careerTeams } : {}),
         }

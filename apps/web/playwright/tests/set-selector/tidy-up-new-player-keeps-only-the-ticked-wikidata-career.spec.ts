@@ -5,7 +5,9 @@
 // invents a team NeonBinder lacks. The Career tile then reads his new career against the card's
 // team and the set's year, live: a card whose team was unticked is blue "To check" (the gap), a card
 // whose team was ticked has no Career tile. Skip writes nothing, so the gap stays blue (there is no
-// "Keep as is", B23). Players admin reads the careers back.
+// "Keep as is", B23). Players admin reads the careers back, and shows no "Remove Sync Links" for
+// either player: the lookup suggests a career, but its Wikidata id is never saved on him (NEO-905),
+// whether a team was unticked (Walker) or all were kept (Honda).
 //
 // Renamed from tidy-up-career-tile-reviews-a-new-players-wikidata-career (NEO-656): J6/B24 retired
 // the Career tile's review of a new player's Wikidata career: its lines, Add stints, the inline
@@ -19,7 +21,7 @@
 // catalogue's teams resolve the career), `Insert` › `Base`, no marketplace id anywhere: a pasted
 // two-row checklist is the one source (no Match Cards, no BSC). Both players are real people NOT in
 // the catalogue in Baseball (probed 2026-11-22), on no committed checklist, whose recorded Wikidata
-// careers are:
+// careers are (each recorded lookup also carries a Wikidata id, so the missing link proves something):
 //   #1 Adam Walker · Fukuoka SoftBank Hawks: Yomiuri Giants 2022-2023 and Fukuoka SoftBank Hawks
 //      2024 (both in the catalogue), Kanagawa Future Dreams 2025, Oisix Niigata Albirex Baseball
 //      Club 2026 and Rakuten Monkeys 2026- (none in NeonBinder). The spec unticks the Hawks, the
@@ -78,6 +80,21 @@ async function openPlayer(page: Page, name: string) {
   await page.getByRole("button", { name: new RegExp(`^${escapeRe(name)} Baseball\\b`) }).click();
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   return page.getByRole("list", { name: "Career history" }).getByRole("listitem");
+}
+
+/**
+ * NEO-905: the open player holds no outside link, so his panel offers no "Remove Sync Links". The
+ * button shows nothing both while its query is loading and when there is no link, so the anchor is
+ * the panel's Cards list: its query is subscribed after the button's in the same render, and Convex
+ * answers every query asked so far together, so once the card is listed the button has its answer.
+ */
+async function expectNoSyncLinks(page: Page, name: string, cardNumber: string) {
+  const cards = page.getByRole("list", { name: `Cards for ${name}`, exact: true }).getByRole("listitem");
+  await expect(cards.filter({ hasText: `#${cardNumber}` })).toHaveCount(1);
+  await expect(
+    page.getByRole("button", { name: "Remove Sync Links", exact: true }),
+    `${name} was made without the lookup's Wikidata id`,
+  ).toHaveCount(0);
 }
 
 test(
@@ -208,10 +225,12 @@ test(
       await expect(walker.filter({ hasText: team }), "a team NeonBinder lacks is never guessed into the career").toHaveCount(0);
     }
     await expect(walker).toHaveCount(1);
+    await expectNoSyncLinks(page, WALKER, "1");
     await expectAccessible(page, { label: "Players admin, a new player's career from the ticked Wikidata teams" });
 
     const honda = await openPlayer(page, HONDA);
     await expect(honda.filter({ hasText: `${HONDA_DATED.team} · 2016–` })).toHaveCount(1);
     await expect(honda).toHaveCount(1);
+    await expectNoSyncLinks(page, HONDA, "2");
   },
 );

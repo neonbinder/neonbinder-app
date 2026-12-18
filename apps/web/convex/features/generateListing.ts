@@ -95,7 +95,12 @@ import {
 } from "../../lib/cards/unnamed-card";
 import { splitMarketplacePlayerNames } from "../lib/splitPlayerNames";
 import { foldNameForCompare } from "../../lib/entities/normalize-name";
-import { foldWord, parallelAfterInsert, parallelOpensWithInsert } from "../listingShortName";
+import {
+  afterSetTail,
+  foldWord,
+  parallelAfterInsert,
+  parallelOpensWithInsert,
+} from "../listingShortName";
 
 /**
  * NEO-606 — a team row's Location / Name, as `ListingCardInputs.teamSplits`
@@ -302,6 +307,17 @@ export type ListingCardInputs = {
    * `preNeo743Inputs`, to recognise text written then as still the builder's own.
    */
   preNeo743?: true;
+  /**
+   * NEO-864 and NEO-904 (existing text is never rewritten) — build the title
+   * and the description as they were built BEFORE both: NEO-864, the set's
+   * last words, when they open the insert's name, said once ("Topps Chrome
+   * Update" + "Chrome Update Autographs" said both); NEO-904, a title carries
+   * only one of AU, AUTO or Autograph (so "AU" is no autograph word, a second
+   * one is not dropped, and AUTO is a repeat cut rather than left out). The
+   * two ship together and share the one flag. Set only by `preNeo864Inputs`,
+   * to recognise text written then as still the builder's own.
+   */
+  preNeo864?: true;
   /**
    * NEO-773 — the physical and event facts that are filled in and not at their
    * default (`describedFeatureFacts`): each gets a line in the description.
@@ -632,13 +648,23 @@ function teamSplitWords(
 }
 
 /** The words that make AUTO, RC and RELIC repeats (steps 4-6, 19, 20). */
-const AUTO_WORDS: ReadonlySet<string> = new Set([
+const AUTO_WORDS_BEFORE_NEO904: ReadonlySet<string> = new Set([
   "auto",
   "autos",
   "autograph",
   "autographs",
   "autographed",
 ]);
+/**
+ * NEO-904 (Jason, 2026-12-18: "only AU or AUTO or Autograph should be in a
+ * title, never more than one of those") — the autograph words: AU joins the
+ * ones the generator already knew.
+ */
+const AUTO_WORDS: ReadonlySet<string> = new Set([...AUTO_WORDS_BEFORE_NEO904, "au"]);
+/** The autograph words as `inputs`' build reads them (`preNeo864` knows no "AU"). */
+function autoWordsOf(inputs: Pick<ListingCardInputs, "preNeo864">): ReadonlySet<string> {
+  return inputs.preNeo864 === true ? AUTO_WORDS_BEFORE_NEO904 : AUTO_WORDS;
+}
 const ROOKIE_WORDS: ReadonlySet<string> = new Set(["rookie", "rookies", "rc", "rcs"]);
 const RELIC_WORDS: ReadonlySet<string> = new Set(["relic", "relics"]);
 /** NEO-609 — a title that says "Memorabilia" lets RELIC go at step 22. */
@@ -648,6 +674,154 @@ const SIGNATURE_WORDS: ReadonlySet<string> = new Set(["signature", "signatures"]
 
 function says(text: string, words: ReadonlySet<string>): boolean {
   return bareWordsOf(text).some((w) => words.has(w));
+}
+
+/**
+ * NEO-904 — the words of the people a card names (its players, their printed
+ * names, its cameos). A word that is one of them (a surname "Au") is never an
+ * autograph word.
+ */
+function personWordsOf(
+  inputs: Pick<ListingCardInputs, "playerNames" | "printedPlayerNames" | "cameoNames">,
+): Set<string> {
+  return new Set(
+    bareWordsOf(
+      [...(inputs.playerNames ?? []), ...(inputs.printedPlayerNames ?? []), ...(inputs.cameoNames ?? [])].join(
+        " ",
+      ),
+    ),
+  );
+}
+
+/** NEO-904 — the words of the people the title names, `personWordsOf` and the printed full names. */
+function titleNameWords(
+  inputs: Pick<ListingCardInputs, "playerNames" | "printedPlayerNames" | "cameoNames">,
+  naming: { people: ReadonlyArray<{ full: string }> },
+): Set<string> {
+  const words = personWordsOf(inputs);
+  for (const person of naming.people) for (const word of bareWordsOf(person.full)) words.add(word);
+  return words;
+}
+
+/** NEO-904 — does `text` say an autograph word (AU, AUTO, Autograph ...) that is no person's own word? */
+function saysAutograph(text: string, people: ReadonlySet<string> = new Set()): boolean {
+  return bareWordsOf(text).some((w) => AUTO_WORDS.has(w) && !people.has(w));
+}
+
+/**
+ * NEO-904 — `text` with every autograph word after the first dropped: the
+ * first in reading order stays ("Chrome Autographs" + "Gold AU Refractor" says
+ * the first only). `seen`: an earlier piece of the title already said one, so
+ * all of this text's go. Reports whether one has been said by the end of it.
+ */
+function withoutLaterAutographWords(
+  text: string,
+  seen: boolean,
+  people: ReadonlySet<string> = new Set(),
+): { text: string; seen: boolean } {
+  let said = seen;
+  const kept: string[] = [];
+  for (const word of text.trim().split(/\s+/).filter(Boolean)) {
+    if (AUTO_WORDS.has(bareWord(word)) && !people.has(bareWord(word))) {
+      if (said) continue;
+      said = true;
+    }
+    kept.push(word);
+  }
+  return { text: kept.join(" "), seen: said };
+}
+
+/**
+ * NEO-904 — `text` with every autograph word dropped, except a word that is a
+ * person's own ("Au" the surname). Empty when nothing else is left.
+ */
+function withoutAutographWords(text: string, people: ReadonlySet<string>): string {
+  return text
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word && !(AUTO_WORDS.has(bareWord(word)) && !people.has(bareWord(word))))
+    .join(" ");
+}
+
+/**
+ * NEO-904 — the box text ("Set name in titles") as a title says it: the first
+ * autograph word only. Text with none or one stays verbatim. `preNeo864` says
+ * it whole.
+ */
+export function titleBoxText(
+  box: string,
+  inputs: Pick<ListingCardInputs, "preNeo864"> = {},
+): string {
+  const text = box.trim();
+  return inputs.preNeo864 === true ? text : withoutLaterAutographWords(text, false).text;
+}
+
+/**
+ * NEO-904 (existing text is never rewritten) — has a hand edit, whose words
+ * `shorter` (a description or box text as today's build says it) matches up to
+ * `following`, a stray autograph word right after it that `shorter` dropped?
+ * True when `following` opens with an autograph word (a person's own aside) and
+ * one of `wholes` (the same text as an earlier build said it) is `shorter` plus
+ * autograph words. Such a match is no match: the words after it are the
+ * operator's, and the rest of the title is built as before.
+ */
+export function leavesDroppedAutographWord(
+  inputs: ListingCardInputs,
+  shorter: string,
+  wholes: readonly string[],
+  following: string,
+): boolean {
+  const first = bareWordsOf(following)[0];
+  if (!first || !AUTO_WORDS.has(first) || personWordsOf(inputs).has(first)) return false;
+  const plain = (text: string) => bareWordsOf(text).filter((w) => !AUTO_WORDS.has(w));
+  const said = (text: string) => bareWordsOf(text).length - plain(text).length;
+  const key = plain(shorter).join(" ");
+  return wholes.some((whole) => plain(whole).join(" ") === key && said(whole) > said(shorter));
+}
+
+/** NEO-904 — how many autograph words `text` carries (a person's own word aside). */
+export function autographWordCount(inputs: ListingCardInputs, text: string): number {
+  const people = personWordsOf(inputs);
+  return bareWordsOf(text).filter((w) => AUTO_WORDS.has(w) && !people.has(w)).length;
+}
+
+/**
+ * NEO-904 — `text` carried into a title (a hand edit's words behind a
+ * heading) with its autograph words dropped when the heading says one already:
+ * the first in reading order stays. With `seen` false, the first of `text`
+ * itself stays. `preNeo864` keeps them all.
+ */
+export function withOneAutographWord(
+  inputs: ListingCardInputs,
+  text: string,
+  seen: boolean,
+): string {
+  if (inputs.preNeo864 === true) return text;
+  return withoutLaterAutographWords(text, seen, personWordsOf(inputs)).text;
+}
+
+/** The words of the builder's description: the set, then each level's own name. */
+function descriptionOf(parts: DescriptionParts): string {
+  return [parts.head, ...parts.levels.filter((l) => !l.base).map((l) => l.text)]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/**
+ * NEO-904 — the variation's name as the title says it: its autograph words go
+ * when the description or the card's name already says one (they come first in
+ * reading order). Nothing left reads as no name ("Variation" alone).
+ */
+function titleVariationName(
+  inputs: ListingCardInputs,
+  parts: DescriptionParts,
+  subject: string | undefined,
+): string | undefined {
+  const name = variationOf(inputs).name;
+  if (!name || inputs.preNeo864 === true) return name;
+  const people = personWordsOf(inputs);
+  const seen = saysAutograph(descriptionOf(parts)) || (!!subject && saysAutograph(subject, people));
+  return withoutLaterAutographWords(name, seen).text || undefined;
 }
 
 const REPRINT_WORDS: ReadonlySet<string> = new Set(["reprint", "reprints"]);
@@ -746,6 +920,45 @@ export function preNeo852Inputs(inputs: ListingCardInputs): ListingCardInputs {
 }
 
 /**
+ * NEO-864 and NEO-904 (existing text is never rewritten) — `inputs` as the
+ * card's text was built before the words the set ends with were said once when
+ * the insert's name opens with them (NEO-864), and before a title carried one
+ * autograph word only (NEO-904): `ListingCardInputs.preNeo864`, one flag for
+ * the two, since they ship together.
+ */
+export function preNeo864Inputs(inputs: ListingCardInputs): ListingCardInputs {
+  return { ...inputs, preNeo864: true };
+}
+
+/**
+ * NEO-864 and NEO-904 — do the two rules (the set's last words said once, one
+ * autograph word in a title) change the text `inputs` builds: the title's
+ * description, the description, or the title?
+ */
+function neo864ChangesText(inputs: ListingCardInputs): boolean {
+  if (inputs.preNeo864 === true) return false;
+  // Neither rule has anything to read on a card with no level, no signature,
+  // no variation and no box text: no extra work for it.
+  if (
+    !(inputs.titleLevels?.length || inputs.insertName?.trim() || inputs.parallelName?.trim()) &&
+    !isAutographed(inputs) &&
+    !inputs.cardVariation?.trim() &&
+    !inputs.setShortName?.trim() &&
+    // The set's own words and the card's name can carry autograph words too.
+    !says(`${inputs.manufacturer ?? ""} ${inputs.setName ?? ""}`, AUTO_WORDS) &&
+    !says(inputs.subjectName ?? "", AUTO_WORDS)
+  ) {
+    return false;
+  }
+  const before = preNeo864Inputs(inputs);
+  return (
+    titleDescription(inputs) !== titleDescription(before) ||
+    generateListingDescription(inputs) !== generateListingDescription(before) ||
+    assessListingTitle(inputs).title !== assessListingTitle(before).title
+  );
+}
+
+/**
  * Every earlier build of the card's text, to recognise a stored title or
  * description as the builder's own: before NEO-693, before NEO-742, before
  * NEO-743, and their combinations. (Before NEO-743 on top of before NEO-693
@@ -754,11 +967,15 @@ export function preNeo852Inputs(inputs: ListingCardInputs): ListingCardInputs {
  * block, so each is built without them, and so is the first form: today's
  * facts as they were described before NEO-773. NEO-852: and every one of them
  * predates the teams' title short names, so each is derived from `inputs`
- * without them (`preNeo852Inputs`), the first form included. Today's build is
- * the caller's own `inputs`.
+ * without them (`preNeo852Inputs`), the first form included. NEO-864 and NEO-904: and
+ * every one of them predates the set's last words being said once and a
+ * title's one autograph word, so each is derived from `inputs` with
+ * `preNeo864`; one more form is today's inputs with only that, when the rules
+ * change the text at all. Today's build is the caller's
+ * own `inputs`.
  */
 export function earlierBuildInputs(inputs: ListingCardInputs): ListingCardInputs[] {
-  const earlier = preNeo852Inputs(inputs);
+  const earlier = preNeo852Inputs(preNeo864Inputs(inputs));
   const preNeo693 = preNeo693Inputs(earlier);
   const preNeo743 = preNeo743Inputs(earlier);
   return [
@@ -770,6 +987,7 @@ export function earlierBuildInputs(inputs: ListingCardInputs): ListingCardInputs
       preNeo743,
       preNeo742Inputs(preNeo743),
     ].map(preNeo773Inputs),
+    ...(neo864ChangesText(inputs) ? [preNeo864Inputs(inputs)] : []),
   ];
 }
 
@@ -952,6 +1170,8 @@ export function effectiveLevels(inputs: ListingCardInputs): ListingTitleLevel[] 
  * follows the same way, and the leading words it shares with the level above
  * are said once (NEO-535, `parallelAfterInsert`). A level literally named
  * Base is a token of its own (cut first, Q1): it takes no part in any of that.
+ * NEO-864: the top level also drops its leading words that are the set's last
+ * words ("Topps Chrome Update" + "Chrome Update Autographs" → "Autographs").
  */
 function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
   const year = inputs.year?.trim();
@@ -960,6 +1180,9 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
   const levels: LevelParts[] = [];
   const said: string[] = [];
   const head = () => [year, ...headTokens].filter(Boolean).join(" ");
+  // NEO-904 — a title carries one autograph word: the first in reading order.
+  const oneAutograph = inputs.preNeo864 !== true;
+  let autographSeen = false;
   let above: { raw: string; text?: string } | undefined;
   for (const level of effectiveLevels(inputs)) {
     if (level.base) {
@@ -978,7 +1201,12 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
         headTokens = setTokens.slice(0, -1);
         text = raw;
       } else if (!alreadySaid(joined, raw)) {
-        text = stripDoubledWords(raw, inputs) || undefined;
+        // NEO-864 — the set's last words, when they open the name, are said
+        // once: on the name as it is, and again once the maker and year words
+        // are stripped ("Topps Update Autographs" under "Topps Chrome Update").
+        const once = (value: string) =>
+          inputs.preNeo864 === true ? value : afterSetTail(value, joined);
+        text = once(stripDoubledWords(once(raw), inputs)) || undefined;
       }
     } else {
       // NEO-535 — the leading words a level shares with the one above it are
@@ -1016,6 +1244,14 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
         }
       }
     }
+    if (oneAutograph) {
+      autographSeen = autographSeen || saysAutograph(head());
+      if (text !== undefined) {
+        const once = withoutLaterAutographWords(text, autographSeen);
+        text = once.text || undefined;
+        autographSeen = once.seen;
+      }
+    }
     // The top level keeps its type name even when the set already says its
     // words ("2026 Topps Chrome Update Insert"); a lower level, only with them.
     const typeRaw = level.typeName?.trim();
@@ -1035,12 +1271,38 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
     if (text) said.push(text);
     above = { raw, text };
   }
-  return { head: head(), levels };
+  if (oneAutograph) {
+    // NEO-904 — a type name ("Autographs") is cut by the steps on main, so it
+    // is the one that yields: it sits out from the start when the card is
+    // autographed (AUTO says it) or when the names, the card's own name or the
+    // variation's name say one. It stays only when nothing else would say one,
+    // and a later type name goes when an earlier one stays.
+    const naming = titleNaming(inputs);
+    const people = titleNameWords(inputs, naming);
+    const variation = variationOf(inputs);
+    let said =
+      isAutographed(inputs) ||
+      saysAutograph(head()) ||
+      levels.some((l) => !l.base && saysAutograph(l.text ?? "")) ||
+      (!!naming.subject && saysAutograph(naming.subject, people)) ||
+      (variation.is && saysAutograph(variation.name ?? "", people));
+    for (const level of levels) {
+      if (!level.typeName || !saysAutograph(level.typeName)) continue;
+      if (said) {
+        level.typeName = undefined;
+        level.typeBase = undefined;
+      } else {
+        said = true;
+      }
+    }
+  }
+  // NEO-904 — a set name that carries two autograph words keeps the first.
+  return { head: oneAutograph ? withoutLaterAutographWords(head(), false).text : head(), levels };
 }
 
 /** The box text as a description: verbatim, no type names, nothing to shorten. */
-function boxDescriptionParts(box: string): DescriptionParts {
-  return { head: box.trim(), levels: [] };
+function boxDescriptionParts(box: string, inputs: ListingCardInputs): DescriptionParts {
+  return { head: titleBoxText(box, inputs), levels: [] };
 }
 
 /** A level's words and type name, in the order the title says them (Q2). */
@@ -1189,6 +1451,13 @@ type TitleState = {
   subject?: string;
   number?: { text: string; mode: "hash" | "bare" | "out" };
   tail: TailToken[];
+  /**
+   * NEO-904 — the card's own name (`subject`) without its autograph words (a
+   * person's own word aside), when the never-cut description says one, the
+   * name has some and keeps a word without them. The name is printed as
+   * `subjectWithout` then; what is stored is not changed.
+   */
+  subjectWithout?: string;
   /**
    * NEO-711, NEO-713 — which instances of the small trims are on
    * (`TrimSelection`); none unless the cut loop chose some (`chooseTrims`).
@@ -1416,7 +1685,7 @@ function renderTitle(state: TitleState, found?: TrimInstance[]): string {
   });
   // NEO-645 — a card's own name stands where its player would, and the cameos
   // follow it as a run of their own: no "&" joins a name to a person.
-  if (state.subject) pieces.push(["subject", state.subject]);
+  if (state.subject) pieces.push(["subject", subjectAsSaid(state)]);
   // The joins act on the " & " between two people only, never on one inside a name.
   if (people.length > 0) {
     let said = people[0][1];
@@ -1734,9 +2003,20 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
     .filter(Boolean)
     .join(" ");
   const variation = variationOf(inputs);
+  // NEO-904 — the variation's name, its autograph words dropped when the
+  // description or the card's name says one first.
+  const oneAutograph = inputs.preNeo864 !== true;
+  const variationName = titleVariationName(inputs, parts, subject);
+  const nameWords = titleNameWords(inputs, naming);
+  if (oneAutograph && subject && saysAutograph(description, nameWords)) {
+    const without = withoutAutographWords(subject, nameWords);
+    if (without && without !== subject) state.subjectWithout = without;
+  }
   const context = [description, variation.name].filter(Boolean).join(" ");
   const repeats: Repeats = {
-    auto: says(context, AUTO_WORDS),
+    // NEO-904: a title that says an autograph word is never given AUTO, so
+    // AUTO is no repeat to cut; only a build before it reads it so.
+    auto: !oneAutograph && says(context, autoWordsOf(inputs)),
     rc: says(context, ROOKIE_WORDS),
     relic: says(context, RELIC_WORDS),
     memorabilia: says(context, MEMORABILIA_WORDS),
@@ -1764,7 +2044,22 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
   };
   // NEO-693 (Jason, Q1) — Reprint follows the number and is never cut.
   if (inputs.isReprint) pushChip("reprint", "Reprint");
-  if (isAutographed(inputs)) pushChip("auto", "AUTO");
+  if (isAutographed(inputs)) {
+    if (!oneAutograph) {
+      pushChip("auto", "AUTO");
+    } else if (
+      !saysAutograph(description, nameWords) &&
+      !(subject && saysAutograph(subject, nameWords)) &&
+      !(variation.is && saysAutograph(variation.name ?? "", nameWords))
+    ) {
+      // NEO-904 (Jason: "only AU or AUTO or Autograph should be in a title,
+      // never more than one of those") — the names, the card's name and the
+      // variation's name say none, so AUTO is given, in its usual place in the
+      // cut order. When one of them says one, AUTO is not given (a type name
+      // that says one sits out from the start, `builderDescriptionParts`).
+      push("auto", "AUTO");
+    }
+  }
   // NEO-693 (Jason, 2026-11-29: "EXCH sticks with AUTO"): EXCH sits right
   // after AUTO and is cut only with it. On a card with no autograph it is an
   // ordinary end-of-title code.
@@ -1790,9 +2085,7 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
     // ("already said"). The card is still a variation, so the token reads
     // "Variation" alone, never the name twice.
     const name =
-      variation.name && !alreadySaid(renderTitle(state), variation.name)
-        ? variation.name
-        : undefined;
+      variationName && !alreadySaid(renderTitle(state), variationName) ? variationName : undefined;
     const text = variationTokenText(name, "full");
     pushUnlessSaid("variation", text);
     const token = state.tail[state.tail.length - 1];
@@ -2040,6 +2333,12 @@ type Cut = {
  *   26 "VAR: X" -> "VAR" (NEO-693; may run after 21)
  *   27 AUTO (EXCH with it)
  *
+ * NEO-904: AUTO is in the title in its place here unless the description, the
+ * card's name or the variation's name says an autograph word (then it is never
+ * given, and step 4 is never made). A type name that says one sits out from the
+ * start whenever the card is autographed or any of those says one, so no piece
+ * hides and comes back as the steps cut.
+ *
  * Before every cut, while the title is over 80, the small trims are tried
  * (`chooseTrims`: the fewest characters that reach 80); they are not steps.
  *
@@ -2268,6 +2567,17 @@ function teamPlace(state: TitleState, token: TailToken): number {
 }
 
 /**
+ * NEO-904 — the card's own name as the title says it. The first autograph word
+ * in reading order stays: when the description (never cut) says one, the
+ * name's own autograph words go, except a word that is a person's own ("Au"
+ * the surname), and never leaving the name empty. The stored name is not
+ * changed; with nothing before it saying one, the name is said whole.
+ */
+function subjectAsSaid(state: TitleState): string {
+  return state.subjectWithout ?? state.subject ?? "";
+}
+
+/**
  * The latent tokens as cuts already made, ranked where the cut list would
  * have cut them: the sport at step 9, a team at step 19 in its last-first
  * place. The variation is never cut, so a latent one (left out because the
@@ -2491,7 +2801,7 @@ export function assessListingTitle(
     box &&
     (!builder.fits || leftOutOfTitle(inputs, builder.title, { codes: false }).length > 0)
   ) {
-    chosen = cutToFit(inputs, boxDescriptionParts(box), quiet);
+    chosen = cutToFit(inputs, boxDescriptionParts(box, inputs), quiet);
     boxUsed = true;
   }
   const firstNameLost = chosen.firstNamesLost > 0;
@@ -2598,11 +2908,26 @@ export function leftOutOfTitle(
 
   const parts = builderDescriptionParts(inputs);
   const box = inputs.setShortName?.trim();
-  if (!(box && phraseIn(box))) {
+  // NEO-904 — a title carries one autograph word: when the text says one (in
+  // any form, a person's own word aside), none of the description's is left out.
+  const oneAutograph = inputs.preNeo864 !== true;
+  const naming0 = titleNaming(inputs);
+  const people = personWordsOf(inputs);
+  for (const person of naming0.people) for (const word of bareWordsOf(person.full)) people.add(word);
+  const textSaysAutograph = oneAutograph && saysAutograph(text, people);
+  // The title carries the box text as the generator writes it (the first
+  // autograph word only), or whole as an earlier build wrote it.
+  if (!(box && (phraseIn(box) || phraseIn(titleBoxText(box, inputs))))) {
     for (const segment of [parts.head, ...parts.levels.filter((l) => !l.base).map((l) => l.text)]) {
       const missing = (segment ?? "")
         .split(/\s+/)
-        .filter((w) => w && w !== "&" && !wordIn(w));
+        .filter(
+          (w) =>
+            w &&
+            w !== "&" &&
+            !wordIn(w) &&
+            !(textSaysAutograph && AUTO_WORDS.has(bareWord(w))),
+        );
       if (missing.length > 0) add(missing.join(" "));
     }
   }
@@ -2611,7 +2936,7 @@ export function leftOutOfTitle(
   // (a people-only name as its parts), so the names listed are the parts, or
   // none: the name is said whenever the text is, and a player it replaced is
   // not a loss. Folded exactly as the render does (`titleNaming`).
-  const naming = titleNaming(inputs);
+  const naming = naming0;
   const cameos = distinctNames(inputs.cameoNames).filter((n) => !naming.own.has(n.toLowerCase()));
   for (const name of [...cameos].reverse()) {
     if (!phraseIn(name)) add(name);
@@ -2708,16 +3033,27 @@ export function leftOutOfTitle(
   // The other chips (ERR, UER ...) are never listed: they close the title and
   // are the first thing it gives up.
   const variation = variationOf(inputs);
+  // NEO-904 — the name as the title says it (`titleVariationName`), and with
+  // no autograph word of its own when the text already says one.
+  const variationName =
+    variation.is && oneAutograph
+      ? withoutLaterAutographWords(
+          titleVariationName(inputs, parts, naming0.subject) ?? "",
+          textSaysAutograph,
+        ).text || undefined
+      : variation.name;
   if (variation.is) {
-    if (variation.name) {
-      if (!alreadySaid(text, variation.name) && !alreadySaid(folded, foldTrims(variation.name))) {
-        add(variation.name);
+    if (variationName) {
+      if (!alreadySaid(text, variationName) && !alreadySaid(folded, foldTrims(variationName))) {
+        add(variationName);
       }
     } else if (!bare.has("var") && !bare.has("variation")) {
       add("Variation");
     }
   }
-  if (isAutographed(inputs) && !repeatOf(AUTO_WORDS)) add("AUTO");
+  if (isAutographed(inputs) && !(oneAutograph ? textSaysAutograph : repeatOf(autoWordsOf(inputs)))) {
+    add("AUTO");
+  }
   if (inputs.printRun && !present.has(`/${inputs.printRun}`)) add(`/${inputs.printRun}`);
   // NEO-714 (Jason, 2026-12-01: "yes left out") — a print run that is not
   // numbered counts as real information, like part of a team.
@@ -2735,6 +3071,32 @@ export function leftOutOfTitle(
     }
   }
   return out;
+}
+
+/**
+ * NEO-864 — does `tokens` (a title with `piece` possibly taken out) hold the
+ * description as the build before the set's last words were said once wrote it,
+ * when that differs from today's ("Topps Chrome Update Chrome Update ...")?
+ */
+function holdsEarlierWording(
+  inputs: ListingCardInputs,
+  tokens: readonly string[],
+  piece: string,
+): boolean {
+  const earlier = wordsOf(titleDescription(preNeo864Inputs(inputs)));
+  if (earlier.join(" ") === wordsOf(titleDescription(inputs)).join(" ")) return false;
+  const text = wordsOf(tokens.join(" "));
+  const box = inputs.setShortName?.trim();
+  if (box && hasPhrase(text, wordsOf(box))) return false;
+  if (hasPhrase(text, earlier)) return true;
+  // The piece may be the very word taken out of it: try each run of its words removed.
+  const gone = wordsOf(piece);
+  for (let at = 0; gone.length > 0 && at + gone.length <= earlier.length; at += 1) {
+    if (gone.every((w, i) => earlier[at + i] === w)) {
+      if (hasPhrase(text, [...earlier.slice(0, at), ...earlier.slice(at + gone.length)])) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -2760,6 +3122,26 @@ export function titleWithPieceBack(inputs: ListingCardInputs, text: string, item
   const piece = item.trim();
   const tokens = text.trim().split(/\s+/).filter(Boolean);
   if (!piece) return tokens.join(" ");
+  // NEO-864, NEO-904 (existing text is never rewritten) — a title already
+  // holding two or more autograph words, or the set's last words twice, was
+  // written before those rules: its pieces go back where the build before
+  // them placed them.
+  if (inputs.preNeo864 !== true) {
+    const people = personWordsOf(inputs);
+    if (
+      bareWordsOf(text).filter((w) => AUTO_WORDS.has(w) && !people.has(w)).length >= 2 ||
+      holdsEarlierWording(inputs, tokens, piece)
+    ) {
+      return titleWithPieceBack(preNeo864Inputs(inputs), text, item);
+    }
+  }
+  // NEO-904 — a title carries one autograph word: a piece that says one (AUTO,
+  // "Autographs") is not put back into text that already says one, whichever
+  // form (the line can list both when the text says neither).
+  if (inputs.preNeo864 !== true) {
+    const people = personWordsOf(inputs);
+    if (saysAutograph(piece, people) && saysAutograph(text, people)) return tokens.join(" ");
+  }
   // The box text stands in for the description exactly when the title carries
   // it (`leftOutOfTitle` reads it the same way).
   const box = inputs.setShortName?.trim();
@@ -2767,7 +3149,7 @@ export function titleWithPieceBack(inputs: ListingCardInputs, text: string, item
     !!box &&
     (hasPhrase(wordsOf(text), wordsOf(box)) ||
       hasPhrase(wordsOf(foldTrims(text)), wordsOf(foldTrims(box))));
-  const parts = box && carriesBox ? boxDescriptionParts(box) : builderDescriptionParts(inputs);
+  const parts = box && carriesBox ? boxDescriptionParts(box, inputs) : builderDescriptionParts(inputs);
   const fullState = fullTitleState(inputs, parts).state;
   const full = renderTitle(fullState).split(/\s+/).filter(Boolean);
   const fullBare = full.map(bareWord);
@@ -2937,7 +3319,11 @@ function descriptionSetLabel(inputs: ListingCardInputs): string {
     const last = setTokens[setTokens.length - 1];
     if (setTokens.length > 0 && startsWithWord(insert, joined)) tokens = [insert];
     else if (last && startsWithWord(insert, last)) tokens = [...setTokens.slice(0, -1), insert];
-    else if (!alreadySaid(joined, insert)) tokens = [...setTokens, insert];
+    else if (!alreadySaid(joined, insert)) {
+      // NEO-864 — the set's last words, when they open the insert's name, are said once.
+      const said = inputs.preNeo864 === true ? insert : afterSetTail(insert, joined);
+      tokens = said ? [...setTokens, said] : setTokens;
+    }
   }
   return [inputs.year?.trim(), ...tokens].filter(Boolean).join(" ");
 }

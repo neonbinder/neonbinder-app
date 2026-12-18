@@ -388,6 +388,9 @@ describe("NEO-609 cut rows, as NEO-711 steps", () => {
         titleLevels: [{ name: "Base", base: true }],
         setTail: "Autographs",
         autographed: "On Card",
+        // NEO-904: the current build never adds an AUTO the title already says; these
+        // cards are built as the build before it (`preNeo864`), whose repeat step 4 cut.
+        preNeo864: true,
       },
       room("Base"),
     );
@@ -414,7 +417,9 @@ describe("NEO-609 cut rows, as NEO-711 steps", () => {
 
   test("step 4: AUTO goes when the title says Autographs, before a repeated RC", () => {
     const a = cut(
-      { ...ichiro, setTail: "Autographs Rookies", autographed: "On Card", isRookie: true },
+      // NEO-904: built as the build before it (`preNeo864`); the current build never
+      // adds an AUTO the title already says.
+      { ...ichiro, setTail: "Autographs Rookies", autographed: "On Card", isRookie: true, preNeo864: true },
       room("AUTO"),
     );
     expect(a.title).not.toMatch(/\bAUTO\b/);
@@ -775,6 +780,8 @@ describe("NEO-535 the refill and the stop", () => {
           setTail: "Autographs",
           autographed: "On Card",
           teamNames: ["Long Team Name Here"],
+          // NEO-904: built as the build before it (`preNeo864`), which cut a repeated AUTO.
+          preNeo864: true,
         },
         90,
       ),
@@ -786,7 +793,8 @@ describe("NEO-535 the refill and the stop", () => {
   test("a repeat comes back once no real token is out", () => {
     const a = assessListingTitle(
       atFullLength(
-        { ...ichiro, setTail: "Autographs", autographed: "On Card", sport: "Baseball" },
+        // NEO-904: built as the build before it (`preNeo864`), which cut a repeated AUTO.
+        { ...ichiro, setTail: "Autographs", autographed: "On Card", sport: "Baseball", preNeo864: true },
         87,
       ),
     );
@@ -1378,6 +1386,8 @@ describe("NEO-535 + NEO-528 cameos in the cut loop", () => {
           setTail: "Autographs",
           autographed: "On Card",
           cameoNames: ["Zed Gg"],
+          // NEO-904: built as the build before it (`preNeo864`), which cut a repeated AUTO.
+          preNeo864: true,
         },
         84,
       ),
