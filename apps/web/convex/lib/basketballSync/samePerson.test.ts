@@ -280,13 +280,22 @@ describe("the pro rule", () => {
     expect(proEvidence(undatedPerson, stints("b"))).toEqual(UNPROVEN);
   });
 
-  test("every rule-out beats his own id", () => {
-    const own = { athleteIds: ["12"], birthDate: "1991-05-05" };
-    expect(proEvidence(person(), pro({ ...own, firstYear: 2011 }))).toEqual(ruledOut("college after first pro year"));
-    expect(proEvidence(person(), pro({ ...own, firstYear: 2012 }))).toEqual(proven("own id"));
-    expect(proEvidence(person(), pro({ ...own, birthDate: "1990-05-05" }))).toEqual(ruledOut("birth years differ"));
-    expect(proEvidence(person(), pro({ athleteIds: ["12"], birthYear: 1990 }))).toEqual(ruledOut("birth years differ"));
-    expect(proEvidence(person(), pro({ ...own, nameNormalized: "tobias wrenfield" }))).toEqual(ruledOut("names differ"));
+  test("the rule-outs beat every proof but his own id", () => {
+    const every = { birthDate: "1991-05-05", collegeStints: [{ school: "a", fromYear: 2010, toYear: 2012 }] };
+    const late = pro({ ...every, firstYear: 2011 });
+    const older = pro({ ...every, birthDate: "1990-05-05", firstYear: 2012 });
+    expect(proEvidence(person(), late)).toEqual(ruledOut("college after first pro year"));
+    expect(proEvidence(person(), older)).toEqual(ruledOut("birth years differ"));
+    expect(proEvidence(person(), pro({ ...older, birthDate: undefined, birthYear: 1990 }))).toEqual(
+      ruledOut("birth years differ"),
+    );
+    expect(proEvidence(person(), { ...late, athleteIds: ["12"] })).toEqual(proven("own id"));
+    expect(proEvidence(person(), { ...older, athleteIds: ["12"] })).toEqual(proven("own id"));
+  });
+
+  test("his own id under another name proves nothing", () => {
+    const other = pro({ athleteIds: ["12"], birthDate: "1991-05-05", nameNormalized: "tobias wrenfield" });
+    expect(proEvidence(person(), other)).toEqual(ruledOut("names differ"));
   });
 
   test("a man never matches a WNBA player, nor a woman an NBA one", () => {
@@ -343,10 +352,53 @@ describe("the whole load: pros", () => {
     expect(r.links).toEqual({ "11": { playerId: "p1", proof: "birth date" } });
   });
 
-  test("a shared id under another name is not linked, and is listed", () => {
-    const r = pros([senior], [pro({ nameNormalized: "tobias wrenfield", athleteIds: ["11"], birthYear: 1991 })]);
-    expect(r.links).toEqual({ "11": undefined });
-    expect(r.sharedIdOtherName).toEqual([{ gender: "men", athleteId: "11", playerId: "p1" }]);
+  test("linked by his own id, stray seasons after the first pro year are left out and listed", () => {
+    const strayed = id("11", [[2011, "a"], [2012, "a"], [2013, "a"], [2015, "b"]]);
+    const r = pros([strayed], [pro({ athleteIds: ["11"], firstYear: 2012 })]);
+    // 2012 is the season 2011-12, so it is his last in college; 2012-13 starts in his first pro year.
+    expect(r.people).toMatchObject([
+      { pro: { proof: "own id" }, seasons: [{ label: 2011, school: "a" }, { label: 2012, school: "a" }] },
+    ]);
+    expect(r.strayCollegeSeasons).toEqual([
+      { gender: "men", athleteIds: ["11"], playerId: "p1", seasons: [{ label: 2013, school: "a" }, { label: 2015, school: "b" }] },
+    ]);
+  });
+
+  test("a pro whose college seasons are all stray is linked with none", () => {
+    const r = pros([senior], [pro({ athleteIds: ["11"], firstYear: 2010 })]);
+    expect(r.people).toMatchObject([{ pro: { playerId: "p1" }, seasons: [] }]);
+    expect(r.strayCollegeSeasons).toHaveLength(1);
+  });
+
+  test("a person linked by a weaker proof, or to no pro, keeps every season", () => {
+    const r = pros([senior, namesake], [pro({ birthYear: 1991, firstYear: 2012 })]);
+    expect(r.links["11"]).toEqual({ playerId: "p1", proof: "birth date" });
+    expect(r.people.map((p) => p.seasons.length)).toEqual([1, 1]);
+    expect(r.strayCollegeSeasons).toEqual([]);
+  });
+
+  describe("a shared id under another name is never linked", () => {
+    const listed = (source: Source, nb: Partial<NbPro>) => {
+      const r = pros([source], [pro({ athleteIds: [source.rows[0].athleteId], ...nb })]);
+      expect(r.people.map((p) => p.pro)).toEqual([undefined]);
+      return r.sharedIdOtherName;
+    };
+    const dated = (name: string) => ({ nameNormalized: normalizePlayerName(name) });
+    const him = [{ gender: "men", athleteId: "11", playerId: "p1" }];
+    const blank = id("12", [[2012, "a"]]);
+
+    test("listed when the birth years agree, whatever the names", () => {
+      expect(listed(senior, { ...dated("Tobias Wrenfield"), birthYear: 1991 })).toEqual(him);
+      expect(listed(senior, { ...dated("Dex Quillfeather"), birthYear: 1990 })).toEqual([]);
+    });
+
+    test("with a birth year blank, listed when the names share a word and the careers fit", () => {
+      const him12 = [{ ...him[0], athleteId: "12" }];
+      expect(listed(blank, { ...dated("Dex Quillfeather"), birthYear: 1991 })).toEqual(him12);
+      expect(listed(blank, dated("Dex Quillfeather"))).toEqual(him12);
+      expect(listed(blank, dated("Tobias Wrenfield"))).toEqual([]);
+      expect(listed(blank, { ...dated("Dex Quillfeather"), firstYear: 2011 })).toEqual([]);
+    });
   });
 
   test("the same id number in the other league is another person", () => {
@@ -379,7 +431,7 @@ describe("one new id, at night", () => {
     const held = nb("p1", college(id("1", [[2011, "a"]])));
     const other = nb("p2", college(id("2", [[2012, "b"]])));
     expect(decideNewPerson(incoming, [other, held])).toEqual({
-      kind: "linked", playerId: "p1", proof: "next season, same school",
+      kind: "linked", playerId: "p1", proof: "next season, same school", seasons: [{ label: 2012, school: "a" }], stray: [],
     });
   });
 
@@ -392,13 +444,23 @@ describe("one new id, at night", () => {
     const school = nb("p1", college(id("1", [[2011, "a"]])));
     const drafted = nb("p2", asPro({ firstYear: 2012 }));
     const born = nb("p3", asPro({ birthYear: 1991 }));
-    expect(decideNewPerson(incoming, [school, drafted])).toEqual({ kind: "linked", playerId: "p2", proof: "first pro year" });
-    expect(decideNewPerson(incoming, [school, drafted, born])).toEqual({ kind: "linked", playerId: "p3", proof: "birth date" });
+    expect(decideNewPerson(incoming, [school, drafted])).toMatchObject({ kind: "linked", playerId: "p2", proof: "first pro year" });
+    expect(decideNewPerson(incoming, [school, drafted, born])).toMatchObject({ kind: "linked", playerId: "p3", proof: "birth date" });
   });
 
   test("a pro who also holds a college id is ruled out by either side", () => {
     const held = nb("p1", { ...asPro({ birthYear: 1991 }), ...college(id("1", [[2012, "b"]])) });
     expect(decideNewPerson(incoming, [held])).toEqual({ kind: "create" });
+  });
+
+  test("a pro's own id beats the rule-outs of both rules, and a stray season is handed back", () => {
+    const held = nb("p1", {
+      ...asPro({ athleteIds: ["20"], birthYear: 1990, firstYear: 2011 }),
+      ...college(id("1", [[2012, "b"]])),
+    });
+    expect(decideNewPerson(incoming, [held, nb("p2")])).toEqual({
+      kind: "linked", playerId: "p1", proof: "own id", seasons: [], stray: [{ label: 2012, school: "a" }],
+    });
   });
 
   test("a namesake left standing is a question; one with no facts stands", () => {

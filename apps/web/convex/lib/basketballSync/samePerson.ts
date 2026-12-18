@@ -25,10 +25,12 @@ import { applySeasonSpanBackOrBridge, classifySeasonSpan, type SpanSeason } from
 import type { StoredStint } from "../mlbSync/stints";
 import { namesAgree } from "../sourceRosterWrites";
 import {
+  birthYearOf,
   collegeEvidence,
   PRO_LEAGUE_OF,
   PRO_PROOFS,
   proEvidence,
+  splitAtPro,
   type CollegePerson,
   type CollegeProof,
   type NbPlayerName,
@@ -96,6 +98,7 @@ function toPerson(records: ReadonlyArray<CollegeRecord>): CollegePerson {
   };
 }
 
+/** `seasons` of a person with a `pro` leaves out the stray ones, so it can be empty. */
 export type ResolvedPerson = CollegePerson & { pro?: { playerId: string; proof: ProProof } };
 
 /** A person created beside an NB pro of his name that nothing rules out. */
@@ -111,9 +114,33 @@ export type UnprovenPro = {
 export type HistoryResolution = {
   people: ResolvedPerson[];
   unprovenPros: UnprovenPro[];
-  /** A pro's own id on a college person of another name: never linked. */
+  /** College seasons left off the pro they were linked to: they start in or after his first pro year. */
+  strayCollegeSeasons: Array<{
+    gender: CollegePerson["gender"];
+    athleteIds: ReadonlyArray<string>;
+    playerId: string;
+    seasons: Array<{ label: number; school: string }>;
+  }>;
+  /** A pro's own id on a college person of another name who may still be him (`mayBeHim`): never linked. */
   sharedIdOtherName: Array<{ gender: CollegePerson["gender"]; athleteId: string; playerId: string }>;
 };
+
+/**
+ * Is one id under two names worth an operator's look? The source reuses old id
+ * numbers across its leagues, so most of these are two strangers. Birth years
+ * answer when both are known. When one is blank, the names must share a word
+ * and his college career must not begin after the pro's does.
+ */
+function mayBeHim(person: CollegePerson, pro: NbPro): boolean {
+  const born = birthYearOf(person);
+  const proBorn = birthYearOf(pro);
+  if (born !== undefined && proBorn !== undefined) return born === proBorn;
+  const words = new Set(normalizePlayerName(person.name).split(" "));
+  return (
+    pro.nameNormalized.split(" ").some((w) => words.has(w)) &&
+    splitAtPro(person.seasons, pro).seasons.length > 0
+  );
+}
 
 type Claim = { person: CollegePerson; pro: NbPro; tier: number };
 
@@ -163,6 +190,7 @@ export function resolveHistory(load: {
   }
 
   const unprovenPros: UnprovenPro[] = [];
+  const strayCollegeSeasons: HistoryResolution["strayCollegeSeasons"] = [];
   const resolved = people.map((person): ResolvedPerson => {
     const playerIds = standing.get(person);
     if (!playerIds) return person;
@@ -170,8 +198,15 @@ export function resolveHistory(load: {
     if (claims) {
       const best = strongest(claims);
       const onHisPro = strongest(claimsOnPro.get(best[0].pro.playerId) ?? []);
-      if (best.length === 1 && onHisPro.length === 1 && onHisPro[0] === best[0])
-        return { ...person, pro: { playerId: best[0].pro.playerId, proof: PRO_PROOFS[best[0].tier] } };
+      if (best.length === 1 && onHisPro.length === 1 && onHisPro[0] === best[0]) {
+        const { pro, tier } = best[0];
+        const { seasons, stray } = splitAtPro(person.seasons, pro);
+        if (stray.length > 0) {
+          const { gender, athleteIds } = person;
+          strayCollegeSeasons.push({ gender, athleteIds, playerId: pro.playerId, seasons: stray });
+        }
+        return { ...person, seasons, pro: { playerId: pro.playerId, proof: PRO_PROOFS[tier] } };
+      }
     }
     unprovenPros.push({
       gender: person.gender,
@@ -187,13 +222,13 @@ export function resolveHistory(load: {
     .flatMap((pro) =>
       pro.athleteIds.flatMap((athleteId) => {
         const person = personOfId.get(`${pro.league}:${athleteId}`);
-        return person && !namesAgree(person.name, pro)
+        return person && !namesAgree(person.name, pro) && mayBeHim(person, pro)
           ? [{ gender: person.gender, athleteId, playerId: pro.playerId }]
           : [];
       }),
     )
     .sort((a, b) => compareIds(a.athleteId, b.athleteId) || compareIds(a.playerId, b.playerId));
-  return { people: resolved, unprovenPros, sharedIdOtherName };
+  return { people: resolved, unprovenPros, strayCollegeSeasons, sharedIdOtherName };
 }
 
 // ---------------------------------------------------------------------------
@@ -208,15 +243,22 @@ export type Namesake = NbPlayerName & {
 };
 
 export type NewPersonDecision =
-  | { kind: "linked"; playerId: string; proof: ProProof | CollegeProof }
+  /** `seasons` are the ones to write; `stray` the ones left off a pro (`splitAtPro`). */
+  | {
+      kind: "linked";
+      playerId: string;
+      proof: ProProof | CollegeProof;
+      seasons: Array<{ label: number; school: string }>;
+      stray: Array<{ label: number; school: string }>;
+    }
   | { kind: "create" }
   /** The NB players an operator must choose between, in id order. */
   | { kind: "undecided"; candidates: string[] };
 
 /**
  * Who an id NB does not hold is: the pro rule, then the college rule, then
- * create when every namesake is ruled out, else the operator. A namesake with
- * no facts is never ruled out. Two namesakes proven equally are a question
+ * create when every namesake is ruled out, else the operator. A pro's own id
+ * beats the rule-outs of both rules. A namesake with no facts is never ruled out. Two namesakes proven equally are a question
  * between those two.
  */
 export function decideNewPerson(incoming: CollegeRecord, namesakes: ReadonlyArray<Namesake>): NewPersonDecision {
@@ -225,10 +267,21 @@ export function decideNewPerson(incoming: CollegeRecord, namesakes: ReadonlyArra
     .filter((n) => namesAgree(incoming.name, n))
     .map((n) => ({
       playerId: n.playerId,
+      career: n.pro,
       pro: n.pro && proEvidence(person, { ...n, ...n.pro }),
       college: (n.college ?? []).map((held) => collegeEvidence(incoming, held)),
     }))
-    .filter((n) => n.pro?.kind !== "ruled-out" && n.college.every((e) => e.kind !== "ruled-out"));
+    .filter(
+      (n) =>
+        (n.pro?.kind === "proven" && n.pro.by === "own id") ||
+        (n.pro?.kind !== "ruled-out" && n.college.every((e) => e.kind !== "ruled-out")),
+    );
+  const link = (to: (typeof standing)[number], proof: ProProof | CollegeProof): NewPersonDecision => ({
+    kind: "linked",
+    playerId: to.playerId,
+    proof,
+    ...splitAtPro(person.seasons, to.career ?? {}),
+  });
   const ask = (of: ReadonlyArray<{ playerId: string }>): NewPersonDecision => ({
     kind: "undecided",
     candidates: of.map((n) => n.playerId).sort(compareIds),
@@ -236,15 +289,15 @@ export function decideNewPerson(incoming: CollegeRecord, namesakes: ReadonlyArra
 
   for (const proof of PRO_PROOFS) {
     const proven = standing.filter((n) => n.pro?.kind === "proven" && n.pro.by === proof);
-    if (proven.length === 1) return { kind: "linked", playerId: proven[0].playerId, proof };
+    if (proven.length === 1) return link(proven[0], proof);
     if (proven.length > 1) return ask(proven);
   }
   const proven = standing.flatMap((n) => {
     const proofs = n.college.flatMap((e) => (e.kind === "proven" ? [e.by] : []));
-    return proofs.length > 0 ? [{ playerId: n.playerId, proof: proofs.sort()[0] }] : [];
+    return proofs.length > 0 ? [{ to: n, proof: proofs.sort()[0] }] : [];
   });
-  if (proven.length === 1) return { kind: "linked", ...proven[0] };
-  if (proven.length > 1) return ask(proven);
+  if (proven.length === 1) return link(proven[0].to, proven[0].proof);
+  if (proven.length > 1) return ask(proven.map((p) => p.to));
   return standing.length > 0 ? ask(standing) : { kind: "create" };
 }
 
