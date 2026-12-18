@@ -1032,6 +1032,46 @@ describe("MlbSuggestionBlock: another source's questions (NEO-771)", () => {
     );
   });
 
+  it("a college basketball question shows its source, the school and both years of the season (NEO-835)", () => {
+    const terriers = { _id: "t-bu", name: "Terriers", location: "Boston University" };
+    rowsForTarget = [
+      row({
+        kind: "playerIdentity",
+        syncSource: "hooprCollege",
+        season: 2026,
+        seasonFromYear: 2025,
+        mlbName: "Quill Ferrent",
+        rosterTeam: terriers,
+        otherPlayers: [],
+      }),
+    ];
+    render(<MlbSuggestionBlock targetId={TARGET} ours={{}} />);
+    const group = screen.getByRole("group", { name: "hoopR suggestion: which player for Quill Ferrent" });
+    expect(group.textContent).toContain(
+      "hoopR's 2025–2026 roster has Quill Ferrent on the Boston University Terriers roster. Who is this?",
+    );
+    expect(screen.getByText("Roster", { selector: "dt" }).nextElementSibling?.textContent).toBe(
+      "Boston University Terriers 2025–2026",
+    );
+  });
+
+  it("a college basketball coach question shows both years, and so does dismissing it (NEO-835)", async () => {
+    const { weeks: _weeks, ...noWeeks } = coach as typeof coach & { weeks?: unknown };
+    rowsForTarget = [
+      { ...noWeeks, syncSource: "espnCollegeBasketball", season: 2026, seasonFromYear: 2025 },
+    ];
+    render(<MlbSuggestionBlock targetId={TARGET} ours={{}} managingStintLabel="Head coach" />);
+    expect(
+      screen.getByRole("group", { name: "ESPN suggestion: which player for Bill Callahan" }).textContent,
+    ).toContain(
+      "ESPN lists Bill Callahan as the 2025–2026 head coach of the Las Vegas Raiders. Who is this?",
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss Bill Callahan" }));
+    });
+    expect(document.activeElement?.textContent).toBe("Dismissed the 2025–2026 head coach question.");
+  });
+
   it("a player outside football is told so in football's words", () => {
     rowsForTarget = [
       row({

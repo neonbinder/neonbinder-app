@@ -414,6 +414,17 @@ function needsYears(ours: MlbOurs | undefined): boolean {
   return ours !== undefined && ours.yearsActive === undefined;
 }
 
+/**
+ * The season a player question is about: "2026", or both its years when the
+ * server gives the year it starts in ("2025–2026", a college basketball season,
+ * NEO-835), printed as every stint's years are.
+ */
+function seasonText(row: View): string {
+  return row.seasonFromYear === undefined
+    ? String(row.season)
+    : stintRange({ fromYear: row.seasonFromYear, toYear: row.season });
+}
+
 /** The sentence the status line reads once a suggestion is settled. */
 function settledText(
   row: View,
@@ -442,7 +453,7 @@ function settledText(
     case "playerIdentity":
       if (outcome === "dismissed") {
         return row.source === "manager" || row.source === "coach"
-          ? `Dismissed the ${row.season} ${inSentence(stintLabel)} question.`
+          ? `Dismissed the ${seasonText(row)} ${inSentence(stintLabel)} question.`
           : `Dismissed ${nameOf(row)}.`;
       }
       return choice === "new"
@@ -966,6 +977,7 @@ function Suggestion({
       // The one player holding MLB's id is outside baseball: one choice (he is
       // him) or dismiss; "A new player" would mint a second row for his id.
       const outsideSport = row.reason === "holderOutsideSport";
+      const season = seasonText(row);
       // NEO-771 (D18): a coach question says which weeks he coached.
       const weeks = row.source === "manager" ? weeksText(row.weeks) : null;
       const isCoach = row.source === "coach";
@@ -984,10 +996,10 @@ function Suggestion({
               {born ? ` (born ${born})` : ""}{" "}
               {row.rosterTeam ? (
                 <>
-                  as the {row.season} {managing} of the <Chip team={row.rosterTeam} />
+                  as the {season} {managing} of the <Chip team={row.rosterTeam} />
                 </>
               ) : (
-                <>as {aOrAn(`${row.season} ${managing}`)} {row.season} {managing}</>
+                <>as {aOrAn(`${season} ${managing}`)} {season} {managing}</>
               )}
               {weeks ? `, ${weeks}` : ""}. Who is this?
             </p>
@@ -998,11 +1010,11 @@ function Suggestion({
               {born ? ` (born ${born})` : ""}{" "}
               {row.rosterTeam ? (
                 <>
-                  as {aOrAn(`${row.season} ${managing}`)} {row.season} {managing} of the{" "}
+                  as {aOrAn(`${season} ${managing}`)} {season} {managing} of the{" "}
                   <Chip team={row.rosterTeam} />
                 </>
               ) : (
-                <>as {aOrAn(`${row.season} ${managing}`)} {row.season} {managing}</>
+                <>as {aOrAn(`${season} ${managing}`)} {season} {managing}</>
               )}
               . Who is this?
             </p>
@@ -1010,11 +1022,11 @@ function Suggestion({
             // NEO-678: a draft pick has no club yet.
             <p className={line}>
               {src.name} lists {row.mlbName}
-              {born ? ` (born ${born})` : ""} as a {row.season} draft pick. Who is this?
+              {born ? ` (born ${born})` : ""} as a {season} draft pick. Who is this?
             </p>
           ) : (
             <p className={line}>
-              {src.name}&apos;s {row.season} roster has {row.mlbName}
+              {src.name}&apos;s {season} roster has {row.mlbName}
               {born ? ` (born ${born})` : ""}
               {row.rosterTeam && (
                 <>
@@ -1061,7 +1073,7 @@ function Suggestion({
                       <Chip team={row.rosterTeam} />{" "}
                     </>
                   )}
-                  {row.season}
+                  {season}
                   {weeks ? `, ${weeks}` : ""}
                 </dd>
               </div>
@@ -1131,6 +1143,7 @@ function Suggestion({
       // NEO-678: the nightly wrote a manager stint beside a playing stint on
       // the same team and season. Years read the way Career history prints them.
       const team = overlapTeamName(row);
+      const season = seasonText(row);
       const years = (row.playingStints ?? []).map(stintRange).join(", ");
       return (
         <div role="group" aria-label={groupName} aria-busy={busy} className={frame}>
@@ -1145,8 +1158,8 @@ function Suggestion({
             )}
             {years ? ` (${years})` : ""}, and {src.name} lists them as{" "}
             {row.overlapRole === "coach"
-              ? `${aOrAn(`${row.season} ${managing}`)} ${row.season} ${managing}`
-              : `the ${row.season} ${managing}`}
+              ? `${aOrAn(`${season} ${managing}`)} ${season} ${managing}`
+              : `the ${season} ${managing}`}
             .
           </p>
           <Actions
