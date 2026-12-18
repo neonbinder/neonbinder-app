@@ -93,6 +93,7 @@ describe("orderShipped and orderOnPickList", () => {
     ["ebay", "PAID", false, true],
     ["ebay", "PARTIALLY_REFUNDED", false, true],
     ["ebay", "FULFILLED", true, false],
+    ["ebay", "PARTIALLY_REFUNDED_FULFILLED", true, false],
     ["ebay", "CANCELED", false, false],
     ["ebay", "FULLY_REFUNDED", false, false],
     ["ebay", "SOMETHING_NEW", false, false],

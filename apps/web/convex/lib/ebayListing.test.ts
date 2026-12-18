@@ -866,6 +866,12 @@ describe("order disposition and status (NEO-415)", () => {
     expect(ebayOrderStatus({ cancelState: "CANCELED", paymentStatus: "PAID", fulfillmentStatus: "FULFILLED" })).toBe("CANCELED");
     expect(ebayOrderStatus({ paymentStatus: "FULLY_REFUNDED", fulfillmentStatus: "FULFILLED" })).toBe("FULLY_REFUNDED");
     expect(ebayOrderStatus({ paymentStatus: "PARTIALLY_REFUNDED" })).toBe("PARTIALLY_REFUNDED");
+    // NEO-903: only a shipped partial refund gets its own word; the rest are unchanged.
+    expect(ebayOrderStatus({ paymentStatus: "PARTIALLY_REFUNDED", fulfillmentStatus: "FULFILLED" })).toBe("PARTIALLY_REFUNDED_FULFILLED");
+    expect(ebayOrderStatus({ paymentStatus: "PARTIALLY_REFUNDED", fulfillmentStatus: "IN_PROGRESS" })).toBe("PARTIALLY_REFUNDED");
+    expect(ebayOrderStatus({ paymentStatus: "PARTIALLY_REFUNDED", fulfillmentStatus: "NOT_STARTED" })).toBe("PARTIALLY_REFUNDED");
+    expect(ebayOrderStatus({ cancelState: "CANCELED", paymentStatus: "PARTIALLY_REFUNDED", fulfillmentStatus: "FULFILLED" })).toBe("CANCELED");
+    expect(ebayOrderStatus({ paymentStatus: "FULLY_REFUNDED", fulfillmentStatus: "FULFILLED" })).toBe("FULLY_REFUNDED");
     expect(ebayOrderStatus({ paymentStatus: "PAID", fulfillmentStatus: "IN_PROGRESS" })).toBe("IN_PROGRESS");
     expect(ebayOrderStatus({ paymentStatus: "PAID", fulfillmentStatus: "WEIRD" })).toBe("PAID");
     expect(ebayOrderStatus({})).toBe("PENDING");
@@ -882,6 +888,7 @@ describe("order disposition and status (NEO-415)", () => {
       { cancelState: "CANCELED" },
       { paymentStatus: "PAID", fulfillmentStatus: "NOT_STARTED" },
       { paymentStatus: "PAID", fulfillmentStatus: "FULFILLED" },
+      { paymentStatus: "PARTIALLY_REFUNDED", fulfillmentStatus: "FULFILLED" },
     ];
     for (const f of facts) {
       const status = ebayOrderStatus(f);
@@ -894,7 +901,7 @@ describe("order disposition and status (NEO-415)", () => {
   });
 
   test("ebayStatusDisposition: paid and fulfillment words sell; unknown words wait", () => {
-    for (const s of ["PAID", "NOT_STARTED", "IN_PROGRESS", "FULFILLED", "PARTIALLY_REFUNDED"]) {
+    for (const s of ["PAID", "NOT_STARTED", "IN_PROGRESS", "FULFILLED", "PARTIALLY_REFUNDED", "PARTIALLY_REFUNDED_FULFILLED"]) {
       expect(ebayStatusDisposition(s)).toBe("sale");
     }
     for (const s of ["CANCELED", "FULLY_REFUNDED"]) expect(ebayStatusDisposition(s)).toBe("cancelled");
@@ -902,8 +909,8 @@ describe("order disposition and status (NEO-415)", () => {
   });
 
   test("final statuses stop re-reads", () => {
-    expect(["FULFILLED", "CANCELED", "FULLY_REFUNDED"].every(isFinalEbayStatus)).toBe(true);
-    expect(["PAID", "PENDING", "IN_PROGRESS"].some(isFinalEbayStatus)).toBe(false);
+    expect(["FULFILLED", "PARTIALLY_REFUNDED_FULFILLED", "CANCELED", "FULLY_REFUNDED"].every(isFinalEbayStatus)).toBe(true);
+    expect(["PAID", "PENDING", "IN_PROGRESS", "PARTIALLY_REFUNDED"].some(isFinalEbayStatus)).toBe(false);
   });
 });
 
@@ -957,6 +964,90 @@ describe("projectEbayOrder (NEO-415)", () => {
 
   test("a refunded order projects as cancelled", () => {
     expect(projectEbayOrder(order({ orderPaymentStatus: "FULLY_REFUNDED" }))?.disposition).toBe("cancelled");
+  });
+
+  test("NEO-903: a partly refunded shipped order projects as its own sale status", () => {
+    const p = projectEbayOrder(order({ orderPaymentStatus: "PARTIALLY_REFUNDED", orderFulfillmentStatus: "FULFILLED" }));
+    expect(p).toMatchObject({ status: "PARTIALLY_REFUNDED_FULFILLED", disposition: "sale" });
+  });
+
+  describe("NEO-903: refundedCents", () => {
+    const pay = (refunds: unknown) => ({ paymentSummary: { refunds } });
+    const refundedOf = (over: Record<string, unknown>) => projectEbayOrder(order(over))?.totals;
+
+    test("none: the field is omitted and the total is untouched", () => {
+      expect(refundedOf({})).not.toHaveProperty("refundedCents");
+      expect(refundedOf(pay([]))).not.toHaveProperty("refundedCents");
+      expect(refundedOf(pay("nope"))).not.toHaveProperty("refundedCents");
+    });
+
+    test("an order-level REFUNDED entry counts; eBay's total is not lowered", () => {
+      const totals = refundedOf(pay([{ refundId: "r1", refundStatus: "REFUNDED", amount: { value: "0.98" } }]));
+      expect(totals).toMatchObject({ refundedCents: 98, totalCents: 3100 });
+    });
+
+    test("several REFUNDED entries add up", () => {
+      const totals = refundedOf(
+        pay([
+          { refundId: "r1", refundStatus: "REFUNDED", amount: { value: "0.98" } },
+          { refundId: "r2", refundStatus: "REFUNDED", amount: { value: "2.00" } },
+        ]),
+      );
+      expect(totals?.refundedCents).toBe(298);
+    });
+
+    test("PENDING and FAILED refunds do not count, and with nothing counted the field is omitted", () => {
+      const totals = refundedOf(
+        pay([
+          { refundId: "r1", refundStatus: "PENDING", amount: { value: "5.00" } },
+          { refundId: "r2", refundStatus: "FAILED", amount: { value: "6.00" } },
+        ]),
+      );
+      expect(totals).not.toHaveProperty("refundedCents");
+      const mixed = refundedOf(
+        pay([
+          { refundId: "r1", refundStatus: "PENDING", amount: { value: "5.00" } },
+          { refundId: "r2", refundStatus: "REFUNDED", amount: { value: "1.00" } },
+        ]),
+      );
+      expect(mixed?.refundedCents).toBe(100);
+    });
+
+    test("a line-only refund counts", () => {
+      const totals = refundedOf({
+        lineItems: [{ legacyItemId: "1", quantity: 1, lineItemCost: { value: "30.00" }, refunds: [{ refundId: "L1", amount: { value: "0.98" } }] }],
+      });
+      expect(totals?.refundedCents).toBe(98);
+    });
+
+    test("the same refund id at order and line level counts once", () => {
+      const totals = refundedOf({
+        ...pay([{ refundId: "r1", refundStatus: "REFUNDED", amount: { value: "0.98" } }]),
+        lineItems: [{ legacyItemId: "1", quantity: 1, lineItemCost: { value: "30.00" }, refunds: [{ refundId: "r1", amount: { value: "0.98" } }] }],
+      });
+      expect(totals?.refundedCents).toBe(98);
+    });
+
+    test("a line refund with a different id adds to the order-level one", () => {
+      const totals = refundedOf({
+        ...pay([{ refundId: "r1", refundStatus: "REFUNDED", amount: { value: "0.98" } }]),
+        lineItems: [{ legacyItemId: "1", quantity: 1, lineItemCost: { value: "30.00" }, refunds: [{ refundId: "L2", amount: { value: "1.00" } }] }],
+      });
+      expect(totals?.refundedCents).toBe(198);
+    });
+
+    test("a line refund repeating a PENDING order-level id is the same refund and does not count", () => {
+      const totals = refundedOf({
+        ...pay([{ refundId: "r1", refundStatus: "PENDING", amount: { value: "0.98" } }]),
+        lineItems: [{ legacyItemId: "1", quantity: 1, lineItemCost: { value: "30.00" }, refunds: [{ refundId: "r1", amount: { value: "0.98" } }] }],
+      });
+      expect(totals).not.toHaveProperty("refundedCents");
+    });
+
+    test("an entry with an unreadable amount is skipped", () => {
+      const totals = refundedOf(pay([{ refundId: "r1", refundStatus: "REFUNDED", amount: { value: "x" } }, { refundStatus: "REFUNDED" }]));
+      expect(totals).not.toHaveProperty("refundedCents");
+    });
   });
 
   test("unit price rounds a cost that does not divide evenly", () => {

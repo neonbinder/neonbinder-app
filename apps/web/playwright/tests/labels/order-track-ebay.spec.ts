@@ -16,7 +16,8 @@
 //   minted from `env.ATTEMPT_TOKEN`, one line NB never listed (eBay's title only:
 //   no NB card, no box moves), read in by the sales poll (`ebayFake.pollNow`).
 //   Then the seller ships it on eBay (`ebayFake.fulfilOrder`, NEO-810): a
-//   number of no carrier's shape (NB's guess names nothing for it), eBay's carrier code
+//   number of no carrier's shape (NB's guess names nothing for it), minted per
+//   attempt (NEO-903: orders sharing a number ship as one parcel), eBay's carrier code
 //   FEDEX and a shipped date; the next poll reads that back.
 //
 // Writes: the boxes left in-person (the listing specs' rule), the fake order and
@@ -35,12 +36,6 @@ const BOXES = "/inventory?tab=boxes";
 /** No box is kept listed: every box on the worker goes in-person. */
 const NO_BOX = "";
 const STORE_NAME = "Dugout Card Shop";
-/**
- * Letters and digits in no carrier's shape (lib/shipping/carrier-links.ts guesses
- * nothing for it; 12 digits would guess FedEx), so the FedEx link can only come
- * from the carrier eBay names.
- */
-const TRACKING = "FX810TRACK0042";
 /** Midday UTC, so the date reads the same in every US time zone. */
 const SHIPPED_AT = Date.UTC(2026, 11, 10, 18);
 const SHIPPED_ON = "Dec 10, 2026";
@@ -51,6 +46,11 @@ test(
   { tag: ["@labels"] },
   async ({ page, browser, baseURL, signIn, env, ebayFake, isMobile }) => {
     const orderId = `qreb${env.ATTEMPT_TOKEN}`.toLowerCase();
+    // Letters and digits in no carrier's shape (lib/shipping/carrier-links.ts guesses nothing for it; 12
+    // digits would guess FedEx), so the FedEx link can only come from the carrier eBay names. The attempt's
+    // own (NEO-903): eBay orders sharing a tracking number ship as one parcel, so a fixed number would join
+    // this order to an earlier attempt's.
+    const TRACKING = `FX810${env.ATTEMPT_TOKEN}`.toUpperCase();
     const origin = new URL(env.APP_URL).origin;
     const whatSold = page.getByRole("heading", { level: 2, name: "What sold", exact: true });
 
@@ -89,6 +89,9 @@ test(
         const heading = buyer.getByRole("heading", { level: 1, name: `Your cards from ${STORE_NAME}`, exact: true });
         await expect(heading).toBeVisible({ timeout: LAUNCH_GATE });
         const orderCard = buyer.getByRole("region", { name: `Order ${orderId}`, exact: true });
+        // NEO-903: an order that ships alone is named alone, never "Orders ...".
+        await expect(orderCard.getByRole("heading", { level: 2, name: `Order ${orderId}`, exact: true })).toBeVisible();
+        await expect(buyer.getByRole("heading", { name: /^Orders / })).toHaveCount(0);
         await expect(orderCard.getByRole("paragraph").filter({ hasText: /^Shipping: Not marked shipped yet$/ })).toBeVisible();
         await expect(orderCard.getByRole("term")).toHaveCount(0);
         await expect(orderCard.getByRole("link", { name: /^Track with / })).toHaveCount(0);
@@ -108,6 +111,9 @@ test(
         await expect(heading).toBeVisible({ timeout: LAUNCH_GATE });
 
         await expect(orderCard.getByRole("paragraph").filter({ hasText: /^Shipping: Shipped$/ })).toBeVisible();
+        // Still the one order once shipped: its tracking number is the attempt's own.
+        await expect(orderCard.getByRole("heading", { level: 2, name: `Order ${orderId}`, exact: true })).toBeVisible();
+        await expect(buyer.getByRole("heading", { name: /^Orders / })).toHaveCount(0);
         await expect(orderCard.getByRole("term").filter({ hasText: /^Shipped on$/ })).toBeVisible();
         await expect(orderCard.getByRole("definition").filter({ hasText: new RegExp(`^${SHIPPED_ON}$`) })).toBeVisible();
         await expect(orderCard.getByRole("term").filter({ hasText: /^Tracking number$/ })).toBeVisible();
