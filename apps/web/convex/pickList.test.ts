@@ -84,6 +84,23 @@ async function setup() {
   return { t, fx, ids, sale, applied, me: t.withIdentity(ME), them: t.withIdentity(THEM) };
 }
 
+describe("open, eBay orders on one tracking number (NEO-903)", () => {
+  const KEY = "9400111899223197428490";
+  test("two shipped orders sharing a number are not listed; before shipment each is listed on its own", async () => {
+    const { sale, applied, me, ids } = await setup();
+    const from = [{ homeId: ids.box, copyId: ids.copy, quantity: 1, slot: 2, condition: "Near Mint" }];
+    const ebay = { platform: "ebay" as const };
+    await sale(ME.subject, "E-1", 1000, [applied({ from })], { ...ebay, status: "PARTIALLY_REFUNDED_FULFILLED", shipGroupKey: KEY });
+    await sale(ME.subject, "E-2", 2000, [applied({ from })], { ...ebay, status: "FULFILLED", shipGroupKey: KEY });
+    expect((await me.query(api.pickList.open, {})).lines).toEqual([]);
+
+    await sale(ME.subject, "E-3", 3000, [applied({ from })], { ...ebay, status: "PAID", pullOpen: true });
+    await sale(ME.subject, "E-4", 4000, [applied({ from })], { ...ebay, status: "PARTIALLY_REFUNDED", pullOpen: true });
+    const open = await me.query(api.pickList.open, {});
+    expect(open.lines.map((l) => l.orderNo).sort()).toEqual(["E-3", "E-4"]);
+  });
+});
+
 describe("open", () => {
   test("an open order's lines, the box they name, and a shipped or another owner's order left off", async () => {
     const { ids, sale, applied, me } = await setup();

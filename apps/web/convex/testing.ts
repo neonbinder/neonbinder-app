@@ -1138,6 +1138,7 @@ const FAKE_EBAY_SKU_MAX = 50;
 const FAKE_EBAY_TITLE_MAX = 80;
 export const MAX_FAKE_EBAY_POLICIES = 10;
 export const MAX_FAKE_EBAY_ORDER_LINES = 50;
+export const MAX_FAKE_EBAY_ORDER_REFUNDS = 10;
 
 /** One shipping policy a seller already has on the fake (NB never creates shipping policies). */
 export const fakeEbayPolicyValidator = v.object({
@@ -1153,6 +1154,14 @@ export const fakeEbayPolicyValidator = v.object({
   ),
 });
 type FakeEbayPolicy = (typeof fakeEbayPolicyValidator)["type"];
+
+/** One refund on an injected order (NEO-903), in the fake's own terms (CONTRACT.md, "Refunds"). */
+export const fakeEbayRefundValidator = v.object({
+  amountCents: v.number(),
+  status: v.optional(v.union(v.literal("REFUNDED"), v.literal("PENDING"), v.literal("FAILED"))),
+  /** 0-based position in the order's lines; absent is an order-level refund. */
+  lineIndex: v.optional(v.number()),
+});
 
 /** One order a spec injects into its fake seller's history, in the fake's own terms (CONTRACT.md, "Orders"). */
 export const fakeEbayOrderValidator = v.object({
@@ -1174,6 +1183,8 @@ export const fakeEbayOrderValidator = v.object({
       listingId: v.optional(v.string()),
     }),
   ),
+  /** 0-10 refunds (NEO-903); absent leaves the order with none. */
+  refunds: v.optional(v.array(fakeEbayRefundValidator)),
 });
 type FakeEbayOrder = (typeof fakeEbayOrderValidator)["type"];
 
@@ -1237,6 +1248,15 @@ export function checkFakeEbayOrder(order: FakeEbayOrder): void {
     if (!isWholeIn(line.quantity, 1, 1_000)) throw new Error(`lines[${i}].quantity must be a whole number from 1 to 1000`);
     if (!isWholeIn(line.priceCents, 0, 10_000_000)) throw new Error(`lines[${i}].priceCents must be whole cents`);
     if (line.listingId !== undefined && !/^\d{1,40}$/.test(line.listingId)) throw new Error(`lines[${i}].listingId must be digits`);
+  }
+  if (order.refunds !== undefined) {
+    if (order.refunds.length > MAX_FAKE_EBAY_ORDER_REFUNDS) throw new Error(`An order carries between 0 and ${MAX_FAKE_EBAY_ORDER_REFUNDS} refunds`);
+    for (const [i, refund] of order.refunds.entries()) {
+      if (!isWholeIn(refund.amountCents, 1, 10_000_000)) throw new Error(`refunds[${i}].amountCents must be whole cents from 1 to 10000000`);
+      if (refund.lineIndex !== undefined && !isWholeIn(refund.lineIndex, 0, order.lines.length - 1)) {
+        throw new Error(`refunds[${i}].lineIndex must name one of the order's lines`);
+      }
+    }
   }
 }
 

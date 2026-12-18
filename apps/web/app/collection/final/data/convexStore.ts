@@ -156,6 +156,7 @@ import {
   type ListingGateView,
   type ListingSettings,
   type Sale,
+  type SaleMember,
   type SalesPage,
   type SyncStatus,
   type BigBoxHandle,
@@ -3387,7 +3388,9 @@ const SALES_PER_PAGE = 20;
 
 type RawSale = FunctionReturnType<typeof api.listingSync.listSales>["page"][number];
 
-function toSale(raw: RawSale): Sale {
+type RawSaleMember = NonNullable<RawSale["combined"]>["orders"][number];
+
+function toSaleMember(raw: RawSaleMember): SaleMember {
   return {
     id: raw._id,
     platform: raw.platform,
@@ -3395,6 +3398,7 @@ function toSale(raw: RawSale): Sale {
     orderDate: raw.orderDate,
     status: raw.status,
     totals: raw.totals,
+    ...(raw.amount !== undefined ? { amount: raw.amount } : {}),
     items: raw.items.map((item) => ({
       ...(item.cardId !== undefined ? { cardId: item.cardId } : {}),
       condition: item.condition,
@@ -3406,6 +3410,13 @@ function toSale(raw: RawSale): Sale {
       ...(item.title !== undefined ? { title: item.title } : {}),
     })),
     ...(raw.inPerson !== undefined ? { inPerson: raw.inPerson } : {}),
+  };
+}
+
+function toSale(raw: RawSale): Sale {
+  return {
+    ...toSaleMember(raw),
+    ...(raw.combined !== undefined ? { combined: { orders: raw.combined.orders.map(toSaleMember) } } : {}),
   };
 }
 
