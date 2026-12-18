@@ -1,0 +1,167 @@
+/**
+ * NEO-835 (D6) - the two predicates behind `samePerson.ts`, pure. The history
+ * and the nightly both decide with these and nothing else: `collegeEvidence`
+ * compares two college records, `proEvidence` a college person and an NB pro.
+ *
+ * Each answers with a rule-out, a proof, or neither. A rule-out beats every
+ * proof, and a blank field is neither. Position, height, state or jersey alone
+ * never prove anything: the plan's counts show each agrees too often between
+ * strangers.
+ */
+import { namesAgree } from "../sourceRosterWrites";
+import type { BasketballLeague } from "./leagues";
+import type { CollegeGender, CollegeRecord, RecordSeason } from "./samePersonRecords";
+
+export type Evidence<RuleOut extends string, Proof extends string> =
+  | { kind: "ruled-out"; by: RuleOut }
+  | { kind: "proven"; by: Proof }
+  | { kind: "unproven" };
+
+export type CollegeRuleOut = "other gender" | "birth dates differ" | "two schools in one season" | "too many seasons";
+export type CollegeProof = "birth date" | "birthplace" | "next season, same school" | "same season, school and jersey";
+export type CollegeEvidence = Evidence<CollegeRuleOut, CollegeProof>;
+
+/** Two ids together may span this many seasons; one college career rarely does more. */
+const MAX_CAREER_SEASONS = 7;
+const HEIGHT_TOLERANCE_INCHES = 2;
+
+const firstLabel = (seasons: ReadonlyArray<RecordSeason>) => seasons[0].label;
+const lastLabel = (seasons: ReadonlyArray<RecordSeason>) => seasons[seasons.length - 1].label;
+
+/**
+ * What the facts say about two records THAT SHARE A NAME (the caller has
+ * grouped by it).
+ *
+ * A state blank on one side does not stop equal cities agreeing, and a blank
+ * height does not stop the birthplace: that is the form the plan's counts were
+ * measured on. "Next season" is one record ending the season before the other
+ * begins, at one school: a renumbered player.
+ */
+export function collegeEvidence(a: CollegeRecord, b: CollegeRecord): CollegeEvidence {
+  if (a.gender !== b.gender) return { kind: "ruled-out", by: "other gender" };
+  if (a.birthDate && b.birthDate && a.birthDate !== b.birthDate)
+    return { kind: "ruled-out", by: "birth dates differ" };
+
+  const sharedSeasons = new Set<number>();
+  const sharedSchoolSeasons = new Set<number>();
+  let sameJersey = false;
+  for (const x of a.seasons) {
+    for (const y of b.seasons) {
+      if (x.label !== y.label) continue;
+      sharedSeasons.add(x.label);
+      if (x.school !== y.school) continue;
+      sharedSchoolSeasons.add(x.label);
+      if (x.jersey && x.jersey === y.jersey) sameJersey = true;
+    }
+  }
+  if (sharedSchoolSeasons.size < sharedSeasons.size)
+    return { kind: "ruled-out", by: "two schools in one season" };
+  const first = Math.min(firstLabel(a.seasons), firstLabel(b.seasons));
+  const last = Math.max(lastLabel(a.seasons), lastLabel(b.seasons));
+  if (last - first + 1 > MAX_CAREER_SEASONS) return { kind: "ruled-out", by: "too many seasons" };
+
+  if (a.birthDate && a.birthDate === b.birthDate) return { kind: "proven", by: "birth date" };
+  const sameBirthplace =
+    a.birthCity !== undefined &&
+    a.birthCity === b.birthCity &&
+    (!a.birthState || !b.birthState || a.birthState === b.birthState);
+  const heightsDisagree =
+    !!a.heightInches && !!b.heightInches && Math.abs(a.heightInches - b.heightInches) > HEIGHT_TOLERANCE_INCHES;
+  if (sameBirthplace && !heightsDisagree) return { kind: "proven", by: "birthplace" };
+  if (sameJersey) return { kind: "proven", by: "same season, school and jersey" };
+  const [earlier, later] = lastLabel(a.seasons) < firstLabel(b.seasons) ? [a, b] : [b, a];
+  const end = lastLabel(earlier.seasons);
+  if (
+    end + 1 === firstLabel(later.seasons) &&
+    earlier.seasons.some(
+      (x) => x.label === end && later.seasons.some((y) => y.label === end + 1 && y.school === x.school),
+    )
+  )
+    return { kind: "proven", by: "next season, same school" };
+  return { kind: "unproven" };
+}
+
+// ---------------------------------------------------------------------------
+// The pro rule: a college person and an NB player with a pro playing stint
+// ---------------------------------------------------------------------------
+
+/** One college person: one id, or several the college rule joined. */
+export type CollegePerson = {
+  gender: CollegeGender;
+  athleteIds: ReadonlyArray<string>;
+  name: string;
+  /** By label, then school; one entry per label and school. Never empty. */
+  seasons: ReadonlyArray<{ label: number; school: string }>;
+  birthDate?: string;
+};
+
+/** An NB player as a name to compare. */
+export type NbPlayerName = {
+  playerId: string;
+  nameNormalized: string;
+  aliases?: ReadonlyArray<string>;
+};
+
+/** What NB holds on a player with a playing stint in `league`. */
+export type ProCareer = {
+  league: BasketballLeague;
+  /** His own ids in that league's slot. */
+  athleteIds: ReadonlyArray<string>;
+  birthDate?: string;
+  birthYear?: number;
+  /** The earliest year of his playing stints in that league. */
+  firstYear?: number;
+  /**
+   * EVERY college playing stint he holds, `school` in the records' key space.
+   * One at a school the source has no key for must still be here, under any key
+   * that matches nothing: it says he went elsewhere.
+   */
+  collegeStints: ReadonlyArray<{ school: string; fromYear?: number; toYear?: number }>;
+};
+
+export type NbPro = NbPlayerName & ProCareer;
+
+export type ProRuleOut = "other league" | "names differ" | "birth years differ" | "college after first pro year";
+/** Strongest first: an index here is the proof's tier. */
+export const PRO_PROOFS = ["own id", "birth date", "college stint", "first pro year"] as const;
+export type ProProof = (typeof PRO_PROOFS)[number];
+export type ProEvidence = Evidence<ProRuleOut, ProProof>;
+
+export const PRO_LEAGUE_OF: Record<CollegeGender, BasketballLeague> = { men: "nba", women: "wnba" };
+
+/**
+ * What the facts say about a college person and an NB pro.
+ *
+ *  - "birth date" is the whole date, or the year when NB holds only that;
+ *  - "college stint" is a DATED stint NB holds at one of his schools, with one
+ *    of his labels there inside it (a stint with no `toYear` runs on);
+ *  - "first pro year" stands for the draft year, which NB does not hold: his
+ *    last college season is the one the pro career starts in. A pro whose
+ *    college stints are all at other schools does not get it.
+ */
+export function proEvidence(person: CollegePerson, pro: NbPro): ProEvidence {
+  if (PRO_LEAGUE_OF[person.gender] !== pro.league) return { kind: "ruled-out", by: "other league" };
+  if (!namesAgree(person.name, pro)) return { kind: "ruled-out", by: "names differ" };
+  const bornIn = person.birthDate ? Number(person.birthDate.slice(0, 4)) : undefined;
+  const proBornIn = pro.birthDate ? Number(pro.birthDate.slice(0, 4)) : pro.birthYear;
+  if (bornIn !== undefined && proBornIn !== undefined && bornIn !== proBornIn)
+    return { kind: "ruled-out", by: "birth years differ" };
+  const last = person.seasons[person.seasons.length - 1].label;
+  if (pro.firstYear !== undefined && last > pro.firstYear)
+    return { kind: "ruled-out", by: "college after first pro year" };
+
+  if (person.athleteIds.some((id) => pro.athleteIds.includes(id))) return { kind: "proven", by: "own id" };
+  if (pro.birthDate ? pro.birthDate === person.birthDate : bornIn !== undefined && proBornIn !== undefined)
+    return { kind: "proven", by: "birth date" };
+  const atHisSchool = (covers: (stint: ProCareer["collegeStints"][number], label: number) => boolean) =>
+    pro.collegeStints.some((s) => person.seasons.some((x) => x.school === s.school && covers(s, x.label)));
+  if (
+    atHisSchool(
+      (s, label) => s.fromYear !== undefined && s.fromYear <= label && (s.toYear === undefined || label <= s.toYear),
+    )
+  )
+    return { kind: "proven", by: "college stint" };
+  if (pro.firstYear === last && (pro.collegeStints.length === 0 || atHisSchool(() => true)))
+    return { kind: "proven", by: "first pro year" };
+  return { kind: "unproven" };
+}
