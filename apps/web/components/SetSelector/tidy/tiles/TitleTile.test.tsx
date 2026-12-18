@@ -2041,24 +2041,27 @@ describe("TitleTile: Save & next writes the title in the box first (NEO-839)", (
         </InlineStackProvider>
       </BeforeSaveProvider>
     );
-    // Frames are run by hand, so the unmount is certain to come first.
+    // Frames are run by hand: the answer must not need one.
     const frames: FrameRequestCallback[] = [];
     const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => frames.push(cb));
     const runFrames = () => frames.splice(0).forEach((cb) => cb(0));
     try {
-      // Control: still on the card when the frame comes, focus lost to the page: it answers.
+      // Control: still on the card when the write lands, focus lost to the page: it answers, at once.
       let view = render(tile);
       edit();
       type(TRIMMED);
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Save title" }));
       });
-      frames.splice(0).forEach((cb) => cb(0));
+      expect(answered).toHaveBeenCalledTimes(1);
+      runFrames();
       expect(answered).toHaveBeenCalledTimes(1);
       view.unmount();
       frames.length = 0;
       answered.mockClear();
-      // The card changed before the frame: nothing is said for the next one.
+      // The card changed before the write landed: nothing is said for the next one.
+      let land!: () => void;
+      mockUpdateCard.mockImplementationOnce(() => new Promise<null>((resolve) => (land = () => resolve(null))));
       view = render(tile);
       edit();
       type(TRIMMED);
@@ -2066,6 +2069,7 @@ describe("TitleTile: Save & next writes the title in the box first (NEO-839)", (
         fireEvent.click(screen.getByRole("button", { name: "Save title" }));
       });
       view.unmount();
+      await act(async () => land());
       runFrames();
     } finally {
       raf.mockRestore();
