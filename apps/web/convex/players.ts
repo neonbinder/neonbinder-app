@@ -1737,17 +1737,20 @@ export const NAMESAKE_TEAM_READS_PER_NAME = 768;
  * read in full): 69 calls at the very worst, 2-3 on ordinary data.
  *
  *  - Review gate slice (`NAME_REVIEW_SLICE`, 25 names a call): 25 x 69 = 1,725
- *    + 768 team reads + 16 (a franchise lookup is 2 index reads plus its rows
- *    and is counted as its rows, at least 1; at most 8 lookups a card) = about
- *    2,510 at the worst, about 1,000 on ordinary data.
+ *    + 768 team reads + 136 (a franchise lookup is 2 index reads plus up to 16
+ *    alias-row gets, metered as max(1, rows), so up to 17 calls the meter does
+ *    not count; at most 8 lookups a card: 8 x 17) = about 2,630 at the worst,
+ *    about 1,000 on ordinary data.
  *  - Commit prelude page (`PRELUDE_NAMES_PER_PAGE`, 300 names): 300 x 3 = 900
  *    namesake reads on ordinary data + 768 team reads + the preamble beside
  *    them = about 2,100. No meter bounds the namesake reads of a page of names
  *    that ALL sit at the 69 worst (the old 8-window had the same open end: 300
  *    x 19); real data does not.
- *  - Parallel-build born page: see `BORN_CARD_QUERY_RESERVE`
- *    (parallelChecklistBuild.ts), which a card's worst case (20 names x 69, the
- *    768, its other reads) sets at 3,300.
+ *  - Parallel-build born page: see `bornCardQueryReserve`
+ *    (parallelChecklistBuild.ts), which admits each card against its own worst
+ *    case: 1,114 other reads + 136 lookups + the 768 not yet spent + 69 per
+ *    printed name (at most 20): 2,087 for a one-name card, 3,398 for a
+ *    20-name one.
  *
  * Counted on the READ, not on the consultation: it is a transaction cost
  * bound, and a memo hit costs the transaction nothing.

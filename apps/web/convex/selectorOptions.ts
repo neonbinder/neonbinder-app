@@ -2432,8 +2432,8 @@ export async function computeGateFacts(
    * hundreds of names, and each round trip cost more than the lookup. Each
    * answer is exactly what `resolveNameForReview` gives for that name, with
    * the same card year and card teams, so the gate below is unchanged. A name
-   * whose answer is missing reads as several matches (NEO-873: never as "no
-   * match"): it goes to review, never silently resolved.
+   * whose answer is missing reads as no match: it goes to review, never
+   * silently resolved.
    *
    * NEO-592 — the team names are asked the same way
    * (`teams.findManyByNameAndSport`: up to 50 names a call, up to 3 calls at
@@ -2462,13 +2462,12 @@ export async function computeGateFacts(
    * the first name to read teams always finishes, so every call answers at
    * least one. Rounds repeat until nothing is deferred. A round that answers
    * nothing (it cannot happen on a fresh transaction; the guard is for a
-   * misbehaving server) leaves the rest unanswered. An unanswered name is NEVER
-   * read as "no match" (that would be `playersWithNoExistingMatch`, a claim
-   * that no player of the name exists): it keeps the last deferred answer the
-   * server gave it, with `deferred` stripped, so it reaches review as several
-   * matches (`matchCount` 2 or more, `candidatePlayerIds`, no `playerId`). The
-   * result is aligned with `slice`; `undefined` is a name the server never
-   * answered at all, which the gate treats the same way (several matches).
+   * misbehaving server) leaves the rest unanswered. A name left unanswered
+   * after a deferral keeps the last deferred answer the server gave it, with
+   * `deferred` stripped, so it reaches review as several matches (`matchCount`
+   * 2 or more, `candidatePlayerIds`, no `playerId`). The result is aligned
+   * with `slice`; `undefined` is a name the server never answered at all,
+   * which the gate reads as it always has (below).
    */
   const askNamesForReview = async (
     slice: typeof playerAsks,
@@ -2584,10 +2583,7 @@ export async function computeGateFacts(
     //
     // PR 451 — answered by the batched lookup above, with the card's OWN year
     // and team (NEO-254: see `players.narrowSameNamePlayersByCardYear`).
-    // An unanswered name (the server never answered it, not even deferred) is
-    // never "no existing match": two or more namesakes with no candidates, so
-    // it goes to review and `startBatch` makes its own lookup.
-    const resolved: NameReviewAnswer = resolvedByNorm.get(normalized) ?? { matchCount: 2 };
+    const resolved: NameReviewAnswer = resolvedByNorm.get(normalized) ?? { matchCount: 0 };
     const verdict = setHistoryVerdict(resolved, historyPlayers.get(normalized));
     if (verdict.kind === "autoLink" || verdict.kind === "agrees") setPickNames.push(name);
     if (verdict.kind === "autoLink") {

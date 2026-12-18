@@ -23,5 +23,8 @@ Leaks to check on any similar change:
   the per-name cost lives in the membership/alias legs (one `db.get` each).
 - A loop backstop that leaves items "unanswered" must not fall back to `{ matchCount: 0 }`
   when 0 feeds a "proved no player exists" claim; reuse the last deferred answer instead.
+- A lookup metered by ROWS RETURNED (`max(1, rows)`) is not metered by CALLS: an alias leg
+  that `db.get`s holders and drops stale/other-sport ones can cost 2 + scan-limit calls for
+  one metered unit. Count stale rows on every leg of a reserve, not only the namesake leg.
 
 Related: [[neo592-concurrent-reads]], [[neo296-transaction-bounds]].
