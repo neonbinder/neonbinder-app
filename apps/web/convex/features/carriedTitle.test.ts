@@ -388,11 +388,13 @@ describe("assessParallelCopyTitle", () => {
     });
 
     test("a short parallel name that costs a whole team goes to the dialog (Tidy Up, NEO-609)", () => {
-      // Fits at 76, but the Yankees and the number are out: not a title that "works".
-      expect(on("Gold Refractor", 50)).toMatchObject({
+      // NEO-904: the hand edit's AUTO is a second autograph word behind "Autographs", so
+      // the carried words go without it; a parallel name one word longer still costs the
+      // Yankees and goes to the dialog.
+      expect(on("Gold Refractor Sapphire", 50)).toMatchObject({
         failing: true,
         tidyUp: true,
-        title: "2025 Topps Chrome Update TRItanium Autographs Gold Refractor Aaron Judge /50",
+        title: "2025 Topps Chrome Update TRItanium Autographs Gold Refractor Sapphire Judge /50",
       });
     });
 
@@ -400,7 +402,8 @@ describe("assessParallelCopyTitle", () => {
       expect(on("Gold", 50)).toMatchObject({
         failing: false,
         carried: true,
-        title: "2025 Topps Chrome Update TRItanium Autographs Gold Judge AUTO Yankees /50",
+        // NEO-904: the carried AUTO is a second autograph word and does not come along.
+        title: "2025 Topps Chrome Update TRItanium Autographs Gold Judge Yankees /50",
       });
       expect(on("SuperFractor", 1)).toMatchObject({ failing: false });
     });
