@@ -42,11 +42,13 @@ import {
   internalQuery,
   mutation,
   query,
+  type ActionCtx,
   type MutationCtx,
 } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
+import { LINK_ON_OPEN_CARDS_MAX } from "./lib/tidyOpenPass";
 import {
   MAX_TIDY_NAME_LENGTH,
   SETTLE_LINK_WRITE_READS,
@@ -619,8 +621,8 @@ export const pickSourceValue = mutation({
 
 /** Most names the walk may hold back in one `linkOnOpen` call (a card carries at most `MAX_CARD_PLAYERS`). */
 const LINK_ON_OPEN_MAX_SKIP = MAX_CARD_PLAYERS;
-/** Most cards one `linkOnOpenCards` call takes (NEO-694). */
-export const LINK_ON_OPEN_CARDS_MAX = 50;
+/** Most cards one `linkOnOpenCards` call takes (NEO-694). One definition, in `lib/tidyOpenPass.ts` (the web's open pass chunks by it). */
+export { LINK_ON_OPEN_CARDS_MAX };
 
 /** The held-back names as keys; the same bounds for `linkOnOpen` and `linkOnOpenCards`. */
 export function skipKeysOf(skip: ReadonlyArray<string> | undefined): Set<string> {
@@ -813,10 +815,41 @@ export const linkOnOpenCards = mutation({
   }),
   handler: async (ctx, args) => {
     const userId = await requireAdmin(ctx);
-    if (args.cards.length > LINK_ON_OPEN_CARDS_MAX) {
-      throw new ConvexError(`At most ${LINK_ON_OPEN_CARDS_MAX} cards can be opened at once.`);
-    }
-    return await linkOnOpenCardsImpl(ctx, userId, args.cards);
+    return await linkOnOpenCardsBody(ctx, userId, args);
+  },
+});
+
+/**
+ * NEO-906: `linkOnOpenCards`' body after the auth check, so the server's open pass
+ * (`tidyOpenPass.runLeafAs`, no signed-in caller) runs the same rule for a given user.
+ */
+export async function linkOnOpenCardsBody(
+  ctx: MutationCtx,
+  userId: string,
+  args: { cards: ReadonlyArray<{ cardId: Id<"cardChecklist">; skip?: string[] }> },
+): Promise<LinkOnOpenCardsResult> {
+  if (args.cards.length > LINK_ON_OPEN_CARDS_MAX) {
+    throw new ConvexError(`At most ${LINK_ON_OPEN_CARDS_MAX} cards can be opened at once.`);
+  }
+  return await linkOnOpenCardsImpl(ctx, userId, args.cards);
+}
+
+/** NEO-906: `linkOnOpenCards` for a user the server names (the open pass on the server). Internal. */
+export const linkOnOpenCardsAs = internalMutation({
+  args: {
+    userId: v.string(),
+    cards: v.array(
+      v.object({ cardId: v.id("cardChecklist"), skip: v.optional(v.array(v.string())) }),
+    ),
+  },
+  returns: v.object({
+    linked: v.array(
+      v.object({ cardId: v.id("cardChecklist"), printed: v.string(), player: v.string() }),
+    ),
+    unvisited: v.array(v.id("cardChecklist")),
+  }),
+  handler: async (ctx, args) => {
+    return await linkOnOpenCardsBody(ctx, args.userId, { cards: args.cards });
   },
 });
 
@@ -944,74 +977,86 @@ export const linkSetPicks = action({
     args,
   ): Promise<{ linked: LinkOnOpenCardsResult["linked"]; wrote: boolean }> => {
     const userId = await requireAdmin(ctx);
-    if (args.cards.length > LINK_ON_OPEN_CARDS_MAX) {
-      throw new ConvexError(`At most ${LINK_ON_OPEN_CARDS_MAX} cards can be opened at once.`);
-    }
-    for (const card of args.cards) mayTouchKeysOf(card.names);
-    const none = { linked: [], wrote: false };
-    const waiting: { setId: Id<"selectorOptions"> | null; keys: string[] } = await ctx.runQuery(
-      internal.tidyCards.setPickWaitingNames,
-      args,
-    );
-    if (!waiting.setId || waiting.keys.length === 0) return none;
-    const started = Date.now();
-    const history = await scanSetHistory(ctx, { selectorOptionId: args.leafId });
-    const picks: Array<{ key: string; playerId: Id<"players"> }> = [];
-    if (history.complete) {
-      for (const key of waiting.keys) {
-        const only = onlyId(history.playersByName.get(key));
-        if (only) picks.push({ key, playerId: only as Id<"players"> });
-      }
-    }
-    console.log(
-      JSON.stringify({
-        msg: "set_pick_scan",
-        selectorOptionId: args.leafId,
-        setId: waiting.setId,
-        cards: args.cards.length,
-        names: waiting.keys.length,
-        picks: picks.length,
-        complete: history.complete,
-        nodes: history.stats.nodes,
-        calls: history.stats.calls,
-        durationMs: Date.now() - started,
-      }),
-    );
-    if (picks.length === 0) return none;
-    const linked: LinkOnOpenCardsResult["linked"] = [];
-    let wrote = false;
-    let todo = [...args.cards];
-    for (let round = 0; todo.length > 0 && round <= args.cards.length; round += 1) {
-      let page: LinkOnOpenCardsResult & { wrote: boolean };
-      try {
-        page = await ctx.runMutation(internal.tidyCards.linkSetPicksPage, {
-          userId,
-          setId: waiting.setId,
-          picks,
-          cards: todo,
-        });
-      } catch (e) {
-        // Pages already committed stay committed: say what they did, never lose it.
-        if (!wrote && linked.length === 0) throw e;
-        // The cards not visited stay waiting; the error's name only, never its message.
-        console.log(
-          JSON.stringify({
-            msg: "set_pick_page_failed",
-            selectorOptionId: args.leafId,
-            cardsNotReached: todo.length,
-            error: e instanceof Error ? e.name : typeof e,
-          }),
-        );
-        break;
-      }
-      linked.push(...page.linked);
-      if (page.wrote) wrote = true;
-      const left = new Set<string>(page.unvisited as string[]);
-      todo = todo.filter((c) => left.has(c.cardId as string));
-    }
-    return { linked, wrote };
+    return await linkSetPicksImpl(ctx, userId, args);
   },
 });
+
+/**
+ * NEO-906: `linkSetPicks`' body after the auth check (see its note above), so the
+ * server's open pass runs the same scan and writes for a given user.
+ */
+export async function linkSetPicksImpl(
+  ctx: ActionCtx,
+  userId: string,
+  args: { leafId: Id<"selectorOptions">; cards: Array<{ cardId: Id<"cardChecklist">; names: string[] }> },
+): Promise<{ linked: LinkOnOpenCardsResult["linked"]; wrote: boolean }> {
+  if (args.cards.length > LINK_ON_OPEN_CARDS_MAX) {
+    throw new ConvexError(`At most ${LINK_ON_OPEN_CARDS_MAX} cards can be opened at once.`);
+  }
+  for (const card of args.cards) mayTouchKeysOf(card.names);
+  const none = { linked: [], wrote: false };
+  const waiting: { setId: Id<"selectorOptions"> | null; keys: string[] } = await ctx.runQuery(
+    internal.tidyCards.setPickWaitingNames,
+    args,
+  );
+  if (!waiting.setId || waiting.keys.length === 0) return none;
+  const started = Date.now();
+  const history = await scanSetHistory(ctx, { selectorOptionId: args.leafId });
+  const picks: Array<{ key: string; playerId: Id<"players"> }> = [];
+  if (history.complete) {
+    for (const key of waiting.keys) {
+      const only = onlyId(history.playersByName.get(key));
+      if (only) picks.push({ key, playerId: only as Id<"players"> });
+    }
+  }
+  console.log(
+    JSON.stringify({
+      msg: "set_pick_scan",
+      selectorOptionId: args.leafId,
+      setId: waiting.setId,
+      cards: args.cards.length,
+      names: waiting.keys.length,
+      picks: picks.length,
+      complete: history.complete,
+      nodes: history.stats.nodes,
+      calls: history.stats.calls,
+      durationMs: Date.now() - started,
+    }),
+  );
+  if (picks.length === 0) return none;
+  const linked: LinkOnOpenCardsResult["linked"] = [];
+  let wrote = false;
+  let todo = [...args.cards];
+  for (let round = 0; todo.length > 0 && round <= args.cards.length; round += 1) {
+    let page: LinkOnOpenCardsResult & { wrote: boolean };
+    try {
+      page = await ctx.runMutation(internal.tidyCards.linkSetPicksPage, {
+        userId,
+        setId: waiting.setId,
+        picks,
+        cards: todo,
+      });
+    } catch (e) {
+      // Pages already committed stay committed: say what they did, never lose it.
+      if (!wrote && linked.length === 0) throw e;
+      // The cards not visited stay waiting; the error's name only, never its message.
+      console.log(
+        JSON.stringify({
+          msg: "set_pick_page_failed",
+          selectorOptionId: args.leafId,
+          cardsNotReached: todo.length,
+          error: e instanceof Error ? e.name : typeof e,
+        }),
+      );
+      break;
+    }
+    linked.push(...page.linked);
+    if (page.wrote) wrote = true;
+    const left = new Set<string>(page.unvisited as string[]);
+    todo = todo.filter((c) => left.has(c.cardId as string));
+  }
+  return { linked, wrote };
+}
 
 /** One scheduled page of `pickSourceValue`'s "apply to the same disagreement". */
 export const pickSourceValuePage = internalMutation({

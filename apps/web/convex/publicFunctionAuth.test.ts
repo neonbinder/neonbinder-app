@@ -6143,3 +6143,77 @@ describe("NEO-906: tidyAttention.leafAttention is admin-gated", () => {
     ).rejects.toThrow(/admin access required/i);
   });
 });
+
+/**
+ * NEO-906 (1b) — the open pass on the server. `runLeaf` and `runSet` are operator
+ * actions (`requireAdmin` before any read or write); the `*As` functions and the
+ * wrappers the pass calls take a user id from the server, so they are internal.
+ * Behaviour is pinned in `tidyOpenPass.server.test.ts`.
+ */
+describe("NEO-906: tidyOpenPass.runLeaf and runSet are admin-gated", () => {
+  const src = () => readFileSync(join(__dirname, "tidyOpenPass.ts"), "utf8");
+
+  test.each([
+    ["runLeaf", "runLeafPass(ctx"],
+    ["runSet", "runSetPass(ctx"],
+  ])("%s is a public action and calls requireAdmin before any work", (fn, work) => {
+    expect(src()).toContain(`export const ${fn} = action({`);
+    const body = src().slice(src().indexOf(`export const ${fn} = action(`));
+    const guard = body.indexOf("await requireAdmin(ctx)");
+    expect(guard).toBeGreaterThan(-1);
+    expect(guard).toBeLessThan(body.indexOf(work));
+  });
+
+  test.each(["runLeafAs", "runSetAs", "passStart", "passRows", "setLeaves"])(
+    "%s trusts its arguments, so it is internal",
+    (fn) => {
+      expect(src()).toMatch(new RegExp(`export const ${fn} = internal(Action|Query)\\({`));
+      expect(src()).not.toMatch(new RegExp(`export const ${fn} = (action|query|mutation)\\(`));
+    },
+  );
+
+  test.each([
+    ["tidyCards.ts", "linkOnOpenCardsAs"],
+    ["tidyLookups.ts", "enqueueAs"],
+  ])("%s: %s is internal", (file, fn) => {
+    const src = readFileSync(join(__dirname, file), "utf8");
+    expect(src).toContain(`export const ${fn} = internalMutation({`);
+    expect(src).not.toMatch(new RegExp(`export const ${fn} = mutation\\(`));
+  });
+
+  test("an anonymous call to either action is refused", async () => {
+    const t = convexTest(schema, modules);
+    const id = await seedSport(t);
+    await expect(t.action(api.tidyOpenPass.runLeaf, { leafId: id })).rejects.toThrow(/not authenticated/i);
+    await expect(t.action(api.tidyOpenPass.runSet, { setId: id })).rejects.toThrow(/not authenticated/i);
+  });
+
+  test("a signed-in non-admin is refused", async () => {
+    const t = convexTest(schema, modules);
+    const id = await seedSport(t);
+    await expect(t.withIdentity(SIGNED_IN).action(api.tidyOpenPass.runLeaf, { leafId: id })).rejects.toThrow(
+      /admin access required/i,
+    );
+    await expect(t.withIdentity(SIGNED_IN).action(api.tidyOpenPass.runSet, { setId: id })).rejects.toThrow(
+      /admin access required/i,
+    );
+  });
+
+  test("the extracted bodies keep their gate in the public wrappers", () => {
+    for (const [file, fn] of [
+      ["tidyCards.ts", "linkSetPicks"],
+      ["tidyCards.ts", "linkOnOpenCards"],
+      ["tidyLookups.ts", "enqueue"],
+      ["tidyLookups.ts", "nameLookup"],
+      ["tidySettleTeamNames.ts", "settleTeamNames"],
+      ["selectorOptions.ts", "tidyLeafFacts"],
+    ]) {
+      const source = readFileSync(join(__dirname, file), "utf8");
+      const body = source.slice(source.indexOf(`export const ${fn} = `));
+      const guard = body.indexOf("await requireAdmin(ctx)");
+      expect(guard, `${file} ${fn}`).toBeGreaterThan(-1);
+      // Within the wrapper's own handler: before the next top-level declaration.
+      expect(guard, `${file} ${fn}`).toBeLessThan(body.indexOf("\n});"));
+    }
+  });
+});
