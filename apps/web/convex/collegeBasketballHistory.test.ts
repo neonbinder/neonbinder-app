@@ -1042,6 +1042,45 @@ describe("a run that stops", () => {
     expect(await storedFiles(t)).toEqual([]);
   });
 
+  test("a run whose lease goes while a step works stops there, says so in the log, and schedules nothing more", async () => {
+    const { t } = await seedWorld();
+    install(people());
+    // After the step's last look at the lease: only the hand-over can notice.
+    hooks.after.recordSeasons = async (ctx) => leaseTo(ctx as MutationCtx, true);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { runId } = await run(t);
+    const said = warn.mock.calls.map(([line]) => line);
+    warn.mockRestore();
+    expect(said).toEqual([JSON.stringify({ msg: "college_basketball_history_lease_lost", runId })]);
+    const jobs = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+    expect(jobs.map((job) => job.state.kind)).toEqual(["success"]);
+  });
+
+  test("a step that ended without handing over is reported, and bars no start", async () => {
+    const { t } = await seedWorld();
+    install(people());
+    hooks.after.recordSeasons = async (ctx) => leaseTo(ctx as MutationCtx, true);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { runId } = await run(t);
+    warn.mockRestore();
+    hooks.after = {};
+    // Its one step is over; the lease is put back as if it had ended without a word.
+    await t.run(async (ctx) => {
+      const [job, ...more] = await ctx.db.system.query("_scheduled_functions").collect();
+      expect([job.state.kind, more]).toEqual(["success", []]);
+      const row = await ctx.db.query("basketballSyncState").withIndex("by_pass", (q) => q.eq("pass", "mcbbRosters")).first();
+      if (row && runId) await ctx.db.patch(row._id, { lease: { runId, expiresAt: Date.now() + 60_000, stepId: job._id } });
+    });
+    expect((await record(t)).stopped).toEqual({
+      error: "The last step ended without handing over to the next.",
+      resume: expect.stringContaining("collegeBasketballHistory:start league=mcbb"),
+    });
+    install(people());
+    expect(await run(t)).toMatchObject({ started: true, resumed: true });
+    expect((await record(t)).lastRun?.outcome).toBe("ok");
+    expect((await snapshot(t)).players).toHaveLength(30);
+  });
+
   test("a run that is going is not reported as stopped, and still refuses every other start", async () => {
     const { t } = await seedWorld();
     install(people());

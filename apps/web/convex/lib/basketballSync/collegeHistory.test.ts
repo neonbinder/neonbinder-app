@@ -5,6 +5,7 @@
 import { describe, expect, test } from "vitest";
 import type { CollegeGameRosterPair, CollegePlayerCoreRow } from "../../adapters/sportsdataverse";
 import type { Id } from "../../_generated/dataModel";
+import { normalizePlayerName } from "../../players";
 import {
   addSeason,
   careerWithSeasons,
@@ -55,10 +56,10 @@ const bytesOf = async (file: Blob) => new Uint8Array(await file.arrayBuffer());
 const stored = async (season: HistoryRows, before: StagedRows = noSeasons()) =>
   openHistoryFile(await bytesOf(withSeason(before, season))) as StagedRows;
 
-async function plan(blob: HistoryRows, pros: HistoryPro[] = [], rowsPerPart?: number) {
+async function plan(blob: HistoryRows, pros: HistoryPro[] = [], rowsPerPart?: number, league: "mcbb" | "wcbb" = "mcbb") {
   const load = await stored(blob);
   const people: HistoryPerson[] = [];
-  const report = planHistory("mcbb", load, splitByName("mcbb", load, pros, rowsPerPart), new Map(), (some) => void people.push(...some));
+  const report = planHistory(league, load, splitByName(league, load, pros, rowsPerPart), new Map(), (some) => void people.push(...some));
   return { people, report };
 }
 const pro = (over: Partial<HistoryPro> = {}): HistoryPro => ({
@@ -241,6 +242,109 @@ describe("the load in parts", () => {
     expect(inParts.report).toEqual(whole.report);
   });
 
+  test("the record's lines are in one order whatever part they come from: by list, then the lowest id", async () => {
+    // Each person is a part of his own, in the file's order: 200, 30, 100, 4.
+    const blob = load([
+      {
+        label: 2012,
+        pairs: [
+          { id: "200", team: "9000201", name: "Amos Thistledown" },
+          { id: "30", team: "9000201", name: "Rowan Pettibone" },
+          { id: "100", team: "9000201", name: "Dex Quillfeather" },
+          { id: "4", team: "9000201", name: "Barnaby Wickett" },
+        ],
+      },
+    ]);
+    const named = (playerId: string, name: string, id: string, firstYear: number) =>
+      pro({ playerId, name, nameNormalized: normalizePlayerName(name), athleteIds: [id], firstYear });
+    const pros = [
+      named("p200", "Amos Thistledown", "200", 2005),
+      named("p30", "Rowan Pettibone", "30", 2005),
+      named("p100", NAME, "100", 2013),
+      named("p4", "Barnaby Wickett", "4", 2005),
+    ];
+    expect(splitByName("mcbb", await stored(blob), pros, 1).pros.map((part) => part.map((p) => p.playerId))).toEqual([["p200"], ["p30"], ["p100"], ["p4"]]);
+    const { report } = await plan(blob, pros, 1);
+    expect(report.lines.map((line) => line.replace(/ (?:and|2012).*/, ""))).toEqual([
+      "Shared id, other name: Dex Quillfeather, college 100,",
+      "Stray college season, not written: Barnaby Wickett, college 4,",
+      "Stray college season, not written: Rowan Pettibone, college 30,",
+      "Stray college season, not written: Amos Thistledown, college 200,",
+    ]);
+  });
+
+  /** Both genders' files: for each invented name, one of the ways the two files can meet. */
+  const bothFiles = () => {
+    const labels = [2004, 2005, 2006];
+    const empty = () => labels.map((label): Season => ({ label, pairs: [], core: [] }));
+    const seasons = { men: empty(), women: empty() };
+    const row = (gender: "men" | "women", label: number, id: string, name: string, birthDate?: string) => {
+      const season = seasons[gender][label - 2004];
+      season.pairs.push({ id, name, team: "9000201" });
+      if (birthDate) season.core?.push({ athleteId: id, birthDate });
+    };
+    const pros: HistoryPro[] = [];
+    for (let i = 0; i < 48; i++) {
+      const name = `Invented Person${String.fromCharCode(97 + Math.floor(i / 26))}${String.fromCharCode(97 + (i % 26))}`;
+      const id = String(1000 + i);
+      const isPro = (league: "nba" | "wnba") =>
+        pros.push(pro({ playerId: `pro${i}`, name, nameNormalized: normalizePlayerName(name), league, athleteIds: [id], firstYear: 2005 }));
+      switch (i % 6) {
+        case 0: // One career over the two files, the birth date in the women's only.
+          row("men", 2004, id, name);
+          row("women", 2005, id, name, "1984-03-14");
+          break;
+        case 1: // Two people by their birth dates; the side with fewer seasons is the stray.
+          row("men", 2004, id, name, "1984-03-14");
+          for (const label of i % 12 === 1 ? labels : []) row("women", label, id, name, "1985-01-02");
+          if (i % 12 !== 1) {
+            row("men", 2005, id, name);
+            row("women", 2004, id, name, "1985-01-02");
+          }
+          break;
+        case 2: // One id, two names.
+          row("men", 2004, id, name);
+          row("women", 2004, id, `${name}son`);
+          break;
+        case 3: // His id changed between seasons; hers is her own.
+          row("men", 2004, id, name);
+          row("men", 2005, String(2000 + i), name);
+          row("women", 2006, String(3000 + i), name);
+          break;
+        case 4: // An NBA player with a season in each file, and a stray one in the women's.
+          row("men", 2004, id, name);
+          row("women", 2005, id, name);
+          row("women", 2006, id, name);
+          isPro("nba");
+          break;
+        default: // A WNBA player under her own id in the men's file.
+          row("women", 2004, id, name);
+          row("men", 2005, id, name);
+          row("men", 2006, id, name);
+          isPro("wnba");
+      }
+    }
+    return { men: load(seasons.men), women: load(seasons.women), pros };
+  };
+
+  test.each(["mcbb", "wcbb"] as const)("%s: with both genders' files, the plan in parts is the plan of the load at once", async (league) => {
+    const { men, women, pros } = bothFiles();
+    const [mine, other] = league === "mcbb" ? [men, women] : [women, men];
+    const blob = { ...mine, other };
+    const whole = await plan(blob, pros, Infinity, league);
+    // The load holds what the two files have to be read together for.
+    expect(whole.report.counts).toMatchObject({ inBothFiles: 24, leftOutOtherFile: 4, prosByOwnId: 8, prosOfOtherGender: 8, straySeasons: 8 });
+    expect(whole.people.filter((p) => p.birthDate === "1984-03-14").length).toBeGreaterThanOrEqual(8);
+
+    const { partOf, pros: parts } = splitByName(league, await stored(blob), pros, 5);
+    expect(parts.length).toBeGreaterThan(10);
+    expect(new Set(partOf[1].values()).size).toBeGreaterThan(10);
+    const inParts = await plan(blob, pros, 5, league);
+    const byId = (people: HistoryPerson[]) => [...people].sort((a, b) => Number(a.athleteIds[0]) - Number(b.athleteIds[0]));
+    expect(byId(inParts.people)).toEqual(byId(whole.people));
+    expect(inParts.report).toEqual(whole.report);
+  });
+
   test("everyone the rule could compare is in one part: an id's other spelling, a pro's alias, his own id", async () => {
     const blob = load([
       { label: 2004, pairs: [{ id: "1", team: "9000201", name: "Dex Quill" }, { id: "2", team: "9000201", name: "Far Away" }] },
@@ -255,7 +359,7 @@ describe("the load in parts", () => {
   test("the other file's people no one here could be are never loaded, nor asked about", async () => {
     const blob = load([{ label: 2004, pairs: [{ id: "1", team: "9000201" }] }]);
     const others = load([{ label: 2004, pairs: [{ id: "8", team: "9000201" }, { id: "9", team: "9000201", name: "Nobody Here" }] }]);
-    const parts = splitByName("mcbb", await stored({ ...blob, other: others }), [pro(), pro({ playerId: "pro3", name: "Nobody Here", nameNormalized: "nobody here" })]);
+    const parts = splitByName("mcbb", await stored({ ...blob, other: others }), [pro(), pro({ playerId: "pro3", name: "Nobody Here", nameNormalized: normalizePlayerName("Nobody Here") })]);
     expect([...parts.partOf[1].keys()]).toEqual(["8"]);
     expect(parts.besidePros).toEqual({ mcbb: ["1"], wcbb: ["8"] });
   });
