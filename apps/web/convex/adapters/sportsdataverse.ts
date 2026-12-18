@@ -422,30 +422,50 @@ function textOf(value: string): string | undefined {
   return text === "NA" ? undefined : text;
 }
 
-/** Words that name nobody when a name holds nothing else. "Player" and "Null" are also real surnames. */
-const PLACEHOLDER_WORDS: ReadonlySet<string> = new Set(["team", "player", "null"]);
+/** Words that name nobody when a name holds nothing else. Several are also real surnames. */
+const PLACEHOLDER_WORDS: ReadonlySet<string> = new Set([
+  ...["team", "player", "null", "tbd", "name", "bench"],
+  ...["practice", "mystery", "random", "no", "test", "x"],
+]);
+
+/** Number words that can close a placeholder: "Mystery Player Two". */
+const NUMBER_WORDS: ReadonlySet<string> = new Set([
+  ...["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"],
+]);
+
+/** What ESPN writes for a missing first name: a dash, or "N/A" as a word of its own. */
+const MISSING_FIRST_NAME = /^(?:[-\s]|n\/a(?=\s|$))+/i;
 
 /**
- * A college person's name, cleansed, without the dash ESPN writes for a missing
- * first name ("- Smith" is "Smith"). Absent when the row names no person:
+ * A college person's name, cleansed, with the files' broken apostrophe repaired
+ * ("Oapos;Fenn" is "O'Fenn") and without the dash or "N/A" ESPN writes for a
+ * missing first name ("- Smith" and "N/A Smith" are "Smith"). Absent when the
+ * row names no person:
  *  - no letter is left ("-", "- 99", "3 3");
- *  - every word is a placeholder ("- Team", "- Player", "Null");
+ *  - every word is a placeholder ("- Team", "No Name", "TBD"), with or without a
+ *    closing number word ("Mystery Player Two");
+ *  - every word is a single letter ("X", "A A");
+ *  - the first word is "Test" ("Test Red");
  *  - a word is "Unknown" ("Unknown Team");
  *  - the last word is "Team": a team standing in as a player.
- * A number after a word is ignored ("Team2").
+ * A number after a word is ignored ("Team2", "Test3 Gold").
  */
 export function collegePersonName(value: string): string | undefined {
-  const name = nameOf(value)?.replace(/^[-\s]+/, "");
+  const name = nameOf(value.replace(/&?apos;/gi, "'"))?.replace(MISSING_FIRST_NAME, "");
   if (!name || !/\p{L}/u.test(name)) return undefined;
   const words = name
     .toLowerCase()
     .split(" ")
     .map((word) => word.replace(/\d+$/, ""))
     .filter((word) => word !== "");
+  const last = words[words.length - 1];
+  const unnumbered = words.length > 1 && NUMBER_WORDS.has(last) ? words.slice(0, -1) : words;
   const namesNobody =
-    words.every((word) => PLACEHOLDER_WORDS.has(word)) ||
+    unnumbered.every((word) => PLACEHOLDER_WORDS.has(word)) ||
+    words.every((word) => /^\p{L}$/u.test(word)) ||
+    words[0] === "test" ||
     words.includes("unknown") ||
-    words[words.length - 1] === "team";
+    last === "team";
   return namesNobody ? undefined : name;
 }
 

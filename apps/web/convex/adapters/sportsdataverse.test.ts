@@ -714,7 +714,7 @@ describe("college files", () => {
   });
 
   test("a real name survives a placeholder's word or a digit in it", () => {
-    for (const name of ["Orla Player", "Orla Null", "Orla Teamer", "Teamus Vance", "Player Vance", "R2 Quimby", "X"]) {
+    for (const name of ["Orla Player", "Orla Null", "Orla Teamer", "Teamus Vance", "Player Vance", "R2 Quimby"]) {
       expect(collegePersonName(name), name).toBe(name);
     }
   });
@@ -726,6 +726,40 @@ describe("college files", () => {
     expect(collegePersonName("Orson Pim - Vance")).toBe("Orson Pim - Vance");
   });
 
+  test("an apostrophe whose & was lost is repaired", () => {
+    expect(collegePersonName("Orson Oapos;Fenn")).toBe("Orson O'Fenn");
+    expect(collegePersonName("Dapos;Orla Vance")).toBe("D'Orla Vance");
+    expect(collegePersonName("Orson Quimbeapos;")).toBe("Orson Quimbe'");
+    expect(collegePersonName("Orson O&apos;Fenn")).toBe("Orson O'Fenn");
+  });
+
+  test.each([
+    ["only placeholder words", ["Tbd Tbd", "Name Name", "- Bench", "Practice Player", "Random Player", "No Player", "X Test", "Test 2"]],
+    ["a closing number word", ["Mystery Player One", "Mystery Player Two", "Player Ten"]],
+    ["Test as the first word", ["Test Red", "Test3 Gold"]],
+    ["only single letters", ["X", " X", "A A", "N A"]],
+  ])("a name that is nobody's: %s", (_rule, names) => {
+    for (const name of names) expect(collegePersonName(name), name).toBeUndefined();
+  });
+
+  test("a leading N/A is a missing first name, like the dash", () => {
+    expect(collegePersonName("N/A Wickstead")).toBe("Wickstead");
+    expect(collegePersonName("n/a  Maude Fairlight")).toBe("Maude Fairlight");
+    expect(collegePersonName("N/A")).toBeUndefined();
+    expect(collegePersonName("N/A Player")).toBeUndefined();
+    expect(collegePersonName("N/Adair Wickstead")).toBe("N/Adair Wickstead");
+  });
+
+  test("a surname that is also a placeholder, a number word or one letter keeps its person", () => {
+    const people = [
+      ...["Orla Tester", "Orla Staff", "Orla No", "Orla Last", "Orla New", "New Wickstead", "Orla Guest"],
+      ...["Orla Center", "Orla Coach", "Orla Test", "Orla Name", "Orla Bench", "Orla One", "X Wickstead"],
+      ...["Wickstead", "Wick", "AJ Wickstead", "J. Wickstead", "J Wickstead", "A.J.", "Testa Wickstead"],
+      ...["O'Fenn", "Orson Apostolou"],
+    ];
+    for (const name of people) expect(collegePersonName(name), name).toBe(name);
+  });
+
   test("a jersey is one or two digits as printed; 0 and 00 differ", () => {
     for (const jersey of ["0", "00", "5", "05", "23"]) expect(collegeJerseyOf(jersey)).toBe(jersey);
     expect(collegeJerseyOf("15 ")).toBe("15");
@@ -733,7 +767,7 @@ describe("college files", () => {
   });
 
   test.each(["mcbb", "wcbb"] as const)("%s: both files skip nobody's rows, drop the dash and blank a bad jersey", async (league) => {
-    const people = [["9300021", "- Wickstead", "-1"], ["9300022", "Orla Player", "00"], ["9300023", "- 99", "99"], ["9300024", "Msu Team", "4"]];
+    const people = [["9300021", "- Wickstead", "-1"], ["9300022", "Orla Player", "00"], ["9300023", "- 99", "99"], ["9300024", "Msu Team", "4"], ["9300025", "Orson Oapos;Fenn", "7"], ["9300026", "Mystery Player One", "8"]];
     const file = (nameColumn: string, jerseyColumn: string) =>
       [
         `season,team_id,athlete_id,${nameColumn},${jerseyColumn},date_of_birth,birth_place_city,birth_place_state,height`,
@@ -742,15 +776,16 @@ describe("college files", () => {
     const kept = [
       { label: 2027, athleteId: "9300021", teamId: "9000201", fullName: "Wickstead" },
       { label: 2027, athleteId: "9300022", teamId: "9000201", fullName: "Orla Player", jersey: "00" },
+      { label: 2027, athleteId: "9300025", teamId: "9000201", fullName: "Orson O'Fenn", jersey: "7" },
     ];
     expect(await getCollegeRoster(league, 2027, quiet(serve(file("full_name", "jersey"))))).toEqual({
       ok: true,
-      data: { rows: kept, skipped: 2 },
+      data: { rows: kept, skipped: 3 },
     });
     const games = serve(file("athlete_display_name", "athlete_jersey"));
     expect(await getCollegeGameRosterPairs(league, 2027, quiet(games))).toEqual({
       ok: true,
-      data: { rows: kept.map((row) => ({ ...row, gameRows: 1 })), skipped: 2 },
+      data: { rows: kept.map((row) => ({ ...row, gameRows: 1 })), skipped: 3 },
     });
   });
 
