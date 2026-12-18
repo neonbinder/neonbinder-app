@@ -4196,7 +4196,14 @@ export default defineSchema({
     collegeRosterHistory: v.optional(collegeRosterHistoryValidator),
     // NEO-835: only the mcbbRosters row (the college lease) has it.
     stagedBlob: v.optional(basketballStagedBlobValidator),
-    lease: v.optional(v.object({ runId: v.string(), expiresAt: v.number() })),
+    lease: v.optional(
+      v.object({
+        runId: v.string(),
+        expiresAt: v.number(),
+        // NEO-835: the college history's step that is running, or about to.
+        stepId: v.optional(v.id("_scheduled_functions")),
+      }),
+    ),
   })
     // The one read: a pass's row at the start of a run and at the end.
     .index("by_pass", ["pass"]),

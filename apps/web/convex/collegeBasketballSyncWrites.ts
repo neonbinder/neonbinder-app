@@ -383,15 +383,33 @@ export const applyCoaches = internalMutation({
 // ---------------------------------------------------------------------------
 
 /**
+ * Why the history's step that the lease names is over, when it neither handed
+ * over nor ended its run: the platform killed it (out of memory, out of time).
+ * `null` while it may be going, and for a lease that names none (the night's).
+ * As `listingDrain.watchDrainRun`, read from the platform's own record of the
+ * function, where only `failed` and `success` mean it is over.
+ */
+export async function deadStep(
+  ctx: QueryCtx,
+  lease: Doc<"basketballSyncState">["lease"],
+): Promise<{ error: string } | null> {
+  const state = lease?.stepId && (await ctx.db.system.get(lease.stepId))?.state;
+  if (state?.kind === "failed") return { error: `The last step was stopped: ${state.error}` };
+  return state?.kind === "success" ? { error: "The last step ended without handing over to the next." } : null;
+}
+
+/**
  * Take the college basketball lease, or refuse when a live one is held. The
- * night and both histories take this one; the pro night has its own.
+ * night and both histories take this one; the pro night has its own. The lease
+ * of a run whose step died is free at once. Every write of a run checks that
+ * it holds the lease, so nothing left of the dead one can write beside the next.
  */
 export const takeLease = internalMutation({
   args: { runId: v.string(), now: v.number() },
   returns: v.object({ ok: v.boolean() }),
   handler: async (ctx, args) => {
     const anchor = await basketballPassRow(ctx, COLLEGE_BASKETBALL_LEASE_PASS);
-    if (anchor.lease && anchor.lease.expiresAt > args.now) return { ok: false };
+    if (anchor.lease && anchor.lease.expiresAt > args.now && !(await deadStep(ctx, anchor.lease))) return { ok: false };
     await ctx.db.patch(anchor._id, {
       lease: { runId: args.runId, expiresAt: args.now + BASKETBALL_SYNC_LEASE_MS },
     });
@@ -407,7 +425,7 @@ export const renewLease = internalMutation({
     const anchor = await basketballPassRow(ctx, COLLEGE_BASKETBALL_LEASE_PASS);
     if (anchor.lease?.runId !== args.runId) return false;
     await ctx.db.patch(anchor._id, {
-      lease: { runId: args.runId, expiresAt: args.now + BASKETBALL_SYNC_LEASE_MS },
+      lease: { ...anchor.lease, expiresAt: args.now + BASKETBALL_SYNC_LEASE_MS },
     });
     return true;
   },

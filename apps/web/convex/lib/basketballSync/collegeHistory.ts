@@ -1,7 +1,7 @@
 /**
- * NEO-835 (D6) - the one-time college basketball history's pure half: the
- * working blob a run keeps in file storage, which school-seasons count, and the
- * plan (who each person is, what the run record lists).
+ * NEO-835 (D6) - the one-time college basketball history's pure half: what a run
+ * gathers season by season, which school-seasons count, and the plan (who each
+ * person is, what the run record lists). `historyFile.ts` is how it is stored.
  *
  * The same-player rule is not here: `resolveHistory` (`samePerson.ts`) decides,
  * and `resolveBothFiles` (`bothFiles.ts`) for a person in both genders' files.
@@ -16,6 +16,7 @@ import { resolveBothFiles, type CollegeFile } from "./bothFiles";
 import { COLLEGE_LEAGUE_PASSES } from "./college";
 import type { CollegeBasketballLeague } from "./collegeRosterSource";
 import { foldCareer, type BioRow, type CollegeGender, type IdHolders, type NbPro, type SchoolSeasonRow } from "./samePerson";
+import { compareIds } from "./samePersonRecords";
 import { BASKETBALL_HISTORY_LISTED_MAX, type CollegeRosterHistory } from "./state";
 
 // ---------------------------------------------------------------------------
@@ -41,7 +42,7 @@ export const FORMER_D1_LAST_LABEL: ReadonlyMap<string, number> = new Map([
 ]);
 
 // ---------------------------------------------------------------------------
-// The working blob
+// What a run gathers
 // ---------------------------------------------------------------------------
 
 type SeasonEntry = CollegeRosterHistory["seasons"][number];
@@ -58,11 +59,9 @@ export type SkippedSchool = {
 };
 
 /** Tuples, because a men's load holds about 130,000 of them. `school` indexes `schools`. */
-type RowTuple = [athleteId: string, label: number, school: number, games: number, jersey: string, name: string];
+export type RowTuple = [athleteId: string, label: number, school: number, games: number, jersey: string, name: string];
 /** The newest value each field has had in any season's file: all that the rule reads. */
-type BioTuple = [label: number, birthDate: string, birthCity: string, birthState: string, heightInches: number];
-
-const BLOB_SHAPE = "college-basketball-history-2";
+export type BioTuple = [label: number, birthDate: string, birthCity: string, birthState: string, heightInches: number];
 
 type FileRows = {
   schools: Array<{ code: string; teamId: Id<"teams"> }>;
@@ -71,13 +70,21 @@ type FileRows = {
 };
 
 export type HistoryRows = FileRows & {
-  shape: typeof BLOB_SHAPE;
-  phase: "rows";
-  /** One entry per season read, oldest first: a season is in the blob whole or not at all. */
+  /** One entry per season read, oldest first: a season is here whole or not at all. */
   seasons: SeasonEntry[];
   skipped: SkippedSchool[];
   /** The other gender's file of the same seasons: read to find the people in both, never written from. */
   other: FileRows;
+};
+
+type BothFiles<T> = [mine: T, theirs: T];
+
+/** A whole load, read a season at a time and as often as asked: it is never in memory at once. */
+export type HistoryLoad = {
+  /** Everything but the rows and bios, which are empty here. */
+  head: HistoryRows;
+  rows(): Iterable<BothFiles<RowTuple[]>>;
+  bios(): Iterable<BothFiles<Record<string, BioTuple>>>;
 };
 
 /** One person to write. `playerId` is the NB pro he is, of either gender's league. */
@@ -97,19 +104,7 @@ export type HistoryReport = {
   waitingTotal: number;
 };
 
-export type HistoryPlan = {
-  shape: typeof BLOB_SHAPE;
-  phase: "plan";
-  seasons: SeasonEntry[];
-  people: HistoryPerson[];
-  report: HistoryReport;
-};
-
-export type HistoryBlob = HistoryRows | HistoryPlan;
-
 export const emptyHistoryRows = (): HistoryRows => ({
-  shape: BLOB_SHAPE,
-  phase: "rows",
   seasons: [],
   schools: [],
   rows: [],
@@ -118,21 +113,13 @@ export const emptyHistoryRows = (): HistoryRows => ({
   other: { schools: [], rows: [], bios: {} },
 });
 
-/** The blob, read back; `null` when it is not this version's shape. */
-export function parseHistoryBlob(text: string): HistoryBlob | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  if (typeof value !== "object" || value === null || (value as { shape?: unknown }).shape !== BLOB_SHAPE) return null;
-  return value as HistoryBlob;
-}
+// ---------------------------------------------------------------------------
+// Collect: one season
+// ---------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------
-// Collect: one season into the blob
-// ---------------------------------------------------------------------------
+/** The rule takes each field from the newest file that fills it, so one merged bio per id says the same. */
+export const mergeBio = (was: BioTuple | undefined, now: BioTuple): BioTuple =>
+  was ? [now[0], now[1] || was[1], now[2] || was[2], now[3] || was[3], now[4] || was[4]] : now;
 
 const nameIsUsable = (name: string): boolean => rosterNameIsUsable(name) && normalizePlayerName(name) !== "";
 
@@ -201,18 +188,11 @@ export function addSeason(
     rows.push([p.athleteId, label, school, p.gameRows, p.jersey ?? "", p.fullName]);
   }
 
-  // The rule takes each field from the newest file that fills it, so one merged bio per id says the same.
   const bios = { ...blob.bios };
   for (const b of season.core) {
     if (!b.birthDate && !b.birthCity && !b.birthState && !b.heightInches) continue;
-    const was = bios[b.athleteId] ?? [label, "", "", "", 0];
-    bios[b.athleteId] = [
-      label,
-      b.birthDate || was[1],
-      b.birthCity || was[2],
-      b.birthState || was[3],
-      b.heightInches || was[4],
-    ];
+    const now: BioTuple = [label, b.birthDate ?? "", b.birthCity ?? "", b.birthState ?? "", b.heightInches ?? 0];
+    bios[b.athleteId] = mergeBio(bios[b.athleteId], now);
   }
 
   return {
@@ -242,7 +222,7 @@ export function addOtherFile(blob: HistoryRows, season: Parameters<typeof addSea
 }
 
 // ---------------------------------------------------------------------------
-// Resolve: the blob as people to write
+// Resolve: the rows as people to write
 // ---------------------------------------------------------------------------
 
 /** An NB pro as the rule reads him, and the name he is listed under. */
@@ -290,134 +270,275 @@ function fileOf(gender: CollegeGender, { schools, rows, bios }: FileRows): Colle
   };
 }
 
-/** Each gender's ids under a pro's name: the only ones whose NB holder the plan has to know. */
-export function idsBesidePros(
-  league: CollegeBasketballLeague,
-  blob: HistoryRows,
-  pros: ReadonlyArray<HistoryPro>,
-): Record<CollegeBasketballLeague, string[]> {
-  const proNames = new Set(pros.flatMap((p) => [p.nameNormalized, ...(p.aliases ?? []).map(normalizePlayerName)]));
-  const idsIn = ({ rows }: FileRows) => [
-    ...new Set(rows.flatMap(([id, , , , , name]) => (proNames.has(normalizePlayerName(name)) ? [id] : []))),
-  ];
-  const [mine, theirs] = [idsIn(blob), idsIn(blob.other)];
-  return league === "mcbb" ? { mcbb: mine, wcbb: theirs } : { mcbb: theirs, wcbb: mine };
-}
+/**
+ * The most rows the rule is given at once. It builds several objects per row, so
+ * this, and not the size of the load, bounds its memory. Each part reads the
+ * load through once more, so a much smaller one costs time. A men's load is
+ * 131,000 rows, and the most common name has 34.
+ */
+export const HISTORY_ROWS_PER_PART = 20_000;
+
+/** The load split into parts the rule can be given one at a time (`splitByName`). */
+export type HistoryParts = {
+  /** The part each athlete id is in. An id of the other file that nobody in this one could be is in none. */
+  partOf: BothFiles<Map<string, number>>;
+  pros: HistoryPro[][];
+  /** Each gender's ids under a pro's name: the only ones whose NB holder the plan has to know. */
+  besidePros: Record<CollegeBasketballLeague, string[]>;
+};
 
 /**
- * Who everybody is (`resolveBothFiles`, over every season and every pro at once),
- * and what the record lists. `pros` holds both pro leagues' players, `holders`
- * the NB players who hold the ids of `idsBesidePros`.
+ * Parts with the same answers as the whole load at once. The rule only ever
+ * compares people who share a name, or a pro with the people of his names and of
+ * his own ids, so ids and pros joined by those stay together. Most of the other
+ * file is in no part: it shares no name with this one.
+ */
+export function splitByName(
+  league: CollegeBasketballLeague,
+  load: HistoryLoad,
+  pros: ReadonlyArray<HistoryPro>,
+  rowsPerPart = HISTORY_ROWS_PER_PART,
+): HistoryParts {
+  /** Each name points at another of its group; the group's root points at itself. */
+  const parent: number[] = [];
+  const rowsOf: number[] = [];
+  const indexOf = new Map<string, number>();
+  const nameAt = (normalized: string): number => {
+    let at = indexOf.get(normalized);
+    if (at === undefined) {
+      at = parent.push(parent.length) - 1;
+      rowsOf.push(0);
+      indexOf.set(normalized, at);
+    }
+    return at;
+  };
+  const rootOf = (at: number): number => {
+    while (parent[at] !== at) at = parent[at] = parent[parent[at]];
+    return at;
+  };
+  const join = (a: number, b: number) => void (parent[rootOf(a)] = rootOf(b));
+
+  const namesOfPro = pros.map((p) => [p.nameNormalized, ...(p.aliases ?? []).map(normalizePlayerName)].map(nameAt));
+  const isProName = new Set(namesOfPro.flat());
+  const files = [0, 1].map(() => ({ nameOf: new Map<string, number>(), besidePros: new Set<string>() }));
+  for (const season of load.rows()) {
+    season.forEach((rows, i) => {
+      const { nameOf, besidePros } = files[i];
+      for (const [athleteId, , , , , name] of rows) {
+        const at = nameAt(normalizePlayerName(name));
+        rowsOf[at] += 1;
+        if (isProName.has(at)) besidePros.add(athleteId);
+        // An id's rows can spell his name several ways, and any of them may become his.
+        const first = nameOf.get(athleteId);
+        if (first === undefined) nameOf.set(athleteId, at);
+        else if (first !== at) join(first, at);
+      }
+    });
+  }
+  pros.forEach((pro, i) => {
+    const [own, ...more] = namesOfPro[i];
+    const ofHisIds = pro.athleteIds.flatMap((id) => files.map((f) => f.nameOf.get(id)).filter((at) => at !== undefined));
+    for (const at of [...more, ...ofHisIds]) join(own, at);
+  });
+
+  const size = new Map<number, number>();
+  rowsOf.forEach((n, at) => size.set(rootOf(at), (size.get(rootOf(at)) ?? 0) + n));
+  const partOfName = new Map<number, number>();
+  const parts: HistoryPro[][] = [];
+  let held = 0;
+  const [mine, theirs] = files.map(({ nameOf }, i) => {
+    const partOf = new Map<string, number>();
+    for (const [athleteId, at] of nameOf) {
+      const root = rootOf(at);
+      let part = partOfName.get(root);
+      if (part === undefined) {
+        if (i === 1) continue;
+        const n = size.get(root) ?? 0;
+        if (parts.length === 0 || held + n > rowsPerPart) {
+          parts.push([]);
+          held = 0;
+        }
+        held += n;
+        part = parts.length - 1;
+        partOfName.set(root, part);
+      }
+      partOf.set(athleteId, part);
+    }
+    return partOf;
+  });
+  pros.forEach((pro, i) => {
+    const part = partOfName.get(rootOf(namesOfPro[i][0]));
+    if (part !== undefined) parts[part].push(pro);
+  });
+  const [his, hers] = [mine, theirs].map((partOf, i) => [...files[i].besidePros].filter((id) => partOf.has(id)));
+  return {
+    partOf: [mine, theirs],
+    pros: parts,
+    besidePros: league === "mcbb" ? { mcbb: his, wcbb: hers } : { mcbb: hers, wcbb: his },
+  };
+}
+
+/** One part's rows of both files, and one merged bio for each id it has one of. */
+function readPart(load: HistoryLoad, partOf: HistoryParts["partOf"], part: number): BothFiles<FileRows> {
+  const files: BothFiles<FileRows> = [
+    { schools: load.head.schools, rows: [], bios: {} },
+    { schools: load.head.other.schools, rows: [], bios: {} },
+  ];
+  for (const season of load.rows()) {
+    season.forEach((rows, i) => {
+      for (const row of rows) if (partOf[i].get(row[0]) === part) files[i].rows.push(row);
+    });
+  }
+  for (const season of load.bios()) {
+    season.forEach((bios, i) => {
+      const held = files[i].bios;
+      for (const [id, bio] of Object.entries(bios)) if (partOf[i].get(id) === part) held[id] = mergeBio(held[id], bio);
+    });
+  }
+  return files;
+}
+
+/** The record's lists, in the order it gives them. Within one, the lowest college id first. */
+const LISTS = ["unproven", "spare", "held elsewhere", "shared id", "left out", "stray", "other stint"] as const;
+
+/**
+ * Who everybody is (`resolveBothFiles`, over every season and every pro, a part
+ * at a time): each part's people go to `onPeople`, and what the record lists
+ * comes back. The parts hold both pro leagues' players; `holders` are the NB
+ * players who hold the ids of `besidePros`.
  */
 export function planHistory(
   league: CollegeBasketballLeague,
-  blob: HistoryRows,
-  pros: ReadonlyArray<HistoryPro>,
-  holders: IdHolders = new Map(),
-): HistoryPlan {
+  load: HistoryLoad,
+  parts: HistoryParts,
+  holders: IdHolders,
+  onPeople: (people: HistoryPerson[]) => void,
+): HistoryReport {
   const { gender } = COLLEGE_LEAGUE_PASSES[league];
-  const teamOf = new Map(
-    blob.rows.map(([, label, school]) => [`${label}:${blob.schools[school].code}`, blob.schools[school].teamId]),
-  );
-  const resolved = resolveBothFiles({
-    mine: fileOf(gender, blob),
-    theirs: fileOf(gender === "men" ? "women" : "men", blob.other),
-    pros,
-    holders,
-  });
-
-  const proOf = new Map(pros.map((p) => [p.playerId, p]));
-  const personOf = new Map(resolved.people.flatMap((p) => p.athleteIds.map((id) => [id, p] as const)));
-  const strayOf = new Map(resolved.strayCollegeSeasons.map((s) => [s.athleteIds[0], s.seasons]));
+  const proOf = new Map(parts.pros.flat().map((p) => [p.playerId, p]));
   const proName = (playerId: string) => `${proOf.get(playerId)?.name ?? "?"} (${playerId})`;
-  const whoIs = (athleteIds: ReadonlyArray<string>) =>
-    `${personOf.get(athleteIds[0])?.name ?? "?"}, college ${athleteIds.join("+")}`;
   const places = (seasons: ReadonlyArray<{ label: number; school: string }>) =>
     seasons.map((s) => `${s.label} at ${s.school}`).join(", ");
 
   const counts: Record<string, number> = {
-    people: resolved.people.length,
-    idsFolded: personOf.size - resolved.people.length,
+    people: 0,
+    idsFolded: 0,
     prosProven: 0,
     prosWithNoSeason: 0,
-    unprovenPros: resolved.unprovenPros.length,
-    spareCollegeIds: resolved.spareIds.length,
-    sharedIdsOtherName: resolved.sharedIdOtherName.length,
-    inBothFiles: resolved.inBothFiles,
-    leftOutOtherFile: resolved.leftOut.length,
-    idsOnAnotherPlayer: resolved.heldElsewhere.length,
+    unprovenPros: 0,
+    spareCollegeIds: 0,
+    sharedIdsOtherName: 0,
+    inBothFiles: 0,
+    leftOutOtherFile: 0,
+    idsOnAnotherPlayer: 0,
     straySeasons: 0,
     contradictingStints: 0,
     schoolsNotLinked: 0,
     seasonsAfterLeavingD1: 0,
   };
-  const lines: string[] = [];
-  for (const u of resolved.unprovenPros) {
-    const labels = labelRanges(personOf.get(u.athleteIds[0])?.seasons.map((s) => s.label) ?? []);
-    lines.push(`Unproven pro (${u.why}): ${whoIs(u.athleteIds)}, ${labels}, beside ${u.playerIds.map(proName).join(", ")}`);
-  }
-  for (const s of resolved.spareIds) {
-    lines.push(`Second college id of a pro (${s.proof}): ${whoIs(s.athleteIds)}, added to ${proName(s.playerId)}`);
-  }
-  for (const h of resolved.heldElsewhere) {
-    lines.push(
-      `Already on another player: ${h.name}, college ${h.athleteIds.join("+")}, is on NB player ${h.heldBy.join(", ")}; ` +
-        `the proof that he is ${proName(h.playerId)} is not used`,
+  const found: Array<{ list: number; athleteId: string; line: string }> = [];
+  const note = (list: (typeof LISTS)[number], athleteId: string, line: string) =>
+    void found.push({ list: LISTS.indexOf(list), athleteId, line });
+  parts.pros.forEach((pros, part) => {
+    const [mine, theirs] = readPart(load, parts.partOf, part);
+    const teamOf = new Map(
+      mine.rows.map(([, label, school]) => [`${label}:${mine.schools[school].code}`, mine.schools[school].teamId]),
     );
-  }
-  for (const s of resolved.sharedIdOtherName) {
-    lines.push(`Shared id, other name: ${whoIs([s.athleteId])}, and NB's ${proName(s.playerId)}`);
-  }
-  for (const l of resolved.leftOut) {
-    lines.push(
-      `Left out, ${l.by}: ${l.name}, college ${l.athleteIds.join("+")}, ${places(l.seasons)}; the same id and name is ` +
-        (l.playerId ? proName(l.playerId) : `in the ${gender === "men" ? "women's" : "men's"} file`),
-    );
-  }
-  for (const s of resolved.strayCollegeSeasons) {
-    add(counts, "straySeasons", s.seasons.length);
-    lines.push(`Stray college season, not written: ${whoIs(s.athleteIds)}, ${places(s.seasons)}, for ${proName(s.playerId)}`);
-  }
-
-  const people: HistoryPerson[] = [];
-  for (const p of resolved.people) {
-    const playerId = p.pro?.playerId ?? p.otherFilePro;
-    if (p.otherFilePro !== undefined) {
-      add(counts, "prosOfOtherGender");
-      if (p.seasons.length === 0) continue;
-    }
-    if (p.pro) {
-      const pro = p.pro.playerId;
-      add(counts, "prosProven");
-      // "own id" counts under `prosByOwnId`.
-      add(counts, `prosBy${p.pro.proof.replace(/(?:^| )(\w)/g, (_, c: string) => c.toUpperCase())}`);
-      const his = new Set([...p.seasons, ...(strayOf.get(p.athleteIds[0]) ?? [])].map((s) => s.school));
-      for (const stint of proOf.get(pro)?.collegeStints ?? []) {
-        if (his.has(stint.school)) continue;
-        add(counts, "contradictingStints");
-        const years = stint.fromYear === undefined ? "undated" : `${stint.fromYear}-${stint.toYear ?? ""}`;
-        lines.push(
-          `NB stint at another school: ${proName(pro)} has ${stint.school} ${years}; the files have ${places(p.seasons) || "none"}`,
-        );
-      }
-      if (p.seasons.length === 0) {
-        add(counts, "prosWithNoSeason");
-        continue;
-      }
-    }
-    people.push({
-      athleteIds: [...p.athleteIds],
-      name: p.name,
-      ...(p.birthDate ? { birthDate: p.birthDate } : {}),
-      ...(playerId ? { playerId: playerId as Id<"players"> } : {}),
-      seasons: p.seasons.map((s) => ({
-        label: s.label,
-        teamId: teamOf.get(`${s.label}:${s.school}`) as Id<"teams">,
-      })),
+    const resolved = resolveBothFiles({
+      mine: fileOf(gender, mine),
+      theirs: fileOf(gender === "men" ? "women" : "men", theirs),
+      pros,
+      holders,
     });
-  }
+    const people: HistoryPerson[] = [];
+    const personOf = new Map(resolved.people.flatMap((p) => p.athleteIds.map((id) => [id, p] as const)));
+    const strayOf = new Map(resolved.strayCollegeSeasons.map((s) => [s.athleteIds[0], s.seasons]));
+    const whoIs = (athleteIds: ReadonlyArray<string>) =>
+      `${personOf.get(athleteIds[0])?.name ?? "?"}, college ${athleteIds.join("+")}`;
 
-  const bySize = [...blob.skipped].sort((a, b) => b.games - a.games || a.code.localeCompare(b.code));
+    add(counts, "people", resolved.people.length);
+    add(counts, "idsFolded", personOf.size - resolved.people.length);
+    add(counts, "unprovenPros", resolved.unprovenPros.length);
+    add(counts, "spareCollegeIds", resolved.spareIds.length);
+    add(counts, "sharedIdsOtherName", resolved.sharedIdOtherName.length);
+    add(counts, "inBothFiles", resolved.inBothFiles);
+    add(counts, "leftOutOtherFile", resolved.leftOut.length);
+    add(counts, "idsOnAnotherPlayer", resolved.heldElsewhere.length);
+    for (const u of resolved.unprovenPros) {
+      const labels = labelRanges(personOf.get(u.athleteIds[0])?.seasons.map((s) => s.label) ?? []);
+      note("unproven", u.athleteIds[0], `Unproven pro (${u.why}): ${whoIs(u.athleteIds)}, ${labels}, beside ${u.playerIds.map(proName).join(", ")}`);
+    }
+    for (const s of resolved.spareIds) {
+      note("spare", s.athleteIds[0], `Second college id of a pro (${s.proof}): ${whoIs(s.athleteIds)}, added to ${proName(s.playerId)}`);
+    }
+    for (const h of resolved.heldElsewhere) {
+      note(
+        "held elsewhere",
+        h.athleteIds[0],
+        `Already on another player: ${h.name}, college ${h.athleteIds.join("+")}, is on NB player ${h.heldBy.join(", ")}; ` +
+          `the proof that he is ${proName(h.playerId)} is not used`,
+      );
+    }
+    for (const s of resolved.sharedIdOtherName) {
+      note("shared id", s.athleteId, `Shared id, other name: ${whoIs([s.athleteId])}, and NB's ${proName(s.playerId)}`);
+    }
+    for (const l of resolved.leftOut) {
+      note(
+        "left out",
+        l.athleteIds[0],
+        `Left out, ${l.by}: ${l.name}, college ${l.athleteIds.join("+")}, ${places(l.seasons)}; the same id and name is ` +
+          (l.playerId ? proName(l.playerId) : `in the ${gender === "men" ? "women's" : "men's"} file`),
+      );
+    }
+    for (const s of resolved.strayCollegeSeasons) {
+      add(counts, "straySeasons", s.seasons.length);
+      note("stray", s.athleteIds[0], `Stray college season, not written: ${whoIs(s.athleteIds)}, ${places(s.seasons)}, for ${proName(s.playerId)}`);
+    }
+
+    for (const p of resolved.people) {
+      const playerId = p.pro?.playerId ?? p.otherFilePro;
+      if (p.otherFilePro !== undefined) {
+        add(counts, "prosOfOtherGender");
+        if (p.seasons.length === 0) continue;
+      }
+      if (p.pro) {
+        const pro = p.pro.playerId;
+        add(counts, "prosProven");
+        // "own id" counts under `prosByOwnId`.
+        add(counts, `prosBy${p.pro.proof.replace(/(?:^| )(\w)/g, (_, c: string) => c.toUpperCase())}`);
+        const his = new Set([...p.seasons, ...(strayOf.get(p.athleteIds[0]) ?? [])].map((s) => s.school));
+        for (const stint of proOf.get(pro)?.collegeStints ?? []) {
+          if (his.has(stint.school)) continue;
+          add(counts, "contradictingStints");
+          const years = stint.fromYear === undefined ? "undated" : `${stint.fromYear}-${stint.toYear ?? ""}`;
+          note(
+            "other stint",
+            p.athleteIds[0],
+            `NB stint at another school: ${proName(pro)} has ${stint.school} ${years}; the files have ${places(p.seasons) || "none"}`,
+          );
+        }
+        if (p.seasons.length === 0) {
+          add(counts, "prosWithNoSeason");
+          continue;
+        }
+      }
+      people.push({
+        athleteIds: [...p.athleteIds],
+        name: p.name,
+        ...(p.birthDate ? { birthDate: p.birthDate } : {}),
+        ...(playerId ? { playerId: playerId as Id<"players"> } : {}),
+        seasons: p.seasons.map((s) => ({
+          label: s.label,
+          teamId: teamOf.get(`${s.label}:${s.school}`) as Id<"teams">,
+        })),
+      });
+    }
+    onPeople(people);
+  });
+  found.sort((a, b) => a.list - b.list || compareIds(a.athleteId, b.athleteId));
+  const lines = found.map((f) => f.line);
+
+  const bySize = [...load.head.skipped].sort((a, b) => b.games - a.games || a.code.localeCompare(b.code));
   const unlinked = bySize.filter((s) => s.why === "not linked");
   for (const s of bySize) {
     if (s.why === "not linked") continue;
@@ -428,23 +549,17 @@ export function planHistory(
   }
   counts.schoolsNotLinked = unlinked.length;
   return {
-    shape: BLOB_SHAPE,
-    phase: "plan",
-    seasons: blob.seasons,
-    people,
-    report: {
-      counts,
-      lines,
-      // Most games first, so a D1 school that should have been linked is at the top.
-      waiting: unlinked.slice(0, BASKETBALL_HISTORY_LISTED_MAX).map((s) => ({
-        espnTeamId: s.code,
-        team: `ESPN college team ${s.code}, ${s.games} game rows`,
-        firstSeason: s.firstSeason,
-        lastSeason: s.lastSeason,
-        rows: s.rows,
-      })),
-      waitingTotal: unlinked.length,
-    },
+    counts,
+    lines,
+    // Most games first, so a D1 school that should have been linked is at the top.
+    waiting: unlinked.slice(0, BASKETBALL_HISTORY_LISTED_MAX).map((s) => ({
+      espnTeamId: s.code,
+      team: `ESPN college team ${s.code}, ${s.games} game rows`,
+      firstSeason: s.firstSeason,
+      lastSeason: s.lastSeason,
+      rows: s.rows,
+    })),
+    waitingTotal: unlinked.length,
   };
 }
 

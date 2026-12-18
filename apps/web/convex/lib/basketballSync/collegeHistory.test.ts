@@ -11,11 +11,13 @@ import {
   emptyHistoryRows,
   FORMER_D1_LAST_LABEL,
   labelRanges,
-  parseHistoryBlob,
   planHistory,
+  splitByName,
+  type HistoryPerson,
   type HistoryPro,
   type HistoryRows,
 } from "./collegeHistory";
+import { noSeasons, openHistoryFile, peopleLine, planFile, withSeason, type StagedRows } from "./historyFile";
 import { BASKETBALL_HISTORY_LISTED_MAX } from "./state";
 
 const team = (code: string) => `team-${code}` as Id<"teams">;
@@ -45,8 +47,19 @@ function load(seasons: Season[], linked = ["9000201", "9000202", HARTFORD]): His
       unreadable: 0,
     });
   }
-  // As a step reads it: through storage.
-  return parseHistoryBlob(JSON.stringify(blob)) as HistoryRows;
+  return blob;
+}
+
+const bytesOf = async (file: Blob) => new Uint8Array(await file.arrayBuffer());
+/** As a step reads it: through storage. */
+const stored = async (season: HistoryRows, before: StagedRows = noSeasons()) =>
+  openHistoryFile(await bytesOf(withSeason(before, season))) as StagedRows;
+
+async function plan(blob: HistoryRows, pros: HistoryPro[] = [], rowsPerPart?: number) {
+  const load = await stored(blob);
+  const people: HistoryPerson[] = [];
+  const report = planHistory("mcbb", load, splitByName("mcbb", load, pros, rowsPerPart), new Map(), (some) => void people.push(...some));
+  return { people, report };
 }
 const pro = (over: Partial<HistoryPro> = {}): HistoryPro => ({
   playerId: "pro1",
@@ -103,84 +116,84 @@ describe("addSeason", () => {
 });
 
 describe("planHistory", () => {
-  test("a season after a school left Division I can't join two people", () => {
+  test("a season after a school left Division I can't join two people", async () => {
     const seasons = (school: string): Season[] => [
       { label: 2023, pairs: [{ id: "1", team: school }] },
       { label: 2024, pairs: [{ id: "2", team: school }] },
       { label: 2025, pairs: [{ id: "2", team: "9000202" }] },
     ];
     // One school, the next season: one person. Without the later season, nothing says so.
-    expect(planHistory("mcbb", load(seasons("9000201")), []).people.map((p) => p.athleteIds)).toEqual([["1", "2"]]);
-    expect(planHistory("mcbb", load(seasons(HARTFORD)), []).people.map((p) => p.athleteIds)).toEqual([["1"], ["2"]]);
+    expect((await plan(load(seasons("9000201")))).people.map((p) => p.athleteIds)).toEqual([["1", "2"]]);
+    expect((await plan(load(seasons(HARTFORD)))).people.map((p) => p.athleteIds)).toEqual([["1"], ["2"]]);
   });
 
-  test("someone seen only where no season counts is nobody", () => {
-    const plan = planHistory("mcbb", load([{ label: 2024, pairs: [{ id: "1", team: HARTFORD }, { id: "2", team: "9000203" }] }]), []);
-    expect(plan.people).toEqual([]);
-    expect(plan.report.counts).toMatchObject({ people: 0, schoolsNotLinked: 1, seasonsAfterLeavingD1: 1 });
-    expect(plan.report.lines).toEqual([
+  test("someone seen only where no season counts is nobody", async () => {
+    const { people, report } = await plan(load([{ label: 2024, pairs: [{ id: "1", team: HARTFORD }, { id: "2", team: "9000203" }] }]));
+    expect(people).toEqual([]);
+    expect(report.counts).toMatchObject({ people: 0, schoolsNotLinked: 1, seasonsAfterLeavingD1: 1 });
+    expect(report.lines).toEqual([
       "Left Division I after 2023: school 42, seasons 2024-2024 skipped, 1 player-seasons",
     ]);
-    expect(plan.report.waiting).toEqual([
+    expect(report.waiting).toEqual([
       { espnTeamId: "9000203", team: "ESPN college team 9000203, 20 game rows", firstSeason: 2024, lastSeason: 2024, rows: 1 },
     ]);
   });
 
-  test("a pro with no season left is not in the plan, and his stray seasons are listed", () => {
+  test("a pro with no season left is not in the plan, and his stray seasons are listed", async () => {
     const blob = load([{ label: 2012, pairs: [{ id: "77", team: "9000201" }] }]);
-    const plan = planHistory("mcbb", blob, [pro({ athleteIds: ["77"], firstYear: 2005 })]);
-    expect(plan.people).toEqual([]);
-    expect(plan.report.counts).toMatchObject({ people: 1, prosProven: 1, prosByOwnId: 1, prosWithNoSeason: 1, straySeasons: 1 });
-    expect(plan.report.lines).toEqual([
+    const { people, report } = await plan(blob, [pro({ athleteIds: ["77"], firstYear: 2005 })]);
+    expect(people).toEqual([]);
+    expect(report.counts).toMatchObject({ people: 1, prosProven: 1, prosByOwnId: 1, prosWithNoSeason: 1, straySeasons: 1 });
+    expect(report.lines).toEqual([
       `Stray college season, not written: ${NAME}, college 77, 2012 at 9000201, for ${NAME} (pro1)`,
     ]);
   });
 
-  test("a pro's second college id is one person with him, counted and listed", () => {
+  test("a pro's second college id is one person with him, counted and listed", async () => {
     const blob = load([
       { label: 2004, pairs: [{ id: "77", team: "9000201" }, { id: "78", team: "9000201" }], core: [{ athleteId: "77", birthDate: "1984-03-14" }] },
     ]);
-    const plan = planHistory("mcbb", blob, [
+    const { people, report } = await plan(blob, [
       pro({ birthDate: "1984-03-14", firstYear: 2004, collegeStints: [{ school: "9000201", fromYear: 2003, toYear: 2004 }] }),
     ]);
-    expect(plan.people).toMatchObject([
+    expect(people).toMatchObject([
       { athleteIds: ["77", "78"], playerId: "pro1", seasons: [{ label: 2004, teamId: team("9000201") }] },
     ]);
-    expect(plan.report.counts).toMatchObject({ people: 1, prosProven: 1, spareCollegeIds: 1, unprovenPros: 0 });
-    expect(plan.report.lines).toEqual([
+    expect(report.counts).toMatchObject({ people: 1, prosProven: 1, spareCollegeIds: 1, unprovenPros: 0 });
+    expect(report.lines).toEqual([
       `Second college id of a pro (college stint): ${NAME}, college 78, added to ${NAME} (pro1)`,
     ]);
   });
 
-  test("an NB stint at a school the files don't give a proven pro is listed; one they do is not", () => {
+  test("an NB stint at a school the files don't give a proven pro is listed; one they do is not", async () => {
     const blob = load([{ label: 2004, pairs: [{ id: "77", team: "9000201" }] }]);
-    const plan = planHistory("mcbb", blob, [
+    const { people, report } = await plan(blob, [
       pro({
         athleteIds: ["77"],
         firstYear: 2004,
         collegeStints: [{ school: "9000201", fromYear: 2003, toYear: 2004 }, { school: "9000299", fromYear: 2000, toYear: 2001 }],
       }),
     ]);
-    expect(plan.people).toMatchObject([{ playerId: "pro1", seasons: [{ label: 2004, teamId: team("9000201") }] }]);
-    expect(plan.report.counts.contradictingStints).toBe(1);
-    expect(plan.report.lines).toEqual([
+    expect(people).toMatchObject([{ playerId: "pro1", seasons: [{ label: 2004, teamId: team("9000201") }] }]);
+    expect(report.counts.contradictingStints).toBe(1);
+    expect(report.lines).toEqual([
       `NB stint at another school: ${NAME} (pro1) has 9000299 2000-2001; the files have 2004 at 9000201`,
     ]);
   });
 
-  test("a pro's id on a college person of another name is listed, and links nobody", () => {
+  test("a pro's id on a college person of another name is listed, and links nobody", async () => {
     const blob = load([{ label: 2004, pairs: [{ id: "77", team: "9000201", name: "Dex Quillfeather" }] }]);
-    const plan = planHistory("mcbb", blob, [pro({ athleteIds: ["77"], firstYear: 2005 })]);
-    expect(plan.people).toEqual([
+    const { people, report } = await plan(blob, [pro({ athleteIds: ["77"], firstYear: 2005 })]);
+    expect(people).toEqual([
       { athleteIds: ["77"], name: "Dex Quillfeather", seasons: [{ label: 2004, teamId: team("9000201") }] },
     ]);
-    expect(plan.report.counts).toMatchObject({ prosProven: 0, sharedIdsOtherName: 1 });
-    expect(plan.report.lines).toEqual([`Shared id, other name: Dex Quillfeather, college 77, and NB's ${NAME} (pro1)`]);
+    expect(report.counts).toMatchObject({ prosProven: 0, sharedIdsOtherName: 1 });
+    expect(report.lines).toEqual([`Shared id, other name: Dex Quillfeather, college 77, and NB's ${NAME} (pro1)`]);
   });
 
-  test("an unlinked school is listed up to the cap, the most games first, and all are counted", () => {
+  test("an unlinked school is listed up to the cap, the most games first, and all are counted", async () => {
     const pairs = Array.from({ length: BASKETBALL_HISTORY_LISTED_MAX + 5 }, (_, i) => ({ id: String(i + 1), team: String(9500001 + i), games: i + 1 }));
-    const { report } = planHistory("mcbb", load([{ label: 2004, pairs }]), []);
+    const { report } = await plan(load([{ label: 2004, pairs }]));
     expect(report.waitingTotal).toBe(BASKETBALL_HISTORY_LISTED_MAX + 5);
     expect(report.waiting).toHaveLength(BASKETBALL_HISTORY_LISTED_MAX);
     expect(report.waiting[0].espnTeamId).toBe(String(9500001 + BASKETBALL_HISTORY_LISTED_MAX + 4));
@@ -201,7 +214,84 @@ test("labelRanges", () => {
   expect(labelRanges([2005, 2003, 2004, 2007, 2007])).toBe("2003-2005, 2007");
 });
 
-test("a blob of another shape is not read", () => {
-  expect(parseHistoryBlob("{}")).toBeNull();
-  expect(parseHistoryBlob("not json")).toBeNull();
+describe("the load in parts", () => {
+  /** 300 invented people over two seasons: every third shares a name with the one before him. */
+  const many = (): Season[] => {
+    const pairs = Array.from({ length: 300 }, (_, i) => ({
+      id: String(1000 + i),
+      team: i % 2 ? "9000201" : "9000202",
+      name: `Invented Person${String.fromCharCode(97 + (Math.floor(i / 3) % 26))}${String.fromCharCode(97 + Math.floor(i / 78))}`,
+    }));
+    return [{ label: 2004, pairs }, { label: 2005, pairs }];
+  };
+
+  test("the rule is never given more than the bound, and answers as it does for the load at once", async () => {
+    const blob = load(many());
+    const pros = [pro({ playerId: "pro2", name: "Invented Personaa", nameNormalized: "invented personaa", athleteIds: ["1150"], firstYear: 2005 })];
+    const { partOf, pros: parts } = splitByName("mcbb", await stored(blob), pros, 50);
+    const rowsIn = parts.map((_, part) => blob.rows.filter(([id]) => partOf[0].get(id) === part).length);
+    expect(rowsIn.reduce((a, b) => a + b)).toBe(600);
+    expect(rowsIn.length).toBeGreaterThan(10);
+    expect(Math.max(...rowsIn)).toBeLessThanOrEqual(50);
+
+    const whole = await plan(blob, pros, Infinity);
+    const inParts = await plan(blob, pros, 50);
+    const byId = (people: HistoryPerson[]) => [...people].sort((a, b) => Number(a.athleteIds[0]) - Number(b.athleteIds[0]));
+    expect(byId(inParts.people)).toEqual(byId(whole.people));
+    expect(inParts.report).toEqual(whole.report);
+  });
+
+  test("everyone the rule could compare is in one part: an id's other spelling, a pro's alias, his own id", async () => {
+    const blob = load([
+      { label: 2004, pairs: [{ id: "1", team: "9000201", name: "Dex Quill" }, { id: "2", team: "9000201", name: "Far Away" }] },
+      { label: 2005, pairs: [{ id: "1", team: "9000201" }, { id: "3", team: "9000201", name: "Quill Feather" }, { id: "4", team: "9000201", name: "Other Name" }] },
+    ]);
+    const { partOf: [mine], pros } = splitByName("mcbb", await stored(blob), [pro({ aliases: ["Quill Feather"], athleteIds: ["4"] })], 1);
+    expect([mine.get("3"), mine.get("4")]).toEqual([mine.get("1"), mine.get("1")]);
+    expect(mine.get("2")).not.toBe(mine.get("1"));
+    expect(pros[mine.get("1") as number]).toHaveLength(1);
+  });
+
+  test("the other file's people no one here could be are never loaded, nor asked about", async () => {
+    const blob = load([{ label: 2004, pairs: [{ id: "1", team: "9000201" }] }]);
+    const others = load([{ label: 2004, pairs: [{ id: "8", team: "9000201" }, { id: "9", team: "9000201", name: "Nobody Here" }] }]);
+    const parts = splitByName("mcbb", await stored({ ...blob, other: others }), [pro(), pro({ playerId: "pro3", name: "Nobody Here", nameNormalized: "nobody here" })]);
+    expect([...parts.partOf[1].keys()]).toEqual(["8"]);
+    expect(parts.besidePros).toEqual({ mcbb: ["1"], wcbb: ["8"] });
+  });
+});
+
+describe("the stored file", () => {
+  test("a season is added in front of the old lines, which are not read; a bio merges across them", async () => {
+    const season = (before: StagedRows, label: number, athleteId: string, core: Partial<CollegePlayerCoreRow>) =>
+      addSeason(before.head, {
+        label,
+        pairs: [{ label, athleteId, teamId: "9000201", fullName: "José Núñez-Łuk", gameRows: 3 }],
+        core: [{ label, athleteId, ...core }],
+        linked: new Map([["9000201", team("9000201")]]),
+        unreadable: 0,
+      });
+    const one = await stored(season(noSeasons(), 2004, "1", { birthDate: "1984-03-14" }));
+    const added = season(one, 2005, "1", { birthCity: "Mirrorfield" });
+    // What a step holds is the season it read, however many came before.
+    expect(added.rows).toHaveLength(1);
+    const two = await stored(added, one);
+    expect(two.head.seasons.map((s) => s.season)).toEqual([2004, 2005]);
+    expect([two.head.rows, two.head.bios]).toEqual([[], {}]);
+    expect([...two.rows()].map(([mine]) => mine.map((r) => r[1]))).toEqual([[2004], [2005]]);
+
+    const people: HistoryPerson[] = [];
+    planHistory("mcbb", two, splitByName("mcbb", two, []), new Map(), (some) => void people.push(...some));
+    expect(people).toMatchObject([{ name: "José Núñez-Łuk", birthDate: "1984-03-14", seasons: [{ label: 2004 }, { label: 2005 }] }]);
+  });
+
+  test("a plan comes back whole, its people in order", async () => {
+    const { people, report } = await plan(load([{ label: 2004, pairs: [{ id: "1", team: "9000201" }, { id: "2", team: "9000202", name: "Rowan Pettibone" }] }]));
+    const back = openHistoryFile(await bytesOf(planFile(report, people.map((p) => peopleLine([p])))));
+    expect(back?.phase === "plan" && [back.report, back.people()]).toEqual([report, people]);
+  });
+
+  test("one of another shape is not read", () => {
+    for (const text of ["{}", "{}\n", "not json", "not json\n", ""]) expect(openHistoryFile(new TextEncoder().encode(text))).toBeNull();
+  });
 });

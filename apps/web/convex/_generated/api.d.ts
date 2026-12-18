@@ -160,6 +160,7 @@ import type * as lib_basketballSync_bothFiles from "../lib/basketballSync/bothFi
 import type * as lib_basketballSync_college from "../lib/basketballSync/college.js";
 import type * as lib_basketballSync_collegeHistory from "../lib/basketballSync/collegeHistory.js";
 import type * as lib_basketballSync_collegeRosterSource from "../lib/basketballSync/collegeRosterSource.js";
+import type * as lib_basketballSync_historyFile from "../lib/basketballSync/historyFile.js";
 import type * as lib_basketballSync_historyRun from "../lib/basketballSync/historyRun.js";
 import type * as lib_basketballSync_identity from "../lib/basketballSync/identity.js";
 import type * as lib_basketballSync_leagues from "../lib/basketballSync/leagues.js";
@@ -605,6 +606,7 @@ declare const fullApi: ApiFromModules<{
   "lib/basketballSync/college": typeof lib_basketballSync_college;
   "lib/basketballSync/collegeHistory": typeof lib_basketballSync_collegeHistory;
   "lib/basketballSync/collegeRosterSource": typeof lib_basketballSync_collegeRosterSource;
+  "lib/basketballSync/historyFile": typeof lib_basketballSync_historyFile;
   "lib/basketballSync/historyRun": typeof lib_basketballSync_historyRun;
   "lib/basketballSync/identity": typeof lib_basketballSync_identity;
   "lib/basketballSync/leagues": typeof lib_basketballSync_leagues;

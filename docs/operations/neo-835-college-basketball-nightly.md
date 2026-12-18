@@ -14,7 +14,8 @@ action), `collegeBasketballSyncWrites.ts` (every database read and write),
 `collegeBasketballStagedBlob.ts` (the staged file), `adapters/sportsdataverse.ts`
 and `adapters/espnCoaches.ts` (the reads), `lib/basketballSync/` (the rules).
 One-time: `collegeBasketballTeamFold.ts`; `collegeBasketballHistory.ts`,
-`collegeBasketballHistoryRun.ts` and `collegeBasketballHistoryWrites.ts`.
+`collegeBasketballHistoryRun.ts`, `collegeBasketballHistoryWrites.ts` and
+`lib/basketballSync/historyFile.ts` (its stored file).
 
 Nothing in this document names a deployment or an account. The roster files are
 public (sportsdataverse's release assets, CC BY 4.0) and ESPN's calls need no
@@ -216,9 +217,9 @@ with `The ... D1 list failed, so no coach was read.` The next night asks again.
   file. No player, stint or coach was written; the next night tries again.
 - **One gender `failed`, the other `ok`:** its label read failed. The other gender
   was applied.
-- **A stuck lease** (a run died): wait for it to expire (two hours), or clear
-  `lease` on the `mcbbRosters` row of `basketballSyncState` in the dashboard. The
-  next run deletes any staged file the dead run left (a history started again with
+- **A stuck lease** (a night died; a dead history's bars nobody, 10.5): wait for it
+  to expire (two hours), or clear `lease` on the `mcbbRosters` row of
+  `basketballSyncState` in the dashboard. The next run deletes any staged file the dead run left (a history started again with
   the same arguments takes its own over instead, section 10.5).
 - **A wrong link:** Player Management's Remove Sync Links takes a sync id off a
   player.
@@ -373,7 +374,7 @@ the parts. A `toSeason` past the newest roster file is refused with that label i
 message.
 
 `start` answers `{ started: true, runId, resumed }` once the run is scheduled, or
-`{ started: false, reason }` when another college run holds the lease or the newest
+`{ started: false, reason }` when another college run is going or the newest
 label could not be read. The run takes the nightly's lease and renews it at every
 step, so no night and no other history runs beside it.
 
@@ -383,8 +384,15 @@ step, so no night and no other history runs beside it.
 - `lastRun.detail.counts.peopleDone` of `peopleToDo`: the write's place (both absent
   until writing starts);
 - `history.done: true` with `lastRun.outcome: "ok"`: finished. `history.done: false`
-  with `outcome: "failed"`: stopped, `lastRun.error` says why. No `outcome`: in
-  flight, or dead if `leaseHeldUntil` has passed.
+  with `outcome: "failed"`: stopped, `lastRun.error` says why. No `outcome`: in flight;
+- `stopped`: the run is over and never finished, because the platform killed its step
+  (out of memory, out of time) or it lost the lease. `error` says which and `resume`
+  how to go on (10.5). It is read from the platform's own record of the step, so a slow
+  step never shows it.
+
+After the last season, `peopleDone` stays absent while the run works out who everybody
+is. It took about a minute in the rehearsal before the first load, and reads all of NB's
+basketball players, so later runs take longer: allow five.
 
 **The finished record.** A dry run leaves the same record as the real run and writes
 nothing else. Compare the two before going on:
@@ -426,13 +434,24 @@ safe: everyone already written is found by his ids.
 
 - **It ended `failed`** (a file that could not be read, or the arm removed): the lease is
   already released. Fix the cause and start it again.
-- **It died without a word** (no `outcome`, `peopleDone` not moving): start it again once
-  `leaseHeldUntil` has passed, two hours after its last step. Before that, `start`
-  answers that the lease is held.
+- **Its step was killed** (`readHistory` shows `stopped`): start it again now. The dead
+  run's lease does not count, though `leaseHeldUntil` still shows it, and nothing left of
+  that run can write. A run that is going still refuses a second start.
+- **No `outcome`, no `stopped`, and `peopleDone` not moving:** the platform still counts
+  the step as running. Wait; it stops a step that runs too long, and then `stopped` shows.
 - **`The run's stored file is gone or not readable.`** on every start: drop the record
   with `npx convex run collegeBasketballStagedBlob:clearStagedBlob '{}'`, then start
   again.
 - **To stop it,** remove `ALLOW_BULK_LOAD`. A dry run is not stopped by that.
+
+**Memory.** A Node step has 512 MB, and going over it kills the step. The run never has
+the whole load in memory: a season is added to the stored file without reading the ones
+before it, and who everybody is is decided in parts of at most 20,000 rows
+(`HISTORY_ROWS_PER_PART`), split so that nobody the rule could compare is in two parts.
+Measured 2026-12-18 on the real files with both histories in NB, each step alone in a
+fresh Node 22: 188 MB to read a season, 235 MB to decide, 155 MB to write (395, 514 and
+160 before the split). About 73 MB of each is Node and the code. If a step is ever killed
+for memory again, lower that number first.
 
 The stored file is lost when any other college run starts: a night, a night's dry run,
 the other gender's history, or this one with other arguments. The next start then

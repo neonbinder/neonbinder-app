@@ -25,9 +25,10 @@
  * neither. Started again from anywhere, step 1 finds by id everyone already
  * created, and finds each pro by the same proofs.
  */
-import { v } from "convex/values";
+import { v, type Infer } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, internalQuery, type MutationCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
+import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertBulkLoadArmed, loadRosterPlayers, type StintFactCaches } from "./bulkLoad";
 import { basketballPassRow, BASKETBALL_ROWS_PER_CALL } from "./basketballSyncWrites";
 import { collegeLeagueValidator } from "./collegeBasketballSyncWrites";
@@ -50,7 +51,7 @@ import {
   type BasketballSyncPass,
   type CollegeRosterHistory,
 } from "./lib/basketballSync/state";
-import { linkPlayerSourceId, playerIdsBySourceId, sourceIdsOfPlayer } from "./lib/playerSourceIds";
+import { linkPlayerSourceId, pagePlayerIdsInSlot, playerIdsBySourceId, sourceIdsOfPlayer } from "./lib/playerSourceIds";
 import { holdsProId } from "./lib/sourceCollegeWrites";
 import { namesAgree } from "./lib/sourceRosterWrites";
 import { bump, datableBirthYear, type Counter } from "./mlbSyncWrites";
@@ -59,8 +60,10 @@ import { sortTeamYears } from "../lib/players/team-tenure";
 
 /** People per write: each is at most a handful of small reads and writes. */
 export const HISTORY_PEOPLE_PER_CALL = BASKETBALL_ROWS_PER_CALL;
-/** Players read per `prosPage` call: one index read each, plus their teams. */
-const PROS_PAGE = 200;
+/** Players read per `prosPage` call. Only a pro costs more than his own row: his ids and his teams. */
+export const PROS_PAGE = 500;
+/** Pro team rows read per league (about 30 clubs, a few era rows each). */
+const PRO_TEAM_READ_LIMIT = 1_000;
 /** The most lines a run's record keeps, and how long one may be: together well under a row's 1 MB. */
 export const HISTORY_LINES_MAX = 2_000;
 const HISTORY_LINE_LENGTH = 300;
@@ -75,13 +78,36 @@ export const HISTORY_PASS_OF = {
 // ---------------------------------------------------------------------------
 
 /**
+ * The walks that together find every pro, each page by page. A pro can be on
+ * more than one, with the same facts.
+ *  - `home`, `member`: basketball's players, and those whose home sport is
+ *    another one, who have a playing stint at an NBA or WNBA team;
+ *  - `nba`, `wnba`: the players who hold one of the league's athlete ids.
+ */
+export const PROS_LEGS = ["home", "member", "nba", "wnba"] as const;
+
+/** Every NB team linked to an NBA or WNBA team. */
+async function proTeams(ctx: QueryCtx): Promise<Doc<"teams">[]> {
+  const nba = await ctx.db
+    .query("teams")
+    .withIndex("by_espn_nba_team_id", (q) => q.gt("externalIds.espnNbaTeamId", ""))
+    .take(PRO_TEAM_READ_LIMIT);
+  const wnba = await ctx.db
+    .query("teams")
+    .withIndex("by_espn_wnba_team_id", (q) => q.gt("externalIds.espnWnbaTeamId", ""))
+    .take(PRO_TEAM_READ_LIMIT);
+  return [...nba, ...wnba];
+}
+
+/**
  * One page of the NB players who have played in, or hold an id of, the NBA or the
- * WNBA, with every college stint NB has on them. `leg: "member"` reads
- * the players whose home sport is another one.
+ * WNBA, with every college stint NB has on them. With both histories loaded NB
+ * has 80,000 college players and 5,000 pros, so a player who is no pro is told
+ * from his own row alone.
  */
 export const prosPage = internalQuery({
   args: {
-    leg: v.union(v.literal("home"), v.literal("member")),
+    leg: v.union(...PROS_LEGS.map((leg) => v.literal(leg))),
     cursor: v.union(v.string(), v.null()),
   },
   returns: v.object({
@@ -106,14 +132,27 @@ export const prosPage = internalQuery({
   }),
   handler: async (ctx, args) => {
     const sportId = await basketballSportId(ctx);
+    const teams = await proTeams(ctx);
+    const isProTeam = new Set(teams.map((t) => t._id));
+    const playedPro = (player: Doc<"players">) =>
+      (player.teamYears ?? []).some((s) => s.role === undefined && isProTeam.has(s.teamId));
     let players: Doc<"players">[];
     let page: { isDone: boolean; continueCursor: string };
-    if (args.leg === "home") {
+    if (args.leg === "nba" || args.leg === "wnba") {
+      const read = await pagePlayerIdsInSlot(ctx, LEAGUE_FACTS[args.leg].rosterSlot, args.cursor, PROS_PAGE);
+      players = [];
+      for (const playerId of new Set(read.page)) {
+        const player = await ctx.db.get(playerId);
+        // One who played is on the first two walks.
+        if (player && !playedPro(player) && (await playerBelongsToSport(ctx, player, sportId))) players.push(player);
+      }
+      page = read;
+    } else if (args.leg === "home") {
       const read = await ctx.db
         .query("players")
         .withIndex("by_sport_id", (q) => q.eq("sportId", sportId))
         .paginate({ numItems: PROS_PAGE, cursor: args.cursor });
-      players = read.page;
+      players = read.page.filter(playedPro);
       page = read;
     } else {
       const read = await pagePlayerSportRows(ctx, args.cursor, PROS_PAGE);
@@ -121,11 +160,11 @@ export const prosPage = internalQuery({
       for (const row of read.page) {
         if (row.sportId !== sportId) continue;
         const player = await ctx.db.get(row.playerId);
-        if (player) players.push(player);
+        if (player && playedPro(player)) players.push(player);
       }
       page = read;
     }
-    const caches: StintFactCaches = { teams: new Map(), leagueLevels: new Map() };
+    const caches: StintFactCaches = { teams: new Map(teams.map((t) => [t._id, t])), leagueLevels: new Map() };
     const pros = [];
     for (const player of players) {
       const career = await readBasketballCareer(ctx, player, sportId, caches);
@@ -185,6 +224,38 @@ const runArgs = {
   runId: v.string(),
   league: collegeLeagueValidator,
 };
+
+export const collegeHistoryRunValidator = v.object({
+  ...runArgs,
+  startedAt: v.number(),
+  dryRun: v.boolean(),
+  fromSeason: v.number(),
+  toSeason: v.number(),
+  /** The labels the other gender's files cover. */
+  otherSeasons: v.object({ from: v.number(), to: v.number() }),
+});
+export type CollegeHistoryRun = Infer<typeof collegeHistoryRunValidator>;
+
+/**
+ * Schedule the run's next step and name it on the lease, in one write, so that a
+ * step the platform killed can be told from one still going (`deadStep`). False,
+ * with nothing scheduled, when the run no longer holds the lease.
+ */
+export const scheduleStep = internalMutation({
+  args: { run: collegeHistoryRunValidator },
+  returns: v.boolean(),
+  handler: async (ctx, args): Promise<boolean> => {
+    const anchor = await basketballPassRow(ctx, COLLEGE_BASKETBALL_LEASE_PASS);
+    if (anchor.lease?.runId !== args.run.runId) return false;
+    const stepId: Id<"_scheduled_functions"> = await ctx.scheduler.runAfter(
+      0,
+      internal.collegeBasketballHistoryRun.step,
+      { run: args.run },
+    );
+    await ctx.db.patch(anchor._id, { lease: { ...anchor.lease, stepId } });
+    return true;
+  },
+});
 
 /** The history row, when `runId` still holds the college lease and the row is this run's. */
 async function rowOfRun(

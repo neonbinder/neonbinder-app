@@ -13,6 +13,7 @@
  * insert checks for another holder first. A row whose player has been deleted
  * is treated as absent, and a mutation that meets one deletes it in passing.
  */
+import type { PaginationResult } from "convex/server";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import {
@@ -53,6 +54,20 @@ export async function playerIdsBySourceId(
     if ((await ctx.db.get(row.playerId)) !== null) live.push(row.playerId);
   }
   return live;
+}
+
+/** One page of the players holding any id in `slot`, as the rows name them: a player may be gone, or on it twice. */
+export async function pagePlayerIdsInSlot(
+  ctx: QueryCtx | MutationCtx,
+  slot: PlayerSourceSlot,
+  cursor: string | null,
+  numItems: number,
+): Promise<PaginationResult<Id<"players">>> {
+  const read = await ctx.db
+    .query("playerSourceIds")
+    .withIndex("by_slot_and_value", (q) => q.eq("slot", slot))
+    .paginate({ cursor, numItems });
+  return { ...read, page: read.page.map((row) => row.playerId) };
 }
 
 /**

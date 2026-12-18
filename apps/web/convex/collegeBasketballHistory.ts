@@ -32,13 +32,14 @@ import { getLatestCollegeRosterLabel } from "./adapters/sportsdataverse";
 import { basketballSyncIo } from "./basketballSync";
 import { assertBulkLoadArmed } from "./bulkLoad";
 import { HISTORY_PASS_OF } from "./collegeBasketballHistoryWrites";
-import { collegeLeagueValidator } from "./collegeBasketballSyncWrites";
+import { collegeLeagueValidator, deadStep } from "./collegeBasketballSyncWrites";
 import { otherCollegeLeague, type CollegeBasketballLeague } from "./lib/basketballSync/collegeRosterSource";
 import {
   basketballLastRunValidator,
   COLLEGE_BASKETBALL_LEASE_PASS,
   collegeRosterHistoryValidator,
   type BasketballSyncPass,
+  type CollegeRosterHistory,
 } from "./lib/basketballSync/state";
 import { isProductionDeployment } from "./mlbHistory";
 
@@ -115,15 +116,19 @@ export const start = internalAction({
     const lease = await ctx.runMutation(internal.collegeBasketballSyncWrites.takeLease, { runId, now });
     if (!lease.ok) return { started: false, reason: "Another college basketball sync run holds the lease." };
     const run = { runId, league, startedAt: now, dryRun, fromSeason, toSeason };
-    const { resumed } = await ctx.runMutation(internal.collegeBasketballHistoryWrites.openRun, run);
+    const { resumed }: { resumed: boolean } = await ctx.runMutation(internal.collegeBasketballHistoryWrites.openRun, run);
     // Any other run's blob is an orphan now that this one holds the lease.
     if (!resumed) await ctx.runMutation(internal.collegeBasketballStagedBlob.clearStagedBlob, {});
-    await ctx.scheduler.runAfter(0, internal.collegeBasketballHistoryRun.step, {
+    await ctx.runMutation(internal.collegeBasketballHistoryWrites.scheduleStep, {
       run: { ...run, otherSeasons: { from: COLLEGE_HISTORY_FIRST_SEASON[other], to: otherLatest.data } },
     });
     return { started: true, runId, resumed };
   },
 });
+
+const resumeWith = (league: CollegeBasketballLeague, { fromSeason, toSeason, dryRun }: CollegeRosterHistory): string =>
+  "Start it again with the same arguments: it goes on from its stored file, or from the start if that is gone. " +
+  `collegeBasketballHistory:start league=${league} fromSeason=${fromSeason} toSeason=${toSeason} dryRun=${dryRun}.`;
 
 /**
  * Ops: one league's history record, while it runs and after. Internal only.
@@ -132,8 +137,9 @@ export const start = internalAction({
  *  - `lastRun.detail.failures`: the lists, one line per finding, once finished.
  *  - `history.waiting`: the unlinked schools, the most games first;
  *    `waitingTotal` counts them all.
- *  - `leaseHeldUntil`: a college run holds the lease. After a crash, this is when
- *    the run can be started again.
+ *  - `stopped`: the run is over and never finished: why, and how to go on.
+ *  - `leaseHeldUntil`: a college run holds the lease. One that `stopped` is no
+ *    bar to the next start.
  */
 export const readHistory = internalQuery({
   args: { league: collegeLeagueValidator },
@@ -142,6 +148,7 @@ export const readHistory = internalQuery({
     v.object({
       lastRun: v.optional(basketballLastRunValidator),
       history: v.optional(collegeRosterHistoryValidator),
+      stopped: v.optional(v.object({ error: v.string(), resume: v.string() })),
       leaseHeldUntil: v.optional(v.number()),
     }),
   ),
@@ -154,9 +161,15 @@ export const readHistory = internalQuery({
     const row = await read(HISTORY_PASS_OF[args.league]);
     if (!row) return null;
     const lease = (await read(COLLEGE_BASKETBALL_LEASE_PASS))?.lease;
+    const history = row.collegeRosterHistory;
+    const inFlight = history !== undefined && row.lastRun?.outcome === undefined;
+    const dead =
+      inFlight &&
+      (lease?.runId === history.runId ? await deadStep(ctx, lease) : { error: "It lost the lease, to another run or a reset." });
     return {
       ...(row.lastRun ? { lastRun: row.lastRun } : {}),
-      ...(row.collegeRosterHistory ? { history: row.collegeRosterHistory } : {}),
+      ...(history ? { history } : {}),
+      ...(dead ? { stopped: { ...dead, resume: resumeWith(args.league, history) } } : {}),
       ...(lease ? { leaseHeldUntil: lease.expiresAt } : {}),
     };
   },

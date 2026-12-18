@@ -15,6 +15,7 @@ import type { MutationCtx } from "./_generated/server";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { basketballSyncIo } from "./basketballSync";
 import { collegeHistoryIo } from "./collegeBasketballHistoryRun";
+import { PROS_LEGS, PROS_PAGE } from "./collegeBasketballHistoryWrites";
 import { linkPlayerSourceId } from "./lib/playerSourceIds";
 import type { PlayerSourceSlot } from "./lib/sourceSlots";
 import { normalizePlayerName } from "./players";
@@ -36,7 +37,19 @@ const hooked = vi.hoisted(() => (real: Record<string, unknown>, name: string) =>
 );
 vi.mock("./collegeBasketballHistoryWrites", async (importOriginal) => {
   const real = await importOriginal<Record<string, unknown>>();
-  return { ...real, recordSeasons: hooked(real, "recordSeasons"), applyPeople: hooked(real, "applyPeople") };
+  return { ...real, recordSeasons: hooked(real, "recordSeasons"), applyPeople: hooked(real, "applyPeople"), closeRun: hooked(real, "closeRun") };
+});
+/** Whose ids were read, one entry a read. */
+const idReads = vi.hoisted(() => [] as string[]);
+vi.mock("./lib/playerSourceIds", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./lib/playerSourceIds")>();
+  return {
+    ...real,
+    sourceIdsOfPlayer: (...args: Parameters<typeof real.sourceIdsOfPlayer>) => {
+      idReads.push(args[1]);
+      return real.sourceIdsOfPlayer(...args);
+    },
+  };
 });
 vi.mock("./collegeBasketballStagedBlob", async (importOriginal) => {
   const real = await importOriginal<Record<string, unknown>>();
@@ -416,7 +429,7 @@ describe("players NB holds", () => {
     const { t, sportId, marsh, foxes } = await seedWorld();
     // One more than `prosPage` reads at a time, so the pro below is alone on the second page.
     await t.run(async (ctx) => {
-      for (let i = 0; i < 201; i++) {
+      for (let i = 0; i < PROS_PAGE + 1; i++) {
         await ctx.db.insert("players", { name: `Filler ${i}`, nameNormalized: `filler ${i}`, sportId, lastUpdated: 1 });
       }
     });
@@ -429,6 +442,44 @@ describe("players NB holds", () => {
     await run(t, { toSeason: 2004 });
     expect((await t.run((ctx) => ctx.db.get(pro)))?.teamYears).toEqual([at(marsh, 2003, 2004), at(foxes, 2005, 2009)]);
     expect((await snapshot(t)).players).toHaveLength(before);
+  });
+
+  test("the search for pros reads nothing of a college player but his own row, and finds a pro by his stint or by his id alone", async () => {
+    const { t, sportId, otherSport, marsh, foxes, wrens } = await seedWorld();
+    for (let i = 0; i < 30; i++) {
+      const name = `College Person ${String.fromCharCode(65 + (i % 26))}${i}`;
+      await seedPlayer(t, sportId, name, { slots: [["espnMcbbAthleteId", String(9310000 + i)]], teamYears: [at(marsh, 2003, 2005)] });
+    }
+    // A coach of a pro team never played for it.
+    await seedPlayer(t, sportId, "Only Coached", { teamYears: [{ ...at(foxes, 2005, 2009), role: "manager" }] });
+    const inOtherSport = async (name: string, id: string) => {
+      const playerId = await seedPlayer(t, otherSport, name, { slots: [["espnNbaAthleteId", id]] });
+      await t.run((ctx) => ctx.db.insert("playerSports", { playerId, sportId, nameNormalized: normalizePlayerName(name) }));
+      return playerId;
+    };
+    const pros = {
+      stint: await seedPlayer(t, sportId, "Stint Only", { teamYears: [at(foxes, 2005, 2009)] }),
+      both: await seedPlayer(t, sportId, "Both Leagues", { slots: [["espnWnbaAthleteId", "9300002"]], teamYears: [at(marsh, 2003, 2005), at(wrens, 2006, 2007)] }),
+      id: await seedPlayer(t, sportId, "Id Only", { slots: [["espnNbaAthleteId", "9300001"]], teamYears: [at(marsh, 2003, 2005)] }),
+      member: await inOtherSport("Other Sport", "9300003"),
+    };
+    // Holds a pro id, and is not in basketball.
+    await seedPlayer(t, otherSport, "Not Here", { slots: [["espnNbaAthleteId", "9300004"]] });
+    idReads.length = 0;
+    const found = [];
+    for (const leg of PROS_LEGS) {
+      const page = await t.query(internal.collegeBasketballHistoryWrites.prosPage, { leg, cursor: null });
+      expect(page.isDone).toBe(true);
+      found.push(...page.pros);
+    }
+    const hers = [{ school: MARSH, fromYear: 2003, toYear: 2005 }];
+    expect(found).toMatchObject([
+      { playerId: pros.stint, league: "nba", firstYear: 2005, athleteIds: [] },
+      { playerId: pros.both, league: "wnba", firstYear: 2006, athleteIds: ["9300002"], collegeStints: hers },
+      { playerId: pros.id, league: "nba", athleteIds: ["9300001"], collegeStints: hers },
+      { playerId: pros.member, league: "nba", athleteIds: ["9300003"] },
+    ]);
+    expect(idReads.sort()).toEqual(Object.values(pros).sort());
   });
 
   test("a pro whose every season is a stray gets nothing, not even an id, and nobody is created for him", async () => {
@@ -907,8 +958,10 @@ describe("a run that stops", () => {
     };
     const dead = await run(t);
     expect((await snapshot(t)).players).toHaveLength(written);
-    expect((await record(t)).history?.done).toBe(false);
-    // Nobody can start while the dead run's lease stands.
+    const stopped = await record(t);
+    expect(stopped.history?.done).toBe(false);
+    expect(stopped.stopped).toMatchObject({ error: "It lost the lease, to another run or a reset." });
+    // Nobody can start while the other run's lease stands.
     expect((await run(t)).started).toBe(false);
     hooks.after = {};
     await t.run((ctx) => leaseTo(ctx as unknown as MutationCtx, false));
@@ -926,6 +979,64 @@ describe("a run that stops", () => {
     // Counted once each, across the two runs.
     expect((await record(t)).counts).toMatchObject({ playersCreated: 30, peopleDone: 30, fetched: 4 });
     expect(await storedFiles(t)).toEqual([]);
+  });
+
+  test("a step the platform kills is reported with how to resume, and the same start takes over at once", async () => {
+    const { t } = await seedWorld();
+    install(people());
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    hooks.after.applyPeople = async () => {
+      throw new Error("out of memory");
+    };
+    // Nothing of the step gets to say that it failed.
+    hooks.after.closeRun = hooks.after.applyPeople;
+    const dead = await run(t, { dryRun: false });
+    error.mockRestore();
+    let r = await record(t);
+    expect(r.lastRun?.outcome).toBeUndefined();
+    expect(r.leaseHeldUntil).toBeGreaterThan(Date.now());
+    expect(r.stopped).toEqual({
+      // convex-test does not keep the reason; Convex does.
+      error: expect.stringMatching(/^The last step was stopped: /),
+      resume: expect.stringContaining("collegeBasketballHistory:start league=mcbb fromSeason=2004 toSeason=2005 dryRun=false."),
+    });
+    expect((await record(t, "wcbb")).stopped).toBeUndefined();
+
+    hooks.after = {};
+    const calls = install(people());
+    const again = await run(t);
+    expect(again).toMatchObject({ started: true, resumed: true });
+    expect(again.runId).not.toBe(dead.runId);
+    expect(seasonFiles(calls)).toEqual([]);
+    expect((await snapshot(t)).players).toHaveLength(30);
+    r = await record(t);
+    expect(r.lastRun?.outcome).toBe("ok");
+    expect([r.stopped, r.leaseHeldUntil]).toEqual([undefined, undefined]);
+    expect(await storedFiles(t)).toEqual([]);
+  });
+
+  test("a run that is going is not reported as stopped, and still refuses every other start", async () => {
+    const { t } = await seedWorld();
+    install(people());
+    const answer = globalThis.fetch;
+    const seen: unknown[] = [];
+    let asked = false;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      // In the middle of the first step.
+      if (!asked && String(url).includes("game_rosters_")) {
+        asked = true;
+        const again = { confirm: "BULK_LOAD", league: "mcbb" as const, fromSeason: 2004, toSeason: 2005 };
+        seen.push(
+          (await t.action(internal.collegeBasketballHistory.start, again)).started,
+          (await t.mutation(internal.collegeBasketballSyncWrites.takeLease, { runId: "night", now: Date.now() })).ok,
+          (await record(t)).stopped,
+        );
+      }
+      return answer(url, init);
+    });
+    await run(t);
+    expect(seen).toEqual([false, false, undefined]);
+    expect((await record(t)).counts).toMatchObject({ playersCreated: 30 });
   });
 
   test("the arm taken away between two chunks fails the run there; armed again, the same start finishes it", async () => {

@@ -1,19 +1,21 @@
 "use node";
 /**
  * NEO-835 (U7) - the chain of the one-time college basketball history. Node, so
- * the 54 MB season files and the 10 MB working blob are handled in Node's memory.
+ * the 54 MB season files and the 23 MB staged file are handled in Node's memory:
+ * 512 MB, and a warm process carries one step's leavings into the next. So no step
+ * has the whole load in memory at once: see `historyFile.ts`.
  *
  * Each `step` does one thing, then schedules itself:
  *
  *   collect  one season's `game_rosters` (streamed, collapsed to one pair per
  *            athlete and team) and `player_core`, both genders', added to the
- *            run's blob. The other gender's only tells who is in both files
+ *            run's file. The other gender's only tells who is in both files
  *   resolve  everybody at once: who each person is, against every NB pro. The
- *            blob becomes the plan: who to write, and the lists
+ *            file becomes the plan: who to write, and the lists
  *   write    the plan, 25 people per mutation, for a few minutes a step
  *
  * A step takes nothing from the one before it. What to do next is read from the
- * blob (the seasons in it, or the plan) and from how many people the record says
+ * file (the seasons in it, or the plan) and from how many people the record says
  * are written, so a run that stopped anywhere goes on from there.
  */
 import { v } from "convex/values";
@@ -22,46 +24,37 @@ import type { Id } from "./_generated/dataModel";
 import { internalAction, type ActionCtx } from "./_generated/server";
 import { getCollegeGameRosterPairs, getCollegePlayerCore } from "./adapters/sportsdataverse";
 import { assertBulkLoadArmed } from "./bulkLoad";
-import { HISTORY_PEOPLE_PER_CALL } from "./collegeBasketballHistoryWrites";
-import { COLLEGE_IDS_PER_QUERY, collegeLeagueValidator } from "./collegeBasketballSyncWrites";
+import {
+  collegeHistoryRunValidator,
+  HISTORY_PEOPLE_PER_CALL,
+  PROS_LEGS,
+  type CollegeHistoryRun,
+} from "./collegeBasketballHistoryWrites";
+import { COLLEGE_IDS_PER_QUERY } from "./collegeBasketballSyncWrites";
 import { COLLEGE_LEAGUE_PASSES } from "./lib/basketballSync/college";
 import {
   addOtherFile,
   addSeason,
-  emptyHistoryRows,
-  idsBesidePros,
-  parseHistoryBlob,
   planHistory,
-  type HistoryBlob,
-  type HistoryPlan,
+  splitByName,
+  type HistoryPerson,
   type HistoryPro,
   type HistoryReport,
-  type HistoryRows,
 } from "./lib/basketballSync/collegeHistory";
 import { otherCollegeLeague, type CollegeBasketballLeague } from "./lib/basketballSync/collegeRosterSource";
+import {
+  noSeasons,
+  openHistoryFile,
+  peopleLine,
+  planFile,
+  withSeason,
+  type StagedPlan,
+  type StagedRows,
+} from "./lib/basketballSync/historyFile";
 import type { NbPlayerName } from "./lib/basketballSync/samePerson";
+import type { CollegeRosterHistory } from "./lib/basketballSync/state";
 import { HISTORY_STEP_BUDGET_MS } from "./mlbHistory";
 import { chunk, messageOf } from "./mlbSync";
-
-const runValidator = v.object({
-  runId: v.string(),
-  league: collegeLeagueValidator,
-  startedAt: v.number(),
-  dryRun: v.boolean(),
-  fromSeason: v.number(),
-  toSeason: v.number(),
-  otherSeasons: v.object({ from: v.number(), to: v.number() }),
-});
-export type CollegeHistoryRun = {
-  runId: string;
-  league: CollegeBasketballLeague;
-  startedAt: number;
-  dryRun: boolean;
-  fromSeason: number;
-  toSeason: number;
-  /** The labels the other gender's files cover. */
-  otherSeasons: { from: number; to: number };
-};
 
 /** The lease went to another run: this one stops and says nothing on the record. */
 class LeaseLost extends Error {}
@@ -69,20 +62,20 @@ class LeaseLost extends Error {}
 /** The seams a test replaces. */
 export const collegeHistoryIo = { stepBudgetMs: HISTORY_STEP_BUDGET_MS };
 
-async function readBlob(ctx: ActionCtx, storageId: Id<"_storage">): Promise<HistoryBlob> {
+async function readStaged(ctx: ActionCtx, storageId: Id<"_storage">): Promise<StagedRows | StagedPlan> {
   const file = await ctx.storage.get(storageId);
-  const blob = file && parseHistoryBlob(await file.text());
-  if (!blob) throw new Error("The run's stored file is gone or not readable.");
-  return blob;
+  const staged = file && openHistoryFile(new Uint8Array(await file.arrayBuffer()));
+  if (!staged) throw new Error("The run's stored file is gone or not readable.");
+  return staged;
 }
 
 /**
- * Store the blob in place of the one before it. Rows and place move together: the
- * blob is the place. A file that could not be recorded is deleted, since nothing
- * else names it; the blob before it stays on the record for the resume.
+ * Store the file in place of the one before it. Rows and place move together: the
+ * file is the place. One that could not be recorded is deleted, since nothing
+ * else names it; the one before it stays on the record for the resume.
  */
-async function stage(ctx: ActionCtx, run: CollegeHistoryRun, blob: HistoryBlob): Promise<void> {
-  const storageId = await ctx.storage.store(new Blob([JSON.stringify(blob)], { type: "application/json" }));
+async function stage(ctx: ActionCtx, run: CollegeHistoryRun, file: Blob): Promise<void> {
+  const storageId = await ctx.storage.store(file);
   let recorded: boolean;
   try {
     ({ recorded } = await ctx.runMutation(internal.collegeBasketballStagedBlob.recordStagedBlob, {
@@ -97,8 +90,12 @@ async function stage(ctx: ActionCtx, run: CollegeHistoryRun, blob: HistoryBlob):
   if (!recorded) throw new LeaseLost();
 }
 
-/** The record follows the blob, so a step that died between the two is put right by the next one. */
-async function recordSeasons(ctx: ActionCtx, run: CollegeHistoryRun, { seasons }: HistoryBlob): Promise<void> {
+/** The record follows the file, so a step that died between the two is put right by the next one. */
+async function recordSeasons(
+  ctx: ActionCtx,
+  run: CollegeHistoryRun,
+  seasons: CollegeRosterHistory["seasons"],
+): Promise<void> {
   await ctx.runMutation(internal.collegeBasketballHistoryWrites.recordSeasons, {
     runId: run.runId,
     league: run.league,
@@ -106,7 +103,7 @@ async function recordSeasons(ctx: ActionCtx, run: CollegeHistoryRun, { seasons }
   });
 }
 
-async function collect(ctx: ActionCtx, run: CollegeHistoryRun, blob: HistoryRows, label: number): Promise<void> {
+async function collect(ctx: ActionCtx, run: CollegeHistoryRun, staged: StagedRows, label: number): Promise<void> {
   const schools = ctx.runQuery(internal.collegeBasketballSyncWrites.linkedSchools, { season: label });
   const seasonOf = async (league: CollegeBasketballLeague) => {
     const [pairs, core, linked] = await Promise.all([
@@ -130,16 +127,16 @@ async function collect(ctx: ActionCtx, run: CollegeHistoryRun, blob: HistoryRows
     seasonOf(run.league),
     label >= from && label <= to ? seasonOf(otherCollegeLeague(run.league)) : undefined,
   ]);
-  const added = addSeason(blob, mine);
+  const added = addSeason(staged.head, mine);
   const next = theirs ? addOtherFile(added, theirs) : added;
-  await stage(ctx, run, next);
-  await recordSeasons(ctx, run, next);
+  await stage(ctx, run, withSeason(staged, next));
+  await recordSeasons(ctx, run, next.seasons);
 }
 
-async function resolve(ctx: ActionCtx, run: CollegeHistoryRun, blob: HistoryRows): Promise<void> {
-  await recordSeasons(ctx, run, blob);
+async function resolve(ctx: ActionCtx, run: CollegeHistoryRun, staged: StagedRows): Promise<void> {
+  await recordSeasons(ctx, run, staged.head.seasons);
   const pros = new Map<string, HistoryPro>();
-  for (const leg of ["home", "member"] as const) {
+  for (const leg of PROS_LEGS) {
     let cursor: string | null = null;
     for (let isDone = false; !isDone; ) {
       const page: { pros: HistoryPro[]; isDone: boolean; continueCursor: string } =
@@ -149,11 +146,10 @@ async function resolve(ctx: ActionCtx, run: CollegeHistoryRun, blob: HistoryRows
       cursor = page.continueCursor;
     }
   }
-  const nbPros = [...pros.values()];
-  const beside = idsBesidePros(run.league, blob, nbPros);
+  const parts = splitByName(run.league, staged, [...pros.values()]);
   const holders = new Map<string, NbPlayerName[]>();
   for (const league of ["mcbb", "wcbb"] as const) {
-    for (const athleteIds of chunk(beside[league], COLLEGE_IDS_PER_QUERY)) {
+    for (const athleteIds of chunk(parts.besidePros[league], COLLEGE_IDS_PER_QUERY)) {
       const found = await ctx.runQuery(internal.collegeBasketballHistoryWrites.collegeIdHolders, { league, athleteIds });
       for (const { athleteId, ...holder } of found) {
         const key = `${COLLEGE_LEAGUE_PASSES[league].gender}:${athleteId}`;
@@ -161,30 +157,37 @@ async function resolve(ctx: ActionCtx, run: CollegeHistoryRun, blob: HistoryRows
       }
     }
   }
-  await stage(ctx, run, planHistory(run.league, blob, nbPros, holders));
+  const people: Blob[] = [];
+  const report = planHistory(run.league, staged, parts, holders, (some) => void people.push(peopleLine(some)));
+  await stage(ctx, run, planFile(report, people));
 }
 
 /** Write from `at` until the plan or the step's time runs out; true when the plan is done. */
-async function write(ctx: ActionCtx, run: CollegeHistoryRun, plan: HistoryPlan, at: number): Promise<boolean> {
+async function write(
+  ctx: ActionCtx,
+  run: CollegeHistoryRun,
+  people: ReadonlyArray<HistoryPerson>,
+  at: number,
+): Promise<boolean> {
   const t0 = Date.now();
-  while (at < plan.people.length) {
+  while (at < people.length) {
     const done: number | null = await ctx.runMutation(internal.collegeBasketballHistoryWrites.applyPeople, {
       runId: run.runId,
       league: run.league,
       offset: at,
-      total: plan.people.length,
-      people: plan.people.slice(at, at + HISTORY_PEOPLE_PER_CALL),
+      total: people.length,
+      people: people.slice(at, at + HISTORY_PEOPLE_PER_CALL),
     });
     if (done === null) throw new LeaseLost();
     at = done;
-    if (at < plan.people.length && Date.now() - t0 >= collegeHistoryIo.stepBudgetMs) return false;
+    if (at < people.length && Date.now() - t0 >= collegeHistoryIo.stepBudgetMs) return false;
   }
   return true;
 }
 
 /**
- * End the run. Finished: the blob goes, then the record gets its lists and the
- * lease is released. Failed: the blob stays, so the same `start` goes on from
+ * End the run. Finished: the file goes, then the record gets its lists and the
+ * lease is released. Failed: the file stays, so the same `start` goes on from
  * it; whichever college run is next clears it otherwise.
  */
 async function finish(
@@ -217,9 +220,9 @@ async function finish(
   if ("error" in end && !run.dryRun) throw new Error(end.error);
 }
 
-/** One link of the chain. Not for callers: `collegeBasketballHistory:start` schedules it. */
+/** One link of the chain. Not for callers: only `scheduleStep` schedules it. */
 export const step = internalAction({
-  args: { run: runValidator },
+  args: { run: collegeHistoryRunValidator },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
     const run: CollegeHistoryRun = args.run;
@@ -236,18 +239,20 @@ export const step = internalAction({
         runId: run.runId,
         league: run.league,
       });
-      const blob = at.storageId ? await readBlob(ctx, at.storageId) : emptyHistoryRows();
-      if (blob.phase === "plan") {
-        if (await write(ctx, run, blob, at.peopleDone)) {
-          await finish(ctx, run, { report: blob.report });
+      const staged = at.storageId ? await readStaged(ctx, at.storageId) : noSeasons();
+      if (staged.phase === "plan") {
+        if (await write(ctx, run, staged.people(), at.peopleDone)) {
+          await finish(ctx, run, { report: staged.report });
           return null;
         }
       } else {
-        const next = (blob.seasons[blob.seasons.length - 1]?.season ?? run.fromSeason - 1) + 1;
-        if (next <= run.toSeason) await collect(ctx, run, blob, next);
-        else await resolve(ctx, run, blob);
+        const { seasons } = staged.head;
+        const next = (seasons[seasons.length - 1]?.season ?? run.fromSeason - 1) + 1;
+        if (next <= run.toSeason) await collect(ctx, run, staged, next);
+        else await resolve(ctx, run, staged);
       }
-      await ctx.scheduler.runAfter(0, internal.collegeBasketballHistoryRun.step, { run });
+      const handedOver = await ctx.runMutation(internal.collegeBasketballHistoryWrites.scheduleStep, { run });
+      if (!handedOver) throw new LeaseLost();
       return null;
     } catch (e) {
       if (e instanceof LeaseLost) {
