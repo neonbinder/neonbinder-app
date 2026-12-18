@@ -14,6 +14,19 @@ import { insertTestCard } from "../lib/testing/card-row";
 import { nameKeyOf } from "./lib/tidyOpenPass";
 import { WORKLIST_LEAVES_MAX } from "./tidyWorklist";
 
+// Counts how many times a source's hold is computed (`setUp.sourceClaimHold`), passing the call through.
+const holdReads = vi.hoisted(() => ({ calls: [] as string[] }));
+vi.mock("./setUp", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./setUp")>();
+  return {
+    ...original,
+    sourceClaimHold: (...args: Parameters<typeof original.sourceClaimHold>) => {
+      holdReads.calls.push(args[1] as string);
+      return original.sourceClaimHold(...args);
+    },
+  };
+});
+
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
 }).glob("./**/*.*s");
@@ -30,6 +43,7 @@ const newT = () => {
   return t;
 };
 beforeEach(() => {
+  holdReads.calls = [];
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.useFakeTimers({ toFake: ["setTimeout"] });
 });
@@ -412,7 +426,7 @@ describe("setWorklist: the build", () => {
         startedAt: 1,
         lastActivityAt: 1,
       });
-      await ctx.db.insert("setUpJobs", {
+      const parallelJobId = await ctx.db.insert("setUpJobs", {
         runId,
         setId: w.set,
         leafId: parallelInsert,
@@ -431,7 +445,51 @@ describe("setWorklist: the build", () => {
         attempts: 1,
         updatedAt: 1,
       });
-      return { parallelInsert };
+      return { parallelInsert, parallelJobId };
+    });
+  }
+
+  /** `count` more queued parallel jobs under the Parallel type, each built from the same Base leaf. */
+  async function withManyParallels(t: T, w: Awaited<ReturnType<typeof world>>, count: number) {
+    return t.run(async (ctx) => {
+      const runId = await ctx.db.insert("setUpRuns", {
+        setId: w.set,
+        startedByUserId: "user_worklist_admin",
+        startedAt: 1,
+        lastActivityAt: 1,
+      });
+      const ids: Id<"selectorOptions">[] = [];
+      for (let i = 0; i < count; i += 1) {
+        const id = await ctx.db.insert("selectorOptions", {
+          level: "insert",
+          value: `Wave ${i}`,
+          parentId: w.parallel,
+          platformData: {},
+          children: [],
+          lastUpdated: 1,
+        });
+        ids.push(id);
+        await ctx.db.insert("setUpJobs", {
+          runId,
+          setId: w.set,
+          leafId: id,
+          kind: "parallel",
+          status: "queued",
+          attempts: 0,
+          updatedAt: 1,
+        });
+      }
+      await ctx.db.patch(w.parallel, { children: ids });
+      await ctx.db.insert("setUpJobs", {
+        runId,
+        setId: w.set,
+        leafId: w.base,
+        kind: "checklist",
+        status: "built",
+        attempts: 1,
+        updatedAt: 1,
+      });
+      return ids;
     });
   }
 
@@ -514,6 +572,71 @@ describe("setWorklist: the build", () => {
     const out = await worklist(t, w.set, { leafIds: [parallelInsert] });
     expect(out.leaves.map((l) => l.leafId)).toEqual([parallelInsert]);
     expect(out.leaves[0].build?.holdBy).toEqual({ leafId: w.base, reason: "tidyUpFirst" });
+  });
+
+  test("many queued parallels on one clean source: no hold on any, and the source's hold is computed once", async () => {
+    const t = newT();
+    const w = await world(t);
+    const ids = await withManyParallels(t, w, 25);
+    await t.run(async (ctx) => {
+      const tidy = await addPlayer(ctx, w, "Tidy Player", [{ teamId: w.padres, fromYear: 2020 }]);
+      await printCard(ctx, w, {
+        number: "1",
+        extra: {
+          playerIds: [tidy],
+          playerLinks: [{ playerId: tidy, nameOnCard: "Tidy Player" }],
+          teamOnCardIds: [w.padres],
+        },
+      });
+    });
+    const out = await worklist(t, w.set);
+
+    const parallels = out.leaves.filter((l) => ids.includes(l.leafId));
+    expect(parallels).toHaveLength(25);
+    for (const leaf of parallels) expect(leaf.build).toEqual({ status: "queued" });
+    expect(out.questions.every((q) => !q.holdsParallels)).toBe(true);
+    expect(holdReads.calls).toEqual([w.base]);
+  });
+
+  test("many queued parallels on one pink source: every one is held by it, the hold still computed once", async () => {
+    const t = newT();
+    const w = await world(t);
+    const ids = await withManyParallels(t, w, 25);
+    await t.run(async (ctx) => {
+      await printCard(ctx, w, { number: "1", pendingPlayerNames: ["Base Name"] });
+    });
+    const out = await worklist(t, w.set);
+
+    const parallels = out.leaves.filter((l) => ids.includes(l.leafId));
+    expect(parallels).toHaveLength(25);
+    for (const leaf of parallels) {
+      expect(leaf.build).toEqual({ status: "queued", holdBy: { leafId: w.base, reason: "tidyUpFirst" } });
+    }
+    expect(holdReads.calls).toEqual([w.base]);
+  });
+
+  test("setUp.claim refuses a parallel for a pink source card and the worklist says the same reason", async () => {
+    const t = newT();
+    const w = await world(t);
+    const { parallelInsert, parallelJobId } = await withParallel(t, w);
+    await t.run(async (ctx) => {
+      // One pink card and one still waiting on its team lookup: pink wins (NEO-661).
+      await printCard(ctx, w, { number: "1", pendingPlayerNames: ["Base Name"] });
+      const waiter = await addPlayer(ctx, w, "Waiting Lookup", [{ teamId: w.padres, fromYear: 2020 }]);
+      await printCard(ctx, w, {
+        number: "2",
+        extra: { playerIds: [waiter], platformData: { bsc: { ref: "bsc-2", src: "b0" } }, cardName: "Waiting Lookup" },
+      });
+    });
+
+    const claimed = await t.withIdentity(ADMIN).mutation(api.setUp.claim, { jobId: parallelJobId });
+    expect(claimed).toEqual({ claimed: false, reason: "tidyUpFirst" });
+    const refusedFor = claimed.claimed ? null : claimed.reason;
+    const out = await worklist(t, w.set);
+    expect(out.leaves.find((l) => l.leafId === parallelInsert)?.build?.holdBy).toEqual({
+      leafId: w.base,
+      reason: refusedFor,
+    });
   });
 });
 
@@ -703,7 +826,7 @@ describe("setWorklist: cursor, budget and caps", () => {
     }
   });
 
-  test("more leafIds than the leaf cap is refused before anything is read", async () => {
+  test("more leafIds than the leaf cap is refused", async () => {
     const t = newT();
     const w = await world(t);
     const leafIds = Array.from({ length: WORKLIST_LEAVES_MAX + 1 }, () => w.base);

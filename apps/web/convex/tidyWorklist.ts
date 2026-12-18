@@ -51,7 +51,7 @@ import { nameLookupAnswer } from "./tidyLookups";
 import type { Enrichment } from "./tidyNames";
 import { tidyLeafFactsImpl } from "./selectorOptions";
 import { CARD_LOAD_PAGE, CARD_LOAD_PAGE_BYTES, resolveBuildSource } from "./parallelChecklistBuild";
-import { displayStatus, parallelClaimHold, type ParallelClaimHold } from "./setUp";
+import { displayStatus, sourceClaimHold, type ParallelClaimHold } from "./setUp";
 import {
   deriveCardAttention,
   isAwaitingTeamLookup,
@@ -382,19 +382,19 @@ const buildValidator = v.object({
       failure: v.optional(v.string()),
     }),
   ),
-  /** A queued parallel job whose source resolves: the leaf its cards are copied from, and `setUp.claim`'s hold on it. */
-  source: v.optional(v.object({ leafId: v.id("selectorOptions"), hold: claimHoldValidator })),
+  /** A queued parallel job whose source resolves: the leaf its cards are copied from. */
+  source: v.optional(v.object({ leafId: v.id("selectorOptions") })),
 });
 type BuildRead = {
   leafId: Id<"selectorOptions">;
   job: { kind: "checklist" | "parallel"; status: string; failure?: string } | null;
-  source?: { leafId: Id<"selectorOptions">; hold: ParallelClaimHold | null };
+  source?: { leafId: Id<"selectorOptions"> };
 };
 
 /**
  * Each leaf's set-up job, and for every queued parallel job the source it
- * waits on (`resolveBuildSource`) with the hold `setUp.claim` would answer
- * (`parallelClaimHold`, the same function). Internal.
+ * waits on (`resolveBuildSource`). The source's hold is read once per distinct
+ * source (`worklistSourceHold`), not once per parallel. Internal.
  */
 export const worklistBuild = internalQuery({
   args: { leafIds: v.array(v.id("selectorOptions")) },
@@ -424,16 +424,25 @@ export const worklistBuild = internalQuery({
         const leaf = await ctx.db.get(leafId);
         const resolved = leaf ? await resolveBuildSource(ctx, leaf) : null;
         if (leaf && resolved && resolved.status === "ok") {
-          read.source = {
-            leafId: resolved.source._id,
-            hold: await parallelClaimHold(ctx, job, leaf, now),
-          };
+          read.source = { leafId: resolved.source._id };
         }
       }
       out.push(read);
     }
     return out;
   },
+});
+
+/**
+ * The hold a source leaf puts on the parallels built from it, `setUp.claim`'s
+ * answer (`sourceClaimHold`, the same function). One source per call: its card
+ * scan is the expensive read, and every parallel of that source shares it. Internal.
+ */
+export const worklistSourceHold = internalQuery({
+  args: { sourceLeafId: v.id("selectorOptions") },
+  returns: claimHoldValidator,
+  handler: async (ctx, args): Promise<ParallelClaimHold | null> =>
+    await sourceClaimHold(ctx, args.sourceLeafId, Date.now()),
 });
 
 /** Display names for teams and players. Internal. */
@@ -1102,13 +1111,18 @@ export async function setWorklistPass(
     )
   ).flat();
   const scanOf = new Map(accepted.map((s) => [s.leafId as string, s] as const));
-  // A source whose cards hold the parallels back (`setUp.claim`'s answer): pink, or a lookup waiting.
+  // `setUp.claim`'s hold on each DISTINCT source, read once (its card scan is the costly part).
+  const sourceIds = [...new Set(builds.flatMap((b) => (b.source ? [b.source.leafId as string] : [])))];
+  const holdOfSource = new Map(
+    (
+      await inChunks(sourceIds, 4, (id) =>
+        ctx.runQuery(internal.tidyWorklist.worklistSourceHold, { sourceLeafId: id as Id<"selectorOptions"> }),
+      )
+    ).map((hold, i) => [sourceIds[i], hold] as const),
+  );
+  // A source whose cards hold the parallels back: pink, or a lookup waiting.
   const holdLeaves = new Set<string>(
-    builds.flatMap((b) =>
-      b.source && (b.source.hold === "tidyUpFirst" || b.source.hold === "lookingUpTeams")
-        ? [b.source.leafId as string]
-        : [],
-    ),
+    sourceIds.filter((id) => holdOfSource.get(id) === "tidyUpFirst" || holdOfSource.get(id) === "lookingUpTeams"),
   );
 
   const needTeams = new Set<string>();
@@ -1227,7 +1241,7 @@ export async function setWorklistPass(
     if (b?.job) {
       build = { status: b.job.status, ...(b.job.failure !== undefined ? { failure: b.job.failure } : {}) };
       if (b.source) {
-        const reason = b.source.hold ?? undefined;
+        const reason = holdOfSource.get(b.source.leafId as string) ?? undefined;
         if (reason) build.holdBy = { leafId: b.source.leafId, reason };
       }
     }

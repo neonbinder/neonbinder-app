@@ -14,7 +14,8 @@ import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
-import { addPlayer, printCard, seedTidyWorld } from "../lib/testing/tidy-world";
+import { addPlayer, addTeam, printCard, seedTidyWorld } from "../lib/testing/tidy-world";
+import { normalizeEntityName } from "../lib/entities/normalize-name";
 import { careerGapPairs, careerGapsByCardFrom } from "./lib/careerGapPairs";
 import { walkOrder } from "./lib/tidyWalkOrder";
 import { titleDropsOf } from "./features/cardAttention";
@@ -124,7 +125,15 @@ async function seed(t: T) {
       insert: await printCard(ctx, w, { leaf: w.insert, number: "I1", pendingPlayerNames: ["Tony Gwynn"] }),
     };
     return {
-      w: { base: w.base, insert: w.insert, parallel: w.parallel, set: w.set, sport: w.sport, year: w.year },
+      w: {
+        base: w.base,
+        insert: w.insert,
+        parallel: w.parallel,
+        set: w.set,
+        sport: w.sport,
+        year: w.year,
+        league: w.league,
+      },
       cards,
     };
   });
@@ -324,6 +333,18 @@ describe("runLeaf: the browser's open pass, on the server", () => {
     );
   });
 
+  test("a leaf whose reads throw (over the card cap) is refused: only runSet turns a throw into failed", async () => {
+    const t = newT();
+    const world = await seed(t);
+    faults.leaf = { id: world.w.base as string, from: 1 };
+    await expect(
+      t.withIdentity(ADMIN).action(api.tidyOpenPass.runLeaf, { leafId: world.w.base }),
+    ).rejects.toThrow(/leaf is too big/);
+    await expect(
+      t.action(internal.tidyOpenPass.runLeafAs, { userId: ADMIN.subject, leafId: world.w.base }),
+    ).rejects.toThrow(/leaf is too big/);
+  });
+
   test("a leaf that is gone is refused", async () => {
     const t = newT();
     const world = await seed(t);
@@ -399,18 +420,44 @@ describe("runSet: the set's card-bearing leaves, a budget and a cursor", () => {
     expect(await snapshot(t)).toEqual(once);
   });
 
-  test("a pass that throws part-way is that leaf's failed summary and runSet carries on to the next leaf", async () => {
+  test("a leaf that throws after its cards were read is that leaf's failed summary and runSet carries on to the next leaf", async () => {
     const t = newT();
     const world = await seed(t);
-    // The leaf's cards read for the start and the first rows; a later re-read fails.
+    // The leaf's cards read fine twice, then every read throws (whichever step makes it).
     faults.leaf = { id: world.w.base as string, from: 3 };
     const out = await t.withIdentity(ADMIN).action(api.tidyOpenPass.runSet, { setId: world.w.set });
     expect(out.complete).toBe(true);
     expect(out.leaves.map((l) => l.leafId)).toEqual([world.w.base, world.w.insert, world.w.parallel]);
     expect(out.leaves.map((l) => l.failed)).toEqual([true, false, false]);
+    // The leaf's own cards were read first: the fault fired on a read after two good ones.
+    expect(faults.leafCalls).toBeGreaterThanOrEqual(faults.leaf.from);
     // The leaf after the failed one was reached.
     const snap = await snapshot(t);
     expect(snap.cards.find((c) => c.number === "I1")!.players).toEqual(["Tony Gwynn=>Tony Gwynn"]);
+  });
+
+  test("a throw after settle linked a name keeps settle's count in the failed summary", async () => {
+    const t = newT();
+    const world = await seed(t);
+    await t.run(async (ctx) => {
+      const teamId = await addTeam(ctx, world.w, "Los Angeles", "Angels");
+      await ctx.db.insert("teamAliases", {
+        aliasNormalized: normalizeEntityName("LA Angels"),
+        sportId: world.w.sport,
+        teamId,
+      });
+      await printCard(ctx, world.w, { number: "9", pendingTeamNames: ["LA Angels"] });
+    });
+    // Read 1 is the start; the throw is the pass's first read of the cards, after settle.
+    faults.leaf = { id: world.w.base as string, from: 2 };
+    const out = await t.action(internal.tidyOpenPass.runSetAs, {
+      userId: ADMIN.subject,
+      setId: world.w.set,
+      budgetMs: 0,
+    });
+    expect(out.leaves).toEqual([
+      { leafId: world.w.base, pink: 0, settled: 1, facts: "ready", cardsLinked: 0, lookupsQueued: 0, failed: true },
+    ]);
   });
 
   test("a leaf whose reads throw (over the card cap, deleted mid-run) is its failed summary and the cursor advances", async () => {

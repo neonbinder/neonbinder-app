@@ -748,9 +748,9 @@ export type ParallelClaimHold = "waitingOnSource" | "tidyUpFirst" | "lookingUpTe
  * live) has not been built (`waitingOnSource`), or has a card pink (`tidyUpFirst`) or
  * still waiting on its team lookup (`lookingUpTeams`; NEO-661: pink wins over a lookup,
  * `parallelBuildHold`). Anything but an `ok` source is the build's to refuse with its own
- * sentence, so it is not held here. Only a queued job is held, and only the first
- * `HOLD_SCAN_CARDS` of the source's cards are read. `claim` and the worklist
- * (`tidyWorklist.worklistBuild`) both call this, so they cannot disagree.
+ * sentence, so it is not held here. Only a queued job is held. `claim` calls this; the
+ * worklist (`tidyWorklist`) resolves the same source itself and calls `sourceClaimHold`,
+ * the half that reads the source, so they cannot disagree.
  */
 export async function parallelClaimHold(
   ctx: { db: QueryCtx["db"] },
@@ -761,15 +761,30 @@ export async function parallelClaimHold(
   if (job.kind !== "parallel" || displayStatus(job, now) !== "queued") return null;
   const resolved = await resolveBuildSource(ctx, leaf);
   if (resolved.status !== "ok") return null;
+  return sourceClaimHold(ctx, resolved.source._id, now);
+}
+
+/**
+ * What a source leaf holds back from the parallels built from it: its own set-up job not
+ * built yet (`waitingOnSource`), else a pink card (`tidyUpFirst`) or one waiting on its
+ * team lookup (`lookingUpTeams`) among the first `HOLD_SCAN_CARDS` of its cards. One
+ * source's answer is the same for every parallel that copies from it.
+ */
+export async function sourceClaimHold(
+  ctx: { db: QueryCtx["db"] },
+  sourceLeafId: Id<"selectorOptions">,
+  // Kept for the call shape of the gate above; the answer does not depend on the clock.
+  _now: number,
+): Promise<ParallelClaimHold | null> {
   const sourceJob = await ctx.db
     .query("setUpJobs")
-    .withIndex("by_leaf", (q) => q.eq("leafId", resolved.source._id))
+    .withIndex("by_leaf", (q) => q.eq("leafId", sourceLeafId))
     .first();
   if (sourceJob && sourceJob.status !== "built") return "waitingOnSource";
   let hold: "fix" | "lookup" | null = null;
   const cards = await ctx.db
     .query("cardChecklist")
-    .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", resolved.source._id))
+    .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", sourceLeafId))
     .take(Math.min(HOLD_SCAN_CARDS, MAX_INSERT_CARDS_FOR_BUILD));
   for (const card of cards) {
     const held = parallelBuildHold(card);

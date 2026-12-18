@@ -168,6 +168,8 @@ export async function runLeafPass(
   ctx: ActionCtx,
   userId: string,
   leafId: Id<"selectorOptions">,
+  /** Filled as each step finishes, so a caller that catches a throw keeps what was reached. */
+  reached?: Partial<Pick<LeafPassSummary, "settled" | "facts">>,
 ): Promise<LeafPassSummary> {
   const start = await ctx.runQuery(internal.tidyOpenPass.passStart, { leafId });
 
@@ -177,6 +179,7 @@ export async function runLeafPass(
   if (start.settleWaiting > 0) {
     try {
       settled = (await settleTeamNamesImpl(ctx, userId, { leafId })).linked;
+      if (reached) reached.settled = settled;
     } catch {
       // Not a claim: the cards stay as they were.
     }
@@ -190,6 +193,7 @@ export async function runLeafPass(
   } catch {
     facts = "failed";
   }
+  if (reached) reached.facts = facts;
 
   // 3. The pass, over the pink cards as they stand now.
   const first = await ctx.runQuery(internal.tidyOpenPass.passRows, { leafId, pink: true });
@@ -225,16 +229,29 @@ export async function runLeafPass(
   };
 }
 
-/** `runLeafPass`, with a throw turned into that leaf's `failed: true` summary. */
+/**
+ * `runLeafPass`, with a throw turned into that leaf's `failed: true` summary. The
+ * counts the pass had reached before it threw (what settle linked, the facts call)
+ * stay in the summary; the rest are zero.
+ */
 async function runLeafPassOrFail(
   ctx: ActionCtx,
   userId: string,
   leafId: Id<"selectorOptions">,
 ): Promise<LeafPassSummary> {
+  const reached: Partial<Pick<LeafPassSummary, "settled" | "facts">> = {};
   try {
-    return await runLeafPass(ctx, userId, leafId);
+    return await runLeafPass(ctx, userId, leafId, reached);
   } catch {
-    return { leafId, pink: 0, settled: 0, facts: "failed", cardsLinked: 0, lookupsQueued: 0, failed: true };
+    return {
+      leafId,
+      pink: 0,
+      settled: reached.settled ?? 0,
+      facts: reached.facts ?? "failed",
+      cardsLinked: 0,
+      lookupsQueued: 0,
+      failed: true,
+    };
   }
 }
 
