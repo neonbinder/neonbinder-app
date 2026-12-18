@@ -1749,8 +1749,8 @@ export const NAMESAKE_TEAM_READS_PER_NAME = 768;
  *  - Parallel-build born page: see `bornCardQueryReserve`
  *    (parallelChecklistBuild.ts), which admits each card against its own worst
  *    case: 1,114 other reads + 136 lookups + the 768 not yet spent + 69 per
- *    printed name (at most 20): 2,087 for a one-name card, 3,398 for a
- *    20-name one.
+ *    printed name (every one, uncapped; the marketplace splitters give at
+ *    most 20): 2,087 for a one-name card, 3,398 for a 20-name one.
  *
  * Counted on the READ, not on the consultation: it is a transaction cost
  * bound, and a memo hit costs the transaction nothing.

@@ -366,8 +366,10 @@ async function roomToRead(ctx: { meta: QueryCtx["meta"] }): Promise<boolean> {
  * (a dated stint over the set year plus an undated one); and 1,114 at the
  * career's own read cap (a 24-team career per player, the answers written). The
  * rest of the shapes tried (eight printed teams over 20 ambiguous names) stay
- * under 140, and the tier nodes' set scan adds at most 2 x 64 more; a typical
- * card is ~35. With the 8-namesake window the reserve was 2,000, 886 above that
+ * under 140, and the tier nodes' set scan adds at most 2 x 64 more (that scan
+ * is for teamless cards only, which never spend the 768 team reads and the 136
+ * lookup calls below: a card that prints a team name never reaches the career
+ * fill); a typical card is ~35. With the 8-namesake window the reserve was 2,000, 886 above that
  * worst card, so a page had used at most 4,096 - 2,000 = 2,096 before a card
  * (NEO-873 makes it per card, below). A page that finds less than the reserve
  * left ends before the card (`processed` points at it, as for the card-year
@@ -399,8 +401,8 @@ async function roomToRead(ctx: { meta: QueryCtx["meta"] }): Promise<boolean> {
  *    allowance (`NameTeamAllowance`) and a name that does not fit what the
  *    page's 768 has left is deferred (`admitTeamRule`, players.ts). What earlier
  *    cards already spent is counted in `reads`, so it is not reserved twice.
- *  - `BORN_CARD_NAME_CALLS` = 69 for each printed name, at most
- *    `MAX_CARD_PLAYERS` (20) of them: `namesakesForAutoLink` reads up to 3 index
+ *  - `BORN_CARD_NAME_CALLS` = 69 for each printed name, every one
+ *    `insertOneBorn` reads (the count is not capped): `namesakesForAutoLink` reads up to 3 index
  *    ranges (the name, `playerSports`, `playerAliases`, each 33 rows) plus one
  *    `db.get` per membership row (33) and per alias row (33); stale rows add a
  *    get and no namesake, so both lists can be read in full. The names counted
@@ -408,13 +410,14 @@ async function roomToRead(ctx: { meta: QueryCtx["meta"] }): Promise<boolean> {
  *    (`bornPrintedNames`: trimmed, deduped, empties dropped).
  *
  * So a one-name card needs 1,114 + 136 + 768 + 69 = 2,087 left (about the old
- * 2,000), and a 20-name card 1,114 + 136 + 768 + 1,380 = 3,398. A card is
+ * 2,000), and a 20-name card 1,114 + 136 + 768 + 1,380 = 3,398 (a 25-name card
+ * 3,743). A card is
  * admitted only when the transaction's remaining index-range budget is at least
  * its own reserve. Its worst cost is at most that reserve, so with `used` calls
  * spent before it, used + cost <= used + remaining = 4,096: a later card never
  * passes the limit. The first card of a page is never deferred (`processed > 0`), so every
- * page advances, and that card alone is under the limit (3,398 of 4,096, setup
- * and closing writes included in the measured part). On real data a card is
+ * page advances, and that card alone is under the limit (3,398 of 4,096 for 20
+ * names, setup and closing writes included in the measured part). On real data a card is
  * ~35 calls and the most-shared name in production's reference data needs 35
  * team reads, so a page still carries tens of cards;
  * `parallelChecklistBuild.addNew.test.ts` pins the worst card against an
@@ -445,7 +448,7 @@ export function bornCardQueryReserve(
   born: { players: ReadonlyArray<string> },
   env: { cardYearTeamCache: { reads: number } },
 ): number {
-  const names = Math.min(bornPrintedNames(born.players).length, MAX_CARD_PLAYERS);
+  const names = bornPrintedNames(born.players).length;
   return (
     BORN_CARD_OTHER_READS +
     BORN_CARD_LOOKUP_CALLS +

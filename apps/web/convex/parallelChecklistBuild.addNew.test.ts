@@ -2488,11 +2488,13 @@ describe("NEO-873: a born page admits cards by what each can read", () => {
     })),
   });
 
-  test("a card's reserve is its own: one name 2,087, twenty names 3,398, the team allowance spent is not reserved again", () => {
+  test("a card's reserve is its own: one name 2,087, twenty names 3,398, twenty-five 3,743, the team allowance spent is not reserved again", () => {
     const one = { players: ["A B"] };
+    const twenty = { players: Array.from({ length: MAX_CARD_PLAYERS }, (_, i) => `Name ${i}`) };
     const many = { players: Array.from({ length: MAX_CARD_PLAYERS + 5 }, (_, i) => `Name ${i}`) };
     expect(bornCardQueryReserve(one, { cardYearTeamCache: { reads: 0 } })).toBe(2087);
-    expect(bornCardQueryReserve(many, { cardYearTeamCache: { reads: 0 } })).toBe(3398);
+    expect(bornCardQueryReserve(twenty, { cardYearTeamCache: { reads: 0 } })).toBe(3398);
+    expect(bornCardQueryReserve(many, { cardYearTeamCache: { reads: 0 } })).toBe(3743);
     expect(bornCardQueryReserve(one, { cardYearTeamCache: { reads: 768 } })).toBe(2087 - 768);
     expect(bornCardQueryReserve(one, { cardYearTeamCache: { reads: 5000 } })).toBe(2087 - 768);
     // Repeated and blank names are one read each, as the card is split.
