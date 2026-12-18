@@ -369,6 +369,16 @@ describe("parsePlayersField takes a trailing staff-code run off the name (NEO-87
     });
   });
 
+  test("CO that is not at the end of a name claims no chip, as before the run came off", () => {
+    expect(parsePlayersField("Brian Pozos CO PC")).toEqual({ players: ["Brian Pozos"], teams: [] });
+    expect(parsePlayersField("Coaches (Al Smith, Bo Jones) CO")).toEqual({
+      players: ["Al Smith", "Bo Jones"],
+      teams: [],
+      namePrefix: "Coaches",
+      chips: ["CO"],
+    });
+  });
+
   test("the run inside a parenthetical player list comes off before it is split", () => {
     expect(parsePlayersField("Coaches (Brett Kennedy PC, Jacoby Dale HC / TA)")).toEqual({
       players: ["Brett Kennedy PC", "Jacoby Dale"],

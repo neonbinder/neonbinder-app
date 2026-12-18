@@ -995,7 +995,10 @@ function personName(first: string, last: string): string {
 
 /** The subject of a player cell or part, for the "not a person" test. */
 function subjectOf(cell: string): string {
-  return splitNames(splitUnnumberedPrintRun(cleanNamePart(cell)).name).join(" / ");
+  // NEO-871: read as the names are, without a trailing run of staff codes, so a
+  // "Royals Team CO" cell is the same subject on both reads.
+  const named = splitUnnumberedPrintRun(cleanNamePart(cell)).name;
+  return splitNames(takeTrailingStaffCodes(named).name).join(" / ");
 }
 
 /** A card number: one token with at least one digit ("60", "BDC-12", "US1", "T-34"). */

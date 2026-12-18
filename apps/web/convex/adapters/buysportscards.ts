@@ -1394,13 +1394,13 @@ export function takeBscTeamAttributeTokens(teamName: string): {
 }
 
 /**
- * NEO-871: the chips a staff-code run claims. "CO" is both a staff code and a
- * card-type chip, so a run that held it still claims the chip (NEO-743 read it
- * off "Brian Pozos CO" before the run came off), merged into the chips taken
- * from the names in the catalogue's order.
+ * NEO-871: "CO" is both a staff code and a card-type chip. Taking the staff run
+ * off must not change what the chip claims, so CO is claimed exactly when
+ * `printed` (the same texts with the run still on) claims it, merged into the
+ * other chips in the catalogue's order.
  */
-function withStaffChips(chips: readonly string[], codes: readonly string[]): string[] {
-  if (!codes.includes("CO")) return [...chips];
+function withStaffChips(chips: readonly string[], printed: readonly string[]): string[] {
+  if (!takeChipsFrom(printed).chips.includes("CO")) return [...chips];
   return CHIP_CATALOGUE_ORDER.filter((chip) => chip === "CO" || chips.includes(chip));
 }
 
@@ -1491,8 +1491,7 @@ export function parsePlayersField(raw: string): {
   // NEO-871: a trailing run of staff codes ("Brett Kennedy PC", "Jacoby Dale HC /
   // TA") comes off before the name is split into people; it is dropped, never
   // stored. After the team-card branch, so a team name is left alone.
-  const staff = takeTrailingStaffCodes(trimmed);
-  const working = staff.name;
+  const working = takeTrailingStaffCodes(trimmed).name;
 
   // 2. Parenthetical player list — e.g. "<description> (<players>) <tag>".
   // Extract names from INSIDE the parens (safe to comma/slash-split there,
@@ -1505,8 +1504,7 @@ export function parsePlayersField(raw: string): {
   if (parenMatch) {
     const [, before, rawInside, after] = parenMatch;
     // NEO-871: the same run, on the text inside the parens, before it is split.
-    const insideStaff = takeTrailingStaffCodes(rawInside);
-    const inside = insideStaff.name;
+    const inside = takeTrailingStaffCodes(rawInside).name;
     // NEO-333: the shared player splitter (`,`, `/`, `|`, suffix re-attach,
     // case-insensitive dedupe, bounded).
     const players = splitMarketplacePlayerNames(inside);
@@ -1522,7 +1520,10 @@ export function parsePlayersField(raw: string): {
       players: taken.names.slice(0, -1).filter(Boolean),
       teams: [],
       ...(namePrefix ? { namePrefix } : {}),
-      ...withChips(withStaffChips(taken.chips, [...staff.codes, ...insideStaff.codes])),
+      ...withChips(withStaffChips(taken.chips, [
+        ...splitMarketplacePlayerNames(rawInside).names,
+        `${before} ${after}${trimmed.slice(working.length)}`,
+      ])),
       ...withRun,
       ...(players.unrepresentable ? { unrepresentable: true as const } : {}),
     };
@@ -1535,7 +1536,7 @@ export function parsePlayersField(raw: string): {
   return {
     players: taken.names.filter(Boolean),
     teams: [],
-    ...withChips(withStaffChips(taken.chips, staff.codes)),
+    ...withChips(withStaffChips(taken.chips, splitMarketplacePlayerNames(trimmed).names)),
     ...withRun,
     ...(players.unrepresentable ? { unrepresentable: true as const } : {}),
   };

@@ -622,3 +622,21 @@ describe("linkCardsToSide — a number that differs only in its prefix (NEO-616)
     expect(linkCardsToSide(nbCards, parallelCards).outcomes.get("n1")).toEqual({ kind: "none" });
   });
 });
+
+describe("linkCardsToSide — an insert saved with its staff codes (NEO-871)", () => {
+  test.each([
+    ["Brett Kennedy PC", ["Brett Kennedy PC"], "Brett Kennedy"],
+    ["Jacoby Dale HC / TA", ["Jacoby Dale HC", "TA"], "Jacoby Dale"],
+    ["Brett Kennedy PC", [], "Brett Kennedy"],
+  ])("%j links by the full key to the clean name its parallel fetches", (cardName, namesOnCard, clean) => {
+    const card = nb({ id: "a", cardNumber: "31", cardName, namesOnCard });
+    const row = fetched({ ref: "r", cardNumber: "31", cardName: clean, players: [clean] });
+    expect(linkCardsToSide([card], [row]).outcomes.get("a")).toMatchObject({ kind: "linked", via: "key" });
+  });
+
+  test("a different person on the same number still never links", () => {
+    const card = nb({ id: "a", cardNumber: "31", cardName: "Brett Kennedy PC", namesOnCard: ["Brett Kennedy PC"] });
+    const row = fetched({ ref: "r", cardNumber: "31", cardName: "Jacoby Dale", players: ["Jacoby Dale"] });
+    expect(linkCardsToSide([card], [row]).outcomes.get("a")).toEqual({ kind: "none" });
+  });
+});

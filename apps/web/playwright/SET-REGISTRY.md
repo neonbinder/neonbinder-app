@@ -2202,11 +2202,13 @@ makes them known, and this spec's walk would open on nothing new.
 name written with BSC's backslash for an accent (`Mark DeR\osa`), or with an
 accent the card lacks (`Harold Reynólds`), pairs its card in Match Cards at 100%
 with no name picker, and that a checklist-only row naming a catalogue player that
-way (`Sh\ohei Ohtani`) reads, and is kept, as `Shohei Ohtani`. Registered under rule 1: the fake already serves the set and the spec
+way (`Sh\ohei Ohtani`) reads, and is kept, as `Shohei Ohtani`. A second
+checklist-only row with staff codes (`Mookie Betts HC / TA`) is kept as
+`Mookie Betts` (NEO-871). Registered under rule 1: the fake already serves the set and the spec
 adds no BSC request.
 
 > **NEO-645: ported.** The spec keeps its Match Cards half and its
-> checklist-only half and leaves by Match Cards' Cancel → Discard 1 pairing:
+> checklist-only half and leaves by Match Cards' Cancel → Discard 2 pairings:
 > nothing is saved and the walk never opens, so it still never commits on the
 > shared Stars of MLB Network set. It meets the set either empty or holding the
 > sole writer's 10 cards (shard order decides), works the same either way, and
@@ -2216,9 +2218,9 @@ adds no BSC request.
 
 | | |
 | -- | -- |
-| file | built in memory from `2024-topps-stars-of-mlb-network-base`: all 10 rows (so BSC is asked for no card), #3 and #5 respelled, plus row `11` Shohei Ohtani (`No Team`), which BSC does not list |
-| Match Cards | `Matched (10)`, `BSC only (0)`, `Checklist only (1)`; the matched toggle reads `Collapse matched cards` with no conflict clause |
-| the walk | none: the spec leaves by Match Cards' Cancel → Discard 1 pairing, nothing saved, and the walk never opens. The walk half is now `convex/tidyNames.cleansedName.test.ts` |
+| file | built in memory from `2024-topps-stars-of-mlb-network-base`: all 10 rows (so BSC is asked for no card), #3 and #5 respelled, plus rows `11` Shohei Ohtani and `12` Mookie Betts HC / TA (`No Team`), which BSC does not list |
+| Match Cards | `Matched (10)`, `BSC only (0)`, `Checklist only (2)`; the matched toggle reads `Collapse matched cards` with no conflict clause |
+| the walk | none: the spec leaves by Match Cards' Cancel → Discard 2 pairings, nothing saved, and the walk never opens. The walk half is now `convex/tidyNames.cleansedName.test.ts` |
 | measured | own deployment, SportLots paused, 2026-11-21: desktop 13-15 s |
 
 Why not the 2026 Donruss Signature Series insert (the brief's first choice): its
@@ -3907,7 +3909,7 @@ open), whole 2014 Topps Football (the paused branch edits it) and Future Stars' 
 
 | file | set (registered above) | rows | rows with a team | spec |
 |---|---|---|---|---|
-| `2024-topps-stars-of-mlb-network-base` | Baseball > 2024 > Topps > Stars of MLB Network > Base | 10 | 10, every one `No Team` (hand-set, Jason 2026-11-11: the hosts and the show card have no team; BSC gave none, and the capture tool writes that as a blank cell, which makes no claim) | `fetchChecklistToTidyWalk`'s default file (no `target.set`); since NEO-645 no spec uploads it as is (`checklist-wizard-back-to-matching-resumes-decisions` was retired and deleted, decision 12); `checklist-junk-and-accent-names-pair-as-the-same-player` builds its checklist from it in memory (all 10 rows, #3 and #5 respelled, plus row `11`), and it is the source of the next file; 10 matched, 0 live |
+| `2024-topps-stars-of-mlb-network-base` | Baseball > 2024 > Topps > Stars of MLB Network > Base | 10 | 10, every one `No Team` (hand-set, Jason 2026-11-11: the hosts and the show card have no team; BSC gave none, and the capture tool writes that as a blank cell, which makes no claim) | `fetchChecklistToTidyWalk`'s default file (no `target.set`); since NEO-645 no spec uploads it as is (`checklist-wizard-back-to-matching-resumes-decisions` was retired and deleted, decision 12); `checklist-junk-and-accent-names-pair-as-the-same-player` builds its checklist from it in memory (all 10 rows, #3 and #5 respelled, plus rows `11` and `12`), and it is the source of the next file; 10 matched, 0 live |
 | `2024-topps-stars-of-mlb-network-base-shehadi-live` | same | 9 (card 1, Lauren Shehadi, LEFT OUT; made from the file above with no BSC call) | 9, every one `No Team` | `sport-no-teams-bsc-no-team-answer-stamps-no-team-once-the-person-is-added` (NEO-426); 9 matched, 1 live (card 1, whose listing names no team) |
 | `2026-onit-athlete-arizona-state-sun-devils-base` | Baseball > 2026 > ONIT Athlete > ONIT Athlete Arizona State Sun Devils > Base | 29 (`B-1`..`B-29`) | 29, every one `Arizona State Sun Devils` | none uploaded whole: the source of the next file. Captured 2026-11-19 at `--rate 0.5`, 0 429s |
 | `2026-onit-athlete-arizona-state-sun-devils-base-one-live` | same | 28 (`B-1`, Austin Musso, LEFT OUT; made from the capture's cache with `--omit-number B-1`, no BSC call) | 28 | `sport-no-teams-listing-team-holds-back-the-default` (NEO-426); 28 matched, 1 live (`B-1`, whose listing names the team) |

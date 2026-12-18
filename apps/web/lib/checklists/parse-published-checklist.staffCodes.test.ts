@@ -51,6 +51,16 @@ describe("a staff card's trailing role codes in a delimited Player cell", () => 
     }
   });
 
+  it("keeps a team card's row when a code follows its name and no team is given", () => {
+    expect(csv("Kansas City Royals Team CO", "")).toMatchObject({
+      players: [],
+      cardName: "Kansas City Royals Team",
+      chips: ["CO"],
+    });
+    expect(csv("Kansas City Royals Team HC", "")).toMatchObject({ cardName: "Kansas City Royals Team" });
+    expect(csv("Mets TC CO", "")).toMatchObject({ players: [], cardName: "Mets" });
+  });
+
   it("leaves a value that is only codes as it was", () => {
     expect(csv("HC / TA").players).toEqual(["HC", "TA"]);
     expect(csv("MP / N").players).toEqual(["MP", "N"]);

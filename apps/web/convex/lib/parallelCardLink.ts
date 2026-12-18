@@ -83,6 +83,7 @@ import {
   splitCardNumberPrefix,
 } from "../../lib/cards/card-number";
 import { nameKey, playersKey } from "../../lib/cards/card-name";
+import { takeTrailingStaffCodes } from "../../lib/cards/staff-code-tokens";
 
 /** One NB card of the insert, reduced to what the key reads. */
 export type LinkableNbCard = {
@@ -159,17 +160,34 @@ type Identity =
   | { kind: "players"; key: string; nameKey: string }
   | { kind: "name"; key: string };
 
-function identityOf(card: LinkableNbCard): Identity {
+/**
+ * The names an NB card printed, for comparing only. NEO-871: fetched names no
+ * longer carry a trailing run of staff codes, and a card saved before that still
+ * does ("Brett Kennedy PC", or "Jacoby Dale HC" and "TA"), so the run comes off
+ * here too. Nothing stored changes.
+ */
+function namesToCompare(card: LinkableNbCard): string[] {
   const names = card.namesOnCard.map((n) => n.trim()).filter(Boolean);
+  const { name, codes } = takeTrailingStaffCodes(names.join(" / "));
+  return codes.length > 0 ? name.split(" / ") : names;
+}
+
+/** The card's own name, for comparing only, read the same way. */
+function cardNameToCompare(card: LinkableNbCard): string {
+  return takeTrailingStaffCodes(card.cardName).name;
+}
+
+function identityOf(card: LinkableNbCard): Identity {
+  const names = namesToCompare(card);
   if (names.length > 0) {
     return {
       kind: "players",
       key: playersKey(names),
-      nameKey: nameKey(card.cardName),
+      nameKey: nameKey(cardNameToCompare(card)),
     };
   }
   if (card.isTeamCard) return { kind: "number" };
-  return { kind: "name", key: nameKey(card.cardName) };
+  return { kind: "name", key: nameKey(cardNameToCompare(card)) };
 }
 
 /**
@@ -229,8 +247,8 @@ function fetchedNames(f: FetchedParallelCard): string[] {
  * marketplace card's.
  */
 function namesLooselyAgree(card: LinkableNbCard, f: FetchedParallelCard): boolean {
-  const nbNames = card.namesOnCard.map((n) => n.trim()).filter(Boolean);
-  const mine = surnamesOf(nbNames.length > 0 ? nbNames : [card.cardName]);
+  const nbNames = namesToCompare(card);
+  const mine = surnamesOf(nbNames.length > 0 ? nbNames : [cardNameToCompare(card)]);
   if (mine.size === 0) return false;
   for (const surname of surnamesOf(fetchedNames(f))) {
     if (mine.has(surname)) return true;
