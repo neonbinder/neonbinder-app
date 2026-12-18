@@ -938,6 +938,48 @@ export async function retargetIdentityCandidatesPage(
 }
 
 /**
+ * NEO-835 — one page of every question, READ-ONLY, as the team ids each one
+ * names (its own team, a parent club, a roster's team, an overlapping stint's
+ * team), for `collegeBasketballTeamFold`, which refuses to delete a team a
+ * question still names. Here because this module owns the table. One
+ * `.paginate`; page with the returned cursor until `isDone`.
+ */
+export async function pageSuggestionTeamIds(
+  ctx: Pick<QueryCtx, "db">,
+  cursor: string | null,
+  numItems: number,
+): Promise<{
+  rows: Array<{ id: Id<"mlbSyncSuggestions">; teamIds: Array<Id<"teams">> }>;
+  isDone: boolean;
+  continueCursor: string;
+}> {
+  const page = await ctx.db.query("mlbSyncSuggestions").paginate({ cursor, numItems });
+  const teamIdsOf = (row: Doc<"mlbSyncSuggestions">): Array<Id<"teams"> | undefined> => {
+    switch (row.kind) {
+      case "teamName":
+        return [row.targetId];
+      case "teamParentClub":
+        return [row.targetId, row.mlbParentTeamId];
+      case "playerIdentity":
+        return [row.rosterTeamId];
+      case "managerPlayingOverlap":
+        return [row.teamId];
+      case "playerName":
+      case "playerBirthDate":
+        return [];
+    }
+  };
+  return {
+    rows: page.page.map((row) => ({
+      id: row._id,
+      teamIds: teamIdsOf(row).filter((id) => id !== undefined),
+    })),
+    isDone: page.isDone,
+    continueCursor: page.continueCursor,
+  };
+}
+
+/**
  * The nightly re-verify sweep, one page: delete every row
  * `suggestionStillHolds` says is resolved (a missing target never holds).
  * Page through with the returned cursor until `isDone`.

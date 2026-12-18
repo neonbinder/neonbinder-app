@@ -104,6 +104,7 @@ import type * as collectionOwnedSearch from "../collectionOwnedSearch.js";
 import type * as collectionRequests from "../collectionRequests.js";
 import type * as collectionWants from "../collectionWants.js";
 import type * as collegeBasketballStagedBlob from "../collegeBasketballStagedBlob.js";
+import type * as collegeBasketballTeamFold from "../collegeBasketballTeamFold.js";
 import type * as collegeHistory from "../collegeHistory.js";
 import type * as collegeSync from "../collegeSync.js";
 import type * as collegeSyncFetch from "../collegeSyncFetch.js";
@@ -532,6 +533,7 @@ declare const fullApi: ApiFromModules<{
   collectionRequests: typeof collectionRequests;
   collectionWants: typeof collectionWants;
   collegeBasketballStagedBlob: typeof collegeBasketballStagedBlob;
+  collegeBasketballTeamFold: typeof collegeBasketballTeamFold;
   collegeHistory: typeof collegeHistory;
   collegeSync: typeof collegeSync;
   collegeSyncFetch: typeof collegeSyncFetch;
