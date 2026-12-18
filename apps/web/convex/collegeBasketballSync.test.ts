@@ -18,7 +18,8 @@ import { collegeBasketballFetchIo } from "./collegeBasketballSyncFetch";
 import type { CollegeBasketballLeague } from "./lib/basketballSync/collegeRosterSource";
 import { DEFAULT_SAFETY_THRESHOLDS } from "./lib/mlbSync/safetyStop";
 import { linkPlayerSourceId } from "./lib/playerSourceIds";
-import type { PlayerSourceSlot } from "./lib/sourceSlots";
+import type { PlayerSourceSlot, SyncSource } from "./lib/sourceSlots";
+import { upsertSuggestion } from "./mlbSyncSuggestions";
 import { normalizePlayerName } from "./players";
 import schema from "./schema";
 import { normalizeTeamName } from "./teams";
@@ -708,11 +709,73 @@ describe("collegeBasketballSync: who a new id is", () => {
     expect((await snapshot(t)).questions).toHaveLength(2);
   });
 
+  test("two new ids at two schools that both fit one NB player are each asked about, and neither is written on him", async () => {
+    const { t, sportId, hollow } = await seedWorld();
+    const id = await seedPlayer(t, sportId, NAME, {
+      birthDate: "2006-03-14",
+      teamYears: [{ teamId: hollow, fromYear: L - 3, toYear: L - 2 }],
+    });
+    const before = await t.run((ctx) => ctx.db.get(id));
+    // Each id alone is proven to be him; only the whole night's plan sees that both are.
+    install(
+      world({
+        roster: [incoming({ dob: "2006-03-14" }), incoming({ id: "9300002", team: "9000202", dob: "2006-03-14" })],
+      }),
+    );
+    await night(t);
+    const after = await snapshot(t);
+    const asked = after.questions.map((q) => (q.kind === "playerIdentity" ? [q.targetId, q.sourceId?.value] : q.kind));
+    expect(asked.sort()).toEqual([[id, "9300001"], [id, "9300002"]]);
+    expect(await t.run((ctx) => ctx.db.get(id))).toEqual(before);
+    expect(await idsOf(t, id)).toEqual([]);
+    expect(await named(t, NAME)).toHaveLength(1);
+    await night(t);
+    expect(await snapshot(t)).toEqual(after);
+  });
+
   test("two new ids with nothing to join them are two players", async () => {
     const { t } = await seedWorld();
     install(world({ roster: [incoming(), incoming({ id: "9300002", team: "9000202" })] }));
     await night(t);
     expect(await named(t, NAME)).toHaveLength(2);
+  });
+});
+
+describe("collegeBasketballSync: the sweep", () => {
+  /** One question per source key, each settled: another player has since been given the id it asks about. */
+  async function plantSettled(t: T, sportId: Id<"selectorOptions">) {
+    const keys: Array<[SyncSource, PlayerSourceSlot, string]> = [
+      ["hooprCollege", "espnMcbbAthleteId", "9300801"],
+      ["wehoopCollege", "espnWcbbAthleteId", "9400801"],
+      ["espnCollegeBasketball", "espnMcbbCoachId", "9100801"],
+    ];
+    for (const [syncSource, slot, value] of keys) {
+      const asked = await seedPlayer(t, sportId, `Asked ${syncSource}`);
+      await seedPlayer(t, sportId, `Holder ${syncSource}`, { slots: { [slot]: value } });
+      await t.run(async (ctx) => {
+        await upsertSuggestion(ctx, {
+          kind: "playerIdentity", targetId: asked, season: L, syncSource, reason: "nameTie",
+          sourceId: { slot, value }, mlbName: `Asked ${syncSource}`, otherPlayerIds: [],
+        });
+      });
+    }
+  }
+  const openSources = async (t: T) => (await snapshot(t)).questions.map((q) => q.syncSource).sort();
+
+  test("a night clears the settled questions of all three source keys", async () => {
+    const { t, sportId } = await seedWorld();
+    await plantSettled(t, sportId);
+    install(world());
+    await night(t);
+    expect(await openSources(t)).toEqual([]);
+  });
+
+  test("a dry run clears no settled question", async () => {
+    const { t, sportId } = await seedWorld();
+    await plantSettled(t, sportId);
+    install(world());
+    await night(t, { dryRun: true });
+    expect(await openSources(t)).toEqual(["espnCollegeBasketball", "hooprCollege", "wehoopCollege"]);
   });
 });
 

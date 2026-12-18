@@ -155,6 +155,13 @@ describe("the college rule", () => {
     );
   });
 
+  test("one season at the same school does not excuse another at two schools", () => {
+    const who = { birthDate: "1991-05-05" };
+    expect(evidence(id("1", [[2010, "a"], [2011, "a"]], who), id("2", [[2010, "a"], [2011, "b"]], who))).toEqual(
+      ruledOut("two schools in one season"),
+    );
+  });
+
   test("more than 7 seasons together beats every proof", () => {
     const who = { ...home, birthDate: "1991-05-05" };
     expect(evidence(id("1", [[2010, "a"]], who), id("2", [[2016, "b"]], who))).toEqual(proven("birth date"));

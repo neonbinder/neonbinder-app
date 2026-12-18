@@ -243,6 +243,7 @@ test(
     await expect(coach).toHaveCount(0);
     await expect(page.getByRole("heading", { name: coached, exact: true })).toBeVisible();
     await expect(coachStint).toBeVisible();
+    await expect(removeLinks).toBeVisible();
     await expectAccessible(page, { label: "Player Management, the linked college head coach" });
 
     // ── ESPN's women's head coach, dismissed: nothing is written ──

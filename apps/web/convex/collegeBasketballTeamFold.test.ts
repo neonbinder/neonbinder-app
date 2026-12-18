@@ -331,6 +331,21 @@ describe("the fold", () => {
     expect(await linksOf(t, w.school)).toHaveLength(count);
   });
 
+  test("a stint on a later page of players is moved", async () => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    // A full page of players (`SCAN_PAGE.players`) ahead of the one with the stint.
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 1000; i++) {
+        await ctx.db.insert("players", { name: `Filler ${i}`, nameNormalized: `filler ${i}`, sportId: w.sport, lastUpdated: 1 });
+      }
+    });
+    const last = await player(t, w, "Juniper Kestrelby", [{ teamId: w.women, fromYear: 2020, toYear: 2024 }]);
+    const { pairs } = await t.action(run, { pairs: w.pairs, ...ARMED });
+    expect(pairs[0]).toMatchObject({ status: "folded", moved: { players: 1, stints: 1 } });
+    expect((await get(t, last))?.teamYears).toEqual([{ teamId: w.school, fromYear: 2020, toYear: 2024 }]);
+  });
+
   test("an alias that is a third team's own name is left out and reported", async () => {
     const t = convexTest(schema, modules);
     const w = await world(t, { aliases: ["New York Mets", "Iowa Women"] });
@@ -533,6 +548,33 @@ describe("late references", () => {
     expect((await get(t, await late!))?.teamYears).toEqual([
       { teamId: w.school, fromYear: 2025, toYear: 2026 },
     ]);
+  });
+
+  test("a smart binder rule saved while the row is deleted is reported as left over, by name", async () => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    let late: Promise<string> | undefined;
+    // The delete logs inside its transaction; this insert queues right behind it.
+    vi.mocked(console.log).mockImplementation((line) => {
+      if (String(line).includes("team_fold_deleted")) {
+        late = t.run((ctx) =>
+          ctx.db.insert("collectionContainers", {
+            ownerId: "user_1",
+            kind: "binder",
+            name: "Hawkeyes",
+            lastUpdated: 1,
+            rule: { version: 1, match: "any", terms: [{ test: { kind: "team", teamIds: [w.women] } }] },
+          } as never),
+        );
+      }
+    });
+    const { pairs } = await t.action(run, { pairs: w.pairs, ...ARMED });
+    expect(pairs[0]).toMatchObject({
+      status: "leftover",
+      reasons: [expect.stringMatching(/collectionContainers\.rule\): 1/)],
+      otherReferences: [{ count: 1, sampleIds: [await late!] }],
+    });
+    expect(await get(t, w.women)).toBeNull();
   });
 
   test("a rerun reports a reference to the gone row and writes nothing", async () => {

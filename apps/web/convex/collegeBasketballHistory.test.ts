@@ -400,6 +400,25 @@ describe("players NB holds", () => {
     expect((await record(t)).counts).toMatchObject({ playersUnchanged: 3 });
   });
 
+  test("a pro past the first page of players is still found: he gets the seasons and nobody is created", async () => {
+    const { t, sportId, marsh, foxes } = await seedWorld();
+    // One more than `prosPage` reads at a time, so the pro below is alone on the second page.
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 201; i++) {
+        await ctx.db.insert("players", { name: `Filler ${i}`, nameNormalized: `filler ${i}`, sportId, lastUpdated: 1 });
+      }
+    });
+    const pro = await seedPlayer(t, sportId, NAME, { birthDate: "1984-03-14", teamYears: [at(foxes, 2005, 2009)] });
+    const before = (await snapshot(t)).players.length;
+    install({
+      games: { 2004: [{ team: MARSH, id: "9300001", name: NAME }] },
+      core: { 2004: [{ id: "9300001", dob: "1984-03-14" }] },
+    });
+    await run(t, { toSeason: 2004 });
+    expect((await t.run((ctx) => ctx.db.get(pro)))?.teamYears).toEqual([at(marsh, 2003, 2004), at(foxes, 2005, 2009)]);
+    expect((await snapshot(t)).players).toHaveLength(before);
+  });
+
   test("a pro whose every season is a stray gets nothing, not even an id, and nobody is created for him", async () => {
     const { t, sportId, foxes } = await seedWorld();
     await seedPlayer(t, sportId, NAME, { slots: [["espnNbaAthleteId", "9300001"]], teamYears: [at(foxes, 1999, 2001)] });
@@ -521,6 +540,25 @@ describe("a run that stops", () => {
     // Counted once each, across the two runs.
     expect((await record(t)).counts).toMatchObject({ playersCreated: 30, peopleDone: 30, fetched: 4 });
     expect(await storedFiles(t)).toEqual([]);
+  });
+
+  test("the arm taken away between two chunks fails the run there; armed again, the same start finishes it", async () => {
+    const { t } = await seedWorld();
+    install(people());
+    hooks.after.applyPeople = async () => void vi.stubEnv("ALLOW_BULK_LOAD", "");
+    await run(t);
+    expect((await snapshot(t)).players).toHaveLength(25);
+    const stopped = await record(t);
+    expect(stopped.lastRun).toMatchObject({ outcome: "failed", error: expect.stringContaining("not armed") });
+    expect(stopped.leaseHeldUntil).toBeUndefined();
+
+    hooks.after = {};
+    vi.stubEnv("ALLOW_BULK_LOAD", "true");
+    expect(await run(t)).toMatchObject({ started: true, resumed: true });
+    const { players } = await snapshot(t);
+    expect(players).toHaveLength(30);
+    expect(new Set(players.map((p) => p.name)).size).toBe(30);
+    expect((await record(t)).lastRun?.outcome).toBe("ok");
   });
 
   test("with its stored file gone it starts over, and still doubles nobody", async () => {
