@@ -26,8 +26,7 @@ const NOW = 1_700_000_000_000;
 const makeT = () => convexTest(schema, modules);
 type T = ReturnType<typeof makeT>;
 
-async function setup() {
-  const t = makeT();
+async function setup(t: T = makeT()) {
   const seed = await t.run(async (ctx) => {
     const row = (level: string, value: string, parentId?: Id<"selectorOptions">) =>
       ctx.db.insert("selectorOptions", {
@@ -63,6 +62,7 @@ async function setup() {
         lastUpdated: NOW,
       } as never);
     return {
+      sport,
       set,
       variant,
       cardA: await card("1"),
@@ -450,6 +450,56 @@ describe("saleStickers.mint: the caption each sticker prints", () => {
     await setCaption(s, s.cardA, "#38 Griffey");
     const c = await addCopy(s, { homeId: s.box, minPriceCents: 300 });
     expect(minted(await mint(s, [c])).caption).toBe("#38 Griffey");
+  });
+
+  test("a mint of several cards with no stored caption reads the caption word table once", async () => {
+    // The table holds ROWS documents. Each uncaptioned card builds its caption from the table, so a
+    // reading per card costs ROWS per card; one reading for the batch costs ROWS once. Measured
+    // with 5 cards and 40 rows: the shared reading passes at a cap of 80 (fails at 60); a per-card
+    // reading is past 120, so CAP sits between with room each way.
+    const ROWS = 40;
+    const CAP = 120;
+    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: CAP } });
+    const s = await setup(t);
+    const extra = await t.run(async (ctx) => {
+      const ids: Id<"cardChecklist">[] = [];
+      for (const n of ["3", "4", "5"]) {
+        ids.push(
+          await ctx.db.insert("cardChecklist", {
+            selectorOptionId: s.variant,
+            cardNumber: n,
+            cardName: `Player ${n}`,
+            listingTitle: `Card ${n}`,
+            sportId: s.sport,
+            platformData: {},
+            sortOrder: 0,
+            lastUpdated: NOW,
+          } as never),
+        );
+      }
+      for (let i = 0; i < ROWS; i++) {
+        await ctx.db.insert("captionWords", {
+          kind: "abbreviation",
+          key: `word ${i}`,
+          name: `Word ${i}`,
+          short: `W${i}`,
+          lastUpdated: NOW,
+        });
+      }
+      return ids;
+    });
+    const copies: Id<"collectionCopies">[] = [];
+    for (const cardId of [s.cardA, s.cardB, ...extra]) {
+      copies.push(await addCopy(s, { homeId: s.box, cardId, minPriceCents: 300 }));
+    }
+    const out = await mint(s, copies);
+    expect(out.stickers.map((x) => (x as { refusal?: string }).refusal)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
   });
 
   test("is the dealer's override when they have one, and the card's again once it is cleared", async () => {

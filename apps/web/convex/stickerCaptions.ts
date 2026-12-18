@@ -20,7 +20,12 @@ import {
   stickerCaptionResult,
   type StickerCaptionLevel,
 } from "./lib/stickerCaption";
-import { listingInputsForStoredCard } from "./storedCardTitle";
+import {
+  captionWordsForStoredCard,
+  listingInputsForStoredCard,
+  newStoredCardReadCache,
+  type StoredCardReadCache,
+} from "./storedCardTitle";
 
 /** A caption and whether it is the dealer's own. */
 export type CardStickerCaption = { caption: string; override: boolean };
@@ -29,12 +34,15 @@ export type CardStickerCaption = { caption: string; override: boolean };
  * The caption `owner`'s sticker of `card` prints: their override, else the
  * card's stored caption, else the one generated from the card today (which
  * only covers a card the backfill has not reached). This is what mint reads, so
- * it grades nothing: mint only needs the text.
+ * it grades nothing: mint only needs the text. `cache` is the caller's one
+ * reading for the transaction (a mint of many cards reads the caption word table
+ * once); without one the card reads its own.
  */
 export async function stickerCaptionOf(
   ctx: Pick<QueryCtx, "db">,
   ownerId: string,
   card: Doc<"cardChecklist">,
+  cache: StoredCardReadCache = newStoredCardReadCache(),
 ): Promise<CardStickerCaption> {
   const own = await ctx.db
     .query("stickerCaptions")
@@ -42,8 +50,8 @@ export async function stickerCaptionOf(
     .first();
   if (own !== null) return { caption: own.caption, override: true };
   if (card.stickerCaption !== undefined) return { caption: card.stickerCaption, override: false };
-  const { inputs } = await listingInputsForStoredCard(ctx, card);
-  return { caption: stickerCaptionFor(inputs), override: false };
+  const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
+  return { caption: stickerCaptionFor(inputs, await captionWordsForStoredCard(ctx, card, cache)), override: false };
 }
 
 /**
@@ -58,10 +66,11 @@ async function gradeOf(
   card: Doc<"cardChecklist">,
   caption: string,
   override: boolean,
+  cache: StoredCardReadCache,
 ): Promise<StickerCaptionLevel> {
   if (override) return captionLevel(caption);
-  const { inputs } = await listingInputsForStoredCard(ctx, card);
-  const generated = stickerCaptionResult(inputs);
+  const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
+  const generated = stickerCaptionResult(inputs, await captionWordsForStoredCard(ctx, card, cache));
   return generated.caption === caption ? generated.level : captionLevel(caption);
 }
 
@@ -79,8 +88,9 @@ export const forCard = query({
     const ownerId = await requireSignedIn(ctx);
     const card = await ctx.db.get(args.cardId);
     if (card === null) return null;
-    const { caption, override } = await stickerCaptionOf(ctx, ownerId, card);
-    return { caption, override, level: await gradeOf(ctx, card, caption, override) };
+    const cache = newStoredCardReadCache();
+    const { caption, override } = await stickerCaptionOf(ctx, ownerId, card, cache);
+    return { caption, override, level: await gradeOf(ctx, card, caption, override, cache) };
   },
 });
 

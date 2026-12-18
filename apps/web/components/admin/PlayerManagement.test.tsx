@@ -4724,3 +4724,99 @@ describe("NEO-792: country, league and career years", () => {
     await waitFor(() => expect(select.disabled).toBe(false));
   });
 });
+
+// ---------------------------------------------------------------------------
+// NEO-856 — Short caption name in the player panel
+// ---------------------------------------------------------------------------
+
+describe("NEO-856: short caption name", () => {
+  const field = () => screen.getByLabelText("Short caption name") as HTMLInputElement;
+  const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  it("is a text field beside Country, empty for a player with none, and not on the add form", () => {
+    render(<PlayerManagement />);
+    selectGriffey();
+    expect(field().value).toBe("");
+    // Beside Country, in the same row of fields.
+    expect(field().closest("div.grid")).toBe(screen.getByLabelText("Country").closest("div.grid"));
+    cleanup();
+
+    render(<PlayerManagement />);
+    fireEvent.click(screen.getByRole("button", { name: "Add player" }));
+    expect(screen.queryByLabelText("Short caption name")).toBeNull();
+  });
+
+  it("shows the stored value", () => {
+    PLAYERS_BY_ID["p-griffey"] = { ...GRIFFEY, shortCaptionName: "KGJ" };
+    render(<PlayerManagement />);
+    selectGriffey();
+    expect(field().value).toBe("KGJ");
+  });
+
+  it("sends only it when only it changed, trimmed, a run of spaces as one", async () => {
+    render(<PlayerManagement />);
+    selectGriffey();
+    expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.change(field(), { target: { value: "  KG   Jr " } });
+    save();
+    await waitFor(() =>
+      expect(mockSavePlayerFields).toHaveBeenCalledWith({ id: "p-griffey", shortCaptionName: "KG Jr" }),
+    );
+  });
+
+  it("sends null when it is cleared", async () => {
+    PLAYERS_BY_ID["p-griffey"] = { ...GRIFFEY, shortCaptionName: "KGJ" };
+    render(<PlayerManagement />);
+    selectGriffey();
+    fireEvent.change(field(), { target: { value: "" } });
+    save();
+    await waitFor(() =>
+      expect(mockSavePlayerFields).toHaveBeenCalledWith({ id: "p-griffey", shortCaptionName: null }),
+    );
+  });
+
+  it("is not sent when another field changed", async () => {
+    PLAYERS_BY_ID["p-griffey"] = { ...GRIFFEY, shortCaptionName: "KGJ" };
+    render(<PlayerManagement />);
+    selectGriffey();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Hall of Fame" }));
+    save();
+    await waitFor(() =>
+      expect(mockSavePlayerFields).toHaveBeenCalledWith({ id: "p-griffey", isHallOfFame: false }),
+    );
+  });
+
+  it("is sent in the same save as a rename", async () => {
+    render(<PlayerManagement />);
+    selectGriffey();
+    fireEvent.change(screen.getByLabelText("Player name"), { target: { value: "Ken Griffey" } });
+    fireEvent.change(field(), { target: { value: "KG" } });
+    save();
+    await waitFor(() =>
+      expect(mockSavePlayerFields).toHaveBeenCalledWith({
+        id: "p-griffey",
+        name: "Ken Griffey",
+        shortCaptionName: "KG",
+      }),
+    );
+  });
+
+  it("a server refusal shows at the field, which takes focus, and typing clears it", async () => {
+    const refusal = `"Ken Griffey Jr." isn't shorter than "Ken Griffey Jr.", so it wouldn't shorten anything.`;
+    mockSavePlayerFields.mockRejectedValue(
+      new ConvexError({ code: "SHORT_CAPTION_NAME", message: refusal }),
+    );
+    render(<PlayerManagement />);
+    selectGriffey();
+    fireEvent.change(field(), { target: { value: "Ken Griffey Jr." } });
+    save();
+    const said = await screen.findByText(refusal);
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+    expect(field().getAttribute("aria-describedby")).toBe(said.id);
+    expect(document.activeElement).toBe(field());
+    expect(field().value).toBe("Ken Griffey Jr.");
+    fireEvent.change(field(), { target: { value: "KGJ" } });
+    expect(screen.queryByText(refusal)).toBeNull();
+    expect(field().getAttribute("aria-invalid")).toBeNull();
+  });
+});
