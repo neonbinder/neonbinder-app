@@ -421,6 +421,7 @@ const EBAY_STATUS: Record<string, string> = {
   FAILED: "Payment failed",
   FULLY_REFUNDED: "Refunded",
   PARTIALLY_REFUNDED: "Partly refunded",
+  PARTIALLY_REFUNDED_FULFILLED: "Partly refunded, shipped",
   CANCELED: "Cancelled",
   CANCELLED: "Cancelled",
 };

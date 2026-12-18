@@ -249,6 +249,53 @@ describe("ebayOrders", () => {
     expect(bodyOf(spy)).toEqual({ ns: NS, order: { ...ORDER, paymentStatus: "PAID" } });
   });
 
+  test("posts an order's refunds through untouched (NEO-903)", async () => {
+    armFake();
+    const spy = stubFetch(() => Response.json({ ok: true, orderIds: ["11-1"] }));
+    const refunds = [{ amountCents: 98 }, { amountCents: 250, status: "PENDING" as const, lineIndex: 1 }];
+    const order = { ...ORDER, orderId: "11-1", paymentStatus: "PARTIALLY_REFUNDED" as const, fulfillmentStatus: "FULFILLED" as const, refunds };
+    expect(await t().action(internal.fakeBsc.ebayOrders, { ns: NS, order })).toMatchObject({ ok: true, orderIds: ["11-1"] });
+    expect(bodyOf(spy)).toEqual({ ns: NS, order });
+  });
+
+  test("an order without refunds sends no refunds key (unchanged behaviour)", async () => {
+    armFake();
+    const spy = stubFetch(() => Response.json({ ok: true, orderIds: ["11-2"] }));
+    await t().action(internal.fakeBsc.ebayOrders, { ns: NS, order: ORDER });
+    expect(Object.keys((bodyOf(spy) as { order: object }).order)).not.toContain("refunds");
+  });
+
+  test.each([
+    ["eleven refunds", { refunds: Array.from({ length: 11 }, () => ({ amountCents: 1 })) }],
+    ["a zero amount", { refunds: [{ amountCents: 0 }] }],
+    ["fractional cents", { refunds: [{ amountCents: 0.5 }] }],
+    ["an amount over 10,000,000", { refunds: [{ amountCents: 10_000_001 }] }],
+    ["a negative line index", { refunds: [{ amountCents: 5, lineIndex: -1 }] }],
+    ["a line index past the last line", { refunds: [{ amountCents: 5, lineIndex: 2 }] }],
+    ["a fractional line index", { refunds: [{ amountCents: 5, lineIndex: 0.5 }] }],
+  ])("refunds with %s are refused before anything is sent", async (_name, extra) => {
+    armFake();
+    const spy = stubFetch(() => Response.json({ ok: true }));
+    const order = { ...ORDER, ...extra };
+    expect(await t().action(internal.fakeBsc.ebayOrders, { ns: NS, order })).toMatchObject({ ok: false, error: "order refused" });
+    expect(spy).not.toHaveBeenCalled();
+    expect(ebayOrderRefusal(order)).not.toBeNull();
+  });
+
+  test("ten refunds, the last line index and the largest amount are accepted", () => {
+    const refunds = Array.from({ length: 10 }, () => ({ amountCents: 10_000_000, lineIndex: 1 }));
+    expect(ebayOrderRefusal({ ...ORDER, refunds })).toBeNull();
+    expect(ebayOrderRefusal({ ...ORDER, refunds: [] })).toBeNull();
+  });
+
+  test("a refund status the fake does not know is refused by the validator", async () => {
+    armFake();
+    stubFetch(() => Response.json({ ok: true }));
+    await expect(
+      t().action(internal.fakeBsc.ebayOrders, { ns: NS, order: { ...ORDER, refunds: [{ amountCents: 5, status: "MAYBE" as never }] } }),
+    ).rejects.toThrow();
+  });
+
   test("on the second seller, replacing a known order (a cancel)", async () => {
     armFake();
     const spy = stubFetch(() => Response.json({ ok: true, orderIds: ["77-1"] }));

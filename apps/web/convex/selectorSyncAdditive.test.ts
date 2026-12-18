@@ -535,6 +535,43 @@ describe("storeSelectorOptions is additive", () => {
   });
 });
 
+describe("a stored name BSC lost its rn in (NEO-867, no backfill)", () => {
+  test("the repaired label pairs by slug: one row, same id, the stored name untouched", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = admin(t);
+    const parentId = await insertParent(t);
+    const slug = "chromatic-co-erstones-red-refractor";
+
+    // Stored before the fix: the name BSC sent, broken.
+    await asAdmin.mutation(api.selectorOptions.storeSelectorOptions, {
+      level: "insert",
+      parentId,
+      options: [{ value: "Chromatic Co erstones Red Refractor", platformData: { bsc: slug } }],
+      coveredSides: ["bsc"],
+    });
+    const [created] = await rowsUnder(t, "insert", parentId);
+    expect(created.value).toBe("Chromatic Co erstones Red Refractor");
+
+    // Re-sync after the fix: the label is repaired, the slug is the same.
+    await asAdmin.mutation(api.selectorOptions.storeSelectorOptions, {
+      level: "insert",
+      parentId,
+      options: [{ value: "Chromatic Cornerstones Red Refractor", platformData: { bsc: slug } }],
+      coveredSides: ["bsc"],
+    });
+
+    const after = await rowsUnder(t, "insert", parentId);
+    expect(after).toHaveLength(1);
+    expect(after[0]._id).toBe(created._id);
+    // NB owns the name: the sync does not rewrite it, however the label changed.
+    expect(after[0].value).toBe("Chromatic Co erstones Red Refractor");
+    expect(after[0].platformData.bsc).toEqual({ b0: slug });
+    // What BSC now calls it is recorded, which is the input to the operator's
+    // rename suggestion.
+    expect(after[0].platformLabels?.bsc?.b0).toBe("Chromatic Cornerstones Red Refractor");
+  });
+});
+
 // ===========================================================================
 // storeReconciledOptions
 // ===========================================================================

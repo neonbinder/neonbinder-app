@@ -155,6 +155,7 @@ import { chooseInPersonCopies, IN_PERSON_SALE_STATUS, inPersonDisposition } from
 import { resolveSticker, stickerByToken } from "./lib/saleStickerResolve";
 import { MAX_FROM_PER_SALE, MAX_PICK_FROM, orderShipped, pullOpenOf, saleItemKey } from "./lib/pickLines";
 import { isTestSaleOrderId } from "./lib/testSeedMarks";
+import { MAX_SHIP_GROUP, shipGroupKeyOf } from "./lib/saleGroups";
 import {
   BSC_ORDER_PAGE_SIZE,
   closeBscSellerSession,
@@ -238,10 +239,15 @@ export function ebayOrdersFloor(stateCreationTime: number): number {
  * stamped with the current version at insert (`listingSync`), so only rows
  * that predate a bump catch up. Only a platform with a floor (eBay) is
  * rewound; bumping BSC needs a floor first. Version 2 of eBay's read stores
- * every line, not only NB's. A re-read is safe: `recordOrderCore` upserts by
+ * every line, not only NB's. Version 3 of eBay's read stores `refundedCents`,
+ * the partly-refunded-and-shipped status word and `shipGroupKey` (NEO-903), so
+ * a stored row catches up. A re-read is safe: `recordOrderCore` upserts by
  * order and line key and never resets `applied`, `from` or `pulledAt`.
  */
-export const ORDER_READ_VERSION: Readonly<Record<Platform, number>> = { bsc: 1, ebay: 2, myslabs: 1 };
+export const ORDER_READ_VERSION: Readonly<Record<Platform, number>> = { bsc: 1, ebay: 3, myslabs: 1 };
+
+/** NEO-903 — most eBay orders read as one (`lib/saleGroups`); re-exported where the plan names it. */
+export { MAX_SHIP_GROUP };
 
 /** The platforms the poll reads: the listing platforms (never in person). */
 type Platform = typeof listingPlatformValidator.type;
@@ -516,6 +522,8 @@ const orderValidator = v.object({
     feesCents: v.optional(v.number()),
     netCents: v.optional(v.number()),
     totalCents: v.optional(v.number()),
+    /** NEO-903 — eBay's done refunds on the order, when above zero. */
+    refundedCents: v.optional(v.number()),
   }),
   items: v.array(
     v.object({
@@ -909,14 +917,23 @@ export async function recordOrderCore(
     ...(order.shipments !== undefined && order.shipments.length > 0 ? { shipments: order.shipments } : {}),
   };
   const pullOpen = pullOpenOf({ platform: args.platform, status: order.status, items });
+  // NEO-903 — eBay only: the group key from the merged shipments (the fresh
+  // read's when it has any, else the stored ones), on every write, so a read
+  // that carries none still keys a row whose stored shipments exist.
+  const groupKey =
+    args.platform === "ebay"
+      ? shipGroupKeyOf(order.shipments !== undefined && order.shipments.length > 0 ? order.shipments : existing?.shipments)
+      : undefined;
+  const keyed = args.platform === "ebay" ? { shipGroupKey: groupKey } : {};
   let saleId: Id<"marketplaceSales">;
   if (existing) {
     // `pullOpen` always in the patch, `undefined` included, to clear a stale `true`.
-    await ctx.db.patch(existing._id, { ...doc, pullOpen });
+    await ctx.db.patch(existing._id, { ...doc, ...keyed, pullOpen });
     saleId = existing._id;
   } else {
     saleId = await ctx.db.insert("marketplaceSales", {
       ...doc,
+      ...(groupKey !== undefined ? { shipGroupKey: groupKey } : {}),
       ...(pullOpen ? { pullOpen } : {}),
       firstSeenAt: now,
       // NEO-810 — the order's own buyer-page token, minted once, here only.

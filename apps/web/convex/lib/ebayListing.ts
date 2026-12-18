@@ -928,7 +928,19 @@ export interface EbayProjectedOrder {
   /** NB's status word for the Sales screen (see `ebayOrderStatus`). */
   status: string;
   disposition: "sale" | "cancelled" | "unknown";
-  totals: { subtotalCents?: number; shippingCents?: number; feesCents?: number; totalCents?: number };
+  totals: {
+    subtotalCents?: number;
+    shippingCents?: number;
+    feesCents?: number;
+    totalCents?: number;
+    /**
+     * NEO-903 — refunds eBay reports as done: `paymentSummary.refunds[]`
+     * entries whose `refundStatus` is REFUNDED, plus line-level refunds whose
+     * `refundId` is not already in that list. Omitted when none count. The
+     * total above is eBay's own and is never lowered by it (prod verified).
+     */
+    refundedCents?: number;
+  };
   lines: EbayOrderLine[];
   /**
    * NEO-520 — order lines NB could not read and dropped: not an object, no
@@ -1020,6 +1032,8 @@ export const EBAY_ORDER_STATUSES = [
   "FAILED",
   "FULLY_REFUNDED",
   "PARTIALLY_REFUNDED",
+  /** NEO-903: partly refunded and the label is bought (fulfillment FULFILLED). */
+  "PARTIALLY_REFUNDED_FULFILLED",
   "CANCELED",
 ] as const;
 export type EbayOrderStatus = (typeof EBAY_ORDER_STATUSES)[number];
@@ -1040,6 +1054,11 @@ export function ebayOrderStatus(order: {
   fulfillmentStatus?: string;
 }): EbayOrderStatus {
   if (order.cancelState === "CANCELED") return "CANCELED";
+  // NEO-903: a partly refunded order that has shipped says so (the refund no
+  // longer hides the fulfillment). Any other partial refund keeps its own word.
+  if (order.paymentStatus === "PARTIALLY_REFUNDED" && order.fulfillmentStatus === "FULFILLED") {
+    return "PARTIALLY_REFUNDED_FULFILLED";
+  }
   switch (order.paymentStatus) {
     case "FULLY_REFUNDED":
     case "PARTIALLY_REFUNDED":
@@ -1072,6 +1091,7 @@ export function ebayStatusDisposition(status: string): "sale" | "cancelled" | "u
     case "FULFILLED":
     case "PAID":
     case "PARTIALLY_REFUNDED":
+    case "PARTIALLY_REFUNDED_FULFILLED":
       return "sale";
     default:
       return "unknown";
@@ -1080,7 +1100,55 @@ export function ebayStatusDisposition(status: string): "sale" | "cancelled" | "u
 
 /** eBay statuses after which NB stops re-reading the order on its own. */
 export function isFinalEbayStatus(status: string): boolean {
-  return status === "FULFILLED" || status === "CANCELED" || status === "FULLY_REFUNDED";
+  return (
+    status === "FULFILLED" ||
+    status === "PARTIALLY_REFUNDED_FULFILLED" ||
+    status === "CANCELED" ||
+    status === "FULLY_REFUNDED"
+  );
+}
+
+/** The most refund entries read on one order (order level and per line). */
+const EBAY_REFUNDS_MAX = 100;
+
+/**
+ * NEO-903 — the cents eBay reports refunded on an order: order-level
+ * `paymentSummary.refunds[]` entries with `refundStatus` REFUNDED, plus
+ * `lineItems[].refunds[]` entries (no status of their own) whose `refundId` is
+ * not already among the order-level ones. PENDING and FAILED never count, and
+ * an entry with no readable amount is skipped. Undefined when nothing counts.
+ */
+function refundedCentsOf(
+  raw: Record<string, unknown>,
+  rawLines: unknown[],
+  amount: (a: unknown) => number | undefined,
+): number | undefined {
+  const summary = isRecord(raw.paymentSummary) ? raw.paymentSummary : {};
+  const orderRefunds = Array.isArray(summary.refunds) ? summary.refunds.slice(0, EBAY_REFUNDS_MAX) : [];
+  const orderIds = new Set<string>();
+  let sum = 0;
+  let counted = 0;
+  for (const refund of orderRefunds) {
+    if (!isRecord(refund)) continue;
+    if (typeof refund.refundId === "string") orderIds.add(refund.refundId);
+    if (refund.refundStatus !== "REFUNDED") continue;
+    const cents = amount(refund.amount);
+    if (cents === undefined) continue;
+    sum += cents;
+    counted += 1;
+  }
+  for (const line of rawLines.slice(0, EBAY_ORDER_MAX_LINES)) {
+    if (!isRecord(line) || !Array.isArray(line.refunds)) continue;
+    for (const refund of line.refunds.slice(0, EBAY_REFUNDS_MAX)) {
+      if (!isRecord(refund)) continue;
+      if (typeof refund.refundId === "string" && orderIds.has(refund.refundId)) continue;
+      const cents = amount(refund.amount);
+      if (cents === undefined) continue;
+      sum += cents;
+      counted += 1;
+    }
+  }
+  return counted > 0 ? sum : undefined;
 }
 
 function parseIsoMs(value: unknown): number | null {
@@ -1122,8 +1190,10 @@ export function projectEbayOrder(raw: unknown): EbayProjectedOrder | null {
   if (shipping !== undefined) totals.shippingCents = shipping;
   if (fees !== undefined) totals.feesCents = fees;
   if (total !== undefined) totals.totalCents = total;
-  const lines: EbayOrderLine[] = [];
   const rawLines = Array.isArray(raw.lineItems) ? raw.lineItems : [];
+  const refunded = refundedCentsOf(raw, rawLines, amount);
+  if (refunded !== undefined) totals.refundedCents = refunded;
+  const lines: EbayOrderLine[] = [];
   let unreadableLines = Math.max(0, rawLines.length - EBAY_ORDER_MAX_LINES);
   for (const line of rawLines.slice(0, EBAY_ORDER_MAX_LINES)) {
     if (!isRecord(line)) {

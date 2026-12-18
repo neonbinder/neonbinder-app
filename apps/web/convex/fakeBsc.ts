@@ -589,6 +589,13 @@ export const fakeEbayFulfillmentPolicyValidator = v.object({
 });
 export type FakeEbayFulfillmentPolicy = (typeof fakeEbayFulfillmentPolicyValidator)["type"];
 
+/** One refund on an injected order (NEO-903): the fake renders it on `paymentSummary.refunds` (and on the line when `lineIndex` is set). */
+export const fakeEbayRefundValidator = v.object({
+  amountCents: v.number(),
+  status: v.optional(v.union(v.literal("REFUNDED"), v.literal("PENDING"), v.literal("FAILED"))),
+  lineIndex: v.optional(v.number()),
+});
+
 /** One order a spec injects into the seller's order history, in NB's own terms; the fake renders eBay's wire shape. */
 export const fakeEbayOrderValidator = v.object({
   orderId: v.optional(v.string()),
@@ -615,6 +622,8 @@ export const fakeEbayOrderValidator = v.object({
       listingId: v.optional(v.string()),
     }),
   ),
+  /** 0-10 (NEO-903). Absent leaves the order with none. */
+  refunds: v.optional(v.array(fakeEbayRefundValidator)),
 });
 export type FakeEbayOrder = (typeof fakeEbayOrderValidator)["type"];
 
@@ -651,6 +660,13 @@ export function ebayOrderRefusal(order: FakeEbayOrder): string | null {
     if (!isWhole(l.quantity, 1, 1_000)) return "line quantity";
     if (l.priceCents !== undefined && !isWhole(l.priceCents, 0, 10_000_000)) return "line priceCents";
     if (l.listingId !== undefined && !/^\d{1,40}$/.test(l.listingId)) return "line listingId";
+  }
+  if (order.refunds !== undefined) {
+    if (order.refunds.length > 10) return "refunds must hold 0-10";
+    for (const [i, r] of order.refunds.entries()) {
+      if (!isWhole(r.amountCents, 1, 10_000_000)) return `refunds[${i}].amountCents`;
+      if (r.lineIndex !== undefined && !isWhole(r.lineIndex, 0, order.lines.length - 1)) return `refunds[${i}].lineIndex`;
+    }
   }
   return null;
 }

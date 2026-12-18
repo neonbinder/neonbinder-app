@@ -1408,8 +1408,24 @@ export interface Sale {
     feesCents?: number;
     netCents?: number;
     totalCents?: number;
+    /** NEO-903 — what the marketplace reports refunded on the order. */
+    refundedCents?: number;
   };
+  /**
+   * NEO-903 — what was paid, after refunds. `totalCents` is the order's total
+   * less its refunds (a combined entry: every member's, together), and
+   * `refundedCents` the refund. Absent `totalCents` means the marketplace sent
+   * no total for it (or for a member), so none is stated.
+   */
+  amount?: { totalCents?: number; refundedCents?: number };
   items: SaleItem[];
+  /**
+   * NEO-903 — only on an eBay entry whose orders ship on one tracking number:
+   * every order of it (this one included), newest first, each with its own
+   * lines and amount. The entry's own `items` are the head order's alone; its
+   * `amount` is the whole group's. Members are never listed on their own.
+   */
+  combined?: { orders: SaleMember[] };
   /**
    * NEO-831 — an in-person sale only: how the buyer said they paid, the stack's
    * list subtotal in cents, whether the seller still has to confirm it, and
@@ -1424,6 +1440,9 @@ export interface Sale {
     lastUpdated: number;
   };
 }
+
+/** NEO-903 — one order of a combined Sales entry. */
+export type SaleMember = Omit<Sale, "combined">;
 
 /** The Sales list, newest first, a page at a time. */
 export interface SalesPage {
