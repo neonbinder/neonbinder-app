@@ -74,6 +74,15 @@ describe("a pro of the other gender's league", () => {
     expect(both(row, [{ label: 2010, school: "B" }], [pro()]).men.leftOut).toMatchObject([{ by: "two schools in one season" }]);
   });
 
+  test("is not who a row is when its id is already on another NB player", () => {
+    const mine = file("men", [{ label: 2010 }]);
+    const holders = new Map([["men:1", [{ playerId: "other", nameNormalized: "juniper kestrelby" }]]]);
+    const r = resolveBothFiles({ mine, theirs: file("women", []), pros: [pro()], holders });
+    expect(r.people).toMatchObject([{ athleteIds: ["1"], heldBy: ["other"] }]);
+    expect(r.people[0].otherFilePro).toBeUndefined();
+    expect(r.heldElsewhere).toEqual([{ athleteIds: ["1"], name: NAME, playerId: "pro1", heldBy: ["other"] }]);
+  });
+
   test("is not a same-name pro with another id: that person is made, and the gender guard stands", () => {
     const { men } = both([{ label: 2010 }], [], [pro({ athleteIds: ["9"] })]);
     expect(men.people).toEqual([expect.not.objectContaining({ otherFilePro: expect.anything() })]);

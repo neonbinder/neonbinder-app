@@ -152,6 +152,31 @@ export const prosPage = internalQuery({
   },
 });
 
+/** The NB players who hold these college ids in the league's slot, as names to compare. */
+export const collegeIdHolders = internalQuery({
+  args: { league: collegeLeagueValidator, athleteIds: v.array(v.string()) },
+  returns: v.array(
+    v.object({
+      athleteId: v.string(),
+      playerId: v.id("players"),
+      nameNormalized: v.string(),
+      aliases: v.optional(v.array(v.string())),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const out = [];
+    for (const athleteId of args.athleteIds) {
+      for (const playerId of await playerIdsBySourceId(ctx, COLLEGE_LEAGUE_FACTS[args.league].rosterSlot, athleteId)) {
+        const player = await ctx.db.get(playerId);
+        if (!player) continue;
+        const { nameNormalized, aliases } = player;
+        out.push({ athleteId, playerId, nameNormalized, ...(aliases ? { aliases } : {}) });
+      }
+    }
+    return out;
+  },
+});
+
 // ---------------------------------------------------------------------------
 // The run's record
 // ---------------------------------------------------------------------------

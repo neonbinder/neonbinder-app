@@ -394,7 +394,7 @@ nothing else. Compare the two before going on:
   `stintsExtended`, `collegeIdsLinked`, `prosProven`, `unprovenPros`,
   `spareCollegeIds` (second ids of a pro, below), `inBothFiles` (people of this file who
   are also in the other gender's, or are a pro of its league), `prosOfOtherGender`,
-  `leftOutOtherFile`, `held`,
+  `leftOutOtherFile`, `idsOnAnotherPlayer`, `held`,
   `schoolsNotLinked`, `seasonsAfterLeavingD1`.
 - `history.waiting`: schools with no NB link, the most games first (`waitingTotal`
   counts them all). The top of the list is where a Division I school that should have
@@ -410,7 +410,7 @@ nothing else. Compare the two before going on:
 | `Left out, <rule>: ...; the same id and name is in the women's file` (or is an NB pro) | A row of this file that can't be that person. Nothing was written for it and nobody was created. |
 | `Stray college season, not written: ...` | The season starts in or after the pro's first pro year. |
 | `NB stint at another school: ...` | NB has the pro at a school the files do not. NB's stint stays. |
-| `Already on another player: ...` | He is proven to be one NB player and his college id is on another; the one with the id got the seasons. |
+| `Already on another player: ...` | A proof says he is one NB pro and his college id is on another NB player. The proof is not used: the player with the id is him, and gets any season he lacks. `idsOnAnotherPlayer` counts these lines. |
 | `Left Division I after <label>: ...` | The school's later seasons were skipped. |
 | `Not written: <name>, college <ids>: ...` | Nothing was written for him: his ids are on several NB players, his id is on a player from the other gender's file and the rules tell the two apart, the NB player is gone, renamed or not in basketball, the loader refused him, or `NB team <id> is gone`. |
 
@@ -438,13 +438,15 @@ The stored file is lost when any other college run starts: a night, a night's dr
 the other gender's history, or this one with other arguments. The next start then
 begins from zero.
 
-**A rerun of a finished history writes nothing**, but for the exception below. It
-reads every file again, and its record must show `lastRun.counts` with `created: 0` and
-`updated: 0`, and `playersUnchanged` in place of `playersCreated` and `playersLinked`.
-Run it once after each real run as the check, as a dry run.
+**A rerun of a finished history writes nothing.** It reads every file again, and its
+record must show `lastRun.counts` with `created: 0` and `updated: 0`, and
+`playersUnchanged` in place of `playersCreated` and `playersLinked`. Run it once after
+each real run as the check.
 
-The exception: a pro's second college id that was not proven the first time, with its
-season inside the years the first run gave him. The rerun takes those years as the proof,
-joins the two ids, and writes the pro's seasons and id to the separate player the first
-run made. In an offline replay of the files of 2026-12-18 that was one man and one woman,
-each shown as `playersLinked: 1`.
+**A college id stays with the player who holds it.** When NB has the id on a player of
+that name, the person with it is that player: he gets the seasons he lacks, and is never
+matched to a pro. This is what keeps a pro's second id, made a separate player by the
+first run, out of the pro's career on a rerun: the years the first run gave the pro would
+otherwise prove it. Each proof not used is an `Already on another player` line, and
+`idsOnAnotherPlayer` counts them, so a rerun lists some where the first run listed
+`Unproven pro`.

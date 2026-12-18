@@ -15,7 +15,7 @@ import { applyUndatedFill, planUndatedFill, type StoredStint } from "../collegeS
 import { resolveBothFiles, type CollegeFile } from "./bothFiles";
 import { COLLEGE_LEAGUE_PASSES } from "./college";
 import type { CollegeBasketballLeague } from "./collegeRosterSource";
-import { foldCareer, type BioRow, type CollegeGender, type NbPro, type SchoolSeasonRow } from "./samePerson";
+import { foldCareer, type BioRow, type CollegeGender, type IdHolders, type NbPro, type SchoolSeasonRow } from "./samePerson";
 import { BASKETBALL_HISTORY_LISTED_MAX, type CollegeRosterHistory } from "./state";
 
 // ---------------------------------------------------------------------------
@@ -290,14 +290,30 @@ function fileOf(gender: CollegeGender, { schools, rows, bios }: FileRows): Colle
   };
 }
 
+/** Each gender's ids under a pro's name: the only ones whose NB holder the plan has to know. */
+export function idsBesidePros(
+  league: CollegeBasketballLeague,
+  blob: HistoryRows,
+  pros: ReadonlyArray<HistoryPro>,
+): Record<CollegeBasketballLeague, string[]> {
+  const proNames = new Set(pros.flatMap((p) => [p.nameNormalized, ...(p.aliases ?? []).map(normalizePlayerName)]));
+  const idsIn = ({ rows }: FileRows) => [
+    ...new Set(rows.flatMap(([id, , , , , name]) => (proNames.has(normalizePlayerName(name)) ? [id] : []))),
+  ];
+  const [mine, theirs] = [idsIn(blob), idsIn(blob.other)];
+  return league === "mcbb" ? { mcbb: mine, wcbb: theirs } : { mcbb: theirs, wcbb: mine };
+}
+
 /**
  * Who everybody is (`resolveBothFiles`, over every season and every pro at once),
- * and what the record lists. `pros` holds both pro leagues' players.
+ * and what the record lists. `pros` holds both pro leagues' players, `holders`
+ * the NB players who hold the ids of `idsBesidePros`.
  */
 export function planHistory(
   league: CollegeBasketballLeague,
   blob: HistoryRows,
   pros: ReadonlyArray<HistoryPro>,
+  holders: IdHolders = new Map(),
 ): HistoryPlan {
   const { gender } = COLLEGE_LEAGUE_PASSES[league];
   const teamOf = new Map(
@@ -307,6 +323,7 @@ export function planHistory(
     mine: fileOf(gender, blob),
     theirs: fileOf(gender === "men" ? "women" : "men", blob.other),
     pros,
+    holders,
   });
 
   const proOf = new Map(pros.map((p) => [p.playerId, p]));
@@ -328,6 +345,7 @@ export function planHistory(
     sharedIdsOtherName: resolved.sharedIdOtherName.length,
     inBothFiles: resolved.inBothFiles,
     leftOutOtherFile: resolved.leftOut.length,
+    idsOnAnotherPlayer: resolved.heldElsewhere.length,
     straySeasons: 0,
     contradictingStints: 0,
     schoolsNotLinked: 0,
@@ -340,6 +358,12 @@ export function planHistory(
   }
   for (const s of resolved.spareIds) {
     lines.push(`Second college id of a pro (${s.proof}): ${whoIs(s.athleteIds)}, added to ${proName(s.playerId)}`);
+  }
+  for (const h of resolved.heldElsewhere) {
+    lines.push(
+      `Already on another player: ${h.name}, college ${h.athleteIds.join("+")}, is on NB player ${h.heldBy.join(", ")}; ` +
+        `the proof that he is ${proName(h.playerId)} is not used`,
+    );
   }
   for (const s of resolved.sharedIdOtherName) {
     lines.push(`Shared id, other name: ${whoIs([s.athleteId])}, and NB's ${proName(s.playerId)}`);

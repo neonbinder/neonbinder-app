@@ -643,8 +643,9 @@ describe("one person in both genders' files", () => {
 
 describe("a rerun over what the first run wrote", () => {
   test("matches the same pros and writes nothing", async () => {
-    const { t, sportId, marsh, foxes } = await seedWorld();
+    const { t, sportId, marsh, foxes, wrens } = await seedWorld();
     const [rowan, amos, juniper] = ["Rowan Pettibone", "Amos Thistledown", "Juniper Kestrelby"];
+    const [cyrus, odessa] = ["Cyrus Fennimore Jr.", "Odessa Larkspur"];
     // By his first pro year, with a gap in his seasons that another id of his name fills.
     const gap = await seedPlayer(t, sportId, NAME, { slots: [["espnNbaAthleteId", "9300900"]], teamYears: [at(foxes, 2008, 2012)] });
     const twoIds = await seedPlayer(t, sportId, rowan, {
@@ -653,26 +654,39 @@ describe("a rerun over what the first run wrote", () => {
     const byFirstYear = await seedPlayer(t, sportId, amos, {
       slots: [["espnNbaAthleteId", "9300902"]], teamYears: [at(foxes, 2006, 2009)],
     });
+    // Each has an unproven second id whose one season is inside the years the first run writes.
+    const man = await seedPlayer(t, sportId, cyrus, { slots: [["espnNbaAthleteId", "9300903"]], teamYears: [at(foxes, 2006, 2009)] });
+    const woman = await seedPlayer(t, sportId, odessa, { slots: [["espnWnbaAthleteId", "9300904"]], teamYears: [at(wrens, 2006, 2009)] });
+    const row = (n: number, name: string): GameRow => ({ team: MARSH, id: `930000${n}`, name });
     const men: Files = {
       games: {
         2004: [
+          row(7, cyrus),
           { team: MARSH, id: "9300003", name: rowan },
           { team: MARSH, id: "9300004", name: `- ${rowan}` },
           { team: MARSH, id: "9300006", name: juniper },
         ],
         2005: [
+          row(7, cyrus),
+          row(8, "Jr Cyrus Fennimore"),
           { team: MARSH, id: "9300001", name: NAME },
           { team: MARSH, id: "9300003", name: rowan },
           { team: QUARRY, id: "9300005", name: amos },
         ],
-        2006: [{ team: MARSH, id: "9300002", name: NAME }, { team: QUARRY, id: "9300005", name: amos }],
+        2006: [row(7, cyrus), { team: MARSH, id: "9300002", name: NAME }, { team: QUARRY, id: "9300005", name: amos }],
         2007: [{ team: MARSH, id: "9300001", name: NAME }],
         2008: [{ team: MARSH, id: "9300001", name: NAME }],
       },
       core: { 2004: [{ id: "9300003", dob: "1984-03-14" }] },
     };
     const women: Files = {
-      games: { 2004: [{ team: MARSH, id: "9300006", name: juniper }], 2005: [{ team: MARSH, id: "9300006", name: juniper }], 2006: [], 2007: [], 2008: [] },
+      games: {
+        2004: [row(6, juniper), row(9, odessa)],
+        2005: [row(6, juniper), row(9, odessa), { team: MARSH, id: "9300010", name: `- ${odessa}` }],
+        2006: [row(9, odessa)],
+        2007: [],
+        2008: [],
+      },
     };
     /** Both loads; who each matched to a player NB holds. */
     const both = async () => {
@@ -690,18 +704,50 @@ describe("a rerun over what the first run wrote", () => {
     };
 
     const first = await both();
-    expect(first).toEqual([`9300001 ${gap}`, `9300003+9300004 ${twoIds}`, `9300005 ${byFirstYear}`]);
-    expect((await record(t)).counts).toMatchObject({ prosByFirstProYear: 2, prosByBirthDate: 1, spareCollegeIds: 1 });
+    expect(first).toEqual([
+      `9300001 ${gap}`, `9300003+9300004 ${twoIds}`, `9300005 ${byFirstYear}`, `9300007 ${man}`, `9300009 ${woman}`,
+    ]);
+    expect((await record(t)).counts).toMatchObject({ prosByFirstProYear: 3, prosByBirthDate: 1, spareCollegeIds: 1, idsOnAnotherPlayer: 0 });
     const after = await snapshot(t);
     expect(after.players.filter((p) => p._id === gap).map((p) => p.teamYears)).toEqual([
       [at(marsh, 2004, 2005), at(marsh, 2006, 2008), at(foxes, 2008, 2012)],
     ]);
-    // The three pros, the other id of NAME's, and the woman in both files.
-    expect(after.players).toHaveLength(5);
+    // The five pros, the second ids of NAME, Cyrus and Odessa, and the woman in both files.
+    expect(after.players).toHaveLength(9);
+    const onId = (value: string) => after.sourceIds.filter((r) => r.value === value).map((r) => r.playerId);
+    const [cyrus2, odessa2] = [onId("9300008"), onId("9300010")];
+    expect([cyrus2, odessa2].map((x) => x.length)).toEqual([1, 1]);
 
     expect(await both()).toEqual(first);
     expect(await snapshot(t)).toEqual(after);
-    expect((await record(t)).counts.playersCreated).toBeUndefined();
+    const line = (name: string, id: string, on: string, proName: string, pro: string) =>
+      `Already on another player: ${name}, college ${id}, is on NB player ${on}; the proof that he is ${proName} (${pro}) is not used`;
+    const [m, w] = [await record(t), await record(t, "wcbb")];
+    for (const r of [m, w]) {
+      expect(r.counts).toMatchObject({ idsOnAnotherPlayer: 1 });
+      expect([r.counts.playersCreated, r.counts.playersLinked]).toEqual([undefined, undefined]);
+    }
+    expect(m.lines).toContain(line("Jr Cyrus Fennimore", "9300008", cyrus2[0], cyrus, man));
+    expect(w.lines).toContain(line(odessa, "9300010", odessa2[0], odessa, woman));
+  });
+
+  test("a season missing from the player who holds the id is added to him, and nothing of the pro's", async () => {
+    const { t, sportId, marsh, foxes } = await seedWorld();
+    const pro = await seedPlayer(t, sportId, NAME, {
+      slots: [["espnNbaAthleteId", "9300900"]], teamYears: [at(marsh, 2002, 2006), at(foxes, 2006, 2009)],
+    });
+    const held = await seedPlayer(t, sportId, NAME, {
+      slots: [["espnMcbbAthleteId", "9300002"]], teamYears: [at(marsh, 2003, 2004)],
+    });
+    const [his, other] = [{ team: MARSH, id: "9300001", name: NAME }, { team: MARSH, id: "9300002", name: NAME }];
+    install({ games: { 2004: [his, other], 2005: [other], 2006: [his] } });
+    await run(t, { toSeason: 2006 });
+    const years = async (id: Id<"players">) => (await t.run((ctx) => ctx.db.get(id)))?.teamYears;
+    expect(await years(held)).toEqual([at(marsh, 2003, 2005)]);
+    expect(await years(pro)).toEqual([at(marsh, 2002, 2006), at(foxes, 2006, 2009)]);
+    expect(await idsOf(t, held)).toEqual(["espnMcbbAthleteId:9300002"]);
+    expect((await snapshot(t)).players).toHaveLength(2);
+    expect((await record(t)).counts).toMatchObject({ prosProven: 1, idsOnAnotherPlayer: 1 });
   });
 });
 

@@ -395,6 +395,57 @@ describe("the whole load: pros", () => {
     });
   });
 
+  describe("a college id NB holds on a player", () => {
+    const nb = pro({ athleteIds: ["77"], firstYear: 2012 });
+    const heldOn = (playerId: string, nameNormalized = nb.nameNormalized) => [{ playerId, nameNormalized }];
+    const planned = (sources: Source[], held: Record<string, ReturnType<typeof heldOn>>, with_ = nb) => {
+      const holders = new Map(Object.entries(held).map(([i, h]) => [`men:${i}`, h]));
+      const r = resolveHistory({ ...load(sources, [with_]), holders });
+      return {
+        ...r,
+        who: Object.fromEntries(r.people.map((p) => [p.athleteIds.join("+"), p.pro?.playerId ?? p.heldBy?.join(",")])),
+        lines: r.heldElsewhere.map((h) => `${h.athleteIds.join("+")} on ${h.heldBy.join(",")}, not ${h.playerId}`),
+      };
+    };
+    const main = id("11", [[2010, "a"], [2011, "a"], [2012, "a"]]);
+    const inside = id("12", [[2011, "a"]]);
+    /** As the first run leaves him. */
+    const written = { ...nb, collegeStints: [{ school: "a", fromYear: 2009, toYear: 2012 }] };
+
+    test("is that player: the pro's written years never prove it, and the pro's own id still matches", () => {
+      expect(planned([main, inside], {}).who).toEqual({ "11": "p1", "12": undefined });
+      const r = planned([main, inside], { "12": heldOn("other") }, written);
+      expect(r.who).toEqual({ "11": "p1", "12": "other" });
+      expect(r.lines).toEqual(["12 on other, not p1"]);
+      expect([r.spareIds, r.unprovenPros]).toEqual([[], []]);
+    });
+
+    test("does not compete for the pro, even with as good a proof", () => {
+      const rival = id("12", [[2012, "b"]]);
+      expect(planned([main, rival], {}).who).toEqual({ "11": undefined, "12": undefined });
+      expect(planned([main, rival], { "12": heldOn("other") }).who).toEqual({ "11": "p1", "12": "other" });
+    });
+
+    test("on the pro himself, or on a player of another name, changes nothing", () => {
+      for (const held of [heldOn("p1"), heldOn("other", "tobias wrenfield")]) {
+        const r = planned([main], { "11": held });
+        expect(r.who).toEqual({ "11": "p1" });
+        expect(r.lines).toEqual([]);
+      }
+    });
+
+    test("an id the college rule joins to it goes to the same player, unless it is the pro's by itself", () => {
+      const him = { birthDate: "1991-05-05" };
+      const [held, joined] = [id("11", [[2010, "a"]], him), id("77", [[2011, "a"]], him)];
+      expect(evidence(held, joined)).toEqual(proven("birth date"));
+      const stranger = planned([held, joined], { "11": heldOn("other") }, pro({ athleteIds: ["78"], firstYear: 2015 }));
+      expect(stranger.who).toEqual({ "11+77": "other" });
+      expect(stranger.people[0].seasons.map((s) => s.label)).toEqual([2010, 2011]);
+      expect(stranger.unprovenPros).toMatchObject([{ athleteIds: ["11", "77"], playerIds: ["p1"], why: "no proof" }]);
+      expect(planned([held, joined], { "11": heldOn("other") }).who).toEqual({ "11": "other", "77": "p1" });
+    });
+  });
+
   describe("a second college id of a pro already matched", () => {
     const him = { birthDate: "1991-05-05" };
     const matched = id("11", [[2011, "a", "4"], [2012, "a", "4"]], him);

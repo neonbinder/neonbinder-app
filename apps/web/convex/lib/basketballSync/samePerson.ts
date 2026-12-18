@@ -100,8 +100,17 @@ function toPerson(records: ReadonlyArray<CollegeRecord>): CollegePerson {
   };
 }
 
-/** `seasons` of a person with a `pro` leaves out the stray ones, so it can be empty. */
-export type ResolvedPerson = CollegePerson & { pro?: { playerId: string; proof: ProProof } };
+/**
+ * `seasons` of a person with a `pro` leaves out the stray ones, so it can be
+ * empty. `heldBy`: the NB players of his name who hold one of his college ids.
+ */
+export type ResolvedPerson = CollegePerson & { pro?: { playerId: string; proof: ProProof }; heldBy?: string[] };
+
+/** Who holds each college id in NB, by `${gender}:${athleteId}`. Only ids of people beside a pro's name matter. */
+export type IdHolders = ReadonlyMap<string, ReadonlyArray<NbPlayerName>>;
+
+/** A proof that a person is one pro, not used: his college id is on another NB player. */
+export type HeldElsewhere = { athleteIds: ReadonlyArray<string>; name: string; playerId: string; heldBy: string[] };
 
 /** A person created beside an NB pro of his name that nothing rules out. */
 export type UnprovenPro = {
@@ -130,6 +139,7 @@ export type HistoryResolution = {
     playerId: string;
     proof: ProProof;
   }>;
+  heldElsewhere: HeldElsewhere[];
   /** A pro's own id on a college person of another name who may still be him (`mayBeHim`): never linked. */
   sharedIdOtherName: Array<{ gender: CollegePerson["gender"]; athleteId: string; playerId: string }>;
 };
@@ -210,16 +220,46 @@ const anyRuledOut = (a: ReadonlyArray<CollegeRecord>, b: ReadonlyArray<CollegeRe
  * `strongestOnPro`). A person who loses to the one matched joins him when his
  * own evidence proves the same pro and disagrees with neither (`spareProof`),
  * and the college rule does not rule out him and another such person.
+ *
+ * A college id NB holds on a player of the same name is that player (`holders`).
+ * He claims no pro but himself, whatever the proof: on a rerun the pro's own
+ * stints, written by the first run, would "prove" the separate player that run
+ * made. Ids joined to his by the college rule go to him too, unless without his
+ * they are matched to a pro.
  */
 export function resolveHistory(load: {
   rows: ReadonlyArray<SchoolSeasonRow>;
   bios: ReadonlyArray<BioRow>;
   pros: ReadonlyArray<NbPro>;
+  holders?: IdHolders;
 }): HistoryResolution {
-  const groups = [
+  const isPro = new Set(load.pros.map((p) => `${p.league}:${p.playerId}`));
+  const holdersOf = (records: ReadonlyArray<CollegeRecord>): string[] => [
+    ...new Set(
+      records.flatMap((r) =>
+        (load.holders?.get(`${r.gender}:${r.athleteId}`) ?? [])
+          .filter((h) => namesAgree(r.name, h))
+          .map((h) => h.playerId),
+      ),
+    ),
+  ];
+  const onSomeoneElse = (r: CollegeRecord) =>
+    holdersOf([r]).some((playerId) => !isPro.has(`${PRO_LEAGUE_OF[r.gender]}:${playerId}`));
+  /** The two parts of a group judged apart: the first is on a player who is no pro. */
+  const parts: Array<[held: CollegePerson, rest: CollegePerson]> = [];
+  const recordsOf = new Map<CollegePerson, ReadonlyArray<CollegeRecord>>();
+  const asPerson = (records: ReadonlyArray<CollegeRecord>): CollegePerson => {
+    const person = toPerson(records);
+    recordsOf.set(person, records);
+    return person;
+  };
+  for (const group of [
     ...groupBy(collegeRecords(load.rows, load.bios), (r) => `${r.gender}:${normalizePlayerName(r.name)}`).values(),
-  ].flatMap(joinNamesakes);
-  const recordsOf = new Map(groups.map((records) => [toPerson(records), records]));
+  ].flatMap(joinNamesakes)) {
+    const held = group.filter(onSomeoneElse);
+    if (held.length === 0 || held.length === group.length) asPerson(group);
+    else parts.push([asPerson(held), asPerson(group.filter((r) => !held.includes(r)))]);
+  }
   const people = [...recordsOf.keys()];
 
   const prosByName = new Map<string, Set<NbPro>>();
@@ -232,10 +272,17 @@ export function resolveHistory(load: {
   const claimsOfPerson = new Map<CollegePerson, Claim[]>();
   const claimsOnPro = new Map<string, Claim[]>();
   const standing = new Map<CollegePerson, string[]>();
+  const heldElsewhere: HeldElsewhere[] = [];
   for (const person of people) {
+    const heldBy = holdersOf(recordsOf.get(person) ?? []);
     for (const pro of prosByName.get(`${PRO_LEAGUE_OF[person.gender]}:${normalizePlayerName(person.name)}`) ?? []) {
       const evidence = proEvidence(person, pro);
       if (evidence.kind === "ruled-out") continue;
+      if (evidence.kind === "proven" && heldBy.length > 0 && !heldBy.includes(pro.playerId)) {
+        const { athleteIds, name } = person;
+        heldElsewhere.push({ athleteIds, name, playerId: pro.playerId, heldBy });
+        continue;
+      }
       standing.set(person, [...(standing.get(person) ?? []), pro.playerId]);
       if (evidence.kind !== "proven") continue;
       const claim = { person, pro, tier: PRO_PROOFS.indexOf(evidence.by) };
@@ -268,14 +315,22 @@ export function resolveHistory(load: {
       ),
   );
   const isSpare = new Set(spares.map((s) => s.person));
+  const claimed = new Set([...matched.values()].map((c) => c.person));
+  /** The held part of a group whose rest is no pro: one person again. */
+  const restOf = new Map(parts.filter(([, rest]) => !claimed.has(rest) && !isSpare.has(rest)));
+  const joinedToHeld = new Set(restOf.values());
 
   const unprovenPros: UnprovenPro[] = [];
   const strayCollegeSeasons: HistoryResolution["strayCollegeSeasons"] = [];
-  const resolved = people.flatMap((person): ResolvedPerson[] => {
-    if (isSpare.has(person)) return [];
-    const playerIds = standing.get(person);
-    if (!playerIds) return [person];
-    const claims = claimsOfPerson.get(person);
+  const resolved = people.flatMap((part): ResolvedPerson[] => {
+    if (isSpare.has(part) || joinedToHeld.has(part)) return [];
+    const rest = restOf.get(part);
+    const person = rest ? toPerson([...records(part), ...records(rest)]) : part;
+    const heldBy = holdersOf(records(part));
+    const whoever = { ...person, ...(heldBy.length > 0 ? { heldBy } : {}) };
+    const playerIds = [...new Set([part, rest].flatMap((p) => (p && standing.get(p)) ?? []))];
+    if (playerIds.length === 0) return [whoever];
+    const claims = claimsOfPerson.get(part) ?? (rest && claimsOfPerson.get(rest));
     const claim = claims?.find((c) => matched.get(c.pro.playerId) === c);
     if (claim) {
       const { pro, tier } = claim;
@@ -294,7 +349,7 @@ export function resolveHistory(load: {
       playerIds: playerIds.sort(compareIds),
       why: claims ? "contested" : "no proof",
     });
-    return [person];
+    return [whoever];
   });
   const spareIds = spares
     .map(({ person, playerId, proof }) => ({ gender: person.gender, athleteIds: person.athleteIds, playerId, proof }))
@@ -311,7 +366,7 @@ export function resolveHistory(load: {
       }),
     )
     .sort((a, b) => compareIds(a.athleteId, b.athleteId) || compareIds(a.playerId, b.playerId));
-  return { people: resolved, unprovenPros, strayCollegeSeasons, spareIds, sharedIdOtherName };
+  return { people: resolved, unprovenPros, strayCollegeSeasons, spareIds, heldElsewhere, sharedIdOtherName };
 }
 
 // ---------------------------------------------------------------------------

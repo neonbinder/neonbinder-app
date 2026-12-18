@@ -17,7 +17,7 @@
  */
 import { normalizePlayerName } from "../../players";
 import { namesAgree } from "../sourceRosterWrites";
-import { resolveHistory, type HistoryResolution, type ResolvedPerson } from "./samePerson";
+import { resolveHistory, type HistoryResolution, type IdHolders, type ResolvedPerson } from "./samePerson";
 import {
   collegeRuleOut,
   PRO_LEAGUE_OF,
@@ -94,16 +94,17 @@ export function resolveBothFiles(load: {
   mine: CollegeFile;
   theirs: CollegeFile;
   pros: ReadonlyArray<NbPro>;
+  holders?: IdHolders;
 }): BothFilesResolution {
-  const { mine, theirs, pros } = load;
+  const { mine, theirs, pros, holders } = load;
   const records = new Map(
     [mine, theirs].flatMap((f) =>
       collegeRecords(f.rows, f.bios).map((r) => [`${r.gender}:${r.athleteId}`, r] as const),
     ),
   );
   const known = withStraySeasons(pros, (gender, id) => records.get(`${gender}:${id}`));
-  const resolved = resolveHistory({ ...mine, pros: known });
-  const others = resolveHistory({ ...theirs, pros: known }).people;
+  const resolved = resolveHistory({ ...mine, pros: known, holders });
+  const others = resolveHistory({ ...theirs, pros: known, holders }).people;
 
   const otherOf = new Map(others.flatMap((p) => p.athleteIds.map((id) => [id, p] as const)));
   const proOf = new Map(
@@ -125,6 +126,7 @@ export function resolveBothFiles(load: {
   const people: BothFilesResolution["people"] = [];
   const leftOut: LeftOut[] = [];
   const strayCollegeSeasons = [...resolved.strayCollegeSeasons];
+  const heldElsewhere = [...resolved.heldElsewhere];
   let inBothFiles = 0;
   for (const person of resolved.people) {
     // A pro of this gender is found already; his stray row is the other file's.
@@ -132,7 +134,7 @@ export function resolveBothFiles(load: {
       people.push(person);
       continue;
     }
-    const { gender, athleteIds, name } = person;
+    const { gender, athleteIds, name, heldBy } = person;
     const same = [
       ...new Set(
         athleteIds.flatMap((id) => {
@@ -145,7 +147,10 @@ export function resolveBothFiles(load: {
     const pro = athleteIds
       .map((id) => proOf.get(`${otherLeague}:${id}`))
       .find((p) => p !== undefined && namesAgree(name, p));
-    if (pro) {
+    // His college id is on another NB player: he is that one, as in `resolveHistory`.
+    if (pro && heldBy && !heldBy.includes(pro.playerId)) {
+      heldElsewhere.push({ athleteIds, name, playerId: pro.playerId, heldBy });
+    } else if (pro) {
       inBothFiles += 1;
       const { playerId } = pro;
       const { seasons, stray } = splitAtPro(person.seasons, pro);
@@ -172,5 +177,5 @@ export function resolveBothFiles(load: {
   // Nobody is made beside a same-name pro for someone who was left out, or who is the other league's pro.
   const made = new Set(people.filter((p) => p.otherFilePro === undefined).map((p) => p.athleteIds[0]));
   const unprovenPros = resolved.unprovenPros.filter((u) => made.has(u.athleteIds[0]));
-  return { ...resolved, people, unprovenPros, strayCollegeSeasons, leftOut, inBothFiles };
+  return { ...resolved, people, unprovenPros, strayCollegeSeasons, heldElsewhere, leftOut, inBothFiles };
 }

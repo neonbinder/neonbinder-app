@@ -23,11 +23,13 @@ import { internalAction, type ActionCtx } from "./_generated/server";
 import { getCollegeGameRosterPairs, getCollegePlayerCore } from "./adapters/sportsdataverse";
 import { assertBulkLoadArmed } from "./bulkLoad";
 import { HISTORY_PEOPLE_PER_CALL } from "./collegeBasketballHistoryWrites";
-import { collegeLeagueValidator } from "./collegeBasketballSyncWrites";
+import { COLLEGE_IDS_PER_QUERY, collegeLeagueValidator } from "./collegeBasketballSyncWrites";
+import { COLLEGE_LEAGUE_PASSES } from "./lib/basketballSync/college";
 import {
   addOtherFile,
   addSeason,
   emptyHistoryRows,
+  idsBesidePros,
   parseHistoryBlob,
   planHistory,
   type HistoryBlob,
@@ -37,8 +39,9 @@ import {
   type HistoryRows,
 } from "./lib/basketballSync/collegeHistory";
 import { otherCollegeLeague, type CollegeBasketballLeague } from "./lib/basketballSync/collegeRosterSource";
+import type { NbPlayerName } from "./lib/basketballSync/samePerson";
 import { HISTORY_STEP_BUDGET_MS } from "./mlbHistory";
-import { messageOf } from "./mlbSync";
+import { chunk, messageOf } from "./mlbSync";
 
 const runValidator = v.object({
   runId: v.string(),
@@ -146,7 +149,19 @@ async function resolve(ctx: ActionCtx, run: CollegeHistoryRun, blob: HistoryRows
       cursor = page.continueCursor;
     }
   }
-  await stage(ctx, run, planHistory(run.league, blob, [...pros.values()]));
+  const nbPros = [...pros.values()];
+  const beside = idsBesidePros(run.league, blob, nbPros);
+  const holders = new Map<string, NbPlayerName[]>();
+  for (const league of ["mcbb", "wcbb"] as const) {
+    for (const athleteIds of chunk(beside[league], COLLEGE_IDS_PER_QUERY)) {
+      const found = await ctx.runQuery(internal.collegeBasketballHistoryWrites.collegeIdHolders, { league, athleteIds });
+      for (const { athleteId, ...holder } of found) {
+        const key = `${COLLEGE_LEAGUE_PASSES[league].gender}:${athleteId}`;
+        holders.set(key, [...(holders.get(key) ?? []), holder]);
+      }
+    }
+  }
+  await stage(ctx, run, planHistory(run.league, blob, nbPros, holders));
 }
 
 /** Write from `at` until the plan or the step's time runs out; true when the plan is done. */
