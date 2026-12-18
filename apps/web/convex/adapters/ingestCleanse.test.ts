@@ -139,6 +139,109 @@ describe("BSC selector labels", () => {
   });
 });
 
+describe("BSC variant labels lose no rn (NEO-867)", () => {
+  /** BSC's variantName facet, as it arrives: an interior "rn" became a space. */
+  const brokenFacet = {
+    aggregations: {
+      variantName: [
+        { label: "Chromatic Co erstones Red Refractor", slug: "chromatic-co-erstones-red-refractor", count: 4 },
+        { label: "Prospects Inte ational Refractor", slug: "prospects-inte-ational-refractor", count: 3 },
+        { label: "Beast Mode Autographs", slug: "beast-mode-autographs", count: 2 },
+      ],
+      setName: [
+        { label: "2026 Co erstones Set", slug: "2026-co-erstones-set", count: 5 },
+      ],
+    },
+  };
+
+  const stubFilters = () => {
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", (async (url: string | URL | Request) => {
+      sent.push(String(url));
+      return jsonResponse(brokenFacet);
+    }) as unknown as typeof fetch);
+    return sent;
+  };
+
+  test("level insert (the variantName facet) repairs the label; the slug is byte for byte", async () => {
+    stubFilters();
+    const t = convexTest(schema, modules);
+    const result = await t.withIdentity(ADMIN).action(api.adapters.buysportscards.fetchBscSelectorOptions, {
+      level: "insert",
+      parentFilters: { sport: "Baseball", year: "2026" },
+      platformFilters: { sport: ["baseball"], year: ["2026"], setName: ["topps-chrome"], variant: ["insert"] },
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.options).toEqual([
+      { value: "Chromatic Cornerstones Red Refractor", platformValue: "chromatic-co-erstones-red-refractor" },
+      { value: "Prospects International Refractor", platformValue: "prospects-inte-ational-refractor" },
+      // Not a lost rn: left exactly as BSC sent it.
+      { value: "Beast Mode Autographs", platformValue: "beast-mode-autographs" },
+    ]);
+  });
+
+  test("another level (setName) with a broken-looking label is left as sent", async () => {
+    stubFilters();
+    const t = convexTest(schema, modules);
+    const result = await t.withIdentity(ADMIN).action(api.adapters.buysportscards.fetchBscSelectorOptions, {
+      level: "setName",
+      parentFilters: { sport: "Baseball", year: "2026" },
+      platformFilters: { sport: ["baseball"], year: ["2026"] },
+    });
+
+    expect(result.options).toEqual([
+      { value: "2026 Co erstones Set", platformValue: "2026-co-erstones-set" },
+    ]);
+  });
+
+  test("an answer kept before the fix (broken labels in the cache) comes out repaired", async () => {
+    const sent = stubFilters();
+    const t = convexTest(schema, modules);
+    const setId = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("selectorOptions", {
+        level: "setName",
+        value: "Topps Chrome",
+        platformData: { bsc: { b0: "topps-chrome" } },
+        children: [],
+        lastUpdated: 1,
+      });
+      await ctx.db.insert("setUpRuns", {
+        setId: id,
+        startedByUserId: ADMIN.subject,
+        startedAt: Date.now(),
+        lastActivityAt: Date.now(),
+      });
+      return id;
+    });
+    const ask = () =>
+      t.withIdentity(ADMIN).action(api.adapters.buysportscards.fetchBscSelectorOptions, {
+        level: "insert",
+        parentFilters: {},
+        platformFilters: { sport: ["baseball"], year: ["2026"], setName: ["topps-chrome"], variant: ["insert"] },
+        cacheSetId: setId,
+      });
+
+    const first = await ask();
+    // The cache holds what BSC sent, the labels broken: the same bytes a
+    // pre-fix deployment kept.
+    const kept = await t.run(async (ctx) =>
+      (await ctx.db.query("marketplaceFetchCacheChunks").collect()).map((c) => c.json).join(""),
+    );
+    expect(kept).toContain("Chromatic Co erstones Red Refractor");
+
+    const second = await ask();
+    expect(sent).toHaveLength(1); // the second answer came from the cache
+    expect(second.options).toEqual(first.options);
+    expect(second.options.map((o) => o.value)).toEqual([
+      "Chromatic Cornerstones Red Refractor",
+      "Prospects International Refractor",
+      "Beast Mode Autographs",
+    ]);
+    expect(second.options[0].platformValue).toBe("chromatic-co-erstones-red-refractor");
+  });
+});
+
 describe("BSC checklist rows", () => {
   test("a player field with the backslash comes out cleansed; the card id is untouched", async () => {
     const cardId = "bsc\\id\u00AD-1";

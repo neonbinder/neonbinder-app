@@ -60,6 +60,7 @@ import {
 // backslash it uses for an accent, soft hyphens, zero-width characters). Ids,
 // slugs and `platformRef` are never passed through it.
 import { cleanseExternalName } from "../../lib/entities/cleanse-name";
+import { restoreLostRn } from "../../lib/entities/restore-bsc-rn";
 import {
   splitUnnumberedPrintRun,
   takeUnnumberedPrintRun,
@@ -1067,7 +1068,22 @@ async function fetchBscSelectorOptionsFor(
       await waits?.drain();
     }
   };
-  return await withBscOptionsCache(ctx, args, live);
+  const result = await withBscOptionsCache(ctx, args, live);
+  return repairVariantLabels(args.level, result);
+}
+
+/**
+ * NEO-867 — BSC sends a variant (insert/parallel) name with an interior "rn"
+ * replaced by a space ("Co erstones"). Only the variantName facet's LABELS are
+ * repaired, here where both a live answer and a kept (cached) one leave, so
+ * neither can skip it. The slug (`platformValue`) is never touched.
+ */
+function repairVariantLabels(level: string, result: BscOptionsResult): BscOptionsResult {
+  if (LEVEL_TO_BSC_FACET[level] !== "variantName" || !result.success) return result;
+  return {
+    ...result,
+    options: result.options.map((o) => ({ ...o, value: restoreLostRn(o.value) })),
+  };
 }
 
 /**
