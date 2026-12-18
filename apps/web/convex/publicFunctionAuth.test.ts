@@ -547,6 +547,28 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
     ).toEqual([]);
   });
 
+  test("players.search with allNamesakes answers empty signed out and the row signed in", async () => {
+    // NEO-865: the namesake widening sits behind the same signed-in gate as
+    // the plain search, so the extra reads are never offered to a signed-out
+    // caller.
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    await t.run(async (ctx) =>
+      ctx.db.insert("players", {
+        name: "Mike Trout",
+        nameNormalized: "mike trout",
+        sportId,
+        createdByUserId: "seed",
+        lastUpdated: 1_700_000_000_000,
+      }),
+    );
+    const args = { query: "Mike Trout", sportId, allNamesakes: true as const };
+
+    expect(await t.query(api.players.search, args)).toEqual([]);
+    const rows = await t.withIdentity(SIGNED_IN).query(api.players.search, args);
+    expect(rows.map((r) => r.name)).toEqual(["Mike Trout"]);
+  });
+
   test("teams.pickerCandidates is signed-in, not admin, and answers empty rather than throwing", async () => {
     // NEO-331: the ranked twin of `teams.search`, behind the same softer gate
     // for the same reason. Both modes are pinned — search and browse ("") —

@@ -3633,7 +3633,8 @@ export const search = query({
      * index reads (3 calls, at most 99 documents), at most 66 `db.get`s for
      * membership and alias rows, and for each of at most 32 extra rows one
      * `additionalSportIds` query, up to 3 team reads and one sport read. That
-     * is 3 + 66 + 32 x 5 = 229 db calls and about 325 documents, against
+     * is 3 + 66 + 32 x 5 = 229 db calls and about 800 documents (`additionalSportIds` can read up to 16 rows
+     * per player), against
      * Convex's 4,096 calls and 32,000 documents a query.
      */
     allNamesakes: v.optional(v.literal(true)),
@@ -3777,7 +3778,8 @@ export const search = query({
       }
       out.push({
         ...toPublicPlayer(doc),
-        // One indexed read per row, bounded by `SEARCH_MAX_LIMIT`.
+        // One indexed read per row, bounded by `SEARCH_MAX_LIMIT` plus
+        // `PLAYER_AUTO_LINK_SCAN_LIMIT` (the `allNamesakes` extras).
         alsoSportIds: await additionalSportIds(ctx, doc._id),
         sportValue: sportValueById.get(sportKey)!,
         stints,
