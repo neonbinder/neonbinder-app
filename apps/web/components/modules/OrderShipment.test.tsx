@@ -27,6 +27,19 @@ describe("OrderShipment", () => {
     expect(screen.getAllByText(long).find((el) => el.tagName === "SPAN")?.className).toContain("wrap-anywhere");
   });
 
+  it("NEO-903: orders shipped together are named in one heading; a lone order keeps its own", () => {
+    const view = render(
+      <OrderShipment orderNo="27-1" orderDate={ORDERED} shipState="shipped" otherOrderNos={["11-2"]} />,
+    );
+    expect(screen.getByRole("heading", { level: 2, name: "Orders 27-1 and 11-2" })).toBeTruthy();
+    view.unmount();
+    render(<OrderShipment orderNo="27-1" orderDate={ORDERED} shipState="shipped" otherOrderNos={["11-2", "33-3"]} />);
+    expect(screen.getByRole("heading", { level: 2, name: "Orders 27-1, 11-2 and 33-3" })).toBeTruthy();
+    cleanup();
+    render(<OrderShipment orderNo="27-1" orderDate={ORDERED} shipState="shipped" otherOrderNos={[]} />);
+    expect(screen.getByRole("heading", { level: 2, name: "Order 27-1" })).toBeTruthy();
+  });
+
   it("links the carrier's own page for every carrier it names, and says it opens in a new tab", () => {
     const expected = {
       usps: "https://tools.usps.com/go/TrackConfirmAction?tLabels=1234567890",

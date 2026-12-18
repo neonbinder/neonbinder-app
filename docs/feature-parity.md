@@ -97,7 +97,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 | Quick count into a box | Checklist counts typed straight into a target box | `/inventory?tab=checklists&box=` | `collection`, `collectionInventory` | KEY | — | shipped | — | — |
 | Marketplace listing | Listing gate, held cards, Sync, listed-on, MySlabs hold release | card drawer, Sync status | `listingSync`, `listingGate`, `listingDrainMyslabs`, `cardListedOn` | — | L5, L14 | shipped | — | — |
 | Sync status | What is syncing, what waits, each set's last result | `/inventory?tab=sync` | `listingSync`, `syncReports` | — | — | shipped | — | — |
-| Sales | Marketplace orders; show sales pending confirm or cancel; packing list; order sticker | `/inventory?tab=sales` | `listingSales`, `inPersonSales`, `orderSticker`, `shipmentTracking` | PRT | L9, L10 | shipped | — | — |
+| Sales | Marketplace orders (eBay orders shipped together show as one, total after refunds); show sales pending confirm or cancel; packing list; order sticker | `/inventory?tab=sales` | `listingSales`, `inPersonSales`, `orderSticker`, `shipmentTracking` | PRT | L9, L10 | shipped | — | — |
 | Pick list | Pull sold cards: mark pulled, sold photos, print sheet | `/inventory?tab=pick` | `pickList` | PRT | L9, L12 | shipped | — | — |
 | Price stickers | QR price stickers for the show table | boxes, inventory | `saleStickers`, `stickerCaptions` | PRT | L9, L10, L12 | shipped | — | — |
 

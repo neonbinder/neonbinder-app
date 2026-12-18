@@ -3,13 +3,14 @@ import { ArrowTopRightOnSquareIcon, PrinterIcon } from "@heroicons/react/24/outl
 import NeonButton from "@/components/modules/NeonButton";
 import { ConfirmDialog } from "@/components/modules/confirm-dialog";
 import { printOrderSticker, type StickerCaption } from "@/lib/print/order-sticker-html";
+import { orderNumbersPhrase } from "@/lib/shipping/order-numbers";
 import { scanPageUrl } from "@/lib/shipping/scan-page-link";
 import { FOCUS } from "../../../prototypes/p1/ui";
 import { SkeletonBars } from "../../catalog/Skeleton";
 import { cardLabel } from "../../data/labels";
 import { useCards, useListing, type ListingExtension } from "../../data/store";
 import { useSearchParams } from "react-router";
-import type { Card, CardId, EbaySetupView, ListingPlatform, Sale, SaleItem, SalePlatform } from "../../data/types";
+import type { Card, CardId, EbaySetupView, ListingPlatform, Sale, SaleItem, SaleMember, SalePlatform } from "../../data/types";
 import {
   BSC_NAME,
   PLATFORM_NAME,
@@ -42,6 +43,16 @@ const PLATFORM_ORDER: ListingPlatform[] = ["bsc", "ebay", "myslabs"];
  * rest of the screen keeps `PLATFORM_NAME`.
  */
 const STICKER_PLATFORM_NAME: Partial<Record<SalePlatform, string>> = { bsc: "BSC" };
+
+/** The orders an entry holds: its combined orders, or itself. */
+function ordersOf(sale: Sale): SaleMember[] {
+  return sale.combined?.orders ?? [sale];
+}
+
+/** A one-order link may carry any order of an entry's id (the Pick List links the order it knows). */
+function holds(sale: Sale, id: string): boolean {
+  return sale.id === id || (sale.combined?.orders.some((order) => order.id === id) ?? false);
+}
 
 /** How many more pages a one-order link loads looking for its order. */
 const SEEK_PAGES = 10;
@@ -100,6 +111,12 @@ function either(platforms: ListingPlatform[]): string {
  * status line above the list (a dropped sale leaves the list, so the line can't
  * live in its row). Neither can be undone.
  *
+ * NEO-903: eBay orders the seller shipped together (one tracking number) are one
+ * entry: "eBay orders A and B", every order's lines under its own number, one
+ * total after refunds (the server's `amount`) with the refund beside it, and one
+ * "Print QR sticker" (its code opens the whole parcel). `?sorder=` finds the entry
+ * by any of its orders. An order with a refund shows its net total and the refund.
+ *
  * Hidden in a store with no listing (the demo): the page leaves the tab out.
  */
 export default function SalesTab() {
@@ -137,7 +154,8 @@ function Sales({ listing }: { listing: ListingExtension }) {
   }, [settings, page.sales]);
   const cardIds = useMemo(() => {
     const ids = new Set<CardId>();
-    for (const sale of page.sales ?? []) for (const item of sale.items) if (item.cardId) ids.add(item.cardId);
+    for (const sale of page.sales ?? [])
+      for (const order of ordersOf(sale)) for (const item of order.items) if (item.cardId) ids.add(item.cardId);
     return [...ids];
   }, [page.sales]);
   const cards = useCards(cardIds.length > 0 ? cardIds : null);
@@ -172,7 +190,7 @@ function Sales({ listing }: { listing: ListingExtension }) {
   // A one-order link: load on until the order shows (or the pages run out).
   const [params] = useSearchParams();
   const wanted = params.get(SALE_PARAM);
-  const found = wanted !== null && (page.sales ?? []).some((sale) => sale.id === wanted);
+  const found = wanted !== null && (page.sales ?? []).some((sale) => holds(sale, wanted));
   const sought = useRef(0);
   const { canLoadMore, loadingMore, loadMore } = page;
   const loaded = page.sales !== undefined;
@@ -347,7 +365,7 @@ function Sales({ listing }: { listing: ListingExtension }) {
                 sale={sale}
                 cards={byId}
                 sandbox={sandbox}
-                picked={sale.id === wanted}
+                picked={wanted !== null && holds(sale, wanted)}
                 printSticker={printSticker}
                 onConfirm={onConfirm}
                 onCancel={onCancel}
@@ -401,16 +419,16 @@ function Sales({ listing }: { listing: ListingExtension }) {
  * slab we hold no card for). BuySportsCards lines are always cards. Same rule
  * as the dashboard's Out the Door (`unitOf`).
  */
-function unitOf(sale: Sale): "card" | "item" {
-  switch (sale.platform) {
+function unitOf(platform: SalePlatform, items: ReadonlyArray<SaleItem>): "card" | "item" {
+  switch (platform) {
     case "bsc":
     case "inPerson":
       return "card";
     case "ebay":
     case "myslabs":
-      return sale.items.some((item) => item.cardId === undefined) ? "item" : "card";
+      return items.some((item) => item.cardId === undefined) ? "item" : "card";
     default: {
-      const unreachable: never = sale.platform;
+      const unreachable: never = platform;
       return unreachable;
     }
   }
@@ -453,6 +471,7 @@ function Order({
     setPrinting(true);
     setPrintFailed(false);
     try {
+      // A parcel's sticker is made from its head order: any order's token opens the whole parcel.
       await printSticker(sale.id, { platform: STICKER_PLATFORM_NAME[sale.platform] ?? name, orderNo: sale.orderNo });
     } catch {
       setPrintFailed(true);
@@ -465,9 +484,20 @@ function Order({
     if (picked) headRef.current?.focus();
   }, [picked]);
   const name = SALE_VENUE_NAME[sale.platform];
-  const total = sale.totals.totalCents ?? sale.totals.subtotalCents;
-  const copies = sale.items.reduce((n, item) => n + item.quantity, 0);
-  const unit = unitOf(sale);
+  // NEO-903: an entry holds one order, or every order of a parcel shipped together.
+  const orders = ordersOf(sale);
+  const combined = sale.combined !== undefined;
+  const title = combined
+    ? `${name} orders ${orderNumbersPhrase(orders.map((order) => order.orderNo))}`
+    : `${name} order ${sale.orderNo}`;
+  // The server's total is after refunds, for one order or the whole parcel. A parcel with an order that
+  // has no total states none (never an amount NB can't back).
+  const total = combined
+    ? sale.amount?.totalCents
+    : (sale.amount?.totalCents ?? sale.totals.totalCents ?? sale.totals.subtotalCents);
+  const refunded = sale.amount?.refundedCents;
+  const copies = orders.reduce((n, order) => n + order.items.reduce((m, item) => m + item.quantity, 0), 0);
+  const unit = unitOf(sale.platform, orders.flatMap((order) => order.items));
   const inPerson = sale.platform === "inPerson" ? sale.inPerson : undefined;
   const agreed = inPerson !== undefined && total !== undefined && total !== inPerson.listCents;
   const busy = working !== null;
@@ -481,17 +511,16 @@ function Order({
         <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 pt-3 pb-2.5">
           {/* The marketplace is in the name: BSC and eBay orders share one list. */}
           <h3 ref={headRef} id={titleId} tabIndex={-1} className="rounded-sm text-base font-semibold tabular-nums focus-outline">
-            {name} order {sale.orderNo}
+            {title}
           </h3>
-          <span className="rounded-full border border-rule-strong px-2 py-0.5 text-xs font-medium text-ink-2">
-            {orderStatus(sale.status, sale.platform)}
-          </span>
+          {/* A parcel's orders each carry their own status and day, under their own number. */}
+          {!combined && <StatusPill sale={sale} />}
           {inPerson && (
             <span className="rounded-full border border-rule-strong px-2 py-0.5 text-xs font-medium text-ink-2">
               {(inPerson.pending ? IN_PERSON_CLAIMED_METHOD_NAME : IN_PERSON_METHOD_NAME)[inPerson.method]}
             </span>
           )}
-          <span className="text-sm text-ink-3">{orderDay(sale.orderDate)}</span>
+          {!combined && <span className="text-sm text-ink-3">{orderDay(sale.orderDate)}</span>}
           <span className="ml-auto text-sm text-ink-2">
             {copies} {copies === 1 ? unit : `${unit}s`}
             {total !== undefined && (
@@ -501,7 +530,14 @@ function Order({
                 {agreed && <span className="text-ink-3"> (list {dollars(inPerson.listCents)})</span>}
               </>
             )}
-            {sale.totals.netCents !== undefined && (
+            {refunded !== undefined && (
+              <span className="text-ink-3">
+                {total !== undefined ? " (" : ", "}
+                {total !== undefined ? "after " : ""}
+                {dollars(refunded)} refunded{total !== undefined ? ")" : ""}
+              </span>
+            )}
+            {!combined && sale.totals.netCents !== undefined && (
               <span className="text-ink-3">, you keep {dollars(sale.totals.netCents)}</span>
             )}
           </span>
@@ -511,7 +547,7 @@ function Order({
               variant="secondary"
               outline
               size="2"
-              aria-label={`Print QR sticker for ${name} order ${sale.orderNo}`}
+              aria-label={`Print QR sticker for ${title}`}
               aria-describedby={printFailed ? printFailedId : undefined}
               aria-disabled={printing || undefined}
               aria-busy={printing || undefined}
@@ -567,56 +603,91 @@ function Order({
               {STICKER_FAILED}
             </p>
           )}
-          {sale.platform === "myslabs" && (
-            <a
-              href={myslabsSlabUrl(sale.orderNo)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-6 basis-full items-center gap-1 rounded-sm py-0.5 text-sm font-medium text-neon-blue-text underline focus-outline max-sm:min-h-11"
-            >
-              Open slab {sale.orderNo} on {name}
-              <ArrowTopRightOnSquareIcon aria-hidden="true" className="h-4 w-4" />
-              <span className="sr-only"> (opens in a new tab)</span>
-            </a>
-          )}
-          {sale.platform === "bsc" && (
-            <a
-              href={BSC_ORDER_DETAIL_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-6 basis-full items-center gap-1 rounded-sm py-0.5 text-sm font-medium text-neon-blue-text underline focus-outline max-sm:min-h-11"
-            >
-              Open order {sale.orderNo} on {name}
-              <ArrowTopRightOnSquareIcon aria-hidden="true" className="h-4 w-4" />
-              <span className="sr-only"> (opens in a new tab)</span>
-            </a>
-          )}
-          {sale.platform === "ebay" && (
-            <a
-              href={ebayOrderUrl(sale.orderNo, sandbox)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-6 basis-full items-center gap-1 rounded-sm py-0.5 text-sm font-medium text-neon-blue-text underline focus-outline max-sm:min-h-11"
-            >
-              Open order {sale.orderNo} on {name}
-              <ArrowTopRightOnSquareIcon aria-hidden="true" className="h-4 w-4" />
-              <span className="sr-only"> (opens in a new tab)</span>
-            </a>
-          )}
+          {!combined && <OrderLinks sale={sale} name={name} sandbox={sandbox} />}
         </header>
-        {/* The tear line of a sales slip. */}
-        <ul className="space-y-2 border-t border-dashed border-rule-strong px-4 pt-2.5 pb-3">
-          {sale.items.map((item, i) => (
-            <Line
-              key={`${item.cardId ?? "unmatched"}-${item.condition}-${i}`}
-              item={item}
-              platform={sale.platform}
-              card={item.cardId ? cards.get(item.cardId) : undefined}
-            />
-          ))}
-        </ul>
+        {combined ? (
+          // NEO-903: each order of the parcel under its own number and status, its lines below it.
+          orders.map((order) => (
+            <section
+              key={order.id}
+              aria-labelledby={`${titleId}-${order.id}`}
+              className="space-y-2 border-t border-dashed border-rule-strong px-4 pt-2.5 pb-3"
+            >
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <h4 id={`${titleId}-${order.id}`} className="text-sm font-semibold tabular-nums">
+                  {name} order {order.orderNo}
+                </h4>
+                <StatusPill sale={order} />
+                <span className="text-sm text-ink-3">{orderDay(order.orderDate)}</span>
+                <OrderLinks sale={order} name={name} sandbox={sandbox} />
+              </div>
+              <Lines sale={order} cards={cards} />
+            </section>
+          ))
+        ) : (
+          <Lines sale={sale} cards={cards} className="border-t border-dashed border-rule-strong px-4 pt-2.5 pb-3" />
+        )}
       </article>
     </li>
+  );
+}
+
+function StatusPill({ sale }: { sale: SaleMember }) {
+  return (
+    <span className="rounded-full border border-rule-strong px-2 py-0.5 text-xs font-medium text-ink-2">
+      {orderStatus(sale.status, sale.platform)}
+    </span>
+  );
+}
+
+const ORDER_LINK =
+  "inline-flex min-h-6 basis-full items-center gap-1 rounded-sm py-0.5 text-sm font-medium text-neon-blue-text underline focus-outline max-sm:min-h-11";
+
+/** The link from an order to itself on its marketplace: MySlabs' slab, BSC's order-detail page, eBay's Seller Hub. */
+function OrderLinks({ sale, name, sandbox }: { sale: SaleMember; name: string; sandbox: boolean }) {
+  if (sale.platform === "myslabs") {
+    return (
+      <a href={myslabsSlabUrl(sale.orderNo)} target="_blank" rel="noopener noreferrer" className={ORDER_LINK}>
+        Open slab {sale.orderNo} on {name}
+        <ArrowTopRightOnSquareIcon aria-hidden="true" className="h-4 w-4" />
+        <span className="sr-only"> (opens in a new tab)</span>
+      </a>
+    );
+  }
+  if (sale.platform === "bsc") {
+    return (
+      <a href={BSC_ORDER_DETAIL_URL} target="_blank" rel="noopener noreferrer" className={ORDER_LINK}>
+        Open order {sale.orderNo} on {name}
+        <ArrowTopRightOnSquareIcon aria-hidden="true" className="h-4 w-4" />
+        <span className="sr-only"> (opens in a new tab)</span>
+      </a>
+    );
+  }
+  if (sale.platform === "ebay") {
+    return (
+      <a href={ebayOrderUrl(sale.orderNo, sandbox)} target="_blank" rel="noopener noreferrer" className={ORDER_LINK}>
+        Open order {sale.orderNo} on {name}
+        <ArrowTopRightOnSquareIcon aria-hidden="true" className="h-4 w-4" />
+        <span className="sr-only"> (opens in a new tab)</span>
+      </a>
+    );
+  }
+  return null;
+}
+
+/** An order's lines. */
+function Lines({ sale, cards, className }: { sale: SaleMember; cards: ReadonlyMap<CardId, Card>; className?: string }) {
+  return (
+    <ul className={`space-y-2 ${className ?? ""}`}>
+      {sale.items.map((item, i) => (
+        <Line
+          key={`${item.cardId ?? "unmatched"}-${item.condition}-${i}`}
+          item={item}
+          platform={sale.platform}
+          card={item.cardId ? cards.get(item.cardId) : undefined}
+        />
+      ))}
+    </ul>
   );
 }
 

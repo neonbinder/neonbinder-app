@@ -209,6 +209,36 @@ describe("toSale", () => {
     });
   });
 
+  it("NEO-903: the amount, the refund and a combined entry's every order are carried; a plain order has none of them", () => {
+    const plain = toSale(sale([]));
+    expect(plain).not.toHaveProperty("amount");
+    expect(plain).not.toHaveProperty("combined");
+    const line = { condition: "NM", quantity: 1, priceCents: 100, applied: true };
+    const member = (id: string, orderNo: string) => ({
+      _id: id,
+      platform: "ebay",
+      orderNo,
+      orderDate: 5,
+      status: "PARTIALLY_REFUNDED_FULFILLED",
+      totals: { totalCents: 300, refundedCents: 98 },
+      amount: { totalCents: 202, refundedCents: 98 },
+      items: [line],
+    });
+    const head = {
+      ...member("s2", "B"),
+      amount: { totalCents: 404, refundedCents: 196 },
+      combined: { orders: [member("s2", "B"), member("s1", "A")] },
+    };
+    const got = toSale(head as unknown as RawSale);
+    expect(got.amount).toEqual({ totalCents: 404, refundedCents: 196 });
+    expect(got.totals.refundedCents).toBe(98);
+    expect(got.combined?.orders.map((o) => [o.id, o.orderNo, o.amount?.totalCents, o.items.length])).toEqual([
+      ["s2", "B", 202, 1],
+      ["s1", "A", 202, 1],
+    ]);
+    expect(got.combined?.orders[0]).not.toHaveProperty("combined");
+  });
+
   it("an item NB could not match has no cardId, problem or shortBy keys at all", () => {
     const [item] = toSale(
       sale([{ condition: "NM", quantity: 1, priceCents: 250, applied: false }]),

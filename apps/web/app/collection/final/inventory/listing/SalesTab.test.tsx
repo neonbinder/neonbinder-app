@@ -433,6 +433,124 @@ describe("the Sales tab", () => {
 });
 
 /**
+ * NEO-903 — eBay orders the seller shipped together are one entry: both numbers, every line under its
+ * own order, one total after refunds and the refund, one sticker.
+ */
+describe("eBay orders shipped together (NEO-903)", () => {
+  const TOKEN = "AbCdEfGhIjKlMnOpQrStUv";
+  const ebayOrder = (id: string, orderNo: string, over: Partial<Sale> = {}): Sale =>
+    sale({
+      id,
+      platform: "ebay",
+      orderNo,
+      status: "PARTIALLY_REFUNDED_FULFILLED",
+      totals: { totalCents: 253 },
+      ...over,
+    });
+  const newer = ebayOrder("e2", "11-15578-13314", {
+    orderDate: new Date(2026, 11, 14).getTime(),
+    totals: { totalCents: 424, refundedCents: 98, netCents: 343 },
+    amount: { totalCents: 326, refundedCents: 98 },
+    items: [{ cardId: "c1", condition: "NM", quantity: 1, priceCents: 298, applied: true }],
+  });
+  const older = ebayOrder("e1", "27-15548-51600", {
+    status: "FULFILLED",
+    orderDate: new Date(2026, 11, 12).getTime(),
+    amount: { totalCents: 253 },
+    items: [{ condition: "", quantity: 2, priceCents: 100, applied: false, problem: "unmatched", title: "A Judge rookie" }],
+  });
+  const parcel = (over: Partial<Sale> = {}): Sale => ({
+    ...newer,
+    amount: { totalCents: 579, refundedCents: 98 },
+    combined: { orders: [newer, older] },
+    ...over,
+  });
+  const TITLE = "eBay orders 11-15578-13314 and 27-15548-51600";
+
+  it("names both orders, lists each order's lines under its own number, and adds no order of its own", () => {
+    setup({ sales: [parcel()] });
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    const entry = screen.getByRole("article", { name: TITLE });
+    expect(within(entry).getByRole("heading", { level: 3, name: TITLE })).toBeTruthy();
+    const first = within(entry).getByRole("region", { name: "eBay order 11-15578-13314" });
+    const second = within(entry).getByRole("region", { name: "eBay order 27-15548-51600" });
+    expect(within(first).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "1× 1985 Topps #620 Dwight Gooden (Near Mint or better)$2.98 each",
+    ]);
+    expect(first.textContent).toContain("Partly refunded, shipped");
+    expect(within(second).getByText("A Judge rookie")).toBeTruthy();
+    expect(second.textContent).toContain("Shipped");
+    expect(
+      within(first).getByRole("link", { name: "Open order 11-15578-13314 on eBay (opens in a new tab)" }),
+    ).toBeTruthy();
+    expect(
+      within(second).getByRole("link", { name: "Open order 27-15548-51600 on eBay (opens in a new tab)" }),
+    ).toBeTruthy();
+  });
+
+  it("shows one total after refunds with the refund beside it, and no you-keep it cannot back", () => {
+    setup({ sales: [parcel()] });
+    const header = screen.getByRole("article", { name: TITLE }).querySelector("header")!;
+    expect(header.textContent).toContain("3 items, $5.79 (after $0.98 refunded)");
+    expect(header.textContent).not.toContain("you keep");
+    expect(screen.getByRole("article", { name: TITLE }).textContent).not.toContain("$3.26");
+  });
+
+  it("states no total when an order of the parcel has none, and still says the refund", () => {
+    setup({ sales: [parcel({ amount: { refundedCents: 98 } })] });
+    const header = screen.getByRole("article", { name: TITLE }).querySelector("header")!;
+    expect(header.textContent).toContain("3 items, $0.98 refunded");
+    expect(header.textContent).not.toMatch(/\$5\.79/);
+  });
+
+  it("one Print QR sticker for the parcel, made from the head order", async () => {
+    const orderSticker = vi.fn(async () => ({ token: TOKEN }));
+    setup({ sales: [parcel()] }, { orderSticker });
+    expect(screen.getAllByRole("button", { name: /^Print QR/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: `Print QR sticker for ${TITLE}` }));
+    await waitFor(() => expect(printOrderSticker).toHaveBeenCalledTimes(1));
+    expect(orderSticker).toHaveBeenCalledWith("e2");
+    vi.clearAllMocks();
+  });
+
+  it("?sorder= finds the entry by any of its orders and marks it", () => {
+    setup({ sales: [parcel()] }, { url: "/inventory?tab=sales&sorder=e1" });
+    const head = screen.getByRole("heading", { level: 3, name: TITLE });
+    expect(document.activeElement).toBe(head);
+    expect(head.closest("article")?.getAttribute("aria-current")).toBe("true");
+  });
+
+  it("?sorder= on a member keeps paging until the parcel shows, then stops", () => {
+    const { loadMore, rerender } = setup(
+      { sales: [sale({ id: "o1", orderNo: "1" })], canLoadMore: true },
+      { url: "/inventory?tab=sales&sorder=e1" },
+    );
+    expect(loadMore).toHaveBeenCalledTimes(1);
+    rerender({ sales: [sale({ id: "o1", orderNo: "1" }), parcel()], canLoadMore: true, loadingMore: false });
+    expect(loadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it("an order with a refund shows its total after the refund, and the refund", () => {
+    setup({ sales: [newer] });
+    const order = screen.getByRole("article", { name: "eBay order 11-15578-13314" });
+    expect(order.querySelector("header")!.textContent).toContain("1 card, $3.26 (after $0.98 refunded), you keep $3.43");
+    expect(order.textContent).toContain("Partly refunded, shipped");
+  });
+
+  it("an order with no refund reads as it did", () => {
+    setup({ sales: [older] });
+    const order = screen.getByRole("article", { name: "eBay order 27-15548-51600" });
+    expect(order.querySelector("header")!.textContent).toContain("2 items, $2.53");
+    expect(order.textContent).not.toContain("refunded");
+  });
+
+  it("passes axe in both modes", async () => {
+    const { view, rerender } = setup({ sales: [parcel()] });
+    await expectAccessibleInBothModes(view.container, { label: "Sales tab, eBay orders shipped together", rerender: () => rerender() });
+  });
+});
+
+/**
  * NEO-810 — "Print QR sticker" on each order: a 1 inch sticker for the envelope, whose
  * code is the order's page on /track.
  */
