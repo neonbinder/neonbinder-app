@@ -13,7 +13,10 @@
 // For K, who holds an ESPN NBA head-coach id alone, the dialog has nothing to
 // list though K has the season's stint on that NBA-coded team (a coach key
 // takes no playing stint back), and the removal asks nothing. The removal
-// holds on a reload.
+// holds on a reload. NEO-835: D, who holds a men's college athlete id AND an NBA
+// one, loses both in one press: the dialog lists the college season's two-year
+// stint at the school and the NBA season's stint, an older stint at the same
+// school stays, and hoopR asks once about each.
 //
 // Fixtures (GUIDE "Fixtures come from the UI"): the players, the teams and the
 // stints the removal must leave alone are made by hand in the worker's custom
@@ -29,7 +32,8 @@
 // convex/mlbSyncSuggestions.ts) and only falls back to the calendar year when no
 // night has run, so a stint of last year going proves the night's season is the
 // one read. That record is one row per league on the deployment; only this spec
-// plants it, and every worker plants the same year.
+// plants it, and every worker plants the same year. The college season is named
+// by its ending year, so its stint is the year before that one to that one.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
   addCareerStint,
@@ -42,7 +46,7 @@ import { customSport, drillToCustom, setBuilderReady } from "../../support/set-b
 import { seedFootballLinks, syntheticEspnBasketballId } from "../../support/football-suggestions";
 
 test(
-  "Player Management — Remove Sync Links takes an NBA or WNBA link off a player with the synced season's stint on that league's team, leaves the other stints, and asks hoopR's or wehoop's who-is-this; a head-coach link takes no stint and asks nothing",
+  "Player Management — Remove Sync Links takes an NBA or WNBA link off a player with the synced season's stint on that league's team, leaves the other stints, and asks hoopR's or wehoop's who-is-this; a head-coach link takes no stint and asks nothing; a college and an NBA link on one player come off together",
   { tag: ["@admin"] },
   async ({ page, signIn, env }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -56,6 +60,9 @@ test(
     const X = `Xbk${T}`;
     const B = `Bbk${T}`;
     const G = `Gbk${T}`;
+    // D: a men's college athlete id and an NBA one; U: the college-coded school.
+    const D = `Dre Bko${T}`;
+    const U = `Ubk${T}`;
     const nbaTeamId = syntheticEspnBasketballId(`${T}Bbk`);
 
     await signIn("/set-selector");
@@ -212,6 +219,64 @@ test(
     await expect(removeLinks).toHaveCount(0);
     await expect(careerLine(page, B, S, S)).toHaveCount(1);
     await expect(page.getByRole("group", { name: new RegExp(`suggestion: which player for ${K}$`) })).toHaveCount(0);
+
+    // ── 8. D, linked to both his college and his NBA records, with an old stint at the school ──
+    await addPlayerByHand(page, D, sport);
+    await createTeamInCareerEditor(page, { search: U });
+    await addCareerStint(page, { search: U, full: U, from: "2017", to: "2018" });
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText(`Saved ${D}.`)).toBeVisible();
+    await expect(removeLinks).toHaveCount(0);
+    await seedFootballLinks(page, {
+      player: { name: D, espnMcbbAthleteId: syntheticEspnBasketballId(`${T}DreU`) },
+      team: { name: U, espnCollegeBasketballTeamId: syntheticEspnBasketballId(`${T}Ubk`) },
+      basketball: { league: "mcbb", season: S },
+    });
+    await seedFootballLinks(page, {
+      player: { name: D, espnNbaAthleteId: syntheticEspnBasketballId(`${T}DreB`) },
+      team: { name: B, espnNbaTeamId: nbaTeamId },
+      basketball: { league: "nba", season: S },
+    });
+    await expect(page.getByRole("heading", { name: D, exact: true })).toBeVisible();
+    await expect(removeLinks).toBeVisible();
+    await expect(careerLine(page, U, S - 1, S)).toHaveCount(1);
+    await expect(careerLine(page, B, S, S)).toHaveCount(1);
+    // One press lists both leagues' stints: the college one with both its years.
+    await removeLinks.click();
+    const dDialog = page.getByRole("dialog", { name: `Remove sync links from ${D}?` });
+    await expect(dDialog).toBeVisible();
+    await expect(dDialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+    await expect(dDialog.getByRole("group", { name: "What goes with the links" }).getByRole("listitem")).toHaveText([
+      `${U} · ${S - 1}–${S}`,
+      `${B} · ${S}–${S}`,
+    ]);
+    await expectAccessible(page, { within: dDialog, label: "Player Management, Remove Sync Links dialog (college and NBA)" });
+    await dDialog.getByRole("button", { name: "Yes, remove them", exact: true }).click();
+    await expect(removedAsked).toBeFocused();
+    await expect(dDialog).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: D, exact: true })).toBeVisible();
+    // Neither link is left, so the button is gone; the school's older stint stays.
+    await expect(removeLinks).toHaveCount(0);
+    await expect(careerLine(page, U, S - 1, S)).toHaveCount(0);
+    await expect(careerLine(page, B, S, S)).toHaveCount(0);
+    await expect(careerLine(page, U, 2017, 2018)).toHaveCount(1);
+    // hoopR asks once for each id that came off. Both questions carry one group name ("hoopR
+    // suggestion: which player for <D>"), so each is told apart by its own sentence.
+    const dQuestions = page.getByRole("group", { name: `hoopR suggestion: which player for ${D}`, exact: true });
+    await expect(dQuestions).toHaveCount(2);
+    const college = dQuestions.filter({ hasText: `hoopR's ${S - 1}–${S} roster has ${D} on the ${U} roster. Who is this?` });
+    const pro = dQuestions.filter({ hasText: `hoopR's ${S} roster has ${D} on the ${B} roster. Who is this?` });
+    await expect(college).toHaveCount(1);
+    await expect(pro).toHaveCount(1);
+    await expectAccessible(page, { label: "Player Management, after Remove Sync Links (college and NBA)" });
+
+    // Teardown (R7): settle both questions the removal raised.
+    await college.getByRole("button", { name: `Dismiss ${D}`, exact: true }).click();
+    await expect(college).toHaveCount(0);
+    await expect(pro).toHaveCount(1);
+    await pro.getByRole("button", { name: `Dismiss ${D}`, exact: true }).click();
+    await expect(dQuestions).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: D, exact: true })).toBeVisible();
 
     // Back leaves Player Management for the Set Builder (selection replaces the URL).
     await page.goBack();

@@ -12,7 +12,7 @@
  * that worker), reads its status line and closes it. The spec's own page is
  * never moved: the admin screen subscribes to the suggestions, so the seeded
  * row arrives on the open page by itself. NEO-834: the basketball nights' rows
- * (hoopR, wehoop, ESPN's coaches) are the same mutation's, planted by
+ * (hoopR, wehoop, ESPN's coaches; NEO-835: their college ones too) are the same mutation's, planted by
  * `seedBasketballSuggestion` through their own hop,
  * `/testing/seed-basketball-suggestion`.
  *
@@ -134,16 +134,24 @@ export type FootballSuggestionSeed = {
  * her WNBA one, and a head coach (`syncSource: "espnBasketball"`) by one of the
  * two coach ids, always with `source: "manager"` and his team. Every id is
  * `syntheticEspnBasketballId`'s.
+ *
+ * NEO-835: the college nights' rows pair the same way: hoopR's men
+ * (`hooprCollege`), wehoop's women (`wehoopCollege`) and ESPN's head coaches of
+ * both (`espnCollegeBasketball`). Their `season` is its ending year, and the
+ * screens print both years.
  */
 export type BasketballSuggestionSeed = {
   /** The player's exact name. */
   targetName: string;
-  /** NB's stint year. */
+  /** NB's stint year; a college season's ending year. */
   season: number;
   /** The name the source gives. */
   sourceName: string;
 } & (
-  | { kind: "playerName"; syncSource: "hoopr" | "wehoop" | "espnBasketball" }
+  | {
+      kind: "playerName";
+      syncSource: "hoopr" | "wehoop" | "espnBasketball" | "hooprCollege" | "wehoopCollege" | "espnCollegeBasketball";
+    }
   | ({
       kind: "playerIdentity";
       reason?: FootballSuggestionSeed["reason"];
@@ -155,6 +163,10 @@ export type BasketballSuggestionSeed = {
       | { syncSource: "wehoop"; espnWnbaAthleteId: string }
       | { syncSource: "espnBasketball"; source: "manager"; espnNbaCoachId: string }
       | { syncSource: "espnBasketball"; source: "manager"; espnWnbaCoachId: string }
+      | { syncSource: "hooprCollege"; espnMcbbAthleteId: string }
+      | { syncSource: "wehoopCollege"; espnWcbbAthleteId: string }
+      | { syncSource: "espnCollegeBasketball"; source: "manager"; espnMcbbCoachId: string }
+      | { syncSource: "espnCollegeBasketball"; source: "manager"; espnWcbbCoachId: string }
     ))
 );
 
@@ -259,6 +271,11 @@ export type FootballLinksSeed = {
     espnWnbaAthleteId?: string;
     espnNbaCoachId?: string;
     espnWnbaCoachId?: string;
+    /** NEO-835: ESPN college basketball ids, men's and women's (`syntheticEspnBasketballId`). */
+    espnMcbbAthleteId?: string;
+    espnWcbbAthleteId?: string;
+    espnMcbbCoachId?: string;
+    espnWcbbCoachId?: string;
   };
   /**
    * A team by exact full name, given an nflverse team code starting "ZZ" and/or (NEO-772) a CFBD
@@ -273,14 +290,18 @@ export type FootballLinksSeed = {
     npbTeamCode?: string;
     espnNbaTeamId?: string;
     espnWnbaTeamId?: string;
+    /** NEO-835: one id for the school's men's and women's teams both. */
+    espnCollegeBasketballTeamId?: string;
   };
   /**
    * NEO-834: with a player and a team given ids in `league`, also the synced stint (the
    * player on the team, `season` only) and `season` as the one that league's roster night
    * last read, which is the season Remove Sync Links takes back. That record is one row per
-   * league on the deployment, so every spec plants the same season.
+   * league on the deployment, so every spec plants the same season. NEO-835: a college
+   * league's `season` is its ending year and the stint is `season - 1` to `season`. One league a
+   * call: a player linked in two is planted in two calls.
    */
-  basketball?: { league: "nba" | "wnba"; season: number };
+  basketball?: { league: "nba" | "wnba" | "mcbb" | "wcbb"; season: number };
 };
 
 const LINKS_STATUS = /^\[testing-seed-football-links\] /;
