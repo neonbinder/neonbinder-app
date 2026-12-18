@@ -95,10 +95,10 @@ export function saleLineIndex(saleId: string, items: ReadonlyArray<KeyedItem>, l
 }
 
 /**
- * Whether the order has shipped: BSC SHIPPED either way, eBay FULFILLED (the
- * platform's own word); MySlabs reports none NB reads, so there NB's own mark
- * is the answer (NEO-749, Jason 2026-12-08: "Once every line of the MySlabs
- * order is marked Pulled on the Pick List, it counts as shipped"): every line
+ * Whether the order has shipped: BSC SHIPPED either way, eBay FULFILLED (or
+ * FULFILLED with a partial refund, NEO-903; the platform's own words); MySlabs
+ * reports none NB reads, so there NB's own mark is the answer (NEO-749, Jason
+ * 2026-12-08: "Once every line of the MySlabs order is marked Pulled on the Pick List, it counts as shipped"): every line
  * carries `pulledAt`. Reading the stored marks, un-pulling a line brings the
  * order back. An order with no lines has none left to pull, so it reads
  * shipped too.
@@ -112,7 +112,7 @@ export function orderShipped(
     case "bsc":
       return status === "SHIPPED" || status === "PARTIALLY_REFUNDED_SHIPPED";
     case "ebay":
-      return status === "FULFILLED";
+      return status === "FULFILLED" || status === "PARTIALLY_REFUNDED_FULFILLED";
     case "myslabs":
       return items.every((item) => item.pulledAt !== undefined);
     case "inPerson":

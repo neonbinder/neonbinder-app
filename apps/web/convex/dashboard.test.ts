@@ -312,6 +312,7 @@ describe("awaitingShipment", () => {
     expect(awaitingShipment("bsc", "CANCELLED", [])).toBe(false);
     expect(awaitingShipment("bsc", "SOMETHING_NEW", [])).toBe(false);
     expect(awaitingShipment("ebay", "FULFILLED", [])).toBe(false);
+    expect(awaitingShipment("ebay", "PARTIALLY_REFUNDED_FULFILLED", [])).toBe(false);
     expect(awaitingShipment("ebay", "CANCELED", [])).toBe(false);
     expect(awaitingShipment("ebay", "FULLY_REFUNDED", [])).toBe(false);
     expect(awaitingShipment("ebay", "PENDING", [])).toBe(false);
