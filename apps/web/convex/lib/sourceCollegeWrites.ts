@@ -12,9 +12,15 @@
  * flag, the plan wrapper and whether a team creates people; those are the
  * caller's.
  *
+ * Two things only college basketball asks for, both off for football: a season
+ * that spans two years (`span: 1`), and a caller that has already decided who a
+ * new id is (`newPeople: { by: "decision" }`), because a name is too weak a
+ * match among 80,000 players.
+ *
  * Nothing here is keyed on a marketplace value; the slots are read from the
  * description.
  */
+import { v, type Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { isCollegeWorldTeam, loadRosterPlayers, readStintTeamFacts, type StintFactCaches } from "../bulkLoad";
@@ -25,9 +31,11 @@ import {
   slotTwinKeys,
   type CollegeBridgeHolder,
   type CollegeIncomingPerson,
+  type LinkPlan,
   type RosterLinkResult,
   type TwinAnchorPlayer,
 } from "./collegeSync/identity";
+import { isBirthDate } from "./birthDate";
 import { sameNameRunStart } from "./collegeSync/rows";
 import { applySeasonSpanBackOrBridge, type SeasonSpan } from "./collegeSync/seasonSpan";
 import {
@@ -38,15 +46,37 @@ import {
   type UndatedFill,
 } from "./collegeSync/stints";
 import { playerIdsBySourceId, sourceIdsOfPlayer } from "./playerSourceIds";
-import { sourceIdentityFacts, type SourceChunkResult } from "./sourceRosterWrites";
+import { namesAgree, nameOnlyMatch, sourceIdentityFacts, type SourceChunkResult } from "./sourceRosterWrites";
 import type { PlayerSourceSlot, SyncSource } from "./sourceSlots";
 import { openSourceIdentityKeys } from "../mlbSyncSuggestions";
 import { bump, raise, type Counter } from "../mlbSyncWrites";
 import { sortTeamYears } from "../../lib/players/team-tenure";
 import { playerBelongsToSport } from "../players";
 
+/**
+ * Who a new id is, decided by the caller before it writes (`decideNewPerson`):
+ *  - `linked`: he is this NB player. The season goes on him, and the id too
+ *    unless he holds a pro id;
+ *  - `create`: he is nobody NB holds, so the loader is told to create him and
+ *    looks no further (only where the team creates people);
+ *  - `undecided`: an operator chooses between these players.
+ */
+export const collegeRowDecisionValidator = v.union(
+  v.object({ kind: v.literal("linked"), playerId: v.id("players") }),
+  v.object({ kind: v.literal("create") }),
+  v.object({ kind: v.literal("undecided"), candidates: v.array(v.id("players")) }),
+);
+export type CollegeRowDecision = Infer<typeof collegeRowDecisionValidator>;
+
 /** One roster row, whatever its source calls the fields. `key` is the value in the source's `rosterSlot`. */
-export type CollegeRow = { key: string; name: string };
+export type CollegeRow = {
+  key: string;
+  name: string;
+  /** ISO, already cleaned. Written only on a created player, and shown on a question. */
+  birthDate?: string;
+  /** Read only for an id no NB player holds, by a source whose `newPeople` is `decision`. */
+  decision?: CollegeRowDecision;
+};
 
 /** What the loader is sent for one person. */
 type LoaderRow = Parameters<typeof loadRosterPlayers>[1]["players"][number];
@@ -62,10 +92,18 @@ export type CollegeRosterSource<TeamCode> = {
   /** The slot a roster person's own id lives in. */
   rosterSlot: PlayerSourceSlot;
   /**
-   * The pro slot the same id number may already sit in (football:
-   * `espnAthleteId`, since CFBD's athlete id is ESPN's): the id bridge.
+   * How an id no NB player holds by `rosterSlot` finds its player.
+   *  - `bridge` (football): one NB player holding the same id number in
+   *    `bridgeSlot` (`espnAthleteId`: CFBD's athlete id is ESPN's) with the names
+   *    agreeing, else the loader's name rule.
+   *  - `decision`: the row's `decision`. A row without one still goes through the
+   *    loader's name rule, but a name alone never links: a match it finds is a
+   *    question. A linked player who holds an id in `proSlot` gets the season
+   *    only, never a `rosterSlot` id.
    */
-  bridgeSlot: PlayerSourceSlot;
+  newPeople:
+    | { by: "bridge"; bridgeSlot: PlayerSourceSlot }
+    | { by: "decision"; proSlot: PlayerSourceSlot };
   /**
    * NEO-806: the pro slot that marks a player NB found by `rosterSlot` as the
    * anchor of a doubled person (football: `gsisId`). Absent: the source has no
@@ -95,6 +133,15 @@ export type ApplyCollegeRowsArgs<TeamCode> = {
   plannedAskedKeys?: ReadonlyArray<string>;
   nightShared?: ReadonlyArray<Id<"players">>;
 };
+
+/** He holds an id in the pro slot, so no college id is written on him. */
+export async function holdsProId(
+  ctx: QueryCtx | MutationCtx,
+  playerId: Id<"players">,
+  proSlot: PlayerSourceSlot,
+): Promise<boolean> {
+  return (await sourceIdsOfPlayer(ctx, playerId))[proSlot] !== undefined;
+}
 
 /** One person after step 1: what he does to a career NB already holds (`footballSyncWrites.CorePlan`). */
 type CorePlan = {
@@ -147,16 +194,36 @@ async function collegeSlotTwinKeys<TeamCode>(
   return slotTwinKeys(results, new Map(rows.map((p) => [p.wire.key, p.row.name] as const)), players, rosterSlot);
 }
 
+/** What a question says of a roster person: his id, his name and the season's team. */
+function incomingPerson<TeamCode>(
+  source: CollegeRosterSource<TeamCode>,
+  row: CollegeRow,
+  teamId: Id<"teams">,
+): CollegeIncomingPerson {
+  return {
+    sourceId: { slot: source.rosterSlot, value: row.key },
+    mlbName: row.name,
+    ...(row.birthDate !== undefined && isBirthDate(row.birthDate) ? { mlbBirthDate: row.birthDate } : {}),
+    rosterTeamId: teamId,
+  };
+}
+
+/** A player only the name found becomes a candidate to ask about, never a link. */
+function askNameOnlyMatch(r: RosterLinkResult): RosterLinkResult {
+  const id = nameOnlyMatch(r);
+  return id === undefined ? r : { key: r.key, playerId: null, status: "ambiguous", candidates: [{ id }] };
+}
+
 /**
  * One team's roster rows for the season. The port of
  * `footballSyncWrites.applyRoster` (279-541) over the college rules (D8):
  *  1. what each person does to a career NB holds, found by his `rosterSlot`
  *     value: the D16 fill first (one undated stint of this team gets the
  *     season), else production's `classifyStint` over the source's span; a
- *     person no NB player holds by that slot goes through the id bridge (one NB
- *     player holding the id in `bridgeSlot`, with the names agreeing, is that
- *     player; the names disagreeing or a holder outside the sport is a
- *     `playerIdentity` question);
+ *     person no NB player holds by that slot is found the way `newPeople` says:
+ *     the id bridge (one NB player holding the id in `bridgeSlot`, with the names
+ *     agreeing, is that player; the names disagreeing or a holder outside the
+ *     sport is a `playerIdentity` question), or the caller's decision;
  *  2. who he is: the loader's preview (the NEO-701 fit in the college world),
  *     then the link rule (`planCollegePlayerLinks`), questions
  *     (`collegeIdentityDrafts`), then the write. A person nobody holds is
@@ -164,7 +231,13 @@ async function collegeSlotTwinKeys<TeamCode>(
  *  3. a season that continues a stint extends it, and a player the loader
  *     adopted in this chunk (bridge or name) whose one undated stint of this
  *     team is still undated gets it dated (D16, P7b: the loader counts an
- *     undated stint as present, so it adds nothing for him).
+ *     undated stint as present, so it adds nothing for him). With a two-year
+ *     span the loader also counts a stint that only touches the season as
+ *     present, so the adopted player's stint is extended here too.
+ *
+ * Two new ids that reach one NB player are a shared target, as in every night:
+ * neither is linked and each becomes a question on him, whether the two are in
+ * this call or (`nightShared`) elsewhere in the night.
  * The caller owns `planOrApply`; the result carries its plan-only fields when
  * `args.plan`.
  */
@@ -205,6 +278,9 @@ export async function applyCollegeRows<TeamCode>(
       bump(counts, "stintsAdded");
       wire.stints = [];
     } else if (holder) {
+      // The season only (there is no people pass): his birth is not the file's to say.
+      delete wire.birthYear;
+      delete wire.birthDate;
       const cls = planCollegeStint(holder.teamYears ?? [], teamId, season, span);
       if (cls.kind === "fill") {
         wire.stints = [];
@@ -217,9 +293,49 @@ export async function applyCollegeRows<TeamCode>(
         wire.stints = [];
         join = cls;
       }
-    } else if (holderIds.length === 0) {
+    } else if (holderIds.length === 0 && source.newPeople.by === "decision") {
+      const { decision } = row;
+      if (decision?.kind === "undecided") {
+        // Production's question for a name several NB players answer to.
+        const tie: LinkPlan = {
+          send: [],
+          shared: [],
+          noMatch: [],
+          ambiguous: [{ key: row.key, candidates: decision.candidates }],
+          targets: [],
+        };
+        for (const draft of collegeIdentityDrafts(
+          tie,
+          new Map([[row.key, incomingPerson(source, row, teamId)]]),
+          season,
+          {},
+          source.syncSource,
+        )) {
+          if ((await raise(ctx, counts, draft)) !== "invalid") askedIds.push(row.key);
+        }
+        plans.push({ index, row, holder: null, leftAlone: true, wire: { ...wire, stints: [] } });
+        continue;
+      }
+      if (decision?.kind === "create") wire.decision = { create: true };
+      if (decision?.kind === "linked") {
+        // The decision was read before this write, so the player is checked again:
+        // one that is gone or renamed since leaves the row for the next night.
+        const player = await ctx.db.get(decision.playerId);
+        if (!player || !(await playerBelongsToSport(ctx, player, sportId)) || !namesAgree(row.name, player)) {
+          bump(counts, "held");
+          plans.push({ index, row, holder: null, leftAlone: true, wire: { ...wire, stints: [] } });
+          continue;
+        }
+        wire.decision = { adopt: player._id };
+        // The season only: nothing the row says of his birth is written on him.
+        delete wire.birthYear;
+        delete wire.birthDate;
+        if (await holdsProId(ctx, player._id, source.newPeople.proSlot)) delete wire.sourceId;
+      }
+    } else if (holderIds.length === 0 && source.newPeople.by === "bridge") {
       // D8 step 2, the id bridge (the pro slot's id is a link; this is its one read).
-      const bridgeHolders = await playerIdsBySourceId(ctx, source.bridgeSlot, row.key);
+      const { bridgeSlot } = source.newPeople;
+      const bridgeHolders = await playerIdsBySourceId(ctx, bridgeSlot, row.key);
       const holders: CollegeBridgeHolder[] = [];
       for (const id of bridgeHolders) {
         const other = await ctx.db.get(id);
@@ -236,7 +352,7 @@ export async function applyCollegeRows<TeamCode>(
         holders,
         season,
         teamId,
-        source,
+        source: { syncSource: source.syncSource, rosterSlot, bridgeSlot },
       });
       if (bridge.kind === "adopt") {
         wire.decision = { adopt: bridge.playerId };
@@ -280,7 +396,9 @@ export async function applyCollegeRows<TeamCode>(
         : preview.processed;
     if (processed < toLoad.length) consumed = toLoad[processed].index;
     const loadedKeys = new Set(toLoad.slice(0, processed).map((p) => p.wire.key));
-    const previewResults = preview.results.filter((r) => loadedKeys.has(r.key));
+    const previewResults = preview.results
+      .filter((r) => loadedKeys.has(r.key))
+      .map((r) => (source.newPeople.by === "decision" ? askNameOnlyMatch(r) : r));
     // NEO-806: a row the loader would create that is the name twin of the one
     // pro-id row of this run is left out entirely (see `slotTwinKeys`).
     const twinKeys = await collegeSlotTwinKeys(ctx, source, previewResults, toLoad);
@@ -293,10 +411,7 @@ export async function applyCollegeRows<TeamCode>(
     );
     planTargets.push(...link.targets.map((t) => ({ playerId: t.id, key: t.key })));
     const incoming = new Map<string, CollegeIncomingPerson>(
-      toLoad.map((p) => [
-        p.wire.key,
-        { sourceId: { slot: rosterSlot, value: p.row.key }, mlbName: p.row.name, rosterTeamId: teamId },
-      ]),
+      toLoad.map((p) => [p.wire.key, incomingPerson(source, p.row, teamId)]),
     );
     const facts = await sourceIdentityFacts(ctx, link, incoming, sportId);
     for (const draft of collegeIdentityDrafts(link, incoming, season, facts, source.syncSource)) {
@@ -415,18 +530,27 @@ export async function applyCollegeRows<TeamCode>(
     }
   }
 
-  // D16 (b), P7b: a player adopted in this chunk by the bridge or a name.
+  // D16 (b), P7b: a player adopted in this chunk by the bridge, a name or a decision.
   for (const id of adoptedNow) {
     const fresh = await ctx.db.get(id);
     if (!fresh || !(await playerBelongsToSport(ctx, fresh, sportId))) continue;
-    const fill = planUndatedFill(fresh.teamYears ?? [], { teamId, season, span });
-    if (!fill) continue;
-    const filled = applyUndatedFill(fresh.teamYears ?? [], fill, { teamId });
-    if (!filled) continue;
+    const career = fresh.teamYears ?? [];
+    // One-year seasons: the loader adds a season that only touches a stint, so
+    // all that is left to do is the fill. Two-year seasons overlap it.
+    const change =
+      span === 0 ? planUndatedFill(career, { teamId, season }) : planCollegeStint(career, teamId, season, span);
+    if (!change) continue;
+    const next =
+      change.kind === "fill"
+        ? applyUndatedFill(career, change, { teamId })
+        : change.kind === "extend"
+          ? career.map((s, i) => (i === change.index ? { ...s, toYear: change.toYear } : s))
+          : applySeasonSpanBackOrBridge(career, change, { teamId, label: season, span });
+    if (!next) continue;
     bump(counts, "stintsExtended");
-    bump(counts, "undatedStintsFilled");
+    if (change.kind === "fill") bump(counts, "undatedStintsFilled");
     if (write) {
-      await ctx.db.patch(fresh._id, { teamYears: sortTeamYears(filled), lastUpdated: Date.now() });
+      await ctx.db.patch(fresh._id, { teamYears: sortTeamYears(next), lastUpdated: Date.now() });
     }
   }
 

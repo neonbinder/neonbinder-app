@@ -151,7 +151,7 @@ export const COLLEGE_FOOTBALL_ROSTER_SOURCE: CollegeRosterSource<number> = {
   syncSource: CFBD_SOURCE,
   rosterSlot: COLLEGE_ROSTER_SLOT,
   // CFBD's athlete id is ESPN's, so the NFL night may already hold it.
-  bridgeSlot: "espnAthleteId",
+  newPeople: { by: "bridge", bridgeSlot: "espnAthleteId" },
   twinAnchorSlot: "gsisId",
   span: 0,
   notCreatedCount: "skippedNotFbsFcs",

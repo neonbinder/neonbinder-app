@@ -22,7 +22,7 @@ describe("college football's description", () => {
       sport: "football",
       syncSource: "cfbd",
       rosterSlot: "cfbdAthleteId",
-      bridgeSlot: "espnAthleteId",
+      newPeople: { by: "bridge", bridgeSlot: "espnAthleteId" },
       twinAnchorSlot: "gsisId",
       span: 0,
       notCreatedCount: "skippedNotFbsFcs",

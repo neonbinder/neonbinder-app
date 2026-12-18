@@ -36,7 +36,8 @@ import type {
   LinkPlan,
   RosterLinkResult,
 } from "./mlbSync/identity";
-import { decideCoachIdentity, planCoachStint } from "./footballSync/coaches";
+import { applySeasonSpanBackOrBridge, classifySeasonSpan, type SeasonSpan } from "./collegeSync/seasonSpan";
+import { decideCoachIdentity } from "./footballSync/coaches";
 import { nflIdentityDrafts, type NflIncomingPerson } from "./footballSync/identity";
 import { capIdentityCandidates } from "./mlbSyncSuggestion";
 import {
@@ -88,6 +89,14 @@ export function namesAgree(
       return false;
     }
   });
+}
+
+/** The NB player a loader preview row found by its name or alias alone; `undefined` for any other row. */
+export function nameOnlyMatch(r: RosterLinkResult): Id<"players"> | undefined {
+  if (r.status === "would-adopt" || r.status === "adopted") {
+    return r.matchedBy === "name" || r.matchedBy === "alias" ? (r.playerId ?? undefined) : undefined;
+  }
+  return r.status === "held" && r.candidates?.length === 1 ? r.candidates[0].id : undefined;
 }
 
 /**
@@ -169,9 +178,26 @@ export type RosterSource = SourceBase & {
    * Slots a row's second id (`bridgeId`) is read in, in order, for a person
    * no NB player holds by `rosterSlot` (football: `espnAthleteId`, then
    * `cfbdAthleteId`). The first is also the slot the id is attached in on a
-   * created or adopted player. Empty: the source has no bridge.
+   * created or adopted player, unless `attachBridgeId` is false. Empty: the
+   * source has no bridge.
    */
   bridgeSlots: ReadonlyArray<PlayerSourceSlot>;
+  /**
+   * NEO-835: `false` when `bridgeId` is only a way to find him (basketball: a pro
+   * id tried as a college id), so it is never written. Absent: it is attached.
+   */
+  attachBridgeId?: false;
+  /**
+   * NEO-835: may a player only the name found be linked? `false` turns the match
+   * into a question. Absent: every name match the loader accepts links.
+   */
+  nameMatchMayLink?: (
+    ctx: MutationCtx,
+    sportId: Id<"selectorOptions">,
+    row: SourceRosterRow,
+    playerId: Id<"players">,
+    season: number,
+  ) => Promise<boolean>;
   /** D6 for a person NB already holds: the birth date and name drafts, stamped with this source. */
   planPerson: (
     live: LivePlayer,
@@ -181,6 +207,8 @@ export type RosterSource = SourceBase & {
 };
 
 export type CoachSource = SourceBase & {
+  /** NEO-835: years a season starts before its label. Absent: 0, `{S, S}`; 1 is `{S-1, S}`. */
+  span?: SeasonSpan;
   /** The slot a coach's own key lives in (football `nflverseCoach`; basketball one per league, e.g. `espnNbaCoachId`). */
   coachSlot: PlayerSourceSlot;
 };
@@ -406,7 +434,18 @@ export async function applyRosterRows(
       false,
     );
     if (preview.processed < toLoad.length) consumed = toLoad[preview.processed].index;
-    const link = source.planLinks(preview.results, new Set((args.nightShared ?? []).map(String)));
+    const rowOf = new Map(toLoad.map((p) => [p.wire.key, p.row]));
+    const results: RosterLinkResult[] = [];
+    for (const r of preview.results) {
+      const found = source.nameMatchMayLink ? nameOnlyMatch(r) : undefined;
+      const row = rowOf.get(r.key);
+      const asked =
+        found !== undefined &&
+        row !== undefined &&
+        !(await source.nameMatchMayLink?.(ctx, sportId, row, found, season));
+      results.push(asked ? { key: r.key, playerId: null, status: "ambiguous", candidates: [{ id: found }] } : r);
+    }
+    const link = source.planLinks(results, new Set((args.nightShared ?? []).map(String)));
     planTargets.push(...link.targets.map((t) => ({ playerId: t.id, key: t.key })));
     const incoming = new Map<string, NflIncomingPerson>(
       toLoad.map((p) => [
@@ -468,6 +507,7 @@ export async function applyRosterRows(
         if (
           write &&
           bridgeId !== undefined &&
+          source.attachBridgeId !== false &&
           source.bridgeSlots.length > 0 &&
           r.playerId !== null &&
           (r.status === "created" || r.status === "adopted")
@@ -602,6 +642,7 @@ export async function applyCoachRows(
   const { season, teamId } = args;
   const sportId = await source.sportId(ctx);
   const role = "manager" as const;
+  const span = source.span ?? 0;
   const alreadyPlanned = new Set(args.plan ? (args.plannedKeys ?? []) : []);
   const askedOpen = await openSourceIdentityKeys(
     ctx,
@@ -654,7 +695,7 @@ export async function applyCoachRows(
       teamId,
       { slot: source.coachSlot, syncSource: source.syncSource },
     );
-    const stint = { teamId, fromYear: season, toYear: season, role };
+    const stint = { teamId, fromYear: season - span, toYear: season, role };
     const sourceId = { slot: source.coachSlot, value: e.key };
 
     if (decided.kind === "ask") {
@@ -680,7 +721,7 @@ export async function applyCoachRows(
     // Linked by the slot: what the season does to his career.
     const player = await ctx.db.get(decided.playerId);
     if (!player) continue;
-    const cls = planCoachStint(player.teamYears ?? [], teamId, season);
+    const cls = classifySeasonSpan(player.teamYears ?? [], { teamId, label: season, role, span });
     if (cls.kind === "present") continue;
     if (cls.kind === "new") {
       toLoad.push({ key: e.key, name: player.name, sourceId, stints: [stint] });
@@ -697,7 +738,7 @@ export async function applyCoachRows(
         next = career;
       }
     } else if (cls.kind === "extend-back" || cls.kind === "bridge") {
-      next = applyBackOrBridge(player.teamYears ?? [], cls, { teamId, season, role });
+      next = applySeasonSpanBackOrBridge(player.teamYears ?? [], cls, { teamId, label: season, role, span });
     }
     if (!next) continue;
     bump(counts, "stintsExtended");
