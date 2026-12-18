@@ -41,10 +41,9 @@ import {
 import { regenerateListingNow } from "./tidyListingText";
 import { MAX_TIDY_NAME_LENGTH } from "./tidyNames";
 import {
-  PLAYER_AMBIGUITY_SCAN_LIMIT,
   createCardYearTeamCache,
+  namesakesForAutoLink,
   playersOnCardTeamInYear,
-  sameNamePlayers,
   type CardYearTeamCache,
 } from "./players";
 import {
@@ -200,7 +199,7 @@ type Resolved =
   | { state: "teamLink"; teamId: Id<"teams"> }
   | { state: "pending" };
 
-/** The index reads `sameNamePlayers` makes before it fetches any row (name, sport membership, alias). */
+/** The index reads `namesakesForAutoLink` makes before it fetches any row (name, sport membership, alias). */
 const SAME_NAME_INDEX_READS = 3;
 
 /**
@@ -220,8 +219,14 @@ export type ResolveNameOptions = {
    * by the card's team (`onlyCardTeam`) need not ask again.
    */
   fewerThanTwo?: Set<string>;
-  /** Filled by `resolveName`: the reads its player lookups made, for a caller's page budget. */
-  meter?: { reads: number };
+  /**
+   * Filled by `resolveName`: the reads its player lookups made, for a caller's
+   * page budget. NEO-873 — and `deferred`, set when a name's card-team read did
+   * not fit in what the shared `teamCache` has left of the transaction: the
+   * name was left waiting UNANSWERED, so a caller that pages (the settle)
+   * ends its page there and re-reads that card on the next one.
+   */
+  meter?: { reads: number; deferred?: boolean };
 };
 
 /**
@@ -234,9 +239,16 @@ export type ResolveNameOptions = {
  * answer to a player name, the card's own linked team decides, by the build-time
  * rule 4 test (`playersOnCardTeamInYear`: a stint on the card's team covering the
  * set's year). Exactly one such player links (`via: "cardTeam"`); none, several,
- * a card with no linked team, no set year, or a team-read allowance that ran out
- * leaves the name waiting. Printed-only team names (`pendingTeamNames`) are not
- * the card's team.
+ * a card with no linked team or no set year leaves the name waiting. Printed-only
+ * team names (`pendingTeamNames`) are not the card's team.
+ *
+ * NEO-873: the rule reads every namesake's whole season before it answers
+ * (`NAMESAKE_TEAM_READS_PER_NAME`), so it no longer runs out on a real name. A
+ * name that cannot be read whole leaves the name waiting, never a partial
+ * answer: one whose seasons alone exceed that allowance waits for the operator;
+ * one that does not fit in what earlier names left of the transaction waits
+ * too, and sets `opts.meter.deferred` so a paging caller asks again from a
+ * fresh transaction.
  */
 export async function resolveName(
   ctx: MutationCtx,
@@ -248,8 +260,11 @@ export async function resolveName(
 ): Promise<Resolved> {
   const key = normalizeEntityName(name);
   if (kind === "player") {
-    const same = await sameNamePlayers(ctx, key, card.sportId);
-    if (opts.meter) opts.meter.reads += SAME_NAME_INDEX_READS + same.length;
+    const { players: same, overflow } = await namesakesForAutoLink(ctx, key, card.sportId);
+    if (opts.meter) opts.meter.reads += SAME_NAME_INDEX_READS + same.length + (overflow ? 1 : 0);
+    // NEO-873: more than 32 namesakes is never matched (Jason, 2026-12-17); the
+    // name waits for the operator. Not "fewer than two", so it is not recorded.
+    if (overflow) return { state: "pending" };
     if (same.length < 2) opts.fewerThanTwo?.add(key);
     // NEO-680: one player who answers to the name links, by its own name or an
     // alias alike; two holders are a question.
@@ -257,11 +272,15 @@ export async function resolveName(
       return { state: "playerLink", playerId: same[0]._id, via: "lone" };
     }
     if (same.length >= 2 && setYear !== undefined && (card.teamOnCardIds?.length ?? 0) > 0) {
-      const onTeam = await playersOnCardTeamInYear(ctx, same, {
+      const { onTeam, deferred } = await playersOnCardTeamInYear(ctx, same, {
         cardYear: setYear,
         cardTeamNames: opts.cardTeamNames ?? (await cardTeamNamesOf(ctx, card)),
         ...(opts.teamCache ? { teamCache: opts.teamCache } : {}),
       });
+      if (deferred) {
+        if (opts.meter) opts.meter.deferred = true;
+        return { state: "pending" };
+      }
       if (onTeam.size === 1) {
         const only = same.find((p) => onTeam.has(p._id as string));
         if (only) return { state: "playerLink", playerId: only._id, via: "cardTeam" };
@@ -342,10 +361,11 @@ async function cardTeamSaysOtherwise(
     return answered.some((a) => a.covered);
   };
   if (await coveredAny([pickedId])) return false;
-  const same = await sameNamePlayers(ctx, key, card.sportId);
-  if (meter) meter.reads += SAME_NAME_INDEX_READS + same.length;
-  if (same.length >= PLAYER_AMBIGUITY_SCAN_LIMIT) return true;
-  const rivals = same.filter((p) => p._id !== pickedId).map((p) => p._id);
+  const scan = await namesakesForAutoLink(ctx, key, card.sportId);
+  if (meter) meter.reads += SAME_NAME_INDEX_READS + scan.players.length + (scan.overflow ? 1 : 0);
+  // NEO-873: more than 32 namesakes cannot all be checked; the operator decides.
+  if (scan.overflow) return true;
+  const rivals = scan.players.filter((p) => p._id !== pickedId).map((p) => p._id);
   // Several rivals are asked one at a time: the first one covering the team ends it.
   for (const rival of rivals) {
     if (await coveredAny([rival])) return true;
@@ -384,8 +404,12 @@ export async function linkWaitingPlayerNames(
     teamCache?: CardYearTeamCache;
     /** With `onlyCardTeam`: names already known to reach fewer than two rows (see `ResolveNameOptions`). */
     fewerThanTwo?: Set<string>;
-    /** Reads this card's player lookups made, added to the caller's page meter. */
-    meter?: { reads: number };
+    /**
+     * Reads this card's player lookups made, added to the caller's page meter.
+     * NEO-873: `deferred` is set when a name could not be read whole in what the
+     * shared `teamCache` has left (see `ResolveNameOptions.meter`).
+     */
+    meter?: { reads: number; deferred?: boolean };
     /**
      * NEO-694 — the walk's open: a waiting name that is the same name as one the
      * card already has linked (one key under `normalizeEntityName`) is dropped

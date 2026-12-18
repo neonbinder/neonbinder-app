@@ -9,7 +9,7 @@
  * Validation is what eBay is documented (or was seen) to refuse; anything
  * marked UNVERIFIED in CONTRACT.md is the fake's best guess.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { ebayErrorBody } from "./errors";
 import type { EbayOp } from "./paths";
 import {
@@ -18,6 +18,7 @@ import {
   MAX_ITEMS,
   MAX_LOCATIONS,
   MAX_ORDERS,
+  MAX_REFUNDS,
   MAX_POLICIES,
   MAX_STORED_JSON_BYTES,
   centsToValue,
@@ -27,6 +28,7 @@ import {
   type EbayFulfillment,
   type EbayOrder,
   type EbayOrderLine,
+  type EbayRefund,
   type EbaySellerState,
   type FulfillmentService,
   type InventoryItem,
@@ -634,6 +636,18 @@ function lineFulfillmentStatus(o: EbayOrder, l: EbayOrderLine): "NOT_STARTED" | 
   return done >= l.quantity ? "FULFILLED" : done > 0 ? "IN_PROGRESS" : "NOT_STARTED";
 }
 
+const lineRefunds = (o: EbayOrder, i: number): EbayRefund[] => (o.refunds ?? []).filter((r) => r.lineIndex === i);
+
+/** A refund's order-level entry (`paymentSummary.refunds[]`). */
+function renderRefund(r: EbayRefund) {
+  return { amount: money(r.amountCents), refundDate: r.refundDate, refundId: r.refundId, refundReferenceId: r.refundReferenceId, refundStatus: r.status };
+}
+
+/** A refund's line-level entry (`lineItems[].refunds[]`): the same minus `refundStatus`. */
+function renderLineRefund(r: EbayRefund) {
+  return { amount: money(r.amountCents), refundDate: r.refundDate, refundId: r.refundId, refundReferenceId: r.refundReferenceId };
+}
+
 export function renderOrder(o: EbayOrder, username: string): Record<string, unknown> {
   const subtotal = o.lines.reduce((n, l) => n + l.priceCents * l.quantity, 0);
   return {
@@ -644,11 +658,13 @@ export function renderOrder(o: EbayOrder, username: string): Record<string, unkn
     orderPaymentStatus: o.paymentStatus,
     sellerId: username,
     cancelStatus: { cancelState: o.cancelled ? "CANCELED" : "NONE_REQUESTED", cancelRequests: [] },
+    // A refund never lowers `total`: eBay keeps the original (verified on production, CONTRACT.md "Orders").
     pricingSummary: { priceSubtotal: money(subtotal), deliveryCost: money(0), total: money(subtotal) },
+    paymentSummary: { refunds: (o.refunds ?? []).map(renderRefund) },
     totalMarketplaceFee: money(Math.round(subtotal * 0.1325)),
     // Documented as present once the order has shipping fulfilments (UNVERIFIED on the sandbox, CONTRACT.md).
     ...(o.fulfillments.length > 0 ? { fulfillmentHrefs: o.fulfillments.map((f) => fulfillmentHref(o.orderId, f.fulfillmentId)) } : {}),
-    lineItems: o.lines.map((l) => ({
+    lineItems: o.lines.map((l, i) => ({
       lineItemId: l.lineItemId,
       legacyItemId: l.legacyItemId,
       ...(l.sku !== null ? { sku: l.sku } : {}),
@@ -660,6 +676,7 @@ export function renderOrder(o: EbayOrder, username: string): Record<string, unkn
       listingMarketplaceId: MARKETPLACE,
       purchaseMarketplaceId: MARKETPLACE,
       lineItemFulfillmentStatus: lineFulfillmentStatus(o, l),
+      ...(lineRefunds(o, i).length > 0 ? { refunds: lineRefunds(o, i).map(renderLineRefund) } : {}),
     })),
   };
 }
@@ -773,6 +790,14 @@ export interface FakeEbayOrderLine {
   listingId?: string;
 }
 
+export interface FakeEbayRefund {
+  amountCents: number;
+  /** Default REFUNDED. */
+  status?: "REFUNDED" | "PENDING" | "FAILED";
+  /** The line (0-based position in `lines`) the refund is for; omitted = an order-level refund. */
+  lineIndex?: number;
+}
+
 export interface FakeEbayOrder {
   orderId?: string;
   paymentStatus?: string;
@@ -780,8 +805,10 @@ export interface FakeEbayOrder {
   fulfillmentStatus?: string;
   creationDateMs?: number;
   lines: FakeEbayOrderLine[];
+  refunds?: FakeEbayRefund[];
 }
 
+const REFUND_STATUSES = new Set(["REFUNDED", "PENDING", "FAILED"]);
 const PAYMENT_STATUSES = new Set(["PAID", "PARTIALLY_REFUNDED", "FULLY_REFUNDED", "PENDING", "FAILED"]);
 const FULFILLMENT_STATUSES = new Set(["NOT_STARTED", "IN_PROGRESS", "FULFILLED"]);
 const ORDER_ID_RE = /^[0-9A-Za-z-]{1,64}$/;
@@ -815,10 +842,26 @@ export function readFakeEbayOrder(input: unknown): { ok: true; order: FakeEbayOr
       ...(raw.listingId !== undefined ? { listingId: raw.listingId as string } : {}),
     });
   }
+  const refunds: FakeEbayRefund[] = [];
+  if (o.refunds !== undefined) {
+    if (!Array.isArray(o.refunds) || o.refunds.length > MAX_REFUNDS) return { ok: false, error: `refunds must hold 0-${MAX_REFUNDS}` };
+    for (const [i, raw] of o.refunds.entries()) {
+      if (!isObj(raw)) return { ok: false, error: `refunds[${i}]` };
+      if (!isInt(raw.amountCents, 1, 10_000_000)) return { ok: false, error: `refunds[${i}].amountCents` };
+      if (raw.status !== undefined && !(typeof raw.status === "string" && REFUND_STATUSES.has(raw.status))) return { ok: false, error: `refunds[${i}].status` };
+      if (raw.lineIndex !== undefined && !isInt(raw.lineIndex, 0, lines.length - 1)) return { ok: false, error: `refunds[${i}].lineIndex` };
+      refunds.push({
+        amountCents: raw.amountCents,
+        ...(raw.status !== undefined ? { status: raw.status as FakeEbayRefund["status"] } : {}),
+        ...(raw.lineIndex !== undefined ? { lineIndex: raw.lineIndex as number } : {}),
+      });
+    }
+  }
   return {
     ok: true,
     order: {
       lines,
+      ...(o.refunds !== undefined ? { refunds } : {}),
       ...(o.orderId !== undefined ? { orderId: o.orderId as string } : {}),
       ...(o.paymentStatus !== undefined ? { paymentStatus: o.paymentStatus as string } : {}),
       ...(o.fulfillmentStatus !== undefined ? { fulfillmentStatus: o.fulfillmentStatus as string } : {}),
@@ -858,6 +901,19 @@ export function addEbayOrder(s: EbaySellerState, input: FakeEbayOrder, now: numb
     lines,
     // A replaced order keeps its fulfilments (and, below, its line ids, which they name).
     fulfillments: prev?.fulfillments ?? [],
+    // Refunds are what the injection carries: a replaced order without `refunds` has none.
+    refunds: (input.refunds ?? []).map((r, i) => {
+      const h = createHash("sha256").update(`${orderId}|refund|${i}`).digest("hex");
+      return {
+        // Deterministic per order and position, so a re-render or a replace keeps the ids.
+        refundId: String(parseInt(h.slice(0, 8), 16)).padStart(10, "0"),
+        refundReferenceId: `${h.slice(12, 28)}`,
+        amountCents: r.amountCents,
+        status: r.status ?? "REFUNDED",
+        refundDate: prev?.refunds?.[i] && prev.refunds[i]!.amountCents === r.amountCents ? prev.refunds[i]!.refundDate : iso(now),
+        lineIndex: r.lineIndex ?? null,
+      };
+    }),
   };
   s.orders.set(orderId, order);
   const sells = !order.cancelled && (order.paymentStatus === "PAID" || order.paymentStatus === "PARTIALLY_REFUNDED");

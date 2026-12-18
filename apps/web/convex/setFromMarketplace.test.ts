@@ -626,15 +626,8 @@ describe("insertSetWithBaseFromSl — the pre-read index (the batch caller's rea
     // gets), the sport's config (a get), and the read-only lookup (an exact
     // name query, then one by-sport read — this fixture has no league, so
     // both run and nothing is inserted). None of it repeats per root.
-    // NEO-859: each root that gets as far as an insert (2 here) also reads its
-    // name for a team — the team-name index and the alias index, 2 queries and
-    // no `get` (no team holds the name) — so 2 + 2 x 2. A refused root (a clash,
-    // a duplicate elsewhere, an invalid name) returns before it, and the
-    // brand's year-and-sport walk is memoised with the league's.
-    expect(withIndex.counts.query).toBe(2 + 2 * 2);
-    // NEO-859: plus the brand's own scope for the name read, once for the call
-    // (the sport walk: brand, year, sport; the year walk: brand, year).
-    expect(withIndex.counts.get).toBe(4 + 4 + 5);
+    expect(withIndex.counts.query).toBe(2);
+    expect(withIndex.counts.get).toBe(4 + 4);
     expect(withIndex.counts.insert).toBe(4);
     expect(withIndex.counts.patch).toBe(4);
 
@@ -650,8 +643,7 @@ describe("insertSetWithBaseFromSl — the pre-read index (the batch caller's rea
     // Siblings, then the manufacturer list and each other brand's sets —
     // plus (NEO-569) the read-only lookup of the sport's league (exact name,
     // then the by-sport read: still no league row, none was created above).
-    // NEO-859: and the name's team lookup (the team-name and alias indexes).
-    expect(selfRead.query).toBe(4 + 2 + 2);
+    expect(selfRead.query).toBe(4 + 2);
   });
 
   test("a set the helper writes is added to the index, so the next root that folds to it is a clash", async () => {

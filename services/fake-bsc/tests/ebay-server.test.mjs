@@ -459,6 +459,91 @@ describe("fake eBay: the seller flow NB drives (rows 1-4, 6, 9-12)", () => {
     assert.equal(m.path, "ebay/api/sell/fulfillment/v1/order");
   });
 
+  it("orders render paymentSummary.refunds: empty, order-level, line-level (on both levels) and PENDING; the total is never lowered (NEO-903)", async () => {
+    const list = () => ebay(fake, "GET", `/ebay/api/sell/fulfillment/v1/order?filter=${encodeURIComponent(NB_FILTER)}&limit=100&offset=0`, { token: tok });
+    const inject = async (order) => {
+      const r = await fake.call("POST", "/__fake/ebay/orders", { body: { ns: NS, order } });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      return r.body.orderIds[0];
+    };
+    const lines = [{ title: "One", quantity: 1, priceCents: 500 }, { title: "Two", quantity: 1, priceCents: 700 }];
+    const none = await inject({ lines });
+    const orderLevel = await inject({ lines, refunds: [{ amountCents: 98 }] });
+    const lineLevel = await inject({ lines, refunds: [{ amountCents: 250, lineIndex: 1 }] });
+    const pending = await inject({ lines, refunds: [{ amountCents: 98, status: "PENDING" }] });
+    const byId = new Map((await list()).body.orders.map((o) => [o.orderId, o]));
+
+    assert.deepEqual(byId.get(none).paymentSummary, { refunds: [] });
+    assert.equal(byId.get(none).lineItems[0].refunds, undefined);
+
+    const a = byId.get(orderLevel);
+    assert.equal(a.paymentSummary.refunds.length, 1);
+    const r = a.paymentSummary.refunds[0];
+    assert.deepEqual(r.amount, { value: "0.98", currency: "USD" });
+    assert.equal(r.refundStatus, "REFUNDED");
+    assert.equal(typeof r.refundId, "string");
+    assert.equal(typeof r.refundReferenceId, "string");
+    assert.match(r.refundDate, /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/);
+    assert.ok(a.lineItems.every((l) => l.refunds === undefined));
+    // eBay keeps the original total.
+    assert.equal(a.pricingSummary.total.value, "12.00");
+
+    const b = byId.get(lineLevel);
+    assert.equal(b.lineItems[0].refunds, undefined);
+    assert.equal(b.lineItems[1].refunds.length, 1);
+    const lr = b.lineItems[1].refunds[0];
+    assert.deepEqual(Object.keys(lr).sort(), ["amount", "refundDate", "refundId", "refundReferenceId"]);
+    assert.deepEqual(lr.amount, { value: "2.50", currency: "USD" });
+    // The same refund also sits at order level, under the same id.
+    assert.equal(b.paymentSummary.refunds.length, 1);
+    assert.equal(b.paymentSummary.refunds[0].refundId, lr.refundId);
+    assert.equal(b.paymentSummary.refunds[0].refundReferenceId, lr.refundReferenceId);
+    assert.equal(b.paymentSummary.refunds[0].refundStatus, "REFUNDED");
+    assert.equal(b.pricingSummary.total.value, "12.00");
+
+    assert.equal(byId.get(pending).paymentSummary.refunds[0].refundStatus, "PENDING");
+
+    // Ids are stable across re-renders, and across a replace of the same order.
+    const again = (await list()).body.orders.find((o) => o.orderId === orderLevel);
+    assert.equal(again.paymentSummary.refunds[0].refundId, r.refundId);
+    await inject({ orderId: orderLevel, lines, refunds: [{ amountCents: 98 }, { amountCents: 10, status: "FAILED" }] });
+    const replaced = (await list()).body.orders.find((o) => o.orderId === orderLevel);
+    assert.equal(replaced.paymentSummary.refunds[0].refundId, r.refundId);
+    assert.equal(replaced.paymentSummary.refunds.length, 2);
+    assert.notEqual(replaced.paymentSummary.refunds[1].refundId, r.refundId);
+    // A replace without `refunds` has none.
+    await inject({ orderId: orderLevel, lines });
+    assert.deepEqual((await list()).body.orders.find((o) => o.orderId === orderLevel).paymentSummary, { refunds: [] });
+  });
+
+  it("an injected order's refunds are validated like its other fields (NEO-903)", async () => {
+    const lines = [{ title: "One", quantity: 1 }];
+    for (const refunds of [
+      "x",
+      [null],
+      [{}],
+      [{ amountCents: 0 }],
+      [{ amountCents: 1.5 }],
+      [{ amountCents: 10, status: "DONE" }],
+      [{ amountCents: 10, lineIndex: 1 }],
+      [{ amountCents: 10, lineIndex: -1 }],
+      Array.from({ length: 11 }, () => ({ amountCents: 1 })),
+    ]) {
+      const r = await fake.call("POST", "/__fake/ebay/orders", { body: { ns: NS, order: { lines, refunds } } });
+      assert.equal(r.status, 400, JSON.stringify(refunds));
+      assert.match(r.body.error, /^refunds/);
+    }
+  });
+
+  it("two orders may carry the same tracking number (NEO-903)", async () => {
+    const ids = [];
+    for (const t of ["one", "two"]) ids.push((await fake.call("POST", "/__fake/ebay/orders", { body: { ns: NS, order: { lines: [{ title: t, quantity: 1 }] } } })).body.orderIds[0]);
+    for (const orderId of ids) {
+      const r = await fake.call("POST", "/__fake/ebay/fulfillments", { body: { ns: NS, orderId, trackingNumber: "9400111899223197428490", carrierCode: "USPS" } });
+      assert.equal(r.status, 200);
+    }
+  });
+
   it("shipping fulfilments: an order has none until one is added, then the poll sees it and the read returns it (NEO-810)", async () => {
     const injected = await fake.call("POST", "/__fake/ebay/orders", { body: { ns: NS, order: { lines: [{ title: "Ship me", quantity: 2, priceCents: 100 }, { title: "And me", quantity: 1, priceCents: 100 }] } } });
     const orderId = injected.body.orderIds[0];

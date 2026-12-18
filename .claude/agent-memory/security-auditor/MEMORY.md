@@ -217,3 +217,4 @@
 - [Neo861 fallback matcher as override](patterns_neo861_fallback_matcher_as_override.md) — misses on the incumbent now move the link; name keys carry no sport
 - [Native client agents](patterns_native_client_agents.md) — test hop compiled out; xcresult/UIA dumps leak; scanner via Clerk session not machine token
 - [Bearer page group widening](patterns_bearer_page_group_widening.md) — token page folding siblings by derived key: owner+platform eq, self-in-group, cap, key reuse over time
+- [Neo873 namesake window](patterns_neo873_namesake_window_and_fresh_admission.md) — reads===0 is not first-of-page; per-rule caps multiply; widened window voids calibration

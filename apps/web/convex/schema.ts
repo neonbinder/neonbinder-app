@@ -637,11 +637,12 @@ export const selectorOptionFields = {
    *    moves. CLEARING the set-level team touches nothing below it — a clear
    *    means "stop defaulting", never "un-team N cards".
    *
-   * NEO-859 — a `setName` row is also born with the team its own NB name says
-   * when that name, less its year and brand, is exactly one NB team of the sport
-   * that played the season (`lib/setTeamFromName`; the same read fills a set on
-   * file once, at its first Set Up, `setUpTeamFill`). A starting value, read
-   * once: nothing stores or depends on the name's reading afterwards.
+   * NEO-859 — a `setName` row also gets the team its own NB name says, when
+   * exactly one NB team of the sport that played the season has its name or an
+   * alias anywhere in that name (`lib/setTeamFromName`). It is written just
+   * after creation by a scheduled job, and the same read fills a set on file
+   * once, at its first Set Up (`setUpTeamFill`). A starting value, read once:
+   * nothing stores or depends on the name's reading afterwards.
    *
    * No adapter or sync reads or writes this field. A marketplace never names
    * a set's team (product invariant: marketplaces are input and linkage, never
@@ -685,10 +686,11 @@ export const selectorOptionFields = {
    * deduped, every league in the row's own sport, at most `MAX_SET_LEAGUES`
    * (`selectorOptions.setSelectorOptionLeagues`, the one operator door). A new
    * `setName` row is born with the sport's major league
-   * (`leagues.bornSetLeagueIds`), or, when the set's name is exactly one team,
-   * that team's league (NEO-859, `lib/setTeamFromName`); nothing else writes it
-   * except the armed `leagueBackfill` and the first Set Up of a set on file
-   * (`setUpTeamFill`, which replaces the sport's default list only).
+   * (`leagues.bornSetLeagueIds`), or, when the set's name says exactly one
+   * team, that team's league in its place (NEO-859, `setUpTeamFill`, which
+   * replaces the sport's default list only, just after creation or at the first
+   * Set Up of a set on file); nothing else writes it except the armed
+   * `leagueBackfill`.
    *
    * Read any-of: a team is "in the set's league" when it is in any of these
    * (team suggestions, the picker ranking, the wizard's Teams step). NB data
@@ -4021,8 +4023,8 @@ export default defineSchema({
     nameNormalized: v.string(),
   })
     // The lookup: "which players in this sport are called this?" — the third
-    // leg of `sameNamePlayers`, `.take(PLAYER_AMBIGUITY_SCAN_LIMIT)` like the
-    // other two.
+    // leg of `sameNamePlayers`, bounded like the other two (`.take(limit + 1)`:
+    // the picker's 8 or the auto-link window's 32, NEO-873).
     .index("by_name_normalized_and_sport_id", ["nameNormalized", "sportId"])
     // Every row for one player: the diff `syncPlayerSports` performs, the
     // rename rewrite, the alias writer's sport set, and the Players admin's

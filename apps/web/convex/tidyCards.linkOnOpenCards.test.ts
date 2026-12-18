@@ -17,7 +17,14 @@ import { syncPlayerAliases } from "./players";
 import { LINK_ON_OPEN_CARDS_MAX, linkOnOpenCardsImpl } from "./tidyCards";
 import { SETTLE_PAGE_READ_BUDGET } from "./tidyNames";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
-import { addPlayer, printCard, seedTidyWorld, WORLD_NOW } from "../lib/testing/tidy-world";
+import {
+  addPlayer,
+  addTeam,
+  printCard,
+  seedTidyWorld,
+  WORLD_NOW,
+  type TidyWorld,
+} from "../lib/testing/tidy-world";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -275,5 +282,106 @@ describe("a pending name the card's links already cover (NEO-694)", () => {
     const c = (await card(t, id))!;
     expect(c.pendingPlayerNames).toEqual(["Someone Else"]);
     expect(c.playerLinks).toEqual([{ playerId: first, nameOnCard: LINKED }]);
+  });
+});
+
+describe("linkOnOpenCards: a name that does not fit what the call has left (NEO-873)", () => {
+  const IN_2024 = { fromYear: 2020, toYear: 2026 };
+  const HEAVY = ["Alan Heavy", "Bert Heavy"];
+
+  /**
+   * Two heavy names (ten namesakes active in 2024, nine on 50 clubs of their
+   * own and one on the Padres: ~450 team reads a name, against the 768 one
+   * transaction's team cache holds, so the second cannot be read whole beside
+   * the first), plus a cheap name (two Muncys, one a Padre).
+   */
+  async function world(t: T) {
+    return t.run(async (ctx) => {
+      const w: TidyWorld = await seedTidyWorld(ctx);
+      const onPadres: Record<string, Id<"players">> = {};
+      for (const name of HEAVY) {
+        onPadres[name] = await addPlayer(ctx, w, name, [{ teamId: w.padres, ...IN_2024 }]);
+        for (let p = 0; p < 9; p++) {
+          const stints: Array<{ teamId: Id<"teams">; fromYear: number; toYear: number }> = [];
+          for (let c = 0; c < 50; c++) {
+            stints.push({
+              teamId: await addTeam(ctx, w, `${name} ${p} City ${c}`, `${name} ${p} Club ${c}`),
+              ...IN_2024,
+            });
+          }
+          await addPlayer(ctx, w, name, stints);
+        }
+      }
+      onPadres["Max Muncy"] = await addPlayer(ctx, w, "Max Muncy", [{ teamId: w.padres, ...IN_2024 }]);
+      await addPlayer(ctx, w, "Max Muncy", [{ teamId: w.mets, ...IN_2024 }]);
+      const on = { teamOnCardIds: [w.padres] };
+      const mk = (number: string, names: string[]) =>
+        printCard(ctx, w, { number, pendingPlayerNames: names, extra: on });
+      const ids = {
+        heavyA: await mk("1", ["Alan Heavy"]),
+        heavyB: await mk("2", ["Bert Heavy"]),
+        both: await mk("3", HEAVY),
+        muncy1: await mk("4", ["Max Muncy"]),
+        muncy2: await mk("5", ["Max Muncy"]),
+      };
+      return { w, onPadres, ids };
+    });
+  }
+
+  test("a heavy name on a later card ends the call there: that card and the rest come back unvisited", async () => {
+    const t = newT();
+    const { ids, onPadres } = await world(t);
+
+    const out = await openCards(t, [{ cardId: ids.heavyA }, { cardId: ids.heavyB }, { cardId: ids.muncy1 }]);
+
+    expect(out.unvisited).toEqual([ids.heavyB, ids.muncy1]);
+    expect((await card(t, ids.heavyA))!.playerIds).toEqual([onPadres["Alan Heavy"]]);
+    // The deferred card is left whole, still waiting; the one after it was never touched.
+    expect((await card(t, ids.heavyB))!.playerIds).toBeUndefined();
+    expect((await card(t, ids.heavyB))!.pendingPlayerNames).toEqual(["Bert Heavy"]);
+    expect((await card(t, ids.muncy1))!.pendingPlayerNames).toEqual(["Max Muncy"]);
+  });
+
+  test("the next call, on a fresh cache, links the name the same player the card's team names", async () => {
+    const t = newT();
+    const { ids, onPadres } = await world(t);
+    const first = await openCards(t, [{ cardId: ids.heavyA }, { cardId: ids.heavyB }, { cardId: ids.muncy1 }]);
+
+    const second = await openCards(t, first.unvisited.map((cardId) => ({ cardId })));
+
+    expect(second.unvisited).toEqual([]);
+    expect((await card(t, ids.heavyB))!.playerIds).toEqual([onPadres["Bert Heavy"]]);
+    expect((await card(t, ids.heavyB))!.pendingPlayerNames).toBeUndefined();
+    expect((await card(t, ids.muncy1))!.playerIds).toEqual([onPadres["Max Muncy"]]);
+  });
+
+  test("a deferral on the first card hands nothing back, and is asked again by the next call", async () => {
+    const t = newT();
+    const { ids, onPadres } = await world(t);
+
+    // One card, two heavy names: the second cannot be read whole beside the first.
+    const out = await openCards(t, [{ cardId: ids.both }]);
+
+    expect(out.unvisited).toEqual([]);
+    const after = (await card(t, ids.both))!;
+    expect(after.playerIds).toEqual([onPadres["Alan Heavy"]]);
+    expect(after.pendingPlayerNames).toEqual(["Bert Heavy"]);
+
+    // The walk's next open of the card links it.
+    expect(await openCards(t, [{ cardId: ids.both }])).toEqual({ linked: [], unvisited: [] });
+    const done = (await card(t, ids.both))!;
+    expect(done.playerIds).toEqual([onPadres["Alan Heavy"], onPadres["Bert Heavy"]]);
+    expect(done.pendingPlayerNames).toBeUndefined();
+  });
+
+  test("a deferral on the first card does not end the call at the second: later cards are all visited", async () => {
+    const t = newT();
+    const { ids, onPadres } = await world(t);
+
+    const out = await openCards(t, [{ cardId: ids.both }, { cardId: ids.muncy1 }, { cardId: ids.muncy2 }]);
+
+    expect(out.unvisited).toEqual([]);
+    expect((await card(t, ids.muncy1))!.playerIds).toEqual([onPadres["Max Muncy"]]);
+    expect((await card(t, ids.muncy2))!.playerIds).toEqual([onPadres["Max Muncy"]]);
   });
 });

@@ -321,7 +321,8 @@ import {
   narrowSameNamePlayersByCardYear,
   normalizePlayerName,
   playerBelongsToSport,
-  sameNamePlayers,
+  namesakesForAutoLink,
+  type NamesakeRead,
   // NEO-463 — the commit's backstop for a one-word name.
   nameFragmentMatches,
 } from "./players";
@@ -442,9 +443,10 @@ import {
   findOrCreateLeague,
   normalizeLeagueName,
 } from "./leagues";
-// NEO-569 / NEO-859 — a new SET is born with the sport's major league, or with
-// the team its name says and that team's league.
+// NEO-569 / NEO-859 — a new SET is born with the sport's major league; one that
+// inherits no team has its name read for a team just after (the fill job).
 import { bornSetTeamAndLeague } from "./lib/setTeamFromName";
+import { scheduleSetNameFill } from "./setUpTeamFill";
 // PR 451 (NEO-478 / NEO-487) — the publisher checklist's pairing (pure, rule
 // 7), the shared team splitter, and the "Waiting on BuySportsCards…" run key.
 import {
@@ -1845,6 +1847,12 @@ type NameReviewAnswer = {
   narrowedByCardYear?: boolean;
   narrowedBy?: "cardYear" | "hallOfFame" | "careerTeam";
   candidatePlayerIds?: Array<Id<"players">>;
+  /**
+   * NEO-873 — the batch had too little of its transaction's team reads left to
+   * answer this name whole, so it is UNANSWERED; the gate asks again in a later
+   * call (`askNamesForReview`). Never stored in `resolvedByNorm`.
+   */
+  deferred?: boolean;
 };
 /** PR 451 — names per `players.resolveNamesForReview` call, and calls in flight. */
 export const NAME_REVIEW_SLICE = 25;
@@ -2446,22 +2454,67 @@ export async function computeGateFacts(
   for (let i = 0; i < teamAsks.length; i += FIND_MANY_TEAMS_BY_NAME_MAX) {
     teamSlices.push(teamAsks.slice(i, i + FIND_MANY_TEAMS_BY_NAME_MAX));
   }
+  /**
+   * NEO-873 — one slice of names, answered whole. The team rules read every
+   * namesake's whole career, and a slice's names share ONE transaction's reads,
+   * so `resolveNamesForReview` may hand a name back `deferred` (unanswered):
+   * it did not fit in what the names before it left. Those names are asked
+   * again, in a new call (`NAME_REVIEW_SLICE` at most, the same function), where
+   * the first name to read teams always finishes, so every call answers at
+   * least one. Rounds repeat until nothing is deferred. A round that answers
+   * nothing (it cannot happen on a fresh transaction; the guard is for a
+   * misbehaving server) leaves the rest unanswered. A name left unanswered
+   * after a deferral keeps the last deferred answer the server gave it, with
+   * `deferred` stripped, so it reaches review as several matches (`matchCount`
+   * 2 or more, `candidatePlayerIds`, no `playerId`). The result is aligned
+   * with `slice`; `undefined` is a name the server never answered at all,
+   * which the gate reads as it always has (below).
+   */
+  const askNamesForReview = async (
+    slice: typeof playerAsks,
+  ): Promise<Array<NameReviewAnswer | undefined>> => {
+    const answers: Array<NameReviewAnswer | undefined> = slice.map(() => undefined);
+    const lastDeferred: Array<NameReviewAnswer | undefined> = slice.map(() => undefined);
+    let waiting = slice.map((_, i) => i);
+    while (waiting.length > 0) {
+      const asked = waiting;
+      const out: NameReviewAnswer[] = await gate.runQuery(internal.players.resolveNamesForReview, {
+        sportId: args.sportId,
+        ...(setYear !== undefined ? { cardYear: setYear } : {}),
+        names: asked.map((at) => {
+          const [normalized, name] = slice[at];
+          const teams = cardTeamNamesFor(normalized);
+          return teams.length > 0 ? { name, cardTeamNames: teams } : { name };
+        }),
+      });
+      const deferredAgain: number[] = [];
+      asked.forEach((at, k) => {
+        const answer = out[k];
+        if (!answer) return;
+        if (answer.deferred) {
+          deferredAgain.push(at);
+          lastDeferred[at] = answer;
+        } else answers[at] = answer;
+      });
+      if (deferredAgain.length === asked.length) break;
+      waiting = deferredAgain;
+    }
+    // A name the loop left unanswered keeps what the server did say about it:
+    // the namesakes it read (several), never a playerId.
+    return answers.map((answer, at) => {
+      if (answer) return answer;
+      const held = lastDeferred[at];
+      if (!held) return undefined;
+      const { deferred: _deferred, playerId: _playerId, ...rest } = held;
+      return rest;
+    });
+  };
   const [history, playerAnswers, teamAnswers] = await timedPhase(args.timing, "resolve", () =>
-    settleAll<[SetHistory | null, NameReviewAnswer[][], Array<Array<Doc<"teams"> | null>>]>([
+    settleAll<
+      [SetHistory | null, Array<Array<NameReviewAnswer | undefined>>, Array<Array<Doc<"teams"> | null>>]
+    >([
       historyScan,
-      mapBounded(
-        playerSlices,
-        (slice) =>
-          gate.runQuery(internal.players.resolveNamesForReview, {
-            sportId: args.sportId,
-            ...(setYear !== undefined ? { cardYear: setYear } : {}),
-            names: slice.map(([normalized, name]) => {
-              const teams = cardTeamNamesFor(normalized);
-              return teams.length > 0 ? { name, cardTeamNames: teams } : { name };
-            }),
-          }),
-        NAME_REVIEW_CONCURRENCY,
-      ),
+      mapBounded(playerSlices, askNamesForReview, NAME_REVIEW_CONCURRENCY),
       mapBounded(
         teamSlices,
         (slice) =>
@@ -3411,16 +3464,6 @@ export const getCardChecklist = query({
  *
  * 800 writes plus the ~60 fixed operations lands just under the ~900 line.
  *
- * NEO-859 — a fresh `setName` insert also spends the READS of the team lookup
- * that reads the set's name (`lib/setTeamFromName.bornSetTeamAndLeague`): two
- * indexed reads, a `get` per alias hit, the team's league when one is found,
- * and the brand's year-and-sport walk once. They are charged to this budget
- * (`lookupOps`, reported inside `writeOps`) so a year sync that mints hundreds
- * of sets stays under the line: about 3 spent per new set instead of 1, so a
- * page stores roughly a third as many new sets and the replay (same payload,
- * stored prefix matching by id for free) walks into the rest. Nothing is
- * dropped: an unreached item is `hasMore`, exactly as for writes.
- *
  * The UNLINK pass runs AFTER the item loop, so its patches land in the
  * reported `writeOps` but are not part of the budget CHECK — it is never
  * truncated, for the reason its sibling gives: it is evidence-driven (a
@@ -3440,15 +3483,11 @@ export const SELECTOR_STORE_WRITE_BUDGET = 800;
  * gives up and says so.
  *
  * A runaway guard, not a budget. `MAX_SYNC_ITEMS` (2,000) items is at most
- * three budget-full pages of plain writes, and a page that writes nothing ends
- * the walk, so a real sync finishes in one or two. NEO-859: 2,000 NEW sets also
- * spend the name-lookup reads, and a set whose name is a team costs about 5 ops
- * (its insert, the 2 index reads, the alias `get`, the league `get`), so 2,000
- * of them are about 13 pages of 800; the guard sits at 16: past the worst honest sync, still a
- * bug when reached — a page that is not advancing must not be reported to the
- * operator as a finished sync.
+ * three budget-full pages, and a page that writes nothing ends the walk, so a
+ * real sync finishes in one or two. Reaching 8 means a page is not advancing —
+ * a bug, and one that must not be reported to the operator as a finished sync.
  */
-export const SELECTOR_STORE_MAX_PAGES = 16;
+export const SELECTOR_STORE_MAX_PAGES = 8;
 
 /** What one `storeSelectorOptions` call reports; see its `returns` validator. */
 type StoreSelectorOptionsResult = {
@@ -3718,7 +3757,15 @@ export const storeSelectorOptions = mutation({
   returns: storeSelectorOptionsResultValidator,
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    return await storeSelectorOptionsInTx(ctx, args, SELECTOR_STORE_WRITE_BUDGET);
+    const newSetIds: Array<Id<"selectorOptions">> = [];
+    const result = await storeSelectorOptionsInTx(
+      ctx,
+      args,
+      SELECTOR_STORE_WRITE_BUDGET,
+      newSetIds,
+    );
+    await scheduleSetNameFill(ctx, newSetIds);
+    return result;
   },
 });
 
@@ -3732,7 +3779,15 @@ export const storeSelectorOptionsInternal = internalMutation({
   args: storeSelectorOptionsArgs,
   returns: storeSelectorOptionsResultValidator,
   handler: async (ctx, args) => {
-    return await storeSelectorOptionsInTx(ctx, args, SELECTOR_STORE_WRITE_BUDGET);
+    const newSetIds: Array<Id<"selectorOptions">> = [];
+    const result = await storeSelectorOptionsInTx(
+      ctx,
+      args,
+      SELECTOR_STORE_WRITE_BUDGET,
+      newSetIds,
+    );
+    await scheduleSetNameFill(ctx, newSetIds);
+    return result;
   },
 });
 
@@ -3748,6 +3803,11 @@ async function storeSelectorOptionsInTx(
   ctx: MutationCtx,
   args: StoreSelectorOptionsArgs,
   budget: number,
+  /**
+   * NEO-859 — filled with the id of every new set that inherited no team; the
+   * caller hands them to `scheduleSetNameFill` once, after its last store.
+   */
+  newSetIds: Array<Id<"selectorOptions">>,
 ): Promise<Infer<typeof storeSelectorOptionsResultValidator>> {
   const { level, options, parentId } = args;
 
@@ -4083,17 +4143,6 @@ async function storeSelectorOptionsInTx(
    */
   let inserts = 0;
   const willPatch = new Set<string>();
-  /**
-   * NEO-859 — the READS a new set's team lookup spent (`bornSetTeamAndLeague`:
-   * the name and alias indexes, a `get` per alias hit, the team's league, and
-   * the brand's year and sport walk once). They are not writes, but a year
-   * sync mints hundreds of sets in one transaction and an uncounted read per
-   * set would be exactly the unbudgeted per-item cost NEO-296 exists to stop.
-   * So they spend this call's budget like a write does, and a replay re-reads
-   * only the sets it has not stored yet (a stored one matches by id and mints
-   * nothing).
-   */
-  let lookupOps = 0;
   /** Items this call reached. The rest are the caller's next call. */
   let itemsProcessed = 0;
   // NEO-300 — the subtree walk's reads, counted at the call site and
@@ -4114,7 +4163,7 @@ async function storeSelectorOptionsInTx(
     // one that spent the budget rather than the one after it. Everything
     // already decided is written by the passes below and commits with this
     // transaction; the tail is untouched, never half-applied.
-    if (inserts + willPatch.size + lookupOps >= writeBudget) break;
+    if (inserts + willPatch.size >= writeBudget) break;
     itemsProcessed = i + 1;
     const option = options[i];
     const item = items[i];
@@ -4366,14 +4415,14 @@ async function storeSelectorOptionsInTx(
     };
     // NEO-569 — a new set is born with its sport's major league (memoised
     // per brand for the whole call, so the batch resolves it once).
-    // NEO-859 — and with the team its name says, with that team's league in
-    // place of the default (`bornSetTeamAndLeague`, shared by every creation
-    // site). The lookup's reads are charged to this call's budget below.
+    // NEO-859 — through `bornSetTeamAndLeague`, shared by every creation site.
+    // It reads no name: a set that inherited no team is handed to the fill job
+    // below (`scheduleSetNameFill`), which reads the name outside this
+    // transaction.
     const born =
       level === "setName" && parentRowForCopyDown
-        ? await bornSetTeamAndLeague(ctx, parentRowForCopyDown, insertValue)
+        ? await bornSetTeamAndLeague(ctx, parentRowForCopyDown)
         : undefined;
-    if (born) lookupOps += born.ops;
     const teamDefault = born ? born.teamDefault : parentTeamDefault;
     const id = await ctx.db.insert("selectorOptions", {
       ...newRowSubtreeCounts(level),
@@ -4400,6 +4449,7 @@ async function storeSelectorOptionsInTx(
     });
     inserts++;
     linkedIds.push(id);
+    if (born?.readName) newSetIds.push(id);
   }
 
   // ── Unlink pass (NEO-211 D) ───────────────────────────────────────────
@@ -4537,10 +4587,7 @@ async function storeSelectorOptionsInTx(
   // ancestor walk, `annotateHasCards`) are the ~60 fixed operations the
   // budget already sets aside for and are not counted here. The `children`
   // union's patch is one more and is inside that fixed allowance.
-  // NEO-859 — plus the per-set team lookup's reads (`lookupOps`), which are
-  // per item and so cannot hide in that fixed allowance. `writeOps` is the
-  // budget's unit: what a caller sums into `spent`.
-  const writeOps = inserts + patches + lookupOps;
+  const writeOps = inserts + patches;
   const hasMore = itemsProcessed < options.length;
   if (hasMore) {
     // Structured, and loud: a truncated store is the one result a caller
@@ -4637,13 +4684,20 @@ export const storeSetBuckets = internalMutation({
       bucketIndex: number;
       result: Infer<typeof storeSelectorOptionsResultValidator>;
     }> = [];
+    // NEO-859 — the new sets that inherited no team, handed to the fill job
+    // once for the whole transaction, whichever way this returns.
+    const newSetIds: Array<Id<"selectorOptions">> = [];
+    const finish = async <R,>(out: R): Promise<R> => {
+      await scheduleSetNameFill(ctx, newSetIds);
+      return out;
+    };
     let spent = 0;
     let handled = 0;
     const start = args.fromBucket ?? 0;
     for (let b = start; b < args.buckets.length; b++) {
       const remaining = SELECTOR_STORE_WRITE_BUDGET - spent;
       if (remaining <= 0) {
-        return { results, resume: { bucketIndex: b, offset: 0 } };
+        return await finish({ results, resume: { bucketIndex: b, offset: 0 } });
       }
       // The write budget does not see a bucket that matches everything (no
       // writes), yet each item is still read. Past the first bucket, stop when
@@ -4655,7 +4709,7 @@ export const storeSetBuckets = internalMutation({
           (await ctx.meta.getTransactionMetrics()).bytesRead.remaining <
             WALK_BYTES_RESERVE)
       ) {
-        return { results, resume: { bucketIndex: b, offset: 0 } };
+        return await finish({ results, resume: { bucketIndex: b, offset: 0 } });
       }
       const result = await storeSelectorOptionsInTx(
         ctx,
@@ -4665,18 +4719,19 @@ export const storeSetBuckets = internalMutation({
           options: args.buckets[b].options,
         },
         remaining,
+        newSetIds,
       );
       results.push({ bucketIndex: b, result });
       spent += result.writeOps + SET_BUCKET_FIXED_OPS;
       handled += result.itemsProcessed;
       if (result.hasMore) {
-        return {
+        return await finish({
           results,
           resume: { bucketIndex: b, offset: result.itemsProcessed },
-        };
+        });
       }
     }
-    return { results, resume: null };
+    return await finish({ results, resume: null });
   },
 });
 
@@ -5215,11 +5270,12 @@ export const addCustomSelectorOption = mutation({
     }
 
     // NEO-569 — a new set is born with its sport's major league.
-    // NEO-859 — and with the team its name says, and that team's league in
-    // its place (`bornSetTeamAndLeague`, shared by every creation site).
+    // NEO-859 — through `bornSetTeamAndLeague`, shared by every creation site;
+    // a set that inherited no team has its name read by the fill job
+    // (`scheduleSetNameFill`) just after this transaction.
     const born =
       level === "setName" && parent
-        ? await bornSetTeamAndLeague(ctx, parent, value)
+        ? await bornSetTeamAndLeague(ctx, parent)
         : undefined;
     const teamDefault = born ? born.teamDefault : parentTeamDefault;
 
@@ -5239,6 +5295,7 @@ export const addCustomSelectorOption = mutation({
       ...(born?.leagueIds ? { leagueIds: born.leagueIds } : {}),
       lastUpdated: Date.now(),
     });
+    if (born?.readName) await scheduleSetNameFill(ctx, [id]);
 
     // Update parent's children array
     if (parentId && parent) {
@@ -16318,9 +16375,10 @@ async function rehomeSetRowsForSyncInSlices(
  * (`chunkSlRoots`) and sums the counts, so a full review
  * (`MAX_SL_SETS_PER_SYNC` entries) is five transactions, not one. The duplicate checks read the year's `setName` rows ONCE per
  * transaction (`buildSetNameIndex`, bounded by `MAX_YEAR_SET_ROWS`) and every
- * root is filed against that index. Each root also reads the brand row and, since
- * NEO-859, its name for a team (the `MAX_SL_SETS_PER_MUTATION` note in
- * `setFromMarketplace.ts` has that cost). A truncated index cannot answer "exists elsewhere", so
+ * root is filed against that index — the helper reads nothing but the brand
+ * row per root (NEO-859: a set that inherits no team has its name read by the
+ * fill job, scheduled once after the loop, never in this transaction). A
+ * truncated index cannot answer "exists elsewhere", so
  * nothing is written against it: `indexTruncated: true` comes back with
  * every count at zero, and the action reports the roots it did not file.
  */
@@ -16372,6 +16430,7 @@ export async function createSetsFromSlRootsImpl(
   let existsElsewhere = 0;
   let invalid = 0;
   const createdIds: string[] = [];
+  const newSetIds: Array<Id<"selectorOptions">> = [];
   const refused: SlRootRefusal[] = [];
   const seen = new Set<string>();
   for (const root of args.roots) {
@@ -16397,6 +16456,7 @@ export async function createSetsFromSlRootsImpl(
     if (result.ok) {
       created++;
       createdIds.push(root.id);
+      if (result.readName) newSetIds.push(result.setId);
       continue;
     }
     switch (result.reason) {
@@ -16438,6 +16498,7 @@ export async function createSetsFromSlRootsImpl(
         throw new Error("createSetsFromSlRoots: index truncated mid-write");
     }
   }
+  await scheduleSetNameFill(ctx, newSetIds);
   console.log(
     `[createSetsFromSlRoots] brand=${brand._id} created=${created} ` +
       `clashedAtTarget=${clashedAtTarget} existsElsewhere=${existsElsewhere} ` +
@@ -21582,11 +21643,17 @@ function boundedAliasInput(raw: ReadonlyArray<string>): string[] {
  * Convex counts one system operation per CALL, so what matters is the per-name
  * loop, not the size of anything read. Once the creates have run, a name costs:
  *
- *   players — 1 `sameNamePlayers` (two indexed reads: the `players` name index
- *             and the `playerAliases` one, plus one `db.get` per alias holder,
- *             capped at `PLAYER_AMBIGUITY_SCAN_LIMIT`), so **2 on the ordinary
- *             path**; an ambiguous name adds the card-year tie-break, itself
- *             capped at `CARD_YEAR_TEAM_READS_PER_NAME` (8)
+ *   players — 1 `namesakesForAutoLink` (the `players` name index, the
+ *             `playerSports` one and the `playerAliases` one: up to 3 index
+ *             reads, plus one `db.get` per membership or alias holder: up to
+ *             `PLAYER_AUTO_LINK_SCAN_LIMIT` + 1 (33) of each, since a stale
+ *             membership row adds a get and no namesake, so 3 + 33 + 33 = 69
+ *             at the very worst), so **2-3 on the ordinary path**; an
+ *             ambiguous name adds the card-year tie-break, which reads one
+ *             team document per DISTINCT team across its namesakes' stints
+ *             (NEO-873: at most `NAMESAKE_TEAM_READS_PER_NAME`, 768, across
+ *             ALL of the name's rules, and 35 for the most-shared name in
+ *             production's data)
  *   teams   — 1 `resolveCardTeamName` → `findTeamsByFullName`, **1–2 on the
  *             ordinary path**, up to 18 when one alias key is held by many
  *             rows (the preloaded college programs: "Miami", "Wisconsin")
@@ -21595,15 +21662,23 @@ function boundedAliasInput(raw: ReadonlyArray<string>): string[] {
  * So ~2 per name typical, and the tail is bounded rather than open. 300 names
  * is ~600 operations, inside the ~900 this codebase treats as comfortable
  * (~1,800 strains, ~4,000 fails — `CARDS_PER_COMMIT_CHUNK`), leaving room for
- * the prelude's fixed preamble and ancestry tail on every page.
+ * the prelude's fixed preamble and ancestry tail on every page. (NEO-873: with
+ * the 32-namesake window the whole-page figure on ordinary data is 300 x 3 =
+ * 900 namesake reads + up to 768 team reads + the preamble, about 2,100. No
+ * meter bounds a page whose names ALL sit at the 69-call worst above; the old
+ * 8-window had the same open end, 300 x 19, and real data does not reach it.)
  *
- * The tie-break's 8 is PER NAME, so on its own it would put the worst case at
- * 8 × 300 = 2,400 reads — past the straining line. It is joined by a
- * transaction total, `CARD_YEAR_TEAM_READS_PER_TRANSACTION`, which the walk
- * below treats as a reason to END THE PAGE rather than to answer the
- * remaining names on a spent budget. So this page size is the ceiling on
- * names and that one is the ceiling on reads; whichever is reached first
- * stops the page, and `hasMore` carries the rest.
+ * The tie-break's allowance is PER NAME, so on its own it would put the worst
+ * case far past the straining line. It is joined by a transaction total,
+ * `CARD_YEAR_TEAM_READS_PER_TRANSACTION` (768, NEO-873), which the walk below
+ * treats as a reason to END THE PAGE rather than to answer the remaining names
+ * on a spent budget: a name whose team rules do not fit in what the page has
+ * left is deferred WHOLE (`transactionBudgetExhausted`) and the next page walks
+ * it from a fresh cache, where the first name always fits. So this page size is
+ * the ceiling on names and that one is the ceiling on reads; whichever is
+ * reached first stops the page, and `hasMore` carries the rest. A name whose
+ * namesakes alone need more than a name's allowance (768 distinct teams, never
+ * seen in real data) is answered by nobody: it stays unlinked and pink.
  *
  * ## Why the prelude needed this at all
  *
@@ -21806,7 +21881,7 @@ export const commitCardChecklistPrelude = internalMutation({
      * the page to end on it without seeding a few hundred teams.
      *
      * Same contract as `namesPerPage` directly above: it can only make the
-     * ceiling SMALLER (`createCardYearTeamCache` clamps it), because
+     * ceiling SMALLER (`createCardYearTeamCache` clamps it, to 768 at most), because
      * `CARD_YEAR_TEAM_READS_PER_TRANSACTION` is the transaction's bound and
      * nothing gets to raise it. Ignored on a whole-prelude call, which is
      * unpaged and so has no ceiling to lower.
@@ -22263,23 +22338,27 @@ export const commitCardChecklistPrelude = internalMutation({
     // answer already minted (a retry). Not a namesake; see the arg. "Its own"
     // is the ref AND the operator: `userId` is the caller's, read above.
     const excludedCreationRefs = new Set(args.excludePlayerCreationRefs ?? []);
-    const sameNameForCommit = async (
-      key: string,
-    ): Promise<Array<Doc<"players">>> => {
-      const rows = await sameNamePlayers(ctx, key, args.sportId);
-      return excludedCreationRefs.size === 0
-        ? rows
-        : rows.filter(
-            (p) =>
-              !(
-                p.creationRef !== undefined &&
-                excludedCreationRefs.has(p.creationRef) &&
-                // The same two-part test `createCareerNewPlayers` adopts by: a
-                // ref alone is a client-chosen string, so another operator's
-                // row that happens to carry it stays a namesake.
-                p.createdByUserId === userId
+    // NEO-873 — reads the auto-link window (32); `overflow` means more than 32
+    // namesakes, and every caller checks it before any size test.
+    const sameNameForCommit = async (key: string): Promise<NamesakeRead> => {
+      const { players: rows, overflow } = await namesakesForAutoLink(ctx, key, args.sportId);
+      return {
+        overflow,
+        players:
+          excludedCreationRefs.size === 0
+            ? rows
+            : rows.filter(
+                (p) =>
+                  !(
+                    p.creationRef !== undefined &&
+                    excludedCreationRefs.has(p.creationRef) &&
+                    // The same two-part test `createCareerNewPlayers` adopts by: a
+                    // ref alone is a client-chosen string, so another operator's
+                    // row that happens to carry it stays a namesake.
+                    p.createdByUserId === userId
+                  ),
               ),
-          );
+      };
     };
     const cardPlayerIdCache = new Map<string, Id<"players"> | null>();
     const cardPlayerIdFor = async (
@@ -22303,7 +22382,7 @@ export const commitCardChecklistPrelude = internalMutation({
         // does not weigh the row its own earlier attempt minted as a namesake
         // and read different evidence than the first attempt did.
         const matches = await sameNameForCommit(key);
-        found = matches.length === 1 ? matches[0]._id : null;
+        found = !matches.overflow && matches.players.length === 1 ? matches.players[0]._id : null;
       }
       cardPlayerIdCache.set(key, found);
       return found;
@@ -23454,11 +23533,12 @@ export const commitCardChecklistPrelude = internalMutation({
      * collision.
      *
      * The ceiling it carries is a transaction bound and nothing else — how
-     * much EVIDENCE one name gets is `CARD_YEAR_TEAM_READS_PER_NAME`, which
-     * is per name and unshared, so an answer never depends on what came
-     * before it. Reaching the ceiling ends this PAGE (see the player loop
-     * below); the names behind it are walked by the next transaction from a
-     * fresh cache and answer identically. An unpaged whole-prelude call has
+     * much EVIDENCE one name gets is every namesake's whole career
+     * (`NAMESAKE_TEAM_READS_PER_NAME`), which is per name and unshared, so an
+     * answer never depends on what came before it. A name that does not fit
+     * in what this page has left ends the PAGE (see the player loop below);
+     * the names behind it are walked by the next transaction from a fresh
+     * cache and answer identically. An unpaged whole-prelude call has
      * nowhere to resume to, so it keeps the unbounded walk it always had —
      * the same reason its `walkBudget` is `Infinity`.
      */
@@ -23755,7 +23835,7 @@ export const commitCardChecklistPrelude = internalMutation({
      * one match was merged away in between); that key's prefetched answer is
      * dropped right after, so a second spelling of it reads again.
      */
-    const sameNamePrefetch = new Map<string, Array<Doc<"players">>>();
+    const sameNamePrefetch = new Map<string, NamesakeRead>();
     if (args.phase === "resolve") {
       const start = Math.max(0, walkOffset - teamNameList.length);
       const end = Math.min(playerNameList.length, start + Math.max(0, walkBudget));
@@ -23775,7 +23855,7 @@ export const commitCardChecklistPrelude = internalMutation({
         userId,
         args.sportId,
       );
-      const lookUp = async (key: string): Promise<Array<Doc<"players">>> => {
+      const lookUp = async (key: string): Promise<NamesakeRead> => {
         const answeredId = fetchAnswers.get(key);
         if (answeredId !== undefined) {
           const answered = await ctx.db.get(answeredId);
@@ -23789,7 +23869,7 @@ export const commitCardChecklistPrelude = internalMutation({
               (answered.aliases ?? []).some((alias) => norm(alias) === key)) &&
             (await playerBelongsToSport(ctx, answered, args.sportId))
           ) {
-            return [answered];
+            return { players: [answered], overflow: false };
           }
         }
         return await sameNameForCommit(key);
@@ -23819,8 +23899,9 @@ export const commitCardChecklistPrelude = internalMutation({
         // creating, unless the operator was shown that very row and answered
         // "somebody new" anyway. See `createRejectedSingleMatch`.
         if (
-          already.length === 1 &&
-          !createRejectedSingleMatch(norm(name), already[0]._id)
+          !already.overflow &&
+          already.players.length === 1 &&
+          !createRejectedSingleMatch(norm(name), already.players[0]._id)
         ) {
           continue;
         }
@@ -23859,7 +23940,7 @@ export const commitCardChecklistPrelude = internalMutation({
       // It is what carries the ALIAS leg: a 2010 "Ron Artest" card and a 2011
       // "Metta World Peace" card have to land on one row, and a hand-rolled
       // read here would have found only the primary name.
-      const existingMatches =
+      const { players: existingMatches, overflow: namesakeOverflow } =
         sameNamePrefetch.get(normalized) ??
         (await sameNameForCommit(normalized));
       /*
@@ -23898,9 +23979,10 @@ export const commitCardChecklistPrelude = internalMutation({
       const decisionBeatsSingleMatch =
         decision !== undefined &&
         (decision.action !== "create" ||
-          (existingMatches.length === 1 &&
+          (!namesakeOverflow &&
+            existingMatches.length === 1 &&
             createRejectedSingleMatch(normalized, existingMatches[0]._id)));
-      if (existingMatches.length === 1 && !decisionBeatsSingleMatch) {
+      if (!namesakeOverflow && existingMatches.length === 1 && !decisionBeatsSingleMatch) {
         const existing = existingMatches[0];
         playerIdByName.set(name, existing._id);
         playerNameById.set(existing._id, existing.name);
@@ -23939,7 +24021,9 @@ export const commitCardChecklistPrelude = internalMutation({
        * Placed AFTER the exactly-one fast path so the ordinary name pays
        * nothing for it.
        */
-      if (!decision && existingMatches.length > 1) {
+      // NEO-873 — more than 32 namesakes is never narrowed: with no decision the
+      // name falls to the unreviewed branch below and the card stays pink.
+      if (!decision && !namesakeOverflow && existingMatches.length > 1) {
         const narrowed = await narrowSameNamePlayersByCardYear(
           ctx,
           existingMatches,
@@ -23972,12 +24056,13 @@ export const commitCardChecklistPrelude = internalMutation({
          *
          * LIVELOCK GUARD: a page that ends having walked NOTHING would
          * reschedule itself forever on the same offset. Two things stop it,
-         * and the first alone is sufficient — a fresh cache starts at zero
-         * reads with a budget of at least one, so the first name of any page
-         * always gets its allowance. `walked > 1` is the structural backstop
-         * in case that ever stops being true; when it holds, this name's
-         * partial answer is simply used, which is a worse answer but never a
-         * stalled commit.
+         * and the first alone is sufficient — a name that starts on a cache
+         * with no reads is never deferred (its allowance fits the budget), so
+         * the first name of any page always finishes. `walked > 1` is the
+         * structural backstop in case that ever stops being true; when it
+         * fails, NEO-873: the name is NOT linked (a deferred narrowing carries
+         * no `playerId`), never answered from a partial read, and the commit
+         * does not stall.
          */
         if (
           narrowed.transactionBudgetExhausted &&

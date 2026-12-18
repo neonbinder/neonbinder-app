@@ -1123,6 +1123,11 @@ type FakeEbayOrder = {
     priceCents?: number;     // unit price; default the offer's price, else 99
     listingId?: string;      // default: the SKU's live listing, else the line's id from the previous post of this orderId, else synthesised
   }>;
+  refunds?: Array<{          // 0-10 (NEO-903); an injection without `refunds` leaves the order with none
+    amountCents: number;     // 1-10000000
+    status?: "REFUNDED" | "PENDING" | "FAILED"; // default REFUNDED
+    lineIndex?: number;      // 0-based position in `lines`; omitted = an order-level refund
+  }>;
 };
 ```
 
@@ -1136,6 +1141,29 @@ type FakeEbayOrder = {
   and `lineItemId`, matched by line index, when the line gives no `listingId`
   and no live SKU listing: eBay never changes a line's item id, and NB keys
   sale lines by it, so a re-post must not look like new lines.
+
+- **Refunds (NEO-903).** Every rendered order carries `paymentSummary.refunds`,
+  an empty array when the order has none. A refund without `lineIndex` is one
+  entry there: `{amount: {value, currency}, refundDate, refundId,
+  refundReferenceId, refundStatus}` (`REFUNDED`, `PENDING` or `FAILED`). A
+  refund with `lineIndex` is rendered on `lineItems[lineIndex].refunds[]`
+  (`{amount, refundDate, refundId, refundReferenceId}`, no `refundStatus`) AND
+  at order level under the same `refundId`, `refundReferenceId` and status.
+  **UNVERIFIED against real eBay:** whether a line-level refund is also listed
+  at order level (the fake duplicates it, so a reader that sums both levels
+  double counts); a line without refunds carries no `refunds` key. Ids are
+  deterministic per order and position (a re-render or a replace of the same
+  order keeps them); `refundDate` is the injection's time. A refund never
+  changes `pricingSummary.total` or `orderPaymentStatus`: eBay keeps the
+  original total (verified on production), and a spec that wants the status to
+  move injects `paymentStatus: "PARTIALLY_REFUNDED"` itself. Key names are
+  checked against the published schema (`tests/ebay-oas.test.mjs`).
+- **Tracking numbers are not unique across orders.** The fake accepts the same
+  `trackingNumber` on fulfilments of any number of orders (and of any
+  seller/namespace); eBay's own one-package-two-orders case is how a combined
+  shipment shows up, so a spec for it adds the same number to both orders
+  with `POST /__fake/ebay/fulfillments`. The fake does not model eBay refusing
+  one number across two buyers.
 
 - **Shipping fulfilments (NEO-810).** An order carries `orderFulfillmentStatus`
   and, per line, `lineItems[].lineItemFulfillmentStatus` (`NOT_STARTED`,
