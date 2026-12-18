@@ -6610,8 +6610,8 @@ export default defineSchema({
      * owner who prints it (`publicTracking.scanPage` reads it only as the
      * index key). A separate credential from the label's token: it opens this
      * one order and, for an eBay order, the eBay orders of the same owner that
-     * share its `shipGroupKey` and were placed within 30 days of one another in
-     * a chain (NEO-903); never the label's other orders. Minted at insert
+     * share its `shipGroupKey` and were placed within 30 days of one another
+     * (NEO-903); never the label's other orders. Minted at insert
      * (`recordOrderCore`) and lazily on the first Print QR press for a row
      * that has none; never rewritten once set. Optional for good: no backfill.
      */

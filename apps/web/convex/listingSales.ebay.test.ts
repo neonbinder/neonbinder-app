@@ -1657,7 +1657,7 @@ describe("eBay orders sharing a tracking number (NEO-903)", () => {
     expect([...first.page, ...second.page].map((o) => o.orderNo)).toEqual(["NEW", "MID"]);
   });
 
-  test("orders more than 30 days apart on one number list separately; a chain within 30-day gaps is one entry (any page size)", async () => {
+  test("orders more than 30 days apart on one number list separately; orders 25 and 50 days after the first split in two (any page size)", async () => {
     const DAY = 24 * 60 * 60 * 1000;
     const apart = await ebaySetup();
     await record(apart, order("OLD", F + 1000, { shipments: ship(TRACK) }));
@@ -1677,12 +1677,12 @@ describe("eBay orders sharing a tracking number (NEO-903)", () => {
         const page = await listSales(chain, numItems, cursor);
         for (const o of page.page) {
           seen.push(o.orderNo);
-          expect(o.combined?.orders.map((m) => m.orderNo)).toEqual(["C2", "C1", "C0"]);
+          expect(o.combined?.orders.map((m) => m.orderNo)).toEqual(o.orderNo === "C1" ? ["C1", "C0"] : undefined);
         }
         if (page.isDone) break;
         cursor = page.continueCursor;
       }
-      expect(seen).toEqual(["C2"]);
+      expect(seen).toEqual(["C2", "C1"]);
     }
   });
 

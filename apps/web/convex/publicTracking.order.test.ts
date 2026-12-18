@@ -373,7 +373,7 @@ describe("publicTracking.scanPage, an order's token", () => {
       expect(twin!.order!.lines).toHaveLength(2);
     });
 
-    test("a chain of orders within 30 days names all of them in the same order from every sticker", async () => {
+    test("orders 25 and 50 days after the first split: the pair reads the same from each sticker, the later one is alone", async () => {
       const { sale, read } = setup();
       const DAY = 24 * HOUR;
       await sale(ebay({ orderDate: NOW - 50 * DAY }));
@@ -383,9 +383,10 @@ describe("publicTracking.scanPage, an order's token", () => {
       await sale(
         ebay({ trackPageToken: "Ot7_-Lm5Nq7Rs9Tu1Vw2Xy", orderNo: "ORD-NEW", orderId: "order-id-new", orderDate: NOW }),
       );
-      for (const token of [ORDER_TOKEN, "Ot6_-Lm5Nq7Rs9Tu1Vw2Xy", "Ot7_-Lm5Nq7Rs9Tu1Vw2Xy"]) {
-        expect((await read(token))!.order!.groupOrderNos).toEqual(["ORD-NEW", "ORD-MID", "ORD-77"]);
+      for (const token of [ORDER_TOKEN, "Ot6_-Lm5Nq7Rs9Tu1Vw2Xy"]) {
+        expect((await read(token))!.order!.groupOrderNos).toEqual(["ORD-MID", "ORD-77"]);
       }
+      expect((await read("Ot7_-Lm5Nq7Rs9Tu1Vw2Xy"))!.order!.groupOrderNos).toBeUndefined();
     });
 
     test("orders more than 30 days apart on one number are not combined", async () => {

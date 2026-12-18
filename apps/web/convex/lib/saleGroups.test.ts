@@ -142,17 +142,29 @@ describe("shipGroupOf", () => {
     const { group } = await groupOf([make("A", { orderDate: 1_000 }), make("B", { orderDate: 1_000 + SHIP_GROUP_WINDOW_MS })]);
     expect(group).toHaveLength(2);
   });
-  test("a chain with every gap within 30 days is one group, the same from every member", async () => {
+  test("orders 25 and 50 days after the first split: every member is within 30 days of the others, the same from each", async () => {
     const day = 24 * 60 * 60 * 1000;
     const t = convexTest(schema, modules);
     const results = await t.run(async (ctx) => {
       const ids = [];
       for (const [i, days] of [0, 25, 50].entries()) ids.push(await ctx.db.insert("marketplaceSales", make(`C${i}`, { orderDate: 1_000 + days * day })));
       const out = [];
-      for (const id of ids) out.push((await shipGroupOf(ctx, (await ctx.db.get(id))!))?.map((r) => r.orderNo));
+      for (const id of ids) out.push((await shipGroupOf(ctx, (await ctx.db.get(id))!))?.map((r) => r.orderNo) ?? null);
       return out;
     });
-    for (const names of results) expect(names).toEqual(["C2", "C1", "C0"]);
+    expect(results).toEqual([["C1", "C0"], ["C1", "C0"], null]);
+  });
+  test("the window is measured from the cluster's first order: day 0, 20, 30 combine, day 31 starts the next", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const t = convexTest(schema, modules);
+    const results = await t.run(async (ctx) => {
+      const ids = [];
+      for (const [i, days] of [0, 20, 30, 31].entries()) ids.push(await ctx.db.insert("marketplaceSales", make(`W${i}`, { orderDate: 1_000 + days * day })));
+      const out = [];
+      for (const id of ids) out.push((await shipGroupOf(ctx, (await ctx.db.get(id))!))?.map((r) => r.orderNo) ?? null);
+      return out;
+    });
+    expect(results).toEqual([["W2", "W1", "W0"], ["W2", "W1", "W0"], ["W2", "W1", "W0"], null]);
   });
   test("a gap splits the number into clusters; each member reads its own, a lone cluster is null", async () => {
     const day = 24 * 60 * 60 * 1000;
