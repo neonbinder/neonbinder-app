@@ -263,7 +263,7 @@ export function candidateLinkLabel(
  *
  * The capped variant names the way out — the full search, one link away in
  * the footer — because a silently truncated list is worse than no list: the
- * operator reads eight names, concludes none is the man on the card, and
+ * operator reads the names, concludes none is the man on the card, and
  * creates a ninth.
  */
 export function pickStepIntro(count: number, scanCapped: boolean): string {

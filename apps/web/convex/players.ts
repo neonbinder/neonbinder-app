@@ -2346,8 +2346,9 @@ async function rivalsNameACardTeam(
  * NEO-873 — precondition: a caller that ACTS on `playerId` passes a COMPLETE
  * list, the result of `namesakesForAutoLink` with no `overflow` (an overflowing
  * list is never narrowed; the card goes to the operator). A caller that only
- * displays (`buildExistingPlayerCandidates`, `careerCoverage.ts`) reads
- * `activePlayerIds` alone and may pass the 8-row `sameNamePlayers` list.
+ * displays reads `activePlayerIds` alone: `buildExistingPlayerCandidates` passes
+ * the 32-row `namesakesForAutoLink` list (NEO-865, so every row on the pick
+ * list carries its flag), `careerCoverage.ts` the 8-row `sameNamePlayers` one.
  */
 export async function narrowSameNamePlayersByCardYear(
   ctx: QueryCtx | MutationCtx,
@@ -3045,10 +3046,11 @@ async function careerLineFor(
  * one round trip per candidate on a panel whose whole value is being readable
  * at a glance, and it would put the same format in two places.
  *
- * Bounded twice over: at most `PLAYER_AMBIGUITY_SCAN_LIMIT` candidates, and at
+ * Bounded twice over: at most `PLAYER_AUTO_LINK_SCAN_LIMIT` (32) candidates
+ * (NEO-865: every namesake the auto-link window reads, so the list the operator
+ * picks from is the list auto-linking saw; past 32 it is the first 32), and at
  * most `PLAYER_DESCRIPTION_MAX_TEAMS` team reads each (fewer when candidates
- * share a team), so the worst case is a couple of dozen point lookups inside a
- * mutation that is otherwise a patch.
+ * share a team), so the worst case is under a hundred point lookups.
  *
  * Exported as a plain function rather than registered as a query: its caller is
  * a mutation, and a mutation cannot `ctx.runQuery` itself.
@@ -3087,7 +3089,10 @@ export async function buildExistingPlayerCandidates(
 > {
   const normalized = normalizePlayerName(name);
   if (!normalized) return [];
-  const candidates = await sameNamePlayers(ctx, normalized, sportId);
+  // NEO-865 — the whole auto-link window (up to `PLAYER_AUTO_LINK_SCAN_LIMIT`),
+  // so the 13th "Chris Jones" is on the list. Past it the list is the first 32:
+  // a display list, never a decision (`overflow` is not read).
+  const candidates = (await namesakesForAutoLink(ctx, normalized, sportId)).players;
   if (candidates.length < 2) return [];
 
   // The narrowing is re-run purely for its `activePlayerIds`; its `playerId`
@@ -3811,6 +3816,14 @@ export const nearMatches = query({
     name: v.string(),
     sportId: v.id("selectorOptions"),
     limit: v.optional(v.number()),
+    /**
+     * NEO-865 — the Tidy Up Player row's fallback pick list: return EVERY
+     * exact namesake (the auto-link window, at most
+     * `PLAYER_AUTO_LINK_SCAN_LIMIT`) instead of only the exact rows that fit in
+     * `limit`. `close` rows are limited exactly as without it. Only that row
+     * sends it; the admin add form does not, and its result is unchanged.
+     */
+    allNamesakes: v.optional(v.literal(true)),
   },
   returns: v.array(
     v.object({
@@ -3898,7 +3911,11 @@ export const nearMatches = query({
        * with the other row nowhere on screen. Listing them all is what turns
        * that into the choice it always was.
        */
-      const exact = await sameNamePlayers(ctx, normalized, args.sportId);
+      // NEO-865 — `allNamesakes` reads the auto-link window (32) so the Tidy Up
+      // row's fallback list is complete; every other caller keeps the 8.
+      const exact = args.allNamesakes
+        ? (await namesakesForAutoLink(ctx, normalized, args.sportId)).players
+        : await sameNamePlayers(ctx, normalized, args.sportId);
       for (const row of exact) {
         candidates.set(row._id, {
           _id: row._id,
@@ -3958,7 +3975,19 @@ export const nearMatches = query({
       ...row,
       name: row.matchedAlias ?? row.name,
     }));
-    const shown = rankPlayerCandidates(name, ranked).slice(0, limit);
+    const rankedAll = rankPlayerCandidates(name, ranked);
+    // NEO-865 — `allNamesakes` keeps every exact row (at most the auto-link
+    // window; the ranking puts them first) and applies `limit` to the rest by
+    // rank position, which is where it cut `close` rows before: a `close` row
+    // is shown only when it sits inside the first `limit`.
+    let exactKept = 0;
+    const shown = args.allNamesakes
+      ? rankedAll.filter((entry, position) =>
+          entry.confidence === "exact"
+            ? ++exactKept <= PLAYER_AUTO_LINK_SCAN_LIMIT
+            : position < limit,
+        )
+      : rankedAll.slice(0, limit);
     // NEO-462 — career lines only for the rows that survived the `limit`, and
     // only their shown teams are read; one cache so a shared team is read once.
     const currentYear = new Date().getFullYear();

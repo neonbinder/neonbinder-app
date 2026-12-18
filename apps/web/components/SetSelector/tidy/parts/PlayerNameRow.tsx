@@ -13,7 +13,7 @@ import NameFragmentPanel, {
   ONE_NAME_PLAYER_LABEL,
   type NameFragmentMatch,
 } from "../../NameFragmentPanel";
-import { PLAYER_AMBIGUITY_SCAN_LIMIT } from "../../../../lib/players/name-limits";
+import { PLAYER_AUTO_LINK_SCAN_LIMIT } from "../../../../lib/players/name-limits";
 import type { TidyCardContext, TidyRow } from "../tile-types";
 import { TidyNote, WRAP_LABEL_CLASS } from "../TidyTile";
 import { useAnswered } from "../answered";
@@ -319,7 +319,8 @@ function UnansweredPlayerName({
 
   const nearMatches = useQuery(
     api.players.nearMatches,
-    rowSportId ? { name: queryName, sportId: rowSportId } : "skip",
+    // NEO-865: this row's fallback pick list is every exact namesake, not five.
+    rowSportId ? { name: queryName, sportId: rowSportId, allNamesakes: true as const } : "skip",
   );
   const fragmentCheck = useQuery(
     api.players.nameFragmentCheck,
@@ -356,7 +357,9 @@ function UnansweredPlayerName({
     return [];
     // eslint-disable-next-line react-hooks/exhaustive-deps -- both inputs are derived from `enrichment` and `matches`
   }, [enrichment, matches]);
-  const scanCapped = storedCandidates.length >= PLAYER_AMBIGUITY_SCAN_LIMIT;
+  // NEO-865: the list is the same 32-namesake window the auto-link reads, from
+  // the lookup or from the fallback alike; only a list at the limit may be short.
+  const scanCapped = sameNameCandidates.length >= PLAYER_AUTO_LINK_SCAN_LIMIT;
   const pickStep = sameNameCandidates.length > 0 && !createAnyway;
 
   // NEO-424: a player NB suggests for a name it could not answer. Held until

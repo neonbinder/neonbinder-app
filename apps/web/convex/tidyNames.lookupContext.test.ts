@@ -126,6 +126,35 @@ describe("tidyNames.lookupContext", () => {
     expect(out.live.map((c) => c.playerId).sort()).toEqual([one, two].sort());
   });
 
+  // NEO-865: the list the operator picks from is not cut at 8.
+  test("13 same-name players are all live candidates; 33 give the first 32", async () => {
+    const t = newT();
+    const { w, card } = await world(t);
+    const more = (count: number) =>
+      t.run(async (ctx) => {
+        const out: Id<"players">[] = [];
+        for (let i = 0; i < count; i++) out.push(await addPlayer(ctx, w, "Luis Castillo"));
+        return out;
+      });
+    const ask = () =>
+      t.query(internal.tidyNames.lookupContext, {
+        cardId: card,
+        kind: "player",
+        name: "Luis Castillo",
+        sportId: w.sport,
+      });
+
+    // The world holds two; 11 more make 13.
+    const added = await more(11);
+    const thirteen = await ask();
+    expect(thirteen.live).toHaveLength(13);
+    expect(thirteen.live.map((c) => c.playerId)).toContain(added[10]);
+
+    // 31 more make 44; the list is the first 32.
+    await more(31);
+    expect((await ask()).live).toHaveLength(32);
+  });
+
   test("history ids come back in the order the gate gave them, ahead of the live list", async () => {
     const t = newT();
     const { w, one, two, card } = await world(t);
