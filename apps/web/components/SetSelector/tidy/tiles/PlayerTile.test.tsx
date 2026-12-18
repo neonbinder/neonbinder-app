@@ -32,6 +32,8 @@ vi.mock("../../../../convex/_generated/api", () => ({
 }));
 
 const queryResults: Record<string, unknown> = {};
+// Every `useQuery` call's reference and arguments, so a test can read what a row asked for.
+const queryCalls: Array<{ ref: string; args: unknown }> = [];
 // What `tidyLookups.nameLookup` answers for a question, keyed `cardId|kind|name|sportId`.
 const nameLookups = new Map<string, unknown>();
 const mutations: Record<string, ReturnType<typeof vi.fn>> = {};
@@ -41,6 +43,7 @@ const actions: Record<string, ReturnType<typeof vi.fn>> = {};
 const action = (ref: string) => (actions[ref] ??= vi.fn(() => new Promise(() => {})));
 vi.mock("convex/react", () => ({
   useQuery: (ref: string, args: unknown) => {
+    queryCalls.push({ ref, args });
     if (args === "skip") return undefined;
     if (ref === "tidyLookups.nameLookup") {
       const a = args as { cardId: string; kind: string; name: string; sportId: string };
@@ -237,6 +240,7 @@ beforeEach(() => {
   for (const k of Object.keys(actions)) delete actions[k];
   linkSearchProps.length = 0;
   for (const k of Object.keys(queryResults)) delete queryResults[k];
+  queryCalls.length = 0;
   nameLookups.clear();
   memory.setLeaf("leaf-1" as never);
   for (const k of Object.keys(mutations)) delete mutations[k];
@@ -2288,5 +2292,117 @@ describe("PlayerTile: Apply to card name (NEO-742)", () => {
       </WalkMemoryProvider>,
     );
     expect(button()).toBeNull();
+  });
+});
+
+// ─── NEO-865: the "Which … is this?" list holds every namesake up to 32 ─────
+
+describe("PlayerTile: the same-name list is not cut at 8 (NEO-865)", () => {
+  const SAME = "Jackson Merrill";
+  const namesakes = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      playerId: `player-${i + 1}`,
+      name: SAME,
+      birthYear: 1900 + i,
+      careerSummary: "",
+    }));
+  const exactRows = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      _id: `player-${i + 1}`,
+      name: SAME,
+      confidence: "exact" as const,
+      birthYear: 1900 + i,
+    }));
+  const picks = () => screen.getAllByRole("button", { name: /^Link to Jackson Merrill/ });
+  const line = (n: number) => `We've got ${n} on file under that name. Pick the one on this card.`;
+  const capped = (n: number) =>
+    `More than ${n} answer to that name. Here are the first ${n}. Can't see them? Link to Existing searches them all.`;
+  const storedList = (count: number) =>
+    context({ names: [printedName({ row: nameRow({ enrichment: { existingCandidates: namesakes(count) } }) })] });
+
+  it("asks for every namesake, and only this row does", () => {
+    queryResults["players.nearMatches"] = [];
+    renderTile();
+    const asked = queryCalls.find((c) => c.ref === "players.nearMatches" && c.args !== "skip");
+    expect(asked?.args).toMatchObject({ name: SAME, sportId: SPORT, allNamesakes: true });
+  });
+
+  it("the stored list: 13 rows read 'We've got 13', and the 13th links through the offered action", async () => {
+    queryResults["players.nearMatches"] = [];
+    actions["tidyNames.answerOfferedName"] = vi.fn().mockResolvedValue(null);
+    renderTile({ ctx: storedList(13) });
+
+    expect(screen.getByText(line(13))).toBeTruthy();
+    expect(screen.queryByText(/More than/)).toBeNull();
+    expect(picks()).toHaveLength(13);
+
+    await act(async () => fireEvent.click(picks()[12]));
+    expect(action("tidyNames.answerOfferedName")).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cardId: CARD,
+        kind: "player",
+        answer: { kind: "linkPlayer", playerId: "player-13" },
+        offered: true,
+      }),
+    );
+  });
+
+  it("the fallback list (lookup pending): 13 exact rows read 'We've got 13', and the 13th links", async () => {
+    queryResults["players.nearMatches"] = exactRows(13);
+    renderTile();
+
+    expect(screen.getByText(line(13))).toBeTruthy();
+    expect(screen.queryByText(/More than/)).toBeNull();
+    expect(picks()).toHaveLength(13);
+
+    await act(async () => fireEvent.click(picks()[12]));
+    expect(mutation("tidyNames.answerName")).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cardId: CARD,
+        kind: "player",
+        answer: { kind: "linkPlayer", playerId: "player-13" },
+      }),
+    );
+  });
+
+  it("8 to 31 rows are never called capped, from either list", () => {
+    for (const n of [8, 31]) {
+      queryResults["players.nearMatches"] = [];
+      const stored = renderTile({ ctx: storedList(n) });
+      expect(screen.getByText(line(n))).toBeTruthy();
+      expect(screen.queryByText(/More than/)).toBeNull();
+      stored.unmount();
+
+      queryResults["players.nearMatches"] = exactRows(n);
+      const fallback = renderTile();
+      expect(screen.getByText(line(n))).toBeTruthy();
+      expect(screen.queryByText(/More than/)).toBeNull();
+      fallback.unmount();
+    }
+  });
+
+  it("after 'Add as new player anyway' the Possible matches panel holds the first 5 rows, not all 13", async () => {
+    queryResults["players.nearMatches"] = exactRows(13);
+    renderTile();
+    expect(picks()).toHaveLength(13);
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add as new player anyway" })));
+
+    expect(screen.getByText("Possible matches")).toBeTruthy();
+    expect(picks()).toHaveLength(5);
+    expect(screen.queryByText(line(13))).toBeNull();
+  });
+
+  it("at the limit of 32 the 'More than 32' line shows, from either list", () => {
+    queryResults["players.nearMatches"] = [];
+    const stored = renderTile({ ctx: storedList(32) });
+    expect(screen.getByText(capped(32))).toBeTruthy();
+    expect(picks()).toHaveLength(32);
+    stored.unmount();
+
+    queryResults["players.nearMatches"] = exactRows(32);
+    renderTile();
+    expect(screen.getByText(capped(32))).toBeTruthy();
+    expect(picks()).toHaveLength(32);
   });
 });

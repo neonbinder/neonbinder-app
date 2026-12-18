@@ -59,3 +59,8 @@ Vite on the ticket port, `e2e-run seed` for reset+setup+bootstrap (incl. between
 `npx playwright test --no-deps --retries=0 --output <scratchpad>` with `--reporter=line,json` and
 `PLAYWRIGHT_JSON_OUTPUT_NAME` to read a branch annotation. Note the Convex side is whatever was
 pushed at seed time, not HEAD: say so in the report.
+
+Start that Vite with `VITE_DEV_DISABLE_HTTPS=1` (as `e2e-run.mjs` does). Without it
+`vite-plugin-mkcert` runs `mkcert -install`, which waits forever on a sudo prompt to trust
+a root CA: Vite never listens, and killing Vite orphans root-owned `sudo` processes.
+Never debug it with `DEBUG=vite:*`: that prints the whole resolved env, secrets included.
