@@ -185,6 +185,40 @@ describe("NEO-711 the cut list, steps 1-27, one each", () => {
     quiet(a);
   });
 
+  test("NEO-904 live: step 2 cuts Base alone and AUTO stays", () => {
+    const a = shortens(
+      {
+        year: "2024",
+        manufacturer: "Topps",
+        setName: "Chrome Update Series Gold Wave Prisms",
+        titleLevels: [{ name: "Base", base: true }],
+        cardNumber: "BA-JH",
+        playerNames: ["Jackson Holliday"],
+        autographed: "On Card",
+      },
+      "2024 Topps Chrome Update Series Gold Wave Prisms Base Jackson Holliday #BA-JH AUTO",
+      "2024 Topps Chrome Update Series Gold Wave Prisms Jackson Holliday #BA-JH AUTO",
+    );
+    quiet(a);
+  });
+
+  test("NEO-904 live: step 3 turns Variation: into VAR: alone and AUTO stays", () => {
+    const a = shortens(
+      {
+        year: "2024",
+        manufacturer: "Topps",
+        setName: "Chrome Update Series Gold",
+        cardNumber: "BA-JH",
+        playerNames: ["Jackson Holliday"],
+        autographed: "On Card",
+        cardVariation: "Sliding",
+      },
+      "2024 Topps Chrome Update Series Gold Jackson Holliday #BA-JH AUTO Variation: Sliding",
+      "2024 Topps Chrome Update Series Gold Jackson Holliday #BA-JH AUTO VAR: Sliding",
+    );
+    quiet(a);
+  });
+
   test("step 5: RC goes when the title already says Rookie, before RELIC it already says (6)", () => {
     const a = shortens(
       {

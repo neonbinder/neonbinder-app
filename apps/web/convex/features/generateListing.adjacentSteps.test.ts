@@ -55,6 +55,7 @@ const PAIRS: Pair[] = [
     loIn: /\bERR\b/, hiIn: /\bBase\b/,
   },
   {
+    // Old build (`preNeo864`).
     lo: 3, hi: 4, set: "Chrome Black Gold Autographs",
     card: base({ cardVariation: "Sliding", autographed: "On Card", preNeo864: true }),
     loIn: /Variation: Sliding/, hiIn: /\bAUTO\b/,
@@ -63,6 +64,13 @@ const PAIRS: Pair[] = [
     lo: 4, hi: 5, set: "Chrome Gold Rookie Autographs",
     card: base({ autographed: "On Card", isRookie: true, preNeo864: true }),
     loIn: /\bAUTO\b/, hiIn: /\bRC\b/,
+  },
+  {
+    // NEO-904: the current build's pair that skips the AUTO step. The card's
+    // names say no autograph word, so the title adds AUTO and step 4 has no token.
+    lo: 3, hi: 5, set: "Chrome Gold Rookie",
+    card: base({ cardVariation: "Sliding", isRookie: true, autographed: "On Card" }),
+    loIn: /Variation: Sliding/, hiIn: /\bRC\b/,
   },
   {
     lo: 5, hi: 6, set: "Chrome Black Gold Rookie Relic",
