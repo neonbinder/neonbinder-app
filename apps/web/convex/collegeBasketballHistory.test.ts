@@ -39,6 +39,24 @@ vi.mock("./collegeBasketballHistoryWrites", async (importOriginal) => {
   const real = await importOriginal<Record<string, unknown>>();
   return { ...real, recordSeasons: hooked(real, "recordSeasons"), applyPeople: hooked(real, "applyPeople"), closeRun: hooked(real, "closeRun") };
 });
+/** The type of each file the history stored. As Convex, and not convex-test, does, one without a type is refused. */
+const storedTypes = vi.hoisted(() => [] as string[]);
+vi.mock("./collegeBasketballHistoryRun", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./collegeBasketballHistoryRun")>();
+  type Ctx = { storage: { store: (file: Blob) => Promise<string> } };
+  const { _handler } = real.step as unknown as { _handler: (ctx: Ctx, args: unknown) => Promise<unknown> };
+  const store = (ctx: Ctx) => async (file: Blob) => {
+    storedTypes.push(file.type);
+    if (!file.type) throw new Error("Bad header for content-type: invalid HTTP header");
+    return ctx.storage.store(file);
+  };
+  return {
+    ...real,
+    step: Object.assign(() => undefined, real.step, {
+      _handler: (ctx: Ctx, args: unknown) => _handler({ ...ctx, storage: { ...ctx.storage, store: store(ctx) } }, args),
+    }),
+  };
+});
 /** Whose ids were read, one entry a read. */
 const idReads = vi.hoisted(() => [] as string[]);
 vi.mock("./lib/playerSourceIds", async (importOriginal) => {
@@ -979,6 +997,15 @@ describe("a run that stops", () => {
     // Counted once each, across the two runs.
     expect((await record(t)).counts).toMatchObject({ playersCreated: 30, peopleDone: 30, fetched: 4 });
     expect(await storedFiles(t)).toEqual([]);
+  });
+
+  test("every file it stores has a content type: each season's, and the plan's", async () => {
+    const { t } = await seedWorld();
+    install(people());
+    storedTypes.length = 0;
+    await run(t);
+    expect((await record(t)).lastRun?.outcome).toBe("ok");
+    expect(storedTypes).toEqual(["application/json", "application/json", "application/json"]);
   });
 
   test("a step the platform kills is reported with how to resume, and the same start takes over at once", async () => {

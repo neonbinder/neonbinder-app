@@ -23,6 +23,8 @@ import {
 
 const SHAPE = "college-basketball-history-3";
 const LINE_BREAK = 10;
+/** Convex refuses to store a file without a type. */
+const TYPE = { type: "application/json" };
 
 type Lines = Uint8Array<ArrayBuffer>;
 export type StagedRows = HistoryLoad & { phase: "rows"; lines: Lines };
@@ -85,10 +87,10 @@ export function withSeason(before: StagedRows, season: HistoryRows): Blob {
     before.lines,
     line({ rows: [season.rows, other.rows] }),
     line({ bios: [season.bios, other.bios] }),
-  ]);
+  ], TYPE);
 }
 
 /** The plan in the rows' place. `people` are lines of `peopleLine`: blobs, so the file is not a second copy of them. */
 export const planFile = (report: HistoryReport, people: Blob[]): Blob =>
-  new Blob([line({ shape: SHAPE, phase: "plan", report }), ...people]);
+  new Blob([line({ shape: SHAPE, phase: "plan", report }), ...people], TYPE);
 export const peopleLine = (people: HistoryPerson[]): Blob => new Blob([line(people)]);
