@@ -20,11 +20,12 @@
 //      Player tile shows that printed name with an "Edit names" pencil. Esc in the opened field
 //      cancels (the walk stays open, the pencil gets focus back: Esc there never means Save for
 //      later).
-//   3. "Edit names" again; the operator types `Kai Tep<t> / Uma Teq<t>` and presses Enter (Enter
-//      there never means Save & next). The walk says "Saved the names. Linked Kai Tep<t>."; Kai's
-//      row is linked, Uma's is a new pink name, the header names the players, and the title still
-//      reads `… Kai Tep<t> Leaders #2 …`: the card name, with neither Kai nor Uma beside it. One
-//      name became two, so no "Apply to card name" is offered.
+//   3. "Edit names" again; the operator types `Kai Tep<t> / Uma Teq<t> HC` and presses Enter (Enter
+//      there never means Save & next). The trailing staff code comes off before the names are split
+//      (NEO-871), so everything below reads Uma's name without it. The walk says "Saved the
+//      names. Linked Kai Tep<t>."; Kai's row is linked, Uma's is a new pink name, the header names
+//      the players, and the title still reads `… Kai Tep<t> Leaders #2 …`: the card name, with
+//      neither Kai nor Uma beside it. One name became two, so no "Apply to card name" is offered.
 //   4. The pencil reopens on the players' text (`Kai Tep<t> / Uma Teq<t>`), not the card name. The
 //      operator respells Uma (`Uma Tek<t>`): the same count of names, but the card name never held
 //      Uma's old spelling, so still no "Apply to card name". Skip moves to #3.
@@ -142,12 +143,12 @@ test(
     await expect(editNames, "Esc gave the pencil its focus back").toBeFocused();
     await expect(tidyCardHeader(page, `#2 · ${MESSY}`), "Esc wrote nothing").toBeVisible();
 
-    // ── STEP 3: Edit names, type the two names, Enter ──
+    // ── STEP 3: Edit names, type the two names and a trailing staff code, Enter ──
     await editNames.click();
     await expect(field).toHaveValue(MESSY);
     await expect(field).toBeFocused();
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, Edit names field open" });
-    await field.fill(EDITED);
+    await field.fill(`${EDITED} HC`);
     await field.press("Enter");
 
     await expect(
@@ -155,6 +156,8 @@ test(
       "the walk says what the save did",
     ).toHaveCount(1);
     await expect(field, "the save closed the field").toHaveCount(0);
+    // NEO-871: the code typed after the last name is dropped, and the tile then reads just the two names.
+    await expect(playerTile.getByText(/\bHC\b/), "no staff code is left on the Player tile").toHaveCount(0);
     await expect(playerTile.getByText(EDITED, { exact: true }), "the tile shows the players' new names").toBeVisible();
     // One name became two: no spelling to swap, so nothing is offered. (The field closes only after
     // the save has recorded what it changed, so an offer would be on screen by now.)
