@@ -227,6 +227,48 @@ describe("groupQuestions: waiting cards and order", () => {
   });
 });
 
+describe("groupQuestions: an unknown tag is one question across the call", () => {
+  const tag = (...tokens: string[]): TidyAttentionItem => ({ level: "check", kind: "unknownTag", tokens });
+
+  test("one token on 3 cards in 2 leaves is ONE question, spellings joined by the tag normalizer", () => {
+    const questions = groupQuestions(
+      [
+        card({ items: [tag("Foo")] }),
+        card({ items: [tag(" foo ")] }),
+        card({ leafId: "leafB", items: [tag("FOO")] }),
+      ],
+      options,
+    );
+    expect(questions).toHaveLength(1);
+    expect(questions[0]).toMatchObject({
+      key: "unknownTag|FOO",
+      kind: "unknownTag",
+      level: "check",
+      printed: "Foo",
+      cardCount: 3,
+      cardsMore: 0,
+    });
+    expect(questions[0].cards.map((c) => c.leafId)).toEqual(["leafA", "leafA", "leafB"]);
+  });
+
+  test("two tokens on one card are two questions, and the card is on both", () => {
+    const one = card({ items: [tag("Foo", "Bar")] });
+    const questions = groupQuestions([one, card({ items: [tag("Bar")] })], options);
+    expect(questions.map((q) => [q.key, q.cardCount])).toEqual([
+      ["unknownTag|FOO", 1],
+      ["unknownTag|BAR", 2],
+    ]);
+    expect(questions[0].cards[0].cardId).toBe(one.cardId);
+  });
+
+  test("lists at most QUESTION_CARDS_MAX cards and counts the rest", () => {
+    const cards = Array.from({ length: QUESTION_CARDS_MAX + 5 }, () => card({ items: [tag("Foo")] }));
+    const [q] = groupQuestions(cards, options);
+    expect(q.cards).toHaveLength(QUESTION_CARDS_MAX);
+    expect(q).toMatchObject({ cardCount: QUESTION_CARDS_MAX + 5, cardsMore: 5 });
+  });
+});
+
 describe("answersFor", () => {
   test("describes what PR 2 accepts for each kind, and never Drop Team, Drop Number or createTeam", () => {
     expect(answersFor("playerName").map((a) => a.kind)).toEqual(["linkPlayer", "createPlayer", "notEntity", "editNames"]);

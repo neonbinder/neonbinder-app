@@ -251,7 +251,31 @@ describe("setWorklist: the other kinds", () => {
     const tag = byKind(out.questions, "unknownTag");
     expect(tag).toHaveLength(1);
     expect(tag[0].level).toBe("check");
-    expect(tag[0].cards[0].detail).toEqual({ tokens: ["ZZQ"] });
+    expect(tag[0].key).toBe("unknownTag|ZZQ");
+    expect(tag[0].cards[0].detail).toEqual({ token: "ZZQ" });
+  });
+});
+
+describe("setWorklist: unknown tags", () => {
+  test("one token on 3 cards in 2 leaves is ONE question; a card with two tokens is on both", async () => {
+    const t = newT();
+    const w = await world(t);
+    const ids = await t.run(async (ctx) => {
+      const team = { teamOnCardIds: [w.padres] };
+      return {
+        a: await printCard(ctx, w, { number: "1", extra: { ...team, cardName: "A", attributes: ["ZZQ"] } }),
+        b: await printCard(ctx, w, { number: "2", extra: { ...team, cardName: "B", attributes: [" zzq "] } }),
+        c: await printCard(ctx, w, { leaf: w.insert, number: "I1", extra: { ...team, cardName: "C", attributes: ["ZZQ", "YYR"] } }),
+      };
+    });
+    const out = await worklist(t, w.set);
+    const tags = byKind(out.questions, "unknownTag");
+    expect(tags.map((q) => q.key).sort()).toEqual(["unknownTag|YYR", "unknownTag|ZZQ"]);
+    const zzq = tags.find((q) => q.key === "unknownTag|ZZQ")!;
+    expect(zzq).toMatchObject({ level: "check", cardCount: 3, cardsMore: 0 });
+    expect(zzq.cards.map((c) => c.cardId).sort()).toEqual([ids.a, ids.b, ids.c].sort());
+    const yyr = tags.find((q) => q.key === "unknownTag|YYR")!;
+    expect(yyr.cards.map((c) => c.cardId)).toEqual([ids.c]);
   });
 });
 

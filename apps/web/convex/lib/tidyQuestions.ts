@@ -17,6 +17,10 @@
  *  - `noTeam` groups by leaf and the card's team line (`teamLineKey`), the
  *    cards Tidy Up's "Apply to all" shares one answer between;
  *  - autograph, print run and title cut are about the row, so one per leaf;
+ *  - an unknown tag token is one question across the whole call
+ *    (`unknownTag|<normalizeTagToken>`): an answer saves the token's meaning
+ *    globally, so every card carrying it is on the one question, and a card
+ *    carrying two tokens is on two;
  *  - everything else is about the one card.
  *
  * A card waiting on the automatic team lookup asks nothing yet (D8): the caller
@@ -28,6 +32,7 @@
 import type { TidyAttentionItem } from "../features/cardAttention";
 import { AUTOGRAPH_FORMATS } from "../features/deriveCardFeatures";
 import { LISTING_TITLE_MAX } from "../features/listingLimits";
+import { normalizeTagToken } from "./attributeTags";
 import { nameKeyOf } from "./tidyOpenPass";
 import { idSetKey } from "./teamFill";
 import { teamLineKey } from "./teamLine";
@@ -84,7 +89,7 @@ export type Question = {
   key: string;
   level: "fix" | "check";
   kind: string;
-  /** A name question: the spelling printed (the first seen). */
+  /** A name or tag question: the spelling printed (the first seen). */
   printed?: string;
   /** A name question: the sport it is asked in. */
   sportId?: string;
@@ -182,6 +187,17 @@ export function groupQuestions(cards: readonly WorklistCard[], options: GroupOpt
           add(draft, card);
           break;
         }
+        case "unknownTag": {
+          for (const token of item.tokens) {
+            const draft = draftFor(`unknownTag|${normalizeTagToken(token)}`, {
+              level: item.level,
+              kind: "unknownTag",
+              printed: token.trim(),
+            });
+            add(draft, card, { token: token.trim() });
+          }
+          break;
+        }
         case "autograph":
         case "titleCut":
         case "printRun": {
@@ -241,7 +257,7 @@ export function groupQuestions(cards: readonly WorklistCard[], options: GroupOpt
           break;
         }
         default: {
-          // needsName, unknownTag, and any kind a later rule raises: about the one card.
+          // needsName, and any kind a later rule raises: about the one card.
           const draft = draftFor(`${item.kind}|${card.cardId}`, { level: item.level, kind: item.kind });
           add(draft, card, detailOf(item));
         }
