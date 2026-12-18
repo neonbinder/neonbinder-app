@@ -109,6 +109,7 @@ describe("a staff card's trailing role codes in a bare name under a heading", ()
           record(4, [run("Brett Kennedy PC", 52.5)]),
           record(5, [run("Jacoby Dale HC / TA", 52.5)]),
           record(6, [run("Brian Pozos CO", 52.5)]),
+          record(7, [run("Mets TC CO", 52.5)]),
         ],
       },
       {},
@@ -118,6 +119,8 @@ describe("a staff card's trailing role codes in a bare name under a heading", ()
       ["Brett Kennedy"],
       ["Jacoby Dale"],
       ["Brian Pozos"],
+      // A team card with a code keeps its row, as before the run came off.
+      ["Mets"],
     ]);
     expect(out.rows[3].chips).toEqual(["CO"]);
   });

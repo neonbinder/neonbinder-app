@@ -634,6 +634,15 @@ describe("linkCardsToSide — an insert saved with its staff codes (NEO-871)", (
     expect(linkCardsToSide([card], [row]).outcomes.get("a")).toMatchObject({ kind: "linked", via: "key" });
   });
 
+  test("a name that kept its code on both sides still links to itself", () => {
+    const name = "Brian Pozos HC";
+    const card = nb({ id: "a", cardNumber: "31", cardName: name, namesOnCard: [name] });
+    for (const players of [[name], undefined]) {
+      const row = fetched({ ref: "r", cardNumber: "31", cardName: name, players });
+      expect(linkCardsToSide([card], [row]).outcomes.get("a")).toMatchObject({ kind: "linked", via: "key" });
+    }
+  });
+
   test("a different person on the same number still never links", () => {
     const card = nb({ id: "a", cardNumber: "31", cardName: "Brett Kennedy PC", namesOnCard: ["Brett Kennedy PC"] });
     const row = fetched({ ref: "r", cardNumber: "31", cardName: "Jacoby Dale", players: ["Jacoby Dale"] });

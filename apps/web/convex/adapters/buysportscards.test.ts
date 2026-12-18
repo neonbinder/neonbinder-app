@@ -371,6 +371,7 @@ describe("parsePlayersField takes a trailing staff-code run off the name (NEO-87
 
   test("CO that is not at the end of a name claims no chip, as before the run came off", () => {
     expect(parsePlayersField("Brian Pozos CO PC")).toEqual({ players: ["Brian Pozos"], teams: [] });
+    expect(parsePlayersField("Brian Pozos CO LL HC").chips).toEqual(["LL"]);
     expect(parsePlayersField("Coaches (Al Smith, Bo Jones) CO")).toEqual({
       players: ["Al Smith", "Bo Jones"],
       teams: [],

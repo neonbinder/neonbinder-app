@@ -1395,13 +1395,13 @@ export function takeBscTeamAttributeTokens(teamName: string): {
 
 /**
  * NEO-871: "CO" is both a staff code and a card-type chip. Taking the staff run
- * off must not change what the chip claims, so CO is claimed exactly when
- * `printed` (the same texts with the run still on) claims it, merged into the
- * other chips in the catalogue's order.
+ * off must not change what the chip claims, so `printed` (the same texts with
+ * the run still on) alone decides CO; the other chips are `chips`' own. In the
+ * catalogue's order.
  */
 function withStaffChips(chips: readonly string[], printed: readonly string[]): string[] {
-  if (!takeChipsFrom(printed).chips.includes("CO")) return [...chips];
-  return CHIP_CATALOGUE_ORDER.filter((chip) => chip === "CO" || chips.includes(chip));
+  const co = takeChipsFrom(printed).chips.includes("CO");
+  return CHIP_CATALOGUE_ORDER.filter((chip) => (chip === "CO" ? co : chips.includes(chip)));
 }
 
 /** The `chips` key, only when there is a claim (the common row stays `{ players, teams }`). */

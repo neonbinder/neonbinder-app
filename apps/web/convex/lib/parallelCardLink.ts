@@ -161,33 +161,34 @@ type Identity =
   | { kind: "name"; key: string };
 
 /**
- * The names an NB card printed, for comparing only. NEO-871: fetched names no
- * longer carry a trailing run of staff codes, and a card saved before that still
- * does ("Brett Kennedy PC", or "Jacoby Dale HC" and "TA"), so the run comes off
- * here too. Nothing stored changes.
+ * The names on a card, for comparing only. NEO-871: fetched names no longer
+ * carry a trailing run of staff codes, and a card saved before that still does
+ * ("Brett Kennedy PC", or "Jacoby Dale HC" and "TA"), so the run comes off BOTH
+ * sides here: a name that kept its code on both ("Brian Pozos HC" off "Brian
+ * Pozos HC LL") must still equal itself. Nothing stored changes.
  */
-function namesToCompare(card: LinkableNbCard): string[] {
-  const names = card.namesOnCard.map((n) => n.trim()).filter(Boolean);
+function namesToCompare(printed: readonly string[]): string[] {
+  const names = printed.map((n) => n.trim()).filter(Boolean);
   const { name, codes } = takeTrailingStaffCodes(names.join(" / "));
   return codes.length > 0 ? name.split(" / ") : names;
 }
 
-/** The card's own name, for comparing only, read the same way. */
-function cardNameToCompare(card: LinkableNbCard): string {
-  return takeTrailingStaffCodes(card.cardName).name;
+/** A card's own name, for comparing only, read the same way. */
+function cardNameToCompare(cardName: string): string {
+  return takeTrailingStaffCodes(cardName).name;
 }
 
 function identityOf(card: LinkableNbCard): Identity {
-  const names = namesToCompare(card);
+  const names = namesToCompare(card.namesOnCard);
   if (names.length > 0) {
     return {
       kind: "players",
       key: playersKey(names),
-      nameKey: nameKey(cardNameToCompare(card)),
+      nameKey: nameKey(cardNameToCompare(card.cardName)),
     };
   }
   if (card.isTeamCard) return { kind: "number" };
-  return { kind: "name", key: nameKey(cardNameToCompare(card)) };
+  return { kind: "name", key: nameKey(cardNameToCompare(card.cardName)) };
 }
 
 /**
@@ -209,14 +210,15 @@ export function cardKey(card: Omit<LinkableNbCard, "id">): string {
 
 function sameWho(id: Identity, f: FetchedParallelCard): boolean {
   if (id.kind === "number") return true;
-  const fetchedPlayers = (f.players ?? []).map((n) => n.trim()).filter(Boolean);
+  const fetchedPlayers = namesToCompare(f.players ?? []);
+  const fetchedNameKey = nameKey(cardNameToCompare(f.cardName));
   if (id.kind === "players") {
     return fetchedPlayers.length > 0
       ? playersKey(fetchedPlayers) === id.key
-      : nameKey(f.cardName) === id.nameKey;
+      : fetchedNameKey === id.nameKey;
   }
   // A card with no recorded names: its title is the only string it kept.
-  return id.key.length > 0 && nameKey(f.cardName) === id.key;
+  return id.key.length > 0 && fetchedNameKey === id.key;
 }
 
 /** Name suffixes that are not a surname: "Ken Griffey Jr." → "griffey". */
@@ -237,8 +239,8 @@ function surnamesOf(names: readonly string[]): Set<string> {
 
 /** A marketplace card's names: its roster, else its title split on joiners. */
 function fetchedNames(f: FetchedParallelCard): string[] {
-  const players = (f.players ?? []).map((n) => n.trim()).filter(Boolean);
-  return players.length > 0 ? players : f.cardName.split(/\s*[/|&]\s*/);
+  const players = namesToCompare(f.players ?? []);
+  return players.length > 0 ? players : cardNameToCompare(f.cardName).split(/\s*[/|&]\s*/);
 }
 
 /**
@@ -247,8 +249,8 @@ function fetchedNames(f: FetchedParallelCard): string[] {
  * marketplace card's.
  */
 function namesLooselyAgree(card: LinkableNbCard, f: FetchedParallelCard): boolean {
-  const nbNames = namesToCompare(card);
-  const mine = surnamesOf(nbNames.length > 0 ? nbNames : [cardNameToCompare(card)]);
+  const nbNames = namesToCompare(card.namesOnCard);
+  const mine = surnamesOf(nbNames.length > 0 ? nbNames : [cardNameToCompare(card.cardName)]);
   if (mine.size === 0) return false;
   for (const surname of surnamesOf(fetchedNames(f))) {
     if (mine.has(surname)) return true;

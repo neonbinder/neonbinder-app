@@ -2562,7 +2562,8 @@ function readNamedColumns(
           }
           const joined = splitCellPrintRun(cell, (t) => personName("", t));
           const name = takeTrailingStaffCodes(joined.name).name;
-          if (name !== "" && !isNotAPerson(name)) {
+          // The printed text decides "not a person", so "Mets TC CO" keeps its row.
+          if (name !== "" && !isNotAPerson(joined.name)) {
             const kept = dropChipTokens(name);
             if (kept !== "") players.push(kept);
             variationName ??= variationNameOf(cell);
