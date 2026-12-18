@@ -121,6 +121,13 @@ export type HistoryResolution = {
     playerId: string;
     seasons: Array<{ label: number; school: string }>;
   }>;
+  /** A pro's further college ids: not joined to the person matched to him, each proven to be him by itself. */
+  spareIds: Array<{
+    gender: CollegePerson["gender"];
+    athleteIds: ReadonlyArray<string>;
+    playerId: string;
+    proof: ProProof;
+  }>;
   /** A pro's own id on a college person of another name who may still be him (`mayBeHim`): never linked. */
   sharedIdOtherName: Array<{ gender: CollegePerson["gender"]; athleteId: string; playerId: string }>;
 };
@@ -151,21 +158,42 @@ function strongest(claims: ReadonlyArray<Claim>): Claim[] {
 }
 
 /**
+ * A college person who is not the one matched to `pro`, but claims him: the
+ * proof that he is that pro as well (the files give some players a second id),
+ * or nothing. The seasons of the person already matched are the pro's, so a
+ * first pro year at another school proves nothing; they are given undated,
+ * which keeps them from being a "college stint" proof of their own.
+ */
+function spareProof(person: CollegePerson, pro: NbPro, matched: CollegePerson): ProProof | undefined {
+  const evidence = proEvidence(person, {
+    ...pro,
+    collegeStints: [...pro.collegeStints, ...matched.seasons.map(({ school }) => ({ school }))],
+  });
+  return evidence.kind === "proven" ? evidence.by : undefined;
+}
+
+const anyRuledOut = (a: ReadonlyArray<CollegeRecord>, b: ReadonlyArray<CollegeRecord>): boolean =>
+  a.some((x) => b.some((y) => collegeEvidence(x, y).kind === "ruled-out"));
+
+/**
  * Every row of every season as people, each with the NB pro he is, if any.
  *
  * A pro goes to a person only when that claim is the one strongest on BOTH
- * sides: one pro to one person, and a tie links nobody.
+ * sides: one pro to one person, and a tie links nobody. A person who loses to
+ * the one matched joins him when his own evidence proves the same pro
+ * (`spareProof`) and the college rule rules out neither him and the person
+ * matched, nor him and another such person.
  */
 export function resolveHistory(load: {
   rows: ReadonlyArray<SchoolSeasonRow>;
   bios: ReadonlyArray<BioRow>;
   pros: ReadonlyArray<NbPro>;
 }): HistoryResolution {
-  const people = [
+  const groups = [
     ...groupBy(collegeRecords(load.rows, load.bios), (r) => `${r.gender}:${normalizePlayerName(r.name)}`).values(),
-  ]
-    .flatMap(joinNamesakes)
-    .map(toPerson);
+  ].flatMap(joinNamesakes);
+  const recordsOf = new Map(groups.map((records) => [toPerson(records), records]));
+  const people = [...recordsOf.keys()];
 
   const prosByName = new Map<string, Set<NbPro>>();
   for (const pro of load.pros) {
@@ -189,24 +217,48 @@ export function resolveHistory(load: {
     }
   }
 
+  const matched = new Map<string, Claim>();
+  const losing: Claim[] = [];
+  for (const claims of claimsOfPerson.values()) {
+    const best = strongest(claims);
+    if (best.length > 1) continue;
+    const onHisPro = strongest(claimsOnPro.get(best[0].pro.playerId) ?? []);
+    if (onHisPro.length === 1 && onHisPro[0] === best[0]) matched.set(best[0].pro.playerId, best[0]);
+    else losing.push(best[0]);
+  }
+  const records = (person: CollegePerson) => recordsOf.get(person) ?? [];
+  const provenSpares = losing.flatMap(({ person, pro }) => {
+    const to = matched.get(pro.playerId);
+    if (!to || anyRuledOut(records(person), records(to.person))) return [];
+    const proof = spareProof(person, pro, to.person);
+    return proof ? [{ person, playerId: pro.playerId, proof }] : [];
+  });
+  const spares = provenSpares.filter(
+    (a) =>
+      !provenSpares.some(
+        (b) => b !== a && b.playerId === a.playerId && anyRuledOut(records(a.person), records(b.person)),
+      ),
+  );
+  const isSpare = new Set(spares.map((s) => s.person));
+
   const unprovenPros: UnprovenPro[] = [];
   const strayCollegeSeasons: HistoryResolution["strayCollegeSeasons"] = [];
-  const resolved = people.map((person): ResolvedPerson => {
+  const resolved = people.flatMap((person): ResolvedPerson[] => {
+    if (isSpare.has(person)) return [];
     const playerIds = standing.get(person);
-    if (!playerIds) return person;
+    if (!playerIds) return [person];
     const claims = claimsOfPerson.get(person);
-    if (claims) {
-      const best = strongest(claims);
-      const onHisPro = strongest(claimsOnPro.get(best[0].pro.playerId) ?? []);
-      if (best.length === 1 && onHisPro.length === 1 && onHisPro[0] === best[0]) {
-        const { pro, tier } = best[0];
-        const { seasons, stray } = splitAtPro(person.seasons, pro);
-        if (stray.length > 0) {
-          const { gender, athleteIds } = person;
-          strayCollegeSeasons.push({ gender, athleteIds, playerId: pro.playerId, seasons: stray });
-        }
-        return { ...person, seasons, pro: { playerId: pro.playerId, proof: PRO_PROOFS[tier] } };
+    const claim = claims?.find((c) => matched.get(c.pro.playerId) === c);
+    if (claim) {
+      const { pro, tier } = claim;
+      const his = spares.filter((s) => s.playerId === pro.playerId).map((s) => s.person);
+      const whole = toPerson([person, ...his].flatMap(records));
+      const { seasons, stray } = splitAtPro(whole.seasons, pro);
+      if (stray.length > 0) {
+        const { gender, athleteIds } = whole;
+        strayCollegeSeasons.push({ gender, athleteIds, playerId: pro.playerId, seasons: stray });
       }
+      return [{ ...whole, seasons, pro: { playerId: pro.playerId, proof: PRO_PROOFS[tier] } }];
     }
     unprovenPros.push({
       gender: person.gender,
@@ -214,8 +266,11 @@ export function resolveHistory(load: {
       playerIds: playerIds.sort(compareIds),
       why: claims ? "contested" : "no proof",
     });
-    return person;
+    return [person];
   });
+  const spareIds = spares
+    .map(({ person, playerId, proof }) => ({ gender: person.gender, athleteIds: person.athleteIds, playerId, proof }))
+    .sort((a, b) => compareIds(a.athleteIds[0], b.athleteIds[0]));
 
   const personOfId = new Map(people.flatMap((p) => p.athleteIds.map((id) => [`${PRO_LEAGUE_OF[p.gender]}:${id}`, p])));
   const sharedIdOtherName = load.pros
@@ -228,7 +283,7 @@ export function resolveHistory(load: {
       }),
     )
     .sort((a, b) => compareIds(a.athleteId, b.athleteId) || compareIds(a.playerId, b.playerId));
-  return { people: resolved, unprovenPros, strayCollegeSeasons, sharedIdOtherName };
+  return { people: resolved, unprovenPros, strayCollegeSeasons, spareIds, sharedIdOtherName };
 }
 
 // ---------------------------------------------------------------------------

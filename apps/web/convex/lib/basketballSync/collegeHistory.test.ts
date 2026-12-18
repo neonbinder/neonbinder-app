@@ -136,6 +136,22 @@ describe("planHistory", () => {
     ]);
   });
 
+  test("a pro's second college id is one person with him, counted and listed", () => {
+    const blob = load([
+      { label: 2004, pairs: [{ id: "77", team: "9000201" }, { id: "78", team: "9000201" }], core: [{ athleteId: "77", birthDate: "1984-03-14" }] },
+    ]);
+    const plan = planHistory("mcbb", blob, [
+      pro({ birthDate: "1984-03-14", firstYear: 2004, collegeStints: [{ school: "9000201", fromYear: 2003, toYear: 2004 }] }),
+    ]);
+    expect(plan.people).toMatchObject([
+      { athleteIds: ["77", "78"], playerId: "pro1", seasons: [{ label: 2004, teamId: team("9000201") }] },
+    ]);
+    expect(plan.report.counts).toMatchObject({ people: 1, prosProven: 1, spareCollegeIds: 1, unprovenPros: 0 });
+    expect(plan.report.lines).toEqual([
+      `Second college id of a pro (college stint): ${NAME}, college 78, added to ${NAME} (pro1)`,
+    ]);
+  });
+
   test("an NB stint at a school the files don't give a proven pro is listed; one they do is not", () => {
     const blob = load([{ label: 2004, pairs: [{ id: "77", team: "9000201" }] }]);
     const plan = planHistory("mcbb", blob, [

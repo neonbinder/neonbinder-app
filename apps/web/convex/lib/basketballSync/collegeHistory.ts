@@ -297,6 +297,7 @@ export function planHistory(
     prosProven: 0,
     prosWithNoSeason: 0,
     unprovenPros: resolved.unprovenPros.length,
+    spareCollegeIds: resolved.spareIds.length,
     sharedIdsOtherName: resolved.sharedIdOtherName.length,
     straySeasons: 0,
     contradictingStints: 0,
@@ -307,6 +308,9 @@ export function planHistory(
   for (const u of resolved.unprovenPros) {
     const labels = labelRanges(personOf.get(u.athleteIds[0])?.seasons.map((s) => s.label) ?? []);
     lines.push(`Unproven pro (${u.why}): ${whoIs(u.athleteIds)}, ${labels}, beside ${u.playerIds.map(proName).join(", ")}`);
+  }
+  for (const s of resolved.spareIds) {
+    lines.push(`Second college id of a pro (${s.proof}): ${whoIs(s.athleteIds)}, added to ${proName(s.playerId)}`);
   }
   for (const s of resolved.sharedIdOtherName) {
     lines.push(`Shared id, other name: ${whoIs([s.athleteId])}, and NB's ${proName(s.playerId)}`);

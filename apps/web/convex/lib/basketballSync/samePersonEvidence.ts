@@ -4,7 +4,8 @@
  * compares two college records, `proEvidence` a college person and an NB pro.
  *
  * Each answers with a rule-out, a proof, or neither. A rule-out beats every
- * proof but one (a pro's own id), and a blank field is neither. Position, height, state or jersey alone
+ * proof but two (a pro's own id, and a pro's whole birth date over his first
+ * pro year), and a blank field is neither. Position, height, state or jersey alone
  * never prove anything: the plan's counts show each agrees too often between
  * strangers.
  */
@@ -136,10 +137,12 @@ export const birthYearOf = (who: { birthDate?: string; birthYear?: number }): nu
 /**
  * What the facts say about a college person and an NB pro.
  *
- *  - "own id", with the name agreeing, is the one proof that beats the
- *    rule-outs, as the football night's id bridge does: the source itself says
- *    he is this pro. `splitAtPro` then keeps stray later seasons off him;
- *  - "birth date" is the whole date, or the year when NB holds only that;
+ *  - "own id", with the name agreeing, beats every rule-out but the league, as
+ *    the football night's id bridge does: the source itself says he is this
+ *    pro. `splitAtPro` then keeps stray later seasons off him;
+ *  - "birth date" is the whole date, or the year when NB holds only that. Two
+ *    equal whole dates beat the first pro year too, because the files give some
+ *    pros a one-game college row after they left; a year alone does not;
  *  - "college stint" is a DATED stint NB holds at one of his schools, with one
  *    of his labels there inside it (a stint with no `toYear` runs on);
  *  - "first pro year" stands for the draft year, which NB does not hold: his
@@ -150,6 +153,8 @@ export function proEvidence(person: CollegePerson, pro: NbPro): ProEvidence {
   if (PRO_LEAGUE_OF[person.gender] !== pro.league) return { kind: "ruled-out", by: "other league" };
   if (!namesAgree(person.name, pro)) return { kind: "ruled-out", by: "names differ" };
   if (person.athleteIds.some((id) => pro.athleteIds.includes(id))) return { kind: "proven", by: "own id" };
+  if (person.birthDate !== undefined && person.birthDate === pro.birthDate)
+    return { kind: "proven", by: "birth date" };
   const bornIn = birthYearOf(person);
   const proBornIn = birthYearOf(pro);
   if (bornIn !== undefined && proBornIn !== undefined && bornIn !== proBornIn)
@@ -158,7 +163,8 @@ export function proEvidence(person: CollegePerson, pro: NbPro): ProEvidence {
   if (pro.firstYear !== undefined && last > pro.firstYear)
     return { kind: "ruled-out", by: "college after first pro year" };
 
-  if (pro.birthDate ? pro.birthDate === person.birthDate : bornIn !== undefined && proBornIn !== undefined)
+  // NB holds only the year, and the two years are equal: a difference was ruled out above.
+  if (pro.birthDate === undefined && bornIn !== undefined && proBornIn !== undefined)
     return { kind: "proven", by: "birth date" };
   const atHisSchool = (covers: (stint: ProCareer["collegeStints"][number], label: number) => boolean) =>
     pro.collegeStints.some((s) => person.seasons.some((x) => x.school === s.school && covers(s, x.label)));

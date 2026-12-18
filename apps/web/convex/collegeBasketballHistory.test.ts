@@ -436,6 +436,33 @@ describe("players NB holds", () => {
     expect(counts.peopleToDo).toBeUndefined();
   });
 
+  test("a pro's second college id, and one whose last row is after he turned pro, make no second player", async () => {
+    const { t, sportId, marsh, foxes } = await seedWorld();
+    const [birthDate, rowan] = ["1984-03-14", "Rowan Pettibone"];
+    const twoIds = await seedPlayer(t, sportId, NAME, { birthDate, teamYears: [at(marsh, 2002, 2005), at(foxes, 2005, 2009)] });
+    const lateRow = await seedPlayer(t, sportId, rowan, { birthDate, teamYears: [at(foxes, 2004, 2009)] });
+    install({
+      games: {
+        2004: [
+          { team: MARSH, id: "9300001", name: NAME },
+          { team: MARSH, id: "9300009", name: `- ${NAME}` },
+          { team: MARSH, id: "9300002", name: rowan },
+        ],
+        2005: [{ team: MARSH, id: "9300001", name: NAME }, { team: MARSH, id: "9300002", name: rowan }],
+      },
+      core: { 2004: [{ id: "9300001", dob: birthDate }, { id: "9300002", dob: birthDate }] },
+    });
+    await run(t);
+    expect((await named(t, NAME)).map((p) => p._id)).toEqual([twoIds]);
+    // The season that starts in his first pro year is not his.
+    expect((await named(t, rowan)).map((p) => [p._id, p.teamYears])).toEqual([
+      [lateRow, [at(marsh, 2003, 2004), at(foxes, 2004, 2009)]],
+    ]);
+    const { counts } = await record(t);
+    expect(counts).toMatchObject({ prosProven: 2, spareCollegeIds: 1, straySeasons: 1, unprovenPros: 0 });
+    expect(counts.playersCreated).toBeUndefined();
+  });
+
   test("a pro with no proof is left alone and listed, beside the separate player made", async () => {
     const { t, sportId, marsh, foxes } = await seedWorld();
     const pro = await seedPlayer(t, sportId, NAME, { slots: [["espnNbaAthleteId", "9300900"]], teamYears: [at(foxes, 2009, 2012)] });
