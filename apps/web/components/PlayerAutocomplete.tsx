@@ -42,6 +42,10 @@ export interface PlayerAutocompleteProps {
   initialQuery?: string;
   disabled?: boolean;
   className?: string;
+  /** Marks the search field as failing validation; pair it with `aria-describedby` on the error. */
+  "aria-invalid"?: boolean;
+  /** Id(s) of the text that describes the search field, such as its error line. */
+  "aria-describedby"?: string;
 }
 
 export function PlayerAutocomplete({
@@ -52,12 +56,17 @@ export function PlayerAutocomplete({
   initialQuery = "",
   disabled = false,
   className,
+  "aria-invalid": ariaInvalid,
+  "aria-describedby": ariaDescribedBy,
 }: PlayerAutocompleteProps) {
   const [query, setQuery] = useState(initialQuery);
   const [debouncedQuery, setDebouncedQuery] = useState(initialQuery);
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedQuery(query), SEARCH_DEBOUNCE_MS);
+    const timer = setTimeout(
+      () => setDebouncedQuery(query),
+      SEARCH_DEBOUNCE_MS,
+    );
     return () => clearTimeout(timer);
   }, [query]);
 
@@ -97,6 +106,8 @@ export function PlayerAutocomplete({
       emptyMessage="No players found"
       disabled={disabled}
       className={className}
+      invalid={ariaInvalid}
+      describedBy={ariaDescribedBy}
     />
   );
 }

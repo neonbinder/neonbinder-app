@@ -27,6 +27,15 @@ describe("captionWordsFromRows", () => {
     expect([...words.droppable]).toEqual(["dual"]);
   });
 
+  test("one reading of the rows gives every card the same abbreviation list, so the generator compiles its pattern once", () => {
+    const first = captionWordsFromRows(rows, [{ playerId: "player-a", names: ["One"] }]);
+    const second = captionWordsFromRows(rows, [{ playerId: "player-a", names: ["Two"] }]);
+    expect(second.abbreviations).toBe(first.abbreviations);
+    expect(second.droppable).toBe(first.droppable);
+    // A later reading (a new rows array) is a new list.
+    expect(captionWordsFromRows([...rows], []).abbreviations).not.toBe(first.abbreviations);
+  });
+
   test("the card's player with a row is keyed by every name the card carries for them", () => {
     const words = captionWordsFromRows(rows, [{ playerId: "player-a", names: ["Pete Crow-Armstrong", undefined, "P. Crow-Armstrong"] }]);
     expect([...words.playerShortNames]).toEqual([
@@ -38,6 +47,43 @@ describe("captionWordsFromRows", () => {
   test("a namesake whose id has no row is never shortened, whatever the name", () => {
     const words = captionWordsFromRows(rows, [{ playerId: "player-b", names: ["Pete Crow-Armstrong"] }]);
     expect(words.playerShortNames.size).toBe(0);
+  });
+
+  test("a name another player of the card also carries gets no short name, from the NB or the printed side", () => {
+    // Player A (with a row) is printed "Ken Griffey"; the card's other player (no row) is NB "Ken Griffey".
+    const withRow: CaptionWordRow[] = [{ kind: "player", key: "player-a", short: "KG", playerId: id("player-a") }];
+    const players = [
+      { playerId: "player-a", names: ["Kenneth Griffey", "Ken Griffey"] },
+      { playerId: "player-b", names: ["Ken Griffey"] },
+    ];
+    const words = captionWordsFromRows(withRow, players);
+    expect([...words.playerShortNames]).toEqual([["Kenneth Griffey", "KG"]]);
+    // The same two the other way round: the clash is the other player's printed name.
+    const reversed = captionWordsFromRows(withRow, [
+      { playerId: "player-a", names: ["Ken Griffey"] },
+      { playerId: "player-b", names: ["Ken Griffey Jr", "Ken Griffey"] },
+    ]);
+    expect(reversed.playerShortNames.size).toBe(0);
+  });
+
+  test("two players with rows and one name: neither is shortened by it", () => {
+    const both: CaptionWordRow[] = [
+      { kind: "player", key: "player-a", short: "KA", playerId: id("player-a") },
+      { kind: "player", key: "player-b", short: "KB", playerId: id("player-b") },
+    ];
+    const words = captionWordsFromRows(both, [
+      { playerId: "player-a", names: ["Ken Griffey", "Ken A"] },
+      { playerId: "player-b", names: ["Ken Griffey", "Ken B"] },
+    ]);
+    expect([...words.playerShortNames]).toEqual([
+      ["Ken A", "KA"],
+      ["Ken B", "KB"],
+    ]);
+  });
+
+  test("a player's own NB and printed name being the same is not a clash", () => {
+    const words = captionWordsFromRows(rows, [{ playerId: "player-a", names: ["Pete", "Pete"] }]);
+    expect([...words.playerShortNames]).toEqual([["Pete", "PCA"]]);
   });
 
   test("a row naming a player this card does not have is not read", () => {

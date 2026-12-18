@@ -36,6 +36,7 @@ import {
   type CaptionWordKind,
 } from "./lib/captionWords";
 import { loadCaptionWordRows } from "./lib/captionWordStore";
+import { renderExistingPlayerCandidates } from "./players";
 
 const listValidator = v.object({
   abbreviations: v.array(
@@ -47,6 +48,13 @@ const listValidator = v.object({
       playerId: v.id("players"),
       playerName: v.string(),
       short: v.string(),
+      /**
+       * The facts the app already shows to tell namesakes apart (a birth year,
+       * a ranked career line `Dodgers 2014–19 · Brewers 2020–21`), set ONLY on
+       * a player whose name another listed player also has.
+       */
+      birthYear: v.optional(v.number()),
+      careerSummary: v.optional(v.string()),
     }),
   ),
   droppable: v.array(v.object({ id: v.id("captionWords"), name: v.string() })),
@@ -55,7 +63,13 @@ const listValidator = v.object({
 const byName = (a: { name: string }, b: { name: string }) =>
   a.name.localeCompare(b.name, "en", { sensitivity: "base" }) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
-/** Every row, each list sorted by name. A row whose player is gone is left out. */
+/**
+ * Every row, each list sorted by name. A row whose player is gone is left out.
+ * Two listed players with one name also come with their birth year and career
+ * line (`renderExistingPlayerCandidates`, the namesake lists' own reader), so the
+ * screen can tell them apart; at most `MAX_CAPTION_WORDS` players, two team
+ * reads each.
+ */
 export const list = query({
   args: {},
   returns: listValidator,
@@ -64,7 +78,15 @@ export const list = query({
     const rows = await loadCaptionWordRows(ctx);
     const abbreviations: Array<{ id: Id<"captionWords">; name: string; short: string }> = [];
     const droppable: Array<{ id: Id<"captionWords">; name: string }> = [];
-    const players: Array<{ id: Id<"captionWords">; playerId: Id<"players">; playerName: string; short: string }> = [];
+    const players: Array<{
+      id: Id<"captionWords">;
+      playerId: Id<"players">;
+      playerName: string;
+      short: string;
+      birthYear?: number;
+      careerSummary?: string;
+    }> = [];
+    const playerDocs = new Map<string, Doc<"players">>();
     for (const row of rows) {
       if (row.kind === "abbreviation" && row.name && row.short) {
         abbreviations.push({ id: row._id, name: row.name, short: row.short });
@@ -74,12 +96,27 @@ export const list = query({
         const player = await ctx.db.get(row.playerId);
         if (player) {
           players.push({ id: row._id, playerId: row.playerId, playerName: player.name, short: row.short });
+          playerDocs.set(row.playerId as string, player);
         }
       }
     }
     abbreviations.sort(byName);
     droppable.sort(byName);
     players.sort((a, b) => byName({ name: a.playerName }, { name: b.playerName }));
+    const sameName = players.filter((p) => players.some((o) => o.id !== p.id && o.playerName === p.playerName));
+    if (sameName.length > 0) {
+      const facts = await renderExistingPlayerCandidates(
+        ctx,
+        sameName.map((p) => playerDocs.get(p.playerId as string)!),
+        "",
+        new Set(),
+        new Date().getFullYear(),
+      );
+      sameName.forEach((p, i) => {
+        if (facts[i].birthYear !== undefined) p.birthYear = facts[i].birthYear;
+        p.careerSummary = facts[i].careerSummary;
+      });
+    }
     return { abbreviations, players, droppable };
   },
 });

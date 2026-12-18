@@ -76,6 +76,35 @@ describe("the savers", () => {
     );
   });
 
+  test("two listed players with one name come with the facts that tell them apart; a lone name does not", async () => {
+    const t = newT();
+    const ids = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const team = await ctx.db.insert("teams", {
+        name: "Dodgers",
+        nameNormalized: "dodgers",
+        sportId: w.sport,
+        lastUpdated: 1,
+      } as never);
+      return [
+        await addPlayer(ctx, w, "Bob Allen", [{ teamId: team, fromYear: 2014, toYear: 2019 }], { birthYear: 1990 }),
+        await addPlayer(ctx, w, "Bob Allen"),
+        await addPlayer(ctx, w, "Aaron Judge", undefined, { birthYear: 1992 }),
+      ];
+    });
+    for (const playerId of ids) await admin(t).mutation(api.captionWords.savePlayer, { playerId, short: "XX" });
+    const { players } = await admin(t).query(api.captionWords.list, {});
+    const bobs = players.filter((p) => p.playerName === "Bob Allen");
+    expect(bobs).toHaveLength(2);
+    expect(bobs.map((p) => p.birthYear).sort()).toEqual([1990, undefined]);
+    const dated = bobs.find((p) => p.birthYear === 1990)!;
+    expect(dated.careerSummary).toBe("Dodgers 2014–19");
+    expect(bobs.find((p) => p.birthYear === undefined)!.careerSummary).toBe("");
+    const judge = players.find((p) => p.playerName === "Aaron Judge")!;
+    expect(judge).not.toHaveProperty("birthYear");
+    expect(judge).not.toHaveProperty("careerSummary");
+  });
+
   test("an edit with an id changes that row and keeps one row", async () => {
     const t = newT();
     await admin(t).mutation(api.captionWords.saveAbbreviation, { name: "Diamond King", short: "DK" });
@@ -287,6 +316,32 @@ describe("a stored card reads the table", () => {
     await admin(t).mutation(api.captionWords.savePlayer, { playerId: w.real, short: "PCA" });
     expect(await captionOf(t, w.cardOf)).toBe("#RVA-27 PCA");
     expect(await captionOf(t, w.namesakeCard)).toBe("Diamond King #RVA-27");
+  });
+
+  test("a name the card's other player carries too is never shortened, even when that player has no row", async () => {
+    const t = newT();
+    const { a, b, card } = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const a = await addPlayer(ctx, w, "Kenneth Griffey");
+      const b = await addPlayer(ctx, w, "Ken Griffey");
+      // Player A is printed "Ken Griffey" on this card: the same text as player B's NB name.
+      const card = await printCard(ctx, w, {
+        leaf: w.base,
+        number: "1",
+        extra: {
+          playerIds: [a, b],
+          playerLinks: [{ playerId: a, nameOnCard: "Ken Griffey" }],
+        },
+      });
+      return { a, b, card };
+    });
+    await admin(t).mutation(api.captionWords.savePlayer, { playerId: a, short: "KG" });
+    const shortNames = await t.run(async (ctx) => {
+      const c = (await ctx.db.get(card))!;
+      return [...(await captionWordsForStoredCard(ctx, c, newStoredCardReadCache())).playerShortNames];
+    });
+    expect(b).toBeDefined();
+    expect(shortNames).toEqual([["Kenneth Griffey", "KG"]]);
   });
 
   test("the table's abbreviation reaches the rebuilt caption", async () => {

@@ -7,6 +7,11 @@ import { focusWithoutOpening } from "@/components/primitives/Autocomplete";
 import NeonButton from "@/components/modules/NeonButton";
 import { PlayerAutocomplete } from "@/components/PlayerAutocomplete";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
+import {
+  NOTHING_ON_FILE,
+  formatPlayerDescription,
+  spokenFromWritten,
+} from "@/lib/players/player-description";
 
 /**
  * NEO-856 — Admin → Caption Words: the three lists the sticker caption
@@ -39,7 +44,11 @@ import { userFacingMessage } from "@/lib/errors/user-facing-message";
  * ## Names
  * Buttons name the word they act on ("Remove Diamond King"). A droppable word
  * is named "droppable Dual", because the same word can also be an abbreviation
- * and two "Remove Dual" buttons would be one name.
+ * and two "Remove Dual" buttons would be one name. Two listed players with one
+ * name are told apart by the facts the app already shows for namesakes (birth
+ * year and career line, `lib/players/player-description.ts`), said on screen and
+ * in the buttons' names ("Remove Bob Allen, born 1990, Dodgers 2014 to 2019"); two
+ * that still read alike take "(1 of 2)". A name held by one player stays bare.
  */
 
 interface CaptionWordsList {
@@ -49,6 +58,9 @@ interface CaptionWordsList {
     playerId: Id<"players">;
     playerName: string;
     short: string;
+    /** Set only on a player whose name another listed player has. */
+    birthYear?: number;
+    careerSummary?: string;
   }>;
   droppable: Array<{ id: Id<"captionWords">; name: string }>;
 }
@@ -78,8 +90,14 @@ interface SectionRow {
   editLead?: ReactNode;
 }
 
+/** What the lead's own field says about the refusal made for it. */
+interface LeadA11y {
+  invalid: boolean;
+  describedBy: string | undefined;
+}
+
 interface AddLead {
-  node: ReactNode;
+  node: (a11y: LeadA11y) => ReactNode;
   /** The refusal made here when the lead has no answer yet; null when ready. */
   missing: string | null;
   onAdded: () => void;
@@ -105,10 +123,20 @@ interface RowProps {
   fields: FieldSpec[];
   onSave: (id: string, values: Record<string, string>) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
-  onRemoved: (id: string) => void;
+  /** Called before the remove is sent: the list can update before the promise settles. */
+  onRemoving: (id: string) => void;
+  /** Called when the remove was refused, so the row is still there. */
+  onRemoveFailed: () => void;
 }
 
-function CaptionRow({ row, fields, onSave, onRemove, onRemoved }: RowProps) {
+function CaptionRow({
+  row,
+  fields,
+  onSave,
+  onRemove,
+  onRemoving,
+  onRemoveFailed,
+}: RowProps) {
   const [editing, setEditing] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<null | "save" | "remove">(null);
@@ -122,7 +150,9 @@ function CaptionRow({ row, fields, onSave, onRemove, onRemoved }: RowProps) {
   useEffect(() => {
     const want = focusRef.current;
     if (!want) return;
-    const el = rowRef.current?.querySelector<HTMLElement>(`[data-caption-focus="${want}"]`);
+    const el = rowRef.current?.querySelector<HTMLElement>(
+      `[data-caption-focus="${want}"]`,
+    );
     if (!el) return;
     focusRef.current = null;
     el.focus();
@@ -169,10 +199,13 @@ function CaptionRow({ row, fields, onSave, onRemove, onRemoved }: RowProps) {
     if (busy) return;
     setBusy("remove");
     setError(null);
+    // The row and its place are recorded now, not once the write resolves: the
+    // list can drop the row (and unmount this component) before the promise does.
+    onRemoving(row.id);
     try {
       await onRemove(row.id);
-      onRemoved(row.id);
     } catch (err) {
+      onRemoveFailed();
       setError(userFacingMessage(err, REMOVE_FALLBACK));
       focusRef.current = "remove";
     } finally {
@@ -250,7 +283,9 @@ function CaptionRow({ row, fields, onSave, onRemove, onRemoved }: RowProps) {
         </div>
       ) : (
         <>
-          <div className="min-w-0 flex-1 basis-56 text-sm wrap-anywhere">{row.summary}</div>
+          <div className="min-w-0 flex-1 basis-56 text-sm wrap-anywhere">
+            {row.summary}
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <NeonButton
               type="button"
@@ -312,6 +347,8 @@ function CaptionSection({
   // moment the lead is answered (a player picked), not only on typing.
   const [leadError, setLeadError] = useState(false);
   const error = leadError && !addLead?.missing ? null : rawError;
+  // The missing-player refusal belongs to the player search, every other one to the fields.
+  const leadInvalid = error !== null && leadError;
   const setError = (message: string | null, fromLead = false) => {
     setRawError(message);
     setLeadError(fromLead);
@@ -328,7 +365,8 @@ function CaptionSection({
     if (gone && !rows.some((r) => r.id === gone.id)) {
       removedRef.current = null;
       const primaries = Array.from(
-        root?.querySelectorAll<HTMLElement>('[data-caption-focus="primary"]') ?? [],
+        root?.querySelectorAll<HTMLElement>('[data-caption-focus="primary"]') ??
+          [],
       );
       const next = primaries[Math.min(gone.index, primaries.length - 1)];
       if (next) next.focus();
@@ -341,7 +379,11 @@ function CaptionSection({
     }
     const want = focusRef.current;
     if (!want) return;
-    if (focusTarget(root?.querySelector<HTMLElement>(`[data-caption-focus="${want}"]`))) {
+    if (
+      focusTarget(
+        root?.querySelector<HTMLElement>(`[data-caption-focus="${want}"]`),
+      )
+    ) {
       focusRef.current = null;
     }
   });
@@ -385,8 +427,14 @@ function CaptionSection({
               fields={fields}
               onSave={onSave}
               onRemove={onRemove}
-              onRemoved={(id) => {
-                removedRef.current = { id, index: rows.findIndex((r) => r.id === id) };
+              onRemoving={(id) => {
+                removedRef.current = {
+                  id,
+                  index: rows.findIndex((r) => r.id === id),
+                };
+              }}
+              onRemoveFailed={() => {
+                removedRef.current = null;
               }}
             />
           ))}
@@ -395,8 +443,14 @@ function CaptionSection({
 
       <div className="flex flex-wrap items-center gap-2">
         {addLead && (
-          <div data-caption-focus="add-lead" className="flex min-w-0 flex-1 basis-56 items-center gap-2">
-            {addLead.node}
+          <div
+            data-caption-focus="add-lead"
+            className="flex min-w-0 flex-1 basis-56 items-center gap-2"
+          >
+            {addLead.node({
+              invalid: leadInvalid,
+              describedBy: leadInvalid ? errorId : undefined,
+            })}
           </div>
         )}
         {fields.map((field, i) => (
@@ -408,8 +462,8 @@ function CaptionSection({
             placeholder={field.placeholder}
             readOnly={busy}
             aria-label={field.addLabel}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? errorId : undefined}
+            aria-invalid={error && !leadInvalid ? true : undefined}
+            aria-describedby={error && !leadInvalid ? errorId : undefined}
             data-caption-focus={i === 0 ? "add" : undefined}
             className={fieldClass}
             onChange={(e) => {
@@ -442,12 +496,63 @@ function CaptionSection({
   );
 }
 
+/** How a listed player is named: on screen (`detail`), and in a button's name (`subject`). */
+interface PlayerLabel {
+  subject: string;
+  /** Said on screen under the name; null for a name no other listed player has. */
+  detail: string | null;
+}
+
+/**
+ * Two listed players with one name read alike, so each carries the facts the
+ * app already shows for namesakes (`formatPlayerDescription`: birth year, then
+ * the ranked career line) on screen and, spoken (`spokenFromWritten`), in its
+ * buttons' names. Players who still read alike take "(1 of 2)" by position in
+ * the list, the way the Players screen does. A name one player holds stays bare.
+ */
+function playerLabelsFor(
+  players: CaptionWordsList["players"],
+): Map<string, PlayerLabel> {
+  const byName = new Map<string, CaptionWordsList["players"]>();
+  for (const p of players)
+    byName.set(p.playerName, [...(byName.get(p.playerName) ?? []), p]);
+  const labels = new Map<string, PlayerLabel>();
+  for (const [name, group] of byName) {
+    if (group.length === 1) {
+      labels.set(group[0].id, { subject: name, detail: null });
+      continue;
+    }
+    const written = group.map(
+      (p) =>
+        formatPlayerDescription({
+          birthYear: p.birthYear,
+          career: p.careerSummary,
+        }) || NOTHING_ON_FILE,
+    );
+    group.forEach((p, i) => {
+      const alike = written.filter((w) => w === written[i]).length > 1;
+      const ordinal = alike ? ` (${i + 1} of ${group.length})` : "";
+      const spoken =
+        written[i] === NOTHING_ON_FILE
+          ? written[i].toLowerCase()
+          : spokenFromWritten(written[i]);
+      labels.set(p.id, {
+        subject: `${name}, ${spoken}${ordinal}`,
+        detail: `${written[i]}${ordinal}`,
+      });
+    });
+  }
+  return labels;
+}
+
 function PlayerShortNames({
   players,
+  labels,
   onSave,
   onRemove,
 }: {
   players: CaptionWordsList["players"];
+  labels: Map<string, PlayerLabel>;
   onSave: (
     id: string | null,
     player: { id: Id<"players">; name: string } | null,
@@ -455,7 +560,10 @@ function PlayerShortNames({
   ) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
 }) {
-  const [picked, setPicked] = useState<{ id: Id<"players">; name: string } | null>(null);
+  const [picked, setPicked] = useState<{
+    id: Id<"players">;
+    name: string;
+  } | null>(null);
   // Remounts the search after a pick is cleared, so its text starts empty.
   const [generation, setGeneration] = useState(0);
   const [ask, setAsk] = useState<AddLead["focusAsk"]>(null);
@@ -471,17 +579,36 @@ function PlayerShortNames({
         {
           key: "short",
           placeholder: "Short name",
-          addLabel: "Short name for the player",
+          // Names the player once one is picked, so the field says whose short name it is.
+          addLabel: picked
+            ? `Short name for ${picked.name}`
+            : "Short name for the player",
           editLabel: (subject) => `Short name of ${subject}`,
         },
       ]}
-      rows={players.map((p) => ({
-        id: p.id,
-        subject: p.playerName,
-        summary: <PairSummary left={p.playerName} short={p.short} />,
-        values: { short: p.short },
-        editLead: <span className="block text-sm font-medium wrap-anywhere">{p.playerName}</span>,
-      }))}
+      rows={players.map((p) => {
+        const label = labels.get(p.id);
+        return {
+          id: p.id,
+          subject: label?.subject ?? p.playerName,
+          summary: (
+            <PairSummary
+              left={p.playerName}
+              detail={label?.detail ?? null}
+              short={p.short}
+            />
+          ),
+          values: { short: p.short },
+          editLead: (
+            <span className="block text-sm wrap-anywhere">
+              <span className="font-medium">{p.playerName}</span>
+              {label?.detail ? (
+                <span className="block text-ink-2">{label.detail}</span>
+              ) : null}
+            </span>
+          ),
+        };
+      })}
       addLead={{
         missing: picked ? null : PICK_A_PLAYER,
         focusAsk: ask,
@@ -489,36 +616,39 @@ function PlayerShortNames({
           setPicked(null);
           setGeneration((g) => g + 1);
         },
-        node: picked ? (
-          <>
-            <span className="min-w-0 rounded-full border border-control bg-chip-strong px-3 py-1 text-sm font-semibold text-ink wrap-anywhere">
-              {picked.name}
-            </span>
-            <NeonButton
-              type="button"
-              variant="secondary"
-              outline
-              onClick={() => {
-                setPicked(null);
-                setGeneration((g) => g + 1);
-                askFocus("add-lead");
+        node: (lead) =>
+          picked ? (
+            <>
+              <span className="min-w-0 rounded-full border border-control bg-chip-strong px-3 py-1 text-sm font-semibold text-ink wrap-anywhere">
+                {picked.name}
+              </span>
+              <NeonButton
+                type="button"
+                variant="secondary"
+                outline
+                onClick={() => {
+                  setPicked(null);
+                  setGeneration((g) => g + 1);
+                  askFocus("add-lead");
+                }}
+              >
+                Change player
+              </NeonButton>
+            </>
+          ) : (
+            <PlayerAutocomplete
+              key={generation}
+              label="Find a player"
+              placeholder="Find a player"
+              className="min-w-0 flex-1"
+              aria-invalid={lead.invalid || undefined}
+              aria-describedby={lead.describedBy}
+              onSelect={(player) => {
+                setPicked({ id: player._id, name: player.name });
+                askFocus("add");
               }}
-            >
-              Change player
-            </NeonButton>
-          </>
-        ) : (
-          <PlayerAutocomplete
-            key={generation}
-            label="Find a player"
-            placeholder="Find a player"
-            className="min-w-0 flex-1"
-            onSelect={(player) => {
-              setPicked({ id: player._id, name: player.name });
-              askFocus("add");
-            }}
-          />
-        ),
+            />
+          ),
       }}
       onSave={(id, values) => onSave(id, picked, values)}
       onRemove={onRemove}
@@ -526,10 +656,19 @@ function PlayerShortNames({
   );
 }
 
-function PairSummary({ left, short }: { left: string; short: string }) {
+function PairSummary({
+  left,
+  short,
+  detail = null,
+}: {
+  left: string;
+  short: string;
+  detail?: string | null;
+}) {
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <span className="font-medium text-foreground">{left}</span>
+      {detail ? <span className="text-ink-2">{detail}</span> : null}
       <span aria-hidden className="text-ink-3">
         →
       </span>
@@ -542,13 +681,15 @@ function PairSummary({ left, short }: { left: string; short: string }) {
 }
 
 export default function CaptionWordManagement() {
-  const list = useQuery(api.captionWords.list, {}) as CaptionWordsList | undefined;
+  const list = useQuery(api.captionWords.list, {}) as
+    CaptionWordsList | undefined;
   const saveAbbreviation = useMutation(api.captionWords.saveAbbreviation);
   const savePlayer = useMutation(api.captionWords.savePlayer);
   const saveDroppable = useMutation(api.captionWords.saveDroppable);
   const remove = useMutation(api.captionWords.remove);
 
   const [notice, setNotice] = useState("");
+  const playerLabels = playerLabelsFor(list?.players ?? []);
 
   // Each write empties the live region first, so a repeat of the same
   // sentence is announced again.
@@ -603,22 +744,32 @@ export default function CaptionWordManagement() {
               return announce(
                 () =>
                   saveAbbreviation(
-                    id ? { id: id as Id<"captionWords">, name, short } : { name, short },
+                    id
+                      ? { id: id as Id<"captionWords">, name, short }
+                      : { name, short },
                   ),
                 `${id ? "Saved" : "Added"} ${name.trim()}.`,
               );
             }}
             onRemove={(id) =>
-              removeWord(id, `Removed ${list.abbreviations.find((a) => a.id === id)?.name ?? "it"}.`)
+              removeWord(
+                id,
+                `Removed ${list.abbreviations.find((a) => a.id === id)?.name ?? "it"}.`,
+              )
             }
           />
 
           <PlayerShortNames
             players={list.players}
+            labels={playerLabels}
             onSave={(id, player, values) => {
-              const row = id ? list.players.find((p) => p.id === id) : undefined;
+              const row = id
+                ? list.players.find((p) => p.id === id)
+                : undefined;
               const playerId = row?.playerId ?? player?.id;
-              const playerName = row?.playerName ?? player?.name ?? "";
+              const playerName = row
+                ? (playerLabels.get(row.id)?.subject ?? row.playerName)
+                : (player?.name ?? "");
               // The Add form refuses a missing player before it gets here.
               if (!playerId) return Promise.reject(new Error("No player"));
               const short = values.short ?? "";
@@ -635,7 +786,7 @@ export default function CaptionWordManagement() {
             onRemove={(id) =>
               removeWord(
                 id,
-                `Removed short name for ${list.players.find((p) => p.id === id)?.playerName ?? "player"}.`,
+                `Removed short name for ${playerLabels.get(id)?.subject ?? "player"}.`,
               )
             }
           />
@@ -655,19 +806,26 @@ export default function CaptionWordManagement() {
             rows={list.droppable.map((d) => ({
               id: d.id,
               subject: `droppable ${d.name}`,
-              summary: <span className="font-medium text-foreground">{d.name}</span>,
+              summary: (
+                <span className="font-medium text-foreground">{d.name}</span>
+              ),
               values: { name: d.name },
             }))}
             onSave={(id, values) => {
               const name = values.name ?? "";
               return announce(
                 () =>
-                  saveDroppable(id ? { id: id as Id<"captionWords">, name } : { name }),
+                  saveDroppable(
+                    id ? { id: id as Id<"captionWords">, name } : { name },
+                  ),
                 `${id ? "Saved" : "Added"} ${name.trim()}.`,
               );
             }}
             onRemove={(id) =>
-              removeWord(id, `Removed ${list.droppable.find((d) => d.id === id)?.name ?? "it"}.`)
+              removeWord(
+                id,
+                `Removed ${list.droppable.find((d) => d.id === id)?.name ?? "it"}.`,
+              )
             }
           />
         </>

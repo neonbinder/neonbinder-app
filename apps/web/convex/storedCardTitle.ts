@@ -140,24 +140,21 @@ export function newStoredCardReadCache(): StoredCardReadCache {
  * abbreviations and droppable words, and the short names of the card's own
  * players that have a row (found by player id, named as the card's inputs name
  * them: the NB name and the printed one). The table is read once per `cache`.
- * `ctx` may be a reader with no `query` (the rename overlay's `get`-only
- * reader): then nothing is read and the caption has no words, which is the
- * generator's own answer for an empty table.
+ * `ctx` must be able to `query`: the table is always read.
  */
 export async function captionWordsForStoredCard(
-  ctx: ReadCtx,
+  ctx: ReadCtx & CaptionWordReadCtx,
   card: Pick<Doc<"cardChecklist">, "playerIds" | "playerLinks">,
   cache: StoredCardReadCache = newStoredCardReadCache(),
 ): Promise<CaptionWords> {
-  const reader = ctx as { db: Partial<CaptionWordReadCtx["db"]> };
-  const rows =
-    typeof reader.db.query === "function" ? await captionWordRows(ctx as unknown as CaptionWordReadCtx, cache.captionWords) : [];
+  const rows = await captionWordRows(ctx, cache.captionWords);
   const withShortName = new Set(rows.filter((row) => row.kind === "player").map((row) => row.key));
   const players: Array<{ playerId: string; names: string[] }> = [];
-  if (withShortName.size > 0) {
-    const ids = [...new Set(card.playerIds ?? [])].slice(0, MAX_CARD_PLAYERS);
+  const ids = [...new Set(card.playerIds ?? [])].slice(0, MAX_CARD_PLAYERS);
+  // Names are read only for a card with a player that has a row; then for all its players, so a
+  // name two of them share is seen (`captionWordsFromRows`).
+  if (ids.some((id) => withShortName.has(id as string))) {
     for (const id of ids) {
-      if (!withShortName.has(id as string)) continue;
       const name = await playerNameFor(ctx, id, cache);
       const printed = (card.playerLinks ?? []).filter((l) => l.playerId === id).map((l) => l.nameOnCard);
       players.push({ playerId: id as string, names: name === null ? printed : [name, ...printed] });

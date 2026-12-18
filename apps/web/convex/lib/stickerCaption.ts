@@ -187,21 +187,43 @@ export function captionWordKey(text: string): string {
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+type AbbreviationMatcher = { pattern: RegExp; shorts: ReadonlyMap<string, string> } | null;
+
+/**
+ * One matcher per abbreviation list, compiled the first time the list is used
+ * and kept while the list is alive: the caller hands every card of a batch the
+ * same list (`captionWordsFromRows`), so the sort and the pattern are built once
+ * per table reading, not once per card.
+ */
+const matcherOfList = new WeakMap<object, AbbreviationMatcher>();
+
+function abbreviationMatcher(abbreviations: CaptionWords["abbreviations"]): AbbreviationMatcher {
+  if (matcherOfList.has(abbreviations)) return matcherOfList.get(abbreviations) ?? null;
+  const usable = abbreviations
+    .filter(({ key }) => key.length > 0)
+    .slice()
+    .sort((a, b) => b.key.length - a.key.length || a.key.localeCompare(b.key));
+  let matcher: AbbreviationMatcher = null;
+  if (usable.length > 0) {
+    const names = usable.map(({ key }) => key.split(" ").map(escapeRegExp).join("\\s+"));
+    matcher = {
+      pattern: new RegExp(`(?<![\\p{L}\\p{N}'’])(?:${names.join("|")})(?![\\p{L}\\p{N}'’])`, "giu"),
+      shorts: new Map(usable.map(({ key, short }) => [key, short])),
+    };
+  }
+  matcherOfList.set(abbreviations, matcher);
+  return matcher;
+}
+
 /**
  * `text` with every table name it holds as whole words replaced by its short
  * text, longest name first, in one pass (a short text is never abbreviated
  * again). `text` is a level, already singular.
  */
 function abbreviated(text: string, abbreviations: CaptionWords["abbreviations"]): string {
-  const usable = abbreviations
-    .filter(({ key }) => key.length > 0)
-    .slice()
-    .sort((a, b) => b.key.length - a.key.length || a.key.localeCompare(b.key));
-  if (usable.length === 0) return text;
-  const shorts = new Map(usable.map(({ key, short }) => [key, short]));
-  const names = usable.map(({ key }) => key.split(" ").map(escapeRegExp).join("\\s+"));
-  const pattern = new RegExp(`(?<![\\p{L}\\p{N}'’])(?:${names.join("|")})(?![\\p{L}\\p{N}'’])`, "giu");
-  return text.replace(pattern, (hit) => shorts.get(captionWordKey(hit)) ?? hit);
+  const matcher = abbreviationMatcher(abbreviations);
+  if (matcher === null) return text;
+  return text.replace(matcher.pattern, (hit) => matcher.shorts.get(captionWordKey(hit)) ?? hit);
 }
 
 /** Every piece the card has, as the title says it, in reading order. */

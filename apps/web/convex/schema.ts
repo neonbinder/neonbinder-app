@@ -7298,7 +7298,7 @@ export default defineSchema({
     lastUpdated: v.number(),
   })
     // Every read: the upsert (eq kind, eq key, .first()); the whole table
-    // (full range, take MAX_CAPTION_WORDS + 1); a player merge's row
+    // (full range, take MAX_CAPTION_WORDS); a player merge's row
     // lookup (eq kind "player", eq key).
     .index("by_kind_key", ["kind", "key"]),
 

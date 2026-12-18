@@ -88,29 +88,57 @@ export function cardCaptionPlayers(card: {
   }));
 }
 
+type TableWords = {
+  abbreviations: Array<{ key: string; short: string }>;
+  droppable: Set<string>;
+  shortByPlayer: Map<string, string>;
+};
+
+/**
+ * What the table says, sorted into its three kinds once per rows reading: every
+ * card of a batch gets the same abbreviation list, which is what lets the
+ * generator compile its pattern once for the batch (`stickerCaption.ts`). A
+ * rows array is read from the cache and never changed, so it is the key.
+ */
+const tableOfRows = new WeakMap<ReadonlyArray<CaptionWordRow>, TableWords>();
+
+function tableOf(rows: ReadonlyArray<CaptionWordRow>): TableWords {
+  const known = tableOfRows.get(rows);
+  if (known) return known;
+  const table: TableWords = { abbreviations: [], droppable: new Set(), shortByPlayer: new Map() };
+  for (const row of rows) {
+    if (row.kind === "abbreviation" && row.short) table.abbreviations.push({ key: row.key, short: row.short });
+    else if (row.kind === "droppable") table.droppable.add(row.key);
+    else if (row.kind === "player" && row.short) table.shortByPlayer.set(row.key, row.short);
+  }
+  tableOfRows.set(rows, table);
+  return table;
+}
+
 /**
  * The generator's words for one card: the table's abbreviations and droppable
  * words, and the short names of THIS card's own players that have a row (found
- * by player id, never by name), keyed by each name the card carries for them.
- * An empty table is no words at all.
+ * by player id, never by name), keyed by each name the card carries for them,
+ * except a name another player of the card carries too. `players` is every
+ * player of the card, with a row or not, so that clash is seen. An empty table
+ * is no words at all.
  */
 export function captionWordsFromRows(
   rows: ReadonlyArray<CaptionWordRow>,
   players: ReadonlyArray<CardCaptionPlayer>,
 ): CaptionWords {
-  const abbreviations: Array<{ key: string; short: string }> = [];
-  const droppable = new Set<string>();
-  const shortByPlayer = new Map<string, string>();
-  for (const row of rows) {
-    if (row.kind === "abbreviation" && row.short) abbreviations.push({ key: row.key, short: row.short });
-    else if (row.kind === "droppable") droppable.add(row.key);
-    else if (row.kind === "player" && row.short) shortByPlayer.set(row.key, row.short);
-  }
+  const { abbreviations, droppable, shortByPlayer } = tableOf(rows);
   const playerShortNames = new Map<string, string>();
   for (const { playerId, names } of players) {
     const short = shortByPlayer.get(playerId);
     if (short === undefined) continue;
-    for (const name of names) if (name) playerShortNames.set(name, short);
+    for (const name of names) {
+      if (!name) continue;
+      // A name another player of this card also carries (NB or printed) says no short name: the
+      // generator finds a player by name, so it could not tell which of the two it meant.
+      const sharedWithAnother = players.some((other) => other.playerId !== playerId && other.names.includes(name));
+      if (!sharedWithAnother) playerShortNames.set(name, short);
+    }
   }
   return { abbreviations, droppable, playerShortNames };
 }

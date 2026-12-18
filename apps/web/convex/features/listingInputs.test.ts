@@ -11,7 +11,8 @@
 
 import { describe, expect, test } from "vitest";
 import type { Id } from "../_generated/dataModel";
-import { buildCardRowForInsert, type NewCardRow } from "../cardRowCreate";
+import { type NewCardRow } from "../cardRowCreate";
+import { buildCardRowForInsert } from "../../lib/testing/build-card-row";
 import { deriveLegacyCardAttention } from "./cardAttention";
 import {
   assessNewCardListing,

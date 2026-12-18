@@ -64,7 +64,7 @@ import { newStoredCardReadCache } from "./storedCardTitle";
 import { tagMapForAttributes, type AttributeTagReadCache } from "./lib/attributeTagStore";
 import { MAX_CARD_PLAYERS } from "./features/cardAttention";
 import { withoutLinkedNames } from "./lib/pendingLinkedNames";
-import { NO_CAPTION_WORDS, stickerCaptionFor, type CaptionWords } from "./lib/stickerCaption";
+import { stickerCaptionFor, type CaptionWords } from "./lib/stickerCaption";
 import {
   cardCaptionPlayers,
   captionWordRows,
@@ -379,7 +379,7 @@ export function buildCardRowForInsert(
   set: CardRowSetContext,
   now: number,
   /** NEO-856 — the words its sticker caption is built with (`insertCardRow` reads the table). */
-  captionWords: CaptionWords = NO_CAPTION_WORDS,
+  captionWords: CaptionWords,
 ): BuiltCardRow {
   // NEO-71-74: precedence = the leaf node's complete features snapshot
   // (already resolved at that node's own creation time) < card-observed

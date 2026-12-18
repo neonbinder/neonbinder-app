@@ -57,11 +57,13 @@ export function normalizeCaptionWordName(
 export function normalizeCaptionShort(
   raw: string,
 ): { ok: true; short: string } | { ok: false; message: string } {
-  const short = raw.trim();
-  if (short.length === 0) return { ok: false, message: "The short text can't be blank." };
-  if (HIDDEN_CHARS.test(short)) {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return { ok: false, message: "The short text can't be blank." };
+  if (HIDDEN_CHARS.test(trimmed)) {
     return { ok: false, message: "The short text can't hold line breaks or control characters." };
   }
+  // A run of spaces is one space, as a caption says it.
+  const short = trimmed.replace(/\s+/g, " ");
   if (short.length > CAPTION_WORD_SHORT_MAX) {
     return { ok: false, message: `The short text is at most ${CAPTION_WORD_SHORT_MAX} characters.` };
   }

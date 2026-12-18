@@ -11,8 +11,8 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import schema from "./schema";
+import { buildCardRowForInsert } from "../lib/testing/build-card-row";
 import {
-  buildCardRowForInsert,
   insertCardRow,
   copyFeaturesForParallel,
   NO_CARD_SPORT_REFUSAL,
@@ -68,7 +68,7 @@ function baseSet(overrides: Partial<CardRowSetContext> = {}): CardRowSetContext 
 }
 
 describe("buildCardRowForInsert — the sticker caption's words (NEO-856)", () => {
-  const donruss = (words?: CaptionWords) =>
+  const donruss = (words: CaptionWords) =>
     buildCardRowForInsert(
       baseCard({ cardNumber: "5" }),
       baseSet({ setNameValue: "Donruss", titleLevels: [{ name: "Diamond Kings" }, { name: "Gold" }], year: "2024" } as Partial<CardRowSetContext>),
@@ -80,9 +80,8 @@ describe("buildCardRowForInsert — the sticker caption's words (NEO-856)", () =
     expect(donruss({ ...NO_CAPTION_WORDS, abbreviations: [{ key: "diamond king", short: "DK" }] })).toBe("DK Gold Griffey");
   });
 
-  test("an empty table (or none handed in) says the full names", () => {
+  test("an empty table says the full names", () => {
     expect(donruss(NO_CAPTION_WORDS)).toBe("Diamond King Gold");
-    expect(donruss()).toBe("Diamond King Gold");
   });
 });
 
