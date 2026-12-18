@@ -885,6 +885,11 @@ const ID_SLOTS = {
   espnWnbaAthleteId: { label: "ESPN WNBA athlete id", guard: isEspnLeagueId, storage: "playerSourceIds" },
   espnNbaCoachId: { label: "ESPN NBA coach id", guard: isEspnLeagueId, storage: "playerSourceIds" },
   espnWnbaCoachId: { label: "ESPN WNBA coach id", guard: isEspnLeagueId, storage: "playerSourceIds" },
+  // NEO-835: ESPN's college ids, so the widened slot union type-checks.
+  espnMcbbAthleteId: { label: "ESPN men's college basketball athlete id", guard: isEspnLeagueId, storage: "playerSourceIds" },
+  espnWcbbAthleteId: { label: "ESPN women's college basketball athlete id", guard: isEspnLeagueId, storage: "playerSourceIds" },
+  espnMcbbCoachId: { label: "ESPN men's college basketball coach id", guard: isEspnLeagueId, storage: "playerSourceIds" },
+  espnWcbbCoachId: { label: "ESPN women's college basketball coach id", guard: isEspnLeagueId, storage: "playerSourceIds" },
   nflverseTeam: { label: "nflverse team code", guard: isNflverseTeamCode, storage: "externalIds" },
   // NEO-772: CFBD's team id, a number on `teams.externalIds` like `mlbamId`.
   cfbdTeamId: { label: "CFBD team id", guard: isCfbdTeamId, storage: "externalIds" },
@@ -4092,6 +4097,11 @@ const rosterBirthYearCheckValidator = v.union(
   v.literal("espnWnbaAthleteId"),
   v.literal("espnNbaCoachId"),
   v.literal("espnWnbaCoachId"),
+  // NEO-835 — ESPN's college basketball slots.
+  v.literal("espnMcbbAthleteId"),
+  v.literal("espnWcbbAthleteId"),
+  v.literal("espnMcbbCoachId"),
+  v.literal("espnWcbbCoachId"),
 );
 
 const rosterPlayerResultValidator = v.object({
@@ -4131,6 +4141,11 @@ const rosterPlayerResultValidator = v.object({
       v.literal("espnWnbaAthleteId"),
       v.literal("espnNbaCoachId"),
       v.literal("espnWnbaCoachId"),
+      // NEO-835 — ESPN's college basketball slots.
+      v.literal("espnMcbbAthleteId"),
+      v.literal("espnWcbbAthleteId"),
+      v.literal("espnMcbbCoachId"),
+      v.literal("espnWcbbCoachId"),
     ),
   ),
   /** Adopt and `held`: what, if anything, confirmed the player by birth year. */

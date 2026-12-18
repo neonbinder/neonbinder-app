@@ -56,7 +56,7 @@ export async function playerIdsBySourceId(
 }
 
 /**
- * One player's slots → value; a many-value slot (NEO-822, `cfbdAthleteId`)
+ * One player's slots → value; a many-value slot (`playerSlotHoldsMany`)
  * lists every value it holds.
  */
 export async function sourceIdsOfPlayer(
@@ -64,13 +64,13 @@ export async function sourceIdsOfPlayer(
   playerId: Id<"players">,
 ): Promise<PlayerSourceIdMap> {
   const out: PlayerSourceIdMap = {};
-  for (const row of await rowsOfPlayer(ctx, playerId)) {
-    if (row.slot === "cfbdAthleteId") {
-      const held = out.cfbdAthleteId;
-      if (held === undefined) out.cfbdAthleteId = [row.value];
-      else if (!held.includes(row.value)) held.push(row.value);
-    } else if (out[row.slot] === undefined) {
-      out[row.slot] = row.value;
+  for (const { slot, value } of await rowsOfPlayer(ctx, playerId)) {
+    if (playerSlotHoldsMany(slot)) {
+      const held = out[slot];
+      if (held === undefined) out[slot] = [value];
+      else if (!held.includes(value)) held.push(value);
+    } else if (out[slot] === undefined) {
+      out[slot] = value;
     }
   }
   return out;

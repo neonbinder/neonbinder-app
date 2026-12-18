@@ -103,6 +103,7 @@ import type * as collectionInventory from "../collectionInventory.js";
 import type * as collectionOwnedSearch from "../collectionOwnedSearch.js";
 import type * as collectionRequests from "../collectionRequests.js";
 import type * as collectionWants from "../collectionWants.js";
+import type * as collegeBasketballStagedBlob from "../collegeBasketballStagedBlob.js";
 import type * as collegeHistory from "../collegeHistory.js";
 import type * as collegeSync from "../collegeSync.js";
 import type * as collegeSyncFetch from "../collegeSyncFetch.js";
@@ -186,6 +187,7 @@ import type * as lib_collegeSync_classification from "../lib/collegeSync/classif
 import type * as lib_collegeSync_coaches from "../lib/collegeSync/coaches.js";
 import type * as lib_collegeSync_identity from "../lib/collegeSync/identity.js";
 import type * as lib_collegeSync_rows from "../lib/collegeSync/rows.js";
+import type * as lib_collegeSync_seasonSpan from "../lib/collegeSync/seasonSpan.js";
 import type * as lib_collegeSync_stints from "../lib/collegeSync/stints.js";
 import type * as lib_collegeSync_types from "../lib/collegeSync/types.js";
 import type * as lib_convexIdCodec from "../lib/convexIdCodec.js";
@@ -529,6 +531,7 @@ declare const fullApi: ApiFromModules<{
   collectionOwnedSearch: typeof collectionOwnedSearch;
   collectionRequests: typeof collectionRequests;
   collectionWants: typeof collectionWants;
+  collegeBasketballStagedBlob: typeof collegeBasketballStagedBlob;
   collegeHistory: typeof collegeHistory;
   collegeSync: typeof collegeSync;
   collegeSyncFetch: typeof collegeSyncFetch;
@@ -612,6 +615,7 @@ declare const fullApi: ApiFromModules<{
   "lib/collegeSync/coaches": typeof lib_collegeSync_coaches;
   "lib/collegeSync/identity": typeof lib_collegeSync_identity;
   "lib/collegeSync/rows": typeof lib_collegeSync_rows;
+  "lib/collegeSync/seasonSpan": typeof lib_collegeSync_seasonSpan;
   "lib/collegeSync/stints": typeof lib_collegeSync_stints;
   "lib/collegeSync/types": typeof lib_collegeSync_types;
   "lib/convexIdCodec": typeof lib_convexIdCodec;

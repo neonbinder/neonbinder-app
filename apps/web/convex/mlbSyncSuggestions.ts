@@ -334,6 +334,9 @@ async function findSourceSportId(
     case "hoopr":
     case "wehoop":
     case "espnBasketball":
+    case "hooprCollege":
+    case "wehoopCollege":
+    case "espnCollegeBasketball":
       return await findBasketballSportId(ctx);
   }
 }
@@ -352,6 +355,9 @@ async function sourceSportId(
     case "hoopr":
     case "wehoop":
     case "espnBasketball":
+    case "hooprCollege":
+    case "wehoopCollege":
+    case "espnCollegeBasketball":
       return await basketballSportId(ctx);
   }
 }
@@ -931,7 +937,9 @@ export const sweepResolved = internalMutation({
      * NEO-771 (S5): whose rows this sweep judges. Absent = MLB's (the MLB
      * nightly, as before); "nflverse" = the football nightly's; "cfbd" = the
      * college nightly's (NEO-772); "npb" = the npb.jp nightly's (NEO-827);
-     * "hoopr", "wehoop" and "espnBasketball" = the basketball night's (NEO-834).
+     * "hoopr", "wehoop" and "espnBasketball" = the basketball night's (NEO-834);
+     * "hooprCollege", "wehoopCollege" and "espnCollegeBasketball" = the college
+     * basketball night's (NEO-835).
      * Each sync sweeps only its own rows, under its own flag.
      */
     syncSource: v.optional(syncSourceValidator),
@@ -962,6 +970,16 @@ export const sweepResolved = internalMutation({
       process.env.BASKETBALL_SYNC_ENABLED !== "true"
     ) {
       throw new ConvexError("The basketball sync is off (BASKETBALL_SYNC_ENABLED is not true).");
+    }
+    if (
+      (args.syncSource === "hooprCollege" ||
+        args.syncSource === "wehoopCollege" ||
+        args.syncSource === "espnCollegeBasketball") &&
+      process.env.COLLEGE_BASKETBALL_SYNC_ENABLED !== "true"
+    ) {
+      throw new ConvexError(
+        "The college basketball sync is off (COLLEGE_BASKETBALL_SYNC_ENABLED is not true).",
+      );
     }
     const page = await ctx.db
       .query("mlbSyncSuggestions")

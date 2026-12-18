@@ -37,6 +37,16 @@ because Convex cannot index array members; the driver maps old codes privately
 and sends held codes as career values. A source "world" for the NEO-701 team test
 cannot be a league level that other leagues share (`international`).
 
+**Measured again on NEO-835 (4 player slots, 3 sources, 2 slots many-value):** typecheck
+names every needed edit in `bulkLoad.ts` (ID_SLOTS + 2 unions), the two
+`mlbSyncSuggestions.ts` switches and a literal many-value branch in
+`sourceIdsOfPlayer`; only `sweepResolved`'s flag line, `source-words.ts`, `teamDocValidator`
+and the bulkLoad TEAM-slot fall-throughs stay silent. Only two list pins in
+`sourceSlots.test.ts` go red. To verify a design-only spec, rsync `apps/web` without
+node_modules to the scratchpad, apply it there, and run tsc plus `vitest related`.
+A `season` field means different file labels per row kind (NBA label-1, college label):
+state it per row in the spec.
+
 **Why:** a "C1 schema only" unit that owns just `schema.ts`/`sourceSlots.ts`
 cannot hand back a green typecheck without touching `bulkLoad.ts`.
 **How to apply:** when planning a slot/source widening, give the schema unit the
