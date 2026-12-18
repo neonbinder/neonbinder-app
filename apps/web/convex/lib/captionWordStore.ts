@@ -115,6 +115,11 @@ function tableOf(rows: ReadonlyArray<CaptionWordRow>): TableWords {
   return table;
 }
 
+/** A name as the title tells two names apart (`distinctNames`, generateListing.ts): any case, single spaces. */
+function foldedName(name: string): string {
+  return name.trim().split(/\s+/).join(" ").toLowerCase();
+}
+
 /**
  * The generator's words for one card: the table's abbreviations and droppable
  * words, and the short names of THIS card's own players that have a row (found
@@ -136,7 +141,10 @@ export function captionWordsFromRows(
       if (!name) continue;
       // A name another player of this card also carries (NB or printed) says no short name: the
       // generator finds a player by name, so it could not tell which of the two it meant.
-      const sharedWithAnother = players.some((other) => other.playerId !== playerId && other.names.includes(name));
+      const said = foldedName(name);
+      const sharedWithAnother = players.some(
+        (other) => other.playerId !== playerId && other.names.some((n) => n !== undefined && foldedName(n) === said),
+      );
       if (!sharedWithAnother) playerShortNames.set(name, short);
     }
   }

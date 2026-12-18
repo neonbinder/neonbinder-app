@@ -49,6 +49,15 @@ describe("captionWordsFromRows", () => {
     expect(words.playerShortNames.size).toBe(0);
   });
 
+  test("a name that differs from the other player's only in case or spacing is shared too, in either order", () => {
+    const a = { playerId: "player-a", names: ["Ken Griffey"] };
+    const b = { playerId: "player-b", names: ["KEN  GRIFFEY"] };
+    const rows = [{ kind: "player" as const, key: "player-a", short: "KG", playerId: "player-a" as Id<"players"> }];
+    expect(captionWordsFromRows(rows, [a, b]).playerShortNames.size).toBe(0);
+    expect(captionWordsFromRows(rows, [b, a]).playerShortNames.size).toBe(0);
+    expect(captionWordsFromRows(rows, [a]).playerShortNames.get("Ken Griffey")).toBe("KG");
+  });
+
   test("a name another player of the card also carries gets no short name, from the NB or the printed side", () => {
     // Player A (with a row) is printed "Ken Griffey"; the card's other player (no row) is NB "Ken Griffey".
     const withRow: CaptionWordRow[] = [{ kind: "player", key: "player-a", short: "KG", playerId: id("player-a") }];
