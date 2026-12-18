@@ -28,6 +28,10 @@
  *
  * Sizes measured 2026-12-14: an NBA roster file 230 KB, the WNBA's 94 KB, NBA
  * player_core 198 KB, WNBA game_rosters 0.9 MB (2003) to 1.5 MB (2024).
+ *
+ * NEO-835 adds the college files, at the end of this file, with their own league
+ * type and functions: more fields (a birthplace, a height and a jersey are the
+ * evidence that tells same-name players apart) and no did-not-play filter.
  */
 
 import { cleanseExternalName } from "../../lib/entities/cleanse-name";
@@ -35,6 +39,7 @@ import { csvInt, csvMatch } from "../lib/footballSync/csv";
 import { isEspnLeagueId, isEspnTeamId } from "../lib/sourceSlots";
 import {
   DEFAULT_TIMEOUT_MS,
+  LARGE_FILE_TIMEOUT_MS,
   MB,
   getCsv,
   getLatestAssetYear,
@@ -173,12 +178,22 @@ export async function getLatestRosterLabel(
   league: BasketballLeague,
   opts: SportsdataverseOptions & { now?: () => number } = {},
 ): Promise<ReleaseResult<number>> {
+  return latestRosterLabel(league, LEAGUES[league].tag, (year) => SPORTSDATAVERSE_URLS.roster(league, year), opts);
+}
+
+/** The label check itself, for any league's roster files. */
+async function latestRosterLabel(
+  league: BasketballLeague | CollegeBasketballLeague,
+  tag: string,
+  urlFor: (year: number) => string,
+  opts: SportsdataverseOptions & { now?: () => number },
+): Promise<ReleaseResult<number>> {
   const calendarYear = new Date((opts.now ?? Date.now)()).getUTCFullYear();
   return getLatestAssetYear(
     SOURCE,
     [calendarYear + 1, calendarYear, calendarYear - 1],
-    (year) => SPORTSDATAVERSE_URLS.roster(league, year),
-    (year) => `${LEAGUES[league].tag}_rosters_${year}.csv`,
+    urlFor,
+    (year) => `${tag}_rosters_${year}.csv`,
     DEFAULT_TIMEOUT_MS,
     opts,
     `${SOURCE} has no ${league} roster file for ${calendarYear + 1}, ${calendarYear} or ${calendarYear - 1}`,
@@ -320,4 +335,273 @@ export async function getWnbaGameRosterPairs(
     pairs.push(row);
   }
   return { ok: true, data: { rows: pairs, skipped: got.data.skipped - didNotPlay, didNotPlay } };
+}
+
+// ---------------------------------------------------------------------------
+// College (NEO-835).
+
+/**
+ * The two college leagues, kept apart from `BasketballLeague` on purpose: the
+ * college files have their own rules, and the pro tables are keyed by the pro
+ * type. A college label is the season's ENDING year (`rosters_2027` is 2026-27);
+ * the years it becomes in NB are `lib/collegeSync/seasonSpan.ts`'s, not this
+ * file's. A school has one ESPN team id for both leagues; an athlete id is
+ * scoped to its league.
+ */
+export type CollegeBasketballLeague = "mcbb" | "wcbb";
+
+const COLLEGE_TAGS: Record<CollegeBasketballLeague, string> = {
+  mcbb: "espn_mens_college_basketball",
+  wcbb: "espn_womens_college_basketball",
+};
+
+export const COLLEGE_SPORTSDATAVERSE_URLS = {
+  roster: (league: CollegeBasketballLeague, label: number) =>
+    `${RELEASES}/${COLLEGE_TAGS[league]}_rosters/rosters_${label}.csv`,
+  gameRosters: (league: CollegeBasketballLeague, label: number) =>
+    `${RELEASES}/${COLLEGE_TAGS[league]}_game_rosters/game_rosters_${label}.csv`,
+  playerCore: (league: CollegeBasketballLeague, label: number) =>
+    `${RELEASES}/${COLLEGE_TAGS[league]}_player_core/player_core_${label}.csv`,
+} as const;
+
+/** Measured 2026-12-18: rosters 5.0 MB, player_core 4.1 MB, game rosters 53.7 MB at the largest. */
+export const COLLEGE_MAX_BYTES = {
+  roster: 12 * MB,
+  playerCore: 12 * MB,
+  gameRosters: 64 * MB,
+} as const;
+
+/** What the files say about a person, for telling same-name players apart. Never stored in NB. */
+export type CollegeBio = {
+  birthDate?: string;
+  birthCity?: string;
+  birthState?: string;
+  heightInches?: number;
+};
+
+/** One row of a college roster file: a player on a team in that label. */
+export type CollegeRosterRow = CollegeBio & {
+  label: number;
+  athleteId: string;
+  teamId: string;
+  fullName: string;
+  jersey?: string;
+};
+
+/** One athlete + team pair of a season's game rosters, and how many of the file's rows name it. */
+export type CollegeGameRosterPair = {
+  label: number;
+  athleteId: string;
+  teamId: string;
+  fullName: string;
+  jersey?: string;
+  /** Rows (games) behind the pair, did-not-play rows included. */
+  gameRows: number;
+};
+
+/** One row of a college player_core file. It names nobody: it is joined by athlete id. */
+export type CollegePlayerCoreRow = CollegeBio & { label: number; athleteId: string };
+
+/** The optional text of a field, cleansed; absent when blank or R's missing value. */
+function textOf(value: string): string | undefined {
+  const text = nameOf(value);
+  return text === "NA" ? undefined : text;
+}
+
+/** ESPN writes "-" for a missing first name, and "Team" or "Null" for a row that is nobody. */
+const NOT_A_NAME: ReadonlySet<string> = new Set(["team", "null", "-"]);
+
+/** A college person's name, cleansed; absent when it is only "Team", "null" or a dash. */
+export function collegePersonName(value: string): string | undefined {
+  const name = nameOf(value);
+  return name?.split(" ").every((word) => NOT_A_NAME.has(word.toLowerCase())) ? undefined : name;
+}
+
+/** Inches, from player_core's `79.0` or a roster file's `6' 7"`. */
+export function heightInchesOf(value: string): number | undefined {
+  const text = value.trim();
+  const feet = /^(\d)' ?(\d{1,2})"$/.exec(text);
+  const inches = feet
+    ? Number(feet[1]) * 12 + Number(feet[2])
+    : /^\d{1,3}(?:\.\d+)?$/.test(text)
+      ? Number(text)
+      : 0;
+  return inches > 0 ? inches : undefined;
+}
+
+function bioOf(birthDate: string, city: string, state: string, height: string): CollegeBio {
+  const bio = {
+    birthDate: birthDateOf(birthDate),
+    birthCity: textOf(city),
+    birthState: textOf(state),
+    heightInches: heightInchesOf(height),
+  };
+  return {
+    ...(bio.birthDate ? { birthDate: bio.birthDate } : {}),
+    ...(bio.birthCity ? { birthCity: bio.birthCity } : {}),
+    ...(bio.birthState ? { birthState: bio.birthState } : {}),
+    ...(bio.heightInches ? { heightInches: bio.heightInches } : {}),
+  };
+}
+
+/** The label of a college league's newest roster file; the rule is `getLatestRosterLabel`'s. */
+export async function getLatestCollegeRosterLabel(
+  league: CollegeBasketballLeague,
+  opts: SportsdataverseOptions & { now?: () => number } = {},
+): Promise<ReleaseResult<number>> {
+  return latestRosterLabel(
+    league,
+    COLLEGE_TAGS[league],
+    (year) => COLLEGE_SPORTSDATAVERSE_URLS.roster(league, year),
+    opts,
+  );
+}
+
+const COLLEGE_ROSTER_COLUMNS = [
+  "season",
+  "team_id",
+  "athlete_id",
+  "full_name",
+  "jersey",
+  "date_of_birth",
+  "birth_place_city",
+  "birth_place_state",
+  "height",
+] as const;
+
+/**
+ * A college `rosters_{label}.csv`: one row per player on a team, every division.
+ * A row with no athlete id, team id or name, or of another label, is skipped.
+ */
+export async function getCollegeRoster(
+  league: CollegeBasketballLeague,
+  label: number,
+  opts: SportsdataverseOptions = {},
+): Promise<ReleaseResult<ReleaseFile<CollegeRosterRow>>> {
+  const bad = checkLabel(label);
+  if (bad) return bad;
+  return getCsv(
+    SOURCE,
+    COLLEGE_SPORTSDATAVERSE_URLS.roster(league, label),
+    `${COLLEGE_TAGS[league]}_rosters_${label}.csv`,
+    COLLEGE_ROSTER_COLUMNS,
+    (r) => {
+      const athleteId = idIf(isEspnLeagueId, r.athlete_id);
+      const teamId = idIf(isEspnTeamId, r.team_id);
+      const fullName = collegePersonName(r.full_name);
+      if (csvInt(r.season) !== label || !athleteId || !teamId || !fullName) return null;
+      const jersey = textOf(r.jersey);
+      return {
+        label,
+        athleteId,
+        teamId,
+        fullName,
+        ...(jersey ? { jersey } : {}),
+        ...bioOf(r.date_of_birth, r.birth_place_city, r.birth_place_state, r.height),
+      };
+    },
+    { timeoutMs: LARGE_FILE_TIMEOUT_MS, maxBytes: COLLEGE_MAX_BYTES.roster },
+    opts,
+  );
+}
+
+const COLLEGE_GAME_ROSTER_COLUMNS = [
+  "season",
+  "team_id",
+  "athlete_id",
+  "athlete_display_name",
+  "athlete_jersey",
+] as const;
+
+/**
+ * A college season's history: `game_rosters_{label}.csv`, one row per player per
+ * game, returned as the distinct athlete + team pairs in first-seen order, each
+ * with the name it was first seen under, the jersey on most of its rows and its
+ * row count.
+ *
+ * Unlike the WNBA's history, did-not-play rows count: every rostered player
+ * belongs, and the 2003 men's file flags nearly everyone.
+ *
+ * The file is collapsed while it streams: `narrow` keeps no row, so memory grows
+ * with the pairs (9,403) and not the rows (167,412 in 2024).
+ */
+export async function getCollegeGameRosterPairs(
+  league: CollegeBasketballLeague,
+  label: number,
+  opts: SportsdataverseOptions = {},
+): Promise<ReleaseResult<ReleaseFile<CollegeGameRosterPair>>> {
+  const bad = checkLabel(label);
+  if (bad) return bad;
+  type Held = { athleteId: string; teamId: string; fullName: string; jerseys: Map<string, number>; gameRows: number };
+  const pairs = new Map<string, Held>();
+  let counted = 0;
+  const got = await getCsv(
+    SOURCE,
+    COLLEGE_SPORTSDATAVERSE_URLS.gameRosters(league, label),
+    `${COLLEGE_TAGS[league]}_game_rosters_${label}.csv`,
+    COLLEGE_GAME_ROSTER_COLUMNS,
+    (r): null => {
+      const athleteId = idIf(isEspnLeagueId, r.athlete_id);
+      const teamId = idIf(isEspnTeamId, r.team_id);
+      const fullName = collegePersonName(r.athlete_display_name);
+      if (csvInt(r.season) !== label || !athleteId || !teamId || !fullName) return null;
+      counted += 1;
+      const key = `${athleteId}:${teamId}`;
+      let pair = pairs.get(key);
+      if (!pair) {
+        pair = { athleteId, teamId, fullName, jerseys: new Map(), gameRows: 0 };
+        pairs.set(key, pair);
+      }
+      pair.gameRows += 1;
+      const jersey = textOf(r.athlete_jersey);
+      if (jersey) pair.jerseys.set(jersey, (pair.jerseys.get(jersey) ?? 0) + 1);
+      return null;
+    },
+    { timeoutMs: LARGE_FILE_TIMEOUT_MS, maxBytes: COLLEGE_MAX_BYTES.gameRosters },
+    opts,
+  );
+  if (!got.ok) return got;
+  const rows = [...pairs.values()].map(({ athleteId, teamId, fullName, jerseys, gameRows }) => {
+    // A stable sort: the jersey seen first wins a tie.
+    const jersey = [...jerseys].sort((a, b) => b[1] - a[1])[0]?.[0];
+    return { label, athleteId, teamId, fullName, ...(jersey ? { jersey } : {}), gameRows };
+  });
+  // `narrow` returned null for every row, so the transport counted them all.
+  return { ok: true, data: { rows, skipped: got.data.skipped - counted } };
+}
+
+const COLLEGE_PLAYER_CORE_COLUMNS = [
+  "season",
+  "athlete_id",
+  "date_of_birth",
+  "birth_city",
+  "birth_state",
+  "height",
+] as const;
+
+/**
+ * A college `player_core_{label}.csv`: what ESPN holds on each person listed for
+ * the label. A row with no athlete id, or of another label, is skipped; a row
+ * with no evidence at all still reads, with only its id.
+ */
+export async function getCollegePlayerCore(
+  league: CollegeBasketballLeague,
+  label: number,
+  opts: SportsdataverseOptions = {},
+): Promise<ReleaseResult<ReleaseFile<CollegePlayerCoreRow>>> {
+  const bad = checkLabel(label);
+  if (bad) return bad;
+  return getCsv(
+    SOURCE,
+    COLLEGE_SPORTSDATAVERSE_URLS.playerCore(league, label),
+    `${COLLEGE_TAGS[league]}_player_core_${label}.csv`,
+    COLLEGE_PLAYER_CORE_COLUMNS,
+    (r) => {
+      const athleteId = idIf(isEspnLeagueId, r.athlete_id);
+      if (csvInt(r.season) !== label || !athleteId) return null;
+      return { label, athleteId, ...bioOf(r.date_of_birth, r.birth_city, r.birth_state, r.height) };
+    },
+    { timeoutMs: LARGE_FILE_TIMEOUT_MS, maxBytes: COLLEGE_MAX_BYTES.playerCore },
+    opts,
+  );
 }

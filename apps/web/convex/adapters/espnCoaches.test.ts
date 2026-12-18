@@ -8,11 +8,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
+  D1_TEAMS_ESPN_OMITS,
   ESPN_COACH_URLS,
+  ESPN_COLLEGE_URLS,
   getCoachDetail,
+  getCollegeD1Teams,
+  getCollegeHeadCoach,
+  getCollegeRegularSeasonWindow,
   getCurrentCoaches,
   getRegularSeasonWindow,
   getTeamSeasonCoachIds,
+  isInsideRegularSeason,
   type EspnCoachOptions,
 } from "./espnCoaches";
 import { getLatestAssetYear, getResponse } from "./releaseFiles";
@@ -381,5 +387,124 @@ describe("failure: never throws, retries a 429 or 5xx once", () => {
     const r = await getCurrentCoaches("nba", "9", opts(f, { maxBytes: 50 }));
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toContain("over the size limit");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// College (NEO-835).
+
+describe("college: the current head coach", () => {
+  const coachList = (coach: unknown) => fakeFetch(() => json(JSON.stringify({ coach })));
+  const first = { id: "9100011", firstName: "Orson", lastName: "Wickstead" };
+  const second = { id: "9100012", firstName: "Maude", lastName: "Fairlight" };
+  const asked = (coach: unknown) => getCollegeHeadCoach("mcbb", "9000201", opts(coachList(coach)));
+
+  test.each([
+    ["mcbb", "mens-college-basketball"],
+    ["wcbb", "womens-college-basketball"],
+  ] as const)("%s reads its own league's site roster", async (league, slug) => {
+    const f = serving("site-roster-coach.json");
+    expect(await getCollegeHeadCoach(league, "9000201", opts(f))).toEqual({
+      ok: true,
+      data: { coach: { id: "9100001", fullName: "Rowena Thistledown", firstName: "Rowena", lastName: "Thistledown" } },
+    });
+    expect(f.calls.map((c) => c.url)).toEqual([
+      `https://site.web.api.espn.com/apis/site/v2/sports/basketball/${slug}/teams/9000201/roster`,
+    ]);
+    expect(realFetch).not.toHaveBeenCalled();
+  });
+
+  test("no coach, no key and nobody's name all skip the team", async () => {
+    const skip = { ok: true, data: { coach: null, skip: "noCoach" } };
+    expect(await asked([])).toEqual(skip);
+    expect(await asked(undefined)).toEqual(skip);
+    expect(await asked([{ id: "9100013", firstName: "-", lastName: "Null" }])).toEqual(skip);
+  });
+
+  test("two coaches skip the team, also when one entry is unreadable; one coach listed twice is one", async () => {
+    const skip = { ok: true, data: { coach: null, skip: "severalCoaches" } };
+    expect(await asked([first, second])).toEqual(skip);
+    expect(await asked([first, { firstName: "Maude", lastName: "Fairlight" }])).toEqual(skip);
+    expect(await asked([first, first])).toMatchObject({ ok: true, data: { coach: { id: "9100011" } } });
+  });
+
+  test("a failed team is an error naming that team; an id that is not one makes no call", async () => {
+    const f = fakeFetch(() => json("nope", 404));
+    expect(await getCollegeHeadCoach("wcbb", "9000202", opts(f))).toEqual({
+      ok: false,
+      error: "espn request failed (wcbb team 9000202 roster): HTTP 404",
+      status: 404,
+    });
+    expect((await getCollegeHeadCoach("wcbb", "../x", opts(f))).ok).toBe(false);
+    expect(f.calls).toHaveLength(1);
+  });
+});
+
+describe("college: the regular season", () => {
+  test.each([
+    ["mcbb", "mens-college-basketball"],
+    ["wcbb", "womens-college-basketball"],
+  ] as const)("%s reads its dates, and now is inside or outside them", async (league, slug) => {
+    const f = serving(`core-season-${league}-2027-type2.json`);
+    const r = await getCollegeRegularSeasonWindow(league, 2027, opts(f));
+    if (!r.ok) throw new Error(r.error);
+    expect(f.calls[0].url).toBe(
+      `https://sports.core.api.espn.com/v2/sports/basketball/leagues/${slug}/seasons/2027/types/2`,
+    );
+    const { startsAt, endsAt } = r.data;
+    expect([startsAt, endsAt]).toEqual([Date.UTC(2026, 10, 1, 7, 0), Date.UTC(2027, 2, 16, 6, 59)]);
+    expect([startsAt, Date.UTC(2026, 11, 18), endsAt].map((t) => isInsideRegularSeason(r.data, t))).toEqual([true, true, true]);
+    expect([startsAt - 1, endsAt + 1].map((t) => isInsideRegularSeason(r.data, t))).toEqual([false, false]);
+  });
+
+  test("unreadable dates, a refusal and a label that is not a year are failures", async () => {
+    expect((await getCollegeRegularSeasonWindow("mcbb", 2027, opts(serving("core-season-bad-dates.json")))).ok).toBe(false);
+    const f = fakeFetch(() => json("nope", 404));
+    expect((await getCollegeRegularSeasonWindow("wcbb", 2027, opts(f))).ok).toBe(false);
+    expect((await getCollegeRegularSeasonWindow("wcbb", 27, opts(f))).ok).toBe(false);
+    expect(f.calls).toHaveLength(1);
+  });
+});
+
+describe("college: the D1 list", () => {
+  const list = (teams: unknown) => JSON.stringify({ sports: [{ leagues: [{ teams }] }] });
+  const listed = (f: { impl: typeof fetch }, extra?: EspnCoachOptions) => getCollegeD1Teams("wcbb", opts(f, extra));
+
+  test.each(["mcbb", "wcbb"] as const)("%s: ids and names, once each, plus the school ESPN leaves out", async (league) => {
+    const f = serving("college-teams.json");
+    expect(await getCollegeD1Teams(league, opts(f))).toEqual({
+      ok: true,
+      data: {
+        teams: [
+          { teamId: "9000201", displayName: "Marsh State Herons" },
+          { teamId: "9000202", displayName: "Quarry Tech Lanterns" },
+          ...D1_TEAMS_ESPN_OMITS,
+        ],
+        skipped: 3,
+      },
+    });
+    expect(f.calls.map((c) => c.url)).toEqual([ESPN_COLLEGE_URLS.teams(league)]);
+  });
+
+  test("a left-out school ESPN starts listing again appears once", async () => {
+    const [{ teamId, displayName }] = D1_TEAMS_ESPN_OMITS;
+    const r = await listed(fakeFetch(() => json(list([{ team: { id: teamId, displayName } }]))));
+    expect(r.ok && r.data.teams).toHaveLength(1);
+  });
+
+  test("a failed, empty, unusable, misshapen, cut-off or oversize list is a failure, never a short list", async () => {
+    const bodies = [list([]), list([{}, { team: { id: "0", displayName: "Zero" } }]), list("x"), list(undefined), "{}", "[]"];
+    for (const body of [...bodies, fixture("college-teams.json").slice(0, 300)]) {
+      expect((await listed(fakeFetch(() => json(body)))).ok, body).toBe(false);
+    }
+    expect((await listed(serving("college-teams.json"), { maxBytes: 100 })).ok).toBe(false);
+    expect(await listed(fakeFetch(() => json("nope", 403)))).toMatchObject({ ok: false, status: 403 });
+    const thrown = fakeFetch(() => {
+      throw new Error("socket hang up");
+    });
+    expect(await listed(thrown)).toEqual({
+      ok: false,
+      error: "espn request failed (wcbb D1 team list): socket hang up",
+    });
   });
 });

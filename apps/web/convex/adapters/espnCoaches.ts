@@ -31,11 +31,19 @@
  * reads, `{ ok }` results and never a throw, a generic User-Agent. Facts only:
  * an id, a name and a birth date. Headshots, birthplace, records, college and
  * the like are never returned. Names pass through `cleanseExternalName`.
+ *
+ * NEO-835 adds the two college leagues at the end: the current head coach and
+ * the season's dates through the same reads, and ESPN's list of D1 schools.
  */
 
 import { cleanseExternalName } from "../../lib/entities/cleanse-name";
 import { isEspnLeagueId, isEspnTeamId } from "../lib/sourceSlots";
-import { birthDateOf, type BasketballLeague } from "./sportsdataverse";
+import {
+  birthDateOf,
+  collegePersonName,
+  type BasketballLeague,
+  type CollegeBasketballLeague,
+} from "./sportsdataverse";
 import {
   getResponse,
   streamBoundedText,
@@ -56,6 +64,8 @@ const FETCH_TIMEOUT_MS = 10_000;
 export const MAX_BYTES = {
   siteRoster: 2 * 1024 * 1024,
   core: 256 * 1024,
+  /** The college team list, with every school's links and logos: 1.5 MB. */
+  collegeTeams: 4 * 1024 * 1024,
 } as const;
 
 /**
@@ -171,10 +181,20 @@ export async function getCurrentCoaches(
   teamId: string,
   opts: EspnCoachOptions = {},
 ): Promise<EspnCoachResult<{ coaches: EspnCurrentCoach[]; skipped: number }>> {
+  return currentCoaches(league, teamId, ESPN_COACH_URLS.siteRoster(league, teamId), opts);
+}
+
+/** The site roster read itself, for any league. `url` is only used once `teamId` is checked. */
+async function currentCoaches(
+  league: BasketballLeague | CollegeBasketballLeague,
+  teamId: string,
+  url: string,
+  opts: EspnCoachOptions,
+): Promise<EspnCoachResult<{ coaches: EspnCurrentCoach[]; skipped: number }>> {
   const badId = checkId(teamId, "team id", isEspnTeamId);
   if (badId) return badId;
   const label = `${league} team ${teamId} roster`;
-  const res = await getJson(ESPN_COACH_URLS.siteRoster(league, teamId), label, MAX_BYTES.siteRoster, opts);
+  const res = await getJson(url, label, MAX_BYTES.siteRoster, opts);
   if (!res.ok) return res;
   if (!isRecord(res.data)) return malformed(label, "not an object");
   const list = res.data.coach;
@@ -236,10 +256,20 @@ export async function getRegularSeasonWindow(
   label: number,
   opts: EspnCoachOptions = {},
 ): Promise<EspnCoachResult<EspnRegularSeasonWindow>> {
+  return regularSeasonWindow(league, label, ESPN_COACH_URLS.regularSeason(league, label), opts);
+}
+
+/** The season read itself, for any league. `url` is only used once `label` is checked. */
+async function regularSeasonWindow(
+  league: BasketballLeague | CollegeBasketballLeague,
+  label: number,
+  url: string,
+  opts: EspnCoachOptions,
+): Promise<EspnCoachResult<EspnRegularSeasonWindow>> {
   const bad = checkLabel(label);
   if (bad) return bad;
   const what = `${league} ${label} regular season`;
-  const res = await getJson(ESPN_COACH_URLS.regularSeason(league, label), what, MAX_BYTES.core, opts);
+  const res = await getJson(url, what, MAX_BYTES.core, opts);
   if (!res.ok) return res;
   if (!isRecord(res.data)) return malformed(what, "not an object");
   const startsAt = instantOf(res.data.startDate);
@@ -328,4 +358,111 @@ export async function getCoachDetail(
       ...(birthDate ? { birthDate } : {}),
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// College (NEO-835).
+
+const COLLEGE_SLUGS: Record<CollegeBasketballLeague, string> = {
+  mcbb: "mens-college-basketball",
+  wcbb: "womens-college-basketball",
+};
+
+export const ESPN_COLLEGE_URLS = {
+  siteRoster: (league: CollegeBasketballLeague, teamId: string) =>
+    `${ESPN_SITE_HOST}/apis/site/v2/sports/basketball/${COLLEGE_SLUGS[league]}/teams/${teamId}/roster`,
+  /** 365 men's and 363 women's teams (2026-12-18): one page holds them all. */
+  teams: (league: CollegeBasketballLeague) =>
+    `${ESPN_SITE_HOST}/apis/site/v2/sports/basketball/${COLLEGE_SLUGS[league]}/teams?limit=1000`,
+  regularSeason: (league: CollegeBasketballLeague, label: number) =>
+    `${ESPN_CORE_HOST}/v2/sports/basketball/leagues/${COLLEGE_SLUGS[league]}/seasons/${label}/types/2`,
+} as const;
+
+/**
+ * A team's one head coach now, or `null` with the reason to skip the team: ESPN
+ * names nobody, or more than one entry, and nothing says which is the head
+ * coach. The same coach listed twice is one. A failed call is an error for this
+ * team only.
+ */
+export type CollegeHeadCoach =
+  | { coach: EspnCurrentCoach }
+  | { coach: null; skip: "noCoach" | "severalCoaches" };
+
+export async function getCollegeHeadCoach(
+  league: CollegeBasketballLeague,
+  teamId: string,
+  opts: EspnCoachOptions = {},
+): Promise<EspnCoachResult<CollegeHeadCoach>> {
+  const res = await currentCoaches(league, teamId, ESPN_COLLEGE_URLS.siteRoster(league, teamId), opts);
+  if (!res.ok) return res;
+  const named = new Map(res.data.coaches.filter((c) => collegePersonName(c.fullName)).map((c) => [c.id, c]));
+  const [coach] = named.values();
+  if (!coach) return { ok: true, data: { coach: null, skip: "noCoach" } };
+  // An entry too broken to read is still a second entry.
+  if (named.size > 1 || res.data.skipped > 0) return { ok: true, data: { coach: null, skip: "severalCoaches" } };
+  return { ok: true, data: { coach } };
+}
+
+/** The regular season's dates for a college league; the rules are `getRegularSeasonWindow`'s. */
+export async function getCollegeRegularSeasonWindow(
+  league: CollegeBasketballLeague,
+  label: number,
+  opts: EspnCoachOptions = {},
+): Promise<EspnCoachResult<EspnRegularSeasonWindow>> {
+  return regularSeasonWindow(league, label, ESPN_COLLEGE_URLS.regularSeason(league, label), opts);
+}
+
+/** Whether `now` is inside the window, both ends included, as the pro night compares it. */
+export function isInsideRegularSeason(
+  window: Pick<EspnRegularSeasonWindow, "startsAt" | "endsAt">,
+  now: number,
+): boolean {
+  return now >= window.startsAt && now <= window.endsAt;
+}
+
+export type CollegeD1Team = { teamId: string; displayName: string };
+
+/**
+ * D1 schools ESPN's lists leave out although both site rosters answer for them
+ * (NEO-835 D8, checked 2026-12-18).
+ */
+export const D1_TEAMS_ESPN_OMITS: ReadonlyArray<CollegeD1Team> = [
+  { teamId: "2598", displayName: "Saint Francis Red Wolves" },
+];
+
+/**
+ * The D1 schools of one league: ESPN's team list, plus `D1_TEAMS_ESPN_OMITS`.
+ * The caller creates players only for these schools, so a list that fails or
+ * names no team is `{ ok: false }`, never an empty list: create nobody that
+ * night. An entry with no usable id or name is dropped and counted.
+ */
+export async function getCollegeD1Teams(
+  league: CollegeBasketballLeague,
+  opts: EspnCoachOptions = {},
+): Promise<EspnCoachResult<{ teams: CollegeD1Team[]; skipped: number }>> {
+  const what = `${league} D1 team list`;
+  const res = await getJson(ESPN_COLLEGE_URLS.teams(league), what, MAX_BYTES.collegeTeams, opts);
+  if (!res.ok) return res;
+  const first = (value: unknown, key: string): unknown => {
+    const list = isRecord(value) ? value[key] : undefined;
+    return Array.isArray(list) ? list[0] : undefined;
+  };
+  const listed = first(first(res.data, "sports"), "leagues");
+  const entries = isRecord(listed) ? listed.teams : undefined;
+  if (!Array.isArray(entries)) return malformed(what, "no team list");
+  const teams = new Map<string, CollegeD1Team>();
+  let skipped = 0;
+  for (const entry of entries) {
+    const team = isRecord(entry) && isRecord(entry.team) ? entry.team : {};
+    const teamId = idOf(team.id);
+    const displayName = cleanName(team.displayName);
+    if (!teamId || !displayName) {
+      skipped += 1;
+      continue;
+    }
+    if (!teams.has(teamId)) teams.set(teamId, { teamId, displayName });
+  }
+  if (teams.size === 0) return malformed(what, "the list names no team");
+  for (const team of D1_TEAMS_ESPN_OMITS) if (!teams.has(team.teamId)) teams.set(team.teamId, team);
+  return { ok: true, data: { teams: [...teams.values()], skipped } };
 }
