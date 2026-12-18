@@ -583,6 +583,18 @@ describe("college files", () => {
     });
   });
 
+  test("a retired team id reads as the school's current one, before rows are collapsed", async () => {
+    // LIU: 2341 in the older women's files, 112358 now. Half of one player's games stand under each.
+    const [header, first] = games().split("\n");
+    const under = (id: string) => first.replace("9000201", id);
+    expect(under("2341")).not.toBe(first);
+    const r = await getCollegeGameRosterPairs("wcbb", 2024, quiet(serve([header, under("2341"), under("112358")].join("\n"))));
+    expect(r.ok && r.data.rows.map((p) => [p.teamId, p.gameRows])).toEqual([["112358", 2]]);
+
+    const roster = await getCollegeRoster("mcbb", 2027, quiet(serve(rosters().replaceAll("9000201", "2341"))));
+    expect(roster.ok && [...new Set(roster.data.rows.map((p) => p.teamId))]).toEqual(["112358", "9000202"]);
+  });
+
   test("a season where nobody played still returns everyone", async () => {
     const all = games().replace(/,(?:true|TRUE|false|FALSE),true,false,$/gm, ",true,true,false,");
     const r = await getCollegeGameRosterPairs("wcbb", 2024, quiet(serve(all)));

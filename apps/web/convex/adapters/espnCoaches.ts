@@ -423,15 +423,8 @@ export function isInsideRegularSeason(
 export type CollegeD1Team = { teamId: string; displayName: string };
 
 /**
- * D1 schools ESPN's lists leave out although both site rosters answer for them
- * (NEO-835 D8, checked 2026-12-18).
- */
-export const D1_TEAMS_ESPN_OMITS: ReadonlyArray<CollegeD1Team> = [
-  { teamId: "2598", displayName: "Saint Francis Red Wolves" },
-];
-
-/**
- * The D1 schools of one league: ESPN's team list, plus `D1_TEAMS_ESPN_OMITS`.
+ * The D1 schools of one league: ESPN's team list as it stands today, so a school
+ * that has left Division I is not on it.
  * The caller creates players only for these schools, so a list that fails or
  * names no team is `{ ok: false }`, never an empty list: create nobody that
  * night. An entry with no usable id or name is dropped and counted.
@@ -463,6 +456,5 @@ export async function getCollegeD1Teams(
     if (!teams.has(teamId)) teams.set(teamId, { teamId, displayName });
   }
   if (teams.size === 0) return malformed(what, "the list names no team");
-  for (const team of D1_TEAMS_ESPN_OMITS) if (!teams.has(team.teamId)) teams.set(team.teamId, team);
   return { ok: true, data: { teams: [...teams.values()], skipped } };
 }

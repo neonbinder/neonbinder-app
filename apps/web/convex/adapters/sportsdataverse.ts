@@ -364,6 +364,20 @@ export const COLLEGE_SPORTSDATAVERSE_URLS = {
     `${RELEASES}/${COLLEGE_TAGS[league]}_player_core/player_core_${label}.csv`,
 } as const;
 
+/**
+ * ESPN team ids a school no longer uses, each with the one it uses now. An NB
+ * school holds one id, so the readers below return every row under the current
+ * one, before rows are collapsed per athlete and team.
+ *  - 2341: LIU, as "LIU Brooklyn Blackbirds" in the women's files of 2008 to
+ *    2019. The men's files use 112358 throughout.
+ */
+export const RETIRED_COLLEGE_TEAM_IDS: ReadonlyMap<string, string> = new Map([["2341", "112358"]]);
+
+function collegeTeamIdOf(value: string): string | undefined {
+  const id = idIf(isEspnTeamId, value);
+  return id === undefined ? undefined : (RETIRED_COLLEGE_TEAM_IDS.get(id) ?? id);
+}
+
 /** Measured 2026-12-18: rosters 5.0 MB, player_core 4.1 MB, game rosters 53.7 MB at the largest. */
 export const COLLEGE_MAX_BYTES = {
   roster: 12 * MB,
@@ -511,7 +525,7 @@ export async function getCollegeRoster(
     COLLEGE_ROSTER_COLUMNS,
     (r) => {
       const athleteId = idIf(isEspnLeagueId, r.athlete_id);
-      const teamId = idIf(isEspnTeamId, r.team_id);
+      const teamId = collegeTeamIdOf(r.team_id);
       const fullName = collegePersonName(r.full_name);
       if (csvInt(r.season) !== label || !athleteId || !teamId || !fullName) return null;
       const jersey = collegeJerseyOf(r.jersey);
@@ -566,7 +580,7 @@ export async function getCollegeGameRosterPairs(
     COLLEGE_GAME_ROSTER_COLUMNS,
     (r): null => {
       const athleteId = idIf(isEspnLeagueId, r.athlete_id);
-      const teamId = idIf(isEspnTeamId, r.team_id);
+      const teamId = collegeTeamIdOf(r.team_id);
       const fullName = collegePersonName(r.athlete_display_name);
       if (csvInt(r.season) !== label || !athleteId || !teamId || !fullName) return null;
       counted += 1;

@@ -372,9 +372,8 @@ describe("collegeBasketballSync: a night", () => {
     }
     expect(s.mcbbRosters.lastRun?.detail?.failures).toEqual([
       "Waiting: Tidewater Union Gulls",
-      "Waiting: Saint Francis Red Wolves",
     ]);
-    expect(s.mcbbRosters.lastRun?.detail?.counts).toMatchObject({ teamsWaiting: 2 });
+    expect(s.mcbbRosters.lastRun?.detail?.counts).toMatchObject({ teamsWaiting: 1 });
     // One read of each source for the whole night, and one per linked D1 school for its coach.
     expect(calls.filter((c) => c.startsWith("GET")).length).toBe(new Set(calls.filter((c) => c.startsWith("GET"))).size);
     expect(coachCalls(calls)).toHaveLength(4);

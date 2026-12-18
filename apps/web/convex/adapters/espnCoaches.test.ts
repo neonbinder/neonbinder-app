@@ -8,7 +8,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
-  D1_TEAMS_ESPN_OMITS,
   ESPN_COACH_URLS,
   ESPN_COLLEGE_URLS,
   getCoachDetail,
@@ -470,7 +469,7 @@ describe("college: the D1 list", () => {
   const list = (teams: unknown) => JSON.stringify({ sports: [{ leagues: [{ teams }] }] });
   const listed = (f: { impl: typeof fetch }, extra?: EspnCoachOptions) => getCollegeD1Teams("wcbb", opts(f, extra));
 
-  test.each(["mcbb", "wcbb"] as const)("%s: ids and names, once each, plus the school ESPN leaves out", async (league) => {
+  test.each(["mcbb", "wcbb"] as const)("%s: ids and names, once each, and no school ESPN leaves out", async (league) => {
     const f = serving("college-teams.json");
     expect(await getCollegeD1Teams(league, opts(f))).toEqual({
       ok: true,
@@ -478,18 +477,11 @@ describe("college: the D1 list", () => {
         teams: [
           { teamId: "9000201", displayName: "Marsh State Herons" },
           { teamId: "9000202", displayName: "Quarry Tech Lanterns" },
-          ...D1_TEAMS_ESPN_OMITS,
         ],
         skipped: 3,
       },
     });
     expect(f.calls.map((c) => c.url)).toEqual([ESPN_COLLEGE_URLS.teams(league)]);
-  });
-
-  test("a left-out school ESPN starts listing again appears once", async () => {
-    const [{ teamId, displayName }] = D1_TEAMS_ESPN_OMITS;
-    const r = await listed(fakeFetch(() => json(list([{ team: { id: teamId, displayName } }]))));
-    expect(r.ok && r.data.teams).toHaveLength(1);
   });
 
   test("a failed, empty, unusable, misshapen, cut-off or oversize list is a failure, never a short list", async () => {
