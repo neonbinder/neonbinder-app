@@ -105,7 +105,10 @@ vi.mock("../../convex/features/cardAttentionLive", async (importOriginal) => ({
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
-    useQuery: (ref: never) => hoisted.queries[getFunctionName(ref)],
+    // NEO-906: `leafAttention` is asked twice with different arguments (counts, and `live: true`
+    // for what a walk opens), so its live read has its own key.
+    useQuery: (ref: never, args?: { live?: boolean }) =>
+      hoisted.queries[getFunctionName(ref) + (args?.live === true ? ":live" : "")],
     useAction: (ref: never) => {
       const name = getFunctionName(ref);
       return (args: unknown) => {
@@ -413,13 +416,10 @@ describe("Tidy Up's walk", () => {
 
 describe("TidyRunCountProbe (NEO-811)", () => {
   it("counts what the row's walk opens, pink and blue, where the Tidy Up count is pink only", () => {
+    // NEO-906: the server counts (`tidyAttention.leafAttention`); the probe only reports the numbers.
     hoisted.queries = {
-      "selectorOptions:getCardChecklist": [
-        { _id: "a", cardNumber: "1", level: "fix" },
-        { _id: "b", cardNumber: "2", level: "fix" },
-        { _id: "blue", cardNumber: "3", level: "check" },
-        { _id: "c", cardNumber: "4" },
-      ],
+      "tidyAttention:leafAttention": { total: 4, fix: 2, check: 0, walk: 2, blocking: false, settleWaiting: 0 },
+      "tidyAttention:leafAttention:live": { total: 4, fix: 2, check: 1, walk: 3, blocking: false, settleWaiting: 0 },
     };
     const onCount = vi.fn();
     const onAttention = vi.fn();
@@ -435,29 +435,36 @@ describe("TidyRunCountProbe (NEO-811)", () => {
     expect(onCount).toHaveBeenLastCalledWith("leaf1", undefined);
   });
 
-  it("reports nothing while the cards load, and follows them live", () => {
+  it("reports nothing while the counts load, and follows them live", () => {
     hoisted.queries = {};
     const onChange = vi.fn();
     const view = render(<TidyRunCountProbe leafId={job.leafId} onChange={onChange} />);
     expect(onChange).toHaveBeenLastCalledWith("leaf1", undefined);
-    hoisted.queries = { "selectorOptions:getCardChecklist": [{ _id: "a", cardNumber: "1", level: "check" }] };
+    hoisted.queries = { "tidyAttention:leafAttention:live": { walk: 1 } };
     view.rerender(<TidyRunCountProbe leafId={job.leafId} onChange={onChange} />);
     expect(onChange).toHaveBeenLastCalledWith("leaf1", 1);
-    hoisted.queries = { "selectorOptions:getCardChecklist": [] };
+    hoisted.queries = { "tidyAttention:leafAttention:live": { walk: 0 } };
     view.rerender(<TidyRunCountProbe leafId={job.leafId} onChange={onChange} />);
     expect(onChange).toHaveBeenLastCalledWith("leaf1", 0);
   });
 });
 
+/** NEO-906: the counts `tidyAttention.leafAttention` answers for a leaf. */
+const counts = (over: Record<string, unknown> = {}) => ({
+  total: 1,
+  fix: 0,
+  check: 0,
+  walk: 0,
+  blocking: false,
+  awaitingTeamLookup: 0,
+  settleWaiting: 0,
+  ...over,
+});
+
 describe("LeafAttentionProbe", () => {
-  it("counts only the pink cards, never the blue checks, and says whether one holds the parallels back", () => {
+  it("reports the server's pink count, never the blue checks, and whether a card holds the parallels back", () => {
     hoisted.queries = {
-      "selectorOptions:getCardChecklist": [
-        { _id: "a", level: "fix", blocks: true },
-        { _id: "b", level: "fix" },
-        { _id: "blue", level: "check" },
-        { _id: "c" },
-      ],
+      "tidyAttention:leafAttention": counts({ total: 4, fix: 2, check: 1, walk: 3, blocking: true }),
     };
     const onChange = vi.fn();
     const { unmount } = render(<LeafAttentionProbe leafId={job.leafId} onChange={onChange} />);
@@ -467,52 +474,27 @@ describe("LeafAttentionProbe", () => {
   });
 
   it("asks the server once, on mount, to settle the team names a leaf's cards still wait on", () => {
-    hoisted.queries = {
-      "selectorOptions:getCardChecklist": [
-        { _id: "a", pendingTeamNames: ["LA Angels"] },
-        { _id: "b", pendingTeamNames: ["LA Angels"] },
-        { _id: "c" },
-      ],
-    };
+    hoisted.queries = { "tidyAttention:leafAttention": counts({ total: 3, settleWaiting: 2 }) };
     const { rerender } = render(<LeafAttentionProbe leafId={job.leafId} onChange={vi.fn()} />);
     rerender(<LeafAttentionProbe leafId={job.leafId} onChange={vi.fn()} />);
     expect(hoisted.actionCalls).toEqual([
       { name: "tidySettleTeamNames:settleTeamNames", args: { leafId: "leaf1" } },
     ]);
     // The waiting names changed (an answer landed): not a reason to ask again.
-    hoisted.queries = {
-      "selectorOptions:getCardChecklist": [{ _id: "a", pendingTeamNames: ["Angels"] }],
-    };
+    hoisted.queries = { "tidyAttention:leafAttention": counts({ settleWaiting: 1 }) };
     rerender(<LeafAttentionProbe leafId={job.leafId} onChange={vi.fn()} />);
     expect(hoisted.actionCalls).toHaveLength(1);
   });
 
-  it("also asks when a card waits on a player name beside a linked team (the card's team can settle it)", () => {
-    hoisted.queries = {
-      "selectorOptions:getCardChecklist": [
-        { _id: "a", pendingPlayerNames: ["Max Muncy"], teamOnCardIds: ["t1"] },
-        { _id: "b", pendingPlayerNames: ["Max Muncy"] },
-      ],
-    };
-    render(<LeafAttentionProbe leafId={job.leafId} onChange={vi.fn()} />);
-    expect(hoisted.actionCalls).toEqual([
-      { name: "tidySettleTeamNames:settleTeamNames", args: { leafId: "leaf1" } },
-    ]);
-  });
-
   it("never asks while the leaf's walk is open, and asks once more when it closes", () => {
-    hoisted.queries = {
-      "selectorOptions:getCardChecklist": [{ _id: "a", pendingTeamNames: ["LA Angels"] }],
-    };
+    hoisted.queries = { "tidyAttention:leafAttention": counts({ settleWaiting: 1 }) };
     const probe = (paused: boolean) => (
       <LeafAttentionProbe leafId={job.leafId} onChange={vi.fn()} paused={paused} />
     );
     const { rerender } = render(probe(true));
     expect(hoisted.actionCalls).toEqual([]);
     // A name answered and put back to waiting inside the walk changes the cards; still nothing.
-    hoisted.queries = {
-      "selectorOptions:getCardChecklist": [{ _id: "a", pendingTeamNames: ["Angels"] }],
-    };
+    hoisted.queries = { "tidyAttention:leafAttention": counts({ settleWaiting: 1, total: 2 }) };
     rerender(probe(true));
     expect(hoisted.actionCalls).toEqual([]);
     rerender(probe(false));
@@ -526,12 +508,12 @@ describe("LeafAttentionProbe", () => {
   });
 
   it("asks nothing of the server when no card waits on a team name", () => {
-    hoisted.queries = { "selectorOptions:getCardChecklist": [{ _id: "a" }] };
+    hoisted.queries = { "tidyAttention:leafAttention": counts() };
     render(<LeafAttentionProbe leafId={job.leafId} onChange={vi.fn()} />);
     expect(hoisted.actionCalls).toEqual([]);
   });
 
-  it("reports nothing while the cards load", () => {
+  it("reports nothing while the counts load", () => {
     const onChange = vi.fn();
     render(<LeafAttentionProbe leafId={job.leafId} onChange={onChange} />);
     expect(onChange).toHaveBeenLastCalledWith("leaf1", undefined);

@@ -6091,3 +6091,33 @@ describe("NEO-862: the set-pick helpers are internal, never public", () => {
     expect(src()).toContain("export const linkSetPicks = action({");
   });
 });
+
+/**
+ * NEO-906 — `tidyAttention.leafAttention` is an operator read (`requireAdmin`
+ * before any read), subscribed by the Set Up rows and callable by the native
+ * clients. Behaviour is pinned in `tidyAttention.test.ts`.
+ */
+describe("NEO-906: tidyAttention.leafAttention is admin-gated", () => {
+  test("it is a public query and calls requireAdmin before any read", () => {
+    const src = readFileSync(join(__dirname, "tidyAttention.ts"), "utf8");
+    expect(src).toContain("export const leafAttention = query({");
+    const body = src.slice(src.indexOf("export const leafAttention ="));
+    const guard = body.indexOf("await requireAdmin(ctx)");
+    expect(guard).toBeGreaterThan(-1);
+    expect(guard).toBeLessThan(body.indexOf("leafAttentionOf(ctx"));
+  });
+
+  test("an anonymous call is refused", async () => {
+    const t = convexTest(schema, modules);
+    const id = await seedSport(t);
+    await expect(t.query(api.tidyAttention.leafAttention, { leafId: id })).rejects.toThrow(/not authenticated/i);
+  });
+
+  test("a signed-in non-admin is refused", async () => {
+    const t = convexTest(schema, modules);
+    const id = await seedSport(t);
+    await expect(
+      t.withIdentity(SIGNED_IN).query(api.tidyAttention.leafAttention, { leafId: id, live: true, cards: true }),
+    ).rejects.toThrow(/admin access required/i);
+  });
+});

@@ -3357,48 +3357,61 @@ export const getCardChecklist = query({
   ),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const homeCards: CardChecklistRow[] = await ctx.db
-      .query("cardChecklist")
-      .withIndex("by_selector_option", (q) =>
-        q.eq("selectorOptionId", args.selectorOptionId),
-      )
-      .collect();
-
-    const crossListings = await ctx.db
-      .query("cardCrossListings")
-      .withIndex("by_selector_option", (q) =>
-        q.eq("selectorOptionId", args.selectorOptionId),
-      )
-      .collect();
-
-    // Guest cards typically all come from the same home set, so cache the
-    // label per home node instead of re-walking the chain for each card.
-    const labelCache = new Map<string, string>();
-    const guestCards: CardChecklistRow[] = [];
-    for (const link of crossListings) {
-      const card = await ctx.db.get(link.cardChecklistId);
-      if (!card) continue;
-      let homeSetLabel = labelCache.get(card.selectorOptionId);
-      if (homeSetLabel === undefined) {
-        homeSetLabel = await buildSetLabel(ctx, card.selectorOptionId);
-        labelCache.set(card.selectorOptionId, homeSetLabel);
-      }
-      guestCards.push({
-        ...card,
-        isCrossListed: true,
-        crossListingId: link._id,
-        homeSetLabel,
-      });
-    }
-
-    // A guest row's `sortOrder` was stamped against its home checklist and
-    // means nothing here, so order the merged list by card number instead.
-    const merged: CardChecklistRow[] = [...homeCards, ...guestCards];
-    return merged.sort((a, b) =>
-      compareCardNumbers(a.cardNumber, b.cardNumber),
-    );
+    return await loadLeafChecklistCards(ctx, args.selectorOptionId);
   },
 });
+
+/**
+ * NEO-906 — the rows `getCardChecklist` answers for one checklist leaf: its home
+ * cards, then the guests cross-listed into it, ordered by card number. Moved out
+ * of the query's handler unchanged so `tidyAttention.leafAttention` reads exactly
+ * the cards the Set Builder shows.
+ */
+export async function loadLeafChecklistCards(
+  ctx: QueryCtx,
+  selectorOptionId: Id<"selectorOptions">,
+): Promise<CardChecklistRow[]> {
+  const homeCards: CardChecklistRow[] = await ctx.db
+    .query("cardChecklist")
+    .withIndex("by_selector_option", (q) =>
+      q.eq("selectorOptionId", selectorOptionId),
+    )
+    .collect();
+
+  const crossListings = await ctx.db
+    .query("cardCrossListings")
+    .withIndex("by_selector_option", (q) =>
+      q.eq("selectorOptionId", selectorOptionId),
+    )
+    .collect();
+
+  // Guest cards typically all come from the same home set, so cache the
+  // label per home node instead of re-walking the chain for each card.
+  const labelCache = new Map<string, string>();
+  const guestCards: CardChecklistRow[] = [];
+  for (const link of crossListings) {
+    const card = await ctx.db.get(link.cardChecklistId);
+    if (!card) continue;
+    let homeSetLabel = labelCache.get(card.selectorOptionId);
+    if (homeSetLabel === undefined) {
+      homeSetLabel = await buildSetLabel(ctx, card.selectorOptionId);
+      labelCache.set(card.selectorOptionId, homeSetLabel);
+    }
+    guestCards.push({
+      ...card,
+      isCrossListed: true,
+      crossListingId: link._id,
+      homeSetLabel,
+    });
+  }
+
+  // A guest row's `sortOrder` was stamped against its home checklist and
+  // means nothing here, so order the merged list by card number instead.
+  const merged: CardChecklistRow[] = [...homeCards, ...guestCards];
+  return merged.sort((a, b) =>
+    compareCardNumbers(a.cardNumber, b.cardNumber),
+  );
+}
 
 // ===== MUTATIONS =====
 

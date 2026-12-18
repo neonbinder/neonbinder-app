@@ -26,7 +26,7 @@ import {
   stintsWithKeys,
   type TeamFactsMemo,
 } from "./lib/careerCoverageFacts";
-import { CAREER_GAPS_MAX_LEAVES, CAREER_GAPS_MAX_PAIRS } from "./lib/careerGapPairs";
+import { CAREER_GAPS_MAX_LEAVES, CAREER_GAPS_MAX_PAIRS, type CareerGapPair } from "./lib/careerGapPairs";
 import { CAREER_COVERAGE_MAX_PAIRS, careerCoversCardTeam } from "./lib/careerCoverage";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
@@ -237,47 +237,60 @@ export const careerGaps = query({
   ),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    if (args.pairs.length > CAREER_GAPS_MAX_PAIRS) {
-      throw new Error(
-        `careerGaps: ${args.pairs.length} pairs exceeds the ${CAREER_GAPS_MAX_PAIRS}-pair limit`,
-      );
-    }
-    const byLeaf = new Map<string, typeof args.pairs>();
-    for (const pair of args.pairs) {
-      const held = byLeaf.get(pair.selectorOptionId);
-      if (held) held.push(pair);
-      else byLeaf.set(pair.selectorOptionId, [pair]);
-    }
-    if (byLeaf.size > CAREER_GAPS_MAX_LEAVES) {
-      throw new Error(
-        `careerGaps: ${byLeaf.size} distinct sets exceeds the ${CAREER_GAPS_MAX_LEAVES}-set limit`,
-      );
-    }
-    // Players and teams are read once across every leaf.
-    const memo = newCoverageMemo();
-    const gaps: typeof args.pairs = [];
-    for (const [leafId, pairs] of byLeaf) {
-      const selectorOptionId = leafId as Id<"selectorOptions">;
-      const setYear = await findSetYearForSelectorOption(ctx, selectorOptionId);
-      const sportId = await findSportForSelectorOption(ctx, selectorOptionId);
-      if (setYear === undefined || !sportId) continue;
-      const answered = await computeCoverage(ctx, {
-        sportId,
-        setYear,
-        pairs: pairs.map(({ playerId, teamId, role }) => ({
-          playerId,
-          teamId,
-          ...(role === "manager" ? { role } : {}),
-        })),
-        memo,
-      });
-      answered.forEach((a, i) => {
-        if (!a.covered) gaps.push(pairs[i]);
-      });
-    }
-    return gaps;
+    return await careerGapsOf(ctx, args.pairs);
   },
 });
+
+/**
+ * NEO-906 — `careerGaps`' body, unchanged, so `tidyAttention.leafAttention`
+ * answers a leaf's live gaps with the very reading the web subscribes to.
+ * Callers gate access; this refuses past `CAREER_GAPS_MAX_PAIRS` pairs and
+ * `CAREER_GAPS_MAX_LEAVES` distinct sets rather than truncate.
+ */
+export async function careerGapsOf(
+  ctx: QueryCtx,
+  inputPairs: ReadonlyArray<CareerGapPair>,
+): Promise<CareerGapPair[]> {
+  if (inputPairs.length > CAREER_GAPS_MAX_PAIRS) {
+    throw new Error(
+      `careerGaps: ${inputPairs.length} pairs exceeds the ${CAREER_GAPS_MAX_PAIRS}-pair limit`,
+    );
+  }
+  const byLeaf = new Map<string, CareerGapPair[]>();
+  for (const pair of inputPairs) {
+    const held = byLeaf.get(pair.selectorOptionId);
+    if (held) held.push(pair);
+    else byLeaf.set(pair.selectorOptionId, [pair]);
+  }
+  if (byLeaf.size > CAREER_GAPS_MAX_LEAVES) {
+    throw new Error(
+      `careerGaps: ${byLeaf.size} distinct sets exceeds the ${CAREER_GAPS_MAX_LEAVES}-set limit`,
+    );
+  }
+  // Players and teams are read once across every leaf.
+  const memo = newCoverageMemo();
+  const gaps: CareerGapPair[] = [];
+  for (const [leafId, pairs] of byLeaf) {
+    const selectorOptionId = leafId as Id<"selectorOptions">;
+    const setYear = await findSetYearForSelectorOption(ctx, selectorOptionId);
+    const sportId = await findSportForSelectorOption(ctx, selectorOptionId);
+    if (setYear === undefined || !sportId) continue;
+    const answered = await computeCoverage(ctx, {
+      sportId,
+      setYear,
+      pairs: pairs.map(({ playerId, teamId, role }) => ({
+        playerId,
+        teamId,
+        ...(role === "manager" ? { role } : {}),
+      })),
+      memo,
+    });
+    answered.forEach((a, i) => {
+      if (!a.covered) gaps.push(pairs[i]);
+    });
+  }
+  return gaps;
+}
 
 /**
  * Admin read: the players the card's printed name could instead mean, for the

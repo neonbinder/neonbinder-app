@@ -53,8 +53,22 @@ export function useSettleLeafOnRead(
   paused: boolean,
   held: boolean,
 ) {
+  useSettleLeafWhenWaiting(leafId, cards ? cards.some(cardWaitsOnSettle) : false, paused, held);
+}
+
+/**
+ * NEO-906 — `useSettleLeafOnRead` for a caller that does not hold the cards:
+ * `anyWaiting` is the server's own count (`tidyAttention.leafAttention`'s
+ * `settleWaiting > 0`, the same `cardWaitsOnSettle` predicate). Same timing,
+ * same pause and hold rules.
+ */
+export function useSettleLeafWhenWaiting(
+  leafId: Id<"selectorOptions">,
+  anyWaiting: boolean,
+  paused: boolean,
+  held: boolean,
+) {
   const settle = useAction(api.tidySettleTeamNames.settleTeamNames);
-  const anyWaiting = cards ? cards.some(cardWaitsOnSettle) : false;
   const settleDue = useRef(true);
   useEffect(() => {
     if (paused) {

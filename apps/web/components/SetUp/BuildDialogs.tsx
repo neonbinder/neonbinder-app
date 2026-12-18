@@ -4,17 +4,14 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import CardPairingModal from "@/components/SetSelector/CardPairingModal";
 import {
-  blocksParallelBuild,
-  deriveCardAttention,
   leafDefaultPrintRun,
   titleDropsOf,
 } from "@/components/SetSelector/card-attention";
 import TidyUpWalk, { type TidyRunProgress } from "@/components/SetSelector/tidy/TidyUpWalk";
-import { useSettleLeafOnRead } from "@/components/SetSelector/tidy/parts/use-settle-team-names";
+import { useSettleLeafWhenWaiting } from "@/components/SetSelector/tidy/parts/use-settle-team-names";
 import { faceHeaderFromChain } from "@/components/SetSelector/tidy/face-header";
 import { setTeamDefaultKind } from "@/components/SetSelector/teams-on-cards";
 import { useSittingTotal } from "@/components/SetSelector/tidy/run-total";
-import { walkOrder } from "@/components/SetSelector/tidy/walk-order";
 import { useLeafCareerGaps } from "@/components/SetSelector/useLeafCareerGaps";
 import { useKnownTags } from "@/components/SetSelector/useKnownTags";
 import WizardChrome, { tidyUpTitleFromChain } from "@/components/SetSelector/WizardChrome";
@@ -27,14 +24,14 @@ import { useMatchCardsSession } from "./useSetUpRunner";
 /**
  * NEO-681 — what the Build ledger opens: the real Match Cards dialog on a
  * parked row, the real Tidy Up walk on a built one, and the probe that reads a
- * built row's cards for its Tidy Up count. Each is the Set Builder's own piece
+ * built row's counts for its Tidy Up count. Each is the Set Builder's own piece
  * fed the way `CardChecklist` feeds it.
  */
 
 /**
- * Reads one built leaf's cards (`getCardChecklist`, the subscription
- * `CardChecklist` and the runner's hold watch already share) and reports the
- * count behind the Tidy Up button: the cards production's `deriveCardAttention` calls
+ * Reads one built leaf's counts from the server (`tidyAttention.leafAttention`,
+ * NEO-906) and reports the count behind the Tidy Up button: the cards
+ * production's `deriveCardAttention` calls
  * pink ("fix"), the blockers (Jason, 2026-11-26: "Only blockers, ie pink,
  * should trigger the tidy up button"). A card with only blue checks is not
  * counted, and pink never reads the live career gaps, so none are fetched here.
@@ -59,25 +56,19 @@ export function LeafAttentionProbe({
   /** This leaf's Tidy Up walk is open: no settling until it closes. */
   paused?: boolean;
 }) {
-  const cards = useQuery(api.selectorOptions.getCardChecklist, { selectorOptionId: leafId });
-  const facts = useMemo<LeafAttention | undefined>(() => {
-    if (!cards) return undefined;
-    return {
-      total: cards.length,
-      attention: cards.filter((c) => deriveCardAttention(c).level === "fix").length,
-      blocking: cards.some((c) => blocksParallelBuild(c)),
-    };
-  }, [cards]);
-
-  const { total, attention, blocking } = facts ?? { total: -1, attention: 0, blocking: false };
+  // NEO-906: the counts come from the server (`tidyAttention.leafAttention`, no live reads, as before).
+  const counts = useQuery(api.tidyAttention.leafAttention, { leafId });
+  const total = counts ? counts.total : -1;
+  const attention = counts?.fix ?? 0;
+  const blocking = counts?.blocking ?? false;
   useEffect(() => {
     onChange(leafId, total < 0 ? undefined : { total, attention, blocking });
     return () => onChange(leafId, undefined);
   }, [leafId, total, attention, blocking, onChange]);
 
   // NEO-681: the leaf's waiting names are settled once when the row is first read, and once more each
-  // time its Tidy Up walk closes; never while the walk is open (see `useSettleLeafOnRead`).
-  useSettleLeafOnRead(leafId, cards, paused, false);
+  // time its Tidy Up walk closes; never while the walk is open (see `useSettleLeafWhenWaiting`).
+  useSettleLeafWhenWaiting(leafId, (counts?.settleWaiting ?? 0) > 0, paused, false);
   return null;
 }
 
@@ -86,8 +77,9 @@ export function LeafAttentionProbe({
  * Up count (`LeafAttentionProbe`: pink cards only, no live reads) is not the number of cards
  * its walk opens (pink AND blue, with the career gaps, the row's Print run and Drop settings
  * and the tag vocabulary read live). Counted that way, the next row's cards joined the bar's
- * total only when it opened, and the bar fell back. This reads one row's cards and reports
- * what its walk would open: `walkOrder`, with the arguments `TidyWalkHost` gives the walk.
+ * total only when it opened, and the bar fell back. This reports what one row's walk would
+ * open: `tidyAttention.leafAttention`'s `walk` with the live reads on (NEO-906: the server
+ * runs `walkOrder` with the arguments `TidyWalkHost` gives the walk).
  * Mounted only for the rows a run will walk, while it runs. Renders nothing; reports
  * `undefined` while it loads and when it unmounts.
  */
@@ -98,27 +90,7 @@ export function TidyRunCountProbe({
   leafId: Id<"selectorOptions">;
   onChange: (leafId: Id<"selectorOptions">, count: number | undefined) => void;
 }) {
-  const cards = useQuery(api.selectorOptions.getCardChecklist, { selectorOptionId: leafId });
-  const row = useQuery(api.selectorOptions.getSelectorOptionById, { id: leafId });
-  const careerGaps = useLeafCareerGaps(cards);
-  const knownTags = useKnownTags();
-  const printRun = leafDefaultPrintRun(row?.features);
-  const drops = row ? titleDropsOf(row.metadata) : undefined;
-  const hasDrops = drops !== undefined;
-  const dropTeam = drops?.team === true;
-  const dropNumber = drops?.number === true;
-  const count = useMemo(
-    () =>
-      cards
-        ? walkOrder(cards, careerGaps.gapsByCard, undefined, {
-            leafId: leafId as string,
-            printRun,
-            titleDrops: hasDrops ? { team: dropTeam, number: dropNumber } : undefined,
-            knownTags,
-          }).length
-        : undefined,
-    [cards, careerGaps.gapsByCard, leafId, printRun, hasDrops, dropTeam, dropNumber, knownTags],
-  );
+  const count = useQuery(api.tidyAttention.leafAttention, { leafId, live: true })?.walk;
   useEffect(() => {
     onChange(leafId, count);
     return () => onChange(leafId, undefined);
