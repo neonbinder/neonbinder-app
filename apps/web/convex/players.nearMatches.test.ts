@@ -690,3 +690,170 @@ describe("players.nearMatches — career (NEO-462)", () => {
     expect(moreTeams).toEqual([1, 2]);
   });
 });
+
+// ===========================================================================
+// NEO-865 — `allNamesakes`: the Tidy Up Player row's fallback pick list
+// ===========================================================================
+
+describe("players.nearMatches — allNamesakes (NEO-865)", () => {
+  const seedMany = async (
+    t: ReturnType<typeof convexTest>,
+    sportId: Id<"selectorOptions">,
+    name: string,
+    count: number,
+  ) => {
+    const ids: Id<"players">[] = [];
+    for (let i = 0; i < count; i++) ids.push(await seedPlayer(t, name, sportId));
+    return ids;
+  };
+
+  test("without the argument, 13 same-name rows come back as the default 5 (the admin form is unchanged)", async () => {
+    const t = convexTest(schema, modules);
+    const football = await seedSport(t, "Football", "FB");
+    await seedMany(t, football, "Chris Jones", 13);
+
+    const rows = await t
+      .withIdentity(ADMIN)
+      .query(api.players.nearMatches, { name: "Chris Jones", sportId: football });
+
+    expect(rows).toHaveLength(5);
+    expect(rows.every((r) => r.confidence === "exact")).toBe(true);
+  });
+
+  test("with the argument, all 13 same-name rows come back as exact, in the same order as without it", async () => {
+    const t = convexTest(schema, modules);
+    const football = await seedSport(t, "Football", "FB");
+    const ids = await seedMany(t, football, "Chris Jones", 13);
+    const asAdmin = t.withIdentity(ADMIN);
+
+    const rows = await asAdmin.query(api.players.nearMatches, {
+      name: "Chris Jones",
+      sportId: football,
+      allNamesakes: true,
+    });
+    const plain = await asAdmin.query(api.players.nearMatches, {
+      name: "Chris Jones",
+      sportId: football,
+    });
+
+    expect(rows.map((r) => r._id).sort()).toEqual([...ids].sort());
+    expect(rows.every((r) => r.confidence === "exact")).toBe(true);
+    expect(rows.slice(0, 5).map((r) => r._id)).toEqual(plain.map((r) => r._id));
+  });
+
+  test("with the argument, exactly 33 rows return the first 32", async () => {
+    const t = convexTest(schema, modules);
+    const football = await seedSport(t, "Football", "FB");
+    await seedMany(t, football, "Chris Jones", 33);
+    const asAdmin = t.withIdentity(ADMIN);
+
+    const rows = await asAdmin.query(api.players.nearMatches, {
+      name: "Chris Jones",
+      sportId: football,
+      allNamesakes: true,
+    });
+    expect(rows).toHaveLength(32);
+    expect(new Set(rows.map((r) => r._id)).size).toBe(32);
+
+    const thirtyTwo = convexTest(schema, modules);
+    const fb = await seedSport(thirtyTwo, "Football", "FB");
+    await seedMany(thirtyTwo, fb, "Chris Jones", 32);
+    expect(
+      await thirtyTwo.withIdentity(ADMIN).query(api.players.nearMatches, {
+        name: "Chris Jones",
+        sportId: fb,
+        allNamesakes: true,
+      }),
+    ).toHaveLength(32);
+  });
+
+  test("close rows are limited the same with and without the argument", async () => {
+    const t = convexTest(schema, modules);
+    const football = await seedSport(t, "Football", "FB");
+    await seedMany(t, football, "Chris Jones", 3);
+    for (let i = 0; i < 4; i++) await seedPlayer(t, "Christopher Jones", football);
+    const asAdmin = t.withIdentity(ADMIN);
+
+    const plain = await asAdmin.query(api.players.nearMatches, {
+      name: "Chris Jones",
+      sportId: football,
+    });
+    const all = await asAdmin.query(api.players.nearMatches, {
+      name: "Chris Jones",
+      sportId: football,
+      allNamesakes: true,
+    });
+
+    // Three exact and the two close rows that fit in the default five.
+    expect(plain.filter((r) => r.confidence === "close")).toHaveLength(2);
+    expect(all.map((r) => r._id)).toEqual(plain.map((r) => r._id));
+  });
+
+  test("with 13 exact rows no close row gets through because the exact list grew", async () => {
+    const t = convexTest(schema, modules);
+    const football = await seedSport(t, "Football", "FB");
+    await seedMany(t, football, "Chris Jones", 13);
+    for (let i = 0; i < 4; i++) await seedPlayer(t, "Christopher Jones", football);
+
+    const rows = await t.withIdentity(ADMIN).query(api.players.nearMatches, {
+      name: "Chris Jones",
+      sportId: football,
+      allNamesakes: true,
+    });
+    expect(rows).toHaveLength(13);
+    expect(rows.every((r) => r.confidence === "exact")).toBe(true);
+  });
+  test("7 exact and 4 close with limit 9: every exact row, and only the close rows inside the first 9", async () => {
+    const t = convexTest(schema, modules);
+    const football = await seedSport(t, "Football", "FB");
+    await seedMany(t, football, "Chris Jones", 7);
+    for (let i = 0; i < 4; i++) await seedPlayer(t, "Christopher Jones", football);
+
+    const rows = await t.withIdentity(ADMIN).query(api.players.nearMatches, {
+      name: "Chris Jones",
+      sportId: football,
+      allNamesakes: true,
+      limit: 9,
+    });
+
+    expect(rows.filter((r) => r.confidence === "exact")).toHaveLength(7);
+    // The ranking puts the exact rows first, so the close rows sit at 7..10 and
+    // only positions 7 and 8 are inside the limit of 9.
+    expect(rows.slice(0, 7).every((r) => r.confidence === "exact")).toBe(true);
+    expect(rows.filter((r) => r.confidence === "close")).toHaveLength(2);
+    expect(rows).toHaveLength(9);
+  });
+
+  test("a namesake that answers through an alias, past the 9th row, is still listed with its alias", async () => {
+    const t = convexTest(schema, modules);
+    const football = await seedSport(t, "Football", "FB");
+    await seedMany(t, football, "Chris Jones", 9);
+    const holder = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("players", {
+        name: "Christian Jones",
+        nameNormalized: normalizePlayerName("Christian Jones"),
+        sportId: football,
+        aliases: ["Chris Jones"],
+        lastUpdated: 1_700_000_000_000,
+      });
+      await ctx.db.insert("playerAliases", {
+        playerId: id,
+        sportId: football,
+        aliasNormalized: normalizePlayerName("Chris Jones"),
+      });
+      return id;
+    });
+
+    const rows = await t.withIdentity(ADMIN).query(api.players.nearMatches, {
+      name: "Chris Jones",
+      sportId: football,
+      allNamesakes: true,
+    });
+
+    expect(rows).toHaveLength(10);
+    const viaAlias = rows.find((r) => r._id === holder);
+    expect(viaAlias?.confidence).toBe("exact");
+    expect(viaAlias?.name).toBe("Christian Jones");
+    expect(viaAlias?.matchedAlias).toBe("Chris Jones");
+  });
+});

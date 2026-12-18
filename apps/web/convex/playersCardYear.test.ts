@@ -36,6 +36,7 @@ import {
   buildExistingPlayerCandidates,
   buildExistingPlayerCandidatesForIds,
   createCardYearTeamCache,
+  namesakesForAutoLink,
   narrowSameNamePlayersByCardYear,
   sameNamePlayers,
 } from "./players";
@@ -3276,5 +3277,107 @@ describe("NEO-873: a namesake past the 8th still links, and more than 32 go to t
     expect(cards[0].pendingPlayerNames).toContain(NAME);
     const players = await t.run(async (ctx) => ctx.db.query("players").collect());
     expect(players).toHaveLength(PLAYER_AUTO_LINK_SCAN_LIMIT + 1);
+  });
+
+  /*
+   * NEO-865 — the "Which Chris Jones is this?" list holds every namesake the
+   * auto-link window reads, not the first 8, with the same flags on each row.
+   */
+  describe("NEO-865: the pick list holds every namesake up to 32", () => {
+    const listFor = (t: ReturnType<typeof convexTest>, sportId: Id<"selectorOptions">) =>
+      t.run(async (ctx) =>
+        buildExistingPlayerCandidates(ctx, NAME, sportId, {
+          cardYear: 2026,
+          cardTeamNames: ["Florida State Seminoles"],
+        }),
+      );
+
+    test("16 namesakes are all listed, in the window's order, 13th and 14th carrying their flags", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedChrisJones(t, 16);
+
+      const list = await listFor(t, w.sportId);
+      const window = await t.run(async (ctx) => namesakesForAutoLink(ctx, KEY, w.sportId));
+
+      expect(list).toHaveLength(16);
+      expect(list.map((c) => c.playerId)).toEqual(window.players.map((p) => p._id));
+      // The 13th (the Chiefs man, open stint) is active in 2026 and not on the card's team.
+      expect(list[12].activeInSetYear).toBe(true);
+      expect(list[12].onCardTeamInSetYear).toBeUndefined();
+      // The 14th is the Florida State man: active and on the card's team.
+      expect(list[13].playerId).toBe(w.target);
+      expect(list[13].activeInSetYear).toBe(true);
+      expect(list[13].onCardTeamInSetYear).toBe(true);
+      // Retired in 2020: neither flag.
+      expect(list[0].activeInSetYear).toBeUndefined();
+      expect(list[0].onCardTeamInSetYear).toBeUndefined();
+      expect(list.filter((c) => c.onCardTeamInSetYear)).toHaveLength(1);
+    });
+
+    test("exactly 32 are all listed", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedChrisJones(t, PLAYER_AUTO_LINK_SCAN_LIMIT);
+      expect(await listFor(t, w.sportId)).toHaveLength(PLAYER_AUTO_LINK_SCAN_LIMIT);
+    });
+
+    test("32 namesakes on 32 different teams are all listed, and the reads stay under the stated worst case", async () => {
+      const t = convexTest(schema, modules);
+      const ids = await seedSetOfYear(t, "2026");
+      const { sportId } = ids;
+      await t.run(async (ctx) => {
+        for (let i = 0; i < PLAYER_AUTO_LINK_SCAN_LIMIT; i++) {
+          const teamId = await ctx.db.insert("teams", {
+            location: `City${i}`,
+            name: `Team${i}`,
+            nameNormalized: `team${i} city${i}`,
+            sportId,
+            lastUpdated: Date.now(),
+          });
+          await ctx.db.insert("players", {
+            name: NAME,
+            nameNormalized: KEY,
+            sportId,
+            teamYears: [{ teamId, fromYear: 2020, toYear: 2027 }],
+            lastUpdated: Date.now(),
+          });
+        }
+      });
+
+      const { list, calls } = await t.run(async (ctx) => {
+        let calls = 0;
+        const db = new Proxy(ctx.db, {
+          get(target, prop, receiver) {
+            const value = Reflect.get(target, prop, receiver);
+            if (typeof value !== "function") return value;
+            return (...args: unknown[]) => {
+              if (prop === "get" || prop === "query") calls++;
+              return (value as (...a: unknown[]) => unknown).apply(target, args);
+            };
+          },
+        });
+        const list = await buildExistingPlayerCandidates({ ...ctx, db } as typeof ctx, NAME, sportId, {
+          cardYear: 2026,
+          cardTeamNames: ["Team3 City3"],
+        });
+        return { list, calls };
+      });
+
+      expect(list).toHaveLength(PLAYER_AUTO_LINK_SCAN_LIMIT);
+      expect(new Set(list.map((c) => c.playerId)).size).toBe(PLAYER_AUTO_LINK_SCAN_LIMIT);
+      // Measured: 67 `db.get` and `db.query` calls for 32 namesakes on 32 teams
+      // of their own; the builder's doc comment gives about 165 as the worst.
+      expect(calls).toBeLessThanOrEqual(70);
+    });
+
+    test("33 return the first 32, the same 32 the gate shows", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedChrisJones(t, PLAYER_AUTO_LINK_SCAN_LIMIT + 1);
+
+      const list = await listFor(t, w.sportId);
+      const resolved = await resolveJones(t, w.sportId);
+
+      expect(list).toHaveLength(PLAYER_AUTO_LINK_SCAN_LIMIT);
+      expect(list.map((c) => c.playerId)).toEqual(resolved.candidatePlayerIds);
+    });
   });
 });
