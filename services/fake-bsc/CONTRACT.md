@@ -1121,7 +1121,7 @@ type FakeEbayOrder = {
     title?: string;          // the line's title (an unknown or missing SKU is shown by title, NEO-520)
     quantity: number;        // 1-1000
     priceCents?: number;     // unit price; default the offer's price, else 99
-    listingId?: string;      // default: the SKU's live listing, else synthesised
+    listingId?: string;      // default: the SKU's live listing, else the line's id from the previous post of this orderId, else synthesised
   }>;
   refunds?: Array<{          // 0-10 (NEO-903); an injection without `refunds` leaves the order with none
     amountCents: number;     // 1-10000000
@@ -1137,7 +1137,10 @@ type FakeEbayOrder = {
   PAID or PARTIALLY_REFUNDED and not cancelled lowers the SKU's offer and item
   quantity by the line's quantity, as eBay does; a replaced order changes no
   quantity again but moves `lastModifiedDate` to now (a later poll sees the
-  cancel or refund).
+  cancel or refund). A re-post also keeps each line's item id (`legacyItemId`)
+  and `lineItemId`, matched by line index, when the line gives no `listingId`
+  and no live SKU listing: eBay never changes a line's item id, and NB keys
+  sale lines by it, so a re-post must not look like new lines.
 
 - **Refunds (NEO-903).** Every rendered order carries `paymentSummary.refunds`,
   an empty array when the order has none. A refund without `lineIndex` is one

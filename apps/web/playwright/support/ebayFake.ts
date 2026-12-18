@@ -144,7 +144,13 @@ export type EbaySeller = "main" | "alt";
  * refuse otherwise.
  */
 export type EbayOrderLine =
-  | { title: string; quantity: number; priceCents?: number }
+  /**
+   * `listingId` (digits): the eBay item the line sold, synthesised when absent. A
+   * re-posted order (`addOrder` with the same `orderId`) keeps each line's item id by
+   * line index, as eBay does (NB keys an order's lines by that id). Until that fake
+   * change is deployed, a spec that re-posts title lines passes fixed ids here.
+   */
+  | { title: string; quantity: number; priceCents?: number; listingId?: string }
   | { listedCardNumber: string; quantity: number; priceCents?: number };
 
 /** What `EbayFake.item` reads back of one listed card's eBay item (NEO-773). */
@@ -157,9 +163,31 @@ export interface EbayItemRead {
   cardThickness: string | null;
 }
 
+/**
+ * NEO-903: one refund on an order (0-10 per order). The fake lists it under the
+ * order's `paymentSummary.refunds` (and on the line too when `lineIndex` is
+ * set). It never moves the order's total or payment status: inject
+ * `paymentStatus: "PARTIALLY_REFUNDED"` yourself for that.
+ */
+export interface EbayOrderRefund {
+  /** Whole cents, 1 to 10,000,000. */
+  amountCents: number;
+  /** "REFUNDED" when absent. */
+  status?: "REFUNDED" | "PENDING" | "FAILED";
+  /** 0-based position in the order's `lines`; absent is an order-level refund. */
+  lineIndex?: number;
+}
+
 /** An order a buyer places on eBay (`api.testing.addMyEbayOrder`). Paid and not yet shipped by default. */
 export interface EbayOrder {
   orderId?: string;
+  /**
+   * NEO-903: eBay's `orderPaymentStatus`. "PAID" when absent. A combined-shipping
+   * refund shows as "PARTIALLY_REFUNDED" (with `refunds` naming the amount).
+   */
+  paymentStatus?: "PAID" | "PARTIALLY_REFUNDED" | "FULLY_REFUNDED" | "PENDING" | "FAILED";
+  /** NEO-903: 0-10 refunds on the order. None when absent. */
+  refunds?: EbayOrderRefund[];
   /**
    * `FULFILLED`: already shipped, so it is a sale (the box goes down) that
    * never sits on the Pick List. Specs on the worker's main account use it: an

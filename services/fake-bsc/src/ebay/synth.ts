@@ -879,7 +879,8 @@ export function addEbayOrder(s: EbaySellerState, input: FakeEbayOrder, now: numb
   const lines = input.lines.map((l, i) => {
     const offerId = l.sku !== undefined ? s.offerBySku.get(l.sku) : undefined;
     const offer = offerId !== undefined ? s.offers.get(offerId) : undefined;
-    const listingId = l.listingId ?? offer?.listingId ?? digits(12);
+    // A re-post keeps a title-only line's item id: eBay never changes a line's item id, and NB keys sale lines by it.
+    const listingId = l.listingId ?? offer?.listingId ?? prev?.lines[i]?.legacyItemId ?? digits(12);
     const priceCents = l.priceCents ?? (offer ? (valueToCents(offer.price.value) ?? 99) : 99);
     return {
       lineItemId: prev?.lines[i]?.lineItemId ?? digits(14),

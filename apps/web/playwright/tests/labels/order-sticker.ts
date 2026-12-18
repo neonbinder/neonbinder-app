@@ -141,6 +141,10 @@ export interface PrintedSticker {
  * `src` (or `null`), whether the Mark is drawn, the caption and the link; the spec
  * says which centre its shop should get and what the caption reads.
  *
+ * `button` names the print button when it is not the one order's (NEO-903: an entry of eBay orders shipped
+ * together prints from "Print QR sticker for eBay orders A and B"; `orderNo` is then the head order's, the
+ * newest, whose number the caption carries).
+ *
  * Contract: ENTRY the page is on Sales showing `order` (the order's article), with
  * `stubPrintDialog(page)` installed before the app loaded. EXIT the page is unmoved.
  */
@@ -149,9 +153,9 @@ export async function printOrderSticker(
   browser: Browser,
   origin: string,
   order: Locator,
-  { platform, orderNo }: { platform: string; orderNo: string },
+  { platform, orderNo, button }: { platform: string; orderNo: string; button?: string },
 ): Promise<PrintedSticker> {
-  const printQr = order.getByRole("button", { name: `Print QR sticker for ${platform} order ${orderNo}`, exact: true });
+  const printQr = order.getByRole("button", { name: button ?? `Print QR sticker for ${platform} order ${orderNo}`, exact: true });
   await expect(printQr).toHaveText("Print QR sticker");
   const salesUrl = page.url();
 
