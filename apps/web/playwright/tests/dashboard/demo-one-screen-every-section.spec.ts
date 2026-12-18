@@ -17,9 +17,47 @@
 // Sync status (NEO-759) leads with its one error, a BuySportsCards card only our crew can fix: the lead
 // asks for a shout, the pink tile wears "On our crew", and the demo's Report (it sends nothing) turns
 // into "Reported to our crew" with the keyboard on that line, checked for accessibility in that state.
+import type { Page } from "@playwright/test";
 import { test, expect, expectAccessible } from "../../support/fixtures";
 import { expectTotalsWithinLead } from "../../support/dashboard";
 import { pickList } from "../../support/pick-list";
+
+/**
+ * NEO-912: the finished-set cheer's words have room to read (at least 240px, the heading on two lines at
+ * most), and its cards and "Nice!" button stay inside it: within the boards' own width less the card's
+ * padding and above the first board, with the words where `place` says. Polled, for the layout after a resize.
+ */
+async function expectCheerFits(page: Page, place: "under the cards" | "beside the cards"): Promise<void> {
+  const PADDING = 16;
+  const boards = page.getByRole("region", { name: "On the Bubble", exact: true });
+  const words = boards.getByRole("heading", { level: 3, name: "Every bulb lit! 1989 Score is done.", exact: true });
+  const cards = boards.getByRole("list", { name: "1989 Score, every card", exact: true });
+  const nice = boards.getByRole("button", { name: "Nice! Hide the 1989 Score cheer", exact: true });
+  await expect(cards.getByRole("link").last()).toBeVisible();
+  await expect(nice).toBeVisible();
+  await expect
+    .poll(
+      async () => {
+        const [wall, board, heading, strip, last, button] = await Promise.all(
+          [boards, boards.getByRole("article").first(), words, cards, cards.getByRole("link").last(), nice].map((l) => l.boundingBox()),
+        );
+        if (!wall || !board || !heading || !strip || !last || !button) return "not drawn";
+        const wrong: string[] = [];
+        if (heading.width < 240) wrong.push(`the heading is squeezed to ${Math.round(heading.width)}px wide`);
+        if (heading.height > 60) wrong.push(`the heading stands ${Math.round(heading.height)}px tall`);
+        for (const [name, box] of [["the heading", heading], ["the last card", last], ["the Nice! button", button]] as const) {
+          const right = wall.x + wall.width - PADDING;
+          if (box.x < wall.x + PADDING || box.x + box.width > right) wrong.push(`${name} leaves the card sideways`);
+          if (box.y + box.height > board.y - PADDING) wrong.push(`${name} runs into the first board`);
+        }
+        const placed = place === "under the cards" ? heading.y >= strip.y + strip.height : heading.x >= strip.x + strip.width;
+        if (!placed) wrong.push(`the heading is not ${place}`);
+        return wrong.length === 0 ? "fits" : wrong.join("; ");
+      },
+      { message: `the finished-set cheer fits at ${page.viewportSize()?.width}px` },
+    )
+    .toBe("fits");
+}
 
 test(
   "Dashboard demo: one screen with every section, its Sync status error reported to our crew in place, and a hopper run opens Add cards where it is finished",
@@ -57,6 +95,19 @@ test(
     await expect(page.getByText(/^All 330 in the binder\./)).toBeVisible();
     const cheered = page.getByRole("list", { name: "1989 Score, every card" });
     await expect(cheered.getByRole("link").first()).toBeVisible();
+    // NEO-912: the cheer lays out by its own width, so it holds at this size and, on desktop, at two more:
+    // 470px, where the boards are about as narrow as when they lead beside the side column (some 420px on
+    // the signed-in page at 1024px; here an order always leads), and 1440px, where the words stand beside
+    // the cards.
+    await expectCheerFits(page, "under the cards");
+    if (!isMobile) {
+      const viewport = page.viewportSize()!;
+      await page.setViewportSize({ width: 470, height: viewport.height });
+      await expectCheerFits(page, "under the cards");
+      await page.setViewportSize({ width: 1440, height: viewport.height });
+      await expectCheerFits(page, "beside the cards");
+      await page.setViewportSize(viewport);
+    }
     // Today's pulls hold the card that closed it, and it is on the Want List (graded): the dashed pull.
     const freshPulls = page.getByRole("region", { name: "Fresh Pulls" });
     // Its title is the listing title's (NEO-609: a base card says "Base" after its set while it fits).

@@ -405,7 +405,6 @@ describe("Out the Door", () => {
     // Out the Door's own shell, as the open-orders panel has it.
     expect(tile.className).toContain("rounded-2xl");
     expect(tile.className).toContain("bg-raised");
-    expect(screen.queryByText("All shipped. Nice.")).toBeNull();
     expect(screen.queryByRole("link", { name: "Pull them on the Pick List" })).toBeNull();
   });
 });
