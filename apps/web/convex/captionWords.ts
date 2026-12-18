@@ -155,7 +155,8 @@ async function writeRow(
     .withIndex("by_kind_key", (q) => q.eq("kind", kind).eq("key", key))
     .first();
   if (holder && holder._id !== own?._id) {
-    throw new ConvexError(keyHeldMessage(kind, heldName));
+    // The row already there, as the list shows it; a player row stores no name.
+    throw new ConvexError(keyHeldMessage(kind, holder.name ?? heldName));
   }
   const lastUpdated = Date.now();
   if (own) {

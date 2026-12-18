@@ -135,7 +135,7 @@ describe("the savers", () => {
     const t = newT();
     await admin(t).mutation(api.captionWords.saveAbbreviation, { name: "Diamond King", short: "DK" });
     expect(await refusal(admin(t).mutation(api.captionWords.saveAbbreviation, { name: "DIAMOND KINGS", short: "D" }))).toBe(
-      'There is already an abbreviation for "DIAMOND KINGS".',
+      'There is already an abbreviation for "Diamond King".',
     );
     // Editing another row onto the held key is refused too.
     await admin(t).mutation(api.captionWords.saveAbbreviation, { name: "Gold Standard", short: "GS" });
@@ -154,7 +154,7 @@ describe("the savers", () => {
     expect(await refusal(admin(t).mutation(api.captionWords.saveDroppable, { name: " " }))).toBe("The word can't be blank.");
     await admin(t).mutation(api.captionWords.saveDroppable, { name: "Dual" });
     expect(await refusal(admin(t).mutation(api.captionWords.saveDroppable, { name: "duals" }))).toBe(
-      'There is already a droppable word for "duals".',
+      'There is already a droppable word for "Dual".',
     );
   });
 
