@@ -122,7 +122,7 @@ async function planOrApply(
 }
 
 /** A chunk's answer with the keys it names scoped by `slot` (see the file header). */
-function scopedResult(
+export function scopedResult(
   slot: Parameters<typeof scopeKey>[0],
   out: {
     counts: Record<string, number>;
@@ -160,6 +160,8 @@ export function basketballRosterSource(league: BasketballLeague): RosterSource {
     // a player who skipped college has no college id.
     bridgeSlots: [COLLEGE_SLOT_OF[league]],
     attachBridgeId: false,
+    // NEO-835 (D7): a same-name player known to be of the other gender is nobody's match here.
+    candidateDrop: league === "nba" ? "womensBasketball" : "mensBasketball",
     nameMatchMayLink: (ctx, sportId, row, playerId, season) =>
       nameMatchMayLink(ctx, league, sportId, row, playerId, season),
     planLinks: (results, nightShared) => planBasketballPlayerLinks(f.rosterSlot, results, nightShared),

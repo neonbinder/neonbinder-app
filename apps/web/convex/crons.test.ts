@@ -88,6 +88,21 @@ describe("crons: NBA and WNBA nightly sync", () => {
   });
 });
 
+// NEO-835: the nightly college basketball sync is a no-op unless
+// COLLEGE_BASKETBALL_SYNC_ENABLED, but it must stay registered, daily at 11:37
+// UTC (an hour after the pro night), or production never runs it.
+describe("crons: college basketball nightly sync", () => {
+  test("runs daily at 11:37 UTC through collegeBasketballSync.nightly", () => {
+    const job = crons.crons["sync college basketball rosters and coaches"];
+    expect(job).toBeDefined();
+    expect(job.schedule).toEqual({ type: "daily", hourUTC: 11, minuteUTC: 37 });
+    expect(getFunctionName(job.name)).toBe(
+      getFunctionName(internal.collegeBasketballSync.nightly),
+    );
+    expect(job.args).toEqual([{}]);
+  });
+});
+
 // NEO-780: the nightly BSC new-set check is a no-op unless
 // BSC_NEW_SET_CHECK_ENABLED and its owner are set, but it must stay registered,
 // daily at 12:00 UTC, or production never runs it.

@@ -24,7 +24,7 @@ export const COLLEGE_SLOT_OF = {
 } as const satisfies Record<BasketballLeague, ManyValueSlot>;
 
 /** The seasons a dated college stint covers, by label: `{2023, 2026}` is 2024, 2025 and 2026. */
-function seasonsOf(stint: { school: string; fromYear?: number; toYear?: number }) {
+export function seasonsOf(stint: { school: string; fromYear?: number; toYear?: number }) {
   const { school, fromYear, toYear } = stint;
   if (fromYear === undefined || toYear === undefined) return [];
   if (fromYear === toYear) return [{ label: toYear, school }];

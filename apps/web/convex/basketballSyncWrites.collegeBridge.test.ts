@@ -190,15 +190,31 @@ describe("a same-name player with a different college id", () => {
     expect((await snapshot(t)).questions).toHaveLength(1);
   });
 
-  test("a woman's college id is never proof for an NBA row, nor a man's for a WNBA one", async () => {
-    for (const [league, slot] of [["nba", "espnWcbbAthleteId"], ["wnba", "espnMcbbAthleteId"]] as const) {
-      const w = await world();
-      const id = await seedPlayer(w.t, w.sportId, { slot: [slot, "5001"], birthDate: BORN });
-      await apply(w.t, league, w[league], [{ athleteId: "5001", fullName: NAME, birthDate: BORN }]);
-      expect(await heldBy(w.t, id)).toEqual([[slot, "5001"]]);
-      expect((await snapshot(w.t)).questions).toHaveLength(1);
-    }
+  test.each([
+    ["nba", "espnWcbbAthleteId"],
+    ["nba", "espnWnbaAthleteId"],
+    ["wnba", "espnMcbbAthleteId"],
+    ["wnba", "espnNbaAthleteId"],
+  ] as const)("%s: a holder of %s is of the other gender: set aside, not asked about, and a new player is made", async (league, slot) => {
+    const w = await world();
+    const id = await seedPlayer(w.t, w.sportId, { slot: [slot, "5001"], birthDate: BORN });
+    await apply(w.t, league, w[league], [{ athleteId: "5001", fullName: NAME, birthDate: BORN }]);
+    expect(await heldBy(w.t, id)).toEqual([[slot, "5001"]]);
+    const { players, questions } = await snapshot(w.t);
+    expect(players).toHaveLength(2);
+    expect(questions).toEqual([]);
   });
+
+  test.each([["nba", "wnba"], ["wnba", "nba"]] as const)(
+    "%s: one known only by a %s career is never linked, but is still asked about",
+    async (league, other) => {
+      const w = await world();
+      const id = await seedPlayer(w.t, w.sportId, { teamYears: [{ teamId: w[other], fromYear: 2023, toYear: 2025 }] });
+      await apply(w.t, league, w[league], [{ athleteId: "5001", fullName: NAME, birthDate: BORN }]);
+      expect(await heldBy(w.t, id)).toEqual([]);
+      expect((await snapshot(w.t)).questions).toMatchObject([{ targetId: id }]);
+    },
+  );
 });
 
 describe("a same-name player with no college id", () => {

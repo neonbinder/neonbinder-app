@@ -23,7 +23,7 @@
  */
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { loadRosterPlayers } from "../bulkLoad";
+import { loadRosterPlayers, type CandidateDrop } from "../bulkLoad";
 import { isBirthDate } from "./birthDate";
 import {
   applyBackOrBridge,
@@ -187,6 +187,8 @@ export type RosterSource = SourceBase & {
    * id tried as a college id), so it is never written. Absent: it is attached.
    */
   attachBridgeId?: false;
+  /** NEO-835 (D7): the same-name players the loader sets aside (basketball: the other gender's). Absent: none. */
+  candidateDrop?: CandidateDrop;
   /**
    * NEO-835: may a player only the name found be linked? `false` turns the match
    * into a question. Absent: every name match the loader accepts links.
@@ -263,6 +265,7 @@ type CorePlan = {
     sourceId: { slot: PlayerSourceSlot; value: string };
     sourceTeamIds: LoaderTeamIds;
     stints: Array<{ teamId: Id<"teams">; fromYear: number; toYear: number }>;
+    candidateDrop?: CandidateDrop;
     decision?: { adopt: Id<"players"> };
   };
   holder: Doc<"players"> | null;
@@ -320,6 +323,7 @@ export async function applyRosterRows(
       ...(year !== undefined ? { birthYear: year, birthDate: row.birthDate } : {}),
       sourceId,
       sourceTeamIds: { slot: source.teamSlot, values: [args.teamCode] },
+      ...(source.candidateDrop ? { candidateDrop: source.candidateDrop } : {}),
       stints: [{ teamId, fromYear: season, toYear: season }],
     };
     if (askedOpen.has(row.key)) {
