@@ -131,7 +131,8 @@ export type BasketballStagedBlob = Infer<typeof basketballStagedBlobValidator>;
 
 /**
  * The WNBA record's shape, seasons as labels. `rosterRows` keeps did_not_play
- * rows; `loadStartedAt` is the season in hand's own.
+ * rows; `loadStartedAt` is the run's start, not each season's (one person's
+ * seasons are written together), and `cursor` is a label.
  */
 export const collegeRosterHistoryValidator = wnbaRosterHistoryValidator;
 export type CollegeRosterHistory = Infer<typeof collegeRosterHistoryValidator>;
