@@ -727,7 +727,9 @@ export async function linkOnOpenCardsImpl(
   const coverageMemo = sets ? newCoverageMemo() : undefined;
   const inSet = new Map<string, boolean>();
   const setYears = new Map<string, number | null>();
-  const meter = { reads: 0 };
+  // NEO-873: `deferred` is set by `linkWaitingPlayerNames` when a name's
+  // card-team read did not fit in what the call's `teamCache` has left.
+  const meter: { reads: number; deferred?: boolean } = { reads: 0 };
   const linked: LinkOnOpenCardsResult["linked"] = [];
   for (const [at, { cardId }] of cards.entries()) {
     // End the call, never the answer. The first card always runs.
@@ -750,6 +752,9 @@ export async function linkOnOpenCardsImpl(
       inSet.set(leaf, ownSet);
       meter.reads += 4; // the set walk up the ancestry
     }
+    // NEO-873: per card, so an earlier card's deferral cannot end the call
+    // after a card whose names all fit.
+    meter.deferred = false;
     const done = await linkWaitingPlayerNames(ctx, card, {
       userId,
       cache,
@@ -765,6 +770,14 @@ export async function linkOnOpenCardsImpl(
     meter.reads += SETTLE_LINK_WRITE_READS * done.length;
     for (const l of done) {
       if (l.via === "lone") linked.push({ cardId, printed: l.printed, player: l.player });
+    }
+    // NEO-873, as the settle (`settleTeamNamesPage`): a name on this card did not
+    // fit in what the call's team reads had left, so it was left waiting,
+    // unanswered. End the call and hand this card (what it did link is written)
+    // to the next one, where it starts fresh. Never for the first card, which
+    // starts on a fresh cache.
+    if (meter.deferred && at > 0) {
+      return { linked, unvisited: cards.slice(at).map((c) => c.cardId) };
     }
   }
   return { linked, unvisited: [] };

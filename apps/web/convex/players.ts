@@ -375,7 +375,7 @@ export async function sameNamePlayers(
   nameNormalized: string,
   sportId: Id<"selectorOptions">,
 ): Promise<Array<Doc<"players">>> {
-  return (await readNamesakes(ctx, nameNormalized, sportId, PLAYER_AMBIGUITY_SCAN_LIMIT))
+  return (await readNamesakes(ctx, nameNormalized, sportId, PLAYER_AMBIGUITY_SCAN_LIMIT, false))
     .players;
 }
 
@@ -404,20 +404,27 @@ export async function namesakesForAutoLink(
   nameNormalized: string,
   sportId: Id<"selectorOptions">,
 ): Promise<NamesakeRead> {
-  return readNamesakes(ctx, nameNormalized, sportId, PLAYER_AUTO_LINK_SCAN_LIMIT);
+  return readNamesakes(ctx, nameNormalized, sportId, PLAYER_AUTO_LINK_SCAN_LIMIT, true);
 }
 
 /**
  * The one read behind `sameNamePlayers` (limit 8) and `namesakesForAutoLink`
- * (limit 32). Each leg reads `limit + 1` so that "more than `limit`" is
- * observable; `players` is the first `limit` of the merge.
+ * (limit 32).
+ *
+ * `probe` false (`sameNamePlayers`) is production's body exactly: each leg
+ * `.take(limit)`, the merges stop at `>= limit`, and no overflow is computed
+ * (`overflow` is always false there, and nothing reads it). `probe` true
+ * (`namesakesForAutoLink`) reads each leg `limit + 1` so that "more than
+ * `limit`" is observable; `players` is the first `limit` of the merge.
  */
 async function readNamesakes(
   ctx: QueryCtx | MutationCtx,
   nameNormalized: string,
   sportId: Id<"selectorOptions">,
   limit: number,
+  probe: boolean,
 ): Promise<NamesakeRead> {
+  const legLimit = probe ? limit + 1 : limit;
   /*
    * NEO-592 — the three index reads are independent (none needs another's
    * answer), so they are issued together and Convex sends them to storage as
@@ -433,19 +440,19 @@ async function readNamesakes(
       .withIndex("by_name_normalized_and_sport_id", (q) =>
         q.eq("nameNormalized", nameNormalized).eq("sportId", sportId),
       )
-      .take(limit + 1),
+      .take(legLimit),
     ctx.db
       .query("playerSports")
       .withIndex("by_name_normalized_and_sport_id", (q) =>
         q.eq("nameNormalized", nameNormalized).eq("sportId", sportId),
       )
-      .take(limit + 1),
+      .take(legLimit),
     ctx.db
       .query("playerAliases")
       .withIndex("by_alias_normalized_and_sport_id", (q) =>
         q.eq("aliasNormalized", nameNormalized).eq("sportId", sportId),
       )
-      .take(limit + 1),
+      .take(legLimit),
   ]);
 
   const seen = new Set<string>(byName.map((p) => p._id as string));
@@ -465,7 +472,7 @@ async function readNamesakes(
    * SIZE is the decision, never a winner on its own.
    */
   for (const row of memberRows) {
-    if (merged.length > limit) break;
+    if (probe ? merged.length > limit : merged.length >= limit) break;
     const key = row.playerId as string;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -498,7 +505,7 @@ async function readNamesakes(
   // query is one candidate, not two. (The writer drops an own-name alias, so
   // this is belt and braces against a legacy row rather than the normal path.)
   for (const row of aliasRows) {
-    if (merged.length > limit) break;
+    if (probe ? merged.length > limit : merged.length >= limit) break;
     const key = row.playerId as string;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -513,6 +520,7 @@ async function readNamesakes(
     // is another sport is exactly the multi-sport case, not residue.
     if (player) merged.push(player);
   }
+  if (!probe) return { players: merged, overflow: false };
   const overflow =
     merged.length > limit ||
     byName.length > limit ||
@@ -1652,10 +1660,13 @@ export const findOrCreate = mutation({
 });
 
 /**
- * NEO-873 — how many team documents ONE NAME may need read before a card-year
- * team rule (4, 5a, 6, 6b, or Tidy's rule-4 read `playersOnCardTeamInYear`)
- * answers. One number for every rule; it replaces the old 8 (rules 4 and 6)
- * and 24 (rules 5a and 6b), which were EVIDENCE caps.
+ * NEO-873 — how many team documents ONE NAME may consult across ALL the
+ * card-year team rules that run on it (4, 5a, 6, 6b, or Tidy's rule-4 read
+ * `playersOnCardTeamInYear`) before it answers. One number, one allowance per
+ * name (`NameTeamAllowance`): the distinct teams (and franchise lookup rows)
+ * the name's rules consult ADD UP across the rules, they are not allowed
+ * afresh to each. It replaces the old 8 (rules 4 and 6) and 24 (rules 5a and
+ * 6b), which were EVIDENCE caps.
  *
  * ## What the number buys
  *
@@ -1673,8 +1684,9 @@ export const findOrCreate = mutation({
  * A rule never answers from a partial read. Three outcomes, decided BEFORE it
  * reads anything (`admitTeamRule`, from `ruleTeamBound`, which reads nothing):
  *
- *  - the name alone needs more than this many reads → the rule CANNOT finish,
- *    on any transaction. Fail-safe: no link, the card stays pink for a person.
+ *  - the name needs more than this many reads, counting what its earlier rules
+ *    already consulted → the rule CANNOT finish, on any transaction.
+ *    Fail-safe: no link, the card stays pink for a person.
  *  - the name fits, but this transaction has already spent enough that the
  *    name does not fit in what is left → DEFER. The caller that can resume
  *    (the commit prelude's page, the parallel build's page, the gate's next
@@ -1711,12 +1723,31 @@ export const NAMESAKE_TEAM_READS_PER_NAME = 768;
  * The check is made BEFORE each rule, against the rule's own bound
  * (`ruleTeamBound`: the distinct teams it will consult that are not yet in the
  * memo, plus the franchise lookups it has not made), so a name that starts a
- * rule never pushes the transaction past this ceiling. The transaction's real
- * worst case is the first name of a page spending its whole allowance, rule
- * after rule: about 1,900 calls on the commit prelude's page (300 name
- * lookups and the preamble beside it), about 3,840 on a parallel-build page
- * (`BORN_CARD_QUERY_RESERVE` stays 2,000), both under Convex's 4,096; the
- * review gate's slice is about 1,700. No real name comes near it.
+ * rule never pushes the transaction past this ceiling. A name's rules share ONE
+ * allowance (`NameTeamAllowance`), so even the first name of a page, which is
+ * never deferred, reads at most this many team documents (plus the lookup
+ * rows) across all of its rules, never this many per rule.
+ *
+ * ## What a transaction spends (4,096 calls at most)
+ *
+ * The team reads above are only one part. The namesake window
+ * (`namesakesForAutoLink`, 32) costs each printed name up to 3 index reads
+ * plus a `db.get` per membership holder (up to 33) and per alias holder (up to
+ * 33; a stale membership row adds a get and no namesake, so both lists can be
+ * read in full): 69 calls at the very worst, 2-3 on ordinary data.
+ *
+ *  - Review gate slice (`NAME_REVIEW_SLICE`, 25 names a call): 25 x 69 = 1,725
+ *    + 768 team reads + 16 (a franchise lookup is 2 index reads plus its rows
+ *    and is counted as its rows, at least 1; at most 8 lookups a card) = about
+ *    2,510 at the worst, about 1,000 on ordinary data.
+ *  - Commit prelude page (`PRELUDE_NAMES_PER_PAGE`, 300 names): 300 x 3 = 900
+ *    namesake reads on ordinary data + 768 team reads + the preamble beside
+ *    them = about 2,100. No meter bounds the namesake reads of a page of names
+ *    that ALL sit at the 69 worst (the old 8-window had the same open end: 300
+ *    x 19); real data does not.
+ *  - Parallel-build born page: see `BORN_CARD_QUERY_RESERVE`
+ *    (parallelChecklistBuild.ts), which a card's worst case (20 names x 69, the
+ *    768, its other reads) sets at 3,300.
  *
  * Counted on the READ, not on the consultation: it is a transaction cost
  * bound, and a memo hit costs the transaction nothing.
@@ -1923,7 +1954,56 @@ export type RuleTeamBound = {
    * the transaction's meter will move by, at most.
    */
   reads: number;
+  /**
+   * The distinct team ids the rule consults, and the (normalized) printed team
+   * names its franchise leg looks up. `admitTeamRule` measures them against the
+   * NAME's allowance, which every rule on the name shares.
+   */
+  teamIds: ReadonlySet<string>;
+  lookupNames: ReadonlyArray<string>;
 };
+
+/**
+ * NEO-873 — the team documents ONE NAME has consulted so far, across every
+ * card-year rule that runs on it (4, 5a, 6, 6b, Tidy's `playersOnCardTeamInYear`),
+ * against `cache.perName` (`NAMESAKE_TEAM_READS_PER_NAME`).
+ *
+ * One of these per NAME, created by the function that answers the name and
+ * threaded through its rules: the allowance is for the name, not for each rule,
+ * so a name cannot spend it once in rule 4 and again in rule 6b. `teams` holds
+ * the distinct team ids consulted; `lookups` the printed team names whose
+ * franchise rows were looked up (each costs `CARD_TEAM_ROWS_PER_LOOKUP`, the
+ * most rows a lookup reads). Both are charged on CONSULTATION, memo hit or not
+ * (NEO-296): a name's answer never depends on what earlier names warmed.
+ */
+export type NameTeamAllowance = {
+  teams: Set<string>;
+  lookups: Set<string>;
+};
+
+export function createNameTeamAllowance(): NameTeamAllowance {
+  return { teams: new Set(), lookups: new Set() };
+}
+
+/** Team documents and lookup rows this name has consulted so far. */
+function allowanceUsed(allowance: NameTeamAllowance): number {
+  return allowance.teams.size + allowance.lookups.size * CARD_TEAM_ROWS_PER_LOOKUP;
+}
+
+/**
+ * One consultation of a team by a rule's loop. False means the name's allowance
+ * is spent and this team would be one more than it: the rule is blown.
+ */
+function consultTeam(
+  cache: CardYearTeamCache,
+  allowance: NameTeamAllowance,
+  teamId: string,
+): boolean {
+  if (allowance.teams.has(teamId)) return true;
+  if (allowanceUsed(allowance) >= cache.perName) return false;
+  allowance.teams.add(teamId);
+  return true;
+}
 
 /**
  * NEO-873 (D1) — the cost of one rule, from the stints it iterates, with NO
@@ -1959,16 +2039,30 @@ export function ruleTeamBound(
     lookupConsulted = Math.min(names.size, CARD_TEAM_ROW_LOOKUPS_PER_NAME) * CARD_TEAM_ROWS_PER_LOOKUP;
     lookupReads = Math.min(uncachedNames, CARD_TEAM_ROW_LOOKUPS_PER_NAME) * CARD_TEAM_ROWS_PER_LOOKUP;
   }
-  return { consulted: distinct.size + lookupConsulted, reads: uncachedTeams + lookupReads };
+  const lookupNames: string[] = [];
+  if (lookups?.sportId) {
+    for (const raw of lookups.printedNames) {
+      const norm = normalizeEntityName(raw);
+      if (norm && !lookupNames.includes(norm)) lookupNames.push(norm);
+    }
+  }
+  return {
+    consulted: distinct.size + lookupConsulted,
+    reads: uncachedTeams + lookupReads,
+    teamIds: distinct,
+    lookupNames,
+  };
 }
 
 /**
  * NEO-873 (D1) — the one admission test every card-year team rule makes before
  * it reads:
  *
- *  - `"blown"`: the rule alone needs more than `cache.perName`. It cannot
- *    finish on ANY transaction, so it answers nobody (fail-safe: the card
- *    stays for a person).
+ *  - `"blown"`: the rule needs more than `cache.perName` once what the NAME has
+ *    already consulted in its earlier rules (`allowance`) is counted: teams the
+ *    name has not consulted yet, plus the lookup rows of printed names it has
+ *    not looked up yet. It cannot finish on ANY transaction, so it answers
+ *    nobody (fail-safe: the card stays for a person).
  *  - `"defer"`: the name did not start on a fresh cache (`startedFresh` false:
  *    earlier names have read already) and the rule's remaining reads do not fit
  *    in `cache.budget`. The caller that can resume ends its page and re-asks
@@ -1982,8 +2076,16 @@ function admitTeamRule(
   cache: CardYearTeamCache,
   startedFresh: boolean,
   bound: RuleTeamBound,
+  allowance: NameTeamAllowance,
 ): TeamRuleAdmission {
-  if (bound.consulted > cache.perName) return "blown";
+  let newTeams = 0;
+  for (const id of bound.teamIds) if (!allowance.teams.has(id)) newTeams++;
+  let newLookups = 0;
+  for (const norm of bound.lookupNames) if (!allowance.lookups.has(norm)) newLookups++;
+  newLookups = Math.min(newLookups, CARD_TEAM_ROW_LOOKUPS_PER_NAME);
+  if (allowanceUsed(allowance) + newTeams + newLookups * CARD_TEAM_ROWS_PER_LOOKUP > cache.perName) {
+    return "blown";
+  }
   if (!startedFresh && cache.reads + bound.reads > cache.budget) return "defer";
   return "run";
 }
@@ -2001,6 +2103,7 @@ async function cardTeamKeysForRule6b(
   teamKeys: ReadonlySet<string>,
   sportId: Id<"selectorOptions"> | undefined,
   cache: CardYearTeamCache,
+  allowance: NameTeamAllowance,
 ): Promise<Set<string>> {
   const keys = new Set<string>();
   for (const key of teamKeys) keys.add(`n:${key}`);
@@ -2026,6 +2129,8 @@ async function cardTeamKeysForRule6b(
       };
       cache.cardTeamRows.set(norm, entry);
     }
+    // NEO-873 — consulted by this name, looked up now or found in the memo.
+    allowance.lookups.add(norm);
     for (const id of entry.teamIds) keys.add(teamIdKey(id));
     for (const id of entry.franchiseIds) keys.add(franchiseIdKey(id));
     for (const k of entry.fullNameKeys) keys.add(k);
@@ -2059,8 +2164,9 @@ async function candidatesWithACardTeamStint(
   cardKeys: ReadonlySet<string>,
   cardYear: number | undefined,
   cache: CardYearTeamCache,
+  allowance: NameTeamAllowance,
 ): Promise<Array<Doc<"players">> | "blown"> {
-  const covered = await careerTeamCoverage(ctx, candidates, [cardKeys], cardYear, cache);
+  const covered = await careerTeamCoverage(ctx, candidates, [cardKeys], cardYear, cache, allowance);
   return covered === "blown" ? covered : candidates.filter((_, i) => covered[i][0]);
 }
 
@@ -2077,9 +2183,9 @@ async function careerTeamCoverage(
   keySets: ReadonlyArray<ReadonlySet<string>>,
   cardYear: number | undefined,
   cache: CardYearTeamCache,
+  allowance: NameTeamAllowance,
   sportId?: Id<"selectorOptions">,
 ): Promise<boolean[][] | "blown"> {
-  const consulted = new Set<string>();
   const covered: boolean[][] = [];
   for (const player of candidates) {
     const mine = keySets.map(() => false);
@@ -2089,10 +2195,7 @@ async function careerTeamCoverage(
       // A stint that does not count for the card's year is not even read.
       if (cardYear !== undefined && !stintCountsForYear(stint, cardYear)) continue;
       const key = stint.teamId as string;
-      if (!consulted.has(key)) {
-        if (consulted.size >= cache.perName) return "blown";
-        consulted.add(key);
-      }
+      if (!consultTeam(cache, allowance, key)) return "blown";
       const memo = await memoTeam(ctx, cache, stint.teamId);
       if (sportId && memo.sportId !== undefined && memo.sportId !== (sportId as string)) {
         continue;
@@ -2146,16 +2249,13 @@ async function rivalsNameACardTeam(
   rivals: ReadonlyArray<Doc<"players">>,
   teamKeys: ReadonlySet<string>,
   cache: CardYearTeamCache,
+  allowance: NameTeamAllowance,
 ): Promise<boolean | "blown"> {
-  const consulted = new Set<string>();
   for (const player of rivals) {
     // NEO-738 — a managing stint counts like a playing one.
     for (const stint of player.teamYears ?? []) {
       const key = stint.teamId as string;
-      if (!consulted.has(key)) {
-        if (consulted.size >= cache.perName) return "blown";
-        consulted.add(key);
-      }
+      if (!consultTeam(cache, allowance, key)) return "blown";
       if ((await memoTeam(ctx, cache, stint.teamId)).nameKeys.some((k) => k && teamKeys.has(k))) {
         return true;
       }
@@ -2316,6 +2416,12 @@ export async function narrowSameNamePlayersByCardYear(
    */
   const cache = opts.teamCache ?? createCardYearTeamCache();
   const startedFresh = cache.reads === 0;
+  /*
+   * NEO-873 — ONE allowance for this name, shared by every rule below (4, 5a,
+   * 6, 6b): the distinct teams and lookup rows it consults add up across them,
+   * so a name cannot spend `cache.perName` in each rule.
+   */
+  const allowance = createNameTeamAllowance();
   const deferred = (): CardYearNarrowing => ({
     playerId: null,
     activePlayerIds,
@@ -2346,13 +2452,14 @@ export async function narrowSameNamePlayersByCardYear(
             .map((stint) => stint.teamId),
         ),
       ),
+      allowance,
     );
     if (admission === "defer") return deferred();
     let budgetBlown = admission === "blown";
     const onThatTeam: Array<Doc<"players">> = [];
-    /**
-     * NEO-296 — distinct teams THIS CALL has consulted, against
-     * `cache.perName` (`NAMESAKE_TEAM_READS_PER_NAME`).
+    /*
+     * NEO-296 — distinct teams THIS NAME has consulted (`allowance`, shared by
+     * every rule), against `cache.perName` (`NAMESAKE_TEAM_READS_PER_NAME`).
      *
      * Charged on CONSULTATION, not on the read, and that distinction is the
      * whole point: a team already in `keysById` still costs this name a unit.
@@ -2361,9 +2468,8 @@ export async function narrowSameNamePlayersByCardYear(
      * on its position — the exact property this replaced a commit-wide counter
      * to remove. The memo now saves OPERATIONS without touching the ANSWER.
      *
-     * Local to the call, so a caller that shares a cache shares no budget.
+     * Local to the name, so a caller that shares a cache shares no allowance.
      */
-    const consulted = new Set<string>();
     for (const player of survivors) {
       if (budgetBlown) break;
       let hit = false;
@@ -2371,12 +2477,9 @@ export async function narrowSameNamePlayersByCardYear(
       for (const stint of player.teamYears ?? []) {
         if (!stintCoversYear(stint, cardYear, currentYear)) continue;
         const key = stint.teamId as string;
-        if (!consulted.has(key)) {
-          if (consulted.size >= cache.perName) {
-            budgetBlown = true;
-            break;
-          }
-          consulted.add(key);
+        if (!consultTeam(cache, allowance, key)) {
+          budgetBlown = true;
+          break;
         }
         // The one place the transaction meter moves: an actual document
         // read. A memo hit costs the transaction nothing and so is charged
@@ -2444,13 +2547,16 @@ export async function narrowSameNamePlayersByCardYear(
           ),
           { printedNames: printed.map(([, raw]) => raw), sportId: opts.sportId },
         ),
+        allowance,
       );
       if (admission === "defer") return deferred();
       if (admission === "blown") return { playerId: null, activePlayerIds };
       const keySets: Array<Set<string>> = [];
       let cut = false;
       for (const [norm, raw] of printed) {
-        keySets.push(await cardTeamKeysForRule6b(ctx, [raw], new Set([norm]), opts.sportId, cache));
+        keySets.push(
+          await cardTeamKeysForRule6b(ctx, [raw], new Set([norm]), opts.sportId, cache, allowance),
+        );
         // A lookup that hit its row limit, or was never made, may be missing
         // rows; several rows that are not one franchise are different clubs
         // (the 1972-96 and 2011-on Jets), and a name may mean either.
@@ -2471,7 +2577,7 @@ export async function narrowSameNamePlayersByCardYear(
       if (cut) return { playerId: survivor._id, activePlayerIds };
       // The survivor against every printed team at once (one set: the union).
       const union = new Set(keySets.flatMap((keys) => [...keys]));
-      const mine = await careerTeamCoverage(ctx, [survivor], [union], undefined, cache);
+      const mine = await careerTeamCoverage(ctx, [survivor], [union], undefined, cache, allowance);
       if (mine === "blown") return { playerId: null, activePlayerIds };
       if (
         !mine[0][0] &&
@@ -2489,6 +2595,7 @@ export async function narrowSameNamePlayersByCardYear(
           keySets,
           undefined,
           cache,
+          allowance,
           opts.sportId,
         );
         if (theirs === "blown") return { playerId: null, activePlayerIds };
@@ -2501,6 +2608,7 @@ export async function narrowSameNamePlayersByCardYear(
             keySets,
             cardYear,
             cache,
+            allowance,
             opts.sportId,
           );
           if (strict === "blown") return { playerId: null, activePlayerIds };
@@ -2536,12 +2644,13 @@ export async function narrowSameNamePlayersByCardYear(
           cache,
           rivals.flatMap((player) => (player.teamYears ?? []).map((stint) => stint.teamId)),
         ),
+        allowance,
       );
       if (admission === "defer") return deferred();
       // A rival set too big to read in full cannot rule a contradiction out:
       // nobody is linked by fame (rule 6b below still gets its turn).
       if (admission === "run") {
-        const contradicted = await rivalsNameACardTeam(ctx, rivals, teamKeys, cache);
+        const contradicted = await rivalsNameACardTeam(ctx, rivals, teamKeys, cache, allowance);
         if (contradicted === false) {
           return { playerId: famer._id, activePlayerIds, viaHallOfFame: true };
         }
@@ -2580,6 +2689,7 @@ export async function narrowSameNamePlayersByCardYear(
         ),
         { printedNames: opts.cardTeamNames ?? [], sportId: opts.sportId },
       ),
+      allowance,
     );
     if (admission === "defer") return deferred();
     if (admission === "run") {
@@ -2589,6 +2699,7 @@ export async function narrowSameNamePlayersByCardYear(
         teamKeys,
         opts.sportId,
         cache,
+        allowance,
       );
       const onTeam = await candidatesWithACardTeamStint(
         ctx,
@@ -2596,6 +2707,7 @@ export async function narrowSameNamePlayersByCardYear(
         cardKeys,
         cardYear,
         cache,
+        allowance,
       );
       if (onTeam !== "blown" && onTeam.length === 1) {
         return { playerId: onTeam[0]._id, activePlayerIds, viaCareerTeam: true };
@@ -3052,6 +3164,8 @@ export async function playersOnCardTeamInYear(
   if (teamKeys.size === 0) return { onTeam: found };
   const currentYear = opts.currentYear ?? new Date().getFullYear();
   const cache = opts.teamCache ?? createCardYearTeamCache();
+  // NEO-873 — this name's allowance; the one rule here spends it.
+  const allowance = createNameTeamAllowance();
   const admission = admitTeamRule(
     cache,
     cache.reads === 0,
@@ -3063,18 +3177,16 @@ export async function playersOnCardTeamInYear(
           .map((stint) => stint.teamId),
       ),
     ),
+    allowance,
   );
   if (admission === "defer") return { onTeam: found, deferred: true };
   if (admission === "blown") return { onTeam: found };
-  const consulted = new Set<string>();
   for (const player of candidates) {
     // NEO-738 — the whole career: a managing stint counts like a playing one.
     for (const stint of player.teamYears ?? []) {
       if (!stintCoversYear(stint, cardYear, currentYear)) continue;
-      const key = stint.teamId as string;
-      if (!consulted.has(key)) {
-        if (consulted.size >= cache.perName) return { onTeam: new Set<string>() };
-        consulted.add(key);
+      if (!consultTeam(cache, allowance, stint.teamId as string)) {
+        return { onTeam: new Set<string>() };
       }
       if ((await memoTeam(ctx, cache, stint.teamId)).nameKeys.some((k) => k && teamKeys.has(k))) {
         found.add(player._id as string);

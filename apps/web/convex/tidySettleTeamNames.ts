@@ -159,6 +159,9 @@ export const settleTeamNamesPage = internalMutation({
       if (!fresh || (fresh.pendingPlayerNames?.length ?? 0) === 0 || (fresh.teamOnCardIds?.length ?? 0) === 0) {
         continue;
       }
+      // NEO-873: per card, so an earlier card's deferral cannot end the page
+      // after a card whose names all fit.
+      meter.deferred = false;
       const byTeam = await linkWaitingPlayerNames(ctx, fresh, {
         userId: args.userId,
         cache,

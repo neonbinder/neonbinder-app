@@ -2432,8 +2432,8 @@ export async function computeGateFacts(
    * hundreds of names, and each round trip cost more than the lookup. Each
    * answer is exactly what `resolveNameForReview` gives for that name, with
    * the same card year and card teams, so the gate below is unchanged. A name
-   * whose answer is missing reads as no match: it goes to review, never
-   * silently resolved.
+   * whose answer is missing reads as several matches (NEO-873: never as "no
+   * match"): it goes to review, never silently resolved.
    *
    * NEO-592 — the team names are asked the same way
    * (`teams.findManyByNameAndSport`: up to 50 names a call, up to 3 calls at
@@ -2462,14 +2462,19 @@ export async function computeGateFacts(
    * the first name to read teams always finishes, so every call answers at
    * least one. Rounds repeat until nothing is deferred. A round that answers
    * nothing (it cannot happen on a fresh transaction; the guard is for a
-   * misbehaving server) leaves the rest unanswered, which the gate reads as no
-   * match and sends to review: never a guess. The result is aligned with
-   * `slice`; `undefined` is an unanswered name.
+   * misbehaving server) leaves the rest unanswered. An unanswered name is NEVER
+   * read as "no match" (that would be `playersWithNoExistingMatch`, a claim
+   * that no player of the name exists): it keeps the last deferred answer the
+   * server gave it, with `deferred` stripped, so it reaches review as several
+   * matches (`matchCount` 2 or more, `candidatePlayerIds`, no `playerId`). The
+   * result is aligned with `slice`; `undefined` is a name the server never
+   * answered at all, which the gate treats the same way (several matches).
    */
   const askNamesForReview = async (
     slice: typeof playerAsks,
   ): Promise<Array<NameReviewAnswer | undefined>> => {
     const answers: Array<NameReviewAnswer | undefined> = slice.map(() => undefined);
+    const lastDeferred: Array<NameReviewAnswer | undefined> = slice.map(() => undefined);
     let waiting = slice.map((_, i) => i);
     while (waiting.length > 0) {
       const asked = waiting;
@@ -2486,13 +2491,23 @@ export async function computeGateFacts(
       asked.forEach((at, k) => {
         const answer = out[k];
         if (!answer) return;
-        if (answer.deferred) deferredAgain.push(at);
-        else answers[at] = answer;
+        if (answer.deferred) {
+          deferredAgain.push(at);
+          lastDeferred[at] = answer;
+        } else answers[at] = answer;
       });
       if (deferredAgain.length === asked.length) break;
       waiting = deferredAgain;
     }
-    return answers;
+    // A name the loop left unanswered keeps what the server did say about it:
+    // the namesakes it read (several), never a playerId.
+    return answers.map((answer, at) => {
+      if (answer) return answer;
+      const held = lastDeferred[at];
+      if (!held) return undefined;
+      const { deferred: _deferred, playerId: _playerId, ...rest } = held;
+      return rest;
+    });
   };
   const [history, playerAnswers, teamAnswers] = await timedPhase(args.timing, "resolve", () =>
     settleAll<
@@ -2569,7 +2584,10 @@ export async function computeGateFacts(
     //
     // PR 451 — answered by the batched lookup above, with the card's OWN year
     // and team (NEO-254: see `players.narrowSameNamePlayersByCardYear`).
-    const resolved: NameReviewAnswer = resolvedByNorm.get(normalized) ?? { matchCount: 0 };
+    // An unanswered name (the server never answered it, not even deferred) is
+    // never "no existing match": two or more namesakes with no candidates, so
+    // it goes to review and `startBatch` makes its own lookup.
+    const resolved: NameReviewAnswer = resolvedByNorm.get(normalized) ?? { matchCount: 2 };
     const verdict = setHistoryVerdict(resolved, historyPlayers.get(normalized));
     if (verdict.kind === "autoLink" || verdict.kind === "agrees") setPickNames.push(name);
     if (verdict.kind === "autoLink") {
@@ -21622,12 +21640,15 @@ function boundedAliasInput(raw: ReadonlyArray<string>): string[] {
  *
  *   players — 1 `namesakesForAutoLink` (the `players` name index, the
  *             `playerSports` one and the `playerAliases` one: up to 3 index
- *             reads, plus one `db.get` per membership or alias holder, up to
- *             `PLAYER_AUTO_LINK_SCAN_LIMIT` + 1 (33) gets), so **2-3 on the
- *             ordinary path**; an ambiguous name adds the card-year tie-break,
- *             which reads one team document per DISTINCT team across its
- *             namesakes' stints (NEO-873: at most `NAMESAKE_TEAM_READS_PER_NAME`,
- *             768, and 35 for the most-shared name in production's data)
+ *             reads, plus one `db.get` per membership or alias holder: up to
+ *             `PLAYER_AUTO_LINK_SCAN_LIMIT` + 1 (33) of each, since a stale
+ *             membership row adds a get and no namesake, so 3 + 33 + 33 = 69
+ *             at the very worst), so **2-3 on the ordinary path**; an
+ *             ambiguous name adds the card-year tie-break, which reads one
+ *             team document per DISTINCT team across its namesakes' stints
+ *             (NEO-873: at most `NAMESAKE_TEAM_READS_PER_NAME`, 768, across
+ *             ALL of the name's rules, and 35 for the most-shared name in
+ *             production's data)
  *   teams   — 1 `resolveCardTeamName` → `findTeamsByFullName`, **1–2 on the
  *             ordinary path**, up to 18 when one alias key is held by many
  *             rows (the preloaded college programs: "Miami", "Wisconsin")
@@ -21636,7 +21657,11 @@ function boundedAliasInput(raw: ReadonlyArray<string>): string[] {
  * So ~2 per name typical, and the tail is bounded rather than open. 300 names
  * is ~600 operations, inside the ~900 this codebase treats as comfortable
  * (~1,800 strains, ~4,000 fails — `CARDS_PER_COMMIT_CHUNK`), leaving room for
- * the prelude's fixed preamble and ancestry tail on every page.
+ * the prelude's fixed preamble and ancestry tail on every page. (NEO-873: with
+ * the 32-namesake window the whole-page figure on ordinary data is 300 x 3 =
+ * 900 namesake reads + up to 768 team reads + the preamble, about 2,100. No
+ * meter bounds a page whose names ALL sit at the 69-call worst above; the old
+ * 8-window had the same open end, 300 x 19, and real data does not reach it.)
  *
  * The tie-break's allowance is PER NAME, so on its own it would put the worst
  * case far past the straining line. It is joined by a transaction total,

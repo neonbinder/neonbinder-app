@@ -366,28 +366,47 @@ async function roomToRead(ctx: { meta: QueryCtx["meta"] }): Promise<boolean> {
  * career's own read cap (a 24-team career per player, the answers written). The
  * rest of the shapes tried (eight printed teams over 20 ambiguous names) stay
  * under 140, and the tier nodes' set scan adds at most 2 x 64 more; a typical
- * card is ~35. The reserve is 886 above that worst card, and a card is only
- * started with the reserve left, so a page has used at most 4,096 - 2,000 =
- * 2,096 before it. A page that finds less than this left
+ * card is ~35. With the 8-namesake window the reserve was 2,000, 886 above that
+ * worst card, so a page had used at most 4,096 - 2,000 = 2,096 before a card
+ * (NEO-873 raises it, below). A page that finds less than the reserve left
  * ends before the card (`processed` points at it, as for the card-year cache)
  * and the next page starts from a fresh transaction. The page's first card
  * never defers, so every page advances, and that card alone costs a fraction of
  * the limit (`parallelChecklistBuild.addNew.test.ts` pins all three).
  *
- * NEO-873 — the card-year narrowing now reads every namesake's whole career,
- * up to `CARD_YEAR_TEAM_READS_PER_TRANSACTION` (768) team documents a page, which
- * is inside the 2,000 this reserve leaves, not beside it: a later card starts
- * with at most 4,096 - 2,000 = 2,096 used (the page's narrowing reads already
- * among them), costs at most the ~1,114 measured above for its other reads, and
- * its own narrowing is admitted only when it fits what the page's 768 has left
- * (`admitTeamRule`, players.ts), so at most 2,096 + 1,114 + 768 = 3,978 calls,
- * under the limit. The first card, which is never deferred, adds its
- * narrowing (a name starting on the fresh cache may use its whole 768-team
- * allowance in each rule it reaches) to the same ~1,114: about 3,800 at the
- * very worst, and nothing like it on real data (the most-shared name in
- * production's reference data needs 35 team reads).
+ * NEO-873 — two things in a card's cost grew, and the reserve with them. The
+ * 1,114 above was measured with the old 8-namesake window; it is kept as the
+ * "other reads" figure (it still contains that window's own ~3 index reads per
+ * name, so the sum below is slightly high, never low).
+ *
+ *  - The namesake window is 32 (`namesakesForAutoLink`). A printed name reads
+ *    up to 3 index ranges (the name, `playerSports`, `playerAliases`, each
+ *    33 rows) plus one `db.get` per membership row (33) and per alias row (33):
+ *    stale rows add a get and no namesake, so both lists can be read in full.
+ *    3 + 33 + 33 = 69 calls a name, `MAX_CARD_PLAYERS` (20) names a card:
+ *    20 x 69 = 1,380.
+ *  - The card-year narrowing reads every namesake's whole career: up to
+ *    `CARD_YEAR_TEAM_READS_PER_TRANSACTION` (768) team documents for the WHOLE
+ *    page, however many cards and names, because one name's rules share one
+ *    allowance (`NameTeamAllowance`) and a name that does not fit what the
+ *    page's 768 has left is deferred (`admitTeamRule`, players.ts). Plus at most
+ *    16 more calls for a card's franchise lookups (a lookup is counted as its
+ *    rows, at least 1, and costs 2 index reads on top; at most 8 a card):
+ *    784.
+ *
+ * So a card costs at most 1,380 + 784 + 1,114 = 3,278 calls. A card starts only
+ * with the reserve left, so a later card begins with at most 4,096 - R used and
+ * must still fit its worst case: R >= 3,278, and the reserve is 3,300 (a later
+ * card begins with at most 796 used: 796 + 3,278 = 4,074 <= 4,096). With the
+ * old 2,000 a page could have reached 2,096 + 3,278 = 5,374. The first card,
+ * which is never deferred, is under the limit on its own (3,278, setup and
+ * closing writes included in the measured part), so every page advances. On
+ * real data a card is ~35 calls and the most-shared name in production's
+ * reference data needs 35 team reads, so a page still carries tens of cards;
+ * `parallelChecklistBuild.addNew.test.ts` pins the worst card against an
+ * enforced 4,096.
  */
-export const BORN_CARD_QUERY_RESERVE = 2000;
+export const BORN_CARD_QUERY_RESERVE = 3300;
 /** Room left in this transaction's index-range budget for one more born card? */
 async function roomToReadBornCard(ctx: { meta: QueryCtx["meta"] }): Promise<boolean> {
   return (
