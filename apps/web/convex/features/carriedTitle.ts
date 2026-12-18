@@ -47,6 +47,11 @@ import {
   earlierBuildInputs,
   titleDescription,
   titleDescriptionForms,
+  preNeo864Inputs,
+  titleBoxText,
+  leavesDroppedAutographWord,
+  autographWordCount,
+  withOneAutographWord,
   type ListingCardInputs,
   type ListingTitleAssessment,
 } from "./generateListing";
@@ -134,16 +139,32 @@ export function carriedTitleRest({
 
   const words = tokensOf(title);
   const box = sourceInputs.setShortName?.trim();
-  const candidates = [...new Set([...(box ? [box] : []), ...titleDescriptionForms(sourceInputs)])]
-    .map(tokensOf)
-    .filter((c) => c.length > 0)
-    .sort((a, b) => b.length - a.length || b.join(" ").length - a.join(" ").length);
+  // NEO-864: a hand edit written around the description as it read before the
+  // set's last words were said once still holds the old wording.
+  // NEO-904: and the text as an earlier build said it (the whole box, the longer
+  // descriptions); today's shorter form of it is no match when the hand edit
+  // goes on with an autograph word the shorter one dropped.
+  const wholes = [...(box ? [box] : []), ...titleDescriptionForms(preNeo864Inputs(sourceInputs))];
+  const candidates = [
+    ...new Set([
+      // NEO-904: the box text as a title says it (its first autograph word only),
+      // and whole as an earlier build wrote it.
+      ...(box ? [box, titleBoxText(box, sourceInputs)] : []),
+      ...titleDescriptionForms(sourceInputs),
+      ...wholes,
+    ]),
+  ]
+    .map((text) => ({ text, words: tokensOf(text) }))
+    .filter((c) => c.words.length > 0)
+    .sort((a, b) => b.words.length - a.words.length || b.text.length - a.text.length);
   let rest: string[] | undefined;
-  for (const candidate of candidates) {
+  for (const { text, words: candidate } of candidates) {
     const at = occurrences(words, candidate);
     if (at.length === 0) continue;
     // Twice is ambiguous: which copy is the description, which the operator's?
     if (at.length > 1) return undefined;
+    const following = words.slice(at[0] + candidate.length).join(" ");
+    if (leavesDroppedAutographWord(sourceInputs, text, wholes, following)) continue;
     rest = [...words.slice(0, at[0]), ...words.slice(at[0] + candidate.length)];
     break;
   }
@@ -241,11 +262,19 @@ export function assessParallelCopyTitle(
       sourceUnnumberedPrintRun !== undefined || inputs.unnumberedPrintRun !== undefined
         ? withUnnumberedPrintRun(withRun, inputs.unnumberedPrintRun)
         : withRun;
-    const headed = (description: string) => [description, rest].filter(Boolean).join(" ");
+    // NEO-904: the heading says its autograph word once, and the words carried
+    // behind it add no second one (the first in reading order stays).
+    const headed = (description: string) =>
+      [
+        description,
+        withOneAutographWord(inputs, rest, autographWordCount(inputs, description) > 0),
+      ]
+        .filter(Boolean)
+        .join(" ");
     let title = headed(titleDescription(inputs));
     const box = inputs.setShortName?.trim();
     if (box && (title.length > LISTING_TITLE_MAX || leftOutOfTitle(inputs, title, { codes: false }).length > 0)) {
-      title = headed(box);
+      title = headed(titleBoxText(box, inputs));
     }
     if (title && title.length <= LISTING_TITLE_MAX) {
       return {
