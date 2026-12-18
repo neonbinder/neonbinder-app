@@ -14,7 +14,7 @@
 //   5. Clearing every value on the player saves, survives a reload, and the card follows: no
 //      league, and (the sport is teamless) no "can't list" line under the field.
 // Desktop and mobile: the same controls on both; the one branch is the layout check (Country
-// beside League on desktop, stacked in a single column on the phone). axe (light, then dark) on
+// beside Short caption name on desktop, stacked in a single column on the phone). axe (light, then dark) on
 // the panel with the fields open, with the invalid message showing, and on the drawer's league.
 //
 // FIXTURE (SET-REGISTRY.md, the `plt` custom-set prefix): a per-attempt hand-made set `plt<token>`
@@ -203,16 +203,20 @@ test(
     await expect(league.getByRole("option", { name: LEAGUE_LABEL, exact: true })).toBeAttached();
     await expect(career.getByPlaceholder("present")).toBeVisible();
 
-    // The layout: one column on the phone, Country beside League from the small breakpoint up.
-    const [countryBox, leagueBox, fromBox, toBox] = await Promise.all(
-      [country, league, from, to].map((l) => l.boundingBox()),
+    // The layout: one column on the phone; from the small breakpoint up Country sits beside Short
+    // caption name (NEO-856), with League on the row below.
+    const shortCaption = page.getByRole("textbox", { name: "Short caption name", exact: true });
+    const [countryBox, shortBox, leagueBox, fromBox, toBox] = await Promise.all(
+      [country, shortCaption, league, from, to].map((l) => l.boundingBox()),
     );
-    expect(countryBox && leagueBox && fromBox && toBox, "the four fields have boxes").toBeTruthy();
+    expect(countryBox && shortBox && leagueBox && fromBox && toBox, "the five fields have boxes").toBeTruthy();
+    expect(leagueBox!.y, "League sits below Country").toBeGreaterThanOrEqual(countryBox!.y + countryBox!.height);
     if (isMobile) {
-      expect(leagueBox!.y, "League sits below Country on the phone").toBeGreaterThanOrEqual(countryBox!.y + countryBox!.height);
+      expect(shortBox!.y, "Short caption name sits below Country on the phone").toBeGreaterThanOrEqual(countryBox!.y + countryBox!.height);
+      expect(leagueBox!.y, "League sits below Short caption name on the phone").toBeGreaterThanOrEqual(shortBox!.y + shortBox!.height);
       expect(toBox!.y, "Career to sits below Career from on the phone").toBeGreaterThanOrEqual(fromBox!.y + fromBox!.height);
     } else {
-      expect(leagueBox!.x, "League sits beside Country on desktop").toBeGreaterThanOrEqual(countryBox!.x + countryBox!.width);
+      expect(shortBox!.x, "Short caption name sits beside Country on desktop").toBeGreaterThanOrEqual(countryBox!.x + countryBox!.width);
       expect(toBox!.x, "Career to sits beside Career from on desktop").toBeGreaterThanOrEqual(fromBox!.x + fromBox!.width);
     }
 

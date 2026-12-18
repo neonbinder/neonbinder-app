@@ -400,10 +400,12 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   been stamped. `holdOneOffReads(page)` holds the page's one-off reads
   (`POST /api/query`) until `release()`, to stand in the loading state on cue.
 - `support/caption-words.ts` (NEO-856): Admin -> Caption Words (`openCaptionWordsTab`,
-  `addAbbreviation`, `addPlayerShortName`, `addDroppableWord`, the section, row and
-  refusal locators). The table is global: name only your own rows, and wrap the body
-  in `withCaptionWordCleanup(page, env.ATTEMPT_TOKEN, body)` (SET-REGISTRY.md,
-  "Caption words").
+  `addAbbreviation`, `addDroppableWord`, the section, row and refusal locators), and
+  a player's "Short caption name" on his own record (`openPlayerRecord`,
+  `shortCaptionNameField`, `saveShortCaptionName`). The table is global: name only your
+  own rows, and wrap the body in
+  `withCaptionWordCleanup(page, env.ATTEMPT_TOKEN, body, { player? })`, `player` being
+  one your spec made and gave a short name (SET-REGISTRY.md, "Caption words").
 - `support/cards.ts`: hand-made card helpers for a worker's own subtree
   (`addCustomCard`, `addCardViaForm`, `openVariant`, `ensureAndSelect`,
   edit/delete button locators).
