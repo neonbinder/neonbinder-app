@@ -43,6 +43,7 @@ import { ensureBscSellerIdFetch } from "./bscSellerId";
 // A cycle (listingSales imports this module too), read only inside function
 // bodies, so it is safe at module load.
 import { ORDER_READ_VERSION } from "./listingSales";
+import { combinedAmount, shipGroupOf, singleAmount } from "./lib/saleGroups";
 import {
   clearListingOutbox,
   enqueueListingCards,
@@ -1552,7 +1553,13 @@ export const adminSyncSetProblems = query({
 // Sales
 // ───────────────────────────────────────────────────────────────────────────
 
-export const saleValidator = v.object({
+/** NEO-903 — what was paid for an order or a combined group, in cents (see `lib/saleGroups`). */
+const saleAmountValidator = v.object({
+  totalCents: v.optional(v.number()),
+  refundedCents: v.optional(v.number()),
+});
+
+const singleSaleValidator = v.object({
   _id: v.id("marketplaceSales"),
   platform: salePlatformValidator,
   orderNo: v.string(),
@@ -1564,7 +1571,14 @@ export const saleValidator = v.object({
     feesCents: v.optional(v.number()),
     netCents: v.optional(v.number()),
     totalCents: v.optional(v.number()),
+    refundedCents: v.optional(v.number()),
   }),
+  /**
+   * NEO-903 — the order's own amount: its total and what eBay reports refunded
+   * on it. On a group's head: the whole group's (Σ totals less Σ refunds,
+   * no total when any member lacks one).
+   */
+  amount: v.optional(saleAmountValidator),
   /** No marketplace card id and no SKU: a line with no `cardId` is one NB couldn't tie to a card. */
   items: v.array(
     v.object({
@@ -1603,6 +1617,15 @@ export const saleValidator = v.object({
   ),
 });
 
+export const saleValidator = singleSaleValidator.extend({
+  /**
+   * NEO-903 — only on the head of eBay orders that share a tracking number:
+   * every member (the head included), newest first, each in the sale shape.
+   * The other members are not listed on their own.
+   */
+  combined: v.optional(v.object({ orders: v.array(singleSaleValidator) })),
+});
+
 /**
  * NEO-831 — an in-person sale still waiting for the seller whose time is up.
  * The scheduled `expire` deletes it; until that runs (a late job) every reader
@@ -1620,7 +1643,8 @@ export function isLapsedPendingSale(
   );
 }
 
-function publicSale(row: Doc<"marketplaceSales">): typeof saleValidator.type {
+function publicSale(row: Doc<"marketplaceSales">): typeof singleSaleValidator.type {
+  const amount = singleAmount(row);
   return {
     _id: row._id,
     platform: row.platform,
@@ -1628,6 +1652,7 @@ function publicSale(row: Doc<"marketplaceSales">): typeof saleValidator.type {
     orderDate: row.orderDate,
     status: row.status,
     totals: row.totals,
+    ...(amount.totalCents !== undefined || amount.refundedCents !== undefined ? { amount } : {}),
     items: row.items.map((item) => ({
       ...(item.cardId !== undefined ? { cardId: item.cardId } : {}),
       condition: item.condition,
@@ -1667,6 +1692,29 @@ export const listSales = query({
         numItems: Math.max(1, Math.min(args.paginationOpts.numItems, MAX_SALES_PAGE)),
       });
     const now = Date.now();
-    return { ...result, page: result.page.filter((row) => !isLapsedPendingSale(row, now)).map(publicSale) };
+    // NEO-903 — an eBay order is decided from its whole group, not the page:
+    // the head lists once with every member, the others are dropped. A group
+    // read once per key per call.
+    const groups = new Map<string, Doc<"marketplaceSales">[] | null>();
+    const page: (typeof saleValidator.type)[] = [];
+    for (const row of result.page) {
+      if (isLapsedPendingSale(row, now)) continue;
+      let members: Doc<"marketplaceSales">[] | null = null;
+      if (row.platform === "ebay" && row.shipGroupKey !== undefined && row.shipGroupKey !== "") {
+        if (!groups.has(row.shipGroupKey)) groups.set(row.shipGroupKey, await shipGroupOf(ctx, row));
+        members = groups.get(row.shipGroupKey) ?? null;
+      }
+      if (members === null) {
+        page.push(publicSale(row));
+        continue;
+      }
+      if (members[0]._id !== row._id) continue;
+      page.push({
+        ...publicSale(row),
+        amount: combinedAmount(members),
+        combined: { orders: members.map(publicSale) },
+      });
+    }
+    return { ...result, page };
   },
 });

@@ -1795,6 +1795,29 @@ describe("listSales", () => {
     expect(second.isDone).toBe(true);
     expect(JSON.stringify([first, second])).not.toContain("bsc-secret-1");
   });
+
+  test("NEO-903: an eBay order with refundedCents lists with its own amount and no combined key", async () => {
+    const s = await fresh();
+    await s.t.run((ctx) =>
+      ctx.db.insert("marketplaceSales", {
+        ownerId: ME.subject,
+        platform: "ebay",
+        orderId: "id-E-1",
+        orderNo: "E-1",
+        orderDate: 1000,
+        status: "PARTIALLY_REFUNDED_FULFILLED",
+        totals: { totalCents: 424, refundedCents: 98 },
+        items: [],
+        firstSeenAt: 1000,
+        lastUpdated: 1000,
+      }),
+    );
+    const out = await s.me.query(api.listingSync.listSales, { paginationOpts: { numItems: 5, cursor: null } });
+    expect(out.page).toHaveLength(1);
+    expect(out.page[0].totals.refundedCents).toBe(98);
+    expect(out.page[0].amount).toEqual({ totalCents: 424, refundedCents: 98 });
+    expect(out.page[0].combined).toBeUndefined();
+  });
 });
 
 // NEO-483 — listing set-up arms the background read of the BuySportsCards

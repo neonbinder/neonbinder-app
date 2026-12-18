@@ -330,6 +330,77 @@ describe("publicTracking.scanPage, an order's token", () => {
     });
   });
 
+  describe("eBay orders on one tracking number (NEO-903)", () => {
+    const TRACK = "9400111899223197428490";
+    const KEY = TRACK;
+    const ebay = (extra: Partial<Doc<"marketplaceSales">>): Partial<Doc<"marketplaceSales">> => ({
+      platform: "ebay",
+      shipments: [{ trackingNumber: TRACK }],
+      shipGroupKey: KEY,
+      ...extra,
+    });
+
+    test("the page carries every member's lines and the other order numbers, never the key", async () => {
+      const { sale, read } = setup();
+      await sale(ebay({}));
+      await sale(
+        ebay({
+          trackPageToken: "Ot3_-Lm5Nq7Rs9Tu1Vw2Xy",
+          orderNo: "ORD-TWIN",
+          orderId: "order-id-twin",
+          orderDate: NOW - 4 * HOUR,
+          items: [item({ listed: { title: "Twin order card" } })],
+        }),
+      );
+
+      const result = await read(ORDER_TOKEN);
+
+      expect(result!.order!.orderNo).toBe("ORD-77");
+      expect(result!.order!.otherOrderNos).toEqual(["ORD-TWIN"]);
+      expect(result!.order!.lines).toHaveLength(2);
+      expect(JSON.stringify(result!.order!.lines)).toContain("Twin order card");
+      expect(JSON.stringify(result)).not.toContain("shipGroupKey");
+      // The twin's own page shows the same lines and names this order.
+      const twin = await read("Ot3_-Lm5Nq7Rs9Tu1Vw2Xy");
+      expect(twin!.order!.orderNo).toBe("ORD-TWIN");
+      expect(twin!.order!.otherOrderNos).toEqual(["ORD-77"]);
+      expect(twin!.order!.lines).toHaveLength(2);
+    });
+
+    test("an order alone on its number has no otherOrderNos key", async () => {
+      const { sale, read } = setup();
+      await sale(ebay({}));
+      expect(Object.keys((await read(ORDER_TOKEN))!.order!)).not.toContain("otherOrderNos");
+    });
+
+    test("another owner's order on the same number is never read in", async () => {
+      const { sale, read } = setup();
+      await sale(ebay({}));
+      await sale(
+        ebay({
+          ownerId: OTHER,
+          trackPageToken: "Ot4_-Lm5Nq7Rs9Tu1Vw2Xy",
+          orderNo: "ORD-STRANGER",
+          orderId: "order-id-stranger",
+          items: [item({ listed: { title: "Stranger's card" } })],
+        }),
+      );
+
+      const result = await read(ORDER_TOKEN);
+
+      expect(result!.order!.otherOrderNos).toBeUndefined();
+      expect(result!.order!.lines).toHaveLength(1);
+      expect(JSON.stringify(result)).not.toContain("Stranger");
+    });
+
+    test("another marketplace's order on the same number is never folded in", async () => {
+      const { sale, read } = setup();
+      await sale(ebay({}));
+      await sale({ platform: "bsc", shipGroupKey: KEY, orderNo: "ORD-BSC", orderId: "bsc-id", trackPageToken: "Ot5_-Lm5Nq7Rs9Tu1Vw2Xy" });
+      expect((await read(ORDER_TOKEN))!.order!.otherOrderNos).toBeUndefined();
+    });
+  });
+
   test("the label's own token still answers the label shape, with no order key", async () => {
     const { sale, label, read } = setup();
     const labelId = await label(SELLER);

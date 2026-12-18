@@ -6508,6 +6508,12 @@ export default defineSchema({
       feesCents: v.optional(v.number()),
       netCents: v.optional(v.number()),
       totalCents: v.optional(v.number()),
+      /**
+       * NEO-903 — what eBay reports refunded on the order (done refunds only).
+       * eBay's total is never lowered by it. Written only when above zero;
+       * readers treat absent as 0.
+       */
+      refundedCents: v.optional(v.number()),
     }),
     items: v.array(
       v.object({
@@ -6585,6 +6591,17 @@ export default defineSchema({
      */
     shipments: v.optional(v.array(saleShipmentValidator)),
     /**
+     * NEO-903 — eBay rows only: the upper-cased tracking number of the first
+     * shipment, so orders of one owner that ship on the same label are read as
+     * one order (`lib/saleGroups`). Recomputed by every eBay write in
+     * `recordOrderCore` from the merged shipments (the fresh read's when it
+     * has any, else the stored ones). Never set for bsc, myslabs or inPerson,
+     * never returned to a client (it is a tracking number), never queried
+     * with an absent value. Optional for good: no backfill (the eBay order
+     * read version re-reads stored rows).
+     */
+    shipGroupKey: v.optional(v.string()),
+    /**
      * NEO-810 — the buyer's order page, `/track/<token>`, printed as a QR
      * sticker INSIDE the envelope. A BEARER CREDENTIAL with the same shape and
      * rules as `labelPurchases.scanPageToken` (16 random bytes, 22 base64url
@@ -6592,7 +6609,8 @@ export default defineSchema({
      * order number, never logged, never returned to a client except to the
      * owner who prints it (`publicTracking.scanPage` reads it only as the
      * index key). A separate credential from the label's token: it opens this
-     * one order and never the label's other orders. Minted at insert
+     * one order and, for an eBay order, the eBay orders of the same owner that
+     * share its `shipGroupKey` (NEO-903); never the label's other orders. Minted at insert
      * (`recordOrderCore`) and lazily on the first Print QR press for a row
      * that has none; never rewritten once set. Optional for good: no backfill.
      */
@@ -6630,6 +6648,9 @@ export default defineSchema({
     // `labelPurchases.by_scan_page_token`; `orderSticker.forSale` never needs
     // it (it reads the row by id). Never queried with an absent value.
     .index("by_track_page_token", ["trackPageToken"])
+    // NEO-903 — the eBay orders of one owner on one tracking number (eq all
+    // three; take MAX_SHIP_GROUP + 1). Never queried with an absent key.
+    .index("by_owner_platform_ship_group", ["ownerId", "platform", "shipGroupKey"])
     // NEO-831 — an owner's in-person sales waiting for confirmation: the
     // pending cap (eq owner, "inPerson", "PENDING"; take cap+1), the Sales
     // screen's Waiting section and the dashboard's confirm action (same eq,
