@@ -35,8 +35,8 @@ export interface OrderShipmentProps {
   shipState: OrderShipState;
   shippedAt?: number;
   tracking?: { number: string; carrier?: TrackingCarrier };
-  /** NEO-903: the other orders that ship in the same parcel; absent when it ships alone. */
-  otherOrderNos?: string[];
+  /** NEO-903: every order that ships in the same parcel (this one too), in the order Sales names them; absent when it ships alone. */
+  groupOrderNos?: string[];
 }
 
 /** The pill's words and tone, one place so the page's announcer says the same thing. */
@@ -62,7 +62,7 @@ export default function OrderShipment({
   shipState,
   shippedAt,
   tracking,
-  otherOrderNos,
+  groupOrderNos,
 }: OrderShipmentProps) {
   const titleId = useId();
   const described = describeShipState(shipState);
@@ -74,8 +74,8 @@ export default function OrderShipment({
     >
       <div className="flex flex-col gap-0.5">
         <h2 id={titleId} className="wrap-anywhere text-lg font-semibold">
-          {otherOrderNos && otherOrderNos.length > 0
-            ? `Orders ${orderNumbersPhrase([orderNo, ...otherOrderNos])}`
+          {groupOrderNos && groupOrderNos.length > 1
+            ? `Orders ${orderNumbersPhrase(groupOrderNos)}`
             : `Order ${orderNo}`}
         </h2>
         <p className="text-sm text-ink-3">Ordered {day(orderDate)}</p>

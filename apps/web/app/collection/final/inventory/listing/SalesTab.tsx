@@ -492,10 +492,12 @@ function Order({
     : `${name} order ${sale.orderNo}`;
   // The server's total is after refunds, for one order or the whole parcel. A parcel with an order that
   // has no total states none (never an amount NB can't back).
-  const total = combined
-    ? sale.amount?.totalCents
-    : (sale.amount?.totalCents ?? sale.totals.totalCents ?? sale.totals.subtotalCents);
   const refunded = sale.amount?.refundedCents;
+  // A refunded order with no total states none: the card subtotal is before the refund, so it is no fallback.
+  const total =
+    combined || refunded !== undefined
+      ? sale.amount?.totalCents
+      : (sale.amount?.totalCents ?? sale.totals.totalCents ?? sale.totals.subtotalCents);
   const copies = orders.reduce((n, order) => n + order.items.reduce((m, item) => m + item.quantity, 0), 0);
   const unit = unitOf(sale.platform, orders.flatMap((order) => order.items));
   const inPerson = sale.platform === "inPerson" ? sale.inPerson : undefined;
@@ -608,8 +610,9 @@ function Order({
         {combined ? (
           // NEO-903: each order of the parcel under its own number and status, its lines below it.
           orders.map((order) => (
-            <section
+            <div
               key={order.id}
+              role="group"
               aria-labelledby={`${titleId}-${order.id}`}
               className="space-y-2 border-t border-dashed border-rule-strong px-4 pt-2.5 pb-3"
             >
@@ -622,7 +625,7 @@ function Order({
                 <OrderLinks sale={order} name={name} sandbox={sandbox} />
               </div>
               <Lines sale={order} cards={cards} />
-            </section>
+            </div>
           ))
         ) : (
           <Lines sale={sale} cards={cards} className="border-t border-dashed border-rule-strong px-4 pt-2.5 pb-3" />

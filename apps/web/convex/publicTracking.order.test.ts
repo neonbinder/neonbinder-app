@@ -361,21 +361,56 @@ describe("publicTracking.scanPage, an order's token", () => {
       const result = await read(ORDER_TOKEN);
 
       expect(result!.order!.orderNo).toBe("ORD-77");
-      expect(result!.order!.otherOrderNos).toEqual(["ORD-TWIN"]);
+      expect(result!.order!.groupOrderNos).toEqual(["ORD-TWIN", "ORD-77"]);
       expect(result!.order!.lines).toHaveLength(2);
       expect(JSON.stringify(result!.order!.lines)).toContain("Twin order card");
       expect(JSON.stringify(result)).not.toContain("shipGroupKey");
       // The twin's own page shows the same lines and names this order.
       const twin = await read("Ot3_-Lm5Nq7Rs9Tu1Vw2Xy");
       expect(twin!.order!.orderNo).toBe("ORD-TWIN");
-      expect(twin!.order!.otherOrderNos).toEqual(["ORD-77"]);
+      // The same list, newest first, from either sticker (the heading reads like Sales).
+      expect(twin!.order!.groupOrderNos).toEqual(["ORD-TWIN", "ORD-77"]);
       expect(twin!.order!.lines).toHaveLength(2);
     });
 
-    test("an order alone on its number has no otherOrderNos key", async () => {
+    test("a chain of orders within 30 days names all of them in the same order from every sticker", async () => {
+      const { sale, read } = setup();
+      const DAY = 24 * HOUR;
+      await sale(ebay({ orderDate: NOW - 50 * DAY }));
+      await sale(
+        ebay({ trackPageToken: "Ot6_-Lm5Nq7Rs9Tu1Vw2Xy", orderNo: "ORD-MID", orderId: "order-id-mid", orderDate: NOW - 25 * DAY }),
+      );
+      await sale(
+        ebay({ trackPageToken: "Ot7_-Lm5Nq7Rs9Tu1Vw2Xy", orderNo: "ORD-NEW", orderId: "order-id-new", orderDate: NOW }),
+      );
+      for (const token of [ORDER_TOKEN, "Ot6_-Lm5Nq7Rs9Tu1Vw2Xy", "Ot7_-Lm5Nq7Rs9Tu1Vw2Xy"]) {
+        expect((await read(token))!.order!.groupOrderNos).toEqual(["ORD-NEW", "ORD-MID", "ORD-77"]);
+      }
+    });
+
+    test("orders more than 30 days apart on one number are not combined", async () => {
       const { sale, read } = setup();
       await sale(ebay({}));
-      expect(Object.keys((await read(ORDER_TOKEN))!.order!)).not.toContain("otherOrderNos");
+      await sale(
+        ebay({
+          trackPageToken: "Ot8_-Lm5Nq7Rs9Tu1Vw2Xy",
+          orderNo: "ORD-OLD",
+          orderId: "order-id-old",
+          orderDate: NOW - 5 * HOUR - 31 * 24 * HOUR,
+          items: [item({ listed: { title: "Last month's card" } })],
+        }),
+      );
+      const result = await read(ORDER_TOKEN);
+      expect(result!.order!.groupOrderNos).toBeUndefined();
+      expect(result!.order!.lines).toHaveLength(1);
+      expect(JSON.stringify(result)).not.toContain("Last month's card");
+      expect((await read("Ot8_-Lm5Nq7Rs9Tu1Vw2Xy"))!.order!.groupOrderNos).toBeUndefined();
+    });
+
+    test("an order alone on its number has no groupOrderNos key", async () => {
+      const { sale, read } = setup();
+      await sale(ebay({}));
+      expect(Object.keys((await read(ORDER_TOKEN))!.order!)).not.toContain("groupOrderNos");
     });
 
     test("another owner's order on the same number is never read in", async () => {
@@ -393,7 +428,7 @@ describe("publicTracking.scanPage, an order's token", () => {
 
       const result = await read(ORDER_TOKEN);
 
-      expect(result!.order!.otherOrderNos).toBeUndefined();
+      expect(result!.order!.groupOrderNos).toBeUndefined();
       expect(result!.order!.lines).toHaveLength(1);
       expect(JSON.stringify(result)).not.toContain("Stranger");
     });
@@ -402,7 +437,7 @@ describe("publicTracking.scanPage, an order's token", () => {
       const { sale, read } = setup();
       await sale(ebay({}));
       await sale({ platform: "bsc", shipGroupKey: KEY, orderNo: "ORD-BSC", orderId: "bsc-id", trackPageToken: "Ot5_-Lm5Nq7Rs9Tu1Vw2Xy" });
-      expect((await read(ORDER_TOKEN))!.order!.otherOrderNos).toBeUndefined();
+      expect((await read(ORDER_TOKEN))!.order!.groupOrderNos).toBeUndefined();
     });
   });
 

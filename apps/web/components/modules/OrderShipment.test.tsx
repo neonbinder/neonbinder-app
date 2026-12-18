@@ -29,14 +29,18 @@ describe("OrderShipment", () => {
 
   it("NEO-903: orders shipped together are named in one heading; a lone order keeps its own", () => {
     const view = render(
-      <OrderShipment orderNo="27-1" orderDate={ORDERED} shipState="shipped" otherOrderNos={["11-2"]} />,
+      <OrderShipment orderNo="27-1" orderDate={ORDERED} shipState="shipped" groupOrderNos={["27-1", "11-2"]} />,
     );
     expect(screen.getByRole("heading", { level: 2, name: "Orders 27-1 and 11-2" })).toBeTruthy();
     view.unmount();
-    render(<OrderShipment orderNo="27-1" orderDate={ORDERED} shipState="shipped" otherOrderNos={["11-2", "33-3"]} />);
+    render(<OrderShipment orderNo="27-1" orderDate={ORDERED} shipState="shipped" groupOrderNos={["27-1", "11-2", "33-3"]} />);
     expect(screen.getByRole("heading", { level: 2, name: "Orders 27-1, 11-2 and 33-3" })).toBeTruthy();
     cleanup();
-    render(<OrderShipment orderNo="27-1" orderDate={ORDERED} shipState="shipped" otherOrderNos={[]} />);
+    // The scanned order is named where Sales puts it, not always first.
+    render(<OrderShipment orderNo="11-2" orderDate={ORDERED} shipState="shipped" groupOrderNos={["27-1", "11-2"]} />);
+    expect(screen.getByRole("heading", { level: 2, name: "Orders 27-1 and 11-2" })).toBeTruthy();
+    cleanup();
+    render(<OrderShipment orderNo="27-1" orderDate={ORDERED} shipState="shipped" groupOrderNos={[]} />);
     expect(screen.getByRole("heading", { level: 2, name: "Order 27-1" })).toBeTruthy();
   });
 

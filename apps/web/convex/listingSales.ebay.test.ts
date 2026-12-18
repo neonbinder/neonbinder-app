@@ -1657,6 +1657,47 @@ describe("eBay orders sharing a tracking number (NEO-903)", () => {
     expect([...first.page, ...second.page].map((o) => o.orderNo)).toEqual(["NEW", "MID"]);
   });
 
+  test("orders more than 30 days apart on one number list separately; a chain within 30-day gaps is one entry (any page size)", async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const apart = await ebaySetup();
+    await record(apart, order("OLD", F + 1000, { shipments: ship(TRACK) }));
+    await record(apart, order("NEW", F + 1000 + 31 * DAY, { shipments: ship(TRACK) }));
+    const out = await listSales(apart, 20);
+    expect(out.page.map((o) => o.orderNo)).toEqual(["NEW", "OLD"]);
+    expect(out.page.every((o) => o.combined === undefined)).toBe(true);
+
+    const chain = await ebaySetup();
+    await record(chain, order("C0", F + 1000, { shipments: ship(TRACK) }));
+    await record(chain, order("C1", F + 1000 + 25 * DAY, { shipments: ship(TRACK) }));
+    await record(chain, order("C2", F + 1000 + 50 * DAY, { shipments: ship(TRACK) }));
+    for (const numItems of [1, 2, 20]) {
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      for (let i = 0; i < 6; i++) {
+        const page = await listSales(chain, numItems, cursor);
+        for (const o of page.page) {
+          seen.push(o.orderNo);
+          expect(o.combined?.orders.map((m) => m.orderNo)).toEqual(["C2", "C1", "C0"]);
+        }
+        if (page.isDone) break;
+        cursor = page.continueCursor;
+      }
+      expect(seen).toEqual(["C2"]);
+    }
+  });
+
+  test("a gap splits one number into two groups, each listed once", async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const s = await ebaySetup();
+    await record(s, order("A", F + 1000, { shipments: ship(TRACK) }));
+    await record(s, order("B", F + 1000 + 5 * DAY, { shipments: ship(TRACK) }));
+    await record(s, order("C", F + 1000 + 100 * DAY, { shipments: ship(TRACK) }));
+    await record(s, order("D", F + 1000 + 105 * DAY, { shipments: ship(TRACK) }));
+    const out = await listSales(s, 20);
+    expect(out.page.map((o) => o.orderNo)).toEqual(["D", "B"]);
+    expect(out.page.map((o) => o.combined?.orders.map((m) => m.orderNo))).toEqual([["D", "C"], ["B", "A"]]);
+  });
+
   test("a group past the cap is shown as separate orders", async () => {
     const s = await ebaySetup();
     for (let i = 0; i < MAX_SHIP_GROUP + 1; i++) await record(s, order(`O${i}`, F + 1000 + i, { shipments: ship(TRACK) }));

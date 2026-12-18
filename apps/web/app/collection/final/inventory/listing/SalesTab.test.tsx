@@ -449,7 +449,7 @@ describe("eBay orders shipped together (NEO-903)", () => {
     });
   const newer = ebayOrder("e2", "11-15578-13314", {
     orderDate: new Date(2026, 11, 14).getTime(),
-    totals: { totalCents: 424, refundedCents: 98, netCents: 343 },
+    totals: { totalCents: 424, subtotalCents: 298, refundedCents: 98 },
     amount: { totalCents: 326, refundedCents: 98 },
     items: [{ cardId: "c1", condition: "NM", quantity: 1, priceCents: 298, applied: true }],
   });
@@ -472,8 +472,8 @@ describe("eBay orders shipped together (NEO-903)", () => {
     expect(screen.getAllByRole("article")).toHaveLength(1);
     const entry = screen.getByRole("article", { name: TITLE });
     expect(within(entry).getByRole("heading", { level: 3, name: TITLE })).toBeTruthy();
-    const first = within(entry).getByRole("region", { name: "eBay order 11-15578-13314" });
-    const second = within(entry).getByRole("region", { name: "eBay order 27-15548-51600" });
+    const first = within(entry).getByRole("group", { name: "eBay order 11-15578-13314" });
+    const second = within(entry).getByRole("group", { name: "eBay order 27-15548-51600" });
     expect(within(first).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
       "1× 1985 Topps #620 Dwight Gooden (Near Mint or better)$2.98 each",
     ]);
@@ -491,7 +491,7 @@ describe("eBay orders shipped together (NEO-903)", () => {
   it("shows one total after refunds with the refund beside it, and no you-keep it cannot back", () => {
     setup({ sales: [parcel()] });
     const header = screen.getByRole("article", { name: TITLE }).querySelector("header")!;
-    expect(header.textContent).toContain("3 items, $5.79 (after $0.98 refunded)");
+    expect(header.querySelector("span.ml-auto")!.textContent).toBe("3 items, $5.79 (after $0.98 refunded)");
     expect(header.textContent).not.toContain("you keep");
     expect(screen.getByRole("article", { name: TITLE }).textContent).not.toContain("$3.26");
   });
@@ -499,7 +499,7 @@ describe("eBay orders shipped together (NEO-903)", () => {
   it("states no total when an order of the parcel has none, and still says the refund", () => {
     setup({ sales: [parcel({ amount: { refundedCents: 98 } })] });
     const header = screen.getByRole("article", { name: TITLE }).querySelector("header")!;
-    expect(header.textContent).toContain("3 items, $0.98 refunded");
+    expect(header.querySelector("span.ml-auto")!.textContent).toBe("3 items, $0.98 refunded");
     expect(header.textContent).not.toMatch(/\$5\.79/);
   });
 
@@ -533,8 +533,18 @@ describe("eBay orders shipped together (NEO-903)", () => {
   it("an order with a refund shows its total after the refund, and the refund", () => {
     setup({ sales: [newer] });
     const order = screen.getByRole("article", { name: "eBay order 11-15578-13314" });
-    expect(order.querySelector("header")!.textContent).toContain("1 card, $3.26 (after $0.98 refunded), you keep $3.43");
+    const header = order.querySelector("header")!;
+    expect(header.querySelector("span.ml-auto")!.textContent).toBe("1 card, $3.26 (after $0.98 refunded)");
+    // eBay never stores a net, so there is no you-keep to state.
+    expect(header.textContent).not.toContain("you keep");
     expect(order.textContent).toContain("Partly refunded, shipped");
+  });
+
+  it("a refunded order with no total reads as the refund alone, never the card subtotal", () => {
+    setup({ sales: [{ ...newer, amount: { refundedCents: 98 } }] });
+    const order = screen.getByRole("article", { name: "eBay order 11-15578-13314" });
+    expect(order.querySelector("header span.ml-auto")!.textContent).toBe("1 card, $0.98 refunded");
+    expect(order.querySelector("header")!.textContent).not.toMatch(/\$4\.24|\$2\.98/);
   });
 
   it("an order with no refund reads as it did", () => {

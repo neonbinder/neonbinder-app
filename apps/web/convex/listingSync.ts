@@ -1695,15 +1695,19 @@ export const listSales = query({
     const now = Date.now();
     // NEO-903 — an eBay order is decided from its whole group, not the page:
     // the head lists once with every member, the others are dropped. A group
-    // read once per key per call.
+    // read once per order per call (a key can hold more than one date cluster).
     const groups = new Map<string, Doc<"marketplaceSales">[] | null>();
     const page: (typeof saleValidator.type)[] = [];
     for (const row of result.page) {
       if (isLapsedPendingSale(row, now)) continue;
       let members: Doc<"marketplaceSales">[] | null = null;
       if (row.platform === "ebay" && row.shipGroupKey !== undefined && row.shipGroupKey !== "") {
-        if (!groups.has(row.shipGroupKey)) groups.set(row.shipGroupKey, await shipGroupOf(ctx, row));
-        members = groups.get(row.shipGroupKey) ?? null;
+        if (!groups.has(row._id)) {
+          const found = await shipGroupOf(ctx, row);
+          if (found === null) groups.set(row._id, null);
+          else for (const member of found) groups.set(member._id, found);
+        }
+        members = groups.get(row._id) ?? null;
       }
       if (members === null) {
         page.push(publicSale(row));

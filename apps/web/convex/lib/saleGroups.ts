@@ -21,6 +21,15 @@ import type { QueryCtx } from "../_generated/server";
 /** Most orders one group shows as one; a larger set is shown as separate orders. */
 export const MAX_SHIP_GROUP = 12;
 
+/**
+ * Orders on one tracking number combine only when each is placed within this
+ * long of the next one (Jason, 2026-12-18: "Within 30 days"), so a tracking
+ * number a seller typed twice, or a carrier recycled years later, never joins
+ * strangers' orders. A chain of orders each within the window of its neighbour
+ * is one group.
+ */
+export const SHIP_GROUP_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
 type SaleRow = Doc<"marketplaceSales">;
 
 /**
@@ -40,11 +49,14 @@ export function newestFirst<T extends { orderDate: number; _id: string }>(rows: 
 }
 
 /**
- * The orders that share `row`'s tracking number, newest first (the head is
- * first), or null when `row` is shown on its own: not eBay, no key, no other
- * member, or more than `MAX_SHIP_GROUP` of them. Read under the row's own
- * owner and platform through the index, so another seller's order with the
- * same number is never folded in.
+ * The orders that share `row`'s tracking number and sit in its date cluster,
+ * newest first (the head is first), or null when `row` is shown on its own:
+ * not eBay, no key, no other member, or more than `MAX_SHIP_GROUP` orders on
+ * the number. A cluster is a run of orders on the number whose consecutive
+ * `orderDate`s are at most `SHIP_GROUP_WINDOW_MS` apart; every member of a
+ * cluster reads the same cluster, so the head and the page agree from any
+ * member. Read under the row's own owner and platform through the index, so
+ * another seller's order with the same number is never folded in.
  */
 export async function shipGroupOf(ctx: QueryCtx, row: SaleRow): Promise<SaleRow[] | null> {
   if (row.platform !== "ebay" || row.shipGroupKey === undefined || row.shipGroupKey === "") return null;
@@ -57,7 +69,19 @@ export async function shipGroupOf(ctx: QueryCtx, row: SaleRow): Promise<SaleRow[
     .take(MAX_SHIP_GROUP + 1);
   if (found.length < 2 || found.length > MAX_SHIP_GROUP) return null;
   if (!found.some((member) => member._id === row._id)) return null;
-  return newestFirst(found);
+  const byDate = [...found].sort((a, b) => a.orderDate - b.orderDate || (a._id < b._id ? -1 : a._id > b._id ? 1 : 0));
+  const clusters: SaleRow[][] = [];
+  for (const member of byDate) {
+    const current = clusters[clusters.length - 1];
+    if (current !== undefined && member.orderDate - current[current.length - 1].orderDate <= SHIP_GROUP_WINDOW_MS) {
+      current.push(member);
+    } else {
+      clusters.push([member]);
+    }
+  }
+  const cluster = clusters.find((members) => members.some((member) => member._id === row._id));
+  if (cluster === undefined || cluster.length < 2) return null;
+  return newestFirst(cluster);
 }
 
 /**

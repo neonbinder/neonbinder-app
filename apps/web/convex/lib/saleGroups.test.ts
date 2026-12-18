@@ -3,7 +3,7 @@ import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import schema from "../schema";
 import type { Doc } from "../_generated/dataModel";
-import { MAX_SHIP_GROUP, combinedAmount, newestFirst, shipGroupKeyOf, shipGroupOf, singleAmount } from "./saleGroups";
+import { MAX_SHIP_GROUP, SHIP_GROUP_WINDOW_MS, combinedAmount, newestFirst, shipGroupKeyOf, shipGroupOf, singleAmount } from "./saleGroups";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -124,5 +124,47 @@ describe("shipGroupOf", () => {
       return shipGroupOf(ctx, row);
     });
     expect(group).toBeNull();
+  });
+  test("the window is 30 days", () => {
+    expect(SHIP_GROUP_WINDOW_MS).toBe(30 * 24 * 60 * 60 * 1000);
+  });
+  test("orders more than 30 days apart are not combined, from either member", async () => {
+    const t = convexTest(schema, modules);
+    const { first, second } = await t.run(async (ctx) => {
+      const a = await ctx.db.insert("marketplaceSales", make("A", { orderDate: 1_000 }));
+      const b = await ctx.db.insert("marketplaceSales", make("B", { orderDate: 1_000 + SHIP_GROUP_WINDOW_MS + 1 }));
+      return { first: await shipGroupOf(ctx, (await ctx.db.get(a))!), second: await shipGroupOf(ctx, (await ctx.db.get(b))!) };
+    });
+    expect(first).toBeNull();
+    expect(second).toBeNull();
+  });
+  test("exactly 30 days apart is still one group", async () => {
+    const { group } = await groupOf([make("A", { orderDate: 1_000 }), make("B", { orderDate: 1_000 + SHIP_GROUP_WINDOW_MS })]);
+    expect(group).toHaveLength(2);
+  });
+  test("a chain with every gap within 30 days is one group, the same from every member", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const t = convexTest(schema, modules);
+    const results = await t.run(async (ctx) => {
+      const ids = [];
+      for (const [i, days] of [0, 25, 50].entries()) ids.push(await ctx.db.insert("marketplaceSales", make(`C${i}`, { orderDate: 1_000 + days * day })));
+      const out = [];
+      for (const id of ids) out.push((await shipGroupOf(ctx, (await ctx.db.get(id))!))?.map((r) => r.orderNo));
+      return out;
+    });
+    for (const names of results) expect(names).toEqual(["C2", "C1", "C0"]);
+  });
+  test("a gap splits the number into clusters; each member reads its own, a lone cluster is null", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const t = convexTest(schema, modules);
+    const results = await t.run(async (ctx) => {
+      const days: Array<[string, number]> = [["A", 0], ["B", 10], ["C", 100], ["D", 110], ["E", 300]];
+      const ids = [];
+      for (const [name, d] of days) ids.push(await ctx.db.insert("marketplaceSales", make(name, { orderDate: 1_000 + d * day })));
+      const out = [];
+      for (const id of ids) out.push((await shipGroupOf(ctx, (await ctx.db.get(id))!))?.map((r) => r.orderNo) ?? null);
+      return out;
+    });
+    expect(results).toEqual([["B", "A"], ["B", "A"], ["D", "C"], ["D", "C"], null]);
   });
 });

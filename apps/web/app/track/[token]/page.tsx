@@ -43,8 +43,8 @@ import { describeTrackingStatus } from "@/lib/shipping/tracking-status";
  * label's token answers with no `order`, and the page is exactly what it was.
  *
  * NEO-903: eBay orders the seller shipped together (one tracking number) open
- * as one: the answer's `otherOrderNos` names the other orders, the heading
- * names all of them and the list holds every order's cards.
+ * as one: the answer's `groupOrderNos` names every order (newest
+ * first, as Sales does), the heading names all of them and the list holds every order's cards.
  */
 
 /** A small line icon in a quiet tile, beside a note. Decorative. */
@@ -205,7 +205,7 @@ export default function BuyerScanPage() {
               shipState={order.shipState}
               shippedAt={order.shippedAt}
               tracking={order.tracking}
-              otherOrderNos={order.otherOrderNos}
+              groupOrderNos={order.groupOrderNos}
             />
           )}
           <StatusAnnouncer text={[showLabel && described.label, shipping?.label].filter(Boolean).join(". ")} />

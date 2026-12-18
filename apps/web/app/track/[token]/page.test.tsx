@@ -812,7 +812,7 @@ describe("an order's own link", () => {
 
   it("NEO-903: eBay orders shipped together open as one: the heading names every order and every card is listed", () => {
     const other = { ...LINE, quantity: 1, card: { ...LINE.card, cardNumber: "77", players: [{ name: "Corbin Carroll" }] } };
-    queries.scanPage = orderPage({ shipState: "shipped", lines: [LINE, other], otherOrderNos: ["200301"] });
+    queries.scanPage = orderPage({ shipState: "shipped", lines: [LINE, other], groupOrderNos: ["100245", "200301"] });
     renderAt(`/track/${TOKEN}`);
     expect(screen.getByRole("heading", { level: 2, name: "Orders 100245 and 200301" })).toBeTruthy();
     expect(screen.queryByRole("heading", { level: 2, name: "Order 100245" })).toBeNull();

@@ -418,11 +418,12 @@ export const scanPageValidator = v.union(
         lines: v.array(packingLineValidator),
         more: v.number(),
         /**
-         * NEO-903 — the other eBay orders that ship on the same tracking
-         * number as this one, newest first; their lines are in `lines`.
+         * NEO-903 — every eBay order that ships on the same tracking number
+         * (this one included), newest first, the order the Sales tab names
+         * them in whichever sticker was scanned; their lines are in `lines`.
          * Absent when the order ships alone.
          */
-        otherOrderNos: v.optional(v.array(v.string())),
+        groupOrderNos: v.optional(v.array(v.string())),
       }),
     ),
   }),
@@ -475,14 +476,13 @@ function orderShipState(sale: Doc<"marketplaceSales">): OrderShipState {
 /**
  * The order half of the answer: ship state and the first reported shipment of
  * the scanned order, and the lines of that order plus (NEO-903) every eBay
- * order of the same owner on the same tracking number.
+ * order of the same owner on the same tracking number (within the date window).
  */
 async function orderAnswer(ctx: QueryCtx, sale: Doc<"marketplaceSales">) {
   const shipment = sale.shipments?.[0];
   const carrier = shipment ? resolveCarrier(shipment.carrier, shipment.trackingNumber) : undefined;
   const members = (await shipGroupOf(ctx, sale)) ?? [sale];
   const { lines, more } = await packingLines(ctx, sale.ownerId, members);
-  const others = members.filter((member) => member._id !== sale._id).map((member) => member.orderNo);
   return {
     orderNo: sale.orderNo,
     orderDate: sale.orderDate,
@@ -493,7 +493,7 @@ async function orderAnswer(ctx: QueryCtx, sale: Doc<"marketplaceSales">) {
       : {}),
     lines,
     more,
-    ...(others.length > 0 ? { otherOrderNos: others } : {}),
+    ...(members.length > 1 ? { groupOrderNos: members.map((member) => member.orderNo) } : {}),
   };
 }
 
