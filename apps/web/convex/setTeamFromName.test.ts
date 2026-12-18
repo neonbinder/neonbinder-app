@@ -14,16 +14,23 @@ import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import { insertSetWithBaseFromSl } from "./setFromMarketplace";
 import {
+  SET_NAME_FILL_MAX_OPS,
+  SET_NAME_MAX_TOKENS,
   bornSetTeamAndLeague,
   brandPrefixOf,
+  leadingBrandRange,
   leaguesAreDefault,
-  teamTextOfSetName,
+  scopeOfBrand,
+  setNameSpans,
+  teamFillForSetName,
 } from "./lib/setTeamFromName";
-import { fillSetTeamFromNameOnce } from "./setUpTeamFill";
+import { fillSetTeamFromNameOnce, scheduleSetNameFill, SET_NAME_FILL_JOB_BUDGET } from "./setUpTeamFill";
 import { RECONCILE_STORE_WRITE_BUDGET } from "./setReconciliation";
-import { SELECTOR_STORE_MAX_PAGES } from "./selectorOptions";
+import { SELECTOR_STORE_WRITE_BUDGET } from "./selectorOptions";
+import { TEAM_ERA_SCAN_LIMIT } from "./lib/teamRow";
 import { teamRowFields } from "./lib/teamRow";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
+import { insertTestCard } from "../lib/testing/card-row";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -42,57 +49,68 @@ afterEach(() => {
 });
 
 // ───────────────────────────────────────────────────────────────────────────
-// The name, with its year and brand taken off
+// The name's runs of words, and where the brand's own words are
 // ───────────────────────────────────────────────────────────────────────────
 
-describe("teamTextOfSetName", () => {
-  test("drops the leading year and the brand", () => {
-    expect(teamTextOfSetName("2026 Choice Stockton Ports", ["2026"], "Choice")).toBe("Stockton Ports");
+describe("setNameSpans", () => {
+  test("every contiguous run, longest first, left to right among equals", () => {
+    const spans = setNameSpans("Florida State Seminoles")!;
+    expect(spans.map((s) => s.text)).toEqual([
+      "florida state seminoles",
+      "florida state",
+      "state seminoles",
+      "florida",
+      "state",
+      "seminoles",
+    ]);
+    expect(spans[1]).toEqual({ from: 0, to: 2, text: "florida state" });
+    expect(spans[2]).toEqual({ from: 1, to: 3, text: "state seminoles" });
   });
 
-  test("a name stored without a year or a brand is read as it is", () => {
-    expect(teamTextOfSetName("Stockton Ports", ["2026"], "Choice")).toBe("Stockton Ports");
-    expect(teamTextOfSetName("Choice Stockton Ports", ["2026"], "Choice")).toBe("Stockton Ports");
-    expect(teamTextOfSetName("2026 Stockton Ports", ["2026"], "Choice")).toBe("Stockton Ports");
+  test("a name of n words has n(n+1)/2 runs", () => {
+    expect(setNameSpans("a1 b2 c3 d4")).toHaveLength(10);
+    expect(setNameSpans("")).toEqual([]);
   });
 
-  test("only the LEADING WHOLE token that is the set's own year comes off", () => {
-    // Another year, a year in the middle, and a longer token all stay.
-    expect(teamTextOfSetName("2025 Choice Stockton Ports", ["2026"], "Choice")).toBe("2025 Choice Stockton Ports");
-    expect(teamTextOfSetName("Stockton 2026 Ports", ["2026"], undefined)).toBe("Stockton 2026 Ports");
-    expect(teamTextOfSetName("20260 Stockton Ports", ["2026"], undefined)).toBe("20260 Stockton Ports");
+  test("a comma ends a word; a hyphen does not", () => {
+    expect(setNameSpans("Topps,Chrome")!.map((s) => s.text)).toEqual(["topps chrome", "topps", "chrome"]);
+    expect(setNameSpans("All-Stars")!.map((s) => s.text)).not.toContain("stars");
   });
 
-  test("a season spelled as the year row spells it comes off too", () => {
-    expect(teamTextOfSetName("2023-24 Upper Deck Boston Bruins", ["2023", "2023-24"], "Upper Deck")).toBe("Boston Bruins");
+  test("more than the token cap is not read", () => {
+    const twelve = Array.from({ length: SET_NAME_MAX_TOKENS }, (_, i) => `w${i}x`).join(" ");
+    expect(setNameSpans(twelve)).toHaveLength((SET_NAME_MAX_TOKENS * (SET_NAME_MAX_TOKENS + 1)) / 2);
+    expect(setNameSpans(`${twelve} more`)).toBeNull();
+  });
+});
+
+describe("leadingBrandRange", () => {
+  test("the brand's words at the start of the name", () => {
+    expect(leadingBrandRange("Hero Decks Detroit Lions", ["2026"], "Hero Decks")).toEqual({ from: 0, to: 2 });
   });
 
-  test("the brand is whole-word and case-insensitive", () => {
-    expect(teamTextOfSetName("2026 CHOICE Stockton Ports", ["2026"], "Choice")).toBe("Stockton Ports");
-    expect(teamTextOfSetName("2026 Choices Stockton Ports", ["2026"], "Choice")).toBe("Choices Stockton Ports");
+  test("the brand's words right after the set's own year", () => {
+    expect(leadingBrandRange("1998 Pacific Crown Royale", ["1998"], "Pacific")).toEqual({ from: 1, to: 2 });
+    expect(leadingBrandRange("2023-24 Upper Deck Boston Bruins", ["2023", "2023-24"], "Upper Deck")).toEqual({
+      from: 1,
+      to: 3,
+    });
   });
 
-  test("a name that is only its brand, with or without the year, has nothing left", () => {
-    expect(teamTextOfSetName("Choice", ["2026"], "Choice")).toBe("");
-    expect(teamTextOfSetName("2026 Choice", ["2026"], "Choice")).toBe("");
-    expect(teamTextOfSetName("1998 Pacific", ["1998"], "Pacific")).toBe("");
-    expect(teamTextOfSetName("pacific", ["1998"], "Pacific")).toBe("");
-    // Only separators after the brand is still the brand alone.
-    expect(teamTextOfSetName("2026 Choice -", ["2026"], "Choice")).toBe("");
+  test("whole-word and case-insensitive", () => {
+    expect(leadingBrandRange("2026 CHOICE Stockton Ports", ["2026"], "Choice")).toEqual({ from: 1, to: 2 });
+    expect(leadingBrandRange("2026 Choices Stockton Ports", ["2026"], "Choice")).toBeNull();
   });
 
-  test("a name that is only the year has nothing left", () => {
-    expect(teamTextOfSetName("2026", ["2026"], "Choice")).toBe("");
-    expect(teamTextOfSetName("2023-24", ["2023", "2023-24"], undefined)).toBe("");
-    expect(teamTextOfSetName("   ", ["2026"], "Choice")).toBe("");
+  test("no brand words: no prefix, a brand elsewhere in the name, or another year", () => {
+    expect(leadingBrandRange("2026 Choice Stockton Ports", ["2026"], undefined)).toBeNull();
+    expect(leadingBrandRange("Stockton Ports Choice", ["2026"], "Choice")).toBeNull();
+    expect(leadingBrandRange("2025 Choice Stockton Ports", ["2026"], "Choice")).toBeNull();
   });
 
-  test("the brand repeated in the name leaves the rest, which is read as it is", () => {
-    expect(teamTextOfSetName("1998 Pacific Pacific", ["1998"], "Pacific")).toBe("Pacific");
-  });
-
-  test("no brand to strip leaves the rest alone", () => {
-    expect(teamTextOfSetName("2026 Choice Stockton Ports", ["2026"], undefined)).toBe("Choice Stockton Ports");
+  test("a name that is only its brand is wholly the brand's", () => {
+    expect(leadingBrandRange("Pacific", ["1998"], "Pacific")).toEqual({ from: 0, to: 1 });
+    expect(leadingBrandRange("1998 Pacific", ["1998"], "Pacific")).toEqual({ from: 1, to: 2 });
   });
 });
 
@@ -175,13 +193,24 @@ async function seedWorld(t: T, opts: { yearValue?: string } = {}) {
   });
 }
 
+/**
+ * What reading `setName` under `brand` fills: the team fields and league a set
+ * would get (`teamFillForSetName`, the default league when it fills none), and
+ * the reads spent (the brand's scope included).
+ */
 const bornFor = (t: T, w: World, setName: string, brand: SO = w.brand) =>
   t.run(async (ctx) => {
     const parent = (await ctx.db.get(brand))!;
-    return await bornSetTeamAndLeague(ctx, parent, setName);
+    const { scope, reads } = await scopeOfBrand(ctx, parent);
+    const { fill, ops } = await teamFillForSetName(ctx, scope, setName);
+    return {
+      teamDefault: fill ? { teamIds: [fill.team._id] } : {},
+      leagueIds: fill?.leagueId ? [fill.leagueId] : [w.mlb],
+      ops: reads + ops,
+    };
   });
 
-describe("bornSetTeamAndLeague", () => {
+describe("teamFillForSetName", () => {
   test("a name that is exactly one team: that team, and its league in place of the default", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
@@ -221,12 +250,120 @@ describe("bornSetTeamAndLeague", () => {
     expect(born.leagueIds).toEqual([w.california]);
   });
 
-  test("part of the name being a team fills nothing", async () => {
+  test("a team anywhere in the name fills, with words before and after it", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
-    const born = await bornFor(t, w, "2026 Choice Reading Fightin Phils Promos");
-    expect(born.teamDefault).toEqual({});
-    expect(born.leagueIds).toEqual([w.mlb]); // the default, as before
+    for (const name of [
+      "2026 Choice Reading Fightin Phils Promos",
+      "2026 Choice Deck Reading Fightin Phils",
+      "2026 Choice Deck Reading Fightin Phils Promos",
+    ]) {
+      const born = await bornFor(t, w, name);
+      expect(born.teamDefault, name).toEqual({ teamIds: [w.reading] });
+      expect(born.leagueIds, name).toEqual([w.california]);
+    }
+  });
+
+  test("two teams in the name fill nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    for (const name of [
+      "2026 Choice Stockton Ports Reading Fightin Phils",
+      "2026 Choice Reading Fightin Phils Promos Stockton Ports",
+    ]) {
+      const born = await bornFor(t, w, name);
+      expect(born.teamDefault, name).toEqual({});
+      expect(born.leagueIds, name).toEqual([w.mlb]);
+    }
+  });
+
+  test("the same team twice, or by its name and by an alias, is one team", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run((ctx) =>
+      ctx.db.insert("teamAliases", {
+        teamId: w.stockton,
+        sportId: w.sport,
+        aliasNormalized: normalizeEntityName("Mudcats"),
+      }),
+    );
+    for (const name of [
+      "2026 Choice Stockton Ports Stockton Ports",
+      "2026 Choice Stockton Ports Mudcats",
+    ]) {
+      expect((await bornFor(t, w, name)).teamDefault, name).toEqual({ teamIds: [w.stockton] });
+    }
+  });
+
+  test("a team nested in a longer team's name is not a second team (the longest match wins)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    // "Beach" is a team's own one-word name; "Palm Beach Cardinals" is the Palm Beach team's full name.
+    await t.run((ctx) =>
+      ctx.db.insert("teams", {
+        ...teamRowFields({ location: undefined, name: "Beach" }),
+        sportId: w.sport,
+        lastUpdated: NOW,
+      }),
+    );
+    expect((await bornFor(t, w, "2026 Choice Palm Beach Cardinals")).teamDefault).toEqual({
+      teamIds: [w.palmBeach],
+    });
+    // Without the longer name, the one-word team is a team of its own.
+    expect((await bornFor(t, w, "2026 Choice Beach Promos")).teamDefault).toEqual({
+      teamIds: [expect.any(String)],
+    });
+  });
+
+  test("a longer name of a team that was not active suppresses the active alias inside it: nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("teamAliases", {
+        teamId: w.stockton,
+        sportId: w.sport,
+        aliasNormalized: normalizeEntityName("Mudcats Ports"),
+      });
+      await ctx.db.insert("teams", {
+        ...teamRowFields({ location: "Brooklyn", name: "Mudcats Ports" }),
+        sportId: w.sport,
+        yearsActive: { from: 1911, to: 1957 },
+        lastUpdated: NOW,
+      });
+    });
+    // "Mudcats Ports" alone is the Stockton alias, but it lies inside "Brooklyn Mudcats Ports", a
+    // team (folded) that the name says: the more specific match wins.
+    expect((await bornFor(t, w, "2026 Choice Brooklyn Mudcats Ports")).teamDefault).toEqual({});
+    expect((await bornFor(t, w, "2026 Choice Mudcats Ports")).teamDefault).toEqual({ teamIds: [w.stockton] });
+  });
+
+  test("runs that overlap without nesting both count", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    // "Stockton Ports" and "Ports Reading Fightin Phils" share "Ports" without one holding the other.
+    await t.run((ctx) =>
+      ctx.db.insert("teams", {
+        ...teamRowFields({ location: "Ports Reading", name: "Fightin Phils" }),
+        sportId: w.sport,
+        lastUpdated: NOW,
+      }),
+    );
+    expect((await bornFor(t, w, "2026 Choice Stockton Ports Reading Fightin Phils")).teamDefault).toEqual({});
+  });
+
+  test("the year is an ordinary word: no team answers to it, a team with a number in its name still does", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run((ctx) =>
+      ctx.db.insert("teams", {
+        ...teamRowFields({ location: "Schalke", name: "04" }),
+        sportId: w.sport,
+        lastUpdated: NOW,
+      }),
+    );
+    expect((await bornFor(t, w, "2026 Choice Series 1")).teamDefault).toEqual({});
+    const born = await bornFor(t, w, "2026 Choice Schalke 04 Promos");
+    expect(born.teamDefault).toEqual({ teamIds: [expect.any(String)] });
   });
 
   test("a name no team holds fills nothing", async () => {
@@ -236,7 +373,7 @@ describe("bornSetTeamAndLeague", () => {
     expect((await bornFor(t, w, "2026 Choice")).teamDefault).toEqual({});
   });
 
-  test("a set named only for its brand, with or without the year, fills nothing even when a team answers to that word", async () => {
+  test("a brand's own words never pick a team, even when a team answers to them", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
     const pacific = await t.run(async (ctx) => {
@@ -258,35 +395,40 @@ describe("bornSetTeamAndLeague", () => {
         metadata: { setNamePrefix: "Pacific" },
         features: { manufacturer: "Pacific", season: "1998" },
       });
+      // A team whose own full name is the brand's word (a one-word ALIAS would not count at all).
       const tigers = await ctx.db.insert("teams", {
-        ...teamRowFields({ location: "Pacific", name: "Tigers" }),
+        ...teamRowFields({ location: undefined, name: "Pacific" }),
         sportId: w.sport,
         leagueId: w.california,
         lastUpdated: NOW,
       });
-      await ctx.db.insert("teamAliases", {
-        teamId: tigers,
-        sportId: w.sport,
-        aliasNormalized: normalizeEntityName("Pacific"),
-      });
       return { brand, tigers };
     });
-    for (const name of ["1998 Pacific", "Pacific", "1998"]) {
+    for (const name of [
+      "1998 Pacific",
+      "Pacific",
+      "1998",
+      "1998 Pacific Crown Royale",
+      "Pacific Crown Royale",
+    ]) {
       const born = await bornFor(t, w, name, pacific.brand);
       expect(born.teamDefault, name).toEqual({});
       expect(born.leagueIds, name).toEqual([w.mlb]);
     }
-    // The control: with something more in the name, the alias still answers.
+    // The control: the brand's word said again later in the name is an ordinary word.
     const control = await bornFor(t, w, "1998 Pacific Pacific", pacific.brand);
     expect(control.teamDefault).toEqual({ teamIds: [pacific.tigers] });
+    // And the same set under a brand with no words of its own: nothing is the brand's.
+    await t.run((ctx) => ctx.db.patch(pacific.brand, { metadata: { isBrandUnknown: true } }));
+    const unbranded = await bornFor(t, w, "1998 Pacific Crown Royale", pacific.brand);
+    expect(unbranded.teamDefault).toEqual({ teamIds: [pacific.tigers] });
   });
 
-  test("a brand row with no set-name prefix strips nothing from the name", async () => {
+  test("a brand row with no set-name prefix has no words of its own: the name is read as it is", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
     await t.run((ctx) => ctx.db.patch(w.brand, { metadata: undefined }));
-    // "Choice" is left in the text, so no team is the whole of it.
-    expect((await bornFor(t, w, "2026 Choice Stockton Ports")).teamDefault).toEqual({});
+    expect((await bornFor(t, w, "2026 Choice Stockton Ports")).teamDefault).toEqual({ teamIds: [w.stockton] });
     expect((await bornFor(t, w, "2026 Stockton Ports")).teamDefault).toEqual({ teamIds: [w.stockton] });
   });
 
@@ -357,37 +499,46 @@ describe("bornSetTeamAndLeague", () => {
     expect(born.leagueIds).toEqual([w.mlb]);
   });
 
-  test("a team or No Team the parent hands down is kept, and nothing is looked up", async () => {
-    const t = convexTest(schema, modules);
-    const w = await seedWorld(t);
-    await t.run((ctx) => ctx.db.patch(w.brand, { teamIds: [w.reading] }));
-    const kept = await bornFor(t, w, "2026 Choice Stockton Ports");
-    expect(kept.teamDefault).toEqual({ teamIds: [w.reading] });
-    expect(kept.leagueIds).toEqual([w.mlb]);
-    expect(kept.ops).toBe(0);
-
-    await t.run((ctx) =>
-      ctx.db.patch(w.brand, { teamIds: undefined, noTeamDefault: { setAt: NOW, setByUserId: "someone" } }),
-    );
-    const noTeam = await bornFor(t, w, "2026 Choice Stockton Ports");
-    expect(noTeam.teamDefault).toEqual({ noTeamDefault: { setAt: NOW, setByUserId: "someone" } });
-    expect(noTeam.leagueIds).toEqual([w.mlb]);
-  });
-
-  test("the reads are counted: scope once per brand, then the name and alias reads per set", async () => {
+  test("the reads are counted: the brand's scope once, a run once per transaction", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
     const [first, second] = await t.run(async (ctx) => {
       const parent = (await ctx.db.get(w.brand))!;
-      return [
-        await bornSetTeamAndLeague(ctx, parent, "2026 Choice Series 1"),
-        await bornSetTeamAndLeague(ctx, parent, "2026 Choice Series 2"),
-      ];
+      const { scope, reads } = await scopeOfBrand(ctx, parent);
+      const a = await teamFillForSetName(ctx, scope, "2026 Choice Series 1");
+      const b = await teamFillForSetName(ctx, scope, "2026 Choice Series 2");
+      return [{ reads, ops: a.ops }, { ops: b.ops }];
     });
     // Sport walk (brand, year, sport = 3) + year walk (the brand's own season
-    // answers it: 1) = 4, then 2 index reads for the name.
-    expect(first.ops).toBe(4 + 2);
-    expect(second.ops).toBe(2);
+    // answers it: 1) = 4.
+    expect(first.reads).toBe(4);
+    // "2026 Choice Series 1": 10 runs, 9 read (the brand's "Choice" is skipped),
+    // 2 reads each (name index, alias index), none of them returns a row.
+    expect(first.ops).toBe(9 * 2);
+    // "2026 Choice Series 2" shares "2026", "series", "2026 choice",
+    // "choice series" and "2026 choice series" with it: free. Four are new
+    // ("2026 choice series 2", "choice series 2", "series 2", "2").
+    expect(second.ops).toBe(4 * 2);
+  });
+
+  test("a hit costs a read per row it returns, and the nested runs are never read", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const read = (name: string) =>
+      t.run(async (ctx) => {
+        const { scope } = await scopeOfBrand(ctx, (await ctx.db.get(w.brand))!);
+        return await teamFillForSetName(ctx, scope, name);
+      });
+    // 2026 | choice | stockton | ports: "stockton ports" (2 reads + 1 row + 1 league get)
+    // lies inside runs read earlier? No: the 4- and 3-word runs and "2026
+    // choice", "choice stockton" are read first (2 each), then "stockton ports"
+    // hits, and "2026", "stockton", "ports" are skipped or read as listed.
+    const filled = await read("2026 Choice Stockton Ports");
+    expect(filled.fill?.team._id).toBe(w.stockton);
+    // runs: 4-word (2), 3-word x2 (4), 2-word "2026 choice" (2), "choice stockton" (2),
+    // "stockton ports" (2 + 1 row), 1-word "2026" (2); "choice" is the brand's,
+    // "stockton" and "ports" are inside the hit. Then the team's league (1).
+    expect(filled.ops).toBe(2 + 4 + 2 + 2 + 3 + 2 + 1);
   });
 
   test("two brands in one transaction each walk their own scope once", async () => {
@@ -405,23 +556,330 @@ describe("bornSetTeamAndLeague", () => {
         features: { manufacturer: "Bowman", season: "2026" },
       }),
     );
-    const ops = await t.run(async (ctx) => {
+    const reads = await t.run(async (ctx) => {
       const a = (await ctx.db.get(w.brand))!;
       const b = (await ctx.db.get(other))!;
       const out: number[] = [];
-      for (const [brand, name] of [
-        [a, "2026 Choice Series 1"],
-        [b, "2026 Bowman Series 1"],
-        [a, "2026 Choice Series 2"],
-        [b, "2026 Bowman Series 2"],
-      ] as const) {
-        out.push((await bornSetTeamAndLeague(ctx, brand, name)).ops);
-      }
+      for (const brand of [a, b, a, b]) out.push((await scopeOfBrand(ctx, brand)).reads);
       return out;
     });
-    // Each brand's first set pays its own scope (4 gets) and the name reads (2);
-    // each brand's second pays the name reads only.
-    expect(ops).toEqual([4 + 2, 4 + 2, 2, 2]);
+    // Each brand's first read pays its own scope (4 gets); the second is free.
+    expect(reads).toEqual([4, 4, 0, 0]);
+  });
+
+  test("a name of more than the token cap is not read", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const long = `2026 Choice Stockton Ports ${Array.from({ length: SET_NAME_MAX_TOKENS }, (_, i) => `extra${i}x`).join(" ")}`;
+    const born = await bornFor(t, w, long);
+    expect(born.teamDefault).toEqual({});
+    expect(born.ops).toBe(4); // only the brand's scope
+  });
+
+  test("a window that came back full is never decided on; one row short of it is", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    // Rows that answer to "Mudcats Nine" (a two-word alias; a one-word one never counts): all but
+    // the first folded long ago.
+    const mudcats = normalizeEntityName("Mudcats Nine");
+    const add = (count: number) =>
+      t.run(async (ctx) => {
+        const have = (await ctx.db.query("teamAliases").collect()).filter(
+          (a) => a.aliasNormalized === mudcats,
+        ).length;
+        for (let i = have; i < count; i++) {
+          const id = await ctx.db.insert("teams", {
+            ...teamRowFields({ location: `Town${String.fromCharCode(97 + i)}`, name: "Nine" }),
+            sportId: w.sport,
+            yearsActive: i === 0 ? { from: 2000 } : { from: 1900, to: 1910 },
+            lastUpdated: NOW,
+          });
+          await ctx.db.insert("teamAliases", { teamId: id, sportId: w.sport, aliasNormalized: mudcats });
+        }
+      });
+    await add(TEAM_ERA_SCAN_LIMIT - 1);
+    // 15 rows, one of them played 2026: that team.
+    expect((await bornFor(t, w, "2026 Choice Mudcats Nine")).teamDefault).toEqual({
+      teamIds: [expect.any(String)],
+    });
+    await add(TEAM_ERA_SCAN_LIMIT);
+    // 16 rows: the window is full, a team may be cut off, nothing is filled.
+    expect((await bornFor(t, w, "2026 Choice Mudcats Nine")).teamDefault).toEqual({});
+  });
+
+  test("more reads than the cap for one name: nothing is filled", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo", "lima"];
+    let alpha: Id<"teams"> | undefined;
+    await t.run(async (ctx) => {
+      // Ten teams that folded long ago are named by every word (ten rows per word).
+      // A one-word run counts only as a team's own full name, so each word is the
+      // name of the ten folded teams (rows written with that name key directly).
+      for (const word of words) {
+        for (let i = 0; i < 10; i++) {
+          await ctx.db.insert("teams", {
+            ...teamRowFields({ location: `Old${String.fromCharCode(97 + i)}`, name: "Nine" }),
+            nameNormalized: normalizeEntityName(word),
+            sportId: w.sport,
+            yearsActive: { from: 1900, to: 1910 },
+            lastUpdated: NOW,
+          });
+        }
+      }
+      // One team of the season is named by the first word only.
+      alpha = await ctx.db.insert("teams", {
+        ...teamRowFields({ location: undefined, name: "Alpha" }),
+        sportId: w.sport,
+        lastUpdated: NOW,
+      });
+    });
+    // Without a cap the first word alone would fill that team; the 66 longer
+    // runs (132 reads) plus a dozen rows per word pass 256 before the end.
+    const born = await bornFor(t, w, `2026 ${words.slice(0, 11).join(" ")}`);
+    expect(born.teamDefault).toEqual({});
+    expect(born.ops).toBeGreaterThan(SET_NAME_FILL_MAX_OPS);
+    const short = await bornFor(t, w, "2026 alpha");
+    expect(short.teamDefault).toEqual({ teamIds: [alpha] });
+  });
+});
+
+describe("bornSetTeamAndLeague", () => {
+  const born = (t: T, w: World) =>
+    t.run(async (ctx) => bornSetTeamAndLeague(ctx, (await ctx.db.get(w.brand))!));
+
+  test("a brand that hands down nothing: the default league, no team, and the name is still to be read", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    expect(await born(t, w)).toEqual({ teamDefault: {}, leagueIds: [w.mlb], readName: true });
+  });
+
+  test("a team or No Team the parent hands down is kept, and the name is never read", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run((ctx) => ctx.db.patch(w.brand, { teamIds: [w.reading] }));
+    expect(await born(t, w)).toEqual({ teamDefault: { teamIds: [w.reading] }, leagueIds: [w.mlb], readName: false });
+
+    await t.run((ctx) =>
+      ctx.db.patch(w.brand, { teamIds: undefined, noTeamDefault: { setAt: NOW, setByUserId: "someone" } }),
+    );
+    expect(await born(t, w)).toEqual({
+      teamDefault: { noTeamDefault: { setAt: NOW, setByUserId: "someone" } },
+      leagueIds: [w.mlb],
+      readName: false,
+    });
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// The sets the rule was written for
+// ───────────────────────────────────────────────────────────────────────────
+
+describe("production set names", () => {
+  /** Football and Softball 2026, the brand rows these sets sit under, and the teams around them. */
+  async function seedFootball(t: T) {
+    return t.run(async (ctx) => {
+      const row = (
+        level: "sport" | "year" | "manufacturer",
+        value: string,
+        parentId?: SO,
+        extra: Record<string, unknown> = {},
+      ) =>
+        ctx.db.insert("selectorOptions", {
+          level,
+          value,
+          ...(parentId ? { parentId } : {}),
+          platformData: {},
+          children: [],
+          lastUpdated: NOW,
+          ...extra,
+        });
+      const football = await row("sport", "Football");
+      const softball = await row("sport", "Softball");
+      const year = await row("year", "2026", football);
+      const softYear = await row("year", "2026", softball);
+      // The marketplace's all-brands option carried as a row: no words of its own.
+      const unknownBrand = await row("manufacturer", "Unknown Brand", year, {
+        metadata: { isBrandUnknown: true, setNamePrefix: "Unknown Brand" },
+        features: { season: "2026" },
+      });
+      const heroBrand = await row("manufacturer", "Hero Decks", year, {
+        metadata: { setNamePrefix: "Hero Decks" },
+        features: { manufacturer: "Hero Decks", season: "2026" },
+      });
+      const onit = await row("manufacturer", "ONIT Athlete", softYear, {
+        metadata: { setNamePrefix: "ONIT Athlete" },
+        features: { manufacturer: "ONIT Athlete", season: "2026" },
+      });
+      const nfl = await ctx.db.insert("leagues", {
+        level: "major",
+        name: "National Football League",
+        nameNormalized: "national football league",
+        sportId: football,
+        lastUpdated: NOW,
+      });
+      const team = (
+        location: string | undefined,
+        name: string,
+        extra: Record<string, unknown> = {},
+      ) =>
+        ctx.db.insert("teams", {
+          ...teamRowFields({ location, name }),
+          sportId: football,
+          lastUpdated: NOW,
+          ...extra,
+        });
+      const alias = (teamId: Id<"teams">, text: string) =>
+        ctx.db.insert("teamAliases", { teamId, sportId: football, aliasNormalized: normalizeEntityName(text) });
+      const seminoles = await team("Florida State", "Seminoles", { yearsActive: { from: 1902 }, leagueId: nfl });
+      await alias(seminoles, "Seminoles");
+      const gators = await team("Florida", "Gators", { yearsActive: { from: 1906 } });
+      await alias(gators, "Florida");
+      const panthers = await team("Florida", "Panthers", { yearsActive: { from: 1993 } });
+      await alias(panthers, "Florida");
+      const lions = await team("Detroit", "Lions", { yearsActive: { from: 1934 }, leagueId: nfl });
+      return { football, softball, unknownBrand, heroBrand, onit, seminoles, gators, panthers, lions, nfl };
+    });
+  }
+  const readAt = (t: T, brand: SO, name: string) =>
+    t.run(async (ctx) => {
+      const { scope } = await scopeOfBrand(ctx, (await ctx.db.get(brand))!);
+      return await teamFillForSetName(ctx, scope, name);
+    });
+
+  test("Champions Deck Florida State Seminoles, under the all-brands row: Florida State Seminoles", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedFootball(t);
+    const { fill } = await readAt(t, w.unknownBrand, "Champions Deck Florida State Seminoles");
+    // "Florida" (two teams answer to it) and "Seminoles" lie inside the longer name.
+    expect(fill?.team._id).toBe(w.seminoles);
+    expect(fill?.leagueId).toBe(w.nfl);
+  });
+
+  test("Hero Decks Detroit Lions Football Heroes Playing Cards, under the Hero Decks prefix: Detroit Lions", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedFootball(t);
+    const { fill, ops } = await readAt(t, w.heroBrand, "Hero Decks Detroit Lions Football Heroes Playing Cards");
+    expect(fill?.team._id).toBe(w.lions);
+    expect(fill?.leagueId).toBe(w.nfl);
+    expect(ops).toBeLessThanOrEqual(SET_NAME_FILL_MAX_OPS);
+  });
+
+  test("the same name with no year in it is read the same way", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedFootball(t);
+    expect((await readAt(t, w.heroBrand, "2026 Hero Decks Detroit Lions")).fill?.team._id).toBe(w.lions);
+  });
+
+  test("ONIT Athlete Florida State Seminoles Softball, in a sport that holds no such team: nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedFootball(t);
+    const { fill } = await readAt(t, w.onit, "ONIT Athlete Florida State Seminoles Softball");
+    expect(fill).toBeNull();
+  });
+
+  test("the team's own era: Florida State is not a 1901 answer", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedFootball(t);
+    await t.run(async (ctx) => {
+      const year = (await ctx.db.get(w.unknownBrand))!.parentId!;
+      await ctx.db.patch(year, { value: "1901" });
+      await ctx.db.patch(w.unknownBrand, { features: { season: "1901" } });
+    });
+    expect((await readAt(t, w.unknownBrand, "Champions Deck Florida State Seminoles")).fill).toBeNull();
+  });
+
+  test("a word that is two teams' alias, with no longer name around it: nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedFootball(t);
+    expect((await readAt(t, w.unknownBrand, "Champions Deck Florida")).fill).toBeNull();
+  });
+});
+
+describe("a one-word alias never picks a team (NEO-859, Jason 2026-12-17)", () => {
+  /** A team of the seeded sport with the given aliases; undated, so it played every season. */
+  const addTeam = (
+    t: T,
+    w: World,
+    location: string | undefined,
+    name: string,
+    aliases: string[] = [],
+  ) =>
+    t.run(async (ctx) => {
+      const id = await ctx.db.insert("teams", {
+        ...teamRowFields({ location, name }),
+        sportId: w.sport,
+        leagueId: w.california,
+        lastUpdated: NOW,
+      });
+      for (const alias of aliases) {
+        await ctx.db.insert("teamAliases", { teamId: id, sportId: w.sport, aliasNormalized: normalizeEntityName(alias) });
+      }
+      return id;
+    });
+
+  test("Pacific League: the Pacific Tigers' one-word alias fills nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await addTeam(t, w, "Pacific", "Tigers", ["Pacific"]);
+    const name = "Bandai Professional Baseball Fan Stars League Booster Pack Pacific League (Volume 1)";
+    expect((await bornFor(t, w, name)).teamDefault).toEqual({});
+  });
+
+  test("Northwest League: a one-word alias of a college team fills nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await addTeam(t, w, "Northwest Missouri State", "Bearcats", ["Northwest"]);
+    expect((await bornFor(t, w, "Choice Northwest League Top Prospects")).teamDefault).toEqual({});
+  });
+
+  test("Safe At Home: the A&T alias, which reads as the word \"at\", fills nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await addTeam(t, w, "North Carolina A&T", "Aggies", ["A&T"]);
+    expect((await bornFor(t, w, "Topps Joe Torre Safe At Home")).teamDefault).toEqual({});
+  });
+
+  test("LSU Eunice Bengals: the LSU Tigers' one-word alias fills nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await addTeam(t, w, "LSU", "Tigers", ["LSU"]);
+    expect((await bornFor(t, w, "Juco World Series LSU Eunice Bengals")).teamDefault).toEqual({});
+  });
+
+  test("a one-word alias is no candidate: it does not count toward two teams either", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await addTeam(t, w, "Pacific", "Tigers", ["Pacific"]);
+    // Stockton Ports is a team by its full name; "Pacific" is only an alias and is not counted.
+    expect((await bornFor(t, w, "2026 Choice Pacific Stockton Ports")).teamDefault).toEqual({ teamIds: [w.stockton] });
+  });
+
+  test("a location-less team named by one word still fills: Athletics", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const athletics = await addTeam(t, w, undefined, "Athletics");
+    expect((await bornFor(t, w, "Topps Now Road to Opening Day Athletics")).teamDefault).toEqual({
+      teamIds: [athletics],
+    });
+  });
+
+  test("a team named by one word, and a one-word alias of the same team, is that one team", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const firefighters = await addTeam(t, w, undefined, "Firefighters", ["Fire"]);
+    expect((await bornFor(t, w, "2026 Choice Fire Firefighters")).teamDefault).toEqual({
+      teamIds: [firefighters],
+    });
+  });
+
+  test("a two-word alias still counts: Indiana State fills in Hoosier Lottery Indiana State Fair", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const sycamores = await addTeam(t, w, "Terre Haute", "Sycamores", ["Indiana State"]);
+    expect((await bornFor(t, w, "Hoosier Lottery Indiana State Fair")).teamDefault).toEqual({
+      teamIds: [sycamores],
+    });
   });
 });
 
@@ -476,8 +934,16 @@ const setNamed = (t: T, parent: SO, value: string) =>
     ).find((row) => row.value === value),
   );
 
+/** Runs every job the creation scheduled (the fill, then the team and league cascades it starts). */
+const finishJobs = (t: T) => t.finishAllScheduledFunctions(vi.runAllTimers);
+const scheduledOf = (t: T, name: string) =>
+  t.run(async (ctx) =>
+    (await ctx.db.system.query("_scheduled_functions").collect()).filter((j) => j.name === name),
+  );
+const FILL_JOB = "setUpTeamFill:fillNewSetsTeamFromName";
+
 describe("every creation site", () => {
-  test("storeSelectorOptions (the Sync Sets store)", async () => {
+  test("storeSelectorOptions (the Sync Sets store): born plain, filled by the scheduled job", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
     await t.withIdentity(ADMIN).mutation(api.selectorOptions.storeSelectorOptions, {
@@ -488,6 +954,14 @@ describe("every creation site", () => {
         { value: "2026 Choice Series 1", platformData: { bsc: "b-2" } },
       ],
     });
+    // The store reads no name: both rows are born with the default league and no team.
+    const before = await setNamed(t, w.brand, "2026 Choice Stockton Ports");
+    expect(before?.teamIds).toBeUndefined();
+    expect(before?.leagueIds).toEqual([w.mlb]);
+    // One job for the whole transaction.
+    expect(await scheduledOf(t, FILL_JOB)).toHaveLength(1);
+
+    await finishJobs(t);
     const named = await setNamed(t, w.brand, "2026 Choice Stockton Ports");
     expect(named?.teamIds).toEqual([w.stockton]);
     expect(named?.leagueIds).toEqual([w.california]);
@@ -496,7 +970,7 @@ describe("every creation site", () => {
     expect(plain?.leagueIds).toEqual([w.mlb]);
   });
 
-  test("storeSelectorOptions charges the name lookups to its budget, and says so in writeOps", async () => {
+  test("storeSelectorOptions spends no lookup ops: writeOps is the inserts and patches, as before", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
     const res = await t.withIdentity(ADMIN).mutation(api.selectorOptions.storeSelectorOptions, {
@@ -507,11 +981,26 @@ describe("every creation site", () => {
         platformData: { bsc: `b-${i}` },
       })),
     });
-    // 3 inserts; the brand's scope once (sport walk 3 + the brand's own season 1);
-    // the name and alias reads for each of the 3 sets (2 + 2 + 2); the one team
-    // found counts as a possible alias `get` (1) and its league is read (1).
-    expect(res.writeOps).toBe(3 + 4 + 3 * 2 + 1 + 1);
+    expect(res.writeOps).toBe(3);
     expect(res.hasMore).toBe(false);
+  });
+
+  test("a store that creates no set, or whose brand hands down a team, schedules nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const store = () =>
+      t.withIdentity(ADMIN).mutation(api.selectorOptions.storeSelectorOptions, {
+        level: "setName",
+        parentId: w.brand,
+        options: [{ value: "2026 Choice Stockton Ports", platformData: { bsc: "b-1" } }],
+      });
+    await t.run((ctx) => ctx.db.patch(w.brand, { teamIds: [w.reading] }));
+    await store();
+    expect(await scheduledOf(t, FILL_JOB)).toHaveLength(0);
+    // The same payload again matches by id: nothing created, nothing scheduled.
+    await store();
+    expect(await scheduledOf(t, FILL_JOB)).toHaveLength(0);
+    expect((await setNamed(t, w.brand, "2026 Choice Stockton Ports"))?.teamIds).toEqual([w.reading]);
   });
 
   test("addCustomSelectorOption (a set typed in)", async () => {
@@ -522,6 +1011,8 @@ describe("every creation site", () => {
       value: "2026 Choice Stockton Ports",
       parentId: w.brand,
     });
+    expect((await t.run((ctx) => ctx.db.get(id)))?.teamIds).toBeUndefined();
+    await finishJobs(t);
     const row = (await t.run((ctx) => ctx.db.get(id)))!;
     expect(row.teamIds).toEqual([w.stockton]);
     expect(row.leagueIds).toEqual([w.california]);
@@ -535,12 +1026,14 @@ describe("every creation site", () => {
       parentId: w.brand,
       reconciledItems: [{ value: "2026 Choice Stockton Ports", platformData: { bsc: "b-1" }, metadata: undefined }],
     });
+    expect(await scheduledOf(t, FILL_JOB)).toHaveLength(1);
+    await finishJobs(t);
     const row = await setNamed(t, w.brand, "2026 Choice Stockton Ports");
     expect(row?.teamIds).toEqual([w.stockton]);
     expect(row?.leagueIds).toEqual([w.california]);
   });
 
-  test("storeReconciledOptions charges the lookup reads to writeOps", async () => {
+  test("storeReconciledOptions spends no lookup ops: writeOps is the inserts and the parent's patch", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
     const res = await t.withIdentity(ADMIN).mutation(api.setReconciliation.storeReconciledOptions, {
@@ -552,19 +1045,15 @@ describe("every creation site", () => {
         metadata: undefined,
       })),
     });
-    // 3 inserts + the parent's `children` patch; the brand's scope once (sport
-    // walk 3 + the brand's own season 1); the name and alias reads for each of
-    // the 3 sets (2 + 2 + 2); the one team found counts as a possible alias
-    // `get` (1) and its league is read (1).
-    expect(res.writeOps).toBe(3 + 1 + 4 + 3 * 2 + 1 + 1);
+    expect(res.writeOps).toBe(3 + 1);
     expect(res.hasMore).toBe(false);
   });
 
-  test("storeReconciledOptions: a batch of team-named sets truncates on the lookup reads, and a replay finishes it", async () => {
+  test("a batch of team-named sets is filled across rescheduled jobs, every one of them", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
-    const size = 200;
-    // One team answering to 200 spellings: every set name below is a team.
+    const size = 120;
+    // One team answering to 120 spellings: every set name below says it.
     await t.run(async (ctx) => {
       for (let i = 0; i < size; i++) {
         await ctx.db.insert("teamAliases", {
@@ -574,43 +1063,24 @@ describe("every creation site", () => {
         });
       }
     });
-    const items = Array.from({ length: size }, (_, i) => ({
-      value: `2026 Choice Mudcats ${i}`,
-      platformData: { bsc: `b-${i}` },
-      metadata: undefined,
-    }));
-    const store = () =>
-      t.withIdentity(ADMIN).mutation(api.setReconciliation.storeReconciledOptions, {
-        level: "setName",
-        parentId: w.brand,
-        reconciledItems: items,
-      });
+    const res = await t.withIdentity(ADMIN).mutation(api.setReconciliation.storeReconciledOptions, {
+      level: "setName",
+      parentId: w.brand,
+      reconciledItems: Array.from({ length: size }, (_, i) => ({
+        value: `2026 Choice Mudcats ${i}`,
+        platformData: { bsc: `b-${i}` },
+        metadata: undefined,
+      })),
+    });
+    // The store itself stays far under its budget: it reads no names.
+    expect(res.hasMore).toBe(false);
+    expect(res.writeOps).toBe(size + 1);
+    expect(res.writeOps).toBeLessThan(RECONCILE_STORE_WRITE_BUDGET);
+    expect(res.writeOps).toBeLessThan(SELECTOR_STORE_WRITE_BUDGET);
 
-    // Each costs its insert (1) + the name and alias reads (2) + the alias
-    // `get` (1) + the league `get` (1) = 5, after the brand's scope (4). The
-    // bound is checked before each item: the first item that starts at or past
-    // the budget stops the call, so it admits ceil((800 - 4) / 5) = 160.
-    const per = 5;
-    const scope = 4;
-    const admitted = Math.ceil((RECONCILE_STORE_WRITE_BUDGET - scope) / per);
-    const first = await store();
-    expect(first.hasMore).toBe(true);
-    expect(first.itemsProcessed).toBe(admitted);
-    expect(first.writeOps).toBe(admitted * per + scope + 1); // + the parent's patch
-    expect(first.writeOps).toBeGreaterThanOrEqual(RECONCILE_STORE_WRITE_BUDGET);
-    const stored = await t.run((ctx) =>
-      ctx.db
-        .query("selectorOptions")
-        .withIndex("by_level_and_parent", (q) => q.eq("level", "setName").eq("parentId", w.brand))
-        .collect(),
-    );
-    expect(stored).toHaveLength(admitted);
-
-    // The same list again: the prefix costs nothing, the tail finishes.
-    const second = await store();
-    expect(second.hasMore).toBe(false);
-    expect(second.itemsProcessed).toBe(size);
-    expect(second.writeOps).toBe((size - admitted) * per + scope + 1);
+    await finishJobs(t);
+    // One job could not hold them all: it rescheduled what it did not reach.
+    expect((await scheduledOf(t, FILL_JOB)).length).toBeGreaterThan(1);
     const all = await t.run((ctx) =>
       ctx.db
         .query("selectorOptions")
@@ -624,12 +1094,7 @@ describe("every creation site", () => {
     }
   });
 
-  test("the store guard allows the pages a batch of team-named sets needs", () => {
-    // ~5 ops per team-named set: 2,000 of them is 10,000 ops, 13 pages of 800.
-    expect(SELECTOR_STORE_MAX_PAGES).toBeGreaterThanOrEqual(Math.ceil((2000 * 5) / 800));
-  });
-
-  test("insertSetWithBaseFromSl: a root named for a team by alias reads two more rows than one that is not", async () => {
+  test("insertSetWithBaseFromSl reads no name: a root named for a team costs what any other does", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
     await t.run((ctx) =>
@@ -659,33 +1124,33 @@ describe("every creation site", () => {
       });
     const plain = await counted("2026 Choice Series 1");
     const named = await counted("2026 Choice Mudcats");
-    // The name index and the alias index are read either way; the alias hit
-    // adds the team's `get` and the team's league `get`, and nothing else.
-    expect(named.query).toBe(plain.query);
-    expect(named.get).toBe(plain.get + 2);
-    expect(named.insert).toBe(plain.insert);
-    expect(named.patch).toBe(plain.patch);
+    expect(named).toEqual(plain);
   });
 
-  test("insertSetWithBaseFromSl: the set and its Base both take the team", async () => {
+  test("insertSetWithBaseFromSl: the set is born plain, the job gives it and its Base the team", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
-    const res = await t.run((ctx) =>
-      insertSetWithBaseFromSl(ctx, {
+    const res = await t.run(async (ctx) => {
+      const made = await insertSetWithBaseFromSl(ctx, {
         brandId: w.brand,
         name: "2026 Choice Stockton Ports",
         sl: { id: "sl-1", label: "Stockton Ports" },
-      }),
-    );
+      });
+      if (made.ok && made.readName) await scheduleSetNameFill(ctx, [made.setId]);
+      return made;
+    });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
+    expect(res.readName).toBe(true);
+    expect((await get(t, res.setId))?.teamIds).toBeUndefined();
+    await finishJobs(t);
     const [set, base] = await t.run(async (ctx) => [await ctx.db.get(res.setId), await ctx.db.get(res.baseId)]);
     expect(set?.teamIds).toEqual([w.stockton]);
     expect(set?.leagueIds).toEqual([w.california]);
     expect(base?.teamIds).toEqual([w.stockton]);
   });
 
-  test("insertSetWithBaseFromSl: a team the brand hands down wins, the Base inherits it", async () => {
+  test("insertSetWithBaseFromSl: a team the brand hands down wins, the Base inherits it, nothing is read", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
     await t.run((ctx) => ctx.db.patch(w.brand, { teamIds: [w.reading] }));
@@ -697,10 +1162,220 @@ describe("every creation site", () => {
       }),
     );
     if (!res.ok) throw new Error("not minted");
+    expect(res.readName).toBe(false);
     const [set, base] = await t.run(async (ctx) => [await ctx.db.get(res.setId), await ctx.db.get(res.baseId)]);
     expect(set?.teamIds).toEqual([w.reading]);
     expect(base?.teamIds).toEqual([w.reading]);
     expect(set?.leagueIds).toEqual([w.mlb]);
+  });
+
+  test("createSetsFromSlRoots: one job for the whole batch, and every named set is filled", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const out = await t.mutation(internal.selectorOptions.createSetsFromSlRoots, {
+      manufacturerId: w.brand,
+      roots: [
+        { id: "sl-1", label: "Stockton Ports" },
+        { id: "sl-2", label: "Series 1" },
+        { id: "sl-3", label: "Reading Fightin Phils Promos" },
+      ],
+    });
+    expect(out.created).toBe(3);
+    expect(await scheduledOf(t, FILL_JOB)).toHaveLength(1);
+    await finishJobs(t);
+    expect((await setNamed(t, w.brand, "Choice Stockton Ports"))?.teamIds).toEqual([w.stockton]);
+    expect((await setNamed(t, w.brand, "Choice Series 1"))?.teamIds).toBeUndefined();
+    expect((await setNamed(t, w.brand, "Choice Reading Fightin Phils Promos"))?.teamIds).toEqual([w.reading]);
+  });
+
+  test("storeSetBuckets: one job for the whole transaction, across its buckets", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const other = await t.run((ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "manufacturer",
+        value: "Bowman",
+        parentId: w.year,
+        platformData: {},
+        children: [],
+        lastUpdated: NOW,
+        metadata: { setNamePrefix: "Bowman" },
+        features: { manufacturer: "Bowman", season: "2026" },
+      }),
+    );
+    const out = await t.mutation(internal.selectorOptions.storeSetBuckets, {
+      buckets: [
+        { parentId: w.brand, options: [{ value: "2026 Choice Stockton Ports", platformData: { bsc: "b-1" } }] },
+        { parentId: other, options: [{ value: "2026 Bowman Reading Fightin Phils", platformData: { bsc: "b-2" } }] },
+      ],
+    });
+    expect(out.resume).toBeNull();
+    expect(await scheduledOf(t, FILL_JOB)).toHaveLength(1);
+    await finishJobs(t);
+    expect((await setNamed(t, w.brand, "2026 Choice Stockton Ports"))?.teamIds).toEqual([w.stockton]);
+    expect((await setNamed(t, other, "2026 Bowman Reading Fightin Phils"))?.teamIds).toEqual([w.reading]);
+  });
+});
+
+describe("a set minted by promoting a parallel (setParallelConversion)", () => {
+  /** A BSC set with a Parallel type holding one SportLots-linked parallel and two cards. */
+  async function seedPromotable(t: T, w: World) {
+    return t.run(async (ctx) => {
+      const row = (level: "setName" | "variantType" | "insert", value: string, parentId: SO, extra = {}) =>
+        ctx.db.insert("selectorOptions", {
+          level,
+          value,
+          parentId,
+          platformData: {},
+          children: [],
+          lastUpdated: NOW,
+          ...extra,
+        });
+      const parent = await row("setName", "2026 Choice", w.brand, {
+        platformData: { bsc: { b0: "choice" } },
+        platformFacets: { bsc: { b0: "setName" } },
+        platformSlotSeq: { bsc: 1 },
+      });
+      const parallelType = await row("variantType", "Parallel", parent, {
+        platformData: { bsc: { b0: "parallel" } },
+        platformFacets: { bsc: { b0: "variant" } },
+        platformSlotSeq: { bsc: 1 },
+      });
+      await ctx.db.patch(parent, { children: [parallelType] });
+      const parallel = await row("insert", "Stockton Ports", parallelType, {
+        platformData: { sportlots: { s0: "SL-PORTS" } },
+        platformLabels: { sportlots: { s0: "Stockton Ports" } },
+        platformSlotSeq: { sportlots: 1 },
+      });
+      await ctx.db.patch(parallelType, { children: [parallel] });
+      const cards: Id<"cardChecklist">[] = [];
+      for (const n of ["1", "2"]) {
+        cards.push(
+          await insertTestCard(ctx, {
+            selectorOptionId: parallel,
+            cardNumber: n,
+            cardName: `Player ${n}`,
+            platformData: { sportlots: { ref: `#${n}`, src: "s0" } },
+            sortOrder: Number(n),
+            lastUpdated: NOW,
+          }),
+        );
+      }
+      return { parallel, cards };
+    });
+  }
+  const promote = (t: T, parallelId: SO) =>
+    t.withIdentity(ADMIN).mutation(api.setParallelConversion.promoteParallelToSet, {
+      parallelId,
+      slSlotKey: "s0",
+    });
+  const cardsOf = (t: T, rowId: SO) =>
+    t.run((ctx) =>
+      ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", rowId))
+        .collect(),
+    );
+
+  test("the set and its Base are born with the team its name names and that team's league; the moved cards are untouched", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const { parallel, cards } = await seedPromotable(t, w);
+    const before = await t.run(async (ctx) => Promise.all(cards.map((id) => ctx.db.get(id))));
+
+    const result = await promote(t, parallel);
+    expect(result.setValue).toBe("Choice Stockton Ports");
+    const set = (await get(t, result.setId))!;
+    const base = (await get(t, result.baseId))!;
+    expect(set.teamIds).toEqual([w.stockton]);
+    expect(set.leagueIds).toEqual([w.california]);
+    expect(base.teamIds).toEqual([w.stockton]);
+
+    // The cards moved onto the Base and nothing else about them changed.
+    const moved = await cardsOf(t, result.baseId);
+    expect(moved.map((c) => c._id).sort()).toEqual([...cards].sort());
+    for (const card of moved) {
+      const was = before.find((b) => b!._id === card._id)!;
+      // The move itself re-points the card, renumbers its sort order and remaps its link.
+      const { selectorOptionId, platformData, lastUpdated, sortOrder } = was;
+      expect({ ...card, selectorOptionId, platformData, lastUpdated, sortOrder }).toEqual(was);
+    }
+    // No fill job, no team cascade: nothing reaches the moved cards.
+    expect(await scheduledOf(t, FILL_JOB)).toHaveLength(0);
+    expect(await scheduledOf(t, "selectorOptions:cascadeSelectorOptionTeams")).toHaveLength(0);
+  });
+
+  test("a name that names no team is born plain, with the default league", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const { parallel } = await seedPromotable(t, w);
+    await t.run((ctx) => ctx.db.patch(parallel, { platformLabels: { sportlots: { s0: "Series 1" } } }));
+    const result = await promote(t, parallel);
+    expect(result.setValue).toBe("Choice Series 1");
+    const set = (await get(t, result.setId))!;
+    expect(set.teamIds).toBeUndefined();
+    expect(set.leagueIds).toEqual([w.mlb]);
+  });
+
+  test("a team the brand hands down wins and the name is not read", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run((ctx) => ctx.db.patch(w.brand, { teamIds: [w.reading] }));
+    const { parallel } = await seedPromotable(t, w);
+    const result = await promote(t, parallel);
+    const set = (await get(t, result.setId))!;
+    expect(set.teamIds).toEqual([w.reading]);
+    expect(set.leagueIds).toEqual([w.mlb]);
+    expect((await get(t, result.baseId))!.teamIds).toEqual([w.reading]);
+  });
+});
+
+describe("fillNewSetsTeamFromName", () => {
+  const run = (t: T, setIds: SO[]) => t.mutation(internal.setUpTeamFill.fillNewSetsTeamFromName, { setIds });
+
+  test("a missing row, a row that is not a set, and a set with cards are skipped, never thrown", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const withCards = await seedSetOnFile(t, w, { set: { subtreeCardCount: 3 } });
+    const gone = await seedSetOnFile(t, w, { name: "2026 Choice Gone Set" });
+    await t.run((ctx) => ctx.db.delete(gone.set));
+    const filled = await seedSetOnFile(t, w);
+    await run(t, [gone.set, w.brand, withCards.set, filled.set]);
+    expect((await get(t, withCards.set))?.teamIds).toBeUndefined();
+    expect((await get(t, w.brand))?.teamIds).toBeUndefined();
+    expect((await get(t, filled.set))?.teamIds).toEqual([w.stockton]);
+  });
+
+  test("a hand-picked team, No Team and a hand-picked league are kept", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const picked = await seedSetOnFile(t, w, { set: { teamIds: [w.reading] } });
+    const noTeam = await seedSetOnFile(t, w, { set: { noTeamDefault: { setAt: NOW, setByUserId: "someone" } } });
+    const league = await seedSetOnFile(t, w, { set: { leagueIds: [w.nfl] } });
+    await run(t, [picked.set, noTeam.set, league.set]);
+    expect((await get(t, picked.set))?.teamIds).toEqual([w.reading]);
+    expect((await get(t, noTeam.set))?.teamIds).toBeUndefined();
+    expect((await get(t, league.set))?.teamIds).toEqual([w.stockton]);
+    expect((await get(t, league.set))?.leagueIds).toEqual([w.nfl]);
+  });
+
+  test("past its budget it reschedules the rest and nothing is dropped", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const ids: SO[] = [];
+    for (let i = 0; i < 40; i++) ids.push((await seedSetOnFile(t, w, { name: `2026 Choice Stockton Ports ${i}` })).set);
+    await run(t, ids);
+    const jobs = await scheduledOf(t, FILL_JOB);
+    expect(jobs).toHaveLength(1);
+    const left = (jobs[0].args[0] as { setIds: SO[] }).setIds;
+    expect(left.length).toBeGreaterThan(0);
+    expect(left.length).toBeLessThan(ids.length);
+    // What it reached is filled; what it handed on is untouched until that job runs.
+    const filledNow = (await Promise.all(ids.map((id) => get(t, id)))).filter((r) => r?.teamIds).length;
+    expect(filledNow).toBe(ids.length - left.length);
+    await finishJobs(t);
+    for (const id of ids) expect((await get(t, id))?.teamIds).toEqual([w.stockton]);
+    expect(SET_NAME_FILL_JOB_BUDGET).toBeLessThan(900);
   });
 });
 
@@ -912,8 +1587,8 @@ describe("the first Set Up of a set on file", () => {
     // Born under the brand's scope (2026): the team was not active, nothing is filled.
     expect((await bornFor(t, w, "2025 Choice Stockton Ports")).teamDefault).toEqual({});
 
-    // A set on file whose own season is 2025: judged on 2025, and its name's
-    // leading "2025" comes off, so the Ports are its team.
+    // A set on file whose own season is 2025: judged on 2025, so the Ports
+    // (active that season) are its team.
     const s = await seedSetOnFile(t, w, {
       name: "2025 Choice Stockton Ports",
       set: { features: { season: "2025" } },
@@ -924,16 +1599,19 @@ describe("the first Set Up of a set on file", () => {
     expect(set.leagueIds).toEqual([w.california]);
 
     // The same name with no season of its own falls back to the year row (2026):
-    // not active, and "2025" is not that year, so nothing is filled.
+    // the Ports were not active, so nothing is filled.
     const plain = await seedSetOnFile(t, w, { name: "2025 Choice Stockton Ports" });
     await startRun(t, plain.set);
     expect((await get(t, plain.set))?.teamIds).toBeUndefined();
   });
 
-  test("a name that is not exactly one team changes nothing", async () => {
+  test("a name that says two teams, or none, changes nothing", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
-    const s = await seedSetOnFile(t, w, { name: "2026 Choice Reading Fightin Phils Promos" });
+    const none = await seedSetOnFile(t, w, { name: "2026 Choice Series 1" });
+    await startRun(t, none.set);
+    expect((await get(t, none.set))?.teamIds).toBeUndefined();
+    const s = await seedSetOnFile(t, w, { name: "2026 Choice Stockton Ports Reading Fightin Phils" });
     await startRun(t, s.set);
     const set = (await get(t, s.set))!;
     expect(set.teamIds).toBeUndefined();
@@ -957,6 +1635,16 @@ describe("the first Set Up of a set on file", () => {
     const set = (await get(t, s.set))!;
     expect(set.teamIds).toBeUndefined();
     expect(set.leagueIds).toEqual([w.mlb]);
+  });
+
+  test("a name with a team anywhere in it is filled at the first Set Up too", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const s = await seedSetOnFile(t, w, { name: "2026 Choice Reading Fightin Phils Promos" });
+    await startRun(t, s.set);
+    const set = (await get(t, s.set))!;
+    expect(set.teamIds).toEqual([w.reading]);
+    expect(set.leagueIds).toEqual([w.california]);
   });
 
   test("a set with cards (a linking run) is never changed", async () => {

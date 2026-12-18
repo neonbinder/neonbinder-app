@@ -149,16 +149,6 @@ async function setRowsUnder(t: T, parentId: Id<"selectorOptions">) {
 }
 
 /**
- * NEO-859 — a new set's team lookup spends READS against the same budget. This
- * fixture's brand has no year or sport above it, so the lookup finds nothing to
- * read a name against and the only reads are the brand's own scope, walked once
- * per call: the sport walk and the year walk each `get` the brand (2). With a
- * year and sport there is also a name and an alias read per new set
- * (`setTeamFromName.test.ts` pins that).
- */
-const BRAND_SCOPE_READS = 2;
-
-/**
  * Distinct, id-carrying setName options. Each carries its own BSC id, so a
  * replay matches it at the id tier rather than by name — the path a real
  * re-sync takes, and the one the replay property depends on.
@@ -184,10 +174,9 @@ describe("storeSelectorOptions is bounded by its writes (NEO-296)", () => {
     expect(res.hasMore).toBe(false);
     expect(res.itemsProcessed).toBe(10);
     expect(res.optionsCount).toBe(10);
-    // Ten inserts plus the brand's scope reads (NEO-859). The parent's
-    // `children` union patch is one of the ~60 fixed operations the budget sets
-    // aside for and is deliberately not counted.
-    expect(res.writeOps).toBe(10 + BRAND_SCOPE_READS);
+    // Ten inserts. The parent's `children` union patch is one of the ~60 fixed
+    // operations the budget sets aside for and is deliberately not counted.
+    expect(res.writeOps).toBe(10);
     expect(await setRowsUnder(t, parentId)).toHaveLength(10);
   });
 
@@ -203,15 +192,16 @@ describe("storeSelectorOptions is bounded by its writes (NEO-296)", () => {
       options: storeBatch(size),
     });
 
-    // Every item in this batch is an insert, so the budget is spent one write
-    // per item, after the brand's scope reads (NEO-859), and the bound —
-    // checked BEFORE each item — admits precisely what is left of a budget.
-    const admitted = SELECTOR_STORE_WRITE_BUDGET - BRAND_SCOPE_READS;
+    // Every item in this batch is an insert, so the budget is spent exactly
+    // one write per item and the bound — checked BEFORE each item — admits
+    // precisely a budget's worth.
     expect(res.hasMore).toBe(true);
-    expect(res.itemsProcessed).toBe(admitted);
+    expect(res.itemsProcessed).toBe(SELECTOR_STORE_WRITE_BUDGET);
     expect(res.writeOps).toBe(SELECTOR_STORE_WRITE_BUDGET);
     // What it did store is COMMITTED, not rolled back with the tail.
-    expect(await setRowsUnder(t, parentId)).toHaveLength(admitted);
+    expect(await setRowsUnder(t, parentId)).toHaveLength(
+      SELECTOR_STORE_WRITE_BUDGET,
+    );
     // Never silent: a truncated store is the one result a caller must not read
     // as "done", so it is a structured warn as well as a flag.
     expect(
@@ -246,9 +236,8 @@ describe("storeSelectorOptions is bounded by its writes (NEO-296)", () => {
 
     expect(second.hasMore).toBe(false);
     expect(second.itemsProcessed).toBe(size);
-    // Only the 25 + 2 rows the first call never reached were written (and the
-    // brand's scope is read again: a new transaction).
-    expect(second.writeOps).toBe(25 + BRAND_SCOPE_READS + BRAND_SCOPE_READS);
+    // Only the 25 rows the first call never reached were written.
+    expect(second.writeOps).toBe(25);
 
     const rows = await setRowsUnder(t, parentId);
     expect(rows).toHaveLength(size);

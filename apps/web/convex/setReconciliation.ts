@@ -89,6 +89,7 @@ import { normalizeCardNumberPrefix } from "./cardNumberPrefix";
 import { inheritedTeamDefault } from "./lib/selectorTeams";
 import { newRowSubtreeCounts } from "./cardCounts";
 import { bornSetTeamAndLeague } from "./lib/setTeamFromName";
+import { scheduleSetNameFill } from "./setUpTeamFill";
 // NEO-535 — a modal title edit reaches the descriptions of the row's cards.
 import {
   DESCRIBED_ROW_LEVELS,
@@ -3026,10 +3027,8 @@ export const storeReconciledOptions = mutation({
     // they happen: a replay re-sends the same keys, writes nothing, and so
     // reaches the tail like every other re-sent item.
     let linkWrites = 0;
-    // NEO-859 — the READS a new set's team lookup spent
-    // (`bornSetTeamAndLeague`), charged like a write: they are per item, so
-    // they cannot hide in the fixed allowance below.
-    let lookupOps = 0;
+    // NEO-859 — new sets that inherited no team; handed to the fill job once.
+    const newSetIds: Array<Id<"selectorOptions">> = [];
     const linkCache = newChecklistLinkWriteCache();
     const writeSectionLinks = async (
       item: (typeof reconciledItems)[number],
@@ -3108,7 +3107,7 @@ export const storeReconciledOptions = mutation({
       // one that spent the budget rather than the one after it. Everything
       // already decided is written by the passes below and commits with this
       // transaction; the tail is untouched, not half-applied.
-      if (inserts + willPatch.size + linkWrites + lookupOps >= writeBudget) break;
+      if (inserts + willPatch.size + linkWrites >= writeBudget) break;
       itemsProcessed = i + 1;
       const item = reconciledItems[i];
       const parsed = items[i];
@@ -3558,14 +3557,13 @@ export const storeReconciledOptions = mutation({
         Object.keys(rowLabels.sportlots ?? {}).length > 0;
 
       // NEO-569 — a new set is born with its sport's major league.
-      // NEO-859 — and with the team its name says, and that team's league in
-      // its place (`bornSetTeamAndLeague`, shared by every creation site). The
-      // lookup's reads are charged to this call's budget.
+      // NEO-859 — through `bornSetTeamAndLeague`, shared by every creation
+      // site; a set that inherited no team has its name read by the fill job
+      // (`scheduleSetNameFill`) after this transaction's last insert.
       const born =
         level === "setName" && parentRowForCopyDown
-          ? await bornSetTeamAndLeague(ctx, parentRowForCopyDown, insertValue)
+          ? await bornSetTeamAndLeague(ctx, parentRowForCopyDown)
           : undefined;
-      if (born) lookupOps += born.ops;
       const teamDefault = born ? born.teamDefault : parentTeamDefault;
       const id = await ctx.db.insert("selectorOptions", {
         ...newRowSubtreeCounts(level),
@@ -3594,6 +3592,7 @@ export const storeReconciledOptions = mutation({
       });
       inserts++;
       linkedIds.push(id);
+      if (born?.readName) newSetIds.push(id);
       await writeSectionLinks(item, id);
     }
 
@@ -3722,7 +3721,8 @@ export const storeReconciledOptions = mutation({
     // patches, and the parent's `children` union. The reads (the sibling
     // collect, the ancestor walk, `annotateHasCards`) are the ~60 fixed
     // operations the budget already sets aside for and are not counted here.
-    const writeOps = inserts + patches + linkWrites + lookupOps;
+    const writeOps = inserts + patches + linkWrites;
+    await scheduleSetNameFill(ctx, newSetIds);
     const hasMore = itemsProcessed < reconciledItems.length;
     if (hasMore) {
       // Structured, and loud: a truncated store is the one result a caller

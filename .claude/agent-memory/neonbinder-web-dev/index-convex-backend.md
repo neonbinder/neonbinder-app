@@ -91,3 +91,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Per-owner override table wiring](reference_per_owner_override_table_wiring_checklist.md) — wipe graph, testing reset, scoped reset batch, guards test, tracked api.d.ts, optional ListingExtension pair
 - [Fixture range guard: test ids and prettier](reference_fixture_range_guard_cannot_tell_real_from_synthetic_in_tests.md) — a "real id" in a test must sit below the seed's floor; never prettier --write testing.ts
 - [Scope plan-carry keys when ids collide](pattern_scope_plan_carry_keys_when_source_ids_collide.md) — two leagues/slots share ids: scope keys in the write mutation; only a dry run shows the plan undercount
+- [Read free text for a team in a scheduled job](pattern_read_free_text_for_a_team_in_a_scheduled_job_not_the_insert.md) — span lookups cost 20-70 reads: creation sites schedule one fill job, never read in the insert transaction
