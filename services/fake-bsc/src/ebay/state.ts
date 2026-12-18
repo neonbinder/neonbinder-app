@@ -90,6 +90,18 @@ export interface EbayFulfillment {
   lineItems: Array<{ lineItemId: string; quantity: number }>;
 }
 
+/** One refund on an order (`paymentSummary.refunds[]`, and `lineItems[].refunds[]` when `lineIndex` is set). */
+export interface EbayRefund {
+  refundId: string;
+  refundReferenceId: string;
+  amountCents: number;
+  status: "REFUNDED" | "PENDING" | "FAILED";
+  /** ISO 8601 UTC with milliseconds. */
+  refundDate: string;
+  /** The line (by position) the refund is for, or null for an order-level refund. */
+  lineIndex: number | null;
+}
+
 export interface EbayOrder {
   orderId: string;
   creationDate: string;
@@ -99,6 +111,7 @@ export interface EbayOrder {
   cancelled: boolean;
   lines: EbayOrderLine[];
   fulfillments: EbayFulfillment[];
+  refunds: EbayRefund[];
 }
 
 export interface EbaySellerState {
@@ -125,6 +138,8 @@ export const MAX_IMAGES = 5_000;
 export const MAX_ORDERS = 500;
 /** Most fulfilments the fake keeps on one order. */
 export const MAX_FULFILLMENTS = 10;
+/** Most refunds the fake keeps on one order. */
+export const MAX_REFUNDS = 10;
 /**
  * The JSON size the fake stores of an item's free-form `conditionDescriptors`
  * and `packageWeightAndSize` (each). NB sends well under 200 bytes; past this
