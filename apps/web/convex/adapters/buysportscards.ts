@@ -65,6 +65,7 @@ import {
   takeUnnumberedPrintRun,
 } from "../../lib/cards/unnumbered-print-run";
 import { CHIP_ORDER as CHIP_CATALOGUE_ORDER, takeTrailingChipTokens } from "../../lib/cards/chip-name-tokens";
+import { takeTrailingStaffCodes } from "../../lib/cards/staff-code-tokens";
 import { CARD_NOTES_MAX } from "../cardNotes";
 // NEO-321 follow-up — a structured reason beside `success: false`, and the
 // self-imposed-limiter log line.
@@ -1392,6 +1393,17 @@ export function takeBscTeamAttributeTokens(teamName: string): {
   };
 }
 
+/**
+ * NEO-871: the chips a staff-code run claims. "CO" is both a staff code and a
+ * card-type chip, so a run that held it still claims the chip (NEO-743 read it
+ * off "Brian Pozos CO" before the run came off), merged into the chips taken
+ * from the names in the catalogue's order.
+ */
+function withStaffChips(chips: readonly string[], codes: readonly string[]): string[] {
+  if (!codes.includes("CO")) return [...chips];
+  return CHIP_CATALOGUE_ORDER.filter((chip) => chip === "CO" || chips.includes(chip));
+}
+
 /** The `chips` key, only when there is a claim (the common row stays `{ players, teams }`). */
 function withChips(chips: readonly string[]): { chips?: string[] } {
   return chips.length > 0 ? { chips: [...chips] } : {};
@@ -1476,6 +1488,12 @@ export function parsePlayersField(raw: string): {
     }
   }
 
+  // NEO-871: a trailing run of staff codes ("Brett Kennedy PC", "Jacoby Dale HC /
+  // TA") comes off before the name is split into people; it is dropped, never
+  // stored. After the team-card branch, so a team name is left alone.
+  const staff = takeTrailingStaffCodes(trimmed);
+  const working = staff.name;
+
   // 2. Parenthetical player list — e.g. "<description> (<players>) <tag>".
   // Extract names from INSIDE the parens (safe to comma/slash-split there,
   // isolated from the surrounding text); combine whatever text sits before
@@ -1483,9 +1501,12 @@ export function parsePlayersField(raw: string): {
   // description like "National League Leaders RBI" AND a trailing tag like
   // "LL"/"CPC"). Generic on purpose: validated against two different real
   // insert types, not hardcoded to League Leaders.
-  const parenMatch = trimmed.match(/^(.*)\(([^)]*)\)(.*)$/);
+  const parenMatch = working.match(/^(.*)\(([^)]*)\)(.*)$/);
   if (parenMatch) {
-    const [, before, inside, after] = parenMatch;
+    const [, before, rawInside, after] = parenMatch;
+    // NEO-871: the same run, on the text inside the parens, before it is split.
+    const insideStaff = takeTrailingStaffCodes(rawInside);
+    const inside = insideStaff.name;
     // NEO-333: the shared player splitter (`,`, `/`, `|`, suffix re-attach,
     // case-insensitive dedupe, bounded).
     const players = splitMarketplacePlayerNames(inside);
@@ -1501,7 +1522,7 @@ export function parsePlayersField(raw: string): {
       players: taken.names.slice(0, -1).filter(Boolean),
       teams: [],
       ...(namePrefix ? { namePrefix } : {}),
-      ...withChips(taken.chips),
+      ...withChips(withStaffChips(taken.chips, [...staff.codes, ...insideStaff.codes])),
       ...withRun,
       ...(players.unrepresentable ? { unrepresentable: true as const } : {}),
     };
@@ -1509,12 +1530,12 @@ export function parsePlayersField(raw: string): {
 
   // 3. Fallback — today's behavior: a plain single- or multi-player string.
   // NEO-333: the shared player splitter — see `./marketplaceNames`.
-  const players = splitMarketplacePlayerNames(trimmed);
+  const players = splitMarketplacePlayerNames(working);
   const taken = takeChipsFrom(players.names);
   return {
     players: taken.names.filter(Boolean),
     teams: [],
-    ...withChips(taken.chips),
+    ...withChips(withStaffChips(taken.chips, staff.codes)),
     ...withRun,
     ...(players.unrepresentable ? { unrepresentable: true as const } : {}),
   };

@@ -121,6 +121,7 @@ import {
   dropChipTokens,
   trimEndSpacesAndCommas,
 } from "../cards/chip-name-tokens";
+import { takeTrailingStaffCodes } from "../cards/staff-code-tokens";
 import { isNoClaimTeamText, isNoTeamText, NO_TEAM_AND_A_TEAM } from "./no-team";
 import { bracketedNotesEnd, matchBrackets, readProspectCell } from "./prospect";
 import { mixedProspectClaim } from "./prospect-team-text";
@@ -768,7 +769,8 @@ function notAPersonSubject(cell: string): string {
 function readPlayers(cell: string): { names: string[]; unnumberedPrintRun?: number } {
   const split = splitCellPrintRun(cell, cleanNamePart);
   return {
-    names: splitNames(split.name, true, (name) => !isNotAPerson(name), MAX_CARD_PLAYERS)
+    // NEO-871: a trailing run of staff codes comes off before the cell is split.
+    names: splitNames(takeTrailingStaffCodes(split.name).name, true, (name) => !isNotAPerson(name), MAX_CARD_PLAYERS)
       .map(dropChipTokens)
       .filter((name) => name !== ""),
     ...(split.unnumberedPrintRun !== undefined
@@ -1654,7 +1656,7 @@ function rowFromColumns(
     // The run can sit on either cell, so each is split before the two are joined.
     const firstPart = splitCellPrintRun(firstNames[i] ?? "", (t) => personName("", t));
     const lastPart = splitCellPrintRun(lastNames[i] ?? "", (t) => personName("", t));
-    const name = personName(firstPart.name, lastPart.name);
+    const name = takeTrailingStaffCodes(personName(firstPart.name, lastPart.name)).name;
     if (name === "") continue;
     unnumberedPrintRun ??= lastPart.unnumberedPrintRun ?? firstPart.unnumberedPrintRun;
     if (isNotAPerson(name)) notAPerson ||= dropChipTokens(name);
@@ -2556,7 +2558,7 @@ function readNamedColumns(
             continue;
           }
           const joined = splitCellPrintRun(cell, (t) => personName("", t));
-          const name = joined.name;
+          const name = takeTrailingStaffCodes(joined.name).name;
           if (name !== "" && !isNotAPerson(name)) {
             const kept = dropChipTokens(name);
             if (kept !== "") players.push(kept);

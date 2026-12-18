@@ -1,0 +1,114 @@
+/**
+ * NEO-871 - a minor-league staff card prints a role code after the name ("Brett
+ * Kennedy PC", "Jacoby Dale HC / TA", "Caitlin Haworth MP / N"). The trailing
+ * run comes off the name before it is split into people, in every place the
+ * parser reads a player: a free-text line, a delimited Player cell, the Last /
+ * First Name columns and a bare name under a section heading. A code is dropped,
+ * never stored; team cells are never touched.
+ */
+import { describe, expect, it } from "vitest";
+import { parsePublishedChecklist, parsePublishedChecklistCells } from "./parse-published-checklist";
+
+const players = (text: string) => parsePublishedChecklist(text).rows.map((r) => r.players);
+
+describe("a staff card's trailing role codes in a free-text line", () => {
+  it.each([
+    ["1 Brett Kennedy PC - Dodgers", ["Brett Kennedy"]],
+    ["2 Jacoby Dale HC / TA - Dodgers", ["Jacoby Dale"]],
+    ["3 Caitlin Haworth MP / N", ["Caitlin Haworth"]],
+    ["4 Brian Pozos CO", ["Brian Pozos"]],
+    ["5 Mar-Kun / Rine-Chan / Zu-Chan MAS", ["Mar-Kun", "Rine-Chan", "Zu-Chan"]],
+    ["6 Jose Caceres / Brett Kennedy PC", ["Jose Caceres", "Brett Kennedy"]],
+  ])("%j reads %j", (line, names) => {
+    expect(players(line)).toEqual([names]);
+  });
+
+  it("keeps the CO chip claim off the raw text", () => {
+    expect(parsePublishedChecklist("4 Brian Pozos CO").rows[0].chips).toEqual(["CO"]);
+    expect(parsePublishedChecklist("4 Brian Pozos HC / CO").rows[0].chips).toEqual(["CO"]);
+    expect(parsePublishedChecklist("1 Brett Kennedy PC").rows[0].chips).toBeUndefined();
+  });
+});
+
+describe("a staff card's trailing role codes in a delimited Player cell", () => {
+  const csv = (cell: string, team = "Dodgers") =>
+    parsePublishedChecklist(`Number,Player,Team\n1,${cell},${team}`).rows[0];
+
+  it.each([
+    ["Brett Kennedy PC", ["Brett Kennedy"]],
+    ["Jacoby Dale HC / TA", ["Jacoby Dale"]],
+    ["Caitlin Haworth MP / N", ["Caitlin Haworth"]],
+    ["Mar-Kun / Rine-Chan / Zu-Chan MAS", ["Mar-Kun", "Rine-Chan", "Zu-Chan"]],
+    ["Jose Caceres / Brett Kennedy PC", ["Jose Caceres", "Brett Kennedy"]],
+    ["Lena Valenzuela MGR / SAGM", ["Lena Valenzuela MGR"]],
+  ])("%j reads %j", (cell, names) => {
+    expect(csv(cell).players).toEqual(names);
+  });
+
+  it("keeps a lone trailing N, a code in the middle and lower or title case", () => {
+    for (const cell of ["Pat Smith N", "Pat HC Smith", "HC Smith", "Pat Smith Mas", "Pat Smith Ga"]) {
+      expect(csv(cell).players).toEqual([cell]);
+    }
+  });
+
+  it("leaves a value that is only codes as it was", () => {
+    expect(csv("HC / TA").players).toEqual(["HC", "TA"]);
+    expect(csv("MP / N").players).toEqual(["MP", "N"]);
+  });
+
+  it("claims CO off the raw cell and never touches the team cell", () => {
+    expect(csv("Brian Pozos CO")).toMatchObject({ players: ["Brian Pozos"], chips: ["CO"] });
+    expect(csv("Brett Kennedy PC", "Dallas Stars").teams).toEqual(["Dallas Stars"]);
+    expect(csv("Brett Kennedy PC", "Sacramento Kings").teams).toEqual(["Sacramento Kings"]);
+  });
+
+  it("stays fast on a huge cell", () => {
+    const start = Date.now();
+    csv(`Smith${" HC /".repeat(50_000)}`);
+    expect(Date.now() - start).toBeLessThan(3000);
+  });
+});
+
+describe("a staff card's trailing role codes in Last Name / First Name columns", () => {
+  it("takes the run off the joined name", () => {
+    const out = parsePublishedChecklist(
+      "No.\tLast Name\tFirst Name\n1\tKennedy PC\tBrett\n2\tDale HC / TA\tJacoby\n3\tHaworth MP / N\tCaitlin",
+    );
+    expect(out.rows.map((r) => r.players)).toEqual([["Brett Kennedy"], ["Jacoby Dale"], ["Caitlin Haworth"]]);
+  });
+});
+
+describe("a staff card's trailing role codes in a bare name under a heading", () => {
+  const run = (text: string, x: number, size = 9.1) => ({ text, x, end: x + text.length * 4.5, size });
+  const record = (line: number, items: ReturnType<typeof run>[]) => ({
+    line,
+    page: 1,
+    cells: items.map((i) => i.text),
+    xs: items.map((i) => i.x),
+    items,
+  });
+
+  it("takes the run off each name", () => {
+    const out = parsePublishedChecklistCells(
+      {
+        format: "pdf",
+        records: [
+          record(1, [run("Last Name", 52.5), run("First Name", 110.7), run("Team", 165.6)]),
+          record(2, [run("Trout", 52.5), run("Mike", 110.7), run("Angels", 165.6)]),
+          record(3, [run("COACHES", 52.5, 12)]),
+          record(4, [run("Brett Kennedy PC", 52.5)]),
+          record(5, [run("Jacoby Dale HC / TA", 52.5)]),
+          record(6, [run("Brian Pozos CO", 52.5)]),
+        ],
+      },
+      {},
+    );
+    expect(out.rows.map((r) => r.players)).toEqual([
+      ["Mike Trout"],
+      ["Brett Kennedy"],
+      ["Jacoby Dale"],
+      ["Brian Pozos"],
+    ]);
+    expect(out.rows[3].chips).toEqual(["CO"]);
+  });
+});
