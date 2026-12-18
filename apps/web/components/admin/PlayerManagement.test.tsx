@@ -4753,14 +4753,14 @@ describe("NEO-856: short caption name", () => {
     expect(field().value).toBe("KGJ");
   });
 
-  it("sends only it when only it changed, trimmed", async () => {
+  it("sends only it when only it changed, trimmed, a run of spaces as one", async () => {
     render(<PlayerManagement />);
     selectGriffey();
     expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
-    fireEvent.change(field(), { target: { value: "  KGJ " } });
+    fireEvent.change(field(), { target: { value: "  KG   Jr " } });
     save();
     await waitFor(() =>
-      expect(mockSavePlayerFields).toHaveBeenCalledWith({ id: "p-griffey", shortCaptionName: "KGJ" }),
+      expect(mockSavePlayerFields).toHaveBeenCalledWith({ id: "p-griffey", shortCaptionName: "KG Jr" }),
     );
   });
 

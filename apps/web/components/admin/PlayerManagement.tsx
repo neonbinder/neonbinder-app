@@ -297,7 +297,8 @@ function fieldSignature(fields: {
     fields.aliases.trim(),
     fields.birthYear.trim(),
     fields.country.trim(),
-    fields.shortCaptionName.trim(),
+    // One space for a run of them, as the server stores it.
+    fields.shortCaptionName.trim().replace(/\s+/g, " "),
     fields.leagueId,
     fields.careerFrom.trim(),
     fields.careerTo.trim(),
@@ -1831,7 +1832,7 @@ function PlayerDetail({
 
   const trimmedCountry = country.trim();
   const countryChanged = trimmedCountry !== (player.country ?? "");
-  const trimmedShortCaptionName = shortCaptionName.trim();
+  const trimmedShortCaptionName = shortCaptionName.trim().replace(/\s+/g, " ");
   const shortCaptionNameChanged =
     trimmedShortCaptionName !== (player.shortCaptionName ?? "");
   const leagueChanged = leagueId !== (player.leagueId ?? "");
