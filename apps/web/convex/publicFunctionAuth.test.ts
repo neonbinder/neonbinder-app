@@ -705,6 +705,71 @@ describe("NEO-743: the card-tag vocabulary is admin-gated", () => {
 });
 
 // ---------------------------------------------------------------------------
+// NEO-856 — the sticker caption word table's public surface
+// ---------------------------------------------------------------------------
+
+describe("NEO-856: the caption word table is admin-gated", () => {
+  /**
+   * `captionWords.list` and the four writers read and write GLOBAL vocabulary
+   * every card's sticker caption reads, so "admin" is the gate for all five.
+   * Called with valid but inert arguments: the gate runs before any is used.
+   */
+  const WORD_ADMIN_GATED: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
+    ["captionWords.list", (t) => t.query(api.captionWords.list, {})],
+    [
+      "captionWords.saveAbbreviation",
+      (t) => t.mutation(api.captionWords.saveAbbreviation, { name: "Diamond King", short: "DK" }),
+    ],
+    ["captionWords.saveDroppable", (t) => t.mutation(api.captionWords.saveDroppable, { name: "Dual" })],
+    [
+      "captionWords.savePlayer",
+      async (t) => {
+        const playerId = await t.run(async (ctx) => {
+          const sportId = await ctx.db.insert("selectorOptions", {
+            level: "sport",
+            value: "Baseball",
+            platformData: {},
+            children: [],
+            lastUpdated: 1,
+          });
+          return await ctx.db.insert("players", {
+            name: "Pete Crow-Armstrong",
+            nameNormalized: "armstrong crow pete",
+            sportId,
+            lastUpdated: 1,
+          });
+        });
+        return await t.mutation(api.captionWords.savePlayer, { playerId, short: "PCA" });
+      },
+    ],
+    [
+      "captionWords.remove",
+      async (t) => {
+        const id = await t.run((ctx) =>
+          ctx.db.insert("captionWords", { kind: "droppable", key: "dual", name: "Dual", lastUpdated: 1 }),
+        );
+        return await t.mutation(api.captionWords.remove, { id });
+      },
+    ],
+  ];
+
+  test.each(WORD_ADMIN_GATED)("%s rejects an anonymous caller", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    await expect(call(t)).rejects.toThrow(/Not authenticated/);
+  });
+
+  test.each(WORD_ADMIN_GATED)("%s rejects a signed-in non-admin", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    await expect(call(t.withIdentity(SIGNED_IN))).rejects.toThrow(/Admin access required/);
+  });
+
+  test("seedStartingRows is internal, not public", () => {
+    const src = readFileSync(join(__dirname, "captionWords.ts"), "utf8");
+    expect(src).toContain("export const seedStartingRows = internalMutation(");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // NEO-240 — the League Management public surface
 // ---------------------------------------------------------------------------
 
@@ -949,6 +1014,8 @@ describe("NEO-214: the Set Builder admin panel and its client-callable functions
     "resetLeaguesBatch",
     // NEO-743 — the card-tag vocabulary.
     "resetAttributeTagsBatch",
+    // NEO-856 — the sticker caption word table.
+    "resetCaptionWordsBatch",
     // NEO-306 / NEO-358 — in the loop, and pinned here so none can turn public
     // unnoticed: the pending SL set reviews, the sync notices, the derived
     // team index, and every collector's copies, binders and building sets.

@@ -80,6 +80,7 @@ import { schedulePlayerLeagueRecompute } from "./cardLeague";
 import { newStoredCardReadCache, type StoredCardReadCache } from "./storedCardTitle";
 import { MERGE_PLAYER_CHANGED, planPlayerMerge, type PlayerMergePlan } from "./lib/playerMergePlan";
 import { movePlayerSourceIds, sourceIdsOfPlayer } from "./lib/playerSourceIds";
+import { movePlayerCaptionWord } from "./lib/captionWordStore";
 import { teamFullName } from "../lib/teams/team-name";
 import { managingStintLabel } from "../lib/players/managing-stint-label";
 import { stintRoleValidator } from "./lib/stintRole";
@@ -627,6 +628,9 @@ async function finishStep(
   // NEO-771: its outside-source ids move to the kept row (the plan refused a
   // slot both hold differently), so no link is lost and none dangles.
   await movePlayerSourceIds(ctx, merge._id, keep._id);
+  // NEO-856: its caption short name moves to the kept row, or goes when that
+  // row has one, so no row names a player that is gone.
+  await movePlayerCaptionWord(ctx, merge._id, keep._id);
   await ctx.db.delete(merge._id);
 
   const { result, moved } = plan;

@@ -17,8 +17,8 @@ vi.mock("./lib/stickerCaption", async (importOriginal) => {
   const real = await importOriginal<typeof import("./lib/stickerCaption")>();
   return {
     ...real,
-    stickerCaptionResult: (inputs: Parameters<typeof real.stickerCaptionResult>[0]) =>
-      generated.forced ?? real.stickerCaptionResult(inputs),
+    stickerCaptionResult: (...args: Parameters<typeof real.stickerCaptionResult>) =>
+      generated.forced ?? real.stickerCaptionResult(...args),
   };
 });
 

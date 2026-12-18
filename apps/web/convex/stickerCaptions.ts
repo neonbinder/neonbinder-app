@@ -20,7 +20,11 @@ import {
   stickerCaptionResult,
   type StickerCaptionLevel,
 } from "./lib/stickerCaption";
-import { listingInputsForStoredCard } from "./storedCardTitle";
+import {
+  captionWordsForStoredCard,
+  listingInputsForStoredCard,
+  newStoredCardReadCache,
+} from "./storedCardTitle";
 
 /** A caption and whether it is the dealer's own. */
 export type CardStickerCaption = { caption: string; override: boolean };
@@ -42,8 +46,9 @@ export async function stickerCaptionOf(
     .first();
   if (own !== null) return { caption: own.caption, override: true };
   if (card.stickerCaption !== undefined) return { caption: card.stickerCaption, override: false };
-  const { inputs } = await listingInputsForStoredCard(ctx, card);
-  return { caption: stickerCaptionFor(inputs), override: false };
+  const cache = newStoredCardReadCache();
+  const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
+  return { caption: stickerCaptionFor(inputs, await captionWordsForStoredCard(ctx, card, cache)), override: false };
 }
 
 /**
@@ -60,8 +65,9 @@ async function gradeOf(
   override: boolean,
 ): Promise<StickerCaptionLevel> {
   if (override) return captionLevel(caption);
-  const { inputs } = await listingInputsForStoredCard(ctx, card);
-  const generated = stickerCaptionResult(inputs);
+  const cache = newStoredCardReadCache();
+  const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
+  const generated = stickerCaptionResult(inputs, await captionWordsForStoredCard(ctx, card, cache));
   return generated.caption === caption ? generated.level : captionLevel(caption);
 }
 

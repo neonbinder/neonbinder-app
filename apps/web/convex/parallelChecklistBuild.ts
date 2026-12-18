@@ -199,6 +199,7 @@ export { BLOCKED_SOURCE_LOOKING_UP_TEAMS, BLOCKED_SOURCE_NOT_TIDY };
 import { titleChainFacts } from "./listingShortName";
 import { newCardLeagueCache } from "./cardLeague";
 import { newAttributeTagReadCache, tagMapForAttributes } from "./lib/attributeTagStore";
+import { newCaptionWordRowsCache } from "./lib/captionWordStore";
 import {
   bornCardAttributes,
   deriveOwnLevelFeatures,
@@ -2153,6 +2154,8 @@ async function openCopyPage(
   const leagueCache = newCardLeagueCache();
   // NEO-743 — the card-tag vocabulary, read once per page if a copy needs it.
   const tagCache = newAttributeTagReadCache();
+  // NEO-856 — the sticker caption word table, read once per page.
+  const captionCache = newCaptionWordRowsCache();
   const parallelSport = async (): Promise<Id<"selectorOptions"> | undefined> => {
     pageSport ??= {
       id: await findSportForSelectorOption(ctx, parallelId),
@@ -2238,6 +2241,7 @@ async function openCopyPage(
     parallelSport,
     leagueCache,
     tagCache,
+    captionCache,
     newIdOf,
     lookup,
     playerName,
@@ -2339,6 +2343,7 @@ async function insertOneCopy(
     parallelSport,
     leagueCache,
     tagCache,
+    captionCache,
     newIdOf,
     lookup,
     playerName,
@@ -2596,7 +2601,7 @@ async function insertOneCopy(
     ctx,
     card,
     set,
-    { sport: parallelSport, leagueCache, tagCache },
+    { sport: parallelSport, leagueCache, tagCache, captionCache },
     ledger,
   );
   env.writes +=
@@ -3191,7 +3196,7 @@ async function insertOneBorn(
     ctx,
     card,
     bornSet,
-    { sport: env.parallelSport, leagueCache: env.leagueCache },
+    { sport: env.parallelSport, leagueCache: env.leagueCache, captionCache: env.captionCache },
     ledger,
   );
   env.writes +=

@@ -141,6 +141,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 | Leagues | Edit leagues | `/admin/leagues` | `leagues` | — | — | shipped | — | — |
 | Franchises | Group a club's historical team rows | `/admin/franchises` | `franchises` | — | — | shipped | — | — |
 | Tags | Card-tag vocabulary | `/admin/tags` | `attributeTags` | FILE | — | shipped | — | — |
+| Caption Words | Abbreviations, player short names and droppable words for sticker captions; add, edit, remove | `/admin/caption-words` | `captionWords` | — | — | shipped | — | — |
 | Pipeline runs | Every user's photo pipeline runs; abort | `/admin/pipeline-runs` | `placeholderPipeline` | — | — | shipped | — | — |
 | Card requests | Crew replies to collectors | `/admin/card-requests`, crew desk | `collectionRequests`, `requests`, `crewDesk` | — | — | shipped | — | — |
 | Sync status (all users) | Read-only view of every collector's sync | `/admin/sync-status` | `listingSync`, `adminUsers` | — | — | shipped | — | — |

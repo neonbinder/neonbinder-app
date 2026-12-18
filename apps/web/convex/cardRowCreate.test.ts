@@ -22,6 +22,7 @@ import {
 import type { Id } from "./_generated/dataModel";
 import { createCardCountLedger } from "./cardCounts";
 import { titleForStoredCard } from "./storedCardTitle";
+import { NO_CAPTION_WORDS, type CaptionWords } from "./lib/stickerCaption";
 
 /**
  * NEO-358 — `insertCardRow` asks every card's sport (`sportId`); NEO-363
@@ -65,6 +66,25 @@ function baseSet(overrides: Partial<CardRowSetContext> = {}): CardRowSetContext 
     ...overrides,
   };
 }
+
+describe("buildCardRowForInsert — the sticker caption's words (NEO-856)", () => {
+  const donruss = (words?: CaptionWords) =>
+    buildCardRowForInsert(
+      baseCard({ cardNumber: "5" }),
+      baseSet({ setNameValue: "Donruss", titleLevels: [{ name: "Diamond Kings" }, { name: "Gold" }], year: "2024" } as Partial<CardRowSetContext>),
+      1_700_000_000_000,
+      words,
+    ).row.stickerCaption;
+
+  test("born with the table's abbreviation, before any piece drops", () => {
+    expect(donruss({ ...NO_CAPTION_WORDS, abbreviations: [{ key: "diamond king", short: "DK" }] })).toBe("DK Gold Griffey");
+  });
+
+  test("an empty table (or none handed in) says the full names", () => {
+    expect(donruss(NO_CAPTION_WORDS)).toBe("Diamond King Gold");
+    expect(donruss()).toBe("Diamond King Gold");
+  });
+});
 
 describe("buildCardRowForInsert — imageUrls is never written", () => {
   test("the built row carries no imageUrls key at all", () => {

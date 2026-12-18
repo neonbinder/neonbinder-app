@@ -54,6 +54,14 @@ import {
   type AttributeTagReadCache,
 } from "./lib/attributeTagStore";
 import type { AttributeTagMap } from "./lib/attributeTags";
+import {
+  captionWordRows,
+  captionWordsFromRows,
+  newCaptionWordRowsCache,
+  type CaptionWordReadCtx,
+  type CaptionWordRowsCache,
+} from "./lib/captionWordStore";
+import type { CaptionWords } from "./lib/stickerCaption";
 
 export type StoredCardInputs = ListingCardInputs & {
   playerNames: string[];
@@ -108,6 +116,11 @@ export type StoredCardReadCache = {
    * that carries a chip the code does not name (`tagMapForAttributes`).
    */
   attributeTags: AttributeTagReadCache;
+  /**
+   * NEO-856 — the caption word table, read once per cache for the first card
+   * whose caption is built (`captionWordsForStoredCard`).
+   */
+  captionWords: CaptionWordRowsCache;
 };
 
 export function newStoredCardReadCache(): StoredCardReadCache {
@@ -118,7 +131,39 @@ export function newStoredCardReadCache(): StoredCardReadCache {
     teamSplits: new Map(),
     leagueCollege: new Map(),
     attributeTags: newAttributeTagReadCache(),
+    captionWords: newCaptionWordRowsCache(),
   };
+}
+
+/**
+ * NEO-856 — the words a stored card's caption is built with: the table's
+ * abbreviations and droppable words, and the short names of the card's own
+ * players that have a row (found by player id, named as the card's inputs name
+ * them: the NB name and the printed one). The table is read once per `cache`.
+ * `ctx` may be a reader with no `query` (the rename overlay's `get`-only
+ * reader): then nothing is read and the caption has no words, which is the
+ * generator's own answer for an empty table.
+ */
+export async function captionWordsForStoredCard(
+  ctx: ReadCtx,
+  card: Pick<Doc<"cardChecklist">, "playerIds" | "playerLinks">,
+  cache: StoredCardReadCache = newStoredCardReadCache(),
+): Promise<CaptionWords> {
+  const reader = ctx as { db: Partial<CaptionWordReadCtx["db"]> };
+  const rows =
+    typeof reader.db.query === "function" ? await captionWordRows(ctx as unknown as CaptionWordReadCtx, cache.captionWords) : [];
+  const withShortName = new Set(rows.filter((row) => row.kind === "player").map((row) => row.key));
+  const players: Array<{ playerId: string; names: string[] }> = [];
+  if (withShortName.size > 0) {
+    const ids = [...new Set(card.playerIds ?? [])].slice(0, MAX_CARD_PLAYERS);
+    for (const id of ids) {
+      if (!withShortName.has(id as string)) continue;
+      const name = await playerNameFor(ctx, id, cache);
+      const printed = (card.playerLinks ?? []).filter((l) => l.playerId === id).map((l) => l.nameOnCard);
+      players.push({ playerId: id as string, names: name === null ? printed : [name, ...printed] });
+    }
+  }
+  return captionWordsFromRows(rows, players);
 }
 
 /** A player's NB name, or null for an id that no longer resolves. */

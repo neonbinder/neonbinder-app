@@ -64,7 +64,13 @@ import { newStoredCardReadCache } from "./storedCardTitle";
 import { tagMapForAttributes, type AttributeTagReadCache } from "./lib/attributeTagStore";
 import { MAX_CARD_PLAYERS } from "./features/cardAttention";
 import { withoutLinkedNames } from "./lib/pendingLinkedNames";
-import { stickerCaptionFor } from "./lib/stickerCaption";
+import { NO_CAPTION_WORDS, stickerCaptionFor, type CaptionWords } from "./lib/stickerCaption";
+import {
+  cardCaptionPlayers,
+  captionWordRows,
+  captionWordsFromRows,
+  type CaptionWordRowsCache,
+} from "./lib/captionWordStore";
 import {
   planCardPlayerDefaults,
   type CardPlayerFacts,
@@ -372,6 +378,8 @@ export function buildCardRowForInsert(
   card: NewCardRow,
   set: CardRowSetContext,
   now: number,
+  /** NEO-856 — the words its sticker caption is built with (`insertCardRow` reads the table). */
+  captionWords: CaptionWords = NO_CAPTION_WORDS,
 ): BuiltCardRow {
   // NEO-71-74: precedence = the leaf node's complete features snapshot
   // (already resolved at that node's own creation time) < card-observed
@@ -475,7 +483,7 @@ export function buildCardRowForInsert(
     ? titleCutReasonFor(listingInputs, listingTitle, listingTitle.title)
     : undefined;
 
-  const stickerCaption = stickerCaptionFor(listingInputs);
+  const stickerCaption = stickerCaptionFor(listingInputs, captionWords);
 
   const carried = card.carried ?? {};
   const pendingPlayerNames = withoutLinkedNames(card.pendingPlayerNames, card.playerLinks);
@@ -601,6 +609,12 @@ export type CardRowIndexing = {
    * vocabulary (`ListingSetContext.attributeTags`) reads nothing.
    */
   tagCache?: AttributeTagReadCache;
+  /**
+   * NEO-856 — the caption word table, read once per page for the cards'
+   * sticker captions. Absent, each card reads it for itself (same answer,
+   * more reads).
+   */
+  captionCache?: CaptionWordRowsCache;
 };
 
 /**
@@ -658,10 +672,15 @@ export async function insertCardRow(
   // read through its one reader. A chip the code names never needs it.
   const attributeTags =
     set.attributeTags ?? (await tagMapForAttributes(ctx, card.attributes, indexing.tagCache));
+  const captionWords = captionWordsFromRows(
+    await captionWordRows(ctx, indexing.captionCache),
+    cardCaptionPlayers(card),
+  );
   const built = buildCardRowForInsert(
     card,
     attributeTags ? { ...set, attributeTags } : set,
     Date.now(),
+    captionWords,
   );
   // The insert below is typed against the schema, so leaving `sportId` (or
   // any required field the build forgot) off this object is a type error.

@@ -1283,3 +1283,43 @@ describe("mergeStep: NEO-771 outside-source ids", () => {
     expect(await player(t, w.away)).not.toBeNull();
   });
 });
+
+describe("mergeStep: NEO-856 caption short names", () => {
+  const rows = (t: T) => t.run((ctx) => ctx.db.query("captionWords").collect());
+  const plant = (t: T, playerId: Id<"players">, short: string) =>
+    t.run((ctx) =>
+      ctx.db.insert("captionWords", { kind: "player", key: playerId as string, playerId, short, lastUpdated: 1 }),
+    );
+
+  test("the merged-away player's short name moves to the kept player", async () => {
+    const t = newT();
+    const w = await world(t);
+    await plant(t, w.away, "AW");
+
+    const out = await runMerge(t, w);
+
+    expect(out.status).toBe("merged");
+    const left = await rows(t);
+    expect(left.map((r) => [r.kind, r.key, r.playerId, r.short])).toEqual([["player", w.keep, w.keep, "AW"]]);
+  });
+
+  test("when the kept player has one, theirs stays and the other goes", async () => {
+    const t = newT();
+    const w = await world(t);
+    await plant(t, w.away, "AW");
+    await plant(t, w.keep, "KP");
+
+    const out = await runMerge(t, w);
+
+    expect(out.status).toBe("merged");
+    expect((await rows(t)).map((r) => [r.playerId, r.short])).toEqual([[w.keep, "KP"]]);
+  });
+
+  test("a table with no row for the merged-away player is left alone", async () => {
+    const t = newT();
+    const w = await world(t);
+    await t.run((ctx) => ctx.db.insert("captionWords", { kind: "droppable", key: "dual", name: "Dual", lastUpdated: 1 }));
+    await runMerge(t, w);
+    expect((await rows(t)).map((r) => r.key)).toEqual(["dual"]);
+  });
+});

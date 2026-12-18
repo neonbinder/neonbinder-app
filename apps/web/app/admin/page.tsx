@@ -4,6 +4,7 @@ import {
   BuildingOffice2Icon,
   ClipboardDocumentListIcon,
   InboxArrowDownIcon,
+  PencilSquareIcon,
   SignalIcon,
   SquaresPlusIcon,
   TagIcon,
@@ -76,6 +77,12 @@ const TOOL_DETAILS: Record<
     description:
       "Rename the tags Tidy Up learned, match one to a chip, drop one from listings, or forget it so Tidy Up asks again.",
     icon: TagIcon,
+    accent: "text-neon-teal-text group-hover:border-neon-teal/50",
+  },
+  "/admin/caption-words": {
+    description:
+      "Set the abbreviations, player short names and droppable words that fit a sticker caption on its label.",
+    icon: PencilSquareIcon,
     accent: "text-neon-teal-text group-hover:border-neon-teal/50",
   },
   "/admin/pipeline-runs": {

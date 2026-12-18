@@ -23,20 +23,38 @@
  * "#" goes on its own when that brings the caption to 15 or less, and at the
  * 2-piece floor a caption still over 15 loses its "#".
  *
+ * Abbreviations first (NEO-856; Jason: "build a table in the admin section that
+ * holds these accepted abbreviations for captions and only use those"; chosen
+ * 2026-12-18: used before any piece drops, "Diamond King Gold #5 Griffey" is
+ * "DK Gold Griffey"): when the full caption does not fit 15, every variant
+ * level says the table's short text for each name it holds (`CaptionWords`,
+ * whole words, singular or plural, any case, longest name first; never the set,
+ * the number or a name). If a level changed, the fit test, the drops, the floor
+ * and the fallbacks below go on from the shortened levels.
+ *
  * The fallbacks (Jason, 2026-12-16: "if those drops all fail the last option
  * was # Name"): when the drops leave a caption over 20, these are tried in
  * order and the first that comes to 20 or less stands, always blue:
  *  1. the card number and last name;
  *  2. the same with the spaces inside each last name closed up
  *     ("MontesDeOca"); a card name is never closed up, so that card skips it;
- *  3. an autographed card with exactly two players of its own, "#<number> Dual
+ *  3. every variant level in full, then the number and the card's player short
+ *     names (NEO-856, "Black #RVA-27 PCA"; Jason approved Pete Crow-Armstrong as
+ *     "PCA": a player's short name is used only when the last name makes the
+ *     caption too long, and is never invented). A player with no row in the
+ *     table keeps the last name, and the steps 3 to 5 are skipped when none of
+ *     the card's players has a row or the card has its own name as subject;
+ *  4. the last variant level in full, then the number and the short names;
+ *  5. the card number and the short names;
+ *  6. an autographed card with exactly two players of its own, "#<number> Dual
  *     AU" (Jason: `yes "#CS-AJ-BB Dual AU" works for captions`);
- *  4. every variant level in full, then the number ("Insert Parallel #N");
- *  5. the last variant level in full, then the number;
- *  6. step 4 without the droppable words (`STICKER_CAPTION_DROPPABLE_WORDS`);
- *  7. step 5 without the droppable words (6 and 7 are skipped when a level
+ *  7. every variant level in full, then the number ("Insert Parallel #N");
+ *  8. the last variant level in full, then the number;
+ *  9. step 7 without the droppable words (the table's `droppable` list, one
+ *     word each: Jason, "a list of droppable words, Dual would be on that list");
+ * 10. step 8 without the droppable words (9 and 10 are skipped when a level
  *     would lose its whole name: "Gold" alone would name the wrong card);
- *  8. the card number alone.
+ * 11. the card number alone.
  * A serial-numbered card says its "/N" last in every one of them, and a step it
  * does not fit in fails (Jason, 2026-12-16: "Serial Number should always stay
  * ... I would rather "#PTP-26 /10" over "Black #PTP-26""). An unnumbered "PR N"
@@ -67,13 +85,30 @@ export const STICKER_CAPTION_FIT = 15;
 export const STICKER_CAPTION_MIN_PIECES = 2;
 
 /**
- * Words a caption may leave out of a variant level when the full level will not
- * fit (NEO-863; Jason: "a list of droppable words, Dual would be on that list ...
- * We can add to that list over time"). Whole words, any case, matched after
- * `captionSingular` ("Refractors" is "Refractor"). Level pieces only, never the
- * set or a name. One input, so an admin table can replace it later (NEO-856).
+ * NEO-856 — the words the admin's `captionWords` table gives a caption, read
+ * once per transaction by the caller (`lib/captionWordStore.ts`) and handed in:
+ * this module stays pure. An empty table is no words at all, with no code
+ * fallback.
  */
-export const STICKER_CAPTION_DROPPABLE_WORDS: readonly string[] = ["Dual", "Refractor"];
+export type CaptionWords = {
+  /** A variant level's name (`captionWordKey`) and the caption text that stands for it. */
+  abbreviations: ReadonlyArray<{ key: string; short: string }>;
+  /** One-word keys (`captionWordKey`) a caption may leave out of a variant level. */
+  droppable: ReadonlySet<string>;
+  /**
+   * The short names of THIS card's own linked players, found by player id by the
+   * caller and keyed by the name the card's inputs carry for each (the NB name,
+   * and the name printed on the card). A player with no row is absent.
+   */
+  playerShortNames: ReadonlyMap<string, string>;
+};
+
+/** The words of an empty table: nothing abbreviated, nothing droppable, no short names. */
+export const NO_CAPTION_WORDS: CaptionWords = {
+  abbreviations: [],
+  droppable: new Set(),
+  playerShortNames: new Map(),
+};
 
 /** `clean` up to 15 characters, `check` (blue) 16 to 20, `fix` (pink) over 20. */
 export type StickerCaptionLevel = "clean" | "check" | "fix";
@@ -141,6 +176,34 @@ export function captionSingular(text: string): string {
   return singularPlurals(text).replace(/[\p{L}\p{N}'’]+/gu, singularWordOf);
 }
 
+/**
+ * A caption word as the table keys it: every plural word singular, single
+ * spaces, lower case. "Diamond Kings", "diamond  king" and "Diamond King" are
+ * one key.
+ */
+export function captionWordKey(text: string): string {
+  return captionSingular(text).trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * `text` with every table name it holds as whole words replaced by its short
+ * text, longest name first, in one pass (a short text is never abbreviated
+ * again). `text` is a level, already singular.
+ */
+function abbreviated(text: string, abbreviations: CaptionWords["abbreviations"]): string {
+  const usable = abbreviations
+    .filter(({ key }) => key.length > 0)
+    .slice()
+    .sort((a, b) => b.key.length - a.key.length || a.key.localeCompare(b.key));
+  if (usable.length === 0) return text;
+  const shorts = new Map(usable.map(({ key, short }) => [key, short]));
+  const names = usable.map(({ key }) => key.split(" ").map(escapeRegExp).join("\\s+"));
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}'’])(?:${names.join("|")})(?![\\p{L}\\p{N}'’])`, "giu");
+  return text.replace(pattern, (hit) => shorts.get(captionWordKey(hit)) ?? hit);
+}
+
 /** Every piece the card has, as the title says it, in reading order. */
 function piecesOf(inputs: ListingCardInputs): Piece[] {
   const pieces: Piece[] = [];
@@ -181,16 +244,33 @@ function fitted(pieces: readonly Piece[], limit: number): string | undefined {
 export type StickerCaptionResult = { caption: string; level: StickerCaptionLevel };
 
 /**
- * The caption a card prints under its code, and its level. Pieces drop until it
- * fits 15 or 2 are left. Those 2 stand at 16 to 20 (blue). Over 20, the
- * fallbacks listed in the file header are tried in order (`fallbackCaption`) and
- * the first that fits 20 stands, always graded blue (`check`) so the operator is
- * told the rest was left out; a card none of them fits keeps the dropped
- * caption, pink. Empty only when the card has no piece at all. The level is derived
- * here every time; no flag is stored.
+ * The pieces with every variant level saying its table abbreviations (NEO-856);
+ * the same list, untouched, when no level holds one.
  */
-export function stickerCaptionResult(inputs: ListingCardInputs): StickerCaptionResult {
-  const all = piecesOf(inputs);
+function withAbbreviations(pieces: readonly Piece[], words: CaptionWords): readonly Piece[] {
+  if (words.abbreviations.length === 0) return pieces;
+  return pieces.map((piece) => {
+    if (piece.kind !== "level") return piece;
+    const text = abbreviated(piece.text, words.abbreviations);
+    return text === piece.text ? piece : { ...piece, text };
+  });
+}
+
+/**
+ * The caption a card prints under its code, and its level. When the full
+ * caption is over 15 the table's abbreviations are said first (`words`), then
+ * pieces drop until it fits 15 or 2 are left. Those 2 stand at 16 to 20
+ * (blue). Over 20, the fallbacks listed in the file header are tried in order
+ * (`fallbackCaption`) and the first that fits 20 stands, always graded blue
+ * (`check`) so the operator is told the rest was left out; a card none of them
+ * fits keeps the dropped caption, pink. Empty only when the card has no piece
+ * at all. The level is derived here every time; no flag is stored.
+ */
+export function stickerCaptionResult(inputs: ListingCardInputs, words: CaptionWords): StickerCaptionResult {
+  const full = piecesOf(inputs);
+  const fits = fitted(full, STICKER_CAPTION_FIT);
+  if (fits !== undefined) return { caption: fits, level: captionLevel(fits) };
+  const all = withAbbreviations(full, words);
   let kept = all;
   for (;;) {
     const caption = fitted(kept, STICKER_CAPTION_FIT);
@@ -204,7 +284,7 @@ export function stickerCaptionResult(inputs: ListingCardInputs): StickerCaptionR
   // At the floor, a caption still over 15 loses its "#", silently.
   const floor = render(kept, false);
   if (floor.length > STICKER_CAPTION_MAX) {
-    const fallback = fallbackCaption(inputs, all);
+    const fallback = fallbackCaption(inputs, all, words);
     if (fallback !== undefined) return { caption: fallback, level: "check" };
   }
   return { caption: floor, level: captionLevel(floor) };
@@ -216,20 +296,45 @@ function within20(pieces: readonly Piece[]): string | undefined {
 }
 
 /** A level piece without its droppable words; undefined when nothing is left. */
-function withoutDroppable(piece: Piece): Piece | undefined {
-  const words = STICKER_CAPTION_DROPPABLE_WORDS.map((word) => word.toLowerCase());
+function withoutDroppable(piece: Piece, droppable: ReadonlySet<string>): Piece | undefined {
   const text = piece.text
     .split(/\s+/)
-    .filter((word) => !words.includes(word.toLowerCase()))
+    .filter((word) => !droppable.has(captionWordKey(word)))
     .join(" ");
   return text ? { ...piece, text } : undefined;
+}
+
+/**
+ * The name piece with each of the card's players that has a table row saying its
+ * short name, the others their last name (`titleSurnames`, in the same order as
+ * `titleSubjectParts`' people). Undefined when the card has its own name as
+ * subject, has no name piece, or none of its players has a row.
+ */
+function shortNamePiece(inputs: ListingCardInputs, name: Piece | undefined, words: CaptionWords): Piece | undefined {
+  if (!name || words.playerShortNames.size === 0) return undefined;
+  const { subject, people } = titleSubjectParts(inputs);
+  if (subject) return undefined;
+  const surnames = titleSurnames(inputs);
+  let swapped = false;
+  const parts = people.map((person, index) => {
+    const short = words.playerShortNames.get(person);
+    if (short === undefined) return surnames[index];
+    swapped = true;
+    return short;
+  });
+  if (!swapped) return undefined;
+  return { ...name, text: parts.filter(Boolean).join(" & ") };
 }
 
 /**
  * The first fallback that comes to 20 or less, in the order the file header lists
  * them, or undefined when none does (or the card has no number).
  */
-function fallbackCaption(inputs: ListingCardInputs, all: readonly Piece[]): string | undefined {
+function fallbackCaption(
+  inputs: ListingCardInputs,
+  all: readonly Piece[],
+  words: CaptionWords,
+): string | undefined {
   const number = all.find(({ kind }) => kind === "number");
   if (!number) return undefined;
   const name = all.find(({ kind }) => kind === "name");
@@ -239,7 +344,7 @@ function fallbackCaption(inputs: ListingCardInputs, all: readonly Piece[]): stri
   const serial: Piece[] = inputs.printRun ? [{ kind: "run", text: `/${inputs.printRun}` }] : [];
   // Only the level pieces lose droppable words; a level with nothing left skips the step.
   const trimmed = (pieces: readonly Piece[]) => {
-    const left = pieces.map(withoutDroppable).filter((piece): piece is Piece => piece !== undefined);
+    const left = pieces.map((piece) => withoutDroppable(piece, words.droppable)).filter((piece): piece is Piece => piece !== undefined);
     return left.length === pieces.length ? left : [];
   };
   const withNumber = (pieces: readonly Piece[]) => (pieces.length ? within20([...pieces, number, ...serial]) : undefined);
@@ -248,6 +353,11 @@ function fallbackCaption(inputs: ListingCardInputs, all: readonly Piece[]): stri
     name && !titleSubjectParts(inputs).subject
       ? { ...name, text: titleSurnames(inputs).filter(Boolean).map((surname) => surname.replace(/\s+/g, "")).join(" & ") }
       : undefined;
+  // NEO-856 — the card's players' short names, only for those with a row; the rest keep their last
+  // name. None with a row, or a card name as subject: no step.
+  const shortName = shortNamePiece(inputs, name, words);
+  const withShort = (pieces: readonly Piece[]) =>
+    shortName && pieces.length ? within20([...pieces, number, shortName, ...serial]) : undefined;
   // Two signers: the card's own players, not cameos and not `titleSurnames` (one subject when the card has its own name).
   const dual =
     isAutographed(inputs) && inputs.playerNames?.length === 2
@@ -256,6 +366,9 @@ function fallbackCaption(inputs: ListingCardInputs, all: readonly Piece[]): stri
   const candidates: (string | undefined)[] = [
     name && (fitted([number, name, ...serial], STICKER_CAPTION_FIT) ?? within20([number, name, ...serial])),
     closedName && within20([number, closedName, ...serial]),
+    withShort(levels),
+    withShort(lastLevel),
+    shortName && within20([number, shortName, ...serial]),
     dual,
     withNumber(levels),
     withNumber(lastLevel),
@@ -267,8 +380,8 @@ function fallbackCaption(inputs: ListingCardInputs, all: readonly Piece[]): stri
 }
 
 /** The caption alone, for callers that grade it by length. */
-export function stickerCaptionFor(inputs: ListingCardInputs): string {
-  return stickerCaptionResult(inputs).caption;
+export function stickerCaptionFor(inputs: ListingCardInputs, words: CaptionWords): string {
+  return stickerCaptionResult(inputs, words).caption;
 }
 
 /**
