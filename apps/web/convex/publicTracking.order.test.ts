@@ -206,6 +206,11 @@ describe("publicTracking.scanPage, an order's token", () => {
       ["a BSC order marked CANCELLED", { platform: "bsc", status: "CANCELLED" }, "cancelled"],
       ["an eBay order FULFILLED", { platform: "ebay", status: "FULFILLED" }, "shipped"],
       [
+        "an eBay order partly refunded and fulfilled, with a shipment",
+        { platform: "ebay", status: "PARTIALLY_REFUNDED_FULFILLED", shipments: [{ trackingNumber: "9400111899223197428490" }] },
+        "shipped",
+      ],
+      [
         "a paid order with a reported shipment",
         { platform: "myslabs", status: "PAID", shipments: [{ trackingNumber: "1234567890" }] },
         "shipped",

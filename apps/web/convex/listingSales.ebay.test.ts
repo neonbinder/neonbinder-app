@@ -1690,3 +1690,63 @@ describe("eBay orders sharing a tracking number (NEO-903)", () => {
     expect(JSON.stringify(out)).not.toContain("THEIRS");
   });
 });
+
+describe("the version-3 catch-up repairs a stored v2-era refunded order (NEO-903)", () => {
+  clockAt(LEGACY_NOW);
+  const TRACK = "9400111899223197428490";
+  const ful = { fulfillments: [{ fulfillmentId: "F1", shipmentTrackingNumber: TRACK, shippingCarrierCode: "USPS" }], total: 1 };
+
+  test("status, ship group key and refunded total are filled; nothing already applied or pulled is touched or re-applied", async () => {
+    const s = await setup();
+    await add(s, s.cardId, { homeId: s.box, condition: "Near Mint", quantity: 10 });
+    await startEbay(s);
+    await link(s, s.cardId, "NM");
+    const lines = [{ legacyItemId: "L1", sku: SKU(s) }];
+
+    // The v2 read: partly refunded, not yet fulfilled; the shipment is held.
+    fulfillments["ORD-1"] = ful;
+    pages = [[raw({ orderId: "ORD-1", lines, payment: "PARTIALLY_REFUNDED", hrefs: 1 })]];
+    await poll(s);
+    expect(await totalQty(s)).toBe(9);
+    // Make the stored row what v2 left: no key, no refunded total, a line the seller already pulled.
+    await s.t.run(async (ctx) => {
+      const [row] = await ctx.db.query("marketplaceSales").collect();
+      const { refundedCents: _r, ...totals } = row.totals;
+      await ctx.db.patch(row._id, {
+        shipGroupKey: undefined,
+        totals,
+        items: row.items.map((i) => ({ ...i, pulledAt: 4242 })),
+      });
+      const st = (await ctx.db.query("marketplaceListingStates").collect())[0];
+      await ctx.db.patch(st._id, { orderReadVersion: 2 } as never);
+    });
+    const before = (await sales(s))[0];
+    expect(before).toMatchObject({ status: "PARTIALLY_REFUNDED" });
+    expect(before.shipGroupKey).toBeUndefined();
+    expect(before.shipments).toHaveLength(1);
+    const callsBefore = fulfillmentCalls.length;
+
+    // The catch-up read: eBay now says fulfilled, still one fulfilment, and a 98 cent refund.
+    pages = [
+      [
+        {
+          ...raw({ orderId: "ORD-1", lines, payment: "PARTIALLY_REFUNDED", fulfillment: "FULFILLED", hrefs: 1, modified: NOW + 90_000 }),
+          paymentSummary: { refunds: [{ refundId: "R1", refundStatus: "REFUNDED", amount: { value: "0.98" } }] },
+        },
+      ],
+    ];
+    await poll(s);
+
+    const after = (await sales(s))[0];
+    expect(await sales(s)).toHaveLength(1);
+    expect(after.status).toBe("PARTIALLY_REFUNDED_FULFILLED");
+    expect(after.shipGroupKey).toBe(TRACK);
+    expect(after.totals.refundedCents).toBe(98);
+    expect(after.shipments).toEqual(before.shipments);
+    expect(fulfillmentCalls).toHaveLength(callsBefore);
+    expect(after.items).toHaveLength(before.items.length);
+    expect(after.items[0]).toMatchObject({ applied: true, pulledAt: 4242, cardId: before.items[0].cardId });
+    expect(after.items[0].from).toEqual(before.items[0].from);
+    expect(await totalQty(s)).toBe(9);
+  });
+});

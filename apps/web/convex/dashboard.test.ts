@@ -1645,10 +1645,11 @@ describe("validDayStart (NEO-853)", () => {
 
 describe("sales", () => {
   type Item = { cardId?: Id<"cardChecklist">; quantity?: number; problem?: "unmatched" | "linkMismatch" | "oversold"; shortBy?: number; listed?: { title?: string; players?: string }; pulledAt?: number; from?: Id<"collectionCopies">[] };
-  function order(s: S, o: { platform?: "bsc" | "ebay" | "myslabs"; orderNo: string; status: string; orderDate: number; items?: Item[]; ownerId?: string }) {
+  function order(s: S, o: { platform?: "bsc" | "ebay" | "myslabs"; orderNo: string; status: string; orderDate: number; items?: Item[]; ownerId?: string; shipGroupKey?: string }) {
     return s.t.run((ctx) =>
       ctx.db.insert("marketplaceSales", {
         ownerId: o.ownerId ?? ME.subject,
+        ...(o.shipGroupKey !== undefined ? { shipGroupKey: o.shipGroupKey } : {}),
         platform: o.platform ?? "bsc",
         orderId: `id-${o.orderNo}`,
         orderNo: o.orderNo,
@@ -1759,6 +1760,25 @@ describe("sales", () => {
     expect(out.dealer).toBe(true);
     expect(out.orders.map((o) => o.orderNo)).toEqual(["SLAB-1", "SLAB-3"]);
     expect(out.orders[0].id).toBe(open);
+  });
+
+  test("NEO-903: two eBay orders on one tracking number are both listed while unshipped, neither once shipped; the number never groups them here", async () => {
+    const s = await setup();
+    const key = "9400111899223197428490";
+    await order(s, { platform: "ebay", orderNo: "E-A", status: "PARTIALLY_REFUNDED", orderDate: NOW - DAY });
+    await order(s, { platform: "ebay", orderNo: "E-B", status: "PAID", orderDate: NOW });
+    expect((await s.me.query(api.dashboard.sales, {})).orders.map((o) => o.orderNo)).toEqual(["E-B", "E-A"]);
+
+    const shipped = await setup();
+    await order(shipped, { platform: "ebay", orderNo: "E-A", status: "PARTIALLY_REFUNDED_FULFILLED", orderDate: NOW - DAY, shipGroupKey: key });
+    await order(shipped, { platform: "ebay", orderNo: "E-B", status: "FULFILLED", orderDate: NOW, shipGroupKey: key });
+    expect(await shipped.me.query(api.dashboard.sales, {})).toEqual({ dealer: true, orders: [], more: false });
+
+    // A shared number on orders that are not yet shipped does not merge them in this list.
+    const keyed = await setup();
+    await order(keyed, { platform: "ebay", orderNo: "E-A", status: "PAID", orderDate: NOW - DAY, shipGroupKey: key });
+    await order(keyed, { platform: "ebay", orderNo: "E-B", status: "PAID", orderDate: NOW, shipGroupKey: key });
+    expect((await keyed.me.query(api.dashboard.sales, {})).orders.map((o) => o.orderNo)).toEqual(["E-B", "E-A"]);
   });
 
   test("an unpaid order, or one whose status NB does not know, stays hidden: never to ship", async () => {
