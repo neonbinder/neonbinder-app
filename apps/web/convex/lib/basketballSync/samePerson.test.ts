@@ -358,6 +358,33 @@ describe("the whole load: pros", () => {
     expect(r.unprovenPros).toEqual([]);
   });
 
+  describe("two ids with his whole birth date, one with a season after his first pro year", () => {
+    const him = { birthDate: "1991-05-05" };
+    const nb = pro({ ...him, firstYear: 2012 });
+    const second = [{ gender: "men", athleteIds: ["12"], playerIds: ["p1"], why: "contested" }];
+
+    test.each([
+      ["too many seasons", id("11", [[2009, "a"], [2012, "a"]], him), id("12", [[2016, "a", "", 1]], him)],
+      ["two schools in one season", id("11", [[2011, "a"], [2012, "a"]], him), id("12", [[2012, "b"], [2013, "b"]], him)],
+    ])("the one without it is him (%s)", (why, early, late) => {
+      expect(evidence(early, late)).toEqual(ruledOut(why));
+      const r = pros([early, late], [nb]);
+      expect(r.links).toEqual({ "11": { playerId: "p1", proof: "birth date" }, "12": undefined });
+      expect(r.spareIds).toEqual([]);
+      expect(r.unprovenPros).toEqual(second);
+      expect(r.strayCollegeSeasons).toEqual([]);
+    });
+
+    test("two without it, or two with it, are still a tie", () => {
+      const at = (i: string, label: number, school: string) => id(i, [[label, school]], him);
+      for (const label of [2012, 2014]) {
+        const r = pros([at("11", label, "a"), at("12", label, "b")], [nb]);
+        expect(r.links).toEqual({ "11": undefined, "12": undefined });
+        expect(r.unprovenPros).toHaveLength(2);
+      }
+    });
+  });
+
   describe("a second college id of a pro already matched", () => {
     const him = { birthDate: "1991-05-05" };
     const matched = id("11", [[2011, "a", "4"], [2012, "a", "4"]], him);
@@ -403,6 +430,64 @@ describe("the whole load: pros", () => {
         expect(r.people).toHaveLength(2);
         expect(r.unprovenPros).toEqual(unproven("12"));
       }
+    });
+
+    describe("is refused when anything it carries disagrees", () => {
+      const facts = { birthCity: "St. Wren", birthState: "ZZ", heightInches: 76 };
+      const first = id("11", [[2011, "a", "4"], [2012, "a", "4"]], { ...him, ...facts });
+      const undated = id("11", [[2011, "a", "4"], [2012, "a", "4"]], facts);
+      // No jersey and no birthplace: only NB's stint proves it. The college rule leaves it UNPROVEN.
+      const spare = (who: Who = {}, jersey?: string, school = "a") => id("12", [[2010, school], [2011, "a", jersey]], who);
+      const refused = (a: Source, b: Source, by = nb) => {
+        expect(evidence(a, b)).toEqual(UNPROVEN);
+        const r = pros([a, b], [by]);
+        expect(r.links).toMatchObject({ "11": { playerId: "p1" }, "12": undefined });
+        expect(r.spareIds).toEqual([]);
+        expect(r.unprovenPros).toEqual(unproven("12"));
+      };
+      const joins = (a: Source, b: Source, by = nb) => {
+        const r = pros([a, b], [by]);
+        expect(Object.keys(r.links)).toEqual(["11+12"]);
+        expect(r.spareIds).toMatchObject([{ athleteIds: ["12"], playerId: "p1" }]);
+        expect(r.unprovenPros).toEqual([]);
+      };
+
+      test("a birthplace", () => {
+        refused(first, spare({ birthCity: "Elsewhere", birthState: "ZZ" }));
+        refused(first, spare({ birthCity: "St. Wren", birthState: "YY" }));
+        refused(first, spare({ birthState: "YY" }));
+        joins(first, spare({ birthState: "ZZ" }));
+      });
+
+      test("a height, by more than 2 inches", () => {
+        refused(first, spare({ heightInches: 79 }));
+        joins(first, spare({ heightInches: 78 }));
+      });
+
+      test("a jersey in one season at one school", () => {
+        refused(first, spare({}, "5"));
+        // Another season's jersey is no matter.
+        joins(first, id("12", [[2010, "a", "5"], [2011, "a"]]));
+      });
+
+      test("the pro's birth date, though the year is his and the person matched has none", () => {
+        const own = { ...nb, athleteIds: ["11"] };
+        refused(undated, spare({ birthDate: "1991-05-06" }), own);
+        joins(undated, spare({ birthDate: "1991-05-05" }), own);
+      });
+
+      test("a school neither has, unless the whole birth dates are equal", () => {
+        const own = { ...nb, athleteIds: ["11"] };
+        refused(undated, spare({}, undefined, "c"), own);
+        joins(undated, spare(him, undefined, "c"), own);
+        joins(undated, spare({}, undefined, "c"), { ...own, collegeStints: [...nb.collegeStints, { school: "c" }] });
+      });
+
+      test("and a birth year alone proves nothing", () => {
+        const year = pro({ birthYear: 1991, firstYear: 2014, athleteIds: ["11"] });
+        refused(undated, spare(him), year);
+        joins(undated, spare(him), { ...year, birthDate: "1991-05-05" });
+      });
     });
 
     test("two that can't both be him join nobody", () => {

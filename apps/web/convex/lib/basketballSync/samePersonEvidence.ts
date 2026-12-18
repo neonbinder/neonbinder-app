@@ -27,7 +27,12 @@ const MAX_CAREER_SEASONS = 7;
 const HEIGHT_TOLERANCE_INCHES = 2;
 
 const firstLabel = (seasons: ReadonlyArray<RecordSeason>) => seasons[0].label;
-const lastLabel = (seasons: ReadonlyArray<RecordSeason>) => seasons[seasons.length - 1].label;
+const lastLabel = (seasons: ReadonlyArray<{ label: number }>) => seasons[seasons.length - 1].label;
+
+/** Known on both sides, and different. */
+const differ = (a: string | undefined, b: string | undefined): boolean => !!a && !!b && a !== b;
+const heightsDiffer = (a: CollegeRecord, b: CollegeRecord): boolean =>
+  !!a.heightInches && !!b.heightInches && Math.abs(a.heightInches - b.heightInches) > HEIGHT_TOLERANCE_INCHES;
 
 /**
  * What the facts say about two records THAT SHARE A NAME (the caller has
@@ -40,8 +45,7 @@ const lastLabel = (seasons: ReadonlyArray<RecordSeason>) => seasons[seasons.leng
  */
 export function collegeEvidence(a: CollegeRecord, b: CollegeRecord): CollegeEvidence {
   if (a.gender !== b.gender) return { kind: "ruled-out", by: "other gender" };
-  if (a.birthDate && b.birthDate && a.birthDate !== b.birthDate)
-    return { kind: "ruled-out", by: "birth dates differ" };
+  if (differ(a.birthDate, b.birthDate)) return { kind: "ruled-out", by: "birth dates differ" };
 
   const sharedSeasons = new Set<number>();
   const sharedSchoolSeasons = new Set<number>();
@@ -63,12 +67,8 @@ export function collegeEvidence(a: CollegeRecord, b: CollegeRecord): CollegeEvid
 
   if (a.birthDate && a.birthDate === b.birthDate) return { kind: "proven", by: "birth date" };
   const sameBirthplace =
-    a.birthCity !== undefined &&
-    a.birthCity === b.birthCity &&
-    (!a.birthState || !b.birthState || a.birthState === b.birthState);
-  const heightsDisagree =
-    !!a.heightInches && !!b.heightInches && Math.abs(a.heightInches - b.heightInches) > HEIGHT_TOLERANCE_INCHES;
-  if (sameBirthplace && !heightsDisagree) return { kind: "proven", by: "birthplace" };
+    a.birthCity !== undefined && a.birthCity === b.birthCity && !differ(a.birthState, b.birthState);
+  if (sameBirthplace && !heightsDiffer(a, b)) return { kind: "proven", by: "birthplace" };
   if (sameJersey) return { kind: "proven", by: "same season, school and jersey" };
   const [earlier, later] = lastLabel(a.seasons) < firstLabel(b.seasons) ? [a, b] : [b, a];
   const end = lastLabel(earlier.seasons);
@@ -80,6 +80,23 @@ export function collegeEvidence(a: CollegeRecord, b: CollegeRecord): CollegeEvid
   )
     return { kind: "proven", by: "next season, same school" };
   return { kind: "unproven" };
+}
+
+/**
+ * Does anything two records carry disagree? Wider than a rule-out of
+ * `collegeEvidence`: a birthplace, a height or a jersey that differs is enough.
+ * For a pro's second college id, which must not disagree at all.
+ */
+export function collegeRecordsDisagree(a: CollegeRecord, b: CollegeRecord): boolean {
+  return (
+    collegeEvidence(a, b).kind === "ruled-out" ||
+    differ(a.birthCity, b.birthCity) ||
+    differ(a.birthState, b.birthState) ||
+    heightsDiffer(a, b) ||
+    a.seasons.some((x) =>
+      b.seasons.some((y) => x.label === y.label && x.school === y.school && differ(x.jersey, y.jersey)),
+    )
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -134,6 +151,12 @@ export const PRO_LEAGUE_OF: Record<CollegeGender, BasketballLeague> = { men: "nb
 export const birthYearOf = (who: { birthDate?: string; birthYear?: number }): number | undefined =>
   who.birthDate ? Number(who.birthDate.slice(0, 4)) : who.birthYear;
 
+/** Has he a college season after the pro's first pro year? */
+export const playedAfterFirstProYear = (
+  person: Pick<CollegePerson, "seasons">,
+  pro: Pick<ProCareer, "firstYear">,
+): boolean => pro.firstYear !== undefined && lastLabel(person.seasons) > pro.firstYear;
+
 /**
  * What the facts say about a college person and an NB pro.
  *
@@ -159,9 +182,7 @@ export function proEvidence(person: CollegePerson, pro: NbPro): ProEvidence {
   const proBornIn = birthYearOf(pro);
   if (bornIn !== undefined && proBornIn !== undefined && bornIn !== proBornIn)
     return { kind: "ruled-out", by: "birth years differ" };
-  const last = person.seasons[person.seasons.length - 1].label;
-  if (pro.firstYear !== undefined && last > pro.firstYear)
-    return { kind: "ruled-out", by: "college after first pro year" };
+  if (playedAfterFirstProYear(person, pro)) return { kind: "ruled-out", by: "college after first pro year" };
 
   // NB holds only the year, and the two years are equal: a difference was ruled out above.
   if (pro.birthDate === undefined && bornIn !== undefined && proBornIn !== undefined)
@@ -174,7 +195,7 @@ export function proEvidence(person: CollegePerson, pro: NbPro): ProEvidence {
     )
   )
     return { kind: "proven", by: "college stint" };
-  if (pro.firstYear === last && (pro.collegeStints.length === 0 || atHisSchool(() => true)))
+  if (pro.firstYear === lastLabel(person.seasons) && (pro.collegeStints.length === 0 || atHisSchool(() => true)))
     return { kind: "proven", by: "first pro year" };
   return { kind: "unproven" };
 }

@@ -27,6 +27,8 @@ import { namesAgree } from "../sourceRosterWrites";
 import {
   birthYearOf,
   collegeEvidence,
+  collegeRecordsDisagree,
+  playedAfterFirstProYear,
   PRO_LEAGUE_OF,
   PRO_PROOFS,
   proEvidence,
@@ -121,7 +123,7 @@ export type HistoryResolution = {
     playerId: string;
     seasons: Array<{ label: number; school: string }>;
   }>;
-  /** A pro's further college ids: not joined to the person matched to him, each proven to be him by itself. */
+  /** A pro's further college ids: not joined to the person matched to him by the college rule, each proven to be him by itself (`spareProof`). */
   spareIds: Array<{
     gender: CollegePerson["gender"];
     athleteIds: ReadonlyArray<string>;
@@ -158,17 +160,42 @@ function strongest(claims: ReadonlyArray<Claim>): Claim[] {
 }
 
 /**
+ * The strongest claims on one pro. A tie on an equal whole birth date goes to
+ * those with no college season after his first pro year.
+ */
+function strongestOnPro(claims: ReadonlyArray<Claim>): Claim[] {
+  const best = strongest(claims);
+  if (best.length < 2 || PRO_PROOFS[best[0].tier] !== "birth date") return best;
+  const inTime = best.filter((c) => !playedAfterFirstProYear(c.person, c.pro));
+  return inTime.length > 0 ? inTime : best;
+}
+
+/** A college person and the records he was made from. */
+type Sourced = { person: CollegePerson; records: ReadonlyArray<CollegeRecord> };
+
+/**
  * A college person who is not the one matched to `pro`, but claims him: the
  * proof that he is that pro as well (the files give some players a second id),
- * or nothing. The seasons of the person already matched are the pro's, so a
- * first pro year at another school proves nothing; they are given undated,
- * which keeps them from being a "college stint" proof of their own.
+ * or nothing. Nothing is proven when
+ *  - his birth date is not the pro's, or a record of his disagrees with one of
+ *    the person matched (`collegeRecordsDisagree`);
+ *  - he has a school that neither the pro's stints nor the person matched has,
+ *    unless his whole birth date is equal to either's;
+ *  - the proof is a birth year alone: the year has already ruled out what it
+ *    can, so it is left out here.
+ * The seasons of the person matched are the pro's, so a first pro year at
+ * another school proves nothing; they are given undated, which keeps them from
+ * being a "college stint" proof of their own.
  */
-function spareProof(person: CollegePerson, pro: NbPro, matched: CollegePerson): ProProof | undefined {
-  const evidence = proEvidence(person, {
-    ...pro,
-    collegeStints: [...pro.collegeStints, ...matched.seasons.map(({ school }) => ({ school }))],
-  });
+function spareProof({ person, records }: Sourced, pro: NbPro, matched: Sourced): ProProof | undefined {
+  const { birthDate } = person;
+  if (birthDate && pro.birthDate && birthDate !== pro.birthDate) return undefined;
+  if (records.some((a) => matched.records.some((b) => collegeRecordsDisagree(a, b)))) return undefined;
+  const collegeStints = [...pro.collegeStints, ...matched.person.seasons.map(({ school }) => ({ school }))];
+  const his = new Set(collegeStints.map((s) => s.school));
+  const sameBirthDate = !!birthDate && (birthDate === pro.birthDate || birthDate === matched.person.birthDate);
+  if (!sameBirthDate && person.seasons.some((s) => !his.has(s.school))) return undefined;
+  const evidence = proEvidence(person, { ...pro, birthYear: undefined, collegeStints });
   return evidence.kind === "proven" ? evidence.by : undefined;
 }
 
@@ -179,10 +206,10 @@ const anyRuledOut = (a: ReadonlyArray<CollegeRecord>, b: ReadonlyArray<CollegeRe
  * Every row of every season as people, each with the NB pro he is, if any.
  *
  * A pro goes to a person only when that claim is the one strongest on BOTH
- * sides: one pro to one person, and a tie links nobody. A person who loses to
- * the one matched joins him when his own evidence proves the same pro
- * (`spareProof`) and the college rule rules out neither him and the person
- * matched, nor him and another such person.
+ * sides: one pro to one person, and a tie links nobody (but see
+ * `strongestOnPro`). A person who loses to the one matched joins him when his
+ * own evidence proves the same pro and disagrees with neither (`spareProof`),
+ * and the college rule does not rule out him and another such person.
  */
 export function resolveHistory(load: {
   rows: ReadonlyArray<SchoolSeasonRow>;
@@ -222,15 +249,16 @@ export function resolveHistory(load: {
   for (const claims of claimsOfPerson.values()) {
     const best = strongest(claims);
     if (best.length > 1) continue;
-    const onHisPro = strongest(claimsOnPro.get(best[0].pro.playerId) ?? []);
+    const onHisPro = strongestOnPro(claimsOnPro.get(best[0].pro.playerId) ?? []);
     if (onHisPro.length === 1 && onHisPro[0] === best[0]) matched.set(best[0].pro.playerId, best[0]);
     else losing.push(best[0]);
   }
   const records = (person: CollegePerson) => recordsOf.get(person) ?? [];
   const provenSpares = losing.flatMap(({ person, pro }) => {
     const to = matched.get(pro.playerId);
-    if (!to || anyRuledOut(records(person), records(to.person))) return [];
-    const proof = spareProof(person, pro, to.person);
+    if (!to) return [];
+    const sourced = (p: CollegePerson): Sourced => ({ person: p, records: records(p) });
+    const proof = spareProof(sourced(person), pro, sourced(to.person));
     return proof ? [{ person, playerId: pro.playerId, proof }] : [];
   });
   const spares = provenSpares.filter(

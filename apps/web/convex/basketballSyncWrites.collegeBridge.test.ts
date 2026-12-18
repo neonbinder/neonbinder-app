@@ -166,6 +166,23 @@ describe("a same-name player with a different college id", () => {
     expect(await snapshot(t)).toEqual(after);
   });
 
+  test("an equal birth date links him though he has a college season after the first pro year; a birth year does not", async () => {
+    const { t, sportId, ravens, nba } = await world();
+    const seed = (name: string, value: string, born: { birthDate: string } | { birthYear: number }) =>
+      seedPlayer(t, sportId, { name, slot: ["espnMcbbAthleteId", value], teamYears: from(ravens, S + 1), ...born });
+    const dated = await seed(NAME, "4001", { birthDate: BORN });
+    const yearOnly = await seed("Rowan Pettibone", "4002", { birthYear: 2004 });
+    await apply(t, "nba", nba, [
+      { athleteId: "5001", fullName: NAME, birthDate: BORN },
+      { athleteId: "5002", fullName: "Rowan Pettibone", birthDate: BORN },
+    ]);
+    expect(await heldBy(t, dated)).toEqual([["espnMcbbAthleteId", "4001"], ["espnNbaAthleteId", "5001"]]);
+    expect(await heldBy(t, yearOnly)).toHaveLength(1);
+    const { players, questions } = await snapshot(t);
+    expect(players).toHaveLength(2);
+    expect(questions).toMatchObject([{ targetId: yearOnly }]);
+  });
+
   test("with no college stint on him, only a birth date can prove it", async () => {
     const { t, sportId, nba } = await world();
     const proven = await seedPlayer(t, sportId, { slot: ["espnMcbbAthleteId", "4001"], birthDate: BORN });

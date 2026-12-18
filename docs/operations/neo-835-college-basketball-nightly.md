@@ -285,7 +285,7 @@ The command waits and prints one report per pair. In the dry run read `fromName`
 |---|---|
 | `would-fold` | Dry run: nothing stands in the way. |
 | `folded` | Moved, and the old row is gone. `moved` has the counts. |
-| `refused` | See `reasons`; the old row stays. The two are in different sports or leagues, the school would pass the alias limit, or something the fold does not move still names the old row: a set or checklist row's team, a smart binder's rule, an open sync question, another team's parent club. Settle that, then run again. The other pairs go on. |
+| `refused` | See `reasons`; nothing is moved or deleted. The school's row is not a basketball team in a college league, the two are in different sports or leagues, the school would pass the alias limit, or something the fold does not move still names the old row: a set or checklist row's team, a smart binder's rule, an open sync question, another team's parent club. Settle that, then run again. The other pairs go on. |
 | `leftover` | The old row is gone and something still names it. For stints and cards (a dry run only) a real run moves them; `otherReferences` names anything else, to be fixed by hand. |
 | `nothing-to-do` | The old row is gone and nothing names it. |
 
@@ -303,8 +303,8 @@ compared, so do a dry run first and check `toName` and the listed players: the r
 run moves the stints and cards on exactly that old id to that school. For a rerun
 after the old row is gone, reuse the original command's exact pair and check it
 against the `team_fold_deleted` log line, which records both ids (`fromTeamId` and
-`toTeamId`). The school row must be a basketball team in a college league, and a
-rerun refuses, moving nothing, when it is not. **A rerun of a finished fold writes
+`toTeamId`). The school row must be a basketball team in a college league: every dry
+run, first runs included, says `refused` when it is not, and a real run moves nothing. **A rerun of a finished fold writes
 nothing** and answers `nothing-to-do`.
 
 ### 10.3 Linking the schools
@@ -367,7 +367,8 @@ nothing else. Compare the two before going on:
 
 - `lastRun.detail.counts`: `people`, `idsFolded` (extra ids joined to one person),
   `playersCreated`, `playersLinked`, `playersUnchanged`, `stintsAdded`,
-  `stintsExtended`, `collegeIdsLinked`, `prosProven`, `unprovenPros`, `held`,
+  `stintsExtended`, `collegeIdsLinked`, `prosProven`, `unprovenPros`,
+  `spareCollegeIds` (second ids of a pro, below), `held`,
   `schoolsNotLinked`, `seasonsAfterLeavingD1`.
 - `history.waiting`: schools with no NB link, the most games first (`waitingTotal`
   counts them all). The top of the list is where a Division I school that should have
@@ -378,6 +379,7 @@ nothing else. Compare the two before going on:
 | Line | Means |
 |---|---|
 | `Unproven pro (no proof): ...` / `(contested)` | A separate player was made beside a same-name pro who could not be proven, or ruled out, as the same person. |
+| `Second college id of a pro (<proof>): ...` | The files give the pro two college ids. This one's seasons went to him as well and no second player was made. It had its own proof (a birth year alone is not one), and nothing on it disagreed with NB's pro or with his first id: birth date, birthplace, height, jersey, or a school neither has (allowed when the birth dates are equal). `spareCollegeIds` counts these lines. One that did disagree is an `Unproven pro (contested)` line. |
 | `Shared id, other name: ...` | A pro's ESPN id is on a college player of another name. Not linked. |
 | `Stray college season, not written: ...` | The season starts in or after the pro's first pro year. |
 | `NB stint at another school: ...` | NB has the pro at a school the files do not. NB's stint stays. |

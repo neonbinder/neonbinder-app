@@ -411,6 +411,29 @@ describe("refusals", () => {
     await refused(t, w, /different sports/);
   });
 
+  test("a school outside college basketball, though the two rows match each other", async () => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    const dryRunSays = async (reason: RegExp) => {
+      const [pair] = (await t.action(run, { pairs: w.pairs })).pairs;
+      expect(pair.status).toBe("refused");
+      expect(pair.reasons.join(" ")).toMatch(reason);
+    };
+    await t.run((ctx) => ctx.db.patch(w.league, { level: "major" }));
+    await dryRunSays(/not in a college league/);
+    await refused(t, w, /not in a college league/);
+
+    await t.run(async (ctx) => {
+      await ctx.db.patch(w.league, { level: "college" });
+      const sportId = await ctx.db.insert("selectorOptions", {
+        level: "sport", value: "Football", platformData: {}, children: [], lastUpdated: 1,
+      });
+      for (const id of [w.women, w.school]) await ctx.db.patch(id, { sportId });
+    });
+    await dryRunSays(/not in basketball/);
+    await refused(t, w, /not in basketball/);
+  });
+
   test("more names than one team may hold", async () => {
     const t = convexTest(schema, modules);
     const w = await world(t, {}, {
@@ -638,6 +661,9 @@ describe("late references", () => {
       const late = await player(t, w, "Late Arrival", [{ teamId: w.women, fromYear: 2025, toYear: 2026 }]);
       const card = await addCard(t, w, 1, [w.women]);
       const before = await snapshot(t);
+      const [dry] = (await t.action(run, { pairs: w.pairs })).pairs;
+      expect(dry.status).toBe("refused");
+      expect(dry.reasons.join(" ")).toMatch(reason);
       await expect(t.action(run, { pairs: w.pairs, ...ARMED })).rejects.toThrow(reason);
       expect(await snapshot(t)).toEqual(before);
       expect((await get(t, late))?.teamYears).toEqual([{ teamId: w.women, fromYear: 2025, toYear: 2026 }]);

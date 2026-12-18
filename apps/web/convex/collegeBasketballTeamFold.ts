@@ -341,9 +341,12 @@ export const readPair = internalQuery({
       aliasesSkipped: [],
       dropped: [],
     };
-    if (!to) facts.reasons.push("The school's row is gone.");
-    if (!from || !to) return facts;
-    facts.reasons.push(...mismatchReasons(from, to));
+    if (!to) {
+      facts.reasons.push("The school's row is gone.");
+      return facts;
+    }
+    facts.reasons.push(...(await targetReasons(ctx, from, to)));
+    if (!from) return facts;
     facts.dropped = droppedFacts(from, to);
     if (facts.reasons.length > 0) return facts;
     try {
@@ -370,11 +373,18 @@ async function requirePair(
   const from = await ctx.db.get(pair.fromTeamId);
   const to = await ctx.db.get(pair.toTeamId);
   if (!to) throw new ConvexError("The school's row is gone.");
-  // With the old row gone nothing says the two were a pair, so the school row
-  // answers for itself: a rerun with the wrong `to` would move late references to it.
-  const [reason] = from ? mismatchReasons(from, to) : await schoolReasons(ctx, to);
+  const [reason] = await targetReasons(ctx, from, to);
   if (reason) throw new ConvexError(reason);
   return { from, to };
+}
+
+/**
+ * Why `from` may not fold into `to`, or nothing. The school row always answers
+ * for itself too: a pair that match each other can both be outside college
+ * basketball, and once the old row is gone nothing else says they were a pair.
+ */
+async function targetReasons(ctx: ReadCtx, from: Doc<"teams"> | null, to: Doc<"teams">): Promise<string[]> {
+  return [...(from ? mismatchReasons(from, to) : []), ...(await schoolReasons(ctx, to))];
 }
 
 /** Why a row is not a college basketball school, or nothing. */
@@ -687,7 +697,7 @@ const pairReportValidator = v.object({
   toName: v.union(v.string(), v.null()),
   /**
    * `would-fold` (dry run) / `folded`; `nothing-to-do`: the old row is gone and
-   * nothing names it; `refused`: see `reasons`, the old row stays; `leftover`:
+   * nothing names it; `refused`: see `reasons`, nothing is moved or deleted; `leftover`:
    * the old row is gone and something still names it (in a dry run, also the
    * stints and cards a real run would move).
    */
@@ -848,7 +858,7 @@ export const run = internalAction({
         players: found.players,
         otherReferences,
       };
-      if (facts.fromName === null && facts.toName !== null) {
+      if (facts.fromName === null && reasons.length === 0) {
         if (isMovable(found)) {
           report.reasons.push(
             "The old team is gone, but players or cards still name it. A real run moves them to the school.",
