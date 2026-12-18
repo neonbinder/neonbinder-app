@@ -438,7 +438,13 @@ The stored file is lost when any other college run starts: a night, a night's dr
 the other gender's history, or this one with other arguments. The next start then
 begins from zero.
 
-**A rerun of a finished history writes nothing.** It reads every file again, and its
-record must show `lastRun.counts` with `created: 0` and `updated: 0`, and
-`playersUnchanged` in place of `playersCreated` and `playersLinked`. Run it once after
-each real run as the check.
+**A rerun of a finished history writes nothing**, but for the exception below. It
+reads every file again, and its record must show `lastRun.counts` with `created: 0` and
+`updated: 0`, and `playersUnchanged` in place of `playersCreated` and `playersLinked`.
+Run it once after each real run as the check, as a dry run.
+
+The exception: a pro's second college id that was not proven the first time, with its
+season inside the years the first run gave him. The rerun takes those years as the proof,
+joins the two ids, and writes the pro's seasons and id to the separate player the first
+run made. In an offline replay of the files of 2026-12-18 that was one man and one woman,
+each shown as `playersLinked: 1`.

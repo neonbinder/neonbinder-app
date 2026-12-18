@@ -11,7 +11,7 @@
  */
 import { namesAgree } from "../sourceRosterWrites";
 import type { BasketballLeague } from "./leagues";
-import type { CollegeGender, CollegeRecord, RecordSeason } from "./samePersonRecords";
+import { seasonsOf, type CollegeGender, type CollegeRecord, type RecordSeason } from "./samePersonRecords";
 
 export type Evidence<RuleOut extends string, Proof extends string> =
   | { kind: "ruled-out"; by: RuleOut }
@@ -176,7 +176,8 @@ export const playedAfterFirstProYear = (
  *    equal whole dates beat the first pro year too, because the files give some
  *    pros a one-game college row after they left; a year alone does not;
  *  - "college stint" is a DATED stint NB holds at one of his schools, with one
- *    of his labels there inside it (a stint with no `toYear` runs on);
+ *    of his labels there among its seasons (`seasonsOf`; a stint with no
+ *    `toYear` runs on);
  *  - "first pro year" stands for the draft year, which NB does not hold: his
  *    last college season is the one the pro career starts in. A pro whose
  *    college stints are all at other schools does not get it.
@@ -200,7 +201,8 @@ export function proEvidence(person: CollegePerson, pro: NbPro): ProEvidence {
     pro.collegeStints.some((s) => person.seasons.some((x) => x.school === s.school && covers(s, x.label)));
   if (
     atHisSchool(
-      (s, label) => s.fromYear !== undefined && s.fromYear <= label && (s.toYear === undefined || label <= s.toYear),
+      // `label + 1` stands for the end of a stint that has none: past the season asked about.
+      (s, label) => seasonsOf({ ...s, toYear: s.toYear ?? label + 1 }).some((x) => x.label === label),
     )
   )
     return { kind: "proven", by: "college stint" };

@@ -17,7 +17,6 @@
  */
 import { normalizePlayerName } from "../../players";
 import { namesAgree } from "../sourceRosterWrites";
-import { seasonsOf } from "./proCollegeMatch";
 import { resolveHistory, type HistoryResolution, type ResolvedPerson } from "./samePerson";
 import {
   collegeRuleOut,
@@ -28,7 +27,14 @@ import {
   type CollegeRuleOut,
   type NbPro,
 } from "./samePersonEvidence";
-import { collegeRecords, groupBy, type BioRow, type CollegeRecord, type SchoolSeasonRow } from "./samePersonRecords";
+import {
+  collegeRecords,
+  groupBy,
+  seasonsOf,
+  type BioRow,
+  type CollegeRecord,
+  type SchoolSeasonRow,
+} from "./samePersonRecords";
 
 export type CollegeFile = { rows: ReadonlyArray<SchoolSeasonRow>; bios: ReadonlyArray<BioRow> };
 

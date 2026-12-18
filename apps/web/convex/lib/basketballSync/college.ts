@@ -12,7 +12,6 @@ import type { CollegePlayerCoreRow, CollegeRosterRow } from "../../adapters/spor
 import type { Id } from "../../_generated/dataModel";
 import type { CollegeRowDecision } from "../sourceCollegeWrites";
 import { COLLEGE_LEAGUE_FACTS, type CollegeBasketballLeague } from "./collegeRosterSource";
-import { seasonsOf } from "./proCollegeMatch";
 import {
   collegeRecords,
   collegeRuleOut,
@@ -27,7 +26,7 @@ import {
   type NewPersonDecision,
   type SchoolSeasonRow,
 } from "./samePerson";
-import { compareIds, groupBy, plausibleBirthDate, type RecordSeason } from "./samePersonRecords";
+import { compareIds, groupBy, plausibleBirthDate, seasonsOf, type RecordSeason } from "./samePersonRecords";
 import { normalizePlayerName } from "../../players";
 
 /** The nightly's passes (each history has its own row). */

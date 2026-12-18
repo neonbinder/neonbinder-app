@@ -32,6 +32,14 @@ export type BioRow = {
 
 export type RecordSeason = { label: number; school: string; jersey?: string };
 
+/** The seasons a dated college stint covers, by label: `{2023, 2026}` is 2024, 2025 and 2026. */
+export function seasonsOf(stint: { school: string; fromYear?: number; toYear?: number }) {
+  const { school, fromYear, toYear } = stint;
+  if (fromYear === undefined || toYear === undefined) return [];
+  if (fromYear === toYear) return [{ label: toYear, school }];
+  return Array.from({ length: toYear - fromYear }, (_, i) => ({ label: fromYear + 1 + i, school }));
+}
+
 /** One source id, cleaned: what the rule reads. */
 export type CollegeRecord = {
   gender: CollegeGender;

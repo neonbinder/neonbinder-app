@@ -278,6 +278,16 @@ describe("the pro rule", () => {
     expect(stint("a")).toEqual(UNPROVEN);
   });
 
+  test("tier 3: a stint's first season is labelled the year after it starts, unless it is that one year", () => {
+    const last = { ...undatedPerson, seasons: [{ label: 2012, school: "a" }] };
+    const stint = (fromYear: number, toYear?: number) =>
+      proEvidence(last, pro({ collegeStints: [{ school: "a", fromYear, toYear }] }));
+    for (const years of [[2012, 2014], [2012], [2009, 2011]] as const) expect(stint(...years)).toEqual(UNPROVEN);
+    for (const years of [[2011, 2013], [2011], [2011, 2012], [2012, 2012]] as const) {
+      expect(stint(...years)).toEqual(proven("college stint"));
+    }
+  });
+
   test("tier 4: the first pro year is the last college label, unless his stints are elsewhere", () => {
     expect(proEvidence(undatedPerson, pro({ firstYear: 2012 }))).toEqual(proven("first pro year"));
     expect(proEvidence(undatedPerson, pro({ firstYear: 2013 }))).toEqual(UNPROVEN);

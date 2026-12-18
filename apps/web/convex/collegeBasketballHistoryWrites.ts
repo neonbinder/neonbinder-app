@@ -41,8 +41,8 @@ import {
 import { historyLastRun, type HistoryOutcome } from "./lib/basketballSync/historyRun";
 import { BASKETBALL_LEAGUES, LEAGUE_FACTS } from "./lib/basketballSync/leagues";
 import { readBasketballCareer } from "./lib/basketballSync/nbCareer";
-import { seasonsOf } from "./lib/basketballSync/proCollegeMatch";
 import { collegeRuleOut } from "./lib/basketballSync/samePersonEvidence";
+import { seasonsOf } from "./lib/basketballSync/samePersonRecords";
 import { basketballSportId, BASKETBALL_SYNC_SPORT } from "./lib/basketballSync/sportRow";
 import {
   COLLEGE_BASKETBALL_LEASE_PASS,

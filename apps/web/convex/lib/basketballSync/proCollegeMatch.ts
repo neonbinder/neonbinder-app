@@ -16,20 +16,13 @@ import type { ManyValueSlot } from "../sourceSlots";
 import type { BasketballLeague } from "./leagues";
 import { readBasketballCareer } from "./nbCareer";
 import { proEvidence } from "./samePersonEvidence";
+import { seasonsOf } from "./samePersonRecords";
 
 /** The slot a league's players hold their college ids in: the pro night's id bridge. */
 export const COLLEGE_SLOT_OF = {
   nba: "espnMcbbAthleteId",
   wnba: "espnWcbbAthleteId",
 } as const satisfies Record<BasketballLeague, ManyValueSlot>;
-
-/** The seasons a dated college stint covers, by label: `{2023, 2026}` is 2024, 2025 and 2026. */
-export function seasonsOf(stint: { school: string; fromYear?: number; toYear?: number }) {
-  const { school, fromYear, toYear } = stint;
-  if (fromYear === undefined || toYear === undefined) return [];
-  if (fromYear === toYear) return [{ label: toYear, school }];
-  return Array.from({ length: toYear - fromYear }, (_, i) => ({ label: fromYear + 1 + i, school }));
-}
 
 /**
  * May a league's roster row link, by name alone, to `playerId`? Yes when he
