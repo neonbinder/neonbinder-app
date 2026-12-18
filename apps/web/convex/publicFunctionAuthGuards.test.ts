@@ -1134,6 +1134,24 @@ describe("NEO-370 — listing reads ship no lease, SKU, order id or marketplace 
         firstSeenAt: 1,
         lastUpdated: 1,
       });
+      // NEO-903: two eBay orders on one tracking number read as one entry, and
+      // the group key (a tracking number) is never part of it.
+      for (const [n, orderDate] of [["E-1", 2], ["E-2", 3]] as const) {
+        await ctx.db.insert("marketplaceSales", {
+          ownerId: OWNER.subject,
+          platform: "ebay",
+          orderId: `HIDDEN-order-id-${n}`,
+          orderNo: n,
+          orderDate,
+          status: "FULFILLED",
+          totals: { totalCents: 200, refundedCents: 50 },
+          items: [],
+          shipments: [{ trackingNumber: "HIDDENSHIPKEY12" }],
+          shipGroupKey: "HIDDEN-ship-key",
+          firstSeenAt: 1,
+          lastUpdated: 1,
+        });
+      }
     });
     const me = t.withIdentity(OWNER);
     const admin = t.withIdentity({ subject: "admin_neo370", role: "admin" });
@@ -1158,10 +1176,13 @@ describe("NEO-370 — listing reads ship no lease, SKU, order id or marketplace 
     expect(status.platforms[0].running).not.toBeNull();
     expect(problems.problems).toHaveLength(1);
     expect(adminAll.owners.map((o) => o.ownerId)).toEqual([OWNER.subject]);
-    expect(sales.page).toHaveLength(1);
+    // The BSC order, and the two eBay orders combined into their head.
+    expect(sales.page.map((o) => o.orderNo)).toEqual(["E-2", "A-1"]);
+    expect(sales.page[0].combined?.orders.map((o) => o.orderNo)).toEqual(["E-2", "E-1"]);
     const shipped = JSON.stringify([status, problems, adminAll, adminOne, adminProblems, sales, gate]);
     expect(shipped).not.toContain("HIDDEN");
     for (const key of [
+      "shipGroupKey",
       "leaseToken",
       "drainLeaseToken",
       "platformAccountId",

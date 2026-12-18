@@ -28,6 +28,7 @@ import {
 } from "./listingSales";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { addedWithPrice } from "../lib/testing/common-prices";
+import { MAX_SHIP_GROUP } from "./lib/saleGroups";
 import { LISTED_TITLE_MAX, ordersModifiedSinceFilter, projectEbayOrder } from "./lib/ebayListing";
 
 const modules = (import.meta as unknown as {
@@ -737,8 +738,8 @@ describe("the floor and the read version (NEO-520)", () => {
     expect(ebayOrdersFloor(CUTOFF + 5 * DAY)).toBe(CUTOFF + 5 * DAY);
   });
 
-  test("eBay's order read is version 2 and BuySportsCards' stays at 1", () => {
-    expect(ORDER_READ_VERSION).toEqual({ bsc: 1, ebay: 2, myslabs: 1 });
+  test("eBay's order read is version 3 and BuySportsCards' stays at 1", () => {
+    expect(ORDER_READ_VERSION).toEqual({ bsc: 1, ebay: 3, myslabs: 1 });
   });
 });
 
@@ -1542,5 +1543,251 @@ describe("shipping fulfilments (NEO-810)", () => {
     const after = (await sales(s))[0];
     expect(after.shipments).toEqual(first.shipments);
     expect(after.trackPageToken).toBe(first.trackPageToken);
+  });
+});
+
+describe("eBay orders sharing a tracking number (NEO-903)", () => {
+  clockAt(LEGACY_NOW);
+  const TRACK = "9400111899223197428490";
+  const ship = (trackingNumber: string) => [{ trackingNumber }];
+  const order = (orderId: string, orderDate: number, extra: Record<string, unknown> = {}) => ({
+    orderId,
+    orderNo: orderId,
+    orderDate,
+    status: "FULFILLED",
+    totals: { totalCents: 100 },
+    items: [{ platformCardId: `X-${orderId}`, condition: "", quantity: 1, priceCents: 100, graded: false, listed: { title: `Card of ${orderId}` } }],
+    ...extra,
+  });
+  const record = (s: S, o: ReturnType<typeof order>, platform: "ebay" | "bsc" = "ebay") =>
+    s.t.mutation(internal.listingSales.recordOrder, { ownerId: OWNER, platform, order: o } as never);
+  const listSales = (s: S, numItems = 20, cursor: string | null = null) =>
+    s.me.query(api.listingSync.listSales, { paginationOpts: { numItems, cursor } } as never) as Promise<{
+      page: Array<{
+        orderNo: string;
+        amount?: { totalCents?: number; refundedCents?: number };
+        combined?: { orders: Array<{ orderNo: string; amount?: unknown }> };
+        shipGroupKey?: string;
+      }>;
+      isDone: boolean;
+      continueCursor: string;
+    }>;
+  const ebaySetup = async () => {
+    const s = await setup();
+    await startEbay(s);
+    return s;
+  };
+
+  test("the key is the first shipment's number upper-cased; none without a shipment; kept by a read that carries none; moved by one that does", async () => {
+    const s = await ebaySetup();
+    await record(s, order("A", F + 1));
+    expect((await sales(s))[0].shipGroupKey).toBeUndefined();
+    await record(s, order("A", F + 1, { shipments: [...ship("abcdefgh12"), ...ship("ZZZZZZZZ99")] }));
+    expect((await sales(s))[0].shipGroupKey).toBe("ABCDEFGH12");
+    await record(s, order("A", F + 1));
+    expect((await sales(s))[0].shipGroupKey).toBe("ABCDEFGH12");
+    await record(s, order("A", F + 1, { shipments: ship("QRSTUVWX34") }));
+    expect((await sales(s))[0].shipGroupKey).toBe("QRSTUVWX34");
+    // A row stored with shipments and no key (before the read version moved) is keyed by any later read.
+    await s.t.run(async (ctx) => {
+      const [row] = await ctx.db.query("marketplaceSales").collect();
+      await ctx.db.patch(row._id, { shipGroupKey: undefined });
+    });
+    await record(s, order("A", F + 1));
+    expect((await sales(s))[0].shipGroupKey).toBe("QRSTUVWX34");
+  });
+
+  test("another platform's order never carries a key, shipments or not", async () => {
+    const s = await setup({ bsc: true });
+    await startEbay(s, { bsc: true });
+    await record(s, order("B1", F + 1, { shipments: ship(TRACK) }), "bsc");
+    const rows = await sales(s);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].platform).toBe("bsc");
+    expect(rows[0].shipGroupKey).toBeUndefined();
+  });
+
+  test("two orders on one number list as one entry: head is the newest, total is the sum less the refunds, nothing else is listed", async () => {
+    const s = await ebaySetup();
+    await record(s, order("OLD", F + 1000, { totals: { totalCents: 253 }, shipments: ship(TRACK) }));
+    await record(s, order("NEW", F + 2000, { totals: { totalCents: 424, refundedCents: 98 }, shipments: ship(TRACK.toLowerCase()) }));
+    const out = await listSales(s);
+    expect(out.page.map((o) => o.orderNo)).toEqual(["NEW"]);
+    expect(out.page[0].amount).toEqual({ totalCents: 579, refundedCents: 98 });
+    expect(out.page[0].combined?.orders.map((o) => o.orderNo)).toEqual(["NEW", "OLD"]);
+    expect(JSON.stringify(out)).not.toContain("shipGroupKey");
+    expect(JSON.stringify(out)).not.toContain(TRACK);
+  });
+
+  test("a member with no total leaves the combined total out, the refunds still counted", async () => {
+    const s = await ebaySetup();
+    await record(s, order("OLD", F + 1000, { totals: {}, shipments: ship(TRACK) }));
+    await record(s, order("NEW", F + 2000, { totals: { totalCents: 424, refundedCents: 98 }, shipments: ship(TRACK) }));
+    const [head] = (await listSales(s)).page;
+    expect(head.amount).toEqual({ refundedCents: 98 });
+  });
+
+  test("an order alone on its number lists as today, with its own amount net of its refunds", async () => {
+    const s = await ebaySetup();
+    await record(s, order("ONE", F + 1000, { totals: { totalCents: 424, refundedCents: 98 }, shipments: ship(TRACK) }));
+    const [only] = (await listSales(s)).page;
+    expect(only.combined).toBeUndefined();
+    expect(only.amount).toEqual({ totalCents: 326, refundedCents: 98 });
+  });
+
+  test("a page of one over a two-order group: one combined entry, no duplicate, and the cursor advances", async () => {
+    const s = await ebaySetup();
+    await record(s, order("OLD", F + 1000, { shipments: ship(TRACK) }));
+    await record(s, order("NEW", F + 2000, { shipments: ship(TRACK) }));
+    const first = await listSales(s, 1);
+    expect(first.page.map((o) => o.orderNo)).toEqual(["NEW"]);
+    expect(first.page[0].combined?.orders).toHaveLength(2);
+    const second = await listSales(s, 1, first.continueCursor);
+    expect(second.page).toEqual([]);
+    expect(second.isDone).toBe(true);
+  });
+
+  test("the older member on a later page is dropped, so the group lists once across pages", async () => {
+    const s = await ebaySetup();
+    await record(s, order("OLD", F + 1000, { shipments: ship(TRACK) }));
+    await record(s, order("MID", F + 1500));
+    await record(s, order("NEW", F + 2000, { shipments: ship(TRACK) }));
+    const first = await listSales(s, 2);
+    const second = await listSales(s, 2, first.continueCursor);
+    expect([...first.page, ...second.page].map((o) => o.orderNo)).toEqual(["NEW", "MID"]);
+  });
+
+  test("orders more than 30 days apart on one number list separately; orders 25 and 50 days after the first split in two (any page size)", async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const apart = await ebaySetup();
+    await record(apart, order("OLD", F + 1000, { shipments: ship(TRACK) }));
+    await record(apart, order("NEW", F + 1000 + 31 * DAY, { shipments: ship(TRACK) }));
+    const out = await listSales(apart, 20);
+    expect(out.page.map((o) => o.orderNo)).toEqual(["NEW", "OLD"]);
+    expect(out.page.every((o) => o.combined === undefined)).toBe(true);
+
+    const chain = await ebaySetup();
+    await record(chain, order("C0", F + 1000, { shipments: ship(TRACK) }));
+    await record(chain, order("C1", F + 1000 + 25 * DAY, { shipments: ship(TRACK) }));
+    await record(chain, order("C2", F + 1000 + 50 * DAY, { shipments: ship(TRACK) }));
+    for (const numItems of [1, 2, 20]) {
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      for (let i = 0; i < 6; i++) {
+        const page = await listSales(chain, numItems, cursor);
+        for (const o of page.page) {
+          seen.push(o.orderNo);
+          expect(o.combined?.orders.map((m) => m.orderNo)).toEqual(o.orderNo === "C1" ? ["C1", "C0"] : undefined);
+        }
+        if (page.isDone) break;
+        cursor = page.continueCursor;
+      }
+      expect(seen).toEqual(["C2", "C1"]);
+    }
+  });
+
+  test("a gap splits one number into two groups, each listed once", async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const s = await ebaySetup();
+    await record(s, order("A", F + 1000, { shipments: ship(TRACK) }));
+    await record(s, order("B", F + 1000 + 5 * DAY, { shipments: ship(TRACK) }));
+    await record(s, order("C", F + 1000 + 100 * DAY, { shipments: ship(TRACK) }));
+    await record(s, order("D", F + 1000 + 105 * DAY, { shipments: ship(TRACK) }));
+    const out = await listSales(s, 20);
+    expect(out.page.map((o) => o.orderNo)).toEqual(["D", "B"]);
+    expect(out.page.map((o) => o.combined?.orders.map((m) => m.orderNo))).toEqual([["D", "C"], ["B", "A"]]);
+  });
+
+  test("a group past the cap is shown as separate orders", async () => {
+    const s = await ebaySetup();
+    for (let i = 0; i < MAX_SHIP_GROUP + 1; i++) await record(s, order(`O${i}`, F + 1000 + i, { shipments: ship(TRACK) }));
+    const out = await listSales(s, 50);
+    expect(out.page).toHaveLength(MAX_SHIP_GROUP + 1);
+    expect(out.page.every((o) => o.combined === undefined)).toBe(true);
+  });
+
+  test("another owner's order on the same number is never folded in", async () => {
+    const s = await ebaySetup();
+    await record(s, order("MINE", F + 2000, { shipments: ship(TRACK) }));
+    await s.t.run((ctx) =>
+      ctx.db.insert("marketplaceSales", {
+        ownerId: "someone-else",
+        platform: "ebay",
+        orderId: "THEIRS",
+        orderNo: "THEIRS",
+        orderDate: F + 1000,
+        status: "FULFILLED",
+        totals: { totalCents: 999 },
+        items: [],
+        shipments: ship(TRACK),
+        shipGroupKey: TRACK,
+        firstSeenAt: F,
+        lastUpdated: F,
+      }),
+    );
+    const out = await listSales(s);
+    expect(out.page.map((o) => o.orderNo)).toEqual(["MINE"]);
+    expect(out.page[0].combined).toBeUndefined();
+    expect(JSON.stringify(out)).not.toContain("THEIRS");
+  });
+});
+
+describe("the version-3 catch-up repairs a stored v2-era refunded order (NEO-903)", () => {
+  clockAt(LEGACY_NOW);
+  const TRACK = "9400111899223197428490";
+  const ful = { fulfillments: [{ fulfillmentId: "F1", shipmentTrackingNumber: TRACK, shippingCarrierCode: "USPS" }], total: 1 };
+
+  test("status, ship group key and refunded total are filled; nothing already applied or pulled is touched or re-applied", async () => {
+    const s = await setup();
+    await add(s, s.cardId, { homeId: s.box, condition: "Near Mint", quantity: 10 });
+    await startEbay(s);
+    await link(s, s.cardId, "NM");
+    const lines = [{ legacyItemId: "L1", sku: SKU(s) }];
+
+    // The v2 read: partly refunded, not yet fulfilled; the shipment is held.
+    fulfillments["ORD-1"] = ful;
+    pages = [[raw({ orderId: "ORD-1", lines, payment: "PARTIALLY_REFUNDED", hrefs: 1 })]];
+    await poll(s);
+    expect(await totalQty(s)).toBe(9);
+    // Make the stored row what v2 left: no key, no refunded total, a line the seller already pulled.
+    await s.t.run(async (ctx) => {
+      const [row] = await ctx.db.query("marketplaceSales").collect();
+      const { refundedCents: _r, ...totals } = row.totals;
+      await ctx.db.patch(row._id, {
+        shipGroupKey: undefined,
+        totals,
+        items: row.items.map((i) => ({ ...i, pulledAt: 4242 })),
+      });
+      const st = (await ctx.db.query("marketplaceListingStates").collect())[0];
+      await ctx.db.patch(st._id, { orderReadVersion: 2 } as never);
+    });
+    const before = (await sales(s))[0];
+    expect(before).toMatchObject({ status: "PARTIALLY_REFUNDED" });
+    expect(before.shipGroupKey).toBeUndefined();
+    expect(before.shipments).toHaveLength(1);
+    const callsBefore = fulfillmentCalls.length;
+
+    // The catch-up read: eBay now says fulfilled, still one fulfilment, and a 98 cent refund.
+    pages = [
+      [
+        {
+          ...raw({ orderId: "ORD-1", lines, payment: "PARTIALLY_REFUNDED", fulfillment: "FULFILLED", hrefs: 1, modified: NOW + 90_000 }),
+          paymentSummary: { refunds: [{ refundId: "R1", refundStatus: "REFUNDED", amount: { value: "0.98" } }] },
+        },
+      ],
+    ];
+    await poll(s);
+
+    const after = (await sales(s))[0];
+    expect(await sales(s)).toHaveLength(1);
+    expect(after.status).toBe("PARTIALLY_REFUNDED_FULFILLED");
+    expect(after.shipGroupKey).toBe(TRACK);
+    expect(after.totals.refundedCents).toBe(98);
+    expect(after.shipments).toEqual(before.shipments);
+    expect(fulfillmentCalls).toHaveLength(callsBefore);
+    expect(after.items).toHaveLength(before.items.length);
+    expect(after.items[0]).toMatchObject({ applied: true, pulledAt: 4242, cardId: before.items[0].cardId });
+    expect(after.items[0].from).toEqual(before.items[0].from);
+    expect(await totalQty(s)).toBe(9);
   });
 });

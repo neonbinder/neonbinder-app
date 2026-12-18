@@ -83,6 +83,7 @@ import { ownerPhotoUrlsByCopyId } from "./copyPhotos";
 import { saleDisposition } from "./listingSales";
 import { CatalogReader, catalogLevelValidator, variantKindValidator } from "./lib/catalogView";
 import { orderShipped } from "./lib/pickLines";
+import { shipGroupOf } from "./lib/saleGroups";
 import { resolveCarrier } from "../lib/shipping/carrier-links";
 import { SCAN_PAGE_TOKEN_RE, normalisePackingOrder } from "../lib/shipping/scan-page-link";
 import { describeTrackingStatus } from "../lib/shipping/tracking-status";
@@ -416,6 +417,13 @@ export const scanPageValidator = v.union(
         ),
         lines: v.array(packingLineValidator),
         more: v.number(),
+        /**
+         * NEO-903 — every eBay order that ships on the same tracking number
+         * (this one included), newest first, the order the Sales tab names
+         * them in whichever sticker was scanned; their lines are in `lines`.
+         * Absent when the order ships alone.
+         */
+        groupOrderNos: v.optional(v.array(v.string())),
       }),
     ),
   }),
@@ -465,11 +473,16 @@ function orderShipState(sale: Doc<"marketplaceSales">): OrderShipState {
   return "preparing";
 }
 
-/** The order half of the answer: ship state, the first reported shipment, and this one order's lines. */
+/**
+ * The order half of the answer: ship state and the first reported shipment of
+ * the scanned order, and the lines of that order plus (NEO-903) every eBay
+ * order of the same owner on the same tracking number (within the date window).
+ */
 async function orderAnswer(ctx: QueryCtx, sale: Doc<"marketplaceSales">) {
   const shipment = sale.shipments?.[0];
   const carrier = shipment ? resolveCarrier(shipment.carrier, shipment.trackingNumber) : undefined;
-  const { lines, more } = await packingLines(ctx, sale.ownerId, [sale]);
+  const members = (await shipGroupOf(ctx, sale)) ?? [sale];
+  const { lines, more } = await packingLines(ctx, sale.ownerId, members);
   return {
     orderNo: sale.orderNo,
     orderDate: sale.orderDate,
@@ -480,6 +493,7 @@ async function orderAnswer(ctx: QueryCtx, sale: Doc<"marketplaceSales">) {
       : {}),
     lines,
     more,
+    ...(members.length > 1 ? { groupOrderNos: members.map((member) => member.orderNo) } : {}),
   };
 }
 

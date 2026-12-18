@@ -77,3 +77,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Walk-placed focus is not a touch](reference_walk_placed_focus_is_not_an_operator_touch.md) — tile onFocus skips focusWithoutOpening focus (isQuietFocus); key/pointer/change register; act(async) defers a bump-driven render's effects (NEO-862)
 - [Empty alert slots in happy-dom](reference_empty_alert_slots_match_getbyrole_in_happy_dom.md) — filter alerts to the one with text; react-hooks/refs rejects ref-closing render props; picker pick = chip
 - [Focus claim before the awaited write](reference_focus_claim_before_the_awaited_write.md) — record removed row+index before await (list updates first); clear on failure; shared lib/testing wrapper for a newly required builder arg (NEO-856)
+- [Combined entry links resolve by any member id](combined-entry-links-resolve-by-any-member-id.md) — a folded list entry answers ?id= lookups by every member, gathers every member's card ids

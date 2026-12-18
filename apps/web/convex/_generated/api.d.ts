@@ -281,6 +281,7 @@ import type * as lib_publishedChecklistSections from "../lib/publishedChecklistS
 import type * as lib_r2 from "../lib/r2.js";
 import type * as lib_redactMarketplaceText from "../lib/redactMarketplaceText.js";
 import type * as lib_refusalDetail from "../lib/refusalDetail.js";
+import type * as lib_saleGroups from "../lib/saleGroups.js";
 import type * as lib_saleShipments from "../lib/saleShipments.js";
 import type * as lib_saleStickerResolve from "../lib/saleStickerResolve.js";
 import type * as lib_searchQueryClamp from "../lib/searchQueryClamp.js";
@@ -709,6 +710,7 @@ declare const fullApi: ApiFromModules<{
   "lib/r2": typeof lib_r2;
   "lib/redactMarketplaceText": typeof lib_redactMarketplaceText;
   "lib/refusalDetail": typeof lib_refusalDetail;
+  "lib/saleGroups": typeof lib_saleGroups;
   "lib/saleShipments": typeof lib_saleShipments;
   "lib/saleStickerResolve": typeof lib_saleStickerResolve;
   "lib/searchQueryClamp": typeof lib_searchQueryClamp;

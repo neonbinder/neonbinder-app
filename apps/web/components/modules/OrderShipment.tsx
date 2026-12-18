@@ -2,6 +2,7 @@ import { ArrowTopRightOnSquareIcon } from "@heroicons/react/24/outline";
 import { useId } from "react";
 import { CopyButton } from "@/components/primitives/CopyButton";
 import { carrierLabel, carrierTrackingUrl, type TrackingCarrier } from "@/lib/shipping/carrier-links";
+import { orderNumbersPhrase } from "@/lib/shipping/order-numbers";
 import { TONE_CLASSES } from "./TrackingStatusPill";
 
 /**
@@ -18,6 +19,11 @@ import { TONE_CLASSES } from "./TrackingStatusPill";
  * `publicTracking.scanPage`); without one the number is shown and nothing is
  * linked. There is no buyer, address or price here: the answer carries none.
  *
+ * NEO-903: eBay orders that ship on one tracking number arrive as one parcel, so
+ * the heading names every one of them ("Orders A and B"); the answer's lines
+ * already hold all of their cards. The state, date and tracking are the scanned
+ * order's own (the same tracking number on every member).
+ *
  * Words carry the state; the tone of the pill is a second channel.
  */
 
@@ -29,6 +35,8 @@ export interface OrderShipmentProps {
   shipState: OrderShipState;
   shippedAt?: number;
   tracking?: { number: string; carrier?: TrackingCarrier };
+  /** NEO-903: every order that ships in the same parcel (this one too), in the order Sales names them; absent when it ships alone. */
+  groupOrderNos?: string[];
 }
 
 /** The pill's words and tone, one place so the page's announcer says the same thing. */
@@ -48,7 +56,14 @@ function day(at: number) {
   return <time dateTime={date.toISOString()}>{date.toLocaleDateString(undefined, { dateStyle: "medium" })}</time>;
 }
 
-export default function OrderShipment({ orderNo, orderDate, shipState, shippedAt, tracking }: OrderShipmentProps) {
+export default function OrderShipment({
+  orderNo,
+  orderDate,
+  shipState,
+  shippedAt,
+  tracking,
+  groupOrderNos,
+}: OrderShipmentProps) {
   const titleId = useId();
   const described = describeShipState(shipState);
   const shipped = shipState === "shipped";
@@ -59,7 +74,9 @@ export default function OrderShipment({ orderNo, orderDate, shipState, shippedAt
     >
       <div className="flex flex-col gap-0.5">
         <h2 id={titleId} className="wrap-anywhere text-lg font-semibold">
-          Order {orderNo}
+          {groupOrderNos && groupOrderNos.length > 1
+            ? `Orders ${orderNumbersPhrase(groupOrderNos)}`
+            : `Order ${orderNo}`}
         </h2>
         <p className="text-sm text-ink-3">Ordered {day(orderDate)}</p>
       </div>
