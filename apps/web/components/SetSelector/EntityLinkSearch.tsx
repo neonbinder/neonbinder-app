@@ -186,7 +186,9 @@ export default function EntityLinkSearch({
   // reason to open a subscription at all.
   const players = useQuery(
     api.players.search,
-    kind === "player" && trimmed ? { query: trimmed, sportId } : "skip",
+    // NEO-865: asks for every namesake of the typed name (the server decides
+    // whether the text is one); only this search sends it.
+    kind === "player" && trimmed ? { query: trimmed, sportId, allNamesakes: true as const } : "skip",
   );
   // NEO-331 — ranked by the set under review; see the note at the top. Every
   // key written out, never spread (see TeamPicker): `undefined` is dropped on
@@ -237,6 +239,9 @@ export default function EntityLinkSearch({
         // NEO-313 — players only: whose sport they are, and where they played.
         sportValue?: string;
         stints?: ResultStint[];
+        // NEO-865 — players only: answers to the typed text exactly (the
+        // server's say, since an alias row shows its own name).
+        exactName?: true;
         // NEO-645 — teams only: "MLB · 1954–present", off the row's own fields.
         detail?: string;
       }>
@@ -277,15 +282,33 @@ export default function EntityLinkSearch({
     // NEO-331: teams arrive in the server's final, tiered order — keep it.
     if (kind === "team") return candidates.slice(0, MAX_RESULTS);
     const q = trimmed.toLowerCase();
-    return [...candidates]
-      .sort((a, b) => {
-        const aPrefix = a.name.toLowerCase().startsWith(q) ? 0 : 1;
-        const bPrefix = b.name.toLowerCase().startsWith(q) ? 0 : 1;
-        if (aPrefix !== bPrefix) return aPrefix - bPrefix;
-        return a.name.localeCompare(b.name);
-      })
-      .slice(0, MAX_RESULTS);
+    const sorted = [...candidates].sort((a, b) => {
+      const aPrefix = a.name.toLowerCase().startsWith(q) ? 0 : 1;
+      const bPrefix = b.name.toLowerCase().startsWith(q) ? 0 : 1;
+      if (aPrefix !== bPrefix) return aPrefix - bPrefix;
+      return a.name.localeCompare(b.name);
+    });
+    // NEO-865: every exact namesake stays; the other rows fill what is left of
+    // MAX_RESULTS, in the same order. With no namesake flagged, the first eight.
+    let room = Math.max(0, MAX_RESULTS - sorted.filter((m) => m.exactName).length);
+    return sorted.filter((m) => m.exactName || room-- > 0);
   }, [candidates, trimmed, kind]);
+
+  // NEO-865: an arrow key can move the highlight past the viewport (a list of
+  // namesakes is longer than eight); the option follows it. Hover moves the
+  // highlight too but never scrolls.
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const scrollTarget = useRef<number | null>(null);
+  useEffect(() => {
+    if (scrollTarget.current !== highlightIdx) return;
+    scrollTarget.current = null;
+    optionRefs.current[highlightIdx]?.scrollIntoView?.({ block: "nearest" });
+  }, [highlightIdx]);
+  const moveHighlight = (next: number) => {
+    if (next === highlightIdx) return;
+    scrollTarget.current = next;
+    setHighlightIdx(next);
+  };
 
   const label =
     kind === "player" ? "player" : kind === "league" ? "league" : "team";
@@ -337,10 +360,10 @@ export default function EntityLinkSearch({
             onCancel();
           } else if (e.key === "ArrowDown") {
             e.preventDefault();
-            setHighlightIdx((i) => Math.min(i + 1, matches.length - 1));
+            moveHighlight(Math.min(highlightIdx + 1, matches.length - 1));
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
-            setHighlightIdx((i) => Math.max(i - 1, 0));
+            moveHighlight(Math.max(highlightIdx - 1, 0));
           } else if (e.key === "Enter") {
             e.preventDefault();
             const pick = matches[highlightIdx];
@@ -369,6 +392,9 @@ export default function EntityLinkSearch({
           return (
             <button
               key={m._id}
+              ref={(el) => {
+                optionRefs.current[idx] = el;
+              }}
               type="button"
               onClick={() => onSelect(m._id, m.name)}
               onMouseEnter={() => setHighlightIdx(idx)}
@@ -376,7 +402,17 @@ export default function EntityLinkSearch({
               // line below are what a sighted operator reads to choose; the
               // name alone is what a flow and a screen reader select by.
               aria-label={`Link to ${m.name}`}
-              aria-describedby={m.detail ? `${uid}-detail-${idx}` : undefined}
+              // NEO-865: a player row names its sport and career in the lines
+              // below, as a team row's `detail` does, so namesakes are told apart.
+              aria-describedby={
+                [
+                  m.detail ? `${uid}-detail-${idx}` : null,
+                  m.sportValue ? `${uid}-sport-${idx}` : null,
+                  shown.length > 0 ? `${uid}-career-${idx}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" ") || undefined
+              }
               role="option"
               aria-selected={idx === highlightIdx}
               className={`w-full text-left px-2 py-1 text-sm rounded ${
@@ -391,6 +427,7 @@ export default function EntityLinkSearch({
                 <span>{m.name}</span>
                 {m.sportValue && (
                   <span
+                    id={`${uid}-sport-${idx}`}
                     className={`rounded border border-control px-1 text-[0.625rem] leading-4 ${
                       idx === highlightIdx ? "text-ink-2" : "text-ink-3"
                     }`}
@@ -409,6 +446,7 @@ export default function EntityLinkSearch({
               )}
               {shown.length > 0 && (
                 <span
+                  id={`${uid}-career-${idx}`}
                   className={`block truncate text-xs ${idx === highlightIdx ? "text-ink-2" : "text-ink-3"}`}
                 >
                   {shown.map((st, i) => {

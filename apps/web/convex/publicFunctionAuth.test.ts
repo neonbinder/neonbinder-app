@@ -275,7 +275,7 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
   const ADMIN_GATED: Array<
     [string, (t: ReturnType<typeof convexTest>, sportId: Id<"selectorOptions">) => Promise<unknown>]
   > = [
-    ["players.nearMatches", (t, sportId) => t.query(api.players.nearMatches, { name: "Trout", sportId })],
+    ["players.nearMatches", (t, sportId) => t.query(api.players.nearMatches, { name: "Trout", sportId, allNamesakes: true })],
     ["players.listForManagement", (t) => t.query(api.players.listForManagement, {})],
     ["players.createByAdmin", (t, sportId) => t.mutation(api.players.createByAdmin, { name: "Nobody", sportId })],
     // NEO-220 raised this one from signed-in to admin — see the note under the

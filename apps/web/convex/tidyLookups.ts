@@ -90,10 +90,10 @@ export const TIDY_LOOKUP_ENQUEUE_MAX = 200;
  * again with the rest.
  *
  * NEO-865: the pick list now reads up to 32 namesakes, not 3. Measured on a name
- * with 32 namesakes whose careers share 4 teams: 9 calls, 38 documents; the
+ * with 32 namesakes, one team each that year, whose careers share 4 teams: 9 calls, 38 documents; the
  * worst (64 distinct teams between them): 99 calls, 128 documents, and up to
  * about 66 more calls when the namesakes answer through alias or sport-
- * membership rows. Only a leaf of dozens of such names could pass 4,096 (one
+ * membership rows. Only a leaf of about 25 or more such names could pass 4,096 (one
  * name per player, and a few collide), which a real leaf does not.
  */
 export const TIDY_LOOKUP_ENQUEUE_CARD_ITEMS_MAX = 50;

@@ -36,6 +36,13 @@ export type ContextPlayer = Ctx["players"][number];
 
 const NO_FRAGMENT_MATCHES: NameFragmentMatch[] = [];
 
+/**
+ * NEO-865 — rows the "Possible matches" panel shows. `nearMatches` now returns
+ * every exact namesake (up to 32) for the pick list; the panel behind "Add as new
+ * player anyway" is the five it always showed (the query's default limit).
+ */
+const POSSIBLE_MATCHES_SHOWN = 5;
+
 /** "Jackson Merrill · b. 2003 · Padres 2024–": who a linked name is. */
 export function PlayerSummary({
   player,
@@ -375,7 +382,7 @@ function UnansweredPlayerName({
     ...(showPreselect && preselect ? [preselect.playerId as string] : []),
     ...(showExact && exactSingle ? [exactSingle._id as string] : []),
   ]);
-  const panelMatches = (matches ?? []).filter(
+  const panelMatches = (matches ?? []).slice(0, POSSIBLE_MATCHES_SHOWN).filter(
     (m) =>
       !promotedIds.has(m._id as string) &&
       // The same-name candidates are the pick step's own list.

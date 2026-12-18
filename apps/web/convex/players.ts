@@ -223,6 +223,13 @@ const playerSearchResultValidator = v.object({
       toYear: v.optional(v.number()),
     }),
   ),
+  /**
+   * NEO-865 — set only on a `search` called with `allNamesakes`: this row
+   * answers to the typed text exactly (primary name, alias or sport
+   * membership: the key the auto-link reads). An alias row shows its own name,
+   * so the client cannot tell it from the name alone.
+   */
+  exactName: v.optional(v.literal(true)),
 });
 
 /** NEO-313 — stints shown per search result. */
@@ -3050,7 +3057,7 @@ async function careerLineFor(
  * (NEO-865: every namesake the auto-link window reads, so the list the operator
  * picks from is the list auto-linking saw; past 32 it is the first 32), and at
  * most `PLAYER_DESCRIPTION_MAX_TEAMS` team reads each (fewer when candidates
- * share a team), so the worst case is under a hundred point lookups.
+ * share a team), so the worst case is about 165 db calls.
  *
  * Exported as a plain function rather than registered as a query: its caller is
  * a mutation, and a mutation cannot `ctx.runQuery` itself.
@@ -3615,6 +3622,21 @@ export const search = query({
     query: v.string(),
     sportId: v.optional(v.id("selectorOptions")),
     limit: v.optional(v.number()),
+    /**
+     * NEO-865 — "Link to existing…" only. When the typed text is exactly a
+     * player's name in `sportId` (the key `namesakesForAutoLink` reads), every
+     * such namesake, up to `PLAYER_AUTO_LINK_SCAN_LIMIT`, is returned and
+     * marked `exactName`, after the usual rows. Ignored without `sportId`; no
+     * other caller sends it, and their result is unchanged.
+     *
+     * Extra reads, worst case, on top of the usual ones: the three namesake
+     * index reads (3 calls, at most 99 documents), at most 66 `db.get`s for
+     * membership and alias rows, and for each of at most 32 extra rows one
+     * `additionalSportIds` query, up to 3 team reads and one sport read. That
+     * is 3 + 66 + 32 x 5 = 229 db calls and about 325 documents, against
+     * Convex's 4,096 calls and 32,000 documents a query.
+     */
+    allNamesakes: v.optional(v.literal(true)),
   },
   returns: v.array(playerSearchResultValidator),
   handler: async (ctx, args) => {
@@ -3693,11 +3715,22 @@ export const search = query({
       }
     }
     const full = (doc: Doc<"players">) => matchesEveryToken(doc.nameNormalized);
-    const docs = [
+    const usualDocs = [
       ...homeDocs.filter(full),
       ...memberDocs,
       ...homeDocs.filter((doc) => !full(doc)),
     ].slice(0, limit);
+
+    // NEO-865 — every namesake of the typed text, not only the ones that fit
+    // in `limit`; the usual rows keep their order and the rest follow them.
+    const namesakeKey = args.allNamesakes && args.sportId ? normalizePlayerName(term) : "";
+    const namesakeDocs =
+      namesakeKey && args.sportId
+        ? (await namesakesForAutoLink(ctx, namesakeKey, args.sportId)).players
+        : [];
+    const namesakeIds = new Set(namesakeDocs.map((d) => d._id as string));
+    const usualIds = new Set(usualDocs.map((d) => d._id as string));
+    const docs = [...usualDocs, ...namesakeDocs.filter((d) => !usualIds.has(d._id as string))];
 
     const sportValueById = new Map<string, string>();
     const teamById = new Map<string, Doc<"teams"> | null>();
@@ -3748,6 +3781,7 @@ export const search = query({
         alsoSportIds: await additionalSportIds(ctx, doc._id),
         sportValue: sportValueById.get(sportKey)!,
         stints,
+        ...(namesakeIds.has(doc._id as string) ? { exactName: true as const } : {}),
       });
     }
     return out;

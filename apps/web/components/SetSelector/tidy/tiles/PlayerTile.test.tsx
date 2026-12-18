@@ -2381,6 +2381,18 @@ describe("PlayerTile: the same-name list is not cut at 8 (NEO-865)", () => {
     }
   });
 
+  it("after 'Add as new player anyway' the Possible matches panel holds the first 5 rows, not all 13", async () => {
+    queryResults["players.nearMatches"] = exactRows(13);
+    renderTile();
+    expect(picks()).toHaveLength(13);
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add as new player anyway" })));
+
+    expect(screen.getByText("Possible matches")).toBeTruthy();
+    expect(picks()).toHaveLength(5);
+    expect(screen.queryByText(line(13))).toBeNull();
+  });
+
   it("at the limit of 32 the 'More than 32' line shows, from either list", () => {
     queryResults["players.nearMatches"] = [];
     const stored = renderTile({ ctx: storedList(32) });

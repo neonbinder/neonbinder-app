@@ -803,4 +803,57 @@ describe("players.nearMatches — allNamesakes (NEO-865)", () => {
     expect(rows).toHaveLength(13);
     expect(rows.every((r) => r.confidence === "exact")).toBe(true);
   });
+  test("7 exact and 4 close with limit 9: every exact row, and only the close rows inside the first 9", async () => {
+    const t = convexTest(schema, modules);
+    const football = await seedSport(t, "Football", "FB");
+    await seedMany(t, football, "Chris Jones", 7);
+    for (let i = 0; i < 4; i++) await seedPlayer(t, "Christopher Jones", football);
+
+    const rows = await t.withIdentity(ADMIN).query(api.players.nearMatches, {
+      name: "Chris Jones",
+      sportId: football,
+      allNamesakes: true,
+      limit: 9,
+    });
+
+    expect(rows.filter((r) => r.confidence === "exact")).toHaveLength(7);
+    // The ranking puts the exact rows first, so the close rows sit at 7..10 and
+    // only positions 7 and 8 are inside the limit of 9.
+    expect(rows.slice(0, 7).every((r) => r.confidence === "exact")).toBe(true);
+    expect(rows.filter((r) => r.confidence === "close")).toHaveLength(2);
+    expect(rows).toHaveLength(9);
+  });
+
+  test("a namesake that answers through an alias, past the 9th row, is still listed with its alias", async () => {
+    const t = convexTest(schema, modules);
+    const football = await seedSport(t, "Football", "FB");
+    await seedMany(t, football, "Chris Jones", 9);
+    const holder = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("players", {
+        name: "Christian Jones",
+        nameNormalized: normalizePlayerName("Christian Jones"),
+        sportId: football,
+        aliases: ["Chris Jones"],
+        lastUpdated: 1_700_000_000_000,
+      });
+      await ctx.db.insert("playerAliases", {
+        playerId: id,
+        sportId: football,
+        aliasNormalized: normalizePlayerName("Chris Jones"),
+      });
+      return id;
+    });
+
+    const rows = await t.withIdentity(ADMIN).query(api.players.nearMatches, {
+      name: "Chris Jones",
+      sportId: football,
+      allNamesakes: true,
+    });
+
+    expect(rows).toHaveLength(10);
+    const viaAlias = rows.find((r) => r._id === holder);
+    expect(viaAlias?.confidence).toBe("exact");
+    expect(viaAlias?.name).toBe("Christian Jones");
+    expect(viaAlias?.matchedAlias).toBe("Chris Jones");
+  });
 });

@@ -151,6 +151,7 @@ describe("EntityLinkSearch — search source", () => {
     expect(lastArgsFor("players.search")).toEqual({
       query: "Trout",
       sportId: SPORT_ID,
+      allNamesakes: true,
     });
     // The 500-row list path is gone entirely — not merely unused.
     expect(queryCalls.some((c) => c.ref === "players.list")).toBe(false);
@@ -189,6 +190,7 @@ describe("EntityLinkSearch — search source", () => {
     expect(lastArgsFor("players.search")).toEqual({
       query: "Trout",
       sportId: SPORT_ID,
+      allNamesakes: true,
     });
     expect(lastArgsFor("teams.pickerCandidates")).toBe("skip");
   });
@@ -201,6 +203,7 @@ describe("EntityLinkSearch — search source", () => {
     expect(lastArgsFor("players.search")).toEqual({
       query: "Trout",
       sportId: SPORT_ID,
+      allNamesakes: true,
     });
   });
 
@@ -345,6 +348,56 @@ describe("EntityLinkSearch — results", () => {
     expect(screen.getAllByRole("option")).toHaveLength(8);
   });
 
+  // NEO-865 — every exact namesake stays; the rest fill what is left of 8.
+  it("lists all 13 namesakes the server marks exact, though the list is capped at 8", () => {
+    currentPlayers = Array.from({ length: 13 }, (_, i) => ({
+      ...makeCandidate(`p${i}`, "Chris Jones"),
+      exactName: true,
+    }));
+    renderSearch();
+    typeAndSettle("Search existing players", "Chris Jones");
+
+    expect(screen.getAllByRole("option")).toHaveLength(13);
+    expect(screen.getAllByLabelText("Link to Chris Jones")).toHaveLength(13);
+  });
+
+  it("with 3 namesakes the other rows fill only the 5 places left", () => {
+    currentPlayers = [
+      ...Array.from({ length: 6 }, (_, i) => makeCandidate(`o${i}`, `Chris Jonesy ${i}`)),
+      ...Array.from({ length: 3 }, (_, i) => ({
+        ...makeCandidate(`p${i}`, "Chris Jones"),
+        exactName: true,
+      })),
+    ];
+    renderSearch();
+    typeAndSettle("Search existing players", "Chris Jones");
+
+    const options = screen.getAllByRole("option");
+    expect(options).toHaveLength(8);
+    expect(screen.getAllByLabelText("Link to Chris Jones")).toHaveLength(3);
+    expect(screen.queryByLabelText("Link to Chris Jonesy 5")).toBeNull();
+  });
+
+  it("keeps a namesake that answers through an alias under its own, different name", () => {
+    currentPlayers = [
+      ...Array.from({ length: 9 }, (_, i) => makeCandidate(`o${i}`, `Chris Jones ${i}`)),
+      { ...makeCandidate("alias", "Zed Holder"), exactName: true },
+    ];
+    renderSearch();
+    typeAndSettle("Search existing players", "Chris Jones");
+
+    expect(screen.getAllByRole("option")).toHaveLength(8);
+    expect(screen.getByLabelText("Link to Zed Holder")).toBeTruthy();
+  });
+
+  it("with no namesake marked the list is the first 8, as before", () => {
+    currentPlayers = Array.from({ length: 13 }, (_, i) => makeCandidate(`p${i}`, "Chris Jones"));
+    renderSearch();
+    typeAndSettle("Search existing players", "Chris Jones");
+
+    expect(screen.getAllByRole("option")).toHaveLength(8);
+  });
+
   // -------------------------------------------------------------------------
   // No create/chip affordance — deliberately absent, unlike PlayerPicker/
   // TeamPicker (the wizard's own "Add as New" action covers that case).
@@ -378,6 +431,39 @@ describe("EntityLinkSearch — keyboard", () => {
 
     fireEvent.keyDown(input, { key: "ArrowUp" });
     expect(screen.getByLabelText("Link to Aaron Judge").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("NEO-865: arrowing scrolls the highlighted option into view, nearest; hover does not", () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    try {
+      currentPlayers = Array.from({ length: 13 }, (_, i) => ({
+        ...makeCandidate(`p${i}`, "Chris Jones"),
+        exactName: true,
+      }));
+      renderSearch();
+      typeAndSettle("Search existing players", "Chris Jones");
+      const input = screen.getByRole("textbox", { name: "Search existing players" });
+      const options = screen.getAllByRole("option");
+
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+      expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
+      expect(scrollIntoView.mock.contexts[1]).toBe(options[2]);
+
+      fireEvent.keyDown(input, { key: "ArrowUp" });
+      expect(scrollIntoView.mock.contexts[2]).toBe(options[1]);
+
+      fireEvent.mouseEnter(options[7]);
+      expect(options[7].getAttribute("aria-selected")).toBe("true");
+      expect(scrollIntoView).toHaveBeenCalledTimes(3);
+    } finally {
+      delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollIntoView;
+    }
   });
 
   it("Enter selects the highlighted candidate", () => {
@@ -729,5 +815,40 @@ describe("EntityLinkSearch — the highlighted row's quiet text (NEO-645)", () =
     expect(first.querySelector("span.block")?.className).toContain("text-ink-2");
     expect(screen.getByText("Football").className).toContain("text-ink-3");
     expect(second.querySelector("span.block")?.className).toContain("text-ink-3");
+  });
+});
+
+describe("EntityLinkSearch — namesakes told apart (NEO-865)", () => {
+  it("points a player row at its sport and career lines, and leaves its name 'Link to {name}'", () => {
+    currentPlayers = [
+      {
+        _id: "p1",
+        name: "Chris Jones",
+        sportValue: "Football",
+        exactName: true,
+        stints: [{ label: "Chiefs", fromYear: 2016 }],
+      },
+      { _id: "p2", name: "Chris Jones", sportValue: "Football", exactName: true, stints: [] },
+    ];
+    renderSearch();
+    typeAndSettle("Search existing players", "Chris Jones");
+
+    const [first, second] = screen.getAllByRole("option");
+    expect(first.getAttribute("aria-label")).toBe("Link to Chris Jones");
+    const described = (first.getAttribute("aria-describedby") ?? "").split(" ");
+    expect(described).toHaveLength(2);
+    const text = described.map((id) => document.getElementById(id)?.textContent);
+    expect(text[0]).toBe("Football");
+    expect(text[1]).toContain("Chiefs");
+    // No career line: only the sport badge is described.
+    expect((second.getAttribute("aria-describedby") ?? "").split(" ")).toHaveLength(1);
+  });
+
+  it("a row with neither sport nor career has no description", () => {
+    currentPlayers = [makeCandidate("p1", "Mike Trout")];
+    renderSearch();
+    typeAndSettle("Search existing players", "Trout");
+
+    expect(screen.getByRole("option").hasAttribute("aria-describedby")).toBe(false);
   });
 });

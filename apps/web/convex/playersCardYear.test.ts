@@ -3320,6 +3320,55 @@ describe("NEO-873: a namesake past the 8th still links, and more than 32 go to t
       expect(await listFor(t, w.sportId)).toHaveLength(PLAYER_AUTO_LINK_SCAN_LIMIT);
     });
 
+    test("32 namesakes on 32 different teams are all listed, and the reads stay under the stated worst case", async () => {
+      const t = convexTest(schema, modules);
+      const ids = await seedSetOfYear(t, "2026");
+      const { sportId } = ids;
+      await t.run(async (ctx) => {
+        for (let i = 0; i < PLAYER_AUTO_LINK_SCAN_LIMIT; i++) {
+          const teamId = await ctx.db.insert("teams", {
+            location: `City${i}`,
+            name: `Team${i}`,
+            nameNormalized: `team${i} city${i}`,
+            sportId,
+            lastUpdated: Date.now(),
+          });
+          await ctx.db.insert("players", {
+            name: NAME,
+            nameNormalized: KEY,
+            sportId,
+            teamYears: [{ teamId, fromYear: 2020, toYear: 2027 }],
+            lastUpdated: Date.now(),
+          });
+        }
+      });
+
+      const { list, calls } = await t.run(async (ctx) => {
+        let calls = 0;
+        const db = new Proxy(ctx.db, {
+          get(target, prop, receiver) {
+            const value = Reflect.get(target, prop, receiver);
+            if (typeof value !== "function") return value;
+            return (...args: unknown[]) => {
+              if (prop === "get" || prop === "query") calls++;
+              return (value as (...a: unknown[]) => unknown).apply(target, args);
+            };
+          },
+        });
+        const list = await buildExistingPlayerCandidates({ ...ctx, db } as typeof ctx, NAME, sportId, {
+          cardYear: 2026,
+          cardTeamNames: ["Team3 City3"],
+        });
+        return { list, calls };
+      });
+
+      expect(list).toHaveLength(PLAYER_AUTO_LINK_SCAN_LIMIT);
+      expect(new Set(list.map((c) => c.playerId)).size).toBe(PLAYER_AUTO_LINK_SCAN_LIMIT);
+      // Measured: 67 `db.get` and `db.query` calls for 32 namesakes on 32 teams
+      // of their own; the builder's doc comment gives about 165 as the worst.
+      expect(calls).toBeLessThanOrEqual(70);
+    });
+
     test("33 return the first 32, the same 32 the gate shows", async () => {
       const t = convexTest(schema, modules);
       const w = await seedChrisJones(t, PLAYER_AUTO_LINK_SCAN_LIMIT + 1);
