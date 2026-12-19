@@ -2759,8 +2759,16 @@ export const probeBscChecklistBatch = internalAction({
       }
 
       const session: BscSession = { token };
-      // NEO-915: the staff codes, read once for the whole batch.
-      const staffCodes = await readStaffCodesForAction(ctx);
+      // NEO-915: the staff codes, read once for the whole batch. A read that fails fails
+      // every id like the token read above; no other list stands in.
+      let staffCodes: StaffCodeSet;
+      try {
+        staffCodes = await readStaffCodesForAction(ctx);
+      } catch {
+        const failed = allFailed("unknown");
+        log(failed, "staff_codes_read_failed");
+        return failed;
+      }
       // One budget for the whole batch, from the first request: an id it does
       // not reach fails `timeout` without a request (NEO-325).
       const deadlineAt = Date.now() + BSC_PROBE_DEADLINE_MS;

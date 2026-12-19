@@ -21,7 +21,7 @@ import { checklistClaimParts, checklistClaimText, CLAIM_JOINER } from "../../lib
 import { unnumberedPrintRunText } from "../../convex/features/generateListing";
 import { inertBackground } from "@/lib/dom/inert-background";
 import { useDebouncedValue } from "@/src/hooks/useDebouncedValue";
-import { useStaffCodes } from "@/src/hooks/useStaffCodes";
+import { READING_THE_CHECKLIST, useStaffCodes } from "@/src/hooks/useStaffCodes";
 import {
   capLeafRows,
   filterRowsBySubsets,
@@ -315,7 +315,12 @@ export default function PublishedChecklistDialog({
   );
   /** The subsets ticked, in tick order; read against the parse's own list. */
   const [ticked, setTicked] = useState<string[]>(initial?.subsets ?? []);
-  const [fileNote, setFileNote] = useState<{ tone: "status" | "error"; text: string } | null>(
+  const [fileNote, setFileNote] = useState<{
+    tone: "status" | "error";
+    text: string;
+    /** What the note says once the checklist has really been read (the staff codes are in). */
+    readText?: string;
+  } | null>(
     null,
   );
   /**
@@ -333,6 +338,10 @@ export default function PublishedChecklistDialog({
   // NEO-915: the staff codes in force. Until they arrive nothing is parsed (the
   // file or paste is kept as it is) and a press waits like a paste still being read.
   const staffCodes = useStaffCodes();
+  /** Something to read: pasted text, or a spreadsheet / PDF. */
+  const hasText = fileSource !== null || text.trim() !== "";
+  /** Something is waiting on the codes. With nothing pasted or picked there is nothing to wait for. */
+  const reading = staffCodes === undefined && hasText;
   const parsed = useMemo(
     (): PublishedChecklistParse =>
       staffCodes === undefined
@@ -342,9 +351,7 @@ export default function PublishedChecklistDialog({
           : parsePublishedChecklist(deferredText, { setYear, staffCodes }),
     [deferredText, fileSource, setYear, staffCodes],
   );
-  const stale = staffCodes === undefined || (!fileSource && deferredText !== text);
-  /** Something to read: pasted text, or a spreadsheet / PDF. */
-  const hasText = fileSource !== null || text.trim() !== "";
+  const stale = reading || (!fileSource && deferredText !== text);
   /** Two or more subsets: the operator says which belong before any row is used. */
   const subsets = useMemo(
     () => ((parsed.subsets?.length ?? 0) >= 2 ? (parsed.subsets ?? []) : []),
@@ -447,7 +454,12 @@ export default function PublishedChecklistDialog({
       setFileSource({ name: file.name, input: read.input });
       setText("");
     }
-    setFileNote({ tone: "status", text: `Read ${file.name}. Check the preview, then use it.` });
+    // "Read" waits until the checklist has really been read, which needs the staff codes.
+    setFileNote({
+      tone: "status",
+      text: `Reading ${file.name}…`,
+      readText: `Read ${file.name}. Check the preview, then use it.`,
+    });
   };
 
   /** Back to the paste box from a spreadsheet or PDF. */
@@ -492,7 +504,13 @@ export default function PublishedChecklistDialog({
   const announcedCount = useDebouncedValue(countSentence, COUNT_ANNOUNCE_DEBOUNCE_MS);
   const blockedMessage = subsetPending ? PICK_A_SUBSET : NOTHING_TO_USE;
   /** The status: why not, at once; otherwise the count once it holds still. */
-  const statusText = blocked ? blockedMessage : unreadable ? NOTHING_READS : announcedCount;
+  const statusText = reading
+    ? READING_THE_CHECKLIST
+    : blocked
+      ? blockedMessage
+      : unreadable
+        ? NOTHING_READS
+        : announcedCount;
 
   return (
     <DialogFrame
@@ -595,7 +613,7 @@ export default function PublishedChecklistDialog({
                     fileNote?.tone === "error" ? "text-neon-pink-text" : "text-ink-2"
                   }`}
                 >
-                  {fileNote?.text ?? ""}
+                  {(reading ? fileNote?.text : (fileNote?.readText ?? fileNote?.text)) ?? ""}
                 </p>
               </div>
 
@@ -656,6 +674,8 @@ export default function PublishedChecklistDialog({
                       <span className="text-sm font-semibold text-neon-pink-text">
                         {blockedMessage}
                       </span>
+                    ) : reading ? (
+                      <span className="text-sm text-ink-2">{READING_THE_CHECKLIST}</span>
                     ) : unreadable ? (
                       <span className="text-sm text-neon-pink-text">{NOTHING_READS}</span>
                     ) : (
@@ -786,6 +806,8 @@ export default function PublishedChecklistDialog({
                       </p>
                     ) : subsetPending ? (
                       <p>Tick the subsets that belong to this set, and their rows show up here.</p>
+                    ) : reading ? (
+                      <p>Your rows show up here.</p>
                     ) : hasText ? (
                       // Why nothing reads is said once, in the count above;
                       // here, what a line that does read looks like.
@@ -809,7 +831,7 @@ export default function PublishedChecklistDialog({
                   </div>
                 )}
 
-                {hasText && !parsed.tooBig && (
+                {hasText && !reading && !parsed.tooBig && (
                   <div>
                     <h3 className="text-sm font-semibold text-ink-2">
                       Skipped lines

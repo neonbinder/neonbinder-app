@@ -146,6 +146,12 @@ describe("fetchSportLotsChecklist reads the staff codes from the table", () => {
     await t.withIdentity(ADMIN).mutation(api.staffCodes.add, { code: "TRAINR" });
     await t.withIdentity(ADMIN).mutation(api.staffCodes.remove, { code: "MGR" });
     await t.withIdentity(ADMIN).mutation(api.staffCodes.remove, { code: "HC" });
+    // The card's title keeps a removed code (the table decides that), but SportLots'
+    // player list still drops "MGR" and "HC": that is parseSlSubjects' own rule 7, a
+    // trailing 2-3 capital letters is SportLots' team abbreviation, and origin/main
+    // drops any such token from `players` whether or not it is a staff code. A table
+    // edit does not reach it. "Pat Smith TRAINR" (6 letters) is not caught by it, so
+    // it follows the table.
     expect(await fetchCards(t)).toEqual([
       ["Pete Rose MGR", ["Pete Rose"]],
       ["Pat Smith", ["Pat Smith"]],

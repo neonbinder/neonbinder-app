@@ -118,6 +118,13 @@ describe("add", () => {
     expect(await admin(t).query(api.staffCodes.list, {})).toContain("TRN");
   });
 
+  test("takes exactly the shortest and the longest length: 2 letters and 6 letters", async () => {
+    const t = newT();
+    await admin(t).mutation(api.staffCodes.add, { code: "zq" });
+    await admin(t).mutation(api.staffCodes.add, { code: " trainr " });
+    expect(await admin(t).query(api.staffCodes.list, {})).toEqual(sortedStaffCodes([...STARTING, "ZQ", "TRAINR"]));
+  });
+
   test.each([
     ["a blank code", "   ", STAFF_CODE_BLANK_MESSAGE],
     ["N", "N", STAFF_CODE_N_MESSAGE],
@@ -187,6 +194,13 @@ describe("remove", () => {
     await admin(t).mutation(api.staffCodes.remove, { code: " zz " });
     expect(await admin(t).query(api.staffCodes.list, {})).toEqual(STARTING);
     expect(await codesOf(t)).toEqual(STARTING);
+  });
+
+  test("takes a code typed with spaces and in lower case, from the starting codes too", async () => {
+    const t = newT();
+    await admin(t).mutation(api.staffCodes.remove, { code: " hc " });
+    expect(await admin(t).query(api.staffCodes.list, {})).toEqual(STARTING.filter((c) => c !== "HC"));
+    expect(await codesOf(t)).toEqual(STARTING.filter((c) => c !== "HC"));
   });
 
   test("a code that is not there is a no-op, and the table stays as it was", async () => {

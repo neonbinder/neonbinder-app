@@ -19,7 +19,7 @@ import { ConfirmDialog } from "../modules/confirm-dialog";
 import { Input } from "../primitives/Input";
 import { Textarea } from "../primitives/Textarea";
 import { useFileDrop } from "@/src/hooks/useFileDrop";
-import { useStaffCodes } from "@/src/hooks/useStaffCodes";
+import { READING_THE_CHECKLIST, useStaffCodes } from "@/src/hooks/useStaffCodes";
 import { inertBackground } from "@/lib/dom/inert-background";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import {
@@ -534,9 +534,12 @@ export function SetChecklistPreviewDialog({
 
   const [source, setSource] = useState<Source>(initialSource);
   const [text, setText] = useState("");
-  const [fileNote, setFileNote] = useState<{ tone: "status" | "error"; text: string } | null>(
-    null,
-  );
+  const [fileNote, setFileNote] = useState<{
+    tone: "status" | "error";
+    text: string;
+    /** What the note says once the checklist has really been read (the staff codes are in). */
+    readText?: string;
+  } | null>(null);
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
   const [blocked, setBlocked] = useState(false);
 
@@ -550,7 +553,9 @@ export function SetChecklistPreviewDialog({
     if (deferredText.trim() === "") return null;
     return readChecklistSections({ kind: "text", text: deferredText }, { setYear, staffCodes });
   }, [source, deferredText, setYear, staffCodes]);
-  const stale = staffCodes === undefined || (source.kind === "paste" && deferredText !== text);
+  /** Something is waiting on the codes. With nothing pasted or picked there is nothing to wait for. */
+  const reading = staffCodes === undefined && (source.kind === "file" || text.trim() !== "");
+  const stale = reading || (source.kind === "paste" && deferredText !== text);
   const sections = useMemo(() => parsed?.sections ?? [], [parsed]);
   const batches = useMemo(() => planChecklistBatches(sections), [sections]);
   const canSave = sections.length > 0;
@@ -590,7 +595,12 @@ export function SetChecklistPreviewDialog({
       format: storedFormatOf(file.name, read.input),
       input: read.input,
     });
-    setFileNote({ tone: "status", text: `Read ${file.name}. Check the sections, then save.` });
+    // "Read" waits until the checklist has really been read, which needs the staff codes.
+    setFileNote({
+      tone: "status",
+      text: `Reading ${file.name}…`,
+      readText: `Read ${file.name}. Check the sections, then save.`,
+    });
   };
 
   const runSave = async (resumeFrom: UploadCheckpoint | null) => {
@@ -654,8 +664,9 @@ export function SetChecklistPreviewDialog({
   const skippedSections = parsed?.skippedSections ?? [];
 
   /** The status line: why not, at once; the save's progress; else nothing. */
-  const statusText =
-    blocked && !canSave
+  const statusText = reading
+    ? READING_THE_CHECKLIST
+    : blocked && !canSave
       ? NOTHING_TO_SAVE
       : save.kind === "saving"
         ? savingText(save.saved, save.total)
@@ -740,12 +751,14 @@ export function SetChecklistPreviewDialog({
                 role={fileNote?.tone === "error" ? "alert" : "status"}
                 className={`text-xs ${fileNote?.tone === "error" ? "text-neon-pink-text" : "text-ink-2"}`}
               >
-                {fileNote?.text ?? ""}
+                {(reading ? fileNote?.text : (fileNote?.readText ?? fileNote?.text)) ?? ""}
               </p>
 
               {/* What the save gets. Not a live region: the status below speaks. */}
               <div id={summaryId}>
-                {parsed?.tooBig ? (
+                {reading ? (
+                  <p className="text-sm text-ink-2">{READING_THE_CHECKLIST}</p>
+                ) : parsed?.tooBig ? (
                   <p role="alert" className="text-sm text-neon-pink-text">
                     Whoa, that&apos;s a lot to paste. Over 2 MB? Upload the file instead.
                   </p>

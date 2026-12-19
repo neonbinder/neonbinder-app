@@ -741,6 +741,9 @@ describe("parseSlSubjects takes a trailing staff-code run off first (NEO-871)", 
     // Not on the list: the token stays on the name, as before.
     expect(parseSlSubjects("Pat Smith TRAINR")).toEqual({ players: ["Pat Smith TRAINR"] });
     const withoutHc = new Set([...STARTING_STAFF_CODE_SET].filter((c) => c !== "HC"));
+    // Still "Pat Smith" with HC off the list: not the table, but parseSlSubjects' rule 7
+    // (a trailing 2-3 capital letters is SportLots' team abbreviation, dropped when two
+    // name tokens stand in front of it). origin/main does the same to any such token.
     expect(parseSlSubjects("Pat Smith HC", withoutHc)).toEqual({ players: ["Pat Smith"] });
     // MGR is on the starting list: "HC / MGR" comes off whole.
     expect(parseSlSubjects("Pat Smith HC / MGR")).toEqual({ players: ["Pat Smith"] });

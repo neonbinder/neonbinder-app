@@ -10,6 +10,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STARTING_STAFF_CODES } from "../../lib/cards/staff-code-tokens";
 import { NO_TEAM_AND_A_TEAM } from "../../lib/checklists/no-team";
+import { READING_THE_CHECKLIST } from "@/src/hooks/useStaffCodes";
 
 // NEO-915: the staff codes come from the admin list. A test sets `staffCodesList`
 // (undefined = still loading).
@@ -49,6 +50,7 @@ function open(over: Partial<React.ComponentProps<typeof PublishedChecklistDialog
   return { onUse, onCancel, ...utils };
 }
 
+const countStatus = () => document.querySelector("[data-checklist-count-status]") as HTMLElement;
 const box = () => screen.getByLabelText("Paste the checklist") as HTMLTextAreaElement;
 const paste = async (text: string) => {
   await act(async () => {
@@ -99,10 +101,42 @@ describe("PublishedChecklistDialog", () => {
     expect(onUse).not.toHaveBeenCalled();
     // No refusal is raised for a press that was only early.
     expect(screen.queryByRole("alert")).toBeNull();
+    // It says what it is doing, at once, in the status line and in the count, not "0 rows".
+    expect(countStatus().textContent).toBe(READING_THE_CHECKLIST);
+    expect(screen.getAllByText(READING_THE_CHECKLIST)).toHaveLength(2);
+    expect(screen.queryByText("0 rows")).toBeNull();
+    // Nothing has been read yet, so nothing says every line made it or what a good line looks like.
+    expect(screen.queryByText(/every line made it/)).toBeNull();
+    expect(screen.queryByText(/^Try a line like/)).toBeNull();
     staffCodesList = [...STARTING_STAFF_CODES];
     rerender(<PublishedChecklistDialog onUse={onUse} onCancel={onCancel} />);
     await waitFor(() => expect(screen.getByText("2 rows")).toBeTruthy());
+    expect(screen.queryByText(READING_THE_CHECKLIST)).toBeNull();
     expect(box().value).toBe(PASTE);
+  });
+
+  it("says nothing about reading while the codes load and nothing is pasted (NEO-915)", () => {
+    staffCodesList = undefined;
+    const { onUse } = open();
+    expect(screen.queryByText(READING_THE_CHECKLIST)).toBeNull();
+    expect(screen.getByText("0 rows")).toBeTruthy();
+    // A press with nothing to use is answered as it always was, not swallowed as "early".
+    fireEvent.click(screen.getByRole("button", { name: "Use this checklist" }));
+    expect(onUse).not.toHaveBeenCalled();
+    expect(countStatus().textContent).toBe(NOTHING_TO_USE);
+  });
+
+  it("keeps the first list that loaded for as long as it is open (NEO-915)", async () => {
+    staffCodesList = [...STARTING_STAFF_CODES, "TRAINR"];
+    const { rerender, onUse, onCancel } = open();
+    await paste("13 Pat Smith TRAINR - Boston Red Sox");
+    await waitFor(() => expect(screen.getByText("1 row")).toBeTruthy());
+    expect(within(screen.getByRole("table")).getByText("Pat Smith")).toBeTruthy();
+    // An admin removes the code in another tab: this dialog's parse does not change under it.
+    staffCodesList = [...STARTING_STAFF_CODES];
+    rerender(<PublishedChecklistDialog onUse={onUse} onCancel={onCancel} />);
+    await paste("14 Pat Jones TRAINR - Boston Red Sox");
+    await waitFor(() => expect(within(screen.getByRole("table")).getByText("Pat Jones")).toBeTruthy());
   });
 
   it("offers both publishers' checklist pages beside the file picker, in a new tab (NEO-597)", () => {

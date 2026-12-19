@@ -2674,8 +2674,16 @@ export const probeSlListcardsBatch = internalAction({
       return results;
     }
     const cookie = sessionCookie;
-    // NEO-915: the staff codes in force, read once for every walk of the call.
-    const staffCodes = await readStaffCodesForAction(ctx);
+    // NEO-915: the staff codes in force, read once for every walk of the call. A read
+    // that fails fails every walk like the sign-in reads above; no other list stands in.
+    let staffCodes: StaffCodeSet;
+    try {
+      staffCodes = await readStaffCodesForAction(ctx);
+    } catch {
+      const results = allFailedWalk("unknown");
+      log(results, "staff_codes_read_failed");
+      return results;
+    }
     // One budget for the whole call, from the first walk: an id the budget
     // does not reach fails `timeout` without a request.
     const deadlineAt = Date.now() + SL_PROBE_DEADLINE_MS;
