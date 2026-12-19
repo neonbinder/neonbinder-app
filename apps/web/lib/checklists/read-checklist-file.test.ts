@@ -2,16 +2,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { strToU8, zipSync, type Zippable } from "fflate";
-import {
+import { 
   CHECKLIST_FILE_ACCEPT,
   HIDDEN_FILE_NAME_CHARS,
   checklistFileNameProblem,
-  parseChecklistInput,
   readChecklistFile,
-  readChecklistSections,
   sniffChecklistFile,
   type ChecklistFile,
-} from "./read-checklist-file";
+ } from "./read-checklist-file";
+import { parseChecklistInput, readChecklistSections } from "@/lib/testing/checklist-parse-starting-codes";
 
 const FIXTURES = join(__dirname, "../../playwright/fixtures/checklists");
 

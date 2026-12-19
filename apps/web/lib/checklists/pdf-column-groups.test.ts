@@ -6,12 +6,10 @@
  * record's cells, xs and text runs are exactly what the reader would hand over.
  */
 import { describe, expect, it } from "vitest";
-import {
+import { 
   COLUMN_HEADINGS_AGAIN,
-  parsePublishedChecklist,
-  parsePublishedChecklistCells,
   type ChecklistCellRecord,
-} from "./parse-published-checklist";
+ } from "./parse-published-checklist";
 import {
   NamePairs,
   PDF_MAX_COLUMN_GROUPS,
@@ -27,6 +25,7 @@ import {
 } from "./pdf-column-groups";
 import { groupPageItems } from "./read-pdf-lines";
 import type { PdfTextRun } from "./pdf-text-runs";
+import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-codes";
 
 const run = (text: string, x: number, font?: string, size = 10): PdfTextRun => ({
   text,

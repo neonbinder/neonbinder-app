@@ -13,18 +13,17 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyChecklistRow } from "./apply-published-row";
 import { checklistSections } from "./checklist-sections";
-import {
+import { 
   chipClaimsOf,
-  parsePublishedChecklist,
-  parsePublishedChecklistCells,
   type ChecklistCellRecord,
-} from "./parse-published-checklist";
-import { parseChecklistInput, readChecklistFile } from "./read-checklist-file";
+ } from "./parse-published-checklist";
+import { readChecklistFile } from "./read-checklist-file";
 import {
   buildChecklistPairRequests,
   pairedRowOf,
   type ChecklistLinkRow,
 } from "@/components/SetSelector/checklist-match-apply";
+import { parseChecklistInput, parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-codes";
 
 describe("chipClaimsOf", () => {
   it.each([

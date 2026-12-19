@@ -21,6 +21,7 @@ vi.mock("../../convex/_generated/api", () => ({
       finish: "publishedChecklists.finish",
       remove: "publishedChecklists.remove",
     },
+    staffCodes: { list: "staffCodes.list" },
   },
 }));
 
@@ -35,13 +36,18 @@ type Stored = {
 } | null;
 
 let stored: Stored | undefined;
+// NEO-915: the staff codes in force; undefined = still loading.
+let staffCodesList: string[] | undefined = ["HC", "PC", "MGR"];
 const mockStart = vi.fn();
 const mockAddSections = vi.fn();
 const mockFinish = vi.fn();
 const mockRemove = vi.fn();
 
 vi.mock("convex/react", () => ({
-  useQuery: (ref: string) => (ref === "publishedChecklists.getForSet" ? stored : undefined),
+  useQuery: (ref: string) => {
+    if (ref === "staffCodes.list") return staffCodesList;
+    return ref === "publishedChecklists.getForSet" ? stored : undefined;
+  },
   useMutation: (ref: string) => {
     if (ref === "publishedChecklists.start") return mockStart;
     if (ref === "publishedChecklists.addSections") return mockAddSections;
@@ -114,6 +120,7 @@ const preview = () => screen.getByRole("dialog", { name: "Checklist preview" });
 
 beforeEach(() => {
   stored = null;
+  staffCodesList = ["HC", "PC", "MGR"];
   mockStart.mockReset().mockResolvedValue({ checklistId: CHECKLIST_ID });
   let saved = 0;
   let rows = 0;
@@ -354,6 +361,38 @@ describe("PublishedChecklistPanel — the preview", () => {
     expect(within(groupBody).queryByRole("rowheader", { name: "BASE CARDS" })).toBeNull();
     expect(table.querySelector('[scope="colgroup"]')).toBeNull();
     // Nothing is saved by looking.
+    expect(mockStart).not.toHaveBeenCalled();
+  });
+
+  it("takes the admin list's staff codes off the names it saves (NEO-915)", async () => {
+    staffCodesList = ["MGR", "TRAINR"];
+    renderPanel();
+    await choose(
+      "Upload checklist",
+      fileOf("staff.txt", ["BASE CARDS", "1 Pete Rose MGR - Cincinnati Reds", "2 Pat Smith TRAINR - Boston Red Sox", "3 Joe Hall HC - Boston Red Sox"].join("\n")),
+    );
+    const dialog = await waitFor(preview);
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: /^Save/ }));
+    });
+    await waitFor(() => expect(mockAddSections).toHaveBeenCalled());
+    const rows = mockAddSections.mock.calls[0][0].sections[0].rows as Array<{ players?: string[] }>;
+    expect(rows.map((r) => r.players)).toEqual([["Pete Rose"], ["Pat Smith"], ["Joe Hall HC"]]);
+  });
+
+  it("reads nothing while the codes load, keeps the file, and reads it when they arrive (NEO-915)", async () => {
+    staffCodesList = undefined;
+    const { rerender, onStatus } = renderPanel();
+    await choose("Upload checklist", fileOf("topps.txt", TOPPS));
+    // Nothing is parsed with a list nobody chose, and nothing is refused either.
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("table", { name: "Sections the checklist will save" })).toBeNull();
+    staffCodesList = ["HC", "PC", "MGR"];
+    rerender(
+      <PublishedChecklistPanel setId={SET_ID} setName="2026 Topps Chrome" setYear="2026" onStatus={onStatus} />,
+    );
+    const dialog = await waitFor(preview);
+    expect(within(dialog).getByText("3 sections")).toBeTruthy();
     expect(mockStart).not.toHaveBeenCalled();
   });
 

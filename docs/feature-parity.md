@@ -38,7 +38,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 | L1 | Set-build executor: the open tab drives the server's build queue | `components/SetUp/leaf-build.ts`, `useSetUpRunner.ts`, `SetSelector/ParallelBuildPanel.tsx`, `CardChecklist.tsx` |
 | L2 | Match Cards merge and the decision to skip it; the server commit trusts the result | `SetSelector/CardPairingModal.tsx`, `checklist-match-apply.ts`, `pairing-cards.ts`, `match-cards-needed.ts` |
 | L3 | Marketplace sync sends the server returnedIds/coveredSides, and the server unlinks on them (invariant 5). Move server-side before a second client exists. | `SetSelector/selector-sync-feedback.ts`, `store-reconciled-until-done.ts`, `convex/selectorSyncStore.ts` |
-| L4 | Checklist file parsing (PDF, CSV, XLSX) | `lib/checklists/*` (pdfjs-dist, fflate) |
+| L4 | Checklist file parsing (PDF, CSV, XLSX); the staff codes it takes off a name come from `api.staffCodes.list` | `lib/checklists/*` (pdfjs-dist, fflate) |
 | L5 | Shared rule modules run in the browser: card attention, title preview, team fill, attributes and tags, expected features, base-match probe queue, Tidy walk order, career gaps | `convex/features/{cardAttention,generateListing,listingInputs,listingLimits,expectedFeatures}`, `convex/lib/{teamFill,cardAttributes,attributeTags}`, `SetSelector/base-match-probe.ts`, `tidy/walk-memory.tsx` |
 | L6 | Collection view model and optimistic write engine; box order; binder page model; smart-binder rule evaluation | `collection/final/data/convexStore.ts` (applyChange), `lib/collection/{box-order,binder-rule}`, `binders/model.ts` |
 | L7 | Intake lanes, held-intake tray, chunked uploads with retry | `intake/realLanes.ts`, `intake/heldIntake.ts`, `convex/lib/intakeMatch`, `lib/placeholders/upload-run.ts`, `lib/collection/upload-with-retry.ts`, `lib/upload/direct-upload.ts` |
@@ -143,6 +143,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 | Franchises | Group a club's historical team rows | `/admin/franchises` | `franchises` | — | — | shipped | — | — |
 | Tags | Card-tag vocabulary | `/admin/tags` | `attributeTags` | FILE | — | shipped | — | — |
 | Caption Words | Abbreviations and droppable words for sticker captions; add, edit, remove (a player's short caption name is edited on the player, under Players) | `/admin/caption-words` | `captionWords` | — | — | shipped | — | — |
+| Staff Codes | The staff codes (HC, PC, MGR) taken off the end of a name; add and remove; the starting codes apply while the table is empty | `/admin/staff-codes` | `staffCodes` | — | — | shipped | — | — |
 | Pipeline runs | Every user's photo pipeline runs; abort | `/admin/pipeline-runs` | `placeholderPipeline` | — | — | shipped | — | — |
 | Card requests | Crew replies to collectors | `/admin/card-requests`, crew desk | `collectionRequests`, `requests`, `crewDesk` | — | — | shipped | — | — |
 | Sync status (all users) | Read-only view of every collector's sync | `/admin/sync-status` | `listingSync`, `adminUsers` | — | — | shipped | — | — |

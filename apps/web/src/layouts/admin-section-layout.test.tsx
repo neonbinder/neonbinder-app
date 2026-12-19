@@ -44,6 +44,7 @@ function renderAt(path: string) {
           <Route path="leagues" element={<div>leagues tool</div>} />
           <Route path="tags" element={<div>tags tool</div>} />
           <Route path="caption-words" element={<div>caption words tool</div>} />
+          <Route path="staff-codes" element={<div>staff codes tool</div>} />
           <Route path="pipeline-runs" element={<div>pipeline runs tool</div>} />
           <Route path="card-requests" element={<div>card requests tool</div>} />
           <Route path="sync-status" element={<div>sync status tool</div>} />
@@ -76,6 +77,8 @@ describe("AdminSectionLayout", () => {
       ["Tags", "/admin/tags"],
       // NEO-856.
       ["Caption Words", "/admin/caption-words"],
+      // NEO-915.
+      ["Staff Codes", "/admin/staff-codes"],
       ["Pipeline Runs", "/admin/pipeline-runs"],
       // NEO-361.
       ["Card Requests", "/admin/card-requests"],
@@ -92,6 +95,7 @@ describe("AdminSectionLayout", () => {
     ["/admin/leagues", "Leagues"],
     ["/admin/tags", "Tags"],
     ["/admin/caption-words", "Caption Words"],
+    ["/admin/staff-codes", "Staff Codes"],
     ["/admin/pipeline-runs", "Pipeline Runs"],
     ["/admin/card-requests", "Card Requests"],
     ["/admin/sync-status", "Sync Status"],

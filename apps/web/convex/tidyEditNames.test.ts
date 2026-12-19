@@ -148,13 +148,31 @@ describe("editCardNames", () => {
       ["Brian Pozos CO", ["Brian Pozos"]],
       ["Mar-Kun / Rine-Chan / Zu-Chan MAS", ["Mar-Kun", "Rine-Chan", "Zu-Chan"]],
       ["Jose Caceres / Brett Kennedy PC", ["Jose Caceres", "Brett Kennedy"]],
-      ["Lena Valenzuela MGR / SAGM", ["Lena Valenzuela MGR"]],
+      // NEO-915: MGR is on the starting list.
+      ["Lena Valenzuela MGR / SAGM", ["Lena Valenzuela"]],
+      ["Pete Rose MGR", ["Pete Rose"]],
     ];
     for (const [text, names] of cases) {
       const out = await edit(t, id, text);
       expect(out.names, text).toEqual(names);
       expect((await card(t, id))!.pendingPlayerNames, text).toEqual(names);
     }
+  });
+
+  test("the codes read are the table's: an added code comes off and a removed one stays (NEO-915)", async () => {
+    const t = newT();
+    const id = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      return printCard(ctx, w, { number: "8" });
+    });
+    // An empty table is the starting codes, so a new code is not yet one.
+    expect((await edit(t, id, "Pat Smith TRAINR")).names).toEqual(["Pat Smith TRAINR"]);
+    await t.withIdentity(ADMIN).mutation(api.staffCodes.add, { code: "trainr" });
+    expect((await edit(t, id, "Pat Smith TRAINR")).names).toEqual(["Pat Smith"]);
+    expect((await edit(t, id, "Pat Smith HC / TRAINR")).names).toEqual(["Pat Smith"]);
+    await t.withIdentity(ADMIN).mutation(api.staffCodes.remove, { code: "HC" });
+    expect((await edit(t, id, "Pat Smith HC")).names).toEqual(["Pat Smith HC"]);
+    expect((await edit(t, id, "Pat Smith PC")).names).toEqual(["Pat Smith"]);
   });
 
   test("a lone N, codes in the middle, other case and codes alone are kept as typed (NEO-871)", async () => {

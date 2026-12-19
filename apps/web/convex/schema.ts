@@ -7324,6 +7324,43 @@ export default defineSchema({
     .index("by_kind_key", ["kind", "key"]),
 
   /**
+   * ── NEO-915: the staff codes a name's trailing run may hold ───────────────
+   *
+   * Jason, 2026-12-18: "add MGR to the list"; "oh I thought this was in a
+   * table and had a screen to edit it?" NEO-871 takes a trailing run of staff
+   * codes ("Brett Kennedy PC", "Jacoby Dale HC / TA") off a name before it is
+   * split into people; the list of codes is this table, edited on Admin ->
+   * Staff Codes.
+   *
+   * One row per code, GLOBAL: no sport, set, owner or marketplace field (rules
+   * are general, never set-specific). `code` is upper case, letters only.
+   * UNIQUE by `code`: Convex has no unique index, so the one writer
+   * (`staffCodes.ts`, every function requireAdmin) reads `by_code` and inserts
+   * in one serialisable transaction; readers build a set, so a duplicate row
+   * could never matter. At most `MAX_STAFF_CODES` rows, so the whole table is
+   * one bounded read.
+   *
+   * An EMPTY table means the starting codes (`STARTING_STAFF_CODES`,
+   * lib/cards/staff-code-tokens.ts): every reader and the admin list use them
+   * while it is empty, so a deployment needs no seed and has no gap. The first
+   * add or remove writes the starting codes in its own transaction, then
+   * applies the change; the last code cannot be removed, so the table never
+   * goes back to empty by an edit.
+   *
+   * Never a per-card answer: a card saved with a code in its name keeps it (the
+   * rule runs at fetch and parse, never over saved cards). Not in the
+   * reference-seed bundle. The set-builder reset drains it in every scope (back
+   * to the starting codes); the per-user `/testing/reset` leaves it alone.
+   */
+  staffCodes: defineTable({
+    code: v.string(),
+    lastUpdated: v.number(),
+  })
+    // Every read: the upsert (eq code, .first()); the whole table (full range,
+    // take MAX_STAFF_CODES).
+    .index("by_code", ["code"]),
+
+  /**
    * ── NEO-787: the admin dashboard's nightly usage counts ──────────────────
    *
    * Jason, 2026-12-10: "can we just cache the numbers nightly rather than

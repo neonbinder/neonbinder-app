@@ -21,6 +21,7 @@ import { checklistClaimParts, checklistClaimText, CLAIM_JOINER } from "../../lib
 import { unnumberedPrintRunText } from "../../convex/features/generateListing";
 import { inertBackground } from "@/lib/dom/inert-background";
 import { useDebouncedValue } from "@/src/hooks/useDebouncedValue";
+import { useStaffCodes } from "@/src/hooks/useStaffCodes";
 import {
   capLeafRows,
   filterRowsBySubsets,
@@ -329,14 +330,19 @@ export default function PublishedChecklistDialog({
 
   // A 2,000-line paste re-parses off the keystroke's own render.
   const deferredText = useDeferredValue(text);
+  // NEO-915: the staff codes in force. Until they arrive nothing is parsed (the
+  // file or paste is kept as it is) and a press waits like a paste still being read.
+  const staffCodes = useStaffCodes();
   const parsed = useMemo(
-    () =>
-      fileSource
-        ? parseChecklistInput(fileSource.input, { setYear })
-        : parsePublishedChecklist(deferredText, { setYear }),
-    [deferredText, fileSource, setYear],
+    (): PublishedChecklistParse =>
+      staffCodes === undefined
+        ? { rows: [], skipped: [], format: "lines" }
+        : fileSource
+          ? parseChecklistInput(fileSource.input, { setYear, staffCodes })
+          : parsePublishedChecklist(deferredText, { setYear, staffCodes }),
+    [deferredText, fileSource, setYear, staffCodes],
   );
-  const stale = !fileSource && deferredText !== text;
+  const stale = staffCodes === undefined || (!fileSource && deferredText !== text);
   /** Something to read: pasted text, or a spreadsheet / PDF. */
   const hasText = fileSource !== null || text.trim() !== "";
   /** Two or more subsets: the operator says which belong before any row is used. */

@@ -121,7 +121,7 @@ import {
   dropChipTokens,
   trimEndSpacesAndCommas,
 } from "../cards/chip-name-tokens";
-import { takeTrailingStaffCodes } from "../cards/staff-code-tokens";
+import { takeTrailingStaffCodes, type StaffCodeSet } from "../cards/staff-code-tokens";
 import { isNoClaimTeamText, isNoTeamText, NO_TEAM_AND_A_TEAM } from "./no-team";
 import { bracketedNotesEnd, matchBrackets, readProspectCell } from "./prospect";
 import { mixedProspectClaim } from "./prospect-team-text";
@@ -756,8 +756,8 @@ function isNotAPerson(name: string): boolean {
  * cleaned as a name is, or "" when the cell holds a person or nothing. The
  * card's name when the card has no player (NEO-645).
  */
-function notAPersonSubject(cell: string): string {
-  const subject = subjectOf(cell);
+function notAPersonSubject(cell: string, staffCodes: StaffCodeSet): string {
+  const subject = subjectOf(cell, staffCodes);
   return subject !== "" && isNotAPerson(subject) ? dropChipTokens(subject) : "";
 }
 
@@ -766,11 +766,11 @@ function notAPersonSubject(cell: string): string {
  * `overLimit` to skip the row), and the unnumbered print run its last token
  * gave (NEO-714), which is off the names.
  */
-function readPlayers(cell: string): { names: string[]; unnumberedPrintRun?: number } {
+function readPlayers(cell: string, staffCodes: StaffCodeSet): { names: string[]; unnumberedPrintRun?: number } {
   const split = splitCellPrintRun(cell, cleanNamePart);
   return {
     // NEO-871: a trailing run of staff codes comes off before the cell is split.
-    names: splitNames(takeTrailingStaffCodes(split.name).name, true, (name) => !isNotAPerson(name), MAX_CARD_PLAYERS)
+    names: splitNames(takeTrailingStaffCodes(split.name, staffCodes).name, true, (name) => !isNotAPerson(name), MAX_CARD_PLAYERS)
       .map(dropChipTokens)
       .filter((name) => name !== ""),
     ...(split.unnumberedPrintRun !== undefined
@@ -994,11 +994,11 @@ function personName(first: string, last: string): string {
 }
 
 /** The subject of a player cell or part, for the "not a person" test. */
-function subjectOf(cell: string): string {
+function subjectOf(cell: string, staffCodes: StaffCodeSet): string {
   // NEO-871: read as the names are, without a trailing run of staff codes, so a
   // "Royals Team CO" cell is the same subject on both reads.
   const named = splitUnnumberedPrintRun(cleanNamePart(cell)).name;
-  return splitNames(takeTrailingStaffCodes(named).name).join(" / ");
+  return splitNames(takeTrailingStaffCodes(named, staffCodes).name).join(" / ");
 }
 
 /** A card number: one token with at least one digit ("60", "BDC-12", "US1", "T-34"). */
@@ -1223,6 +1223,7 @@ function takeProspectClaims(
 function parseLine(
   text: string,
   setYear: string | null,
+  staffCodes: StaffCodeSet,
 ): PublishedChecklistRow | { reason: string } {
   // `[\s\S]*`, not `.*`: a "\u2028" left in the line stops `.*` short of
   // the end, and the failed `$` then retries every shorter first word
@@ -1260,7 +1261,7 @@ function parseLine(
     teamPart = playerPart;
     playerPart = "";
   }
-  const { names: players, unnumberedPrintRun: nameRun } = readPlayers(playerPart);
+  const { names: players, unnumberedPrintRun: nameRun } = readPlayers(playerPart, staffCodes);
   // The claims in the team part; any other marker was in the player part and
   // is back as the text it was. What is left of the team part is plain text:
   // the word "Prospect" in it is not a claim (its brackets are gone).
@@ -1294,7 +1295,7 @@ function parseLine(
     takeUnnumberedPrintRun(split.notes).run;
   // A line that names no person but prints a subject ("Checklist", "Team
   // Card") keeps it as the card's name (NEO-645).
-  const subject = players.length === 0 ? notAPersonSubject(playerPart) : "";
+  const subject = players.length === 0 ? notAPersonSubject(playerPart, staffCodes) : "";
   if (players.length === 0 && teams.length === 0 && !claims.noTeam && subject === "") {
     return { reason: "No player or team after the number" };
   }
@@ -1418,6 +1419,13 @@ export const NOT_READ_PAST_HERE =
 
 /** What the caller knows about the set the checklist is for. */
 export type PublishedChecklistOptions = {
+  /**
+   * NEO-915 — the staff codes in force (the admin list, `api.staffCodes.list`):
+   * a trailing run of them comes off a player cell. Required, never defaulted,
+   * so a file is never read with a list nobody chose: a caller that has not
+   * got the list yet does not parse.
+   */
+  staffCodes: StaffCodeSet;
   /**
    * The set's year ("1995", or a season such as "1995-96": its first year is
    * used). A line whose card number is that year is a title line, skipped
@@ -1572,6 +1580,7 @@ function rowFromColumns(
   columns: ReadonlyArray<Column | null>,
   cells: readonly string[],
   setYear: string | null,
+  staffCodes: StaffCodeSet,
   numberCells: "column" | "free" = "column",
   options: { keepBrackets?: boolean } = {},
 ): CellsRead {
@@ -1627,7 +1636,7 @@ function rowFromColumns(
           ? cleanColumnNumber(cell)
           : cleanNumber(cell);
     } else if (column === "players") {
-      const read = readPlayers(cell);
+      const read = readPlayers(cell, staffCodes);
       const named = read.names;
       players.push(...named);
       // NEO-714: the first name cell that prints one gives the card's run.
@@ -1636,7 +1645,7 @@ function rowFromColumns(
       // one makes `players` non-empty, and the flag is then never read), so
       // a long cell is not split a second time.
       if (named.length === 0 && cell.trim() !== "" && notAPerson === "") {
-        notAPerson = notAPersonSubject(cell);
+        notAPerson = notAPersonSubject(cell, staffCodes);
       }
     } else if (column === "lastName") {
       lastNames.push(cell);
@@ -1659,7 +1668,7 @@ function rowFromColumns(
     // The run can sit on either cell, so each is split before the two are joined.
     const firstPart = splitCellPrintRun(firstNames[i] ?? "", (t) => personName("", t));
     const lastPart = splitCellPrintRun(lastNames[i] ?? "", (t) => personName("", t));
-    const name = takeTrailingStaffCodes(personName(firstPart.name, lastPart.name)).name;
+    const name = takeTrailingStaffCodes(personName(firstPart.name, lastPart.name), staffCodes).name;
     if (name === "") continue;
     unnumberedPrintRun ??= lastPart.unnumberedPrintRun ?? firstPart.unnumberedPrintRun;
     if (isNotAPerson(name)) notAPerson ||= dropChipTokens(name);
@@ -1825,9 +1834,10 @@ class ParseCollector {
  */
 export function parsePublishedChecklist(
   text: string,
-  options: PublishedChecklistOptions = {},
+  options: PublishedChecklistOptions,
 ): PublishedChecklistParse {
   const setYear = fourDigitYear(options.setYear);
+  const staffCodes = options.staffCodes;
   const mode = options.mode ?? "leaf";
   if (text.length > PUBLISHED_CHECKLIST_MAX_TEXT) {
     return { rows: [], skipped: [], format: "lines", tooBig: true };
@@ -1853,7 +1863,7 @@ export function parsePublishedChecklist(
     }
   }
   if (!header) {
-    const foilColour = readFoilColourText(lines, firstIndex, setYear, mode);
+    const foilColour = readFoilColourText(lines, firstIndex, setYear, staffCodes, mode);
     if (foilColour) return foilColour;
   }
   if (!header) header = detectPositional(lines, firstIndex);
@@ -1888,7 +1898,7 @@ export function parsePublishedChecklist(
     // Without a header, a line that has no second cell is read as a line
     // (a heading, a title, or a card written the published way).
     if (!header || (!header.header && cells.length < 2)) {
-      const parsed = parseLine(raw, setYear);
+      const parsed = parseLine(raw, setYear, staffCodes);
       if (!("reason" in parsed)) {
         out.keep(i + 1, raw, parsed, "");
         continue;
@@ -1903,7 +1913,7 @@ export function parsePublishedChecklist(
       out.sections.onHeading(heading);
       continue;
     }
-    const read = rowFromColumns(header.columns, cells, setYear);
+    const read = rowFromColumns(header.columns, cells, setYear, staffCodes);
     if ("reason" in read) out.skip(i + 1, raw, read.reason);
     else out.keep(i + 1, raw, read.row, read.subsetCell);
   }
@@ -1911,12 +1921,12 @@ export function parsePublishedChecklist(
 }
 
 /** What the foil × colour reader borrows from this parser (see `foil-colour-layout.ts`). */
-function foilColourDeps(setYear: string | null, mode: "leaf" | "set"): FoilColourDeps {
+function foilColourDeps(setYear: string | null, staffCodes: StaffCodeSet, mode: "leaf" | "set"): FoilColourDeps {
   return {
     mode,
     maxName: PUBLISHED_CHECKLIST_MAX_NAME,
     readCard: (cells) => {
-      const read = rowFromColumns(POSITIONAL, cells, setYear);
+      const read = rowFromColumns(POSITIONAL, cells, setYear, staffCodes);
       return "reason" in read ? read : { row: read.row };
     },
     overLimit,
@@ -1931,6 +1941,7 @@ function readFoilColourText(
   lines: readonly string[],
   firstIndex: number,
   setYear: string | null,
+  staffCodes: StaffCodeSet,
   mode: "leaf" | "set",
 ): PublishedChecklistParse | null {
   for (const delimiter of ["\t", ","] as const) {
@@ -1967,7 +1978,7 @@ function readFoilColourText(
         records.push({ ...base, text: raw, cells: splitDelimited(raw, delimiter) });
       }
     }
-    const read = readFoilColourLayout(found, records, foilColourDeps(setYear, mode));
+    const read = readFoilColourLayout(found, records, foilColourDeps(setYear, staffCodes, mode));
     if (!read) continue;
     const out = new ParseCollector(mode);
     out.takeFoilColour(read);
@@ -2105,9 +2116,10 @@ const POSITIONAL: ReadonlyArray<Column> = ["number", "players", "teams"];
  */
 export function parsePublishedChecklistCells(
   input: ChecklistCellsInput,
-  options: PublishedChecklistOptions = {},
+  options: PublishedChecklistOptions,
 ): PublishedChecklistParse {
   const setYear = fourDigitYear(options.setYear);
+  const staffCodes = options.staffCodes;
   const mode = options.mode ?? "leaf";
   const out = new ParseCollector(mode);
   const records = input.records.filter((r) => r.cells.some((c) => c.trim() !== ""));
@@ -2121,7 +2133,7 @@ export function parsePublishedChecklistCells(
   }
   let subsetColumn = false;
   for (const run of runs) {
-    const columns = readCellsRun(run.records, run.sheet, input.format, setYear, out);
+    const columns = readCellsRun(run.records, run.sheet, input.format, setYear, staffCodes, out);
     if (columns?.includes("subset")) subsetColumn = true;
   }
   if (input.truncatedAfterLine !== undefined) {
@@ -2142,6 +2154,7 @@ function readCellsRun(
   sheet: string | undefined,
   format: "xlsx" | "pdf",
   setYear: string | null,
+  staffCodes: StaffCodeSet,
   out: ParseCollector,
 ): Array<Column | null> | null {
   const textOf = (record: ChecklistCellRecord) =>
@@ -2183,7 +2196,7 @@ function readCellsRun(
           ...(i < foilAt ? { skip: ABOVE_THE_HEADER } : {}),
         });
       });
-      const read = readFoilColourLayout(foil, foilRecords, foilColourDeps(setYear, out.modeOf()));
+      const read = readFoilColourLayout(foil, foilRecords, foilColourDeps(setYear, staffCodes, out.modeOf()));
       if (read) {
         out.takeFoilColour(read);
         return null;
@@ -2204,14 +2217,14 @@ function readCellsRun(
     headerXs.length <= PDF_MAX_HEADER_CELLS &&
     headerXs.every((x, k) => k === 0 || x >= headerXs[k - 1])
   ) {
-    readNamedColumns(records, headerAt, columns, setYear, out);
+    readNamedColumns(records, headerAt, columns, setYear, staffCodes, out);
     return columns;
   }
   // NEO-715: a headerless PDF whose lines print a Japanese half and an
   // English half under the same number is read from the English half. Any
   // other document goes on to the readers below, exactly as it always has.
   if (format === "pdf" && !columns && isBilingualLayout(records)) {
-    readBilingualLines(records, setYear, out);
+    readBilingualLines(records, setYear, staffCodes, out);
     return columns;
   }
   const anchorsFor = format === "pdf" && !columns ? pdfColumnAnchors(records) : null;
@@ -2242,15 +2255,15 @@ function readCellsRun(
           aligned = slots;
         }
       }
-      read = rowFromColumns(columns, aligned, setYear);
+      read = rowFromColumns(columns, aligned, setYear, staffCodes);
     } else if (format === "xlsx") {
       const filled = record.cells.filter((c) => c.trim() !== "").length;
       read =
         filled < 2
           ? { reason: oneCellReason(record.cells, setYear) }
-          : rowFromColumns(POSITIONAL, record.cells, setYear);
+          : rowFromColumns(POSITIONAL, record.cells, setYear, staffCodes);
     } else {
-      read = readPdfLine(record, anchorsFor!(record.page), setYear);
+      read = readPdfLine(record, anchorsFor!(record.page), setYear, staffCodes);
     }
     if ("reason" in read) out.skip(record.line, text, read.reason, atOf(record));
     else out.keep(record.line, text, read.row, read.subsetCell, atOf(record));
@@ -2281,6 +2294,7 @@ function readCellsRun(
 function readBilingualLines(
   records: readonly ChecklistCellRecord[],
   setYear: string | null,
+  staffCodes: StaffCodeSet,
   out: ParseCollector,
 ): void {
   const anchors = englishAnchors(records);
@@ -2297,7 +2311,7 @@ function readBilingualLines(
       const read = rowFromColumns(
         POSITIONAL,
         [collapseNumber(english.number), splitGluedName(english.name), english.team],
-        setYear,
+        setYear, staffCodes,
         "column",
       );
       if ("reason" in read) out.skip(record.line, text, read.reason, at);
@@ -2336,7 +2350,7 @@ function readBilingualLines(
       out.skip(record.line, text, LANGUAGE_LABELS, at);
       continue;
     }
-    const read = readPdfLine(record, anchorsFor(record.page), setYear);
+    const read = readPdfLine(record, anchorsFor(record.page), setYear, staffCodes);
     if ("reason" in read) out.skip(record.line, text, read.reason, at);
     else out.keep(record.line, text, read.row, read.subsetCell, at);
   }
@@ -2397,6 +2411,7 @@ function readNamedColumns(
   headerAt: number,
   columns: ReadonlyArray<Column | null>,
   setYear: string | null,
+  staffCodes: StaffCodeSet,
   out: ParseCollector,
 ): void {
   const atOf = (record: ChecklistCellRecord): LineAt => ({
@@ -2561,7 +2576,7 @@ function readNamedColumns(
             continue;
           }
           const joined = splitCellPrintRun(cell, (t) => personName("", t));
-          const name = takeTrailingStaffCodes(joined.name).name;
+          const name = takeTrailingStaffCodes(joined.name, staffCodes).name;
           // The printed text decides "not a person", so "Mets TC CO" keeps its row.
           if (name !== "" && !isNotAPerson(joined.name)) {
             const kept = dropChipTokens(name);
@@ -2603,7 +2618,7 @@ function readNamedColumns(
           slots[first] = split.first;
         }
       }
-      const read = rowFromColumns(groupColumns, slots, setYear, "column", { keepBrackets: true });
+      const read = rowFromColumns(groupColumns, slots, setYear, staffCodes, "column", { keepBrackets: true });
       const text = clip(slots.filter((c) => c !== "").join(" | "));
       if ("reason" in read) out.skip(record.line, text, read.reason, atOf(record));
       else out.keep(record.line, text, read.row, read.subsetCell, atOf(record));
@@ -2645,13 +2660,14 @@ function readPdfLine(
   record: ChecklistCellRecord,
   anchors: ReadonlyArray<number | null>,
   setYear: string | null,
+  staffCodes: StaffCodeSet,
 ): CellsRead {
   const last = record.cells[record.cells.length - 1];
-  if (record.cells.length < 3 || !isRookieTagCell(last)) return readPdfCells(record, anchors, setYear);
+  if (record.cells.length < 3 || !isRookieTagCell(last)) return readPdfCells(record, anchors, setYear, staffCodes);
   const read = readPdfCells(
     { ...record, cells: record.cells.slice(0, -1), xs: record.xs?.slice(0, -1) },
     anchors,
-    setYear,
+    setYear, staffCodes,
   );
   return "row" in read ? { ...read, row: { ...read.row, rookie: true as const } } : read;
 }
@@ -2669,11 +2685,12 @@ function readPdfCells(
   record: ChecklistCellRecord,
   anchors: ReadonlyArray<number | null>,
   setYear: string | null,
+  staffCodes: StaffCodeSet,
 ): CellsRead {
   const cells = record.cells;
   if (cells.length === 1) return { reason: oneCellReason(cells, setYear) };
   if (cells.length > 3) return { reason: TOO_MANY_COLUMNS };
-  if (cells.length === 3) return rowFromColumns(POSITIONAL, cells, setYear, "free");
+  if (cells.length === 3) return rowFromColumns(POSITIONAL, cells, setYear, staffCodes, "free");
   const [first, second] = cells;
   if (!isNno(first) && cleanNumber(first) === null) {
     // The number glued to the front of the name cell (NEO-734): only a cell
@@ -2689,13 +2706,13 @@ function readPdfCells(
       nameColumn !== undefined &&
       x < nameColumn - GLUED_NUMBER_MARGIN;
     const glued = startsBeforeName ? splitLeadingNumber(first, setYear) : null;
-    if (glued) return rowFromColumns(POSITIONAL, [glued.number, glued.name, second], setYear, "free");
+    if (glued) return rowFromColumns(POSITIONAL, [glued.number, glued.name, second], setYear, staffCodes, "free");
     // No number: a card printed without one (Topps' "FANATICS AUTHENTICS").
-    return rowFromColumns(POSITIONAL, [NO_NUMBER, first, second], setYear, "free");
+    return rowFromColumns(POSITIONAL, [NO_NUMBER, first, second], setYear, staffCodes, "free");
   }
   const x = record.xs?.[1];
   const column = x === undefined ? 1 : nearest(anchors, x);
   return column === 2
-    ? rowFromColumns(POSITIONAL, [first, "", second], setYear, "free")
-    : rowFromColumns(POSITIONAL, [first, second, ""], setYear, "free");
+    ? rowFromColumns(POSITIONAL, [first, "", second], setYear, staffCodes, "free")
+    : rowFromColumns(POSITIONAL, [first, second, ""], setYear, staffCodes, "free");
 }

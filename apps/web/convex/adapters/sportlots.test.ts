@@ -3,13 +3,18 @@ import path from "node:path";
 import { describe, expect, test } from "vitest";
 import {
   decodeSlEntities,
-  parseSlSubjects,
+  parseSlSubjects as parseSlSubjectsWith,
   parseSlTeamCard,
   parseSlVariationMarker,
   stripBrandPrefixForLabel,
 } from "./sportlots";
 import { MAX_PLAYER_NAME_LENGTH } from "../../lib/players/name-limits";
 import { MAX_CARD_PLAYERS } from "../features/cardAttention";
+import { STARTING_STAFF_CODE_SET, type StaffCodeSet } from "../../lib/cards/staff-code-tokens";
+
+/** NEO-915: the codes in force are a required argument; these tests read with the starting codes unless one says so. */
+const parseSlSubjects = (residual: string, staffCodes: StaffCodeSet = STARTING_STAFF_CODE_SET) =>
+  parseSlSubjectsWith(residual, staffCodes);
 
 /**
  * NEO-189 — SportLots variation markers.
@@ -725,6 +730,21 @@ describe("parseSlSubjects takes a trailing staff-code run off first (NEO-871)", 
   test("the existing refusals stand", () => {
     expect(parseSlSubjects("Ichiro HC")).toEqual({});
     expect(parseSlSubjects("Brett Kennedy 2 PC")).toEqual({});
+  });
+
+  test("the codes in force are the ones passed in (NEO-915)", () => {
+    const added = new Set([...STARTING_STAFF_CODE_SET, "TRAINR"]);
+    expect(parseSlSubjects("Pat Smith TRAINR", added)).toEqual({ players: ["Pat Smith"] });
+    expect(parseSlSubjects("Jose Caceres / Pat Smith HC / TRAINR", added)).toEqual({
+      players: ["Jose Caceres", "Pat Smith"],
+    });
+    // Not on the list: the token stays on the name, as before.
+    expect(parseSlSubjects("Pat Smith TRAINR")).toEqual({ players: ["Pat Smith TRAINR"] });
+    const withoutHc = new Set([...STARTING_STAFF_CODE_SET].filter((c) => c !== "HC"));
+    expect(parseSlSubjects("Pat Smith HC", withoutHc)).toEqual({ players: ["Pat Smith"] });
+    // MGR is on the starting list: "HC / MGR" comes off whole.
+    expect(parseSlSubjects("Pat Smith HC / MGR")).toEqual({ players: ["Pat Smith"] });
+    expect(parseSlSubjects("Pete Rose MGR")).toEqual({ players: ["Pete Rose"] });
   });
 });
 

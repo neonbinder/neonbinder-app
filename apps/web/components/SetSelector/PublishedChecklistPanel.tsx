@@ -19,6 +19,7 @@ import { ConfirmDialog } from "../modules/confirm-dialog";
 import { Input } from "../primitives/Input";
 import { Textarea } from "../primitives/Textarea";
 import { useFileDrop } from "@/src/hooks/useFileDrop";
+import { useStaffCodes } from "@/src/hooks/useStaffCodes";
 import { inertBackground } from "@/lib/dom/inert-background";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import {
@@ -540,12 +541,16 @@ export function SetChecklistPreviewDialog({
   const [blocked, setBlocked] = useState(false);
 
   const deferredText = useDeferredValue(text);
+  // NEO-915: the staff codes in force. Until they arrive nothing is parsed (the
+  // file or paste is kept as it is) and a save waits like a paste still being read.
+  const staffCodes = useStaffCodes();
   const parsed: ChecklistSections | null = useMemo(() => {
-    if (source.kind === "file") return readChecklistSections(source.input, { setYear });
+    if (staffCodes === undefined) return null;
+    if (source.kind === "file") return readChecklistSections(source.input, { setYear, staffCodes });
     if (deferredText.trim() === "") return null;
-    return readChecklistSections({ kind: "text", text: deferredText }, { setYear });
-  }, [source, deferredText, setYear]);
-  const stale = source.kind === "paste" && deferredText !== text;
+    return readChecklistSections({ kind: "text", text: deferredText }, { setYear, staffCodes });
+  }, [source, deferredText, setYear, staffCodes]);
+  const stale = staffCodes === undefined || (source.kind === "paste" && deferredText !== text);
   const sections = useMemo(() => parsed?.sections ?? [], [parsed]);
   const batches = useMemo(() => planChecklistBatches(sections), [sections]);
   const canSave = sections.length > 0;

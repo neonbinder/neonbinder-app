@@ -3,9 +3,14 @@
  * card prints after the name come off before the name is split into people.
  */
 import { describe, expect, it } from "vitest";
-import { takeTrailingStaffCodes } from "./staff-code-tokens";
+import {
+  STARTING_STAFF_CODES,
+  STARTING_STAFF_CODE_SET,
+  takeTrailingStaffCodes,
+} from "./staff-code-tokens";
 
-const taken = (name: string) => takeTrailingStaffCodes(name);
+const taken = (name: string, codes: ReadonlySet<string> = STARTING_STAFF_CODE_SET) =>
+  takeTrailingStaffCodes(name, codes);
 
 describe("takeTrailingStaffCodes", () => {
   it.each([
@@ -24,8 +29,11 @@ describe("takeTrailingStaffCodes", () => {
     ["Smith SAGM / SCO / ACO / INH / GA / KYU / GM / CM / BC / AT / SC", "Smith", [
       "SAGM", "SCO", "ACO", "INH", "GA", "KYU", "GM", "CM", "BC", "AT", "SC",
     ]],
-    // Only the codes at the end come off; MGR is not a code.
-    ["Lena Valenzuela MGR / SAGM", "Lena Valenzuela MGR", ["SAGM"]],
+    // NEO-915: MGR is on the starting list.
+    ["Lena Valenzuela MGR / SAGM", "Lena Valenzuela", ["MGR", "SAGM"]],
+    ["Pat Smith MGR", "Pat Smith", ["MGR"]],
+    // A code in the middle of the run is part of it; one before a name is not.
+    ["Pete Rose MGR / HC", "Pete Rose", ["MGR", "HC"]],
   ])("%j -> %j, taking %j", (input, name, codes) => {
     expect(taken(input)).toEqual({ name, codes });
   });
@@ -53,7 +61,6 @@ describe("takeTrailingStaffCodes", () => {
     ["Pat HCS"],
     ["Pat HC-TA"],
     // Not codes.
-    ["Pat Smith MGR"],
     ["Pat Smith TC"],
     ["Pat Smith LL"],
     // A value that is only codes has no name for them to follow.
@@ -79,6 +86,59 @@ describe("takeTrailingStaffCodes", () => {
     for (const team of ["Kansas City Royals", "Dallas Stars", "Sacramento Kings", "Mets"]) {
       expect(taken(team)).toEqual({ name: team, codes: [] });
     }
+  });
+
+  it("starts with today's codes plus MGR", () => {
+    expect([...STARTING_STAFF_CODES].sort()).toEqual(
+      [
+        "AT", "SCO", "HC", "PC", "BC", "CM", "GM", "ACO", "MP", "TA", "MAS", "SC", "INH", "GA", "KYU", "CO", "SAGM", "MGR",
+      ].sort(),
+    );
+    expect([...STARTING_STAFF_CODE_SET].sort()).toEqual([...STARTING_STAFF_CODES].sort());
+  });
+
+  describe("with a code set of its own (NEO-915)", () => {
+    it("takes a code that was added, one longer than any starting code", () => {
+      const codes = new Set([...STARTING_STAFF_CODES, "TRAINER"]);
+      expect(taken("Pat Smith TRAINER", codes)).toEqual({ name: "Pat Smith", codes: ["TRAINER"] });
+      expect(taken("Pat Smith HC / TRAINER / N", codes)).toEqual({
+        name: "Pat Smith",
+        codes: ["HC", "TRAINER", "N"],
+      });
+      // Without it in the set the same name is left alone.
+      expect(taken("Pat Smith TRAINER")).toEqual({ name: "Pat Smith TRAINER", codes: [] });
+    });
+
+    it("takes a short added code", () => {
+      expect(taken("Pat Smith ZZ", new Set(["ZZ"]))).toEqual({ name: "Pat Smith", codes: ["ZZ"] });
+    });
+
+    it("leaves a code that was removed", () => {
+      const codes = new Set([...STARTING_STAFF_CODES].filter((c) => c !== "HC"));
+      expect(taken("Pat Smith HC", codes)).toEqual({ name: "Pat Smith HC", codes: [] });
+      expect(taken("Pat Smith PC / HC", codes)).toEqual({ name: "Pat Smith PC / HC", codes: [] });
+      expect(taken("Pat Smith HC / PC", codes)).toEqual({ name: "Pat Smith HC", codes: ["PC"] });
+    });
+
+    it("reads a token only as long as the longest code in the set", () => {
+      const short = new Set(["HC"]);
+      // "SCOUTS" is not in the set and is longer than every code in it: never a token.
+      expect(taken("Pat Smith SCOUTS", short)).toEqual({ name: "Pat Smith SCOUTS", codes: [] });
+      const long = new Set(["HC", "SCOUTS"]);
+      expect(taken("Pat Smith SCOUTS", long)).toEqual({ name: "Pat Smith", codes: ["SCOUTS"] });
+      // A token longer than the longest code never matches, whatever follows it.
+      expect(taken("Pat Smith SCOUTSS / HC", long)).toEqual({ name: "Pat Smith SCOUTSS", codes: ["HC"] });
+    });
+
+    it("still reads N only right after a code, whatever the set", () => {
+      const codes = new Set(["HC"]);
+      expect(taken("Pat Smith HC / N", codes)).toEqual({ name: "Pat Smith", codes: ["HC", "N"] });
+      expect(taken("Pat Smith N", codes)).toEqual({ name: "Pat Smith N", codes: [] });
+    });
+
+    it("takes nothing from an empty set", () => {
+      expect(taken("Pat Smith HC", new Set())).toEqual({ name: "Pat Smith HC", codes: [] });
+    });
   });
 
   it("stays fast on a huge input", () => {

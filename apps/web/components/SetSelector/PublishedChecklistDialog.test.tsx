@@ -7,8 +7,19 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import React from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { STARTING_STAFF_CODES } from "../../lib/cards/staff-code-tokens";
 import { NO_TEAM_AND_A_TEAM } from "../../lib/checklists/no-team";
+
+// NEO-915: the staff codes come from the admin list. A test sets `staffCodesList`
+// (undefined = still loading).
+vi.mock("../../convex/_generated/api", () => ({
+  api: { staffCodes: { list: "staffCodes.list" } },
+}));
+let staffCodesList: string[] | undefined = [...STARTING_STAFF_CODES];
+vi.mock("convex/react", () => ({
+  useQuery: (ref: string) => (ref === "staffCodes.list" ? staffCodesList : undefined),
+}));
 import PublishedChecklistDialog, {
   COUNT_ANNOUNCE_DEBOUNCE_MS,
   NO_TEAM_CELL,
@@ -45,6 +56,10 @@ const paste = async (text: string) => {
   });
 };
 
+beforeEach(() => {
+  staffCodesList = [...STARTING_STAFF_CODES];
+});
+
 describe("PublishedChecklistDialog", () => {
   it("is a named modal dialog that opens on the paste box with 0 rows", () => {
     open();
@@ -54,6 +69,40 @@ describe("PublishedChecklistDialog", () => {
     expect(screen.getByLabelText("Choose a file")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Use this checklist" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
+
+  it("takes the staff codes off a pasted name from the admin list, an added one included (NEO-915)", async () => {
+    staffCodesList = [...STARTING_STAFF_CODES, "TRAINR"];
+    open();
+    await paste(["12 Pete Rose MGR - Cincinnati Reds", "13 Pat Smith TRAINR - Boston Red Sox"].join("\n"));
+    await waitFor(() => expect(screen.getByText("2 rows")).toBeTruthy());
+    const table = screen.getByRole("table");
+    expect(within(table).getByText("Pete Rose")).toBeTruthy();
+    expect(within(table).getByText("Pat Smith")).toBeTruthy();
+  });
+
+  it("leaves a code that is off the admin list on the name (NEO-915)", async () => {
+    staffCodesList = STARTING_STAFF_CODES.filter((c) => c !== "MGR");
+    open();
+    await paste("12 Pete Rose MGR - Cincinnati Reds");
+    await waitFor(() => expect(screen.getByText("1 row")).toBeTruthy());
+    expect(within(screen.getByRole("table")).getByText("Pete Rose MGR")).toBeTruthy();
+  });
+
+  it("reads nothing while the codes load, keeps the paste, and holds Use; then reads it (NEO-915)", async () => {
+    staffCodesList = undefined;
+    const { onUse, rerender, onCancel } = open();
+    await paste(PASTE);
+    expect(box().value).toBe(PASTE);
+    expect(screen.queryByRole("table")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Use this checklist" }));
+    expect(onUse).not.toHaveBeenCalled();
+    // No refusal is raised for a press that was only early.
+    expect(screen.queryByRole("alert")).toBeNull();
+    staffCodesList = [...STARTING_STAFF_CODES];
+    rerender(<PublishedChecklistDialog onUse={onUse} onCancel={onCancel} />);
+    await waitFor(() => expect(screen.getByText("2 rows")).toBeTruthy());
+    expect(box().value).toBe(PASTE);
   });
 
   it("offers both publishers' checklist pages beside the file picker, in a new tab (NEO-597)", () => {

@@ -4,7 +4,7 @@ import {
   isBscVariationRow,
   normalizeBscAttributeTokens,
   parsePlayerAttributeTokens,
-  parsePlayersField,
+  parsePlayersField as parsePlayersFieldWith,
   parseBscErrorNote,
   parseVariationDescription,
   withBscErrorNote,
@@ -19,6 +19,11 @@ import {
 } from "../lib/bscAttributeTokens";
 import { MAX_PLAYER_NAME_LENGTH } from "../../lib/players/name-limits";
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS } from "../features/cardAttention";
+import { STARTING_STAFF_CODE_SET, type StaffCodeSet } from "../../lib/cards/staff-code-tokens";
+
+/** NEO-915: the codes in force are a required argument; these tests read with the starting codes unless one says so. */
+const parsePlayersField = (raw: string, staffCodes: StaffCodeSet = STARTING_STAFF_CODE_SET) =>
+  parsePlayersFieldWith(raw, staffCodes);
 
 /**
  * Fixtures below are the exact real strings pulled live from BSC's
@@ -334,7 +339,9 @@ describe("parsePlayersField takes a trailing staff-code run off the name (NEO-87
     ["Caitlin Haworth MP / N", ["Caitlin Haworth"]],
     ["Mar-Kun / Rine-Chan / Zu-Chan MAS", ["Mar-Kun", "Rine-Chan", "Zu-Chan"]],
     ["Jose Caceres / Brett Kennedy PC", ["Jose Caceres", "Brett Kennedy"]],
-    ["Lena Valenzuela MGR / SAGM", ["Lena Valenzuela MGR"]],
+    // NEO-915: MGR is on the starting list.
+    ["Lena Valenzuela MGR / SAGM", ["Lena Valenzuela"]],
+    ["Pete Rose MGR", ["Pete Rose"]],
     ["Smith SCO, ACO", ["Smith"]],
   ])("%j gives %j and no chips key", (raw, players) => {
     expect(parsePlayersField(raw)).toEqual({ players, teams: [] });
@@ -383,6 +390,52 @@ describe("parsePlayersField takes a trailing staff-code run off the name (NEO-87
   test("the run inside a parenthetical player list comes off before it is split", () => {
     expect(parsePlayersField("Coaches (Brett Kennedy PC, Jacoby Dale HC / TA)")).toEqual({
       players: ["Brett Kennedy PC", "Jacoby Dale"],
+      teams: [],
+      namePrefix: "Coaches",
+    });
+  });
+
+  test("MGR coming off a name adds no chip and drops none (NEO-915)", () => {
+    expect(parsePlayersField("Pete Rose MGR")).toEqual({ players: ["Pete Rose"], teams: [] });
+    expect(parsePlayersField("Pete Rose LL MGR")).toEqual({ players: ["Pete Rose"], teams: [], chips: ["LL"] });
+    expect(parsePlayersField("Pete Rose MGR CO")).toEqual({ players: ["Pete Rose"], teams: [], chips: ["CO"] });
+    expect(parsePlayersField("Pete Rose MGR / HC / CO")).toEqual({ players: ["Pete Rose"], teams: [], chips: ["CO"] });
+    expect(parsePlayersField("Managers (Pete Rose MGR, Sparky Anderson MGR)")).toEqual({
+      players: ["Pete Rose MGR", "Sparky Anderson"],
+      teams: [],
+      namePrefix: "Managers",
+    });
+    // The same text with MGR off the list reads as it did before it was on it.
+    const withoutMgr = new Set([...STARTING_STAFF_CODE_SET].filter((c) => c !== "MGR"));
+    expect(parsePlayersField("Pete Rose MGR", withoutMgr)).toEqual({ players: ["Pete Rose MGR"], teams: [] });
+    expect(parsePlayersField("Pete Rose LL MGR", withoutMgr).chips).toBeUndefined();
+  });
+
+  test("a staff code that is also a card-type chip still claims the chip (NEO-915)", () => {
+    const withChipCodes = new Set([...STARTING_STAFF_CODE_SET, "LL", "ASR"]);
+    for (const raw of [
+      "Steve Bartkowski LL",
+      "Steve Bartkowski ASR",
+      "Rushing Leaders (Walter Payton, Tony Dorsett) LL",
+      "Rushing Leaders (Walter Payton, Tony Dorsett LL)",
+    ]) {
+      const listed = parsePlayersField(raw, withChipCodes);
+      expect(listed.chips, raw).toEqual(parsePlayersField(raw).chips);
+      expect(listed.chips, raw).toHaveLength(1);
+      expect(listed.players, raw).toEqual(parsePlayersField(raw).players);
+    }
+  });
+
+  test("the codes in force are the ones passed in (NEO-915)", () => {
+    const added = new Set([...STARTING_STAFF_CODE_SET, "TRAINR"]);
+    expect(parsePlayersField("Pat Smith TRAINR", added)).toEqual({ players: ["Pat Smith"], teams: [] });
+    expect(parsePlayersField("Jacoby Dale HC / TRAINR", added)).toEqual({ players: ["Jacoby Dale"], teams: [] });
+    expect(parsePlayersField("Pat Smith TRAINR")).toEqual({ players: ["Pat Smith TRAINR"], teams: [] });
+    const withoutHc = new Set([...STARTING_STAFF_CODE_SET].filter((c) => c !== "HC"));
+    expect(parsePlayersField("Pat Smith HC", withoutHc)).toEqual({ players: ["Pat Smith HC"], teams: [] });
+    // The run inside a parenthetical list reads the same list.
+    expect(parsePlayersField("Coaches (Al Smith, Bo Jones TRAINR)", added)).toEqual({
+      players: ["Al Smith", "Bo Jones"],
       teams: [],
       namePrefix: "Coaches",
     });

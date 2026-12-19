@@ -12,8 +12,13 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
-import { parsePlayersField } from "./adapters/buysportscards";
+import { parsePlayersField as parsePlayersFieldWith } from "./adapters/buysportscards";
 import { walkSlListcards } from "./adapters/sportlots";
+import { STARTING_STAFF_CODE_SET, type StaffCodeSet } from "../lib/cards/staff-code-tokens";
+
+/** NEO-915: the codes in force are a required argument; these tests read with the starting codes unless one says so. */
+const parsePlayersField = (raw: string, staffCodes: StaffCodeSet = STARTING_STAFF_CODE_SET) =>
+  parsePlayersFieldWith(raw, staffCodes);
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -283,7 +288,7 @@ describe("walkSlListcards - unnumbered print run (NEO-714)", () => {
         return new Response(start === 1 ? rows.join("\n") : "", { status: 200 });
       }),
     );
-    const walked = await walkSlListcards("PHPSESSID=x", "555", { maxPages: 5 });
+    const walked = await walkSlListcards("PHPSESSID=x", "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 5 });
     if (!("cards" in walked)) throw new Error("expected a successful walk");
     return walked.cards;
   }
