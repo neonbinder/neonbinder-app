@@ -33,14 +33,21 @@ import {
   cardTraits,
   isCodeAttributeToken,
 } from "./cardAttributes";
+import { STARTING_TAGS } from "../../lib/cards/staff-code-tokens";
 
 /** The longest chip argument `mapToChip` looks at (padding included). */
 export const CHIP_ARG_MAX = 16;
 
 const CHIP_TARGET_MESSAGE = "Pick one of NeonBinder's card-type chips or Rookie Card for that tag.";
 
-/** The most vocabulary rows there can be; the define mutation refuses past it. */
+/** The most tags there can be in force; the writers refuse past it. */
 export const MAX_ATTRIBUTE_TAGS = 500;
+
+/**
+ * NEO-915 — the rows one range read takes: every tag in force, plus the hidden
+ * rows of forgotten starting tags (at most one per starting tag).
+ */
+export const ATTRIBUTE_TAG_RANGE = MAX_ATTRIBUTE_TAGS + STARTING_TAGS.length;
 
 /** A token is 1-32 UTF-16 units (after trim and upper-casing). */
 export const ATTRIBUTE_TAG_TOKEN_MAX = 32;
@@ -133,6 +140,54 @@ export function chipTargetProblem(chip: string): string | null {
   // before it is trimmed or upper-cased, so a huge string is never copied.
   if (chip.length > CHIP_ARG_MAX) return CHIP_TARGET_MESSAGE;
   return MAPPABLE_CHIP_TOKENS.includes(chip.trim().toUpperCase()) ? null : CHIP_TARGET_MESSAGE;
+}
+
+/** A stored row as the overlay reads it. */
+export type StoredTagRow = {
+  token: string;
+  meaning: AttributeTagMeaning;
+  lastUpdated: number;
+  forgotten?: boolean;
+};
+
+/** A tag in force: a live row, or a starting tag's overlay (`lastUpdated` 0). */
+export type TagInForce = { token: string; meaning: AttributeTagMeaning; lastUpdated: number };
+
+/**
+ * NEO-915 — the tags in force, in token order: the live rows (a stored row
+ * always wins; a forgotten one is hidden and so is its starting tag) plus
+ * `{kind: "dropped"}` for each starting tag (`STARTING_TAGS`) that has no row.
+ * A token that appears twice keeps its first row, as `tagMapFromRows` does.
+ * The ONE place the overlay is applied: every reader of the table goes through
+ * `attributeTagStore.ts`, which calls this.
+ */
+export function tagsInForce(rows: ReadonlyArray<StoredTagRow>): TagInForce[] {
+  const seen = new Set<string>();
+  const out: TagInForce[] = [];
+  for (const row of rows) {
+    const token = normalizeTagToken(row.token);
+    if (seen.has(token)) continue;
+    seen.add(token);
+    if (row.forgotten === true) continue;
+    out.push({ token, meaning: row.meaning, lastUpdated: row.lastUpdated });
+  }
+  for (const token of STARTING_TAGS) {
+    if (!seen.has(token)) out.push({ token, meaning: { kind: "dropped" }, lastUpdated: 0 });
+  }
+  return out.sort((a, b) => (a.token < b.token ? -1 : a.token > b.token ? 1 : 0));
+}
+
+/**
+ * What a token meant before a write, as the readers saw it: the stored row's
+ * meaning; undefined when the row is forgotten or there is none, except that a
+ * starting tag with no row was `dropped` (not absent).
+ */
+export function tagMeaningBeforeWrite(
+  row: Pick<StoredTagRow, "meaning" | "forgotten"> | null,
+  token: string,
+): AttributeTagMeaning | undefined {
+  if (row) return row.forgotten === true ? undefined : row.meaning;
+  return STARTING_TAGS.includes(normalizeTagToken(token)) ? { kind: "dropped" } : undefined;
 }
 
 /**

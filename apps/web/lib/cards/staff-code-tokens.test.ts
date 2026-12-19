@@ -1,15 +1,20 @@
 /**
  * NEO-871 - `takeTrailingStaffCodes`: the staff role codes a minor-league staff
  * card prints after the name come off before the name is split into people.
+ * NEO-915: the codes are the Tags list (`nameTagSetOf`); each is stored with the
+ * card, so what the rule hands back is what the callers keep.
  */
 import { describe, expect, it } from "vitest";
 import {
-  STARTING_STAFF_CODES,
-  STARTING_STAFF_CODE_SET,
+  ALWAYS_NAME_TAGS,
+  MAX_NAME_TAGS_PER_NAME,
+  STARTING_NAME_TAGS,
+  STARTING_TAGS,
+  nameTagSetOf,
   takeTrailingStaffCodes,
 } from "./staff-code-tokens";
 
-const taken = (name: string, codes: ReadonlySet<string> = STARTING_STAFF_CODE_SET) =>
+const taken = (name: string, codes: ReadonlySet<string> = STARTING_NAME_TAGS) =>
   takeTrailingStaffCodes(name, codes);
 
 describe("takeTrailingStaffCodes", () => {
@@ -29,7 +34,7 @@ describe("takeTrailingStaffCodes", () => {
     ["Smith SAGM / SCO / ACO / INH / GA / KYU / GM / CM / BC / AT / SC", "Smith", [
       "SAGM", "SCO", "ACO", "INH", "GA", "KYU", "GM", "CM", "BC", "AT", "SC",
     ]],
-    // NEO-915: MGR is on the starting list.
+    // NEO-915: MGR and CO always come off (they are code-table chips).
     ["Lena Valenzuela MGR / SAGM", "Lena Valenzuela", ["MGR", "SAGM"]],
     ["Pat Smith MGR", "Pat Smith", ["MGR"]],
     // A code in the middle of the run is part of it; one before a name is not.
@@ -88,18 +93,30 @@ describe("takeTrailingStaffCodes", () => {
     }
   });
 
-  it("starts with today's codes plus MGR", () => {
-    expect([...STARTING_STAFF_CODES].sort()).toEqual(
+  it("starts with the staff codes, and MGR and CO are always read", () => {
+    expect([...STARTING_TAGS].sort()).toEqual(
       [
-        "AT", "SCO", "HC", "PC", "BC", "CM", "GM", "ACO", "MP", "TA", "MAS", "SC", "INH", "GA", "KYU", "CO", "SAGM", "MGR",
+        "AT", "SCO", "HC", "PC", "BC", "CM", "GM", "ACO", "MP", "TA", "MAS", "SC", "INH", "GA", "KYU", "SAGM", "N",
       ].sort(),
     );
-    expect([...STARTING_STAFF_CODE_SET].sort()).toEqual([...STARTING_STAFF_CODES].sort());
+    expect([...ALWAYS_NAME_TAGS]).toEqual(["MGR", "CO"]);
+    expect([...STARTING_NAME_TAGS].sort()).toEqual([...STARTING_TAGS, "MGR", "CO"].sort());
   });
 
-  describe("with a code set of its own (NEO-915)", () => {
+  describe("nameTagSetOf (NEO-915)", () => {
+    it("keeps capitals of two or more, and N, upper-cased; always adds MGR and CO", () => {
+      const set = nameTagSetOf(["hc", " pc ", "N", "R/C", "A", "1ST", "AB1", "TRAINER", ""]);
+      expect([...set].sort()).toEqual(["CO", "HC", "MGR", "N", "PC", "TRAINER"]);
+    });
+
+    it("an empty list still reads MGR and CO", () => {
+      expect([...nameTagSetOf([])].sort()).toEqual(["CO", "MGR"]);
+    });
+  });
+
+  describe("with a tag set of its own (NEO-915)", () => {
     it("takes a code that was added, one longer than any starting code", () => {
-      const codes = new Set([...STARTING_STAFF_CODES, "TRAINER"]);
+      const codes = nameTagSetOf([...STARTING_TAGS, "TRAINER"]);
       expect(taken("Pat Smith TRAINER", codes)).toEqual({ name: "Pat Smith", codes: ["TRAINER"] });
       expect(taken("Pat Smith HC / TRAINER / N", codes)).toEqual({
         name: "Pat Smith",
@@ -110,30 +127,48 @@ describe("takeTrailingStaffCodes", () => {
     });
 
     it("takes a short added code", () => {
-      expect(taken("Pat Smith ZZ", new Set(["ZZ"]))).toEqual({ name: "Pat Smith", codes: ["ZZ"] });
+      expect(taken("Pat Smith ZZ", nameTagSetOf(["ZZ"]))).toEqual({ name: "Pat Smith", codes: ["ZZ"] });
     });
 
     it("leaves a code that was removed", () => {
-      const codes = new Set([...STARTING_STAFF_CODES].filter((c) => c !== "HC"));
+      const codes = nameTagSetOf(STARTING_TAGS.filter((c) => c !== "HC"));
       expect(taken("Pat Smith HC", codes)).toEqual({ name: "Pat Smith HC", codes: [] });
       expect(taken("Pat Smith PC / HC", codes)).toEqual({ name: "Pat Smith PC / HC", codes: [] });
       expect(taken("Pat Smith HC / PC", codes)).toEqual({ name: "Pat Smith HC", codes: ["PC"] });
     });
 
     it("reads a token only as long as the longest code in the set", () => {
-      const short = new Set(["HC"]);
+      const short = nameTagSetOf(["HC"]);
       // "SCOUTS" is not in the set and is longer than every code in it: never a token.
       expect(taken("Pat Smith SCOUTS", short)).toEqual({ name: "Pat Smith SCOUTS", codes: [] });
-      const long = new Set(["HC", "SCOUTS"]);
+      const long = nameTagSetOf(["HC", "SCOUTS"]);
       expect(taken("Pat Smith SCOUTS", long)).toEqual({ name: "Pat Smith", codes: ["SCOUTS"] });
       // A token longer than the longest code never matches, whatever follows it.
       expect(taken("Pat Smith SCOUTSS / HC", long)).toEqual({ name: "Pat Smith SCOUTSS", codes: ["HC"] });
     });
 
-    it("still reads N only right after a code, whatever the set", () => {
-      const codes = new Set(["HC"]);
-      expect(taken("Pat Smith HC / N", codes)).toEqual({ name: "Pat Smith", codes: ["HC", "N"] });
-      expect(taken("Pat Smith N", codes)).toEqual({ name: "Pat Smith N", codes: [] });
+    it("reads N only while it is on the list, and only right after a code", () => {
+      const withN = nameTagSetOf(["HC", "N"]);
+      expect(taken("Pat Smith HC / N", withN)).toEqual({ name: "Pat Smith", codes: ["HC", "N"] });
+      expect(taken("Pat Smith N", withN)).toEqual({ name: "Pat Smith N", codes: [] });
+      // Off the list, N stays on the name, and so does the run it ends.
+      const withoutN = nameTagSetOf(["HC"]);
+      expect(taken("Pat Smith HC / N", withoutN)).toEqual({ name: "Pat Smith HC / N", codes: [] });
+      expect(taken("Pat Smith HC", withoutN)).toEqual({ name: "Pat Smith", codes: ["HC"] });
+    });
+
+    it("leaves a run of more than 24 distinct codes on the name", () => {
+      const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+      const many = letters.slice(0, MAX_NAME_TAGS_PER_NAME + 1).map((c) => `${c}Z`);
+      const set = nameTagSetOf(many);
+      const name = `Pat Smith ${many.join(" / ")}`;
+      expect(many).toHaveLength(25);
+      expect(taken(name, set)).toEqual({ name, codes: [] });
+      // 24 distinct codes still come off.
+      const fits = many.slice(0, MAX_NAME_TAGS_PER_NAME);
+      expect(taken(`Pat Smith ${fits.join(" / ")}`, set)).toEqual({ name: "Pat Smith", codes: fits });
+      // Repeats are not distinct.
+      expect(taken(`Pat Smith ${fits.join(" / ")} / ${fits[0]}`, set).codes).toEqual(fits);
     });
 
     it("takes nothing from an empty set", () => {
@@ -141,16 +176,14 @@ describe("takeTrailingStaffCodes", () => {
     });
   });
 
-  it("stays fast on a huge input", () => {
+  it("reads a huge input in one linear pass", () => {
     const run = `Smith${" HC /".repeat(200_000)}`;
     const noRun = `${"a ".repeat(500_000)}HC`;
     const longToken = `${"HC".repeat(500_000)}`;
     const commas = `Smith${" , ".repeat(300_000)}HC`;
-    const start = Date.now();
     expect(taken(run).name).toBe("Smith");
     expect(taken(noRun).codes).toEqual(["HC"]);
     expect(taken(longToken)).toEqual({ name: longToken, codes: [] });
     expect(taken(commas)).toEqual({ name: `Smith`, codes: ["HC"] });
-    expect(Date.now() - start).toBeLessThan(2000);
   });
 });

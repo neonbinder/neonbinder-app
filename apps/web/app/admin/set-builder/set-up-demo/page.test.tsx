@@ -49,7 +49,7 @@ describe("Set Up demo on the shared shell", () => {
   });
 
   it("opens the paste preview and takes a staff code off a name, with no backend (NEO-915)", async () => {
-    // The demo's fake client has no `staffCodes.list` unless it is answered: the preview
+    // The demo's fake client has no `attributeTags.list` unless it is answered: the preview
     // would stay on "Reading the checklist…" for good, or throw on the first read.
     renderAt("/demo/set-up");
     fireEvent.click(await screen.findByRole("button", { name: "Paste a replacement" }));

@@ -54,7 +54,7 @@ import {
 import { LISTING_DESCRIPTION_MAX, LISTING_TITLE_MAX } from "./features/listingLimits";
 import {
   CARD_TRAIT_FEATURE_KEYS,
-  CARD_TYPE_CHIP_TOKENS,
+  MAX_CLAIMED_CHIPS,
   claimedChipTokens,
   hasAttribute,
 } from "./lib/cardAttributes";
@@ -5438,11 +5438,11 @@ function assertCardBatchWithinLimits(
     const where = card.cardNumber
       ? `card #${card.cardNumber}`
       : `card at index ${index}`;
-    // NEO-743 — a card claims at most one of each card-type chip (as at upload).
+    // NEO-743 — a card claims at most so many chips and tags (as at upload).
     const chipCount = card.claimedChips?.length ?? 0;
-    if (chipCount > CARD_TYPE_CHIP_TOKENS.length) {
+    if (chipCount > MAX_CLAIMED_CHIPS) {
       throw new Error(
-        `${fnName}: ${where} claims ${chipCount} card-type chips; the limit is ${CARD_TYPE_CHIP_TOKENS.length}.`,
+        `${fnName}: ${where} claims ${chipCount} tags; the limit is ${MAX_CLAIMED_CHIPS}.`,
       );
     }
     const players = card.players ?? [];
@@ -11594,11 +11594,6 @@ type SetBuilderResetResult = {
    * reference-seed table, so every scope drains it.
    */
   captionWordsDeleted: number;
-  /**
-   * NEO-915 — the staff-code table (`staffCodes`). Not a reference-seed table,
-   * so every scope drains it; an empty table is the starting codes.
-   */
-  staffCodesDeleted: number;
   /** NEO-313 — a player's additional sports, drained before the players. */
   playerSportsDeleted: number;
   /**
@@ -11736,7 +11731,6 @@ async function runSetBuilderReset(
     mlbSyncSuggestionsDeleted: 0,
     attributeTagsDeleted: 0,
     captionWordsDeleted: 0,
-    staffCodesDeleted: 0,
     playerSportsDeleted: 0,
     playerSourceIdsDeleted: 0,
     playersDeleted: 0,
@@ -11965,9 +11959,6 @@ async function runSetBuilderReset(
     // NEO-856 — the caption word table. Not in REFERENCE_SEED_TABLES, so the
     // scoped reset drains it too.
     ["captionWordsDeleted", internal.selectorOptions.resetCaptionWordsBatch],
-    // NEO-915 — the staff-code table. Not in REFERENCE_SEED_TABLES, so the
-    // scoped reset drains it too (an empty table is the starting codes).
-    ["staffCodesDeleted", internal.selectorOptions.resetStaffCodesBatch],
     // NEO-313 — a player's additional sports, BEFORE the players they belong
     // to, for the reason the index above goes before the cards.
     ["playerSportsDeleted", internal.selectorOptions.resetPlayerSportsBatch],
@@ -12192,8 +12183,6 @@ export const resetSetBuilderDataFromCli = internalAction({
     // NEO-743 — the card-tag vocabulary.
     attributeTagsDeleted: v.number(),
     captionWordsDeleted: v.number(),
-    // NEO-915 — the staff-code table.
-    staffCodesDeleted: v.number(),
     // NEO-313 — a player's additional sports.
     playerSportsDeleted: v.number(),
     // NEO-771 — a player's outside-source ids.
@@ -13255,27 +13244,6 @@ export const resetCaptionWordsBatch = internalMutation({
     // Armed-check here as in every batch — see resetSelectorOptionsBatch.
     assertResetArmed();
     const rows = await ctx.db.query("captionWords").take(RESET_BATCH_SIZE);
-    for (const row of rows) {
-      await ctx.db.delete(row._id);
-    }
-    return { deleted: rows.length, hasMore: rows.length === RESET_BATCH_SIZE };
-  },
-});
-
-/**
- * Internal: delete up to RESET_BATCH_SIZE rows from `staffCodes`, looped by
- * `runSetBuilderReset` until no rows remain (NEO-915).
- */
-export const resetStaffCodesBatch = internalMutation({
-  args: {},
-  returns: v.object({
-    deleted: v.number(),
-    hasMore: v.boolean(),
-  }),
-  handler: async (ctx) => {
-    // Armed-check here as in every batch — see resetSelectorOptionsBatch.
-    assertResetArmed();
-    const rows = await ctx.db.query("staffCodes").take(RESET_BATCH_SIZE);
     for (const row of rows) {
       await ctx.db.delete(row._id);
     }
@@ -29771,7 +29739,7 @@ export const commitCardChecklist = action({
         ),
         MAX_PENDING_TEAM_NAMES,
       );
-      // NEO-743 — the client is not trusted: only card-type chips, each once.
+      // NEO-743 — the client is not trusted: only card-type chips (and, NEO-915, name tags), each once.
       const claimedChips = claimedChipTokens(c.claimedChips).tokens;
       // What the operator is actually told about — see `stampedUnreviewedNames`.
       for (const n of pendingPlayerNames) stampedUnreviewedNames.add(n);

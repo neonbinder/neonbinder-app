@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { bracketedNotesEnd, isProspectText, matchBrackets, readProspectCell } from "./prospect";
-import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-codes";
+import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-tags";
 
 describe("readProspectCell", () => {
   it.each([

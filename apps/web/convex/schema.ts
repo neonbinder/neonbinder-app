@@ -7257,8 +7257,14 @@ export default defineSchema({
    *   transaction, so two concurrent defines cannot both insert. Readers use
    *   `.first()`, never `.unique()`, so a duplicate can never brick a page.
    * - `meaning.name` is trimmed, 1-40 characters, no control characters.
-   * - At most MAX_ATTRIBUTE_TAGS rows (the define refuses past it), so the
-   *   whole vocabulary is one bounded `by_token` range read.
+   * - At most MAX_ATTRIBUTE_TAGS tags in force (the writers refuse past it),
+   *   plus the hidden rows of forgotten starting tags, so the whole vocabulary
+   *   is one bounded `by_token` range read.
+   * - NEO-915: the STARTING tags (`STARTING_TAGS`: AT SCO HC PC BC CM GM ACO MP
+   *   TA MAS SC INH GA KYU SAGM N) are an overlay in the one reader
+   *   (`lib/attributeTagStore.ts`), not a seed: a starting tag with no row
+   *   reads as `dropped`. A stored row always wins. Forget on a starting tag
+   *   keeps its row with `forgotten: true`, which the reader hides.
    *
    * Not a per-card answer: the card's chips stay the record (rule 9); this
    * is vocabulary, like a league. Unknown = a token in `cardTraits().other`
@@ -7273,6 +7279,13 @@ export default defineSchema({
     token: v.string(),
     meaning: attributeTagMeaningValidator,
     lastUpdated: v.number(),
+    /**
+     * NEO-915 — set only on a STARTING tag's row (`STARTING_TAGS`), by Forget:
+     * the row stays so the starting tag does not come back, and every reader
+     * hides it. Saving a meaning or adding the tag again clears it. Any other
+     * tag's row is deleted by Forget, as before.
+     */
+    forgotten: v.optional(v.boolean()),
   })
     // Every read: the define/forget upsert (eq token, .first()); the tag map
     // and the live known-tags set (full range, take MAX_ATTRIBUTE_TAGS); the
@@ -7322,43 +7335,6 @@ export default defineSchema({
     // Every read: the upsert (eq kind, eq key, .first()); the whole table
     // (full range, take MAX_CAPTION_WORDS).
     .index("by_kind_key", ["kind", "key"]),
-
-  /**
-   * ── NEO-915: the staff codes a name's trailing run may hold ───────────────
-   *
-   * Jason, 2026-12-18: "add MGR to the list"; "oh I thought this was in a
-   * table and had a screen to edit it?" NEO-871 takes a trailing run of staff
-   * codes ("Brett Kennedy PC", "Jacoby Dale HC / TA") off a name before it is
-   * split into people; the list of codes is this table, edited on Admin ->
-   * Staff Codes.
-   *
-   * One row per code, GLOBAL: no sport, set, owner or marketplace field (rules
-   * are general, never set-specific). `code` is upper case, letters only.
-   * UNIQUE by `code`: Convex has no unique index, so the one writer
-   * (`staffCodes.ts`, every function requireAdmin) reads `by_code` and inserts
-   * in one serialisable transaction; readers build a set, so a duplicate row
-   * could never matter. At most `MAX_STAFF_CODES` rows, so the whole table is
-   * one bounded read.
-   *
-   * An EMPTY table means the starting codes (`STARTING_STAFF_CODES`,
-   * lib/cards/staff-code-tokens.ts): every reader and the admin list use them
-   * while it is empty, so a deployment needs no seed and has no gap. The first
-   * add or remove writes the starting codes in its own transaction, then
-   * applies the change; the last code cannot be removed, so the table never
-   * goes back to empty by an edit.
-   *
-   * Never a per-card answer: a card saved with a code in its name keeps it (the
-   * rule runs at fetch and parse, never over saved cards). Not in the
-   * reference-seed bundle. The set-builder reset drains it in every scope (back
-   * to the starting codes); the per-user `/testing/reset` leaves it alone.
-   */
-  staffCodes: defineTable({
-    code: v.string(),
-    lastUpdated: v.number(),
-  })
-    // Every read: the upsert (eq code, .first()); the whole table (full range,
-    // take MAX_STAFF_CODES).
-    .index("by_code", ["code"]),
 
   /**
    * ── NEO-787: the admin dashboard's nightly usage counts ──────────────────

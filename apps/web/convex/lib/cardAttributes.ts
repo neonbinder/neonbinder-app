@@ -123,22 +123,52 @@ export const CARD_TYPE_CHIP_TOKENS: ReadonlyArray<string> = [
 export const MAPPABLE_CHIP_TOKENS: ReadonlyArray<string> = [...CARD_TYPE_CHIP_TOKENS, "RC"];
 
 /**
+ * NEO-915 — the most claimed tokens one card may carry (card-type chips and the
+ * name tags a source took off the end of a name, together). A caller over it
+ * refuses the card (a client) or skips the row (a parser).
+ */
+export const MAX_CLAIMED_CHIPS = 40;
+
+/** A claimed tag is at most as long as a stored attribute token. */
+const CLAIMED_TAG_MAX_LENGTH = 32;
+/** The shape of a tag a name's end can hold: capitals of two or more, or "N". */
+const CLAIMED_TAG_SHAPE = /^(?:[A-Z]{2,}|N)$/;
+
+/**
+ * NEO-915 — is `upper` (trimmed, upper-cased) a tag a source may claim beside
+ * the card-type chips: shaped like a name tag (capitals, two or more, or "N")
+ * and not one the code table owns (`isCodeAttributeToken`: MGR, RC, SP, ... have
+ * their own doors)?
+ */
+export function isClaimableTagToken(upper: string): boolean {
+  return (
+    upper.length <= CLAIMED_TAG_MAX_LENGTH &&
+    CLAIMED_TAG_SHAPE.test(upper) &&
+    !isCodeAttributeToken(upper)
+  );
+}
+
+/**
  * NEO-743 — the claimed chips an UNTRUSTED list names: trimmed and upper-cased,
- * each only if it is a card-type chip, each once, in catalogue order. `unknown`
- * is how many entries were not one (a caller that refuses can count on it).
+ * each once. NEO-915: a card-type chip, or a tag a name's end can hold that the
+ * code table does not own (`isClaimableTagToken`). The card-type chips come
+ * first in catalogue order, the tags after them in the order met. `unknown` is
+ * how many entries were neither (a caller that refuses can count on it).
  */
 export function claimedChipTokens(raw: ReadonlyArray<string> | null | undefined): {
   tokens: string[];
   unknown: number;
 } {
   const known = new Set<string>();
+  const tags = new Set<string>();
   let unknown = 0;
   for (const entry of raw ?? []) {
     const token = typeof entry === "string" ? entry.trim().toUpperCase() : "";
     if (CARD_TYPE_CHIP_TOKENS.includes(token)) known.add(token);
+    else if (isClaimableTagToken(token)) tags.add(token);
     else unknown++;
   }
-  return { tokens: CARD_TYPE_CHIP_TOKENS.filter((t) => known.has(t)), unknown };
+  return { tokens: [...CARD_TYPE_CHIP_TOKENS.filter((t) => known.has(t)), ...tags], unknown };
 }
 
 /**

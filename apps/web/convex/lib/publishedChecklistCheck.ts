@@ -13,7 +13,7 @@
 import { ConvexError, v, type Infer } from "convex/values";
 import { MAX_PLAYER_NAME_LENGTH } from "../../lib/players/name-limits";
 import { MAX_BSC_PRINT_RUN } from "./bscAttributeTokens";
-import { CARD_TYPE_CHIP_TOKENS, claimedChipTokens } from "./cardAttributes";
+import { MAX_CLAIMED_CHIPS, claimedChipTokens } from "./cardAttributes";
 import { rowHasNoNumber } from "../../lib/checklists/match-published-checklist";
 import { isNoClaimTeamText, isNoTeamText } from "../../lib/checklists/no-team";
 import { readProspectCell } from "../../lib/checklists/prospect";
@@ -290,17 +290,17 @@ export function checkPublishedChecklist(
       throw new ConvexError(`${where} says No Team and names a team.`);
     }
     const players = clean(row.players, MAX_CARD_PLAYERS, "player");
-    // NEO-743 — a claimed chip is one of the card-type chips, nothing else;
-    // refused whole like a bad print run, never trimmed to fit.
+    // NEO-743 — a claimed chip is a card-type chip or (NEO-915) a tag a name's
+    // end can hold; refused whole like a bad print run, never trimmed to fit.
     const sentChips = row.chips ?? [];
-    if (sentChips.length > CARD_TYPE_CHIP_TOKENS.length) {
+    if (sentChips.length > MAX_CLAIMED_CHIPS) {
       throw new ConvexError(
-        `${where} claims ${sentChips.length} card-type chips; the limit is ${CARD_TYPE_CHIP_TOKENS.length}.`,
+        `${where} claims ${sentChips.length} tags; the limit is ${MAX_CLAIMED_CHIPS}.`,
       );
     }
     const chips = claimedChipTokens(sentChips);
     if (chips.unknown > 0) {
-      throw new ConvexError(`${where} claims a card-type chip NeonBinder does not have.`);
+      throw new ConvexError(`${where} claims a tag NeonBinder cannot read.`);
     }
     return {
       number,

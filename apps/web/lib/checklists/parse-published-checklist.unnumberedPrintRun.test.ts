@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { 
   type ChecklistCellRecord,
  } from "./parse-published-checklist";
-import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-codes";
+import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-tags";
 
 describe("parsePublishedChecklist - unnumbered print run (NEO-714)", () => {
   it.each([

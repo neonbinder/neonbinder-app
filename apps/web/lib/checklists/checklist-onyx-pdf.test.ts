@@ -16,7 +16,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { classifySections } from "./classify-sections";
 import { readChecklistFile, type ChecklistFile } from "./read-checklist-file";
 import { readPdfLines } from "./read-pdf-lines";
-import { readChecklistSections } from "@/lib/testing/checklist-parse-starting-codes";
+import { readChecklistSections } from "@/lib/testing/checklist-parse-starting-tags";
 
 const NAME = "2026-onyx-vintage-baseball.pdf";
 const BASE = "Base Cards";

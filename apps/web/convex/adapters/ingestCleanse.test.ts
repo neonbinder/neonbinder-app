@@ -23,11 +23,11 @@ import {
   lookupPlayerEnrichmentLive,
   type SportEnrichmentContext,
 } from "./wikidata";
-import { STARTING_STAFF_CODE_SET, type StaffCodeSet } from "../../lib/cards/staff-code-tokens";
+import { STARTING_NAME_TAGS, type NameTagSet } from "../../lib/cards/staff-code-tokens";
 
-/** NEO-915: the codes in force are a required argument; these tests read with the starting codes unless one says so. */
-const parsePlayersField = (raw: string, staffCodes: StaffCodeSet = STARTING_STAFF_CODE_SET) =>
-  parsePlayersFieldWith(raw, staffCodes);
+/** NEO-915: the tags a name's end may hold are a required argument; these tests read with the starting tags unless one says so. */
+const parsePlayersField = (raw: string, nameTags: NameTagSet = STARTING_NAME_TAGS) =>
+  parsePlayersFieldWith(raw, nameTags);
 
 // convex-test finds the functions directory from the keys, which must read
 // "./<module>" as they do for a test at the convex/ root. A glob from here

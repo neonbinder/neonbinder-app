@@ -51,9 +51,6 @@ export const SECTIONS = [
   // NEO-856. The words sticker captions are shortened with; vocabulary about
   // cards like Tags, so it sits right beside it.
   { label: "Caption Words", path: "/admin/caption-words" },
-  // NEO-915. The staff codes a name's trailing run may hold (HC, PC, MGR);
-  // vocabulary about cards like Caption Words, so it sits right beside it.
-  { label: "Staff Codes", path: "/admin/staff-codes" },
   // NEO-170's operator view. Landed as a top-level tab while this section
   // didn't exist yet; its page header planned the move here all along.
   { label: "Pipeline Runs", path: "/admin/pipeline-runs" },

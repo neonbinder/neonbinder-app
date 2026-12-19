@@ -16,7 +16,7 @@ import { describe, expect, it } from "vitest";
 import { readChecklistFile, type ChecklistFile } from "./read-checklist-file";
 import { readPdfLines } from "./read-pdf-lines";
 import { readXlsx } from "./read-xlsx";
-import { parsePublishedChecklist, parsePublishedChecklistCells, readChecklistSections } from "@/lib/testing/checklist-parse-starting-codes";
+import { parsePublishedChecklist, parsePublishedChecklistCells, readChecklistSections } from "@/lib/testing/checklist-parse-starting-tags";
 
 const FIXTURES = join(__dirname, "../../playwright/fixtures/checklists");
 

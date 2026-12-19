@@ -29,6 +29,7 @@ vi.mock("../../convex/_generated/api", () => ({
       define: "attributeTags.define",
       drop: "attributeTags.drop",
       forget: "attributeTags.forget",
+      add: "attributeTags.add",
       mapToChip: "attributeTags.mapToChip",
     },
   },
@@ -45,6 +46,7 @@ const mockDefine = vi.fn();
 const mockDrop = vi.fn();
 const mockForget = vi.fn();
 const mockMapToChip = vi.fn();
+const mockAdd = vi.fn();
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string) => (ref === "attributeTags.list" ? tagRows : undefined),
@@ -53,6 +55,7 @@ vi.mock("convex/react", () => ({
     if (ref === "attributeTags.drop") return mockDrop;
     if (ref === "attributeTags.forget") return mockForget;
     if (ref === "attributeTags.mapToChip") return mockMapToChip;
+    if (ref === "attributeTags.add") return mockAdd;
     return vi.fn();
   },
 }));
@@ -82,6 +85,7 @@ beforeEach(() => {
   mockDrop.mockReset().mockResolvedValue({ token: "X", openCardRetitled: false, scheduled: false });
   mockForget.mockReset().mockResolvedValue({ removed: true });
   mockMapToChip.mockReset().mockResolvedValue({ token: "X", openCardRetitled: false, scheduled: false });
+  mockAdd.mockReset().mockImplementation(async ({ token }: { token: string }) => ({ token: token.trim().toUpperCase() }));
 });
 
 describe("TagManagement list", () => {
@@ -120,9 +124,11 @@ describe("TagManagement list", () => {
     tagRows = [];
     render(<TagManagement />);
     expect(
-      screen.getByText("No tags yet. Name or drop one in Tidy Up and it lands here."),
+      screen.getByText("No tags yet. Add one here, or name or drop one in Tidy Up and it lands here."),
     ).toBeTruthy();
     expect(screen.queryByRole("list")).toBeNull();
+    // The Add tag field is still there: an empty list is where it is needed most.
+    expect(screen.getByRole("textbox", { name: "Tag to add" })).toBeTruthy();
   });
 
   it("says it is loading while the list is on its way", () => {
@@ -130,6 +136,7 @@ describe("TagManagement list", () => {
     render(<TagManagement />);
     expect(screen.getByText("Loading tags…")).toBeTruthy();
     expect(screen.queryByText(/No tags yet/)).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Tag to add" })).toBeNull();
   });
 });
 
@@ -154,7 +161,7 @@ describe("TagManagement rename", () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Rename tag CHROME" })),
     );
-    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: /^Name for tag / })).toBeNull();
     expect(screen.getByRole("status").textContent).toBe("Named CHROME: Chromium shine.");
   });
 
@@ -175,7 +182,7 @@ describe("TagManagement rename", () => {
     fireEvent.change(input, { target: { value: "Something else" } });
     fireEvent.keyDown(input, { key: "Escape" });
     expect(mockDefine).not.toHaveBeenCalled();
-    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: /^Name for tag / })).toBeNull();
     expect(within(rowOf("CHROME")).getByText("Chrome finish")).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Rename tag CHROME" }));
   });
@@ -185,7 +192,7 @@ describe("TagManagement rename", () => {
     fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
     fireEvent.click(screen.getByRole("button", { name: "Discard changes to tag CHROME" }));
     expect(mockDefine).not.toHaveBeenCalled();
-    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: /^Name for tag / })).toBeNull();
   });
 
   it("sends nothing when the name did not change", () => {
@@ -193,7 +200,7 @@ describe("TagManagement rename", () => {
     fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Name for tag CHROME" }), { key: "Enter" });
     expect(mockDefine).not.toHaveBeenCalled();
-    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: /^Name for tag / })).toBeNull();
   });
 
   it.each([
@@ -297,7 +304,7 @@ describe("TagManagement switching", () => {
     fireEvent.click(rename);
     expect(mockDrop).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: /^Name for tag / })).toBeNull();
     await act(async () => release({}));
   });
 
@@ -353,6 +360,8 @@ describe("TagManagement forget", () => {
     expect(screen.getByRole("list", { name: "Tags" }).hasAttribute("inert")).toBe(true);
     // Titles AND descriptions already written keep their text.
     expect(within(dialog).getByText(/Titles and descriptions already written keep their text\./)).toBeTruthy();
+    // NEO-915: forgetting a tag also means it stays on names, in plain words.
+    expect(within(dialog).getByText(/the tag stays on a name instead of coming off the end of it/)).toBeTruthy();
     const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent);
     expect(new Set(names).size).toBe(names.length);
   });
@@ -407,7 +416,7 @@ describe("TagManagement forget", () => {
     rerender(<TagManagement />);
     await waitFor(() =>
       expect(document.activeElement).toBe(
-        screen.getByText("No tags yet. Name or drop one in Tidy Up and it lands here."),
+        screen.getByText("No tags yet. Add one here, or name or drop one in Tidy Up and it lands here."),
       ),
     );
   });
@@ -616,5 +625,96 @@ describe("TagManagement chips (Jason, 2026-12-07: 'Yes, offer chips too')", () =
     for (const c of controls) expect(c.getAttribute("id")).toBeNull();
     const names = controls.map((b) => b.getAttribute("aria-label"));
     expect(new Set(names).size).toBe(names.length);
+  });
+});
+
+describe("TagManagement add (NEO-915)", () => {
+  const field = () => screen.getByRole("textbox", { name: "Tag to add" }) as HTMLInputElement;
+  const type = (value: string) => fireEvent.change(field(), { target: { value } });
+  const status = () => screen.getByRole("status", { hidden: true }).textContent;
+  // An empty refusal slot keeps its alert element, so find the one with words in it.
+  const shownAlert = async () =>
+    waitFor(() => {
+      const hit = screen.getAllByRole("alert").find((el) => el.textContent);
+      if (!hit) throw new Error("no refusal shown");
+      return hit;
+    });
+
+  it("has one field and a green Add tag button above the list", () => {
+    render(<TagManagement />);
+    const button = screen.getByRole("button", { name: "Add tag" });
+    expect(button.getAttribute("style")).toContain("--neon-green");
+    const list = screen.getByRole("list", { name: "Tags" });
+    expect(field().compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(field().getAttribute("placeholder")).toBe("Tag, like TA");
+  });
+
+  it("sends the typed text as typed, announces it, clears the field and keeps focus there", async () => {
+    render(<TagManagement />);
+    type(" trainr ");
+    fireEvent.click(screen.getByRole("button", { name: "Add tag" }));
+    await waitFor(() => expect(mockAdd).toHaveBeenCalledExactlyOnceWith({ token: " trainr " }));
+    await waitFor(() => expect(status()).toBe("Added TRAINR."));
+    expect(field().value).toBe("");
+    await waitFor(() => expect(document.activeElement).toBe(field()));
+    // `add` is not `drop`: nothing else was written.
+    expect(mockDrop).not.toHaveBeenCalled();
+    expect(mockDefine).not.toHaveBeenCalled();
+  });
+
+  it("adds on Enter", async () => {
+    render(<TagManagement />);
+    type("ZZ");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await waitFor(() => expect(mockAdd).toHaveBeenCalledExactlyOnceWith({ token: "ZZ" }));
+  });
+
+  it("shows a refusal as the server wrote it, tied to the field, and keeps what was typed", async () => {
+    mockAdd.mockRejectedValue(new ConvexError("HC is already on the list."));
+    render(<TagManagement />);
+    type("hc");
+    fireEvent.click(screen.getByRole("button", { name: "Add tag" }));
+    const alert = await shownAlert();
+    expect(alert.textContent).toBe("HC is already on the list.");
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+    expect(field().getAttribute("aria-describedby")).toBe(alert.id);
+    expect(field().value).toBe("hc");
+    await waitFor(() => expect(document.activeElement).toBe(field()));
+    expect(status()).toBe("");
+    // Typing clears it.
+    type("hcc");
+    expect(alert.textContent).toBe("");
+    expect(field().getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("falls back to a plain sentence when the failure is not one the server wrote", async () => {
+    mockAdd.mockRejectedValue(new Error("Server Error"));
+    render(<TagManagement />);
+    type("ZZ");
+    fireEvent.click(screen.getByRole("button", { name: "Add tag" }));
+    expect((await shownAlert()).textContent).toBe("Couldn't add that tag. Try again.");
+  });
+
+  it("keeps the busy button focusable and sends nothing twice", async () => {
+    let finish: (value: { token: string }) => void = () => {};
+    mockAdd.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    render(<TagManagement />);
+    type("ZZ");
+    fireEvent.click(screen.getByRole("button", { name: "Add tag" }));
+    const busy = await screen.findByRole("button", { name: "Adding…" });
+    expect(busy.getAttribute("aria-disabled")).toBe("true");
+    expect(busy.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(busy);
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(mockAdd).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ token: "ZZ" }));
+  });
+
+  it("gives every control a distinct name and no DOM id", () => {
+    render(<TagManagement />);
+    const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    expect(new Set(names).size).toBe(names.length);
+    const interactive = [...screen.getAllByRole("button"), ...screen.getAllByRole("textbox")];
+    expect(interactive.filter((el) => el.id)).toEqual([]);
   });
 });

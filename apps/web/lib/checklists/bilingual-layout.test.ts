@@ -28,7 +28,7 @@ import {
  } from "./parse-published-checklist";
 import { readChecklistFile, type ChecklistFile } from "./read-checklist-file";
 import { readPdfLines } from "./read-pdf-lines";
-import { parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-codes";
+import { parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-tags";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "../../playwright/fixtures/checklists");
 

@@ -1,9 +1,9 @@
 /**
- * NEO-915 — `buildParallelChecklist` reads the staff codes from the `staffCodes`
- * table once and compares every name with them: a code ADDED on Admin -> Staff
- * Codes comes off a saved name before the link and the new-card check, and a
- * code REMOVED stays on it. The pure rules are pinned in `lib/parallelCardLink.test.ts`
- * and `lib/parallelNewCards.test.ts`; this runs the whole action over the table.
+ * NEO-915 — `buildParallelChecklist` reads the tags a name's end may hold from the
+ * Tags list once and compares every name with them: a tag ADDED on Admin -> Tags
+ * comes off a saved name before the link and the new-card check, and a tag
+ * FORGOTTEN stays on it. The pure rules are pinned in `lib/parallelCardLink.test.ts`
+ * and `lib/parallelNewCards.test.ts`; this runs the whole action over the list.
  *
  * Both adapters are replaced wholesale, as in `parallelChecklistBuild.linkExisting.test.ts`.
  */
@@ -304,22 +304,22 @@ const build = async (
 const rowOf = (t: T, id: Id<"cardChecklist">) => t.run((ctx) => ctx.db.get(id));
 
 
-const added = (t: T) => t.withIdentity(ADMIN).mutation(api.staffCodes.add, { code: "TRAINR" });
-const removed = (t: T) => t.withIdentity(ADMIN).mutation(api.staffCodes.remove, { code: "MGR" });
+const added = (t: T) => t.withIdentity(ADMIN).mutation(api.attributeTags.add, { token: "TRAINR" });
+const forgotten = (t: T) => t.withIdentity(ADMIN).mutation(api.attributeTags.forget, { token: "HC" });
 
 /**
- * Source and parallel both hold "Pat Smith TRAINR" (#31) and "Pete Rose MGR"
- * (#32), saved with their staff codes. The marketplaces list the same two
+ * Source and parallel both hold "Pat Smith TRAINR" (#31) and "Pete Rose HC"
+ * (#32), saved with their staff-code tags. The marketplaces list the same two
  * without the codes.
  */
 async function parallelWithCodedNames(t: T) {
   const { insert } = await seedTree(t, "linking");
   const parallelId = await seedParallel(t, insert);
-  for (const [cardNumber, cardName] of [["31", "Pat Smith TRAINR"], ["32", "Pete Rose MGR"]] as const) {
+  for (const [cardNumber, cardName] of [["31", "Pat Smith TRAINR"], ["32", "Pete Rose HC"]] as const) {
     await insertCard(t, insert, { cardNumber, cardName });
   }
   const smith = await insertCard(t, parallelId, { cardNumber: "31", cardName: "Pat Smith TRAINR" });
-  const rose = await insertCard(t, parallelId, { cardNumber: "32", cardName: "Pete Rose MGR" });
+  const rose = await insertCard(t, parallelId, { cardNumber: "32", cardName: "Pete Rose HC" });
   return { parallelId, smith, rose };
 }
 
@@ -331,11 +331,11 @@ const listed = (cardNumber: string, name: string, ref: string): StubCard => ({
   sourceBscSetSlug: "anime-kanji",
 });
 
-describe("buildParallelChecklist follows the staff-code table (NEO-915)", () => {
-  test("an added code links the saved name; a removed code leaves it unlinked and the listed card new", async () => {
+describe("buildParallelChecklist follows the Tags list (NEO-915)", () => {
+  test("an added tag links the saved name; a forgotten tag leaves it unlinked and the listed card new", async () => {
     const t = convexTest(schema, modules);
     await added(t);
-    await removed(t);
+    await forgotten(t);
     const { parallelId, smith, rose } = await parallelWithCodedNames(t);
     bscState.cards = [listed("31", "Pat Smith", "bsc-31"), listed("32", "Pete Rose", "bsc-32")];
 
@@ -343,16 +343,16 @@ describe("buildParallelChecklist follows the staff-code table (NEO-915)", () => 
 
     expect(result.status).toBe("built");
     expect(result.mode).toBe("addNew");
-    // Pat Smith TRAINR: TRAINR is in force, so it came off and the names agree.
+    // Pat Smith TRAINR: TRAINR is on the list, so it came off and the names agree.
     expect((await rowOf(t, smith))!.platformData.bsc).toEqual({ ref: "bsc-31", src: "b0" });
-    // Pete Rose MGR: MGR was removed, so it stays on the name and nothing agrees.
+    // Pete Rose HC: HC was forgotten, so it stays on the name and nothing agrees.
     expect((await rowOf(t, rose))!.platformData.bsc).toBeUndefined();
     const cards = await cardsOn(t, parallelId);
     expect(cards.filter((c) => c.platformData.bsc?.ref === "bsc-32").map((c) => c.cardName)).toEqual(["Pete Rose"]);
     expect(result).toMatchObject({ alreadyHere: { bsc: 1 } });
   });
 
-  test("the table's starting codes decide the other way: MGR links, TRAINR does not", async () => {
+  test("the starting tags decide the other way: HC links, TRAINR does not", async () => {
     const t = convexTest(schema, modules);
     const { parallelId, smith, rose } = await parallelWithCodedNames(t);
     bscState.cards = [listed("31", "Pat Smith", "bsc-31"), listed("32", "Pete Rose", "bsc-32")];
@@ -367,15 +367,15 @@ describe("buildParallelChecklist follows the staff-code table (NEO-915)", () => 
   });
 });
 
-describe("a rebuild copies the source and links it by the table's codes (NEO-915)", () => {
-  test("the added code's card is linked and copied; the removed code's card is not, and its listing is extra", async () => {
+describe("a rebuild copies the source and links it by the Tags list (NEO-915)", () => {
+  test("the added tag's card is linked and copied; the forgotten tag's card is not, and its listing is extra", async () => {
     const t = convexTest(schema, modules);
     await added(t);
-    await removed(t);
+    await forgotten(t);
     const { insert } = await seedTree(t, "none");
     const parallelId = await seedParallel(t, insert);
     await insertCard(t, insert, { cardNumber: "31", cardName: "Pat Smith TRAINR" });
-    await insertCard(t, insert, { cardNumber: "32", cardName: "Pete Rose MGR", sortOrder: 1 });
+    await insertCard(t, insert, { cardNumber: "32", cardName: "Pete Rose HC", sortOrder: 1 });
     bscState.cards = [listed("31", "Pat Smith", "bsc-31"), listed("32", "Pete Rose", "bsc-32")];
 
     const result = await build(t, parallelId);

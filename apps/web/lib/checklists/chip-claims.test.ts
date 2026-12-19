@@ -23,7 +23,7 @@ import {
   pairedRowOf,
   type ChecklistLinkRow,
 } from "@/components/SetSelector/checklist-match-apply";
-import { parseChecklistInput, parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-codes";
+import { parseChecklistInput, parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-tags";
 
 describe("chipClaimsOf", () => {
   it.each([

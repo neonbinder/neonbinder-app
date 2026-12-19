@@ -11,7 +11,7 @@ import { describe, expect, test } from "vitest";
 import { MAX_CARD_TEAMS } from "../features/cardAttention";
 import { MAX_PLAYER_NAME_LENGTH } from "../../lib/players/name-limits";
 import { checkPublishedChecklist } from "./publishedChecklistCheck";
-import { parsePublishedChecklist } from "@/lib/testing/checklist-parse-starting-codes";
+import { parsePublishedChecklist } from "@/lib/testing/checklist-parse-starting-tags";
 
 type Sent = {
   number?: string;

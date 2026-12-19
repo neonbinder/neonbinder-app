@@ -10,7 +10,7 @@ import {
   variationNameOf,
   type ChecklistCellRecord,
  } from "./parse-published-checklist";
-import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-codes";
+import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-tags";
 
 const line = (text: string) => parsePublishedChecklist(text).rows[0];
 

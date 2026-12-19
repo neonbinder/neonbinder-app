@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import { walkSlListcards } from "./adapters/sportlots";
-import { STARTING_STAFF_CODE_SET } from "../lib/cards/staff-code-tokens";
+import { STARTING_NAME_TAGS, STARTING_TAGS, nameTagSetOf } from "../lib/cards/staff-code-tokens";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -109,7 +109,7 @@ describe("walkSlListcards paging", () => {
       start <= 201 ? row(String(start), `Player ${start}`) : "",
     );
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 200 });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 200 });
 
     expect(calls.map((c) => c.start)).toEqual([1, 101, 201, 301]);
     expect("cards" in walked && walked.cards.map((c) => c.cardNumber)).toEqual([
@@ -122,7 +122,7 @@ describe("walkSlListcards paging", () => {
   test("stops on an empty page, counting it in neither cards nor pagesOk", async () => {
     stubPages((start) => (start === 1 ? row("1", "Aaron Judge") : ""));
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 200 });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 200 });
 
     expect(walked).toMatchObject({ pagesOk: 2 });
     expect("cards" in walked && walked.cards).toHaveLength(1);
@@ -133,7 +133,7 @@ describe("walkSlListcards paging", () => {
       start === 1 ? row("1", "A One") : start === 101 ? row("2", "B Two") : "",
     );
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 200 });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 200 });
 
     expect(calls).toHaveLength(3);
     expect("cards" in walked && walked.cards).toHaveLength(2);
@@ -142,7 +142,7 @@ describe("walkSlListcards paging", () => {
   test("a repeated page stops the walk and is not appended twice", async () => {
     const calls = stubPages(() => row("7", "Same Player"));
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 200 });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 200 });
 
     expect(calls).toHaveLength(2);
     expect("cards" in walked && walked.cards).toHaveLength(1);
@@ -157,7 +157,7 @@ describe("walkSlListcards paging", () => {
   ])("maxPages %s reads exactly one page", async (_label, maxPages) => {
     const calls = stubPages((start) => distinctPage(start));
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages });
 
     expect(calls).toHaveLength(1);
     expect(walked).toMatchObject({ pagesOk: 1 });
@@ -166,7 +166,7 @@ describe("walkSlListcards paging", () => {
   test("maxPages 3 reads three pages", async () => {
     const calls = stubPages((start) => distinctPage(start));
 
-    await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 3 });
+    await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 3 });
 
     expect(calls.map((c) => c.start)).toEqual([1, 101, 201]);
   });
@@ -174,7 +174,7 @@ describe("walkSlListcards paging", () => {
   test("maxPages 500 is clamped to 200 requests", async () => {
     const calls = stubPages((start) => distinctPage(start));
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 500 });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 500 });
 
     expect(calls).toHaveLength(200);
     expect(walked).toMatchObject({ pagesOk: 200 });
@@ -184,7 +184,7 @@ describe("walkSlListcards paging", () => {
   test("posts the set id as selset and the caller's cookie, verbatim", async () => {
     const calls = stubPages(() => "");
 
-    await walkSlListcards(COOKIE, "set-77", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 1 });
+    await walkSlListcards(COOKIE, "set-77", { nameTags: STARTING_NAME_TAGS, maxPages: 1 });
 
     expect(calls).toEqual([{ start: 1, selset: "set-77", cookie: COOKIE }]);
   });
@@ -192,7 +192,7 @@ describe("walkSlListcards paging", () => {
   test("never reads the session token itself", async () => {
     stubPages(() => "");
 
-    await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 200 });
+    await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 200 });
 
     expect(tokenReads.count).toBe(0);
   });
@@ -204,7 +204,7 @@ describe("walkSlListcards failures", () => {
       start === 1 ? row("1", "A One") : new Response("nope", { status: 503 }),
     );
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 200 });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 200 });
 
     expect(walked).toEqual({
       message: "SportLots HTTP error: 503",
@@ -227,7 +227,7 @@ describe("walkSlListcards failures", () => {
           : '<form action="login.tpl">',
     );
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 200 });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 200 });
 
     expect(walked).toMatchObject({
       failure: { kind: "signed_out", pageStart: 201, pagesOk: 2 },
@@ -240,7 +240,7 @@ describe("walkSlListcards failures", () => {
     timeout.name = "TimeoutError";
     stubPages(() => timeout);
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 200 });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 200 });
 
     expect(walked).toMatchObject({
       failure: { kind: "timeout", timedOut: true, pageStart: 1, pagesOk: 0 },
@@ -250,7 +250,7 @@ describe("walkSlListcards failures", () => {
   test("any other thrown fetch is a network failure", async () => {
     stubPages(() => new Error("socket hang up"));
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 200 });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 200 });
 
     expect(walked).toMatchObject({
       failure: { kind: "network", timedOut: false, pageStart: 1, pagesOk: 0 },
@@ -269,7 +269,7 @@ describe("walkSlListcards row parse", () => {
         : "",
     );
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 200 });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 200 });
 
     if (!("cards" in walked)) throw new Error("expected a successful walk");
     const [plain, variation] = walked.cards;
@@ -293,31 +293,38 @@ describe("walkSlListcards staff codes (NEO-915)", () => {
             row("1", "2026 Topps #1 Pat Smith TRAINR"),
             row("2", "2026 Topps #2 Pete Rose MGR"),
             row("3", "2026 Topps #3 Jacoby Dale HC / TA"),
+            row("4", "2026 Topps #4 Brian Pozos RC CO"),
+            row("5", "2026 Topps #5 Philadelphia Eagles Team"),
           ].join("\n")
         : "",
     );
-  const walk = async (staffCodes: ReadonlySet<string>) => {
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes, maxPages: 200 });
+  const walk = async (nameTags: ReadonlySet<string>) => {
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags, maxPages: 200 });
     if (!("cards" in walked)) throw new Error("expected a successful walk");
-    return walked.cards.map((c) => [c.cardName, c.players]);
+    return walked.cards.map((c) => [c.cardName, c.players, c.attributes]);
   };
 
-  test("the card's name and players read the codes passed in", async () => {
+  test("the card's name and players read the tags passed in, and the codes are stored in its attributes", async () => {
     rows();
-    expect(await walk(STARTING_STAFF_CODE_SET)).toEqual([
-      ["Pat Smith TRAINR", ["Pat Smith TRAINR"]],
-      ["Pete Rose", ["Pete Rose"]],
-      ["Jacoby Dale", ["Jacoby Dale"]],
+    expect(await walk(STARTING_NAME_TAGS)).toEqual([
+      ["Pat Smith TRAINR", ["Pat Smith TRAINR"], undefined],
+      ["Pete Rose", ["Pete Rose"], ["MGR"]],
+      ["Jacoby Dale", ["Jacoby Dale"], ["HC", "TA"]],
+      ["Brian Pozos", ["Brian Pozos"], ["RC", "CO"]],
+      // A team card has no staff run to read, and never gets a code.
+      ["Philadelphia Eagles", ["Philadelphia Eagles"], undefined],
     ]);
   });
 
-  test("an added code comes off, and a removed one stays", async () => {
+  test("an added tag comes off and is stored, and a forgotten one stays on the name", async () => {
     rows();
-    const codes = new Set([...STARTING_STAFF_CODE_SET, "TRAINR"].filter((c) => c !== "HC" && c !== "MGR"));
+    const codes = nameTagSetOf([...STARTING_TAGS, "TRAINR"].filter((c) => c !== "HC"));
     expect(await walk(codes)).toEqual([
-      ["Pat Smith", ["Pat Smith"]],
-      ["Pete Rose MGR", ["Pete Rose"]],
-      ["Jacoby Dale HC", ["Jacoby Dale"]],
+      ["Pat Smith", ["Pat Smith"], ["TRAINR"]],
+      ["Pete Rose", ["Pete Rose"], ["MGR"]],
+      ["Jacoby Dale HC", ["Jacoby Dale"], ["TA"]],
+      ["Brian Pozos", ["Brian Pozos"], ["RC", "CO"]],
+      ["Philadelphia Eagles", ["Philadelphia Eagles"], undefined],
     ]);
   });
 });
@@ -330,7 +337,7 @@ describe("walkSlListcards parity with fetchSportLotsChecklist", () => {
     );
     stubPages((start) => (start === 1 ? html : ""));
 
-    const walked = await walkSlListcards(COOKIE, "189991", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 200 });
+    const walked = await walkSlListcards(COOKIE, "189991", { nameTags: STARTING_NAME_TAGS, maxPages: 200 });
     if (!("cards" in walked)) throw new Error("expected a successful walk");
     expect(walked.cards.length).toBeGreaterThan(5);
     expect(walked.cards.some((c) => c.isVariation)).toBe(true);
@@ -355,7 +362,7 @@ describe("walkSlListcards: truncated says the page budget ran out mid-set", () =
   test("running out of pages while the last page still has rows is truncated", async () => {
     stubPages((start) => distinctPage(start));
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 3 });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 3 });
 
     expect(walked).toMatchObject({ pagesOk: 3, truncated: true });
   });
@@ -363,7 +370,7 @@ describe("walkSlListcards: truncated says the page budget ran out mid-set", () =
   test("an empty page inside the budget is the end of the set, not truncated", async () => {
     stubPages((start) => (start <= 201 ? distinctPage(start) : ""));
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 4 });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 4 });
 
     expect(walked).toMatchObject({ pagesOk: 4 });
     expect("truncated" in walked).toBe(false);
@@ -372,7 +379,7 @@ describe("walkSlListcards: truncated says the page budget ran out mid-set", () =
   test("a repeated page on the last allowed page is the end of the set, not truncated", async () => {
     stubPages(() => row("7", "Same Player"));
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 2 });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 2 });
 
     expect("cards" in walked && walked.cards).toHaveLength(1);
     expect("truncated" in walked).toBe(false);
@@ -381,7 +388,7 @@ describe("walkSlListcards: truncated says the page budget ran out mid-set", () =
   test("the empty page that ends the set is not truncated even when it is the last allowed page", async () => {
     stubPages((start) => (start === 1 ? distinctPage(start) : ""));
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 2 });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 2 });
 
     expect(walked).toMatchObject({ pagesOk: 2 });
     expect("truncated" in walked).toBe(false);
@@ -390,7 +397,7 @@ describe("walkSlListcards: truncated says the page budget ran out mid-set", () =
   test("a failure is a failure: it carries no truncated flag", async () => {
     stubPages((start) => (start === 1 ? distinctPage(start) : new Response("x", { status: 503 })));
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 2 });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 2 });
 
     expect(walked).toMatchObject({ failure: { kind: "http_error" } });
     expect("truncated" in walked).toBe(false);
@@ -399,7 +406,7 @@ describe("walkSlListcards: truncated says the page budget ran out mid-set", () =
   test("a one-page walk of a longer set is truncated (the first-page probe ignores it)", async () => {
     stubPages((start) => distinctPage(start));
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 1 });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 1 });
 
     expect(walked).toMatchObject({ pagesOk: 1, truncated: true });
   });
@@ -417,7 +424,7 @@ describe("walkSlListcards: the caller's deadline", () => {
   test("a deadline already past sends nothing and times out", async () => {
     const calls = stubPages((start) => distinctPage(start));
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 16, deadlineAt: Date.now() - 1 });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 16, deadlineAt: Date.now() - 1 });
 
     expect(calls).toHaveLength(0);
     expect(walked).toMatchObject({
@@ -429,7 +436,7 @@ describe("walkSlListcards: the caller's deadline", () => {
   test("a deadline exactly now is already spent", async () => {
     const calls = stubPages((start) => distinctPage(start));
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 16, deadlineAt: Date.now() });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 16, deadlineAt: Date.now() });
 
     expect(calls).toHaveLength(0);
     expect(walked).toMatchObject({ failure: { kind: "timeout" } });
@@ -442,7 +449,7 @@ describe("walkSlListcards: the caller's deadline", () => {
       return distinctPage(start);
     });
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 16, deadlineAt });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 16, deadlineAt });
 
     expect(calls.map((c) => c.start)).toEqual([1, 101]);
     expect(walked).toMatchObject({
@@ -460,7 +467,7 @@ describe("walkSlListcards: the caller's deadline", () => {
     });
     stubPages(() => "");
 
-    await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 1 });
+    await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 1 });
 
     expect(timers).toEqual([30_000]);
   });
@@ -474,7 +481,7 @@ describe("walkSlListcards: the caller's deadline", () => {
     });
     stubPages(() => "");
 
-    await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 1, deadlineAt: Date.now() + 4_000 });
+    await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 1, deadlineAt: Date.now() + 4_000 });
 
     expect(timers).toHaveLength(1);
     expect(timers[0]).toBeGreaterThan(3_000);
@@ -494,7 +501,7 @@ describe("walkSlListcards: the caller's deadline", () => {
     );
     const startedAt = Date.now();
 
-    const walked = await walkSlListcards(COOKIE, "555", { staffCodes: STARTING_STAFF_CODE_SET, maxPages: 16, deadlineAt: startedAt + 120 });
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags: STARTING_NAME_TAGS, maxPages: 16, deadlineAt: startedAt + 120 });
 
     const waitedMs = Date.now() - startedAt;
     expect(walked).toMatchObject({ failure: { kind: "timeout", timedOut: true, pageStart: 1, pagesOk: 0 } });

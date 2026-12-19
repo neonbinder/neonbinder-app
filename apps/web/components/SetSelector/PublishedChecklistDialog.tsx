@@ -21,7 +21,7 @@ import { checklistClaimParts, checklistClaimText, CLAIM_JOINER } from "../../lib
 import { unnumberedPrintRunText } from "../../convex/features/generateListing";
 import { inertBackground } from "@/lib/dom/inert-background";
 import { useDebouncedValue } from "@/src/hooks/useDebouncedValue";
-import { READING_THE_CHECKLIST, useStaffCodes } from "@/src/hooks/useStaffCodes";
+import { READING_THE_CHECKLIST, useNameTags } from "@/src/hooks/useNameTags";
 import {
   capLeafRows,
   filterRowsBySubsets,
@@ -333,21 +333,21 @@ export default function PublishedChecklistDialog({
 
   // A 2,000-line paste re-parses off the keystroke's own render.
   const deferredText = useDeferredValue(text);
-  // NEO-915: the staff codes in force. Until they arrive nothing is parsed (the
+  // NEO-915: the tags a name's end may hold. Until they arrive nothing is parsed (the
   // file or paste is kept as it is) and a press waits like a paste still being read.
-  const staffCodes = useStaffCodes();
+  const nameTags = useNameTags();
   /** Something to read: pasted text, or a spreadsheet / PDF. */
   const hasText = fileSource !== null || text.trim() !== "";
   /** Something is waiting on the codes. With nothing pasted or picked there is nothing to wait for. */
-  const reading = staffCodes === undefined && hasText;
+  const reading = nameTags === undefined && hasText;
   const parsed = useMemo(
     (): PublishedChecklistParse =>
-      staffCodes === undefined
+      nameTags === undefined
         ? { rows: [], skipped: [], format: "lines" }
         : fileSource
-          ? parseChecklistInput(fileSource.input, { setYear, staffCodes })
-          : parsePublishedChecklist(deferredText, { setYear, staffCodes }),
-    [deferredText, fileSource, setYear, staffCodes],
+          ? parseChecklistInput(fileSource.input, { setYear, nameTags })
+          : parsePublishedChecklist(deferredText, { setYear, nameTags }),
+    [deferredText, fileSource, setYear, nameTags],
   );
   const stale = reading || (!fileSource && deferredText !== text);
   /** Two or more subsets: the operator says which belong before any row is used. */

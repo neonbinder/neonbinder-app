@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Input } from "@/components/primitives";
+import { focusWithoutOpening } from "@/components/primitives/Autocomplete";
 import NeonButton from "@/components/modules/NeonButton";
 import { ConfirmDialog } from "@/components/modules/confirm-dialog";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
@@ -27,6 +28,17 @@ import { WRAP_LABEL_CLASS } from "@/components/SetSelector/tidy/TidyTile";
  * Edits here pass no `cardId`, so no stored title or description is rewritten.
  * That is intended: a card picks the new meaning up the next time its listing
  * is built.
+ *
+ * ## Adding a tag, and the starting tags (NEO-915)
+ * Jason, 2026-12-19: "I'm still unclear why we don't want them to work the
+ * same?" Every tag on this list comes off the end of a name and is stored on the
+ * card, as a staff code ("Brett Kennedy PC") does. A field and an "Add tag"
+ * button sit above the list: the new tag starts as left out of listings, and the
+ * row's Add name and Match chip do the rest. The staff codes start on the list
+ * as dropped tags (the reader's overlay, not rows); Forget takes one off the list
+ * and the tag then stays on names, which the confirm says.
+ * Enter in the field adds. A refusal is the server's own sentence, under the
+ * field; the typed text is kept and focus returns to the field.
  *
  * ## What the rows say
  * A named tag, or one matched to a chip, wears a solid neutral pill; a tag
@@ -57,6 +69,7 @@ interface TagRowData {
 export const NAME_COUNTER_FROM = 30;
 
 const SAVE_FALLBACK = "Couldn't save that tag. Try again.";
+const ADD_FALLBACK = "Couldn't add that tag. Try again.";
 const FORGET_FALLBACK = "Couldn't forget that tag. Try again.";
 
 type Editing = null | "rename" | "name" | "chip";
@@ -403,7 +416,13 @@ export default function TagManagement() {
   const drop = useMutation(api.attributeTags.drop);
   const mapToChip = useMutation(api.attributeTags.mapToChip);
   const forget = useMutation(api.attributeTags.forget);
+  const addTag = useMutation(api.attributeTags.add);
 
+  const addErrorId = useId();
+  const addRef = useRef<HTMLInputElement | null>(null);
+  const [draft, setDraft] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [forgetToken, setForgetToken] = useState<string | null>(null);
   const [forgetBusy, setForgetBusy] = useState(false);
@@ -454,6 +473,25 @@ export default function TagManagement() {
     setNotice(`Dropped ${token} from listings.`);
   };
 
+  // Each write empties the live region first, so a repeat of the same
+  // sentence is announced again. A refusal keeps what was typed.
+  const add = async () => {
+    if (adding) return;
+    setAdding(true);
+    setAddError(null);
+    setNotice("");
+    try {
+      const added = await addTag({ token: draft });
+      setNotice(`Added ${added.token}.`);
+      setDraft("");
+    } catch (err) {
+      setAddError(userFacingMessage(err, ADD_FALLBACK));
+    } finally {
+      setAdding(false);
+      focusWithoutOpening(addRef.current);
+    }
+  };
+
   const askForget = (token: string) => {
     setForgetError(null);
     restoreRef.current = {
@@ -497,39 +535,76 @@ export default function TagManagement() {
         <p role="status" className="text-sm text-ink-3">
           Loading tags…
         </p>
-      ) : tags.length === 0 ? (
-        <p ref={emptyRef} tabIndex={-1} className="text-sm text-ink-2 outline-none">
-          No tags yet. Name or drop one in Tidy Up and it lands here.
-        </p>
       ) : (
         <>
-          <p className="text-sm text-ink-2">
-            Changes reach a card&apos;s title and description the next time it&apos;s rebuilt.
-          </p>
-          <ul
-            ref={listRef}
-            aria-label="Tags"
-            inert={forgetToken !== null}
-            className="space-y-3"
-          >
-            {tags.map((entry) => (
-              <TagRow
-                key={entry.token}
-                entry={entry}
-                onDefine={onDefine}
-                onMapChip={onMapChip}
-                onDrop={onDrop}
-                onAskForget={askForget}
-              />
-            ))}
-          </ul>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              ref={addRef}
+              bare
+              type="text"
+              value={draft}
+              placeholder="Tag, like TA"
+              readOnly={adding}
+              aria-label="Tag to add"
+              aria-invalid={addError ? true : undefined}
+              aria-describedby={addError ? addErrorId : undefined}
+              className="min-w-0 flex-1 basis-40 px-3 py-2 text-base"
+              onChange={(e) => {
+                setDraft(e.target.value);
+                if (addError) setAddError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                void add();
+              }}
+            />
+            <NeonButton type="button" aria-disabled={adding || undefined} onClick={() => void add()}>
+              {adding ? "Adding…" : "Add tag"}
+            </NeonButton>
+            <p
+              id={addErrorId}
+              role="alert"
+              className="basis-full text-sm text-neon-pink-text wrap-anywhere empty:hidden"
+            >
+              {addError}
+            </p>
+          </div>
+          {tags.length === 0 ? (
+            <p ref={emptyRef} tabIndex={-1} className="text-sm text-ink-2 outline-none">
+              No tags yet. Add one here, or name or drop one in Tidy Up and it lands here.
+            </p>
+          ) : (
+            <>
+              <p className="text-sm text-ink-2">
+                Changes reach a card&apos;s title and description the next time it&apos;s rebuilt.
+              </p>
+              <ul
+                ref={listRef}
+                aria-label="Tags"
+                inert={forgetToken !== null}
+                className="space-y-3"
+              >
+                {tags.map((entry) => (
+                  <TagRow
+                    key={entry.token}
+                    entry={entry}
+                    onDefine={onDefine}
+                    onMapChip={onMapChip}
+                    onDrop={onDrop}
+                    onAskForget={askForget}
+                  />
+                ))}
+              </ul>
+            </>
+          )}
         </>
       )}
 
       {forgetToken !== null && (
         <ConfirmDialog
           title={`Forget ${forgetToken}?`}
-          description="Tidy Up asks what it means again. Titles and descriptions already written keep their text."
+          description="Tidy Up asks what it means again, and the tag stays on a name instead of coming off the end of it. Titles and descriptions already written keep their text."
           confirmLabel="Yes, ask again"
           busyLabel="Clearing…"
           busy={forgetBusy}

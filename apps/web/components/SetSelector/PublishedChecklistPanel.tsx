@@ -19,7 +19,7 @@ import { ConfirmDialog } from "../modules/confirm-dialog";
 import { Input } from "../primitives/Input";
 import { Textarea } from "../primitives/Textarea";
 import { useFileDrop } from "@/src/hooks/useFileDrop";
-import { READING_THE_CHECKLIST, useStaffCodes } from "@/src/hooks/useStaffCodes";
+import { READING_THE_CHECKLIST, useNameTags } from "@/src/hooks/useNameTags";
 import { inertBackground } from "@/lib/dom/inert-background";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import {
@@ -542,17 +542,17 @@ export function SetChecklistPreviewDialog({
   const [blocked, setBlocked] = useState(false);
 
   const deferredText = useDeferredValue(text);
-  // NEO-915: the staff codes in force. Until they arrive nothing is parsed (the
+  // NEO-915: the tags a name's end may hold. Until they arrive nothing is parsed (the
   // file or paste is kept as it is) and a save waits like a paste still being read.
-  const staffCodes = useStaffCodes();
+  const nameTags = useNameTags();
   const parsed: ChecklistSections | null = useMemo(() => {
-    if (staffCodes === undefined) return null;
-    if (source.kind === "file") return readChecklistSections(source.input, { setYear, staffCodes });
+    if (nameTags === undefined) return null;
+    if (source.kind === "file") return readChecklistSections(source.input, { setYear, nameTags });
     if (deferredText.trim() === "") return null;
-    return readChecklistSections({ kind: "text", text: deferredText }, { setYear, staffCodes });
-  }, [source, deferredText, setYear, staffCodes]);
+    return readChecklistSections({ kind: "text", text: deferredText }, { setYear, nameTags });
+  }, [source, deferredText, setYear, nameTags]);
   /** Something is waiting on the codes. With nothing pasted or picked there is nothing to wait for. */
-  const reading = staffCodes === undefined && (source.kind === "file" || text.trim() !== "");
+  const reading = nameTags === undefined && (source.kind === "file" || text.trim() !== "");
   const stale = reading || (source.kind === "paste" && deferredText !== text);
   const sections = useMemo(() => parsed?.sections ?? [], [parsed]);
   const batches = useMemo(() => planChecklistBatches(sections), [sections]);

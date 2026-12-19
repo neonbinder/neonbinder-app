@@ -76,16 +76,17 @@ afterEach(() => {
 
 /** One card per case: what each marketplace prints for the same staff card. */
 const CASES = [
-  { cardNumber: "1", bsc: "Brett Kennedy PC", sl: "Brett Kennedy PC", name: "Brett Kennedy", players: ["Brett Kennedy"] },
-  { cardNumber: "2", bsc: "Jacoby Dale HC / TA", sl: "Jacoby Dale HC / TA", name: "Jacoby Dale", players: ["Jacoby Dale"] },
-  { cardNumber: "3", bsc: "Caitlin Haworth MP / N", sl: "Caitlin Haworth MP / N", name: "Caitlin Haworth", players: ["Caitlin Haworth"] },
-  { cardNumber: "4", bsc: "Brian Pozos CO", sl: "Brian Pozos CO", name: "Brian Pozos", players: ["Brian Pozos"] },
+  { cardNumber: "1", bsc: "Brett Kennedy PC", sl: "Brett Kennedy PC", name: "Brett Kennedy", players: ["Brett Kennedy"], codes: ["PC"] },
+  { cardNumber: "2", bsc: "Jacoby Dale HC / TA", sl: "Jacoby Dale HC / TA", name: "Jacoby Dale", players: ["Jacoby Dale"], codes: ["HC", "TA"] },
+  { cardNumber: "3", bsc: "Caitlin Haworth MP / N", sl: "Caitlin Haworth MP / N", name: "Caitlin Haworth", players: ["Caitlin Haworth"], codes: ["MP", "N"] },
+  { cardNumber: "4", bsc: "Brian Pozos CO", sl: "Brian Pozos CO", name: "Brian Pozos", players: ["Brian Pozos"], codes: ["CO"] },
   {
     cardNumber: "5",
     bsc: "Jose Caceres / Brett Kennedy PC",
     sl: "Jose Caceres / Brett Kennedy PC",
     name: "Jose Caceres / Brett Kennedy",
     players: ["Jose Caceres", "Brett Kennedy"],
+    codes: ["PC"],
   },
 ] as const;
 
@@ -162,10 +163,13 @@ describe("a staff card's role codes come off the name on both marketplaces (NEO-
     }
   });
 
-  test("BSC still claims the CO chip off 'Brian Pozos CO'", async () => {
-    const { bsc } = await fetchBoth();
-    const attributes = bsc.get("4")!.attributes ?? [];
-    expect(attributes).toContain("CO");
-    expect(bsc.get("1")!.attributes ?? []).not.toContain("PC");
+  // NEO-915 (Jason, 2026-12-19: "we should store them all"): the codes come off the
+  // name and are kept, in the card's attributes, on both marketplaces.
+  test("the codes taken off the name are stored in the card's attributes on both marketplaces", async () => {
+    const { bsc, sl } = await fetchBoth();
+    for (const row of CASES) {
+      expect(bsc.get(row.cardNumber)!.attributes, `BSC #${row.cardNumber}`).toEqual(row.codes);
+      expect(sl.get(row.cardNumber)!.attributes, `SportLots #${row.cardNumber}`).toEqual(row.codes);
+    }
   });
 });

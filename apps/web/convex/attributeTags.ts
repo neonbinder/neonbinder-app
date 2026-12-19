@@ -21,8 +21,24 @@
  *   A separate mutation (not a union arg on `define`) so each verb keeps one
  *   plain arg shape, as `drop` does. Same bounds, cap, code-token refusal,
  *   open-card rebuild and leaf retitle chain as the other two.
+ * - `add({ token })` (NEO-915, the Tags page): a new tag that starts as
+ *   `dropped` (left out of listings); the row's Add name and Match chip do the
+ *   rest. Refused when the tag is already on the list or NeonBinder already
+ *   knows it. Not `drop`: that would overwrite an existing meaning. Rewrites no
+ *   stored text.
  * - `forget({ token })`: the row goes; the token is unknown again. Rewrites no
- *   stored text (a title written meanwhile keeps what it says).
+ *   stored text (a title written meanwhile keeps what it says). A STARTING tag
+ *   (NEO-915, `STARTING_TAGS`) keeps its row with `forgotten: true`, which the
+ *   reader hides, so it does not come back.
+ *
+ * ## The starting tags (NEO-915)
+ *
+ * Jason, 2026-12-19: "I'm still unclear why we don't want them to work the
+ * same?" and "we should store them all". Every tag on the list comes off the
+ * end of a name and is stored in the card's `attributes` (`takeTrailingStaffCodes`,
+ * lib/cards/staff-code-tokens.ts). A fresh deployment starts with the staff
+ * codes as `dropped` tags: an overlay in the one reader, not a seed
+ * (`tagsInForce`), so a stored row always wins.
  * - All writers are `requireAdmin`. A token the code already names
  *   (`isCodeAttributeToken`) is refused: the code table wins. At most
  *   `MAX_ATTRIBUTE_TAGS` rows.
@@ -47,6 +63,7 @@
 import { ConvexError, v } from "convex/values";
 import {
   internalMutation,
+  internalQuery,
   mutation,
   query,
   type MutationCtx,
@@ -60,11 +77,13 @@ import {
   chipTargetProblem,
   normalizeTagName,
   normalizeTagToken,
+  tagMeaningBeforeWrite,
   tagTokenProblem,
   withTagMeaning,
   type AttributeTagMeaning,
 } from "./lib/attributeTags";
 import { findTagRow, loadTagRows, tagMapForAttributes } from "./lib/attributeTagStore";
+import { STARTING_TAGS } from "../lib/cards/staff-code-tokens";
 import { cardTraits, isCodeAttributeToken } from "./lib/cardAttributes";
 import {
   generatedTextForms,
@@ -102,6 +121,17 @@ export const list = query({
   },
 });
 
+/**
+ * NEO-915 — the tokens of the tags in force, for an action to read ONCE (an
+ * action has no `ctx.db`): it hands them to `nameTagSetOf` and from there to
+ * every name it parses. Internal: an adapter's action calls it, never a client.
+ */
+export const nameTagTokens = internalQuery({
+  args: {},
+  returns: v.array(v.string()),
+  handler: async (ctx) => (await loadTagRows(ctx)).map((row) => row.token),
+});
+
 function sameMeaning(a: AttributeTagMeaning, b: AttributeTagMeaning): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === "named" && b.kind === "named") return a.name === b.name;
@@ -126,23 +156,30 @@ async function saveMeaning(
   if (args.cardId && !card) throw new ConvexError("That card is gone. Refresh and try again.");
 
   const existing = await findTagRow(ctx, token);
-  if (!existing && (await loadTagRows(ctx)).length >= MAX_ATTRIBUTE_TAGS) {
+  // What readers saw before this call: a starting tag with no row was `dropped`
+  // (not absent); a forgotten one was absent.
+  const before = tagMeaningBeforeWrite(existing, token);
+  if (before === undefined && (await loadTagRows(ctx)).length >= MAX_ATTRIBUTE_TAGS) {
     throw new ConvexError(
       `There are already ${MAX_ATTRIBUTE_TAGS} tags. Forget one before adding another.`,
     );
   }
 
   let scheduled = false;
-  if (!existing || !sameMeaning(existing.meaning, meaning)) {
+  if (before === undefined || !sameMeaning(before, meaning)) {
     // A run id nothing else holds: two quick saves leave one live chain.
     const runId = Math.max(Date.now(), (existing?.lastUpdated ?? 0) + 1);
-    if (existing) await ctx.db.patch(existing._id, { meaning, lastUpdated: runId });
-    else await ctx.db.insert("attributeTags", { token, meaning, lastUpdated: runId });
+    // `forgotten: undefined` clears the flag: saving a meaning brings the tag back.
+    if (existing) {
+      await ctx.db.patch(existing._id, { meaning, lastUpdated: runId, forgotten: undefined });
+    } else {
+      await ctx.db.insert("attributeTags", { token, meaning, lastUpdated: runId });
+    }
     if (card) {
       await ctx.scheduler.runAfter(0, internal.attributeTags.retitleTagPage, {
         leafId: card.selectorOptionId,
         token,
-        ...(existing ? { oldMeaning: existing.meaning } : {}),
+        ...(before ? { oldMeaning: before } : {}),
         runId,
         cursor: null,
         openCardId: card._id,
@@ -204,6 +241,35 @@ export const mapToChip = mutation({
   },
 });
 
+export const add = mutation({
+  args: { token: v.string() },
+  returns: v.object({ token: v.string() }),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const problem = tagTokenProblem(args.token);
+    if (problem) throw new ConvexError(problem);
+    const token = normalizeTagToken(args.token);
+    if (isCodeAttributeToken(token)) {
+      throw new ConvexError("NeonBinder already knows that tag, so it can't be added.");
+    }
+    const existing = await findTagRow(ctx, token);
+    if (tagMeaningBeforeWrite(existing, token) !== undefined) {
+      throw new ConvexError(`${token} is already on the list.`);
+    }
+    if ((await loadTagRows(ctx)).length >= MAX_ATTRIBUTE_TAGS) {
+      throw new ConvexError(
+        `There are already ${MAX_ATTRIBUTE_TAGS} tags. Forget one before adding another.`,
+      );
+    }
+    const meaning: AttributeTagMeaning = { kind: "dropped" };
+    const lastUpdated = Math.max(Date.now(), (existing?.lastUpdated ?? 0) + 1);
+    // A forgotten starting tag keeps its row: adding it again clears the flag.
+    if (existing) await ctx.db.patch(existing._id, { meaning, lastUpdated, forgotten: undefined });
+    else await ctx.db.insert("attributeTags", { token, meaning, lastUpdated });
+    return { token };
+  },
+});
+
 export const forget = mutation({
   args: { token: v.string() },
   returns: v.object({ removed: v.boolean() }),
@@ -212,11 +278,28 @@ export const forget = mutation({
     // A token no row could hold is not looked up (and never indexed on).
     if (tagTokenProblem(args.token)) return { removed: false };
     const token = normalizeTagToken(args.token);
-    // A row per token, but delete every one a race might have left.
+    // A row per token, but handle every one a race might have left.
     const rows = await ctx.db
       .query("attributeTags")
       .withIndex("by_token", (q) => q.eq("token", token))
       .take(10);
+    if (STARTING_TAGS.includes(token)) {
+      // NEO-915: a starting tag keeps its row, hidden, so it does not come back.
+      const [row, ...extra] = rows;
+      for (const dup of extra) await ctx.db.delete(dup._id);
+      if (row?.forgotten === true) return { removed: false };
+      const lastUpdated = Date.now();
+      if (row) await ctx.db.patch(row._id, { forgotten: true, lastUpdated });
+      else {
+        await ctx.db.insert("attributeTags", {
+          token,
+          meaning: { kind: "dropped" },
+          lastUpdated,
+          forgotten: true,
+        });
+      }
+      return { removed: true };
+    }
     for (const row of rows) await ctx.db.delete(row._id);
     return { removed: rows.length > 0 };
   },
@@ -242,7 +325,9 @@ export const retitleTagPage = internalMutation({
   handler: async (ctx, args) => {
     // A newer save, or a forget, ends this chain.
     const row = await findTagRow(ctx, args.token);
-    if (!row || row.lastUpdated !== args.runId) return { retitled: 0, done: true };
+    if (!row || row.forgotten === true || row.lastUpdated !== args.runId) {
+      return { retitled: 0, done: true };
+    }
 
     const page = await ctx.db
       .query("cardChecklist")

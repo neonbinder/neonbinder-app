@@ -19,7 +19,7 @@ import {
   type PublishedChecklistParse,
   type PublishedChecklistRow,
  } from "./parse-published-checklist";
-import { parsePublishedChecklist } from "@/lib/testing/checklist-parse-starting-codes";
+import { parsePublishedChecklist } from "@/lib/testing/checklist-parse-starting-tags";
 
 function parseOf(rows: PublishedChecklistRow[], extra: Partial<PublishedChecklistParse> = {}) {
   return { rows, skipped: [], format: "csv" as const, ...extra };

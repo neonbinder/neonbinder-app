@@ -151,27 +151,28 @@ describe("commitCardChecklist: a checklist's card-type chip claims", () => {
     await settle(t);
   });
 
-  test("a claimed chip is trimmed, upper-cased and held to the card-type chips, each once", async () => {
+  test("a claimed chip is trimmed, upper-cased and held to the card-type chips and the tags a name's end can hold, each once", async () => {
     const t = convexTest(schema, modules);
     const { sportId, leafId } = await seedTree(t);
 
     await commit(t, sportId, leafId, [
-      card({ cardNumber: "1", claimedChips: [" ll ", "LL", "SSP", "RC", "nonsense"] }),
+      card({ cardNumber: "1", claimedChips: [" ll ", "LL", "SSP", "RC", "n0nsense", " hc ", "HC"] }),
     ]);
 
-    expect((await rowsByNumber(t, leafId)).get("1")!.attributes).toEqual(["LL"]);
+    // Card-type chips first, then the tags (NEO-915); a code the code table owns is not a tag.
+    expect((await rowsByNumber(t, leafId)).get("1")!.attributes).toEqual(["LL", "HC"]);
     await settle(t);
   });
 
-  test("a list longer than the card-type chips there are is refused, and nothing is written", async () => {
+  test("a list longer than the limit is refused, and nothing is written", async () => {
     const t = convexTest(schema, modules);
     const { sportId, leafId } = await seedTree(t);
 
     await expect(
       commit(t, sportId, leafId, [
-        card({ cardNumber: "1", claimedChips: Array.from({ length: 14 }, () => "LL") }),
+        card({ cardNumber: "1", claimedChips: Array.from({ length: 41 }, () => "LL") }),
       ]),
-    ).rejects.toThrow(/claims 14 card-type chips; the limit is 13/);
+    ).rejects.toThrow(/claims 41 tags; the limit is 40/);
     expect((await rowsByNumber(t, leafId)).size).toBe(0);
     await settle(t);
   });

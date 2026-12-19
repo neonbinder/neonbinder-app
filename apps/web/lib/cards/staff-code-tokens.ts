@@ -1,14 +1,16 @@
 /**
- * NEO-871 - the staff role codes a minor-league staff card prints after the
- * name ("Brett Kennedy PC", "Jacoby Dale HC / TA", "Caitlin Haworth MP / N"),
- * taken off before the name is split into people and matched.
+ * NEO-871 - the tags a minor-league staff card prints after the name ("Brett
+ * Kennedy PC", "Jacoby Dale HC / TA", "Caitlin Haworth MP / N"), taken off
+ * before the name is split into people and matched.
  *
- * Jason: "When a name ends in a run of known staff codes, take the whole run off
- * before the name is split into people and matched." A code is never tied to one
- * person and is dropped, not stored.
- *
- * The codes are an argument, never a default (NEO-915): a caller that forgot to
- * read the table would otherwise parse with a list nobody chose.
+ * NEO-871 (Jason): "When a name ends in a run of known staff codes, take the
+ * whole run off before the name is split into people and matched." NEO-915
+ * (Jason, 2026-12-19: "I'm still unclear why we don't want them to work the
+ * same?", "we should store them all"): the codes ARE tags (`attributeTags`,
+ * Admin -> Tags), and a code taken off the end of a name is stored in the card's
+ * `attributes`, as a trailing "LL" is. The tags in force are an argument, never
+ * a default: a caller that forgot to read them would otherwise parse with a list
+ * nobody chose.
  *
  * Same shape as `takeTrailingChipTokens` (`./chip-name-tokens`): capitals only,
  * whole tokens, spaces and commas tolerated, slashes between codes part of the
@@ -22,31 +24,54 @@
  */
 
 /**
- * The staff codes a fresh deployment starts with, and the codes in force while
- * the admin table (`staffCodes`, Admin -> Staff Codes) is empty. NEO-915: the
- * list is the table's; this is only where it starts (Jason, 2026-12-18: "add MGR
- * to the list"). The rule itself reads no list of its own: a caller passes the
- * codes in force.
+ * The tags a fresh deployment starts with. They are an overlay in the one
+ * reader of the table (`convex/lib/attributeTagStore.ts`), not a seed: a tag
+ * with no row reads as "left out of listings" until the admin names it or
+ * forgets it. MGR and CO are code-table chips, which the Tags page refuses, so
+ * the name reader always includes those two (`ALWAYS_NAME_TAGS`).
  */
-export const STARTING_STAFF_CODES: readonly string[] = [
-  "AT", "SCO", "HC", "PC", "BC", "CM", "GM", "ACO", "MP", "TA", "MAS", "SC", "INH", "GA", "KYU", "CO", "SAGM", "MGR",
+export const STARTING_TAGS: readonly string[] = [
+  "AT", "SCO", "HC", "PC", "BC", "CM", "GM", "ACO", "MP", "TA", "MAS", "SC", "INH", "GA", "KYU", "SAGM", "N",
 ];
 
-/** The set the rule takes: every code in force, upper case. */
-export type StaffCodeSet = ReadonlySet<string>;
+/** Code-table chips that always come off a name's end, whatever the Tags list says. */
+export const ALWAYS_NAME_TAGS: readonly string[] = ["MGR", "CO"];
 
-/** `STARTING_STAFF_CODES` as the set the rule takes. */
-export const STARTING_STAFF_CODE_SET: StaffCodeSet = new Set(STARTING_STAFF_CODES);
+/** At most this many distinct codes come off one name; a longer run is left on the name. */
+export const MAX_NAME_TAGS_PER_NAME = 24;
+
+/** The set the rule takes: every tag that may come off a name's end, upper case. */
+export type NameTagSet = ReadonlySet<string>;
+
+/** A tag the rule can read off a name's end: capitals, two or more (and "N", below). */
+const NAME_TAG_SHAPE = /^[A-Z]{2,}$/;
 
 /** "N" is a code only right after another code ("MP / N"); on its own it is never taken off. */
 const AFTER_CODE_ONLY = "N";
 
 /**
- * The longest token worth reading for a set of codes: its longest code (never
- * under "N"'s one letter). A longer token cannot be one. A pass over the set,
- * which is small (`MAX_STAFF_CODES`), once per name.
+ * The set the rule takes, from the tokens of the tags in force (the Tags list):
+ * each upper-cased, kept when it is capitals of two or more (or "N"), plus MGR
+ * and CO, which are always read.
  */
-function longestCode(codes: StaffCodeSet): number {
+export function nameTagSetOf(tokens: Iterable<string>): NameTagSet {
+  const out = new Set<string>(ALWAYS_NAME_TAGS);
+  for (const raw of tokens) {
+    const token = raw.trim().toUpperCase();
+    if (NAME_TAG_SHAPE.test(token) || token === AFTER_CODE_ONLY) out.add(token);
+  }
+  return out;
+}
+
+/** The starting tags as the set the rule takes (the tests' and the demo's list). */
+export const STARTING_NAME_TAGS: NameTagSet = nameTagSetOf(STARTING_TAGS);
+
+/**
+ * The longest token worth reading for a set of tags: its longest tag (never
+ * under "N"'s one letter). A longer token cannot be one. A pass over the set,
+ * which is small, once per name.
+ */
+function longestCode(codes: NameTagSet): number {
   let longest = AFTER_CODE_ONLY.length;
   for (const code of codes) longest = Math.max(longest, code.length);
   return longest;
@@ -58,7 +83,7 @@ function isSeparator(ch: string): boolean {
 }
 
 /**
- * The name without its trailing run of staff codes, and the codes taken (in the
+ * The name without its trailing run of tags, and the codes taken (in the
  * order printed, each once). A name with no trailing run comes back untouched
  * with no codes. A value that is only codes has no name for them to follow, so it
  * also comes back untouched. A separator left dangling at the end ("Smith /")
@@ -66,9 +91,9 @@ function isSeparator(ch: string): boolean {
  */
 export function takeTrailingStaffCodes(
   name: string,
-  staffCodes: StaffCodeSet,
+  nameTags: NameTagSet,
 ): { name: string; codes: string[] } {
-  const longest = longestCode(staffCodes);
+  const longest = longestCode(nameTags);
   // Tokens from the right, as [start, end) offsets, while each is a code or "N".
   const tokens: Array<{ start: number; end: number; text: string }> = [];
   let end = name.length;
@@ -78,7 +103,8 @@ export function takeTrailingStaffCodes(
     while (start > 0 && end - start <= longest && !isSeparator(name[start - 1])) start--;
     if (end === start || end - start > longest) break;
     const text = name.slice(start, end);
-    if (!staffCodes.has(text) && text !== AFTER_CODE_ONLY) break;
+    // "N" is read only while it is on the list, and (below) only right after a code.
+    if (!nameTags.has(text)) break;
     tokens.push({ start, end, text });
     end = start;
   }
@@ -108,5 +134,8 @@ export function takeTrailingStaffCodes(
       codes.push(code);
     }
   }
+  // A run of more than `MAX_NAME_TAGS_PER_NAME` distinct codes is not a staff
+  // run: it stays on the name, so a card can never be handed more tags than it holds.
+  if (codes.length > MAX_NAME_TAGS_PER_NAME) return { name, codes: [] };
   return { name: name.slice(0, rest), codes };
 }

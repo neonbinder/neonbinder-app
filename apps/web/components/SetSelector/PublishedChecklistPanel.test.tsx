@@ -21,7 +21,7 @@ vi.mock("../../convex/_generated/api", () => ({
       finish: "publishedChecklists.finish",
       remove: "publishedChecklists.remove",
     },
-    staffCodes: { list: "staffCodes.list" },
+    attributeTags: { list: "attributeTags.list" },
   },
 }));
 
@@ -36,8 +36,8 @@ type Stored = {
 } | null;
 
 let stored: Stored | undefined;
-// NEO-915: the staff codes in force; undefined = still loading.
-let staffCodesList: string[] | undefined = ["HC", "PC", "MGR"];
+// NEO-915: the tags on the Tags list; undefined = still loading.
+let tagList: string[] | undefined = ["HC", "PC"];
 const mockStart = vi.fn();
 const mockAddSections = vi.fn();
 const mockFinish = vi.fn();
@@ -45,7 +45,9 @@ const mockRemove = vi.fn();
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string) => {
-    if (ref === "staffCodes.list") return staffCodesList;
+    if (ref === "attributeTags.list") {
+      return tagList?.map((token) => ({ token, meaning: { kind: "dropped" }, lastUpdated: 0 }));
+    }
     return ref === "publishedChecklists.getForSet" ? stored : undefined;
   },
   useMutation: (ref: string) => {
@@ -57,7 +59,7 @@ vi.mock("convex/react", () => ({
   },
 }));
 
-import { READING_THE_CHECKLIST } from "@/src/hooks/useStaffCodes";
+import { READING_THE_CHECKLIST } from "@/src/hooks/useNameTags";
 import { HIDDEN_FILE_NAME_CHARS as HIDDEN_FILE_NAME } from "@/lib/checklists/read-checklist-file";
 import PublishedChecklistPanel, {
   NO_SECTIONS_FOUND,
@@ -121,7 +123,7 @@ const preview = () => screen.getByRole("dialog", { name: "Checklist preview" });
 
 beforeEach(() => {
   stored = null;
-  staffCodesList = ["HC", "PC", "MGR"];
+  tagList = ["HC", "PC"];
   mockStart.mockReset().mockResolvedValue({ checklistId: CHECKLIST_ID });
   let saved = 0;
   let rows = 0;
@@ -365,8 +367,8 @@ describe("PublishedChecklistPanel — the preview", () => {
     expect(mockStart).not.toHaveBeenCalled();
   });
 
-  it("takes the admin list's staff codes off the names it saves (NEO-915)", async () => {
-    staffCodesList = ["MGR", "TRAINR"];
+  it("takes the Tags list's staff codes off the names it saves, and saves them as the card's claims (NEO-915)", async () => {
+    tagList = ["TRAINR"];
     renderPanel();
     await choose(
       "Upload checklist",
@@ -377,12 +379,19 @@ describe("PublishedChecklistPanel — the preview", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: /^Save/ }));
     });
     await waitFor(() => expect(mockAddSections).toHaveBeenCalled());
-    const rows = mockAddSections.mock.calls[0][0].sections[0].rows as Array<{ players?: string[] }>;
+    const rows = mockAddSections.mock.calls[0][0].sections[0].rows as Array<{
+      players?: string[];
+      chips?: string[];
+      manager?: boolean;
+    }>;
     expect(rows.map((r) => r.players)).toEqual([["Pete Rose"], ["Pat Smith"], ["Joe Hall HC"]]);
+    // The codes taken off are stored with the row: MGR as the manager claim, the rest as chips.
+    expect(rows.map((r) => r.manager)).toEqual([true, undefined, undefined]);
+    expect(rows.map((r) => r.chips)).toEqual([undefined, ["TRAINR"], undefined]);
   });
 
-  it("reads nothing while the codes load, keeps the file, and reads it when they arrive (NEO-915)", async () => {
-    staffCodesList = undefined;
+  it("reads nothing while the tags load, keeps the file, and reads it when they arrive (NEO-915)", async () => {
+    tagList = undefined;
     const { rerender, onStatus } = renderPanel();
     await choose("Upload checklist", fileOf("topps.txt", TOPPS));
     // Nothing is parsed with a list nobody chose, and nothing is refused either.
@@ -393,7 +402,7 @@ describe("PublishedChecklistPanel — the preview", () => {
     expect(within(dialog).getAllByText(READING_THE_CHECKLIST)).toHaveLength(2);
     expect(within(dialog).queryByText("0 sections")).toBeNull();
     expect(within(dialog).queryByText("0 cards")).toBeNull();
-    staffCodesList = ["HC", "PC", "MGR"];
+    tagList = ["HC", "PC"];
     rerender(
       <PublishedChecklistPanel setId={SET_ID} setName="2026 Topps Chrome" setYear="2026" onStatus={onStatus} />,
     );
@@ -402,15 +411,15 @@ describe("PublishedChecklistPanel — the preview", () => {
     expect(mockStart).not.toHaveBeenCalled();
   });
 
-  it("a file chosen inside the preview is not said to be read until the codes are in (NEO-915)", async () => {
-    staffCodesList = undefined;
+  it("a file chosen inside the preview is not said to be read until the tags are in (NEO-915)", async () => {
+    tagList = undefined;
     const { rerender, onStatus } = renderPanel();
     await choose("Upload checklist", fileOf("first.txt", TOPPS));
     await choose("Choose another file", fileOf("second.txt", TOPPS));
     // The status line alone says it is being read: no second "Reading" line beside it.
     expect(within(preview()).queryByText("Reading second.txt…")).toBeNull();
     expect(within(preview()).queryByText(/^Read second\.txt/)).toBeNull();
-    staffCodesList = ["HC", "PC", "MGR"];
+    tagList = ["HC", "PC"];
     rerender(
       <PublishedChecklistPanel setId={SET_ID} setName="2026 Topps Chrome" setYear="2026" onStatus={onStatus} />,
     );
@@ -420,8 +429,8 @@ describe("PublishedChecklistPanel — the preview", () => {
     expect(within(preview()).queryByText("Reading second.txt…")).toBeNull();
   });
 
-  it("Save pressed while the codes load starts nothing, and saves once they arrive (NEO-915)", async () => {
-    staffCodesList = undefined;
+  it("Save pressed while the tags load starts nothing, and saves once they arrive (NEO-915)", async () => {
+    tagList = undefined;
     const { rerender, onStatus } = renderPanel();
     await choose("Upload checklist", fileOf("topps.txt", TOPPS));
     await act(async () => {
@@ -432,7 +441,7 @@ describe("PublishedChecklistPanel — the preview", () => {
     // The press was early, not refused: no "nothing to save" and no alert.
     expect(within(preview()).queryByText(NOTHING_TO_SAVE)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    staffCodesList = ["HC", "PC", "MGR"];
+    tagList = ["HC", "PC"];
     rerender(
       <PublishedChecklistPanel setId={SET_ID} setName="2026 Topps Chrome" setYear="2026" onStatus={onStatus} />,
     );
@@ -443,8 +452,8 @@ describe("PublishedChecklistPanel — the preview", () => {
     await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
   });
 
-  it("says nothing about reading while the codes load and nothing is pasted or picked (NEO-915)", () => {
-    staffCodesList = undefined;
+  it("says nothing about reading while the tags load and nothing is pasted or picked (NEO-915)", () => {
+    tagList = undefined;
     renderPanel();
     fireEvent.click(screen.getByRole("button", { name: "Paste one instead" }));
     const dialog = preview();
@@ -456,7 +465,7 @@ describe("PublishedChecklistPanel — the preview", () => {
   });
 
   it("keeps the first list that loaded, so Try again parses the file the way the first save did (NEO-915)", async () => {
-    staffCodesList = ["MGR", "TRAINR"];
+    tagList = ["TRAINR"];
     mockAddSections.mockReset().mockRejectedValueOnce(new Error("network down"));
     const { rerender, onStatus } = renderPanel();
     await choose(
@@ -468,8 +477,8 @@ describe("PublishedChecklistPanel — the preview", () => {
     });
     const retry = await waitFor(() => within(preview()).getByRole("button", { name: "Try again" }));
     expect(mockAddSections).toHaveBeenCalledTimes(1);
-    // An admin changes the codes between the failed save and Try again.
-    staffCodesList = ["HC"];
+    // An admin changes the tags between the failed save and Try again.
+    tagList = ["HC"];
     rerender(
       <PublishedChecklistPanel setId={SET_ID} setName="2026 Topps Chrome" setYear="2026" onStatus={onStatus} />,
     );

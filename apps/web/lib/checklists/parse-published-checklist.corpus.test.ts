@@ -30,7 +30,7 @@ import { describe, expect, it, vi } from "vitest";
 import { checklistSections } from "./checklist-sections";
 import { readChecklistFile } from "./read-checklist-file";
 import { readPdfLines } from "./read-pdf-lines";
-import { parseChecklistInput } from "@/lib/testing/checklist-parse-starting-codes";
+import { parseChecklistInput } from "@/lib/testing/checklist-parse-starting-tags";
 
 // ── Recording the existing tests' inputs ───────────────────────────────────
 
@@ -39,15 +39,15 @@ type Recorded = { test: string; fn: string; args: unknown[]; result: unknown };
 const recorded = vi.hoisted(() => ({ calls: [] as Recorded[] }));
 
 /**
- * NEO-915: the options carry the staff codes in force (a Set, which a snapshot
- * would print as `{}`); the snapshot pins what was parsed, so it leaves them out
- * (and an options object that held only them).
+ * NEO-915: the options carry the tags a name's end may hold (a Set, which a
+ * snapshot would print as `{}`); the snapshot pins what was parsed, so it leaves
+ * them out (and an options object that held only them).
  */
-function withoutStaffCodes(args: unknown[]): unknown[] {
+function withoutNameTags(args: unknown[]): unknown[] {
   return args.flatMap((arg) => {
-    if (arg === null || typeof arg !== "object" || Array.isArray(arg) || !("staffCodes" in arg)) return [arg];
-    const { staffCodes: _staffCodes, ...rest } = arg as Record<string, unknown>;
-    // An options object that held nothing else was not passed before the codes were required.
+    if (arg === null || typeof arg !== "object" || Array.isArray(arg) || !("nameTags" in arg)) return [arg];
+    const { nameTags: _nameTags, ...rest } = arg as Record<string, unknown>;
+    // An options object that held nothing else was not passed before the tags were required.
     return Object.keys(rest).length === 0 ? [] : [rest];
   });
 }
@@ -56,7 +56,7 @@ function record(fn: string, args: unknown[], result: unknown): void {
   recorded.calls.push({
     test: expect.getState().currentTestName ?? "(outside a test)",
     fn,
-    args: withoutStaffCodes(args),
+    args: withoutNameTags(args),
     result,
   });
 }

@@ -2260,7 +2260,7 @@ describe("NEO-726 — a refused player-merge call persists nothing; the preview 
   });
 });
 
-// NEO-743 — the card-tag vocabulary's four writers are admin-only. A refused
+// NEO-743 — the card-tag vocabulary's five writers are admin-only. A refused
 // call leaves the vocabulary row, the open card's title and description and
 // the scheduler exactly as they were.
 describe("NEO-743 — a refused attributeTags write persists and schedules nothing", () => {
@@ -2303,6 +2303,8 @@ describe("NEO-743 — a refused attributeTags write persists and schedules nothi
       (w, t) => t.mutation(api.attributeTags.mapToChip, { token: "XYZ", chip: "CO", cardId: w.cardId }),
     ],
     ["attributeTags.forget", (w, t) => t.mutation(api.attributeTags.forget, { token: "XYZ" })],
+    // NEO-915 — staff codes are tags.
+    ["attributeTags.add", (w, t) => t.mutation(api.attributeTags.add, { token: "NEWTAG" })],
   ];
 
   test("the fixture is not vacuous: an admin's define moves the row and the card's text", async () => {
@@ -2405,37 +2407,6 @@ describe("NEO-856 — a refused captionWords write persists and schedules nothin
       await expect(call(w, caller)).rejects.toThrow(identity ? /admin access required/i : /not authenticated/i);
       expect(await snapshot(w)).toEqual(before);
       expect(await scheduledCount(w.t)).toBe(0);
-    });
-  }
-});
-
-// NEO-915 — the staff-code table's two writers are admin-only. A refused call
-// leaves the table exactly as it was (an empty table stays empty, so it is not
-// seeded by a refused edit) and schedules nothing.
-describe("NEO-915 — a refused staffCodes write persists and schedules nothing", () => {
-  const calls: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
-    ["staffCodes.add", (t) => t.mutation(api.staffCodes.add, { code: "ZZZ" })],
-    ["staffCodes.remove", (t) => t.mutation(api.staffCodes.remove, { code: "HC" })],
-  ];
-
-  test("the fixture is not vacuous: an admin's writes move the table", async () => {
-    for (const [, call] of calls) {
-      const t = convexTest(schema, modules);
-      await call(t.withIdentity(ADMIN));
-      expect(await t.run((ctx) => ctx.db.query("staffCodes").collect())).not.toEqual([]);
-    }
-  });
-
-  for (const [who, identity] of [
-    ["a signed-out caller", undefined],
-    ["a signed-in non-admin", MEMBER],
-  ] as const) {
-    test.each(calls)(`%s refuses ${who} and changes nothing`, async (_name, call) => {
-      const t = convexTest(schema, modules);
-      const caller = identity ? t.withIdentity(identity) : t;
-      await expect(call(caller as typeof t)).rejects.toThrow(identity ? /admin access required/i : /not authenticated/i);
-      expect(await t.run((ctx) => ctx.db.query("staffCodes").collect())).toEqual([]);
-      expect(await scheduledCount(t)).toBe(0);
     });
   }
 });

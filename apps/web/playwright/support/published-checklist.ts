@@ -23,7 +23,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { parsePublishedChecklist, type PublishedChecklistRow } from "../../lib/checklists/parse-published-checklist";
 import { matchPublishedChecklist, type ChecklistMatchResult } from "../../lib/checklists/match-published-checklist";
 import { pairNamesFirst } from "../../lib/cards/pair-names-first";
-import { STARTING_STAFF_CODE_SET } from "../../lib/cards/staff-code-tokens";
+import { STARTING_NAME_TAGS } from "../../lib/cards/staff-code-tokens";
 import { expectAccessible } from "./fixtures";
 import { expectAfterMarketplace } from "./marketplace-wait";
 import type { FlowEnv } from "./env";
@@ -382,7 +382,7 @@ function changedCsv(name: ChecklistName, edits: ChecklistEdits): string {
  * its own six letters, which end no name in a capture (`support/staff-codes.ts`).
  */
 function parsedRows(text: string): PublishedChecklistRow[] {
-  return parsePublishedChecklist(text, { staffCodes: STARTING_STAFF_CODE_SET }).rows;
+  return parsePublishedChecklist(text, { nameTags: STARTING_NAME_TAGS }).rows;
 }
 
 /** Does this row answer its card's team: a named team (a `Prospect (X)` cell's X is one) or "No Team" (`applyChecklistRow`'s `answered`). */

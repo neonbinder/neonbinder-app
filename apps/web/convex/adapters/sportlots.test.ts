@@ -10,11 +10,11 @@ import {
 } from "./sportlots";
 import { MAX_PLAYER_NAME_LENGTH } from "../../lib/players/name-limits";
 import { MAX_CARD_PLAYERS } from "../features/cardAttention";
-import { STARTING_STAFF_CODE_SET, type StaffCodeSet } from "../../lib/cards/staff-code-tokens";
+import { STARTING_NAME_TAGS, type NameTagSet } from "../../lib/cards/staff-code-tokens";
 
-/** NEO-915: the codes in force are a required argument; these tests read with the starting codes unless one says so. */
-const parseSlSubjects = (residual: string, staffCodes: StaffCodeSet = STARTING_STAFF_CODE_SET) =>
-  parseSlSubjectsWith(residual, staffCodes);
+/** NEO-915: the tags a name's end may hold are a required argument; these tests read with the starting tags unless one says so. */
+const parseSlSubjects = (residual: string, nameTags: NameTagSet = STARTING_NAME_TAGS) =>
+  parseSlSubjectsWith(residual, nameTags);
 
 /**
  * NEO-189 — SportLots variation markers.
@@ -733,19 +733,19 @@ describe("parseSlSubjects takes a trailing staff-code run off first (NEO-871)", 
   });
 
   test("the codes in force are the ones passed in (NEO-915)", () => {
-    const added = new Set([...STARTING_STAFF_CODE_SET, "TRAINR"]);
+    const added = new Set([...STARTING_NAME_TAGS, "TRAINR"]);
     expect(parseSlSubjects("Pat Smith TRAINR", added)).toEqual({ players: ["Pat Smith"] });
     expect(parseSlSubjects("Jose Caceres / Pat Smith HC / TRAINR", added)).toEqual({
       players: ["Jose Caceres", "Pat Smith"],
     });
     // Not on the list: the token stays on the name, as before.
     expect(parseSlSubjects("Pat Smith TRAINR")).toEqual({ players: ["Pat Smith TRAINR"] });
-    const withoutHc = new Set([...STARTING_STAFF_CODE_SET].filter((c) => c !== "HC"));
+    const withoutHc = new Set([...STARTING_NAME_TAGS].filter((c) => c !== "HC"));
     // Still "Pat Smith" with HC off the list: not the table, but parseSlSubjects' rule 7
     // (a trailing 2-3 capital letters is SportLots' team abbreviation, dropped when two
     // name tokens stand in front of it). origin/main does the same to any such token.
     expect(parseSlSubjects("Pat Smith HC", withoutHc)).toEqual({ players: ["Pat Smith"] });
-    // MGR is on the starting list: "HC / MGR" comes off whole.
+    // MGR always comes off: "HC / MGR" comes off whole.
     expect(parseSlSubjects("Pat Smith HC / MGR")).toEqual({ players: ["Pat Smith"] });
     expect(parseSlSubjects("Pete Rose MGR")).toEqual({ players: ["Pete Rose"] });
   });

@@ -18,7 +18,7 @@ import {
   type ChecklistCellRecord,
   type PublishedChecklistParse,
  } from "./parse-published-checklist";
-import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-codes";
+import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-tags";
 
 const HEADER = ["Set", "Subset", "Name", "Checklist", "Foil", "RWB", "Silver", "Gold", "MEM", "BASE", "City Designation"];
 

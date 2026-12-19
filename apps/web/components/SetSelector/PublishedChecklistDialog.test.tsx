@@ -8,18 +8,21 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { STARTING_STAFF_CODES } from "../../lib/cards/staff-code-tokens";
+import { STARTING_TAGS } from "../../lib/cards/staff-code-tokens";
 import { NO_TEAM_AND_A_TEAM } from "../../lib/checklists/no-team";
-import { READING_THE_CHECKLIST } from "@/src/hooks/useStaffCodes";
+import { READING_THE_CHECKLIST } from "@/src/hooks/useNameTags";
 
-// NEO-915: the staff codes come from the admin list. A test sets `staffCodesList`
+// NEO-915: the tags a name's end may hold come from the Tags list. A test sets `tagList`
 // (undefined = still loading).
 vi.mock("../../convex/_generated/api", () => ({
-  api: { staffCodes: { list: "staffCodes.list" } },
+  api: { attributeTags: { list: "attributeTags.list" } },
 }));
-let staffCodesList: string[] | undefined = [...STARTING_STAFF_CODES];
+let tagList: string[] | undefined = [...STARTING_TAGS];
 vi.mock("convex/react", () => ({
-  useQuery: (ref: string) => (ref === "staffCodes.list" ? staffCodesList : undefined),
+  useQuery: (ref: string) =>
+    ref === "attributeTags.list"
+      ? tagList?.map((token) => ({ token, meaning: { kind: "dropped" }, lastUpdated: 0 }))
+      : undefined,
 }));
 import PublishedChecklistDialog, {
   COUNT_ANNOUNCE_DEBOUNCE_MS,
@@ -59,7 +62,7 @@ const paste = async (text: string) => {
 };
 
 beforeEach(() => {
-  staffCodesList = [...STARTING_STAFF_CODES];
+  tagList = [...STARTING_TAGS];
 });
 
 describe("PublishedChecklistDialog", () => {
@@ -73,8 +76,8 @@ describe("PublishedChecklistDialog", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   });
 
-  it("takes the staff codes off a pasted name from the admin list, an added one included (NEO-915)", async () => {
-    staffCodesList = [...STARTING_STAFF_CODES, "TRAINR"];
+  it("takes the staff codes off a pasted name from the Tags list, an added one included (NEO-915)", async () => {
+    tagList = [...STARTING_TAGS, "TRAINR"];
     open();
     await paste(["12 Pete Rose MGR - Cincinnati Reds", "13 Pat Smith TRAINR - Boston Red Sox"].join("\n"));
     await waitFor(() => expect(screen.getByText("2 rows")).toBeTruthy());
@@ -83,16 +86,18 @@ describe("PublishedChecklistDialog", () => {
     expect(within(table).getByText("Pat Smith")).toBeTruthy();
   });
 
-  it("leaves a code that is off the admin list on the name (NEO-915)", async () => {
-    staffCodesList = STARTING_STAFF_CODES.filter((c) => c !== "MGR");
+  it("leaves a tag that is off the Tags list on the name, and MGR comes off whatever the list holds (NEO-915)", async () => {
+    tagList = STARTING_TAGS.filter((c) => c !== "HC");
     open();
-    await paste("12 Pete Rose MGR - Cincinnati Reds");
-    await waitFor(() => expect(screen.getByText("1 row")).toBeTruthy());
-    expect(within(screen.getByRole("table")).getByText("Pete Rose MGR")).toBeTruthy();
+    await paste(["12 Pete Rose HC - Cincinnati Reds", "13 Pat Smith MGR - Boston Red Sox"].join("\n"));
+    await waitFor(() => expect(screen.getByText("2 rows")).toBeTruthy());
+    const table = screen.getByRole("table");
+    expect(within(table).getByText("Pete Rose HC")).toBeTruthy();
+    expect(within(table).getByText("Pat Smith")).toBeTruthy();
   });
 
-  it("reads nothing while the codes load, keeps the paste, and holds Use; then reads it (NEO-915)", async () => {
-    staffCodesList = undefined;
+  it("reads nothing while the tags load, keeps the paste, and holds Use; then reads it (NEO-915)", async () => {
+    tagList = undefined;
     const { onUse, rerender, onCancel } = open();
     await paste(PASTE);
     expect(box().value).toBe(PASTE);
@@ -108,15 +113,15 @@ describe("PublishedChecklistDialog", () => {
     // Nothing has been read yet, so nothing says every line made it or what a good line looks like.
     expect(screen.queryByText(/every line made it/)).toBeNull();
     expect(screen.queryByText(/^Try a line like/)).toBeNull();
-    staffCodesList = [...STARTING_STAFF_CODES];
+    tagList = [...STARTING_TAGS];
     rerender(<PublishedChecklistDialog onUse={onUse} onCancel={onCancel} />);
     await waitFor(() => expect(screen.getByText("2 rows")).toBeTruthy());
     expect(screen.queryByText(READING_THE_CHECKLIST)).toBeNull();
     expect(box().value).toBe(PASTE);
   });
 
-  it("says nothing about reading while the codes load and nothing is pasted (NEO-915)", () => {
-    staffCodesList = undefined;
+  it("says nothing about reading while the tags load and nothing is pasted (NEO-915)", () => {
+    tagList = undefined;
     const { onUse } = open();
     expect(screen.queryByText(READING_THE_CHECKLIST)).toBeNull();
     expect(screen.getByText("0 rows")).toBeTruthy();
@@ -127,13 +132,13 @@ describe("PublishedChecklistDialog", () => {
   });
 
   it("keeps the first list that loaded for as long as it is open (NEO-915)", async () => {
-    staffCodesList = [...STARTING_STAFF_CODES, "TRAINR"];
+    tagList = [...STARTING_TAGS, "TRAINR"];
     const { rerender, onUse, onCancel } = open();
     await paste("13 Pat Smith TRAINR - Boston Red Sox");
     await waitFor(() => expect(screen.getByText("1 row")).toBeTruthy());
     expect(within(screen.getByRole("table")).getByText("Pat Smith")).toBeTruthy();
-    // An admin removes the code in another tab: this dialog's parse does not change under it.
-    staffCodesList = [...STARTING_STAFF_CODES];
+    // An admin forgets the tag in another tab: this dialog's parse does not change under it.
+    tagList = [...STARTING_TAGS];
     rerender(<PublishedChecklistDialog onUse={onUse} onCancel={onCancel} />);
     await paste("14 Pat Jones TRAINR - Boston Red Sox");
     await waitFor(() => expect(within(screen.getByRole("table")).getByText("Pat Jones")).toBeTruthy());

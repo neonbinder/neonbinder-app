@@ -22,7 +22,7 @@ import {
   pastLimit,
   type ChecklistCellRecord,
  } from "./parse-published-checklist";
-import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-codes";
+import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-tags";
 
 describe("parsePublishedChecklist — the published line format", () => {
   it("reads number, player and team, dropping the bracketed note", () => {

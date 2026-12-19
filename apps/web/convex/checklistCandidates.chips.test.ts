@@ -110,13 +110,19 @@ describe("checklistCandidates: card-type chip claims", () => {
       });
     };
 
-    test("a chip NeonBinder does not have is refused", async () => {
-      await expect(start(["TC", "NOPE"])).rejects.toThrow(/card-type chip NeonBinder does not have/);
+    test("a token that is not a tag NeonBinder can read is refused", async () => {
+      await expect(start(["TC", "N0PE"])).rejects.toThrow(/claims a tag NeonBinder cannot read/);
+      // A code the code table owns has its own door, so it is no tag claim.
+      await expect(start(["SSP"])).rejects.toThrow(/claims a tag NeonBinder cannot read/);
     });
 
-    test("more chips than there are is refused, even if each is real", async () => {
-      await expect(start(Array.from({ length: 14 }, () => "TC"))).rejects.toThrow(
-        /claims 14 card-type chips; the limit is 13/,
+    test("a tag a name's end can hold is accepted beside the card-type chips (NEO-915)", async () => {
+      await expect(start(["TC", "HC", "TRAINR"])).resolves.toBeDefined();
+    });
+
+    test("more tags than the limit is refused, even if each is real", async () => {
+      await expect(start(Array.from({ length: 41 }, () => "TC"))).rejects.toThrow(
+        /claims 41 tags; the limit is 40/,
       );
     });
 

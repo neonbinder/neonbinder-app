@@ -266,9 +266,9 @@ describe("listingTitleContext internals", () => {
       sportId,
       needsTags: true,
     });
-    expect(withTags.attributeTags).toEqual([
-      { token: "XYZ", meaning: { kind: "named", name: "Cross Zone" } },
-    ]);
+    // NEO-915: the starting tags are in force beside the stored row.
+    expect(withTags.attributeTags).toContainEqual({ token: "XYZ", meaning: { kind: "named", name: "Cross Zone" } });
+    expect(withTags.attributeTags).toContainEqual({ token: "HC", meaning: { kind: "dropped" } });
   });
 
   test("buildTitleContext asks for the vocabulary only when a card carries a chip the code does not know (NEO-743 P7)", async () => {

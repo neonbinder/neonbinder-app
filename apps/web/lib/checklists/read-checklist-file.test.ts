@@ -10,7 +10,7 @@ import {
   sniffChecklistFile,
   type ChecklistFile,
  } from "./read-checklist-file";
-import { parseChecklistInput, readChecklistSections } from "@/lib/testing/checklist-parse-starting-codes";
+import { parseChecklistInput, readChecklistSections } from "@/lib/testing/checklist-parse-starting-tags";
 
 const FIXTURES = join(__dirname, "../../playwright/fixtures/checklists");
 

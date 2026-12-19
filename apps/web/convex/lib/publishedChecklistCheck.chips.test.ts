@@ -1,12 +1,12 @@
 /**
- * NEO-743 - `checkPublishedChecklist` keeps a row's claimed card-type chips
- * (`chips`) only from the card-type vocabulary, in catalogue order, each once,
- * and refuses the whole upload for an unknown token or a list longer than the
- * vocabulary, naming the row.
+ * NEO-743 - `checkPublishedChecklist` keeps a row's claimed chips (`chips`):
+ * the card-type vocabulary in catalogue order, then (NEO-915) the tags a name's
+ * end can hold, each once; it refuses the whole upload for a token that is
+ * neither or a list longer than the limit, naming the row.
  */
 import { ConvexError } from "convex/values";
 import { describe, expect, test } from "vitest";
-import { CARD_TYPE_CHIP_TOKENS, claimedChipTokens } from "./cardAttributes";
+import { CARD_TYPE_CHIP_TOKENS, MAX_CLAIMED_CHIPS, claimedChipTokens } from "./cardAttributes";
 import { checkPublishedChecklist } from "./publishedChecklistCheck";
 
 const withChips = (chips: string[]) => ({
@@ -34,26 +34,39 @@ describe("checkPublishedChecklist - chips (NEO-743)", () => {
     expect("chips" in checkPublishedChecklist(withChips([]))!.rows[0]).toBe(false);
   });
 
-  test.each([["SSP"], ["RC"], ["nonsense"], [""], ["LL", "MGR"]])("refuses %j and names the row", (...chips) => {
+  test("keeps a tag a name's end can hold after the card-type chips (NEO-915)", () => {
+    expect(checkPublishedChecklist(withChips(["trainr", "LL", "HC", "TRAINR"]))!.rows[0].chips).toEqual([
+      "LL",
+      "TRAINR",
+      "HC",
+    ]);
+  });
+
+  test.each([["SSP"], ["RC"], ["n0nsense"], [""], ["LL", "MGR"]])("refuses %j and names the row", (...chips) => {
     const call = () =>
       checkPublishedChecklist({
         rows: [{ number: "9", players: ["A Guy"], teams: [] }, ...withChips(chips).rows],
       });
     expect(call).toThrow(ConvexError);
-    expect(call).toThrow(/Row 2 .*card-type chip NeonBinder does not have/);
+    expect(call).toThrow(/Row 2 .*claims a tag NeonBinder cannot read/);
   });
 
-  test("refuses a list longer than the vocabulary, even of known chips", () => {
-    const tooMany = Array.from({ length: CARD_TYPE_CHIP_TOKENS.length + 1 }, () => "LL");
+  test("refuses a list longer than the limit, even of known chips", () => {
+    const tooMany = Array.from({ length: MAX_CLAIMED_CHIPS + 1 }, () => "LL");
     expect(() => checkPublishedChecklist(withChips(tooMany))).toThrow(
-      new RegExp(`Row 1 .*claims ${tooMany.length} card-type chips; the limit is ${CARD_TYPE_CHIP_TOKENS.length}`),
+      new RegExp(`Row 1 .*claims ${tooMany.length} tags; the limit is ${MAX_CLAIMED_CHIPS}`),
     );
   });
 });
 
 describe("claimedChipTokens (NEO-743)", () => {
-  test("drops what is not a card-type chip and counts it", () => {
+  test("drops what is neither a card-type chip nor a tag a name's end can hold, and counts it", () => {
     expect(claimedChipTokens(["ll", "SSP", "TC", "x"])).toEqual({ tokens: ["TC", "LL"], unknown: 2 });
+    // NEO-915: the card-type chips first in catalogue order, the tags after, in the order met.
+    expect(claimedChipTokens(["hc", "ll", "TA", "N", "MGR", "ta"])).toEqual({
+      tokens: ["LL", "HC", "TA", "N"],
+      unknown: 1,
+    });
     expect(claimedChipTokens(undefined)).toEqual({ tokens: [], unknown: 0 });
   });
 });

@@ -25,7 +25,7 @@ import {
 } from "./pdf-column-groups";
 import { groupPageItems } from "./read-pdf-lines";
 import type { PdfTextRun } from "./pdf-text-runs";
-import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-codes";
+import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-tags";
 
 const run = (text: string, x: number, font?: string, size = 10): PdfTextRun => ({
   text,

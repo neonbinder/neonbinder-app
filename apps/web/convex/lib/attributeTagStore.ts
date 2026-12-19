@@ -7,6 +7,10 @@
  * a second reading of the vocabulary and is how the title, the description
  * and eBay would come to disagree.
  *
+ * NEO-915: the STARTING tags are an overlay applied here, once (`tagsInForce`):
+ * a starting tag with no row reads as `dropped`, a stored row always wins, and
+ * a forgotten starting tag's row is hidden. Every reader below sees it.
+ *
  * A leaf module on purpose (types and the pure lib only): the stored-card
  * reader that calls it sits in an import chain with `players.ts` and
  * `selectorOptions.ts`, and a static path back into either closes a cycle.
@@ -16,30 +20,56 @@ import type { Doc } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { cardTraits, isCodeAttributeToken } from "./cardAttributes";
 import {
-  MAX_ATTRIBUTE_TAGS,
+  ATTRIBUTE_TAG_RANGE,
   normalizeTagToken,
   tagMapFromRows,
+  tagsInForce,
   type AttributeTagMap,
+  type TagInForce,
 } from "./attributeTags";
+import { nameTagSetOf, type NameTagSet } from "../../lib/cards/staff-code-tokens";
 
 /** All a reader needs: the database's `query`. */
 export type TagReadCtx = { db: Pick<QueryCtx["db"], "query"> };
 
-/** The whole vocabulary's rows, in token order, bounded by `MAX_ATTRIBUTE_TAGS`. */
-export async function loadTagRows(ctx: TagReadCtx): Promise<Array<Doc<"attributeTags">>> {
+/**
+ * The table's rows as stored, in token order, bounded: every tag in force plus
+ * the hidden rows of forgotten starting tags (NEO-915). Only the overlay and
+ * the writers read these; a reader of the vocabulary wants `loadTagRows`.
+ */
+export async function loadStoredTagRows(ctx: TagReadCtx): Promise<Array<Doc<"attributeTags">>> {
   return await ctx.db
     .query("attributeTags")
     .withIndex("by_token")
-    .take(MAX_ATTRIBUTE_TAGS);
+    .take(ATTRIBUTE_TAG_RANGE);
 }
 
-/** The vocabulary as the listing code reads it (`tagMapFromRows` over the range). */
+/**
+ * The tags in force, in token order: the live rows plus `dropped` for each
+ * starting tag with no row (`tagsInForce`, NEO-915). Every reader of the
+ * vocabulary sees this one reading.
+ */
+export async function loadTagRows(ctx: TagReadCtx): Promise<TagInForce[]> {
+  return tagsInForce(await loadStoredTagRows(ctx));
+}
+
+/** The vocabulary as the listing code reads it (`tagMapFromRows` over the tags in force). */
 export async function loadTagMap(ctx: TagReadCtx): Promise<AttributeTagMap> {
   return tagMapFromRows(await loadTagRows(ctx));
 }
 
 /**
- * The row for a token, or null. `.first()` and never `.unique()`: a duplicate
+ * NEO-915 — the tags a name's end may hold (`nameTagSetOf`: every tag in force
+ * of the right shape, plus MGR and CO). One read: a mutation calls this, an
+ * action asks `internal.attributeTags.nameTagTokens` once instead.
+ */
+export async function loadNameTags(ctx: TagReadCtx): Promise<NameTagSet> {
+  return nameTagSetOf((await loadTagRows(ctx)).map((row) => row.token));
+}
+
+/**
+ * The STORED row for a token, or null (a forgotten starting tag's row is
+ * returned: the writers need it). `.first()` and never `.unique()`: a duplicate
  * (which the one writer cannot make) must never brick a page.
  */
 export async function findTagRow(

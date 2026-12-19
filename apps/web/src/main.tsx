@@ -105,7 +105,6 @@ const AdminTeams = lazy(() => import("@/app/admin/teams/page"));
 const AdminLeagues = lazy(() => import("@/app/admin/leagues/page"));
 const AdminTags = lazy(() => import("@/app/admin/tags/page"));
 const AdminCaptionWords = lazy(() => import("@/app/admin/caption-words/page"));
-const AdminStaffCodes = lazy(() => import("@/app/admin/staff-codes/page"));
 const AdminFranchises = lazy(() => import("@/app/admin/franchises/page"));
 const AdminCardRequests = lazy(() => import("@/app/admin/card-requests/page"));
 const AdminSyncStatus = lazy(() => import("@/app/admin/sync-status/page"));
@@ -397,8 +396,6 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
                   <Route path="tags" element={<Deferred><AdminTags /></Deferred>} />
                   {/* NEO-856 — the words sticker captions are shortened with. */}
                   <Route path="caption-words" element={<Deferred><AdminCaptionWords /></Deferred>} />
-                  {/* NEO-915 — the staff codes a name's trailing run may hold. */}
-                  <Route path="staff-codes" element={<Deferred><AdminStaffCodes /></Deferred>} />
                   {/* NEO-254 — franchises. Teams are one row per historical
                       name; this is where an operator says which of those rows
                       are one continuous club. */}

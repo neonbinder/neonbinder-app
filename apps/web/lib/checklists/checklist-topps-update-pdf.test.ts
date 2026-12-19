@@ -24,7 +24,7 @@ import {
   type ChecklistFile,
  } from "./read-checklist-file";
 import { readPdfLines } from "./read-pdf-lines";
-import { readChecklistSections } from "@/lib/testing/checklist-parse-starting-codes";
+import { readChecklistSections } from "@/lib/testing/checklist-parse-starting-tags";
 
 const NAME = "2026-topps-update-series-baseball.pdf";
 

@@ -43,6 +43,7 @@ const SOTO = "Juan Soto";
 const KIM = "Hye-Seong Kim";
 
 const card = (t: T, id: Id<"cardChecklist">) => t.run((ctx) => ctx.db.get(id));
+const admin = (t: T) => t.withIdentity(ADMIN);
 const edit = (t: T, cardId: Id<"cardChecklist">, text: string, skip?: string[]) =>
   t.withIdentity(ADMIN).mutation(api.tidyEditNames.editCardNames, {
     cardId,
@@ -135,42 +136,112 @@ describe("editCardNames", () => {
     expect((await card(t, id))!.cardName).toBe(cardNameBefore);
   });
 
-  test("a trailing run of staff codes comes off before the text is split (NEO-871)", async () => {
+  test("a trailing run of staff codes comes off before the text is split, and is stored in the card's attributes (NEO-871, NEO-915)", async () => {
     const t = newT();
-    const id = await t.run(async (ctx) => {
-      const w = await seedTidyWorld(ctx);
-      return printCard(ctx, w, { number: "6" });
-    });
-    const cases: Array<[string, string[]]> = [
-      ["Brett Kennedy PC", ["Brett Kennedy"]],
-      ["Jacoby Dale HC / TA", ["Jacoby Dale"]],
-      ["Caitlin Haworth MP / N", ["Caitlin Haworth"]],
-      ["Brian Pozos CO", ["Brian Pozos"]],
-      ["Mar-Kun / Rine-Chan / Zu-Chan MAS", ["Mar-Kun", "Rine-Chan", "Zu-Chan"]],
-      ["Jose Caceres / Brett Kennedy PC", ["Jose Caceres", "Brett Kennedy"]],
-      // NEO-915: MGR is on the starting list.
-      ["Lena Valenzuela MGR / SAGM", ["Lena Valenzuela"]],
-      ["Pete Rose MGR", ["Pete Rose"]],
+    const cases: Array<[string, string[], string[]]> = [
+      ["Brett Kennedy PC", ["Brett Kennedy"], ["PC"]],
+      ["Jacoby Dale HC / TA", ["Jacoby Dale"], ["HC", "TA"]],
+      ["Caitlin Haworth MP / N", ["Caitlin Haworth"], ["MP", "N"]],
+      ["Brian Pozos CO", ["Brian Pozos"], ["CO"]],
+      ["Mar-Kun / Rine-Chan / Zu-Chan MAS", ["Mar-Kun", "Rine-Chan", "Zu-Chan"], ["MAS"]],
+      ["Jose Caceres / Brett Kennedy PC", ["Jose Caceres", "Brett Kennedy"], ["PC"]],
+      ["Lena Valenzuela MGR / SAGM", ["Lena Valenzuela"], ["MGR", "SAGM"]],
+      ["Pete Rose MGR", ["Pete Rose"], ["MGR"]],
     ];
-    for (const [text, names] of cases) {
+    for (const [text, names, stored] of cases) {
+      // A fresh card per case: the codes are unioned into what the card already has.
+      const id = await t.run(async (ctx) => {
+        const w = await seedTidyWorld(ctx);
+        return printCard(ctx, w, { number: "6" });
+      });
       const out = await edit(t, id, text);
       expect(out.names, text).toEqual(names);
-      expect((await card(t, id))!.pendingPlayerNames, text).toEqual(names);
+      const c = (await card(t, id))!;
+      expect(c.pendingPlayerNames, text).toEqual(names);
+      expect(c.attributes, text).toEqual(stored);
     }
   });
 
-  test("the codes read are the table's: an added code comes off and a removed one stays (NEO-915)", async () => {
+  test("the codes are added to what the card already carries, none removed, and a typed LL stays in the name (NEO-915)", async () => {
+    const t = newT();
+    const id = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      return printCard(ctx, w, { number: "9", extra: { attributes: ["RC", "HC"] } });
+    });
+    const out = await edit(t, id, "Pat Smith LL HC / PC");
+    // LL is a card-type chip, not a name tag: it stays where it was typed.
+    expect(out.names).toEqual(["Pat Smith LL"]);
+    expect((await card(t, id))!.attributes).toEqual(["RC", "HC", "PC"]);
+    // Taking the same codes again adds nothing.
+    await edit(t, id, "Pat Smith HC / PC");
+    expect((await card(t, id))!.attributes).toEqual(["RC", "HC", "PC"]);
+  });
+
+  test("a code is stored once, whatever its case on the card (NEO-915)", async () => {
+    const t = newT();
+    const id = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      return printCard(ctx, w, { number: "9", extra: { attributes: ["hc"] } });
+    });
+    await edit(t, id, "Pat Smith HC");
+    expect((await card(t, id))!.attributes).toEqual(["hc"]);
+  });
+
+  test("no code taken leaves the card's attributes as they were (NEO-915)", async () => {
+    const t = newT();
+    const id = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      return printCard(ctx, w, { number: "9", extra: { attributes: ["RC"] } });
+    });
+    await edit(t, id, "Pat Smith");
+    expect((await card(t, id))!.attributes).toEqual(["RC"]);
+    const bare = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      return printCard(ctx, w, { number: "9" });
+    });
+    await edit(t, bare, "Pat Smith");
+    expect((await card(t, bare))!.attributes).toBeUndefined();
+  });
+
+  test("the title is rebuilt once, from the card with its codes already stored (NEO-915)", async () => {
+    const t = newT();
+    const id = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      return printCard(ctx, w, { number: "9" });
+    });
+    await admin(t).mutation(api.attributeTags.define, { token: "PC", name: "Pitching Coach" });
+    await edit(t, id, "Pat Smith PC");
+    const c = (await card(t, id))!;
+    expect(c.attributes).toEqual(["PC"]);
+    // A named tag is part of what a title says; a title that was written before the
+    // code was stored would not know it. The stored description names the tag.
+    expect(c.listingDescription ?? "").toContain("Pitching Coach");
+  });
+
+  test("MGR raises the manager career question for the card (NEO-915)", async () => {
+    const t = newT();
+    const id = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      return printCard(ctx, w, { number: "9" });
+    });
+    await edit(t, id, "Pete Rose MGR");
+    expect((await card(t, id))!.attributes).toEqual(["MGR"]);
+  });
+
+  test("the tags read are the Tags list's: an added tag comes off and a forgotten one stays (NEO-915)", async () => {
     const t = newT();
     const id = await t.run(async (ctx) => {
       const w = await seedTidyWorld(ctx);
       return printCard(ctx, w, { number: "8" });
     });
-    // An empty table is the starting codes, so a new code is not yet one.
+    // A starting tag reads with no row; a tag not on the list is not yet one.
     expect((await edit(t, id, "Pat Smith TRAINR")).names).toEqual(["Pat Smith TRAINR"]);
-    await t.withIdentity(ADMIN).mutation(api.staffCodes.add, { code: "trainr" });
+    expect((await card(t, id))!.attributes).toBeUndefined();
+    await admin(t).mutation(api.attributeTags.add, { token: "trainr" });
     expect((await edit(t, id, "Pat Smith TRAINR")).names).toEqual(["Pat Smith"]);
     expect((await edit(t, id, "Pat Smith HC / TRAINR")).names).toEqual(["Pat Smith"]);
-    await t.withIdentity(ADMIN).mutation(api.staffCodes.remove, { code: "HC" });
+    expect((await card(t, id))!.attributes).toEqual(["TRAINR", "HC"]);
+    await admin(t).mutation(api.attributeTags.forget, { token: "HC" });
     expect((await edit(t, id, "Pat Smith HC")).names).toEqual(["Pat Smith HC"]);
     expect((await edit(t, id, "Pat Smith PC")).names).toEqual(["Pat Smith"]);
   });

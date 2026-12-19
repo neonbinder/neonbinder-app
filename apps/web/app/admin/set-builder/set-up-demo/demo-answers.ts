@@ -6,7 +6,7 @@ import { PLAYER_BY_ID, TEAMS, TEAM_BY_ID } from "./people";
 import { titleForStoredCard } from "@/convex/storedCardTitle";
 import type { Doc } from "@/convex/_generated/dataModel";
 import { teamFullName } from "@/lib/teams/team-name";
-import { STARTING_STAFF_CODES } from "@/lib/cards/staff-code-tokens";
+import { STARTING_TAGS } from "@/lib/cards/staff-code-tokens";
 
 /**
  * NEO-681 — what the demo's fake Convex client answers.
@@ -144,10 +144,16 @@ export function registerSelectorAnswers(client: DemoClient, store: DemoStore) {
 
 export function registerChecklistAnswers(client: DemoClient, store: DemoStore) {
   client
-    // NEO-915: the checklist preview reads the staff codes in force (the real one is
-    // admin-only). The demo is logged out and has no table: the starting codes, sorted
-    // as the real list returns them.
-    .answerQuery(api.staffCodes.list, () => [...STARTING_STAFF_CODES].sort())
+    // NEO-915: the checklist preview reads the tags in force (the real list is
+    // admin-only). The demo is logged out and has no table: the starting tags,
+    // each left out of listings, sorted as the real list returns them.
+    .answerQuery(api.attributeTags.list, () =>
+      [...STARTING_TAGS].sort().map((token) => ({
+        token,
+        meaning: { kind: "dropped" as const },
+        lastUpdated: 0,
+      })),
+    )
     .answerQuery(api.publishedChecklists.getForSet, () =>
       store.checklist
         ? {

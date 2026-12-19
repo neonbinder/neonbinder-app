@@ -10,7 +10,7 @@ import {
   TOO_MANY_COLUMNS,
   type ChecklistCellRecord,
  } from "./parse-published-checklist";
-import { parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-codes";
+import { parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-tags";
 
 // The x each cell starts at: number column 52.8, name column 123.6, team column 319.6,
 // tag column 454.8. A glued number-and-name cell starts left of the name column.

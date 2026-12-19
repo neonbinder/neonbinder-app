@@ -66,8 +66,8 @@ import {
   takeUnnumberedPrintRun,
 } from "../../lib/cards/unnumbered-print-run";
 import { CHIP_ORDER as CHIP_CATALOGUE_ORDER, takeTrailingChipTokens } from "../../lib/cards/chip-name-tokens";
-import { takeTrailingStaffCodes, type StaffCodeSet } from "../../lib/cards/staff-code-tokens";
-import { readStaffCodesForAction } from "../lib/staffCodeAction";
+import { takeTrailingStaffCodes, type NameTagSet } from "../../lib/cards/staff-code-tokens";
+import { readNameTagsForAction } from "../lib/nameTagAction";
 import { CARD_NOTES_MAX } from "../cardNotes";
 // NEO-321 follow-up — a structured reason beside `success: false`, and the
 // self-imposed-limiter log line.
@@ -1411,26 +1411,20 @@ export function takeBscTeamAttributeTokens(teamName: string): {
 }
 
 /**
- * NEO-871: a code can also be a card-type chip ("CO" is both, and an admin can add
- * "LL", NEO-915). Taking the staff run off must not change what the chip claims,
- * so for a chip any staff code spells, `printed` (the same texts with the run
- * still on) alone decides it; the other chips are `chips`' own. In the
- * catalogue's order.
+ * The `chips` key, only when there is a claim (the common row stays `{ players, teams }`).
+ *
+ * NEO-915 (Jason, 2026-12-19: "we should store them all"): the card-type chips
+ * the name text carried, then the codes taken off the name's end (CO among them,
+ * which is both a code and a chip), each once. The card-type chips come in the
+ * catalogue's order, the other tags after them in the order printed.
  */
-function withStaffChips(
-  chips: readonly string[],
-  printed: readonly string[],
-  staffCodes: StaffCodeSet,
-): string[] {
-  // The same reader says which chip a code spells, so an alias ("ASR") counts too.
-  const spelled = new Set(takeChipsFrom([...staffCodes].map((code) => `x ${code}`)).chips);
-  const claimed = takeChipsFrom(printed).chips;
-  return CHIP_CATALOGUE_ORDER.filter((chip) => (spelled.has(chip) ? claimed : chips).includes(chip));
-}
-
-/** The `chips` key, only when there is a claim (the common row stays `{ players, teams }`). */
-function withChips(chips: readonly string[]): { chips?: string[] } {
-  return chips.length > 0 ? { chips: [...chips] } : {};
+function withChips(chips: readonly string[], codes: readonly string[] = []): { chips?: string[] } {
+  const all = new Set([...chips, ...codes]);
+  const ordered = [
+    ...CHIP_CATALOGUE_ORDER.filter((chip) => all.has(chip)),
+    ...[...all].filter((token) => !(CHIP_CATALOGUE_ORDER as readonly string[]).includes(token)),
+  ];
+  return ordered.length > 0 ? { chips: ordered } : {};
 }
 
 /**
@@ -1440,8 +1434,9 @@ function withChips(chips: readonly string[]): { chips?: string[] } {
  * League Leaders, or other duo/trio insert types) — the surrounding
  * descriptive text for use in `cardName`.
  *
- * `staffCodes` is the codes in force (NEO-915, the `staffCodes` table, read
- * once per action by the caller): the trailing run of them comes off the name.
+ * `nameTags` is the tags a name's end may hold (NEO-915, the Tags list, read
+ * once per action by the caller): the trailing run of them comes off the name
+ * and is stored with the card's chips (`chips`).
  *
  * Replaces a naive comma/slash split on the whole string, which breaks
  * on two real BSC conventions (confirmed live against a real 708-card base
@@ -1452,7 +1447,7 @@ function withChips(chips: readonly string[]): { chips?: string[] } {
  *     Schwarber, Pete Alonso, Juan Soto) LL" — the blind split cut the
  *     comma INSIDE the parens, producing two garbage half-strings.
  */
-export function parsePlayersField(raw: string, staffCodes: StaffCodeSet): {
+export function parsePlayersField(raw: string, nameTags: NameTagSet): {
   players: string[];
   teams: string[];
   namePrefix?: string;
@@ -1465,7 +1460,9 @@ export function parsePlayersField(raw: string, staffCodes: StaffCodeSet): {
    * NEO-743 - the card-type chips ("LL", "CL", ...) taken off the card's name
    * text (the players and the description around a parenthetical list), the way
    * the published-checklist parser takes them off its own; the card's claim.
-   * Present only when there is one. Never read from a team card's suffix.
+   * NEO-915: then the codes taken off the name's end ("PC", "HC", "TA"), which
+   * are stored with them. Present only when there is one. Never read from a
+   * team card's suffix.
    */
   chips?: string[];
   /**
@@ -1516,9 +1513,11 @@ export function parsePlayersField(raw: string, staffCodes: StaffCodeSet): {
   }
 
   // NEO-871: a trailing run of staff codes ("Brett Kennedy PC", "Jacoby Dale HC /
-  // TA") comes off before the name is split into people; it is dropped, never
-  // stored. After the team-card branch, so a team name is left alone.
-  const working = takeTrailingStaffCodes(trimmed, staffCodes).name;
+  // TA") comes off before the name is split into people. NEO-915: the codes are
+  // stored with the card's chips. After the team-card branch, so a team name is
+  // left alone.
+  const run = takeTrailingStaffCodes(trimmed, nameTags);
+  const working = run.name;
 
   // 2. Parenthetical player list — e.g. "<description> (<players>) <tag>".
   // Extract names from INSIDE the parens (safe to comma/slash-split there,
@@ -1531,7 +1530,8 @@ export function parsePlayersField(raw: string, staffCodes: StaffCodeSet): {
   if (parenMatch) {
     const [, before, rawInside, after] = parenMatch;
     // NEO-871: the same run, on the text inside the parens, before it is split.
-    const inside = takeTrailingStaffCodes(rawInside, staffCodes).name;
+    const insideRun = takeTrailingStaffCodes(rawInside, nameTags);
+    const inside = insideRun.name;
     // NEO-333: the shared player splitter (`,`, `/`, `|`, suffix re-attach,
     // case-insensitive dedupe, bounded).
     const players = splitMarketplacePlayerNames(inside);
@@ -1547,10 +1547,7 @@ export function parsePlayersField(raw: string, staffCodes: StaffCodeSet): {
       players: taken.names.slice(0, -1).filter(Boolean),
       teams: [],
       ...(namePrefix ? { namePrefix } : {}),
-      ...withChips(withStaffChips(taken.chips, [
-        ...splitMarketplacePlayerNames(rawInside).names,
-        `${before} ${after}${trimmed.slice(working.length)}`,
-      ], staffCodes)),
+      ...withChips(taken.chips, [...insideRun.codes, ...run.codes]),
       ...withRun,
       ...(players.unrepresentable ? { unrepresentable: true as const } : {}),
     };
@@ -1563,7 +1560,7 @@ export function parsePlayersField(raw: string, staffCodes: StaffCodeSet): {
   return {
     players: taken.names.filter(Boolean),
     teams: [],
-    ...withChips(withStaffChips(taken.chips, splitMarketplacePlayerNames(trimmed).names, staffCodes)),
+    ...withChips(taken.chips, run.codes),
     ...withRun,
     ...(players.unrepresentable ? { unrepresentable: true as const } : {}),
   };
@@ -1571,9 +1568,10 @@ export function parsePlayersField(raw: string, staffCodes: StaffCodeSet): {
 
 /**
  * NEO-743: one row's attribute tokens, BSC's own bounded FIRST and the chips its
- * name text carried appended after. The chips are a fixed vocabulary (at most
- * thirteen), so they cannot push a valid row over `MAX_BSC_ATTRIBUTE_TOKENS` and
- * drop its print run along with the whole list.
+ * name text carried appended after (NEO-915: and the codes taken off the name's
+ * end, at most 24 distinct). Only BSC's own list is bounded by
+ * `MAX_BSC_ATTRIBUTE_TOKENS`, so what the name carried cannot drop its print run
+ * along with the whole list.
  */
 export function bscRowAttributeTokens(
   playerAttribute: unknown,
@@ -1777,10 +1775,10 @@ async function bscChecklistWithSession(
      */
     cacheSetId?: Id<"selectorOptions">;
     /**
-     * NEO-915 — the staff codes in force, read once by a batch caller; absent,
+     * NEO-915 — the tags a name's end may hold, read once by a batch caller; absent,
      * this call reads them once itself, after the answer has come back.
      */
-    staffCodes?: StaffCodeSet;
+    nameTags?: NameTagSet;
   } = {},
 ): Promise<BscChecklistResult> {
   // Build nested `filters: { sport: [...], year: [...], ... }`.
@@ -2308,8 +2306,8 @@ async function bscChecklistWithSession(
   // of the `SN<n>` attribute token instead). `team`/`teams` are populated
   // ONLY when `players` decodes to a Team Checklist card (parsePlayersField) —
   // the raw response itself never carries a separate team field.
-  // NEO-915: one read of the staff codes for every row below.
-  const staffCodes = limits.staffCodes ?? (await readStaffCodesForAction(ctx));
+  // NEO-915: one read of the tags a name's end may hold, for every row below.
+  const nameTags = limits.nameTags ?? (await readNameTagsForAction(ctx));
   const seenRefs = new Set<string>();
   const mapped = tagged
     .map(({ raw: r, queriedSlug }) => {
@@ -2330,7 +2328,7 @@ async function bscChecklistWithSession(
         unnumberedPrintRun: nameRun,
         chips: nameChips,
         unrepresentable,
-      } = parsePlayersField(playersRaw, staffCodes);
+      } = parsePlayersField(playersRaw, nameTags);
 
       // NEO-345: read into NB's vocabulary at the parse, so a numbered card
       // arrives as `NUM` + its print run rather than BSC's raw "SN25". Bounded
@@ -2759,14 +2757,14 @@ export const probeBscChecklistBatch = internalAction({
       }
 
       const session: BscSession = { token };
-      // NEO-915: the staff codes, read once for the whole batch. A read that fails fails
+      // NEO-915: the name tags, read once for the whole batch. A read that fails fails
       // every id like the token read above; no other list stands in.
-      let staffCodes: StaffCodeSet;
+      let nameTags: NameTagSet;
       try {
-        staffCodes = await readStaffCodesForAction(ctx);
+        nameTags = await readNameTagsForAction(ctx);
       } catch {
         const failed = allFailed("unknown");
-        log(failed, "staff_codes_read_failed");
+        log(failed, "name_tags_read_failed");
         return failed;
       }
       // One budget for the whole batch, from the first request: an id it does
@@ -2781,7 +2779,7 @@ export const probeBscChecklistBatch = internalAction({
             {
               deadlineAt,
               recorder: rec,
-              staffCodes,
+              nameTags,
               ...(args.cacheSetId ? { cacheSetId: args.cacheSetId } : {}),
             },
           );

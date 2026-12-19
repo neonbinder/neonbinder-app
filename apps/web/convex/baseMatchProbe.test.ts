@@ -50,17 +50,17 @@ const st = vi.hoisted(() => ({
   tokens: {} as Record<string, string | null>,
   authCalls: 0,
   onAuth: undefined as undefined | (() => void),
-  /** NEO-915: make the staff-code read fail, as a database error would. */
+  /** NEO-915: make the name-tag read fail, as a database error would. */
   codesFail: false,
 }));
 
-// NEO-915: the probes read the staff codes once per call; one test makes that read fail.
-vi.mock("./lib/staffCodeAction", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./lib/staffCodeAction")>();
+// NEO-915: the probes read the tags a name's end may hold once per call; one test makes that read fail.
+vi.mock("./lib/nameTagAction", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/nameTagAction")>();
   return {
     ...actual,
-    readStaffCodesForAction: (ctx: Parameters<typeof actual.readStaffCodesForAction>[0]) =>
-      st.codesFail ? Promise.reject(new Error("staff codes unavailable")) : actual.readStaffCodesForAction(ctx),
+    readNameTagsForAction: (ctx: Parameters<typeof actual.readNameTagsForAction>[0]) =>
+      st.codesFail ? Promise.reject(new Error("name tags unavailable")) : actual.readNameTagsForAction(ctx),
   };
 });
 
@@ -1737,49 +1737,61 @@ describe("probeBscSets: waitKey", () => {
 });
 
 // ---------------------------------------------------------------------------
-// NEO-915: the probes read the staff codes in force, once per call
+// NEO-915: the probes read the tags a name's end may hold, once per call
 // ---------------------------------------------------------------------------
 
-/** TRAINR added, MGR removed: the table differs from the starting codes both ways. */
-async function editCodes(t: T) {
-  await asAdmin(t).mutation(api.staffCodes.add, { code: "TRAINR" });
-  await asAdmin(t).mutation(api.staffCodes.remove, { code: "MGR" });
+/** TRAINR added, HC forgotten: the Tags list differs from the starting tags both ways. */
+async function editTags(t: T) {
+  await asAdmin(t).mutation(api.attributeTags.add, { token: "TRAINR" });
+  await asAdmin(t).mutation(api.attributeTags.forget, { token: "HC" });
 }
 
-describe("the probes follow the staff-code table (NEO-915)", () => {
-  test("probeSlFirstPage: an added code comes off the first card's name, a removed one stays on it", async () => {
-    stubSl((id) => slRow("1", id === "11" ? "Pat Smith TRAINR" : "Pete Rose MGR"));
+describe("the probes follow the Tags list (NEO-915)", () => {
+  test("probeSlFirstPage: an added tag comes off the first card's name, a forgotten one stays on it", async () => {
+    stubSl((id) => slRow("1", id === "11" ? "Pat Smith TRAINR" : "Pat Smith HC"));
     const t = convexTest(schema, modules);
-    await editCodes(t);
+    await editTags(t);
 
     const out = await asAdmin(t).action(api.baseMatchProbe.probeSlFirstPage, { setIds: ["11", "22"] });
 
     expect(out.map((r) => (r.status === "ok" ? r.first : r))).toEqual([
       { cardNumber: "1", cardName: "Pat Smith", players: ["Pat Smith"] },
-      // MGR was removed: it stays on the title. The player list still drops it, but by
+      // HC was forgotten: it stays on the title. The player list still drops it, but by
       // origin/main's own rule 7 (a trailing 2-3 capital letters is SportLots' team
-      // abbreviation), which no table edit reaches.
-      { cardNumber: "1", cardName: "Pete Rose MGR", players: ["Pete Rose"] },
+      // abbreviation), which no Tags edit reaches.
+      { cardNumber: "1", cardName: "Pat Smith HC", players: ["Pat Smith"] },
     ]);
   });
 
-  test("probeBscSets: an added code comes off the first card's name, a removed one stays on it", async () => {
+  test("probeBscSets: an added tag comes off the first card's name, a forgotten one stays on it", async () => {
     stubBsc((call) => [
-      bscCard("1", call.filters.variantName?.[0] === "gold" ? "Pat Smith TRAINR" : "Pete Rose MGR"),
+      bscCard("1", call.filters.variantName?.[0] === "gold" ? "Pat Smith TRAINR" : "Pat Smith HC"),
     ]);
     const t = convexTest(schema, modules);
     const { parallel } = await seedTree(t);
-    await editCodes(t);
+    await editTags(t);
 
     const out = await probeBsc(t, parallel, ["gold", "blue"]);
 
     expect(out.map((r) => (r.status === "ok" ? r.first : r))).toEqual([
       { cardNumber: "1", cardName: "Pat Smith", players: ["Pat Smith"] },
-      { cardNumber: "1", cardName: "Pete Rose MGR", players: ["Pete Rose MGR"] },
+      { cardNumber: "1", cardName: "Pat Smith HC", players: ["Pat Smith HC"] },
     ]);
   });
 
-  test("probeSlFirstPage: a failed codes read fails every id as unknown, asks SportLots for nothing, and says so", async () => {
+  test("the starting tags read without any row: a probe takes HC off the first card's name", async () => {
+    stubBsc(() => [bscCard("1", "Pat Smith HC")]);
+    const t = convexTest(schema, modules);
+    const { parallel } = await seedTree(t);
+
+    const out = await probeBsc(t, parallel, ["gold"]);
+
+    expect(out.map((r) => (r.status === "ok" ? r.first : r))).toEqual([
+      { cardNumber: "1", cardName: "Pat Smith", players: ["Pat Smith"] },
+    ]);
+  });
+
+  test("probeSlFirstPage: a failed tag read fails every id as unknown, asks SportLots for nothing, and says so", async () => {
     const { calls } = stubSl(() => slRow("1", "Mike Trout"));
     const t = convexTest(schema, modules);
     st.codesFail = true;
@@ -1791,10 +1803,10 @@ describe("the probes follow the staff-code table (NEO-915)", () => {
       { id: "22", status: "failed", kind: "unknown" },
     ]);
     expect(calls).toHaveLength(0);
-    expect(loggedText()).toContain("staff_codes_read_failed");
+    expect(loggedText()).toContain("name_tags_read_failed");
   });
 
-  test("probeBscSets: a failed codes read fails every id as unknown, asks BuySportsCards for nothing, and says so", async () => {
+  test("probeBscSets: a failed tag read fails every id as unknown, asks BuySportsCards for nothing, and says so", async () => {
     const calls = stubBsc(() => [bscCard("1", "Mike Trout")]);
     const t = convexTest(schema, modules);
     const { parallel } = await seedTree(t);
@@ -1807,6 +1819,6 @@ describe("the probes follow the staff-code table (NEO-915)", () => {
       { id: "blue", status: "failed", kind: "unknown" },
     ]);
     expect(calls).toHaveLength(0);
-    expect(loggedText()).toContain("staff_codes_read_failed");
+    expect(loggedText()).toContain("name_tags_read_failed");
   });
 });

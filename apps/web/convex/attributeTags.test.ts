@@ -18,10 +18,11 @@ import { addPlayer, printCard, seedTidyWorld, WORLD_NOW } from "../lib/testing/t
 import { listingInputsForStoredCard, newStoredCardReadCache } from "./storedCardTitle";
 import { assessListingTitle, generateListingDescription } from "./features/generateListing";
 import { MAX_ATTRIBUTE_TAGS, unknownTagTokens } from "./lib/attributeTags";
+import { STARTING_TAGS } from "../lib/cards/staff-code-tokens";
 import { cardFeatures } from "./lib/catalogView";
 import { FactReader } from "./binderRules";
 import { ruleMatches, type StoredRule } from "../lib/collection/binder-rule";
-import { loadTagMap } from "./lib/attributeTagStore";
+import { loadNameTags, loadTagMap } from "./lib/attributeTagStore";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -129,9 +130,10 @@ describe("define / drop / forget / list", () => {
     await admin(t).mutation(api.attributeTags.drop, { token: "ZZZ" });
     await admin(t).mutation(api.attributeTags.define, { token: "AAA", name: "First" });
     const list = await admin(t).query(api.attributeTags.list, {});
-    expect(list.map((r) => r.token)).toEqual(["AAA", "ZZZ"]);
-    expect(list[0].meaning).toEqual({ kind: "named", name: "First" });
-    expect(list[1].meaning).toEqual({ kind: "dropped" });
+    // The starting tags (NEO-915) are in force beside the two rows.
+    expect(list.map((r) => r.token)).toEqual([...STARTING_TAGS, "AAA", "ZZZ"].sort());
+    expect(list.find((r) => r.token === "AAA")!.meaning).toEqual({ kind: "named", name: "First" });
+    expect(list.find((r) => r.token === "ZZZ")!.meaning).toEqual({ kind: "dropped" });
   });
 
   test.each(["RC", "tc", "LL", "MGR", "FY", "unmatched-1", "SN25", "1/1"])(
@@ -167,7 +169,8 @@ describe("define / drop / forget / list", () => {
   test("past the cap a new token is refused; an existing one still changes", async () => {
     const t = newT();
     await t.run(async (ctx) => {
-      for (let i = 0; i < MAX_ATTRIBUTE_TAGS; i += 1) {
+      // The starting tags are in force too (NEO-915): the cap counts them.
+      for (let i = 0; i < MAX_ATTRIBUTE_TAGS - STARTING_TAGS.length; i += 1) {
         await ctx.db.insert("attributeTags", {
           token: `T${String(i).padStart(4, "0")}`,
           meaning: { kind: "dropped" },
@@ -178,11 +181,17 @@ describe("define / drop / forget / list", () => {
     await expect(admin(t).mutation(api.attributeTags.drop, { token: "ONE-TOO-MANY" })).rejects.toThrow(
       /already \d+ tags/,
     );
+    await expect(admin(t).mutation(api.attributeTags.add, { token: "ONE-TOO-MANY" })).rejects.toThrow(
+      /already \d+ tags/,
+    );
     await admin(t).mutation(api.attributeTags.define, { token: "T0007", name: "Seven" });
-    expect(await rows(t)).toHaveLength(MAX_ATTRIBUTE_TAGS);
+    expect(await rows(t)).toHaveLength(MAX_ATTRIBUTE_TAGS - STARTING_TAGS.length);
     await admin(t).mutation(api.attributeTags.forget, { token: "T0001" });
     await admin(t).mutation(api.attributeTags.drop, { token: "ONE-TOO-MANY" });
-    expect(await rows(t)).toHaveLength(MAX_ATTRIBUTE_TAGS);
+    expect(await rows(t)).toHaveLength(MAX_ATTRIBUTE_TAGS - STARTING_TAGS.length);
+    // Forgetting a starting tag hides it, so it frees a slot too.
+    await admin(t).mutation(api.attributeTags.forget, { token: "HC" });
+    await admin(t).mutation(api.attributeTags.add, { token: "ONE-MORE" });
   });
 
   test("a card that is gone is refused before anything is written", async () => {
@@ -374,7 +383,7 @@ describe("every reader puts the table into the text", () => {
     await admin(t).mutation(api.attributeTags.drop, { token: "ZZZ" });
     await admin(t).mutation(api.attributeTags.define, { token: "AAA", name: "First" });
     const map = await t.run((ctx) => loadTagMap(ctx));
-    expect(map.map((e) => e.token)).toEqual(["AAA", "ZZZ"]);
+    expect(map.map((e) => e.token)).toEqual([...STARTING_TAGS, "AAA", "ZZZ"].sort());
   });
 
   test("a hand-added card is born with the tag already out of its title and named in its description", async () => {
@@ -432,7 +441,9 @@ describe("mapToChip: a tag that is one of NB's chips", () => {
     const out = await mapToChip(t, s, { token: "  hc ", chip: " co ", cardId: null });
     expect(out).toEqual({ token: "HC", openCardRetitled: false, scheduled: false });
     expect(await rows(t)).toMatchObject([{ token: "HC", meaning: { kind: "chip", chip: "CO" } }]);
-    expect((await admin(t).query(api.attributeTags.list, {}))[0].meaning).toEqual({ kind: "chip", chip: "CO" });
+    // The stored row wins over the starting tag's overlay (NEO-915).
+    const list = await admin(t).query(api.attributeTags.list, {});
+    expect(list.find((r) => r.token === "HC")!.meaning).toEqual({ kind: "chip", chip: "CO" });
   });
 
   test.each(["AU", "SP", "SSP", "RELIC", "NUM", "MGR", "FY", "VAR", "ZZZ", "", "  ", "UNMATCHED-BSC"])(
@@ -486,7 +497,8 @@ describe("mapToChip: a tag that is one of NB's chips", () => {
     });
     await expect(mapToChip(t, s, { cardId: gone })).rejects.toThrow(/gone/);
     await t.run(async (ctx) => {
-      for (let i = 0; i < MAX_ATTRIBUTE_TAGS; i += 1) {
+      // The starting tags are in force too (NEO-915): the cap counts them.
+      for (let i = 0; i < MAX_ATTRIBUTE_TAGS - STARTING_TAGS.length; i += 1) {
         await ctx.db.insert("attributeTags", {
           token: `T${String(i).padStart(4, "0")}`,
           meaning: { kind: "dropped" },
@@ -496,7 +508,7 @@ describe("mapToChip: a tag that is one of NB's chips", () => {
     });
     await expect(mapToChip(t, s, { token: "ONE-TOO-MANY", cardId: null })).rejects.toThrow(/already \d+ tags/);
     await mapToChip(t, s, { token: "T0007", cardId: null });
-    expect(await rows(t)).toHaveLength(MAX_ATTRIBUTE_TAGS);
+    expect(await rows(t)).toHaveLength(MAX_ATTRIBUTE_TAGS - STARTING_TAGS.length);
   });
 
   test("one row per token: it switches between named, dropped and chip, and the same chip again writes nothing", async () => {
@@ -617,7 +629,7 @@ describe("mapToChip: a tag that is one of NB's chips", () => {
       ctx.db.insert("attributeTags", { token: "BAD", meaning: { kind: "chip", chip: "AU" }, lastUpdated: WORLD_NOW }),
     );
     const withBad = await t.run((ctx) => loadTagMap(ctx));
-    expect(withBad.map((e) => e.token)).toEqual(["XYZ"]);
+    expect(withBad.map((e) => e.token)).toEqual([...STARTING_TAGS, "XYZ"].sort());
     expect(unknownTagTokens(["BAD"], withBad)).toEqual(["BAD"]);
   });
 
@@ -672,5 +684,238 @@ describe("mapToChip: a tag that is one of NB's chips", () => {
       return { none, shared: n };
     });
     expect(reads).toEqual({ none: 0, shared: 1 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-915: staff codes are tags. The starting tags are an overlay in the one
+// reader, `add` puts a tag on the list, and forgetting a starting tag keeps its
+// row (hidden) so it stays gone.
+// ---------------------------------------------------------------------------
+
+describe("the starting tags (NEO-915)", () => {
+  const STARTING = [...STARTING_TAGS].sort();
+
+  test("an empty table lists every starting tag as left out of listings, with no row stored", async () => {
+    const t = newT();
+    const list = await admin(t).query(api.attributeTags.list, {});
+    expect(list.map((r) => r.token)).toEqual(STARTING);
+    expect(list.every((r) => r.meaning.kind === "dropped" && r.lastUpdated === 0)).toBe(true);
+    expect(await rows(t)).toHaveLength(0);
+  });
+
+  test("the name reader holds the starting tags, and MGR and CO whatever the list says", async () => {
+    const t = newT();
+    const set = new Set(await t.run(async (ctx) => [...(await loadNameTags(ctx))]));
+    for (const token of [...STARTING_TAGS, "MGR", "CO"]) expect(set.has(token), token).toBe(true);
+    await admin(t).mutation(api.attributeTags.forget, { token: "HC" });
+    await admin(t).mutation(api.attributeTags.add, { token: "trainr" });
+    const after = new Set(await t.run(async (ctx) => [...(await loadNameTags(ctx))]));
+    expect(after.has("HC")).toBe(false);
+    expect(after.has("TRAINR")).toBe(true);
+    expect(after.has("MGR") && after.has("CO")).toBe(true);
+    // The internal read the actions use answers the same tokens.
+    const tokens = await t.query(internal.attributeTags.nameTagTokens, {});
+    expect(tokens).toContain("TRAINR");
+    expect(tokens).not.toContain("HC");
+  });
+
+  test("a stored row wins over the overlay", async () => {
+    const t = newT();
+    await admin(t).mutation(api.attributeTags.define, { token: "HC", name: "Head Coach" });
+    const list = await admin(t).query(api.attributeTags.list, {});
+    expect(list.filter((r) => r.token === "HC")).toHaveLength(1);
+    expect(list.find((r) => r.token === "HC")!.meaning).toEqual({ kind: "named", name: "Head Coach" });
+    expect(list.find((r) => r.token === "PC")!.meaning).toEqual({ kind: "dropped" });
+    expect(await rows(t)).toHaveLength(1);
+  });
+
+  test("saving the meaning a starting tag already has writes nothing", async () => {
+    const t = newT();
+    await admin(t).mutation(api.attributeTags.drop, { token: "HC" });
+    expect(await rows(t)).toHaveLength(0);
+  });
+
+  test("forgetting a starting tag keeps a hidden row; forgetting it again says nothing was removed", async () => {
+    const t = newT();
+    expect(await admin(t).mutation(api.attributeTags.forget, { token: "hc" })).toEqual({ removed: true });
+    const stored = await rows(t);
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ token: "HC", forgotten: true });
+    const list = await admin(t).query(api.attributeTags.list, {});
+    expect(list.map((r) => r.token)).not.toContain("HC");
+    expect(await admin(t).mutation(api.attributeTags.forget, { token: "HC" })).toEqual({ removed: false });
+  });
+
+  test("a forgotten starting tag comes back by add, which clears the flag on the same row", async () => {
+    const t = newT();
+    await admin(t).mutation(api.attributeTags.forget, { token: "HC" });
+    expect(await admin(t).mutation(api.attributeTags.add, { token: "HC" })).toEqual({ token: "HC" });
+    const stored = await rows(t);
+    expect(stored).toHaveLength(1);
+    expect(stored[0].forgotten).toBeUndefined();
+    const list = await admin(t).query(api.attributeTags.list, {});
+    expect(list.find((r) => r.token === "HC")!.meaning).toEqual({ kind: "dropped" });
+  });
+
+  test("saving a meaning on a forgotten starting tag brings it back with that meaning", async () => {
+    const t = newT();
+    await admin(t).mutation(api.attributeTags.forget, { token: "HC" });
+    await admin(t).mutation(api.attributeTags.define, { token: "HC", name: "Head Coach" });
+    const stored = await rows(t);
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ token: "HC", meaning: { kind: "named", name: "Head Coach" } });
+    expect(stored[0].forgotten).toBeUndefined();
+  });
+
+  test("forgetting an ordinary tag deletes its row, and a starting tag with a meaning goes hidden, not back to the overlay", async () => {
+    const t = newT();
+    await admin(t).mutation(api.attributeTags.define, { token: "XYZ", name: "Cross Zone" });
+    await admin(t).mutation(api.attributeTags.define, { token: "PC", name: "Pitching Coach" });
+    await admin(t).mutation(api.attributeTags.forget, { token: "XYZ" });
+    await admin(t).mutation(api.attributeTags.forget, { token: "PC" });
+    expect((await rows(t)).map((r) => r.token)).toEqual(["PC"]);
+    expect((await rows(t))[0].forgotten).toBe(true);
+    const list = await admin(t).query(api.attributeTags.list, {});
+    expect(list.map((r) => r.token)).not.toContain("PC");
+    expect(list.map((r) => r.token)).not.toContain("XYZ");
+  });
+
+  test("a hidden row does not count against the cap, and the range read still reaches every live tag", async () => {
+    const t = newT();
+    await t.run(async (ctx) => {
+      for (let i = 0; i < MAX_ATTRIBUTE_TAGS - STARTING_TAGS.length; i += 1) {
+        await ctx.db.insert("attributeTags", {
+          token: `T${String(i).padStart(4, "0")}`,
+          meaning: { kind: "dropped" },
+          lastUpdated: WORLD_NOW,
+        });
+      }
+    });
+    for (const token of STARTING_TAGS) await admin(t).mutation(api.attributeTags.forget, { token });
+    // Seventeen hidden rows on top of the full list: in force is MAX - 17, so there is room.
+    const list = await admin(t).query(api.attributeTags.list, {});
+    expect(list).toHaveLength(MAX_ATTRIBUTE_TAGS - STARTING_TAGS.length);
+    await admin(t).mutation(api.attributeTags.add, { token: "ROOMY" });
+    const after = await t.run((ctx) => loadTagMap(ctx));
+    expect(after.map((e) => e.token)).toContain("ROOMY");
+    expect(after.map((e) => e.token)).toContain("T0000");
+  });
+});
+
+describe("add (NEO-915)", () => {
+  test("puts a tag on the list as left out of listings, upper-cased and trimmed", async () => {
+    const t = newT();
+    expect(await admin(t).mutation(api.attributeTags.add, { token: "  trainr " })).toEqual({ token: "TRAINR" });
+    expect(await rows(t)).toMatchObject([{ token: "TRAINR", meaning: { kind: "dropped" } }]);
+    const list = await admin(t).query(api.attributeTags.list, {});
+    expect(list.find((r) => r.token === "TRAINR")!.meaning).toEqual({ kind: "dropped" });
+  });
+
+  test("refuses a tag already on the list, a starting tag included", async () => {
+    const t = newT();
+    await admin(t).mutation(api.attributeTags.add, { token: "TRAINR" });
+    await expect(admin(t).mutation(api.attributeTags.add, { token: "trainr" })).rejects.toThrow(
+      "TRAINR is already on the list.",
+    );
+    await expect(admin(t).mutation(api.attributeTags.add, { token: "HC" })).rejects.toThrow(
+      "HC is already on the list.",
+    );
+    await admin(t).mutation(api.attributeTags.define, { token: "XYZ", name: "Cross Zone" });
+    await expect(admin(t).mutation(api.attributeTags.add, { token: "XYZ" })).rejects.toThrow(/already on the list/);
+    expect(await rows(t)).toHaveLength(2);
+  });
+
+  test.each(["MGR", "CO", "LL", "rc", "FY", "unmatched-1", "1/1"])(
+    "refuses %s: NeonBinder already knows it",
+    async (token) => {
+      const t = newT();
+      await expect(admin(t).mutation(api.attributeTags.add, { token })).rejects.toThrow(
+        "NeonBinder already knows that tag, so it can't be added.",
+      );
+      expect(await rows(t)).toHaveLength(0);
+    },
+  );
+
+  test.each(["", "   ", "X".repeat(33), "A\nB"])("refuses %j and stores nothing", async (token) => {
+    const t = newT();
+    await expect(admin(t).mutation(api.attributeTags.add, { token })).rejects.toThrow();
+    expect(await rows(t)).toHaveLength(0);
+  });
+
+  test("refuses a caller who is not an admin, and writes nothing", async () => {
+    const t = newT();
+    await expect(t.mutation(api.attributeTags.add, { token: "TRAINR" })).rejects.toThrow();
+    await expect(
+      t.withIdentity({ subject: "user_tags_member" }).mutation(api.attributeTags.add, { token: "TRAINR" }),
+    ).rejects.toThrow();
+    expect(await rows(t)).toHaveLength(0);
+  });
+});
+
+describe("a starting tag in Tidy Up and in a title (NEO-915)", () => {
+  /** A stored card carrying `attributes`, and what the builder reads from it now. */
+  async function cardWith(t: T, attributes: string[]) {
+    return t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const bo = await addPlayer(ctx, w, "Bo Jackson");
+      return printCard(ctx, w, {
+        number: "1",
+        extra: {
+          playerIds: [bo],
+          playerLinks: [{ playerId: bo, nameOnCard: "Bo Jackson" }],
+          teamOnCardIds: [w.padres],
+          ...(attributes.length > 0 ? { attributes } : {}),
+        },
+      });
+    });
+  }
+  const textOf = (t: T, id: Id<"cardChecklist">) =>
+    t.run(async (ctx) => {
+      const stored = (await ctx.db.get(id))!;
+      const { inputs } = await listingInputsForStoredCard(ctx as never, stored, newStoredCardReadCache());
+      return { title: assessListingTitle(inputs).title, description: generateListingDescription(inputs) };
+    });
+
+  test("Tidy Up has no question for a starting tag, and still asks about one it does not know", async () => {
+    const t = newT();
+    const map = await t.run((ctx) => loadTagMap(ctx));
+    expect(unknownTagTokens(["HC", "PC", "MP", "N", "XYZ"], map)).toEqual(["XYZ"]);
+    await admin(t).mutation(api.attributeTags.forget, { token: "HC" });
+    const after = await t.run((ctx) => loadTagMap(ctx));
+    // Forgotten: Tidy Up asks again, as the Tags page promises.
+    expect(unknownTagTokens(["HC", "PC"], after)).toEqual(["HC"]);
+  });
+
+  test("a dropped starting tag leaves the title as it was; forgetting it puts the tag in the title; naming it names it in the description", async () => {
+    const t = newT();
+    const without = await cardWith(t, []);
+    const withHc = await cardWith(t, ["HC"]);
+    const plain = await textOf(t, without);
+    const dropped = await textOf(t, withHc);
+    expect(dropped.title).toBe(plain.title);
+    expect(dropped.description).toBe(plain.description);
+
+    await admin(t).mutation(api.attributeTags.forget, { token: "HC" });
+    expect((await textOf(t, withHc)).title).toContain("HC");
+
+    await admin(t).mutation(api.attributeTags.define, { token: "HC", name: "Head Coach" });
+    const named = await textOf(t, withHc);
+    expect(named.title).not.toContain("HC");
+    expect(named.description).toContain("Head Coach (HC).");
+  });
+
+  test("the retitle page reads a starting tag's old meaning as dropped, so a card with it is rebuilt when it is named", async () => {
+    const t = newT();
+    const id = await cardWith(t, ["HC"]);
+    const stamped = await textOf(t, id);
+    await t.run((ctx) => ctx.db.patch(id, { listingTitle: stamped.title, listingDescription: stamped.description }));
+    await admin(t).mutation(api.attributeTags.define, {
+      token: "HC",
+      name: "Head Coach",
+      cardId: id,
+    });
+    await drainScheduled(t);
+    expect((await card(t, id))!.listingDescription).toContain("Head Coach (HC).");
   });
 });

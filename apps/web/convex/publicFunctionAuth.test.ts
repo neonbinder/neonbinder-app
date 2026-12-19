@@ -694,9 +694,9 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
 
 describe("NEO-743: the card-tag vocabulary is admin-gated", () => {
   /**
-   * `attributeTags.list` and the four writers read and write GLOBAL
+   * `attributeTags.list` and the five writers read and write GLOBAL
    * vocabulary every listing's title, description and eBay Features read, so
-   * "admin" is the gate for all four. Called with valid but inert arguments:
+   * "admin" is the gate for all five. Called with valid but inert arguments:
    * the gate runs before any of them is used.
    */
   const TAG_ADMIN_GATED: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
@@ -708,6 +708,8 @@ describe("NEO-743: the card-tag vocabulary is admin-gated", () => {
     ["attributeTags.drop", (t) => t.mutation(api.attributeTags.drop, { token: "XYZ" })],
     ["attributeTags.mapToChip", (t) => t.mutation(api.attributeTags.mapToChip, { token: "XYZ", chip: "CO" })],
     ["attributeTags.forget", (t) => t.mutation(api.attributeTags.forget, { token: "XYZ" })],
+    // NEO-915 — staff codes are tags: a tag is added from the Tags page.
+    ["attributeTags.add", (t) => t.mutation(api.attributeTags.add, { token: "XYZ" })],
   ];
 
   test.each(TAG_ADMIN_GATED)("%s rejects an anonymous caller", async (_name, call) => {
@@ -724,6 +726,12 @@ describe("NEO-743: the card-tag vocabulary is admin-gated", () => {
     const src = readFileSync(join(__dirname, "attributeTags.ts"), "utf8");
     expect(src).toContain("export const retitleTagPage = internalMutation(");
   });
+
+  test("nameTagTokens, the read the actions use, is internal, not public (NEO-915)", () => {
+    const src = readFileSync(join(__dirname, "attributeTags.ts"), "utf8");
+    expect(src).toContain("export const nameTagTokens = internalQuery(");
+    expect(src).not.toMatch(/export const nameTagTokens = query\(/);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -733,7 +741,7 @@ describe("NEO-743: the card-tag vocabulary is admin-gated", () => {
 describe("NEO-856: the caption word table is admin-gated", () => {
   /**
    * `captionWords.list` and the three writers read and write GLOBAL vocabulary
-   * every card's sticker caption reads, so "admin" is the gate for all four.
+   * every card's sticker caption reads, so "admin" is the gate for all five.
    * Called with valid but inert arguments: the gate runs before any is used.
    */
   const WORD_ADMIN_GATED: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
@@ -767,39 +775,6 @@ describe("NEO-856: the caption word table is admin-gated", () => {
   test("seedStartingRows is internal, not public", () => {
     const src = readFileSync(join(__dirname, "captionWords.ts"), "utf8");
     expect(src).toContain("export const seedStartingRows = internalMutation(");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// NEO-915 — the staff-code table's public surface
-// ---------------------------------------------------------------------------
-
-describe("NEO-915: the staff-code table is admin-gated", () => {
-  /**
-   * `staffCodes.list` and the two writers read and write the GLOBAL list every
-   * name parse reads, so "admin" is the gate for all three. Called with valid
-   * but inert arguments: the gate runs before any is used.
-   */
-  const CODE_ADMIN_GATED: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
-    ["staffCodes.list", (t) => t.query(api.staffCodes.list, {})],
-    ["staffCodes.add", (t) => t.mutation(api.staffCodes.add, { code: "ZZZ" })],
-    ["staffCodes.remove", (t) => t.mutation(api.staffCodes.remove, { code: "HC" })],
-  ];
-
-  test.each(CODE_ADMIN_GATED)("%s rejects an anonymous caller", async (_name, call) => {
-    const t = convexTest(schema, modules);
-    await expect(call(t)).rejects.toThrow(/Not authenticated/);
-  });
-
-  test.each(CODE_ADMIN_GATED)("%s rejects a signed-in non-admin", async (_name, call) => {
-    const t = convexTest(schema, modules);
-    await expect(call(t.withIdentity(SIGNED_IN))).rejects.toThrow(/Admin access required/);
-  });
-
-  test("codesInForce is internal, not public", () => {
-    const src = readFileSync(join(__dirname, "staffCodes.ts"), "utf8");
-    expect(src).toContain("export const codesInForce = internalQuery(");
-    expect(src).not.toMatch(/export const codesInForce = query\(/);
   });
 });
 
@@ -1050,8 +1025,6 @@ describe("NEO-214: the Set Builder admin panel and its client-callable functions
     "resetAttributeTagsBatch",
     // NEO-856 — the sticker caption word table.
     "resetCaptionWordsBatch",
-    // NEO-915 — the staff-code table.
-    "resetStaffCodesBatch",
     // NEO-306 / NEO-358 — in the loop, and pinned here so none can turn public
     // unnoticed: the pending SL set reviews, the sync notices, the derived
     // team index, and every collector's copies, binders and building sets.
