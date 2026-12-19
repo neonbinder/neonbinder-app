@@ -39,7 +39,11 @@
  * Every non-blank line that does not give a row is listed in `skipped` with
  * the reason, never dropped silently. A card number is NOT treated as unique
  * (product rule 7): two rows with the same number are both kept, and the
- * server's exactly-one guard decides what they can match.
+ * server's exactly-one guard decides what they can match. The one exception
+ * is NEO-914's one-row-per-signer rule (`combineRowPerSigner`): when EVERY
+ * number in a section is on two or more rows naming different players, the
+ * rows of a number are one multi-player card (a dual autograph listed once
+ * per signer). If only some numbers repeat, nothing is combined.
  *
  * A card printed with no number ("NNO") is kept as a row numbered "NNO" and
  * flagged `noNumber`: the matcher pairs it by player, and only when exactly
@@ -106,6 +110,7 @@ import {
   type FoilColourRecord,
 } from "./foil-colour-layout";
 import { cleanseExternalName } from "../entities/cleanse-name";
+import { entityNameCompareKey } from "../entities/normalize-name";
 import {
   readBracketedUnnumberedPrintRun,
   splitUnnumberedPrintRun,
@@ -1699,16 +1704,159 @@ function rowFromColumns(
   };
 }
 
+/** Where a line sits beyond its number: a PDF's page, a workbook's sheet. */
+type LineAt = { page?: number; sheet?: string };
+
+type RowAt = { line: number; text: string; at: LineAt };
+
+/**
+ * NEO-914: one row per signer. Some publishers list each signer of a dual
+ * autograph on a row of its own under the same card number, so the card
+ * reads as two single-player cards. When every number in a section is on two
+ * or more rows with different players, those rows are one multi-player card;
+ * when only some numbers repeat, they are left alone.
+ *
+ * A section (rows sharing a `subset`; rows with none are one section) is
+ * combined, whole, only when ALL of these hold; otherwise it reads as it
+ * always did:
+ *  1. it has at least two different card numbers;
+ *  2. no row is NNO;
+ *  3. every number is on two or more rows, and a number's rows sit together
+ *     (two lists numbered 1-10 back to back are not signers);
+ *  4. every row names exactly one player, and a number's players differ;
+ *  5. no row carries a variation name or a No Team claim, and a number's rows
+ *     disagree on neither print run;
+ *  6. no combined row is over a limit (`overLimit`).
+ * The combined row is what one "A / B" row reads as: players in file order,
+ * teams in order without repeats, rookie / prospect / manager if any row has
+ * it, chips merged in vocabulary order. It takes the first row's place and
+ * the later rows' lines are not skipped (their data is on the card). One pass
+ * over the rows, so a 50,000-row file costs no more than a read.
+ */
+function combineRowPerSigner(
+  rows: readonly PublishedChecklistRow[],
+  rowAt: readonly RowAt[],
+): { rows: PublishedChecklistRow[]; rowAt: RowAt[] } {
+  const bySection = new Map<string | undefined, number[]>();
+  for (let i = 0; i < rows.length; i++) {
+    const at = bySection.get(rows[i].subset);
+    if (at) at.push(i);
+    else bySection.set(rows[i].subset, [i]);
+  }
+  const combinedAt = new Map<number, PublishedChecklistRow>();
+  const dropped = new Set<number>();
+  for (const indices of bySection.values()) {
+    const runs = signerRuns(rows, indices);
+    if (runs === null) continue;
+    const combined = runs.map((run) => combineSigners(run.map((i) => rows[i])));
+    if (combined.some((row) => overLimit(row) !== null)) continue;
+    runs.forEach((run, n) => {
+      combinedAt.set(run[0], combined[n]);
+      for (let k = 1; k < run.length; k++) dropped.add(run[k]);
+    });
+  }
+  if (combinedAt.size === 0) return { rows: [...rows], rowAt: [...rowAt] };
+  const outRows: PublishedChecklistRow[] = [];
+  const outAt: RowAt[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    if (dropped.has(i)) continue;
+    outRows.push(combinedAt.get(i) ?? rows[i]);
+    outAt.push(rowAt[i]);
+  }
+  return { rows: outRows, rowAt: outAt };
+}
+
+/**
+ * The runs of one section's rows (indices into `rows`) that share a number,
+ * or null when the section does not meet conditions 1 to 5 of
+ * `combineRowPerSigner`.
+ */
+function signerRuns(
+  rows: readonly PublishedChecklistRow[],
+  indices: readonly number[],
+): number[][] | null {
+  const runs: number[][] = [];
+  const seen = new Set<string>();
+  let run: number[] = [];
+  let players = new Set<string>();
+  let printRun: number | undefined;
+  let unnumberedPrintRun: number | undefined;
+  const close = (): boolean => {
+    if (run.length === 0) return true;
+    if (run.length < 2) return false;
+    runs.push(run);
+    return true;
+  };
+  for (const i of indices) {
+    const row = rows[i];
+    if (row.noNumber || row.noTeam || row.variationName !== undefined) return null;
+    if (row.players.length !== 1) return null;
+    if (run.length > 0 && rows[run[0]].number === row.number) {
+      const key = entityNameCompareKey(row.players[0]);
+      if (players.has(key)) return null;
+      players.add(key);
+      if (printRun !== undefined && row.printRun !== undefined && printRun !== row.printRun) return null;
+      if (
+        unnumberedPrintRun !== undefined &&
+        row.unnumberedPrintRun !== undefined &&
+        unnumberedPrintRun !== row.unnumberedPrintRun
+      ) {
+        return null;
+      }
+      printRun ??= row.printRun;
+      unnumberedPrintRun ??= row.unnumberedPrintRun;
+      run.push(i);
+      continue;
+    }
+    if (!close()) return null;
+    if (seen.has(row.number)) return null;
+    seen.add(row.number);
+    run = [i];
+    players = new Set([entityNameCompareKey(row.players[0])]);
+    printRun = row.printRun;
+    unnumberedPrintRun = row.unnumberedPrintRun;
+  }
+  if (!close()) return null;
+  return seen.size >= 2 ? runs : null;
+}
+
+/** One card from a number's rows: what a single "A / B" row reads as. */
+function combineSigners(signers: readonly PublishedChecklistRow[]): PublishedChecklistRow {
+  const first = signers[0];
+  const players = signers.map((r) => r.players[0]);
+  const teams = [...new Set(signers.flatMap((r) => r.teams))];
+  // Which teams sat inside a Prospect claim: a prospect row's own claimed
+  // teams, or all of its teams when it claimed none in particular.
+  const claimed = signers.flatMap((r) =>
+    r.prospect ? (r.prospectClaimedTeams ?? r.teams) : [],
+  );
+  const prospect = signers.some((r) => r.prospect);
+  const mixed = prospect ? mixedProspectClaim(teams, claimed) : undefined;
+  const chips = signers.reduce<string[]>((all, r) => mergeChips(all, r.chips ?? []), []);
+  const unnumberedPrintRun = signers.find((r) => r.unnumberedPrintRun !== undefined)?.unnumberedPrintRun;
+  const printRun = signers.find((r) => r.printRun !== undefined)?.printRun;
+  return {
+    number: first.number,
+    players,
+    teams,
+    ...(prospect ? { prospect: true as const, ...(mixed ? { prospectClaimedTeams: mixed } : {}) } : {}),
+    ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
+    ...(signers.some((r) => r.manager) ? { manager: true as const } : {}),
+    ...(signers.some((r) => r.rookie) ? { rookie: true as const } : {}),
+    ...(chips.length > 0 ? { chips } : {}),
+    ...(first.subset !== undefined ? { subset: first.subset } : {}),
+    ...(printRun !== undefined ? { printRun } : {}),
+  };
+}
+
 /**
  * Collects rows and skipped lines for one parse, and finishes it: subsets,
  * groups, the per-leaf cap and the skipped list in line order.
  */
-/** Where a line sits beyond its number: a PDF's page, a workbook's sheet. */
-type LineAt = { page?: number; sheet?: string };
 
 class ParseCollector {
   readonly rows: PublishedChecklistRow[] = [];
-  private readonly rowAt: Array<{ line: number; text: string; at: LineAt }> = [];
+  private readonly rowAt: RowAt[] = [];
   readonly skipped: SkippedLine[] = [];
   readonly sections = new SectionTracker();
 
@@ -1787,13 +1935,15 @@ class ParseCollector {
 
   finish(format: PublishedChecklistFormat, hasSubsetColumn: boolean): PublishedChecklistParse {
     const mode = this.mode;
-    let rows = this.rows;
+    // NEO-914: before the per-leaf cap, so the cap counts cards, not signers.
+    const combined = combineRowPerSigner(this.rows, this.rowAt);
+    let rows = combined.rows;
     const withSubsets = hasSubsetColumn || this.sections.sawHeadingRow || this.sectioned;
     const subsets = withSubsets
       ? [...new Set(rows.flatMap((r) => (r.subset === undefined ? [] : [r.subset])))]
       : undefined;
     if (mode === "leaf" && (subsets?.length ?? 0) < 2 && rows.length > PUBLISHED_CHECKLIST_MAX_ROWS) {
-      for (const kept of this.rowAt.slice(PUBLISHED_CHECKLIST_MAX_ROWS)) {
+      for (const kept of combined.rowAt.slice(PUBLISHED_CHECKLIST_MAX_ROWS)) {
         this.skip(kept.line, kept.text, pastLimit(PUBLISHED_CHECKLIST_MAX_ROWS, false), kept.at);
       }
       rows = rows.slice(0, PUBLISHED_CHECKLIST_MAX_ROWS);

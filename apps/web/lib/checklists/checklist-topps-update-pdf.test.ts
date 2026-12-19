@@ -82,7 +82,13 @@ const allRows = () => sections.sections.flatMap((s) => s.rows);
 describe("Topps Update Series 2026 PDF through the real reader and parser", () => {
   it("keeps every printed card line and skips only the 28 one-cell text lines", () => {
     expect(printedLines).toBe(3848);
-    expect(sections.rowCount).toBe(3848);
+    // NEO-914: the combos and dual autographs print one line per player, so
+    // their 238 lines are 119 cards.
+    expect(sections.rowCount).toBe(3729);
+    expect(section("VETERAN COMBOS").rows).toHaveLength(16);
+    expect(rowsFor("VETERAN COMBOS", "Shohei Ohtani").map((r) => r.players)).toEqual([
+      ["Shohei Ohtani", "Kyle Tucker"],
+    ]);
     expect(sections.skipped).toHaveLength(28);
     expect(new Set(sections.skipped.map((s) => s.reason))).toEqual(
       new Set(["Only one column here, so it isn't a card"]),
@@ -235,13 +241,13 @@ describe("Topps Update Series 2026 PDF through the real reader and parser", () =
       ).toEqual([
         {
           number: "MLMDA-CAN",
-          players: ["Kristian Campbell"],
+          players: ["Kristian Campbell", "Roman Anthony"],
           teams: ["Boston Red Sox"],
         },
       ]);
       expect(
         section("MAJOR LEAGUE MATERIAL DUAL AUTOGRAPH CARDS").rows,
-      ).toHaveLength(14);
+      ).toHaveLength(7);
       expect(
         rowsFor("TOPPS FLAGSHIP AUTOGRAPH PATCH CARDS", "Max Muncy"),
       ).toEqual([
