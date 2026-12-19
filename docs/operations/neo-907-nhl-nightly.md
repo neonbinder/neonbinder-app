@@ -79,6 +79,42 @@ sweater numbers, positions and the like are dropped at the adapter.
   to, or whom a held id contradicts (`playerIdentity`), and a coach whose name an
   NB player holds. A coach is never linked by name: a name candidate is always a
   question.
+- **A changed id (NEO-817).** The NHL sometimes gives a player or a head coach a
+  second id, so NB's row holds the old one and the name finds one person linked
+  to a different id, asked about every night. Jason, 2026-12-19: "I'd rather have
+  the newest id stored so that we correctly pick up any updates, like changing
+  teams", and "This rule should apply across all syncs as well, not just MLB",
+  players and coaches (`lib/newestId.ts`). In the nightly, a row whose id nobody
+  holds takes the place of the id NB already holds for the one person it fits,
+  and no question is raised, when: nobody holds the incoming id; he is the only
+  player of his name in the sport (aliases count); he holds a different value in
+  that slot (`nhlPlayerId` for a roster row, `nhlCoachId` for a head coach: two
+  separate id spaces, each holding one value, each checked against its own list
+  only); his birth year does not conflict with the row's (only both known and
+  different blocks; a coach's year is read from the coach list when it gave
+  one); he already has a stint for this team, in this role (playing for a roster
+  row, manager for a coach), covering the stint year (an undated or open stint
+  counts; a coach's stint is `{S, S}` as the night writes it, so the stint year
+  is the one checked); his held id is not in the team's list tonight (every
+  player id the season file gave the team, as the adapter returns the rows,
+  before the unnameable-name and unread-birth-date filters, for a roster row; the
+  team's coach ids from the season's records for a head coach); the incoming id
+  does not share a normalised name with another different id of the same team
+  tonight (none of them is swapped in, whichever write chunk it falls in; one
+  person listed twice under one id is not a tie); he is not too young at the
+  stint year for the loader to match (the NEO-725 age rule); a coach's player id
+  (the D4 bridge id), if the record carries one, is not held in `nhlPlayerId` by
+  a different player; and no other row of the same call would take the same
+  player. The old id is discarded, nothing else on the person changes. Anything
+  else is asked as before. It runs before the leave-alone of a person with an
+  open question, so such a question is answered by the same night's sweep (it
+  reports under `nhlRosters`). The draft and both histories never do it: only
+  the nightly's roster and coach writes carry a list, and a team whose file
+  could not be read carries none. Each swap is counted (`idsSwapped`, a count
+  only, in the night's detail counts, plan and apply alike; a dry run reports
+  what it would swap). Each swap is a question the night used to raise, so the
+  safety stop adds `idsSwapped` to `suggestionsRaised` against the suggestions
+  limit (300), and its message says so; the stored and shown counts stay apart.
 - **Never:** deletes or renames an NB row, ends a stint (a player missing from
   the file closes nothing), creates a team, or guesses a team by name.
 - **A failed source fails its own step, is recorded, and does not stop the
@@ -159,6 +195,7 @@ the numbers (`lastRun.error` begins `Safety stop`). Read the dry run, then rerun
 with `{"override": true}`. The apply also stops if it runs past what the plan
 counted by more than a few rows, and a plan that lists more new people or
 questions than one step can carry fails closed, writing nothing.
+An id swapped to the newest (section 0) counts with the questions against the limit.
 
 ## 5. Rollout
 

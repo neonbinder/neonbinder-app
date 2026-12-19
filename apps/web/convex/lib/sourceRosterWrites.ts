@@ -843,7 +843,18 @@ export async function applyCoachRows(
     fetchedIds: args.fetchedIds,
     ...(args.tiedIds !== undefined ? { tiedIds: args.tiedIds } : {}),
     access: sourceIdAccess(source.coachSlot),
-    people: args.entries.map((e) => ({ key: e.key, name: e.name })),
+    people: args.entries.map((e) => {
+      const birthYear = datableBirthYear(e.birthDate ?? undefined);
+      return {
+        key: e.key,
+        name: e.name,
+        // The birth date a coach record carries (rule 5 blocks only when both years are known and differ).
+        ...(birthYear !== undefined ? { birthYear } : {}),
+        // NEO-907 (D4): his player id, read in the bridge's slot; a different player holding it stops the swap.
+        ...(e.bridgeId != null ? { bridgeId: e.bridgeId } : {}),
+      };
+    }),
+    ...(source.idBridge ? { bridgeSlots: [source.idBridge.holderSlot] } : {}),
     teamId,
     season,
     // The loader's coach stint starts at `season - span` (college basketball: a two-year season).

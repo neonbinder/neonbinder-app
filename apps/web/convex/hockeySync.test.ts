@@ -14,12 +14,12 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { normalizeTeamName } from "./teams";
 import { normalizePlayerName } from "./players";
 import { HOCKEY_LIMITS, hockeySyncIo } from "./hockeySync";
-import { linkPlayerSourceId } from "./lib/playerSourceIds";
+import { linkPlayerSourceId, sourceIdsOfPlayer } from "./lib/playerSourceIds";
 import { CARRY_CAPS } from "./lib/mlbSync/carryCaps";
 import { COUNT_KEYS } from "./lib/mlbSync/runCounts";
 import { DEFAULT_SAFETY_THRESHOLDS } from "./lib/mlbSync/safetyStop";
@@ -1619,5 +1619,571 @@ describe("hockeySync: the lease", () => {
     await t.mutation(internal.hockeySyncWrites.takeLease, { runId: "old-run", now: Date.now() - 3 * 60 * 60 * 1000 });
     expect((await night(t, { dryRun: true })).started).toBe(true);
     expect((await state(t)).nhlRosters.lastRun?.outcome).toBe("ok");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-817: a person whose NHL id changed takes the newest id. The NHL gives a
+// player or a coach a second id; NB's row holds the old one. The nightly takes
+// the new id when the rule's every condition holds (`lib/newestId.ts`) and asks
+// as before otherwise. Every person and id here is invented. The player slot
+// (`nhlPlayerId`) and the coach slot (`nhlCoachId`) are separate id spaces, each
+// holding one value, and each is checked against its own list only.
+// ---------------------------------------------------------------------------
+
+describe("hockeySync: the newest id (NEO-817)", () => {
+  type Years = NonNullable<Parameters<typeof seedPlayer>[2]["teamYears"]>;
+  type Seeded = Awaited<ReturnType<typeof seedWorld>>;
+  type NightPass = "nhlRosters" | "nhlDraft" | "nhlCoaches";
+  const identities = async (t: T) => (await questions(t)).filter((r) => r.kind === "playerIdentity");
+  const getPlayer = (t: T, id: Id<"players">) => t.run((ctx) => ctx.db.get(id));
+  const idsOf = (t: T, id: Id<"players">) => t.run((ctx) => sourceIdsOfPlayer(ctx, id));
+  const setYears = (t: T, id: Id<"players">, teamYears: Years) =>
+    t.run((ctx) => ctx.db.patch(id, { teamYears: teamYears as Doc<"players">["teamYears"] }));
+  const swaps = async (t: T, pass: NightPass) => ({
+    apply: (await state(t))[pass].lastRun?.detail?.counts.idsSwapped ?? 0,
+    plan: (await state(t))[pass].lastRun?.detail?.planCounts?.idsSwapped ?? 0,
+  });
+  const askedIds = async (t: T, slot: PlayerSourceSlot) =>
+    (await identities(t))
+      .map((r) => (r.kind === "playerIdentity" && r.sourceId?.slot === slot ? r.sourceId.value : undefined))
+      .filter((v): v is string => v !== undefined)
+      .sort();
+
+  // The roster player: the Foxes (team 91), label 2027, stint year 2026.
+  const P_OLD = "8999501";
+  const P_NEW = "8999502";
+  const P_NAME = "Lysander Pembrook";
+  const P_BORN = "1999-06-07";
+  const rosterRow = (id: string = P_NEW): RosterRow => ({ id, name: P_NAME, team: "91" });
+  /** Filler people for the Foxes: enough of them to push one id into a later write chunk (25 rows a call). */
+  const fillers = (): RosterRow[] =>
+    Array.from({ length: 30 }, (_, i) => ({
+      id: String(8999600 + i),
+      name: `Filler ${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}`,
+      team: "91",
+    }));
+  const rosterWorld = (rows: RosterRow[] = [rosterRow()]): World => {
+    const w = emptyWorld();
+    w.files[2027] = rows;
+    w.landing = Object.fromEntries(rows.map((r) => [r.id, P_BORN]));
+    for (const f of fillers()) w.landing[f.id] = "2000-01-01";
+    return w;
+  };
+  async function seedHeld(t: T, years: (w: Seeded) => Years, extra: { birthYear?: number } = {}) {
+    const w = await seedWorld(t);
+    const id = await seedPlayer(t, w.sportId, P_NAME, {
+      slot: ["nhlPlayerId", P_OLD],
+      birthDate: P_BORN,
+      birthYear: extra.birthYear ?? 1999,
+      teamYears: years(w),
+    });
+    await t.run((ctx) => ctx.db.patch(id, { aliases: ["Lys Pembrook"] }));
+    return { w, id };
+  }
+  const foxesThrough2026 = (w: Seeded): Years => [{ teamId: w.foxes, fromYear: 2025, toYear: 2026 }];
+  const foxesUntil2024 = (w: Seeded): Years => [{ teamId: w.foxes, fromYear: 2023, toYear: 2024 }];
+
+  // The coach: the Foxes' franchise 81, stint year 2026.
+  const C_OLD = "931";
+  const C_NEW = "932";
+  const C_NAME = "Thaddeus Ironwell";
+  const coachRecord = (id: string = C_NEW, extra: { player?: string | null } = {}): CoachRecord => ({
+    coach: id,
+    name: C_NAME,
+    franchise: "81",
+    ...extra,
+  });
+  const coachFillers = (): CoachRecord[] =>
+    Array.from({ length: 30 }, (_, i) => ({
+      coach: String(940 + i),
+      name: `Coachfill ${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}`,
+      franchise: "81",
+    }));
+  const coachWorld = (records: CoachRecord[] = [coachRecord()]): World => {
+    const w = emptyWorld();
+    w.franchiseTeams = [{ franchise: "81", team: "91" }];
+    w.coachRecords = records;
+    w.coachList = records.map((r) => ({ id: r.coach, name: r.name, player: r.player ?? null }));
+    return w;
+  };
+  async function seedCoach(t: T, years: (w: Seeded) => Years, extra: { playerSlot?: string } = {}) {
+    const w = await seedWorld(t);
+    const id = await seedPlayer(t, w.sportId, C_NAME, {
+      slots: [["nhlCoachId", C_OLD], ...(extra.playerSlot ? ([["nhlPlayerId", extra.playerSlot]] as Array<[PlayerSourceSlot, string]>) : [])],
+      birthYear: 1971,
+      teamYears: years(w),
+    });
+    await t.run((ctx) => ctx.db.patch(id, { aliases: ["Thad Ironwell"] }));
+    return { w, id };
+  }
+  const managerFrom2022 = (w: Seeded): Years => [{ teamId: w.foxes, fromYear: 2022, role: "manager" }];
+  const managerUntil2019 = (w: Seeded): Years => [{ teamId: w.foxes, fromYear: 2018, toYear: 2019, role: "manager" }];
+
+  describe("a roster player", () => {
+    test("with a question already open: takes the new id, the question is gone after one night, nothing else on him changes", async () => {
+      const t = convexTest(schema, modules);
+      // No stint covers 2026: the rule does not apply and the question is raised, as before.
+      const { w, id } = await seedHeld(t, foxesUntil2024);
+      installNhl(rosterWorld());
+      await night(t);
+      const open = (await identities(t)).filter((r) => r.targetId === id);
+      expect(open).toHaveLength(1);
+      expect(open[0]).toMatchObject({ syncSource: "nhl", sourceId: { slot: "nhlPlayerId", value: P_NEW } });
+      expect((await idsOf(t, id)).nhlPlayerId).toBe(P_OLD);
+
+      // His career now shows the playing stint on the Foxes; the question is still open.
+      await setYears(t, id, foxesThrough2026(w));
+      const before = (await getPlayer(t, id))!;
+      const count = (await t.run((ctx) => ctx.db.query("players").collect())).length;
+      installNhl(rosterWorld());
+      await night(t);
+
+      expect((await idsOf(t, id)).nhlPlayerId).toBe(P_NEW);
+      expect(await holderOf(t, "nhlPlayerId", P_OLD)).toBeNull();
+      expect((await holderOf(t, "nhlPlayerId", P_NEW))?._id).toBe(id);
+      expect(await identities(t)).toEqual([]);
+      const { lastUpdated: _a, ...was } = before;
+      const { lastUpdated: _b, ...now } = (await getPlayer(t, id))!;
+      expect(now).toEqual(was);
+      expect((await t.run((ctx) => ctx.db.query("players").collect())).length).toBe(count);
+      // One swap, counted by the apply and by the plan before it; the sweep cleared the question.
+      expect(await swaps(t, "nhlRosters")).toEqual({ apply: 1, plan: 1 });
+      expect((await state(t)).nhlRosters.lastRun?.counts.cleared).toBe(1);
+    });
+
+    test("a second night writes nothing, asks nothing and counts no swap", async () => {
+      const t = convexTest(schema, modules);
+      await seedHeld(t, foxesThrough2026);
+      installNhl(rosterWorld());
+      await night(t);
+      expect(await swaps(t, "nhlRosters")).toEqual({ apply: 1, plan: 1 });
+      const before = await snapshot(t);
+      installNhl(rosterWorld());
+      await night(t);
+      expect(await snapshot(t)).toEqual(before);
+      expect(await identities(t)).toEqual([]);
+      expect(await swaps(t, "nhlRosters")).toEqual({ apply: 0, plan: 0 });
+    });
+
+    test("a dry run writes nothing and counts the swap it would make (a dry run's counts are its plan's)", async () => {
+      const t = convexTest(schema, modules);
+      await seedHeld(t, foxesThrough2026);
+      installNhl(rosterWorld());
+      const before = await snapshot(t);
+      await night(t, { dryRun: true });
+      expect(await snapshot(t)).toEqual(before);
+      expect((await swaps(t, "nhlRosters")).apply).toBe(1);
+    });
+
+    test("an undated stint on the team counts as covering the season", async () => {
+      const t = convexTest(schema, modules);
+      const { id } = await seedHeld(t, (w) => [{ teamId: w.foxes }]);
+      installNhl(rosterWorld());
+      await night(t);
+      expect((await idsOf(t, id)).nhlPlayerId).toBe(P_NEW);
+      expect(await swaps(t, "nhlRosters")).toEqual({ apply: 1, plan: 1 });
+    });
+
+    test("swaps count toward the safety stop: a plan over the suggestions limit writes nothing", async () => {
+      const t = convexTest(schema, modules);
+      const { w } = await seedHeld(t, foxesThrough2026);
+      const second = await seedPlayer(t, w.sportId, "Ottoline Brackenfield", {
+        slot: ["nhlPlayerId", "8999511"],
+        birthDate: "1998-02-02",
+        birthYear: 1998,
+        teamYears: foxesThrough2026(w),
+      });
+      const world = rosterWorld([rosterRow(), { id: "8999512", name: "Ottoline Brackenfield", team: "91" }]);
+      world.landing["8999512"] = "1998-02-02";
+      const real = { ...DEFAULT_SAFETY_THRESHOLDS };
+      Object.assign(DEFAULT_SAFETY_THRESHOLDS, { suggestionsRaised: 1 });
+      try {
+        installNhl(world);
+        const before = await snapshot(t);
+        await night(t);
+        // Two swaps and no suggestion: over the limit of 1 only because the swaps count with them.
+        expect(await snapshot(t)).toEqual(before);
+        const s = await state(t);
+        expect(s.nhlRosters.lastRun?.error).toContain("suggestions raised");
+        expect(s.nhlRosters.lastRun?.error).toContain("ids swapped");
+        expect((await idsOf(t, second)).nhlPlayerId).toBe("8999511");
+        // Overridden: the same night is applied, both swapped.
+        installNhl(world);
+        await night(t, { override: true });
+        expect((await idsOf(t, second)).nhlPlayerId).toBe("8999512");
+        expect((await state(t)).nhlRosters.lastRun?.detail?.counts.idsSwapped).toBe(2);
+      } finally {
+        Object.assign(DEFAULT_SAFETY_THRESHOLDS, real);
+      }
+    });
+  });
+
+  describe("a roster person it does not swap: asks as before", () => {
+    type Case = {
+      title: string;
+      years?: (w: Seeded) => Years;
+      rows?: RosterRow[];
+      birthYear?: number;
+      /** The new id's page says this birth date (default: his own). */
+      born?: string;
+      extra?: (t: T, w: Seeded) => Promise<unknown>;
+    };
+    const cases: Case[] = [
+      { title: "the old id is on the club the same night (same chunk)", rows: [rosterRow(P_NEW), rosterRow(P_OLD)] },
+      {
+        title: "the old id is on the club the same night (the new id first, the old one in a later write chunk)",
+        rows: [rosterRow(P_NEW), ...fillers(), rosterRow(P_OLD)],
+      },
+      {
+        title: "the old id is on the club the same night (the old id first, the new one in a later write chunk)",
+        rows: [rosterRow(P_OLD), ...fillers(), rosterRow(P_NEW)],
+      },
+      { title: "his career has no stint on this club", years: (w) => [{ teamId: w.wrens, fromYear: 2025, toYear: 2026 }] },
+      { title: "his stint ended before the season", years: foxesUntil2024 },
+      {
+        title: "his stint on this club is a manager stint, not a playing one",
+        years: (w) => [{ teamId: w.foxes, fromYear: 2025, toYear: 2026, role: "manager" }],
+      },
+      { title: "birth years conflict", born: "1990-06-07" },
+      {
+        title: "another player of his name exists",
+        extra: async (t, w) => seedPlayer(t, w.sportId, P_NAME, { birthYear: 2003 }),
+      },
+    ];
+    test.each(cases)("$title", async ({ years, rows, born, extra }) => {
+      const t = convexTest(schema, modules);
+      const { w, id } = await seedHeld(t, years ?? foxesThrough2026);
+      if (extra) await extra(t, w);
+      const world = rosterWorld(rows);
+      if (born !== undefined) world.landing[P_NEW] = born;
+      installNhl(world);
+      await night(t);
+      expect((await idsOf(t, id)).nhlPlayerId).toBe(P_OLD);
+      expect((await holderOf(t, "nhlPlayerId", P_NEW))?._id).not.toBe(id);
+      expect(await swaps(t, "nhlRosters")).toEqual({ apply: 0, plan: 0 });
+    });
+  });
+
+  describe("two different ids with one name on the club", () => {
+    test("a player on the roster twice under different ids, in different write chunks: neither is swapped in, on two nights", async () => {
+      const t = convexTest(schema, modules);
+      const { id } = await seedHeld(t, foxesThrough2026);
+      for (let n = 0; n < 2; n++) {
+        installNhl(rosterWorld([rosterRow("8999701"), ...fillers(), rosterRow("8999702")]));
+        await night(t);
+        expect((await idsOf(t, id)).nhlPlayerId).toBe(P_OLD);
+        expect(await swaps(t, "nhlRosters")).toEqual({ apply: 0, plan: 0 });
+        expect(await askedIds(t, "nhlPlayerId")).toEqual(["8999701", "8999702"]);
+      }
+    });
+
+    test("one person listed twice under ONE id is not a tie", async () => {
+      const t = convexTest(schema, modules);
+      const { id } = await seedHeld(t, foxesThrough2026);
+      installNhl(rosterWorld([rosterRow(), ...fillers(), rosterRow()]));
+      await night(t);
+      expect((await idsOf(t, id)).nhlPlayerId).toBe(P_NEW);
+      expect(await swaps(t, "nhlRosters")).toEqual({ apply: 1, plan: 1 });
+    });
+  });
+
+  test("a namesake too young at the season is not swapped onto: the loader's new player follows", async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await seedHeld(t, foxesThrough2026, { birthYear: S - 14 });
+    const young = `${S - 14}-06-07`;
+    const world = rosterWorld();
+    world.landing[P_NEW] = young;
+    installNhl(world);
+    await night(t);
+    expect((await idsOf(t, id)).nhlPlayerId).toBe(P_OLD);
+    expect(await swaps(t, "nhlRosters")).toEqual({ apply: 0, plan: 0 });
+    // The loader's new player follows, created with the incoming id.
+    const created = await holderOf(t, "nhlPlayerId", P_NEW);
+    expect(created).not.toBeNull();
+    expect(created?._id).not.toBe(id);
+    // Control: the same row for a man born exactly 15 years before the season swaps.
+    const t2 = convexTest(schema, modules);
+    const control = await seedHeld(t2, foxesThrough2026, { birthYear: S - 15 });
+    const world2 = rosterWorld();
+    world2.landing[P_NEW] = `${S - 15}-06-07`;
+    installNhl(world2);
+    await night(t2);
+    expect((await idsOf(t2, control.id)).nhlPlayerId).toBe(P_NEW);
+  });
+
+  describe("the draft and the history runs never swap", () => {
+    test("a draft pick whose name a held player carries under another id: the id stays, a question is asked", async () => {
+      const t = convexTest(schema, modules);
+      const { id } = await seedHeld(t, foxesThrough2026);
+      const world = emptyWorld();
+      world.draft = [{ id: Number(P_NEW), name: P_NAME, birth: P_BORN, year: S, pick: 1 }];
+      installNhl(world);
+      await night(t);
+      expect((await idsOf(t, id)).nhlPlayerId).toBe(P_OLD);
+      expect(await swaps(t, "nhlDraft")).toEqual({ apply: 0, plan: 0 });
+      expect((await identities(t)).some((r) => r.targetId === id && r.sourceId?.value === P_NEW)).toBe(true);
+    });
+
+    test("the draft writer takes no list: a call that carries one is refused", async () => {
+      const t = convexTest(schema, modules);
+      await seedHeld(t, foxesThrough2026);
+      await expect(
+        t.mutation(internal.hockeySyncWrites.applyDraft, {
+          plan: false,
+          season: S,
+          loadStartedAt: Date.now(),
+          rows: [{ nhlPlayerId: P_NEW, fullName: P_NAME, birthDate: P_BORN }],
+          fetchedIds: [P_NEW],
+        } as never),
+      ).rejects.toThrow();
+    });
+  });
+
+  describe("the writers' own lists", () => {
+    const rosterCall = (t: T, w: Seeded, lists?: { fetchedIds: string[]; tiedIds?: string[] }) =>
+      t.mutation(internal.hockeySyncWrites.applyRoster, {
+        plan: false,
+        season: S,
+        teamId: w.foxes,
+        teamCode: "91",
+        loadStartedAt: Date.now(),
+        rows: [{ nhlPlayerId: P_NEW, fullName: P_NAME, birthDate: P_BORN }],
+        ...(lists ?? {}),
+      });
+
+    test("a call with no list never swaps; the same call with the club's list does", async () => {
+      const t = convexTest(schema, modules);
+      const { w, id } = await seedHeld(t, foxesThrough2026);
+      const none = await rosterCall(t, w);
+      expect(none.counts.idsSwapped).toBeUndefined();
+      expect((await idsOf(t, id)).nhlPlayerId).toBe(P_OLD);
+      const some = await rosterCall(t, w, { fetchedIds: [P_NEW] });
+      expect(some.counts.idsSwapped).toBe(1);
+      expect((await idsOf(t, id)).nhlPlayerId).toBe(P_NEW);
+    });
+
+    test("a tied id on the list is never swapped in, even when it is in this call alone", async () => {
+      const t = convexTest(schema, modules);
+      const { w, id } = await seedHeld(t, foxesThrough2026);
+      const out = await rosterCall(t, w, { fetchedIds: [P_NEW, "8999799"], tiedIds: [P_NEW, "8999799"] });
+      expect(out.counts.idsSwapped).toBeUndefined();
+      expect((await idsOf(t, id)).nhlPlayerId).toBe(P_OLD);
+    });
+
+    const coachCall = (t: T, w: Seeded, fetchedIds?: string[]) =>
+      t.mutation(internal.hockeySyncWrites.applyCoaches, {
+        plan: false,
+        season: S,
+        teamId: w.foxes,
+        teamCode: "91",
+        loadStartedAt: Date.now(),
+        entries: [{ coachId: C_NEW, name: C_NAME }],
+        ...(fetchedIds !== undefined ? { fetchedIds } : {}),
+      });
+
+    test("a coach call with no list never swaps; the same call with the club's list does", async () => {
+      const t = convexTest(schema, modules);
+      const { w, id } = await seedCoach(t, managerFrom2022);
+      const none = await coachCall(t, w);
+      expect(none.counts.idsSwapped).toBeUndefined();
+      expect((await idsOf(t, id)).nhlCoachId).toBe(C_OLD);
+      const some = await coachCall(t, w, [C_NEW]);
+      expect(some.counts.idsSwapped).toBe(1);
+      expect((await idsOf(t, id)).nhlCoachId).toBe(C_NEW);
+    });
+  });
+
+  describe("a head coach", () => {
+    test("with a question already open: takes the new id, the question is gone after one night, nothing else on him changes", async () => {
+      const t = convexTest(schema, modules);
+      // His manager stint ended in 2019: the rule does not apply and the question is raised, as before.
+      const { w, id } = await seedCoach(t, managerUntil2019);
+      installNhl(coachWorld());
+      await night(t);
+      const open = (await identities(t)).filter((r) => r.targetId === id);
+      expect(open).toHaveLength(1);
+      expect(open[0]).toMatchObject({ syncSource: "nhl", sourceId: { slot: "nhlCoachId", value: C_NEW } });
+      expect((await idsOf(t, id)).nhlCoachId).toBe(C_OLD);
+
+      // He has been the Foxes' manager since 2022 with no end: the question is still open.
+      await setYears(t, id, managerFrom2022(w));
+      const before = (await getPlayer(t, id))!;
+      const count = (await t.run((ctx) => ctx.db.query("players").collect())).length;
+      installNhl(coachWorld());
+      await night(t);
+
+      expect((await idsOf(t, id)).nhlCoachId).toBe(C_NEW);
+      expect(await holderOf(t, "nhlCoachId", C_OLD)).toBeNull();
+      expect(await identities(t)).toEqual([]);
+      const { lastUpdated: _a, ...was } = before;
+      const { lastUpdated: _b, ...now } = (await getPlayer(t, id))!;
+      expect(now).toEqual(was);
+      expect((await t.run((ctx) => ctx.db.query("players").collect())).length).toBe(count);
+      expect(await swaps(t, "nhlCoaches")).toEqual({ apply: 1, plan: 1 });
+      // The NHL's one sweep reports under the roster pass.
+      expect((await state(t)).nhlRosters.lastRun?.counts.cleared).toBe(1);
+    });
+
+    test("a second night writes nothing, asks nothing and counts no swap", async () => {
+      const t = convexTest(schema, modules);
+      await seedCoach(t, managerFrom2022);
+      installNhl(coachWorld());
+      await night(t);
+      const before = await snapshot(t);
+      installNhl(coachWorld());
+      await night(t);
+      expect(await snapshot(t)).toEqual(before);
+      expect(await identities(t)).toEqual([]);
+      expect(await swaps(t, "nhlCoaches")).toEqual({ apply: 0, plan: 0 });
+    });
+
+    test("a dry run writes nothing and counts the swap it would make", async () => {
+      const t = convexTest(schema, modules);
+      await seedCoach(t, managerFrom2022);
+      installNhl(coachWorld());
+      const before = await snapshot(t);
+      await night(t, { dryRun: true });
+      expect(await snapshot(t)).toEqual(before);
+      expect((await swaps(t, "nhlCoaches")).apply).toBe(1);
+    });
+
+    test("his own player id on tonight's roster is no reason to hold the swap: each id is read against its own list", async () => {
+      const t = convexTest(schema, modules);
+      const { id } = await seedCoach(t, managerFrom2022, { playerSlot: "8999801" });
+      const world = coachWorld([coachRecord(C_NEW, { player: "8999801" })]);
+      world.files[2027] = [{ id: "8999801", name: C_NAME, team: "92" }];
+      installNhl(world);
+      await night(t);
+      expect((await idsOf(t, id)).nhlCoachId).toBe(C_NEW);
+      expect((await idsOf(t, id)).nhlPlayerId).toBe("8999801");
+      expect(await swaps(t, "nhlCoaches")).toEqual({ apply: 1, plan: 1 });
+      expect(await swaps(t, "nhlRosters")).toEqual({ apply: 0, plan: 0 });
+    });
+
+    describe("a coach it does not swap: asks as before", () => {
+      type Case = {
+        title: string;
+        years?: (w: Seeded) => Years;
+        records?: CoachRecord[];
+        extra?: (t: T, w: Seeded) => Promise<unknown>;
+      };
+      const cases: Case[] = [
+        { title: "the old id is on the club's coach list the same night (same chunk)", records: [coachRecord(C_NEW), coachRecord(C_OLD)] },
+        {
+          title: "the old id is on the club's coach list the same night (the old id first, the new one in a later write chunk)",
+          records: [coachRecord(C_OLD), ...coachFillers(), coachRecord("990")],
+        },
+        {
+          title: "the old id is on the club's coach list the same night (the new id first, the old one in a later write chunk)",
+          records: [coachRecord("930"), ...coachFillers(), coachRecord(C_OLD)],
+        },
+        { title: "his manager stint is on another club", years: (w) => [{ teamId: w.wrens, fromYear: 2022, role: "manager" }] },
+        { title: "his manager stint ended before the season", years: managerUntil2019 },
+        {
+          title: "his stint on this club is a playing stint, not a manager one",
+          years: (w) => [{ teamId: w.foxes, fromYear: 2022, toYear: 2026 }],
+        },
+        {
+          title: "another player of his name exists",
+          extra: async (t, w) => seedPlayer(t, w.sportId, C_NAME, { birthYear: 1980 }),
+        },
+      ];
+      test.each(cases)("$title", async ({ years, records, extra }) => {
+        const t = convexTest(schema, modules);
+        const { w, id } = await seedCoach(t, years ?? managerFrom2022);
+        if (extra) await extra(t, w);
+        installNhl(coachWorld(records));
+        await night(t);
+        expect((await idsOf(t, id)).nhlCoachId).toBe(C_OLD);
+        expect((await idsOf(t, id)).nhlCoachId).not.toBe("930");
+        expect(await swaps(t, "nhlCoaches")).toEqual({ apply: 0, plan: 0 });
+      });
+    });
+
+    test("a coach listed under two ids on one club: neither is swapped in, in different write chunks too", async () => {
+      const t = convexTest(schema, modules);
+      const { id } = await seedCoach(t, managerFrom2022);
+      installNhl(coachWorld([coachRecord("985"), ...coachFillers(), coachRecord("986")]));
+      await night(t);
+      expect((await idsOf(t, id)).nhlCoachId).toBe(C_OLD);
+      expect(await swaps(t, "nhlCoaches")).toEqual({ apply: 0, plan: 0 });
+      expect(await askedIds(t, "nhlCoachId")).toEqual(["985", "986"]);
+    });
+
+    test("a namesake too young at the season is not swapped onto", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedWorld(t);
+      const id = await seedPlayer(t, w.sportId, C_NAME, {
+        slot: ["nhlCoachId", C_OLD],
+        birthYear: S - 14,
+        teamYears: managerFrom2022(w),
+      });
+      installNhl(coachWorld());
+      await night(t);
+      expect((await idsOf(t, id)).nhlCoachId).toBe(C_OLD);
+      expect(await swaps(t, "nhlCoaches")).toEqual({ apply: 0, plan: 0 });
+    });
+
+    describe("his player id (the bridge id) on the record", () => {
+      const BRIDGE = "8999801";
+      test("held by the same man: he swaps, and keeps both ids", async () => {
+        const t = convexTest(schema, modules);
+        const { id } = await seedCoach(t, managerFrom2022, { playerSlot: BRIDGE });
+        installNhl(coachWorld([coachRecord(C_NEW, { player: BRIDGE })]));
+        await night(t);
+        expect((await idsOf(t, id)).nhlCoachId).toBe(C_NEW);
+        expect((await idsOf(t, id)).nhlPlayerId).toBe(BRIDGE);
+        expect(await swaps(t, "nhlCoaches")).toEqual({ apply: 1, plan: 1 });
+        expect(await identities(t)).toEqual([]);
+      });
+
+      test("held by nobody: he swaps", async () => {
+        const t = convexTest(schema, modules);
+        const { id } = await seedCoach(t, managerFrom2022);
+        installNhl(coachWorld([coachRecord(C_NEW, { player: BRIDGE })]));
+        await night(t);
+        expect((await idsOf(t, id)).nhlCoachId).toBe(C_NEW);
+        expect(await swaps(t, "nhlCoaches")).toEqual({ apply: 1, plan: 1 });
+      });
+
+      test("held by a different player: no swap, today's bridge question runs", async () => {
+        const t = convexTest(schema, modules);
+        const { w, id } = await seedCoach(t, managerFrom2022);
+        const other = await seedPlayer(t, w.sportId, "Tobias Fennimore", {
+          slot: ["nhlPlayerId", BRIDGE],
+          birthDate: "1970-05-05",
+        });
+        installNhl(coachWorld([coachRecord(C_NEW, { player: BRIDGE })]));
+        await night(t);
+        expect((await idsOf(t, id)).nhlCoachId).toBe(C_OLD);
+        expect(await holderOf(t, "nhlCoachId", C_NEW)).toBeNull();
+        expect(await swaps(t, "nhlCoaches")).toEqual({ apply: 0, plan: 0 });
+        expect((await identities(t)).some((r) => r.targetId === other)).toBe(true);
+      });
+    });
+
+    test("a failed roster read does not stop a coach swap: each list comes from its own read", async () => {
+      const t = convexTest(schema, modules);
+      const { id } = await seedCoach(t, managerFrom2022);
+      const world = coachWorld();
+      world.files[2027] = 500;
+      installNhl(world);
+      await night(t);
+      expect((await idsOf(t, id)).nhlCoachId).toBe(C_NEW);
+      expect((await state(t)).nhlRosters.lastRun?.outcome).not.toBe("ok");
+    });
+  });
+
+  test("a failed roster file sends no list and swaps nobody: the player keeps his id", async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await seedHeld(t, foxesThrough2026);
+    const world = rosterWorld();
+    world.files[2027] = 500;
+    installNhl(world);
+    await night(t);
+    expect((await idsOf(t, id)).nhlPlayerId).toBe(P_OLD);
+    expect(await swaps(t, "nhlRosters")).toEqual({ apply: 0, plan: 0 });
+    expect((await state(t)).nhlRosters.lastRun?.outcome).not.toBe("ok");
   });
 });
