@@ -11,7 +11,11 @@
 // Who is this?") answered with the OTHER player of the name puts the managing
 // stint on the player who was picked, whose panel opens, and nothing on the one
 // asked about. A roster question that is dismissed writes nothing. Both the
-// coach's answer and the dismissal hold on a refresh.
+// coach's answer and the dismissal hold on a refresh. With Hockey picked in the
+// Sport filter, "Needs review" lists the NHL's question about a Hockey player and
+// not the one about a player of another sport alone. (That a sport's rows still
+// show behind 200 older ones of another sport is proved by
+// convex/mlbSyncSuggestions.sportList.test.ts, not here.)
 //
 // What every source's questions share (Link held until a pick, two sources on one
 // player, the phone layout, a refresh that keeps an open question) is proved by
@@ -21,7 +25,10 @@
 // the worker's custom sport (`customSport(env)`: no lookup, re-runs on one seed;
 // every name carries the attempt token), the teams in a career editor, so an
 // approval's stint lands on a team of the player's own sport. A "nameTie"
-// question judges no sport, so no Hockey player is needed. The custom sport
+// question judges no sport, so no Hockey player is needed for those. The one the
+// Hockey list shows is given Hockey as a second sport in his panel: the list takes
+// either sport, and a player CREATED in Hockey would be looked up (GUIDE "Enrichment
+// fixtures"), which a minted name must never be. The custom sport
 // carries no managing-stint label, so the coach question and the stint read
 // "manager". The questions have no UI writer (the nightly reads the release files
 // and the NHL), so `seedHockeySuggestion` plants them by each player's exact name
@@ -49,12 +56,24 @@ import { seedHockeySuggestion, syntheticNhlCoachId, syntheticNhlPlayerId } from 
 /** Any source the NHL's blocks must never name. */
 const OTHER_SOURCES = /MLB|nflverse|CFBD|NPB|hoopR|wehoop|ESPN/;
 
+/** The catalogue's own sport, the one the NHL's questions belong to. */
+const HOCKEY = "Hockey";
+
 /** A player's button in the master list (its name, then the sport and other facts). */
 function masterButton(page: Page, name: string): Locator {
   return page
     .getByRole("main")
     .getByRole("listitem")
     .getByRole("button", { name: new RegExp(`^${escapeRe(name)}(?![\\w])`) });
+}
+
+/**
+ * A player's button in the "Needs review" list. It is named by the player's name
+ * alone (what is asked is its description), so the match is exact; a master
+ * list button's name carries on into the sport, so it never answers to this.
+ */
+function reviewRow(page: Page, name: string): Locator {
+  return page.getByRole("main").getByRole("listitem").getByRole("button", { name, exact: true });
 }
 
 /** Filter the master list to `name` and open the player. */
@@ -108,6 +127,10 @@ test(
     await page.getByRole("link", { name: "Players", exact: true }).click();
     await expectPlayersLoaded(page);
     await addPlayerByHand(page, named, sport);
+    // He plays Hockey too, so the Hockey list is his as well (see Fixtures).
+    await page.getByRole("button", { name: "Add sport", exact: true }).click();
+    await page.getByRole("button", { name: `Add sport ${HOCKEY}`, exact: true }).click();
+    await expect(page.getByText(`Added ${HOCKEY}.`, { exact: true })).toBeVisible();
     await addPlayerByHand(page, rostered, sport);
     await createTeamInCareerEditor(page, { search: `Puk${T}`, location: teamLocation });
     await addPlayerByHand(page, coached, sport);
@@ -155,20 +178,24 @@ test(
       rosterTeamName: team,
     });
 
-    // ── The Sport filter with "Needs review" on (NEO-907): picking a sport keeps its rows listed ──
+    // ── "Needs review" with Hockey picked (NEO-907): Hockey's own NHL question is listed ──
     const sportPicker = page.getByRole("combobox", { name: "Sport", exact: true });
     const reviewToggle = page.getByRole("button", { name: /^Needs review \(\d[\d,]*\+?\)$/ });
     await page.getByRole("textbox", { name: "Filter players" }).fill("");
+    await sportPicker.selectOption({ label: HOCKEY });
+    await expect(sportPicker.getByRole("option", { selected: true })).toHaveText(HOCKEY);
     await reviewToggle.click();
     await expect(reviewToggle).toHaveAttribute("aria-pressed", "true");
-    const reviewRow = page.getByRole("main").getByRole("listitem").getByRole("button", { name: named, exact: true });
-    await sportPicker.selectOption({ label: "All sports" });
-    await expect(reviewRow).toBeVisible();
-    await sportPicker.selectOption({ label: sport });
-    await expect(sportPicker.getByRole("option", { selected: true })).toHaveText(sport);
-    await expect(reviewRow).toBeVisible();
+    await expect(reviewRow(page, named)).toBeVisible();
+    await expect(reviewRow(page, named)).toHaveAccessibleDescription("Name");
+    // The NHL asks about this one too, but he is in the custom sport alone.
+    await expect(reviewRow(page, rostered)).toHaveCount(0);
+    await expectAccessible(page, { label: "Player Management, Needs review with Hockey picked" });
     await reviewToggle.click();
     await expect(reviewToggle).toHaveAttribute("aria-pressed", "false");
+    // The list's search is the picked sport's: back to the sport every player here is in.
+    await sportPicker.selectOption({ label: sport });
+    await expect(sportPicker.getByRole("option", { selected: true })).toHaveText(sport);
 
     const aliases = page.getByRole("textbox", { name: "Aliases", exact: true });
     const removeLinks = page.getByRole("button", { name: "Remove Sync Links", exact: true });

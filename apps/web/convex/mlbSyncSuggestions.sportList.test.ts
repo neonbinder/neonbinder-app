@@ -8,7 +8,9 @@
  * Pinned here: the unscoped answer is what it was; the sport's own rows all
  * show; what the unscoped read showed for the sport still shows, a
  * multi-sport player included; no row twice; `capped` speaks for the sport's
- * own rows; a sport with no source of its own still gets what was shown.
+ * own rows; a sport with no source of its own still gets what was shown;
+ * MLB's rows (no `syncSource`) are Baseball's own; a settled question is not
+ * listed; only an admin may ask.
  *
  * Rows are planted straight through `upsertSuggestion`. Ids are synthetic.
  */
@@ -202,6 +204,82 @@ describe("listPending for one sport (NEO-907)", () => {
     const tennis = await list(t, { sportId: w.tennis });
     expect(tennis.rows.map((r) => r.targetId)).toEqual([tennisPlayer]);
     expect(tennis.capped).toBe(false);
+  });
+
+  test("Baseball's own rows are MLB's, which carry no source, behind the older window too", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await plantRows(t, w);
+    const target = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("players", {
+        name: "Bo Baseball",
+        nameNormalized: normalizePlayerName("Bo Baseball"),
+        sportId: w.baseball,
+        lastUpdated: 1_700_000_000_000,
+      });
+      await upsertSuggestion(ctx, {
+        kind: "playerIdentity",
+        targetId: id,
+        season: S,
+        reason: "nameTie",
+        mlbamId: 987_654,
+        mlbName: "Fixture Name",
+        otherPlayerIds: [],
+      });
+      const stored = await ctx.db
+        .query("mlbSyncSuggestions")
+        .withIndex("by_kind_and_source", (q) => q.eq("kind", "playerIdentity").eq("syncSource", undefined))
+        .collect();
+      expect(stored.map((r) => r.targetId)).toEqual([id]);
+      return id;
+    });
+    // Behind the football rows: the unscoped read never reaches it.
+    expect((await list(t)).rows.map((r) => r.targetId)).not.toContain(target);
+    const baseball = await list(t, { sportId: w.baseball });
+    expect(baseball.rows.map((r) => r.targetId)).toEqual([target]);
+    expect(baseball.rows[0].syncSource).toBeUndefined();
+    expect(baseball.capped).toBe(false);
+  });
+
+  test("a question of the sport's own source that no longer holds is not returned", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    // No football rows: the unscoped read examines both hockey rows itself.
+    const { dead, live } = await t.run(async (ctx) => {
+      const ask = async (name: string, mlbName: string) => {
+        const id = await ctx.db.insert("players", {
+          name,
+          nameNormalized: normalizePlayerName(name),
+          sportId: w.hockey,
+          lastUpdated: 1_700_000_000_000,
+        });
+        await upsertSuggestion(ctx, { kind: "playerName", targetId: id, season: S, syncSource: "nhl", mlbName });
+        return id;
+      };
+      const settled = await ask("Sid Settled", "Sidney Settled");
+      const open = await ask("Ollie Open", "Oliver Open");
+      // He now has the name the NHL gave, so there is nothing left to ask.
+      await ctx.db.patch(settled, {
+        name: "Sidney Settled",
+        nameNormalized: normalizePlayerName("Sidney Settled"),
+      });
+      return { dead: settled, live: open };
+    });
+    // The row is still stored; it is the read that leaves it out.
+    const stored = await t.run((ctx) => ctx.db.query("mlbSyncSuggestions").collect());
+    expect(stored.map((r) => r.targetId)).toContain(dead);
+    expect((await list(t)).rows.map((r) => r.targetId)).toEqual([live]);
+    expect((await list(t, { sportId: w.hockey })).rows.map((r) => r.targetId)).toEqual([live]);
+  });
+
+  test("only an admin may ask for a sport's list", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const args = { screen: "players" as const, sportId: w.hockey };
+    await expect(
+      t.withIdentity({ subject: "seller" }).query(api.mlbSyncSuggestions.listPending, args),
+    ).rejects.toThrow(/Admin access required/);
+    await expect(t.query(api.mlbSyncSuggestions.listPending, args)).rejects.toThrow(/Not authenticated/);
   });
 
   test("the teams screen ignores a sport", async () => {
