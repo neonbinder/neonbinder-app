@@ -272,8 +272,17 @@ describe("cardNumbersDifferByEnding (NEO-917)", () => {
     expect(cardNumbersDifferByEnding("RC-10", "RC-10A")).toBe(false);
   });
 
-  it("is true for several letters after a digit", () => {
-    expect(cardNumbersDifferByEnding("89B-1", "89B-1AB")).toBe(true);
+  it("is false for any letters straight after a digit: that is variation-like", () => {
+    expect(cardNumbersDifferByEnding("38", "38SP")).toBe(false);
+    expect(cardNumbersDifferByEnding("38SP", "38")).toBe(false);
+    expect(cardNumbersDifferByEnding("89B-1", "89B-1AB")).toBe(false);
+    expect(cardNumbersDifferByEnding("RC-10", "RC-10AU")).toBe(false);
+  });
+
+  it("is false when the shorter number ends in a digit and one letter: 38a / 38ab", () => {
+    expect(cardNumbersDifferByEnding("38a", "38ab")).toBe(false);
+    expect(cardNumbersDifferByEnding("38ab", "38a")).toBe(false);
+    expect(cardNumbersDifferByEnding("SSS1B", "SSS1BA")).toBe(false);
   });
 
   it("is false for 38a against 38b, identical numbers and numbers that only share a start", () => {

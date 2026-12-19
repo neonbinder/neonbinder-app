@@ -46,10 +46,11 @@ import {
   cardKey,
   fetchedIsVariation,
   linkCardsToSide,
+  sameWhoAsCard,
   type FetchedParallelCard,
   type LinkableNbCard,
 } from "./parallelCardLink";
-import { preferCardNumber } from "../../lib/cards/card-number";
+import { exactChecklistNumber, preferCardNumber } from "../../lib/cards/card-number";
 import type { PlatformSide } from "../platformSlots";
 
 const SIDES: readonly PlatformSide[] = ["bsc", "sportlots"];
@@ -209,6 +210,50 @@ export function pairLeftoverAcrossSides(
   return { born, ties };
 }
 
+/** One copy of a rebuild, reduced to what `withholdLeftoverSeenOnACopy` reads. */
+export type RebuildCopyFacts = {
+  /** The insert card the copy is made from (who is on it, whether a variation). */
+  card: LinkableNbCard;
+  /** The number the copy will carry. */
+  cardNumber: string;
+  /** Which sides the copy holds a link on. */
+  linked: Record<PlatformSide, boolean>;
+};
+
+/**
+ * NEO-917 (rebuild only) — a leftover marketplace card from one side is NOT
+ * born when a copy in this build lacks that side and is plausibly the same card:
+ * the same player(s) (the linker's own name test, `sameWhoAsCard`), or the same
+ * number and variation flag. It stays counted in `extraOnMarketplace`, as on
+ * main, instead of becoming a second card beside the copy. The add-new build
+ * does not use it.
+ */
+export function withholdLeftoverSeenOnACopy(
+  leftover: Record<PlatformSide, readonly FetchedParallelCard[]>,
+  copies: readonly RebuildCopyFacts[],
+): {
+  kept: Record<PlatformSide, FetchedParallelCard[]>;
+  withheld: Record<PlatformSide, FetchedParallelCard[]>;
+} {
+  const kept: Record<PlatformSide, FetchedParallelCard[]> = { bsc: [], sportlots: [] };
+  const withheld: Record<PlatformSide, FetchedParallelCard[]> = { bsc: [], sportlots: [] };
+  for (const side of SIDES) {
+    const lacking = copies.filter((c) => !c.linked[side]);
+    for (const f of leftover[side]) {
+      const number = exactChecklistNumber(f.cardNumber);
+      const seen = lacking.some(
+        (c) =>
+          sameWhoAsCard(c.card, f) ||
+          ((exactChecklistNumber(c.cardNumber) === number ||
+            exactChecklistNumber(c.card.cardNumber) === number) &&
+            fetchedIsVariation(f) === c.card.isVariation),
+      );
+      (seen ? withheld : kept)[side].push(f);
+    }
+  }
+  return { kept, withheld };
+}
+
 export function planNewParallelCards(
   input: NewParallelCardsInput,
 ): NewParallelCardsPlan {
@@ -276,10 +321,16 @@ export function planNewParallelCards(
     if (fresh.length === 0) continue;
 
     // 3. The new cards against the insert's source cards.
-    const toSource = linkCardsToSide(source, fresh, {
-      nb: prefixes.source,
-      fetched: prefixes.parallel,
-    });
+    // NEO-917 — a source card already on the parallel takes no ending: a new
+    // card "S-ABA" is not its twin when the parallel already holds "S-AB".
+    const toSource = linkCardsToSide(
+      source,
+      fresh,
+      { nb: prefixes.source, fetched: prefixes.parallel },
+      {
+        noEndingFor: new Set(source.filter((c) => parallelKeys.has(cardKey(c))).map((c) => c.id)),
+      },
+    );
     const claimed = new Set<FetchedParallelCard>();
     for (const [sourceId, outcome] of toSource.outcomes) {
       if (outcome.kind !== "linked") continue;

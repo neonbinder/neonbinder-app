@@ -358,7 +358,7 @@ export function addedText(result: ParallelBuildResult): string {
   return parts.join(", ");
 }
 
-/** "3 left off — not on either marketplace's list": the built line's clause, and the Set Up ledger's (NEO-917). */
+/** "3 left off — not on either marketplace's list": the built line's clause (NEO-917). The Set Up ledger says just "3 left off". */
 export function leftOffText(count: number): string {
   return `${count} left off — not on either marketplace's list`;
 }
@@ -534,7 +534,7 @@ export function builtText(
       `${plural(legacy, "old link", "old links")} to ${possessive(source)} cards removed`,
     );
   }
-  if (result.copied > 0 && added > 0) {
+  if (added > 0) {
     parts.push(`${added} added that ${source} doesn't have`);
   }
   parts.push(...extraClauses);

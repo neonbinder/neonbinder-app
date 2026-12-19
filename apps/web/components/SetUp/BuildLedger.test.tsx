@@ -69,7 +69,7 @@ describe("deriveBuildRows", () => {
     ]);
   });
 
-  it("says how many cards a built parallel left off, in the build line's own words (NEO-917)", () => {
+  it("says how many cards a built parallel left off, as a bare count (NEO-917)", () => {
     const rows = deriveBuildRows(
       [
         job({ name: "A", leafId: "a", status: "built", leftOff: 3 }),
@@ -84,9 +84,9 @@ describe("deriveBuildRows", () => {
       ]),
     );
     expect(rows.map((r) => [r.state, r.text])).toEqual([
-      ["done", "Built 24 cards · 3 left off — not on either marketplace's list"],
-      ["tidy", "Built · 3 cards left · 1 left off — not on either marketplace's list"],
-      ["done", "Built · 2 left off — not on either marketplace's list"],
+      ["done", "Built 24 cards · 3 left off"],
+      ["tidy", "Built · 3 cards left · 1 left off"],
+      ["done", "Built · 2 left off"],
       ["done", "Built 5 cards"],
     ]);
   });

@@ -2,7 +2,6 @@ import { useId, type MutableRefObject, type Ref } from "react";
 import NeonButton from "@/components/modules/NeonButton";
 import { LiveLine, RunGlyph, SleeveStrip, type RunLineKind } from "@/components/modules/RunLedger";
 import { cardsLeftText } from "@/components/SetSelector/tidy/walk-order";
-import { leftOffText } from "@/components/SetSelector/ParallelBuildPanel";
 import { cardsText } from "./FetchLedger";
 import type { SetUpJobView } from "./setUpApi";
 import { TIDY_ALL_KEY } from "./useTidyAll";
@@ -113,8 +112,10 @@ export function deriveBuildRows(
         };
       case "built": {
         const facts = attention.get(job.leafId);
-        // NEO-917: a parallel that left source cards off says so, in the build line's own words.
-        const leftOff = job.leftOff && job.leftOff > 0 ? ` · ${leftOffText(job.leftOff)}` : "";
+        // NEO-917: a parallel that left source cards off says how many. Just the
+        // count: a marketplace can list the card under another spelling, so
+        // "not on either marketplace's list" is not always true.
+        const leftOff = job.leftOff && job.leftOff > 0 ? ` · ${job.leftOff} left off` : "";
         if (facts && facts.attention > 0) {
           return {
             job,

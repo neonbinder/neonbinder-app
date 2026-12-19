@@ -749,28 +749,81 @@ describe("linkCardsToSide — a number that differs only in its ending (NEO-917)
     expect(r.tied).toEqual(parallelCards);
   });
 
-  test("a prefix candidate and an ending candidate for one card are a tie", () => {
+  test("the prefix tier settles first: a card with a prefix candidate never reaches the ending tier (RC-10 Trout)", () => {
+    const nbCards = [nb({ id: "n1", cardNumber: "RC-10", ...who("Mike Trout") })];
+    const parallelCards = [
+      fetched({ ref: "by-prefix", cardNumber: "T88-10", ...theirs("Mike Trout") }),
+      fetched({ ref: "au", cardNumber: "RC-10AU", ...theirs("Mike Trout") }),
+    ];
+    const r = linkCardsToSide(nbCards, parallelCards);
+    expect(r.outcomes.get("n1")).toEqual({ kind: "linked", card: parallelCards[0], via: "prefix" });
+    // The extra-letters row is no tie of anything: it stays a card of its own.
+    expect(r.unclaimed).toEqual([parallelCards[1]]);
+    expect(r.tied).toEqual([]);
+  });
+
+  test("a fetched card that is a prefix candidate is not the ending tier's to give away (89B-1 / 89M-1AU)", () => {
+    const nbCards = [
+      nb({ id: "b", cardNumber: "89B-1", ...who("Joe Montana") }),
+      nb({ id: "m", cardNumber: "89M-1AU", ...who("Joe Montana") }),
+    ];
+    const parallelCards = [fetched({ ref: "p1", cardNumber: "89M-1", ...theirs("Joe Montana") })];
+    const r = linkCardsToSide(nbCards, parallelCards);
+    expect(r.outcomes.get("b")).toEqual({ kind: "linked", card: parallelCards[0], via: "prefix" });
+    expect(r.outcomes.get("m")).toEqual({ kind: "none" });
+  });
+
+  test("a prefix tie is left alone by the ending tier too: a card with two prefix candidates links to neither", () => {
     const nbCards = [nb({ id: "n1", cardNumber: "89B-1", ...who("Joe Montana") })];
     const parallelCards = [
-      fetched({ ref: "by-prefix", cardNumber: "89M-1", ...theirs("Joe Montana") }),
-      fetched({ ref: "by-ending", cardNumber: "89B-1XY", ...theirs("Joe Montana") }),
+      fetched({ ref: "a", cardNumber: "89M-1", ...theirs("Joe Montana") }),
+      fetched({ ref: "b", cardNumber: "T88-1", ...theirs("Joe Montana") }),
     ];
     const r = linkCardsToSide(nbCards, parallelCards);
     expect(r.outcomes.get("n1")).toEqual({ kind: "none" });
   });
 
-  test("a prefix proposal and an ending proposal for one fetched card are a tie", () => {
-    // 89M-1AB is 89B-1's prefix twin? No: its remainder is not "1" (it has no
-    // remainder to read), so only the ending tier can reach it, from 89M-1.
-    // Both 89M-1 and 89M-1A cards (the same player) reach it.
+  test("an ending proposal keeps its own reach: two cards reaching one fetched card by ending are a tie", () => {
     const nbCards = [
-      nb({ id: "x", cardNumber: "89M-1", ...who("Joe Montana") }),
-      nb({ id: "y", cardNumber: "89M-1A", ...who("Joe Montana") }),
+      nb({ id: "x", cardNumber: "SSS-A", ...who("Joe Montana") }),
+      nb({ id: "y", cardNumber: "SSS-AB", ...who("Joe Montana") }),
     ];
-    const parallelCards = [fetched({ ref: "p1", cardNumber: "89M-1AB", ...theirs("Joe Montana") })];
+    const parallelCards = [fetched({ ref: "p1", cardNumber: "SSS-ABA", ...theirs("Joe Montana") })];
     const r = linkCardsToSide(nbCards, parallelCards);
     expect(r.outcomes.get("x")).toEqual({ kind: "none" });
     expect(r.outcomes.get("y")).toEqual({ kind: "none" });
+    expect(r.tied).toEqual(parallelCards);
+  });
+
+  test("a team card, keyed on its number alone, never takes an ending (TC-LA / TC-LAD)", () => {
+    const nbCards = [nb({ id: "t", cardNumber: "TC-LA", cardName: "Angels Team", namesOnCard: [], isTeamCard: true })];
+    const parallelCards = [fetched({ ref: "p1", cardNumber: "TC-LAD", ...theirs("Shohei Ohtani") })];
+    const r = linkCardsToSide(nbCards, parallelCards);
+    expect(r.outcomes.get("t")).toEqual({ kind: "none" });
+    expect(r.unclaimed).toEqual(parallelCards);
+    expect(r.tied).toEqual([]);
+  });
+
+  test("a number past MAX_CARD_NUMBER_LENGTH takes no part in the ending tier", () => {
+    const stem = "S".repeat(31);
+    const nbCards = [nb({ id: "n1", cardNumber: `${stem}-A`, ...who("Adrian Beltre") })];
+    const parallelCards = [fetched({ ref: "p1", cardNumber: `${stem}-AB`, ...theirs("Adrian Beltre") })];
+    const r = linkCardsToSide(nbCards, parallelCards);
+    expect(r.outcomes.get("n1")).toEqual({ kind: "none" });
+    expect(r.unclaimed).toEqual(parallelCards);
+    // The same pair, short enough, does link.
+    const short = [nb({ id: "n2", cardNumber: "S-A", ...who("Adrian Beltre") })];
+    const shortFetched = [fetched({ ref: "p2", cardNumber: "S-AB", ...theirs("Adrian Beltre") })];
+    expect(linkCardsToSide(short, shortFetched).outcomes.get("n2")).toMatchObject({ kind: "linked", via: "ending" });
+  });
+
+  test("noEndingFor: a card named there neither links by an ending nor ties the fetched card", () => {
+    const nbCards = [nb({ id: "n1", cardNumber: "S-AB", ...who("Mike Trout") })];
+    const parallelCards = [fetched({ ref: "p1", cardNumber: "S-ABA", ...theirs("Mike Trout") })];
+    const r = linkCardsToSide(nbCards, parallelCards, {}, { noEndingFor: new Set(["n1"]) });
+    expect(r.outcomes.get("n1")).toEqual({ kind: "none" });
+    expect(r.unclaimed).toEqual(parallelCards);
+    expect(r.tied).toEqual([]);
   });
 
   test("a fetched card a card's full key wants is never given to the ending tier", () => {

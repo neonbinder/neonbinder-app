@@ -171,6 +171,7 @@ import { listingNamesAPlayer } from "./lib/cardPlayerDefaults";
 import {
   pairLeftoverAcrossSides,
   planNewParallelCards,
+  withholdLeftoverSeenOnACopy,
   type PlannedBorn,
 } from "./lib/parallelNewCards";
 import { checklistRowFactsForCards, type ChecklistRowFacts } from "./lib/variantPrintRun";
@@ -3869,7 +3870,7 @@ async function insertBornCards(
       },
     );
     if (page.changed) return { changed: true, labels, titlesToFix, createdKeys, firstCreatedId };
-    labels.push(...page.bornLabels);
+    labels.push(...page.bornLabels.map(safeMarketplaceText));
     for (const { key, id } of page.bornCreated) {
       bornIdByKey.set(key, id);
       createdKeys.add(key);
@@ -4838,12 +4839,28 @@ export const buildParallelChecklist = action({
     // marketplace is still left off (J2). A rival, an over-long number and a
     // card a number ending could not settle stay with the operator and are
     // counted in `extraOnMarketplace`.
-    const bornPlan = pairLeftoverAcrossSides(unclaimedBySide, plan.parallelPrefix);
+    // A leftover a copy lacking its side is plausibly the same card as (the same
+    // player(s), or the same number and variation flag) is not born beside that
+    // copy: it stays counted in `extraOnMarketplace`, as on main.
+    const linkableById = new Map(linkable.map((c) => [c.id as string, c]));
+    const seenOnCopy = withholdLeftoverSeenOnACopy(
+      unclaimedBySide,
+      copies.map((c) => ({
+        card: linkableById.get(c.sourceCardId as string)!,
+        cardNumber: c.cardNumber ?? c.expect.cardNumber,
+        linked: { bsc: c.bsc !== undefined, sportlots: c.sportlots !== undefined },
+      })),
+    );
+    const bornPlan = pairLeftoverAcrossSides(seenOnCopy.kept, plan.parallelPrefix);
     const bornShaped = shapeBornCards(bornPlan.born);
     const sourceCardById = new Map(insertCards.cards.map((c) => [c._id as string, c]));
     const unplaced: Record<PlatformSide, Set<FetchedParallelCard>> = {
-      bsc: new Set([...bornPlan.ties.bsc, ...tiedBySide.bsc]),
-      sportlots: new Set([...bornPlan.ties.sportlots, ...tiedBySide.sportlots]),
+      bsc: new Set([...bornPlan.ties.bsc, ...tiedBySide.bsc, ...seenOnCopy.withheld.bsc]),
+      sportlots: new Set([
+        ...bornPlan.ties.sportlots,
+        ...tiedBySide.sportlots,
+        ...seenOnCopy.withheld.sportlots,
+      ]),
     };
     for (const b of bornShaped.overlong) {
       if (b.bsc) unplaced.bsc.add(b.bsc);
@@ -4856,9 +4873,16 @@ export const buildParallelChecklist = action({
         cards: left.slice(0, MAX_LISTED_CARDS).map((c) => safeMarketplaceText(cardLabel(c))),
       };
     }
-    // A parallel with nothing copied but cards born is a real build.
-    if (copies.length === 0 && bornShaped.planned.length === 0 && old.cards.length > 0) {
+    // Nothing copied over cards the parallel already holds: refused, as on main,
+    // and nothing is deleted. A first build (no old cards) with nothing copied
+    // still births the marketplace's own cards.
+    if (copies.length === 0 && old.cards.length > 0) {
       return blocked(BLOCKED_NOTHING_MATCHED, { sidesFetched: answered });
+    }
+    // Before anything is deleted: a build never makes a parallel the next
+    // rebuild would refuse for size.
+    if (copies.length + bornShaped.planned.length > MAX_INSERT_CARDS_FOR_BUILD) {
+      return blocked(BLOCKED_TOO_MANY_CARDS, { sidesFetched: answered });
     }
     // The old cards are deleted before anything is inserted, so a born
     // variation's parent is a copy of this run or another born card.

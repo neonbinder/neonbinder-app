@@ -384,8 +384,10 @@ describe("builtText / detailBuckets — a build that kept the marketplace's own 
     );
   });
 
-  test("a parallel with nothing copied but cards added is a build of those, not 'nothing copied'", () => {
-    expect(builtText(keptResult({ copied: 0, notCopied: 0 }), "Rainbow Blue")).toBe("Built 168 cards");
+  test("a parallel with nothing copied but cards added is a build of those, not 'nothing copied', and still says how many were added", () => {
+    expect(builtText(keptResult({ copied: 0, notCopied: 0 }), "Rainbow Blue")).toBe(
+      "Built 168 cards, 168 added that Rainbow Blue doesn't have",
+    );
   });
 
   test("a build that added nothing reads as it did", () => {
@@ -404,7 +406,7 @@ describe("builtText / detailBuckets — a build that kept the marketplace's own 
     );
   });
 
-  test("leftOffText is the one wording the Set Up ledger shares", () => {
+  test("leftOffText is the built line's own wording (the Set Up ledger says just the count)", () => {
     expect(leftOffText(3)).toBe("3 left off — not on either marketplace's list");
   });
 

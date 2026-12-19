@@ -266,6 +266,33 @@ describe("planNewParallelCards — a number ending (NEO-917)", () => {
   });
 });
 
+describe("planNewParallelCards — a source card already on the parallel takes no ending (NEO-917)", () => {
+  test("the parallel holds S-AB Trout linked and the marketplace also lists S-ABA Trout: S-ABA is born", () => {
+    const existing = [
+      onParallel({ id: "p1", who: "Mike Trout", cardNumber: "S-AB", bscRef: "b-ab" }),
+    ];
+    const source = [sourceCard({ id: "s1", who: "Mike Trout", cardNumber: "S-AB" })];
+    const fetched = {
+      bsc: [
+        onMarketplace({ ref: "b-ab", who: "Mike Trout", cardNumber: "S-AB" }),
+        onMarketplace({ ref: "b-aba", who: "Mike Trout", cardNumber: "S-ABA" }),
+      ],
+    };
+    const result = plan({ existing, source, fetched });
+    expect(result.ties.bsc).toEqual([]);
+    expect(result.copies).toEqual([]);
+    expect(result.born).toEqual([{ cardNumber: "S-ABA", bsc: fetched.bsc[1] }]);
+  });
+
+  test("a source card NOT on the parallel still takes the ending: S-ABA is its copy", () => {
+    const source = [sourceCard({ id: "s1", who: "Mike Trout", cardNumber: "S-AB" })];
+    const fetched = { bsc: [onMarketplace({ ref: "b-aba", who: "Mike Trout", cardNumber: "S-ABA" })] };
+    const result = plan({ source, fetched });
+    expect(result.copies).toEqual([{ sourceCardId: "s1", bsc: fetched.bsc[0], prefixNumber: "S-ABA" }]);
+    expect(result.born).toEqual([]);
+  });
+});
+
 describe("pairLeftoverAcrossSides (NEO-917, step 4 shared with the rebuild)", () => {
   test("is the plan's own step 4: an exactly-one pair is one card, the rest stay one-sided", () => {
     const bsc = [
