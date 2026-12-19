@@ -100,6 +100,7 @@ import { MIN_BIRTH_YEAR } from "../lib/players/career-years";
 import { sortTeamYears } from "../lib/players/team-tenure";
 import { teamFullName } from "../lib/teams/team-name";
 import { playerBelongsToSport, sameNamePlayers } from "./players";
+import { takeNewestIds, type NewestIdAccess } from "./lib/newestId";
 import { baseballSportId, MLB_SYNC_SPORT } from "./lib/mlbSync/sportRow";
 import type { SyncSource } from "./lib/sourceSlots";
 import { stintRoleValidator } from "./lib/stintRole";
@@ -861,127 +862,32 @@ function rosterWire(row: CoreRow, stints: CorePlan["wire"]["stints"]): CorePlan[
 }
 
 /**
- * NEO-817 — the coach whose MLB person id changed. MLB sometimes gives a former
- * player a second person id when he becomes a coach; NB's row holds the old one,
- * so the name finds one candidate who holds ANOTHER id and `holdsOtherId` is
- * asked about, every night (a dismissal only deletes the question).
- *
- * Jason: "I'd rather have the newest id stored so that we correctly pick up
- * any updates, like changing teams." For a COACH row in the current season's
- * nightly (the caller passes `staffIds` only then), when
- *  - nobody holds the incoming id,
- *  - the loader's own preview finds exactly one candidate and he holds a
- *    different MLB id (`identityFacts`' `holdsOtherId`, the question that would
- *    be raised), and he is the ONLY same-name player in the sport,
- *  - he already has a coach stint for this team covering this season
- *    (`classifyStint`'s `present`, production's own test), and
- *  - his held id is not also on this club's coach roster tonight (`staffIds`,
- *    the club's coach roster as the adapter returns it, managers included),
- * his `externalIds.mlbamId` becomes the incoming id and nothing is asked. The
- * old id is kept nowhere; no other field is touched. A birth year that
- * contradicts is the loader's `create`, never `holdsOtherId`, so it never gets
- * here.
- *
- * Decided BEFORE the open-question skip: an open `holdsOtherId` question
- * leaves the person alone, so without this a person who already has one
- * would never reach the rule. A swapped person is marked `leftAlone` for the
- * rest of that night. Writes only when `write`; a plan decides the same
- * and writes nothing. Returns the people swapped (or, in a plan, who would be).
+ * NEO-817 — `lib/newestId.ts` over `players.externalIds.mlbamId`. MLB sometimes
+ * gives a person a second id (a former player becomes a coach), and the rule
+ * there swaps NB's held id for the incoming one instead of asking every night.
+ * The patch touches the id and `lastUpdated` and nothing else.
  */
-async function coachIdSwaps(
-  ctx: MutationCtx,
-  input: {
-    write: boolean;
-    sportId: Id<"selectorOptions">;
-    season: number;
-    teamId: Id<"teams">;
-    loadStartedAt: number;
-    rows: ReadonlyArray<CoreRow>;
-    staffIds: ReadonlySet<number>;
+const mlbamIdAccess: NewestIdAccess = {
+  holders: async (ctx, id) =>
+    (
+      await ctx.db
+        .query("players")
+        .withIndex("by_mlbam_id", (q) => q.eq("externalIds.mlbamId", Number(id)))
+        .take(2)
+    ).map((p) => p._id),
+  heldBy: async (_ctx, player) => {
+    const id = player.externalIds?.mlbamId;
+    return id === undefined ? undefined : String(id);
   },
-): Promise<Set<number>> {
-  const swapped = new Set<number>();
-  const { teamId, season, sportId } = input;
-  const pending: CoreRow[] = [];
-  for (const row of input.rows) {
-    const held = await ctx.db
-      .query("players")
-      .withIndex("by_mlbam_id", (q) => q.eq("externalIds.mlbamId", row.personId))
-      .take(1);
-    if (held.length > 0) continue;
-    try {
-      rowPlayerName(row.fullName, String(row.personId));
-    } catch {
-      // The loader would refuse this name; the normal path reports it.
-      continue;
-    }
-    pending.push(row);
-  }
-  if (pending.length === 0) return swapped;
-
-  const preview = await loadRosterPlayers(
-    ctx,
-    {
-      sport: MLB_SYNC_SPORT,
-      loadStartedAt: input.loadStartedAt,
-      players: pending.map((row) =>
-        rosterWire(row, [{ teamId, fromYear: season, toYear: season, role: "coach" }]),
-      ),
-    },
-    false,
-  );
-  const link = planPlayerLinks(preview.results);
-  const byKey = new Map(pending.map((row) => [String(row.personId), row] as const));
-  const incoming = new Map(
-    pending.map((row) => [
-      String(row.personId),
-      {
-        mlbamId: row.personId,
-        mlbName: row.fullName,
-        source: "coach" as const,
-      },
-    ]),
-  );
-  const facts = await identityFacts(ctx, link, incoming, sportId);
-  // What each swapped player holds now (a plan writes nothing, so it keeps its own account).
-  const heldNow = new Map<Id<"players">, number>();
-  for (const g of link.ambiguous) {
-    const row = byKey.get(g.key);
-    if (!row || g.candidates.length !== 1) continue;
-    const candidateId = g.candidates[0];
-    if (!facts.holdsOtherId?.get(g.key)?.has(candidateId)) continue;
-    // The only same-name player in the sport (the loader's own name reading).
-    const named = await sameNamePlayers(
-      ctx,
-      rowPlayerName(row.fullName, String(row.personId)).nameNormalized,
-      sportId,
-    );
-    if (named.length !== 1 || named[0]._id !== candidateId) continue;
-    // Fresh, and after any earlier swap of this call: two coaches of one name
-    // never take one player's id in turn.
-    const candidate = await ctx.db.get(candidateId);
-    if (!candidate) continue;
-    const heldId = heldNow.get(candidateId) ?? candidate.externalIds?.mlbamId;
-    if (heldId === undefined || heldId === row.personId) continue;
-    const holders = await ctx.db
-      .query("players")
-      .withIndex("by_mlbam_id", (q) => q.eq("externalIds.mlbamId", row.personId))
-      .take(1);
-    if (holders.length > 0) continue;
-    if (input.staffIds.has(heldId)) continue;
-    if (classifyStint(candidate.teamYears ?? [], { teamId, season, role: "coach" }).kind !== "present")
-      continue;
-    heldNow.set(candidateId, row.personId);
-    swapped.add(row.personId);
-    if (input.write) {
-      await ctx.db.patch(candidateId, {
-        externalIds: { ...(candidate.externalIds ?? {}), mlbamId: row.personId },
-        lastUpdated: Date.now(),
-      });
-    }
-  }
-  return swapped;
-}
+  replace: async (ctx, player, from, to) => {
+    if (player.externalIds?.mlbamId !== Number(from)) return false;
+    await ctx.db.patch(player._id, {
+      externalIds: { ...(player.externalIds ?? {}), mlbamId: Number(to) },
+      lastUpdated: Date.now(),
+    });
+    return true;
+  },
+};
 
 /**
  * The one identify-and-load core the roster, manager and draft feeds share
@@ -1018,12 +924,12 @@ async function identifyAndLoad(
     nightShared?: ReadonlyArray<Id<"players">>;
     standingShared?: ReadonlyArray<Id<"players">>;
     /**
-     * NEO-817: every MLB person id on this club's coach roster tonight, managers
-     * included, as fetched. Present only for the current season's nightly coach
-     * group, and only then may a coach's changed MLB id be swapped in
-     * (`coachIdSwaps`); absent = never.
+     * NEO-817: every MLB person id fetched for this club tonight (the player
+     * roster, plus the coach roster for a staff group). Present only in the
+     * current season's nightly, and only then may a changed MLB id be swapped
+     * in (`takeNewestIds`); absent (history runs, the draft) = never.
      */
-    staffIds?: ReadonlyArray<number>;
+    fetchedIds?: ReadonlyArray<number>;
   },
 ): Promise<{
   plans: CorePlan[];
@@ -1050,21 +956,29 @@ async function identifyAndLoad(
   );
   if (input.plan) for (const id of input.plannedAskedIds ?? []) askedOpen.add(id);
   // NEO-817: decided before the leave-alone below, which an open question on
-  // exactly this person would otherwise make permanent.
-  const idSwapped =
-    kind === "coach" && input.staffIds !== undefined && teamId !== null
-      ? await coachIdSwaps(ctx, {
-          write,
-          sportId,
-          season,
-          teamId,
-          loadStartedAt: input.loadStartedAt,
-          rows: input.rows,
-          staffIds: new Set(input.staffIds),
-        })
-      : new Set<number>();
+  // exactly this person would otherwise make permanent. A rehab row is left out.
+  const swappedKeys = await takeNewestIds(ctx, {
+    write,
+    sportId,
+    fetchedIds: kind === "draft" ? undefined : input.fetchedIds?.map(String),
+    access: mlbamIdAccess,
+    people: input.rows
+      .filter((row) => !(kind === "roster" && row.rehab))
+      .map((row) => {
+        const birthYear = datableBirthYear(row.birthDate);
+        return {
+          key: String(row.personId),
+          name: row.fullName,
+          ...(birthYear !== undefined ? { birthYear } : {}),
+        };
+      }),
+    teamId,
+    season,
+    ...(role !== undefined ? { role } : {}),
+  });
+  const idSwapped = new Set([...swappedKeys].map(Number));
   // A count only (a plan counts what the apply will do); never an id or a name.
-  bump(counts, "coachIdSwaps", idSwapped.size);
+  bump(counts, "idsSwapped", idSwapped.size);
   const plans: CorePlan[] = [];
   for (const [index, row] of input.rows.entries()) {
     if (idSwapped.has(row.personId) || askedOpen.has(row.personId)) {
@@ -1308,14 +1222,13 @@ export const applyRoster = internalMutation({
     /** NEO-679, history run only: the run's standing tie list (see `planPlayerLinks`). */
     standingShared: v.optional(v.array(v.id("players"))),
     /**
-     * NEO-817: the club's coach roster tonight as the adapter returns it (every
-     * MLB person id on it, managers included, before any name or career is
-     * filtered here), sent only by the
-     * current season's nightly with `role: "coach"`. Its presence is what lets a
-     * coach's changed MLB id be swapped in; absent (the history run, a
-     * roster or manager chunk) the rule never runs.
+     * NEO-817: every MLB person id fetched for the club tonight, before any name,
+     * career or rehab filter: the player roster as getRoster returned it, and for
+     * a manager or coach group the coach roster as well. Sent only by the current
+     * season's nightly. Its presence is what lets a changed MLB id be swapped in
+     * (`takeNewestIds`); absent (the history run) the rule never runs.
      */
-    staffIds: v.optional(v.array(v.number())),
+    fetchedIds: v.optional(v.array(v.number())),
   },
   returns: chunkResultValidator,
   handler: async (ctx, args) =>
@@ -1341,7 +1254,7 @@ export const applyRoster = internalMutation({
         plannedAskedIds: args.plannedAskedIds,
         nightShared: args.nightShared,
         standingShared: args.standingShared,
-        ...(args.staffIds !== undefined ? { staffIds: args.staffIds } : {}),
+        ...(args.fetchedIds !== undefined ? { fetchedIds: args.fetchedIds } : {}),
       });
       const { plans, consumed } = core;
 
@@ -1707,7 +1620,7 @@ export const finishRun = internalMutation({
             birthDatesFilled: 0,
             parentClubsFilled: 0,
             rehabSkipped: 0,
-            coachIdSwaps: 0,
+            idsSwapped: 0,
             held: 0,
             teamsWaiting: 0,
             suggestionsRaised: 0,

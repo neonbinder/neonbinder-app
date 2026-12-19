@@ -9,7 +9,9 @@
  *
  * Linkage only (invariant 2b): a slot is never displayed and no NB behaviour
  * keys on one. An attached link is never overwritten and never moved off its
- * player except by merge (invariant 5). The index is not unique, so every
+ * player except by merge (invariant 5), or by `replacePlayerSourceId`, the
+ * nightly's newest-id swap (NEO-817), which changes the value on the SAME
+ * player and only when the caller's rule has already decided it. The index is not unique, so every
  * insert checks for another holder first. A row whose player has been deleted
  * is treated as absent, and a mutation that meets one deletes it in passing.
  */
@@ -140,6 +142,57 @@ export async function linkPlayerSourceId(
 
   await ctx.db.insert("playerSourceIds", { playerId, slot, value });
   return "linked";
+}
+
+export type ReplacePlayerSourceIdResult =
+  | "replaced"
+  | "invalid"
+  | "manyValueSlot"
+  | "notHeld"
+  | "heldByOther";
+
+/**
+ * NEO-817 — the newest id: the player's one value in a single-value slot
+ * becomes `to`, on the same player. The caller (`lib/newestId.ts`) has already
+ * decided it is the same person; this only refuses what would break linkage:
+ *  - `to` fails the slot's guard, or equals `from`: `"invalid"`;
+ *  - a many-value slot (NEO-822): `"manyValueSlot"` (it keeps every value);
+ *  - the player does not hold exactly `from` in the slot: `"notHeld"`;
+ *  - another live player holds `to`: `"heldByOther"`.
+ * Otherwise his row's value is rewritten and `"replaced"` is returned. The old
+ * value is stored nowhere.
+ */
+export async function replacePlayerSourceId(
+  ctx: MutationCtx,
+  playerId: Id<"players">,
+  slot: PlayerSourceSlot,
+  from: string,
+  to: string,
+): Promise<ReplacePlayerSourceIdResult> {
+  if (!isPlayerSourceValue(slot, to) || from === to) return "invalid";
+  if (playerSlotHoldsMany(slot)) return "manyValueSlot";
+
+  const own = await ctx.db
+    .query("playerSourceIds")
+    .withIndex("by_player_and_slot", (q) => q.eq("playerId", playerId).eq("slot", slot))
+    .collect();
+  if (own.length !== 1 || own[0].value !== from) return "notHeld";
+
+  const holders = await ctx.db
+    .query("playerSourceIds")
+    .withIndex("by_slot_and_value", (q) => q.eq("slot", slot).eq("value", to))
+    .take(2);
+  for (const row of holders) {
+    if ((await ctx.db.get(row.playerId)) === null) {
+      // A dangling pointer: its player is gone, so the row goes too.
+      await ctx.db.delete(row._id);
+      continue;
+    }
+    return "heldByOther";
+  }
+
+  await ctx.db.patch(own[0]._id, { value: to });
+  return "replaced";
 }
 
 /** Operator detach / undo-link (S5+): every one of the player's rows in one slot deleted. Returns rows deleted. */

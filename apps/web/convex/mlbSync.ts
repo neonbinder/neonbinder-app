@@ -761,12 +761,12 @@ export type TeamPassEnv = {
    */
   staffRoles: ReadonlyArray<StintRole>;
   /**
-   * NEO-817: whether a coach whose MLB person id changed keeps NB's row and
-   * takes the new id (`coachIdSwaps`). The current season's nightly says true;
-   * the history run says false. Absent = false: nothing swaps unless a caller
-   * asks.
+   * NEO-817: whether a person whose MLB person id changed keeps NB's row and
+   * takes the new id (`idsSwapped`, `lib/newestId.ts`). The current season's
+   * nightly says true; the history run says false. Absent = false: no id list
+   * is sent and nothing swaps unless a caller asks.
    */
-  swapCoachIds?: boolean;
+  swapIds?: boolean;
   /** Whether the rosters pass has a cursor (a later night: the window is not the season). */
   hasCursor: boolean;
   seenPairs: Set<string>;
@@ -784,11 +784,16 @@ export function serialRunner(): <R>(fn: () => Promise<R>) => Promise<R> {
   };
 }
 
-/** A club's players (D3' rehab skip, careers, releases), written one club at a time. */
+/**
+ * A club's players (D3' rehab skip, careers, releases), written one club at a
+ * time. NEO-817: returns every person id the roster read gave, as fetched
+ * (undefined when the read failed), which the club's staff group adds to its
+ * own list.
+ */
 export async function playersOfTeam(
   env: TeamPassEnv,
   team: RosterTeam,
-): Promise<void> {
+): Promise<ReadonlyArray<number> | undefined> {
   const { ctx, carry, tally, plan, readStart } = env;
   const res = await getRoster(team.mlbamId, env.seasonId);
   tally("rosters", { fetched: 1 });
@@ -797,8 +802,10 @@ export async function playersOfTeam(
     // roster we could not see.
     tally("rosters", { failedFetches: 1 });
     carry.failures.push({ pass: "rosters", message: res.error });
-    return;
+    return undefined;
   }
+  // NEO-817: the roster as fetched, before the dedupe and the name filter.
+  const fetchedIds = env.swapIds === true ? res.data.map((p) => p.personId) : undefined;
   const seen = new Set<number>();
   const people = res.data.filter((p) => {
     if (seen.has(p.personId)) return false;
@@ -910,10 +917,12 @@ export async function playersOfTeam(
         loadStartedAt: env.loadStartedAt,
         rows: part,
         releases: first ? releases : [],
+        ...(fetchedIds !== undefined ? { fetchedIds } : {}),
         ...planCarryArgs(carry, plan),
       }),
     ),
   );
+  return fetchedIds;
 }
 
 /** The staff roles in the order `staffOfTeam` writes them. */
@@ -927,14 +936,17 @@ const STAFF_ROLE_ORDER: ReadonlyArray<StintRole> = ["manager", "coach"];
  * and the same identify-and-load core: no rehab filter, no release. A person
  * a manager group has just asked about is left alone by the coach group (his
  * question is open). A failed coach read writes nothing for this team's staff
- * (the player roster above is not touched). NEO-817: a coach whose MLB id
- * changed is decided in the write core before its leave-alone for an open
- * question, and a swapped person is marked left alone for the rest of that
- * night.
+ * (the player roster above is not touched). NEO-817: a manager or coach whose
+ * MLB id changed is decided in the write core before its leave-alone for an
+ * open question, and a swapped person is marked left alone for the rest of that
+ * night. `playerRosterIds` is what `playersOfTeam` returned for this club: the
+ * id list judged is the coach roster plus those, and with none (the player
+ * roster was not read) no list is sent and nothing swaps.
  */
 export async function staffOfTeam(
   env: TeamPassEnv,
   team: RosterTeam,
+  playerRosterIds?: ReadonlyArray<number>,
 ): Promise<void> {
   const { ctx, carry, tally, plan } = env;
   const roles = STAFF_ROLE_ORDER.filter((r) => env.staffRoles.includes(r));
@@ -947,9 +959,13 @@ export async function staffOfTeam(
     return;
   }
   // NEO-817: the club's coach roster as the adapter returns it (it already drops
-  // a row with no name or job id), managers included, judged before any name or
-  // career is filtered here and the same for every chunk of the night.
-  const staffIds = env.swapCoachIds === true ? res.data.map((m) => m.personId) : undefined;
+  // a row with no name or job id), managers included, plus the player roster as
+  // fetched; judged before any name or career is filtered here and the same for
+  // every chunk of the night.
+  const fetchedIds =
+    env.swapIds === true && playerRosterIds !== undefined
+      ? [...res.data.map((m) => m.personId), ...playerRosterIds]
+      : undefined;
   for (const role of roles) {
     const staff = role === "manager" ? pickManagers(res.data) : pickCoaches(res.data);
     const usable = staff.filter((m) => rosterNameIsUsable(m.fullName));
@@ -974,7 +990,7 @@ export async function staffOfTeam(
           rows: part,
           releases: [],
           role,
-          ...(role === "coach" && staffIds !== undefined ? { staffIds } : {}),
+          ...(fetchedIds !== undefined ? { fetchedIds } : {}),
           ...planCarryArgs(carry, plan),
         }),
       ),
@@ -1047,7 +1063,7 @@ async function rostersStep(
     releases: txn.releases,
     readStart,
     staffRoles: ["manager", "coach"],
-    swapCoachIds: true,
+    swapIds: true,
     hasCursor,
     seenPairs,
     serial,
@@ -1055,14 +1071,15 @@ async function rostersStep(
 
   await mapLimit(eligible, MAX_IN_FLIGHT, async (team) => {
     if (carry.halted) return;
+    let playerRosterIds: ReadonlyArray<number> | undefined;
     try {
-      await playersOfTeam(env, team);
+      playerRosterIds = await playersOfTeam(env, team);
     } catch (e) {
       carry.failures.push({ pass: "rosters", message: messageOf(e) });
     }
     if (carry.halted) return;
     try {
-      await staffOfTeam(env, team);
+      await staffOfTeam(env, team, playerRosterIds);
     } catch (e) {
       carry.failures.push({ pass: "rosters", message: messageOf(e) });
     }

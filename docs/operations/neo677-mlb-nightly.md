@@ -37,20 +37,28 @@ public MLB Stats API host, `statsapi.mlb.com`.
   later night; only approving or dismissing the question frees him. There is one
   open question per MLB person (a new raise replaces the old row), so a rerun is
   quiet.
-- **A coach's changed MLB id (NEO-817).** MLB sometimes gives a former player a
-  second person id when he becomes a coach, so NB's row holds the old one and
-  the name finds one player linked to a different MLB person. In the current
-  season's nightly, for a coach row only, when nobody holds the incoming id,
-  that player is the only one of his name in the sport, he already has a coach
-  stint for this club covering the season, and his held id is not also on that
-  club's coach roster tonight (managers included, the roster as the MLB
-  adapter returns it), the player takes the incoming id and no question is raised: the
-  old id is discarded, nothing else on the row changes. Anything else is asked
-  as before. This runs before the leave-alone above, so a question already open
-  for such a coach is answered by the same night's sweep. A swapped person
-  is left alone for the rest of that night. A history run never does it. The
-  rosters pass counts each swap (`coachIdSwaps`, a count only, in the night's
-  detail counts, plan and apply alike); it is not a safety-stop threshold.
+- **A changed MLB id (NEO-817).** MLB sometimes gives a person a second person
+  id (a former player becomes a coach), so NB's row holds the old one and the
+  name finds one player linked to a different MLB person, asked about every
+  night. Jason: "I'd rather have the newest id stored so that we correctly pick
+  up any updates, like changing teams", for players and coaches, in every sync
+  (`lib/newestId.ts`). In the current season's nightly, for a roster, manager or
+  coach row (a rehab row and the draft are left out), the player takes the
+  incoming id and no question is raised when: nobody holds the incoming id; he is
+  the only player of his name in the sport (aliases count); he holds a different
+  MLB id; his birth year does not conflict with the row's (only both known and
+  different blocks); he already has a stint for this club, in this role,
+  covering the season (an undated or open stint counts); his held id is not on
+  the club's list tonight (its player roster and its coach roster, managers
+  included, each as the MLB adapter returns it; with no player roster read,
+  no list is sent and nothing swaps); and no other row of the same chunk would
+  take the same player. The old id is discarded, nothing else on the row
+  changes. Anything else is asked as before. This runs before the
+  leave-alone above, so a question already open for such a person is answered by
+  the same night's sweep. A swapped person is left alone for the rest of that
+  night. A history run never does it. The rosters pass counts each swap
+  (`idsSwapped`, a count only, in the night's detail counts, plan and apply
+  alike); it is not a safety-stop threshold.
 - **Does not:** delete or rename an NB row; overwrite a value NB already holds
   (a difference is a suggestion); create anyone from the people feed; write a
   stint for a club whose name MLB gives differently (its roster waits until an
