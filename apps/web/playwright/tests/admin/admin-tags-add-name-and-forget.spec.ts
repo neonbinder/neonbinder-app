@@ -1,7 +1,7 @@
 // R1, NEO-915: on Admin -> Tags a tag is given a chip and a name (Jason, 2026-12-19): the starting
 // tags are listed with theirs, one is added, given both, cleared and forgotten there, and an answer
 // that can't be taken says why.
-//   1. The "Tags" tab lists the starting tags: the 17 staff codes "Left out of listings", the 13 card
+//   1. The "Tags" tab lists the starting tags: the 17 staff codes "Dropped from listings", the 13 card
 //      types with a chip and a name ("LL · League Leaders").
 //   2. A tag typed in lower case is added in upper case, left out of listings. Enter adds too: the
 //      refusals below are sent with it.
@@ -187,7 +187,7 @@ test(
       await nameField(tagRow(page, TAG), TAG).fill("");
       await nameField(tagRow(page, TAG), TAG).press("Enter");
       await expect(tagSays(page, TAG, LEFT_OUT)).toBeVisible();
-      await expect(tagNotice(page, `${TAG} is now left out of listings.`)).toBeAttached();
+      await expect(tagNotice(page, `${TAG} is now dropped from listings.`)).toBeAttached();
       await forgetTag(page, TAG, "Admin Tags, the Forget dialog open");
       await expect(tagNotice(page, `Forgot ${TAG}.`)).toBeAttached();
       await forgetTag(page, OTHER);

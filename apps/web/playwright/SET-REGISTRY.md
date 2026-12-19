@@ -3081,7 +3081,7 @@ comes off the end of every name fetched, pasted or typed on the deployment and i
 on the card, whichever worker's spec does it. Its chip is a toggle in every card's drawer,
 and one chip on two tags is one toggle that says both names. The starting tags are always
 listed, with no row and no seed, so the list is never empty: the 17 staff codes (HC, TA, PC,
-MAS...) read "Left out of listings", the 13 card types their chip and name ("LL · League
+MAS...) read "Dropped from listings", the 13 card types their chip and name ("LL · League
 Leaders"). MGR is NeonBinder's own chip, not a tag, and comes off a name too. So a spec
 that writes there:
 

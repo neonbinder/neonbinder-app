@@ -516,7 +516,7 @@ test(
       // Neither a chip nor a name is refused: leaving a tag out of listings is the other button's.
       await saveTagButton(tagTile, MANU).click();
       await expect(tagTile.getByRole("alert").filter({ hasText: /\S/ })).toHaveText(
-        "Add a chip or a name. To leave the tag out of listings, use Drop from listings.",
+        "Add a chip or a name. To drop the tag, use Drop from listings.",
       );
       await expect(chipField(tagTile, MANU), "the refusal hands focus to the Chip field").toBeFocused();
       await expectTagInTitle(page, manuCard.surname, MANU);

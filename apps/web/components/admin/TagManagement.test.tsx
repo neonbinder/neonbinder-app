@@ -94,7 +94,7 @@ describe("TagManagement list", () => {
     expect(within(rowOf("ZZ")).getByText("ZED · Zed")).toBeTruthy();
     expect(within(rowOf("CHROME")).getByText("No chip · Chrome finish")).toBeTruthy();
     expect(within(rowOf("PC")).getByText("co · No name")).toBeTruthy();
-    expect(within(rowOf("SPX")).getByText("Left out of listings")).toBeTruthy();
+    expect(within(rowOf("SPX")).getByText("Dropped from listings")).toBeTruthy();
     expect(screen.getByRole("list", { name: "Tags" })).toBeTruthy();
   });
 
@@ -205,7 +205,7 @@ describe("TagManagement edit", () => {
     typeName("HC", "");
     fireEvent.click(saveButton("HC"));
     await waitFor(() => expect(mockSave).toHaveBeenCalledExactlyOnceWith({ token: "HC" }));
-    await waitFor(() => expect(status()).toBe("HC is now left out of listings."));
+    await waitFor(() => expect(status()).toBe("HC is now dropped from listings."));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit tag HC" })));
   });
 

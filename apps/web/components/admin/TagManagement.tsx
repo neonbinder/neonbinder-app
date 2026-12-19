@@ -74,7 +74,7 @@ interface TagRowData {
 
 /** What a tag does, in words. */
 export function tagMeaningWords(meaning: AttributeTagMeaning): string {
-  if (isTagLeftOut(meaning)) return "Left out of listings";
+  if (isTagLeftOut(meaning)) return "Dropped from listings";
   return `${meaning.chip ?? "No chip"} · ${meaning.name ?? "No name"}`;
 }
 
@@ -370,7 +370,7 @@ export default function TagManagement() {
     await save({ token, ...next });
     setNotice(
       next.chip === undefined && next.name === undefined
-        ? `${token} is now left out of listings.`
+        ? `${token} is now dropped from listings.`
         : `Saved ${token}.`,
     );
   };

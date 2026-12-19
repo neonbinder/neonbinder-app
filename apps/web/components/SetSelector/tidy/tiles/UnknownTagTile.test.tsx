@@ -220,7 +220,7 @@ describe("UnknownTagTile", () => {
     await act(async () => fireEvent.click(save()));
     expect(shown()).toHaveLength(1);
     expect(shown()[0].textContent).toBe(
-      "Add a chip or a name. To leave the tag out of listings, use Drop from listings.",
+      "Add a chip or a name. To drop the tag, use Drop from listings.",
     );
     expect(chip().getAttribute("aria-describedby")).toBe(shown()[0].id);
     expect(mockSave).not.toHaveBeenCalled();

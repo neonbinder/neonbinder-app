@@ -200,7 +200,7 @@ function TagBlock({
     if (chipValue === undefined && nameValue === undefined) {
       setRefusal({
         field: "both",
-        message: "Add a chip or a name. To leave the tag out of listings, use Drop from listings.",
+        message: "Add a chip or a name. To drop the tag, use Drop from listings.",
       });
       fieldsRef.current?.focusChip();
       return;

@@ -69,14 +69,14 @@ export function tagRow(page: Page, tag: string): Locator {
 
 /**
  * What a tag's row says it does, whole: "LL · League Leaders", "No chip · League Leaders",
- * "LL · No name", or "Left out of listings" with neither.
+ * "LL · No name", or "Dropped from listings" with neither.
  */
 export function tagSays(page: Page, tag: string, words: string): Locator {
   return tagRow(page, tag).getByText(words, { exact: true });
 }
 
 /** With neither chip nor name, what a tag's row says. */
-export const LEFT_OUT = "Left out of listings";
+export const LEFT_OUT = "Dropped from listings";
 
 /** The "Chip for tag X" field, in a tag's row being edited or in the walk's "Card tag" tile. */
 export function chipField(within: Locator, tag: string): Locator {
@@ -98,7 +98,7 @@ export function tagField(page: Page): Locator {
   return page.getByRole("textbox", { name: "Tag to add", exact: true });
 }
 
-/** The screen's sr-only line, whole ("Added X." / "Saved X." / "X is now left out of listings." / "Forgot X."). */
+/** The screen's sr-only line, whole ("Added X." / "Saved X." / "X is now dropped from listings." / "Forgot X."). */
 export function tagNotice(page: Page, text: string): Locator {
   return page.getByRole("status").filter({ hasText: new RegExp(`^${escapeRe(text)}$`) });
 }
