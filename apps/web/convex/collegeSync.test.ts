@@ -46,6 +46,8 @@ type Mock = {
   fail?: (path: string) => boolean;
   /** Replace a path's body. */
   bodies?: Record<string, unknown>;
+  /** Rewrite the /coaches rows (after the year is applied). */
+  coachRows?: (rows: Array<{ id: number }>) => unknown[];
 };
 
 const json = (body: unknown, status = 200): Response =>
@@ -68,7 +70,8 @@ function installCfbd(mock: Mock = {}) {
     if (p.startsWith("/coaches")) {
       // The fixtures' season rows are 2024 / 2025; the read keeps the rows of the year it asked for.
       const coaches = fixture(`coaches_${file}.json`) as Array<{ seasons: Array<{ year: number }> }>;
-      return json(coaches.map((c) => ({ ...c, seasons: c.seasons.map((x) => ({ ...x, year })) })));
+      const rows = coaches.map((c) => ({ ...c, seasons: c.seasons.map((x) => ({ ...x, year })) }));
+      return json(mock.coachRows ? mock.coachRows(rows as unknown as Array<{ id: number }>) : rows);
     }
     return json({}, 404);
   });
@@ -1243,5 +1246,153 @@ describe("collegeSync: a same-name pair across a call boundary (NEO-806)", () =>
     expect(await holderOf(t, "cfbdAthleteId", "9000099")).toBeNull();
     expect(await suggestionsOf(t, dexter)).toEqual([]);
     expect(await questionsAboutCfbdId(t, "9000099")).toEqual([]);
+  });
+});
+
+describe("collegeSync: a head coach CFBD gives a new id (NEO-817)", () => {
+  // The fixtures list Mossgate's coach Mavis Stonebrook as 9200005 (12 games)
+  // and a zero-game row, Lemuel Hartwhistle 9200006, on the same team.
+  const OLD = "9200050";
+  const NEW = "9200005";
+  const ZERO_GAME = "9200006";
+
+  async function mavis(
+    t: T,
+    over: { slot?: string; stints?: "other" | "stale" | "playing" | "none" } = {},
+  ) {
+    const { sportId, teamOf } = await seedWorld(t);
+    const mossgate = teamOf[9000104];
+    const teamYears =
+      over.stints === "other"
+        ? [{ teamId: teamOf[9000101], fromYear: S - 1, toYear: S, role: "manager" as const }]
+        : over.stints === "stale"
+          ? [{ teamId: mossgate, fromYear: S - 4, toYear: S - 3, role: "manager" as const }]
+          : over.stints === "playing"
+            ? [{ teamId: mossgate, fromYear: S - 1, toYear: S }]
+            : [{ teamId: mossgate, fromYear: S - 1, toYear: S, role: "manager" as const }];
+    const id = await seedPlayer(t, sportId, "Mavis Stonebrook", {
+      slots: { cfbdCoachId: over.slot ?? OLD },
+      teamYears,
+    });
+    return { sportId, teamOf, mavis: id };
+  }
+  const coachRun = async (t: T) => (await state(t)).collegeCoaches.lastRun;
+  const identityQuestions = async (t: T) =>
+    (await suggestionsOf(t)).filter(
+      (r) => r.kind === "playerIdentity" && r.sourceId?.slot === "cfbdCoachId" && r.sourceId.value === NEW,
+    );
+
+  test("swaps the held id for the new one with nothing else changed, asks nothing, and a second night writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { mavis: id } = await mavis(t);
+    installCfbd();
+    const before = await t.run((ctx) => ctx.db.get(id));
+    await night(t);
+    expect((await holderOf(t, "cfbdCoachId", NEW))?._id).toBe(id);
+    expect(await holderOf(t, "cfbdCoachId", OLD)).toBeNull();
+    expect(await t.run((ctx) => ctx.db.get(id))).toEqual(before);
+    expect(await suggestionsOf(t, id)).toHaveLength(0);
+    expect((await coachRun(t))?.detail?.counts.idsSwapped).toBe(1);
+    const stored = await snapshot(t);
+    await night(t);
+    expect(await snapshot(t)).toEqual(stored);
+    expect((await coachRun(t))?.detail?.counts.idsSwapped).toBe(0);
+  });
+
+  test("a dry run writes nothing and counts the swap the apply will make", async () => {
+    const t = convexTest(schema, modules);
+    await mavis(t);
+    installCfbd();
+    const before = await snapshot(t);
+    await night(t, { dryRun: true });
+    expect(await snapshot(t)).toEqual(before);
+    expect((await coachRun(t))?.detail?.counts.idsSwapped).toBe(1);
+  });
+
+  test("the old id on a zero-game row of the team asks (both ids are on the team); a question open about the new id is gone the night the old id leaves", async () => {
+    const t = convexTest(schema, modules);
+    const { mavis: id } = await mavis(t, { slot: ZERO_GAME });
+    installCfbd();
+    await night(t);
+    expect(await holderOf(t, "cfbdCoachId", NEW)).toBeNull();
+    expect((await holderOf(t, "cfbdCoachId", ZERO_GAME))?._id).toBe(id);
+    const asked = await identityQuestions(t);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ sourceId: { slot: "cfbdCoachId", value: NEW } });
+    expect((await coachRun(t))?.detail?.counts.idsSwapped).toBe(0);
+    // The zero-game row leaves CFBD's list: the id swaps and the question is swept.
+    installCfbd({ coachRows: (rows) => rows.filter((r) => r.id !== Number(ZERO_GAME)) });
+    await night(t);
+    expect((await holderOf(t, "cfbdCoachId", NEW))?._id).toBe(id);
+    expect(await holderOf(t, "cfbdCoachId", ZERO_GAME)).toBeNull();
+    expect(await identityQuestions(t)).toHaveLength(0);
+    expect((await coachRun(t))?.detail?.counts.idsSwapped).toBe(1);
+  });
+
+  test("a stint on another team, one that misses the season, or a playing one asks", async () => {
+    for (const stints of ["other", "stale", "playing"] as const) {
+      const t = convexTest(schema, modules);
+      const { mavis: id } = await mavis(t, { stints });
+      installCfbd();
+      await night(t);
+      expect(await holderOf(t, "cfbdCoachId", NEW)).toBeNull();
+      expect((await holderOf(t, "cfbdCoachId", OLD))?._id).toBe(id);
+      expect(await identityQuestions(t)).toHaveLength(1);
+      expect((await coachRun(t))?.detail?.counts.idsSwapped).toBe(0);
+    }
+  });
+
+  test("a stint with no dates counts as covering the season", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const id = await seedPlayer(t, sportId, "Mavis Stonebrook", {
+      slots: { cfbdCoachId: OLD },
+      teamYears: [{ teamId: teamOf[9000104], role: "manager" }],
+    });
+    installCfbd();
+    await night(t);
+    expect((await holderOf(t, "cfbdCoachId", NEW))?._id).toBe(id);
+  });
+
+  test("two namesakes ask", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await mavis(t);
+    await seedPlayer(t, sportId, "Mavis Stonebrook");
+    installCfbd();
+    await night(t);
+    expect(await holderOf(t, "cfbdCoachId", NEW)).toBeNull();
+    expect(await identityQuestions(t)).toHaveLength(1);
+    expect((await coachRun(t))?.detail?.counts.idsSwapped).toBe(0);
+  });
+
+  test("a call without the team's id list never swaps", async () => {
+    const t = convexTest(schema, modules);
+    const { mavis: id, teamOf } = await mavis(t);
+    const args = {
+      plan: false,
+      season: S,
+      teamId: teamOf[9000104],
+      creates: true,
+      loadStartedAt: Date.now(),
+      entries: [{ coachId: Number(NEW), coachKey: NEW, name: "Mavis Stonebrook", cfbdTeamId: 9000104, games: 12 }],
+    };
+    await t.mutation(internal.collegeSyncWrites.applyCollegeCoaches, args);
+    expect(await holderOf(t, "cfbdCoachId", NEW)).toBeNull();
+    expect((await holderOf(t, "cfbdCoachId", OLD))?._id).toBe(id);
+    await t.mutation(internal.collegeSyncWrites.applyCollegeCoaches, { ...args, fetchedIds: [NEW] });
+    expect((await holderOf(t, "cfbdCoachId", NEW))?._id).toBe(id);
+  });
+
+  test("the college roster pass never swaps (cfbdAthleteId holds many)", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const id = await seedPlayer(t, sportId, "Rowan Pettibone", {
+      slots: { cfbdAthleteId: "9100099" },
+      teamYears: [{ teamId: teamOf[9000101], fromYear: S, toYear: S }],
+    });
+    installCfbd();
+    await night(t);
+    expect((await holderOf(t, "cfbdAthleteId", "9100099"))?._id).toBe(id);
+    expect((await state(t)).collegeRosters.lastRun?.detail?.counts.idsSwapped ?? 0).toBe(0);
   });
 });

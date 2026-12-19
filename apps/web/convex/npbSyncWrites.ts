@@ -42,6 +42,7 @@ import { NPB_ROSTER_SLOT, npbIdentityDrafts, planNpbPlayerLinks, type NpbIncomin
 import { planNpbPerson } from "./lib/npbSync/people";
 import { npbLoaderRow, type NpbRosterRow } from "./lib/npbSync/rows";
 import { npbSyncPassValidator } from "./lib/npbSync/state";
+import { takeNewestIds, sourceIdAccess } from "./lib/newestId";
 import { playerIdsBySourceId } from "./lib/playerSourceIds";
 import { openSourceIdentityKeys } from "./mlbSyncSuggestions";
 import { bump, datableBirthYear, raise, type Counter } from "./mlbSyncWrites";
@@ -202,6 +203,12 @@ export const applyNpbRoster = internalMutation({
     plannedAdoptedKeys: v.optional(v.array(v.string())),
     plannedAskedKeys: v.optional(v.array(v.string())),
     nightShared: v.optional(v.array(v.id("players"))),
+    /**
+     * NEO-817: every npb.jp player id the club's roster page printed tonight,
+     * before the unnameable were dropped. Present in the nightly (the only
+     * run there is); absent, the newest-id rule never runs (`takeNewestIds`).
+     */
+    fetchedIds: v.optional(v.array(v.string())),
   },
   returns: footballChunkResultValidator,
   handler: async (ctx, args) =>
@@ -219,6 +226,26 @@ export const applyNpbRoster = internalMutation({
         args.rows.map((r) => r.npbId),
       );
       if (args.plan) for (const key of args.plannedAskedKeys ?? []) askedOpen.add(key);
+      // NEO-817: decided before the leave-alone below, which an open question on
+      // exactly this person would otherwise make permanent. A plan decides the
+      // same and writes nothing; it counts what the apply will do (never an id).
+      const swapped = await takeNewestIds(ctx, {
+        write,
+        sportId,
+        fetchedIds: args.fetchedIds,
+        access: sourceIdAccess(NPB_ROSTER_SLOT),
+        people: args.rows.map((row) => {
+          const birthYear = datableBirthYear(row.birthDate);
+          return {
+            key: row.npbId,
+            name: row.name,
+            ...(birthYear !== undefined ? { birthYear } : {}),
+          };
+        }),
+        teamId,
+        season,
+      });
+      bump(counts, "idsSwapped", swapped.size);
       const askedIds: string[] = [];
       const plans: CorePlan[] = [];
       for (const [index, row] of args.rows.entries()) {
@@ -227,7 +254,7 @@ export const applyNpbRoster = internalMutation({
           { teamId, npbTeamCode: args.npbTeamCode, season },
           datableBirthYear(row.birthDate),
         );
-        if (askedOpen.has(row.npbId)) {
+        if (swapped.has(row.npbId) || askedOpen.has(row.npbId)) {
           plans.push({ index, row, holder: null, leftAlone: true, wire: { ...wire, stints: [] } });
           continue;
         }

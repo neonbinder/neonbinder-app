@@ -636,3 +636,221 @@ describe("npbSync: the safety stop", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// NEO-817: the newest id wins
+// ---------------------------------------------------------------------------
+
+describe("npbSync: a person npb.jp gives a new id (NEO-817)", () => {
+  const OLD = "90000002";
+  const NEW = "90000009";
+  const NEW2 = "90000010";
+
+  /** One player holding the old id with a 2024-2025 stint on the Giants; npb.jp now prints him under the new id. */
+  async function kitWithNewId(
+    t: T,
+    over: { teamYears?: "other" | "stale"; birthYear?: number; rowBirth?: string; slots?: Partial<Record<PlayerSourceSlot, string>> } = {},
+  ) {
+    const { sportId, teamOf } = await seedWorld(t);
+    const teamYears =
+      over.teamYears === "other"
+        ? [{ teamId: teamOf.d, fromYear: 2024, toYear: S }]
+        : over.teamYears === "stale"
+          ? [{ teamId: teamOf.g, fromYear: 2019, toYear: 2020 }]
+          : [{ teamId: teamOf.g, fromYear: 2024, toYear: S }];
+    const kit = await seedPlayer(t, sportId, "Kit Fixturewood", {
+      slots: { npbPlayerId: OLD, ...(over.slots ?? {}) },
+      teamYears,
+      ...(over.birthYear !== undefined ? { birthYear: over.birthYear } : {}),
+    });
+    return { sportId, teamOf, kit };
+  }
+  const withNew = (rows: NpbRosterPlayer[]) =>
+    installNpb({
+      rosters: { g: roster(GIANTS.name, rows) },
+      en: {
+        [NEW]: enPage("Fixturewood", "Kit", "1990-05-05"),
+        [NEW2]: enPage("Fixturewood", "Kit", "1990-05-05"),
+      },
+    });
+  const idsSwapped = async (t: T) => (await state(t)).lastRun?.detail?.counts.idsSwapped ?? 0;
+
+  test("swaps the held id for the new one with nothing else changed, asks nothing, and a second night writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { kit } = await kitWithNewId(t);
+    withNew([rp(NEW, "Fixturewood", "Kit", "1990-05-05")]);
+    const before = await t.run((ctx) => ctx.db.get(kit));
+    await night(t);
+    expect((await holderOf(t, NEW))?._id).toBe(kit);
+    expect(await holderOf(t, OLD)).toBeNull();
+    const after = await t.run((ctx) => ctx.db.get(kit));
+    expect(after).toEqual(before);
+    expect(await suggestions(t)).toHaveLength(0);
+    expect(await allPlayers(t)).toHaveLength(1);
+    expect(await idsSwapped(t)).toBe(1);
+    // The next night he is an ordinary linked player (npb.jp's birth date fills the gap, as for anyone);
+    // no id changes, and the night after that writes nothing.
+    await night(t);
+    expect(await idsSwapped(t)).toBe(0);
+    expect((await holderOf(t, NEW))?._id).toBe(kit);
+    const stored = await snapshot(t);
+    await night(t);
+    expect(await snapshot(t)).toEqual(stored);
+    expect(await idsSwapped(t)).toBe(0);
+  });
+
+  test("a dry run writes nothing and counts the swap the apply will make", async () => {
+    const t = convexTest(schema, modules);
+    await kitWithNewId(t);
+    withNew([rp(NEW, "Fixturewood", "Kit", "1990-05-05")]);
+    const before = await snapshot(t);
+    await night(t, { dryRun: true });
+    expect(await snapshot(t)).toEqual(before);
+    expect(await idsSwapped(t)).toBe(1);
+  });
+
+  test("a question already open about the new id is gone the same night", async () => {
+    const t = convexTest(schema, modules);
+    const { kit } = await kitWithNewId(t);
+    // Night one: both ids are on the roster, so it is two people: the sync asks.
+    withNew([rp(OLD, "Fixturewood", "Kit", "1990-05-05"), rp(NEW, "Fixturewood", "Kit", "1990-05-05")]);
+    await night(t);
+    const asked = await suggestions(t);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ kind: "playerIdentity", sourceId: { slot: "npbPlayerId", value: NEW } });
+    expect(await holderOf(t, NEW)).toBeNull();
+    // Night two: the old id is gone from the page; the id swaps and the question is swept.
+    withNew([rp(NEW, "Fixturewood", "Kit", "1990-05-05")]);
+    await night(t);
+    expect((await holderOf(t, NEW))?._id).toBe(kit);
+    expect(await holderOf(t, OLD)).toBeNull();
+    expect(await suggestions(t)).toHaveLength(0);
+    expect(await idsSwapped(t)).toBe(1);
+  });
+
+  test("both ids on the club's page ask, also when they land in different chunks", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf, kit } = await kitWithNewId(t);
+    const fillers: NpbRosterPlayer[] = [];
+    for (let i = 0; i < 30; i++) {
+      const id = `9100${String(i).padStart(4, "0")}`;
+      await seedPlayer(t, sportId, `Filler${String.fromCharCode(97 + (i % 26))}${i >= 26 ? "x" : ""} Fixturewood`, {
+        slots: { npbPlayerId: id },
+        teamYears: [{ teamId: teamOf.g, fromYear: S, toYear: S }],
+      });
+      fillers.push(rp(id, "Fixturewood", `Filler${String.fromCharCode(97 + (i % 26))}${i >= 26 ? "x" : ""}`));
+    }
+    withNew([rp(NEW, "Fixturewood", "Kit", "1990-05-05"), ...fillers, rp(OLD, "Fixturewood", "Kit", "1990-05-05")]);
+    await night(t);
+    expect(await holderOf(t, NEW)).toBeNull();
+    expect((await holderOf(t, OLD))?._id).toBe(kit);
+    expect((await suggestions(t)).filter((r) => r.kind === "playerIdentity")).toHaveLength(1);
+    expect(await idsSwapped(t)).toBe(0);
+  });
+
+  test("a stint on another club, or one that does not cover the season, keeps today's behaviour (no swap)", async () => {
+    for (const teamYears of ["other", "stale"] as const) {
+      const t = convexTest(schema, modules);
+      const { kit } = await kitWithNewId(t, { teamYears });
+      withNew([rp(NEW, "Fixturewood", "Kit", "1990-05-05")]);
+      await night(t);
+      expect(await holderOf(t, NEW)).toBeNull();
+      expect((await holderOf(t, OLD))?._id).toBe(kit);
+      expect((await suggestions(t)).filter((r) => r.kind === "playerIdentity")).toHaveLength(1);
+      expect(await idsSwapped(t)).toBe(0);
+    }
+  });
+
+  test("a stint with no dates counts as covering the season", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const kit = await seedPlayer(t, sportId, "Kit Fixturewood", {
+      slots: { npbPlayerId: OLD },
+      teamYears: [{ teamId: teamOf.g }],
+    });
+    withNew([rp(NEW, "Fixturewood", "Kit", "1990-05-05")]);
+    await night(t);
+    expect((await holderOf(t, NEW))?._id).toBe(kit);
+    expect(await holderOf(t, OLD)).toBeNull();
+  });
+
+  test("birth years that conflict keep today's behaviour; the same year swaps", async () => {
+    const t = convexTest(schema, modules);
+    const { kit } = await kitWithNewId(t, { birthYear: 1985 });
+    withNew([rp(NEW, "Fixturewood", "Kit", "1990-05-05")]);
+    await night(t);
+    // Today's path: a different birth year is a different person, created beside him.
+    expect((await holderOf(t, NEW))?._id).not.toBe(kit);
+    expect((await holderOf(t, OLD))?._id).toBe(kit);
+    expect(await allPlayers(t)).toHaveLength(2);
+    expect(await idsSwapped(t)).toBe(0);
+
+    const same = convexTest(schema, modules);
+    const { kit: kit2 } = await kitWithNewId(same, { birthYear: 1990 });
+    withNew([rp(NEW, "Fixturewood", "Kit", "1990-05-05")]);
+    await night(same);
+    expect((await holderOf(same, NEW))?._id).toBe(kit2);
+  });
+
+  test("two namesakes keep today's behaviour: it asks", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await kitWithNewId(t);
+    await seedPlayer(t, sportId, "Kit Fixturewood", { teamYears: [{ teamId: teamOf.g, fromYear: S, toYear: S }] });
+    withNew([rp(NEW, "Fixturewood", "Kit", "1990-05-05")]);
+    await night(t);
+    expect(await holderOf(t, NEW)).toBeNull();
+    expect((await suggestions(t)).filter((r) => r.kind === "playerIdentity")).toHaveLength(1);
+    expect(await idsSwapped(t)).toBe(0);
+  });
+
+  test("a player known by another name (an alias) is found as one namesake and swaps", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const kit = await seedPlayer(t, sportId, "Katsu Fixturewood", {
+      slots: { npbPlayerId: OLD },
+      aliases: ["Kit Fixturewood"],
+      teamYears: [{ teamId: teamOf.g, fromYear: 2024, toYear: S }],
+    });
+    await t.run((ctx) =>
+      ctx.db.insert("playerAliases", {
+        playerId: kit,
+        sportId,
+        aliasNormalized: normalizePlayerName("Kit Fixturewood"),
+      }),
+    );
+    withNew([rp(NEW, "Fixturewood", "Kit", "1990-05-05")]);
+    await night(t);
+    expect((await holderOf(t, NEW))?._id).toBe(kit);
+    expect(await holderOf(t, OLD)).toBeNull();
+  });
+
+  test("two new ids for one player: neither swaps", async () => {
+    const t = convexTest(schema, modules);
+    const { kit } = await kitWithNewId(t);
+    withNew([rp(NEW, "Fixturewood", "Kit", "1990-05-05"), rp(NEW2, "Fixturewood", "Kit", "1990-05-05")]);
+    await night(t);
+    expect(await holderOf(t, NEW)).toBeNull();
+    expect(await holderOf(t, NEW2)).toBeNull();
+    expect((await holderOf(t, OLD))?._id).toBe(kit);
+    expect(await idsSwapped(t)).toBe(0);
+  });
+
+  test("a call without the club's id list never swaps", async () => {
+    const t = convexTest(schema, modules);
+    const { kit, teamOf } = await kitWithNewId(t);
+    const args = {
+      plan: false,
+      season: S,
+      teamId: teamOf.g,
+      npbTeamCode: GIANTS.code,
+      loadStartedAt: Date.now(),
+      rows: [{ npbId: NEW, name: "Kit Fixturewood", birthDate: "1990-05-05" }],
+    };
+    await t.mutation(internal.npbSyncWrites.applyNpbRoster, args);
+    expect(await holderOf(t, NEW)).toBeNull();
+    expect((await holderOf(t, OLD))?._id).toBe(kit);
+    // The same call with the list swaps.
+    await t.mutation(internal.npbSyncWrites.applyNpbRoster, { ...args, fetchedIds: [NEW] });
+    expect((await holderOf(t, NEW))?._id).toBe(kit);
+  });
+});

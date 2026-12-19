@@ -66,6 +66,7 @@ import {
 import { emptyCounts, lastRunCounts, type SyncCounts } from "./lib/mlbSync/runCounts";
 import { truncateSyncError } from "./lib/mlbSyncSuggestion";
 import type { PlayerSourceSlot } from "./lib/sourceSlots";
+import { sourceIdAccess, takeNewestIds } from "./lib/newestId";
 import { playerIdsBySourceId, sourceIdsOfPlayer } from "./lib/playerSourceIds";
 import { openSourceIdentityKeys } from "./mlbSyncSuggestions";
 import { bump, raise, raiseManagerOverlap, rosterNameIsUsable, type Counter } from "./mlbSyncWrites";
@@ -257,6 +258,12 @@ export const applyCollegeCoaches = internalMutation({
     entries: v.array(coachEntryValidator),
     plannedKeys: v.optional(v.array(v.string())),
     plannedAskedKeys: v.optional(v.array(v.string())),
+    /**
+     * NEO-817: every coach id CFBD listed for this team tonight, zero-game rows
+     * included. Only the nightly sends it; absent (the history run) the
+     * newest-id rule never runs (`takeNewestIds`).
+     */
+    fetchedIds: v.optional(v.array(v.string())),
   },
   returns: footballChunkResultValidator,
   handler: async (ctx, args) =>
@@ -272,6 +279,20 @@ export const applyCollegeCoaches = internalMutation({
         args.entries.map((e) => e.coachKey),
       );
       if (args.plan) for (const key of coachKeysIn(args.plannedAskedKeys)) askedOpen.add(key);
+      // NEO-817: decided before the leave-alone below, which an open question on
+      // exactly this coach would otherwise make permanent. A plan decides the
+      // same and writes nothing; it counts what the apply will do (never an id).
+      const swapped = await takeNewestIds(ctx, {
+        write,
+        sportId,
+        fetchedIds: args.fetchedIds,
+        access: sourceIdAccess(COLLEGE_COACH_SLOT),
+        people: args.entries.map((e) => ({ key: e.coachKey, name: e.name })),
+        teamId,
+        season,
+        role,
+      });
+      bump(counts, "idsSwapped", swapped.size);
       const createdKeys: string[] = [];
       const askedKeys: string[] = [];
       const toLoad: Array<{
@@ -284,7 +305,7 @@ export const applyCollegeCoaches = internalMutation({
       const incoming = new Map<string, CollegeIncomingPerson>();
 
       for (const e of args.entries) {
-        if (askedOpen.has(e.coachKey)) continue;
+        if (swapped.has(e.coachKey) || askedOpen.has(e.coachKey)) continue;
         const slotHolders = await playerIdsBySourceId(ctx, COLLEGE_COACH_SLOT, e.coachKey);
         let nameCandidates: Id<"players">[] = [];
         const holdsOtherCoachKey = new Set<Id<"players">>();

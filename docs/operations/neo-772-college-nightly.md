@@ -41,6 +41,25 @@ and is never printed, logged, or put in a commit.
   carrying the `cfbd` source.
 - **Never:** deletes or renames an NB row, writes a team, or guesses a school
   by name.
+- **A changed coach id (NEO-817).** CFBD sometimes gives a head coach a second
+  id, so NB's row holds the old one and the name finds one player linked to a
+  different coach id, asked about every night. Jason: "I'd rather have the
+  newest id stored so that we correctly pick up any updates, like changing
+  teams", for players and coaches, in every sync (`lib/newestId.ts`). In the
+  nightly only, for a head coach, he takes the incoming id and no question is
+  raised when: nobody holds the incoming id; he is the only player of his name
+  in football (aliases count); he holds a different coach id; he already has a
+  manager stint for this school covering the season (an undated or open stint
+  counts); and his held id is not among the coaches CFBD listed for the school
+  that night, zero-game rows included (both ids on the school's list is two
+  people, so it asks). CFBD has no birth year, so that check never blocks. No
+  other row of the same call may take the same player. The old id is
+  discarded, nothing else on the row changes, and a question already open for
+  him is answered by the same night's sweep. The history backfill sends no
+  list and never does it. The coach pass counts each swap (`idsSwapped` in the
+  night's detail counts, plan and apply alike). College football **rosters**
+  are not part of it: `cfbdAthleteId` holds many ids per player, so a player
+  with a second athlete id keeps both.
 
 ## 1. The commands
 

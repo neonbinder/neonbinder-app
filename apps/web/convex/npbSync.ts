@@ -108,7 +108,7 @@ type Step = { kind: StepKind; index?: number };
 type ClubRead =
   | { state: "failed" }
   | { state: "renamed"; season: number; printedName: string }
-  | { state: "ok"; season: number; rows: NpbRosterRow[] };
+  | { state: "ok"; season: number; rows: NpbRosterRow[]; ids: string[] };
 
 export type NpbCarry = NightCarry<NpbPass> & {
   /** One entry per club, in `NPB_CLUBS` order, once its plan-phase step has run. */
@@ -295,7 +295,8 @@ async function readClub(ctx: ActionCtx, carry: NpbCarry, tally: Tally<NpbPass>, 
     }
     rows.push(row);
   }
-  (carry.clubs ??= [])[index] = { state: "ok", season, rows };
+  // NEO-817: the roster page's whole id list, before unnameable people were dropped.
+  (carry.clubs ??= [])[index] = { state: "ok", season, rows, ids: players.map((p) => p.id) };
 }
 
 /** One club's step: read it (plan phase), then write what the plan read (plan counts it, apply writes it). */
@@ -352,6 +353,7 @@ async function clubStep(
         npbTeamCode: club.code,
         loadStartedAt: run.startedAt,
         rows: part,
+        fetchedIds: read.ids,
         ...planCarryArgs(carry, plan),
       }),
     );

@@ -219,11 +219,17 @@ export async function writeTeamRoster(
   );
 }
 
-/** One team's head coaches, written in chunks. */
+/**
+ * One team's head coaches, written in chunks. `fetchedIds` (NEO-817) is every
+ * coach id CFBD listed for the team that night, zero-game rows included; only
+ * the nightly's `coachesStep` passes it. The history run shares this function
+ * and sends none, so it never swaps an id.
+ */
 export async function writeTeamCoaches(
   ctx: ActionCtx,
   args: { carry: CollegeCarry; tally: Tally<CollegeNightPass>; plan: boolean; season: number; loadStartedAt: number },
   group: CollegeTeamGroup<CollegeCoachEntry>,
+  fetchedIds?: ReadonlyArray<string>,
 ): Promise<void> {
   const { carry, tally, plan, season, loadStartedAt } = args;
   await writeChunks(
@@ -248,6 +254,7 @@ export async function writeTeamCoaches(
           cfbdTeamId: e.cfbdTeamId,
           games: e.games,
         })),
+        ...(fetchedIds !== undefined ? { fetchedIds: [...fetchedIds] } : {}),
         ...(plan ? { plannedKeys: carry.planned, plannedAskedKeys: carry.asked ?? [] } : {}),
       }),
   );
@@ -382,10 +389,22 @@ async function coachesStep(ctx: ActionCtx, run: Run, carry: CollegeCarry, tally:
   const classOf = new Map(blob.teams.map((t) => [t.cfbdTeamId, t.classification] as const));
   const routed = collegeCoachesByTeam(read.entries, linked, (id) => classOf.get(id));
   recordUnlinked(carry, tally, "collegeCoaches", routed, schoolNameOf(blob));
+  // NEO-817: each team's raw coach ids, before the games filter and the id check.
+  const fetchedByTeam = new Map<number, string[]>();
+  for (const r of blob.coaches) {
+    const ids = fetchedByTeam.get(r.teamId);
+    if (ids) ids.push(String(r.coachId));
+    else fetchedByTeam.set(r.teamId, [String(r.coachId)]);
+  }
   for (const group of [...routed.teams].sort((a, b) => a.cfbdTeamId - b.cfbdTeamId)) {
     if (carry.halted) return;
     try {
-      await writeTeamCoaches(ctx, { carry, tally, plan, season, loadStartedAt: run.startedAt }, group);
+      await writeTeamCoaches(
+        ctx,
+        { carry, tally, plan, season, loadStartedAt: run.startedAt },
+        group,
+        fetchedByTeam.get(group.cfbdTeamId) ?? [],
+      );
     } catch (e) {
       carry.failures.push({ pass: "collegeCoaches", message: messageOf(e) });
     }
