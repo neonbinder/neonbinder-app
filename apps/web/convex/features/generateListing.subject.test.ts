@@ -413,9 +413,20 @@ describe("the card name stands where the players go (NEO-742)", () => {
         ...card,
         playerNames: ["Mike Trout"],
         isAutograph: true,
-        subjectName: "Mike Trout Autographed",
+        subjectName: "Mike Trout Automatic",
       });
       expect(b.title).toContain("AUTO");
+      // NEO-904: the name says an autograph word in any of its forms (AU, AUTO,
+      // Autograph, Autographed ...), so no second one is added.
+      for (const word of ["Autographed", "Autographs", "AU", "Autos"]) {
+        const c = assessListingTitle({
+          ...card,
+          playerNames: ["Mike Trout"],
+          isAutograph: true,
+          subjectName: `Mike Trout ${word}`,
+        });
+        expect(c.title, word).not.toMatch(/\bAUTO\b/);
+      }
     });
   });
 

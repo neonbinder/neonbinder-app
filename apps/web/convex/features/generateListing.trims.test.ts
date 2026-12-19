@@ -917,14 +917,16 @@ describe("NEO-713 adversarial: where an instance's saving could differ from the 
     const make = (setName: string): ListingCardInputs => ({
       ...base,
       setName,
-      titleLevels: [{ name: "Autographs" }, { name: "Red Autographs" }],
+      // NEO-904: a title carries one autograph word, so the repeated plural is a
+      // word that is no autograph word.
+      titleLevels: [{ name: "Relics" }, { name: "Red Relics" }],
       cardNumber: "",
       playerNames: ["Ichiro"],
     });
     const one = assessListingTitle(grownTo(make, 81)).title;
-    expect(one).toContain("Autograph Red Autographs");
+    expect(one).toContain("Relic Red Relics");
     const two = assessListingTitle(grownTo(make, 82)).title;
-    expect(two).toContain("Autograph Red Autograph ");
+    expect(two).toContain("Relic Red Relic ");
     expect(two.length).toBe(80);
   });
 

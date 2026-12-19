@@ -1,0 +1,9 @@
+{
+  "id": "2",
+  "type": 2,
+  "name": "Regular Season",
+  "year": 2027,
+  "startDate": "2026-11-01T07:00Z",
+  "endDate": "2027-03-16T06:59Z",
+  "hasGroups": false
+}

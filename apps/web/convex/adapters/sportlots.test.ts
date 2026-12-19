@@ -694,6 +694,40 @@ describe("parseSlSubjects", () => {
  * "<X> Team" is also how SportLots names national and age-group sides, where
  * "Team" is part of the name.
  */
+describe("parseSlSubjects takes a trailing staff-code run off first (NEO-871)", () => {
+  test.each([
+    ["Brett Kennedy PC", ["Brett Kennedy"]],
+    ["Jacoby Dale HC / TA", ["Jacoby Dale"]],
+    ["Caitlin Haworth MP / N", ["Caitlin Haworth"]],
+    ["Brian Pozos CO", ["Brian Pozos"]],
+    ["Jose Caceres / Brett Kennedy PC", ["Jose Caceres", "Brett Kennedy"]],
+  ])("%j gives %j", (residual, players) => {
+    expect(parseSlSubjects(residual)).toEqual({ players });
+  });
+
+  test("one-word names are still refused (rule 8), with the run gone or not", () => {
+    expect(parseSlSubjects("Mar-Kun / Rine-Chan / Zu-Chan MAS")).toEqual({});
+    expect(parseSlSubjects("Mar-Kun / Rine-Chan / Zu-Chan")).toEqual({});
+  });
+
+  test("a lone trailing N, a mid-name code and lower or title case are as before", () => {
+    expect(parseSlSubjects("Pat Smith N")).toEqual({ players: ["Pat Smith N"] });
+    expect(parseSlSubjects("Pat HC Smith")).toEqual({ players: ["Pat HC Smith"] });
+    expect(parseSlSubjects("Pat Smith Mas")).toEqual({ players: ["Pat Smith Mas"] });
+    expect(parseSlSubjects("Pat Smith Ga")).toEqual({ players: ["Pat Smith Ga"] });
+  });
+
+  test("a value that is only codes is refused as before", () => {
+    expect(parseSlSubjects("HC / TA")).toEqual({});
+    expect(parseSlSubjects("MP / N")).toEqual({});
+  });
+
+  test("the existing refusals stand", () => {
+    expect(parseSlSubjects("Ichiro HC")).toEqual({});
+    expect(parseSlSubjects("Brett Kennedy 2 PC")).toEqual({});
+  });
+});
+
 describe("parseSlTeamCard (NEO-343)", () => {
   /** Every "<Team> Team" row of SportLots' 2013 Topps base set, verbatim. */
   const REAL_2013_TEAM_ROWS = [

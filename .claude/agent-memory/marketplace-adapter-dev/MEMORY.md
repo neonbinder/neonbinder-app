@@ -142,3 +142,4 @@
 - [Header Number(null) is 0](reference_header_number_null_is_zero.md) — Retry-After parsed with Number() reads a missing header as 0 = no wait; check null + digits first
 - [Offline loader rehearsal under tsx](reference_offline_rehearsal_of_bulk_loader_via_convex_test_under_tsx.md) — convex-test + prod export in memory; preview misses same-name era conflicts
 - [Records APIs cap rows: page by start](reference_records_style_apis_cap_rows_page_by_start.md) — page to total, fail on mismatch; generic UA for probes; vitest hides console.log
+- [Node action memory: measure the footprint](reference_node_action_memory_measure_the_footprint.md) — /usr/bin/time -l, heap floor, staged NDJSON, split the load

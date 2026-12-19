@@ -16,6 +16,7 @@ import SameNamePlayerPanel, {
   ACTIVE_IN_SET_YEAR_LABEL,
   candidateDetail,
   candidateLinkLabel,
+  candidateLinkLabels,
   candidateOtherSport,
   candidateSpokenDetail,
   pickStepIntro,
@@ -121,6 +122,42 @@ describe("candidateLinkLabel", () => {
     expect(candidateLinkLabel(bare, 0, 2)).toBe(
       "Link to Bob Allen, option 1 of 2",
     );
+  });
+});
+
+describe("candidateLinkLabels (NEO-865)", () => {
+  const twin = (playerId: string): SameNameCandidate => ({
+    playerId,
+    name: "Chris Jones",
+    birthYear: 1990,
+    careerSummary: "Chiefs 2016–present",
+  });
+
+  it("leaves labels that are already unique exactly as candidateLinkLabel makes them", () => {
+    const list = [older, younger, bare];
+    expect(candidateLinkLabels(list)).toEqual(
+      list.map((c, i) => candidateLinkLabel(c, i, list.length)),
+    );
+  });
+
+  it("gives two identical labels their position, and leaves the unique one alone", () => {
+    const list = [twin("a"), younger, twin("b")];
+    const labels = candidateLinkLabels(list);
+    expect(labels).toEqual([
+      "Link to Chris Jones, born 1990, Chiefs 2016 to present, option 1 of 3",
+      candidateLinkLabel(younger, 1, 3),
+      "Link to Chris Jones, born 1990, Chiefs 2016 to present, option 3 of 3",
+    ]);
+    expect(new Set(labels).size).toBe(3);
+  });
+
+  it("renders the panel's buttons with those names", () => {
+    render(
+      <SameNamePlayerPanel candidates={[twin("a"), twin("b"), twin("c")]} onPick={vi.fn()} />,
+    );
+    const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
+    expect(new Set(names).size).toBe(3);
+    expect(names[1]).toBe("Link to Chris Jones, born 1990, Chiefs 2016 to present, option 2 of 3");
   });
 });
 

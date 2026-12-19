@@ -64,6 +64,7 @@ import {
 } from "./lib/basketballSync/leagues";
 import { planBasketballPlayerLinks } from "./lib/basketballSync/identity";
 import { planBasketballPerson } from "./lib/basketballSync/people";
+import { COLLEGE_SLOT_OF, nameMatchMayLink } from "./lib/basketballSync/proCollegeMatch";
 import { detectNflTeam } from "./lib/footballSync/teams";
 import { teamsActiveInYear } from "../lib/teams/team-era";
 import { lastRunCounts, emptyCounts, type SyncCounts } from "./lib/mlbSync/runCounts";
@@ -121,7 +122,7 @@ async function planOrApply(
 }
 
 /** A chunk's answer with the keys it names scoped by `slot` (see the file header). */
-function scopedResult(
+export function scopedResult(
   slot: Parameters<typeof scopeKey>[0],
   out: {
     counts: Record<string, number>;
@@ -154,8 +155,15 @@ export function basketballRosterSource(league: BasketballLeague): RosterSource {
     syncSource: f.rosterSource,
     rosterSlot: f.rosterSlot,
     teamSlot: f.teamSlot,
-    // hoopR and wehoop carry one id: no second source to bridge by.
-    bridgeSlots: [],
+    // NEO-835: a player keeps his ESPN id from college to the pros, so the row's
+    // own id is also read in his gender's college slot. It is never written there:
+    // a player who skipped college has no college id.
+    bridgeSlots: [COLLEGE_SLOT_OF[league]],
+    attachBridgeId: false,
+    // NEO-835 (D7): a same-name player known to be of the other gender is nobody's match here.
+    candidateDrop: league === "nba" ? "womensBasketball" : "mensBasketball",
+    nameMatchMayLink: (ctx, sportId, row, playerId, season) =>
+      nameMatchMayLink(ctx, league, sportId, row, playerId, season),
     planLinks: (results, nightShared) => planBasketballPlayerLinks(f.rosterSlot, results, nightShared),
     planPerson: planBasketballPerson(f.rosterSource),
   };
@@ -287,8 +295,11 @@ const rosterRowValidator = v.object({
  * league's description (football's steps 1-4; there is no step 5, no status
  * closes anything).
  *  1. what each person does to a career NB holds, found by his league's
- *     athlete-id slot;
- *  2. who he is: the loader's preview, the link rule, questions, the write;
+ *     athlete-id slot, then (NEO-835) by the same id in his gender's college slot
+ *     with the names agreeing;
+ *  2. who he is: the loader's preview, the link rule, questions, the write. A
+ *     player found by name alone who holds another college id is linked only on
+ *     proof (`nameMatchMayLink`), else asked about;
  *  3. a season that continues a stint extends it;
  *  4. D6: a birth date that disagrees and a name NB does not know are
  *     questions for a person NB already held by id.
@@ -321,7 +332,12 @@ export const applyRoster = internalMutation({
         teamId: args.teamId,
         teamCode: args.teamCode,
         loadStartedAt: args.loadStartedAt,
-        rows: args.rows.map((r) => ({ key: r.athleteId, fullName: r.fullName, birthDate: r.birthDate })),
+        rows: args.rows.map((r) => ({
+          key: r.athleteId,
+          fullName: r.fullName,
+          birthDate: r.birthDate,
+          bridgeId: r.athleteId,
+        })),
         plannedKeys: keysInSlot(slot, args.plannedKeys),
         plannedAdoptedKeys: keysInSlot(slot, args.plannedAdoptedKeys),
         plannedAskedKeys: keysInSlot(slot, args.plannedAskedKeys),

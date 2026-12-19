@@ -639,6 +639,7 @@ async function finishStep(
     ...(moved.birthYear ? { birthYear: result.birthYear } : {}),
     ...(moved.birthDate ? { birthDate: result.birthDate } : {}),
     ...(moved.country ? { country: result.country } : {}),
+    ...(moved.shortCaptionName ? { shortCaptionName: result.shortCaptionName } : {}),
     ...(moved.careerYears ? { careerYears: result.careerYears } : {}),
     ...(moved.leagueId ? { leagueId: result.leagueId } : {}),
     ...(moved.isHallOfFame ? { isHallOfFame: result.isHallOfFame } : {}),

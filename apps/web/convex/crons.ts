@@ -266,6 +266,25 @@ crons.daily(
 );
 
 /**
+ * NEO-835 — the nightly college basketball sync, men's and women's
+ * (sportsdataverse's hoopR and wehoop release files, and ESPN's head coaches):
+ * each gender's newest roster file (the season added to each player's stint on
+ * his NB school, a D1 player NB lacks created and linked by his ESPN id) and,
+ * inside its regular season, the D1 head coaches, with every real doubt left as
+ * a "hoopR:", "wehoop:" or "ESPN:" suggestion in Player Management. Daily at
+ * 11:37 UTC, an hour after the pro night. Its own lease, its own safety stop and
+ * its own flag: a no-op unless `COLLEGE_BASKETBALL_SYNC_ENABLED` is "true" (the
+ * entry returns before any fetch, read or write). See `collegeBasketballSync.ts`
+ * and `docs/operations/neo-835-college-basketball-nightly.md`.
+ */
+crons.daily(
+  "sync college basketball rosters and coaches",
+  { hourUTC: 11, minuteUTC: 37 },
+  internal.collegeBasketballSync.nightly,
+  {},
+);
+
+/**
  * NEO-780 — the nightly BuySportsCards new-set check: for this year, Sync
  * Years (only when the year is missing), Sync Sets and Sync Variant Types
  * through the Set Builder's own sync, as the configured owner, BSC only.

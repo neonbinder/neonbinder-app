@@ -135,6 +135,9 @@ describe("NEO-711 the cut list, steps 1-27, one each", () => {
         cardNumber: "BA-JH",
         playerNames: ["Jackson Holliday"],
         autographed: "On Card",
+        // NEO-904: the current build never adds an AUTO the title already says;
+        // this step is the one the build before it (`preNeo864`) cut.
+        preNeo864: true,
       },
       "2024 Topps Chrome Update Series Platinum Autographs Base Jackson Holliday #BA-JH AUTO",
       "2024 Topps Chrome Update Series Platinum Autographs Jackson Holliday #BA-JH AUTO",
@@ -152,6 +155,9 @@ describe("NEO-711 the cut list, steps 1-27, one each", () => {
         playerNames: ["Elly De La Cruz"],
         autographed: "On Card",
         cardVariation: "Sliding",
+        // NEO-904: the current build never adds an AUTO the title already says;
+        // this step is the one the build before it (`preNeo864`) cut.
+        preNeo864: true,
       },
       "2024 Topps Chrome Black Gold Autographs Elly De La Cruz #CA-EC AUTO Variation: Sliding",
       "2024 Topps Chrome Black Gold Autographs Elly De La Cruz #CA-EC AUTO VAR: Sliding",
@@ -169,9 +175,46 @@ describe("NEO-711 the cut list, steps 1-27, one each", () => {
         playerNames: ["Jackson Chourio"],
         autographed: "On Card",
         isRookie: true,
+        // NEO-904: the current build never adds an AUTO the title already says;
+        // this step is the one the build before it (`preNeo864`) cut.
+        preNeo864: true,
       },
       "2024 Topps Chrome Update Series Gold Rookie Autographs Jackson Chourio #RA-JC AUTO RC",
       "2024 Topps Chrome Update Series Gold Rookie Autographs Jackson Chourio #RA-JC RC",
+    );
+    quiet(a);
+  });
+
+  test("NEO-904 live: step 2 cuts Base alone and AUTO stays", () => {
+    const a = shortens(
+      {
+        year: "2024",
+        manufacturer: "Topps",
+        setName: "Chrome Update Series Gold Wave Prisms",
+        titleLevels: [{ name: "Base", base: true }],
+        cardNumber: "BA-JH",
+        playerNames: ["Jackson Holliday"],
+        autographed: "On Card",
+      },
+      "2024 Topps Chrome Update Series Gold Wave Prisms Base Jackson Holliday #BA-JH AUTO",
+      "2024 Topps Chrome Update Series Gold Wave Prisms Jackson Holliday #BA-JH AUTO",
+    );
+    quiet(a);
+  });
+
+  test("NEO-904 live: step 3 turns Variation: into VAR: alone and AUTO stays", () => {
+    const a = shortens(
+      {
+        year: "2024",
+        manufacturer: "Topps",
+        setName: "Chrome Update Series Gold",
+        cardNumber: "BA-JH",
+        playerNames: ["Jackson Holliday"],
+        autographed: "On Card",
+        cardVariation: "Sliding",
+      },
+      "2024 Topps Chrome Update Series Gold Jackson Holliday #BA-JH AUTO Variation: Sliding",
+      "2024 Topps Chrome Update Series Gold Jackson Holliday #BA-JH AUTO VAR: Sliding",
     );
     quiet(a);
   });

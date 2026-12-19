@@ -387,52 +387,55 @@ function Cheer({ done, onDismissed }: { done: CompletedSet; onDismissed: () => v
     onDismissed();
   };
   const when = done.whenLabel.toLowerCase();
+  // One row only when the boards are wide enough for the cards and the words (NEO-912): beside the side column they stack.
   return (
-    <div
-      data-complete="true"
-      className="shadow-offset flex flex-col gap-4 rounded-2xl border border-notice-success-rule bg-notice-success-bg p-4 sm:flex-row sm:items-center"
-    >
-      <ul aria-label={`${done.label}, every card`} className="flex shrink-0 gap-2">
-        {done.cards.map((c, _i, all) => (
-          <li key={c.id} className="w-14">
-            {/* The face's own name (role img) names the link. */}
-            <PanelLink
-              cardId={c.id}
-              side="collection"
-              list={all.map((x) => x.id)}
-              className="block rounded-[6%] transition-transform hover:-translate-y-0.5 focus-outline motion-reduce:transition-none"
-            >
-              <CardFace model={c.card} size="fill" />
-            </PanelLink>
-          </li>
-        ))}
-      </ul>
-      <div className="min-w-0 flex-1">
-        <h3 className="text-lg font-bold text-notice-success-ink">Every bulb lit! {done.label} is done.</h3>
-        <p className="text-sm text-ink-2">
-          All {done.total} in the binder.{" "}
-          <PanelLink
-            cardId={done.lastCard.id}
-            side="collection"
-            list={done.cards.map((c) => c.id)}
-            className="rounded-sm font-semibold text-ink underline decoration-ink-3/60 underline-offset-2 hover:text-neon-blue-text hover:decoration-current focus-outline"
-          >
-            {done.lastCard.title}
-          </PanelLink>{" "}
-          closed it
-          out {when}.
-        </p>
-      </div>
-      <NeonButton
-        type="button"
-        variant="primary"
-        outline
-        onClick={dismiss}
-        aria-label={`Nice! Hide the ${done.label} cheer`}
-        className="shrink-0 self-start sm:self-center"
+    <div className="@container">
+      <div
+        data-complete="true"
+        className="shadow-offset flex flex-col gap-4 rounded-2xl border border-notice-success-rule bg-notice-success-bg p-4 @5xl:flex-row @5xl:items-center"
       >
-        Nice!
-      </NeonButton>
+        <ul aria-label={`${done.label}, every card`} className="flex shrink-0 flex-wrap gap-2">
+          {done.cards.map((c, _i, all) => (
+            <li key={c.id} className="w-14">
+              {/* The face's own name (role img) names the link. */}
+              <PanelLink
+                cardId={c.id}
+                side="collection"
+                list={all.map((x) => x.id)}
+                className="block rounded-[6%] transition-transform hover:-translate-y-0.5 focus-outline motion-reduce:transition-none"
+              >
+                <CardFace model={c.card} size="fill" />
+              </PanelLink>
+            </li>
+          ))}
+        </ul>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-lg font-bold text-notice-success-ink">Every bulb lit! {done.label} is done.</h3>
+          <p className="text-sm text-ink-2">
+            All {done.total} in the binder.{" "}
+            <PanelLink
+              cardId={done.lastCard.id}
+              side="collection"
+              list={done.cards.map((c) => c.id)}
+              className="rounded-sm font-semibold text-ink underline decoration-ink-3/60 underline-offset-2 hover:text-neon-blue-text hover:decoration-current focus-outline"
+            >
+              {done.lastCard.title}
+            </PanelLink>{" "}
+            closed it
+            out {when}.
+          </p>
+        </div>
+        <NeonButton
+          type="button"
+          variant="primary"
+          outline
+          onClick={dismiss}
+          aria-label={`Nice! Hide the ${done.label} cheer`}
+          className="shrink-0 self-start @5xl:self-center"
+        >
+          Nice!
+        </NeonButton>
+      </div>
     </div>
   );
 }

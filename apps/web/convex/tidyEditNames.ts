@@ -37,6 +37,7 @@ import { ConvexError, v } from "convex/values";
 import { mutation } from "./_generated/server";
 import { requireAdmin } from "./auth";
 import { splitMarketplacePlayerNames } from "./adapters/marketplaceNames";
+import { takeTrailingStaffCodes } from "../lib/cards/staff-code-tokens";
 import { CARD_NAME_TOO_LONG, cleanCardNameForWrite } from "./lib/cardNameWrite";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import { createCardYearTeamCache } from "./players";
@@ -82,7 +83,8 @@ export const editCardNames = mutation({
       throw error;
     }
     if (text.length === 0) throw new ConvexError(EDIT_NAMES_EMPTY);
-    const split = splitMarketplacePlayerNames(text);
+    // NEO-871: a trailing run of staff codes comes off before the names are split.
+    const split = splitMarketplacePlayerNames(takeTrailingStaffCodes(text).name);
     if (split.unrepresentable) throw new ConvexError(EDIT_NAMES_TOO_MANY);
     const seen = new Set<string>();
     const names: string[] = [];

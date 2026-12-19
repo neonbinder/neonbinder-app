@@ -19,10 +19,16 @@
  *     club id goes; every other stint stays (a stint a link extended over
  *     several years, a manager stint, a team with no MLB id).
  *
+ * NEO-835: a college basketball season labelled `L` is stored as `{L-1, L}`. A
+ * caller undoing such a link passes `span: 1`, and rule 3 reads `{S-1, S}` in
+ * place of `{S, S}`, with `S` the season's ending-year label. Everything else
+ * is the same.
+ *
  * Pure: no `ctx`, no server module. Takes only types from `_generated`.
  */
 import type { Id } from "../../_generated/dataModel";
 import type { StintRole } from "../../../lib/players/stint-role";
+import type { SeasonSpan } from "../collegeSync/seasonSpan";
 
 /** A stint as `players.teamYears` stores it. */
 export type UndoStint = {
@@ -56,24 +62,31 @@ const yearOfDate = (birthDate: string): number | undefined => {
 };
 
 /**
- * The stints a link may have added: playing, one season, that season `S`.
+ * The stints a link may have added: playing, one season, that season `S`
+ * (`{S, S}`, or `{S-1, S}` for a source whose season has `span` 1).
  * Whether their team carries an MLB club id is the caller's read (`mlbTeamIds`
  * in `planUndoLink`).
  */
-export function isLinkSeasonStint(stint: UndoStint, season: number): boolean {
-  return stint.role === undefined && stint.fromYear === season && stint.toYear === season;
+export function isLinkSeasonStint(
+  stint: UndoStint,
+  season: number,
+  span: SeasonSpan = 0,
+): boolean {
+  return stint.role === undefined && stint.fromYear === season - span && stint.toYear === season;
 }
 
 /**
  * What undoing the link takes from `player`. `mlbTeamIds` is the set of the
- * team ids (of the player's stints) that carry an MLB club id.
+ * team ids (of the player's stints) that carry an MLB club id. `span` is the
+ * source's season span, 0 when absent.
  */
 export function planUndoLink(input: {
   player: UndoPlayer;
   season: number;
   mlbTeamIds: ReadonlySet<Id<"teams">>;
+  span?: SeasonSpan;
 }): UndoLinkPlan {
-  const { player, season, mlbTeamIds } = input;
+  const { player, season, mlbTeamIds, span } = input;
   const clearBirthDate = player.birthDate !== undefined;
   const clearBirthYear =
     player.birthDate !== undefined &&
@@ -83,7 +96,7 @@ export function planUndoLink(input: {
   const removeStintIndexes: number[] = [];
   const removedStints: UndoStint[] = [];
   (player.teamYears ?? []).forEach((stint, index) => {
-    if (isLinkSeasonStint(stint, season) && mlbTeamIds.has(stint.teamId)) {
+    if (isLinkSeasonStint(stint, season, span) && mlbTeamIds.has(stint.teamId)) {
       removeStintIndexes.push(index);
       removedStints.push(stint);
     }

@@ -23,22 +23,20 @@
 export const MAX_PLAYER_NAME_LENGTH = 120;
 
 /**
- * NEO-254 — how many same-name rows the picker list, the searches and the
- * "none / one / several" lookups read before they stop counting. (The
- * auto-link paths read a wider window: `PLAYER_AUTO_LINK_SCAN_LIMIT`.)
+ * NEO-254 — how many same-name rows the searches and the "none / one /
+ * several" lookups read before they stop counting. (The auto-link paths and,
+ * since NEO-865, the Tidy Up pick list read a wider window:
+ * `PLAYER_AUTO_LINK_SCAN_LIMIT`.)
  *
  * Not a page size: the server only ever branches on "none / exactly one / more
  * than one", and the third answer is settled by the second row. Reading a
  * bounded window rather than collecting keeps a pathological name — a
  * checklist header that normalizes to something a thousand rows share — from
  * turning a per-name lookup inside a commit into an unbounded read. Eight
- * leaves room for the candidate list the review wizard renders while staying
- * trivially cheap.
+ * stays trivially cheap for the lookups that only branch on "several".
  *
- * In `lib/` for the same reason `MAX_PLAYER_NAME_LENGTH` is, and it is the
- * same kind of fact: the wizard's candidate panel has to know the number too,
- * because a list exactly this long means "at least eight" and it has to say
- * so rather than imply the operator has seen everyone.
+ * In `lib/` for the same reason `MAX_PLAYER_NAME_LENGTH` is: the browser
+ * bundle must be able to read the number too.
  */
 export const PLAYER_AMBIGUITY_SCAN_LIMIT = 8;
 
@@ -58,6 +56,10 @@ export const PLAYER_AMBIGUITY_SCAN_LIMIT = 8;
  * edge case. ... if we hit a case where there are more than 32 then don't try
  * to match and force the user to do it."
  *
- * The picker and every other lookup keep `PLAYER_AMBIGUITY_SCAN_LIMIT`.
+ * NEO-865: the Tidy Up pick list ("Which <name> is this?") reads the same
+ * window, so the one the operator should pick is on it when auto-linking could
+ * see it. A list exactly this long means "at least 32", and the panel has to say
+ * so rather than imply the operator has seen everyone. Every other lookup keeps
+ * `PLAYER_AMBIGUITY_SCAN_LIMIT`.
  */
 export const PLAYER_AUTO_LINK_SCAN_LIMIT = 32;

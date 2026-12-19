@@ -1,0 +1,74 @@
+{
+  "sports": [
+    {
+      "id": "40",
+      "leagues": [
+        {
+          "id": "41",
+          "slug": "mens-college-basketball",
+          "year": 2027,
+          "teams": [
+            {
+              "team": {
+                "id": "9000201",
+                "displayName": "Marsh State Herons",
+                "isActive": true,
+                "color": "592d82",
+                "logos": [
+                  {
+                    "href": "https://example.invalid/logo.png"
+                  }
+                ]
+              }
+            },
+            {
+              "team": {
+                "id": "9000202",
+                "displayName": "Quarry  Tech Lanterns",
+                "isActive": true,
+                "color": "592d82",
+                "logos": [
+                  {
+                    "href": "https://example.invalid/logo.png"
+                  }
+                ]
+              }
+            },
+            {
+              "team": {
+                "id": "9000201",
+                "displayName": "Marsh State Herons",
+                "isActive": true,
+                "color": "592d82",
+                "logos": [
+                  {
+                    "href": "https://example.invalid/logo.png"
+                  }
+                ]
+              }
+            },
+            {
+              "team": {
+                "id": "0",
+                "displayName": "Zero Id",
+                "isActive": true,
+                "color": "592d82",
+                "logos": [
+                  {
+                    "href": "https://example.invalid/logo.png"
+                  }
+                ]
+              }
+            },
+            {
+              "team": {
+                "id": "9000203"
+              }
+            },
+            {}
+          ]
+        }
+      ]
+    }
+  ]
+}

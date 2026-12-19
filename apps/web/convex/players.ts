@@ -18,6 +18,7 @@ import {
   rankPlayerCandidates,
 } from "./lib/entityNearMatch";
 import { sortTeamYears } from "../lib/players/team-tenure";
+import { normalizeCaptionShort, shortNotShorterProblem } from "./lib/captionWords";
 // NEO-574 — rule 6b's "has a stint on the card's team" is the shared coverage
 // rule: a stint counts only when undated or begun by the card's year, and a
 // team matches by id, franchise or the name keys.
@@ -196,6 +197,12 @@ const playerDocPublicValidator = v.object({
 const playerWithSportsPublicValidator = v.object({
   ...playerDocPublicValidator.fields,
   alsoSportIds: v.array(v.id("selectorOptions")),
+  /**
+   * NEO-856 — the short name a sticker caption says for the player. Only the
+   * detail read (`getByIdParam`, any signed-in caller) carries it:
+   * `toPublicPlayer` strips it from every other reader.
+   */
+  shortCaptionName: v.optional(v.string()),
 });
 
 /**
@@ -223,6 +230,13 @@ const playerSearchResultValidator = v.object({
       toYear: v.optional(v.number()),
     }),
   ),
+  /**
+   * NEO-865 — set only on a `search` called with `allNamesakes`: this row
+   * answers to the typed text exactly (primary name, alias or sport
+   * membership: the key the auto-link reads). An alias row shows its own name,
+   * so the client cannot tell it from the name alone.
+   */
+  exactName: v.optional(v.literal(true)),
 });
 
 /** NEO-313 — stints shown per search result. */
@@ -250,6 +264,8 @@ const playerDocValidator = v.object({
   birthDate: v.optional(v.string()),
   // NEO-792 — see `playerDocPublicValidator`.
   country: v.optional(v.string()),
+  // NEO-856 — the caption short name; public only on the detail read (`getByIdParam`).
+  shortCaptionName: v.optional(v.string()),
   careerYears: v.optional(v.object({
     from: v.optional(v.number()),
     to: v.optional(v.number()),
@@ -274,6 +290,8 @@ const playerDocValidator = v.object({
  *
  * - `createdByUserId`, audit-only — see the comment on
  *   `playerDocPublicValidator` for rationale.
+ * - `shortCaptionName` (NEO-856), which only the detail read (`getByIdParam`,
+ *   any signed-in caller) returns, by adding it back itself.
  * - `alsoSportIds` (NEO-318), the derived display copy of `playerSports`. A
  *   caller that shows a player's sports sets `alsoSportIds` itself — from the
  *   side table (the authority) or, on the admin list only, from this copy —
@@ -284,13 +302,20 @@ function toPublicPlayer<
     createdByUserId?: string;
     alsoSportIds?: ReadonlyArray<Id<"selectorOptions">>;
     creationRef?: string;
+    shortCaptionName?: string;
   },
->(doc: T): Omit<T, "createdByUserId" | "alsoSportIds" | "creationRef"> {
+>(doc: T): Omit<T, "createdByUserId" | "alsoSportIds" | "creationRef" | "shortCaptionName"> {
   // Destructure to peel them off — `_` slots are discarded, explicitly marked
   // unused for the linter. NEO-591: `creationRef` is a commit-retry token,
   // never part of a public shape.
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { createdByUserId: _omit, alsoSportIds: _omitSports, creationRef: _omitRef, ...rest } = doc;
+  const {
+    createdByUserId: _omit,
+    alsoSportIds: _omitSports,
+    creationRef: _omitRef,
+    shortCaptionName: _omitShort,
+    ...rest
+  } = doc;
   return rest;
 }
 
@@ -2346,8 +2371,9 @@ async function rivalsNameACardTeam(
  * NEO-873 — precondition: a caller that ACTS on `playerId` passes a COMPLETE
  * list, the result of `namesakesForAutoLink` with no `overflow` (an overflowing
  * list is never narrowed; the card goes to the operator). A caller that only
- * displays (`buildExistingPlayerCandidates`, `careerCoverage.ts`) reads
- * `activePlayerIds` alone and may pass the 8-row `sameNamePlayers` list.
+ * displays reads `activePlayerIds` alone: `buildExistingPlayerCandidates` passes
+ * the 32-row `namesakesForAutoLink` list (NEO-865, so every row on the pick
+ * list carries its flag), `careerCoverage.ts` the 8-row `sameNamePlayers` one.
  */
 export async function narrowSameNamePlayersByCardYear(
   ctx: QueryCtx | MutationCtx,
@@ -3045,10 +3071,11 @@ async function careerLineFor(
  * one round trip per candidate on a panel whose whole value is being readable
  * at a glance, and it would put the same format in two places.
  *
- * Bounded twice over: at most `PLAYER_AMBIGUITY_SCAN_LIMIT` candidates, and at
+ * Bounded twice over: at most `PLAYER_AUTO_LINK_SCAN_LIMIT` (32) candidates
+ * (NEO-865: every namesake the auto-link window reads, so the list the operator
+ * picks from is the list auto-linking saw; past 32 it is the first 32), and at
  * most `PLAYER_DESCRIPTION_MAX_TEAMS` team reads each (fewer when candidates
- * share a team), so the worst case is a couple of dozen point lookups inside a
- * mutation that is otherwise a patch.
+ * share a team), so the worst case is about 165 db calls.
  *
  * Exported as a plain function rather than registered as a query: its caller is
  * a mutation, and a mutation cannot `ctx.runQuery` itself.
@@ -3087,7 +3114,10 @@ export async function buildExistingPlayerCandidates(
 > {
   const normalized = normalizePlayerName(name);
   if (!normalized) return [];
-  const candidates = await sameNamePlayers(ctx, normalized, sportId);
+  // NEO-865 — the whole auto-link window (up to `PLAYER_AUTO_LINK_SCAN_LIMIT`),
+  // so the 13th "Chris Jones" is on the list. Past it the list is the first 32:
+  // a display list, never a decision (`overflow` is not read).
+  const candidates = (await namesakesForAutoLink(ctx, normalized, sportId)).players;
   if (candidates.length < 2) return [];
 
   // The narrowing is re-run purely for its `activePlayerIds`; its `playerId`
@@ -3610,6 +3640,22 @@ export const search = query({
     query: v.string(),
     sportId: v.optional(v.id("selectorOptions")),
     limit: v.optional(v.number()),
+    /**
+     * NEO-865 — "Link to existing…" only. When the typed text is exactly a
+     * player's name in `sportId` (the key `namesakesForAutoLink` reads), every
+     * such namesake, up to `PLAYER_AUTO_LINK_SCAN_LIMIT`, is returned and
+     * marked `exactName`, after the usual rows. Ignored without `sportId`; no
+     * other caller sends it, and their result is unchanged.
+     *
+     * Extra reads, worst case, on top of the usual ones: the three namesake
+     * index reads (3 calls, at most 99 documents), at most 66 `db.get`s for
+     * membership and alias rows, and for each of at most 32 extra rows one
+     * `additionalSportIds` query, up to 3 team reads and one sport read. That
+     * is 3 + 66 + 32 x 5 = 229 db calls and about 800 documents (`additionalSportIds` can read up to 16 rows
+     * per player), against
+     * Convex's 4,096 calls and 32,000 documents a query.
+     */
+    allNamesakes: v.optional(v.literal(true)),
   },
   returns: v.array(playerSearchResultValidator),
   handler: async (ctx, args) => {
@@ -3688,11 +3734,22 @@ export const search = query({
       }
     }
     const full = (doc: Doc<"players">) => matchesEveryToken(doc.nameNormalized);
-    const docs = [
+    const usualDocs = [
       ...homeDocs.filter(full),
       ...memberDocs,
       ...homeDocs.filter((doc) => !full(doc)),
     ].slice(0, limit);
+
+    // NEO-865 — every namesake of the typed text, not only the ones that fit
+    // in `limit`; the usual rows keep their order and the rest follow them.
+    const namesakeKey = args.allNamesakes && args.sportId ? normalizePlayerName(term) : "";
+    const namesakeDocs =
+      namesakeKey && args.sportId
+        ? (await namesakesForAutoLink(ctx, namesakeKey, args.sportId)).players
+        : [];
+    const namesakeIds = new Set(namesakeDocs.map((d) => d._id as string));
+    const usualIds = new Set(usualDocs.map((d) => d._id as string));
+    const docs = [...usualDocs, ...namesakeDocs.filter((d) => !usualIds.has(d._id as string))];
 
     const sportValueById = new Map<string, string>();
     const teamById = new Map<string, Doc<"teams"> | null>();
@@ -3739,10 +3796,12 @@ export const search = query({
       }
       out.push({
         ...toPublicPlayer(doc),
-        // One indexed read per row, bounded by `SEARCH_MAX_LIMIT`.
+        // One indexed read per row, bounded by `SEARCH_MAX_LIMIT` plus
+        // `PLAYER_AUTO_LINK_SCAN_LIMIT` (the `allNamesakes` extras).
         alsoSportIds: await additionalSportIds(ctx, doc._id),
         sportValue: sportValueById.get(sportKey)!,
         stints,
+        ...(namesakeIds.has(doc._id as string) ? { exactName: true as const } : {}),
       });
     }
     return out;
@@ -3811,6 +3870,14 @@ export const nearMatches = query({
     name: v.string(),
     sportId: v.id("selectorOptions"),
     limit: v.optional(v.number()),
+    /**
+     * NEO-865 — the Tidy Up Player row's fallback pick list: return EVERY
+     * exact namesake (the auto-link window, at most
+     * `PLAYER_AUTO_LINK_SCAN_LIMIT`) instead of only the exact rows that fit in
+     * `limit`. `close` rows are limited exactly as without it. Only that row
+     * sends it; the admin add form does not, and its result is unchanged.
+     */
+    allNamesakes: v.optional(v.literal(true)),
   },
   returns: v.array(
     v.object({
@@ -3898,7 +3965,11 @@ export const nearMatches = query({
        * with the other row nowhere on screen. Listing them all is what turns
        * that into the choice it always was.
        */
-      const exact = await sameNamePlayers(ctx, normalized, args.sportId);
+      // NEO-865 — `allNamesakes` reads the auto-link window (32) so the Tidy Up
+      // row's fallback list is complete; every other caller keeps the 8.
+      const exact = args.allNamesakes
+        ? (await namesakesForAutoLink(ctx, normalized, args.sportId)).players
+        : await sameNamePlayers(ctx, normalized, args.sportId);
       for (const row of exact) {
         candidates.set(row._id, {
           _id: row._id,
@@ -3958,7 +4029,19 @@ export const nearMatches = query({
       ...row,
       name: row.matchedAlias ?? row.name,
     }));
-    const shown = rankPlayerCandidates(name, ranked).slice(0, limit);
+    const rankedAll = rankPlayerCandidates(name, ranked);
+    // NEO-865 — `allNamesakes` keeps every exact row (at most the auto-link
+    // window; the ranking puts them first) and applies `limit` to the rest by
+    // rank position, which is where it cut `close` rows before: a `close` row
+    // is shown only when it sits inside the first `limit`.
+    let exactKept = 0;
+    const shown = args.allNamesakes
+      ? rankedAll.filter((entry, position) =>
+          entry.confidence === "exact"
+            ? ++exactKept <= PLAYER_AUTO_LINK_SCAN_LIMIT
+            : position < limit,
+        )
+      : rankedAll.slice(0, limit);
     // NEO-462 — career lines only for the rows that survived the `limit`, and
     // only their shown teams are read; one cache so a shared team is read once.
     const currentYear = new Date().getFullYear();
@@ -4041,6 +4124,7 @@ export const getByIdParam = query({
     return {
       ...toPublicPlayer(doc),
       alsoSportIds: await additionalSportIds(ctx, doc._id),
+      ...(doc.shortCaptionName !== undefined ? { shortCaptionName: doc.shortCaptionName } : {}),
     };
   },
 });
@@ -4440,6 +4524,14 @@ export const createByAdmin = mutation({
 });
 
 /**
+ * NEO-856 — a refused short caption name. Structured, like SPORT_HAS_CARDS, so
+ * the player panel can show the sentence at the field it is about.
+ */
+function shortCaptionNameRefused(message: string) {
+  return new ConvexError({ code: "SHORT_CAPTION_NAME", message });
+}
+
+/**
  * NEO-212: manual field entry for the player editor — the counterpart of
  * `teams.saveTeamFields`.
  *
@@ -4511,6 +4603,13 @@ export const savePlayerFields = mutation({
     /** NEO-792 — the player's country as English text, or `null` to clear it. */
     country: v.optional(v.union(v.string(), v.null())),
     /**
+     * NEO-856 — the short name a sticker caption says for this player (Jason,
+     * 2026-12-18: "add PCA as a 'short caption name'"), or `null` to clear it.
+     * Shorter than the name this save leaves on the row, at most
+     * `CAPTION_WORD_SHORT_MAX` characters.
+     */
+    shortCaptionName: v.optional(v.union(v.string(), v.null())),
+    /**
      * NEO-792 — the years the player's career ran (either end may be absent),
      * replaced wholesale, or `null` to clear it.
      */
@@ -4544,6 +4643,7 @@ export const savePlayerFields = mutation({
       teamYears?: PlayerTeamYear[];
       birthYear?: number;
       country?: string;
+      shortCaptionName?: string;
       careerYears?: { from?: number; to?: number };
       leagueId?: Id<"leagues">;
       aliases?: string[];
@@ -4701,6 +4801,23 @@ export const savePlayerFields = mutation({
       }
 
       patch.teamYears = sortTeamYears(args.teamYears);
+    }
+
+    /*
+     * NEO-856 — the short caption name, checked against the NAME this save is
+     * leaving on the row (`patch.name` when one was sent), only when it is sent.
+     * `null` clears it (the field is dropped, as `birthYear` is).
+     */
+    if (args.shortCaptionName !== undefined) {
+      if (args.shortCaptionName === null) {
+        patch.shortCaptionName = undefined;
+      } else {
+        const short = normalizeCaptionShort(args.shortCaptionName);
+        if (!short.ok) throw shortCaptionNameRefused(short.message);
+        const tooLong = shortNotShorterProblem(short.short, patch.name ?? existing.name);
+        if (tooLong) throw shortCaptionNameRefused(tooLong);
+        patch.shortCaptionName = short.short;
+      }
     }
 
     /*

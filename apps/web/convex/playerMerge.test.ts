@@ -24,6 +24,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
+import type { PlayerSourceSlot } from "./lib/sourceSlots";
 import {
   MERGE_CARD_PAGE,
   MERGE_PLAYER_CHANGED,
@@ -1193,7 +1194,7 @@ describe("what one 50-card page costs (sizes MERGE_CARD_PAGE)", () => {
 
 describe("mergeStep: NEO-771 outside-source ids", () => {
   const sourceRows = (t: T) => t.run((ctx) => ctx.db.query("playerSourceIds").collect());
-  const plant = (t: T, playerId: Id<"players">, slot: "gsisId" | "espnAthleteId" | "nflverseCoach" | "cfbdAthleteId", value: string) =>
+  const plant = (t: T, playerId: Id<"players">, slot: PlayerSourceSlot, value: string) =>
     t.run((ctx) => ctx.db.insert("playerSourceIds", { playerId, slot, value }));
 
   test("the merged-away row's ids move onto the kept row; an equal one is not doubled", async () => {
@@ -1255,6 +1256,45 @@ describe("mergeStep: NEO-771 outside-source ids", () => {
     expect(p.refusal).not.toMatch(/college player id/);
   });
 
+  test.each(["espnMcbbAthleteId", "espnWcbbAthleteId"] as const)(
+    "NEO-835: different %s values merge; the kept row ends with all of them, an equal one once",
+    async (slot) => {
+      const t = newT();
+      const w = await world(t);
+      await plant(t, w.keep, slot, "9300001");
+      await plant(t, w.away, slot, "9300002");
+      await plant(t, w.away, slot, "9300001");
+      expect((await preview(t, w))!.refusal).toBeUndefined();
+
+      const out = await runMerge(t, w);
+
+      expect(out.status).toBe("merged");
+      expect(await player(t, w.away)).toBeNull();
+      const left = (await sourceRows(t)).map((r) => [r.playerId, r.slot, r.value]).sort();
+      expect(left).toEqual(
+        [
+          [w.keep, slot, "9300001"],
+          [w.keep, slot, "9300002"],
+        ].sort(),
+      );
+    },
+  );
+
+  test.each([
+    ["espnMcbbCoachId", /different men's college basketball coach link/],
+    ["espnWcbbCoachId", /different women's college basketball coach link/],
+  ] as const)("NEO-835: two different %s values refuse and write nothing", async (slot, words) => {
+    const t = newT();
+    const w = await world(t);
+    await plant(t, w.keep, slot, "9300");
+    await plant(t, w.away, slot, "9301");
+    const p = (await preview(t, w))!;
+    expect(p.refusal).toMatch(words);
+    await expect(step(t, w, p.fingerprint, "finish")).rejects.toThrow(words);
+    expect(await player(t, w.away)).not.toBeNull();
+    expect(await sourceRows(t)).toHaveLength(2);
+  });
+
   test("two different values in one slot refuse every step and write nothing", async () => {
     const t = newT();
     const w = await world(t);
@@ -1281,5 +1321,39 @@ describe("mergeStep: NEO-771 outside-source ids", () => {
     await plant(t, w.away, "gsisId", "00-0091234");
     await expect(step(t, w, p.fingerprint, "finish")).rejects.toThrow(MERGE_PLAYER_CHANGED);
     expect(await player(t, w.away)).not.toBeNull();
+  });
+});
+
+describe("mergeStep: NEO-856 short caption name", () => {
+  test("the merged-away player's short caption name moves to the kept player when the kept one has none", async () => {
+    const t = newT();
+    const w = await world(t, {}, { shortCaptionName: "AW" });
+    const p = (await preview(t, w))!;
+    expect(p.conflicts).toEqual([]);
+
+    const out = await runMerge(t, w);
+
+    expect(out.status).toBe("merged");
+    expect((await player(t, w.keep))!.shortCaptionName).toBe("AW");
+    expect(await player(t, w.away)).toBeNull();
+  });
+
+  test("when both hold different ones, the kept player's stays and the preview lists the conflict", async () => {
+    const t = newT();
+    const w = await world(t, { shortCaptionName: "KP" }, { shortCaptionName: "AW" });
+    const p = (await preview(t, w))!;
+    expect(p.conflicts).toEqual([{ field: "Short caption name", kept: "KP", dropped: "AW" }]);
+
+    const out = await runMerge(t, w);
+
+    expect(out.status).toBe("merged");
+    expect((await player(t, w.keep))!.shortCaptionName).toBe("KP");
+  });
+
+  test("a kept player's own short caption name is left alone when the merged-away one has none", async () => {
+    const t = newT();
+    const w = await world(t, { shortCaptionName: "KP" });
+    await runMerge(t, w);
+    expect((await player(t, w.keep))!.shortCaptionName).toBe("KP");
   });
 });

@@ -28,6 +28,7 @@ import { SL_SCOPE_BY_LEVEL } from "../marketplaceResolvability";
 import { MAX_PLAYER_NAME_LENGTH } from "../../lib/players/name-limits";
 import { MAX_CARD_PLAYERS } from "../features/cardAttention";
 import { displayVariationLabel } from "../../lib/cards/variations";
+import { takeTrailingStaffCodes } from "../../lib/cards/staff-code-tokens";
 // NEO-643 — names and labels SportLots serves are cleansed as they come in.
 // Ids (`value`, the set radio id, `platformRef`) are never passed through it.
 import { cleanseExternalName, stripNameJunk } from "../../lib/entities/cleanse-name";
@@ -1821,8 +1822,10 @@ export function parseSlSubjects(residual: string): { players?: string[] } {
 
   // NEO-333: `,` is a separator too. A bare suffix part ("Ken Griffey, Jr.")
   // re-attaches to the part before it rather than standing as a subject.
+  // NEO-871: a trailing run of staff codes ("Jacoby Dale HC / TA") comes off
+  // before the split, or "TA" would stand as a subject of its own.
   const parts: string[] = [];
-  for (const part of residual.split(/\||,|\s\/\s|\s&\s/)) {
+  for (const part of takeTrailingStaffCodes(residual).name.split(/\||,|\s\/\s|\s&\s/)) {
     if (parts.length > 0 && SL_SUFFIX_ONLY_PART.test(part)) {
       parts[parts.length - 1] = `${parts[parts.length - 1].trimEnd()} ${part.trim()}`;
       continue;
@@ -2301,9 +2304,11 @@ export async function walkSlListcards(
       // name BSC's team-card branch emits for "Philadelphia Eagles TL", so
       // the pair raises no name or roster conflict. `{}` on anything else.
       const { team: teamCardTeam } = parseSlTeamCard(residual);
+      // NEO-871: the staff-code run is off the name here too, so the card's
+      // name agrees with BSC's. `platformRef` below still keeps the raw text.
       const cardName =
         teamCardTeam ??
-        (residual || withoutVariation || decodedDescription.trim());
+        (takeTrailingStaffCodes(residual).name || withoutVariation || decodedDescription.trim());
 
       // NEO-251: player names off the same residual `cardName` is built
       // from. Returns `{}` (so `players` stays undefined) on any doubt; see

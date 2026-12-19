@@ -201,7 +201,7 @@ export interface UnshippedSale {
 }
 
 export interface SalesData {
-  /** Every order not shipped yet, OLDEST FIRST. Empty means "All shipped. Nice." */
+  /** Every order not shipped yet, OLDEST FIRST. Empty means "All shipped. Nice!" */
   unshipped: UnshippedSale[];
 }
 

@@ -9,7 +9,7 @@
  *     print run, no NEO-710 attention.
  */
 import { describe, expect, test } from "vitest";
-import { buildCardRowForInsert } from "../cardRowCreate";
+import { buildCardRowForInsert } from "../../lib/testing/build-card-row";
 import { deriveCardAttention } from "./cardAttention";
 import {
   assessListingTitle,

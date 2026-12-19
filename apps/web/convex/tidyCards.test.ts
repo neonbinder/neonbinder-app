@@ -17,7 +17,7 @@ import { insertTestCard } from "../lib/testing/card-row";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import { SAVE_CARD_MAX_GAPS } from "./tidyCards";
 import { listingInputsForStoredCard } from "./storedCardTitle";
-import { stickerCaptionResult } from "./lib/stickerCaption";
+import { NO_CAPTION_WORDS, stickerCaptionResult } from "./lib/stickerCaption";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -617,7 +617,7 @@ describe("tidyCards.cardContext — the sticker caption's level (NEO-831)", () =
       };
       const generated = await s.card("DC5", row);
       const { inputs } = await listingInputsForStoredCard(ctx, (await ctx.db.get(generated))!);
-      const caption = stickerCaptionResult(inputs);
+      const caption = stickerCaptionResult(inputs, NO_CAPTION_WORDS);
       await ctx.db.patch(generated, { stickerCaption: caption.caption });
       const edited = await s.card("DC6", { ...row, stickerCaption: `${caption.caption}!` });
       return { generated, edited, caption };

@@ -284,6 +284,8 @@ function fieldSignature(fields: {
   birthYear: string;
   /** NEO-792: the four fields below the identity block, as typed. */
   country: string;
+  /** NEO-856: the caption short name, as typed. */
+  shortCaptionName: string;
   leagueId: string;
   careerFrom: string;
   careerTo: string;
@@ -295,6 +297,8 @@ function fieldSignature(fields: {
     fields.aliases.trim(),
     fields.birthYear.trim(),
     fields.country.trim(),
+    // One space for a run of them, as the server stores it.
+    fields.shortCaptionName.trim().replace(/\s+/g, " "),
     fields.leagueId,
     fields.careerFrom.trim(),
     fields.careerTo.trim(),
@@ -307,6 +311,18 @@ function fieldSignature(fields: {
   ]);
 }
 
+/** The sentence of a refused short caption name (NEO-856), or null for any other failure. */
+function shortCaptionNameRefusal(error: unknown): string | null {
+  if (!(error instanceof ConvexError)) return null;
+  const data = error.data as { code?: unknown; message?: unknown } | null;
+  return data !== null &&
+    typeof data === "object" &&
+    data.code === "SHORT_CAPTION_NAME" &&
+    typeof data.message === "string"
+    ? data.message
+    : null;
+}
+
 /** {@link fieldSignature} for a stored row. */
 function rowSignature(row: Player): string {
   return fieldSignature({
@@ -315,6 +331,7 @@ function rowSignature(row: Player): string {
     aliases: (row.aliases ?? []).join(", "),
     birthYear: row.birthYear === undefined ? "" : String(row.birthYear),
     country: row.country ?? "",
+    shortCaptionName: row.shortCaptionName ?? "",
     leagueId: row.leagueId ?? "",
     careerFrom:
       row.careerYears?.from === undefined ? "" : String(row.careerYears.from),
@@ -1560,6 +1577,19 @@ function PlayerDetail({
    * as `null`.
    */
   const [country, setCountry] = useState(player.country ?? "");
+  /** NEO-856 — the short name a sticker caption says for this player; "" clears it. */
+  const [shortCaptionName, setShortCaptionName] = useState(
+    player.shortCaptionName ?? "",
+  );
+  /** The server's refusal of it, shown at the field; typing clears it. */
+  const [shortCaptionNameError, setShortCaptionNameError] = useState<
+    string | null
+  >(null);
+  const shortCaptionNameRef = useRef<HTMLInputElement>(null);
+  // Focus goes to the refused field, whose description is the sentence.
+  useEffect(() => {
+    if (shortCaptionNameError !== null) shortCaptionNameRef.current?.focus();
+  }, [shortCaptionNameError]);
   const [leagueId, setLeagueId] = useState<string>(player.leagueId ?? "");
   const [careerFrom, setCareerFrom] = useState(
     player.careerYears?.from === undefined ? "" : String(player.careerYears.from),
@@ -1654,6 +1684,8 @@ function PlayerDetail({
     setBirthYear(row.birthYear === undefined ? "" : String(row.birthYear));
     setAliases((row.aliases ?? []).join(", "));
     setCountry(row.country ?? "");
+    setShortCaptionName(row.shortCaptionName ?? "");
+    setShortCaptionNameError(null);
     setLeagueId(row.leagueId ?? "");
     setCareerFrom(
       row.careerYears?.from === undefined ? "" : String(row.careerYears.from),
@@ -1683,6 +1715,7 @@ function PlayerDetail({
     birthYear,
     aliases,
     country,
+    shortCaptionName,
     leagueId,
     careerFrom,
     careerTo,
@@ -1821,6 +1854,9 @@ function PlayerDetail({
 
   const trimmedCountry = country.trim();
   const countryChanged = trimmedCountry !== (player.country ?? "");
+  const trimmedShortCaptionName = shortCaptionName.trim().replace(/\s+/g, " ");
+  const shortCaptionNameChanged =
+    trimmedShortCaptionName !== (player.shortCaptionName ?? "");
   const leagueChanged = leagueId !== (player.leagueId ?? "");
   // A controlled <select> whose value names no option renders blank, so the
   // stored league stays selectable while the list loads.
@@ -1858,6 +1894,7 @@ function PlayerDetail({
     birthYearChanged ||
     aliasesChanged ||
     countryChanged ||
+    shortCaptionNameChanged ||
     leagueChanged ||
     careerChanged ||
     stintsChanged;
@@ -2120,6 +2157,7 @@ function PlayerDetail({
     setBusy("save");
     setStatus(null);
     setNameTakenId(null);
+    setShortCaptionNameError(null);
     try {
       // Only what changed. `savePlayerFields` treats every arg as optional and
       // an omitted one as "leave it alone", so sending the whole draft would
@@ -2140,6 +2178,14 @@ function PlayerDetail({
         // NEO-792: `null` clears each of these three.
         ...(countryChanged
           ? { country: trimmedCountry === "" ? null : trimmedCountry }
+          : {}),
+        // NEO-856: `null` clears it; the server holds the rules and refuses
+        // what a caption can't use.
+        ...(shortCaptionNameChanged
+          ? {
+              shortCaptionName:
+                trimmedShortCaptionName === "" ? null : trimmedShortCaptionName,
+            }
           : {}),
         ...(leagueChanged
           ? { leagueId: leagueId === "" ? null : (leagueId as Id<"leagues">) }
@@ -2171,8 +2217,11 @@ function PlayerDetail({
             ? e.message
             : "";
       const taken = /NAME_TAKEN:([^\s"]+)/.exec(raw);
+      const shortNameRefusal = shortCaptionNameRefusal(e);
       if (taken) {
         setNameTakenId(taken[1] as Id<"players">);
+      } else if (shortNameRefusal !== null) {
+        setShortCaptionNameError(shortNameRefusal);
       } else {
         setStatus({
           text: userFacingMessage(e, "Could not save that player."),
@@ -2386,7 +2435,7 @@ function PlayerDetail({
         {/* NEO-792 — below the identity fields. Country is for every player;
             League and Career years only where the sport has no team stints to
             say it for them (or the row already holds a value). */}
-        <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 sm:items-end">
+        <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 sm:items-start">
           <Input
             label="Country"
             value={country}
@@ -2414,6 +2463,17 @@ function PlayerDetail({
               </select>
             </label>
           )}
+          <Input
+            ref={shortCaptionNameRef}
+            label="Short caption name"
+            value={shortCaptionName}
+            placeholder="PCA"
+            error={shortCaptionNameError ?? undefined}
+            onChange={(e) => {
+              setShortCaptionName(e.target.value);
+              setShortCaptionNameError(null);
+            }}
+          />
         </div>
 
         {showCareerYears && (

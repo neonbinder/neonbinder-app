@@ -37,6 +37,11 @@ export const playerSourceSlotValidator = v.union(
   v.literal("espnWnbaAthleteId"), // wehoop athlete_id
   v.literal("espnNbaCoachId"),
   v.literal("espnWnbaCoachId"),
+  // NEO-835: ESPN's college ids, men's and women's apart. Athlete ids are many-value, coach ids one per person.
+  v.literal("espnMcbbAthleteId"), // hoopR men's college athlete_id
+  v.literal("espnWcbbAthleteId"), // wehoop women's college athlete_id
+  v.literal("espnMcbbCoachId"),
+  v.literal("espnWcbbCoachId"),
 );
 export type PlayerSourceSlot = Infer<typeof playerSourceSlotValidator>;
 export const PLAYER_SOURCE_SLOTS = [
@@ -50,16 +55,22 @@ export const PLAYER_SOURCE_SLOTS = [
   "espnWnbaAthleteId",
   "espnNbaCoachId",
   "espnWnbaCoachId",
+  "espnMcbbAthleteId",
+  "espnWcbbAthleteId",
+  "espnMcbbCoachId",
+  "espnWcbbCoachId",
 ] as const;
 
 /**
- * NEO-822: the one slot a player may hold several values in. CFBD gives one
- * person more than one athlete id; every other slot (`cfbdCoachId` included)
- * keeps one id per player. One value still belongs to at most one player.
+ * NEO-822: the slots a player may hold several values in. CFBD gives one
+ * person more than one athlete id, and (NEO-835) ESPN renumbered college
+ * basketball players around 2014-16; every other slot (the coach ones
+ * included) keeps one id per player. One value still belongs to at most one
+ * player.
  */
-export type ManyValueSlot = "cfbdAthleteId";
+export type ManyValueSlot = "cfbdAthleteId" | "espnMcbbAthleteId" | "espnWcbbAthleteId";
 export function playerSlotHoldsMany(slot: PlayerSourceSlot): slot is ManyValueSlot {
-  return slot === "cfbdAthleteId";
+  return slot === "cfbdAthleteId" || slot === "espnMcbbAthleteId" || slot === "espnWcbbAthleteId";
 }
 
 /**
@@ -86,13 +97,19 @@ export const SOURCE_SLOT_WORDS: Record<PlayerSourceSlot, string> = {
   espnWnbaAthleteId: "WNBA player id",
   espnNbaCoachId: "NBA coach link",
   espnWnbaCoachId: "WNBA coach link",
+  espnMcbbAthleteId: "men's college basketball player id",
+  espnWcbbAthleteId: "women's college basketball player id",
+  espnMcbbCoachId: "men's college basketball coach link",
+  espnWcbbCoachId: "women's college basketball coach link",
 };
 
 /**
  * Which sync raised a suggestion. Absent on a row = MLB. "cfbd" = the college
  * nightly (NEO-772). "npb" = the npb.jp nightly (NEO-827). NEO-834: "hoopr" =
  * the NBA roster night, "wehoop" = the WNBA roster night and history,
- * "espnBasketball" = the NBA and WNBA coach passes. Never reuse a pro key for
+ * "espnBasketball" = the NBA and WNBA coach passes. NEO-835: "hooprCollege" =
+ * the men's college rosters (night and history), "wehoopCollege" = the women's,
+ * "espnCollegeBasketball" = both college coach passes. Never reuse a pro key for
  * college basketball (it would be judged under the pro flag).
  */
 export const syncSourceValidator = v.union(
@@ -102,6 +119,9 @@ export const syncSourceValidator = v.union(
   v.literal("hoopr"),
   v.literal("wehoop"),
   v.literal("espnBasketball"),
+  v.literal("hooprCollege"),
+  v.literal("wehoopCollege"),
+  v.literal("espnCollegeBasketball"),
 );
 export type SyncSource = Infer<typeof syncSourceValidator>;
 export const SYNC_SOURCES = [
@@ -111,6 +131,9 @@ export const SYNC_SOURCES = [
   "hoopr",
   "wehoop",
   "espnBasketball",
+  "hooprCollege",
+  "wehoopCollege",
+  "espnCollegeBasketball",
 ] as const;
 
 /** nflverse's gsis id: two digits, a dash, seven digits ("00-0033873"). */
@@ -184,16 +207,18 @@ export function isNpbTeamCode(x: unknown): x is string {
 }
 
 /**
- * An ESPN basketball player or coach id (NBA or WNBA) as canonical decimal
- * text. One guard for all four slots: same id shape, scoped by slot not by shape.
+ * An ESPN basketball player or coach id (NBA, WNBA, or men's or women's
+ * college) as canonical decimal text. One guard for all eight slots: same id
+ * shape, scoped by slot not by shape.
  */
 export function isEspnLeagueId(x: unknown): x is string {
   return isEspnAthleteId(x);
 }
 
 /**
- * An ESPN basketball team id (NBA or WNBA), a link only, stored as text on
- * `teams.externalIds.espnNbaTeamId` / `espnWnbaTeamId`. Never used in arithmetic.
+ * An ESPN basketball team id (NBA, WNBA or college), a link only, stored as
+ * text on `teams.externalIds.espnNbaTeamId` / `espnWnbaTeamId` /
+ * `espnCollegeBasketballTeamId`. Never used in arithmetic.
  */
 export function isEspnTeamId(x: unknown): x is string {
   return isEspnAthleteId(x);
@@ -218,6 +243,27 @@ export function isPlayerSourceValue(slot: PlayerSourceSlot, x: unknown): x is st
     case "espnWnbaAthleteId":
     case "espnNbaCoachId":
     case "espnWnbaCoachId":
+    case "espnMcbbAthleteId":
+    case "espnWcbbAthleteId":
+    case "espnMcbbCoachId":
+    case "espnWcbbCoachId":
       return isEspnLeagueId(x);
   }
 }
+
+/** Years a source's season starts before its stored label: 0 = `{L, L}`, 1 = `{L-1, L}` (NEO-835). */
+export const SYNC_SOURCE_SEASON_SPAN: Record<SyncSource, 0 | 1> = {
+  nflverse: 0,
+  cfbd: 0,
+  npb: 0,
+  hoopr: 0,
+  wehoop: 0,
+  espnBasketball: 0,
+  hooprCollege: 1,
+  wehoopCollege: 1,
+  espnCollegeBasketball: 1,
+};
+
+/** The span of a suggestion row's source; no source is MLB, 0. */
+export const seasonSpanOfSource = (source: SyncSource | undefined): 0 | 1 =>
+  source === undefined ? 0 : SYNC_SOURCE_SEASON_SPAN[source];
