@@ -79,13 +79,18 @@ export function sumRun(run: RunCounts): SyncCounts {
   );
 }
 
-/** The four numbers the safety stop reads (BC1). */
+/**
+ * The four numbers the safety stop reads (BC1). NEO-817: a swapped id is a row
+ * that used to raise a question every night, so the stop counts it with the
+ * suggestions (`suggestionsRaised + idsSwapped`, against the same limit). Only
+ * this comparison reads the sum; the stored and shown counts keep the two apart.
+ */
 export function safetyCountsOf(total: SyncCounts): SafetyCounts {
   return {
     playersCreated: total.playersCreated,
     teamsCreated: total.teamsCreated,
     leaguesCreated: total.leaguesCreated,
-    suggestionsRaised: total.suggestionsRaised,
+    suggestionsRaised: total.suggestionsRaised + total.idsSwapped,
   };
 }
 

@@ -205,10 +205,12 @@ export const applyNpbRoster = internalMutation({
     nightShared: v.optional(v.array(v.id("players"))),
     /**
      * NEO-817: every npb.jp player id the club's roster page printed tonight,
-     * before the unnameable were dropped. Present in the nightly (the only
+     * before the unnameable were dropped here. Present in the nightly (the only
      * run there is); absent, the newest-id rule never runs (`takeNewestIds`).
      */
     fetchedIds: v.optional(v.array(v.string())),
+    /** NEO-817: the ids among `fetchedIds` that share a normalised name with another one of the club's; never swapped in. */
+    tiedIds: v.optional(v.array(v.string())),
   },
   returns: footballChunkResultValidator,
   handler: async (ctx, args) =>
@@ -233,6 +235,7 @@ export const applyNpbRoster = internalMutation({
         write,
         sportId,
         fetchedIds: args.fetchedIds,
+        ...(args.tiedIds !== undefined ? { tiedIds: args.tiedIds } : {}),
         access: sourceIdAccess(NPB_ROSTER_SLOT),
         people: args.rows.map((row) => {
           const birthYear = datableBirthYear(row.birthDate);
@@ -244,6 +247,7 @@ export const applyNpbRoster = internalMutation({
         }),
         teamId,
         season,
+        ageSeason: season,
       });
       bump(counts, "idsSwapped", swapped.size);
       const askedIds: string[] = [];

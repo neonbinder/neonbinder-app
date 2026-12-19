@@ -80,14 +80,18 @@ id) reach NB; the rest of a file is dropped at the adapter.
   conflict with the row's (only both known and different blocks); he already has
   a stint for this team, in this role, covering the season (an undated or open
   stint counts); his held id is not in the school's fetched head coach (one per
-  school); the row's second id, if it has one, is not held in a bridge slot by a
-  different player; and no other row of the same call would take the same
-  player. The old id is discarded, nothing else on the player changes. Anything
+  school, as the adapter returns it, so no two ids of one school can share a
+  name); he is not too young at the season for the loader to match (the NEO-725
+  age rule, read at the season's first year, `L-1`); the row's second id, if it
+  has one, is not held in a bridge slot by a different player; and no other row
+  of the same call would take the same player. The old id is discarded, nothing else on the player changes. Anything
   else is asked as before. It runs before the leave-alone of a person with an
   open question, so such a question is answered by the same night's sweep. A
   history run never does it. Each swap is counted (`idsSwapped`, a count only,
-  in the night's detail counts, plan and apply alike); it is not a safety-stop
-  threshold.
+  in the night's detail counts, plan and apply alike). Each swap is a question
+  the night used to raise, so the safety stop adds `idsSwapped` to
+  `suggestionsRaised` against the suggestions limit (300), and its message says
+  so; the stored and shown counts stay apart.
 - **Never:** deletes or renames an NB row, creates a team, closes a stint (a
   player missing from a file closes nothing), or guesses a school by name.
 

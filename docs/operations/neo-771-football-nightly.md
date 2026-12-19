@@ -42,16 +42,22 @@ nflverse's public GitHub release and data files.
   his birth year does not conflict with the row's (only both known and different
   blocks); he already has a stint for this team, in this role, covering the
   season (an undated or open stint counts); his held id is not in the team's
-  file tonight (every gsis id its roster rows gave, as read, before the
-  cross-team dedupe and the name filter) for a roster row, or the team's coach
-  strings in games.csv for a head coach; the row's second id, if it has one, is
-  not held in a bridge slot by a different player; and no other row of the same
-  call would take the same player. The old id is discarded, nothing else on the
+  file tonight (every gsis id its roster rows gave, as the adapter returns the
+  rows, before the cross-team dedupe and the name filter here) for a roster row,
+  or the team's coach strings in games.csv for a head coach; the incoming id
+  does not share a normalised name with another different id of the same team
+  tonight (none of them is swapped in, whichever write chunk it falls in; one
+  person listed twice under one id is not a tie); he is not too young at the
+  season for the loader to match (the NEO-725 age rule); the row's second id,
+  if it has one, is not held in a bridge slot by a different player; and no
+  other row of the same call would take the same player. The old id is discarded, nothing else on the
   player changes. Anything else is asked as before. It runs before the
   leave-alone of a person with an open question, so such a question is answered
   by the same night's sweep. A history run never does it. Each swap is counted
   (`idsSwapped`, a count only, in the night's detail counts, plan and apply
-  alike); it is not a safety-stop threshold.
+  alike). Each swap is a question the night used to raise, so the safety stop
+  adds `idsSwapped` to `suggestionsRaised` against the suggestions limit (300),
+  and its message says so; the stored and shown counts stay apart.
 - **Waits:** a team code no single NB team holds for S (a relocation, a team
   not linked yet). Its rows are not written and the code is listed in
   `lastRun.detail.failures` as `Waiting: ...`. Link the team, and the next

@@ -360,9 +360,10 @@ export const applyCoaches = internalMutation({
     plannedKeys: v.optional(v.array(v.string())),
     plannedAskedKeys: v.optional(v.array(v.string())),
     /**
-     * NEO-817: every id the source gave for this team tonight (before any
-     * dedupe or filter), sent by the current night with each chunk. Absent
-     * (a history run) a changed id is never swapped (`lib/newestId.ts`).
+     * NEO-817: every id the source gave for this team tonight, as the adapter
+     * returned the rows (it drops unnamed or unreadable ones first), sent by
+     * the current night with each chunk. Absent (a history run) a changed id is
+     * never swapped (`lib/newestId.ts`).
      */
     fetchedIds: v.optional(v.array(v.string())),
   },

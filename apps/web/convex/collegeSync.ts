@@ -88,6 +88,7 @@ import { checkSafetyStop, DEFAULT_SAFETY_THRESHOLDS } from "./lib/mlbSync/safety
 import { MLB_SYNC_DETAIL_FAILURES_MAX, truncateSyncError } from "./lib/mlbSyncSuggestion";
 import { chunk, messageOf } from "./mlbSync";
 import { deploymentName } from "./observability";
+import { tiedIdsOf } from "./lib/newestId";
 
 /** A runaway guard on the sweep's paging loop (= footballSync's). */
 const MAX_SWEEP_PAGES = 500;
@@ -230,6 +231,7 @@ export async function writeTeamCoaches(
   args: { carry: CollegeCarry; tally: Tally<CollegeNightPass>; plan: boolean; season: number; loadStartedAt: number },
   group: CollegeTeamGroup<CollegeCoachEntry>,
   fetchedIds?: ReadonlyArray<string>,
+  tiedIds?: ReadonlyArray<string>,
 ): Promise<void> {
   const { carry, tally, plan, season, loadStartedAt } = args;
   await writeChunks(
@@ -255,6 +257,7 @@ export async function writeTeamCoaches(
           games: e.games,
         })),
         ...(fetchedIds !== undefined ? { fetchedIds: [...fetchedIds] } : {}),
+        ...(tiedIds !== undefined ? { tiedIds: [...tiedIds] } : {}),
         ...(plan ? { plannedKeys: carry.planned, plannedAskedKeys: carry.asked ?? [] } : {}),
       }),
   );
@@ -389,12 +392,14 @@ async function coachesStep(ctx: ActionCtx, run: Run, carry: CollegeCarry, tally:
   const classOf = new Map(blob.teams.map((t) => [t.cfbdTeamId, t.classification] as const));
   const routed = collegeCoachesByTeam(read.entries, linked, (id) => classOf.get(id));
   recordUnlinked(carry, tally, "collegeCoaches", routed, schoolNameOf(blob));
-  // NEO-817: each team's raw coach ids, before the games filter and the id check.
-  const fetchedByTeam = new Map<number, string[]>();
+  // NEO-817: each team's coach ids as the adapter returned them (zero-game rows
+  // included), before the games filter and the id check, and the ids among them
+  // that share a normalised name.
+  const rowsByTeam = new Map<number, Array<{ id: string; name: string }>>();
   for (const r of blob.coaches) {
-    const ids = fetchedByTeam.get(r.teamId);
-    if (ids) ids.push(String(r.coachId));
-    else fetchedByTeam.set(r.teamId, [String(r.coachId)]);
+    const list = rowsByTeam.get(r.teamId) ?? [];
+    list.push({ id: String(r.coachId), name: r.name });
+    rowsByTeam.set(r.teamId, list);
   }
   for (const group of [...routed.teams].sort((a, b) => a.cfbdTeamId - b.cfbdTeamId)) {
     if (carry.halted) return;
@@ -403,7 +408,8 @@ async function coachesStep(ctx: ActionCtx, run: Run, carry: CollegeCarry, tally:
         ctx,
         { carry, tally, plan, season, loadStartedAt: run.startedAt },
         group,
-        fetchedByTeam.get(group.cfbdTeamId) ?? [],
+        (rowsByTeam.get(group.cfbdTeamId) ?? []).map((r) => r.id),
+        tiedIdsOf(rowsByTeam.get(group.cfbdTeamId) ?? []),
       );
     } catch (e) {
       carry.failures.push({ pass: "collegeCoaches", message: messageOf(e) });

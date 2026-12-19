@@ -930,6 +930,8 @@ async function identifyAndLoad(
      * in (`takeNewestIds`); absent (history runs, the draft) = never.
      */
     fetchedIds?: ReadonlyArray<number>;
+    /** NEO-817: the ids among `fetchedIds` that share a normalised name with another one; none of them is swapped in. */
+    tiedIds?: ReadonlyArray<number>;
   },
 ): Promise<{
   plans: CorePlan[];
@@ -961,6 +963,7 @@ async function identifyAndLoad(
     write,
     sportId,
     fetchedIds: kind === "draft" ? undefined : input.fetchedIds?.map(String),
+    ...(input.tiedIds !== undefined ? { tiedIds: input.tiedIds.map(String) } : {}),
     access: mlbamIdAccess,
     people: input.rows
       .filter((row) => !(kind === "roster" && row.rehab))
@@ -974,6 +977,7 @@ async function identifyAndLoad(
       }),
     teamId,
     season,
+    ageSeason: season,
     ...(role !== undefined ? { role } : {}),
   });
   const idSwapped = new Set([...swappedKeys].map(Number));
@@ -1222,13 +1226,16 @@ export const applyRoster = internalMutation({
     /** NEO-679, history run only: the run's standing tie list (see `planPlayerLinks`). */
     standingShared: v.optional(v.array(v.id("players"))),
     /**
-     * NEO-817: every MLB person id fetched for the club tonight, before any name,
-     * career or rehab filter: the player roster as getRoster returned it, and for
-     * a manager or coach group the coach roster as well. Sent only by the current
+     * NEO-817: every MLB person id fetched for the club tonight, as the adapters
+     * return the rows (unnamed ones are dropped there), before any name, career
+     * or rehab filter here: the player roster and the coach roster together, the
+     * same list for the players, managers and coaches. Sent only by the current
      * season's nightly. Its presence is what lets a changed MLB id be swapped in
      * (`takeNewestIds`); absent (the history run) the rule never runs.
      */
     fetchedIds: v.optional(v.array(v.number())),
+    /** NEO-817: the ids in `fetchedIds` that share a normalised name with another id of the club; never swapped in. */
+    tiedIds: v.optional(v.array(v.number())),
   },
   returns: chunkResultValidator,
   handler: async (ctx, args) =>
@@ -1255,6 +1262,7 @@ export const applyRoster = internalMutation({
         nightShared: args.nightShared,
         standingShared: args.standingShared,
         ...(args.fetchedIds !== undefined ? { fetchedIds: args.fetchedIds } : {}),
+        ...(args.tiedIds !== undefined ? { tiedIds: args.tiedIds } : {}),
       });
       const { plans, consumed } = core;
 

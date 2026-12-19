@@ -264,6 +264,8 @@ export const applyCollegeCoaches = internalMutation({
      * newest-id rule never runs (`takeNewestIds`).
      */
     fetchedIds: v.optional(v.array(v.string())),
+    /** NEO-817: the ids among `fetchedIds` that share a normalised name with another one of the team's; never swapped in. */
+    tiedIds: v.optional(v.array(v.string())),
   },
   returns: footballChunkResultValidator,
   handler: async (ctx, args) =>
@@ -286,10 +288,12 @@ export const applyCollegeCoaches = internalMutation({
         write,
         sportId,
         fetchedIds: args.fetchedIds,
+        ...(args.tiedIds !== undefined ? { tiedIds: args.tiedIds } : {}),
         access: sourceIdAccess(COLLEGE_COACH_SLOT),
         people: args.entries.map((e) => ({ key: e.coachKey, name: e.name })),
         teamId,
         season,
+        ageSeason: season,
         role,
       });
       bump(counts, "idsSwapped", swapped.size);

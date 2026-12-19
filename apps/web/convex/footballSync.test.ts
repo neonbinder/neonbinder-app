@@ -721,6 +721,80 @@ describe("footballSync: the newest id (NEO-817)", () => {
     });
   });
 
+  // ---- ids on one team in different write chunks (25 rows a call) ----
+
+  /** The 2026 file without Quentin's own line, with ATL rows appended in this order: [gsis, name] (ids and ESPN ids invented, distinct). */
+  const rosterOrdered = (rows: ReadonlyArray<readonly [gsis: string, name: string]>) => {
+    const csv = fixture("roster_2026.csv");
+    const base = lineOf(csv, NEW);
+    const kept = csv.replace(/\n$/, "").split("\n").filter((l) => !l.includes(NEW));
+    const added = rows.map(([gsis, name], i) =>
+      base.replace(NEW, gsis).replace("9000012", `95${String(i).padStart(5, "0")}`).replace(NAME, name),
+    );
+    return [...kept, ...added].join("\n") + "\n";
+  };
+  const fillers = Array.from({ length: 28 }, (_, i): [string, string] => [
+    `00-0095${String(i).padStart(3, "0")}`,
+    `Fixture Filler${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}`,
+  ]);
+  const A = "00-0090201";
+  const B = "00-0090202";
+  const askedValues = async (t: T) =>
+    (await identities(t))
+      .map((r) => (r.kind === "playerIdentity" && r.sourceId?.slot === "gsisId" ? r.sourceId.value : undefined))
+      .filter((v): v is string => v !== undefined)
+      .sort();
+
+  describe("both of his ids on the team's roster, in different chunks: asks, on two nights", () => {
+    const cases: Array<[string, Array<[string, string]>]> = [
+      ["new id first, old id in a later chunk", [[NEW, NAME], ...fillers, [OLD, NAME]]],
+      ["old id first, new id in a later chunk", [[OLD, NAME], ...fillers, [NEW, NAME]]],
+    ];
+    for (const [label, rows] of cases) {
+      test(label, async () => {
+        const t = convexTest(schema, modules);
+        const { id } = await seedQuentin(t, atl);
+        for (let night_ = 0; night_ < 2; night_++) {
+          installNflverse({ bodies: { "roster_2026.csv": rosterOrdered(rows) } });
+          await night(t);
+          expect((await idsOf(t, id)).gsisId).toBe(OLD);
+          expect(await swaps(t, "nflRosters")).toEqual({ apply: 0, plan: 0 });
+        }
+      });
+    }
+  });
+
+  test("two different ids with his name on the team, in different chunks: neither is swapped in", async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await seedQuentin(t, atl);
+    for (let night_ = 0; night_ < 2; night_++) {
+      installNflverse({ bodies: { "roster_2026.csv": rosterOrdered([[A, NAME], ...fillers, [B, NAME]]) } });
+      await night(t);
+      expect((await idsOf(t, id)).gsisId).toBe(OLD);
+      expect(await swaps(t, "nflRosters")).toEqual({ apply: 0, plan: 0 });
+      expect(await askedValues(t)).toEqual([A, B]);
+    }
+  });
+
+  test("one person listed twice under ONE id is not a tie", async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await seedQuentin(t, atl);
+    installNflverse({ bodies: { "roster_2026.csv": rosterOrdered([[NEW, NAME], ...fillers, [NEW, NAME]]) } });
+    await night(t);
+    expect((await idsOf(t, id)).gsisId).toBe(NEW);
+    expect(await swaps(t, "nflRosters")).toEqual({ apply: 1, plan: 1 });
+  });
+
+  test("a namesake too young at the season is not swapped onto: the loader's new player follows", async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await seedQuentin(t, atl, { birthYear: S - 14 });
+    // The file's birth date agrees with his (2012): only the loader's age rule stands in the way.
+    installNflverse({ bodies: { "roster_2026.csv": fixture("roster_2026.csv").replace(lineOf(fixture("roster_2026.csv"), NEW), (l) => l.replace("1998-06-21", `${S - 14}-06-21`)) } });
+    await night(t);
+    expect((await idsOf(t, id)).gsisId).toBe(OLD);
+    expect(await swaps(t, "nflRosters")).toEqual({ apply: 0, plan: 0 });
+  });
+
   describe("the roster writer's own list", () => {
     test("a call with no list never swaps; the same call with the team's list does", async () => {
       const t = convexTest(schema, modules);
@@ -833,6 +907,22 @@ describe("footballSync: the newest id (NEO-817)", () => {
       expect((await holderOf(t, "nflverseCoach", COACH))?._id).not.toBe(id);
       expect(await swaps(t, "nflCoaches")).toEqual({ apply: 0, plan: 0 });
     });
+  });
+
+  test("two coach keys with one normalised name on the team: neither is swapped in", async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await seedGideon(t, manager2026);
+    // The file lists the coach under two spellings of one name (letter case only), in two games.
+    const csv = fixture("games.csv");
+    const line = lineOf(csv, "2026_01_ARI_ATL");
+    const extra = line
+      .replace("2026_01_ARI_ATL", "2026_02_ARI_ATL")
+      .replace(",1,2026-09-13,", ",2,2026-09-20,")
+      .replace(COACH, COACH.toLowerCase());
+    installNflverse({ bodies: { "games.csv": csv.replace(/\n$/, "") + "\n" + extra + "\n" } });
+    await night(t);
+    expect((await idsOf(t, id)).nflverseCoach).toBe(RESPELLED);
+    expect(await swaps(t, "nflCoaches")).toEqual({ apply: 0, plan: 0 });
   });
 
   describe("the coach writer's own list", () => {

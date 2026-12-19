@@ -15,8 +15,9 @@
  * is now the incoming one, nothing is asked, nothing else on him changes; the
  * old id is stored nowhere). It swaps one person's id when ALL hold:
  *
- *  1. `fetchedIds` is given: the team's whole id list as fetched that night.
- *     Only nightlies pass it; absent, nothing swaps (history runs, drafts).
+ *  1. `fetchedIds` is given: the team's whole id list as the adapter returned
+ *     it that night (adapters drop unnamed or unreadable rows first). Only
+ *     nightlies pass it; absent, nothing swaps (history runs, drafts).
  *  2. No live player holds the incoming id.
  *  3. `sameNamePlayers` (production's own read; aliases count) finds exactly
  *     one player in the sport.
@@ -31,7 +32,13 @@
  *  8. The row's `bridgeId`, if any, is not held in a bridge slot by a
  *     DIFFERENT player.
  *  9. No other row of the call would take the same player. If one does,
- *     neither swaps.
+ *     neither swaps. `tiedIds` widens this from the call to the whole team:
+ *     when two or more DIFFERENT fetched ids on the team carry one normalised
+ *     name, none of them is swapped in (`tiedIdsOf`, worked out by the sender
+ *     from the team's fetched rows, so a chunk boundary never hides it).
+ * 10. The man is not one the loader would drop as too young (NEO-725,
+ *     `ruledOutAtSeason`) at `ageSeason`, the season of the stint the loader
+ *     writes; a writer whose loader applies no such filter omits it.
  *
  * Nothing else is checked. The old id being on a DIFFERENT team that night
  * does not block it (Jason named only the same team). A plan (`write: false`)
@@ -45,11 +52,13 @@
  *     const swapped = await takeNewestIds(ctx, {
  *       write,
  *       sportId,
- *       fetchedIds: rawRowsOfThisTeam.map((r) => r.athleteId), // undefined = off
+ *       fetchedIds: rowsOfThisTeam.map((r) => r.athleteId), // undefined = off
+ *       tiedIds: tiedIdsOf(rowsOfThisTeam.map((r) => ({ id: r.athleteId, name: r.name }))),
  *       access: sourceIdAccess("espnAthleteId"),
  *       people: rows.map((r) => ({ key: r.athleteId, name: r.name, birthYear: r.birthYear })),
  *       teamId,
  *       season,
+ *       ageSeason: season, // the season the loader's stint starts in
  *       role,            // undefined = a playing stint; "manager" | "coach"
  *     });
  *     // for each row: if (swapped.has(row.athleteId)) { leave him alone; count it }
@@ -62,6 +71,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { rowPlayerName } from "../bulkLoad";
 import { sameNamePlayers } from "../players";
+import { ruledOutAtSeason } from "../../lib/players/stint-age";
 import type { StintRole } from "../../lib/players/stint-role";
 import { classifySeasonSpan, type SeasonSpan } from "./collegeSync/seasonSpan";
 import { classifyStint } from "./mlbSync/stints";
@@ -99,8 +109,12 @@ export type NewestIdInput = {
   /** False for a plan: decide the same, write nothing. */
   write: boolean;
   sportId: Id<"selectorOptions">;
-  /** The team's whole id list as fetched tonight, before any filter. Undefined = the rule is off. */
+  /** The team's whole id list as the adapter returned it tonight. Undefined = the rule is off. */
   fetchedIds: ReadonlySet<string> | ReadonlyArray<string> | undefined;
+  /** Ids the team's fetched rows share a normalised name across (`tiedIdsOf`): none of them is swapped in. */
+  tiedIds?: ReadonlySet<string> | ReadonlyArray<string>;
+  /** The season the loader's stint for these rows starts in (its NEO-725 age rule reads it). Absent = no age check. */
+  ageSeason?: number;
   access: NewestIdAccess;
   people: ReadonlyArray<NewestIdPerson>;
   /** Slots a row's `bridgeId` is read in (the sync's own `bridgeSlots`). */
@@ -126,6 +140,7 @@ export async function takeNewestIds(
   const { fetchedIds, teamId } = input;
   if (fetchedIds === undefined || teamId === null || input.people.length === 0) return swapped;
   const fetched = fetchedIds instanceof Set ? fetchedIds : new Set(fetchedIds);
+  const tied = input.tiedIds instanceof Set ? input.tiedIds : new Set(input.tiedIds ?? []);
 
   const chosen = new Map<string, { player: Doc<"players">; from: string }>();
   const byPlayer = new Map<Id<"players">, string[]>();
@@ -133,6 +148,7 @@ export async function takeNewestIds(
   for (const person of input.people) {
     if (seen.has(person.key)) continue;
     seen.add(person.key);
+    if (tied.has(person.key)) continue;
     const pick = await decide(ctx, input, fetched, teamId, person);
     if (pick === null) continue;
     chosen.set(person.key, pick);
@@ -172,6 +188,8 @@ async function decide(
   const named = await sameNamePlayers(ctx, nameNormalized, sportId);
   if (named.length !== 1) return null;
   const player = named[0];
+  // 10: the loader drops a namesake too young at the stint's season and creates a new player.
+  if (input.ageSeason !== undefined && ruledOutAtSeason(player.birthYear, input.ageSeason)) return null;
   // 4
   const held = await access.heldBy(ctx, player);
   if (held === undefined || held === person.key) return null;
@@ -209,6 +227,27 @@ async function decide(
     }
   }
   return { player, from: held };
+}
+
+/**
+ * The fetched ids that share a normalised name with another DIFFERENT fetched id
+ * (production's player-name normaliser). One person listed twice under one id is
+ * not a tie; a name the loader would refuse is no name.
+ */
+export function tiedIdsOf(rows: ReadonlyArray<{ id: string; name: string }>): string[] {
+  const byName = new Map<string, Set<string>>();
+  for (const row of rows) {
+    let normalized: string;
+    try {
+      normalized = rowPlayerName(row.name, row.id).nameNormalized;
+    } catch {
+      continue;
+    }
+    const ids = byName.get(normalized) ?? new Set<string>();
+    ids.add(row.id);
+    byName.set(normalized, ids);
+  }
+  return [...byName.values()].filter((ids) => ids.size > 1).flatMap((ids) => [...ids]);
 }
 
 /** `NewestIdAccess` over one single-value `playerSourceIds` slot. A many-value slot is a programming error. */

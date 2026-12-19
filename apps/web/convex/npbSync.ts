@@ -76,6 +76,7 @@ import { chunk, messageOf } from "./mlbSync";
 import { rosterNameIsUsable } from "./mlbSyncWrites";
 import { NPB_LINK_READ_CHUNK, NPB_ROWS_PER_CALL, npbFlagOn } from "./npbSyncWrites";
 import { deploymentName } from "./observability";
+import { tiedIdsOf } from "./lib/newestId";
 
 /** A runaway guard on the sweep's paging loop (= footballSync's). */
 const MAX_SWEEP_PAGES = 500;
@@ -108,7 +109,7 @@ type Step = { kind: StepKind; index?: number };
 type ClubRead =
   | { state: "failed" }
   | { state: "renamed"; season: number; printedName: string }
-  | { state: "ok"; season: number; rows: NpbRosterRow[]; ids: string[] };
+  | { state: "ok"; season: number; rows: NpbRosterRow[]; ids: string[]; tied: string[] };
 
 export type NpbCarry = NightCarry<NpbPass> & {
   /** One entry per club, in `NPB_CLUBS` order, once its plan-phase step has run. */
@@ -295,8 +296,15 @@ async function readClub(ctx: ActionCtx, carry: NpbCarry, tally: Tally<NpbPass>, 
     }
     rows.push(row);
   }
-  // NEO-817: the roster page's whole id list, before unnameable people were dropped.
-  (carry.clubs ??= [])[index] = { state: "ok", season, rows, ids: players.map((p) => p.id) };
+  // NEO-817: the roster page's whole id list, before unnameable people were dropped here,
+  // and the ids of the people it names that share a normalised name.
+  (carry.clubs ??= [])[index] = {
+    state: "ok",
+    season,
+    rows,
+    ids: players.map((p) => p.id),
+    tied: tiedIdsOf(rows.map((r) => ({ id: r.npbId, name: r.name }))),
+  };
 }
 
 /** One club's step: read it (plan phase), then write what the plan read (plan counts it, apply writes it). */
@@ -354,6 +362,7 @@ async function clubStep(
         loadStartedAt: run.startedAt,
         rows: part,
         fetchedIds: read.ids,
+        tiedIds: read.tied,
         ...planCarryArgs(carry, plan),
       }),
     );

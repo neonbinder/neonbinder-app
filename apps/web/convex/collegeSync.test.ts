@@ -1365,6 +1365,33 @@ describe("collegeSync: a head coach CFBD gives a new id (NEO-817)", () => {
     expect((await coachRun(t))?.detail?.counts.idsSwapped).toBe(0);
   });
 
+  test("a zero-game row of the team under the same name but another id ties: neither id is swapped in, on two nights", async () => {
+    const t = convexTest(schema, modules);
+    const { mavis: id } = await mavis(t);
+    for (let night_ = 0; night_ < 2; night_++) {
+      installCfbd({
+        coachRows: (rows) =>
+          rows.map((r) => (r.id === Number(ZERO_GAME) ? { ...r, firstName: "Mavis", lastName: "Stonebrook" } : r)),
+      });
+      await night(t);
+      expect((await holderOf(t, "cfbdCoachId", OLD))?._id).toBe(id);
+      expect(await holderOf(t, "cfbdCoachId", NEW)).toBeNull();
+      expect((await coachRun(t))?.detail?.counts.idsSwapped).toBe(0);
+      expect(await identityQuestions(t)).toHaveLength(1);
+    }
+  });
+
+  test("a namesake too young at the season is not swapped onto: the loader's new coach follows", async () => {
+    const t = convexTest(schema, modules);
+    const { mavis: id } = await mavis(t);
+    await t.run((ctx) => ctx.db.patch(id, { birthYear: S - 14 }));
+    installCfbd();
+    await night(t);
+    expect((await holderOf(t, "cfbdCoachId", OLD))?._id).toBe(id);
+    expect((await holderOf(t, "cfbdCoachId", NEW))?._id).not.toBe(id);
+    expect((await coachRun(t))?.detail?.counts.idsSwapped).toBe(0);
+  });
+
   test("a call without the team's id list never swaps", async () => {
     const t = convexTest(schema, modules);
     const { mavis: id, teamOf } = await mavis(t);

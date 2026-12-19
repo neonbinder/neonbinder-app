@@ -8,7 +8,7 @@ import { describe, expect, test } from "vitest";
 import schema from "../schema";
 import type { Doc, Id } from "../_generated/dataModel";
 import { normalizePlayerName } from "../players";
-import { takeNewestIds, sourceIdAccess, type NewestIdInput } from "./newestId";
+import { takeNewestIds, sourceIdAccess, tiedIdsOf, type NewestIdInput } from "./newestId";
 import {
   linkPlayerSourceId,
   replacePlayerSourceId,
@@ -251,6 +251,35 @@ describe("takeNewestIds: the rule", () => {
     expect(await run(t, { sportId, teamId: hawks, people: [two[0]], fetchedIds: [NEW, "7770003"] })).toEqual([NEW]);
   });
 
+  test("9b: an id on the team's tie list is never swapped in; the same id off the list is", async () => {
+    const { t, sportId, hawks } = await world();
+    const mine = await seed(t, sportId, NAME, { held: OLD, teamYears: [{ teamId: hawks, fromYear: S, toYear: S }] });
+    for (const tiedIds of [[NEW, "7770003"], new Set([NEW])]) {
+      expect(await run(t, { sportId, teamId: hawks, tiedIds })).toEqual([]);
+    }
+    expect(await held(t, mine)).toBe(OLD);
+    expect(await run(t, { sportId, teamId: hawks, tiedIds: ["7770003"] })).toEqual([NEW]);
+  });
+
+  test("10: a namesake the loader drops as too young at the season is not swapped onto (NEO-725)", async () => {
+    const { t, sportId, hawks } = await world();
+    const mine = await seed(t, sportId, NAME, {
+      held: OLD,
+      birthYear: S - 14,
+      teamYears: [{ teamId: hawks, fromYear: S, toYear: S }],
+    });
+    expect(await run(t, { sportId, teamId: hawks, ageSeason: S })).toEqual([]);
+    expect(await held(t, mine)).toBe(OLD);
+    // Born exactly 15 years before the season stays; a writer that gives no age season is not filtered.
+    await t.run((ctx) => ctx.db.patch(mine, { birthYear: S - 15 }));
+    expect(await run(t, { sportId, teamId: hawks, ageSeason: S })).toEqual([NEW]);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(mine, { birthYear: S - 14 });
+      await replacePlayerSourceId(ctx, mine, SLOT, NEW, OLD);
+    });
+    expect(await run(t, { sportId, teamId: hawks })).toEqual([NEW]);
+  });
+
   test("the same row twice is one row", async () => {
     const { t, sportId, hawks } = await world();
     const mine = await seed(t, sportId, NAME, { held: OLD, teamYears: [{ teamId: hawks, fromYear: S, toYear: S }] });
@@ -278,6 +307,35 @@ describe("takeNewestIds: the rule", () => {
   });
 });
 
+describe("tiedIdsOf", () => {
+  test("two different ids with one normalised name are tied; one id listed twice is not", () => {
+    expect(
+      tiedIdsOf([
+        { id: "a1", name: "Zed Quillfeather" },
+        { id: "a2", name: "zed  quillfeather" },
+        { id: "a3", name: "Other Person" },
+      ]).sort(),
+    ).toEqual(["a1", "a2"]);
+    expect(
+      tiedIdsOf([
+        { id: "a1", name: "Zed Quillfeather" },
+        { id: "a1", name: "Zed Quillfeather" },
+      ]),
+    ).toEqual([]);
+  });
+
+  test("a name the loader refuses is no name; three ids on one name are all tied", () => {
+    expect(tiedIdsOf([{ id: "a1", name: "   " }, { id: "a2", name: "   " }])).toEqual([]);
+    expect(
+      tiedIdsOf([
+        { id: "a1", name: "Zed Quillfeather" },
+        { id: "a2", name: "Zed Quillfeather" },
+        { id: "a3", name: "Zed Quillfeather" },
+      ]).sort(),
+    ).toEqual(["a1", "a2", "a3"]);
+  });
+});
+
 describe("replacePlayerSourceId", () => {
   const replace = (t: T, id: Id<"players">, from: string, to: string, slot: "espnAthleteId" | "cfbdAthleteId" = SLOT) =>
     t.run((ctx) => replacePlayerSourceId(ctx, id, slot, from, to));
@@ -299,8 +357,8 @@ describe("replacePlayerSourceId", () => {
     expect(await replace(t, mine, "7770009", "7770010")).toBe("notHeld");
     expect(await replace(t, other, OLD, "7770010")).toBe("notHeld");
     expect(await replace(t, mine, OLD, NEW)).toBe("heldByOther");
-    await t.run((ctx) => linkPlayerSourceId(ctx, mine, "cfbdAthleteId", "4431611"));
-    expect(await replace(t, mine, "4431611", "4431612", "cfbdAthleteId")).toBe("manyValueSlot");
+    await t.run((ctx) => linkPlayerSourceId(ctx, mine, "cfbdAthleteId", "7770020"));
+    expect(await replace(t, mine, "7770020", "7770021", "cfbdAthleteId")).toBe("manyValueSlot");
     expect(await held(t, mine)).toBe(OLD);
     expect(await held(t, other)).toBe(NEW);
   });

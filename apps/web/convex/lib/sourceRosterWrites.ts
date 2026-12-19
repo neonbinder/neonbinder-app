@@ -254,11 +254,14 @@ export type ApplyRosterRowsArgs = {
   nightShared?: ReadonlyArray<Id<"players">>;
   /**
    * NEO-817: every person id the source gave for this team tonight, in the
-   * `rosterSlot`, before any dedupe or name filter. Only the nightly sends it
-   * (with every chunk of the team); absent (a history run) a changed id is
-   * never swapped. See `lib/newestId.ts`.
+   * `rosterSlot`, as the adapter returns the rows (it drops unnamed or
+   * unreadable ones first), before any dedupe or name filter here. Only the
+   * nightly sends it (with every chunk of the team); absent (a history run) a
+   * changed id is never swapped. See `lib/newestId.ts`.
    */
   fetchedIds?: ReadonlyArray<string>;
+  /** NEO-817: the ids among `fetchedIds` that share a normalised name with another one (`tiedIdsOf`), sent with every chunk; never swapped in. */
+  tiedIds?: ReadonlyArray<string>;
 };
 
 /** One person after step 1: what he does to a career NB already holds (`mlbSyncWrites.CorePlan`). */
@@ -319,6 +322,7 @@ export async function applyRosterRows(
     write,
     sportId,
     fetchedIds: args.fetchedIds,
+    ...(args.tiedIds !== undefined ? { tiedIds: args.tiedIds } : {}),
     access: sourceIdAccess(source.rosterSlot),
     people: args.rows.map((r) => {
       const birthYear = datableBirthYear(r.birthDate);
@@ -332,6 +336,7 @@ export async function applyRosterRows(
     bridgeSlots: source.bridgeSlots,
     teamId,
     season,
+    ageSeason: season,
   });
   // A count only (a plan counts what the apply will do); never an id or a name.
   bump(counts, "idsSwapped", swapped.size);
@@ -636,10 +641,12 @@ export type ApplyCoachRowsArgs = {
   plannedAskedKeys?: ReadonlyArray<string>;
   /**
    * NEO-817: every coach key the source gave for this team tonight, in the
-   * `coachSlot`. Only the nightly sends it; absent (a history run) a changed
-   * key is never swapped. See `lib/newestId.ts`.
+   * `coachSlot`, as the adapter returns them. Only the nightly sends it; absent
+   * (a history run) a changed key is never swapped. See `lib/newestId.ts`.
    */
   fetchedIds?: ReadonlyArray<string>;
+  /** NEO-817: the keys among `fetchedIds` that share a normalised name with another one (`tiedIdsOf`), sent with every chunk; never swapped in. */
+  tiedIds?: ReadonlyArray<string>;
 };
 
 /** What a coach question says of him: his key, the season's team and weeks (D18). */
@@ -692,10 +699,13 @@ export async function applyCoachRows(
     write,
     sportId,
     fetchedIds: args.fetchedIds,
+    ...(args.tiedIds !== undefined ? { tiedIds: args.tiedIds } : {}),
     access: sourceIdAccess(source.coachSlot),
     people: args.entries.map((e) => ({ key: e.key, name: e.name })),
     teamId,
     season,
+    // The loader's coach stint starts at `season - span` (college basketball: a two-year season).
+    ageSeason: season - span,
     ...(source.span !== undefined ? { span: source.span } : {}),
     role,
   });

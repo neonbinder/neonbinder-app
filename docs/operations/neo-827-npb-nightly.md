@@ -58,11 +58,18 @@ team-season, an id) reach NB.
   this club covering the season (an undated or open stint counts); his held id
   is not among the ids on the club's roster page that night (every printed id,
   including people who could not be named; both ids on the page is two people,
-  so it asks); and no other row of the same call would take the same player.
+  so it asks); the incoming id does not share a normalised name with another
+  different id of the people the page names (none of them is swapped in,
+  whichever write chunk it falls in; one person listed twice under one id is not
+  a tie); he is not too young at the season for the loader to match (the NEO-725
+  age rule); and no other row of the same call would take the same player.
   The old id is discarded, nothing else on the row changes (his birth date is
   not filled that night), and a question already open for him is answered by
   the same night's sweep. The run counts each swap (`idsSwapped` in the night's
-  detail counts, plan and apply alike).
+  detail counts, plan and apply alike); each swap is a question the night used
+  to raise, so the safety stop adds `idsSwapped` to `suggestionsRaised` against
+  the suggestions limit (300), and its message says so; the stored and shown
+  counts stay apart.
 
 ## 1. The commands
 

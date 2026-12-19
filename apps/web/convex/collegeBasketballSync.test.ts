@@ -1029,6 +1029,21 @@ describe("collegeBasketballSync: the newest coach id (NEO-817)", () => {
     expect(await swaps(t)).toEqual({ apply: 0, plan: 0 });
   });
 
+  test("the loader's age rule reads the season's first year (L-1): too young there is not swapped onto", async () => {
+    // A birth year L-15 is 14 years before L-1 (the loader drops him) and 15 before L (which would allow him).
+    const { t, id } = await seedCoach((w) => [managerOn(w.marsh, L - 1, L)]);
+    await t.run((ctx) => ctx.db.patch(id, { birthYear: L - 15 }));
+    install(coachWorld());
+    await night(t);
+    expect(await idsOf(t, id)).toEqual([`espnMcbbCoachId:${OLD}`]);
+    expect(await swaps(t)).toEqual({ apply: 0, plan: 0 });
+    // One year older and he swaps.
+    await t.run((ctx) => ctx.db.patch(id, { birthYear: L - 16 }));
+    install(coachWorld());
+    await night(t);
+    expect(await idsOf(t, id)).toEqual([`espnMcbbCoachId:${NEW}`]);
+  });
+
   test("the women's slot swaps the same way", async () => {
     const w = await seedWorld();
     const id = await seedPlayer(w.t, w.sportId, COACH, {

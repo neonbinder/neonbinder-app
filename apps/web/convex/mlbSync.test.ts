@@ -2814,4 +2814,136 @@ describe("a coach whose MLB id changed (NEO-817)", () => {
     expect((await get(t, mine))?.externalIds?.mlbamId).toBe(OLD);
   });
 
+  // ---- one list for the club's players, managers and coaches (audit round 2) ----
+
+  const letters = (i: number) => `${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}`;
+  /** 28 other people: more than one chunk (25 rows) between two rows. */
+  const playerFillers = Array.from({ length: 28 }, (_, i): [number, string] => [930100 + i, `Bench Player${letters(i)}`]);
+  const staffFillers = Array.from({ length: 28 }, (_, i): StaffRow => [931100 + i, `Staff Member${letters(i)}`, "COAC"]);
+
+  describe("his old id on the club's coach roster, the new one on its player roster: asks", () => {
+    const cases: Array<[string, ReadonlyArray<readonly [number, string, string?]>]> = [
+      ["in the first chunk of the player roster", [[NEW, ODELL.name], ...playerFillers]],
+      ["in a later chunk of the player roster", [...playerFillers, [NEW, ODELL.name]]],
+    ];
+    for (const [label, rows] of cases) {
+      test(`${label}, the same on two nights`, async () => {
+        const t = convexTest(schema, modules);
+        const { lanterns } = await worldThenManagers(t);
+        const mine = await seedCoach(t, [{ teamId: lanterns._id, fromYear: S, toYear: S }, coachStint(lanterns._id)]);
+        for (let night_ = 0; night_ < 2; night_++) {
+          installMlb({
+            rosters: rosterOf(rows),
+            coaches: { "900001": staff([[OLD, ODELL.name, "COAP"]]) },
+          });
+          await night(t);
+          expect((await get(t, mine))?.externalIds?.mlbamId).toBe(OLD);
+          expect(await asked(t)).toHaveLength(1);
+          expect(await playerBy(t, NEW)).toBeUndefined();
+        }
+      });
+    }
+  });
+
+  test("both of his ids on the player roster, in different chunks, ask in either order", async () => {
+    for (const order of ["new first", "old first"] as const) {
+      const t = convexTest(schema, modules);
+      const { lanterns } = await worldThenManagers(t);
+      const mine = await seedCoach(t, [{ teamId: lanterns._id, fromYear: S, toYear: S }]);
+      const pair: Array<[number, string]> = order === "new first" ? [[NEW, ODELL.name], [OLD, ODELL.name]] : [[OLD, ODELL.name], [NEW, ODELL.name]];
+      installMlb({ rosters: rosterOf([pair[0], ...playerFillers, pair[1]]) });
+      await night(t);
+      expect((await get(t, mine))?.externalIds?.mlbamId).toBe(OLD);
+      expect(await asked(t)).toHaveLength(1);
+    }
+  });
+
+  test("a failed coach roster read sends no list to the players: no swap, and the players are still written", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    const mine = await seedGarrick(t, [{ teamId: lanterns._id, fromYear: S, toYear: S }]);
+    const count = (await players(t)).length;
+    for (let night_ = 0; night_ < 2; night_++) {
+      installMlb({
+        rosters: rosterOf([
+          [GARRICK.newId, GARRICK.name, GARRICK.born],
+          [910555, "Brand Newcomer"],
+        ]),
+        fail: (path, url) => path === "/teams/900001/roster" && url.searchParams.get("rosterType") === "coach",
+      });
+      await night(t);
+      expect((await get(t, mine))?.externalIds?.mlbamId).toBe(GARRICK.oldId);
+      expect(await askedGarrick(t)).toHaveLength(1);
+      // The roster is written as today: the newcomer is created, the failed read is on the run.
+      expect((await playerBy(t, 910555))?.name).toBe("Brand Newcomer");
+      expect((await players(t)).length).toBe(count + 1);
+      expect((await state(t)).rosters.lastRun?.detail?.counts.idsSwapped ?? 0).toBe(0);
+      expect((await state(t)).rosters.lastRun?.detail?.counts.failedFetches).toBeGreaterThan(0);
+    }
+  });
+
+  describe("two different ids with one name on the club: neither is swapped in", () => {
+    const A = 910601;
+    const B = 910602;
+    const seedPlayingAndCoaching = async (t: T, lanterns: Id<"teams">) =>
+      seedCoach(t, [{ teamId: lanterns, fromYear: S, toYear: S }, coachStint(lanterns)]);
+
+    test("one on the player roster, the other on the coach roster", async () => {
+      const t = convexTest(schema, modules);
+      const { lanterns } = await worldThenManagers(t);
+      const mine = await seedPlayingAndCoaching(t, lanterns._id);
+      for (let night_ = 0; night_ < 2; night_++) {
+        installMlb({
+          rosters: rosterOf([[A, ODELL.name]]),
+          coaches: { "900001": staff([[B, ODELL.name, "COAB"]]) },
+        });
+        await night(t);
+        expect((await get(t, mine))?.externalIds?.mlbamId).toBe(OLD);
+        expect((await state(t)).rosters.lastRun?.detail?.counts.idsSwapped ?? 0).toBe(0);
+        expect((await identities(t)).map((r) => (r.kind === "playerIdentity" ? r.mlbamId : 0)).sort()).toEqual([A, B]);
+      }
+    });
+
+    test("both on the coach roster, in different chunks", async () => {
+      const t = convexTest(schema, modules);
+      const { lanterns } = await worldThenManagers(t);
+      const mine = await seedPlayingAndCoaching(t, lanterns._id);
+      installMlb({ coaches: { "900001": staff([[A, ODELL.name, "COAB"], ...staffFillers, [B, ODELL.name, "COAB"]]) } });
+      await night(t);
+      expect((await get(t, mine))?.externalIds?.mlbamId).toBe(OLD);
+      expect((await identities(t)).map((r) => (r.kind === "playerIdentity" ? r.mlbamId : 0)).sort()).toEqual([A, B]);
+    });
+
+    test("both on the player roster, in different chunks", async () => {
+      const t = convexTest(schema, modules);
+      const { lanterns } = await worldThenManagers(t);
+      const mine = await seedPlayingAndCoaching(t, lanterns._id);
+      installMlb({ rosters: rosterOf([[A, ODELL.name], ...playerFillers, [B, ODELL.name]]) });
+      await night(t);
+      expect((await get(t, mine))?.externalIds?.mlbamId).toBe(OLD);
+      expect((await identities(t)).map((r) => (r.kind === "playerIdentity" ? r.mlbamId : 0)).sort()).toEqual([A, B]);
+    });
+
+    test("one person listed twice under ONE id is not a tie", async () => {
+      const t = convexTest(schema, modules);
+      const { lanterns } = await worldThenManagers(t);
+      const mine = await seedCoach(t, [coachStint(lanterns._id)]);
+      installMlb({ coaches: { "900001": staff([[NEW, ODELL.name, "COAB"], [NEW, ODELL.name, "COAP"]]) } });
+      await night(t);
+      expect((await get(t, mine))?.externalIds?.mlbamId).toBe(NEW);
+      expect(await identities(t)).toEqual([]);
+    });
+  });
+
+  test("a namesake too young at the season is not swapped onto: the loader's new player follows", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    const mine = await seedCoach(t, [coachStint(lanterns._id)], { birthYear: S - 14 });
+    installMlb(newIdOnly);
+    await night(t);
+    expect((await get(t, mine))?.externalIds?.mlbamId).toBe(OLD);
+    expect((await playerBy(t, NEW))?._id).not.toBe(mine);
+    expect(await identities(t)).toEqual([]);
+  });
+
 });

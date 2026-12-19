@@ -835,6 +835,43 @@ describe("npbSync: a person npb.jp gives a new id (NEO-817)", () => {
     expect(await idsSwapped(t)).toBe(0);
   });
 
+  test("two new ids for one player in different chunks: neither swaps, on two nights", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf, kit } = await kitWithNewId(t);
+    const fillers: NpbRosterPlayer[] = [];
+    for (let i = 0; i < 30; i++) {
+      const id = `9100${String(i).padStart(4, "0")}`;
+      const first = `Filler${String.fromCharCode(97 + (i % 26))}${i >= 26 ? "x" : ""}`;
+      await seedPlayer(t, sportId, `${first} Fixturewood`, {
+        slots: { npbPlayerId: id },
+        teamYears: [{ teamId: teamOf.g, fromYear: S, toYear: S }],
+      });
+      fillers.push(rp(id, "Fixturewood", first));
+    }
+    for (let night_ = 0; night_ < 2; night_++) {
+      withNew([rp(NEW, "Fixturewood", "Kit", "1990-05-05"), ...fillers, rp(NEW2, "Fixturewood", "Kit", "1990-05-05")]);
+      await night(t);
+      expect(await holderOf(t, NEW)).toBeNull();
+      expect(await holderOf(t, NEW2)).toBeNull();
+      expect((await holderOf(t, OLD))?._id).toBe(kit);
+      expect(await idsSwapped(t)).toBe(0);
+    }
+  });
+
+  test("a namesake too young at the season is not swapped onto: today's new player follows", async () => {
+    const t = convexTest(schema, modules);
+    const { kit } = await kitWithNewId(t, { birthYear: S - 14 });
+    // His page agrees with his birth year (2012): only the loader's age rule stands in the way.
+    installNpb({
+      rosters: { g: roster(GIANTS.name, [rp(NEW, "Fixturewood", "Kit", `${S - 14}-05-05`)]) },
+      en: { [NEW]: enPage("Fixturewood", "Kit", `${S - 14}-05-05`) },
+    });
+    await night(t);
+    expect((await holderOf(t, OLD))?._id).toBe(kit);
+    expect((await holderOf(t, NEW))?._id).not.toBe(kit);
+    expect(await idsSwapped(t)).toBe(0);
+  });
+
   test("a call without the club's id list never swaps", async () => {
     const t = convexTest(schema, modules);
     const { kit, teamOf } = await kitWithNewId(t);
