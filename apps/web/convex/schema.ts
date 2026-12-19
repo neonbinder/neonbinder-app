@@ -7232,7 +7232,7 @@ export default defineSchema({
     .index("by_kind_state_opened", ["kind", "state", "openedAt"])
     // Crew: unread (Admin badge, "New message" rows sorted first).
     .index("by_crew_unread", ["crewUnread", "activityAt"])
-    // Crew: closed by resolution, newest first ("Added", "Not added").
+    // Crew: closed by resolution, newest first (the Resolved rows on Collector Requests).
     .index("by_kind_state_resolution_closed", ["kind", "state", "resolution", "closedAt"]),
 
   /**

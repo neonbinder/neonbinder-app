@@ -827,7 +827,7 @@ describe("the crew section under Sync status", () => {
     expect(within(waiting).getByText("4 waiting")).toBeTruthy();
     // The tag is seen; a reader hears who else reported it, and when each was asked.
     expect(within(waiting).getByText("+3 reported").getAttribute("aria-hidden")).toBe("true");
-    // One look with Card Requests: the crew's blue pill, never the warning amber.
+    // One look with Collector Requests: the crew's blue pill, never the warning amber.
     expect(within(waiting).getByText("+3 reported").className).toContain("text-neon-blue-text");
     expect(within(waiting).getByText("+3 reported").className).not.toContain("notice-warn");
     const reportOne = within(waiting).getByRole("link", { name: /^Report one/ });
@@ -836,7 +836,7 @@ describe("the crew section under Sync status", () => {
     expect(screen.queryByRole("region", { name: "With our crew" })).toBeNull();
   });
 
-  it("an admin's photo suggestion reads \"Photo suggestion\" and opens its review on Card Requests (NEO-381)", () => {
+  it("an admin's photo suggestion reads \"Photo suggestion\" and opens its review on Collector Requests (NEO-381)", () => {
     const desk: CrewDeskData = {
       ...EMPTY_DESK,
       waiting: [ask({ id: "photo-1", kind: "photo", label: "1985 Topps #1 Gooden" })],
@@ -891,19 +891,19 @@ describe("the crew section under Sync status", () => {
     const waiting = Array.from({ length: WAITING_SHOWN }, (_, i) => ask({ id: `c${i}`, kind: "card", at: i }));
     draw(getDashboard(), crewOf({ desk: { ...EMPTY_DESK, waiting, waitingMore: true } }));
     const region = screen.getByRole("region", { name: "From collectors" });
-    expect(within(region).getByRole("link", { name: "More on Card Requests" }).getAttribute("href")).toBe("/admin/card-requests");
+    expect(within(region).getByRole("link", { name: "More on Collector Requests" }).getAttribute("href")).toBe("/admin/card-requests");
   });
 
   it("the server reads exactly as many of each kind as the dashboard draws", () => {
     expect(CREW_DESK_WAITING).toBe(WAITING_SHOWN);
   });
 
-  it(`an admin's list names the oldest ${WAITING_SHOWN}; the rest open Card Requests`, () => {
+  it(`an admin's list names the oldest ${WAITING_SHOWN}; the rest open Collector Requests`, () => {
     const waiting = Array.from({ length: WAITING_SHOWN + 3 }, (_, i) => ask({ id: `c${i}`, kind: "card", at: i }));
     draw(getDashboard(), crewOf({ desk: { ...EMPTY_DESK, waiting, waitingMore: true } }));
     const region = screen.getByRole("region", { name: "From collectors" });
     expect(within(region).getAllByRole("listitem")).toHaveLength(WAITING_SHOWN);
-    expect(within(region).getByRole("link", { name: "3+ more on Card Requests" }).getAttribute("href")).toBe("/admin/card-requests");
+    expect(within(region).getByRole("link", { name: "3+ more on Collector Requests" }).getAttribute("href")).toBe("/admin/card-requests");
     expect(within(region).getByText(`${WAITING_SHOWN + 3}+ waiting`)).toBeTruthy();
   });
 
@@ -938,7 +938,7 @@ describe("the crew section under Sync status", () => {
     expect(ledWith).toBe(ledWithout);
   });
 
-  it(`"+N reported" is one wording on the dashboard and Card Requests: "${SYNC_REPORT_GROUP_COUNT_CAP}+" at the count's cap`, () => {
+  it(`"+N reported" is one wording on the dashboard and Collector Requests: "${SYNC_REPORT_GROUP_COUNT_CAP}+" at the count's cap`, () => {
     expect(alsoReportedLine(0)).toBeNull();
     expect(alsoReportedLine(1)).toBe("+1 reported");
     expect(alsoReportedLine(SYNC_REPORT_GROUP_COUNT_CAP)).toBe(`${SYNC_REPORT_GROUP_COUNT_CAP}+ reported`);

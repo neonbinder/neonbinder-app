@@ -12,7 +12,7 @@ function othersCount(n: number): string {
 }
 
 /**
- * The short tag on a row, the same on Card Requests and the dashboard: "+3
+ * The short tag on a row, the same on Collector Requests and the dashboard: "+3
  * reported", "20+ reported" at the server's count cap, nothing for none.
  * Seen only: a reader gets `alsoReportedSpoken` in its place.
  */
@@ -55,7 +55,7 @@ export function syncReportWhen(at: number): string {
 
 /**
  * The ink "+N reported" wears wherever it shows: the tag on the dashboard and
- * Card Requests (`AlsoReportedTag`) and the review's sentence. Blue, the
+ * Collector Requests (`AlsoReportedTag`) and the review's sentence. Blue, the
  * crew's colour, never the warning amber: more reports are news, not trouble.
  */
 export const ALSO_REPORTED_INK = "text-neon-blue-text";

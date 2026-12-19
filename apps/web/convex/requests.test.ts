@@ -22,6 +22,7 @@ import {
   MAX_COLLECTOR_THREAD_MESSAGES,
   MAX_REQUEST_BODY,
   MAX_REQUEST_GROUP,
+  MAX_CREW_QUEUE,
   UNREAD_BADGE_CAP,
 } from "../lib/requests/limits";
 
@@ -493,11 +494,13 @@ describe("the collector only ever reads and writes their own", () => {
     const id = await insertSync(s);
     const calls = [
       () => s.me.query(api.requests.queue, { view: "open" }),
+      () => s.me.query(api.requests.queue, { view: "closed", kind: "catalog" }),
       () => s.me.query(api.requests.crewThread, { id }),
       () => s.me.mutation(api.requests.crewReply, { id, body: "x" }),
       () => s.me.mutation(api.requests.crewClose, { id, resolution: "fixed" }),
       () => s.me.mutation(api.requests.crewMarkRead, { id }),
       () => s.me.query(api.requests.crewCounts, {}),
+      () => s.me.query(api.requests.crewOpenCounts, {}),
     ];
     for (const call of calls) await expect(call()).rejects.toThrow(/Admin access required/);
     expect(await row(s, id)).toMatchObject({ state: "open", messageCount: 0 });
@@ -518,15 +521,267 @@ describe("the crew's reads", () => {
     expect(JSON.stringify(out)).not.toMatch(/ownerId|closedById|authorId|collector_/);
   });
 
-  test("queue (closed) needs a resolution, lists that one newest first, and never a collector's own close", async () => {
+  test("queue (open): every kind in one list, each row carrying what it says (note, photos, earlier resolution); sync-only fields stay on sync", async () => {
+    const s = await setup();
+    const sync = await insertSync(s);
+    const card = await insertCard(s, { resolution: "declined" });
+    const at = next();
+    const photo = await s.t.run((ctx) =>
+      ctx.db.insert("requests", {
+        ownerId: ME.subject, state: "open", label: "Photo", openedAt: at, activityAt: at, messageCount: 0,
+        collectorUnread: false, crewUnread: false, lastUpdated: at, kind: "photo",
+        subject: { cardId: s.fx.gooden1 }, detail: { sides: ["front"] },
+      } as never),
+    );
+    const set = await s.t.run((ctx) =>
+      ctx.db.insert("requests", {
+        ownerId: ME.subject, state: "open", label: "A set", openedAt: next(), activityAt: at, messageCount: 0,
+        collectorUnread: false, crewUnread: false, lastUpdated: at, kind: "set", subject: {}, detail: {},
+      } as never),
+    );
+    // A crew reply between the collector's words does not hide the collector's note.
+    await s.t.run(async (ctx) => {
+      for (const [id, from, body, when] of [
+        [card, "collector", "Please add it.", 1],
+        [card, "crew", "On it.", 2],
+        [sync, "collector", "Cards held back.", 1],
+      ] as const) {
+        await ctx.db.insert("requestMessages", { requestId: id, ownerId: ME.subject, from, body, at: when });
+        const was = (await ctx.db.get(id))!;
+        await ctx.db.patch(id, { messageCount: was.messageCount + 1, lastMessageFrom: from });
+      }
+    });
+    const { rows } = await s.admin.query(api.requests.queue, { view: "open" });
+    expect(rows.map((r) => r._id)).toEqual([sync, card, photo, set]);
+    const by = (id: Id<"requests">) => rows.find((r) => r._id === id)!;
+    expect(by(card)).toMatchObject({ kind: "card", note: "Please add it.", hasPhotos: false, resolution: "declined" });
+    expect(by(photo)).toMatchObject({ kind: "photo", hasPhotos: true });
+    expect(by(photo).note).toBeUndefined();
+    expect(by(set)).toMatchObject({ kind: "set", hasPhotos: false });
+    expect(by(sync)).toMatchObject({ kind: "sync", note: "Cards held back.", heldBack: 0 });
+    expect(by(sync).hasPhotos).toBeUndefined();
+    expect(by(card).heldBack).toBeUndefined();
+    expect(JSON.stringify(rows)).not.toMatch(/ownerId|collector_/);
+    // The catalog chip is the card, set and photo requests only.
+    expect((await s.admin.query(api.requests.queue, { view: "open", kind: "catalog" })).rows.map((r) => r._id)).toEqual([card, photo, set]);
+  });
+
+  test("crewOpenCounts: every kind's open requests, none closed, to the cap and more past it", async () => {
+    const s = await setup();
+    expect(await s.admin.query(api.requests.crewOpenCounts, {})).toEqual({ open: 0, more: false });
+    await insertSync(s);
+    await insertCard(s);
+    await insertCard(s, { state: "closed", closedBy: "collector", closedAt: 1 });
+    // Unread has nothing to do with it: a quiet open request counts.
+    expect(await s.admin.query(api.requests.crewOpenCounts, {})).toEqual({ open: 2, more: false });
+    await s.t.run(async (ctx) => {
+      const at = Date.now();
+      for (let i = 0; i < UNREAD_BADGE_CAP - 2; i += 1) {
+        await ctx.db.insert("requests", {
+          ownerId: ME.subject, kind: "set", state: "open", label: "x", openedAt: at, activityAt: at, messageCount: 0,
+          collectorUnread: false, crewUnread: false, lastUpdated: at, subject: {}, detail: {},
+        } as never);
+      }
+    });
+    expect(await s.admin.query(api.requests.crewOpenCounts, {})).toEqual({ open: UNREAD_BADGE_CAP, more: false });
+    await insertSync(s);
+    expect(await s.admin.query(api.requests.crewOpenCounts, {})).toEqual({ open: UNREAD_BADGE_CAP, more: true });
+  });
+
+  test("crewOpenCounts: one budget across the kinds, so a few of each add up and stop at the cap", async () => {
+    const s = await setup();
+    await s.t.run(async (ctx) => {
+      const at = Date.now();
+      for (const [kind, count] of [["set", 60], ["card", 60]] as const) {
+        for (let i = 0; i < count; i += 1) {
+          await ctx.db.insert("requests", {
+            ownerId: ME.subject, kind, state: "open", label: "x", openedAt: at, activityAt: at, messageCount: 0,
+            collectorUnread: false, crewUnread: false, lastUpdated: at, subject: {}, detail: {},
+          } as never);
+        }
+      }
+    });
+    expect(await s.admin.query(api.requests.crewOpenCounts, {})).toEqual({ open: UNREAD_BADGE_CAP, more: true });
+  });
+
+  test("queue (closed) lists one resolution, or with none every one the chip's kinds close with, newest decided first, and never a collector's own close", async () => {
     const s = await setup();
     const a = await insertSync(s, { state: "closed", resolution: "fixed", closedBy: "crew", closedAt: 10 });
     const b = await insertSync(s, { variantId: s.fx.insertsTypeId, state: "closed", resolution: "fixed", closedBy: "crew", closedAt: 20 });
     await insertSync(s, { state: "closed", closedBy: "collector", closedAt: 30 });
-    await insertSync(s, { state: "closed", resolution: "notABug", closedBy: "crew", closedAt: 40 });
-    expect((await s.admin.query(api.requests.queue, { view: "closed" })).rows).toEqual([]);
+    const c = await insertSync(s, { state: "closed", resolution: "notABug", closedBy: "crew", closedAt: 40 });
+    const added = await insertCard(s, { state: "closed", resolution: "added", closedBy: "crew", closedAt: 50 });
+    const declined = await insertCard(s, { state: "closed", resolution: "declined", closedBy: "crew", closedAt: 15 });
+    await insertSync(s); // open: never in the closed view
     expect((await s.admin.query(api.requests.queue, { view: "closed", resolution: "fixed" })).rows.map((r) => r._id)).toEqual([b, a]);
-    expect((await s.admin.query(api.requests.queue, { view: "closed", resolution: "added" })).rows).toEqual([]);
+    expect((await s.admin.query(api.requests.queue, { view: "closed", resolution: "added" })).rows.map((r) => r._id)).toEqual([added]);
+    // No resolution: the sync chip's fixed and not-a-bug together, newest decided first, each saying when.
+    const sync = (await s.admin.query(api.requests.queue, { view: "closed", kind: "listings" })).rows;
+    expect(sync.map((r) => [r._id, r.resolution, r.closedAt])).toEqual([
+      [c, "notABug", 40],
+      [b, "fixed", 20],
+      [a, "fixed", 10],
+    ]);
+    // The catalog chip's added and declined; a sync resolution never shows on it.
+    expect((await s.admin.query(api.requests.queue, { view: "closed", kind: "catalog" })).rows.map((r) => [r._id, r.resolution])).toEqual([
+      [added, "added"],
+      [declined, "declined"],
+    ]);
+    expect((await s.admin.query(api.requests.queue, { view: "closed", kind: "catalog", resolution: "fixed" })).rows).toEqual([]);
+    // Every kind at once, still newest first, and no collector id.
+    const all = await s.admin.query(api.requests.queue, { view: "closed" });
+    expect(all.rows.map((r) => r._id)).toEqual([added, c, b, declined, a]);
+    expect(JSON.stringify(all)).not.toMatch(/ownerId|closedById|authorId|collector_/);
+  });
+
+  /** `count` closed card requests (alternating added and declined), closed at 1000 + i. */
+  const insertClosedCards = (s: S, count: number) =>
+    s.t.run(async (ctx) => {
+      for (let i = 0; i < count; i += 1) {
+        const at = 1000 + i;
+        await ctx.db.insert("requests", {
+          ownerId: ME.subject, kind: "card", state: "closed", resolution: i % 2 === 0 ? "added" : "declined", closedBy: "crew", closedAt: at,
+          label: `c${i}`, openedAt: 1, activityAt: at, messageCount: 0, collectorUnread: false, crewUnread: false, lastUpdated: at,
+          subject: {}, detail: {},
+        } as never);
+      }
+    });
+
+  test("queue (closed) returns 50 by default across resolutions, newest first, and says more past them", async () => {
+    const s = await setup();
+    await insertClosedCards(s, 50);
+    let out = await s.admin.query(api.requests.queue, { view: "closed", kind: "catalog" });
+    expect(out.rows).toHaveLength(50);
+    expect(out.more).toBe(false);
+    await insertCard(s, { state: "closed", resolution: "declined", closedBy: "crew", closedAt: 5000 });
+    out = await s.admin.query(api.requests.queue, { view: "closed", kind: "catalog" });
+    expect(out.rows).toHaveLength(50);
+    expect(out.more).toBe(true);
+    expect(out.rows[0].closedAt).toBe(5000);
+  });
+
+  test("queue (closed) takes a limit, clamped to 1..500, applied across the merged list", async () => {
+    const s = await setup();
+    await insertClosedCards(s, MAX_CREW_QUEUE + 5);
+    const at = async (limit: number) => s.admin.query(api.requests.queue, { view: "closed", kind: "catalog", limit });
+    // 75 of the newest, taken from both resolutions together.
+    const seventyFive = await at(75);
+    expect(seventyFive.rows.map((r) => r.closedAt)).toEqual(Array.from({ length: 75 }, (_, i) => 1000 + MAX_CREW_QUEUE + 4 - i));
+    expect(new Set(seventyFive.rows.map((r) => r.resolution))).toEqual(new Set(["added", "declined"]));
+    expect(seventyFive.more).toBe(true);
+    // Past what there is: all of it, no more.
+    const all = await at(500);
+    expect(all.rows).toHaveLength(MAX_CREW_QUEUE + 5);
+    expect(all.more).toBe(false);
+    expect((await at(MAX_CREW_QUEUE + 5)).more).toBe(false);
+    expect((await at(MAX_CREW_QUEUE + 4)).more).toBe(true);
+    // Below one reads as one; a fraction is floored; past 500 reads as 500.
+    for (const low of [0, -3]) expect((await at(low)).rows).toHaveLength(1);
+    expect((await at(2.9)).rows).toHaveLength(2);
+    expect((await at(1e9)).rows).toHaveLength(MAX_CREW_QUEUE + 5);
+  });
+
+  test("queue (closed) never reads more than limit + 1 per kind and resolution", async () => {
+    const s = await setup();
+    await insertClosedCards(s, 20);
+    // 10 added, 10 declined: limit 3 still lists the newest 3 of the two together and says more.
+    const out = await s.admin.query(api.requests.queue, { view: "closed", kind: "catalog", limit: 3 });
+    expect(out.rows.map((r) => r.closedAt)).toEqual([1019, 1018, 1017]);
+    expect(out.more).toBe(true);
+  });
+
+  test("queue (closed) rows carry hasPhotos as the open ones do; a sync row has none", async () => {
+    const s = await setup();
+    const backOnly = await s.t.run(async (ctx) => {
+      const at = Date.now();
+      const requestId = await ctx.db.insert("requests", {
+        ownerId: ME.subject, kind: "card", state: "closed", resolution: "declined", closedBy: "crew", closedAt: at, label: "back only",
+        openedAt: 1, activityAt: at, messageCount: 0, collectorUnread: false, crewUnread: false, lastUpdated: at,
+        subject: {}, detail: {},
+      } as never);
+      const privateCardId = await ctx.db.insert("privateCards", {
+        ownerId: ME.subject, requestId, cardNumber: "7", player: "Mike Piazza", lastUpdated: at,
+        backImageId: await ctx.storage.store(new Blob(["b"], { type: "image/png" })),
+      });
+      await ctx.db.patch(requestId, { subject: { privateCardId } } as never);
+      return requestId;
+    });
+    const plain = await insertCard(s, { state: "closed", resolution: "added", closedBy: "crew", closedAt: 1 });
+    const sync = await insertSync(s, { state: "closed", resolution: "fixed", closedBy: "crew", closedAt: 2 });
+    const { rows } = await s.admin.query(api.requests.queue, { view: "closed" });
+    const by = (id: Id<"requests">) => rows.find((r) => r._id === id)!;
+    expect(by(backOnly).hasPhotos).toBe(true);
+    expect(by(plain).hasPhotos).toBe(false);
+    expect(by(sync).hasPhotos).toBeUndefined();
+  });
+
+  test("queue (open): a card request whose private card holds only a back image carries photos", async () => {
+    const s = await setup();
+    const id = await s.t.run(async (ctx) => {
+      const at = Date.now();
+      const requestId = await ctx.db.insert("requests", {
+        ownerId: ME.subject, kind: "card", state: "open", label: "back only", openedAt: at, activityAt: at, messageCount: 0,
+        collectorUnread: false, crewUnread: false, lastUpdated: at, subject: {}, detail: {},
+      } as never);
+      const privateCardId = await ctx.db.insert("privateCards", {
+        ownerId: ME.subject, requestId, cardNumber: "7", player: "Mike Piazza", lastUpdated: at,
+        backImageId: await ctx.storage.store(new Blob(["b"], { type: "image/png" })),
+      });
+      await ctx.db.patch(requestId, { subject: { privateCardId } } as never);
+      return requestId;
+    });
+    const { rows } = await s.admin.query(api.requests.queue, { view: "open" });
+    expect(rows.find((r) => r._id === id)?.hasPhotos).toBe(true);
+  });
+
+  test("queue (open): past MAX_CREW_QUEUE rows it lists that many and says more", async () => {
+    const s = await setup();
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < MAX_CREW_QUEUE + 1; i += 1) {
+        const at = 1000 + i;
+        await ctx.db.insert("requests", {
+          ownerId: ME.subject, kind: "set", state: "open", label: `s${i}`, openedAt: at, activityAt: at, messageCount: 0,
+          collectorUnread: false, crewUnread: false, lastUpdated: at, subject: {}, detail: {},
+        } as never);
+      }
+    });
+    const out = await s.admin.query(api.requests.queue, { view: "open" });
+    expect(out.rows).toHaveLength(MAX_CREW_QUEUE);
+    expect(out.more).toBe(true);
+    expect(out.rows[0].label).toBe("s0");
+  });
+
+  test("queue (open): the note is the collector's newest words, however the thread ends", async () => {
+    const s = await setup();
+    const thread = (id: Id<"requests">, messages: [from: "collector" | "crew", body: string | undefined][], counted = messages.length) =>
+      s.t.run(async (ctx) => {
+        let at = 1;
+        for (const [from, body] of messages) {
+          await ctx.db.insert("requestMessages", {
+            requestId: id, ownerId: ME.subject, from, at: (at += 1),
+            ...(body !== undefined ? { body } : { event: "closed" as const }),
+          });
+        }
+        await ctx.db.patch(id, { messageCount: counted, lastMessageFrom: messages.at(-1)![0] });
+      });
+    // The last message is the collector's, with words: that one.
+    const lastIsCollector = await insertCard(s);
+    await thread(lastIsCollector, [["collector", "first"], ["crew", "ok"], ["collector", "second"]]);
+    // The last is the collector's but has no body: the scan finds the one before.
+    const bodiless = await insertCard(s);
+    await thread(bodiless, [["collector", "earlier"], ["crew", "ok"], ["collector", undefined]]);
+    // The last is the crew's: the scan finds the collector's.
+    const crewLast = await insertCard(s);
+    await thread(crewLast, [["collector", "asked"], ["crew", "on it"]]);
+    // No messages counted: nothing is read.
+    const quiet = await insertCard(s);
+    await s.t.run((ctx) => ctx.db.insert("requestMessages", { requestId: quiet, ownerId: ME.subject, from: "collector", body: "uncounted", at: 1 }));
+    const { rows } = await s.admin.query(api.requests.queue, { view: "open" });
+    const note = (id: Id<"requests">) => rows.find((r) => r._id === id)?.note;
+    expect(note(lastIsCollector)).toBe("second");
+    expect(note(bodiless)).toBe("earlier");
+    expect(note(crewLast)).toBe("asked");
+    expect(note(quiet)).toBeUndefined();
   });
 
   test("crewThread: a malformed or another table's id reads null; the open sync group is counted", async () => {

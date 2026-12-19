@@ -622,6 +622,12 @@
     font-weight: 600;
     line-height: 1;
   }
+  /* NEO-916: the one count that asks an admin to act (Collector Requests, open
+   * requests): neon pink with its own ink, whatever the tab's hue. */
+  .tab-count-pink {
+    --tab-badge: var(--neon-pink);
+    --tab-badge-ink: var(--on-neon-pink);
+  }
 }
 
 /* ------------------------------------------------- roles as Tailwind colours */

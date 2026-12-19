@@ -289,7 +289,7 @@ test(
     // Nothing closed: still open, both close actions there.
     await expect(review.getByRole("status").filter({ hasText: "Closed as not a bug." })).toHaveCount(0);
     await expect(review.getByRole("button", { name: "Mark fixed", exact: true })).toBeVisible();
-    await expectAccessible(crew, { label: "Card Requests, Not a bug refused without a note" });
+    await expectAccessible(crew, { label: "Collector Requests, Not a bug refused without a note" });
     // The reason clears the refusal as it is typed; then Not a bug closes it.
     await replyField.fill(reason);
     await expect(replyField).toHaveValue(reason);

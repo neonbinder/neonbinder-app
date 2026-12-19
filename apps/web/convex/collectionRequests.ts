@@ -79,16 +79,13 @@ import {
   setRefValidator,
   variantRefValidator,
 } from "./lib/catalogView";
-import { cardRequestKindValidator, cardRequestStatusValidator, catalogResolutionValidator } from "./schema";
+import { cardRequestKindValidator, catalogResolutionValidator } from "./schema";
 import { closeRequest, createRequest, postMessage } from "./requests";
 import { deleteRequestWithMessages } from "./syncReports";
 
 /** A card or set request (the engine's sync reports are not this module's; nor are NEO-381's photo suggestions, `catalogPhotos.ts`). */
 type RequestRow = Extract<Doc<"requests">, { kind: "card" | "set" }>;
-/** NEO-381 — a row of the admin queue: a card or set request, or a photo suggestion. */
-type QueueRow = Extract<Doc<"requests">, { kind: "card" | "set" | "photo" }>;
 const isCatalogRequest = (r: Doc<"requests">): r is RequestRow => r.kind === "card" || r.kind === "set";
-const isQueueRow = (r: Doc<"requests">): r is QueueRow => r.kind === "card" || r.kind === "set" || r.kind === "photo";
 /**
  * A request's status as this module's readers see it: `waiting`, `added`,
  * `declined` (the crew's decisions, as before) and, NEO-720, `closed` (the
@@ -116,7 +113,7 @@ export const MAX_WITHDRAW_LINES = 2000;
 export const MAX_APPROVE_SET_LINES = 2000;
 /** Index reads one set approval may spend matching numbers. */
 export const MAX_APPROVE_SET_LOOKUPS = 2000;
-/** Requests one page of `mine` or the admin queue lists. */
+/** Requests one page of `mine` lists. */
 export const MAX_REQUEST_LIST = 200;
 /** Same-number cards the review shows for one request. */
 export const MAX_SAME_NUMBER = 20;
@@ -212,27 +209,6 @@ export const myRequestValidator = v.object({
   copies: v.number(),
   /** Private cards it made: one for a card request, the set's for a set request. */
   cards: v.number(),
-});
-
-/** NEO-381 — the kinds the admin queue lists: card and set requests, and photo suggestions. */
-const QUEUE_KINDS = ["card", "set", "photo"] as const;
-
-/** One request in the admin queue. */
-export const queueItemValidator = v.object({
-  _id: v.id("requests"),
-  /** NEO-381: `photo` is a collector's stock photo suggestion (`catalogPhotos.review`, `approve`, `decline`). */
-  kind: v.union(cardRequestKindValidator, v.literal("photo")),
-  status: requestStatusValidator,
-  label: v.string(),
-  ownerId: v.string(),
-  requestedAt: v.number(),
-  hasPhotos: v.boolean(),
-  /**
-   * An open request the crew decided before, reopened by the collector's new
-   * message: how it was decided then (its `status` reads the same for
-   * `added`). Context for the row; the queue lists it as open.
-   */
-  previousResolution: v.optional(catalogResolutionValidator),
 });
 
 /** A request id from a client. */
@@ -1107,80 +1083,6 @@ export const fileCandidates = query({
 // ───────────────────────────────────────────────────────────────────────────
 // Admin review
 // ───────────────────────────────────────────────────────────────────────────
-
-/**
- * Open requests, oldest first: card, set and (NEO-381) photo suggestions
- * together, `MAX_REQUEST_LIST` of each at most. Whatever an open request's
- * earlier resolution (a reopened added or declined one included): the crew
- * has a new message to read.
- */
-async function waitingRequests(ctx: Pick<QueryCtx, "db">): Promise<QueueRow[]> {
-  const found: QueueRow[] = [];
-  for (const kind of QUEUE_KINDS) {
-    const rows = await ctx.db
-      .query("requests")
-      .withIndex("by_kind_state_opened", (q) => q.eq("kind", kind).eq("state", "open"))
-      .take(MAX_REQUEST_LIST);
-    found.push(...rows.filter(isQueueRow));
-  }
-  found.sort((a, b) => a.openedAt - b.openedAt);
-  return found;
-}
-
-/** Open requests, for the admin nav's count. Capped at `MAX_REQUEST_LIST` (read "200+"). */
-export const waitingCount = query({
-  args: {},
-  returns: v.number(),
-  handler: async (ctx) => {
-    await requireAdmin(ctx);
-    return Math.min((await waitingRequests(ctx)).length, MAX_REQUEST_LIST);
-  },
-});
-
-/** The admin queue: requests in `status` (default waiting), oldest first (decided ones newest first). */
-export const queue = query({
-  args: { status: v.optional(cardRequestStatusValidator) },
-  returns: v.array(queueItemValidator),
-  handler: async (ctx, args) => {
-    await requireAdmin(ctx);
-    const status = args.status ?? "waiting";
-    let rows: QueueRow[];
-    if (status === "waiting") {
-      rows = (await waitingRequests(ctx)).slice(0, MAX_REQUEST_LIST);
-    } else {
-      rows = [];
-      for (const kind of QUEUE_KINDS) {
-        const decided = await ctx.db
-          .query("requests")
-          .withIndex("by_kind_state_resolution_closed", (q) =>
-            q.eq("kind", kind).eq("state", "closed").eq("resolution", status),
-          )
-          .order("desc")
-          .take(MAX_REQUEST_LIST);
-        rows.push(...decided.filter(isQueueRow));
-      }
-      rows.sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
-      rows = rows.slice(0, MAX_REQUEST_LIST);
-    }
-    const out = [];
-    for (const row of rows) {
-      const privateCardId = row.kind === "photo" ? undefined : privateCardIdOf(row);
-      const card = privateCardId ? await ctx.db.get(privateCardId) : null;
-      out.push({
-        _id: row._id,
-        kind: row.kind,
-        status: statusOf(row),
-        label: row.label,
-        ownerId: row.ownerId,
-        requestedAt: row.openedAt,
-        // A photo suggestion is photos (`catalogPhotos.review` shows them).
-        hasPhotos: row.kind === "photo" || Boolean(card?.frontImageId || card?.backImageId),
-        ...(row.state === "open" && row.resolution !== undefined ? { previousResolution: row.resolution } : {}),
-      });
-    }
-    return out;
-  },
-});
 
 /**
  * One request in full, for the admin's review: what was asked, the private

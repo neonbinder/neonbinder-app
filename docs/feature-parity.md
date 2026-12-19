@@ -144,7 +144,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 | Tags | Card-tag vocabulary: each tag has an optional chip (free text, up to 4 characters, duplicates allowed, with type-ahead of the chips in use) and an optional name, saved together with one Save; neither means left out of listings (Tidy Up's unknown-tag tile takes the same two fields); also the staff codes (HC, PC, MGR…) taken off the end of a name and stored in the card's attributes; Add tag; the starting tags apply until forgotten | `/admin/tags` | `attributeTags` | FILE | L4 | shipped | — | — |
 | Caption Words | Abbreviations and droppable words for sticker captions; add, edit, remove (a player's short caption name is edited on the player, under Players) | `/admin/caption-words` | `captionWords` | — | — | shipped | — | — |
 | Pipeline runs | Every user's photo pipeline runs; abort | `/admin/pipeline-runs` | `placeholderPipeline` | — | — | shipped | — | — |
-| Card requests | Crew replies to collectors | `/admin/card-requests`, crew desk | `collectionRequests`, `requests`, `crewDesk` | — | — | shipped | — | — |
+| Collector requests | Every open collector request in one list (Waiting), the card, set and photo requests (Card requests) and the sync reports, the last two with a Resolved switch (off) that lists their decided requests beneath; crew replies, approves, declines or closes; a pink count of open requests on the admin tab (`requests.crewOpenCounts`) | `/admin/card-requests`, crew desk | `collectionRequests`, `requests`, `crewDesk` | — | — | shipped | — | — |
 | Sync status (all users) | Read-only view of every collector's sync | `/admin/sync-status` | `listingSync`, `adminUsers` | — | — | shipped | — | — |
 
 ## I. Public pages (web-only: native apps link to them)
