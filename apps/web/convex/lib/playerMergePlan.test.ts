@@ -601,6 +601,28 @@ describe("planPlayerMerge: NEO-771 outside-source ids", () => {
     expect(coach.refusal).toBe(mergeDifferentSourceId("cfbdCoachId"));
   });
 
+  test.each(["espnMcbbAthleteId", "espnWcbbAthleteId"] as const)(
+    "NEO-835: two different %s values do not refuse",
+    (slot) => {
+      const plan = planPlayerMerge(keep(), away(), [], [], {
+        keep: { [slot]: ["9300001"] },
+        merge: { [slot]: ["9300002", "9300003"] },
+      });
+      expect(plan.refusal).toBeUndefined();
+    },
+  );
+
+  test.each(["espnMcbbCoachId", "espnWcbbCoachId"] as const)(
+    "NEO-835: two different %s values refuse",
+    (slot) => {
+      const plan = planPlayerMerge(keep(), away(), [], [], {
+        keep: { [slot]: "9300" },
+        merge: { [slot]: "9301" },
+      });
+      expect(plan.refusal).toBe(mergeDifferentSourceId(slot));
+    },
+  );
+
   test("the fingerprint moves with the linked slots and holds no value", () => {
     const none = planPlayerMerge(keep(), away(), [], []).fingerprint;
     const linked = planPlayerMerge(keep(), away(), [], [], {

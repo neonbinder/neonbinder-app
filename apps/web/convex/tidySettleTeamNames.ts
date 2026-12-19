@@ -31,7 +31,7 @@
  */
 
 import { ConvexError, v } from "convex/values";
-import { action, internalMutation, internalQuery } from "./_generated/server";
+import { action, internalMutation, internalQuery, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
@@ -197,35 +197,47 @@ export const settleTeamNames = action({
   returns: v.object({ linked: v.number() }),
   handler: async (ctx, args): Promise<{ linked: number }> => {
     const userId = await requireAdmin(ctx);
-    const waiting: Array<Id<"cardChecklist">> = [];
-    let cursor: string | null = null;
-    for (let pageNo = 0; ; pageNo++) {
-      if (pageNo >= SETTLE_MAX_SCAN_PAGES) {
-        throw new ConvexError("That checklist is too long to settle at once.");
-      }
-      const page: { cardIds: Array<Id<"cardChecklist">>; isDone: boolean; continueCursor: string } =
-        await ctx.runQuery(internal.tidySettleTeamNames.pagePendingTeamCards, {
-          leafId: args.leafId,
-          cursor,
-        });
-      waiting.push(...page.cardIds);
-      if (page.isDone) break;
-      cursor = page.continueCursor;
-    }
-    let linked = 0;
-    // A page that spent its read budget hands back the cards it did not reach;
-    // they go first on the next page, which starts from a fresh cache. A page
-    // always settles its first card, so `queue` shrinks every turn.
-    let queue = waiting;
-    while (queue.length > 0) {
-      const batch = queue.slice(0, APPLY_TO_ALL_PAGE_SIZE);
-      const out: { linked: number; unvisited?: Array<Id<"cardChecklist">> } = await ctx.runMutation(
-        internal.tidySettleTeamNames.settleTeamNamesPage,
-        { leafId: args.leafId, cardIds: batch, userId },
-      );
-      linked += out.linked;
-      queue = [...(out.unvisited ?? []), ...queue.slice(batch.length)];
-    }
-    return { linked };
+    return await settleTeamNamesImpl(ctx, userId, args);
   },
 });
+
+/**
+ * NEO-906: `settleTeamNames`' body after the auth check, so the server's open pass
+ * (`tidyOpenPass.runLeafAs`) settles a leaf for a given user.
+ */
+export async function settleTeamNamesImpl(
+  ctx: ActionCtx,
+  userId: string,
+  args: { leafId: Id<"selectorOptions"> },
+): Promise<{ linked: number }> {
+  const waiting: Array<Id<"cardChecklist">> = [];
+  let cursor: string | null = null;
+  for (let pageNo = 0; ; pageNo++) {
+    if (pageNo >= SETTLE_MAX_SCAN_PAGES) {
+      throw new ConvexError("That checklist is too long to settle at once.");
+    }
+    const page: { cardIds: Array<Id<"cardChecklist">>; isDone: boolean; continueCursor: string } =
+      await ctx.runQuery(internal.tidySettleTeamNames.pagePendingTeamCards, {
+        leafId: args.leafId,
+        cursor,
+      });
+    waiting.push(...page.cardIds);
+    if (page.isDone) break;
+    cursor = page.continueCursor;
+  }
+  let linked = 0;
+  // A page that spent its read budget hands back the cards it did not reach;
+  // they go first on the next page, which starts from a fresh cache. A page
+  // always settles its first card, so `queue` shrinks every turn.
+  let queue = waiting;
+  while (queue.length > 0) {
+    const batch = queue.slice(0, APPLY_TO_ALL_PAGE_SIZE);
+    const out: { linked: number; unvisited?: Array<Id<"cardChecklist">> } = await ctx.runMutation(
+      internal.tidySettleTeamNames.settleTeamNamesPage,
+      { leafId: args.leafId, cardIds: batch, userId },
+    );
+    linked += out.linked;
+    queue = [...(out.unvisited ?? []), ...queue.slice(batch.length)];
+  }
+  return { linked };
+}

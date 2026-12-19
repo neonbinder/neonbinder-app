@@ -1,0 +1,12 @@
+season,team_id,team_slug,team_abbreviation,team_display_name,team_short_display_name,team_color,team_alternate_color,team_logo,athlete_id,uid,guid,full_name,display_name,short_name,first_name,last_name,jersey,position_abbreviation,position_name,position_id,height,weight,age,date_of_birth,birth_place_city,birth_place_state,birth_place_country,experience_years,experience_display_value,headshot_href,headshot_alt,link_web,status_id,status_name,status_type
+2027,9000201,,,Marsh State Herons,,,,,9300001,s:40~l:41~a:9300001,,Corwin Applegarth,Corwin Applegarth,,,,4,,Guard,,"6' 7""",190 lbs,,2006-03-14T07:00Z,Mirrorfield,OH,USA,,,https://example.invalid/head.png,,https://example.invalid/p,,,
+2027,9000201,,,Marsh State Herons,,,,,9300002,s:40~l:41~a:9300002,,Dashiell  Quor\ne,Dashiell  Quor\ne,,,,,,Guard,,,,,,,,,,,https://example.invalid/head.png,,https://example.invalid/p,,,
+2027,9000202,,,Marsh State Herons,,,,,9300003,s:40~l:41~a:9300003,,Tobias Wrenlow Jr.,Tobias Wrenlow Jr.,,,,0,,Guard,,"5' 11""",190 lbs,,2006-13-40T07:00Z,St. Elmstead,NA,USA,,,https://example.invalid/head.png,,https://example.invalid/p,,,
+2027,9000202,,,Marsh State Herons,,,,,9300004,s:40~l:41~a:9300004,, Team, Team,,,,,,Guard,,,,,,,,,,,https://example.invalid/head.png,,https://example.invalid/p,,,
+2027,9000202,,,Marsh State Herons,,,,,9300005,s:40~l:41~a:9300005,,- Null,- Null,,,,,,Guard,,,,,,,,,,,https://example.invalid/head.png,,https://example.invalid/p,,,
+2027,9000202,,,Marsh State Herons,,,,,9300006,s:40~l:41~a:9300006,,- ,- ,,,,,,Guard,,,,,,,,,,,https://example.invalid/head.png,,https://example.invalid/p,,,
+2027,9000202,,,Marsh State Herons,,,,,NA,s:40~l:41~a:NA,,Nameless Idson,Nameless Idson,,,,,,Guard,,,,,,,,,,,https://example.invalid/head.png,,https://example.invalid/p,,,
+2027,9000202,,,Marsh State Herons,,,,,,s:40~l:41~a:,,Blank Idson,Blank Idson,,,,,,Guard,,,,,,,,,,,https://example.invalid/head.png,,https://example.invalid/p,,,
+2027,NA,,,Marsh State Herons,,,,,9300007,s:40~l:41~a:9300007,,Teamless Person,Teamless Person,,,,,,Guard,,,,,,,,,,,https://example.invalid/head.png,,https://example.invalid/p,,,
+2026,9000202,,,Marsh State Herons,,,,,9300008,s:40~l:41~a:9300008,,Last Yearling,Last Yearling,,,,,,Guard,,,,,,,,,,,https://example.invalid/head.png,,https://example.invalid/p,,,
+2027,9000202,,,Marsh State Herons,,,,,9300009,s:40~l:41~a:9300009,,Teamer Nullworth,Teamer Nullworth,,,,12,,Guard,,,,,,,,,,,https://example.invalid/head.png,,https://example.invalid/p,,,

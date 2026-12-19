@@ -152,6 +152,40 @@ describe("linkPlayerSourceId", () => {
     expect(await allRows(t)).toHaveLength(4);
   });
 
+  test.each(["espnMcbbAthleteId", "espnWcbbAthleteId"] as const)(
+    "NEO-835: %s takes a second id and reads both back as a list",
+    async (slot) => {
+      const { t, a, b } = await world();
+      expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, slot, "9300001"))).toBe("linked");
+      expect(await t.run((ctx) => sourceIdsOfPlayer(ctx, a))).toEqual({ [slot]: ["9300001"] });
+      expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, slot, "9300002"))).toBe("linked");
+      expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, slot, "9300002"))).toBe("alreadyLinked");
+      expect(await t.run((ctx) => sourceIdsOfPlayer(ctx, a))).toEqual({ [slot]: ["9300001", "9300002"] });
+      // One id still belongs to one player.
+      expect(await t.run((ctx) => linkPlayerSourceId(ctx, b, slot, "9300001"))).toBe("heldByOther");
+    },
+  );
+
+  test.each(["espnMcbbCoachId", "espnWcbbCoachId"] as const)(
+    "NEO-835: %s keeps one id per person",
+    async (slot) => {
+      const { t, a } = await world();
+      expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, slot, "9300"))).toBe("linked");
+      expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, slot, "9301"))).toBe("playerHoldsOther");
+      expect(await t.run((ctx) => sourceIdsOfPlayer(ctx, a))).toEqual({ [slot]: "9300" });
+    },
+  );
+
+  test("NEO-835: one number in the men's college, women's college and NBA slots is three players", async () => {
+    const { t, a, b, c } = await world();
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "espnMcbbAthleteId", "91"))).toBe("linked");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, b, "espnWcbbAthleteId", "91"))).toBe("linked");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, c, "espnNbaAthleteId", "91"))).toBe("linked");
+    expect(await t.run((ctx) => playerIdsBySourceId(ctx, "espnMcbbAthleteId", "91"))).toEqual([a]);
+    expect(await t.run((ctx) => playerIdsBySourceId(ctx, "espnWcbbAthleteId", "91"))).toEqual([b]);
+    expect(await t.run((ctx) => playerIdsBySourceId(ctx, "espnNbaAthleteId", "91"))).toEqual([c]);
+  });
+
   test("a row whose player is gone is skipped by reads and deleted in passing by a link", async () => {
     const { t, a, b } = await world();
     await t.run((ctx) => linkPlayerSourceId(ctx, a, "gsisId", GSIS_A));

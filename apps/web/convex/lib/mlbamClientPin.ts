@@ -6,6 +6,8 @@
  * not a bare "cfbd": the "CFBD:" label and the data credit are client text too.
  * NEO-834 added the six ESPN basketball slots (player, coach, team) by name,
  * never a bare "espn", "hoopr" or "wehoop": those are client copy.
+ * NEO-835 added the five ESPN college basketball slots the same way, never
+ * "hooprCollege": the source keys are in client code.
  *
  * Pure (the file system is injected) so the pin can be shown to FAIL on a
  * planted file as well as pass on the real tree; a pin that has never been seen
@@ -37,7 +39,7 @@ export function walkSourceFiles(fs: PinFs, dir: string, out: string[] = []): str
 
 /** The names no client file may carry, in any case: every source id slot and its table. */
 export const SOURCE_ID_NAMES =
-  /mlbam|gsisId|espnAthleteId|nflverseCoach|nflverseTeam|cfbdAthleteId|cfbdCoachId|cfbdTeamId|npbPlayerId|npbTeamCode|espnNbaAthleteId|espnWnbaAthleteId|espnNbaCoachId|espnWnbaCoachId|espnNbaTeamId|espnWnbaTeamId|playerSourceIds/i;
+  /mlbam|gsisId|espnAthleteId|nflverseCoach|nflverseTeam|cfbdAthleteId|cfbdCoachId|cfbdTeamId|npbPlayerId|npbTeamCode|espnNbaAthleteId|espnWnbaAthleteId|espnNbaCoachId|espnWnbaCoachId|espnNbaTeamId|espnWnbaTeamId|espnMcbbAthleteId|espnWcbbAthleteId|espnMcbbCoachId|espnWcbbCoachId|espnCollegeBasketballTeamId|playerSourceIds/i;
 
 /** The files among `files` that name a source id (MLB's or another's), in any case. */
 export function filesNamingMlbam(fs: PinFs, files: ReadonlyArray<string>): string[] {

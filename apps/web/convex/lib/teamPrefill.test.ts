@@ -1,13 +1,12 @@
 /**
  * NEO-645 (A12/B5, B1-B4, B6-B8, B12) — `buildTeamLine` decides one card's team
  * evidence the way main's Tidy Up wizard decided one line
- * (`teams-on-cards.test.tsx`). Literal rows in, a decision out. (`.test.tsx`:
- * the components project only collects that suffix.)
+ * (`teams-on-cards.test.tsx`). Literal rows in, a decision out.
  */
 import { describe, expect, it } from "vitest";
-import type { Id } from "../../../../convex/_generated/dataModel";
-import { MAX_CARD_TEAMS } from "../../../../convex/features/cardAttention";
-import { buildTeamLine, TEAM_OPTIONS_MAX, type PlayerEvidence } from "./team-line";
+import type { Id } from "../_generated/dataModel";
+import { MAX_CARD_TEAMS } from "../features/cardAttention";
+import { buildTeamLine, TEAM_OPTIONS_MAX, type PlayerEvidence } from "./teamPrefill";
 
 const team = (n: number | string) => `team${n}` as Id<"teams">;
 const t = (n: number | string, rank?: number) => ({

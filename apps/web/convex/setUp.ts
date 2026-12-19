@@ -740,6 +740,60 @@ export const go = mutation({
   },
 });
 
+/** Why a queued parallel job's claim is refused for its source (`claim`'s answer for it). */
+export type ParallelClaimHold = "waitingOnSource" | "tidyUpFirst" | "lookingUpTeams";
+
+/**
+ * The hold `claim` puts on a queued parallel job: its source (`resolveBuildSource`,
+ * live) has not been built (`waitingOnSource`), or has a card pink (`tidyUpFirst`) or
+ * still waiting on its team lookup (`lookingUpTeams`; NEO-661: pink wins over a lookup,
+ * `parallelBuildHold`). Anything but an `ok` source is the build's to refuse with its own
+ * sentence, so it is not held here. Only a queued job is held. `claim` calls this; the
+ * worklist (`tidyWorklist`) resolves the same source itself and calls `sourceClaimHold`,
+ * the half that reads the source, so they cannot disagree.
+ */
+export async function parallelClaimHold(
+  ctx: { db: QueryCtx["db"] },
+  job: Doc<"setUpJobs">,
+  leaf: Doc<"selectorOptions">,
+  now: number,
+): Promise<ParallelClaimHold | null> {
+  if (job.kind !== "parallel" || displayStatus(job, now) !== "queued") return null;
+  const resolved = await resolveBuildSource(ctx, leaf);
+  if (resolved.status !== "ok") return null;
+  return sourceClaimHold(ctx, resolved.source._id, now);
+}
+
+/**
+ * What a source leaf holds back from the parallels built from it: its own set-up job not
+ * built yet (`waitingOnSource`), else a pink card (`tidyUpFirst`) or one waiting on its
+ * team lookup (`lookingUpTeams`) among the first `HOLD_SCAN_CARDS` of its cards. One
+ * source's answer is the same for every parallel that copies from it.
+ */
+export async function sourceClaimHold(
+  ctx: { db: QueryCtx["db"] },
+  sourceLeafId: Id<"selectorOptions">,
+  // Kept for the call shape of the gate above; the answer does not depend on the clock.
+  _now: number,
+): Promise<ParallelClaimHold | null> {
+  const sourceJob = await ctx.db
+    .query("setUpJobs")
+    .withIndex("by_leaf", (q) => q.eq("leafId", sourceLeafId))
+    .first();
+  if (sourceJob && sourceJob.status !== "built") return "waitingOnSource";
+  let hold: "fix" | "lookup" | null = null;
+  const cards = await ctx.db
+    .query("cardChecklist")
+    .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", sourceLeafId))
+    .take(Math.min(HOLD_SCAN_CARDS, MAX_INSERT_CARDS_FOR_BUILD));
+  for (const card of cards) {
+    const held = parallelBuildHold(card);
+    if (held === "fix") return "tidyUpFirst";
+    if (held === "lookup") hold = "lookup";
+  }
+  return hold === "lookup" ? "lookingUpTeams" : null;
+}
+
 /** The next page of `go`: the same convergent walk, no identity needed. */
 export const continueGo = internalMutation({
   args: { runId: v.id("setUpRuns"), rearmedAt: v.optional(v.number()) },
@@ -807,36 +861,8 @@ export const claim = mutation({
       return { claimed: false as const, reason: "throttled" as const };
     }
 
-    if (job.kind === "parallel") {
-      // The source is resolved live. Anything but `ok` is the build's to refuse
-      // with production's own sentence, so it is not held here.
-      const resolved = await resolveBuildSource(ctx, leaf);
-      if (resolved.status === "ok") {
-        const sourceJob = await ctx.db
-          .query("setUpJobs")
-          .withIndex("by_leaf", (q) => q.eq("leafId", resolved.source._id))
-          .first();
-        if (sourceJob && sourceJob.status !== "built") {
-          return { claimed: false as const, reason: "waitingOnSource" as const };
-        }
-        // NEO-661: pink wins over a lookup still waiting (`parallelBuildHold`).
-        let hold: "fix" | "lookup" | null = null;
-        const cards = await ctx.db
-          .query("cardChecklist")
-          .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", resolved.source._id))
-          .take(Math.min(HOLD_SCAN_CARDS, MAX_INSERT_CARDS_FOR_BUILD));
-        for (const card of cards) {
-          const held = parallelBuildHold(card);
-          if (held === "fix") {
-            hold = "fix";
-            break;
-          }
-          if (held === "lookup") hold = "lookup";
-        }
-        if (hold === "fix") return { claimed: false as const, reason: "tidyUpFirst" as const };
-        if (hold === "lookup") return { claimed: false as const, reason: "lookingUpTeams" as const };
-      }
-    }
+    const held = await parallelClaimHold(ctx, job, leaf, now);
+    if (held) return { claimed: false as const, reason: held };
 
     const attempt = job.attempts + 1;
     await ctx.db.patch(job._id, {

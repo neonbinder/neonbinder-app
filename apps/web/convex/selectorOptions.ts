@@ -3358,48 +3358,61 @@ export const getCardChecklist = query({
   ),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const homeCards: CardChecklistRow[] = await ctx.db
-      .query("cardChecklist")
-      .withIndex("by_selector_option", (q) =>
-        q.eq("selectorOptionId", args.selectorOptionId),
-      )
-      .collect();
-
-    const crossListings = await ctx.db
-      .query("cardCrossListings")
-      .withIndex("by_selector_option", (q) =>
-        q.eq("selectorOptionId", args.selectorOptionId),
-      )
-      .collect();
-
-    // Guest cards typically all come from the same home set, so cache the
-    // label per home node instead of re-walking the chain for each card.
-    const labelCache = new Map<string, string>();
-    const guestCards: CardChecklistRow[] = [];
-    for (const link of crossListings) {
-      const card = await ctx.db.get(link.cardChecklistId);
-      if (!card) continue;
-      let homeSetLabel = labelCache.get(card.selectorOptionId);
-      if (homeSetLabel === undefined) {
-        homeSetLabel = await buildSetLabel(ctx, card.selectorOptionId);
-        labelCache.set(card.selectorOptionId, homeSetLabel);
-      }
-      guestCards.push({
-        ...card,
-        isCrossListed: true,
-        crossListingId: link._id,
-        homeSetLabel,
-      });
-    }
-
-    // A guest row's `sortOrder` was stamped against its home checklist and
-    // means nothing here, so order the merged list by card number instead.
-    const merged: CardChecklistRow[] = [...homeCards, ...guestCards];
-    return merged.sort((a, b) =>
-      compareCardNumbers(a.cardNumber, b.cardNumber),
-    );
+    return await loadLeafChecklistCards(ctx, args.selectorOptionId);
   },
 });
+
+/**
+ * NEO-906 — the rows `getCardChecklist` answers for one checklist leaf: its home
+ * cards, then the guests cross-listed into it, ordered by card number. Moved out
+ * of the query's handler unchanged so `tidyAttention.leafAttention` reads exactly
+ * the cards the Set Builder shows.
+ */
+export async function loadLeafChecklistCards(
+  ctx: QueryCtx,
+  selectorOptionId: Id<"selectorOptions">,
+): Promise<CardChecklistRow[]> {
+  const homeCards: CardChecklistRow[] = await ctx.db
+    .query("cardChecklist")
+    .withIndex("by_selector_option", (q) =>
+      q.eq("selectorOptionId", selectorOptionId),
+    )
+    .collect();
+
+  const crossListings = await ctx.db
+    .query("cardCrossListings")
+    .withIndex("by_selector_option", (q) =>
+      q.eq("selectorOptionId", selectorOptionId),
+    )
+    .collect();
+
+  // Guest cards typically all come from the same home set, so cache the
+  // label per home node instead of re-walking the chain for each card.
+  const labelCache = new Map<string, string>();
+  const guestCards: CardChecklistRow[] = [];
+  for (const link of crossListings) {
+    const card = await ctx.db.get(link.cardChecklistId);
+    if (!card) continue;
+    let homeSetLabel = labelCache.get(card.selectorOptionId);
+    if (homeSetLabel === undefined) {
+      homeSetLabel = await buildSetLabel(ctx, card.selectorOptionId);
+      labelCache.set(card.selectorOptionId, homeSetLabel);
+    }
+    guestCards.push({
+      ...card,
+      isCrossListed: true,
+      crossListingId: link._id,
+      homeSetLabel,
+    });
+  }
+
+  // A guest row's `sortOrder` was stamped against its home checklist and
+  // means nothing here, so order the merged list by card number instead.
+  const merged: CardChecklistRow[] = [...homeCards, ...guestCards];
+  return merged.sort((a, b) =>
+    compareCardNumbers(a.cardNumber, b.cardNumber),
+  );
+}
 
 // ===== MUTATIONS =====
 
@@ -21156,99 +21169,113 @@ export const tidyLeafFacts = action({
     /** NEO-862: pending player names whose complete set history holds exactly one player. */
     setPickNames: v.array(v.string()),
   }),
-  handler: async (ctx, args): Promise<{
-    unknownPlayers: string[];
-    unknownTeams: string[];
-    ambiguousPlayers: string[];
-    autoLinkedCount: number;
-    gateItems: GateItem[];
-    setPickNames: string[];
-  }> => {
+  handler: async (ctx, args): Promise<TidyLeafFactsResult> => {
     await requireAdmin(ctx);
-    const none = {
-      unknownPlayers: [],
-      unknownTeams: [],
-      ambiguousPlayers: [],
-      autoLinkedCount: 0,
-      gateItems: [],
-      setPickNames: [],
-    };
-    const sportId = await ctx.runQuery(internal.selectorOptions.leafSportForGate, {
-      selectorOptionId: args.selectorOptionId,
-    });
-    if (!sportId) return none;
-    const timing: GateTiming = { hops: 0, phases: {} };
-    const prelude = await ctx.runQuery(internal.selectorOptions.reviewGatePrelude, {
-      selectorOptionId: args.selectorOptionId,
-      sportId,
-    });
-    if (prelude.pendingPlayerNames.length + prelude.pendingTeamNames.length === 0) return none;
-
-    // The leaf's own cards, page by page, then the cards cross-listed into it.
-    const stored: TidyLeafCard[] = [];
-    let bytes = 0;
-    let cursor: string | null = null;
-    for (let pages = 1; ; pages++) {
-      const page: {
-        cards: TidyLeafCard[];
-        isDone: boolean;
-        continueCursor: string;
-        bytesRead: number;
-      } = await ctx.runQuery(internal.selectorOptions.tidyLeafCardsPage, {
-        selectorOptionId: args.selectorOptionId,
-        cursor,
-      });
-      stored.push(...page.cards);
-      bytes += page.bytesRead;
-      // Past either cap the card-level inputs are left as far as they got: the
-      // names are still asked about, on the year alone.
-      if (
-        page.isDone ||
-        stored.length > MAX_INSERT_CARDS_FOR_BUILD ||
-        bytes > MAX_CARD_BYTES_FOR_BUILD ||
-        pages > MAX_INSERT_CARDS_FOR_BUILD
-      ) {
-        break;
-      }
-      cursor = page.continueCursor;
-    }
-    stored.push(
-      ...(await ctx.runQuery(internal.selectorOptions.tidyLeafGuestCards, {
-        selectorOptionId: args.selectorOptionId,
-      })),
-    );
-
-    const inputs = gateInputsOfStoredCards(stored, prelude.pendingTeamNames);
-    const facts = await computeGateFacts(ctx, {
-      selectorOptionId: args.selectorOptionId,
-      sportId,
-      sportLabel: prelude.sportLabel,
-      additionalPlayerNames: inputs.additionalPlayerNames,
-      cardTeamNamesByPlayer: inputs.cardTeamNamesByPlayer,
-      cardPlayerNamesByTeam: inputs.cardPlayerNamesByTeam,
-      prelude,
-      timing,
-    });
-
-    // Only the pending names' facts: the other players the gate was asked
-    // about were there as evidence for a team.
-    const pendingPlayers = new Set(prelude.pendingPlayerNames.map(normalizePlayerName));
-    const pendingTeams = new Set(prelude.pendingTeamNames.map(normalizeTeamName));
-    const isPending = (kind: "player" | "team", name: string) =>
-      kind === "player"
-        ? pendingPlayers.has(normalizePlayerName(name))
-        : pendingTeams.has(normalizeTeamName(name));
-    const gateItems = facts.gateItems.filter((item) => isPending(item.kind, item.name));
-    return {
-      unknownPlayers: facts.unknownPlayers.filter((n) => isPending("player", n)),
-      unknownTeams: facts.unknownTeams.filter((n) => isPending("team", n)),
-      ambiguousPlayers: facts.ambiguousPlayers.filter((n) => isPending("player", n)),
-      autoLinkedCount: gateItems.filter((item) => item.auto).length,
-      gateItems,
-      setPickNames: facts.setPickNames.filter((n) => isPending("player", n)),
-    };
+    return await tidyLeafFactsImpl(ctx, args);
   },
 });
+
+/** What `tidyLeafFacts` answers. */
+export type TidyLeafFactsResult = {
+  unknownPlayers: string[];
+  unknownTeams: string[];
+  ambiguousPlayers: string[];
+  autoLinkedCount: number;
+  gateItems: GateItem[];
+  setPickNames: string[];
+};
+
+/**
+ * NEO-906: `tidyLeafFacts`' body after the auth check (it reads no user), so the
+ * server's open pass (`tidyOpenPass.runLeafAs`) asks the same facts the walk does.
+ */
+export async function tidyLeafFactsImpl(
+  ctx: ActionCtx,
+  args: { selectorOptionId: Id<"selectorOptions"> },
+): Promise<TidyLeafFactsResult> {
+  const none = {
+    unknownPlayers: [],
+    unknownTeams: [],
+    ambiguousPlayers: [],
+    autoLinkedCount: 0,
+    gateItems: [],
+    setPickNames: [],
+  };
+  const sportId = await ctx.runQuery(internal.selectorOptions.leafSportForGate, {
+    selectorOptionId: args.selectorOptionId,
+  });
+  if (!sportId) return none;
+  const timing: GateTiming = { hops: 0, phases: {} };
+  const prelude = await ctx.runQuery(internal.selectorOptions.reviewGatePrelude, {
+    selectorOptionId: args.selectorOptionId,
+    sportId,
+  });
+  if (prelude.pendingPlayerNames.length + prelude.pendingTeamNames.length === 0) return none;
+
+  // The leaf's own cards, page by page, then the cards cross-listed into it.
+  const stored: TidyLeafCard[] = [];
+  let bytes = 0;
+  let cursor: string | null = null;
+  for (let pages = 1; ; pages++) {
+    const page: {
+      cards: TidyLeafCard[];
+      isDone: boolean;
+      continueCursor: string;
+      bytesRead: number;
+    } = await ctx.runQuery(internal.selectorOptions.tidyLeafCardsPage, {
+      selectorOptionId: args.selectorOptionId,
+      cursor,
+    });
+    stored.push(...page.cards);
+    bytes += page.bytesRead;
+    // Past either cap the card-level inputs are left as far as they got: the
+    // names are still asked about, on the year alone.
+    if (
+      page.isDone ||
+      stored.length > MAX_INSERT_CARDS_FOR_BUILD ||
+      bytes > MAX_CARD_BYTES_FOR_BUILD ||
+      pages > MAX_INSERT_CARDS_FOR_BUILD
+    ) {
+      break;
+    }
+    cursor = page.continueCursor;
+  }
+  stored.push(
+    ...(await ctx.runQuery(internal.selectorOptions.tidyLeafGuestCards, {
+      selectorOptionId: args.selectorOptionId,
+    })),
+  );
+
+  const inputs = gateInputsOfStoredCards(stored, prelude.pendingTeamNames);
+  const facts = await computeGateFacts(ctx, {
+    selectorOptionId: args.selectorOptionId,
+    sportId,
+    sportLabel: prelude.sportLabel,
+    additionalPlayerNames: inputs.additionalPlayerNames,
+    cardTeamNamesByPlayer: inputs.cardTeamNamesByPlayer,
+    cardPlayerNamesByTeam: inputs.cardPlayerNamesByTeam,
+    prelude,
+    timing,
+  });
+
+  // Only the pending names' facts: the other players the gate was asked
+  // about were there as evidence for a team.
+  const pendingPlayers = new Set(prelude.pendingPlayerNames.map(normalizePlayerName));
+  const pendingTeams = new Set(prelude.pendingTeamNames.map(normalizeTeamName));
+  const isPending = (kind: "player" | "team", name: string) =>
+    kind === "player"
+      ? pendingPlayers.has(normalizePlayerName(name))
+      : pendingTeams.has(normalizeTeamName(name));
+  const gateItems = facts.gateItems.filter((item) => isPending(item.kind, item.name));
+  return {
+    unknownPlayers: facts.unknownPlayers.filter((n) => isPending("player", n)),
+    unknownTeams: facts.unknownTeams.filter((n) => isPending("team", n)),
+    ambiguousPlayers: facts.ambiguousPlayers.filter((n) => isPending("player", n)),
+    autoLinkedCount: gateItems.filter((item) => item.auto).length,
+    gateItems,
+    setPickNames: facts.setPickNames.filter((n) => isPending("player", n)),
+  };
+}
 
 /**
  * NEO-656 — the gate's card-level inputs, rebuilt from stored cards: the same

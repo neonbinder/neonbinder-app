@@ -7,7 +7,7 @@
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { cardWaitsOnSettle, useSettleLeafOnRead, type SettleCardFacts } from "./use-settle-team-names";
+import { useSettleLeafOnRead, type SettleCardFacts } from "./use-settle-team-names";
 
 const hoisted = vi.hoisted(() => ({ calls: [] as unknown[], fail: false }));
 
@@ -24,16 +24,6 @@ const muncy: SettleCardFacts = { pendingPlayerNames: ["Max Muncy"], teamOnCardId
 beforeEach(() => {
   hoisted.calls = [];
   hoisted.fail = false;
-});
-
-describe("cardWaitsOnSettle", () => {
-  it("is a waiting team name, or a waiting player name beside a linked team", () => {
-    expect(cardWaitsOnSettle({ pendingTeamNames: ["LA Angels"] })).toBe(true);
-    expect(cardWaitsOnSettle(muncy)).toBe(true);
-    expect(cardWaitsOnSettle({ pendingPlayerNames: ["Max Muncy"] })).toBe(false);
-    expect(cardWaitsOnSettle({ teamOnCardIds: ["t1"] })).toBe(false);
-    expect(cardWaitsOnSettle({})).toBe(false);
-  });
 });
 
 describe("useSettleLeafOnRead", () => {

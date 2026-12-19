@@ -675,3 +675,142 @@ describe("testing: the basketball seeds", () => {
     });
   });
 });
+
+/** NEO-835 - the college basketball night's rows on the same two fixtures. A season is its ending year, S. */
+describe("testing: the college basketball seeds", () => {
+  async function collegeWorld() {
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t, "Basketball");
+    const schoolId = await seedTeam(t, sportId, "Lakeside", "Herons");
+    const proTeamId = await seedTeam(t, sportId, "Harbor", "Gulls");
+    const playerId = await seedPlayer(t, sportId, "Quill Ferrent");
+    const otherId = await seedPlayer(t, sportId, "Quill Ferrant");
+    return { t, sportId, schoolId, proTeamId, playerId, otherId, admin: t.withIdentity(ADMIN) };
+  }
+  const base = { targetName: "Quill Ferrent", season: S, sourceName: "Quill Ferrent" } as const;
+  const links = (t: T) =>
+    t.run(async (ctx) =>
+      (await ctx.db.query("playerSourceIds").collect()).map((r) => [r.playerId, r.slot, r.value]),
+    );
+  const careerOf = async (t: T, id: Id<"players">) => (await t.run((ctx) => ctx.db.get(id)))?.teamYears;
+
+  test.each([
+    ["hooprCollege", "espnMcbbAthleteId", { espnNbaAthleteId: "9000041" }],
+    ["wehoopCollege", "espnWcbbAthleteId", { espnWcbbAthleteId: "9000042" }],
+  ] as const)(
+    "%s: a player question beside a linked candidate; approving writes the two-year stint",
+    async (syncSource, slot, candidateLink) => {
+      const w = await collegeWorld();
+      await w.admin.mutation(api.testing.seedMyTestFootballLinks, {
+        player: { name: "Quill Ferrant", ...candidateLink },
+      });
+      await w.admin.mutation(api.testing.seedMyTestFootballSuggestion, {
+        ...base,
+        kind: "playerIdentity",
+        syncSource,
+        [slot]: "9000051",
+        otherPlayerNames: ["Quill Ferrant"],
+        rosterTeamName: "Lakeside Herons",
+      });
+      const [row] = await rowsOf(w.t);
+      expect(row).toMatchObject({
+        syncSource,
+        season: S,
+        sourceId: { slot, value: "9000051" },
+        otherPlayerIds: [w.otherId],
+        rosterTeamId: w.schoolId,
+      });
+      await w.admin.mutation(api.mlbSyncSuggestions.approve, { suggestionId: row._id, choice: w.playerId });
+      expect(await careerOf(w.t, w.playerId)).toEqual([{ teamId: w.schoolId, fromYear: S - 1, toYear: S }]);
+      expect(await links(w.t)).toContainEqual([w.playerId, slot, "9000051"]);
+    },
+  );
+
+  test.each(["espnMcbbCoachId", "espnWcbbCoachId"] as const)(
+    "a head coach question keyed by %s",
+    async (slot) => {
+      const w = await collegeWorld();
+      await w.admin.mutation(api.testing.seedMyTestFootballSuggestion, {
+        ...base,
+        kind: "playerIdentity",
+        syncSource: "espnCollegeBasketball",
+        [slot]: "9000061",
+        rosterTeamName: "Lakeside Herons",
+        source: "manager",
+      });
+      expect(await rowsOf(w.t)).toMatchObject([
+        {
+          targetId: w.playerId,
+          syncSource: "espnCollegeBasketball",
+          source: "manager",
+          sourceId: { slot, value: "9000061" },
+          rosterTeamId: w.schoolId,
+        },
+      ]);
+    },
+  );
+
+  test("one player holding a college and a pro link: both synced stints and both passes' seasons", async () => {
+    const w = await collegeWorld();
+    await w.admin.mutation(api.testing.seedMyTestFootballLinks, {
+      player: { name: "Quill Ferrent", espnMcbbAthleteId: "9000071" },
+      team: { name: "Lakeside Herons", espnCollegeBasketballTeamId: "9000072" },
+      basketball: { league: "mcbb", season: S },
+    });
+    await w.admin.mutation(api.testing.seedMyTestFootballLinks, {
+      player: { name: "Quill Ferrent", espnNbaAthleteId: "9000073" },
+      team: { name: "Harbor Gulls", espnNbaTeamId: "9000074" },
+      basketball: { league: "nba", season: S },
+    });
+    expect(await links(w.t)).toEqual([
+      [w.playerId, "espnMcbbAthleteId", "9000071"],
+      [w.playerId, "espnNbaAthleteId", "9000073"],
+    ]);
+    expect(await careerOf(w.t, w.playerId)).toEqual([
+      { teamId: w.schoolId, fromYear: S - 1, toYear: S },
+      { teamId: w.proTeamId, fromYear: S, toYear: S },
+    ]);
+    const passes = await w.t.run((ctx) => ctx.db.query("basketballSyncState").collect());
+    expect(passes.map((p) => [p.pass, p.lastRun?.season, p.lastRun?.sourceSeason])).toEqual([
+      ["mcbbRosters", S, S],
+      ["nbaRosters", S, undefined],
+    ]);
+  });
+
+  test("refuses ids below the range, a slot another source owns and real college ids; plants nothing", async () => {
+    const w = await collegeWorld();
+    const identity = { ...base, kind: "playerIdentity" } as const;
+    for (const [extra, message] of [
+      [{ syncSource: "hooprCollege", espnMcbbAthleteId: "8999999" }, /9000000 or higher/],
+      [{ syncSource: "hooprCollege", espnNbaAthleteId: "9000001" }, /hooprCollege row takes espnMcbbAthleteId only/],
+      [{ syncSource: "hoopr", espnMcbbAthleteId: "9000001" }, /hoopr row takes espnNbaAthleteId only/],
+      [{ espnWcbbCoachId: "9000001" }, /need syncSource/],
+    ] as const) {
+      await expect(
+        w.admin.mutation(api.testing.seedMyTestFootballSuggestion, { ...identity, ...extra }),
+      ).rejects.toThrow(message);
+    }
+    expect(await rowsOf(w.t)).toEqual([]);
+
+    await w.t.run(async (ctx) => {
+      await ctx.db.insert("playerSourceIds", { playerId: w.otherId, slot: "espnMcbbAthleteId", value: "4000001" });
+      await ctx.db.patch(w.proTeamId, { externalIds: { espnCollegeBasketballTeamId: "13" } });
+      await ctx.db.patch(w.schoolId, { externalIds: { espnCollegeBasketballTeamId: "9000081" } });
+    });
+    for (const [args, message] of [
+      [{ player: { name: "Quill Ferrant", espnNbaAthleteId: "9000001" } }, /real football id/],
+      [{ team: { name: "Harbor Gulls", espnNbaTeamId: "9000002" } }, /real source id/],
+      [{ team: { name: "Lakeside Herons", espnCollegeBasketballTeamId: "13" } }, /team id must be 9000000 or higher/],
+      [
+        {
+          player: { name: "Quill Ferrent", espnWcbbAthleteId: "9000003" },
+          basketball: { league: "wcbb", season: S },
+        },
+        /needs the player's and the team's ESPN id in that league/,
+      ],
+    ] as const) {
+      await expect(w.admin.mutation(api.testing.seedMyTestFootballLinks, args)).rejects.toThrow(message);
+    }
+    expect(await links(w.t)).toEqual([[w.otherId, "espnMcbbAthleteId", "4000001"]]);
+  });
+});

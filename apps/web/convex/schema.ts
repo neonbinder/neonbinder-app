@@ -24,6 +24,8 @@ import {
   basketballLastRunValidator,
   basketballSyncPassValidator,
   wnbaRosterHistoryValidator,
+  basketballStagedBlobValidator,
+  collegeRosterHistoryValidator,
 } from "./lib/basketballSync/state";
 import { npbSyncPassValidator } from "./lib/npbSync/state";
 import { tidyLookupEnrichmentValidator } from "./lib/tidyLookupEnrichment";
@@ -3792,6 +3794,9 @@ export default defineSchema({
       // each index can return several and the caller picks by stint year.
       espnNbaTeamId: v.optional(v.string()),
       espnWnbaTeamId: v.optional(v.string()),
+      // NEO-835: ESPN's college basketball team id, text, a link only (guard: isEspnTeamId). One slot for
+      // men and women: one row per school. NOT unique: the caller picks the era row by the season label.
+      espnCollegeBasketballTeamId: v.optional(v.string()),
     })),
     lastUpdated: v.number(),
   })
@@ -3825,6 +3830,10 @@ export default defineSchema({
     // script fills it). Never query with `undefined`: every unlinked row sits there.
     .index("by_espn_nba_team_id", ["externalIds.espnNbaTeamId"])
     .index("by_espn_wnba_team_id", ["externalIds.espnWnbaTeamId"])
+    // NEO-835: every NB era row carrying one ESPN college basketball team id
+    // (team detection, and every linked school for the coach pass). Never query
+    // with `undefined`: every unlinked row sits there.
+    .index("by_espn_college_basketball_team_id", ["externalIds.espnCollegeBasketballTeamId"])
     // NEO-212: mirrors players.search_name. The entity-review wizard's team
     // pickers (and the team editor's) were the same 500-row fetch + client-side
     // `.includes()` filter that NEO-147 removed from the player typeahead —
@@ -4179,6 +4188,10 @@ export default defineSchema({
    * lease: the nightly and the three one-time histories take that same lease.
    * Internal only, NOT drained by the set-builder reset, and holding no
    * NB-catalogue id.
+   *
+   * NEO-835: the college nightly's six rows too. Their season fields are the
+   * season's ending year (the stint's `toYear`), and `mcbbRosters` holds the
+   * college lease, separate from the pro one, so the two runs may overlap.
    */
   basketballSyncState: defineTable({
     pass: basketballSyncPassValidator,
@@ -4186,7 +4199,18 @@ export default defineSchema({
     lastRun: v.optional(basketballLastRunValidator),
     coachHistory: v.optional(basketballCoachHistoryValidator),
     wnbaRosterHistory: v.optional(wnbaRosterHistoryValidator),
-    lease: v.optional(v.object({ runId: v.string(), expiresAt: v.number() })),
+    // NEO-835: only the mcbbRosterHistory and wcbbRosterHistory rows have it.
+    collegeRosterHistory: v.optional(collegeRosterHistoryValidator),
+    // NEO-835: only the mcbbRosters row (the college lease) has it.
+    stagedBlob: v.optional(basketballStagedBlobValidator),
+    lease: v.optional(
+      v.object({
+        runId: v.string(),
+        expiresAt: v.number(),
+        // NEO-835: the college history's step that is running, or about to.
+        stepId: v.optional(v.id("_scheduled_functions")),
+      }),
+    ),
   })
     // The one read: a pass's row at the start of a run and at the end.
     .index("by_pass", ["pass"]),

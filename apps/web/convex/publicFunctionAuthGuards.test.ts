@@ -57,7 +57,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
-import { drainScheduled } from "../lib/testing/drain-scheduled";
+import { cancelScheduled, drainScheduled } from "../lib/testing/drain-scheduled";
 import { addCopy, cartId, SELLER, seedInPersonWorld, SELLER_USERNAME, stickerFor } from "../lib/testing/in-person-world";
 import { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
@@ -4043,5 +4043,103 @@ describe("NEO-831 — stickerCaptions is signed-in only and acts only on the cal
       expect(gateAt, fn).toBeGreaterThan(-1);
       expect(body.slice(0, gateAt), fn).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
     }
+  });
+});
+
+// NEO-906 — the open pass on the server (`runLeaf`, `runSet`) and the whole-set
+// worklist. A refused call must link no player, queue no lookup and schedule
+// nothing; and the worklist an admin reads never ships who did what.
+describe("NEO-906 — a refused open pass touches nothing; the worklist ships no audit field", () => {
+  async function passWorld() {
+    const t = convexTest(schema, modules);
+    const seeded = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      await ctx.db.patch(w.set, { children: [w.base, w.insert, w.parallel] });
+      // One player answers to the name a card waits on, so an admin pass has a link to write.
+      const holder = await addPlayer(ctx, w, "Newguy Rookie Jr", undefined, { aliases: ["Rookie Newguy"] });
+      await syncPlayerAliases(ctx, { playerId: holder });
+      const baseCard = await printCard(ctx, w, { number: "1", printed: [{ kind: "player", name: "Rookie Newguy" }] });
+      const insertCard = await printCard(ctx, w, {
+        leaf: w.insert,
+        number: "2",
+        printed: [{ kind: "player", name: "Other Prospect" }, { kind: "team", name: "Pads" }],
+      });
+      return { w, holder, baseCard, insertCard };
+    });
+    return { t, ...seeded };
+  }
+  type PassWorld = Awaited<ReturnType<typeof passWorld>>;
+
+  const snapshot = (c: PassWorld) =>
+    c.t.run(async (ctx) => ({
+      cards: await ctx.db.query("cardChecklist").collect(),
+      lookups: await ctx.db.query("tidyLookups").collect(),
+      players: await ctx.db.query("players").collect(),
+      scheduled: await ctx.db.system.query("_scheduled_functions").collect(),
+    }));
+
+  const calls: Array<[string, (c: PassWorld, t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
+    ["tidyOpenPass.runLeaf", (c, t) => t.action(api.tidyOpenPass.runLeaf, { leafId: c.w.base })],
+    ["tidyOpenPass.runSet", (c, t) => t.action(api.tidyOpenPass.runSet, { setId: c.w.set })],
+  ];
+
+  test.each(calls)("%s refuses a signed-out caller and changes nothing", async (_name, call) => {
+    const c = await passWorld();
+    const before = await snapshot(c);
+    expect(before.cards.length).toBeGreaterThan(0);
+    expect(before.cards.some((card) => (card.pendingPlayerNames?.length ?? 0) > 0)).toBe(true);
+    await expect(call(c, c.t)).rejects.toThrow(/not authenticated/i);
+    expect(await snapshot(c)).toEqual(before);
+    expect(before.scheduled).toHaveLength(0);
+  });
+
+  test.each(calls)("%s refuses a non-admin and changes nothing", async (_name, call) => {
+    const c = await passWorld();
+    const before = await snapshot(c);
+    await expect(call(c, c.t.withIdentity(MEMBER))).rejects.toThrow(/admin access required/i);
+    expect(await snapshot(c)).toEqual(before);
+  });
+
+  test("control: an admin's runLeaf does change this fixture, so the refusals above are not vacuous", async () => {
+    const c = await passWorld();
+    const before = await snapshot(c);
+    await c.t.withIdentity(ADMIN).action(api.tidyOpenPass.runLeaf, { leafId: c.w.base });
+    await cancelScheduled(c.t);
+    expect(await snapshot(c)).not.toEqual(before);
+  });
+
+  test("setWorklist's result carries no audit field, though the rows it reads do", async () => {
+    const c = await passWorld();
+    await c.t.run(async (ctx) => {
+      const AUDIT = "user_audit_marker_906";
+      await ctx.db.patch(c.baseCard, { teamNoneConfirmedAt: 1, teamNoneConfirmedByUserId: AUDIT });
+      await ctx.db.patch(c.w.set, { noTeamDefault: { setAt: 1, setByUserId: AUDIT } });
+      await ctx.db.patch(c.w.sport, { teamlessSport: { setAt: 1, setByUserId: AUDIT } });
+      await ctx.db.patch(c.holder, { createdByUserId: AUDIT });
+      const runId = await ctx.db.insert("setUpRuns", {
+        setId: c.w.set,
+        startedByUserId: AUDIT,
+        startedAt: 1,
+        lastActivityAt: 1,
+      });
+      await ctx.db.insert("setUpJobs", {
+        runId,
+        setId: c.w.set,
+        leafId: c.w.insert,
+        kind: "checklist",
+        status: "queued",
+        attempts: 0,
+        updatedAt: 1,
+      });
+    });
+    const out = await c.t.withIdentity(ADMIN).action(api.tidyWorklist.setWorklist, { setId: c.w.set });
+    await cancelScheduled(c.t);
+    // Not vacuous: the worklist has questions and a build entry to carry them.
+    expect(out.questions.length).toBeGreaterThan(0);
+    expect(out.leaves.some((l) => l.build !== undefined)).toBe(true);
+    const text = JSON.stringify(out);
+    expect(text).not.toMatch(/UserId/);
+    expect(text).not.toMatch(/startedBy/i);
+    expect(text).not.toContain("user_audit_marker_906");
   });
 });

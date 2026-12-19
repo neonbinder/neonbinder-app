@@ -26,11 +26,14 @@
  * the same chunk, on his fresh career (`planUndatedFill` then
  * `applyUndatedFill`).
  *
+ * NEO-835: every rule here takes the season's `span` (absent = 0, football's
+ * `{S, S}`); 1 is college basketball's `{S-1, S}` (`seasonSpan.ts`).
+ *
  * Pure and env-free.
  */
 import type { Id } from "../../_generated/dataModel";
+import { classifySeasonSpan, type SeasonSpan } from "./seasonSpan";
 import {
-  classifyStint,
   type StintClass,
   type StoredStint,
 } from "../footballSync/stints";
@@ -45,16 +48,16 @@ export {
 /** D16: the one undated stint of the team and role, and the years it gets. */
 export type UndatedFill = { kind: "fill"; index: number; fromYear: number; toYear: number };
 
-/** A dated stint of the team and role that already covers `season` (an open stint runs on). */
+/** A dated stint of the team and role that already covers every year of `season` (an open stint runs on). */
 function datedStintCovers(
   career: ReadonlyArray<StoredStint>,
-  where: { teamId: Id<"teams">; season: number; role?: "manager" },
+  where: { teamId: Id<"teams">; season: number; role?: "manager"; span?: SeasonSpan },
 ): boolean {
   return career.some((s) => {
     if (s.teamId !== where.teamId || s.role !== where.role) return false;
     if (s.fromYear === undefined && s.toYear === undefined) return false;
     const from = s.fromYear ?? (s.toYear as number);
-    return from <= where.season && (s.toYear === undefined || s.toYear >= where.season);
+    return from <= where.season - (where.span ?? 0) && (s.toYear === undefined || s.toYear >= where.season);
   });
 }
 
@@ -67,7 +70,7 @@ function datedStintCovers(
  */
 export function planUndatedFill(
   career: ReadonlyArray<StoredStint>,
-  where: { teamId: Id<"teams">; season: number; role?: "manager" },
+  where: { teamId: Id<"teams">; season: number; role?: "manager"; span?: SeasonSpan },
 ): UndatedFill | null {
   if (datedStintCovers(career, where)) return null;
   const undated: number[] = [];
@@ -82,7 +85,7 @@ export function planUndatedFill(
     }
   });
   if (undated.length !== 1) return null;
-  return { kind: "fill", index: undated[0], fromYear: where.season, toYear: where.season };
+  return { kind: "fill", index: undated[0], fromYear: where.season - (where.span ?? 0), toYear: where.season };
 }
 
 /**
@@ -119,8 +122,9 @@ export function planCollegeStint(
   career: ReadonlyArray<StoredStint>,
   teamId: Id<"teams">,
   season: number,
+  span: SeasonSpan = 0,
 ): StintClass | UndatedFill {
-  const fill = planUndatedFill(career, { teamId, season });
+  const fill = planUndatedFill(career, { teamId, season, span });
   if (fill) return fill;
-  return classifyStint(career, { teamId, season });
+  return classifySeasonSpan(career, { teamId, label: season, span });
 }

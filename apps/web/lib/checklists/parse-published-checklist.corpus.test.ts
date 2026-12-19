@@ -105,6 +105,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = join(HERE, "../../playwright/fixtures/checklists");
 const SNAPSHOTS = join(HERE, "__corpus__");
 
+/** More records than this and a fixture's snapshot is `shrink`ed (NEO-914). */
+const LARGE_READING_RECORDS = 10_000;
+
 const FIXTURE_FILES = readdirSync(FIXTURES)
   .filter((f) => [".csv", ".tsv", ".txt", ".xlsx", ".pdf"].includes(extname(f).toLowerCase()))
   .sort();
@@ -181,7 +184,12 @@ describe("published-checklist corpus: every fixture file, in leaf and set mode",
           parse,
           sections,
         };
-        await expect(json(body)).toMatchFileSnapshot(
+        // A very large reading (Pro Set Metal Football, ~27,000 rows) is
+        // pinned by length + sha1 + first/last, like the inline inputs below,
+        // so the snapshot stays small and the whole parse is still pinned by
+        // hash. No other fixture is that large; each keeps its full snapshot.
+        const large = read.input.kind === "cells" && read.input.cells.records.length > LARGE_READING_RECORDS;
+        await expect(json(large ? shrink(body) : body)).toMatchFileSnapshot(
           join(SNAPSHOTS, "fixtures", `${fileName}.${mode}.json`),
         );
       }, 30_000);

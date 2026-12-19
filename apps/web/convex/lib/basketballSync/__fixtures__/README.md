@@ -38,3 +38,16 @@ Labels are the files' own: the NBA names a season by its ending year (the
 | No coach | `site-roster-no-coach.json` (`coach: []`), `site-roster-missing-coach.json` (no key), `core-team-9000103-2011.json` (`count: 0`) | "No coach", not an error. |
 | Bad coach entries and refs | `site-roster-bad-coach.json`, `core-team-bad-refs.json` | Skipped and counted; a `$ref` is parsed for its id and never followed. |
 | Detail answers another id | `core-coach-9100004-2026-wrong-id.json` | A failed read, not a coach. |
+
+## College (NEO-835)
+
+Invented the same way, with the real files' headers. A label is the season's
+ending year; a school has one team id for both leagues.
+
+| File | Real source | Holds |
+|---|---|---|
+| `mcbb_rosters_2027.csv` | `espn_mens_college_basketball_rosters/rosters_<label>.csv` | Full and blank evidence, an unreal birth date, `NA` and blank ids, "Team" / "- Null" / "-" names, a name that only looks like one ("Teamer Nullworth"), a row of another label |
+| `wcbb_game_rosters_2024.csv` | `espn_womens_college_basketball_game_rosters/game_rosters_<label>.csv` | One player in many games, did-not-play rows in both spellings, one player at two schools with a changing jersey, unusable rows |
+| `mcbb_player_core_2005.csv` | `espn_mens_college_basketball_player_core/player_core_<label>.csv` | Full, partial and no evidence, unusable ids |
+| `college-teams.json` | `site.web.api.espn.com/apis/site/v2/sports/basketball/<league>/teams` | A repeated school and three unusable entries |
+| `core-season-{mcbb,wcbb}-2027-type2.json` | `.../leagues/<league>/seasons/<label>/types/2` | The regular season's dates |

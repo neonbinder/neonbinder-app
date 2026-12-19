@@ -8,7 +8,9 @@ import { api } from "@/convex/_generated/api";
 // An E2E spec visits
 //   /testing/seed-basketball-suggestion?suggestion=<url-encoded JSON of seedMyTestFootballSuggestion's args>
 // with syncSource "hoopr" (the NBA roster night), "wehoop" (the WNBA roster night)
-// or "espnBasketball" (the coach pass) to plant one basketball sync suggestion on a
+// or "espnBasketball" (the coach pass), or NEO-835's college ones, "hooprCollege"
+// (men's rosters), "wehoopCollege" (women's) or "espnCollegeBasketball" (both
+// coach passes; a college season is its ending year), to plant one basketball sync suggestion on a
 // player it made through the UI (found by exact name; see
 // `api.testing.seedMyTestFootballSuggestion`), so the review screens have
 // something to show without the nightly basketball sync. The ESPN ids it takes
