@@ -1,0 +1,10 @@
+{"data":[
+{"id":1,"coach":{"id":901,"playerId":8999201},"coachName":"Hollis  Brandt","firstName":"Hollis","lastName":"Brandt","franchiseId":91,"gameTypeId":2,"startSeason":20192020,"endSeason":20262027,"seasons":8,"games":500},
+{"id":2,"coach":{"id":902,"playerId":null},"coachName":"Ines Corwell","franchiseId":92,"gameTypeId":2,"startSeason":20002001,"endSeason":20102011,"seasons":9,"games":700},
+{"id":3,"coach":{"id":902,"playerId":null},"coachName":"Ines Corwell","franchiseId":92,"gameTypeId":3,"startSeason":20002001,"endSeason":20102011,"seasons":9,"games":90},
+{"id":4,"coach":{"playerId":8999202},"coachName":"No Coach Id","franchiseId":91,"gameTypeId":2,"startSeason":20002001,"endSeason":20002001,"seasons":1},
+{"id":5,"coach":{"id":905,"playerId":8999203},"coachName":"Bad Season","franchiseId":91,"gameTypeId":2,"startSeason":20002003,"endSeason":20002001,"seasons":1},
+{"id":6,"coach":{"id":906,"playerId":"nope"},"coachName":"Odd Player Id","firstName":"Odd","lastName":"Player Id","franchiseId":93,"gameTypeId":2,"startSeason":20122013,"endSeason":20122013,"seasons":1},
+{"id":7,"coach":{"id":907,"playerId":null},"coachName":"","franchiseId":93,"gameTypeId":2,"startSeason":20122013,"endSeason":20122013,"seasons":1},
+{"id":8,"coach":{"id":908,"playerId":null},"coachName":"Zero Seasons","franchiseId":93,"gameTypeId":2,"startSeason":20122013,"endSeason":20122013,"seasons":0}
+],"total":8}

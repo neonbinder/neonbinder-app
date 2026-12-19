@@ -50,6 +50,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 | L13 | Address parsing, postage error copy, tracking status and delivery progress | `lib/shipping/{parse-address,postage-error,tracking-status,delivery-progress}` |
 | L14 | eBay setup gaps, MySlabs money, marketplace pause and re-auth notices | `lib/marketplace/*`, `convex/lib/{ebayListing,listingReadiness,marketplacePause}` |
 | L15 | Dashboard top band: which section leads, the side column's order, and which stat tiles are offered and how they read | `dashboard/screen/{DashboardScreen,TopBand}.tsx`, `dashboard/screen/{stats.ts,Hopper.tsx,ToDo.tsx}` |
+| L16 | "Needs review" list narrowing by the search box and Sport/League filter (the sport is also sent to `listPending`, but the browser still applies the filter to what comes back) | `lib/mlb-sync/review-filter.ts`, `components/admin/PlayerManagement.tsx` |
 
 ## A. Sign-in, shell and profile
 
@@ -137,7 +138,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 
 | Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
 |---|---|---|---|---|---|---|---|---|
-| Players | Search, edit (incl. short caption name for sticker captions), merge; MLB, NFL, NBA, NPB, college football and college basketball suggestions; Remove Sync Links | `/admin/players` | `players`, `playerMerge`, `mlbSyncSuggestions`, `careerCoverage` | — | — | shipped | — | — |
+| Players | Search, edit (incl. short caption name for sticker captions), merge; MLB, NFL, NBA, NHL, NPB, college football and college basketball suggestions; Remove Sync Links; "Needs review" with a Sport chosen reads that sport's own sources and what the all-sports list shows for it (`listPending` `sportId`, NEO-907) | `/admin/players` | `players`, `playerMerge`, `mlbSyncSuggestions`, `careerCoverage` | — | L16 | shipped | — | — |
 | Teams | Edit; New Team dialog; team colours | `/admin/teams` | `teams`, `teamColorSources` | — | — | shipped | — | — |
 | Leagues | Edit leagues | `/admin/leagues` | `leagues` | — | — | shipped | — | — |
 | Franchises | Group a club's historical team rows | `/admin/franchises` | `franchises` | — | — | shipped | — | — |

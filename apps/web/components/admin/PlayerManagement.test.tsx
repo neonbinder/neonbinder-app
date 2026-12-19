@@ -1208,7 +1208,7 @@ describe("NEO-319: the add form hands over without a jump", () => {
     expect(screen.queryByRole("heading", { level: 3, name: "Add a player" })).toBeNull();
     expect(screen.getByText("Added Mike Trout.")).toBeTruthy();
     // Focus lands on the panel's heading rather than <body>...
-    expect(document.activeElement).toBe(heading);
+    await waitFor(() => expect(document.activeElement).toBe(heading));
     // ...and the heading was brought into view: it replaced the form, so it
     // is revealed whether or not it looks on screen.
     expect(scrollIntoView.mock.contexts).toContain(heading);
@@ -1305,7 +1305,7 @@ describe("NEO-319: the add form hands over without a jump", () => {
       name: "Mike Trout",
     });
     expect(screen.getByText("Added Mike Trout.")).toBeTruthy();
-    expect(document.activeElement).toBe(heading);
+    await waitFor(() => expect(document.activeElement).toBe(heading));
     expect(scrollIntoView.mock.contexts).toContain(heading);
     expect(watch.seen()).toBe(false);
     watch.stop();
@@ -1356,7 +1356,7 @@ describe("NEO-319: the add form hands over without a jump", () => {
       level: 3,
       name: "Ken Griffey Jr.",
     });
-    expect(document.activeElement).toBe(heading);
+    await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 });
 
@@ -1598,7 +1598,7 @@ describe("NEO-319: the wait, for assistive tech and focus", () => {
     pressCreate("Mike Trout");
 
     const line = await screen.findByText(PLACEHOLDER);
-    expect(document.activeElement).toBe(line);
+    await waitFor(() => expect(document.activeElement).toBe(line));
     expect(line.getAttribute("tabindex")).toBe("-1");
   });
 
@@ -3957,6 +3957,43 @@ describe("NEO-677: MLB suggestions", () => {
     expect(screen.getByRole("button", { name: /Ken Griffey Jr\./ })).toBeTruthy();
   });
 
+  it("hands the Sport filter to the review list, keeping the toggle's count across sports (NEO-907)", () => {
+    mlbTargets = pendingTargetsOf(2);
+    mlbList = {
+      rows: [
+        { ...NAME_ROW, targetSportIds: ["sport-football"] },
+        { ...NAME_ROW, _id: "s-3", targetId: "p-rice", targetName: "Jerry Rice", targetSportIds: ["sport-football"] },
+      ],
+      capped: false,
+    };
+    render(<PlayerManagement />);
+    fireEvent.click(screen.getByRole("button", { name: "Needs review (2)" }));
+    expect(lastArgs("mlbSyncSuggestions.listPending")).toEqual({ screen: "players" });
+
+    const sport = screen.getByLabelText("Sport");
+    fireEvent.change(sport, { target: { value: "sport-football" } });
+    expect(lastArgs("mlbSyncSuggestions.listPending")).toEqual({
+      screen: "players",
+      sportId: "sport-football",
+    });
+    // The toggle still counts every sport, and the sport select keeps focus's place.
+    expect(screen.getByRole("button", { name: "Needs review (2)" })).toBeTruthy();
+    expect(screen.getByLabelText("Sport")).toBe(sport);
+
+    fireEvent.change(sport, { target: { value: "all" } });
+    expect(lastArgs("mlbSyncSuggestions.listPending")).toEqual({ screen: "players" });
+  });
+
+  it("says nothing matches the filter when the chosen sport has no questions (NEO-907)", () => {
+    mlbTargets = pendingTargetsOf(2);
+    mlbList = { rows: [], capped: false };
+    render(<PlayerManagement />);
+    fireEvent.click(screen.getByRole("button", { name: "Needs review (2)" }));
+    expect(screen.getByText("Nothing to review.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Sport"), { target: { value: "sport-football" } });
+    expect(screen.getByText("Nothing here matches that filter.")).toBeTruthy();
+  });
+
   it("opens a pending player's panel from the review list, block on top", () => {
     mlbTargets = pendingTargetsOf(1);
     mlbList = { rows: [NAME_ROW], capped: false };
@@ -4813,7 +4850,7 @@ describe("NEO-856: short caption name", () => {
     const said = await screen.findByText(refusal);
     expect(field().getAttribute("aria-invalid")).toBe("true");
     expect(field().getAttribute("aria-describedby")).toBe(said.id);
-    expect(document.activeElement).toBe(field());
+    await waitFor(() => expect(document.activeElement).toBe(field()));
     expect(field().value).toBe("Ken Griffey Jr.");
     fireEvent.change(field(), { target: { value: "KGJ" } });
     expect(screen.queryByText(refusal)).toBeNull();

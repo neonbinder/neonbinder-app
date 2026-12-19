@@ -1,0 +1,8 @@
+{"data":[
+{"id":1,"franchiseId":91,"teamId":911,"gameTypeId":2,"triCode":"PAA","firstSeasonId":19671968,"lastSeasonId":19921993,"teamName":"Prairie Alders"},
+{"id":2,"franchiseId":91,"teamId":912,"gameTypeId":2,"triCode":"PAA","firstSeasonId":19931994,"lastSeasonId":null,"teamName":"Prairie Alders"},
+{"id":3,"franchiseId":92,"teamId":921,"gameTypeId":3,"triCode":"PAB","firstSeasonId":19931994,"lastSeasonId":null},
+{"id":4,"franchiseId":92,"teamId":922,"gameTypeId":2,"triCode":"PAB","firstSeasonId":20002001,"lastSeasonId":19991998},
+{"id":5,"franchiseId":93,"teamId":0,"gameTypeId":2,"triCode":"PAC","firstSeasonId":20002001,"lastSeasonId":null},
+{"id":6,"franchiseId":93,"teamId":931,"gameTypeId":2,"triCode":"PAC","firstSeasonId":2000,"lastSeasonId":null}
+],"total":6}

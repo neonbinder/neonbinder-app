@@ -1,0 +1,7 @@
+{"data":[
+{"id":901,"firstName":"Hollis","lastName":"Brandt","fullName":"Hollis  Brandt","birthDate":"1960-04-12T00:00:00","playerId":8999201,"bio":"A long biography that is never read.","stanleyCup":2},
+{"id":902,"firstName":"Ines","lastName":"Corwell","fullName":null,"birthDate":null,"playerId":null},
+{"id":"0","fullName":"Zero Id Coach","birthDate":"1970-01-01T00:00:00","playerId":null},
+{"id":903,"firstName":"","lastName":"","fullName":"","birthDate":null,"playerId":null},
+{"id":904,"fullName":"Pax Dunmore","birthDate":"1975-09-09T00:00:00","playerId":"not-an-id"}
+],"total":5}

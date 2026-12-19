@@ -103,6 +103,20 @@ describe("crons: college basketball nightly sync", () => {
   });
 });
 
+// NEO-907: the nightly NHL sync is a no-op unless HOCKEY_SYNC_ENABLED, but it
+// must stay registered, daily at 12:37 UTC, or production never runs it.
+describe("crons: NHL nightly sync", () => {
+  test("runs daily at 12:37 UTC through hockeySync.nightly", () => {
+    const job = crons.crons["sync nhl rosters, draft and coaches"];
+    expect(job).toBeDefined();
+    expect(job.schedule).toEqual({ type: "daily", hourUTC: 12, minuteUTC: 37 });
+    expect(getFunctionName(job.name)).toBe(
+      getFunctionName(internal.hockeySync.nightly),
+    );
+    expect(job.args).toEqual([{}]);
+  });
+});
+
 // NEO-780: the nightly BSC new-set check is a no-op unless
 // BSC_NEW_SET_CHECK_ENABLED and its owner are set, but it must stay registered,
 // daily at 12:00 UTC, or production never runs it.
