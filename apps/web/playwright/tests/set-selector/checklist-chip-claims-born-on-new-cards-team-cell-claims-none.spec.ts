@@ -117,7 +117,8 @@ test(
     await expect(cardTagPill(drawer, "MGR"), "MGR is the chip, not a tag beside it").toHaveCount(0);
     await expect(cardTitle(drawer)).toHaveValue(new RegExp(`\\b${STAFF}\\b`));
     await expect(cardTitle(drawer), "a starting tag is left out of the title").not.toHaveValue(/\b(HC|TA)\b/);
-    await expect(cardDescription(drawer)).toHaveValue(new RegExp(`\\b${STAFF}\\b`));
+    // Paired (R2): the description is written and says the one claim that is a chip.
+    await expect(cardDescription(drawer)).toHaveValue(/^Attribute: MGR\.$/m);
     await expect(cardDescription(drawer), "and out of the description").not.toHaveValue(/\b(HC|TA)\b/);
     await closeCardDrawer(drawer);
 
