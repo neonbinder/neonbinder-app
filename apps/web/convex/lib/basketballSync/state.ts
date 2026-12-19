@@ -1,7 +1,8 @@
 /**
- * NEO-834 — the NBA / WNBA nightly's own ops state (`basketballSyncState`): one
- * row per pass of one ESPN league, each with its own record, a sibling of
- * `footballSyncState` and `npbSyncState` so neither's pass union is touched.
+ * NEO-834 — the NBA / WNBA nightly's own ops state (`basketballSyncState`),
+ * shared with the college nightly (NEO-835): one row per pass of one ESPN
+ * league, each with its own record, a sibling of `footballSyncState` and
+ * `npbSyncState` so neither's pass union is touched.
  *
  * Internal only, never shown to a collector, never drained by the set-builder
  * reset, and holding no NB-catalogue id.
@@ -11,6 +12,14 @@
  * number is stored only as `sourceSeason` (an NBA `rosters_2027` file gives
  * `season: 2026, sourceSeason: 2027`; the two are equal on a WNBA row). So
  * `lastRun.season` is the year Remove Sync Links takes back.
+ *
+ * NEO-835, the college rows: every one of those fields is the file's label L,
+ * the season's ENDING year (2026-27 is 2027), which is the stint's `toYear`; the
+ * stint is `{L-1, L}`. L-1 is never stored, the span gives it
+ * (`seasonSpanOfSource`). So a history's `fromSeason`/`toSeason` are labels,
+ * never one stint's `fromYear`/`toYear`, and `lastRun.sourceSeason` is always
+ * written and equals `season`. Never pass a college label through the pro
+ * `stintYear()`, which subtracts one for the NBA.
  *
  * Pure: imported by `schema.ts`, so it may not import `_generated/server`.
  */
@@ -26,6 +35,13 @@ export const basketballSyncPassValidator = v.union(
   v.literal("nbaCoachHistory"), // one-time, armed
   v.literal("wnbaCoachHistory"), // one-time, armed
   v.literal("wnbaRosterHistory"), // one-time, armed
+  // NEO-835: college. Every season field on these rows is the label L; the stint is {L-1, L}.
+  v.literal("mcbbRosters"), // carries the college lease and the staged blob
+  v.literal("wcbbRosters"),
+  v.literal("mcbbCoaches"),
+  v.literal("wcbbCoaches"),
+  v.literal("mcbbRosterHistory"), // one-time, armed
+  v.literal("wcbbRosterHistory"), // one-time, armed
 );
 export type BasketballSyncPass = Infer<typeof basketballSyncPassValidator>;
 
@@ -102,3 +118,21 @@ export const wnbaRosterHistoryValidator = v.object({
   waitingTotal: v.number(),
 });
 export type WnbaRosterHistory = Infer<typeof wnbaRosterHistoryValidator>;
+
+/** The pass row holding the college run's one lease and one staged blob. */
+export const COLLEGE_BASKETBALL_LEASE_PASS = "mcbbRosters" satisfies BasketballSyncPass;
+
+/** The one slim blob a college run has in file storage. Transient input, never NB data. */
+export const basketballStagedBlobValidator = v.object({
+  runId: v.string(),
+  storageId: v.id("_storage"),
+});
+export type BasketballStagedBlob = Infer<typeof basketballStagedBlobValidator>;
+
+/**
+ * The WNBA record's shape, seasons as labels. `rosterRows` keeps did_not_play
+ * rows; `loadStartedAt` is the run's start, not each season's (one person's
+ * seasons are written together), and `cursor` is a label.
+ */
+export const collegeRosterHistoryValidator = wnbaRosterHistoryValidator;
+export type CollegeRosterHistory = Infer<typeof collegeRosterHistoryValidator>;

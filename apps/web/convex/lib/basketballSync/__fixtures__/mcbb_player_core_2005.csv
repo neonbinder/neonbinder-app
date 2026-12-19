@@ -1,0 +1,7 @@
+season,athlete_id,guid,uid,slug,type,first_name,last_name,full_name,display_name,short_name,height,display_height,weight,display_weight,age,date_of_birth,birth_city,birth_state,birth_country,jersey,position_id,position_name,position_abbreviation,position_display_name,college_id,current_team_id,headshot_href,experience_years,status_id,status_name,status_type,draft_year,draft_round,draft_selection,active
+2005,9300101,,,,,,,Aldric Fenwold,Aldric Fenwold,,79.0,,225.0,,,1984-06-02T07:00Z,Mirrorfield,OH,USA,24 ,,,,,9000201,,https://example.invalid/head.png,,,,,,,,
+2005,9300102,,,,,,,Blank Evidence,Blank Evidence,,,,225.0,,,,,,USA,24 ,,,,,9000201,,https://example.invalid/head.png,,,,,,,,
+2005,9300103,,,,,,,Partial Evidence,Partial Evidence,,0.0,,225.0,,,,  Upper   Elmstead ,NA,USA,24 ,,,,,9000201,,https://example.invalid/head.png,,,,,,,,
+2005,NA,,,,,,,Nameless Idson,Nameless Idson,,70.0,,225.0,,,,,,USA,24 ,,,,,9000201,,https://example.invalid/head.png,,,,,,,,
+2005,,,,,,,,Blank Idson,Blank Idson,,70.0,,225.0,,,,,,USA,24 ,,,,,9000201,,https://example.invalid/head.png,,,,,,,,
+2004,9300104,,,,,,,Last Yearling,Last Yearling,,70.0,,225.0,,,,,,USA,24 ,,,,,9000201,,https://example.invalid/head.png,,,,,,,,

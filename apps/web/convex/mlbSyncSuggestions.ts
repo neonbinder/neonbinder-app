@@ -50,6 +50,7 @@ import {
   syncSourceValidator,
   SYNC_SOURCES,
   playerSlotHoldsMany,
+  seasonSpanOfSource,
   type PlayerSourceIdMap,
   type PlayerSourceSlot,
   type SyncSource,
@@ -66,7 +67,11 @@ import { sourceWordsOf } from "../lib/mlb-sync/source-words";
 import { assertBirthDate, isBirthDate } from "./lib/birthDate";
 import { isMlbamId } from "./lib/mlbamId";
 import { planBirthDate } from "./lib/mlbSync/people";
-import { applyBackOrBridge, classifyStint } from "./lib/mlbSync/stints";
+import {
+  applySeasonSpanBackOrBridge,
+  classifySeasonSpan,
+  type SeasonSpan,
+} from "./lib/collegeSync/seasonSpan";
 import { isLinkSeasonStint, planUndoLink } from "./lib/mlbSync/undoLink";
 import { baseballSportId, findBaseballSportId } from "./lib/mlbSync/sportRow";
 import { MIN_BIRTH_YEAR } from "../lib/players/career-years";
@@ -187,6 +192,11 @@ const suggestionViewValidator = v.object({
   targetLocation: v.optional(v.string()),
   targetColors: v.optional(colorsValidator),
   season: v.number(),
+  /**
+   * NEO-835: the year `season` starts in, for a source whose season runs over
+   * two years (college basketball's 2026 is 2025 to 2026). Absent = one year.
+   */
+  seasonFromYear: v.optional(v.number()),
   /**
    * NEO-771: which sync raised the row ("nflverse"); absent = MLB. The panel
    * labels the row with it. Never the source's id (`sourceId` stays server-side).
@@ -334,6 +344,9 @@ async function findSourceSportId(
     case "hoopr":
     case "wehoop":
     case "espnBasketball":
+    case "hooprCollege":
+    case "wehoopCollege":
+    case "espnCollegeBasketball":
       return await findBasketballSportId(ctx);
   }
 }
@@ -352,6 +365,9 @@ async function sourceSportId(
     case "hoopr":
     case "wehoop":
     case "espnBasketball":
+    case "hooprCollege":
+    case "wehoopCollege":
+    case "espnCollegeBasketball":
       return await basketballSportId(ctx);
   }
 }
@@ -568,6 +584,7 @@ async function project(
   cache: TeamLabelCache,
   opts: { candidateStints: boolean },
 ): Promise<SuggestionView> {
+  const span = seasonSpanOfSource(row.syncSource);
   const base = {
     _id: row._id,
     kind: row.kind,
@@ -575,6 +592,7 @@ async function project(
     targetName: target.name,
     targetNameNormalized: target.nameNormalized,
     season: row.season,
+    ...(span > 0 ? { seasonFromYear: row.season - span } : {}),
     ...(row.syncSource !== undefined ? { syncSource: row.syncSource } : {}),
   };
   const teamFilterFields = (team: Doc<"teams">) => ({
@@ -920,6 +938,48 @@ export async function retargetIdentityCandidatesPage(
 }
 
 /**
+ * NEO-835 — one page of every question, READ-ONLY, as the team ids each one
+ * names (its own team, a parent club, a roster's team, an overlapping stint's
+ * team), for `collegeBasketballTeamFold`, which refuses to delete a team a
+ * question still names. Here because this module owns the table. One
+ * `.paginate`; page with the returned cursor until `isDone`.
+ */
+export async function pageSuggestionTeamIds(
+  ctx: Pick<QueryCtx, "db">,
+  cursor: string | null,
+  numItems: number,
+): Promise<{
+  rows: Array<{ id: Id<"mlbSyncSuggestions">; teamIds: Array<Id<"teams">> }>;
+  isDone: boolean;
+  continueCursor: string;
+}> {
+  const page = await ctx.db.query("mlbSyncSuggestions").paginate({ cursor, numItems });
+  const teamIdsOf = (row: Doc<"mlbSyncSuggestions">): Array<Id<"teams"> | undefined> => {
+    switch (row.kind) {
+      case "teamName":
+        return [row.targetId];
+      case "teamParentClub":
+        return [row.targetId, row.mlbParentTeamId];
+      case "playerIdentity":
+        return [row.rosterTeamId];
+      case "managerPlayingOverlap":
+        return [row.teamId];
+      case "playerName":
+      case "playerBirthDate":
+        return [];
+    }
+  };
+  return {
+    rows: page.page.map((row) => ({
+      id: row._id,
+      teamIds: teamIdsOf(row).filter((id) => id !== undefined),
+    })),
+    isDone: page.isDone,
+    continueCursor: page.continueCursor,
+  };
+}
+
+/**
  * The nightly re-verify sweep, one page: delete every row
  * `suggestionStillHolds` says is resolved (a missing target never holds).
  * Page through with the returned cursor until `isDone`.
@@ -931,7 +991,9 @@ export const sweepResolved = internalMutation({
      * NEO-771 (S5): whose rows this sweep judges. Absent = MLB's (the MLB
      * nightly, as before); "nflverse" = the football nightly's; "cfbd" = the
      * college nightly's (NEO-772); "npb" = the npb.jp nightly's (NEO-827);
-     * "hoopr", "wehoop" and "espnBasketball" = the basketball night's (NEO-834).
+     * "hoopr", "wehoop" and "espnBasketball" = the basketball night's (NEO-834);
+     * "hooprCollege", "wehoopCollege" and "espnCollegeBasketball" = the college
+     * basketball night's (NEO-835).
      * Each sync sweeps only its own rows, under its own flag.
      */
     syncSource: v.optional(syncSourceValidator),
@@ -962,6 +1024,16 @@ export const sweepResolved = internalMutation({
       process.env.BASKETBALL_SYNC_ENABLED !== "true"
     ) {
       throw new ConvexError("The basketball sync is off (BASKETBALL_SYNC_ENABLED is not true).");
+    }
+    if (
+      (args.syncSource === "hooprCollege" ||
+        args.syncSource === "wehoopCollege" ||
+        args.syncSource === "espnCollegeBasketball") &&
+      process.env.COLLEGE_BASKETBALL_SYNC_ENABLED !== "true"
+    ) {
+      throw new ConvexError(
+        "The college basketball sync is off (COLLEGE_BASKETBALL_SYNC_ENABLED is not true).",
+      );
     }
     const page = await ctx.db
       .query("mlbSyncSuggestions")
@@ -1902,7 +1974,8 @@ async function approvePlayerIdentity(
                 ? [
                     {
                       teamId: row.rosterTeamId,
-                      fromYear: row.season,
+                      // NEO-835: a college basketball season starts the year before its label.
+                      fromYear: row.season - seasonSpanOfSource(row.syncSource),
                       toYear: row.season,
                       ...roleField(roleOfSource(row.source)),
                     },
@@ -2025,21 +2098,20 @@ async function approvePlayerIdentity(
     ]);
     if (team && sports.has(team.sportId)) {
       const career = (chosen.teamYears ?? []).map((s) => ({ ...s }));
-      const cls = classifyStint(career, {
+      // NEO-835: span 0 is production's `classifyStint` / `applyBackOrBridge`, unchanged.
+      const season = {
         teamId: row.rosterTeamId,
-        season: row.season,
+        label: row.season,
+        span: seasonSpanOfSource(row.syncSource),
         ...roleField(roleOfSource(row.source)),
-      });
+      };
+      const cls = classifySeasonSpan(career, season);
       if (cls.kind === "extend") {
         career[cls.index] = { ...career[cls.index], toYear: cls.toYear };
         patch.teamYears = sortTeamYears(career);
       } else if (cls.kind === "extend-back" || cls.kind === "bridge") {
-        const joined = applyBackOrBridge(career, cls, {
-          teamId: row.rosterTeamId,
-          season: row.season,
-          ...roleField(roleOfSource(row.source)),
-        });
-        // `joined` is never null here: the class was read from this same `career` and `where` a few lines up, so the guards in `applyBackOrBridge` hold; the check only narrows the type.
+        const joined = applySeasonSpanBackOrBridge(career, cls, season);
+        // `joined` is never null here: the class was read from this same `career` and `season` a few lines up, so its guards hold; the check only narrows the type.
         if (joined) patch.teamYears = sortTeamYears(joined);
       } else if (cls.kind === "new" && career.length < MAX_PLAYER_TEAM_YEARS) {
         career.push(cls.stint);
@@ -2052,6 +2124,10 @@ async function approvePlayerIdentity(
     await syncPlayerAliases(ctx, { playerId: chosen._id, aliases: patch.aliases });
   }
   // NEO-771: the answer fills the source's slot (a coach is asked once, D18).
+  // NEO-835: also for a player who holds an NBA or WNBA id. The college sync
+  // itself writes no college id on him, but without this one an answer the
+  // season cannot prove (two players proven equally, no stint to write) would be
+  // asked again every night.
   if (sourceKey !== undefined && !held.includes(incoming)) {
     const linked = await linkPlayerSourceId(ctx, chosen._id, sourceKey.slot, sourceKey.value);
     if (linked !== "linked" && linked !== "alreadyLinked") {
@@ -2090,17 +2166,19 @@ async function mlbTeamIdsOf(
 
 /**
  * Of a player's one-season stints in `season`, the teams that carry a slot
- * (`carries`): `mlbTeamIdsOf` for another source's team slot.
+ * (`carries`): `mlbTeamIdsOf` for another source's team slot. `span` is that
+ * source's (NEO-835), 0 when absent.
  */
 async function linkedTeamIdsOf(
   ctx: QueryCtx | MutationCtx,
   player: Doc<"players">,
   season: number,
   carries: (externalIds: NonNullable<Doc<"teams">["externalIds"]>) => boolean,
+  span: SeasonSpan = 0,
 ): Promise<Set<Id<"teams">>> {
   const candidates = new Set<Id<"teams">>();
   for (const stint of player.teamYears ?? []) {
-    if (isLinkSeasonStint(stint, season)) candidates.add(stint.teamId);
+    if (isLinkSeasonStint(stint, season, span)) candidates.add(stint.teamId);
   }
   const out = new Set<Id<"teams">>();
   for (const teamId of candidates) {
@@ -2171,16 +2249,26 @@ const nbaTeamIdsOf = (ctx: QueryCtx | MutationCtx, player: Doc<"players">, seaso
 const wnbaTeamIdsOf = (ctx: QueryCtx | MutationCtx, player: Doc<"players">, season: number) =>
   linkedTeamIdsOf(ctx, player, season, (ids) => ids.espnWnbaTeamId !== undefined);
 
+/** NEO-835 — the college basketball team slot's teams (`espnCollegeBasketballTeamId`, men's and women's both). */
+const collegeBasketballTeamIdsOf = (
+  ctx: QueryCtx | MutationCtx,
+  player: Doc<"players">,
+  season: number,
+  span: SeasonSpan,
+) => linkedTeamIdsOf(ctx, player, season, (ids) => ids.espnCollegeBasketballTeamId !== undefined, span);
+
 /**
  * NEO-834 — the stint year a basketball take-off undoes: the one the league's
  * roster pass last read (`basketballSyncState` `nbaRosters` / `wnbaRosters`
  * `lastRun.season`, NB's stint year, not the file's label), the calendar year
- * before any night has. Harmless before a night has run: the link script writes
- * no stints, so there is nothing to take back until a night has recorded one.
+ * before any night has. Harmless before a pro night has run: the link script
+ * writes no stints, so there is nothing to take back until a night has recorded
+ * one. NEO-835: the college passes (`mcbbRosters` / `wcbbRosters`) record the
+ * season's label, its ending year, and their history load does write stints.
  */
 async function basketballUndoSeason(
   ctx: QueryCtx | MutationCtx,
-  pass: "nbaRosters" | "wnbaRosters",
+  pass: "nbaRosters" | "wnbaRosters" | "mcbbRosters" | "wcbbRosters",
 ): Promise<number> {
   const row = await ctx.db
     .query("basketballSyncState")
@@ -2203,7 +2291,10 @@ type UndoPlan = ReturnType<typeof planUndoLink>;
  * the NPB night last read. `nba` and `wnba` (NEO-834) are the ESPN NBA and
  * WNBA athlete ids (`espnNbaAthleteId`, `espnWnbaAthleteId`), each the same rule
  * read for its own league's team slot in the stint year that league's night last
- * read, so taking one league's link back takes only that league's stints. The
+ * read, so taking one league's link back takes only that league's stints.
+ * `mcbb` and `wcbb` (NEO-835) are ESPN's men's and women's college athlete ids
+ * (`espnMcbbAthleteId`, `espnWcbbAthleteId`), the same rule read for the college
+ * basketball team slot with the source's two-year season, `{L-1, L}`. The
  * ESPN id is a link only, and a coach key's stints (NFL, college, NBA or WNBA)
  * are manager stints, which that rule always keeps, so none of them contributes
  * a plan.
@@ -2218,7 +2309,24 @@ type HeldLinks = {
   npb?: { season: number; plan: UndoPlan };
   nba?: { season: number; plan: UndoPlan };
   wnba?: { season: number; plan: UndoPlan };
+  mcbb?: { season: number; plan: UndoPlan };
+  wcbb?: { season: number; plan: UndoPlan };
 };
+
+/** NEO-835 — one college basketball side of `readHeldLinks`: the source's span, its pass's season. */
+async function collegeBasketballLink(
+  ctx: QueryCtx | MutationCtx,
+  player: Doc<"players">,
+  source: "hooprCollege" | "wehoopCollege",
+): Promise<{ season: number; plan: UndoPlan }> {
+  const span = seasonSpanOfSource(source);
+  const season = await basketballUndoSeason(
+    ctx,
+    source === "hooprCollege" ? "mcbbRosters" : "wcbbRosters",
+  );
+  const mlbTeamIds = await collegeBasketballTeamIdsOf(ctx, player, season, span);
+  return { season, plan: planUndoLink({ player, season, mlbTeamIds, span }) };
+}
 
 /** `null` when the player holds no sync link of any kind. */
 async function readHeldLinks(
@@ -2295,6 +2403,12 @@ async function readHeldLinks(
       }),
     };
   }
+  if (held.espnMcbbAthleteId !== undefined) {
+    links.mcbb = await collegeBasketballLink(ctx, player, "hooprCollege");
+  }
+  if (held.espnWcbbAthleteId !== undefined) {
+    links.wcbb = await collegeBasketballLink(ctx, player, "wehoopCollege");
+  }
   return links;
 }
 
@@ -2316,6 +2430,8 @@ function combinedTakeBack(links: HeldLinks): {
     links.npb?.plan,
     links.nba?.plan,
     links.wnba?.plan,
+    links.mcbb?.plan,
+    links.wcbb?.plan,
   ].filter(
     (plan): plan is UndoPlan => plan !== undefined,
   );
@@ -2494,7 +2610,8 @@ async function raiseSourceQuestion(
 /**
  * Take every sync link off a player, in one transaction: what the MLB Undo
  * link did (NEO-699), what each football take-off did (NEO-771; the college
- * one, NEO-772; the npb.jp one, NEO-827; the NBA and WNBA ones, NEO-834) and the Wikidata id, as one operation. Nothing is stored about what a link added, so
+ * one, NEO-772; the npb.jp one, NEO-827; the NBA and WNBA ones, NEO-834; the
+ * college basketball ones, NEO-835) and the Wikidata id, as one operation. Nothing is stored about what a link added, so
  * this is the rule in `planUndoLink` (the same one the preview shows), once
  * per side that holds an id:
  *  - the MLB id and the Wikidata id come off `externalIds`; the football ids
@@ -2609,6 +2726,19 @@ export const removeSyncLinks = mutation({
     if (links.wnba && wnbaValue !== undefined) {
       const key = { slot: "espnWnbaAthleteId" as const, value: wnbaValue };
       if (await raiseSourceQuestion(ctx, player, "wehoop", key, links.wnba)) asked = true;
+    }
+    // NEO-835: the college basketball athlete ids. Each slot holds many, so one question per id, as CFBD's.
+    if (links.mcbb) {
+      for (const value of links.held.espnMcbbAthleteId ?? []) {
+        const key = { slot: "espnMcbbAthleteId" as const, value };
+        if (await raiseSourceQuestion(ctx, player, "hooprCollege", key, links.mcbb)) asked = true;
+      }
+    }
+    if (links.wcbb) {
+      for (const value of links.held.espnWcbbAthleteId ?? []) {
+        const key = { slot: "espnWcbbAthleteId" as const, value };
+        if (await raiseSourceQuestion(ctx, player, "wehoopCollege", key, links.wcbb)) asked = true;
+      }
     }
     return { status: "removed" as const, asked };
   },

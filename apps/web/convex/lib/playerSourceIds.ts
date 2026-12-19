@@ -13,6 +13,7 @@
  * insert checks for another holder first. A row whose player has been deleted
  * is treated as absent, and a mutation that meets one deletes it in passing.
  */
+import type { PaginationResult } from "convex/server";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import {
@@ -55,8 +56,22 @@ export async function playerIdsBySourceId(
   return live;
 }
 
+/** One page of the players holding any id in `slot`, as the rows name them: a player may be gone, or on it twice. */
+export async function pagePlayerIdsInSlot(
+  ctx: QueryCtx | MutationCtx,
+  slot: PlayerSourceSlot,
+  cursor: string | null,
+  numItems: number,
+): Promise<PaginationResult<Id<"players">>> {
+  const read = await ctx.db
+    .query("playerSourceIds")
+    .withIndex("by_slot_and_value", (q) => q.eq("slot", slot))
+    .paginate({ cursor, numItems });
+  return { ...read, page: read.page.map((row) => row.playerId) };
+}
+
 /**
- * One player's slots → value; a many-value slot (NEO-822, `cfbdAthleteId`)
+ * One player's slots → value; a many-value slot (`playerSlotHoldsMany`)
  * lists every value it holds.
  */
 export async function sourceIdsOfPlayer(
@@ -64,13 +79,13 @@ export async function sourceIdsOfPlayer(
   playerId: Id<"players">,
 ): Promise<PlayerSourceIdMap> {
   const out: PlayerSourceIdMap = {};
-  for (const row of await rowsOfPlayer(ctx, playerId)) {
-    if (row.slot === "cfbdAthleteId") {
-      const held = out.cfbdAthleteId;
-      if (held === undefined) out.cfbdAthleteId = [row.value];
-      else if (!held.includes(row.value)) held.push(row.value);
-    } else if (out[row.slot] === undefined) {
-      out[row.slot] = row.value;
+  for (const { slot, value } of await rowsOfPlayer(ctx, playerId)) {
+    if (playerSlotHoldsMany(slot)) {
+      const held = out[slot];
+      if (held === undefined) out[slot] = [value];
+      else if (!held.includes(value)) held.push(value);
+    } else if (out[slot] === undefined) {
+      out[slot] = value;
     }
   }
   return out;

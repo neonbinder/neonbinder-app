@@ -164,6 +164,7 @@ describe("NEO-358: every teamOnCardIds writer and every card delete reaches the 
       new Set([
         "cardChecklist.ts:backfillTeamToOnCardIds",
         "cardChecklist.ts:applyBscTeamResolution",
+        "collegeBasketballTeamFold.ts:moveCards",
         "selectorOptions.ts:cascadeSelectorOptionTeams",
         "selectorOptions.ts:commitCardChecklistChunk",
       ]),

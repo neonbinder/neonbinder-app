@@ -82,7 +82,7 @@ function aimOf(r: RosterLinkResult): Id<"players"> | undefined {
  * stay a shared target for the operator, except a slot-linked row, which is
  * settled (NEO-846, `planCollegePlayerLinks`).
  */
-function bridgeTwinKeys(results: ReadonlyArray<RosterLinkResult>): Set<string> {
+function bridgeTwinKeys(results: ReadonlyArray<RosterLinkResult>, rosterSlot: PlayerSourceSlot): Set<string> {
   const byTarget = new Map<Id<"players">, RosterLinkResult[]>();
   for (const r of results) {
     const id = aimOf(r);
@@ -97,7 +97,7 @@ function bridgeTwinKeys(results: ReadonlyArray<RosterLinkResult>): Set<string> {
     const bridged = rows.filter((r) => r.matchedBy === "decision");
     if (bridged.length !== 1) continue;
     const others = rows.filter((r) => r.matchedBy !== "decision");
-    if (others.some((r) => r.matchedBy === COLLEGE_ROSTER_SLOT)) continue;
+    if (others.some((r) => r.matchedBy === rosterSlot)) continue;
     for (const r of others) twins.add(r.key);
   }
   return twins;
@@ -142,6 +142,7 @@ export function slotTwinKeys(
   results: ReadonlyArray<RosterLinkResult>,
   nameOf: ReadonlyMap<string, string>,
   players: ReadonlyMap<Id<"players">, TwinAnchorPlayer>,
+  rosterSlot: PlayerSourceSlot = COLLEGE_ROSTER_SLOT,
 ): Set<string> {
   const anchorRows = new Map<Id<"players">, number>();
   for (const r of results) {
@@ -149,7 +150,7 @@ export function slotTwinKeys(
     const player = id === undefined ? undefined : players.get(id);
     if (id === undefined || !player) continue;
     const anchors =
-      r.matchedBy === "decision" || (r.matchedBy === COLLEGE_ROSTER_SLOT && player.hasNflId);
+      r.matchedBy === "decision" || (r.matchedBy === rosterSlot && player.hasNflId);
     if (anchors) anchorRows.set(id, (anchorRows.get(id) ?? 0) + 1);
   }
   const anchoredIds = new Set([...anchorRows].filter(([, n]) => n === 1).map(([id]) => id));
@@ -162,7 +163,7 @@ export function slotTwinKeys(
       aim !== undefined &&
       anchoredIds.has(aim) &&
       r.matchedBy !== "decision" &&
-      r.matchedBy !== COLLEGE_ROSTER_SLOT
+      r.matchedBy !== rosterSlot
     ) {
       twins.add(r.key);
       continue;
@@ -178,7 +179,7 @@ export function slotTwinKeys(
 /**
  * `planPlayerLinks` over the college loader's preview rows, as
  * `planNflPlayerLinks` runs it: a row the loader found by the `cfbdAthleteId`
- * slot is translated to the "already linked by id" marker `planPlayerLinks`
+ * slot (or the caller's own `rosterSlot`) is translated to the "already linked by id" marker `planPlayerLinks`
  * reads (`matchedBy === "mlbamId"`, mlbSync/identity.ts 79); every other
  * `matchedBy` passes through untouched. A row that is the name-found twin of a
  * bridged row (`bridgeTwinKeys`) is left out of the plan altogether. A row found
@@ -188,16 +189,17 @@ export function planCollegePlayerLinks(
   results: ReadonlyArray<RosterLinkResult>,
   nightShared: ReadonlySet<string> = new Set(),
   standingShared: ReadonlySet<string> = new Set(),
+  rosterSlot: PlayerSourceSlot = COLLEGE_ROSTER_SLOT,
 ): LinkPlan {
-  const twins = bridgeTwinKeys(results);
+  const twins = bridgeTwinKeys(results, rosterSlot);
   const asMlb = results
     .filter((r) => !twins.has(r.key))
-    .map((r) => (r.matchedBy === COLLEGE_ROSTER_SLOT ? { ...r, matchedBy: "mlbamId" } : r));
+    .map((r) => (r.matchedBy === rosterSlot ? { ...r, matchedBy: "mlbamId" } : r));
   const plan = planPlayerLinks(asMlb, nightShared, standingShared);
   // NEO-846: a player may hold several CFBD ids (NEO-822), so two rows of one
   // roster can both be his by id. A row found by its own id is settled: it is
   // sent, never asked about. Only the rows that reached him another way stay shared.
-  const bySlot = new Set(results.filter((r) => r.matchedBy === COLLEGE_ROSTER_SLOT).map((r) => r.key));
+  const bySlot = new Set(results.filter((r) => r.matchedBy === rosterSlot).map((r) => r.key));
   const shared: LinkPlan["shared"] = [];
   const settled: LinkPlan["send"] = [];
   for (const [id, keys] of plan.shared) {
@@ -211,14 +213,15 @@ export function planCollegePlayerLinks(
 /** What a draft needs of an incoming college person: `sourceId` is `{ slot: "cfbdAthleteId", value: cfbdId }`. */
 export type CollegeIncomingPerson = Omit<NflIncomingPerson, "weeks">;
 
-/** `nflIdentityDrafts`, each draft stamped `syncSource: "cfbd"` at birth. */
+/** `nflIdentityDrafts`, each draft stamped with the college source (`"cfbd"` unless a caller says otherwise) at birth. */
 export function collegeIdentityDrafts(
   plan: LinkPlan,
   incomingByKey: ReadonlyMap<string, CollegeIncomingPerson>,
   season: number,
   facts: IdentityFacts = {},
+  syncSource: SyncSource = CFBD_SOURCE,
 ): Array<IdentityDraft | HolderBirthDateDraft> {
-  return nflIdentityDrafts(plan, incomingByKey, season, facts, CFBD_SOURCE);
+  return nflIdentityDrafts(plan, incomingByKey, season, facts, syncSource);
 }
 
 /** An NB player holding `espnAthleteId` = the CFBD id, as the bridge reads him. */
@@ -235,6 +238,12 @@ export type CollegeBridgeDecision =
   | { kind: "adopt"; playerId: Id<"players"> }
   | { kind: "ask"; draft: IdentityDraft };
 
+const CFBD_BRIDGE = {
+  syncSource: CFBD_SOURCE,
+  rosterSlot: COLLEGE_ROSTER_SLOT,
+  bridgeSlot: "espnAthleteId",
+} as const;
+
 /**
  * D8 step 2. The caller runs it only for a person no `cfbdAthleteId` slot
  * holds (`footballSyncWrites` 351: `holderIds.length === 0`) and passes every
@@ -247,8 +256,10 @@ export function decideCollegeBridge(args: {
   holders: ReadonlyArray<CollegeBridgeHolder>;
   season: number;
   teamId: Id<"teams">;
+  /** The source's slots and stamp; college football's when absent. */
+  source?: { syncSource: SyncSource; rosterSlot: PlayerSourceSlot; bridgeSlot: PlayerSourceSlot };
 }): CollegeBridgeDecision {
-  const { row, holders, season, teamId } = args;
+  const { row, holders, season, teamId, source = CFBD_BRIDGE } = args;
   if (holders.length !== 1) return { kind: "none" };
   const other = holders[0];
   if (!other.outsideFootball && namesAgree(row.name, other)) {
@@ -260,11 +271,11 @@ export function decideCollegeBridge(args: {
       kind: "playerIdentity",
       targetId: other.id,
       season,
-      syncSource: CFBD_SOURCE,
+      syncSource: source.syncSource,
       reason: other.outsideFootball ? "holderOutsideSport" : "nameTie",
       sourceId: other.outsideFootball
-        ? { slot: "espnAthleteId", value: row.cfbdId }
-        : { slot: COLLEGE_ROSTER_SLOT, value: row.cfbdId },
+        ? { slot: source.bridgeSlot, value: row.cfbdId }
+        : { slot: source.rosterSlot, value: row.cfbdId },
       mlbName: row.name,
       otherPlayerIds: [],
       rosterTeamId: teamId,

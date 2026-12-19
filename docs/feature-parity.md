@@ -137,7 +137,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 
 | Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
 |---|---|---|---|---|---|---|---|---|
-| Players | Search, edit (incl. short caption name for sticker captions), merge; MLB, NFL, NBA, NPB and college suggestions; Remove Sync Links | `/admin/players` | `players`, `playerMerge`, `mlbSyncSuggestions`, `careerCoverage` | — | — | shipped | — | — |
+| Players | Search, edit (incl. short caption name for sticker captions), merge; MLB, NFL, NBA, NPB, college football and college basketball suggestions; Remove Sync Links | `/admin/players` | `players`, `playerMerge`, `mlbSyncSuggestions`, `careerCoverage` | — | — | shipped | — | — |
 | Teams | Edit; New Team dialog; team colours | `/admin/teams` | `teams`, `teamColorSources` | — | — | shipped | — | — |
 | Leagues | Edit leagues | `/admin/leagues` | `leagues` | — | — | shipped | — | — |
 | Franchises | Group a club's historical team rows | `/admin/franchises` | `franchises` | — | — | shipped | — | — |
