@@ -285,6 +285,25 @@ crons.daily(
 );
 
 /**
+ * NEO-907 — the nightly NHL sync (sportsdataverse's NHL game-roster files, and
+ * the NHL's own records for birth dates, the draft and head coaches): the newest
+ * roster file (the season added to each dressed player's stint on his NB team, a
+ * continuing stint extended, a player NB lacks created and linked by his NHL
+ * id), this year's draftees (created with no stint), and the season's head
+ * coaches, with every real doubt left as an "NHL:" suggestion in Player
+ * Management. Daily at 12:37 UTC, after the other sports. Its own lease, its own
+ * safety stop and its own flag: a no-op unless `HOCKEY_SYNC_ENABLED` is "true"
+ * (the entry returns before any fetch, read or write). See `hockeySync.ts` and
+ * `docs/operations/neo-907-nhl-nightly.md`.
+ */
+crons.daily(
+  "sync nhl rosters, draft and coaches",
+  { hourUTC: 12, minuteUTC: 37 },
+  internal.hockeySync.nightly,
+  {},
+);
+
+/**
  * NEO-780 — the nightly BuySportsCards new-set check: for this year, Sync
  * Years (only when the year is missing), Sync Sets and Sync Variant Types
  * through the Set Builder's own sync, as the configured owner, BSC only.
