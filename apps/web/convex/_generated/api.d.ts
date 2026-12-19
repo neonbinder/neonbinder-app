@@ -144,6 +144,8 @@ import type * as footballCoachHistory from "../footballCoachHistory.js";
 import type * as footballSync from "../footballSync.js";
 import type * as footballSyncWrites from "../footballSyncWrites.js";
 import type * as franchises from "../franchises.js";
+import type * as hockeyCoachHistory from "../hockeyCoachHistory.js";
+import type * as hockeyRosterHistory from "../hockeyRosterHistory.js";
 import type * as hockeySync from "../hockeySync.js";
 import type * as hockeySyncWrites from "../hockeySyncWrites.js";
 import type * as http from "../http.js";
@@ -605,6 +607,8 @@ declare const fullApi: ApiFromModules<{
   footballSync: typeof footballSync;
   footballSyncWrites: typeof footballSyncWrites;
   franchises: typeof franchises;
+  hockeyCoachHistory: typeof hockeyCoachHistory;
+  hockeyRosterHistory: typeof hockeyRosterHistory;
   hockeySync: typeof hockeySync;
   hockeySyncWrites: typeof hockeySyncWrites;
   http: typeof http;

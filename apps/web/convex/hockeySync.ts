@@ -84,8 +84,7 @@ import {
   getFranchiseTeams,
   getPlayerFacts,
 } from "./adapters/nhl";
-import { getNhlSeasonPlayers, NHL_GAME_ROSTER_URL } from "./adapters/nhlGameRosters";
-import { DEFAULT_TIMEOUT_MS, getLatestAssetYear } from "./adapters/releaseFiles";
+import { getNhlSeasonPlayers, newestRosterLabel } from "./adapters/nhlGameRosters";
 import {
   HOCKEY_DETECT_CHUNK,
   HOCKEY_LOOKUP_CHUNK,
@@ -255,7 +254,7 @@ export function settleTeams(
 }
 
 /** Which NB era row each NHL team id means in `season`, asked a chunk at a time. */
-async function detectTeamIds(ctx: ActionCtx, codes: ReadonlyArray<string>, season: number): Promise<Detected> {
+export async function detectTeamIds(ctx: ActionCtx, codes: ReadonlyArray<string>, season: number): Promise<Detected> {
   const out: Array<{ code: string; state: string; eraId?: Id<"teams"> }> = [];
   for (const part of chunk([...codes].sort(), HOCKEY_DETECT_CHUNK)) {
     out.push(...(await ctx.runQuery(internal.hockeySyncWrites.detectTeams, { codes: part, season })));
@@ -283,7 +282,7 @@ export function rosterRowsByTeam(rows: ReadonlyArray<NhlSeasonPlayer>): {
 }
 
 /** The ids among `ids` NB needs a birth date for (D3), asked a chunk at a time. */
-async function needBirthDateIds(ctx: ActionCtx, ids: ReadonlyArray<string>): Promise<string[]> {
+export async function needBirthDateIds(ctx: ActionCtx, ids: ReadonlyArray<string>): Promise<string[]> {
   const out: string[] = [];
   for (const part of chunk(ids, HOCKEY_LOOKUP_CHUNK)) {
     out.push(...(await ctx.runQuery(internal.hockeySyncWrites.needBirthDates, { playerIds: part })));
@@ -296,31 +295,6 @@ const distinct = (rows: ReadonlyArray<NhlSeasonPlayer>): string[] => [...new Set
 // ---------------------------------------------------------------------------
 // Steps
 // ---------------------------------------------------------------------------
-
-const NO_FILE = "No NHL roster file for any candidate year";
-
-/**
- * The label of the newest `game_rosters_YYYY.csv` (the season's ENDING year),
- * found by one HEAD per candidate on the release download URL, newest first:
- * next year, this year, last year. `label: null` is a 404 for all three (nothing
- * to read, not a failure); any other failure is a failed read.
- */
-export async function newestRosterLabel(
-  nowMs: number,
-): Promise<{ ok: true; label: number | null } | { ok: false; error: string }> {
-  const year = new Date(nowMs).getUTCFullYear();
-  const res = await getLatestAssetYear(
-    "sportsdataverse",
-    [year + 1, year, year - 1],
-    NHL_GAME_ROSTER_URL,
-    (label) => `nhl_game_rosters_${label}.csv`,
-    DEFAULT_TIMEOUT_MS,
-    {},
-    NO_FILE,
-  );
-  if (res.ok) return { ok: true, label: res.data };
-  return res.error === NO_FILE ? { ok: true, label: null } : { ok: false, error: res.error };
-}
 
 /** The season's file: its label and NB's stint year. A failed read fails the roster and coach passes only. */
 async function labelsStep(carry: HockeyCarry, tally: Tally<HockeyNightPass>): Promise<void> {

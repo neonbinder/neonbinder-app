@@ -204,6 +204,100 @@ To take one player's links back, use Remove Sync Links in Player Management.
 
 ## 8. The histories
 
-The one-time history runs (past seasons of rosters and coaches) are a separate
-step (H7) and take the nightly's lease through `takeLease` and `renewLease` on the
-`nhlRosters` row, so a night and a history run never overlap.
+Two one-time loads fill the years before the nightly's: the roster history
+(seasons 2023 to 2025, one game-roster file per season) and the coach history
+(1917 to the last finished season). Both are internal actions, armed like the
+other bulk loads, and both take the nightly's lease (`takeLease`, `renewLease` on
+the `nhlRosters` row), so a night and a history run never overlap: whichever
+comes second is refused with "Another hockey sync run holds the lease" and
+nothing is read. A lease lost mid-run (expired, or taken over) stops the run
+without writing its record.
+
+**The current season is the night's.** `toSeason` may be at most the season
+before the newest roster file's season (with the file for 2026-27 out, that is
+2025). The history never writes the newest file's season, even for a coach whose
+record runs to "Present"; the night writes it (a coach's stint ending the year
+before is extended by one, a roster's `{S, S}` joined to the player's stint). A
+history run after the night finds that season already covered and writes nothing,
+so the two never disagree and never write twice.
+
+Both need `ALLOW_BULK_LOAD=true` and `HOCKEY_SYNC_ENABLED=true` for a real run.
+On a production deployment a real run also needs `confirmProd` (the phrases are
+below). A dry run needs only `confirm: "BULK_LOAD"`, plans the same work and
+writes nothing but its own record; its counts are what the real run writes (one
+caveat, below).
+
+### Roster history
+
+```bash
+# dry run
+npx convex run hockeyRosterHistory:start '{"confirm":"BULK_LOAD","fromSeason":2023,"toSeason":2025,"dryRun":true}'
+# the real run (add "confirmProd":"HOCKEY_ROSTER_HISTORY_PROD" on production)
+npx convex run hockeyRosterHistory:start '{"confirm":"BULK_LOAD","fromSeason":2023,"toSeason":2025}'
+# read it (the record, the last run and, while it runs, the lease)
+npx convex run hockeyRosterHistory:readHistory '{}'
+```
+
+- Seasons are NB's stint year (the start year): 2023 reads the 2023-24 file
+  (`game_rosters_2024.csv`). The earliest season accepted is 2010.
+- One season at a time, in order. The record's `cursor` is the last season
+  written. To resume a run that stopped, start again at `cursor + 1` with the
+  original run's `loadStartedAt` (it is in the record):
+  `{"confirm":"BULK_LOAD","fromSeason":<cursor+1>,"toSeason":2025,"loadStartedAt":<n>}`.
+- Requests per run: one label check (up to three HEADs), one file per season, and
+  one player page per player who is new to NB or held without a birth date, read
+  at most 100 pages a step, four at a time. Nobody held by id with a date costs a
+  page.
+- Stints `{S, S}` are joined to the player's existing ones (the same rule as the
+  night). Nothing is closed or deleted. The team row is the one the season picks
+  among the rows holding the NHL team id. A team no single NB row holds waits and
+  is listed under `waiting` (with its abbreviation); nobody on it is created.
+- A season file above 2,500 player-team rows is refused (a season has about
+  1,200).
+- A player whose page could not be read is skipped and counted
+  (`failedFetches`, `held`, `playersNotRead` in that season's counts). The season
+  still closes. **A season with `failedFetches` above 0 needs a rerun**: run the
+  same seasons again; it writes only the people it skipped and nothing else.
+- A rerun writes nothing it already wrote.
+- Dry-run caveat: a dry run plans each team on its own, so a person new to NB on
+  two teams (a mid-season trade), or in two seasons, is counted as created once
+  per team or season. The real run creates him once and counts him once.
+
+### Coach history
+
+```bash
+# dry run
+npx convex run hockeyCoachHistory:start '{"confirm":"BULK_LOAD","fromSeason":1917,"toSeason":2025,"dryRun":true}'
+# the real run (add "confirmProd":"HOCKEY_COACH_HISTORY_PROD" on production)
+npx convex run hockeyCoachHistory:start '{"confirm":"BULK_LOAD","fromSeason":1917,"toSeason":2025}'
+# read it
+npx convex run hockeyCoachHistory:readHistory '{}'
+```
+
+- Requests per run: one label check (up to three HEADs) and the four coach
+  sources once each: the coach records (two pages), the franchises' coaching
+  histories, which team id each franchise played under, and the coach list. Five
+  requests. A failed read of any of the four fails the run before anything is
+  written.
+- Each record becomes the exact seasons the coach coached on each NHL team (the
+  span when it has no gap, else the dated tenures when they agree with the
+  record's season count, else two seasons are the two endpoints). Runs of
+  consecutive seasons on one team are one stint, the 2004-05 lockout not being a
+  break: 2000 to 2008 is one stint. A run is split where the NB team row changes
+  (a team id with two era rows). A coach with two separate stints on one team is
+  written in two calls.
+- The walk is by NHL team id in number order. The run plans every team first, then
+  writes every team. `cursor` is the last NHL team id written. To resume, start
+  again with `"afterTeamId":"<cursor>"` and the original `loadStartedAt`.
+- Records the rules would not settle are not written and are listed in `skipped`
+  with the reason (`season-count`: more seasons than the record's span allows or
+  that the dated history can confirm; `no-team`: a season with no single team id
+  for its franchise; `invalid-record`). Enter those by hand. A franchise with no
+  team id from the source, or whose team id no single NB row holds, is listed in
+  `waiting` with its seasons; nothing is written for it.
+- A coach whose name an NB player already bears, with no NHL player id to prove
+  it, is a question (the usual identity question), not a link, and is not written
+  until it is answered. **After answering, run the history again**: it writes the
+  answered coaches and nothing else. The same goes for a team that was waiting once
+  it exists.
+- A rerun writes nothing it already wrote.

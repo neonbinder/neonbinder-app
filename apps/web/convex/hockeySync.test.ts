@@ -31,6 +31,33 @@ const modules = (
   }
 ).glob("./**/*.*s");
 
+// A source READ that throws (a bug, not an HTTP refusal): `throwing` names the reads to make throw.
+// Every other test leaves it empty and the real adapters answer.
+const throwing = vi.hoisted(() => ({ reads: new Set<string>() }));
+vi.mock("./adapters/nhl", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./adapters/nhl")>();
+  const guard = <A extends unknown[], R>(name: string, fn: (...a: A) => Promise<R>) =>
+    async (...a: A): Promise<R> => {
+      if (throwing.reads.has(name)) throw new Error(`The ${name} read blew up.`);
+      return fn(...a);
+    };
+  return {
+    ...real,
+    getDraft: guard("draft", real.getDraft),
+    getCoachFranchiseRecords: guard("coach records", real.getCoachFranchiseRecords),
+  };
+});
+vi.mock("./adapters/nhlGameRosters", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./adapters/nhlGameRosters")>();
+  return {
+    ...real,
+    getNhlSeasonPlayers: async (...a: Parameters<typeof real.getNhlSeasonPlayers>) => {
+      if (throwing.reads.has("roster file")) throw new Error("The roster file read blew up.");
+      return real.getNhlSeasonPlayers(...a);
+    },
+  };
+});
+
 type T = ReturnType<typeof convexTest>;
 const ADMIN = { subject: "admin", role: "admin" };
 
@@ -207,6 +234,7 @@ beforeEach(() => {
   hockeySyncIo.now = () => NOW;
 });
 afterEach(() => {
+  throwing.reads.clear();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   hockeySyncIo.now = () => Date.now();
@@ -987,6 +1015,38 @@ describe("hockeySync: each source failing alone", () => {
     expect(s.nhlDraft.lastRun?.outcome).toBe("ok");
     expect((await holderOf(t, "nhlPlayerId", "8999001"))?.name).toBe("Corwin Ashbell");
     expect((await holderOf(t, "nhlPlayerId", "8999101"))?.name).toBe("Alder Quill");
+  });
+});
+
+describe("hockeySync: a source read that throws", () => {
+  test.each([
+    ["the roster file", "roster file", "nhlRosters"],
+    ["the draft", "draft", "nhlDraft"],
+    ["the coach records", "coach records", "nhlCoaches"],
+  ] as const)("%s throwing fails its own pass only: the other passes still run and write, and the lease is released", async (_label, read, failedPass) => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    installNhl(standardWorld());
+    throwing.reads.add(read);
+    await night(t);
+    const s = await state(t);
+    for (const pass of PASSES) {
+      if (pass === failedPass) {
+        expect(s[pass].lastRun?.outcome).not.toBe("ok");
+        expect(s[pass].lastSuccessStartedAt).toBeUndefined();
+        expect(s[pass].lastRun?.detail?.failures.join(" ")).toContain("blew up");
+      } else {
+        expect(s[pass].lastRun?.outcome).toBe("ok");
+      }
+    }
+    // What the other passes write is there; what the failed one would have written is not.
+    expect((await holderOf(t, "nhlPlayerId", "8999001"))?.name === "Corwin Ashbell").toBe(failedPass !== "nhlRosters");
+    expect((await holderOf(t, "nhlPlayerId", "8999101"))?.name === "Alder Quill").toBe(failedPass !== "nhlDraft");
+    expect((await holderOf(t, "nhlCoachId", "901"))?.teamYears?.[0]?.teamId === w.foxes).toBe(failedPass !== "nhlCoaches");
+    expect((await t.query(internal.hockeyRosterHistory.readHistory, {}))?.leaseHeldUntil).toBeUndefined();
+    // The lease is free again: a second night starts.
+    throwing.reads.clear();
+    expect((await night(t)).started).toBe(true);
   });
 });
 

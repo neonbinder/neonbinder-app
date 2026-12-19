@@ -42,9 +42,11 @@ import { csvDate, csvInt } from "../lib/footballSync/csv";
 import type { NhlSeasonPlayer } from "../lib/hockeySync/types";
 import { isNhlPlayerId, isNhlTeamId } from "../lib/sourceSlots";
 import {
+  DEFAULT_TIMEOUT_MS,
   LARGE_FILE_TIMEOUT_MS,
   MB,
   getCsv,
+  getLatestAssetYear,
   type ReleaseFile,
   type ReleaseOptions,
   type ReleaseResult,
@@ -158,4 +160,29 @@ export async function getNhlSeasonPlayers(
   if (!got.ok) return got;
   // getCsv counted every folded repeat as a skipped row; they are not.
   return { ok: true, data: { rows: got.data.rows, skipped: got.data.skipped - repeats, repeats } };
+}
+
+const NO_FILE = "No NHL roster file for any candidate year";
+
+/**
+ * The label of the newest `game_rosters_YYYY.csv` (the season's ENDING year),
+ * found by one HEAD per candidate on the release download URL, newest first:
+ * next year, this year, last year. `label: null` is a 404 for all three (nothing
+ * to read, not a failure); any other failure is a failed read.
+ */
+export async function newestRosterLabel(
+  nowMs: number,
+): Promise<{ ok: true; label: number | null } | { ok: false; error: string }> {
+  const year = new Date(nowMs).getUTCFullYear();
+  const res = await getLatestAssetYear(
+    "sportsdataverse",
+    [year + 1, year, year - 1],
+    NHL_GAME_ROSTER_URL,
+    (label) => `nhl_game_rosters_${label}.csv`,
+    DEFAULT_TIMEOUT_MS,
+    {},
+    NO_FILE,
+  );
+  if (res.ok) return { ok: true, label: res.data };
+  return res.error === NO_FILE ? { ok: true, label: null } : { ok: false, error: res.error };
 }
