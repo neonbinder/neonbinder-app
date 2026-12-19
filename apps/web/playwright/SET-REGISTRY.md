@@ -2203,8 +2203,8 @@ name written with BSC's backslash for an accent (`Mark DeR\osa`), or with an
 accent the card lacks (`Harold Reynólds`), pairs its card in Match Cards at 100%
 with no name picker, and that a checklist-only row naming a catalogue player that
 way (`Sh\ohei Ohtani`) reads, and is kept, as `Shohei Ohtani`. A second
-checklist-only row with staff codes (`Mookie Betts HC / TA`) is kept as
-`Mookie Betts` (NEO-871). Registered under rule 1: the fake already serves the set and the spec
+checklist-only row with staff codes (`Mookie Betts HC / TA / MGR`) is kept as
+`Mookie Betts` (NEO-871; MGR since NEO-915). Registered under rule 1: the fake already serves the set and the spec
 adds no BSC request.
 
 > **NEO-645: ported.** The spec keeps its Match Cards half and its
@@ -2218,7 +2218,7 @@ adds no BSC request.
 
 | | |
 | -- | -- |
-| file | built in memory from `2024-topps-stars-of-mlb-network-base`: all 10 rows (so BSC is asked for no card), #3 and #5 respelled, plus rows `11` Shohei Ohtani and `12` Mookie Betts HC / TA (`No Team`), which BSC does not list |
+| file | built in memory from `2024-topps-stars-of-mlb-network-base`: all 10 rows (so BSC is asked for no card), #3 and #5 respelled, plus rows `11` Shohei Ohtani and `12` Mookie Betts HC / TA / MGR (`No Team`), which BSC does not list |
 | Match Cards | `Matched (10)`, `BSC only (0)`, `Checklist only (2)`; the matched toggle reads `Collapse matched cards` with no conflict clause |
 | the walk | none: the spec leaves by Match Cards' Cancel → Discard 2 pairings, nothing saved, and the walk never opens. The walk half is now `convex/tidyNames.cleansedName.test.ts` |
 | measured | own deployment, SportLots paused, 2026-11-21: desktop 13-15 s |
@@ -3021,6 +3021,7 @@ would put the wrong question on screen.
 | `prt` | `tests/set-selector/tidy-up-print-run-tile-flags-a-card-off-its-rows-print-run-and-uses-the-rows.spec.ts` (NEO-710, per-attempt, single token `prt<token>`) — under `E2E Test Sport <w>` › 2026 › `Topps` (drillToCustomSet), `Insert` › `Numbered Refractors` (too long for a sticker caption beside `/99`, so the card's caption falls back to `#1 Serial /99`, NEO-863), all hand-made with no marketplace id. The insert's Print run (`defaultPrintRun`) is saved as 99; ONE hand-added card, `1` (card name `Serial`, no player, born No Team), is born /99, set to /50 in its drawer, then back to /99 by the Tidy Up walk's "Use /99". Nothing is deleted; the set, its insert and the card stand (per attempt, read by no other spec). Re-runnable without a re-seed. |
 | `cpn` | `tests/set-selector/tidy-up-caption-tile-fixes-an-over-20-caption-by-hand-and-a-blue-caption-is-no-walk-stop.spec.ts` (NEO-831, per-attempt, single token `cpn<token>`) — under `E2E Test Sport <w>` › 2026 › `Topps` (drillToCustomSet), `Promo` › `Wavelength`, all hand-made with no marketplace id. FOUR hand-added cards; three with card names and no player: `1-WAVELENGTH-MATERIAL` `Overlongcaption` (born No Team; its 21-character number fits no fallback caption, so the generated one is pink, NEO-863, and is saved shorter in the walk), `3` `Fallbackname` (no team, answered "No team on this card" in the walk), `102` `Middleweighter` (born No Team, blue caption); and `5` (NEO-860), no card name, two players made in the same custom sport (`Vo<token>`, `Zu<token>`, so no lookup), AU turned on, the format and "No team on this card" answered in the walk (caption `Wavelength #5` unsigned, NEO-863, then `#5 Dual AU`). Nothing is deleted; the set, its promo, the cards and the two players stand (per attempt, read by no other spec). Re-runnable without a re-seed. |
 | `cwc` | `tests/set-selector/caption-words-reach-a-new-cards-caption.spec.ts` (NEO-856, per-attempt, single token `cwc<token>`) — under `E2E Test Sport <w>` › 2026 › `Topps` (drillToCustomSet), `Insert` › `Q<token>` and `Showstopper D<token>`, all hand-made with no marketplace id. FIVE hand-added cards with no team: `512` and `513` (card name `Pike`), `514` and `515` (one player made in the custom sport, `Bo Montgomeryshire<token>`, so no lookup) and `516` (card name `Montgomeryshire<token>`). The Tidy Up walk is opened on them and only read (Skip, Save for later): an answer there would rebuild the caption under test. Its two caption words are the global table's ("Caption words" below) and are removed in a `finally`, which also clears that player's "Short caption name" (the body sets it and clears it). Nothing else is deleted; the set, its inserts, the cards and the player stand (per attempt, read by no other spec). Re-runnable without a re-seed. |
+| `sfc` | `tests/set-selector/staff-code-added-on-admin-comes-off-a-typed-name.spec.ts` (NEO-915, per-attempt, single token `sfc<token>`) — under `E2E Test Sport <w>` › 2026 › `Topps` (drillToCustomSet), `Insert` › `Base`, all hand-made with no marketplace id. TWO hand-added cards with no team, `1` and `2`, whose players are typed in the drawer's Edit names (`Ana Stp<token>`, with the attempt's staff code after it) and wait on a player: none is made, so no lookup. The staff code is the global table's ("Staff codes" below) and is removed in a `finally`. Nothing else is deleted; the set and its cards stand (per attempt, read by no other spec). Re-runnable without a re-seed. |
 | `upr` | `tests/set-selector/set-checklist-pr-suffix-becomes-unnumbered-print-run.spec.ts` (NEO-714, per-attempt, single token `upr<token>`) — under the REAL `Baseball` › 2024 › `Topps` (the cards link catalogue players), `Insert` › `Base`, all hand-made with no marketplace id. A pasted four-row publisher's checklist is the one source (checklist-only Sync, no Match Cards, no BSC): `1` "Gunnar Henderson PR25812" and `2` "Colt Keith PR: 25,812", each `No Team`; NEO-790: `3` "Aaron Judge (PR 5493)", `No Team`, and `4` "Mike Trout" with the team cell "Los Angeles Angels PR500" (the seed holds each name once, read only; the Angels are read only). The four cards are COMMITTED born with unnumbered print runs of 25812, 25812, 5493 and 500 (`4` linked to the Angels); `1`'s is edited to 7500 and cleared in its drawer. All four cards are DELETED at the end so no catalogue player keeps a card here; the set and its Base stand (per attempt, read by no other spec). Re-runnable without a re-seed. |
 | `upd` | `tests/collection/card-detail-and-chase-show-unnumbered-print-run.spec.ts` (NEO-714, per-attempt, single token `upd<token>`) — under the REAL `Baseball` › 2024 › `Topps` (the cards link catalogue players), `Insert` › `Base`, all hand-made with no marketplace id. A pasted two-row publisher's checklist is the one source (checklist-only Sync, no Match Cards, no BSC): `1` "Gunnar Henderson PR25812" (born with an unnumbered print run of 25812) and `2` "Colt Keith" (none), each `No Team` (the seed holds each name once, read only). Card `1` is put on the worker's Want List and taken off again; both cards are DELETED at the end so no catalogue player keeps a card here; the set and its Base stand (per attempt, read by no other spec). Re-runnable without a re-seed. |
 | `msl` | `tests/collection/inventory-myslabs-listing-and-sale.spec.ts` (NEO-749, per-attempt, single token `msl<token>`) — under `E2E Test Sport <w>` › 2026 › `Topps` (addCustomCard → drillToCustomSet), `Insert` › `Slabs`, all hand-made with no marketplace id: THREE hand-added cards `1`, `2` and `3`, each for a minted player (`Msla<token>`, `Mslb<token>`, `Mslc<token>`; the worker's own sport, so no lookup is made). Also mints a box `Msl<token>`. It lists cards 1 and 2 on the worker's own fake MySlabs seller (card 3 has no price of its own and is never listed, NEO-803) and sells card 1 there (one paid MySlabs order stays stored on the worker's main account: MySlabs reports no shipped state; its Pick List line is pulled). Nothing is deleted: the set and cards stand; the copies, the box, the raised minimum and the MySlabs connection are removed by the flow. The sole writer of the set. |
@@ -3071,6 +3072,25 @@ Writers: `tests/admin/admin-caption-words-add-edit-remove.spec.ts` (`Aa<token> C
 `tests/set-selector/caption-words-reach-a-new-cards-caption.spec.ts` (`Q<token>`,
 `D<token>`, and the short caption name of `Bo Montgomeryshire<token>`, a player it
 makes, who stands without it).
+
+### Staff codes (NEO-915): one global table, so a spec adds one code of its own
+
+Admin -> Staff Codes (`staffCodes`) has no set, sport or owner: a code comes off
+the end of every name fetched, pasted or typed on the deployment while it is
+listed, whichever worker's spec does it. The seed leaves the table empty, which
+means the 18 starting codes apply; the first edit writes them as rows, so after a
+spec here the table holds those 18 and reads the same. So a spec that writes there:
+
+- adds only `ownStaffCode(env)` (`support/staff-codes.ts`): six capitals, `Z`, the
+  worker's letter and the attempt's random number in letters (a code holds no
+  digits, so `ATTEMPT_TOKEN` cannot be one);
+- NEVER removes a starting code (HC, TA, PC, MGR...): another worker's checklist may
+  be losing one at that moment;
+- never counts the list;
+- runs inside `withStaffCodeCleanup`, which removes its code pass or fail.
+
+Writers: `tests/admin/admin-staff-codes-add-and-remove.spec.ts` and
+`tests/set-selector/staff-code-added-on-admin-comes-off-a-typed-name.spec.ts`.
 
 ### Adding ROWS to a shared column pushes other flows' controls under the fold
 

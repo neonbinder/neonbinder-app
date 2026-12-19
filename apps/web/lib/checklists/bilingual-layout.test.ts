@@ -21,14 +21,14 @@ import {
   splitGluedName,
   type BilingualRecord,
 } from "./bilingual-layout";
-import {
-  parsePublishedChecklistCells,
+import { 
   LANGUAGE_LABELS,
   TOO_MANY_COLUMNS,
   type ChecklistCellRecord,
-} from "./parse-published-checklist";
+ } from "./parse-published-checklist";
 import { readChecklistFile, type ChecklistFile } from "./read-checklist-file";
 import { readPdfLines } from "./read-pdf-lines";
+import { parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-codes";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "../../playwright/fixtures/checklists");
 

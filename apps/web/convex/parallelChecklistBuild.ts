@@ -172,6 +172,7 @@ import {
   type FetchedParallelCard,
   type LinkableNbCard,
 } from "./lib/parallelCardLink";
+import { readStaffCodesForAction } from "./lib/staffCodeAction";
 import type { ListingTeamSplit } from "./features/generateListing";
 // NEO-358 — the one card delete (with its collector guard) and the counts.
 import { cardIsCollected, collectedCardIds, removeCardRow } from "./cardRowDelete";
@@ -4034,6 +4035,8 @@ export const buildParallelChecklist = action({
     };
 
     // ── 4. link and decide the copies ───────────────────────────────────────
+    // NEO-915: the staff codes in force, one read for every name compared below.
+    const staffCodes = await readStaffCodesForAction(ctx);
     const linkable: LinkableNbCard[] = insertCards.cards.map((c) => ({
       id: c._id,
       cardNumber: c.cardNumber,
@@ -4051,7 +4054,7 @@ export const buildParallelChecklist = action({
         isTeamCard: card.isTeamCard,
         isVariation: card.isVariation,
         ...(card.cardVariation ? { cardVariation: card.cardVariation } : {}),
-      });
+      }, staffCodes);
 
     // Each old card's key, once — every lookup below goes through it.
     const oldKeys = old.cards.map(keyOfOld);
@@ -4078,7 +4081,7 @@ export const buildParallelChecklist = action({
         linkable,
         fetchedCards(side),
         { nb: plan.sourcePrefix, fetched: plan.parallelPrefix },
-        { earlierRefsByKey },
+        { earlierRefsByKey, staffCodes },
       );
       outcomes[side] = result.outcomes;
       ambiguous[side] = result.ambiguous;
@@ -4163,6 +4166,7 @@ export const buildParallelChecklist = action({
         source: linkable,
         fetched: { bsc: fetchedCards("bsc"), sportlots: fetchedCards("sportlots") },
         prefixes: { source: plan.sourcePrefix, parallel: plan.parallelPrefix },
+        staffCodes,
       });
       const sourceCardById = new Map(insertCards.cards.map((c) => [c._id as string, c]));
       const linkOf = (f: FetchedParallelCard | undefined) =>
@@ -4262,7 +4266,7 @@ export const buildParallelChecklist = action({
           isTeamCard: c.isTeamCard,
           isVariation: c.isVariation,
           ...(c.cardVariation ? { cardVariation: c.cardVariation } : {}),
-        });
+        }, staffCodes);
       const parentOnParallel = (
         sourceParentId: Id<"cardChecklist">,
       ): Id<"cardChecklist"> | undefined => {
@@ -4622,7 +4626,7 @@ export const buildParallelChecklist = action({
           isTeamCard: card.isTeamCard,
           isVariation: card.isVariation,
           ...(card.cardVariation ? { cardVariation: card.cardVariation } : {}),
-        }),
+        }, staffCodes),
         ...(bsc ? { bsc: { ref: bsc.ref, ...(bsc.setId ? { setId: bsc.setId } : {}) } } : {}),
         ...(sl ? { sportlots: { ref: sl.ref, ...(sl.setId ? { setId: sl.setId } : {}) } } : {}),
         // M3 — the print run is the PARALLEL's. SportLots states it per card

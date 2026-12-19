@@ -771,6 +771,39 @@ describe("NEO-856: the caption word table is admin-gated", () => {
 });
 
 // ---------------------------------------------------------------------------
+// NEO-915 — the staff-code table's public surface
+// ---------------------------------------------------------------------------
+
+describe("NEO-915: the staff-code table is admin-gated", () => {
+  /**
+   * `staffCodes.list` and the two writers read and write the GLOBAL list every
+   * name parse reads, so "admin" is the gate for all three. Called with valid
+   * but inert arguments: the gate runs before any is used.
+   */
+  const CODE_ADMIN_GATED: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
+    ["staffCodes.list", (t) => t.query(api.staffCodes.list, {})],
+    ["staffCodes.add", (t) => t.mutation(api.staffCodes.add, { code: "ZZZ" })],
+    ["staffCodes.remove", (t) => t.mutation(api.staffCodes.remove, { code: "HC" })],
+  ];
+
+  test.each(CODE_ADMIN_GATED)("%s rejects an anonymous caller", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    await expect(call(t)).rejects.toThrow(/Not authenticated/);
+  });
+
+  test.each(CODE_ADMIN_GATED)("%s rejects a signed-in non-admin", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    await expect(call(t.withIdentity(SIGNED_IN))).rejects.toThrow(/Admin access required/);
+  });
+
+  test("codesInForce is internal, not public", () => {
+    const src = readFileSync(join(__dirname, "staffCodes.ts"), "utf8");
+    expect(src).toContain("export const codesInForce = internalQuery(");
+    expect(src).not.toMatch(/export const codesInForce = query\(/);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // NEO-240 — the League Management public surface
 // ---------------------------------------------------------------------------
 
@@ -1017,6 +1050,8 @@ describe("NEO-214: the Set Builder admin panel and its client-callable functions
     "resetAttributeTagsBatch",
     // NEO-856 — the sticker caption word table.
     "resetCaptionWordsBatch",
+    // NEO-915 — the staff-code table.
+    "resetStaffCodesBatch",
     // NEO-306 / NEO-358 — in the loop, and pinned here so none can turn public
     // unnoticed: the pending SL set reviews, the sync notices, the derived
     // team index, and every collector's copies, binders and building sets.

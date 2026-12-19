@@ -71,6 +71,8 @@ vi.mock("../../convex/_generated/api", () => ({
     careerCoverage: { careerGaps: "careerCoverage.careerGaps" },
     // NEO-743: the card-tag vocabulary, read once by the checklist (`useKnownTags`).
     attributeTags: { list: "attributeTags.list" },
+    // NEO-915: the staff codes the published-checklist dialog reads names with.
+    staffCodes: { list: "staffCodes.list" },
     selectorOptions: {
       getCardChecklist: "getCardChecklist",
       getSelectorOptionById: "getSelectorOptionById",
@@ -358,11 +360,14 @@ const state: {
 
 const pickerArgs: unknown[] = [];
 
+const STAFF_CODES_LIST = vi.hoisted(() => ["AT", "SCO", "HC", "PC", "BC", "CM", "GM", "ACO", "MP", "TA", "MAS", "SC", "INH", "GA", "KYU", "CO", "SAGM", "MGR"]);
+
 vi.mock("convex/react", () => ({
   useQuery: (ref: string, args: unknown) => {
     if (ref === "teams.pickerCandidates") pickerArgs.push(args);
     if (ref === "getCardChecklist") return state.cards;
     if (ref === "attributeTags.list") return state.tagRows;
+    if (ref === "staffCodes.list") return STAFF_CODES_LIST;
     if (ref === "getSelectorOptionById") return state.variantRow;
     if (ref === "getAncestorChain") return state.ancestorChain;
     if (ref === "getReadyCandidates") return state.liveCandidates;

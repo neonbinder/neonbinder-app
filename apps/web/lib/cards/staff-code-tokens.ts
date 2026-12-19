@@ -7,6 +7,9 @@
  * before the name is split into people and matched." A code is never tied to one
  * person and is dropped, not stored.
  *
+ * The codes are an argument, never a default (NEO-915): a caller that forgot to
+ * read the table would otherwise parse with a list nobody chose.
+ *
  * Same shape as `takeTrailingChipTokens` (`./chip-name-tokens`): capitals only,
  * whole tokens, spaces and commas tolerated, slashes between codes part of the
  * run, index-based and linear (a name is a third party's), never a backtracking
@@ -18,16 +21,36 @@
  * keep its code there.
  */
 
-/** The staff codes a trailing run may hold. */
-const STAFF_CODES: ReadonlySet<string> = new Set([
-  "AT", "SCO", "HC", "PC", "BC", "CM", "GM", "ACO", "MP", "TA", "MAS", "SC", "INH", "GA", "KYU", "CO", "SAGM",
-]);
+/**
+ * The staff codes a fresh deployment starts with, and the codes in force while
+ * the admin table (`staffCodes`, Admin -> Staff Codes) is empty. NEO-915: the
+ * list is the table's; this is only where it starts (Jason, 2026-12-18: "add MGR
+ * to the list"). The rule itself reads no list of its own: a caller passes the
+ * codes in force.
+ */
+export const STARTING_STAFF_CODES: readonly string[] = [
+  "AT", "SCO", "HC", "PC", "BC", "CM", "GM", "ACO", "MP", "TA", "MAS", "SC", "INH", "GA", "KYU", "CO", "SAGM", "MGR",
+];
+
+/** The set the rule takes: every code in force, upper case. */
+export type StaffCodeSet = ReadonlySet<string>;
+
+/** `STARTING_STAFF_CODES` as the set the rule takes. */
+export const STARTING_STAFF_CODE_SET: StaffCodeSet = new Set(STARTING_STAFF_CODES);
 
 /** "N" is a code only right after another code ("MP / N"); on its own it is never taken off. */
 const AFTER_CODE_ONLY = "N";
 
-/** The longest token worth reading: the longest code. A longer token cannot be one. */
-const LONGEST_CODE = 4;
+/**
+ * The longest token worth reading for a set of codes: its longest code (never
+ * under "N"'s one letter). A longer token cannot be one. A pass over the set,
+ * which is small (`MAX_STAFF_CODES`), once per name.
+ */
+function longestCode(codes: StaffCodeSet): number {
+  let longest = AFTER_CODE_ONLY.length;
+  for (const code of codes) longest = Math.max(longest, code.length);
+  return longest;
+}
 
 /** A character that bounds a token in a run: whitespace, a comma or a slash. */
 function isSeparator(ch: string): boolean {
@@ -41,17 +64,21 @@ function isSeparator(ch: string): boolean {
  * also comes back untouched. A separator left dangling at the end ("Smith /")
  * goes with the run.
  */
-export function takeTrailingStaffCodes(name: string): { name: string; codes: string[] } {
+export function takeTrailingStaffCodes(
+  name: string,
+  staffCodes: StaffCodeSet,
+): { name: string; codes: string[] } {
+  const longest = longestCode(staffCodes);
   // Tokens from the right, as [start, end) offsets, while each is a code or "N".
   const tokens: Array<{ start: number; end: number; text: string }> = [];
   let end = name.length;
   for (;;) {
     while (end > 0 && isSeparator(name[end - 1])) end--;
     let start = end;
-    while (start > 0 && end - start <= LONGEST_CODE && !isSeparator(name[start - 1])) start--;
-    if (end === start || end - start > LONGEST_CODE) break;
+    while (start > 0 && end - start <= longest && !isSeparator(name[start - 1])) start--;
+    if (end === start || end - start > longest) break;
     const text = name.slice(start, end);
-    if (!STAFF_CODES.has(text) && text !== AFTER_CODE_ONLY) break;
+    if (!staffCodes.has(text) && text !== AFTER_CODE_ONLY) break;
     tokens.push({ start, end, text });
     end = start;
   }

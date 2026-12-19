@@ -13,10 +13,10 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { parsePublishedChecklist, parsePublishedChecklistCells } from "./parse-published-checklist";
-import { readChecklistFile, readChecklistSections, type ChecklistFile } from "./read-checklist-file";
+import { readChecklistFile, type ChecklistFile } from "./read-checklist-file";
 import { readPdfLines } from "./read-pdf-lines";
 import { readXlsx } from "./read-xlsx";
+import { parsePublishedChecklist, parsePublishedChecklistCells, readChecklistSections } from "@/lib/testing/checklist-parse-starting-codes";
 
 const FIXTURES = join(__dirname, "../../playwright/fixtures/checklists");
 

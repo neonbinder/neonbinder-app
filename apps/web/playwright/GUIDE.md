@@ -406,6 +406,10 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   own rows, and wrap the body in
   `withCaptionWordCleanup(page, env.ATTEMPT_TOKEN, body, { player? })`, `player` being
   one your spec made and gave a short name (SET-REGISTRY.md, "Caption words").
+- `support/staff-codes.ts` (NEO-915): Admin -> Staff Codes (`openStaffCodesTab`,
+  `addStaffCode`, the list, field, notice and Remove locators). The table is global:
+  add only `ownStaffCode(env)`, never remove a starting code, and wrap the body in
+  `withStaffCodeCleanup(page, code, body)` (SET-REGISTRY.md, "Staff codes").
 - `support/cards.ts`: hand-made card helpers for a worker's own subtree
   (`addCustomCard`, `addCardViaForm`, `openVariant`, `ensureAndSelect`,
   edit/delete button locators).

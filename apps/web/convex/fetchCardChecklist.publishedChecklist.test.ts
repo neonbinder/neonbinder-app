@@ -26,8 +26,8 @@ import schema from "./schema";
 import { Id } from "./_generated/dataModel";
 import { MAX_CHECKLIST_TEAM_TEXTS } from "./checklistCandidates";
 import { checkPublishedChecklist, checklistLeftoverCardKeys } from "./selectorOptions";
-import { parsePublishedChecklist } from "../lib/checklists/parse-published-checklist";
 import { matchPublishedChecklist } from "../lib/checklists/match-published-checklist";
+import { parsePublishedChecklist } from "@/lib/testing/checklist-parse-starting-codes";
 
 type BscCard = {
   cardNumber: string;

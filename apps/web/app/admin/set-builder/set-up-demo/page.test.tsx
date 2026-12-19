@@ -48,6 +48,21 @@ describe("Set Up demo on the shared shell", () => {
     expect(screen.getByText("Step 1 of 8")).toBeTruthy();
   });
 
+  it("opens the paste preview and takes a staff code off a name, with no backend (NEO-915)", async () => {
+    // The demo's fake client has no `staffCodes.list` unless it is answered: the preview
+    // would stay on "Reading the checklist…" for good, or throw on the first read.
+    renderAt("/demo/set-up");
+    fireEvent.click(await screen.findByRole("button", { name: "Paste a replacement" }));
+    const dialog = await screen.findByRole("dialog", { name: "Checklist preview" });
+    fireEvent.change(within(dialog).getByLabelText("Paste the set's checklist"), {
+      target: { value: ["BASE CARDS", "1 Pete Rose MGR - Cincinnati Reds"].join("\n") },
+    });
+    const sections = await within(dialog).findByRole("table", { name: "Sections the checklist will save" });
+    expect(within(sections).getByText("BASE CARDS")).toBeTruthy();
+    expect(within(dialog).getByText("1 section")).toBeTruthy();
+    expect(within(dialog).queryByText("Reading the checklist…")).toBeNull();
+  });
+
   it("offers Tidy Up All on the Build step, and it opens the first tidy row's walk in the URL (NEO-681)", async () => {
     // A run that has already built every row, so the rows that need Tidy Up show their buttons at once.
     window.sessionStorage.setItem(

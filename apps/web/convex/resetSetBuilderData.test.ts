@@ -170,6 +170,11 @@ async function seedEveryDrainedTable(
       lastUpdated: NOW,
     });
 
+    // staffCodes: 2 (NEO-915) — the staff-code table; not in the reference
+    // seed, so every scope drains it (an empty table is the starting codes).
+    await ctx.db.insert("staffCodes", { code: "HC", lastUpdated: NOW });
+    await ctx.db.insert("staffCodes", { code: "ZZ", lastUpdated: NOW });
+
     // mlbSyncSuggestions: 7 (NEO-677) — the nightly MLB sync's review rows.
     // They name a team or a player, so the reset drains them before both.
     for (let i = 0; i < 7; i += 1) {
@@ -489,6 +494,7 @@ async function tableCounts(t: ReturnType<typeof convexTest>) {
       .length,
     attributeTags: (await ctx.db.query("attributeTags").collect()).length,
     captionWords: (await ctx.db.query("captionWords").collect()).length,
+    staffCodes: (await ctx.db.query("staffCodes").collect()).length,
     players: (await ctx.db.query("players").collect()).length,
     teams: (await ctx.db.query("teams").collect()).length,
     franchises: (await ctx.db.query("franchises").collect()).length,
@@ -541,6 +547,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       mlbSyncSuggestions: 7,
       attributeTags: 2,
       captionWords: 2,
+      staffCodes: 2,
       players: 4,
       teams: 2,
       franchises: 1,
@@ -574,6 +581,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       mlbSyncSuggestions: 7,
       attributeTags: 2,
       captionWords: 2,
+      staffCodes: 2,
       players: 4,
       teams: 2,
       franchises: 1,
@@ -622,6 +630,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       mlbSyncSuggestionsDeleted: 7,
       attributeTagsDeleted: 2,
       captionWordsDeleted: 2,
+      staffCodesDeleted: 2,
       playersDeleted: 4,
       playerAliasesDeleted: 0,
       teamsDeleted: 2,
@@ -647,6 +656,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       mlbSyncSuggestions: 0,
       attributeTags: 0,
       captionWords: 0,
+      staffCodes: 0,
       players: 0,
       teams: 0,
       franchises: 0,
@@ -690,6 +700,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
     ["resetLeaguesBatch", "leagues"],
     ["resetAttributeTagsBatch", "attributeTags"],
     ["resetCaptionWordsBatch", "captionWords"],
+    ["resetStaffCodesBatch", "staffCodes"],
   ] as const)(
     "%s refuses when unarmed, even called directly, and deletes nothing",
     async (fn) => {
@@ -721,6 +732,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
         mlbSyncSuggestions: 7,
         attributeTags: 2,
         captionWords: 2,
+        staffCodes: 2,
         players: 4,
         teams: 2,
         franchises: 1,
@@ -768,6 +780,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       mlbSyncSuggestionsDeleted: 0,
       attributeTagsDeleted: 0,
       captionWordsDeleted: 0,
+      staffCodesDeleted: 0,
       playersDeleted: 0,
       playerAliasesDeleted: 0,
       teamsDeleted: 0,
@@ -858,6 +871,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       mlbSyncSuggestionsDeleted: 0,
       attributeTagsDeleted: 0,
       captionWordsDeleted: 0,
+      staffCodesDeleted: 0,
       playersDeleted: 0,
       playerAliasesDeleted: 0,
       teamsDeleted: 0,
@@ -913,6 +927,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       mlbSyncSuggestionsDeleted: 7,
       attributeTagsDeleted: 2,
       captionWordsDeleted: 2,
+      staffCodesDeleted: 2,
       playersDeleted: 4,
       playerAliasesDeleted: 0,
       teamsDeleted: 2,
@@ -936,6 +951,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       mlbSyncSuggestions: 0,
       attributeTags: 0,
       captionWords: 0,
+      staffCodes: 0,
       players: 0,
       teams: 0,
       franchises: 0,
@@ -969,6 +985,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       mlbSyncSuggestions: 7,
       attributeTags: 2,
       captionWords: 2,
+      staffCodes: 2,
       players: 4,
       teams: 2,
       franchises: 1,
@@ -1827,6 +1844,7 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       mlbSyncSuggestionsDeleted: 7,
       attributeTagsDeleted: 2,
       captionWordsDeleted: 2,
+      staffCodesDeleted: 2,
       playersDeleted: 0,
       playerAliasesDeleted: 0,
       teamsDeleted: 0,

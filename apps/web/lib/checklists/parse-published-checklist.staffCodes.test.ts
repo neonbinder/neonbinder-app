@@ -7,7 +7,8 @@
  * never stored; team cells are never touched.
  */
 import { describe, expect, it } from "vitest";
-import { parsePublishedChecklist, parsePublishedChecklistCells } from "./parse-published-checklist";
+import { STARTING_STAFF_CODES } from "@/lib/cards/staff-code-tokens";
+import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-codes";
 
 const players = (text: string) => parsePublishedChecklist(text).rows.map((r) => r.players);
 
@@ -40,7 +41,8 @@ describe("a staff card's trailing role codes in a delimited Player cell", () => 
     ["Caitlin Haworth MP / N", ["Caitlin Haworth"]],
     ["Mar-Kun / Rine-Chan / Zu-Chan MAS", ["Mar-Kun", "Rine-Chan", "Zu-Chan"]],
     ["Jose Caceres / Brett Kennedy PC", ["Jose Caceres", "Brett Kennedy"]],
-    ["Lena Valenzuela MGR / SAGM", ["Lena Valenzuela MGR"]],
+    // NEO-915: MGR is on the starting list.
+    ["Lena Valenzuela MGR / SAGM", ["Lena Valenzuela"]],
   ])("%j reads %j", (cell, names) => {
     expect(csv(cell).players).toEqual(names);
   });
@@ -123,5 +125,65 @@ describe("a staff card's trailing role codes in a bare name under a heading", ()
       ["Mets"],
     ]);
     expect(out.rows[3].chips).toEqual(["CO"]);
+  });
+});
+
+describe("NEO-915: the codes come from the list passed in, in every place a player is read", () => {
+  const added = new Set([...STARTING_STAFF_CODES, "TRAINR"]);
+  const without = (code: string) => new Set([...STARTING_STAFF_CODES].filter((c) => c !== code));
+  const line = (text: string, staffCodes: ReadonlySet<string>) =>
+    parsePublishedChecklist(text, { staffCodes }).rows.map((r) => r.players);
+  const run = (text: string, x: number, size = 9.1) => ({ text, x, end: x + text.length * 4.5, size });
+  const record = (n: number, items: ReturnType<typeof run>[]) => ({
+    line: n,
+    page: 1,
+    cells: items.map((i) => i.text),
+    xs: items.map((i) => i.x),
+    items,
+  });
+
+  it("a free-text line", () => {
+    expect(line("1 Pat Smith TRAINR - Dodgers", added)).toEqual([["Pat Smith"]]);
+    expect(line("1 Pat Smith TRAINR - Dodgers", new Set(STARTING_STAFF_CODES))).toEqual([["Pat Smith TRAINR"]]);
+    expect(line("1 Pat Smith HC - Dodgers", without("HC"))).toEqual([["Pat Smith HC"]]);
+  });
+
+  it("a delimited Player cell", () => {
+    const csv = (cell: string, staffCodes: ReadonlySet<string>) =>
+      parsePublishedChecklist(`Number,Player,Team\n1,${cell},Dodgers`, { staffCodes }).rows[0].players;
+    expect(csv("Pat Smith HC / TRAINR", added)).toEqual(["Pat Smith"]);
+    expect(csv("Pat Smith TRAINR", new Set(STARTING_STAFF_CODES))).toEqual(["Pat Smith TRAINR"]);
+    expect(csv("Pat Smith MGR", new Set(STARTING_STAFF_CODES))).toEqual(["Pat Smith"]);
+    expect(csv("Pat Smith MGR", without("MGR"))).toEqual(["Pat Smith MGR"]);
+  });
+
+  it("Last Name / First Name columns", () => {
+    const text = "No.\tLast Name\tFirst Name\n1\tSmith TRAINR\tPat";
+    expect(line(text, added)).toEqual([["Pat Smith"]]);
+    expect(line(text, new Set(STARTING_STAFF_CODES))).toEqual([["Pat Smith TRAINR"]]);
+  });
+
+  it("a bare name under a heading, and a PDF's cells", () => {
+    const records = [
+      record(1, [run("Last Name", 52.5), run("First Name", 110.7), run("Team", 165.6)]),
+      record(2, [run("Trout", 52.5), run("Mike", 110.7), run("Angels", 165.6)]),
+      record(3, [run("COACHES", 52.5, 12)]),
+      record(4, [run("Pat Smith TRAINR", 52.5)]),
+      record(5, [run("Lena Valenzuela MGR", 52.5)]),
+    ];
+    const names = (staffCodes: ReadonlySet<string>) =>
+      parsePublishedChecklistCells({ format: "pdf", records }, { staffCodes }).rows.map((r) => r.players);
+    expect(names(added)).toEqual([["Mike Trout"], ["Pat Smith"], ["Lena Valenzuela"]]);
+    expect(names(without("MGR"))).toEqual([["Mike Trout"], ["Pat Smith TRAINR"], ["Lena Valenzuela MGR"]]);
+  });
+
+  it("MGR coming off a name adds no chip and drops none", () => {
+    const row = (staffCodes: ReadonlySet<string>) =>
+      parsePublishedChecklist("Number,Player,Team\n1,Lena Valenzuela MGR,Dodgers", { staffCodes }).rows[0];
+    expect(row(new Set(STARTING_STAFF_CODES)).chips).toBeUndefined();
+    expect(row(without("MGR")).chips).toBeUndefined();
+    const withChip = (staffCodes: ReadonlySet<string>) =>
+      parsePublishedChecklist("Number,Player,Team\n1,Lena Valenzuela MGR CO,Dodgers", { staffCodes }).rows[0].chips;
+    expect(withChip(new Set(STARTING_STAFF_CODES))).toEqual(withChip(without("MGR")));
   });
 });

@@ -21,6 +21,7 @@ import { checklistClaimParts, checklistClaimText, CLAIM_JOINER } from "../../lib
 import { unnumberedPrintRunText } from "../../convex/features/generateListing";
 import { inertBackground } from "@/lib/dom/inert-background";
 import { useDebouncedValue } from "@/src/hooks/useDebouncedValue";
+import { READING_THE_CHECKLIST, useStaffCodes } from "@/src/hooks/useStaffCodes";
 import {
   capLeafRows,
   filterRowsBySubsets,
@@ -314,7 +315,10 @@ export default function PublishedChecklistDialog({
   );
   /** The subsets ticked, in tick order; read against the parse's own list. */
   const [ticked, setTicked] = useState<string[]>(initial?.subsets ?? []);
-  const [fileNote, setFileNote] = useState<{ tone: "status" | "error"; text: string } | null>(
+  const [fileNote, setFileNote] = useState<{
+    tone: "status" | "error";
+    text: string;
+  } | null>(
     null,
   );
   /**
@@ -329,16 +333,23 @@ export default function PublishedChecklistDialog({
 
   // A 2,000-line paste re-parses off the keystroke's own render.
   const deferredText = useDeferredValue(text);
-  const parsed = useMemo(
-    () =>
-      fileSource
-        ? parseChecklistInput(fileSource.input, { setYear })
-        : parsePublishedChecklist(deferredText, { setYear }),
-    [deferredText, fileSource, setYear],
-  );
-  const stale = !fileSource && deferredText !== text;
+  // NEO-915: the staff codes in force. Until they arrive nothing is parsed (the
+  // file or paste is kept as it is) and a press waits like a paste still being read.
+  const staffCodes = useStaffCodes();
   /** Something to read: pasted text, or a spreadsheet / PDF. */
   const hasText = fileSource !== null || text.trim() !== "";
+  /** Something is waiting on the codes. With nothing pasted or picked there is nothing to wait for. */
+  const reading = staffCodes === undefined && hasText;
+  const parsed = useMemo(
+    (): PublishedChecklistParse =>
+      staffCodes === undefined
+        ? { rows: [], skipped: [], format: "lines" }
+        : fileSource
+          ? parseChecklistInput(fileSource.input, { setYear, staffCodes })
+          : parsePublishedChecklist(deferredText, { setYear, staffCodes }),
+    [deferredText, fileSource, setYear, staffCodes],
+  );
+  const stale = reading || (!fileSource && deferredText !== text);
   /** Two or more subsets: the operator says which belong before any row is used. */
   const subsets = useMemo(
     () => ((parsed.subsets?.length ?? 0) >= 2 ? (parsed.subsets ?? []) : []),
@@ -486,7 +497,13 @@ export default function PublishedChecklistDialog({
   const announcedCount = useDebouncedValue(countSentence, COUNT_ANNOUNCE_DEBOUNCE_MS);
   const blockedMessage = subsetPending ? PICK_A_SUBSET : NOTHING_TO_USE;
   /** The status: why not, at once; otherwise the count once it holds still. */
-  const statusText = blocked ? blockedMessage : unreadable ? NOTHING_READS : announcedCount;
+  const statusText = reading
+    ? READING_THE_CHECKLIST
+    : blocked
+      ? blockedMessage
+      : unreadable
+        ? NOTHING_READS
+        : announcedCount;
 
   return (
     <DialogFrame
@@ -589,7 +606,8 @@ export default function PublishedChecklistDialog({
                     fileNote?.tone === "error" ? "text-neon-pink-text" : "text-ink-2"
                   }`}
                 >
-                  {fileNote?.text ?? ""}
+                  {/* Not "Read X" until it has been read; the status line alone says it is being read. */}
+                  {reading && fileNote?.tone === "status" ? "" : (fileNote?.text ?? "")}
                 </p>
               </div>
 
@@ -650,6 +668,8 @@ export default function PublishedChecklistDialog({
                       <span className="text-sm font-semibold text-neon-pink-text">
                         {blockedMessage}
                       </span>
+                    ) : reading ? (
+                      <span className="text-sm text-ink-2">{READING_THE_CHECKLIST}</span>
                     ) : unreadable ? (
                       <span className="text-sm text-neon-pink-text">{NOTHING_READS}</span>
                     ) : (
@@ -780,6 +800,8 @@ export default function PublishedChecklistDialog({
                       </p>
                     ) : subsetPending ? (
                       <p>Tick the subsets that belong to this set, and their rows show up here.</p>
+                    ) : reading ? (
+                      <p>Your rows show up here.</p>
                     ) : hasText ? (
                       // Why nothing reads is said once, in the count above;
                       // here, what a line that does read looks like.
@@ -803,7 +825,7 @@ export default function PublishedChecklistDialog({
                   </div>
                 )}
 
-                {hasText && !parsed.tooBig && (
+                {hasText && !reading && !parsed.tooBig && (
                   <div>
                     <h3 className="text-sm font-semibold text-ink-2">
                       Skipped lines

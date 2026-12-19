@@ -50,7 +50,19 @@ const st = vi.hoisted(() => ({
   tokens: {} as Record<string, string | null>,
   authCalls: 0,
   onAuth: undefined as undefined | (() => void),
+  /** NEO-915: make the staff-code read fail, as a database error would. */
+  codesFail: false,
 }));
+
+// NEO-915: the probes read the staff codes once per call; one test makes that read fail.
+vi.mock("./lib/staffCodeAction", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/staffCodeAction")>();
+  return {
+    ...actual,
+    readStaffCodesForAction: (ctx: Parameters<typeof actual.readStaffCodesForAction>[0]) =>
+      st.codesFail ? Promise.reject(new Error("staff codes unavailable")) : actual.readStaffCodesForAction(ctx),
+  };
+});
 
 vi.mock("./credentials", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./credentials")>();
@@ -100,6 +112,7 @@ beforeEach(() => {
   st.tokens = { sportlots: SL_COOKIE, buysportscards: BSC_TOKEN };
   st.authCalls = 0;
   st.onAuth = undefined;
+  st.codesFail = false;
   logSpies = (["log", "warn", "error", "info"] as const).map((m) =>
     vi.spyOn(console, m).mockImplementation(() => {}),
   );
@@ -1720,5 +1733,80 @@ describe("probeBscSets: waitKey", () => {
     await probeBsc(t, parallel, ["gold"]);
 
     expect(await waitRows(t)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-915: the probes read the staff codes in force, once per call
+// ---------------------------------------------------------------------------
+
+/** TRAINR added, MGR removed: the table differs from the starting codes both ways. */
+async function editCodes(t: T) {
+  await asAdmin(t).mutation(api.staffCodes.add, { code: "TRAINR" });
+  await asAdmin(t).mutation(api.staffCodes.remove, { code: "MGR" });
+}
+
+describe("the probes follow the staff-code table (NEO-915)", () => {
+  test("probeSlFirstPage: an added code comes off the first card's name, a removed one stays on it", async () => {
+    stubSl((id) => slRow("1", id === "11" ? "Pat Smith TRAINR" : "Pete Rose MGR"));
+    const t = convexTest(schema, modules);
+    await editCodes(t);
+
+    const out = await asAdmin(t).action(api.baseMatchProbe.probeSlFirstPage, { setIds: ["11", "22"] });
+
+    expect(out.map((r) => (r.status === "ok" ? r.first : r))).toEqual([
+      { cardNumber: "1", cardName: "Pat Smith", players: ["Pat Smith"] },
+      // MGR was removed: it stays on the title. The player list still drops it, but by
+      // origin/main's own rule 7 (a trailing 2-3 capital letters is SportLots' team
+      // abbreviation), which no table edit reaches.
+      { cardNumber: "1", cardName: "Pete Rose MGR", players: ["Pete Rose"] },
+    ]);
+  });
+
+  test("probeBscSets: an added code comes off the first card's name, a removed one stays on it", async () => {
+    stubBsc((call) => [
+      bscCard("1", call.filters.variantName?.[0] === "gold" ? "Pat Smith TRAINR" : "Pete Rose MGR"),
+    ]);
+    const t = convexTest(schema, modules);
+    const { parallel } = await seedTree(t);
+    await editCodes(t);
+
+    const out = await probeBsc(t, parallel, ["gold", "blue"]);
+
+    expect(out.map((r) => (r.status === "ok" ? r.first : r))).toEqual([
+      { cardNumber: "1", cardName: "Pat Smith", players: ["Pat Smith"] },
+      { cardNumber: "1", cardName: "Pete Rose MGR", players: ["Pete Rose MGR"] },
+    ]);
+  });
+
+  test("probeSlFirstPage: a failed codes read fails every id as unknown, asks SportLots for nothing, and says so", async () => {
+    const { calls } = stubSl(() => slRow("1", "Mike Trout"));
+    const t = convexTest(schema, modules);
+    st.codesFail = true;
+
+    const out = await asAdmin(t).action(api.baseMatchProbe.probeSlFirstPage, { setIds: ["11", "22"] });
+
+    expect(out).toEqual([
+      { id: "11", status: "failed", kind: "unknown" },
+      { id: "22", status: "failed", kind: "unknown" },
+    ]);
+    expect(calls).toHaveLength(0);
+    expect(loggedText()).toContain("staff_codes_read_failed");
+  });
+
+  test("probeBscSets: a failed codes read fails every id as unknown, asks BuySportsCards for nothing, and says so", async () => {
+    const calls = stubBsc(() => [bscCard("1", "Mike Trout")]);
+    const t = convexTest(schema, modules);
+    const { parallel } = await seedTree(t);
+    st.codesFail = true;
+
+    const out = await probeBsc(t, parallel, ["gold", "blue"]);
+
+    expect(out).toEqual([
+      { id: "gold", status: "failed", kind: "unknown" },
+      { id: "blue", status: "failed", kind: "unknown" },
+    ]);
+    expect(calls).toHaveLength(0);
+    expect(loggedText()).toContain("staff_codes_read_failed");
   });
 });

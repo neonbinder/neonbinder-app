@@ -5,11 +5,10 @@
  * PR on the team part is read too, and a bracketed lone token in a name.
  */
 import { describe, expect, it } from "vitest";
-import {
-  parsePublishedChecklist,
-  parsePublishedChecklistCells,
+import { 
   type ChecklistCellRecord,
-} from "./parse-published-checklist";
+ } from "./parse-published-checklist";
+import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-codes";
 
 describe("parsePublishedChecklist - unnumbered print run (NEO-714)", () => {
   it.each([

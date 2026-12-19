@@ -3,6 +3,7 @@ import {
   ArrowPathIcon,
   BuildingOffice2Icon,
   ClipboardDocumentListIcon,
+  IdentificationIcon,
   InboxArrowDownIcon,
   PencilSquareIcon,
   SignalIcon,
@@ -83,6 +84,12 @@ const TOOL_DETAILS: Record<
     description:
       "Set the abbreviations and droppable words that fit a sticker caption on its label.",
     icon: PencilSquareIcon,
+    accent: "text-neon-teal-text group-hover:border-neon-teal/50",
+  },
+  "/admin/staff-codes": {
+    description:
+      "Choose the staff codes, like HC, PC and MGR, that come off the end of a name before it is matched.",
+    icon: IdentificationIcon,
     accent: "text-neon-teal-text group-hover:border-neon-teal/50",
   },
   "/admin/pipeline-runs": {

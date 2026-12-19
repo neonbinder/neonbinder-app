@@ -2,7 +2,7 @@
 // with an accent the card does not carry, is the SAME name: it pairs its card
 // in Match Cards at 100% with no name to choose, and a checklist-only row
 // written that way is read and kept under its clean name. So is one that ends in
-// staff codes ("Mookie Betts HC / TA", NEO-871). READ-ONLY: the spec leaves by
+// staff codes ("Mookie Betts HC / TA / MGR", NEO-871, NEO-915). READ-ONLY: the spec leaves by
 // Match Cards' Cancel, so nothing is saved and the walk never opens.
 //
 // The change: every name matcher folds accents and DELETES stray junk
@@ -22,9 +22,10 @@
 //     separator ("der osa"), so #3 carried the picker.
 //   CHECKLIST ONLY: the row "Sh\ohei Ohtani" (#11, no BSC card) reads "Shohei
 //     Ohtani" and, kept, sits on the Keeping shelf under that clean name.
-//     "Mookie Betts HC / TA" (#12) does the same as "Mookie Betts": the trailing
-//     staff codes come off before the cell is split into people (NEO-871), or the
-//     row would hold two, "Mookie Betts HC" and "TA".
+//     "Mookie Betts HC / TA / MGR" (#12) does the same as "Mookie Betts": the
+//     trailing staff codes come off before the cell is split into people (NEO-871).
+//     MGR is last, so the run only comes off while MGR is a code (NEO-915), or the
+//     row would hold three, "Mookie Betts HC", "TA" and "MGR".
 //   CANCEL: Match Cards' Cancel discards the two keeps; no card is saved, the
 //     Tidy Up walk never opens, and the checklist holds the cards it held before.
 //
@@ -72,9 +73,9 @@ const REYNOLDS_ACCENT = "Harold Reynólds";
 const OHTANI_JUNK = "Sh\\ohei Ohtani";
 const OHTANI = "Shohei Ohtani";
 const OHTANI_ROW: ChecklistRow = { number: "11", player: OHTANI_JUNK, team: "No Team" };
-/** NEO-871: a second checklist-only row, its name ending in a run of staff codes. */
+/** NEO-871, NEO-915: a second checklist-only row, its name ending in a run of staff codes, MGR last. */
 const BETTS = "Mookie Betts";
-const BETTS_ROW: ChecklistRow = { number: "12", player: `${BETTS} HC / TA`, team: "No Team" };
+const BETTS_ROW: ChecklistRow = { number: "12", player: `${BETTS} HC / TA / MGR`, team: "No Team" };
 
 /** One cell into CSV (quoted when it holds a comma or a quote). */
 const csvCell = (cell: string) => (/[",\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell);
@@ -189,7 +190,7 @@ test(
     await expect(keepOhtani).toBeVisible();
     await expect(matchCards.getByText(/Sh\\ohei/)).toHaveCount(0);
     // NEO-871: the staff codes are off the row: no code is on screen, and its whole name is one person.
-    const staffCode = matchCards.getByText(/\b(HC|TA)\b/);
+    const staffCode = matchCards.getByText(/\b(HC|TA|MGR)\b/);
     await expect(staffCode, "no staff code shows on #12").toHaveCount(0);
     const keepBetts = matchCards.getByRole("button", { name: `Keep #12 ${BETTS} · No Team as checklist-only`, exact: true });
     await expect(keepBetts, "#12 reads as one person, under the clean name").toBeVisible();

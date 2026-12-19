@@ -10,6 +10,7 @@ import {
   type ExistingParallelCard,
   type NewParallelCardsInput,
 } from "./parallelNewCards";
+import { STARTING_STAFF_CODE_SET } from "../../lib/cards/staff-code-tokens";
 
 /** A card already on the parallel, named by who is on it. */
 function onParallel(
@@ -44,6 +45,8 @@ function plan(input: Partial<NewParallelCardsInput>) {
     source: [],
     fetched: {},
     prefixes: {},
+    // NEO-915: the staff codes in force are required input.
+    staffCodes: STARTING_STAFF_CODE_SET,
     ...input,
   });
 }
@@ -105,6 +108,17 @@ describe("planNewParallelCards — a card the parallel lacks", () => {
     expect(result.born).toEqual([]);
     expect(result.copies).toEqual([]);
     expect(result.ties.bsc).toEqual([]);
+  });
+
+  test("a card saved with a staff code is the same card once the code is on the list (NEO-915)", () => {
+    const existing = [onParallel({ id: "p1", who: "Pat Smith TRAINR", cardNumber: "142" })];
+    const fetched = { bsc: [onMarketplace({ ref: "b-142", who: "Pat Smith", cardNumber: "142" })] };
+    const added = plan({ existing, fetched, staffCodes: new Set([...STARTING_STAFF_CODE_SET, "TRAINR"]) });
+    expect(added.alreadyHere.bsc).toEqual(fetched.bsc);
+    expect(added.born).toEqual([]);
+    // Not on the list: the saved name differs, so the fetched card is new.
+    const notAdded = plan({ existing, fetched });
+    expect(notAdded.born).toHaveLength(1);
   });
 
   test("two candidates for one unlinked card are a tie, never given to the first", () => {
