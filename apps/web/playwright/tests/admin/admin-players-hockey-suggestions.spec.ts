@@ -155,6 +155,21 @@ test(
       rosterTeamName: team,
     });
 
+    // ── The Sport filter with "Needs review" on (NEO-907): picking a sport keeps its rows listed ──
+    const sportPicker = page.getByRole("combobox", { name: "Sport", exact: true });
+    const reviewToggle = page.getByRole("button", { name: /^Needs review \(\d[\d,]*\+?\)$/ });
+    await page.getByRole("textbox", { name: "Filter players" }).fill("");
+    await reviewToggle.click();
+    await expect(reviewToggle).toHaveAttribute("aria-pressed", "true");
+    const reviewRow = page.getByRole("main").getByRole("listitem").getByRole("button", { name: named, exact: true });
+    await sportPicker.selectOption({ label: "All sports" });
+    await expect(reviewRow).toBeVisible();
+    await sportPicker.selectOption({ label: sport });
+    await expect(sportPicker.getByRole("option", { selected: true })).toHaveText(sport);
+    await expect(reviewRow).toBeVisible();
+    await reviewToggle.click();
+    await expect(reviewToggle).toHaveAttribute("aria-pressed", "false");
+
     const aliases = page.getByRole("textbox", { name: "Aliases", exact: true });
     const removeLinks = page.getByRole("button", { name: "Remove Sync Links", exact: true });
     const noStints = page.getByText("No stints recorded yet.");

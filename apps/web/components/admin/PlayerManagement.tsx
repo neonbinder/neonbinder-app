@@ -2937,7 +2937,7 @@ export default function PlayerManagement() {
 
   // NEO-677 — what MLB's nightly sync is asking about, for the toggle, the row
   // glyphs and the "Needs review" list.
-  const review = useMlbReview("players");
+  const review = useMlbReview("players", sportId);
   const sportFilterRef = useRef<HTMLSelectElement>(null);
 
   const searchTerm = debouncedFilter.trim();

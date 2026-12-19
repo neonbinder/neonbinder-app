@@ -4123,6 +4123,11 @@ export default defineSchema({
     // The count per kind for the admin screens' "N to review" and the
     // re-verify sweep's page-through of one kind at a time.
     .index("by_kind", ["kind"])
+    // The "Needs review" list for one sport (NEO-907): every row of a kind a
+    // given source raised, so a sport's own sources are read directly instead
+    // of behind another sport's older rows. MLB rows match
+    // `.eq("syncSource", undefined)`.
+    .index("by_kind_and_source", ["kind", "syncSource"])
     // One open identity question per MLB person: the raise replaces an earlier
     // night's row, and the roster pass leaves a person with an open row alone.
     .index("by_kind_and_mlbam_id", ["kind", "mlbamId"])

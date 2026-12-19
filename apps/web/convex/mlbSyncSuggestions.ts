@@ -421,6 +421,8 @@ async function livePending(
   cap: number,
   /** `total`: `cap` rows are examined across every kind (the subscribed reads); else `cap` per kind. */
   scope: "total" | "perKind" = "perKind",
+  /** NEO-907: filled with the id of every row examined and found dead, for `livePendingInSport`. */
+  dead?: Set<string>,
 ): Promise<{
   rows: Array<{ row: SuggestionRow; target: Doc<"teams"> | Doc<"players"> }>;
   capped: boolean;
@@ -441,11 +443,111 @@ async function livePending(
       const target = await readTarget(ctx, row);
       if (target !== null && (await holdsLive(ctx, row, target))) {
         rows.push({ row, target });
+      } else {
+        dead?.add(row._id);
       }
     }
   }
   if (rows.length > cap) capped = true;
   return { rows: rows.slice(0, cap), capped };
+}
+
+/** NEO-907 — the NB sport's sources: MLB (`undefined`, baseball's) and every other source that maps to it. */
+async function sourcesOfSport(
+  ctx: QueryCtx,
+  sportId: Id<"selectorOptions">,
+): Promise<Array<SyncSource | undefined>> {
+  const out: Array<SyncSource | undefined> = [];
+  if ((await findBaseballSportId(ctx)) === sportId) out.push(undefined);
+  for (const source of SYNC_SOURCES) {
+    if ((await findSourceSportId(ctx, source)) === sportId) out.push(source);
+  }
+  return out;
+}
+
+/**
+ * NEO-907 — the player "Needs review" list for one sport.
+ *
+ * `livePending` reads the oldest `LIST_CAP` rows of each kind across every
+ * sport, so a sport whose rows sit behind thousands of another sport's older
+ * ones (hockey behind football) was never in the answer. The sport's own part
+ * is therefore read from the sport's sources (`by_kind_and_source`), and added
+ * to the rows today's unscoped read returns for that sport, so nothing shown
+ * before disappears. A row is in the sport when its player's home or an
+ * additional sport is it, the test the screen's own filter applies.
+ *
+ *  - Unscoped part: exactly `livePending(players, LIST_CAP)`, kept when the
+ *    target is in the sport.
+ *  - Own part: per kind, up to `LIST_CAP` rows across the sport's sources (a
+ *    row the unscoped part judged dead, or already kept, is skipped, but still
+ *    counts against the bound), at most `LIST_CAP` live rows in all.
+ *  - Order: kind order, then creation order, the order the unscoped read has.
+ *
+ * Documents read, worst case: the unscoped read as today (4 kinds x 201 rows,
+ * each with its target and the live check's reads), plus the own part (4 x 201
+ * rows and the same per row), plus about a dozen sport lookups and one
+ * additional-sports read per kept row. In practice the two overlap and the own
+ * part adds the sport's own rows only.
+ *
+ * `capped` is true when the sport's own rows were cut off: more rows from its
+ * sources than the bound examined, or more live ones than `LIST_CAP`. The
+ * unscoped part does not set it: a row it left unread could belong to the sport
+ * only through another source's row for a player who also plays it, which
+ * cannot be told without reading every row, so the flag speaks for what can be
+ * counted.
+ */
+async function livePendingInSport(
+  ctx: QueryCtx,
+  sportId: Id<"selectorOptions">,
+): Promise<{
+  rows: Array<{ row: SuggestionRow; target: Doc<"teams"> | Doc<"players"> }>;
+  capped: boolean;
+}> {
+  const dead = new Set<string>();
+  const unscoped = await livePending(ctx, "players", LIST_CAP, "perKind", dead);
+  const rows: Array<{ row: SuggestionRow; target: Doc<"teams"> | Doc<"players"> }> = [];
+  const kept = new Set<string>();
+  for (const entry of unscoped.rows) {
+    if (await playerBelongsToSport(ctx, entry.target as Doc<"players">, sportId)) {
+      rows.push(entry);
+      kept.add(entry.row._id);
+    }
+  }
+  const own: typeof rows = [];
+  let capped = false;
+  const sources = await sourcesOfSport(ctx, sportId);
+  for (const kind of PLAYER_SUGGESTION_KINDS) {
+    let budget = LIST_CAP;
+    for (const syncSource of sources) {
+      const found = await ctx.db
+        .query("mlbSyncSuggestions")
+        .withIndex("by_kind_and_source", (q) => q.eq("kind", kind).eq("syncSource", syncSource))
+        .take(budget + 1);
+      if (found.length > budget) capped = true;
+      const examined = found.slice(0, budget);
+      budget -= examined.length;
+      for (const row of examined) {
+        if (dead.has(row._id) || kept.has(row._id)) continue;
+        const target = await readTarget(ctx, row);
+        if (
+          target !== null &&
+          (await holdsLive(ctx, row, target)) &&
+          (await playerBelongsToSport(ctx, target as Doc<"players">, sportId))
+        ) {
+          own.push({ row, target });
+        }
+      }
+    }
+  }
+  if (own.length > LIST_CAP) capped = true;
+  rows.push(...own.slice(0, LIST_CAP));
+  const kindOrder = new Map<string, number>(PLAYER_SUGGESTION_KINDS.map((k, i) => [k, i]));
+  rows.sort(
+    (a, b) =>
+      (kindOrder.get(a.row.kind) ?? 0) - (kindOrder.get(b.row.kind) ?? 0) ||
+      a.row._creationTime - b.row._creationTime,
+  );
+  return { rows, capped };
 }
 
 /**
@@ -1137,13 +1239,20 @@ export const pendingTargets = query({
   },
 });
 
-/** The "Needs review" list: every pending row of a screen, regardless of its sport. */
+/**
+ * The "Needs review" list: every pending row of a screen, regardless of its
+ * sport, or (NEO-907, players) the rows of the `sportId` given.
+ */
 export const listPending = query({
-  args: { screen: screenValidator },
+  args: { screen: screenValidator, sportId: v.optional(v.id("selectorOptions")) },
   returns: v.object({ rows: v.array(suggestionViewValidator), capped: v.boolean() }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const { rows, capped } = await livePending(ctx, args.screen, LIST_CAP);
+    // NEO-907: with a sport, the players screen reads that sport's own rows too.
+    const { rows, capped } =
+      args.screen === "players" && args.sportId !== undefined
+        ? await livePendingInSport(ctx, args.sportId)
+        : await livePending(ctx, args.screen, LIST_CAP);
     const cache: TeamLabelCache = new Map();
     const out: SuggestionView[] = [];
     for (const { row, target } of rows) {

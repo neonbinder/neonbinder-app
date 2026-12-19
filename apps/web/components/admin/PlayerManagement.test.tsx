@@ -3957,6 +3957,33 @@ describe("NEO-677: MLB suggestions", () => {
     expect(screen.getByRole("button", { name: /Ken Griffey Jr\./ })).toBeTruthy();
   });
 
+  it("hands the Sport filter to the review list, keeping the toggle's count across sports (NEO-907)", () => {
+    mlbTargets = pendingTargetsOf(2);
+    mlbList = {
+      rows: [
+        { ...NAME_ROW, targetSportIds: ["sport-football"] },
+        { ...NAME_ROW, _id: "s-3", targetId: "p-rice", targetName: "Jerry Rice", targetSportIds: ["sport-football"] },
+      ],
+      capped: false,
+    };
+    render(<PlayerManagement />);
+    fireEvent.click(screen.getByRole("button", { name: "Needs review (2)" }));
+    expect(lastArgs("mlbSyncSuggestions.listPending")).toEqual({ screen: "players" });
+
+    const sport = screen.getByLabelText("Sport");
+    fireEvent.change(sport, { target: { value: "sport-football" } });
+    expect(lastArgs("mlbSyncSuggestions.listPending")).toEqual({
+      screen: "players",
+      sportId: "sport-football",
+    });
+    // The toggle still counts every sport, and the sport select keeps focus's place.
+    expect(screen.getByRole("button", { name: "Needs review (2)" })).toBeTruthy();
+    expect(screen.getByLabelText("Sport")).toBe(sport);
+
+    fireEvent.change(sport, { target: { value: "all" } });
+    expect(lastArgs("mlbSyncSuggestions.listPending")).toEqual({ screen: "players" });
+  });
+
   it("opens a pending player's panel from the review list, block on top", () => {
     mlbTargets = pendingTargetsOf(1);
     mlbList = { rows: [NAME_ROW], capped: false };
