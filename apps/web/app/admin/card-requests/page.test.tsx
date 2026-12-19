@@ -775,6 +775,32 @@ describe("the Resolved switch (NEO-916)", () => {
       expect(resolvedList().querySelectorAll("li")).toHaveLength(100);
     });
 
+    it("says it is loading more, and a second press asks for nothing until the page lands", () => {
+      serve();
+      show(["/admin/card-requests?kind=catalog&resolved=1"]);
+      hold = true;
+      showMore().focus();
+      fireEvent.click(showMore());
+      expect(showMore().getAttribute("aria-disabled")).toBe("true");
+      expect(document.activeElement).toBe(showMore());
+      expect(within(requests()).getByRole("status").textContent).toBe("Loading more…");
+      fireEvent.click(showMore());
+      expect(lastLimit()).toBe(100);
+    });
+
+    it("a page dropped by the switch never moves the keyboard when Resolved comes back on", () => {
+      serve();
+      show(["/admin/card-requests?kind=catalog&resolved=1"]);
+      hold = true;
+      fireEvent.click(showMore());
+      fireEvent.click(resolvedSwitch());
+      hold = false;
+      resolvedSwitch().focus();
+      fireEvent.click(resolvedSwitch());
+      expect(resolvedList().querySelectorAll("li")).toHaveLength(50);
+      expect(document.activeElement).toBe(resolvedSwitch());
+    });
+
     it("moves the keyboard to the first new row when the page lands", async () => {
       serve();
       show(["/admin/card-requests?kind=catalog&resolved=1"]);

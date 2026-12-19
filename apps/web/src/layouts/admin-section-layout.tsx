@@ -110,7 +110,7 @@ function SectionLink({ section, count }: { section: (typeof SECTIONS)[number]; c
       to={section.path}
       aria-describedby={count ? badgeId : undefined}
       className={({ isActive }) =>
-        "flex items-center gap-2 px-1 py-3 -mb-px border-b-2 text-sm font-medium transition-colors focus-outline rounded-sm " +
+        "flex items-center gap-3 px-1 py-3 -mb-px border-b-2 text-sm font-medium transition-colors focus-outline rounded-sm " +
         (isActive
           ? "border-neon-orange-text text-neon-orange-text"
           : "border-transparent text-ink-3 hover:text-foreground hover:border-control")

@@ -247,13 +247,21 @@ export default function AdminCollectorRequestsPage() {
   const resolvedRef = useRef<HTMLUListElement>(null);
   // "Show more": where the new page starts; when it lands, the keyboard goes to its first row.
   const newPageFrom = useRef<number | null>(null);
+  const loadingMore = shownDone !== undefined && done === undefined;
+  // Another chip or the switch drops a page still on its way: its landing must not move the keyboard.
+  useEffect(() => {
+    newPageFrom.current = null;
+  }, [tab]);
   useEffect(() => {
     const from = newPageFrom.current;
     if (from === null || done === undefined) return;
     newPageFrom.current = null;
-    resolvedRef.current?.querySelectorAll<HTMLElement>("li > button")[from]?.focus();
+    const rows = resolvedRef.current?.querySelectorAll<HTMLElement>("li > button");
+    // Fewer rows than before (some reopened meanwhile): the last one, so the keyboard is never dropped.
+    if (rows?.length) rows[Math.min(from, rows.length - 1)].focus();
   }, [done]);
   const showMore = () => {
+    if (loadingMore) return;
     newPageFrom.current = shownDone?.rows.length ?? null;
     setAsked({ tab, limit: Math.min(limit + CLOSED_QUEUE_PAGE, CLOSED_QUEUE_MAX) });
   };
@@ -368,7 +376,12 @@ export default function AdminCollectorRequestsPage() {
                 </ul>
               )}
               {list.more && <p className="text-xs text-ink-3">More waiting past these. Close a few and they move up.</p>}
-              {resolved && shownDone === undefined && <p className="text-sm text-ink-3">Loading…</p>}
+              {resolved && (
+                // Said aloud too. The next page's is for screen readers only: the dimmed button shows it, and nothing shifts.
+                <p role="status" className={shownDone === undefined ? "text-sm text-ink-3" : "sr-only"}>
+                  {shownDone === undefined ? "Loading…" : loadingMore ? "Loading more…" : ""}
+                </p>
+              )}
               {shownDone && shownDone.rows.length > 0 && (
                 <>
                   <ul
@@ -389,10 +402,17 @@ export default function AdminCollectorRequestsPage() {
                     ))}
                   </ul>
                   {shownDone.more &&
-                    (limit >= CLOSED_QUEUE_MAX ? (
+                    (limit >= CLOSED_QUEUE_MAX && !loadingMore ? (
                       <p className="text-xs text-ink-3">More resolved than these. This shows the newest.</p>
                     ) : (
-                      <NeonButton type="button" variant="secondary" outline onClick={showMore} className="max-sm:min-h-11">
+                      <NeonButton
+                        type="button"
+                        variant="secondary"
+                        outline
+                        aria-disabled={loadingMore || undefined}
+                        onClick={showMore}
+                        className="max-sm:min-h-11"
+                      >
                         Show more
                       </NeonButton>
                     ))}
