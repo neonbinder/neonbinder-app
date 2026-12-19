@@ -2182,6 +2182,19 @@ describe("the hold from open until the linking pass finishes (NEO-913)", () => {
       expect(m.isLinkingOnOpen("a")).toBe(true);
     });
 
+    it("a card left in flight by endPass is released when its link call returns", () => {
+      const m = new WalkMemory({ expectsPass: true });
+      m.queueBulk(["a"]);
+      const epoch = m.sendBulk(["a"]);
+      m.endPass();
+      expect(m.isLinkingOnOpen("a")).toBe(true);
+      const listener = vi.fn();
+      m.subscribe(listener);
+      m.finishBulk(["a"], epoch);
+      expect(m.isLinkingOnOpen("a")).toBe(false);
+      expect(listener).toHaveBeenCalled();
+    });
+
     it("a memory built without expectsPass never holds a card for a pass", () => {
       const m = new WalkMemory();
       m.holdForOpenPass("a");
