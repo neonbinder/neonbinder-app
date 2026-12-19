@@ -50,6 +50,7 @@ import {
   playerIdsBySourceId,
   sourceIdsOfPlayer,
 } from "./playerSourceIds";
+import { sourceIdAccess, takeNewestIds } from "./newestId";
 import { openSourceIdentityKeys } from "../mlbSyncSuggestions";
 import {
   bump,
@@ -251,6 +252,13 @@ export type ApplyRosterRowsArgs = {
   plannedAdoptedKeys?: ReadonlyArray<string>;
   plannedAskedKeys?: ReadonlyArray<string>;
   nightShared?: ReadonlyArray<Id<"players">>;
+  /**
+   * NEO-817: every person id the source gave for this team tonight, in the
+   * `rosterSlot`, before any dedupe or name filter. Only the nightly sends it
+   * (with every chunk of the team); absent (a history run) a changed id is
+   * never swapped. See `lib/newestId.ts`.
+   */
+  fetchedIds?: ReadonlyArray<string>;
 };
 
 /** One person after step 1: what he does to a career NB already holds (`mlbSyncWrites.CorePlan`). */
@@ -304,6 +312,29 @@ export async function applyRosterRows(
   const sportId = await source.sportId(ctx);
 
   // 1. What each person does to a career we already hold (read only).
+  // NEO-817: decided before the leave-alone below, which an open question on
+  // exactly this person would otherwise make permanent. A swapped person is
+  // left alone for the rest of the night.
+  const swapped = await takeNewestIds(ctx, {
+    write,
+    sportId,
+    fetchedIds: args.fetchedIds,
+    access: sourceIdAccess(source.rosterSlot),
+    people: args.rows.map((r) => {
+      const birthYear = datableBirthYear(r.birthDate);
+      return {
+        key: r.key,
+        name: r.fullName,
+        ...(birthYear !== undefined ? { birthYear } : {}),
+        ...(r.bridgeId !== undefined ? { bridgeId: r.bridgeId } : {}),
+      };
+    }),
+    bridgeSlots: source.bridgeSlots,
+    teamId,
+    season,
+  });
+  // A count only (a plan counts what the apply will do); never an id or a name.
+  bump(counts, "idsSwapped", swapped.size);
   const alreadyPlanned = new Set(args.plan ? (args.plannedKeys ?? []) : []);
   const alreadyAdopted = new Set(args.plan ? (args.plannedAdoptedKeys ?? []) : []);
   const askedOpen = await openSourceIdentityKeys(
@@ -326,7 +357,7 @@ export async function applyRosterRows(
       ...(source.candidateDrop ? { candidateDrop: source.candidateDrop } : {}),
       stints: [{ teamId, fromYear: season, toYear: season }],
     };
-    if (askedOpen.has(row.key)) {
+    if (swapped.has(row.key) || askedOpen.has(row.key)) {
       plans.push({ index, row, holder: null, leftAlone: true, wire: { ...wire, stints: [] } });
       continue;
     }
@@ -603,6 +634,12 @@ export type ApplyCoachRowsArgs = {
   entries: ReadonlyArray<SourceCoachEntry>;
   plannedKeys?: ReadonlyArray<string>;
   plannedAskedKeys?: ReadonlyArray<string>;
+  /**
+   * NEO-817: every coach key the source gave for this team tonight, in the
+   * `coachSlot`. Only the nightly sends it; absent (a history run) a changed
+   * key is never swapped. See `lib/newestId.ts`.
+   */
+  fetchedIds?: ReadonlyArray<string>;
 };
 
 /** What a coach question says of him: his key, the season's team and weeks (D18). */
@@ -648,6 +685,22 @@ export async function applyCoachRows(
   const role = "manager" as const;
   const span = source.span ?? 0;
   const alreadyPlanned = new Set(args.plan ? (args.plannedKeys ?? []) : []);
+  // NEO-817: decided before the leave-alone below (an open question on exactly
+  // this coach would otherwise make it permanent). A swapped coach is left
+  // alone for the rest of the night: his stint already covers the season.
+  const swapped = await takeNewestIds(ctx, {
+    write,
+    sportId,
+    fetchedIds: args.fetchedIds,
+    access: sourceIdAccess(source.coachSlot),
+    people: args.entries.map((e) => ({ key: e.key, name: e.name })),
+    teamId,
+    season,
+    ...(source.span !== undefined ? { span: source.span } : {}),
+    role,
+  });
+  // A count only (a plan counts what the apply will do); never an id or a name.
+  bump(counts, "idsSwapped", swapped.size);
   const askedOpen = await openSourceIdentityKeys(
     ctx,
     source.coachSlot,
@@ -666,7 +719,7 @@ export async function applyCoachRows(
   const incoming = new Map<string, NflIncomingPerson>();
 
   for (const e of args.entries) {
-    if (askedOpen.has(e.key)) continue;
+    if (swapped.has(e.key) || askedOpen.has(e.key)) continue;
     const slotHolders = await playerIdsBySourceId(ctx, source.coachSlot, e.key);
     let nameCandidates: Id<"players">[] = [];
     const holdsOtherCoachKey = new Set<Id<"players">>();

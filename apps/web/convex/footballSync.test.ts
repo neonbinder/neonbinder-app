@@ -12,11 +12,11 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { normalizeTeamName } from "./teams";
 import { normalizePlayerName } from "./players";
-import { linkPlayerSourceId } from "./lib/playerSourceIds";
+import { linkPlayerSourceId, sourceIdsOfPlayer } from "./lib/playerSourceIds";
 
 const modules = (
   import.meta as unknown as {
@@ -572,5 +572,287 @@ describe("footballSync: head coaches", () => {
     const before = await snapshot(t);
     await night(t);
     expect((await snapshot(t)).players).toEqual(before.players);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-817: a person whose nflverse id (or coach key) changed takes the newest
+// one. The nightly takes it when the rule's every condition holds
+// (`lib/newestId.ts`) and asks as before otherwise. Names and ids are the
+// fixtures' invented ones.
+// ---------------------------------------------------------------------------
+
+describe("footballSync: the newest id (NEO-817)", () => {
+  type Years = NonNullable<Parameters<typeof seedPlayer>[3]>["teamYears"];
+  type Seeded = Awaited<ReturnType<typeof seedWorld>>;
+  const idsOf = (t: T, id: Id<"players">) => t.run((ctx) => sourceIdsOfPlayer(ctx, id));
+  const getPlayer = (t: T, id: Id<"players">) => t.run((ctx) => ctx.db.get(id));
+  const identities = (t: T) =>
+    t.run(async (ctx) => (await ctx.db.query("mlbSyncSuggestions").collect()).filter((r) => r.kind === "playerIdentity"));
+  const setYears = (t: T, id: Id<"players">, teamYears: Years) =>
+    t.run((ctx) => ctx.db.patch(id, { teamYears: teamYears as Doc<"players">["teamYears"] }));
+  const swaps = async (t: T, pass: "nflRosters" | "nflCoaches") => ({
+    apply: (await state(t))[pass].lastRun?.detail?.counts.idsSwapped ?? 0,
+    plan: (await state(t))[pass].lastRun?.detail?.planCounts?.idsSwapped ?? 0,
+  });
+
+  // The roster person: Quentin Vossberg, ATL; the file's id is NEW, NB holds OLD.
+  const NEW = "00-0090012";
+  const OLD = "00-0090112";
+  const NAME = "Quentin Vossberg";
+  const lineOf = (csv: string, gsis: string) => csv.split("\n").find((l) => l.includes(gsis))!;
+  /** The 2026 roster with extra lines for Quentin under other ids (and optionally another name). */
+  const rosterWith = (...extra: Array<{ gsis: string; espn?: string; name?: string }>) => {
+    const csv = fixture("roster_2026.csv");
+    const base = lineOf(csv, NEW);
+    const added = extra.map((e) => {
+      let line = base.replace(NEW, e.gsis);
+      if (e.espn !== undefined) line = line.replace("9000012", e.espn);
+      if (e.name !== undefined) line = line.replace(NAME, e.name);
+      return line;
+    });
+    return csv.replace(/\n$/, "") + "\n" + added.join("\n") + "\n";
+  };
+  async function seedQuentin(t: T, years: (w: Seeded) => Years, extra: { birthYear?: number; espn?: boolean } = {}) {
+    const w = await seedWorld(t);
+    const id = await seedPlayer(t, w.sportId, NAME, {
+      gsisId: OLD,
+      birthDate: "1998-06-21",
+      birthYear: extra.birthYear ?? 1998,
+      teamYears: years(w),
+    });
+    await t.run((ctx) => ctx.db.patch(id, { aliases: ["Q. Vossberg"] }));
+    // His own ESPN id too (the row's espn_id), as a player the sync has already seen holds it.
+    if (extra.espn !== false) await t.run((ctx) => linkPlayerSourceId(ctx, id, "espnAthleteId", "9000012"));
+    return { w, id };
+  }
+  const atl = (w: Seeded): Years => [{ teamId: w.teamOf.ATL, fromYear: 2025, toYear: 2026 }];
+
+  describe("a roster person with an nflverse question already open", () => {
+    test("takes the new id; the question is gone after one night; nothing else on him changes", async () => {
+      const t = convexTest(schema, modules);
+      const { w, id } = await seedQuentin(t, (x) => [{ teamId: x.teamOf.ATL, fromYear: 2023, toYear: 2024 }]);
+      installNflverse();
+      await night(t);
+      const open = (await identities(t)).filter((r) => r.targetId === id);
+      expect(open).toHaveLength(1);
+      expect(open[0]).toMatchObject({ syncSource: "nflverse", sourceId: { slot: "gsisId", value: NEW } });
+      expect((await idsOf(t, id)).gsisId).toBe(OLD);
+
+      await setYears(t, id, atl(w));
+      const before = (await getPlayer(t, id))!;
+      const count = (await t.run((ctx) => ctx.db.query("players").collect())).length;
+      installNflverse();
+      await night(t);
+
+      expect((await idsOf(t, id)).gsisId).toBe(NEW);
+      expect(await holderOf(t, "gsisId", OLD)).toBeNull();
+      expect((await identities(t)).filter((r) => r.targetId === id)).toEqual([]);
+      const { lastUpdated: _a, ...was } = before;
+      const { lastUpdated: _b, ...now } = (await getPlayer(t, id))!;
+      expect(now).toEqual(was);
+      expect((await t.run((ctx) => ctx.db.query("players").collect())).length).toBe(count);
+      expect(await swaps(t, "nflRosters")).toEqual({ apply: 1, plan: 1 });
+      expect((await state(t)).nflRosters.lastRun?.counts.cleared).toBeGreaterThanOrEqual(1);
+    });
+
+    test("a second night writes nothing; a dry run writes nothing and counts the swap it would make", async () => {
+      const t = convexTest(schema, modules);
+      await seedQuentin(t, atl);
+      installNflverse();
+      const first = await snapshot(t);
+      await night(t, { dryRun: true });
+      expect(await snapshot(t)).toEqual(first);
+      expect((await swaps(t, "nflRosters")).apply).toBe(1);
+      await night(t);
+      const after = await snapshot(t);
+      installNflverse();
+      await night(t);
+      expect(await snapshot(t)).toEqual(after);
+      expect(await swaps(t, "nflRosters")).toEqual({ apply: 0, plan: 0 });
+    });
+  });
+
+  describe("a roster person it does not swap: asks as before", () => {
+    type Case = {
+      title: string;
+      years?: (w: Seeded) => Years;
+      roster?: string;
+      birthYear?: number;
+      espn?: boolean;
+      extra?: (t: T, w: Seeded) => Promise<unknown>;
+    };
+    const cases: Case[] = [
+      { title: "the old id is on the team's roster the same night", roster: rosterWith({ gsis: OLD, espn: "9000112" }) },
+      {
+        // The row is dropped by the name filter, but it was fetched: it counts.
+        title: "the old id is on the team's file under an unusable name",
+        roster: rosterWith({ gsis: OLD, espn: "9000112", name: "Overlong ".repeat(40).trim() }),
+      },
+      { title: "his career has no stint on this team", years: (w) => [{ teamId: w.teamOf.BAL, fromYear: 2025, toYear: 2026 }] },
+      { title: "his stint ended before the season", years: (w) => [{ teamId: w.teamOf.ATL, fromYear: 2023, toYear: 2024 }] },
+      {
+        title: "his stint on this team is a manager stint",
+        years: (w) => [{ teamId: w.teamOf.ATL, fromYear: 2025, toYear: 2026, role: "manager" }],
+      },
+      { title: "birth years conflict", birthYear: 1990 },
+      { title: "another player of his name exists", extra: async (t, w) => seedPlayer(t, w.sportId, NAME, { birthYear: 1999 }) },
+      {
+        title: "the row's espn id is held in a bridge slot by a different player",
+        espn: false,
+        extra: async (t, w) => {
+          const other = await seedPlayer(t, w.sportId, "Ottilie Bramblecote");
+          await t.run((ctx) => linkPlayerSourceId(ctx, other, "espnAthleteId", "9000012"));
+        },
+      },
+    ];
+    test.each(cases)("$title", async ({ years, roster, birthYear, espn, extra }) => {
+      const t = convexTest(schema, modules);
+      const { w, id } = await seedQuentin(t, years ?? atl, {
+        ...(birthYear !== undefined ? { birthYear } : {}),
+        ...(espn !== undefined ? { espn } : {}),
+      });
+      if (extra) await extra(t, w);
+      installNflverse(roster !== undefined ? { bodies: { "roster_2026.csv": roster } } : {});
+      await night(t);
+      expect((await idsOf(t, id)).gsisId).toBe(OLD);
+      expect((await holderOf(t, "gsisId", NEW))?._id).not.toBe(id);
+      expect(await swaps(t, "nflRosters")).toEqual({ apply: 0, plan: 0 });
+    });
+  });
+
+  describe("the roster writer's own list", () => {
+    test("a call with no list never swaps; the same call with the team's list does", async () => {
+      const t = convexTest(schema, modules);
+      const { w, id } = await seedQuentin(t, atl);
+      const call = (fetchedIds?: string[]) =>
+        t.mutation(internal.footballSyncWrites.applyRoster, {
+          plan: false,
+          season: S,
+          teamId: w.teamOf.ATL,
+          teamCode: "ATL",
+          loadStartedAt: Date.now(),
+          rows: [{ gsisId: NEW, fullName: NAME, birthDate: "1998-06-21" }],
+          cuts: [],
+          ...(fetchedIds !== undefined ? { fetchedIds } : {}),
+        });
+      expect((await call()).counts.idsSwapped).toBeUndefined();
+      expect((await idsOf(t, id)).gsisId).toBe(OLD);
+      expect((await call([NEW])).counts.idsSwapped).toBe(1);
+      expect((await idsOf(t, id)).gsisId).toBe(NEW);
+    });
+  });
+
+  // The head coach: Gideon Fairweather coaches ATL in 2026; NB holds him under another spelling.
+  const COACH = "Gideon Fairweather";
+  const RESPELLED = "G. Fairweather";
+  async function seedGideon(t: T, years: (w: Seeded) => Years) {
+    const w = await seedWorld(t);
+    const id = await seedPlayer(t, w.sportId, COACH, { birthYear: 1965, teamYears: years(w) });
+    await t.run((ctx) => linkPlayerSourceId(ctx, id, "nflverseCoach", RESPELLED));
+    return { w, id };
+  }
+  const manager2026 = (w: Seeded): Years => [{ teamId: w.teamOf.ATL, fromYear: 2026, toYear: 2026, role: "manager" }];
+  /** games.csv with a second played ATL game in which the home coach carries the other spelling. */
+  const gamesWithBoth = () => {
+    const csv = fixture("games.csv");
+    const line = lineOf(csv, "2026_01_ARI_ATL");
+    const extra = line
+      .replace("2026_01_ARI_ATL", "2026_02_ARI_ATL")
+      .replace(",1,2026-09-13,", ",2,2026-09-20,")
+      .replace(COACH, RESPELLED);
+    return csv.replace(/\n$/, "") + "\n" + extra + "\n";
+  };
+
+  describe("a head coach with an nflverse question already open", () => {
+    test("takes the new key; the question is gone after one night; nothing else on him changes", async () => {
+      const t = convexTest(schema, modules);
+      const { w, id } = await seedGideon(t, (x) => [{ teamId: x.teamOf.ATL, fromYear: 2019, toYear: 2019, role: "manager" }]);
+      installNflverse();
+      await night(t);
+      const open = (await identities(t)).filter((r) => r.targetId === id);
+      expect(open).toHaveLength(1);
+      expect(open[0]).toMatchObject({ sourceId: { slot: "nflverseCoach", value: COACH } });
+      expect((await idsOf(t, id)).nflverseCoach).toBe(RESPELLED);
+
+      await setYears(t, id, manager2026(w));
+      const before = (await getPlayer(t, id))!;
+      installNflverse();
+      await night(t);
+
+      expect((await idsOf(t, id)).nflverseCoach).toBe(COACH);
+      expect(await holderOf(t, "nflverseCoach", RESPELLED)).toBeNull();
+      expect((await identities(t)).filter((r) => r.targetId === id)).toEqual([]);
+      const { lastUpdated: _a, ...was } = before;
+      const { lastUpdated: _b, ...now } = (await getPlayer(t, id))!;
+      expect(now).toEqual(was);
+      expect(await swaps(t, "nflCoaches")).toEqual({ apply: 1, plan: 1 });
+      // The one sweep of the night is tallied under the roster pass.
+      expect((await state(t)).nflRosters.lastRun?.counts.cleared).toBeGreaterThanOrEqual(1);
+    });
+
+    test("a second night writes nothing; a dry run writes nothing and counts the swap it would make", async () => {
+      const t = convexTest(schema, modules);
+      const { w } = await seedGideon(t, manager2026);
+      installNflverse();
+      const first = await snapshot(t);
+      await night(t, { dryRun: true });
+      expect(await snapshot(t)).toEqual(first);
+      expect((await swaps(t, "nflCoaches")).apply).toBe(1);
+      expect(w.teamOf.ATL).toBeDefined();
+      await night(t);
+      const after = await snapshot(t);
+      installNflverse();
+      await night(t);
+      expect(await snapshot(t)).toEqual(after);
+      expect(await swaps(t, "nflCoaches")).toEqual({ apply: 0, plan: 0 });
+    });
+  });
+
+  describe("a head coach it does not swap: asks as before", () => {
+    type Case = {
+      title: string;
+      years?: (w: Seeded) => Years;
+      games?: string;
+      extra?: (t: T, w: Seeded) => Promise<unknown>;
+    };
+    const cases: Case[] = [
+      { title: "both spellings coach the team in the season", games: gamesWithBoth() },
+      { title: "his manager stint is on another team", years: (w) => [{ teamId: w.teamOf.BAL, fromYear: 2026, toYear: 2026, role: "manager" }] },
+      { title: "his manager stint is another season", years: (w) => [{ teamId: w.teamOf.ATL, fromYear: 2024, toYear: 2025, role: "manager" }] },
+      { title: "his stint on this team is a playing stint", years: (w) => [{ teamId: w.teamOf.ATL, fromYear: 2026, toYear: 2026 }] },
+      { title: "another player of his name exists", extra: async (t, w) => seedPlayer(t, w.sportId, COACH, { birthYear: 1970 }) },
+    ];
+    test.each(cases)("$title", async ({ years, games, extra }) => {
+      const t = convexTest(schema, modules);
+      const { w, id } = await seedGideon(t, years ?? manager2026);
+      if (extra) await extra(t, w);
+      installNflverse(games !== undefined ? { bodies: { "games.csv": games } } : {});
+      await night(t);
+      expect((await idsOf(t, id)).nflverseCoach).toBe(RESPELLED);
+      expect((await holderOf(t, "nflverseCoach", COACH))?._id).not.toBe(id);
+      expect(await swaps(t, "nflCoaches")).toEqual({ apply: 0, plan: 0 });
+    });
+  });
+
+  describe("the coach writer's own list", () => {
+    test("a call with no list never swaps; the same call with the team's list does", async () => {
+      const t = convexTest(schema, modules);
+      const { w, id } = await seedGideon(t, manager2026);
+      const call = (fetchedIds?: string[]) =>
+        t.mutation(internal.footballSyncWrites.applyCoaches, {
+          plan: false,
+          season: S,
+          teamId: w.teamOf.ATL,
+          teamCode: "ATL",
+          loadStartedAt: Date.now(),
+          entries: [{ coach: COACH, firstWeek: 1, lastWeek: 1, games: 1 }],
+          ...(fetchedIds !== undefined ? { fetchedIds } : {}),
+        });
+      expect((await call()).counts.idsSwapped).toBeUndefined();
+      expect((await idsOf(t, id)).nflverseCoach).toBe(RESPELLED);
+      expect((await call([COACH])).counts.idsSwapped).toBe(1);
+      expect((await idsOf(t, id)).nflverseCoach).toBe(COACH);
+    });
   });
 });

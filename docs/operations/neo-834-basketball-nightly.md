@@ -71,6 +71,28 @@ reach NB; headshots, heights and the like are dropped at the adapter.
   NB player holds. A coach is never linked by name: a name candidate is always a
   question. ESPN's team page carries no birth date, so a coach question never
   carries one.
+- **A changed id (NEO-817).** ESPN sometimes gives a player or a coach a second
+  id in the league's slot, so NB's row holds the old one and the name finds one
+  player linked to a different id, asked about every night. Jason, 2026-12-19:
+  "I'd rather have the newest id stored so that we correctly pick up any
+  updates, like changing teams", for players and coaches, in every sync
+  (`lib/newestId.ts`). In the nightly, a row whose id nobody holds takes the
+  place of the id NB already holds for the one player it fits, and no question
+  is raised, when: nobody holds the incoming id; he is the only player of his
+  name in the sport (aliases count); he holds a different value in that slot;
+  his birth year does not conflict with the row's (only both known and different
+  blocks); he already has a stint for this team, in this role, covering the
+  season (an undated or open stint counts); his held id is not in the team's
+  file tonight (every athlete id its roster rows gave, as read, before the
+  cross-team dedupe and the name filter) for a roster row, or the team's coach
+  list for a coach; the row's second id, if it has one, is not held in a bridge
+  slot by a different player; and no other row of the same call would take the
+  same player. The old id is discarded, nothing else on the player changes.
+  Anything else is asked as before. It runs before the leave-alone of a person
+  with an open question, so such a question is answered by the same night's
+  sweep. A history run never does it. Each swap is counted (`idsSwapped`, a
+  count only, in the night's detail counts, plan and apply alike); it is not a
+  safety-stop threshold.
 - **Never:** deletes or renames an NB row, ends a stint (no status closes
   anything, and a player missing from a file closes nothing), creates a team, or
   guesses a team by name.

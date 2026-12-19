@@ -321,6 +321,12 @@ export const applyRoster = internalMutation({
     plannedAdoptedKeys: v.optional(v.array(v.string())),
     plannedAskedKeys: v.optional(v.array(v.string())),
     nightShared: v.optional(v.array(v.id("players"))),
+    /**
+     * NEO-817: every id the source gave for this team tonight (before any
+     * dedupe or filter), sent by the current night with each chunk. Absent
+     * (a history run) a changed id is never swapped (`lib/newestId.ts`).
+     */
+    fetchedIds: v.optional(v.array(v.string())),
   },
   returns: footballChunkResultValidator,
   handler: async (ctx, args) =>
@@ -342,6 +348,7 @@ export const applyRoster = internalMutation({
         plannedAdoptedKeys: keysInSlot(slot, args.plannedAdoptedKeys),
         plannedAskedKeys: keysInSlot(slot, args.plannedAskedKeys),
         nightShared: args.nightShared,
+        ...(args.fetchedIds !== undefined ? { fetchedIds: args.fetchedIds } : {}),
       });
       return scopedResult(slot, out);
     }),
@@ -376,6 +383,12 @@ export const applyCoaches = internalMutation({
     entries: v.array(coachEntryValidator),
     plannedKeys: v.optional(v.array(v.string())),
     plannedAskedKeys: v.optional(v.array(v.string())),
+    /**
+     * NEO-817: every id the source gave for this team tonight (before any
+     * dedupe or filter), sent by the current night with each chunk. Absent
+     * (a history run) a changed id is never swapped (`lib/newestId.ts`).
+     */
+    fetchedIds: v.optional(v.array(v.string())),
   },
   returns: footballChunkResultValidator,
   handler: async (ctx, args) =>
@@ -390,6 +403,7 @@ export const applyCoaches = internalMutation({
         entries: args.entries.map((e) => ({ key: e.coachId, name: e.name })),
         plannedKeys: keysInSlot(slot, args.plannedKeys),
         plannedAskedKeys: keysInSlot(slot, args.plannedAskedKeys),
+        ...(args.fetchedIds !== undefined ? { fetchedIds: args.fetchedIds } : {}),
       });
       return scopedResult(slot, out);
     }),

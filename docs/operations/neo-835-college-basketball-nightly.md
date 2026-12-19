@@ -66,6 +66,28 @@ id) reach NB; the rest of a file is dropped at the adapter.
   who may be a same-name NB player and is neither proven nor ruled out, and a coach whose name an NB player already
   carries (a coach is never linked by name). These are suggestions in Player
   Management, labelled by source (`hoopR`, `wehoop`, `ESPN`).
+- **A changed id (NEO-817).** ESPN sometimes gives a head coach a second id, so
+  NB's row holds the old one and the name finds one player linked to a different
+  id, asked about every night. Only head coaches: a college athlete holds many
+  ids per person, so the rosters never swap. The season is `{L-1, L}`, so only a
+  stint covering both years counts. Jason, 2026-12-19: "I'd rather have the
+  newest id stored so that we correctly pick up any updates, like changing
+  teams", for players and coaches, in every sync (`lib/newestId.ts`). In the
+  nightly, a row whose id nobody holds takes the place of the id NB already
+  holds for the one player it fits, and no question is raised, when: nobody
+  holds the incoming id; he is the only player of his name in the sport (aliases
+  count); he holds a different value in that slot; his birth year does not
+  conflict with the row's (only both known and different blocks); he already has
+  a stint for this team, in this role, covering the season (an undated or open
+  stint counts); his held id is not in the school's fetched head coach (one per
+  school); the row's second id, if it has one, is not held in a bridge slot by a
+  different player; and no other row of the same call would take the same
+  player. The old id is discarded, nothing else on the player changes. Anything
+  else is asked as before. It runs before the leave-alone of a person with an
+  open question, so such a question is answered by the same night's sweep. A
+  history run never does it. Each swap is counted (`idsSwapped`, a count only,
+  in the night's detail counts, plan and apply alike); it is not a safety-stop
+  threshold.
 - **Never:** deletes or renames an NB row, creates a team, closes a stint (a
   player missing from a file closes nothing), or guesses a school by name.
 
