@@ -210,6 +210,11 @@ const MANU_RENAMED = "Manufactured Patch";
 const SER2_CHIP = "S2";
 const SER2_NAME = "Series Two";
 const SER2_LINE = /^Series Two \(SER2\)\.$/m;
+/**
+ * BSC lists this Relics card twice, number, player and team alike (SET-REGISTRY.md, the publisher's
+ * checklist table), so the set holds two. It is the first in the walk whose title has room for SER2.
+ */
+const TWIN_NUMBER = "PPR-DU";
 /** The token as a whole word, for a title or description. */
 function word(token: string): RegExp {
   return new RegExp(`\\b${escapeRe(token)}\\b`);
@@ -259,11 +264,17 @@ async function openCardOnScreen(page: Page): Promise<CardOnScreen> {
   return { number: m[1].trim(), who, surname: who.split(" ").pop() ?? who };
 }
 
-/** In the open checklist: find `card` by its player and open its drawer. EXIT the drawer is open. */
+/**
+ * In the open checklist: find `card` by its player and open its drawer. EXIT the drawer is open.
+ * For the twins (`TWIN_NUMBER`) it opens the first of the two: they are the same card twice, with
+ * the same tags, so either one reads the answer.
+ */
 async function openCardDrawer(page: Page, card: CardOnScreen): Promise<Locator> {
   await page.getByRole("searchbox", { name: "Search cards" }).fill(card.who);
-  await expect(editCardButton(page, card.number), `one #${card.number} card of ${card.who}`).toHaveCount(1);
-  await editCardButton(page, card.number).click();
+  const edit = editCardButton(page, card.number);
+  const rows = card.number === TWIN_NUMBER ? 2 : 1;
+  await expect(edit, `#${card.number} cards of ${card.who}`).toHaveCount(rows);
+  await edit.first().click();
   const drawer = page.getByRole("dialog");
   await expect(drawer.getByRole("textbox", { name: "Card title", exact: true })).toHaveValue(new RegExp(escapeRe(card.surname)));
   return drawer;

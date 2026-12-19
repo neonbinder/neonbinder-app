@@ -25576,6 +25576,9 @@ export const commitCardChecklistChunk = internalMutation({
         const teamsInDispute = (card.sourceDisagreements ?? []).some(
           (e) => e.field === "teams",
         );
+        const playersInDispute = (card.sourceDisagreements ?? []).some(
+          (e) => e.field === "players",
+        );
         const listingNamesATeam = (card.bscTeamHint?.trim() ?? "") !== "" || teamsInDispute;
         const bornTeams = defaultTeamOnCardIds(
           {
@@ -25754,10 +25757,16 @@ export const commitCardChecklistChunk = internalMutation({
             // is born with a team and no player (`isTeamCardShape`, the card's
             // own row as it is inserted). New cards only.
             claimedChips: card.claimedChips,
-            teamCard: isTeamCardShape({
-              players: [...(born.playerIds ?? []), ...insertPendingPlayerNames],
-              teams: [...(insertTeamOnCardIds ?? []), ...insertPendingTeamNames],
-            }),
+            // NEO-915 — and not when the sources still dispute the players: the
+            // disputed field holds nothing on the new row, but the sources
+            // name someone, so the card is not a team card (product invariant
+            // 8: missing because disputed is a data claim, not an absence).
+            teamCard:
+              !playersInDispute &&
+              isTeamCardShape({
+                players: [...(born.playerIds ?? []), ...insertPendingPlayerNames],
+                teams: [...(insertTeamOnCardIds ?? []), ...insertPendingTeamNames],
+              }),
             printRun: card.printRun,
             // NEO-714 — born with the card; no row default, no variant refresh.
             unnumberedPrintRun: card.unnumberedPrintRun,

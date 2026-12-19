@@ -74,3 +74,15 @@ Related: [[patterns_trait_chip_specs_neo693]].
   dialog name matches `#N\b`; term `/^Card type$/` (the panel also has "Type"/"Insert": match exactly), definition
   `/^Team Card$/`. Negative on a chipless card after a positive `/^Set$/` term. Plant: `CardTypesRow` returns null.
 - **Chip title:** `chips.getByTitle("Team Card", { exact: true })` toHaveAccessibleName("Toggle TC").
+
+- **Why a card carries TC is decided once, at insert.** Read it off the drawer's `Toggle TC` before trusting a title
+  that ends " TC". A name ruled "not a player" on the walk was still a pending name at insert, so that card has no TC;
+  a card whose sources DISAGREE on the player is inserted with no ids and no pending names, so `isTeamCardShape` read
+  it as a team card (seen on the NEO-915 branch: a real player's card with TC in its title). Check whether that is
+  still so before computing an exact title for a disputed card, and never add " TC" to make such a spec pass.
+- **A spec that picks "the first walk card whose title has room" can land on a twin.** BSC lists 2010 Topps Peak
+  Performance Relics `PPR-DU` twice, identical (SET-REGISTRY's checklist table), so `editCardButton` finds 2 rows.
+  Expect the twins' count by name and open either; do not skip past them on the walk, because `skipCard` proves a move
+  by a different face and the twins' faces read the same.
+- **Plants:** `enterKeepsTyped={false}` in `TagChipField` reddens the `aria-selected` "false" assert, not the later
+  Enter one (the first suggestion arrives preselected).

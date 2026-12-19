@@ -89,6 +89,10 @@ function card(opts: {
   attributes?: string[];
   applyFields?: string[];
   baseVersion?: number;
+  checklistConflict?: {
+    players?: { marketplace: string[]; checklist: string[] };
+    teams?: { marketplace: string[]; checklist: string[] };
+  };
 }) {
   return {
     cardNumber: opts.cardNumber,
@@ -101,6 +105,7 @@ function card(opts: {
     ...(opts.attributes ? { attributes: opts.attributes } : {}),
     ...(opts.applyFields ? { applyFields: opts.applyFields } : {}),
     ...(opts.baseVersion !== undefined ? { baseVersion: opts.baseVersion } : {}),
+    ...(opts.checklistConflict ? { checklistConflict: opts.checklistConflict } : {}),
   };
 }
 
@@ -264,6 +269,80 @@ describe("commitCardChecklist: a new card with a team and no player is born a te
     expect(rows.get("1")!.listingTitle).toMatch(/\bTC$/);
     expect(rows.get("1")!.listingDescription).toContain("Team Card (TC).");
     expect(rows.get("9")!.attributes ?? []).toEqual([]);
+    await settle(t);
+  });
+});
+
+describe("commitCardChecklist: a card whose players are in dispute is not born a team card (NEO-915)", () => {
+  const noTc = (row: Doc<"cardChecklist">) => {
+    expect(row.attributes ?? []).not.toContain("TC");
+    expect(row.listingTitle).not.toMatch(/\bTC\b/);
+    expect(row.listingDescription).not.toContain("Team Card (TC)");
+  };
+
+  test("players disputed against the publisher's checklist: no TC at birth, and none once the operator settles the player", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, leafId } = await seedTree(t);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("players", {
+        name: "Pete Rose",
+        nameNormalized: "pete rose",
+        sportId,
+        lastUpdated: 1,
+      });
+    });
+
+    await commit(t, sportId, leafId, [
+      card({
+        cardNumber: "1",
+        bscRef: "B1",
+        teams: ["Cincinnati Reds"],
+        checklistConflict: { players: { marketplace: ["Pete Rose"], checklist: ["Johnny Bench"] } },
+      }),
+    ]);
+
+    const born = (await rowsByNumber(t, leafId)).get("1")!;
+    expect(born.sourceDisagreements?.map((e) => e.field)).toEqual(["players"]);
+    expect(born.playerIds ?? []).toEqual([]);
+    expect(born.pendingPlayerNames ?? []).toEqual([]);
+    noTc(born);
+
+    await t.withIdentity(ADMIN_IDENTITY).mutation(api.tidyCards.pickSourceValue, {
+      cardId: born._id,
+      field: "players",
+      value: ["Pete Rose"],
+    });
+    const settled = (await rowsByNumber(t, leafId)).get("1")!;
+    expect(settled.playerIds?.length ?? 0).toBe(1);
+    expect(settled.sourceDisagreements).toBeUndefined();
+    noTc(settled);
+    await settle(t);
+  });
+
+  test("a real team card (no source names a player) is still born with TC", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, leafId } = await seedTree(t);
+    await commit(t, sportId, leafId, [card({ cardNumber: "1", bscRef: "B1", teams: ["Cincinnati Reds"] })]);
+    const born = (await rowsByNumber(t, leafId)).get("1")!;
+    expect(born.sourceDisagreements).toBeUndefined();
+    expect(born.attributes).toEqual(["TC"]);
+    expect(born.listingTitle).toMatch(/\bTC$/);
+    await settle(t);
+  });
+
+  test("only the teams in dispute (no player named): the team is held, so no TC, as before", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, leafId } = await seedTree(t);
+    await commit(t, sportId, leafId, [
+      card({
+        cardNumber: "1",
+        bscRef: "B1",
+        checklistConflict: { teams: { marketplace: ["Cincinnati Reds"], checklist: ["Chicago Cubs"] } },
+      }),
+    ]);
+    const born = (await rowsByNumber(t, leafId)).get("1")!;
+    expect(born.sourceDisagreements?.map((e) => e.field)).toEqual(["teams"]);
+    noTc(born);
     await settle(t);
   });
 });

@@ -2496,10 +2496,17 @@ async function insertOneCopy(
       // NEO-743 — a copy born with a team and no player is a team card,
       // read off the copy's own row (its default player and Set Team
       // included), not off its source.
-      teamCard: isTeamCardShape({
-        players: [...(born.playerIds ?? []), ...(source.pendingPlayerNames ?? [])],
-        teams: [...(teamOnCardIds ?? []), ...(source.pendingTeamNames ?? [])],
-      }),
+      //
+      // NEO-915 — not when the source's players are still in dispute: the
+      // source holds no player for it, but its sources name someone, and the
+      // copy (which does not carry the review state) must not read that as
+      // a team card.
+      teamCard:
+        !(source.sourceDisagreements ?? []).some((e) => e.field === "players") &&
+        isTeamCardShape({
+          players: [...(born.playerIds ?? []), ...(source.pendingPlayerNames ?? [])],
+          teams: [...(teamOnCardIds ?? []), ...(source.pendingTeamNames ?? [])],
+        }),
     }),
     printRun: copy.printRun,
     // NEO-714 — the copy's own marketplace row's value, never the source's.
