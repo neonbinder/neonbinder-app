@@ -1,4 +1,8 @@
+import { useId } from "react";
+import { useQuery } from "convex/react";
 import { NavLink, Outlet } from "react-router";
+import { api } from "@/convex/_generated/api";
+import { NavCountBadge, navCountText } from "@/components/modules/binder-tabs";
 
 /**
  * Shell for /admin — the admin tools section (NEO-155).
@@ -25,6 +29,9 @@ import { NavLink, Outlet } from "react-router";
  * The "Admin" h1 lives here rather than in the panels, which is why the Set
  * Builder page heads its content with an h2.
  */
+
+/** The tab that carries the open-request count. */
+const REQUESTS_PATH = "/admin/card-requests";
 
 export const SECTIONS = [
   // NEO-780. This year's sets that still need building; it leads to the Set
@@ -55,8 +62,10 @@ export const SECTIONS = [
   // didn't exist yet; its page header planned the move here all along.
   { label: "Pipeline Runs", path: "/admin/pipeline-runs" },
   // NEO-361. What collectors asked us to add; approving one usually means a
-  // trip to the Set Builder, which leads the list.
-  { label: "Card Requests", path: "/admin/card-requests" },
+  // trip to the Set Builder, which leads the list. NEO-916: every open request
+  // from collectors lives here (cards, sets, photos and sync reports), and the
+  // tab carries a pink count of them.
+  { label: "Collector Requests", path: REQUESTS_PATH },
   // NEO-370. Every collector's marketplace sync, read-only: the same screen
   // as Inventory → Sync status, for troubleshooting.
   { label: "Sync Status", path: "/admin/sync-status" },
@@ -69,6 +78,9 @@ export default function AdminSectionLayout() {
   // Sports column below the fold. "Baseball" rendered but was never VISIBLE, so
   // setup.yaml failed and took the whole E2E suite with it. Every header line
   // here costs the tool underneath it.
+  // NEO-916: the open requests, every kind, as a pink count on the Collector Requests tab.
+  const open = useQuery(api.requests.crewOpenCounts, {});
+  const openText = navCountText(open ? { unread: open.open, more: open.more } : undefined);
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-bold">Admin</h1>
@@ -79,17 +91,7 @@ export default function AdminSectionLayout() {
         <ul className="flex flex-wrap gap-x-6 gap-y-2">
           {SECTIONS.map((section) => (
             <li key={section.path}>
-              <NavLink
-                to={section.path}
-                className={({ isActive }) =>
-                  "block px-1 py-3 -mb-px border-b-2 text-sm font-medium transition-colors focus-outline rounded-sm " +
-                  (isActive
-                    ? "border-neon-orange-text text-neon-orange-text"
-                    : "border-transparent text-ink-3 hover:text-foreground hover:border-control")
-                }
-              >
-                {section.label}
-              </NavLink>
+              <SectionLink section={section} count={section.path === REQUESTS_PATH ? openText : null} />
             </li>
           ))}
         </ul>
@@ -97,5 +99,25 @@ export default function AdminSectionLayout() {
 
       <Outlet />
     </div>
+  );
+}
+
+/** One sub-nav link; a count reads as its description ("3 open"), so the link's name stays its label. */
+function SectionLink({ section, count }: { section: (typeof SECTIONS)[number]; count: string | null }) {
+  const badgeId = useId();
+  return (
+    <NavLink
+      to={section.path}
+      aria-describedby={count ? badgeId : undefined}
+      className={({ isActive }) =>
+        "flex items-center gap-2 px-1 py-3 -mb-px border-b-2 text-sm font-medium transition-colors focus-outline rounded-sm " +
+        (isActive
+          ? "border-neon-orange-text text-neon-orange-text"
+          : "border-transparent text-ink-3 hover:text-foreground hover:border-control")
+      }
+    >
+      {section.label}
+      {count && <NavCountBadge id={badgeId} text={count} word="open" tone="pink" />}
+    </NavLink>
   );
 }

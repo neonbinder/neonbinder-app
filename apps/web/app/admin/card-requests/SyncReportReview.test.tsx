@@ -250,6 +250,18 @@ describe("SyncReportReview", () => {
     expect(screen.getByLabelText(BOX).getAttribute("aria-describedby")).toBeNull();
   });
 
+  it("a report closed as fixed and still awaiting its sync reads as Fixed, with nothing to press (NEO-916: opened from Resolved)", () => {
+    answers.set(
+      "syncReports:review",
+      review({ state: "closed", resolution: "fixed", closedAt: 5, alsoReportedBy: 0, awaiting: "syncToSee" }),
+    );
+    show();
+    screen.getByText("Fixed");
+    screen.getByText(`Closed ${syncReportWhen(5)}`);
+    expect(screen.queryByRole("button", { name: "Mark fixed" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Not a bug" })).toBeNull();
+  });
+
   it("one the collector closed themselves says so", () => {
     answers.set("syncReports:review", review({ state: "closed", closedAt: 5, alsoReportedBy: 0 }));
     show();

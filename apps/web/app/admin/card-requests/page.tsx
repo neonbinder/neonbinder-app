@@ -1,10 +1,11 @@
 import { useQuery } from "convex/react";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
-import type { Infer } from "convex/values";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
-import type { requestStatusValidator } from "@/convex/collectionRequests";
 import ChipGroup from "@/app/collection/final/ChipGroup";
+import { Switch } from "@/components/primitives/Switch";
+import { RESOLUTION_WORDS } from "@/lib/requests/kinds";
 import { PLATFORM_NAME } from "@/lib/marketplace/listing-copy";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import RequestReview from "./RequestReview";
@@ -14,71 +15,132 @@ import AlsoReportedTag from "./AlsoReportedTag";
 import UnreadTag from "./UnreadTag";
 import { reportSummary, waitedFor } from "./syncReportCopy";
 
-/** A request's status as the card and set queue reads it (a request the collector closed is nobody's to review). */
-type RequestStatus = Infer<typeof requestStatusValidator>;
-type Status = Exclude<RequestStatus, "closed">;
-
-const FILTERS: { id: Status; label: string }[] = [
-  { id: "waiting", label: "Waiting" },
-  { id: "declined", label: "Not added" },
-  { id: "added", label: "Added" },
-];
-
-/** `?kind=sync`: the Sync reports list in place of card and set requests. */
+/** `?kind=sync`: the Sync reports list. */
 export const SYNC_KIND = "sync";
+/** `?kind=catalog`: the Card requests list (card, set and photo requests). */
+export const CATALOG_KIND = "catalog";
+/** `&resolved=1`: the Card requests or Sync reports list with its resolved requests beneath the open ones. */
+export const RESOLVED_PARAM = "resolved";
 
-/** What the list shows: card and set requests by status, or open sync reports. */
-type View = { kind: "requests"; status: Status } | { kind: "sync" };
+/** What the list shows: every open request (the bare page), the card, set and photo ones, or the sync reports. */
+type View = "waiting" | "cards" | "sync";
 
-/** The "Show" chips: one per request status, then Sync reports. */
-type Chip = Status | typeof SYNC_KIND;
-const CHIPS: { value: Chip; label: string }[] = [
-  ...FILTERS.map((f) => ({ value: f.id, label: f.label })),
-  { value: SYNC_KIND, label: "Sync reports" },
+const CHIPS: { value: View; label: string }[] = [
+  { value: "waiting", label: "Waiting" },
+  { value: "cards", label: "Card requests" },
+  { value: "sync", label: "Sync reports" },
 ];
-const chipOf = (view: View): Chip => (view.kind === "sync" ? SYNC_KIND : view.status);
-const viewOfChip = (chip: Chip): View => (chip === SYNC_KIND ? { kind: "sync" } : { kind: "requests", status: chip });
 
+/** An old `?status=...` URL names no view of today's: it reads as Waiting. */
 function viewOf(params: URLSearchParams): View {
-  if (params.get("kind") === SYNC_KIND) return { kind: "sync" };
-  const status = params.get("status");
-  const known = FILTERS.find((f) => f.id === status);
-  return { kind: "requests", status: known ? known.id : "waiting" };
+  const kind = params.get("kind");
+  if (kind === SYNC_KIND) return "sync";
+  if (kind === CATALOG_KIND) return "cards";
+  return "waiting";
 }
 
-/** The URL for a view, with nothing open. Waiting requests is the bare page. */
+/** Whether the view lists its resolved requests too: a Card requests or Sync reports tab, switched on. Waiting is open requests only. */
+function resolvedOf(params: URLSearchParams, view: View): boolean {
+  return view !== "waiting" && params.get(RESOLVED_PARAM) === "1";
+}
+
+/** The URL for a view, with nothing open and Resolved off. Waiting is the bare page. */
 function paramsOf(view: View): URLSearchParams {
   const next = new URLSearchParams();
-  if (view.kind === "sync") next.set("kind", SYNC_KIND);
-  else if (view.status !== "waiting") next.set("status", view.status);
+  if (view === "sync") next.set("kind", SYNC_KIND);
+  else if (view === "cards") next.set("kind", CATALOG_KIND);
   return next;
 }
 
-/** What a queue row's title starts with, by its kind. NEO-381 adds a collector's stock photo suggestion. */
+/** One request in the list, whatever its kind. */
+type Row = FunctionReturnType<typeof api.requests.queue>["rows"][number];
+type Kind = Row["kind"];
+
+/** What a row's title starts with when it isn't a sync report (that names its marketplace). */
 const KIND_WORD = { card: "Card: ", set: "Set: ", photo: "Photo: " } as const;
 
+const DATE = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
 /**
- * NEO-381 — the review for one card, set or photo request. The list names
- * the kind when the item is in it; a link to one it doesn't show (another
- * chip's, or while the list loads) asks the photo review, which answers null
- * for a card or set request, and only then draws the card and set review.
- * Keyed by the request, so the kind it settles on is that request's.
+ * The "what, waited N" line (a resolved row says how it ended and when: "Fixed
+ * on Nov 13, 2026"). A sync report names what it holds back; a card,
+ * set or photo request says "photos" when it carries some and "reopened, was
+ * added/declined" when the collector wrote again after a decision.
  */
-function CatalogReview({
+function rowSummary(r: Row, now: number): string {
+  if (r.state === "closed" && r.resolution !== undefined) {
+    return `${RESOLUTION_WORDS[r.resolution]}${r.closedAt !== undefined ? ` on ${DATE.format(r.closedAt)}` : ""}`;
+  }
+  const waited = waitedFor(r.openedAt, now);
+  if (r.kind === "sync") return `${reportSummary(r.heldBack ?? 0, r.failed === true)}, ${waited}`;
+  const what = [
+    r.hasPhotos === true && r.kind !== "photo" ? "photos" : null,
+    r.state === "open" && r.resolution !== undefined ? `reopened, was ${r.resolution === "added" ? "added" : "declined"}` : null,
+  ].filter((w): w is string => w !== null);
+  return [...what, waited].join(" · ");
+}
+
+/**
+ * One request in the list, the same look for every kind: the kind (a card,
+ * set or photo) or the marketplace (a sync report) first, the label, what it
+ * is and how long it has waited, the "New message" and "+N reported" tags, and
+ * the collector's latest note quoted beneath.
+ */
+function RequestRow({
+  r,
+  now,
+  open,
+  onOpen,
+  itemClass,
+}: {
+  r: Row;
+  now: number;
+  open: boolean;
+  onOpen: () => void;
+  itemClass: string;
+}) {
+  return (
+    <button type="button" aria-current={open ? "true" : undefined} onClick={onOpen} className={itemClass}>
+      <span className="block text-sm text-ink">
+        <span className="text-ink-3">
+          {"platform" in r.subject ? `${PLATFORM_NAME[r.subject.platform]}: ` : r.kind === "sync" ? "" : KIND_WORD[r.kind]}
+        </span>
+        {r.label}
+      </span>
+      <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-3">
+        <span>{rowSummary(r, now)}</span>
+        <AlsoReportedTag n={r.alsoReportedBy ?? 0} />
+        {r.crewUnread && r.state === "open" && <UnreadTag word="New message" />}
+      </span>
+      {r.note && <span className="mt-1 block line-clamp-2 text-xs text-ink-2">“{r.note}”</span>}
+    </button>
+  );
+}
+
+/**
+ * The review for one request, chosen by its kind. The list names the kind when
+ * the request is in it; a link to one the list doesn't show (another view's,
+ * or while the list loads) asks the server (`requests.crewThread`). A bad or
+ * gone id answers null and falls to the card and set review, which reads it as
+ * "not there". Keyed by the request, so the kind it settles on is that
+ * request's.
+ */
+function RequestReviewPane({
   requestId,
   listedKind,
   onDone,
 }: {
   requestId: string;
-  listedKind: keyof typeof KIND_WORD | undefined;
+  listedKind: Kind | undefined;
   onDone: () => void;
 }) {
-  // Kept once known: a decided request leaves the Waiting list, and its review must stay put with its outcome.
+  // Kept once known: a decided request leaves the list, and its review must stay put with its outcome.
   const [known, setKnown] = useState(listedKind);
-  const photo = useQuery(api.catalogPhotos.review, (known ?? listedKind) ? "skip" : { requestId });
-  const kind = known ?? listedKind ?? (photo === undefined ? undefined : photo ? "photo" : "card");
+  const thread = useQuery(api.requests.crewThread, (known ?? listedKind) ? "skip" : { id: requestId });
+  const kind = known ?? listedKind ?? (thread === undefined ? undefined : thread ? thread.request.kind : "card");
   if (kind !== undefined && known === undefined) setKnown(kind);
   if (kind === undefined) return <p className="text-sm text-ink-3">Loading…</p>;
+  if (kind === "sync") return <SyncReportReview reportId={requestId} onDone={onDone} />;
   return kind === "photo" ? (
     <PhotoReview requestId={requestId} onDone={onDone} />
   ) : (
@@ -86,78 +148,81 @@ function CatalogReview({
   );
 }
 
+/** One line under the title, true of the view. */
+const INTRO: Record<View, string> = {
+  waiting: "Every open request from collectors. New messages first, then the oldest.",
+  cards: "Cards, sets and photos collectors asked us to add.",
+  sync: "Sets collectors reported as held back or failing to sync. Closing one closes every report on that set.",
+};
+
+/** What an empty list says. */
+const EMPTY: Record<View, string> = {
+  waiting: "Nothing waiting. Nice.",
+  cards: "No card requests waiting. Nice.",
+  sync: "No sync reports open. Smooth sailing.",
+};
+
 /** History state on an entry opened from the bare list, so "Back to the list" can step back to it. */
 type OpenState = { fromList?: boolean } | null;
 
 /**
- * /admin/card-requests — NEO-361. What collectors asked us to add: a card in
- * a set we have, or a set we don't. Pick one to review it: approve it as a
- * catalog card (one already there, or one added here), approve a set once
- * it is built in the set builder, or decline with a note the collector
- * reads. Approving moves the collector's copies onto the catalog card;
+ * /admin/card-requests — Collector Requests. NEO-361, NEO-916. Everything
+ * collectors have open with us, in one list: Waiting (the bare page) is every
+ * open request of every kind, Card requests the cards, sets and photos
+ * collectors asked us to add (`?kind=catalog`), Sync reports the held-back or
+ * failing sets they reported (`?kind=sync`, NEO-536). The server's order
+ * holds: a collector's message the crew has not opened first, then the oldest.
+ * Card requests and Sync reports have a Resolved switch, off by default
+ * (`&resolved=1`): on, that tab's resolved requests follow the open ones,
+ * newest decided first, each saying how it ended and when. A collector's own
+ * withdrawal has no resolution and is never listed. Switching chips starts
+ * the other tab with it off. Pick one to review it: approve a card or set (a set once it is built in the
+ * set builder), decline with a note the collector reads, or answer a sync
+ * report and close it as Fixed or Not a bug (which closes every open report on
+ * that set). Approving moves the collector's copies onto the catalog card;
  * declining leaves the card theirs, privately.
  *
- * NEO-536 — and the held-back sets collectors reported (`?kind=sync`).
- *
  * NEO-720: every ask is a request with a thread, and a review is that thread
- * with the kind's own actions in it. The sync list is one row per collector's
- * request ("+N reported" says how many others have the same set open); a row
- * whose collector wrote last says "New message" and comes first. Closing one
- * as Fixed or Not a bug closes every open report on that set. Opened bare, the
- * page lands on the chip that holds a message the crew has not opened (Sync
- * reports when only they have one; Waiting otherwise), replacing the bare entry
- * and holding the list ("Loading…") until it is decided; a URL that names a
- * view or an item always wins and shows at once.
+ * with the kind's own actions in it. One row look for every kind; a sync row
+ * says "+N reported" for the others who have the same set open and a row whose
+ * collector wrote last says "New message". The review is chosen by the
+ * request's kind, from the listed row or, for a link to one the list doesn't
+ * show, by asking the server.
  *
- * The view lives in the URL so Back works: each "Show" chip (`?status=`,
- * `?kind=sync`) is a view of its own and pushes an entry, as a tab does, and
- * opening one item (`?open=<id>`, a request's id) pushes one, so Back steps back one view at a time. The
- * dashboard links straight to one item. A malformed `?open=` id is harmless:
- * both reviews take a plain string and the server normalizes it, so it reads
- * as "not there". Whenever an item closes (Back to the list, browser Back or
- * Forward), the keyboard goes back to the list. The chips are the house
- * roving radio group (`ChipGroup`): one Tab stop, the arrow keys move and
- * pick.
+ * The view lives in the URL so Back works: each "Show" chip (the bare page,
+ * `?kind=catalog`, `?kind=sync`) is a view of its own and pushes an entry, as a
+ * tab does, and opening one item (`?open=<id>`, a request's id) pushes one, so
+ * Back steps back one view at a time. An old `?status=` URL reads as Waiting.
+ * The dashboard links straight to one item. A malformed `?open=` id is
+ * harmless: the reviews take a plain string and the server normalizes it, so
+ * it reads as "not there". Whenever an item closes (Back to the list, browser
+ * Back or Forward), the keyboard goes back to the list. The chips are the
+ * house roving radio group (`ChipGroup`): one Tab stop, the arrow keys move
+ * and pick.
  *
  * The h1 lives in the section layout, so this heads its content with an h2.
  */
-export default function AdminCardRequestsPage() {
-  useDocumentTitle("Card Requests · Admin");
+export default function AdminCollectorRequestsPage() {
+  useDocumentTitle("Collector Requests · Admin");
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
   const view = viewOf(params);
   const openId = params.get("open")?.trim() || null;
-  const sync = view.kind === "sync";
+  const sync = view === "sync";
+  const resolved = resolvedOf(params, view);
 
-  // A bare URL lands on the chip that holds a message the crew has not opened: Waiting unless only the
-  // sync reports have one. Read once, until it answers or the admin picks a chip; then the URL says it.
-  const bare = params.toString() === "";
-  // A page that opened with params never runs the landing pick: a later bare URL is the admin's own pick.
-  const [landed, setLanded] = useState<"sync" | "stay" | null>(() => (params.toString() === "" ? null : "stay"));
-  // The list waits for that decision, so it never shows Waiting and then jumps; a URL with params shows at once.
-  const deciding = bare && landed !== "stay";
-  const unread = useQuery(api.requests.queue, bare && landed === null ? { view: "open" } : "skip");
-  if (landed === null && unread) {
-    const fresh = unread.rows.filter((r) => r.crewUnread);
-    setLanded(fresh.length > 0 && fresh.every((r) => r.kind === "sync") ? "sync" : "stay");
-  }
-  // Once: the router hands back a new `setParams` on every URL change, and a later bare URL is the admin's own pick.
-  const replaced = useRef(false);
-  useEffect(() => {
-    if (landed !== "sync" || replaced.current) return;
-    replaced.current = true;
-    setParams(paramsOf({ kind: SYNC_KIND }), { replace: true });
-  }, [landed, setParams]);
-
-  const requests = useQuery(api.collectionRequests.queue, view.kind === "requests" ? { status: view.status } : "skip");
-  // The open requests whose collector wrote last: the "New message" rows, card and set requests apart from listing reports.
-  const unreadCatalog = useQuery(
+  const list = useQuery(
     api.requests.queue,
-    view.kind === "requests" && view.status === "waiting" ? { view: "open", kind: "catalog" } : "skip",
+    view === "sync"
+      ? { view: "open", kind: "listings" }
+      : view === "cards"
+        ? { view: "open", kind: "catalog" }
+        : { view: "open" },
   );
-  const reports = useQuery(api.requests.queue, sync ? { view: "open", kind: "listings" } : "skip");
-  const unreadIds = new Set((unreadCatalog?.rows ?? []).filter((r) => r.crewUnread).map((r) => r._id as string));
+  // Only while Resolved is on: the tab's decided requests, newest first, shown beneath the open ones.
+  const done = useQuery(api.requests.queue, resolved ? { view: "closed", kind: sync ? "listings" : "catalog" } : "skip");
+  const listedRow = (id: string) => list?.rows.find((r) => r._id === id) ?? done?.rows.find((r) => r._id === id);
   const queueRef = useRef<HTMLElement>(null);
   const chipsRef = useRef<HTMLDivElement>(null);
 
@@ -173,9 +238,15 @@ export default function AdminCardRequestsPage() {
 
   // A chip is a view of its own: it pushes, so Back steps back to the last one.
   const showView = (next: View) => {
-    setLanded("stay");
-    if (chipOf(next) === chipOf(view) && openId === null) return;
+    if (next === view && openId === null) return;
     setParams(paramsOf(next));
+  };
+  // An in-view tweak, like a filter: it replaces, so Back is never a chore; a refresh or a pasted link keeps it.
+  const setResolved = (on: boolean) => {
+    const next = new URLSearchParams(params);
+    if (on) next.set(RESOLVED_PARAM, "1");
+    else next.delete(RESOLVED_PARAM);
+    setParams(next, { replace: true, state: location.state });
   };
   const openItem = (id: string) => {
     if (id === openId) return;
@@ -211,23 +282,27 @@ export default function AdminCardRequestsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="mb-1 text-2xl font-semibold">Card Requests</h2>
-        <p className="text-sm text-ink-3">
-          {sync
-            ? "Sets collectors reported as held back or failing to sync. Closing one closes every report on that set."
-            : "Cards, sets and photos collectors asked us to add."}
-        </p>
+        <h2 className="mb-1 text-2xl font-semibold">Collector Requests</h2>
+        <p className="text-sm text-ink-3">{INTRO[view]}</p>
       </div>
 
-      <div ref={chipsRef}>
-        <ChipGroup
-          label="Show"
-          value={chipOf(view)}
-          options={CHIPS}
-          onChange={(chip) => showView(viewOfChip(chip))}
-          className="flex flex-wrap gap-2"
-          chipClass={chipClass}
-        />
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+        <div ref={chipsRef}>
+          <ChipGroup
+            label="Show"
+            value={view}
+            options={CHIPS}
+            onChange={showView}
+            className="flex flex-wrap gap-2"
+            chipClass={chipClass}
+          />
+        </div>
+        {view !== "waiting" && (
+          <label className="flex min-h-11 cursor-pointer items-center gap-3">
+            <Switch checked={resolved} onCheckedChange={setResolved} />
+            <span className="text-sm font-medium text-ink-2">Resolved</span>
+          </label>
+        )}
       </div>
 
       <div className="grid gap-6 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
@@ -237,73 +312,45 @@ export default function AdminCardRequestsPage() {
           aria-label={sync ? "Reports" : "Requests"}
           className="min-w-0 space-y-2 rounded-md focus-outline"
         >
-          {deciding ? (
+          {list === undefined || (resolved && done === undefined) ? (
             <p className="text-sm text-ink-3">Loading…</p>
-          ) : view.kind === "requests" ? (
-            requests === undefined ? (
-              <p className="text-sm text-ink-3">Loading…</p>
-            ) : requests.length === 0 ? (
-              <p className="text-sm text-ink-3">{view.status === "waiting" ? "Nothing waiting. Nice." : "Nothing here."}</p>
-            ) : (
-              <ul className="space-y-1.5">
-                {requests.map((r) => (
-                  <li key={r._id}>
-                    <button
-                      type="button"
-                      aria-current={openId === r._id ? "true" : undefined}
-                      onClick={() => openItem(r._id)}
-                      className={itemClass(openId === r._id)}
-                    >
-                      <span className="block text-sm text-ink">
-                        <span className="text-ink-3">{KIND_WORD[r.kind]}</span>
-                        {r.label}
-                      </span>
-                      <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-3">
-                        <span>
-                          {new Date(r.requestedAt).toLocaleDateString()}
-                          {r.hasPhotos && r.kind !== "photo" ? " · photos" : ""}
-                          {r.previousResolution ? ` · reopened, was ${r.previousResolution === "added" ? "added" : "declined"}` : ""}
-                        </span>
-                        {unreadIds.has(r._id) && <UnreadTag word="New message" />}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )
-          ) : reports === undefined ? (
-            <p className="text-sm text-ink-3">Loading…</p>
-          ) : reports.rows.length === 0 ? (
-            <p className="text-sm text-ink-3">No sync reports open. Smooth sailing.</p>
+          ) : list.rows.length === 0 && (done?.rows.length ?? 0) === 0 ? (
+            <p className="text-sm text-ink-3">{EMPTY[view]}</p>
           ) : (
             <>
-              <ul className="space-y-1.5">
-                {reports.rows.map((r) => (
-                  <li key={r._id}>
-                    <button
-                      type="button"
-                      aria-current={openId === r._id ? "true" : undefined}
-                      onClick={() => openItem(r._id)}
-                      className={itemClass(openId === r._id)}
-                    >
-                      <span className="block text-sm text-ink">
-                        {"platform" in r.subject && <span className="text-ink-3">{PLATFORM_NAME[r.subject.platform]}: </span>}
-                        {r.label}
-                      </span>
-                      <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-3">
-                        <span>
-                          {reportSummary(r.heldBack ?? 0, r.failed === true)}, {waitedFor(r.openedAt, now)}
-                        </span>
-                        <AlsoReportedTag n={r.alsoReportedBy ?? 0} />
-                        {r.crewUnread && <UnreadTag word="New message" />}
-                      </span>
-                      {r.note && <span className="mt-1 block line-clamp-2 text-xs text-ink-2">“{r.note}”</span>}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {reports.more && (
-                <p className="text-xs text-ink-3">More waiting past these. Close a few and they move up.</p>
+              {list.rows.length > 0 && (
+                <ul className="space-y-1.5">
+                  {list.rows.map((r) => (
+                    <li key={r._id}>
+                      <RequestRow
+                        r={r}
+                        now={now}
+                        open={openId === r._id}
+                        onOpen={() => openItem(r._id)}
+                        itemClass={itemClass(openId === r._id)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {list.more && <p className="text-xs text-ink-3">More waiting past these. Close a few and they move up.</p>}
+              {done && done.rows.length > 0 && (
+                <>
+                  <ul aria-label="Resolved requests" className="space-y-1.5 border-t border-rule pt-3">
+                    {done.rows.map((r) => (
+                      <li key={r._id}>
+                        <RequestRow
+                          r={r}
+                          now={now}
+                          open={openId === r._id}
+                          onOpen={() => openItem(r._id)}
+                          itemClass={itemClass(openId === r._id)}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                  {done.more && <p className="text-xs text-ink-3">More resolved than these. This shows the newest.</p>}
+                </>
               )}
             </>
           )}
@@ -311,16 +358,12 @@ export default function AdminCardRequestsPage() {
 
         <section aria-label="Review" className="min-w-0">
           {openId ? (
-            sync ? (
-              <SyncReportReview key={openId} reportId={openId} onDone={backToList} />
-            ) : (
-              <CatalogReview
-                key={openId}
-                requestId={openId}
-                listedKind={requests?.find((r) => r._id === openId)?.kind}
-                onDone={backToList}
-              />
-            )
+            <RequestReviewPane
+              key={openId}
+              requestId={openId}
+              listedKind={listedRow(openId)?.kind}
+              onDone={backToList}
+            />
           ) : (
             <p className="text-sm text-ink-3">{sync ? "Pick a report to review it." : "Pick a request to review it."}</p>
           )}
