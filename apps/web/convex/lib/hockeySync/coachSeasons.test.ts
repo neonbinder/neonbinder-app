@@ -68,6 +68,21 @@ describe("settleCoachSeasons", () => {
     });
   });
 
+  test("a dated history that gives the right count but other ends than the record is not used: the record is skipped", () => {
+    // Three dated seasons (2011, 2012, 2013) inside a record that says 2010 to 2013.
+    const tenures = parseCoachingHistory(li("Ann Sample: Oct. 4, 2011 &ndash; Feb. 1, 2014"), 2026);
+    expect(settleCoachSeasons(rec({ startSeason: 2010, endSeason: 2013, seasons: 3 }), tenures)).toEqual({
+      kind: "skipped",
+      reason: "season-count",
+    });
+    // The last season is the one that differs.
+    const early = parseCoachingHistory(li("Ann Sample: Oct. 4, 2010 &ndash; Feb. 1, 2013"), 2026);
+    expect(settleCoachSeasons(rec({ startSeason: 2010, endSeason: 2013, seasons: 3 }), early)).toEqual({
+      kind: "skipped",
+      reason: "season-count",
+    });
+  });
+
   test("a history whose count differs is not used: two seasons are the endpoints, more are skipped", () => {
     const tenures = parseCoachingHistory(li("Ann Sample: Oct. 4, 2010 &ndash; Nov. 30, 2010"), 2026);
     expect(settleCoachSeasons(rec({ startSeason: 2010, endSeason: 2015, seasons: 2 }), tenures)).toEqual({
@@ -189,7 +204,7 @@ describe("planCoachSeasons", () => {
   test("every record to its coached seasons on the team of the season, sorted", () => {
     const plan = planCoachSeasons({
       records: [
-        rec({ nhlCoachId: "2", coachName: "Bo Two", franchiseId: "20", startSeason: 2009, endSeason: 2010, seasons: 2, nhlPlayerId: "8470001" }),
+        rec({ nhlCoachId: "2", coachName: "Bo Two", franchiseId: "20", startSeason: 2009, endSeason: 2010, seasons: 2, nhlPlayerId: "8990001" }),
         rec({}),
       ],
       histories: [],
@@ -203,7 +218,7 @@ describe("planCoachSeasons", () => {
       [2011, "7", "1", "span"],
       [2012, "7", "1", "span"],
     ]);
-    expect(plan.coached.find((c) => c.nhlCoachId === "2")?.nhlPlayerId).toBe("8470001");
+    expect(plan.coached.find((c) => c.nhlCoachId === "2")?.nhlPlayerId).toBe("8990001");
     expect(plan.counts).toEqual({
       records: 2,
       coaches: 2,
@@ -255,6 +270,29 @@ describe("planCoachSeasons", () => {
     ]);
     expect(plan.coached.map((c) => c.season)).toEqual([2010, 2011]);
     expect(plan.counts.coaches).toBe(1);
+  });
+
+  test("a record that ends after the newest season is invalid before any span is expanded", () => {
+    // 99989999 is the season id the source would give: start year 9998.
+    const plan = planCoachSeasons({
+      records: [rec({ startSeason: 2010, endSeason: 9998, seasons: 3 }), rec({ nhlCoachId: "2", endSeason: 2027, seasons: 18, startSeason: 2010 })],
+      histories: [{ franchiseId: "10", html: li("Ann Sample: Oct. 4, 2010 &ndash; Present") }],
+      franchiseTeams: teams,
+      lastSeason: 2026,
+    });
+    expect(plan.coached).toEqual([]);
+    expect(plan.skipped.map((x) => x.reason)).toEqual(["invalid-record", "invalid-record"]);
+    expect(plan.counts).toMatchObject({ bySpan: 0, byTenure: 0, byEndpoints: 0, skipped: 2 });
+  });
+
+  test("a record that ends in the newest season is still read", () => {
+    const plan = planCoachSeasons({
+      records: [rec({ startSeason: 2025, endSeason: 2026, seasons: 2 })],
+      histories: [],
+      franchiseTeams: teams,
+      lastSeason: 2026,
+    });
+    expect(plan.coached.map((c) => c.season)).toEqual([2025, 2026]);
   });
 
   test("a season no single team row of the franchise covers skips the whole record, naming the season", () => {

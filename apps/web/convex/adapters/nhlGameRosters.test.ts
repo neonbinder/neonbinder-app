@@ -12,6 +12,7 @@ import {
   NHL_GAME_ROSTER_URL,
   getNhlSeasonPlayers,
   labelSeason,
+  newestRosterLabel,
   seasonLabel,
   type NhlGameRosterOptions,
 } from "./nhlGameRosters";
@@ -161,6 +162,27 @@ describe("getNhlSeasonPlayers: one entry per player, team and season", () => {
     expect(r.data.skipped).toBe(6);
   });
 
+  test("a preseason or all-star game never makes a player: its rows are skipped and counted", async () => {
+    const lines = fixture("nhl-game-rosters-2027.csv").split("\n");
+    const row = (id: string, game: string, date: string) =>
+      `${id},Pre Season,Pre,Season,PAA,91,C,11,${game},20262027,${date},L`;
+    const extra = [
+      row("8999777", "2026010003", "2026-09-25"), // only ever a preseason game: no stint
+      row("8999001", "2026010004", "2026-12-30"), // a real player's later preseason date must not move his last game
+      row("8999778", "2026040001", "2027-02-01"), // all-star
+      row("8999779", "preseason", "2026-10-01"), // not a game id
+    ];
+    const withExtra = [...lines.filter((l) => l !== ""), ...extra].join("\n") + "\n";
+    const base = await getNhlSeasonPlayers(2026, opts(serving()));
+    const r = await getNhlSeasonPlayers(2026, opts(fakeFetch(() => csv(withExtra))));
+    if (!base.ok || !r.ok) throw new Error("the read failed");
+    expect(r.data.rows.map((x) => x.nhlPlayerId)).not.toContain("8999777");
+    expect(r.data.rows.map((x) => x.nhlPlayerId)).not.toContain("8999778");
+    expect(r.data.rows.map((x) => x.nhlPlayerId)).not.toContain("8999779");
+    expect(r.data.rows).toEqual(base.data.rows);
+    expect(r.data.skipped).toBe(base.data.skipped + extra.length);
+  });
+
   test("a name is cleansed, and the first name it was seen under is kept", async () => {
     const r = await getNhlSeasonPlayers(2026, opts(serving()));
     if (!r.ok) throw new Error(r.error);
@@ -268,5 +290,26 @@ describe("failures are results, never throws", () => {
       return response;
     };
     expect((await failing(fakeFetch(away))).ok).toBe(true);
+  });
+});
+
+describe("newestRosterLabel: a missing file is a failed read, never a quiet nothing", () => {
+  const head = (found: number[]) =>
+    vi.fn(async (input: RequestInfo | URL) => {
+      const label = Number(/game_rosters_(\d+)\.csv$/.exec(String(input))?.[1]);
+      return found.includes(label) ? new Response("", { status: 200 }) : new Response("nope", { status: 404 });
+    });
+
+  test("all three candidate years answering 404 is an error", async () => {
+    const fake = head([]);
+    vi.stubGlobal("fetch", fake);
+    const r = await newestRosterLabel(Date.UTC(2026, 11, 14));
+    expect(r).toEqual({ ok: false, error: "No NHL roster file for any candidate year" });
+    expect(fake).toHaveBeenCalledTimes(3);
+  });
+
+  test("in the weeks before a new season's file exists, last season's file is still found", async () => {
+    vi.stubGlobal("fetch", head([2027]));
+    expect(await newestRosterLabel(Date.UTC(2027, 8, 15))).toEqual({ ok: true, label: 2027 });
   });
 });

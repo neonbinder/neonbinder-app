@@ -321,9 +321,6 @@ export const start = internalAction({
     // The newest roster file is the night's season; the history ends the season before it.
     const latest = await newestRosterLabel(hockeySyncIo.now());
     if (!latest.ok) return { started: false, reason: latest.error };
-    if (latest.label === null) {
-      return { started: false, reason: "No NHL roster file exists, so the night's season cannot be told." };
-    }
     const lastSeason = seasonOfFileLabel(latest.label) - 1;
     if (toSeason > lastSeason) {
       throw new ConvexError(
@@ -560,7 +557,16 @@ async function readPages(cur: NonNullable<RosterHistoryState["current"]>): Promi
     cur.pending = [];
   }
   addInto(cur.counts, { fetched: fetched.n, failedFetches: fetched.failed });
-  if (cur.pending.length === 0) addInto(cur.counts, { playersNotRead: new Set(cur.failed).size });
+  if (cur.pending.length === 0) {
+    const notRead = new Set(cur.failed).size;
+    addInto(cur.counts, { playersNotRead: notRead });
+    // A page that could not be read is a failure of the season, not a quiet count: it ends `partial`.
+    if (notRead > 0) {
+      cur.failures.push(
+        `${notRead} ${notRead === 1 ? "player page" : "player pages"} could not be read, so those players wait for the next run.`,
+      );
+    }
+  }
 }
 
 /** One step: open the season, read its pages, then write teams from the offset until the budget ends. */

@@ -12,7 +12,9 @@
  *     `seasons` either, so a span over it is counted without it.
  *  2. Otherwise the franchise's dated coaching history (the source's HTML) is
  *     read, and used only when the number of seasons it gives for him equals
- *     `seasons`.
+ *     `seasons` and they start at the record's first season and end at its
+ *     last; a history that gives the right count but other ends skips the
+ *     record, listed.
  *  3. Otherwise, with exactly two seasons, they are the two endpoints.
  *  4. Otherwise the coach's row is skipped and listed. Nothing is guessed.
  *
@@ -265,7 +267,12 @@ export function settleCoachSeasons(
   if (seasons === span.length) return { kind: "settled", seasons: span, via: "span" };
   const dated = tenures?.get(coachNameKey(record.coachName));
   if (dated !== undefined && dated.size === seasons) {
-    return { kind: "settled", seasons: [...dated].sort((a, b) => a - b), via: "tenure" };
+    const datedSeasons = [...dated].sort((a, b) => a - b);
+    // The dated seasons must agree with the record's own first and last season; a history that does not is not used.
+    if (datedSeasons[0] !== startSeason || datedSeasons[datedSeasons.length - 1] !== endSeason) {
+      return { kind: "skipped", reason: "season-count" };
+    }
+    return { kind: "settled", seasons: datedSeasons, via: "tenure" };
   }
   if (seasons === 2) return { kind: "settled", seasons: [startSeason, endSeason], via: "endpoints" };
   return { kind: "skipped", reason: "season-count" };
@@ -372,6 +379,11 @@ export function planCoachSeasons(input: {
         reason,
         ...(detail !== undefined ? { detail } : {}),
       });
+    // A record that ends after the newest season cannot be true: it is never expanded.
+    if (r.endSeason > input.lastSeason) {
+      skip("invalid-record");
+      continue;
+    }
     const span =
       isNhlSeason(r.startSeason) && isNhlSeason(r.endSeason) && r.startSeason <= r.endSeason
         ? seasonsInSpan(r.startSeason, r.endSeason)

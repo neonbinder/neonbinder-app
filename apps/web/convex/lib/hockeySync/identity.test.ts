@@ -22,9 +22,9 @@ const team = "team1" as Id<"teams">;
 
 describe("planHockeyPlayerLinks", () => {
   const rows = (slot: string): RosterLinkResult[] => [
-    { key: "8470001", playerId: p("a"), status: "adopted", matchedBy: slot },
-    { key: "8470002", playerId: null, status: "would-create" },
-    { key: "8470003", playerId: p("b"), status: "adopted", matchedBy: "name" },
+    { key: "8990001", playerId: p("a"), status: "adopted", matchedBy: slot },
+    { key: "8990002", playerId: null, status: "would-create" },
+    { key: "8990003", playerId: p("b"), status: "adopted", matchedBy: "name" },
   ];
 
   test("a row found by the NHL player slot is football's 'found by his own id'", () => {
@@ -39,11 +39,11 @@ describe("planHockeyPlayerLinks", () => {
 
   test("two keys aimed at one player are a shared target: none is sent", () => {
     const plan = planHockeyPlayerLinks(NHL_PLAYER_SLOT, [
-      { key: "8470001", playerId: p("a"), status: "adopted", matchedBy: "name" },
-      { key: "8470002", playerId: p("a"), status: "adopted", matchedBy: "name" },
+      { key: "8990001", playerId: p("a"), status: "adopted", matchedBy: "name" },
+      { key: "8990002", playerId: p("a"), status: "adopted", matchedBy: "name" },
     ]);
     expect(plan.send).toEqual([]);
-    expect(plan.shared).toEqual([[p("a"), ["8470001", "8470002"]]]);
+    expect(plan.shared).toEqual([[p("a"), ["8990001", "8990002"]]]);
   });
 });
 
@@ -56,7 +56,7 @@ describe("decideNhlCoachBridge (D4)", () => {
   });
   const coach = (over: Partial<{ nhlPlayerId: string | null; fullName: string; birthDate: string | null }> = {}) => ({
     nhlCoachId: "5001",
-    nhlPlayerId: "8470001" as string | null,
+    nhlPlayerId: "8990001" as string | null,
     fullName: "Corwin Ashbell",
     ...over,
   });
@@ -109,7 +109,7 @@ describe("decideNhlCoachBridge (D4)", () => {
           season: 2026,
           syncSource: "nhl",
           reason: "holderOutsideSport",
-          sourceId: { slot: NHL_PLAYER_SLOT, value: "8470001" },
+          sourceId: { slot: NHL_PLAYER_SLOT, value: "8990001" },
           mlbName: "Corwin Ashbell",
           mlbBirthDate: "1970-02-03",
           otherPlayerIds: [],

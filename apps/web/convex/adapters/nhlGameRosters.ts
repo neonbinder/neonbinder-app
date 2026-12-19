@@ -22,10 +22,12 @@
  * `labelSeason` are the only place that conversion exists. The `season` column
  * is `20262027`; a row whose season is not the file's own is skipped.
  *
- * Every game type in the file is read as it comes: regular season (digits 5-6
- * of `game_id` are `02`) and playoffs (`03`). Measured 2026-12-18 over the
- * 2010-11 and 2018-19 to 2026-27 files: only those two appear, no preseason
- * (`01`) and no all-star game.
+ * Only games that count are read: regular season (digits 5-6 of `game_id` are
+ * `02`) and playoffs (`03`). Measured 2026-12-18 over the 2010-11 and 2018-19
+ * to 2026-27 files: only those two appear, no preseason (`01`) and no all-star
+ * game, so no healthy file loses a row to this. Should one ever appear, its
+ * rows are skipped and counted in `skipped` like any other unusable row (the
+ * count gates nothing), so a preseason game can never make a stint.
  *
  * Facts only: an NHL player id, a name, a team id and abbreviation, a season,
  * and the date of the latest game. Position, sweater number, handedness and
@@ -68,6 +70,9 @@ export const seasonLabel = (season: number): number => season + 1;
 /** NB's season (start year) for a file's label (label 2027 is season 2026). */
 export const labelSeason = (label: number): number => label - 1;
 
+/** A game that counts: the regular season (`02`) or the playoffs (`03`), digits 5-6 of the game id. */
+const COUNTING_GAME = /^\d{4}0[23]/;
+
 /** A team abbreviation: two to four capital letters. */
 const TEAM_ABBREV = /^[A-Z]{2,4}$/;
 
@@ -103,8 +108,9 @@ export type NhlGameRosterFile = ReleaseFile<NhlSeasonPlayer> & { repeats: number
  * `game_rosters_{label}.csv` for NB's season (a start year): one
  * `NhlSeasonPlayer` per player and team, first-seen order, each with the name
  * it was first seen under and the latest `game_date` for that team. A row with
- * no usable player id, name, team id, team abbreviation or season, or of
- * another season than the file's, is skipped.
+ * no usable player id, name, team id, team abbreviation or season, of another
+ * season than the file's, or of a game that is neither regular season nor
+ * playoffs, is skipped.
  */
 export async function getNhlSeasonPlayers(
   season: number,
@@ -127,7 +133,14 @@ export async function getNhlSeasonPlayers(
       const nhlTeamId = isNhlTeamId(r.team_id) ? r.team_id : undefined;
       const teamAbbrev = TEAM_ABBREV.test(r.team_abbr) ? r.team_abbr : undefined;
       const fullName = nameOf(r.full_name);
-      if (csvInt(r.season) !== seasonColumn || !nhlPlayerId || !nhlTeamId || !teamAbbrev || !fullName) {
+      if (
+        csvInt(r.season) !== seasonColumn ||
+        !nhlPlayerId ||
+        !nhlTeamId ||
+        !teamAbbrev ||
+        !fullName ||
+        !COUNTING_GAME.test(r.game_id)
+      ) {
         return null;
       }
       const gameDate = csvDate(r.game_date) ?? null;
@@ -162,17 +175,17 @@ export async function getNhlSeasonPlayers(
   return { ok: true, data: { rows: got.data.rows, skipped: got.data.skipped - repeats, repeats } };
 }
 
-const NO_FILE = "No NHL roster file for any candidate year";
-
 /**
  * The label of the newest `game_rosters_YYYY.csv` (the season's ENDING year),
  * found by one HEAD per candidate on the release download URL, newest first:
- * next year, this year, last year. `label: null` is a 404 for all three (nothing
- * to read, not a failure); any other failure is a failed read.
+ * next year, this year, last year. A 404 for all three is a failed read, as it
+ * is for every other release file: a missing file is never a quiet "nothing to
+ * do". In the weeks before a new season's file exists, last season's file is
+ * still found and read.
  */
 export async function newestRosterLabel(
   nowMs: number,
-): Promise<{ ok: true; label: number | null } | { ok: false; error: string }> {
+): Promise<{ ok: true; label: number } | { ok: false; error: string }> {
   const year = new Date(nowMs).getUTCFullYear();
   const res = await getLatestAssetYear(
     "sportsdataverse",
@@ -181,8 +194,7 @@ export async function newestRosterLabel(
     (label) => `nhl_game_rosters_${label}.csv`,
     DEFAULT_TIMEOUT_MS,
     {},
-    NO_FILE,
+    "No NHL roster file for any candidate year",
   );
-  if (res.ok) return { ok: true, label: res.data };
-  return res.error === NO_FILE ? { ok: true, label: null } : { ok: false, error: res.error };
+  return res.ok ? { ok: true, label: res.data } : { ok: false, error: res.error };
 }

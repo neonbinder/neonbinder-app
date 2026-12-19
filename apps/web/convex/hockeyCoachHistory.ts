@@ -10,7 +10,9 @@
  * franchise (`getCoachFranchiseRecords`, two pages), each franchise's dated
  * coaching history (`getFranchiseCoachingHistories`), which NHL team id a
  * franchise played under by season (`getFranchiseTeams`) and the coach list, for
- * the birth date a bridge question shows (`getCoaches`). That is 5 requests.
+ * the birth date a bridge question shows (`getCoaches`). That is 5 requests. The
+ * coach list is only that birth date: when it cannot be read the run carries on
+ * without birth dates and says so in its run detail; the other three fail the run.
  *
  * `planCoachSeasons` turns each record into the exact seasons he coached on each
  * NHL team (the span when it has no gap, else the dated tenures when their season
@@ -89,7 +91,7 @@ import { newestRosterLabel } from "./adapters/nhlGameRosters";
 import { assertBulkLoadArmed } from "./bulkLoad";
 import { freshNightCarry, makeTally, sumRun, writeChunks, type NightCarry, type Tally as CallTally } from "./footballSync";
 import { footballChunkResultValidator } from "./footballSyncWrites";
-import { detectTeamIds, freshHockeyCarry, hockeySyncIo, settleTeams } from "./hockeySync";
+import { coachListNote, detectTeamIds, freshHockeyCarry, hockeySyncIo, settleTeams } from "./hockeySync";
 import {
   hockeyCoachSource,
   hockeyFlagOn,
@@ -122,6 +124,8 @@ import { messageOf } from "./mlbSync";
 export const HOCKEY_COACH_HISTORY_FIRST_SEASON = NHL_FIRST_SEASON;
 /** The confirm phrase a production deployment also needs (see `isProductionDeployment`). */
 export const HOCKEY_COACH_HISTORY_PROD_PHRASE = "HOCKEY_COACH_HISTORY_PROD";
+/** The longest coach name a skipped record keeps (as `mlbHistory`'s SKIPPED_NAME_MAX). */
+const SKIPPED_NAME_MAX = 80;
 /** The most waiting ids the in-flight state keeps (a step's arguments are bounded). */
 const STATE_LIST_MAX = 400;
 
@@ -425,9 +429,6 @@ export const start = internalAction({
     // The newest roster file's season is the night's; the history ends the season before it.
     const latest = await newestRosterLabel(hockeySyncIo.now());
     if (!latest.ok) return { started: false, reason: latest.error };
-    if (latest.label === null) {
-      return { started: false, reason: "No NHL roster file exists, so the night's season cannot be told." };
-    }
     const currentSeason = seasonOfFileLabel(latest.label);
     if (toSeason > currentSeason - 1) {
       throw new ConvexError(
@@ -573,11 +574,14 @@ async function prepare(ctx: ActionCtx, run: CoachHistoryRun, state: CoachHistory
   if (!histories.ok) return stop(histories.error);
   const teams = await getFranchiseTeams();
   if (!teams.ok) return stop(teams.error);
+  // The coach list only supplies a birth date shown on a question: without it the run carries on.
   const list = await getCoaches();
-  if (!list.ok) return stop(list.error);
+  if (!list.ok) pushHistoryFailure(state, coachListNote(list.error));
   addInto(prep, {
     fetched: 4,
-    held: records.data.skipped + histories.data.skipped + teams.data.skipped + list.data.skipped,
+    ...(list.ok ? {} : { failedFetches: 1 }),
+    held:
+      records.data.skipped + histories.data.skipped + teams.data.skipped + (list.ok ? list.data.skipped : 0),
   });
 
   const plan = planCoachSeasons({
@@ -597,7 +601,7 @@ async function prepare(ctx: ActionCtx, run: CoachHistoryRun, state: CoachHistory
     if (state.skipped.length < HOCKEY_HISTORY_LISTED_MAX) {
       state.skipped.push({
         nhlCoachId: s.nhlCoachId,
-        coach: s.coachName,
+        coach: s.coachName.slice(0, SKIPPED_NAME_MAX),
         franchiseId: s.franchiseId,
         firstSeason: s.startSeason,
         lastSeason: s.endSeason,
@@ -639,7 +643,7 @@ async function prepare(ctx: ActionCtx, run: CoachHistoryRun, state: CoachHistory
     const key = `${c.nhlCoachId}|${c.nhlTeamId}`;
     if (!infoOf.has(key)) infoOf.set(key, { name: c.coachName, playerId: c.nhlPlayerId });
   }
-  const birthDateOf = new Map(list.data.coaches.map((c) => [c.nhlCoachId, c.birthDate] as const));
+  const birthDateOf = new Map(list.ok ? list.data.coaches.map((c) => [c.nhlCoachId, c.birthDate] as const) : []);
 
   // Each stint's seasons, routed; a run is split where the NB row changes, a season no single row holds waits.
   const waiting = new Map<string, WaitingRow>();

@@ -77,6 +77,10 @@ type World = {
   /** The label files that exist (their rows are empty: the night's roster pass has nothing to write). */
   labels: number[];
   headStatus?: number;
+  /** The coach records are served this many rows to a page (default: all in one). */
+  recordsPageSize?: number;
+  /** The coach records page that starts at this row is refused with a 500. */
+  failRecordsFrom?: number;
 };
 
 const spanCount = (start: number, end: number): number => {
@@ -111,10 +115,14 @@ function installNhl(world: World) {
       if (typeof world.coachRecords === "number") return refuse(world.coachRecords);
       // The night asks for the records ending in its season; the history asks for all.
       const only = /endSeason=(\d{8})/.exec(url.searchParams.get("cayenneExp") ?? "")?.[1];
-      return list(
-        world.coachRecords
-          .filter((r) => only === undefined || seasonId(r.end) === Number(only))
-          .map((r) => ({
+      const from = Number(url.searchParams.get("start") ?? 0);
+      if (world.failRecordsFrom !== undefined && from === world.failRecordsFrom) return refuse(500);
+      const all = world.coachRecords.filter((r) => only === undefined || seasonId(r.end) === Number(only));
+      const page = world.recordsPageSize === undefined ? all : all.slice(from, from + world.recordsPageSize);
+      return body(
+        JSON.stringify({
+          total: all.length,
+          data: page.map((r) => ({
             coach: { id: Number(r.coach), playerId: r.player === undefined || r.player === null ? null : Number(r.player) },
             coachName: r.name,
             franchiseId: Number(r.franchise),
@@ -123,6 +131,8 @@ function installNhl(world: World) {
             endSeason: seasonId(r.end),
             seasons: r.seasons ?? spanCount(r.start, r.end),
           })),
+        }),
+        "application/json",
       );
     }
     if (url.pathname === "/site/api/franchise-detail") {
@@ -389,7 +399,7 @@ describe("hockeyCoachHistory: the gates", () => {
     world.labels = [];
     const none = await t.action(internal.hockeyCoachHistory.start, args);
     expect(none.started).toBe(false);
-    expect(none.reason).toMatch(/No NHL roster file exists/);
+    expect(none.reason).toMatch(/No NHL roster file for any candidate year/);
     // Only label HEADs were asked: no coach source was read.
     expect(recordCalls(fake.mock.calls.map((c) => `${c[1]?.method ?? "GET"} ${new URL(String(c[0])).host}${new URL(String(c[0])).pathname}`))).toEqual([]);
     expect(await record(t)).toBeNull();
@@ -670,7 +680,7 @@ describe("hockeyCoachHistory: a run", () => {
 
 describe("hockeyCoachHistory: stopping and resuming", () => {
   test("a failed read of a coach source runs nothing: no write, the lease released, the record says why", async () => {
-    for (const key of ["coachRecords", "franchiseTeams", "coachList"] as const) {
+    for (const key of ["coachRecords", "franchiseTeams"] as const) {
       const t = convexTest(schema, modules);
       await seedWorld(t);
       const world = standardWorld();
@@ -693,6 +703,76 @@ describe("hockeyCoachHistory: stopping and resuming", () => {
     installNhl(world);
     await run(t, { fromSeason: 1917, toSeason: 2025 });
     expect((await record(t))?.lastRun?.outcome).toBe("failed");
+  });
+
+  test("a coach list that cannot be read does not stop the run: the coaches are written without birth dates and the record says so", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const world = standardWorld();
+    world.coachList = 403;
+    installNhl(world);
+    await run(t, { fromSeason: 1917, toSeason: 2025 });
+    const r = await record(t);
+    expect(r?.lastRun?.outcome).toBe("ok");
+    expect(r?.lastRun?.detail?.failures.join(" ")).toContain("coach list could not be read");
+    expect(r?.lastRun?.counts.failedFetches).toBe(1);
+    expect(r?.history?.teams.map((x) => [x.nhlTeamId, x.outcome])).toEqual([
+      ["91", "ok"],
+      ["92", "ok"],
+    ]);
+    expect((await holderOf(t, "nhlCoachId", "901"))?.teamYears).toEqual([manager(w.foxes, 2000, 2008)]);
+    expect((await holderOf(t, "nhlCoachId", "902"))?.teamYears).toEqual([manager(w.wrens, 2010, 2010)]);
+    expect(r?.leaseHeldUntil).toBeUndefined();
+  });
+
+  test("coach records over two pages are all consumed: the coach on the second page is written", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const world = standardWorld();
+    world.recordsPageSize = 1; // two records, one to a page: the second coach is only on page 2
+    const { calls } = installNhl(world);
+    await run(t, { fromSeason: 1917, toSeason: 2025 });
+    const pages = calls.filter((c) => c.endsWith("/site/api/coach-franchise-records"));
+    expect(pages).toHaveLength(2);
+    expect((await holderOf(t, "nhlCoachId", "901"))?.teamYears).toEqual([manager(w.foxes, 2000, 2008)]);
+    expect((await holderOf(t, "nhlCoachId", "902"))?.teamYears).toEqual([manager(w.wrens, 2010, 2010)]);
+    const r = await record(t);
+    expect(r?.lastRun?.outcome).toBe("ok");
+    expect(r?.history?.teams.map((x) => x.nhlTeamId)).toEqual(["91", "92"]);
+  });
+
+  test("a failing second page of the coach records writes nothing, releases the lease and says why", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const world = standardWorld();
+    world.recordsPageSize = 1;
+    world.failRecordsFrom = 1;
+    installNhl(world);
+    const before = await tables(t);
+    await run(t, { fromSeason: 1917, toSeason: 2025 });
+    // Not even the coach on page 1 is written: a part of the list is never used.
+    expect(await tables(t)).toEqual(before);
+    const r = await record(t);
+    expect(r?.lastRun?.outcome).toBe("failed");
+    expect(r?.lastRun?.error).toMatch(/coach records from row 1/);
+    expect(r?.history).toMatchObject({ done: true });
+    expect(r?.history?.teams).toEqual([]);
+    expect(r?.leaseHeldUntil).toBeUndefined();
+  });
+
+  test("a skipped record keeps at most 80 characters of the coach's name", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const world = standardWorld();
+    // Seven seasons of a ten-season span, with no dated history: nothing settles it.
+    world.coachRecords = [{ coach: "903", name: "Q".repeat(200), franchise: "81", start: 2010, end: 2019, seasons: 7 }];
+    world.coachList = [];
+    installNhl(world);
+    await run(t, { fromSeason: 1917, toSeason: 2025 });
+    const r = await record(t);
+    expect(r?.history?.skippedTotal).toBe(1);
+    expect(r?.history?.skipped).toHaveLength(1);
+    expect(r?.history?.skipped[0].coach).toBe("Q".repeat(80));
   });
 
   test("the sync flag cut after the first team's write stops the run with the cursor at that team; a resume at the cursor writes the rest without doubling", async () => {

@@ -32,11 +32,10 @@
  * is stint year 2026 (`seasonOfFileLabel`). In the weeks before the new season's
  * file exists (July to the first October games) the newest file is last
  * season's: the night reads it, and a finished season writes nothing new, so
- * nothing is wrong and nothing is blocked. Only when no file exists for any of
- * the three years is there nothing to do: the roster and coach passes say so in
- * their run detail, no error is raised, and the draft pass is untouched (it
- * keys on the calendar year, not the file). A HEAD that fails for any other
- * reason fails the roster and coach passes, never the draft.
+ * nothing is wrong and nothing is blocked. When no file exists for any of the
+ * three years, or a HEAD fails for any other reason, the read has failed, as it
+ * does for every other release file: the roster and coach passes fail, and the
+ * draft pass is untouched (it keys on the calendar year, not the file).
  *
  * ## Birth dates (D3)
  *
@@ -57,6 +56,8 @@
  * guess. Each record's franchise is resolved to the NHL team id it played under
  * that season, then to the NB row for the season. The record's NHL player id is
  * the D4 bridge and the coach list gives the birth date a bridge question shows.
+ * The list is only that: when it cannot be read the pass carries on without birth
+ * dates and says so in its run detail.
  *
  * ## Failure rules (D12)
  *
@@ -172,8 +173,6 @@ export type ReadStats = { fetched: number; failed: number; deferred: number; fir
 export type HockeyCarry = NightCarry<HockeyNightPass> & {
   /** The newest roster file's label (the season's ENDING year). `season` is NB's stint year. */
   label?: number;
-  /** No roster file exists for any candidate year: the roster and coach passes have nothing to do. */
-  noFile?: boolean;
   /** The plan could not read the roster file: the pass already failed once. */
   rosterFailed?: boolean;
   /** D3: [NHL player id, birth date or ""] for each page read. "" is a page that has no date. */
@@ -305,14 +304,6 @@ async function labelsStep(carry: HockeyCarry, tally: Tally<HockeyNightPass>): Pr
     fail(carry, "nhlRosters", res.error);
     return;
   }
-  if (res.label === null) {
-    carry.noFile = true;
-    const year = new Date(hockeySyncIo.now()).getUTCFullYear();
-    const line = `No NHL roster file exists for ${year + 1}, ${year} or ${year - 1}, so nothing was read.`;
-    note(carry, "nhlRosters", line);
-    note(carry, "nhlCoaches", line);
-    return;
-  }
   carry.label = res.label;
   carry.season = seasonOfFileLabel(res.label);
 }
@@ -351,7 +342,7 @@ async function factsStep(ctx: ActionCtx, carry: HockeyCarry, tally: Tally<Hockey
     return;
   }
   const season = carry.season;
-  if (season === undefined || carry.noFile) {
+  if (season === undefined) {
     carry.pending = [];
     return;
   }
@@ -412,7 +403,7 @@ async function rostersStep(
 ): Promise<void> {
   const pass: HockeyNightPass = "nhlRosters";
   const season = carry.season;
-  if (season === undefined || carry.noFile || carry.rosterFailed) return;
+  if (season === undefined || carry.rosterFailed) return;
   const plan = carry.phase === "plan";
   const res = await getNhlSeasonPlayers(season);
   tally(pass, { fetched: 1 });
@@ -537,6 +528,10 @@ async function draftStep(
   }
 }
 
+/** The line a failed coach-list read leaves: the pass went on without birth dates. */
+export const coachListNote = (error: string): string =>
+  `The NHL coach list could not be read, so coach questions show no birth date. ${truncateSyncError(error)}`;
+
 /**
  * The head coaches of the season so far: one call per source (the season's
  * records, which franchise each team id belongs to, and the coach list for birth
@@ -550,7 +545,6 @@ async function coachesStep(
   tally: Tally<HockeyNightPass>,
 ): Promise<void> {
   const pass: HockeyNightPass = "nhlCoaches";
-  if (carry.noFile) return;
   const season = carry.season;
   if (season === undefined) {
     // The label read failed, so this pass cannot run. An empty answer and a
@@ -581,14 +575,14 @@ async function coachesStep(
     fail(carry, pass, teams.error);
     return;
   }
+  // The coach list only supplies a birth date shown on a question: without it the pass carries on.
   const list = await getCoaches();
   tally(pass, { fetched: 1 });
   if (!list.ok) {
     tally(pass, { failedFetches: 1 });
-    fail(carry, pass, list.error);
-    return;
+    note(carry, pass, coachListNote(list.error));
   }
-  const birthDateOf = new Map(list.data.coaches.map((c) => [c.nhlCoachId, c.birthDate] as const));
+  const birthDateOf = new Map(list.ok ? list.data.coaches.map((c) => [c.nhlCoachId, c.birthDate] as const) : []);
 
   const byTeam = new Map<string, Map<string, { coachId: string; name: string; bridgeId: string | null; birthDate: string | null }>>();
   const noTeam = new Set<string>();

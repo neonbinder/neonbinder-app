@@ -904,23 +904,28 @@ describe("hockeySync: the season file", () => {
     expect(recordCalls(calls).some((c) => c.endsWith("/coach-franchise-records"))).toBe(true);
   });
 
-  test("no roster file for any candidate year: nothing to do, no error; the draft still runs", async () => {
+  test("no roster file for any candidate year fails the roster and coach passes, as production does; the draft still runs", async () => {
     const t = convexTest(schema, modules);
     await seedWorld(t);
     const world = standardWorld();
     world.files = {};
     const { calls } = installNhl(world);
+    const before = await snapshot(t);
     await night(t);
     const s = await state(t);
-    for (const pass of PASSES) {
-      expect(s[pass].lastRun?.outcome).toBe("ok");
-      expect(s[pass].lastSuccessStartedAt).toBeDefined();
-    }
-    expect(s.nhlRosters.lastRun?.detail?.failures.join(" ")).toContain("nothing was read");
-    expect(s.nhlCoaches.lastRun?.detail?.failures.join(" ")).toContain("nothing was read");
+    expect(s.nhlRosters.lastRun?.outcome).toBe("failed");
+    expect(s.nhlCoaches.lastRun?.outcome).toBe("failed");
+    expect(s.nhlRosters.lastSuccessStartedAt).toBeUndefined();
+    expect(s.nhlCoaches.lastSuccessStartedAt).toBeUndefined();
+    expect(s.nhlRosters.lastRun?.detail?.failures.join(" ")).toContain("No NHL roster file for any candidate year");
+    expect(s.nhlCoaches.lastRun?.detail?.failures.join(" ")).toContain("season read failed");
     expect(s.nhlRosters.lastRun?.season).toBeUndefined();
     // The draft was read and written by the calendar year, file or no file.
+    expect(s.nhlDraft.lastRun?.outcome).toBe("ok");
     expect((await holderOf(t, "nhlPlayerId", "8999101"))?.name).toBe("Alder Quill");
+    // Nothing the file or the records carry was written.
+    expect((await snapshot(t)).players.map((p) => p.name)).toEqual(["Alder Quill"]);
+    expect(before.players).toEqual([]);
     expect(calls.some((c) => c.includes("game_rosters") && c.startsWith("GET"))).toBe(false);
     expect(recordCalls(calls).some((c) => c.endsWith("/coach-franchise-records"))).toBe(false);
   });
@@ -996,7 +1001,6 @@ describe("hockeySync: each source failing alone", () => {
   test.each([
     ["the season's coach records", "coachRecords", "failed"],
     ["the franchise teams", "franchiseTeams", "partial"],
-    ["the coach list", "coachList", "partial"],
   ] as const)("%s failing fails the coach pass, writes no coach, and leaves the others applied", async (_label, key, outcome) => {
     const t = convexTest(schema, modules);
     await seedWorld(t);
@@ -1015,6 +1019,27 @@ describe("hockeySync: each source failing alone", () => {
     expect(s.nhlDraft.lastRun?.outcome).toBe("ok");
     expect((await holderOf(t, "nhlPlayerId", "8999001"))?.name).toBe("Corwin Ashbell");
     expect((await holderOf(t, "nhlPlayerId", "8999101"))?.name).toBe("Alder Quill");
+  });
+});
+
+describe("hockeySync: the coach list is only a birth date for a question", () => {
+  test("a coach list that cannot be read: the coach pass carries on, writes the coaches and says so", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const world = standardWorld();
+    world.coachList = 403;
+    installNhl(world);
+    await night(t);
+    const s = await state(t);
+    expect(s.nhlCoaches.lastRun?.outcome).toBe("ok");
+    expect(s.nhlCoaches.lastSuccessStartedAt).toBeDefined();
+    expect(s.nhlCoaches.lastRun?.counts.failedFetches).toBe(1);
+    expect(s.nhlCoaches.lastRun?.detail?.failures.join(" ")).toContain("coach list could not be read");
+    expect(s.nhlRosters.lastRun?.outcome).toBe("ok");
+    expect((await holderOf(t, "nhlCoachId", "901"))?.teamYears).toEqual([
+      { teamId: w.foxes, fromYear: S, toYear: S, role: "manager" },
+    ]);
+    expect((await holderOf(t, "nhlCoachId", "902"))?.name).toBe("Aldous Wrenfield");
   });
 });
 
@@ -1070,6 +1095,38 @@ describe("hockeySync: what waits", () => {
     expect(await holderOf(t, "nhlCoachId", "902")).toBeNull();
     expect((await state(t)).nhlCoaches.lastRun?.detail?.failures.join(" ")).toContain("92");
     expect((await holderOf(t, "nhlCoachId", "901"))?.name).toBe("Rowena Thistledown");
+  });
+
+  test("two NB teams of one name holding NHL team ids 33 and 52: each player lands only on his own team", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const [first, second] = await t.run(async (ctx) => {
+      const same = async (nhlTeamId: string) =>
+        ctx.db.insert("teams", {
+          name: "Northern Gannets",
+          nameNormalized: normalizeTeamName("Northern Gannets"),
+          sportId: w.sportId,
+          leagueId: w.leagueId,
+          externalIds: { nhlTeamId },
+          lastUpdated: LAST_UPDATED,
+        });
+      return [await same("33"), await same("52")];
+    });
+    const world = emptyWorld();
+    world.files[2027] = [
+      { id: "8999041", name: "Tarn Wickersham", team: "33" },
+      { id: "8999042", name: "Odell Fairweather", team: "52" },
+    ];
+    world.landing = { "8999041": "2000-01-01", "8999042": "2001-02-02" };
+    installNhl(world);
+    await night(t);
+    expect((await holderOf(t, "nhlPlayerId", "8999041"))?.teamYears).toEqual([{ teamId: first, fromYear: S, toYear: S }]);
+    expect((await holderOf(t, "nhlPlayerId", "8999042"))?.teamYears).toEqual([{ teamId: second, fromYear: S, toYear: S }]);
+    expect(await playersNamed(t, "Tarn Wickersham")).toHaveLength(1);
+    expect(await playersNamed(t, "Odell Fairweather")).toHaveLength(1);
+    const r = (await state(t)).nhlRosters.lastRun;
+    expect(r?.outcome).toBe("ok");
+    expect(r?.detail?.counts.teamsWaiting).toBe(0);
   });
 
   test("one NHL team id on two era rows: the stint year picks the row", async () => {

@@ -373,7 +373,7 @@ describe("hockeyRosterHistory: the gates", () => {
     world.files = {};
     const none = await t.action(internal.hockeyRosterHistory.start, { confirm: "BULK_LOAD", dryRun: true, fromSeason: 2023, toSeason: 2023 });
     expect(none.started).toBe(false);
-    expect(none.reason).toMatch(/No NHL roster file exists/);
+    expect(none.reason).toMatch(/No NHL roster file for any candidate year/);
     expect(await record(t)).toBeNull();
     expect(await scheduled(t)).toHaveLength(0);
   });
@@ -566,7 +566,14 @@ describe("hockeyRosterHistory: a run", () => {
     expect((await holderOf(t, "nhlPlayerId", "8999002"))?.teamYears).toHaveLength(2);
     const first = await record(t);
     expect(first?.history?.seasons[0].counts).toMatchObject({ failedFetches: 1, held: 1, playersNotRead: 1, playersCreated: 2 });
-    expect(first?.history?.seasons[0].outcome).toBe("ok");
+    // A page that could not be read is a failure of the season and of the run, not a quiet count.
+    expect(first?.history?.seasons[0].outcome).toBe("partial");
+    expect(first?.history?.seasons[0].failures).toEqual([
+      "1 player page could not be read, so those players wait for the next run.",
+    ]);
+    expect(first?.lastRun?.outcome).toBe("partial");
+    expect(first?.lastRun?.detail?.failures.join(" ")).toContain("1 player page could not be read");
+    expect(first?.leaseHeldUntil).toBeUndefined();
 
     world.landing["8999004"] = "2003-05-21";
     const before = await tables(t);
@@ -579,6 +586,8 @@ describe("hockeyRosterHistory: a run", () => {
     expect(after.players.filter((p) => before.players.some((b) => b._id === p._id))).toEqual(before.players);
     const again = await record(t);
     expect(again?.history?.seasons[0].counts).toMatchObject({ playersCreated: 1 });
+    expect(again?.history?.seasons[0].outcome).toBe("ok");
+    expect(again?.lastRun?.outcome).toBe("ok");
   });
 
   test("a team no NB team holds waits: nobody is created for it, no page is read for them, and the record lists it", async () => {

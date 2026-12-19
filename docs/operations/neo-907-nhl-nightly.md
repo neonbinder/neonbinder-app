@@ -32,7 +32,8 @@ sweater numbers, positions and the like are dropped at the adapter.
   NB's year. NB's stints use the start year, so the label minus one
   (`game_rosters_2027` is the 2026-27 season and writes 2026). Every stint is a
   closed `{S, S}` that extends through the shared path. Playoff games count: a
-  player who dressed only in one still has the season. The run's `lastRun.season`
+  player who dressed only in one still has the season. A preseason game never
+  does: a row whose game id is neither regular season nor playoffs is skipped. The run's `lastRun.season`
   is NB's year and `lastRun.sourceSeason` is the file's label.
 - **Which file, and the weeks it does not exist yet.** The night asks, with one
   header-only request each, whether the files for the calendar year plus one, the
@@ -40,9 +41,9 @@ sweater numbers, positions and the like are dropped at the adapter.
   does. It never uses the calendar year as the label. In the weeks between a
   season ending and the next season's file appearing, the newest file is last
   season's: the night reads it, finds every stint already written, and writes
-  nothing new. If none of the three exists the night has nothing to read: the
-  roster and coach passes succeed with a note (`No NHL roster file exists for ...,
-  so nothing was read.`) and the draft still runs. A label check that fails for
+  nothing new. If none of the three exists, that is a failed read, as it is for
+  every other release file: the roster and coach passes fail (`No NHL roster file
+  for any candidate year`) and the draft still runs. A label check that fails for
   any other reason fails the roster and coach passes only.
 - **Which teams.** A team is found by its NHL team id (`teams.externalIds.nhlTeamId`)
   and the stint year, as football finds its teams (one era row covers the year).
@@ -66,10 +67,12 @@ sweater numbers, positions and the like are dropped at the adapter.
   list is valid. A draftee who is also on tonight's roster is one player, written
   by the roster step.
 - **Head coaches.** The season's coach records, the franchises' team ids and the
-  coach list (for birth dates). A franchise is resolved to its NB team by the
+  coach list (only for the birth date a question shows: if it cannot be read the
+  pass carries on without birth dates and says so in `lastRun.detail.failures`).
+  A franchise is resolved to its NB team by the
   season, as a team id is. A mid-season coaching change gives both coaches the
-  season. A coach who also played is the one NB player when his player id (or
-  name and birth date) says so, and carries both ids and both roles. A franchise
+  season. A coach who also played is the one NB player when his player id says
+  so, and carries both ids and both roles. A franchise
   with no single team waits and is listed.
 - **Asks, never writes:** a name that differs from NB's (`playerName`), a birth
   date that differs (`playerBirthDate`), a person two or more NB players answer
@@ -118,7 +121,7 @@ run makes the same reads and writes nothing but its summary.
 `readState` returns the three night rows: `nhlRosters` (it also holds the lease),
 `nhlDraft` and `nhlCoaches`. Each has `lastRun.outcome` (`ok`, `partial`,
 `failed`), `lastRun.season` (NB's stint year for the roster and coach rows, the
-calendar year for the draft row; absent when no file was found),
+calendar year for the draft row; absent when the file could not be read),
 `lastRun.sourceSeason` (the file's label; none on the draft row), `lastRun.counts`,
 and `lastRun.detail.counts` with every counter (`playersCreated`, `stintsAdded`,
 `stintsExtended`, `birthDatesFilled`, `teamsWaiting`, `held`, `suggestionsRaised`,
@@ -196,11 +199,6 @@ To take one player's links back, use Remove Sync Links in Player Management.
   second time, so the apply never writes more than its plan.
 - The roster file is rewritten by its publisher on its own schedule, so a night
   reads the last refresh, which can be a night old.
-- In July, when players sign with new clubs, the newest file can still carry the
-  finished season's label while listing its new clubs. Check `nhlRosters.lastRun`
-  (`season` and `sourceSeason` say which label the night read) around the start of
-  free agency and, if next season's signings are written under the finished
-  season, remove the flag until the next file appears. Nothing is undone.
 
 ## 8. The histories
 
@@ -255,9 +253,11 @@ npx convex run hockeyRosterHistory:readHistory '{}'
 - A season file above 2,500 player-team rows is refused (a season has about
   1,200).
 - A player whose page could not be read is skipped and counted
-  (`failedFetches`, `held`, `playersNotRead` in that season's counts). The season
-  still closes. **A season with `failedFetches` above 0 needs a rerun**: run the
-  same seasons again; it writes only the people it skipped and nothing else.
+  (`failedFetches`, `held`, `playersNotRead` in that season's counts), and the
+  season's failures say so once (`N player pages could not be read ...`). The
+  season still closes, as `partial`, and so does the run. **A `partial` season
+  needs a rerun**: run the same seasons again; it writes only the people it
+  skipped and nothing else.
 - A rerun writes nothing it already wrote.
 - Dry-run caveat: a dry run plans each team on its own, so a person new to NB on
   two teams (a mid-season trade), or in two seasons, is counted as created once
@@ -277,8 +277,10 @@ npx convex run hockeyCoachHistory:readHistory '{}'
 - Requests per run: one label check (up to three HEADs) and the four coach
   sources once each: the coach records (two pages), the franchises' coaching
   histories, which team id each franchise played under, and the coach list. Five
-  requests. A failed read of any of the four fails the run before anything is
-  written.
+  requests. A failed read of the records, the coaching histories or the team ids
+  fails the run before anything is written. The coach list is only the birth date
+  a question shows: if it cannot be read the run carries on without birth dates
+  and says so in `lastRun.detail.failures`.
 - Each record becomes the exact seasons the coach coached on each NHL team (the
   span when it has no gap, else the dated tenures when they agree with the
   record's season count, else two seasons are the two endpoints). Runs of
