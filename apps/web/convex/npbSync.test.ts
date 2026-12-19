@@ -748,6 +748,40 @@ describe("npbSync: a person npb.jp gives a new id (NEO-817)", () => {
     expect(await idsSwapped(t)).toBe(0);
   });
 
+  test("the old id on the club's page under his alias, the new id in a different chunk: asks, whichever comes first", async () => {
+    // Another normalised name from the new id's, so no tie holds the swap: only the club's whole id list does.
+    for (const order of ["old id first", "new id first"] as const) {
+      const t = convexTest(schema, modules);
+      const { sportId, teamOf, kit } = await kitWithNewId(t);
+      await t.run(async (ctx) => {
+        await ctx.db.patch(kit, { aliases: ["Katsu Fixturewood"] });
+        await ctx.db.insert("playerAliases", {
+          playerId: kit,
+          sportId,
+          aliasNormalized: normalizePlayerName("Katsu Fixturewood"),
+        });
+      });
+      const fillers: NpbRosterPlayer[] = [];
+      for (let i = 0; i < 30; i++) {
+        const id = `9100${String(i).padStart(4, "0")}`;
+        const first = `Filler${String.fromCharCode(97 + (i % 26))}${i >= 26 ? "x" : ""}`;
+        await seedPlayer(t, sportId, `${first} Fixturewood`, {
+          slots: { npbPlayerId: id },
+          teamYears: [{ teamId: teamOf.g, fromYear: S, toYear: S }],
+        });
+        fillers.push(rp(id, "Fixturewood", first));
+      }
+      const oldRow = rp(OLD, "Fixturewood", "Katsu", "1990-05-05");
+      const newRow = rp(NEW, "Fixturewood", "Kit", "1990-05-05");
+      withNew(order === "old id first" ? [oldRow, ...fillers, newRow] : [newRow, ...fillers, oldRow]);
+      await night(t);
+      expect(await holderOf(t, NEW)).toBeNull();
+      expect((await holderOf(t, OLD))?._id).toBe(kit);
+      expect((await suggestions(t)).filter((r) => r.kind === "playerIdentity")).toHaveLength(1);
+      expect(await idsSwapped(t)).toBe(0);
+    }
+  });
+
   test("a stint on another club, or one that does not cover the season, keeps today's behaviour (no swap)", async () => {
     for (const teamYears of ["other", "stale"] as const) {
       const t = convexTest(schema, modules);

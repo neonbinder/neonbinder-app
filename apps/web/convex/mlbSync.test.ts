@@ -2522,6 +2522,9 @@ describe("a coach whose MLB id changed (NEO-817)", () => {
       ["in the same chunk", [[NEW, ODELL.name, "COAB"], [OLD, ODELL.name, "COAP"]]],
       ["new id first, old id in a later chunk", [[NEW, ODELL.name, "COAB"], ...fillers, [OLD, ODELL.name, "COAP"]]],
       ["old id first, new id in a later chunk", [[OLD, ODELL.name, "COAP"], ...fillers, [NEW, ODELL.name, "COAB"]]],
+      // Another normalised name from the new id's, so no tie holds the swap: only the club's whole list does.
+      ["old id under his alias first, new id in a later chunk", [[OLD, "Odie Fairhaven", "COAP"], ...fillers, [NEW, ODELL.name, "COAB"]]],
+      ["new id first, old id under his alias in a later chunk", [[NEW, ODELL.name, "COAB"], ...fillers, [OLD, "Odie Fairhaven", "COAP"]]],
       ["as the club's manager", [[NEW, ODELL.name, "COAB"], [OLD, ODELL.name, "MNGR"]]],
       ["under a name the loader refuses", [[NEW, ODELL.name, "COAB"], [OLD, "   ", "COAP"]]],
     ];
@@ -2851,6 +2854,21 @@ describe("a coach whose MLB id changed (NEO-817)", () => {
       const { lanterns } = await worldThenManagers(t);
       const mine = await seedCoach(t, [{ teamId: lanterns._id, fromYear: S, toYear: S }]);
       const pair: Array<[number, string]> = order === "new first" ? [[NEW, ODELL.name], [OLD, ODELL.name]] : [[OLD, ODELL.name], [NEW, ODELL.name]];
+      installMlb({ rosters: rosterOf([pair[0], ...playerFillers, pair[1]]) });
+      await night(t);
+      expect((await get(t, mine))?.externalIds?.mlbamId).toBe(OLD);
+      expect(await asked(t)).toHaveLength(1);
+    }
+  });
+
+  test("his old id on the player roster under his alias, the new one in a different chunk: asks in either order", async () => {
+    // Another normalised name from the new id's, so no tie holds the swap: only the club's whole list does.
+    for (const order of ["new first", "old first"] as const) {
+      const t = convexTest(schema, modules);
+      const { lanterns } = await worldThenManagers(t);
+      const mine = await seedCoach(t, [{ teamId: lanterns._id, fromYear: S, toYear: S }]);
+      const pair: Array<[number, string]> =
+        order === "new first" ? [[NEW, ODELL.name], [OLD, "Odie Fairhaven"]] : [[OLD, "Odie Fairhaven"], [NEW, ODELL.name]];
       installMlb({ rosters: rosterOf([pair[0], ...playerFillers, pair[1]]) });
       await night(t);
       expect((await get(t, mine))?.externalIds?.mlbamId).toBe(OLD);

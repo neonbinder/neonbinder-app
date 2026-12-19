@@ -19,6 +19,7 @@ import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { normalizeTeamName } from "./teams";
 import { normalizePlayerName } from "./players";
 import { HOCKEY_LIMITS, hockeySyncIo } from "./hockeySync";
+import { MAX_PLAYER_NAME_LENGTH } from "../lib/players/name-limits";
 import { linkPlayerSourceId, sourceIdsOfPlayer } from "./lib/playerSourceIds";
 import { CARRY_CAPS } from "./lib/mlbSync/carryCaps";
 import { COUNT_KEYS } from "./lib/mlbSync/runCounts";
@@ -1694,12 +1695,21 @@ describe("hockeySync: the newest id (NEO-817)", () => {
     franchise: "81",
     ...extra,
   });
-  const coachFillers = (): CoachRecord[] =>
+  /** Thirty filler coaches with consecutive ids from `first` (coaches are written in id order, 25 a call). */
+  const coachFillers = (first = 940): CoachRecord[] =>
     Array.from({ length: 30 }, (_, i) => ({
-      coach: String(940 + i),
+      coach: String(first + i),
       name: `Coachfill ${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}`,
       franchise: "81",
     }));
+  /** Which write chunk (25 a call, id order) a coach id lands in. */
+  const coachChunkOf = (records: CoachRecord[], id: string): number =>
+    Math.floor(
+      records
+        .map((r) => r.coach)
+        .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
+        .indexOf(id) / 25,
+    );
   const coachWorld = (records: CoachRecord[] = [coachRecord()]): World => {
     const w = emptyWorld();
     w.franchiseTeams = [{ franchise: "81", team: "91" }];
@@ -1827,41 +1837,87 @@ describe("hockeySync: the newest id (NEO-817)", () => {
       birthYear?: number;
       /** The new id's page says this birth date (default: his own). */
       born?: string;
-      extra?: (t: T, w: Seeded) => Promise<unknown>;
+      /** Edits the stubbed NHL before the night. */
+      world?: (w: World) => void;
+      extra?: (t: T, w: Seeded, id: Id<"players">) => Promise<unknown>;
+      /** The player ids the night asks about, as before (the open questions in the NHL player slot). */
+      asks: string[];
     };
+    /** His alias on the club's roster: another normalised name, so no tie with his own. */
+    const aliasRow = (id: string): RosterRow => ({ id, name: "Lys Pembrook", team: "91" });
     const cases: Case[] = [
-      { title: "the old id is on the club the same night (same chunk)", rows: [rosterRow(P_NEW), rosterRow(P_OLD)] },
+      {
+        title: "the old id is on the club the same night (same chunk)",
+        rows: [rosterRow(P_NEW), rosterRow(P_OLD)],
+        asks: [P_NEW],
+      },
       {
         title: "the old id is on the club the same night (the new id first, the old one in a later write chunk)",
         rows: [rosterRow(P_NEW), ...fillers(), rosterRow(P_OLD)],
+        asks: [P_NEW],
       },
       {
         title: "the old id is on the club the same night (the old id first, the new one in a later write chunk)",
         rows: [rosterRow(P_OLD), ...fillers(), rosterRow(P_NEW)],
+        asks: [P_NEW],
       },
-      { title: "his career has no stint on this club", years: (w) => [{ teamId: w.wrens, fromYear: 2025, toYear: 2026 }] },
-      { title: "his stint ended before the season", years: foxesUntil2024 },
+      {
+        // Another name from the new id's, so the tie rule is not what holds the swap: only the club's whole list is.
+        title: "the old id is on the club under his alias, in an earlier write chunk than the new id",
+        rows: [aliasRow(P_OLD), ...fillers(), rosterRow(P_NEW)],
+        asks: [P_NEW],
+      },
+      {
+        title: "the old id is on the club under his alias, in a later write chunk than the new id",
+        rows: [rosterRow(P_NEW), ...fillers(), aliasRow(P_OLD)],
+        asks: [P_NEW],
+      },
+      {
+        // The unusable-name filter drops the old id's row before any write, but it is still on the club's list.
+        title: "the old id is on the club under a name too long to write: still on the club, no swap",
+        rows: [{ id: P_OLD, name: "Q".repeat(MAX_PLAYER_NAME_LENGTH + 1), team: "91" }, rosterRow(P_NEW)],
+        asks: [P_NEW],
+      },
+      {
+        // The unread-birth-date filter drops the old id's row (his page fails and NB holds no date), but he is still on the club's list.
+        title: "the old id is on the club but his birth date was not read tonight: still on the club, no swap",
+        rows: [aliasRow(P_OLD), rosterRow(P_NEW)],
+        world: (w) => delete w.landing[P_OLD],
+        extra: (t, _w, id) => t.run((ctx) => ctx.db.patch(id, { birthDate: undefined })),
+        asks: [P_NEW],
+      },
+      {
+        title: "his career has no stint on this club",
+        years: (w) => [{ teamId: w.wrens, fromYear: 2025, toYear: 2026 }],
+        asks: [P_NEW],
+      },
+      { title: "his stint ended before the season", years: foxesUntil2024, asks: [P_NEW] },
       {
         title: "his stint on this club is a manager stint, not a playing one",
         years: (w) => [{ teamId: w.foxes, fromYear: 2025, toYear: 2026, role: "manager" }],
+        asks: [P_NEW],
       },
-      { title: "birth years conflict", born: "1990-06-07" },
+      // Names agree, birth years do not: the loader makes a new player with the incoming id and asks nothing.
+      { title: "birth years conflict (nothing is asked: a new player takes the incoming id)", born: "1990-06-07", asks: [] },
       {
         title: "another player of his name exists",
         extra: async (t, w) => seedPlayer(t, w.sportId, P_NAME, { birthYear: 2003 }),
+        asks: [P_NEW],
       },
     ];
-    test.each(cases)("$title", async ({ years, rows, born, extra }) => {
+    test.each(cases)("$title", async ({ years, rows, born, world: edit, extra, asks }) => {
       const t = convexTest(schema, modules);
       const { w, id } = await seedHeld(t, years ?? foxesThrough2026);
-      if (extra) await extra(t, w);
+      if (extra) await extra(t, w, id);
       const world = rosterWorld(rows);
       if (born !== undefined) world.landing[P_NEW] = born;
+      if (edit) edit(world);
       installNhl(world);
       await night(t);
       expect((await idsOf(t, id)).nhlPlayerId).toBe(P_OLD);
       expect((await holderOf(t, "nhlPlayerId", P_NEW))?._id).not.toBe(id);
       expect(await swaps(t, "nhlRosters")).toEqual({ apply: 0, plan: 0 });
+      expect(await askedIds(t, "nhlPlayerId")).toEqual(asks);
     });
   });
 
@@ -2066,49 +2122,112 @@ describe("hockeySync: the newest id (NEO-817)", () => {
         title: string;
         years?: (w: Seeded) => Years;
         records?: CoachRecord[];
+        /** The birth date the coach list gives him. */
+        born?: string;
+        /** Two ids that must land in different write chunks. */
+        apart?: [string, string];
         extra?: (t: T, w: Seeded) => Promise<unknown>;
+        /** The coach ids the night asks about, as before (the open questions in the NHL coach slot). */
+        asks: string[];
       };
+      /** His alias on the club's coach list: another normalised name, so no tie with his own. */
+      const aliasRecord = (id: string): CoachRecord => ({ ...coachRecord(id), name: "Thad Ironwell" });
       const cases: Case[] = [
-        { title: "the old id is on the club's coach list the same night (same chunk)", records: [coachRecord(C_NEW), coachRecord(C_OLD)] },
         {
+          title: "the old id is on the club's coach list the same night (same chunk)",
+          records: [coachRecord(C_NEW), coachRecord(C_OLD)],
+          asks: [C_NEW],
+        },
+        {
+          // Coaches are written in id order: 931 first, then the fillers, then 990.
           title: "the old id is on the club's coach list the same night (the old id first, the new one in a later write chunk)",
           records: [coachRecord(C_OLD), ...coachFillers(), coachRecord("990")],
+          apart: [C_OLD, "990"],
+          asks: ["990"],
         },
         {
+          // 899, then the fillers 900 to 929, then 931: the old id is the one in the later chunk.
           title: "the old id is on the club's coach list the same night (the new id first, the old one in a later write chunk)",
-          records: [coachRecord("930"), ...coachFillers(), coachRecord(C_OLD)],
+          records: [coachRecord("899"), ...coachFillers(900), coachRecord(C_OLD)],
+          apart: ["899", C_OLD],
+          asks: ["899"],
         },
-        { title: "his manager stint is on another club", years: (w) => [{ teamId: w.wrens, fromYear: 2022, role: "manager" }] },
-        { title: "his manager stint ended before the season", years: managerUntil2019 },
+        {
+          // Another name from the new id's, so the tie rule is not what holds the swap: only the club's whole list is.
+          title: "the old id is on the club's coach list under his alias, in an earlier write chunk than the new id",
+          records: [aliasRecord(C_OLD), ...coachFillers(), coachRecord("990")],
+          apart: [C_OLD, "990"],
+          asks: ["990"],
+        },
+        {
+          title: "the old id is on the club's coach list under his alias, in a later write chunk than the new id",
+          records: [coachRecord("899"), ...coachFillers(900), aliasRecord(C_OLD)],
+          apart: ["899", C_OLD],
+          asks: ["899"],
+        },
+        {
+          title: "his manager stint is on another club",
+          years: (w) => [{ teamId: w.wrens, fromYear: 2022, role: "manager" }],
+          asks: [C_NEW],
+        },
+        { title: "his manager stint ended before the season", years: managerUntil2019, asks: [C_NEW] },
         {
           title: "his stint on this club is a playing stint, not a manager one",
           years: (w) => [{ teamId: w.foxes, fromYear: 2022, toYear: 2026 }],
+          asks: [C_NEW],
+        },
+        {
+          // The coach list's birth date is read (his NB birth year is 1971).
+          title: "birth years conflict",
+          born: "1980-03-03",
+          asks: [C_NEW],
         },
         {
           title: "another player of his name exists",
           extra: async (t, w) => seedPlayer(t, w.sportId, C_NAME, { birthYear: 1980 }),
+          asks: [C_NEW],
         },
       ];
-      test.each(cases)("$title", async ({ years, records, extra }) => {
+      test.each(cases)("$title", async ({ years, records, born, apart, extra, asks }) => {
         const t = convexTest(schema, modules);
         const { w, id } = await seedCoach(t, years ?? managerFrom2022);
         if (extra) await extra(t, w);
-        installNhl(coachWorld(records));
+        const list = records ?? [coachRecord()];
+        if (apart) expect(coachChunkOf(list, apart[0])).not.toBe(coachChunkOf(list, apart[1]));
+        const world = coachWorld(list);
+        if (born !== undefined && typeof world.coachList !== "number") {
+          for (const c of world.coachList) c.birth = born;
+        }
+        installNhl(world);
         await night(t);
         expect((await idsOf(t, id)).nhlCoachId).toBe(C_OLD);
-        expect((await idsOf(t, id)).nhlCoachId).not.toBe("930");
         expect(await swaps(t, "nhlCoaches")).toEqual({ apply: 0, plan: 0 });
+        expect(await askedIds(t, "nhlCoachId")).toEqual(asks);
+      });
+
+      test("control: a birth year that agrees with his swaps", async () => {
+        const t = convexTest(schema, modules);
+        const { id } = await seedCoach(t, managerFrom2022);
+        const world = coachWorld();
+        if (typeof world.coachList !== "number") for (const c of world.coachList) c.birth = "1971-03-03";
+        installNhl(world);
+        await night(t);
+        expect((await idsOf(t, id)).nhlCoachId).toBe(C_NEW);
+        expect(await swaps(t, "nhlCoaches")).toEqual({ apply: 1, plan: 1 });
       });
     });
 
     test("a coach listed under two ids on one club: neither is swapped in, in different write chunks too", async () => {
       const t = convexTest(schema, modules);
       const { id } = await seedCoach(t, managerFrom2022);
-      installNhl(coachWorld([coachRecord("985"), ...coachFillers(), coachRecord("986")]));
+      // Id order: 930, the fillers 940 to 969, then 990.
+      const records = [coachRecord("930"), ...coachFillers(), coachRecord("990")];
+      expect(coachChunkOf(records, "930")).not.toBe(coachChunkOf(records, "990"));
+      installNhl(coachWorld(records));
       await night(t);
       expect((await idsOf(t, id)).nhlCoachId).toBe(C_OLD);
       expect(await swaps(t, "nhlCoaches")).toEqual({ apply: 0, plan: 0 });
-      expect(await askedIds(t, "nhlCoachId")).toEqual(["985", "986"]);
+      expect(await askedIds(t, "nhlCoachId")).toEqual(["930", "990"]);
     });
 
     test("a namesake too young at the season is not swapped onto", async () => {

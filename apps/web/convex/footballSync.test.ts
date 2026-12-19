@@ -764,6 +764,28 @@ describe("footballSync: the newest id (NEO-817)", () => {
     }
   });
 
+  describe("his old id on the team's roster under his alias, in a different chunk from the new id: no swap, he is asked about, on two nights", () => {
+    // The alias is another normalised name, so no tie holds the swap: only the team's whole list does.
+    const ALIAS = "Q. Vossberg";
+    const cases: Array<[string, Array<[string, string]>]> = [
+      ["old id (alias) first, new id in a later chunk", [[OLD, ALIAS], ...fillers, [NEW, NAME]]],
+      ["new id first, old id (alias) in a later chunk", [[NEW, NAME], ...fillers, [OLD, ALIAS]]],
+    ];
+    for (const [label, rows] of cases) {
+      test(label, async () => {
+        const t = convexTest(schema, modules);
+        const { id } = await seedQuentin(t, atl);
+        for (let night_ = 0; night_ < 2; night_++) {
+          installNflverse({ bodies: { "roster_2026.csv": rosterOrdered(rows) } });
+          await night(t);
+          expect((await idsOf(t, id)).gsisId).toBe(OLD);
+          expect(await swaps(t, "nflRosters")).toEqual({ apply: 0, plan: 0 });
+          expect(await askedValues(t)).toEqual([NEW]);
+        }
+      });
+    }
+  });
+
   test("two different ids with his name on the team, in different chunks: neither is swapped in", async () => {
     const t = convexTest(schema, modules);
     const { id } = await seedQuentin(t, atl);

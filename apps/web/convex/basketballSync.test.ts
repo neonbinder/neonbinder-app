@@ -1259,6 +1259,23 @@ describe("basketballSync: the newest id (NEO-817)", () => {
       }
     });
 
+    // The alias is another normalised name, so no tie holds the swap: only the team's whole list does.
+    const aliasRow: RosterRow = { ...wnbaRow(WNBA_OLD), name: "Marnie O." };
+    test.each([
+      ["old id (alias) first, new id in a later chunk", () => [aliasRow, ...fillers(WNBA_TEAM), wnbaRow(WNBA_NEW)]],
+      ["new id first, old id (alias) in a later chunk", () => [wnbaRow(WNBA_NEW), ...fillers(WNBA_TEAM), aliasRow]],
+    ])("his old id on the team under his alias, %s: no swap, he is asked about, on two nights", async (_label, rows) => {
+      const t = convexTest(schema, modules);
+      const { id } = await seedWnba(t, larksThrough2026);
+      for (let night_ = 0; night_ < 2; night_++) {
+        installEspn(wnbaWorld(rows()));
+        await night(t);
+        expect((await idsOf(t, id)).espnWnbaAthleteId).toBe(WNBA_OLD);
+        expect(await swaps(t, "wnbaRosters")).toEqual({ apply: 0, plan: 0 });
+        expect(await askedIds(t)).toEqual([WNBA_NEW]);
+      }
+    });
+
     test("one person listed twice under ONE id is not a tie", async () => {
       const t = convexTest(schema, modules);
       const { id } = await seedWnba(t, larksThrough2026);
@@ -1266,6 +1283,31 @@ describe("basketballSync: the newest id (NEO-817)", () => {
       await night(t);
       expect((await idsOf(t, id)).espnWnbaAthleteId).toBe(WNBA_NEW);
       expect(await swaps(t, "wnbaRosters")).toEqual({ apply: 1, plan: 1 });
+    });
+
+    // Another normalised name from the new id's, so no tie holds the swap: only the team's whole list does.
+    const coachFillers = Array.from({ length: 30 }, (_, i) => ({
+      id: String(9100100 + i),
+      first: "Coachfill",
+      last: `${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}`,
+    }));
+    test.each([
+      [
+        "old id (alias) first, new id in a later chunk",
+        () => [{ id: COACH_OLD, first: "Thad", last: "Ironwell" }, ...coachFillers, { id: COACH_NEW, first: "Thaddeus", last: "Ironwell" }],
+      ],
+      [
+        "new id first, old id (alias) in a later chunk",
+        () => [{ id: COACH_NEW, first: "Thaddeus", last: "Ironwell" }, ...coachFillers, { id: COACH_OLD, first: "Thad", last: "Ironwell" }],
+      ],
+    ])("an NBA coach's old id on the team's list under his alias, %s: no swap", async (_label, coaches) => {
+      const t = convexTest(schema, modules);
+      const { id } = await seedCoach(t, managerFrom2022);
+      installEspn(coachWorld(coaches()));
+      await night(t);
+      expect((await idsOf(t, id)).espnNbaCoachId).toBe(COACH_OLD);
+      expect(await swaps(t, "nbaCoaches")).toEqual({ apply: 0, plan: 0 });
+      expect((await holderOf(t, "espnNbaCoachId", COACH_NEW))?._id).not.toBe(id);
     });
 
     test("an NBA coach listed under two ids: neither is swapped in", async () => {
