@@ -527,7 +527,9 @@ describe("the Resolved switch (NEO-916)", () => {
   it("on Card requests: the open ones stay, then the resolved ones, each saying how it ended and when", () => {
     show(["/admin/card-requests?kind=catalog&resolved=1"]);
     expect(resolvedSwitch().checked).toBe(true);
-    expect(closedReads()).toEqual([{ name: "requests:queue", args: { view: "closed", kind: "catalog" } }]);
+    expect(new Set(closedReads().map((q) => JSON.stringify(q.args)))).toEqual(
+      new Set([JSON.stringify({ view: "closed", kind: "catalog", limit: 50 })]),
+    );
     const rows = within(requests()).getAllByRole("button");
     expect(rows.map((r) => r.textContent)).toEqual([
       expect.stringContaining("Card: 1996 Contenders #41 Reggie White"),
@@ -544,7 +546,9 @@ describe("the Resolved switch (NEO-916)", () => {
 
   it("on Sync reports: the open reports, then the fixed and not-a-bug ones", () => {
     show(["/admin/card-requests?kind=sync&resolved=1"]);
-    expect(closedReads()).toEqual([{ name: "requests:queue", args: { view: "closed", kind: "listings" } }]);
+    expect(new Set(closedReads().map((q) => JSON.stringify(q.args)))).toEqual(
+      new Set([JSON.stringify({ view: "closed", kind: "listings", limit: 50 })]),
+    );
     const rows = within(reports()).getAllByRole("button");
     expect(rows.map((r) => r.textContent)).toEqual([
       expect.stringContaining("BuySportsCards: 2024 Topps Chrome Base"),
@@ -620,20 +624,244 @@ describe("the Resolved switch (NEO-916)", () => {
     expect(screen.getByText("No sync reports open. Smooth sailing.")).toBeTruthy();
   });
 
-  it("says when the resolved list is capped, in words true of resolved rows", () => {
+  it("offers Show more for older resolved requests, and never says the open list's more-waiting line for them", () => {
     answers.set("requests:queue", (args: unknown) =>
       (args as { view: string }).view === "closed" ? { rows: [DONE_CARD], more: true } : { rows: [CARD], more: false },
     );
     show(["/admin/card-requests?kind=catalog&resolved=1"]);
-    expect(screen.getByText("More resolved than these. This shows the newest.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
     expect(screen.queryByText("More waiting past these. Close a few and they move up.")).toBeNull();
   });
 
-  it("waits for both reads before drawing the list", () => {
+  it("turning Resolved on keeps the open rows on screen; only the resolved part says Loading until it answers", () => {
     answers.set("requests:queue", (args: unknown) =>
       (args as { view: string }).view === "closed" ? undefined : { rows: [CARD], more: false },
     );
     show(["/admin/card-requests?kind=catalog&resolved=1"]);
+    expect(within(requests()).getByRole("button", { name: /^Card: 1996 Contenders/ })).toBeTruthy();
+    expect(within(requests()).getAllByText("Loading…")).toHaveLength(1);
+    // Not the empty line, even with nothing open, while the resolved ones are still on their way.
+    answers.set("requests:queue", (args: unknown) =>
+      (args as { view: string }).view === "closed" ? undefined : { rows: [], more: false },
+    );
+    cleanup();
+    show(["/admin/card-requests?kind=catalog&resolved=1"]);
+    expect(screen.queryByText("No card requests waiting. Nice.")).toBeNull();
     expect(within(requests()).getByText("Loading…")).toBeTruthy();
+  });
+
+  it("names the open list and the resolved list, on Card requests and on Sync reports", () => {
+    show(["/admin/card-requests?kind=catalog&resolved=1"]);
+    expect(within(requests()).getByRole("list", { name: "Open requests" })).toBeTruthy();
+    expect(within(requests()).getByRole("list", { name: "Resolved requests" })).toBeTruthy();
+    cleanup();
+    show(["/admin/card-requests?kind=sync&resolved=1"]);
+    expect(within(reports()).getByRole("list", { name: "Open reports" })).toBeTruthy();
+    expect(within(reports()).getByRole("list", { name: "Resolved reports" })).toBeTruthy();
+  });
+
+  it("a resolved card or set row says photos as the open ones do; a photo request and a sync report don't", () => {
+    answers.set("requests:queue", (args: unknown) =>
+      (args as { view: string }).view === "closed"
+        ? {
+            rows: [
+              { ...DONE_CARD, hasPhotos: true },
+              { ...DONE_SET, hasPhotos: true },
+              { ...DONE_CARD, _id: "cr8", label: "Nothing attached", hasPhotos: false },
+              { ...PHOTO, _id: "ph9", state: "closed", resolution: "added", closedAt: WHEN },
+            ],
+            more: false,
+          }
+        : { rows: [], more: false },
+    );
+    show(["/admin/card-requests?kind=catalog&resolved=1"]);
+    const [card, set, plain, photo] = within(requests()).getAllByRole("button");
+    expect(card.textContent).toContain(`photos · Added on ${date(WHEN)}`);
+    expect(set.textContent).toContain(`photos · Declined on ${date(WHEN - DAY)}`);
+    expect(plain.textContent).not.toContain("photos");
+    expect(photo.textContent).not.toContain("photos");
+  });
+
+  it("a resolved row carries no New message tag, whatever its unread flag says", () => {
+    answers.set("requests:queue", (args: unknown) =>
+      (args as { view: string }).view === "closed"
+        ? { rows: [{ ...DONE_CARD, crewUnread: true }], more: false }
+        : { rows: [{ ...CARD, crewUnread: true }], more: false },
+    );
+    show(["/admin/card-requests?kind=catalog&resolved=1"]);
+    const [open, resolvedRow] = within(requests()).getAllByRole("button");
+    expect(within(open).getByText("New message")).toBeTruthy();
+    expect(resolvedRow.textContent).toContain("Added on");
+    expect(within(resolvedRow).queryByText("New message")).toBeNull();
+  });
+
+  it("deciding an item with Resolved on keeps its review while the row moves to the resolved list", async () => {
+    answers.set("requests:crewClose", { closed: 1 });
+    const entries = ["/admin/card-requests?kind=sync&resolved=1"];
+    const { rerender } = show(entries);
+    fireEvent.click(within(reports()).getByRole("button", { name: /^BuySportsCards: 2024 Topps Chrome Base/ }));
+    expect(within(reports()).getByRole("list", { name: "Open reports" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Mark fixed" }));
+    await screen.findByRole("button", { name: "Back to the list" });
+    // The server now has it closed: out of the open list, into the resolved one.
+    const closed = { ...REPORT, state: "closed", resolution: "fixed", closedAt: WHEN };
+    answers.set("requests:queue", (args: unknown) =>
+      (args as { view: string }).view === "closed" ? { rows: [closed], more: false } : { rows: [], more: false },
+    );
+    answers.set("requests:crewThread", { ...THREAD, request: { ...THREAD.request, state: "closed", resolution: "fixed" } });
+    rerender(tree(entries));
+    expect(screen.queryByRole("list", { name: "Open reports" })).toBeNull();
+    const moved = within(reports()).getByRole("list", { name: "Resolved reports" });
+    const movedRow = within(moved).getByRole("button", { name: /^BuySportsCards: 2024 Topps Chrome Base/ });
+    expect(movedRow.getAttribute("aria-current")).toBe("true");
+    expect(movedRow.textContent).toContain(`Fixed on ${date(WHEN)}`);
+    expect(screen.getByRole("button", { name: "Back to the list" })).toBeTruthy();
+    expect(within(review()).getByRole("heading", { level: 2 }).textContent).toBe("2024 Topps Chrome Base");
+  });
+
+  describe("older resolved requests, 50 at a time", () => {
+    const TOTAL = 120;
+    const doneRows = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ ...DONE_CARD, _id: `cr${100 + i}`, label: `Old card ${i}`, closedAt: WHEN - i * 1000 }));
+    let hold = false;
+    // `always`: the server says there are more however many it returns (a few rows stand in for 500, which render slowly).
+    const serve = (total = TOTAL, always = false) =>
+      answers.set("requests:queue", (args: unknown) => {
+        const a = args as { view: string; limit?: number };
+        if (a.view !== "closed") return { rows: [CARD], more: false };
+        if (hold && (a.limit ?? 50) > 50) return undefined;
+        const limit = a.limit ?? 50;
+        return { rows: doneRows(always ? 3 : Math.min(limit, total)), more: always || limit < total };
+      });
+    const resolvedList = () => within(requests()).getByRole("list", { name: "Resolved requests" });
+    const showMore = () => screen.getByRole("button", { name: "Show more" });
+    const lastLimit = () => (closedReads().at(-1)!.args as { limit: number }).limit;
+
+    beforeEach(() => {
+      hold = false;
+    });
+
+    it("lists 50, then asks for 50 more at a time, and the button goes when nothing is left", () => {
+      serve();
+      show(["/admin/card-requests?kind=catalog&resolved=1"]);
+      expect(resolvedList().querySelectorAll("li")).toHaveLength(50);
+      expect(lastLimit()).toBe(50);
+      fireEvent.click(showMore());
+      expect(lastLimit()).toBe(100);
+      expect(resolvedList().querySelectorAll("li")).toHaveLength(100);
+      fireEvent.click(showMore());
+      expect(lastLimit()).toBe(150);
+      expect(resolvedList().querySelectorAll("li")).toHaveLength(TOTAL);
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+      expect(screen.queryByText("More resolved than these. This shows the newest.")).toBeNull();
+    });
+
+    it("shows no button when the first 50 are all there is", () => {
+      serve(30);
+      show(["/admin/card-requests?kind=catalog&resolved=1"]);
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    });
+
+    it("keeps the rows on screen while the next page loads, with no Loading", () => {
+      serve();
+      const { rerender } = show(["/admin/card-requests?kind=catalog&resolved=1"]);
+      hold = true;
+      fireEvent.click(showMore());
+      expect(lastLimit()).toBe(100);
+      expect(resolvedList().querySelectorAll("li")).toHaveLength(50);
+      expect(within(requests()).queryByText("Loading…")).toBeNull();
+      hold = false;
+      rerender(tree(["/admin/card-requests?kind=catalog&resolved=1"]));
+      expect(resolvedList().querySelectorAll("li")).toHaveLength(100);
+    });
+
+    it("moves the keyboard to the first new row when the page lands", async () => {
+      serve();
+      show(["/admin/card-requests?kind=catalog&resolved=1"]);
+      showMore().focus();
+      fireEvent.click(showMore());
+      await waitFor(() => expect(document.activeElement?.textContent).toContain("Old card 50"));
+    });
+
+    it("at 500 with more left, says so instead of offering the button", () => {
+      serve(2000, true);
+      show(["/admin/card-requests?kind=catalog&resolved=1"]);
+      for (let i = 0; i < 9; i += 1) fireEvent.click(showMore());
+      expect(lastLimit()).toBe(500);
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+      expect(screen.getByText("More resolved than these. This shows the newest.")).toBeTruthy();
+    });
+
+    it("starts at 50 again when the chip or the switch changes", () => {
+      serve();
+      show(["/admin/card-requests?kind=catalog&resolved=1"]);
+      fireEvent.click(showMore());
+      expect(lastLimit()).toBe(100);
+      fireEvent.click(resolvedSwitch());
+      fireEvent.click(resolvedSwitch());
+      expect(lastLimit()).toBe(50);
+      fireEvent.click(showMore());
+      expect(lastLimit()).toBe(100);
+      filter("Sync reports");
+      fireEvent.click(resolvedSwitch());
+      expect(lastLimit()).toBe(50);
+    });
+  });
+});
+
+describe("a link that names no request", () => {
+  it("on Sync reports a gone or malformed id draws the report's own gone message", () => {
+    answers.set("requests:queue", queueOf([]));
+    answers.set("requests:crewThread", null);
+    answers.set("syncReports:review", null);
+    show(["/admin/card-requests?kind=sync&open=%00not-an-id"]);
+    expect(queries).toContainEqual({ name: "syncReports:review", args: { id: "\u0000not-an-id" } });
+    expect(asked("collectionRequests:review")).toBe(false);
+    expect(screen.getByText("That report isn't there anymore. The collector may have withdrawn it.")).toBeTruthy();
+  });
+
+  it("on any other view it reads as a request that isn't there", () => {
+    answers.set("requests:queue", queueOf([]));
+    answers.set("requests:crewThread", null);
+    show(["/admin/card-requests?kind=catalog&open=gone1"]);
+    expect(screen.getByText("That request isn't there anymore.")).toBeTruthy();
+    expect(asked("syncReports:review")).toBe(false);
+  });
+});
+
+describe("declining a card request opened from a link", () => {
+  it("Back to the list lands on Waiting with the keyboard on the list", async () => {
+    answers.set("collectionRequests:review", {
+      _id: "cr1",
+      kind: "card",
+      status: "waiting",
+      label: CARD.label,
+      ownerId: "user",
+      requestedAt: 1,
+      privateCard: {
+        _id: "p1",
+        requestId: "cr1",
+        status: "waiting",
+        cardNumber: "41",
+        player: "Reggie White",
+        set: { _id: "st", name: "Contenders", season: "1996", sport: { _id: "sp", name: "Football" }, year: { _id: "yr", name: "1996" }, manufacturer: { _id: "br", name: "Playoff" } },
+        variant: { _id: "base", name: "Base" },
+        privateSet: null,
+      },
+      privateSet: null,
+      privateSetCards: [],
+      sameNumber: [],
+      copies: 1,
+    });
+    answers.set("collectionRequests:decline", null);
+    show(["/before", "/admin/card-requests?open=cr1"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Decline" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Back to the list" }));
+    await waitFor(() => expect(url()).toBe("/admin/card-requests"));
+    expect(within(chips()).getByRole("radio", { name: "Waiting", checked: true })).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(requests()));
+    // The link's entry was replaced, not stacked: one Back leaves the page.
+    back();
+    expect(url()).toBe("/before");
   });
 });

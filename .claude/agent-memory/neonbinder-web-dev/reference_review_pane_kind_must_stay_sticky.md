@@ -6,7 +6,7 @@ metadata:
 ---
 
 On /admin/card-requests the review pane (`?open=<id>`) chooses RequestReview or
-PhotoReview (NEO-381) by the item's kind. The list (`collectionRequests.queue`
+PhotoReview (NEO-381) by the item's kind. The list (`requests.queue`
 by status) names the kind only while the item is in it; a deep link to another
 chip's item, or the list still loading, needs a probe (`catalogPhotos.review`,
 which answers null for a card or set request).

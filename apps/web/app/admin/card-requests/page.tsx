@@ -4,8 +4,10 @@ import { useLocation, useNavigate, useSearchParams } from "react-router";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import ChipGroup from "@/app/collection/final/ChipGroup";
+import NeonButton from "@/components/modules/NeonButton";
 import { Switch } from "@/components/primitives/Switch";
 import { RESOLUTION_WORDS } from "@/lib/requests/kinds";
+import { CLOSED_QUEUE_MAX, CLOSED_QUEUE_PAGE } from "@/lib/requests/limits";
 import { PLATFORM_NAME } from "@/lib/marketplace/listing-copy";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import RequestReview from "./RequestReview";
@@ -68,13 +70,15 @@ const DATE = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
  * added/declined" when the collector wrote again after a decision.
  */
 function rowSummary(r: Row, now: number): string {
+  const photos = r.kind !== "sync" && r.kind !== "photo" && r.hasPhotos === true ? "photos" : null;
   if (r.state === "closed" && r.resolution !== undefined) {
-    return `${RESOLUTION_WORDS[r.resolution]}${r.closedAt !== undefined ? ` on ${DATE.format(r.closedAt)}` : ""}`;
+    const ended = `${RESOLUTION_WORDS[r.resolution]}${r.closedAt !== undefined ? ` on ${DATE.format(r.closedAt)}` : ""}`;
+    return [photos, ended].filter((w): w is string => w !== null).join(" · ");
   }
   const waited = waitedFor(r.openedAt, now);
   if (r.kind === "sync") return `${reportSummary(r.heldBack ?? 0, r.failed === true)}, ${waited}`;
   const what = [
-    r.hasPhotos === true && r.kind !== "photo" ? "photos" : null,
+    photos,
     r.state === "open" && r.resolution !== undefined ? `reopened, was ${r.resolution === "added" ? "added" : "declined"}` : null,
   ].filter((w): w is string => w !== null);
   return [...what, waited].join(" · ");
@@ -121,23 +125,25 @@ function RequestRow({
  * The review for one request, chosen by its kind. The list names the kind when
  * the request is in it; a link to one the list doesn't show (another view's,
  * or while the list loads) asks the server (`requests.crewThread`). A bad or
- * gone id answers null and falls to the card and set review, which reads it as
- * "not there". Keyed by the request, so the kind it settles on is that
- * request's.
+ * gone id answers null and falls to the view's own review (the sync review on
+ * Sync reports, the card and set review elsewhere), which reads it as "not
+ * there". Keyed by the request, so the kind it settles on is that request's.
  */
 function RequestReviewPane({
   requestId,
   listedKind,
+  fallbackKind,
   onDone,
 }: {
   requestId: string;
   listedKind: Kind | undefined;
+  fallbackKind: Kind;
   onDone: () => void;
 }) {
   // Kept once known: a decided request leaves the list, and its review must stay put with its outcome.
   const [known, setKnown] = useState(listedKind);
   const thread = useQuery(api.requests.crewThread, (known ?? listedKind) ? "skip" : { id: requestId });
-  const kind = known ?? listedKind ?? (thread === undefined ? undefined : thread ? thread.request.kind : "card");
+  const kind = known ?? listedKind ?? (thread === undefined ? undefined : thread ? thread.request.kind : fallbackKind);
   if (kind !== undefined && known === undefined) setKnown(kind);
   if (kind === undefined) return <p className="text-sm text-ink-3">Loading…</p>;
   if (kind === "sync") return <SyncReportReview reportId={requestId} onDone={onDone} />;
@@ -220,9 +226,37 @@ export default function AdminCollectorRequestsPage() {
         ? { view: "open", kind: "catalog" }
         : { view: "open" },
   );
-  // Only while Resolved is on: the tab's decided requests, newest first, shown beneath the open ones.
-  const done = useQuery(api.requests.queue, resolved ? { view: "closed", kind: sync ? "listings" : "catalog" } : "skip");
-  const listedRow = (id: string) => list?.rows.find((r) => r._id === id) ?? done?.rows.find((r) => r._id === id);
+  // Only while Resolved is on: the tab's decided requests, newest first, beneath the open ones, a page at a time.
+  // The page size lives with its tab: another chip or the switch turning on or off starts at one page again.
+  const tab = `${view}|${resolved}`;
+  const [asked, setAsked] = useState({ tab, limit: CLOSED_QUEUE_PAGE });
+  const limit = asked.tab === tab ? asked.limit : CLOSED_QUEUE_PAGE;
+  // Leaving the tab (or the switch) forgets the pages asked for, so coming back starts at one page.
+  if (asked.tab !== tab) setAsked({ tab, limit: CLOSED_QUEUE_PAGE });
+  const done = useQuery(
+    api.requests.queue,
+    resolved ? { view: "closed", kind: sync ? "listings" : "catalog", limit } : "skip",
+  );
+  // The rows already shown stay on screen while the next page loads (a read with new args answers undefined first).
+  // Kept by what it holds (the rows' ids), so an answer that is the same again sets nothing.
+  const [kept, setKept] = useState<{ tab: string; sig: string; data: NonNullable<typeof done> } | null>(null);
+  const sig = done === undefined ? "" : `${done.more}|${done.rows.map((r) => r._id).join(",")}`;
+  if (done !== undefined && (kept?.tab !== tab || kept.sig !== sig)) setKept({ tab, sig, data: done });
+  const shownDone = done ?? (kept?.tab === tab ? kept.data : undefined);
+  const listedRow = (id: string) => list?.rows.find((r) => r._id === id) ?? shownDone?.rows.find((r) => r._id === id);
+  const resolvedRef = useRef<HTMLUListElement>(null);
+  // "Show more": where the new page starts; when it lands, the keyboard goes to its first row.
+  const newPageFrom = useRef<number | null>(null);
+  useEffect(() => {
+    const from = newPageFrom.current;
+    if (from === null || done === undefined) return;
+    newPageFrom.current = null;
+    resolvedRef.current?.querySelectorAll<HTMLElement>("li > button")[from]?.focus();
+  }, [done]);
+  const showMore = () => {
+    newPageFrom.current = shownDone?.rows.length ?? null;
+    setAsked({ tab, limit: Math.min(limit + CLOSED_QUEUE_PAGE, CLOSED_QUEUE_MAX) });
+  };
   const queueRef = useRef<HTMLElement>(null);
   const chipsRef = useRef<HTMLDivElement>(null);
 
@@ -312,14 +346,14 @@ export default function AdminCollectorRequestsPage() {
           aria-label={sync ? "Reports" : "Requests"}
           className="min-w-0 space-y-2 rounded-md focus-outline"
         >
-          {list === undefined || (resolved && done === undefined) ? (
+          {list === undefined ? (
             <p className="text-sm text-ink-3">Loading…</p>
-          ) : list.rows.length === 0 && (done?.rows.length ?? 0) === 0 ? (
+          ) : list.rows.length === 0 && (!resolved || (shownDone !== undefined && shownDone.rows.length === 0)) ? (
             <p className="text-sm text-ink-3">{EMPTY[view]}</p>
           ) : (
             <>
               {list.rows.length > 0 && (
-                <ul className="space-y-1.5">
+                <ul aria-label={sync ? "Open reports" : "Open requests"} className="space-y-1.5">
                   {list.rows.map((r) => (
                     <li key={r._id}>
                       <RequestRow
@@ -334,10 +368,15 @@ export default function AdminCollectorRequestsPage() {
                 </ul>
               )}
               {list.more && <p className="text-xs text-ink-3">More waiting past these. Close a few and they move up.</p>}
-              {done && done.rows.length > 0 && (
+              {resolved && shownDone === undefined && <p className="text-sm text-ink-3">Loading…</p>}
+              {shownDone && shownDone.rows.length > 0 && (
                 <>
-                  <ul aria-label="Resolved requests" className="space-y-1.5 border-t border-rule pt-3">
-                    {done.rows.map((r) => (
+                  <ul
+                    ref={resolvedRef}
+                    aria-label={sync ? "Resolved reports" : "Resolved requests"}
+                    className="space-y-1.5 border-t border-rule pt-3"
+                  >
+                    {shownDone.rows.map((r) => (
                       <li key={r._id}>
                         <RequestRow
                           r={r}
@@ -349,7 +388,14 @@ export default function AdminCollectorRequestsPage() {
                       </li>
                     ))}
                   </ul>
-                  {done.more && <p className="text-xs text-ink-3">More resolved than these. This shows the newest.</p>}
+                  {shownDone.more &&
+                    (limit >= CLOSED_QUEUE_MAX ? (
+                      <p className="text-xs text-ink-3">More resolved than these. This shows the newest.</p>
+                    ) : (
+                      <NeonButton type="button" variant="secondary" outline onClick={showMore} className="max-sm:min-h-11">
+                        Show more
+                      </NeonButton>
+                    ))}
                 </>
               )}
             </>
@@ -362,6 +408,7 @@ export default function AdminCollectorRequestsPage() {
               key={openId}
               requestId={openId}
               listedKind={listedRow(openId)?.kind}
+              fallbackKind={sync ? "sync" : "card"}
               onDone={backToList}
             />
           ) : (

@@ -55,6 +55,8 @@ import { awaitingStateOf } from "../lib/requests/awaiting";
 import { REQUEST_COPY, REQUEST_ERRORS } from "../lib/requests/copy";
 import { REQUEST_CHIPS, REQUEST_KIND_LIST, REQUEST_KINDS, kindAllows, kindsOfChip } from "../lib/requests/kinds";
 import {
+  CLOSED_QUEUE_MAX,
+  CLOSED_QUEUE_PAGE,
   HOUR_MS,
   MAX_COLLECTOR_MESSAGES_PER_HOUR,
   MAX_COLLECTOR_THREAD_MESSAGES,
@@ -674,14 +676,26 @@ function collectorRequestOf(r: RequestDoc, awaiting: RequestAwaiting | undefined
 const LATEST_NOTE_SCAN = 5;
 
 /**
- * The collector's newest message body on a thread, or undefined: one bounded
- * read, newest first, at most `LATEST_NOTE_SCAN` messages. The crew's list
- * quotes it under a report, so a row says what the collector last wrote.
+ * The collector's newest message body on a thread, or undefined. The crew's
+ * list quotes it under a report, so a row says what the collector last wrote.
+ * A thread with no messages is not read; one whose last message is the
+ * collector's reads that message alone, and only when it has no body (a close
+ * with no words) falls back to the bounded scan, newest first, at most
+ * `LATEST_NOTE_SCAN` messages.
  */
-async function latestNoteOf(ctx: ReadCtx, requestId: Id<"requests">): Promise<string | undefined> {
+async function latestNoteOf(ctx: ReadCtx, r: RequestDoc): Promise<string | undefined> {
+  if (r.messageCount === 0) return undefined;
+  if (r.lastMessageFrom === "collector") {
+    const [newest] = await ctx.db
+      .query("requestMessages")
+      .withIndex("by_request_at", (q) => q.eq("requestId", r._id))
+      .order("desc")
+      .take(1);
+    if (newest?.from === "collector" && newest.body !== undefined) return newest.body;
+  }
   const latest = await ctx.db
     .query("requestMessages")
-    .withIndex("by_request_at", (q) => q.eq("requestId", requestId))
+    .withIndex("by_request_at", (q) => q.eq("requestId", r._id))
     .order("desc")
     .take(LATEST_NOTE_SCAN);
   return latest.find((m) => m.from === "collector" && m.body !== undefined)?.body;
@@ -870,7 +884,8 @@ export const counts = query({
  * sync rows say how many other collectors have the set open too (counted among
  * the rows read, to the group cap). `closed`: one `resolution`, or every one
  * the kind chip's kinds can close with, newest decided first (a close with no
- * resolution, a collector's, is not listed). At most
+ * resolution, a collector's, is not listed), `limit` rows (default 50, at most
+ * 500; each read is bounded by `limit + 1`). `open` returns at most
  * `MAX_CREW_QUEUE`; `more`: there are others. No collector ids.
  */
 export const queue = query({
@@ -878,12 +893,16 @@ export const queue = query({
     view: v.union(v.literal("open"), v.literal("closed")),
     kind: v.optional(chipValidator),
     resolution: v.optional(requestResolutionValidator),
+    /** Closed view only: how many resolved rows to return (default 50, clamped to 1..500). */
+    limit: v.optional(v.number()),
   },
   returns: v.object({ rows: v.array(adminRowValidator), more: v.boolean() }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
     const kinds: RequestKind[] = args.kind ? kindsOfChip(args.kind) : REQUEST_KIND_LIST;
     if (args.view === "closed") {
+      const asked = Number.isNaN(args.limit) ? undefined : args.limit;
+      const limit = Math.min(CLOSED_QUEUE_MAX, Math.max(1, Math.floor(asked ?? CLOSED_QUEUE_PAGE)));
       // One resolution, or (none given) every one each kind can close with: one bounded read per kind and resolution.
       const found: RequestDoc[] = [];
       for (const kind of kinds) {
@@ -897,12 +916,14 @@ export const queue = query({
                 q.eq("kind", kind).eq("state", "closed").eq("resolution", resolution),
               )
               .order("desc")
-              .take(MAX_CREW_QUEUE + 1)),
+              .take(limit + 1)),
           );
         }
       }
       found.sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
-      return { rows: found.slice(0, MAX_CREW_QUEUE).map((r) => adminRowOf(r, undefined)), more: found.length > MAX_CREW_QUEUE };
+      const rows = [];
+      for (const r of found.slice(0, limit)) rows.push(adminRowOf(r, undefined, undefined, await hasPhotosOf(ctx, r)));
+      return { rows, more: found.length > limit };
     }
     const unread = (
       await ctx.db
@@ -936,7 +957,7 @@ export const queue = query({
         adminRowOf(
           r,
           r.kind === "sync" ? Math.min((inGroup.get(groupKeyOf(r)) ?? 1) - 1, SYNC_REPORT_GROUP_COUNT_CAP) : undefined,
-          await latestNoteOf(ctx, r._id),
+          await latestNoteOf(ctx, r),
           await hasPhotosOf(ctx, r),
         ),
       );
@@ -1051,8 +1072,9 @@ export const crewMarkRead = mutation({
 
 /**
  * How many requests are open, every kind: the set Collector Requests' Waiting
- * lists, counted for the admin nav's pink bubble. One bounded read per kind
- * (`UNREAD_BADGE_CAP + 1` each), so it stays small; `more`: past the cap.
+ * lists, counted for the admin nav's pink bubble. One shared budget across the
+ * kinds (`UNREAD_BADGE_CAP + 1` rows in all, each read takes what is left and
+ * the loop stops once past the cap), so it stays small; `more`: past the cap.
  */
 export const crewOpenCounts = query({
   args: {},
@@ -1061,10 +1083,11 @@ export const crewOpenCounts = query({
     await requireAdmin(ctx);
     let total = 0;
     for (const kind of REQUEST_KIND_LIST) {
+      if (total > UNREAD_BADGE_CAP) break;
       const rows = await ctx.db
         .query("requests")
         .withIndex("by_kind_state_opened", (q) => q.eq("kind", kind).eq("state", "open"))
-        .take(UNREAD_BADGE_CAP + 1);
+        .take(UNREAD_BADGE_CAP + 1 - total);
       total += rows.length;
     }
     return { open: Math.min(total, UNREAD_BADGE_CAP), more: total > UNREAD_BADGE_CAP };

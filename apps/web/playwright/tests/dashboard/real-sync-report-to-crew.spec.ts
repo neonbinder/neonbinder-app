@@ -597,7 +597,7 @@ test(
     await expect(resolvedSwitch).toBeChecked();
     await expect(crew).toHaveURL(/[?&]resolved=1(&|$)/);
     const resolvedRow = reports
-      .getByRole("list", { name: "Resolved requests", exact: true })
+      .getByRole("list", { name: "Resolved reports", exact: true })
       .getByRole("button")
       .filter({ hasText: setName });
     await expect(resolvedRow).toContainText(`${BSC}: `);
