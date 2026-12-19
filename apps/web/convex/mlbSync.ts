@@ -927,7 +927,10 @@ const STAFF_ROLE_ORDER: ReadonlyArray<StintRole> = ["manager", "coach"];
  * and the same identify-and-load core: no rehab filter, no release. A person
  * a manager group has just asked about is left alone by the coach group (his
  * question is open). A failed coach read writes nothing for this team's staff
- * (the player roster above is not touched).
+ * (the player roster above is not touched). NEO-817: a coach whose MLB id
+ * changed is decided in the write core before its leave-alone for an open
+ * question, and a swapped person is marked left alone for the rest of that
+ * night.
  */
 export async function staffOfTeam(
   env: TeamPassEnv,
@@ -943,8 +946,9 @@ export async function staffOfTeam(
     carry.failures.push({ pass: "rosters", message: res.error });
     return;
   }
-  // NEO-817: the club's whole staff as fetched, managers included, judged before
-  // any name or career is filtered and the same for every chunk of the night.
+  // NEO-817: the club's coach roster as the adapter returns it (it already drops
+  // a row with no name or job id), managers included, judged before any name or
+  // career is filtered here and the same for every chunk of the night.
   const staffIds = env.swapCoachIds === true ? res.data.map((m) => m.personId) : undefined;
   for (const role of roles) {
     const staff = role === "manager" ? pickManagers(res.data) : pickCoaches(res.data);

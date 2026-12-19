@@ -24,6 +24,7 @@ export const COUNT_KEYS = [
   "birthDatesFilled",
   "parentClubsFilled",
   "rehabSkipped",
+  "coachIdSwaps",
   "held",
   "teamsWaiting",
   "suggestionsRaised",

@@ -839,7 +839,11 @@ type CorePlan = {
   planned?: boolean;
   /** A rehab appearance of a man NB holds no row for: not created (P23), never sent. */
   rehabNoHolder?: boolean;
-  /** An identity question about this person is open: nothing is done with him (R2). */
+  /**
+   * An identity question about this person is open: nothing is done with him (R2).
+   * NEO-817: a coach whose MLB id was swapped is decided before this check and is
+   * marked `leftAlone` too, for the rest of that night.
+   */
   leftAlone?: boolean;
 };
 
@@ -872,15 +876,16 @@ function rosterWire(row: CoreRow, stints: CorePlan["wire"]["stints"]): CorePlan[
  *  - he already has a coach stint for this team covering this season
  *    (`classifyStint`'s `present`, production's own test), and
  *  - his held id is not also on this club's coach roster tonight (`staffIds`,
- *    the club's whole raw staff, managers included),
+ *    the club's coach roster as the adapter returns it, managers included),
  * his `externalIds.mlbamId` becomes the incoming id and nothing is asked. The
  * old id is kept nowhere; no other field is touched. A birth year that
  * contradicts is the loader's `create`, never `holdsOtherId`, so it never gets
  * here.
  *
  * Decided BEFORE the open-question skip: an open `holdsOtherId` question
- * leaves the person alone, so without this the two people who already have one
- * would never reach the rule. Writes only when `write`; a plan decides the same
+ * leaves the person alone, so without this a person who already has one
+ * would never reach the rule. A swapped person is marked `leftAlone` for the
+ * rest of that night. Writes only when `write`; a plan decides the same
  * and writes nothing. Returns the people swapped (or, in a plan, who would be).
  */
 async function coachIdSwaps(
@@ -1058,6 +1063,8 @@ async function identifyAndLoad(
           staffIds: new Set(input.staffIds),
         })
       : new Set<number>();
+  // A count only (a plan counts what the apply will do); never an id or a name.
+  bump(counts, "coachIdSwaps", idSwapped.size);
   const plans: CorePlan[] = [];
   for (const [index, row] of input.rows.entries()) {
     if (idSwapped.has(row.personId) || askedOpen.has(row.personId)) {
@@ -1301,8 +1308,9 @@ export const applyRoster = internalMutation({
     /** NEO-679, history run only: the run's standing tie list (see `planPlayerLinks`). */
     standingShared: v.optional(v.array(v.id("players"))),
     /**
-     * NEO-817: the club's whole coach roster tonight (every MLB person id on it,
-     * managers included, before any name or career is filtered), sent only by the
+     * NEO-817: the club's coach roster tonight as the adapter returns it (every
+     * MLB person id on it, managers included, before any name or career is
+     * filtered here), sent only by the
      * current season's nightly with `role: "coach"`. Its presence is what lets a
      * coach's changed MLB id be swapped in; absent (the history run, a
      * roster or manager chunk) the rule never runs.
@@ -1699,6 +1707,7 @@ export const finishRun = internalMutation({
             birthDatesFilled: 0,
             parentClubsFilled: 0,
             rehabSkipped: 0,
+            coachIdSwaps: 0,
             held: 0,
             teamsWaiting: 0,
             suggestionsRaised: 0,

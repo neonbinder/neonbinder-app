@@ -2451,6 +2451,10 @@ describe("a coach whose MLB id changed (NEO-817)", () => {
     expect((await players(t)).length).toBe(count);
     expect(await identities(t)).toEqual([]);
     expect((await state(t)).rosters.lastRun?.counts).toMatchObject({ created: 0, raised: 0, failedFetches: 0 });
+    // One swap, counted by the apply and by the plan that preceded it; a count, no id or name.
+    const detail = (await state(t)).rosters.lastRun?.detail;
+    expect(detail?.counts.coachIdSwaps).toBe(1);
+    expect(detail?.planCounts?.coachIdSwaps).toBe(1);
   });
 
   test("a question already open is gone after the night, and the night's sweep is what clears it", async () => {
@@ -2589,13 +2593,15 @@ describe("a coach whose MLB id changed (NEO-817)", () => {
   test("a dry run writes nothing, counts no question and no player, with or without a question open", async () => {
     const t = convexTest(schema, modules);
     const { lanterns } = await worldThenManagers(t);
-    const mine = await seedCoach(t, [coachStint(lanterns._id)]);
+    await seedCoach(t, [coachStint(lanterns._id)]);
     const before = await snapshot(t);
     installMlb(newIdOnly);
     await night(t, { dryRun: true });
     expect(await snapshot(t)).toEqual(before);
     expect(await identities(t)).toEqual([]);
     expect((await state(t)).rosters.lastRun?.counts).toMatchObject({ created: 0, raised: 0, failedFetches: 0 });
+    // The plan counts the swap it would make, and writes nothing.
+    expect((await state(t)).rosters.lastRun?.detail?.counts.coachIdSwaps).toBe(1);
     expect(await failedScheduled(t)).toBe(0);
 
     // The same with the question open (raised while he had no stint this season).
@@ -2610,10 +2616,45 @@ describe("a coach whose MLB id changed (NEO-817)", () => {
     const openRows = await suggestions(t2);
     installMlb(newIdOnly);
     await night(t2, { dryRun: true });
-    expect(await snapshot(t2)).toEqual({ ...open, players: open.players });
+    expect(await snapshot(t2)).toEqual(open);
     expect(await suggestions(t2)).toEqual(openRows);
     expect((await state(t2)).rosters.lastRun?.counts).toMatchObject({ created: 0, raised: 0 });
-    void mine;
+    expect((await state(t2)).rosters.lastRun?.detail?.counts.coachIdSwaps).toBe(1);
+  });
+
+  test("one player already holds the incoming id and another of his name holds the old id: nobody swaps", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    const mine = await seedCoach(t, [coachStint(lanterns._id)]);
+    const holder = await seedPlayer(t, await sportOf(t), ODELL.name, { mlbamId: NEW });
+    installMlb(newIdOnly);
+    await night(t);
+    expect((await get(t, mine))?.externalIds?.mlbamId).toBe(OLD);
+    expect((await get(t, holder))?.externalIds?.mlbamId).toBe(NEW);
+    expect((await state(t)).rosters.lastRun?.detail?.counts.coachIdSwaps ?? 0).toBe(0);
+  });
+
+  test("the writer swaps only a coach group: a manager group or a plain roster row with the staff list keeps the old id", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    const mine = await seedCoach(t, [coachStint(lanterns._id)]);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const call = (role?: "manager") =>
+      t.mutation(internal.mlbSyncWrites.applyRoster, {
+        plan: false,
+        season: S,
+        teamId: lanterns._id,
+        loadStartedAt: Date.now(),
+        rows: [{ personId: NEW, fullName: ODELL.name, mlbTeamIds: [900001], rehab: false }],
+        releases: [],
+        ...(role ? { role } : {}),
+        staffIds: [NEW],
+      });
+    for (const role of ["manager" as const, undefined]) {
+      const out = await call(role);
+      expect(out.counts.coachIdSwaps ?? 0).toBe(0);
+      expect((await get(t, mine))?.externalIds?.mlbamId).toBe(OLD);
+    }
   });
 
   test("the writer swaps only when the nightly sends the club's staff: no list, no swap", async () => {
