@@ -356,10 +356,11 @@ export class WalkMemory implements PassMemory {
   }
   /**
    * NEO-913: the open pass is over, whatever its outcome (done, failed, closed early, threw):
-   * nothing it queued or sent stays held.
+   * cards it queued but never sent, and cards held waiting for the pass, are released. Cards
+   * already in flight are left as on main.
    */
   endPass(): void {
-    for (const [id, state] of this.bulk) if (state !== "done") this.bulk.delete(id);
+    for (const [id, state] of this.bulk) if (state === "queued") this.bulk.delete(id);
     this.prePass.clear();
     this.passState = "over";
     this.bump();
