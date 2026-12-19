@@ -10,12 +10,12 @@ import { api } from "@/convex/_generated/api";
 // with syncSource "nhl" (the NHL night: rosters, draft picks and head coaches)
 // to plant one NHL sync suggestion on a player it made through the UI (found by
 // exact name; see `api.testing.seedMyTestFootballSuggestion`), so the review
-// screens have something to show without the nightly NHL sync. The ids it takes
-// are `nhlPlayerId` (`8` and six digits, starting "899"; with `source: "draft"`
-// for a draft pick) and `nhlCoachId` (900000 or more, with `source: "manager"`
-// and the team), a range no real NHL id reaches. `season` is the season's
+// screens have something to show without the nightly NHL sync. It takes a
+// player id (`8` and six digits, starting "899"; with `source: "draft"` for a
+// draft pick) or a coach id (900000 or more, with `source: "manager"` and the
+// team), a range no real NHL id reaches. `season` is the season's
 // START year: 2026 reads as 2026-27. Fixture links for Remove Sync Links go
-// through /testing/seed-football-links (`nhlPlayerId`, `nhlTeamId`, `hockey`).
+// through /testing/seed-football-links.
 //
 // This page waits for the Convex client to pick up the Clerk session, calls the
 // mutation, prints the outcome and STAYS: the spec reads the status line,
