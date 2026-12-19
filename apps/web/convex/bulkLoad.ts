@@ -310,6 +310,8 @@ import {
   isGsisId,
   isNflverseCoachKey,
   isNflverseTeamCode,
+  isNhlCoachId,
+  isNhlPlayerId,
   isNpbPlayerId,
   isNpbTeamCode,
   playerSourceSlotValidator,
@@ -906,6 +908,9 @@ const ID_SLOTS = {
   espnWcbbAthleteId: { label: "ESPN women's college basketball athlete id", guard: isEspnLeagueId, storage: "playerSourceIds" },
   espnMcbbCoachId: { label: "ESPN men's college basketball coach id", guard: isEspnLeagueId, storage: "playerSourceIds" },
   espnWcbbCoachId: { label: "ESPN women's college basketball coach id", guard: isEspnLeagueId, storage: "playerSourceIds" },
+  // NEO-907: the NHL's player and coach ids, so the widened slot union type-checks.
+  nhlPlayerId: { label: "NHL player id", guard: isNhlPlayerId, storage: "playerSourceIds" },
+  nhlCoachId: { label: "NHL coach id", guard: isNhlCoachId, storage: "playerSourceIds" },
   nflverseTeam: { label: "nflverse team code", guard: isNflverseTeamCode, storage: "externalIds" },
   // NEO-772: CFBD's team id, a number on `teams.externalIds` like `mlbamId`.
   cfbdTeamId: { label: "CFBD team id", guard: isCfbdTeamId, storage: "externalIds" },
@@ -4223,6 +4228,9 @@ const rosterBirthYearCheckValidator = v.union(
   v.literal("espnWcbbAthleteId"),
   v.literal("espnMcbbCoachId"),
   v.literal("espnWcbbCoachId"),
+  // NEO-907 — the NHL slots.
+  v.literal("nhlPlayerId"),
+  v.literal("nhlCoachId"),
 );
 
 const rosterPlayerResultValidator = v.object({
@@ -4267,6 +4275,9 @@ const rosterPlayerResultValidator = v.object({
       v.literal("espnWcbbAthleteId"),
       v.literal("espnMcbbCoachId"),
       v.literal("espnWcbbCoachId"),
+      // NEO-907 — the NHL slots.
+      v.literal("nhlPlayerId"),
+      v.literal("nhlCoachId"),
     ),
   ),
   /** Adopt and `held`: what, if anything, confirmed the player by birth year. */

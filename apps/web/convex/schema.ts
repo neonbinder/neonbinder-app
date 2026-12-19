@@ -27,6 +27,12 @@ import {
   basketballStagedBlobValidator,
   collegeRosterHistoryValidator,
 } from "./lib/basketballSync/state";
+import {
+  hockeyCoachHistoryValidator,
+  hockeyLastRunValidator,
+  hockeyRosterHistoryValidator,
+  hockeySyncPassValidator,
+} from "./lib/hockeySync/state";
 import { npbSyncPassValidator } from "./lib/npbSync/state";
 import { tidyLookupEnrichmentValidator } from "./lib/tidyLookupEnrichment";
 import { stintRoleValidator } from "./lib/stintRole";
@@ -3797,6 +3803,12 @@ export default defineSchema({
       // NEO-835: ESPN's college basketball team id, text, a link only (guard: isEspnTeamId). One slot for
       // men and women: one row per school. NOT unique: the caller picks the era row by the season label.
       espnCollegeBasketballTeamId: v.optional(v.string()),
+      // NEO-907: the NHL's own team id, kept as text, a link only (guard:
+      // lib/sourceSlots.ts isNhlTeamId). NOT unique: one id can span two NB era
+      // rows (a club that was renamed), so `by_nhl_team_id` can return several
+      // and the caller picks by season. The NHL only: another hockey league's
+      // ids never go here.
+      nhlTeamId: v.optional(v.string()),
     })),
     lastUpdated: v.number(),
   })
@@ -3834,6 +3846,10 @@ export default defineSchema({
     // (team detection, and every linked school for the coach pass). Never query
     // with `undefined`: every unlinked row sits there.
     .index("by_espn_college_basketball_team_id", ["externalIds.espnCollegeBasketballTeamId"])
+    // NEO-907: every NB era row carrying one NHL team id (the nightly and the
+    // histories find their team by id + season; the link script fills it).
+    // Never query with `undefined`: every unlinked row sits there.
+    .index("by_nhl_team_id", ["externalIds.nhlTeamId"])
     // NEO-212: mirrors players.search_name. The entity-review wizard's team
     // pickers (and the team editor's) were the same 500-row fetch + client-side
     // `.includes()` filter that NEO-147 removed from the player typeahead —
@@ -4211,6 +4227,27 @@ export default defineSchema({
         stepId: v.optional(v.id("_scheduled_functions")),
       }),
     ),
+  })
+    // The one read: a pass's row at the start of a run and at the end.
+    .index("by_pass", ["pass"]),
+
+  /**
+   * NEO-907 — the NHL nightly's ops state, one row per pass. A sibling of
+   * `basketballSyncState`, not a pass on it. Every season field is NB's stint
+   * year, the season's START year (2026-27 is 2026); the roster file's own label
+   * is only ever `sourceSeason`. Only `nhlRosters` holds the run lease: the
+   * nightly and the two one-time histories take that same lease. Internal only,
+   * NOT drained by the set-builder reset, and holding no NB-catalogue id.
+   */
+  hockeySyncState: defineTable({
+    pass: hockeySyncPassValidator,
+    lastSuccessStartedAt: v.optional(v.number()),
+    lastRun: v.optional(hockeyLastRunValidator),
+    // Only the nhlRosterHistory row has it.
+    rosterHistory: v.optional(hockeyRosterHistoryValidator),
+    // Only the nhlCoachHistory row has it.
+    coachHistory: v.optional(hockeyCoachHistoryValidator),
+    lease: v.optional(v.object({ runId: v.string(), expiresAt: v.number() })),
   })
     // The one read: a pass's row at the start of a run and at the end.
     .index("by_pass", ["pass"]),

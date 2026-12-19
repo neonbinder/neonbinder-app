@@ -17,14 +17,14 @@ describe("planHockeyPerson", () => {
   } as LivePlayer;
 
   test("a birth date that disagrees and a name NB does not know are stamped with the source", () => {
-    const plan = planHockeyPerson("hoopr")(live, { fullName: "Corwin Ashbel", birthDate: "2001-03-14" }, 2026);
+    const plan = planHockeyPerson("nhl")(live, { fullName: "Corwin Ashbel", birthDate: "2001-03-14" }, 2026);
     expect(plan.birth.kind).toBe("suggest");
-    if (plan.birth.kind === "suggest") expect(plan.birth.draft.syncSource).toBe("hoopr");
-    expect(plan.name?.syncSource).toBe("hoopr");
+    if (plan.birth.kind === "suggest") expect(plan.birth.draft.syncSource).toBe("nhl");
+    expect(plan.name?.syncSource).toBe("nhl");
   });
 
   test("a missing birth date fills nothing and asks nothing", () => {
-    const plan = planHockeyPerson("hoopr")(live, { fullName: "Corwin Ashbell" }, 2026);
+    const plan = planHockeyPerson("nhl")(live, { fullName: "Corwin Ashbell" }, 2026);
     expect(plan).toEqual({ birth: { kind: "none" }, name: null });
   });
 });

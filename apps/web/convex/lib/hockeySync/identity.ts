@@ -12,9 +12,8 @@
  *    `decideCollegeBridge` (the id bridge of `applyRosterRows`) over a coach:
  *    the question is raised on the id he holds and keyed by the coach's own id.
  *
- * The NHL slots (`nhlPlayerId`, `nhlCoachId`) and the `nhl` sync source wait
- * for the schema, so the slot names are plain strings here and the question's
- * slot and source come in as the caller's `CoachIdentitySource`.
+ * The question's slot and source come in as the caller's `CoachIdentitySource`
+ * (`NHL_COACH_SLOT` and the `nhl` sync source).
  *
  * Pure and env-free.
  */
@@ -30,13 +29,14 @@ import {
   type RosterLinkResult,
 } from "../footballSync/identity";
 import type { CoachIdentitySource } from "../footballSync/coaches";
+import type { PlayerSourceSlot } from "../sourceSlots";
 
 export type { IdentityDraft, LinkPlan, RosterLinkResult };
 
 /** The slot an NHL player's own id lives in (`playerSourceIds`). */
-export const NHL_PLAYER_SLOT = "nhlPlayerId";
+export const NHL_PLAYER_SLOT = "nhlPlayerId" satisfies PlayerSourceSlot;
 /** The slot an NHL head coach's own id lives in (`playerSourceIds`). */
-export const NHL_COACH_SLOT = "nhlCoachId";
+export const NHL_COACH_SLOT = "nhlCoachId" satisfies PlayerSourceSlot;
 
 /**
  * `planNflPlayerLinks` over the hockey loader's preview: a row the loader found

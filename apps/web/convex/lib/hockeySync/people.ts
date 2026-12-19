@@ -28,7 +28,7 @@ import type { NhlDraftPick } from "./types";
 
 export type { LivePlayer, PersonPlan };
 
-/** The person rules with the drafts stamped `syncSource` (the NHL's, once the schema holds it). */
+/** The person rules with the drafts stamped `syncSource` (the night passes `nhl`). */
 export function planHockeyPerson(
   syncSource: SyncSource,
 ): (live: LivePlayer, row: { fullName: string; birthDate?: string }, season: number) => PersonPlan {

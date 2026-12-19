@@ -15,10 +15,6 @@ import {
   getFranchiseCoachingHistories,
   getFranchiseTeams,
   getPlayerFacts,
-  isNhlCoachId,
-  isNhlFranchiseId,
-  isNhlPlayerId,
-  isNhlTeamId,
   seasonId,
   seasonOfId,
   type NhlOptions,
@@ -75,22 +71,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("ids and seasons", () => {
-  test("player ids are 8 and six digits; the other ids are plain digits with no leading zero", () => {
-    expect(isNhlPlayerId("8999001")).toBe(true);
-    for (const bad of ["899900", "89990011", "7999001", "08999001", "8999001 ", "../x", 8999001, null]) {
-      expect(isNhlPlayerId(bad)).toBe(false);
-    }
-    expect(isNhlCoachId("901")).toBe(true);
-    expect(isNhlCoachId("0")).toBe(false);
-    expect(isNhlCoachId("0901")).toBe(false);
-    expect(isNhlCoachId("9?x=1")).toBe(false);
-    expect(isNhlFranchiseId("33")).toBe(true);
-    expect(isNhlFranchiseId("1000")).toBe(false);
-    expect(isNhlTeamId("68")).toBe(true);
-    expect(isNhlTeamId("0")).toBe(false);
-  });
-
+describe("seasons", () => {
   test("a season id is two consecutive years; its start year is the NB season", () => {
     expect(seasonOfId(20262027)).toBe(2026);
     expect(seasonOfId(19171918)).toBe(1917);

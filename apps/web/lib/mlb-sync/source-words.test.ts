@@ -26,6 +26,10 @@ describe("source words", () => {
     expect(sourceWordsOf("espnCollegeBasketball")).toEqual({ name: "ESPN", sport: "basketball" });
   });
 
+  test("NEO-907: nhl reads NHL and plays hockey", () => {
+    expect(sourceWordsOf("nhl")).toEqual({ name: "NHL", sport: "hockey" });
+  });
+
   test("a row with no source is MLB's; an unknown key reads as itself", () => {
     expect(sourceWordsOf(undefined)).toBe(MLB_WORDS);
     expect(sourceWordsOf("other")).toEqual({ name: "other", sport: "other" });

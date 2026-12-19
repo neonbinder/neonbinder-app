@@ -177,6 +177,8 @@ const teamDocValidator = v.object({
     espnWnbaTeamId: v.optional(v.string()),
     // NEO-835: ESPN's college basketball team id; linkage only.
     espnCollegeBasketballTeamId: v.optional(v.string()),
+    // NEO-907: the NHL's team id; linkage only.
+    nhlTeamId: v.optional(v.string()),
   })),
   lastUpdated: v.number(),
 });

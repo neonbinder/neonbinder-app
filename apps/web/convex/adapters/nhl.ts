@@ -45,6 +45,7 @@ import type {
   NhlFranchiseTeam,
   NhlPlayerFacts,
 } from "../lib/hockeySync/types";
+import { isNhlCoachId, isNhlFranchiseId, isNhlPlayerId, isNhlTeamId } from "../lib/sourceSlots";
 import { getResponse, MB, streamBoundedText, type ReleaseOptions } from "./releaseFiles";
 import { birthDateOf } from "./sportsdataverse";
 
@@ -75,16 +76,7 @@ const MAX_PAGES = 20;
 const MAX_ROWS = 20_000;
 
 // ---------------------------------------------------------------------------
-// Id shapes.
-
-/** An NHL player id: `8` and six digits (every id seen fits). */
-export const isNhlPlayerId = (x: unknown): x is string => typeof x === "string" && /^8\d{6}$/.test(x);
-/** An NHL coach id: plain digits, no leading zero. */
-export const isNhlCoachId = (x: unknown): x is string => typeof x === "string" && /^[1-9]\d{0,5}$/.test(x);
-/** An NHL franchise id: plain digits, no leading zero. */
-export const isNhlFranchiseId = (x: unknown): x is string => typeof x === "string" && /^[1-9]\d{0,2}$/.test(x);
-/** An NHL team id: plain digits, no leading zero. */
-export const isNhlTeamId = (x: unknown): x is string => typeof x === "string" && /^[1-9]\d{0,2}$/.test(x);
+// Ids (their shapes are in `lib/sourceSlots.ts`) and seasons.
 
 /** An id as a digit string, whether the source wrote it as a string or a number. */
 function idText(value: unknown): string | undefined {

@@ -2,9 +2,6 @@
  * NEO-907 (H2): hockey identity. The link rule is production's, so the first
  * block pins only the translation of the NHL player slot; the second is D4,
  * the coach-to-player bridge.
- *
- * The NHL slots and the `nhl` sync source are not in the schema yet, so the
- * question's slot and source here are an existing coach pair, as a stand-in.
  */
 import { describe, expect, test } from "vitest";
 import type { Id } from "../../_generated/dataModel";
@@ -51,7 +48,7 @@ describe("planHockeyPlayerLinks", () => {
 });
 
 describe("decideNhlCoachBridge (D4)", () => {
-  const source: CoachIdentitySource = { slot: "nflverseCoach", syncSource: "nflverse" };
+  const source: CoachIdentitySource = { slot: NHL_COACH_SLOT, syncSource: "nhl" };
   const holder = (id: string, name: string, aliases?: string[]): CoachBridgeHolder => ({
     id: p(id),
     nameNormalized: normalizePlayerName(name),
@@ -80,9 +77,9 @@ describe("decideNhlCoachBridge (D4)", () => {
         kind: "playerIdentity",
         targetId: "a",
         season: 2026,
-        syncSource: "nflverse",
+        syncSource: "nhl",
         reason: "nameTie",
-        sourceId: { slot: "nflverseCoach", value: "5001" },
+        sourceId: { slot: "nhlCoachId", value: "5001" },
         mlbName: "Corwin Ashbell",
         mlbBirthDate: "1970-02-03",
         otherPlayerIds: [],

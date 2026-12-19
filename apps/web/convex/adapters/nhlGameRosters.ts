@@ -40,7 +40,7 @@
 import { cleanseExternalName } from "../../lib/entities/cleanse-name";
 import { csvDate, csvInt } from "../lib/footballSync/csv";
 import type { NhlSeasonPlayer } from "../lib/hockeySync/types";
-import { isNhlPlayerId, isNhlTeamId } from "./nhl";
+import { isNhlPlayerId, isNhlTeamId } from "../lib/sourceSlots";
 import {
   LARGE_FILE_TIMEOUT_MS,
   MB,

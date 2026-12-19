@@ -63,6 +63,7 @@ import {
 } from "./lib/playerSourceIds";
 import { basketballSportId, findBasketballSportId } from "./lib/basketballSync/sportRow";
 import { findFootballSportId, footballSportId } from "./lib/footballSync/sportRow";
+import { findHockeySportId, hockeySportId } from "./lib/hockeySync/sportRow";
 import { sourceWordsOf } from "../lib/mlb-sync/source-words";
 import { assertBirthDate, isBirthDate } from "./lib/birthDate";
 import { isMlbamId } from "./lib/mlbamId";
@@ -348,6 +349,8 @@ async function findSourceSportId(
     case "wehoopCollege":
     case "espnCollegeBasketball":
       return await findBasketballSportId(ctx);
+    case "nhl":
+      return await findHockeySportId(ctx);
   }
 }
 
@@ -369,6 +372,8 @@ async function sourceSportId(
     case "wehoopCollege":
     case "espnCollegeBasketball":
       return await basketballSportId(ctx);
+    case "nhl":
+      return await hockeySportId(ctx);
   }
 }
 
