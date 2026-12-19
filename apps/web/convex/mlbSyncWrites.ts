@@ -100,6 +100,7 @@ import { MIN_BIRTH_YEAR } from "../lib/players/career-years";
 import { sortTeamYears } from "../lib/players/team-tenure";
 import { teamFullName } from "../lib/teams/team-name";
 import { playerBelongsToSport, sameNamePlayers } from "./players";
+import { takeNewestIds, type NewestIdAccess } from "./lib/newestId";
 import { baseballSportId, MLB_SYNC_SPORT } from "./lib/mlbSync/sportRow";
 import type { SyncSource } from "./lib/sourceSlots";
 import { stintRoleValidator } from "./lib/stintRole";
@@ -839,8 +840,53 @@ type CorePlan = {
   planned?: boolean;
   /** A rehab appearance of a man NB holds no row for: not created (P23), never sent. */
   rehabNoHolder?: boolean;
-  /** An identity question about this person is open: nothing is done with him (R2). */
+  /**
+   * An identity question about this person is open: nothing is done with him (R2).
+   * NEO-817: a coach whose MLB id was swapped is decided before this check and is
+   * marked `leftAlone` too, for the rest of that night.
+   */
   leftAlone?: boolean;
+};
+
+/** The row as the loader takes it: the roster key, name, a datable birth date, the MLB id and career, the stints. */
+function rosterWire(row: CoreRow, stints: CorePlan["wire"]["stints"]): CorePlan["wire"] {
+  const year = datableBirthYear(row.birthDate);
+  return {
+    key: String(row.personId),
+    name: row.fullName,
+    ...(year !== undefined ? { birthYear: year, birthDate: row.birthDate } : {}),
+    mlbamId: row.personId,
+    ...(row.mlbTeamIds !== undefined ? { mlbTeamIds: row.mlbTeamIds } : {}),
+    stints,
+  };
+}
+
+/**
+ * NEO-817 — `lib/newestId.ts` over `players.externalIds.mlbamId`. MLB sometimes
+ * gives a person a second id (a former player becomes a coach), and the rule
+ * there swaps NB's held id for the incoming one instead of asking every night.
+ * The patch touches the id and `lastUpdated` and nothing else.
+ */
+const mlbamIdAccess: NewestIdAccess = {
+  holders: async (ctx, id) =>
+    (
+      await ctx.db
+        .query("players")
+        .withIndex("by_mlbam_id", (q) => q.eq("externalIds.mlbamId", Number(id)))
+        .take(2)
+    ).map((p) => p._id),
+  heldBy: async (_ctx, player) => {
+    const id = player.externalIds?.mlbamId;
+    return id === undefined ? undefined : String(id);
+  },
+  replace: async (ctx, player, from, to) => {
+    if (player.externalIds?.mlbamId !== Number(from)) return false;
+    await ctx.db.patch(player._id, {
+      externalIds: { ...(player.externalIds ?? {}), mlbamId: Number(to) },
+      lastUpdated: Date.now(),
+    });
+    return true;
+  },
 };
 
 /**
@@ -877,6 +923,15 @@ async function identifyAndLoad(
     plannedAskedIds?: ReadonlyArray<number>;
     nightShared?: ReadonlyArray<Id<"players">>;
     standingShared?: ReadonlyArray<Id<"players">>;
+    /**
+     * NEO-817: every MLB person id fetched for this club tonight (the player
+     * roster, plus the coach roster for a staff group). Present only in the
+     * current season's nightly, and only then may a changed MLB id be swapped
+     * in (`takeNewestIds`); absent (history runs, the draft) = never.
+     */
+    fetchedIds?: ReadonlyArray<number>;
+    /** NEO-817: the ids among `fetchedIds` that share a normalised name with another one; none of them is swapped in. */
+    tiedIds?: ReadonlyArray<number>;
   },
 ): Promise<{
   plans: CorePlan[];
@@ -902,9 +957,35 @@ async function identifyAndLoad(
     input.rows.map((r) => r.personId),
   );
   if (input.plan) for (const id of input.plannedAskedIds ?? []) askedOpen.add(id);
+  // NEO-817: decided before the leave-alone below, which an open question on
+  // exactly this person would otherwise make permanent. A rehab row is left out.
+  const swappedKeys = await takeNewestIds(ctx, {
+    write,
+    sportId,
+    fetchedIds: kind === "draft" ? undefined : input.fetchedIds?.map(String),
+    ...(input.tiedIds !== undefined ? { tiedIds: input.tiedIds.map(String) } : {}),
+    access: mlbamIdAccess,
+    people: input.rows
+      .filter((row) => !(kind === "roster" && row.rehab))
+      .map((row) => {
+        const birthYear = datableBirthYear(row.birthDate);
+        return {
+          key: String(row.personId),
+          name: row.fullName,
+          ...(birthYear !== undefined ? { birthYear } : {}),
+        };
+      }),
+    teamId,
+    season,
+    ageSeason: season,
+    ...(role !== undefined ? { role } : {}),
+  });
+  const idSwapped = new Set([...swappedKeys].map(Number));
+  // A count only (a plan counts what the apply will do); never an id or a name.
+  bump(counts, "idsSwapped", idSwapped.size);
   const plans: CorePlan[] = [];
   for (const [index, row] of input.rows.entries()) {
-    if (askedOpen.has(row.personId)) {
+    if (idSwapped.has(row.personId) || askedOpen.has(row.personId)) {
       plans.push({
         index,
         row,
@@ -962,8 +1043,6 @@ async function identifyAndLoad(
       bump(counts, "rehabSkipped");
     }
     const rehabNoHolder = holder === null && rehab;
-    const year = datableBirthYear(row.birthDate);
-    const datable = year !== undefined;
     plans.push({
       index,
       row,
@@ -972,14 +1051,7 @@ async function identifyAndLoad(
       ...(join ? { join } : {}),
       ...(planned ? { planned } : {}),
       ...(rehabNoHolder ? { rehabNoHolder } : {}),
-      wire: {
-        key: String(row.personId),
-        name: row.fullName,
-        ...(datable ? { birthYear: year, birthDate: row.birthDate } : {}),
-        mlbamId: row.personId,
-        ...(row.mlbTeamIds !== undefined ? { mlbTeamIds: row.mlbTeamIds } : {}),
-        stints,
-      },
+      wire: rosterWire(row, stints),
     });
   }
 
@@ -1153,6 +1225,17 @@ export const applyRoster = internalMutation({
     nightShared: v.optional(v.array(v.id("players"))),
     /** NEO-679, history run only: the run's standing tie list (see `planPlayerLinks`). */
     standingShared: v.optional(v.array(v.id("players"))),
+    /**
+     * NEO-817: every MLB person id fetched for the club tonight, as the adapters
+     * return the rows (unnamed ones are dropped there), before any name, career
+     * or rehab filter here: the player roster and the coach roster together, the
+     * same list for the players, managers and coaches. Sent only by the current
+     * season's nightly. Its presence is what lets a changed MLB id be swapped in
+     * (`takeNewestIds`); absent (the history run) the rule never runs.
+     */
+    fetchedIds: v.optional(v.array(v.number())),
+    /** NEO-817: the ids in `fetchedIds` that share a normalised name with another id of the club; never swapped in. */
+    tiedIds: v.optional(v.array(v.number())),
   },
   returns: chunkResultValidator,
   handler: async (ctx, args) =>
@@ -1178,6 +1261,8 @@ export const applyRoster = internalMutation({
         plannedAskedIds: args.plannedAskedIds,
         nightShared: args.nightShared,
         standingShared: args.standingShared,
+        ...(args.fetchedIds !== undefined ? { fetchedIds: args.fetchedIds } : {}),
+        ...(args.tiedIds !== undefined ? { tiedIds: args.tiedIds } : {}),
       });
       const { plans, consumed } = core;
 
@@ -1543,6 +1628,7 @@ export const finishRun = internalMutation({
             birthDatesFilled: 0,
             parentClubsFilled: 0,
             rehabSkipped: 0,
+            idsSwapped: 0,
             held: 0,
             teamsWaiting: 0,
             suggestionsRaised: 0,

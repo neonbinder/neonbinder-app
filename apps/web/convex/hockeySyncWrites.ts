@@ -294,6 +294,15 @@ export const applyRoster = internalMutation({
     plannedAdoptedKeys: v.optional(v.array(v.string())),
     plannedAskedKeys: v.optional(v.array(v.string())),
     nightShared: v.optional(v.array(v.id("players"))),
+    /**
+     * NEO-817: every NHL player id the season file gave this team tonight, as
+     * the adapter returned the rows (before the unnameable-row and unread-birth-date
+     * filters here), sent by the nightly with each chunk. Absent (never the draft,
+     * never a history run) a changed id is never swapped (`lib/newestId.ts`).
+     */
+    fetchedIds: v.optional(v.array(v.string())),
+    /** NEO-817: the ids among `fetchedIds` that share a normalised name with another one of the team's (`tiedIdsOf`), sent with each chunk; none is swapped in. */
+    tiedIds: v.optional(v.array(v.string())),
   },
   returns: footballChunkResultValidator,
   handler: async (ctx, args) =>
@@ -309,6 +318,8 @@ export const applyRoster = internalMutation({
         plannedAdoptedKeys: keysInSlot(NHL_PLAYER_SLOT, args.plannedAdoptedKeys),
         plannedAskedKeys: keysInSlot(NHL_PLAYER_SLOT, args.plannedAskedKeys),
         nightShared: args.nightShared,
+        ...(args.fetchedIds !== undefined ? { fetchedIds: args.fetchedIds } : {}),
+        ...(args.tiedIds !== undefined ? { tiedIds: args.tiedIds } : {}),
       });
       return scopedResult(NHL_PLAYER_SLOT, out);
     }),
@@ -385,6 +396,14 @@ export const applyCoaches = internalMutation({
     entries: v.array(coachEntryValidator),
     plannedKeys: v.optional(v.array(v.string())),
     plannedAskedKeys: v.optional(v.array(v.string())),
+    /**
+     * NEO-817: every NHL coach id the records gave this team tonight (coach ids
+     * only, never player ids), sent by the nightly with each chunk. Absent (a
+     * history run) a changed id is never swapped (`lib/newestId.ts`).
+     */
+    fetchedIds: v.optional(v.array(v.string())),
+    /** NEO-817: the ids among `fetchedIds` that share a normalised name with another one of the team's (`tiedIdsOf`), sent with each chunk; none is swapped in. */
+    tiedIds: v.optional(v.array(v.string())),
   },
   returns: footballChunkResultValidator,
   handler: async (ctx, args) =>
@@ -403,6 +422,8 @@ export const applyCoaches = internalMutation({
         })),
         plannedKeys: keysInSlot(NHL_COACH_SLOT, args.plannedKeys),
         plannedAskedKeys: keysInSlot(NHL_COACH_SLOT, args.plannedAskedKeys),
+        ...(args.fetchedIds !== undefined ? { fetchedIds: args.fetchedIds } : {}),
+        ...(args.tiedIds !== undefined ? { tiedIds: args.tiedIds } : {}),
       });
       return scopedResult(NHL_COACH_SLOT, out);
     }),

@@ -13,7 +13,7 @@ import type { Id } from "./_generated/dataModel";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { normalizeTeamName } from "./teams";
 import { normalizePlayerName } from "./players";
-import { linkPlayerSourceId } from "./lib/playerSourceIds";
+import { linkPlayerSourceId, sourceIdsOfPlayer } from "./lib/playerSourceIds";
 import { basketballSyncIo } from "./basketballSync";
 import { WNBA_HISTORY_SEASON_ROWS_MAX } from "./basketballRosterHistory";
 import { emptyCounts } from "./lib/mlbSync/runCounts";
@@ -319,6 +319,25 @@ describe("basketballRosterHistory: a run", () => {
     expect(r?.history?.seasons[0].counts).toMatchObject({ playersCreated: 2, didNotPlayRows: 1, fetched: 2 });
     expect(r?.lastRun?.outcome).toBe("ok");
     expect(r?.leaseHeldUntil).toBeUndefined();
+  });
+
+  // NEO-817: the history run never takes a newer id. Only the nightly sends the
+  // team's fetched list, and without it a changed id is asked about as before.
+  test("a player NB holds under another id, with the season already covered, is asked about, never given the new id", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const juniper = await seedPlayer(t, w.sportId, "Juniper Kestrelby", {
+      slot: ["espnWnbaAthleteId", "9000199"],
+      teamYears: [{ teamId: w.wrens, fromYear: 2003, toYear: 2003 }],
+    });
+    installFiles(wnbaWorld());
+    await run(t, { fromSeason: 2003, toSeason: 2003 });
+    expect((await t.run((ctx) => sourceIdsOfPlayer(ctx, juniper))).espnWnbaAthleteId).toBe("9000199");
+    expect(await holderOf(t, "espnWnbaAthleteId", "9000101")).toBeNull();
+    const asked = await t.run(async (ctx) =>
+      (await ctx.db.query("mlbSyncSuggestions").collect()).filter((r) => r.targetId === juniper),
+    );
+    expect(asked.map((r) => r.kind)).toEqual(["playerIdentity"]);
   });
 
   test("the birth date comes from player_core and separates two same-named players; a person absent from it goes in without one", async () => {

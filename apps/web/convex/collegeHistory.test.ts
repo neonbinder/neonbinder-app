@@ -445,4 +445,25 @@ describe("collegeHistory: a run", () => {
     expect(await storedFiles(t)).toHaveLength(0);
     expect(r?.leaseHeldUntil).toBeUndefined();
   });
+  test("NEO-817: a coach CFBD lists under a new id never takes it in a history run (only the nightly swaps)", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    // The state the nightly swaps on: one namesake holding another coach id, a manager stint covering the season, the old id off the team's list.
+    const mavis = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("players", {
+        name: "Mavis Stonebrook",
+        nameNormalized: "mavis stonebrook",
+        sportId,
+        teamYears: [{ teamId: teamOf[9000104], fromYear: 2024, toYear: 2025, role: "manager" }],
+        lastUpdated: 1_700_000_000_000,
+      });
+      await ctx.db.insert("playerSourceIds", { playerId: id, slot: "cfbdCoachId", value: "9200050" });
+      return id;
+    });
+    installCfbd();
+    await history(t, { fromSeason: 2025, toSeason: 2025 });
+    expect(await holderOf(t, "cfbdCoachId", "9200005")).toBeNull();
+    expect((await holderOf(t, "cfbdCoachId", "9200050"))?._id).toBe(mavis);
+    for (const s of (await record(t))?.history?.seasons ?? []) expect(s.counts.idsSwapped ?? 0).toBe(0);
+  });
 });

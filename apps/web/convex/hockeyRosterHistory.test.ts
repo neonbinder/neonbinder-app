@@ -446,6 +446,25 @@ describe("hockeyRosterHistory: a run", () => {
     expect(r?.leaseHeldUntil).toBeUndefined();
   });
 
+  // NEO-817: a history run never takes the newest id (it sends no list of the club's ids).
+  test("a player NB holds under another id, with the stint already covering the season, is asked about, never given the new id", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const corwin = await seedPlayer(t, w.sportId, "Corwin Ashbell", {
+      slot: ["nhlPlayerId", "8999995"],
+      birthDate: "2001-03-14",
+      teamYears: [{ teamId: w.foxes, fromYear: 2023, toYear: 2023 }],
+    });
+    const world = emptyWorld();
+    world.files[2024] = [{ id: "8999001", name: "Corwin Ashbell", team: "91" }];
+    world.landing = { "8999001": "2001-03-14" };
+    installNhl(world);
+    await run(t, { fromSeason: 2023, toSeason: 2023 });
+    expect((await holderOf(t, "nhlPlayerId", "8999995"))?._id).toBe(corwin);
+    expect((await holderOf(t, "nhlPlayerId", "8999001"))?._id).not.toBe(corwin);
+    expect((await t.run((ctx) => ctx.db.query("mlbSyncSuggestions").collect())).filter((q) => q.kind === "playerIdentity")).toHaveLength(1);
+  });
+
   test("two seasons are two files: a player in both has one stint extended through them", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);

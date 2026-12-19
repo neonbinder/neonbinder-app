@@ -532,6 +532,25 @@ describe("hockeyCoachHistory: a run", () => {
     expect((await t.run((ctx) => ctx.db.query("mlbSyncSuggestions").collect())).filter((q) => q.kind === "playerIdentity")).toHaveLength(1);
   });
 
+  // NEO-817: a history run never takes the newest id (it sends no list of the club's ids).
+  test("a coach NB holds under another id, with the stint already covering the record, is asked about, never given the new id", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const rowena = await seedPlayer(t, w.sportId, "Rowena Thistledown", {
+      slot: ["nhlCoachId", "895"],
+      teamYears: [manager(w.foxes, 2000, 2008)],
+    });
+    installNhl(standardWorld());
+    await run(t, { fromSeason: 1917, toSeason: 2025 });
+    expect((await holderOf(t, "nhlCoachId", "895"))?._id).toBe(rowena);
+    expect(await holderOf(t, "nhlCoachId", "901")).toBeNull();
+    const asked = (await t.run((ctx) => ctx.db.query("mlbSyncSuggestions").collect())).filter(
+      (q) => q.kind === "playerIdentity" && q.targetId === rowena,
+    );
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ sourceId: { slot: "nhlCoachId", value: "901" } });
+  });
+
   test("a gap in the record is settled by the dated coaching history: two stints on one team, two calls", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);

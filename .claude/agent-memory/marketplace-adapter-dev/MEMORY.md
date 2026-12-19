@@ -143,3 +143,4 @@
 - [Offline loader rehearsal under tsx](reference_offline_rehearsal_of_bulk_loader_via_convex_test_under_tsx.md) — convex-test + prod export in memory; preview misses same-name era conflicts
 - [Records APIs cap rows: page by start](reference_records_style_apis_cap_rows_page_by_start.md) — page to total, fail on mismatch; generic UA for probes; vitest hides console.log
 - [Node action memory: measure the footprint](reference_node_action_memory_measure_the_footprint.md) — /usr/bin/time -l, heap floor, staged NDJSON, split the load
+- [Team-wide rules belong in the sender](reference_team_wide_rules_belong_in_the_sender.md) — chunk-split pairs pass in-call guards; compute ties in the sender, early shared read, loader-season age guard

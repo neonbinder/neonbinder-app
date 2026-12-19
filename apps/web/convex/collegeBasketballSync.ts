@@ -246,6 +246,8 @@ async function coachesStep(
           teamCode: code,
           loadStartedAt: run.startedAt,
           entries,
+          // NEO-817: the school's fetched head coach (one per school).
+          fetchedIds: [coachId],
           ...(plan ? { plannedKeys: carry.planned, plannedAskedKeys: carry.asked ?? [] } : {}),
         }),
       );

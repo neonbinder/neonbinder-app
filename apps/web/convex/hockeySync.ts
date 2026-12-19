@@ -106,6 +106,7 @@ import {
 import { franchiseTeamIn } from "./lib/hockeySync/coachSeasons";
 import { draftYearToRead, planDraftees } from "./lib/hockeySync/people";
 import { seasonOfFileLabel } from "./lib/hockeySync/season";
+import { tiedIdsOf } from "./lib/newestId";
 import type { NhlSeasonPlayer } from "./lib/hockeySync/types";
 import { addCounts, lastRunCounts, safetyCountsOf, type SyncCounts } from "./lib/mlbSync/runCounts";
 import { checkSafetyStop, DEFAULT_SAFETY_THRESHOLDS } from "./lib/mlbSync/safetyStop";
@@ -280,6 +281,37 @@ export function rosterRowsByTeam(rows: ReadonlyArray<NhlSeasonPlayer>): {
   return { byTeam, held };
 }
 
+/**
+ * NEO-817: every player id the season file gave each team, as the adapter
+ * returned the rows (it drops unreadable ones first), before the unnameable-row
+ * filter, the unread-birth-date filter and the draft: what a person's held id
+ * is checked against when the newest id is taken (`lib/newestId.ts`).
+ */
+export function rawIdsByTeam(rows: ReadonlyArray<NhlSeasonPlayer>): Map<string, string[]> {
+  const out = new Map<string, Set<string>>();
+  for (const r of rows) {
+    const ids = out.get(r.nhlTeamId) ?? new Set<string>();
+    ids.add(r.nhlPlayerId);
+    out.set(r.nhlTeamId, ids);
+  }
+  return new Map([...out].map(([team, ids]) => [team, [...ids]]));
+}
+
+/**
+ * NEO-817: for each team, the ids of `rawIdsByTeam` that share a normalised name
+ * with another id of the same team. Worked out on the whole team so a chunk
+ * boundary cannot hide the pair; sent with every chunk.
+ */
+export function tiedIdsByTeam(rows: ReadonlyArray<NhlSeasonPlayer>): Map<string, string[]> {
+  const out = new Map<string, Array<{ id: string; name: string }>>();
+  for (const r of rows) {
+    const list = out.get(r.nhlTeamId) ?? [];
+    list.push({ id: r.nhlPlayerId, name: r.fullName });
+    out.set(r.nhlTeamId, list);
+  }
+  return new Map([...out].map(([team, list]) => [team, tiedIdsOf(list)]));
+}
+
 /** The ids among `ids` NB needs a birth date for (D3), asked a chunk at a time. */
 export async function needBirthDateIds(ctx: ActionCtx, ids: ReadonlyArray<string>): Promise<string[]> {
   const out: string[] = [];
@@ -416,6 +448,8 @@ async function rostersStep(
   if (res.data.skipped > 0) tally(pass, { held: res.data.skipped });
   const { byTeam, held } = rosterRowsByTeam(res.data.rows);
   if (held > 0) tally(pass, { held });
+  const rawIds = rawIdsByTeam(res.data.rows);
+  const tiedIds = tiedIdsByTeam(res.data.rows);
   const detected = await detectTeamIds(ctx, [...byTeam.keys()], season);
   const eraOf = settleTeams(carry, tally, pass, detected);
 
@@ -462,6 +496,9 @@ async function rostersStep(
               ...(birthDate ? { birthDate } : {}),
             };
           }),
+          // NEO-817: the team's whole player list, with every chunk.
+          fetchedIds: rawIds.get(code) ?? [],
+          tiedIds: tiedIds.get(code) ?? [],
           ...planCarryArgs(carry, plan),
         }),
       );
@@ -628,6 +665,9 @@ async function coachesStep(
           teamCode: code,
           loadStartedAt: run.startedAt,
           entries: part,
+          // NEO-817: the team's whole coach list (coach ids only), with every chunk.
+          fetchedIds: rows.map((r) => r.coachId),
+          tiedIds: tiedIdsOf(rows.map((r) => ({ id: r.coachId, name: r.name }))),
           ...(plan ? { plannedKeys: carry.planned, plannedAskedKeys: carry.asked ?? [] } : {}),
         }),
       );

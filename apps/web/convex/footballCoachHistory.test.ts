@@ -15,6 +15,7 @@ import type { Id } from "./_generated/dataModel";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { normalizeTeamName } from "./teams";
 import { normalizePlayerName } from "./players";
+import { linkPlayerSourceId, sourceIdsOfPlayer } from "./lib/playerSourceIds";
 
 const modules = (
   import.meta as unknown as {
@@ -217,5 +218,31 @@ describe("footballCoachHistory", () => {
     expect(r?.lastRun?.outcome).toBe("failed");
     expect(r?.history?.done).toBe(true);
     expect(r?.leaseHeldUntil).toBeUndefined();
+  });
+  // NEO-817: the history run never takes a newer id. Only the nightly sends the
+  // team's fetched list, and without it a changed key is asked about as before.
+  test("a coach NB holds under another spelling, with the season already covered, is asked about, never given the new key", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const mine = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("players", {
+        name: "Barnaby Thistlewood",
+        nameNormalized: normalizePlayerName("Barnaby Thistlewood"),
+        sportId,
+        birthYear: 1966,
+        teamYears: [{ teamId: teamOf.ARI, fromYear: 2025, toYear: 2025, role: "manager" }],
+        lastUpdated: 1_700_000_000_000,
+      });
+      await linkPlayerSourceId(ctx, id, "nflverseCoach", "B. Thistlewood");
+      return id;
+    });
+    installGames();
+    await run(t, { fromSeason: 2025, toSeason: 2025 });
+    expect((await t.run((ctx) => sourceIdsOfPlayer(ctx, mine))).nflverseCoach).toBe("B. Thistlewood");
+    expect(await coachOf(t, "Barnaby Thistlewood")).toBeNull();
+    const asked = await t.run(async (ctx) =>
+      (await ctx.db.query("mlbSyncSuggestions").collect()).filter((r) => r.targetId === mine),
+    );
+    expect(asked).toHaveLength(1);
   });
 });
