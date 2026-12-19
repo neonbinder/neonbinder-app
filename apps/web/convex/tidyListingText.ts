@@ -11,6 +11,7 @@
 import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
+  captionWordsForStoredCard,
   listingInputsForStoredCard,
   newStoredCardReadCache,
   type StoredCardReadCache,
@@ -82,7 +83,7 @@ export async function rebuildListingText(
     patch.listingTitleCutReason = cut.listingTitleCutReason;
   }
   if (patch.stickerCaption === undefined) {
-    const caption = stickerCaptionFor(inputs);
+    const caption = stickerCaptionFor(inputs, await captionWordsForStoredCard(ctx, next, titles));
     if (caption && caption !== card.stickerCaption) patch.stickerCaption = caption;
   }
   if (

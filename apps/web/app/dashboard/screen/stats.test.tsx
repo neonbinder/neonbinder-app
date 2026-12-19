@@ -1,13 +1,12 @@
 /**
- * NEO-853 — which stat widgets are on offer, in Jason's order, with their
+ * NEO-853, NEO-912 — which stat widgets are on offer, in Jason's order, with their
  * numbers and words: sales today, sales this week, runs sorted this week, runs
  * sorted today. A zero is left out; the sales totals not answered offers none.
  */
 
 import { describe, expect, it } from "vitest";
 import type { IntakeInProgress, SalesTotals } from "../fake-data";
-import { sortedTodayLabel } from "./Hopper";
-import { statWidgets } from "./stats";
+import { sortedLabel, sortedTodayLabel, statWidgets } from "./stats";
 
 const intake = (week: number, today: number): IntakeInProgress => ({
   total: 0,
@@ -29,8 +28,8 @@ const line = (w: ReturnType<typeof statWidgets>) => w.map((x) => `${x.key}: ${x.
 describe("statWidgets", () => {
   it("offers the four in Jason's order, dollars as the Sales tab writes them, with the order count", () => {
     expect(line(statWidgets(totals(), intake(6, 2)))).toEqual([
-      "salesToday: $42.50 / 3 orders today",
-      "salesWeek: $310.00 / 11 orders this week",
+      "salesToday: $42.50 / 3 orders sold today",
+      "salesWeek: $310.00 / 11 orders sold this week",
       "runsWeek: 6 / runs sorted this week",
       "runsToday: 2 / runs sorted today",
     ]);
@@ -49,15 +48,21 @@ describe("statWidgets", () => {
 
   it("says one order and one run in the singular", () => {
     const w = statWidgets(totals({ today: { cents: 1000, orders: 1, more: false } }), intake(1, 1));
-    expect(w[0].words).toBe("1 order today");
+    expect(w[0].words).toBe("1 order sold today");
     expect(w[2].words).toBe("run sorted this week");
     expect(w[3].words).toBe("run sorted today");
     expect(sortedTodayLabel(2)).toBe("runs sorted today");
+    expect(sortedLabel(1)).toBe("run sorted this week");
+    expect(sortedLabel(20)).toBe("runs sorted this week");
   });
 
   it("draws a read that stopped early as a floor: N+ orders, and a plus on the dollars", () => {
     const w = statWidgets(totals({ week: { cents: 99900, orders: 300, more: true } }), null);
-    expect(line(w)).toEqual(["salesToday: $42.50 / 3 orders today", "salesWeek: $999.00+ / 300+ orders this week"]);
+    expect(line(w)).toEqual(["salesToday: $42.50 / 3 orders sold today", "salesWeek: $999.00+ / 300+ orders sold this week"]);
+    expect(statWidgets({ today: { cents: 1000, orders: 20, more: true }, week: { cents: 50000, orders: 20, more: true } }, null).map((x) => x.words)).toEqual([
+      "20+ orders sold today",
+      "20+ orders sold this week",
+    ]);
   });
 
   it("the sales totals not answered: no widget at all, so a late one never lands above the runs", () => {

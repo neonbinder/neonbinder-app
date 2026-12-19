@@ -27,6 +27,7 @@ import { newStickerToken } from "./shipmentTracking";
 import { resolveStickerGroup, stickerByToken } from "./lib/saleStickerResolve";
 import { captionLevel } from "./lib/stickerCaption";
 import { stickerCaptionOf } from "./stickerCaptions";
+import { newStoredCardReadCache, type StoredCardReadCache } from "./storedCardTitle";
 import { DEFAULT_MIN_STICKER_PRICE_CENTS } from "./lib/stickerMinimum";
 
 /** The most copies one `mint` call takes. */
@@ -124,6 +125,8 @@ export const mint = mutation({
     const groups = new Map<string, Omit<Minted, "copyId"> | Refusal>();
     const homes = new Map<string, boolean>();
     const stickers: (Minted | Refused)[] = [];
+    // One reading of the caption word table for the whole batch.
+    const captionCache = newStoredCardReadCache();
 
     for (const copyId of args.copyIds) {
       const copy = await ctx.db.get(copyId);
@@ -158,7 +161,7 @@ export const mint = mutation({
       const key = `${cardId}|${grader ?? ""}|${cert ?? ""}`;
       let decided = groups.get(key);
       if (decided === undefined) {
-        decided = await decide(ctx, { ownerId, cardId, grader, cert }, minimumCents);
+        decided = await decide(ctx, { ownerId, cardId, grader, cert }, minimumCents, captionCache);
         groups.set(key, decided);
       }
       stickers.push(typeof decided === "string" ? { copyId, refusal: decided } : { copyId, ...decided });
@@ -173,6 +176,7 @@ async function decide(
   ctx: MutationCtx,
   key: { ownerId: string; cardId: Id<"cardChecklist">; grader: Doc<"saleStickers">["grader"]; cert: string | undefined },
   minimumCents: number | undefined,
+  captionCache: StoredCardReadCache,
 ): Promise<Omit<Minted, "copyId"> | Refusal> {
   const group = await resolveStickerGroup(ctx, key);
   // The copy that asked is in a box, so a group is never empty here; the guard keeps a miss a refusal.
@@ -181,7 +185,7 @@ async function decide(
   // The live floor before it is rounded to dollars, which never rounds below a dollar.
   if (minimumCents !== undefined && group.floorCents !== null && group.floorCents < minimumCents) return "under_minimum";
   // The dealer's override is never over 20; a card's own caption can still be (it is fixed in Tidy Up or overridden).
-  const { caption } = await stickerCaptionOf(ctx, key.ownerId, group.card);
+  const { caption } = await stickerCaptionOf(ctx, key.ownerId, group.card, captionCache);
   if (captionLevel(caption) === "fix") return "caption_too_long";
 
   // Idempotent on all four fields (`undefined` for a raw sticker): the same sticker ever after.

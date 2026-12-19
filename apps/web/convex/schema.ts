@@ -3405,6 +3405,13 @@ export default defineSchema({
      */
     country: v.optional(v.string()),
     /**
+     * NEO-856: the short name a sticker caption says for this player when the
+     * last name makes the caption too long ("Pete Crow-Armstrong" -> "PCA").
+     * NB data an operator edits on the player; read by the caption generator
+     * only, through the card's own player ids; never a marketplace value.
+     */
+    shortCaptionName: v.optional(v.string()),
+    /**
      * NEO-792: the years the player's career ran, for a sport whose people
      * have no team stints to date them (tennis). Either end may be absent
      * (`to` absent = still active). NB data an operator edits.
@@ -7295,6 +7302,50 @@ export default defineSchema({
     // and the live known-tags set (full range, take MAX_ATTRIBUTE_TAGS); the
     // admin list, which wants token order anyway.
     .index("by_token", ["token"]),
+
+  /**
+   * ── NEO-856: the sticker caption's words ─────────────────────────────────
+   *
+   * Jason: "I would suggest we build a table in the admin section
+   * that holds these accepted abbreviations for captions and only use those."
+   * And: "we will need a list of 'droppable' words, Dual would be on that list.
+   * We should attempt full titles of variants first and then try to drop the
+   * droppables. We can add to that list over time." A player's short name lives
+   * on the player (`players.shortCaptionName`), not here (Jason, 2026-12-18).
+   *
+   * One table, two kinds, GLOBAL: no sport, set, owner or marketplace field
+   * (rules are general, never set-specific). NB's own vocabulary for NB's own
+   * captions; nothing here is read from or sent to a marketplace.
+   *
+   * - `abbreviation`: a variant level's name and the short text a caption says
+   *   for it ("Diamond King" -> "DK"). `key` is the name as the caption reads
+   *   it (`captionWordKey`: singular, lower case, single spaces). `name` is as
+   *   typed, `short` is the caption text.
+   * - `droppable`: one word a caption may leave out of a variant level
+   *   ("Dual"). `key` is the word as `captionWordKey` reads it; `name` as typed.
+   * - UNIQUE by (kind, key). Convex has no unique index, so the one writer
+   *   (`captionWords.ts`, every function requireAdmin) reads `by_kind_key` eq
+   *   and patches or inserts in one serialisable transaction. Readers use
+   *   `.first()`, never `.unique()`, so a duplicate can never brick a page.
+   * - At most `MAX_CAPTION_WORDS` rows (a save past it is refused), so the
+   *   whole table is one bounded read.
+   *
+   * Never a per-card answer: a card's saved caption is left alone when this
+   * table changes (Jason, 2026-12-18), and a card's caption is read live
+   * against it everywhere else. Not in the reference-seed bundle (its rows are
+   * not reference data). The set-builder reset drains it in every scope; the
+   * per-user `/testing/reset` leaves it alone.
+   */
+  captionWords: defineTable({
+    kind: v.union(v.literal("abbreviation"), v.literal("droppable")),
+    key: v.string(),
+    name: v.optional(v.string()),
+    short: v.optional(v.string()),
+    lastUpdated: v.number(),
+  })
+    // Every read: the upsert (eq kind, eq key, .first()); the whole table
+    // (full range, take MAX_CAPTION_WORDS).
+    .index("by_kind_key", ["kind", "key"]),
 
   /**
    * ── NEO-787: the admin dashboard's nightly usage counts ──────────────────

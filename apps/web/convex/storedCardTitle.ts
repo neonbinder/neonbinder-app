@@ -54,6 +54,16 @@ import {
   type AttributeTagReadCache,
 } from "./lib/attributeTagStore";
 import type { AttributeTagMap } from "./lib/attributeTags";
+import {
+  captionWordRows,
+  captionWordsFromRows,
+  newCaptionWordRowsCache,
+  shortCaptionNames,
+  type CardCaptionPlayer,
+  type CaptionWordReadCtx,
+  type CaptionWordRowsCache,
+} from "./lib/captionWordStore";
+import type { CaptionWords } from "./lib/stickerCaption";
 
 export type StoredCardInputs = ListingCardInputs & {
   playerNames: string[];
@@ -108,6 +118,11 @@ export type StoredCardReadCache = {
    * that carries a chip the code does not name (`tagMapForAttributes`).
    */
   attributeTags: AttributeTagReadCache;
+  /**
+   * NEO-856 — the caption word table, read once per cache for the first card
+   * whose caption is built (`captionWordsForStoredCard`).
+   */
+  captionWords: CaptionWordRowsCache;
 };
 
 export function newStoredCardReadCache(): StoredCardReadCache {
@@ -118,7 +133,42 @@ export function newStoredCardReadCache(): StoredCardReadCache {
     teamSplits: new Map(),
     leagueCollege: new Map(),
     attributeTags: newAttributeTagReadCache(),
+    captionWords: newCaptionWordRowsCache(),
   };
+}
+
+/**
+ * NEO-856 — the words a stored card's caption is built with: the table's
+ * abbreviations and droppable words, and the short caption names of the card's
+ * own players (read off each player record by id, named as the card's inputs
+ * name them: the NB name and the printed one). The table is read once per
+ * `cache`; a player is read once per `cache`, and not at all when
+ * `listingInputsForStoredCard` already read them through the same cache.
+ * `ctx` must be able to `query`: the table is always read.
+ */
+export async function captionWordsForStoredCard(
+  ctx: ReadCtx & CaptionWordReadCtx,
+  card: Pick<Doc<"cardChecklist">, "playerIds" | "playerLinks">,
+  cache: StoredCardReadCache = newStoredCardReadCache(),
+): Promise<CaptionWords> {
+  const rows = await captionWordRows(ctx, cache.captionWords);
+  const players: CardCaptionPlayer[] = [];
+  const ids = [...new Set(card.playerIds ?? [])].slice(0, MAX_CARD_PLAYERS);
+  // Every player of the card is read, so a name two of them share is seen
+  // (`captionWordsFromRows`).
+  for (const id of ids) {
+    const name = await playerNameFor(ctx, id, cache);
+    // Read with the name above; read here only when the name was put in the
+    // cache by a caller that knew it already.
+    const short = (await shortCaptionNames(ctx, [id], cache.captionWords)).get(id as string);
+    const printed = (card.playerLinks ?? []).filter((l) => l.playerId === id).map((l) => l.nameOnCard);
+    players.push({
+      playerId: id as string,
+      names: name === null ? printed : [name, ...printed],
+      short,
+    });
+  }
+  return captionWordsFromRows(rows, players);
 }
 
 /** A player's NB name, or null for an id that no longer resolves. */
@@ -129,8 +179,11 @@ export async function playerNameFor(
 ): Promise<string | null> {
   const key = id as string;
   if (cache?.players.has(key)) return cache.players.get(key) ?? null;
-  const name = (await ctx.db.get(id))?.name ?? null;
+  const player = await ctx.db.get(id);
+  const name = player?.name ?? null;
   cache?.players.set(key, name);
+  // NEO-856 — the caption's short name rides on the same read.
+  cache?.captionWords.shortNames.set(key, player?.shortCaptionName);
   return name;
 }
 

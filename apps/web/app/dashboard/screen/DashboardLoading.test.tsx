@@ -7,10 +7,10 @@
  * skeleton. The demo has no `loading`, so it is untouched (`DashboardScreen.test.tsx`).
  */
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDashboard, type DashboardData, type DashSection } from "../fake-data";
 import { CrewProvider, type Crew } from "./crew";
 import DashboardScreen from "./DashboardScreen";
@@ -206,5 +206,83 @@ describe("DashboardScreen while sections load", () => {
   it("an account with no binders draws no binders region once loaded", () => {
     draw([], { binders: [] });
     expect(screen.queryByRole("region", { name: /Your binders/ })).toBeNull();
+  });
+});
+
+describe("NEO-912: the side column while its parts load", () => {
+  // happy-dom has no layout, and its window is wide: stack the page, where every widget draws unmeasured.
+  beforeEach(() => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const totals = (week = 31000) => ({ today: { cents: 0, orders: 0, more: false }, week: { cents: week, orders: week > 0 ? 11 : 0, more: false } });
+  const NO_INTAKE = { total: 0, needsYou: 0, unidentified: 0, uploads: [], sortedThisWeek: 2, sortedToday: 0 };
+  /** Boards lead (nothing to ship), and nothing needs a look or sits in the hopper: no actions. */
+  const BOARDS_ONLY: Partial<DashboardData> = { sales: { unshipped: [] }, intake: NO_INTAKE, unlistedBoxes: [] };
+  const COLUMNS_22 = "lg:grid-cols-[minmax(0,1fr)_22rem]";
+  const COLUMNS_SHIP = "lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]";
+  /** The band (the one `relative grid`; another grid lower on the page uses the same columns). */
+  const band = (container: HTMLElement, columns: string) => container.querySelector(`.relative.grid[class*='${columns}']`);
+  const totalsList = () => screen.queryByRole("list", { name: "Totals" });
+
+  it("the stat widgets draw once both actions have answered, and not before", () => {
+    draw([]);
+    expect(totalsList()).not.toBeNull();
+    cleanup();
+    draw(["hopper"]);
+    expect(totalsList()).toBeNull();
+    cleanup();
+    draw(["look"]);
+    expect(totalsList()).toBeNull();
+    cleanup();
+    draw(["hopper", "look"]);
+    expect(totalsList()).toBeNull();
+  });
+
+  it("a hopper that answers last brings its runs without pushing a drawn widget out: the widgets wait for it", () => {
+    const data = { ...getDashboard(), loading: new Set<DashSection>(["hopper"]) };
+    const { rerender } = render(<DashboardScreen data={data} />, { wrapper });
+    expect(totalsList()).toBeNull();
+    rerender(<DashboardScreen data={{ ...data, loading: new Set<DashSection>() }} />);
+    const list = within(totalsList()!);
+    expect(list.getAllByRole("listitem").length).toBeGreaterThan(0);
+  });
+
+  it("boards leading, the totals unanswered, no actions: the side column is reserved; it ends when the totals answer with nothing to show", () => {
+    const { rerender, container } = render(<DashboardScreen data={{ ...getDashboard(), ...BOARDS_ONLY, salesTotals: undefined, loading: new Set<DashSection>() }} />, { wrapper });
+    expect(screen.queryByRole("region", { name: "In the Hopper" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Needs a Look" })).toBeNull();
+    const held = band(container, COLUMNS_22);
+    expect(held).not.toBeNull();
+    expect(totalsList()).toBeNull();
+    // The totals answer: nothing sold, and the intake offers nothing either way, so no widgets are on offer and the boards widen.
+    rerender(
+      <DashboardScreen
+        data={{ ...getDashboard(), ...BOARDS_ONLY, intake: { ...NO_INTAKE, sortedThisWeek: 0 }, salesTotals: totals(0), loading: new Set<DashSection>() }}
+      />,
+    );
+    expect(band(container, COLUMNS_22)).toBeNull();
+    expect(totalsList()).toBeNull();
+  });
+
+  it("the demo has no loading, so nothing is held: no totals, no hold", () => {
+    const { container } = render(<DashboardScreen data={{ ...getDashboard(), ...BOARDS_ONLY, intake: { ...NO_INTAKE, sortedThisWeek: 0 }, salesTotals: undefined }} />, { wrapper });
+    expect(band(container, COLUMNS_22)).toBeNull();
+  });
+
+  it("the boards answering last with widgets on offer: the lead skeleton already stands beside the column, and the band is the same element after", () => {
+    const base = { ...getDashboard(), ...BOARDS_ONLY, salesTotals: totals() };
+    const { rerender, container } = render(<DashboardScreen data={{ ...base, loading: new Set<DashSection>(["boards"]) }} />, { wrapper });
+    // The skeleton leads, ordered as a ship lead until the boards decide.
+    const skeletonBand = band(container, COLUMNS_SHIP);
+    expect(skeletonBand).not.toBeNull();
+    expect(totalsList()).toBeNull();
+    rerender(<DashboardScreen data={{ ...base, loading: new Set<DashSection>() }} />);
+    // The boards lead with their own column; the widgets fill beside them.
+    expect(band(container, COLUMNS_22)).toBe(skeletonBand);
+    expect(totalsList()).not.toBeNull();
   });
 });

@@ -135,6 +135,44 @@ describe("editCardNames", () => {
     expect((await card(t, id))!.cardName).toBe(cardNameBefore);
   });
 
+  test("a trailing run of staff codes comes off before the text is split (NEO-871)", async () => {
+    const t = newT();
+    const id = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      return printCard(ctx, w, { number: "6" });
+    });
+    const cases: Array<[string, string[]]> = [
+      ["Brett Kennedy PC", ["Brett Kennedy"]],
+      ["Jacoby Dale HC / TA", ["Jacoby Dale"]],
+      ["Caitlin Haworth MP / N", ["Caitlin Haworth"]],
+      ["Brian Pozos CO", ["Brian Pozos"]],
+      ["Mar-Kun / Rine-Chan / Zu-Chan MAS", ["Mar-Kun", "Rine-Chan", "Zu-Chan"]],
+      ["Jose Caceres / Brett Kennedy PC", ["Jose Caceres", "Brett Kennedy"]],
+      ["Lena Valenzuela MGR / SAGM", ["Lena Valenzuela MGR"]],
+    ];
+    for (const [text, names] of cases) {
+      const out = await edit(t, id, text);
+      expect(out.names, text).toEqual(names);
+      expect((await card(t, id))!.pendingPlayerNames, text).toEqual(names);
+    }
+  });
+
+  test("a lone N, codes in the middle, other case and codes alone are kept as typed (NEO-871)", async () => {
+    const t = newT();
+    const id = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      return printCard(ctx, w, { number: "7" });
+    });
+    for (const [text, names] of [
+      ["Pat Smith N", ["Pat Smith N"]],
+      ["Pat HC Smith", ["Pat HC Smith"]],
+      ["Pat Smith Mas", ["Pat Smith Mas"]],
+      ["HC / TA", ["HC", "TA"]],
+    ] as Array<[string, string[]]>) {
+      expect((await edit(t, id, text)).names, text).toEqual(names);
+    }
+  });
+
   test("empty text, an over-long text and an over-full roster are refused and write nothing", async () => {
     const t = newT();
     const id = await t.run(async (ctx) => {

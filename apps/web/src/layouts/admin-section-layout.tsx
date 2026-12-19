@@ -48,6 +48,9 @@ export const SECTIONS = [
   // NEO-743. The card-tag vocabulary Tidy Up builds; vocabulary about cards,
   // like a league is about teams, so it sits beside Leagues.
   { label: "Tags", path: "/admin/tags" },
+  // NEO-856. The words sticker captions are shortened with; vocabulary about
+  // cards like Tags, so it sits right beside it.
+  { label: "Caption Words", path: "/admin/caption-words" },
   // NEO-170's operator view. Landed as a top-level tab while this section
   // didn't exist yet; its page header planned the move here all along.
   { label: "Pipeline Runs", path: "/admin/pipeline-runs" },

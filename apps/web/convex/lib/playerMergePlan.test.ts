@@ -118,6 +118,37 @@ describe("planPlayerMerge: country, career years and league (NEO-792)", () => {
   });
 });
 
+describe("planPlayerMerge: short caption name (NEO-856)", () => {
+  test("the kept value wins where both hold one; a difference is a conflict line, an equal value is not", () => {
+    const plan = planPlayerMerge(keep({ shortCaptionName: "PCA" }), away({ shortCaptionName: "PC-A" }), [], []);
+    expect(plan.result.shortCaptionName).toBe("PCA");
+    expect(plan.moved.shortCaptionName).toBe(false);
+    expect(plan.conflicts).toEqual([{ field: "Short caption name", kept: "PCA", dropped: "PC-A" }]);
+    expect(
+      planPlayerMerge(keep({ shortCaptionName: "PCA" }), away({ shortCaptionName: "PCA" }), [], []).conflicts,
+    ).toEqual([]);
+  });
+
+  test("a value only the merged-away row has moves, with no conflict line", () => {
+    const plan = planPlayerMerge(keep(), away({ shortCaptionName: "PCA" }), [], []);
+    expect(plan.result.shortCaptionName).toBe("PCA");
+    expect(plan.moved.shortCaptionName).toBe(true);
+    expect(plan.conflicts).toEqual([]);
+  });
+
+  test("a value only the kept row has stays, and nothing moves", () => {
+    const plan = planPlayerMerge(keep({ shortCaptionName: "PCA" }), away(), [], []);
+    expect(plan.result.shortCaptionName).toBe("PCA");
+    expect(plan.moved.shortCaptionName).toBe(false);
+  });
+
+  test("the fingerprint changes when either row's value changes", () => {
+    const base = planPlayerMerge(keep(), away(), [], []).fingerprint;
+    expect(planPlayerMerge(keep({ shortCaptionName: "PCA" }), away(), [], []).fingerprint).not.toBe(base);
+    expect(planPlayerMerge(keep(), away({ shortCaptionName: "PCA" }), [], []).fingerprint).not.toBe(base);
+  });
+});
+
 describe("planPlayerMerge: scalar facts", () => {
   test("the kept value wins where both rows hold one, and each difference is a conflict line", () => {
     const plan = planPlayerMerge(
@@ -136,6 +167,7 @@ describe("planPlayerMerge: scalar facts", () => {
       birthYear: false,
       birthDate: false,
       country: false,
+      shortCaptionName: false,
       careerYears: false,
       leagueId: false,
       isHallOfFame: false,
@@ -169,6 +201,7 @@ describe("planPlayerMerge: scalar facts", () => {
       birthYear: true,
       birthDate: true,
       country: false,
+      shortCaptionName: false,
       careerYears: false,
       leagueId: false,
       isHallOfFame: true,

@@ -11,8 +11,8 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import schema from "./schema";
+import { buildCardRowForInsert } from "../lib/testing/build-card-row";
 import {
-  buildCardRowForInsert,
   insertCardRow,
   copyFeaturesForParallel,
   NO_CARD_SPORT_REFUSAL,
@@ -22,6 +22,8 @@ import {
 import type { Id } from "./_generated/dataModel";
 import { createCardCountLedger } from "./cardCounts";
 import { titleForStoredCard } from "./storedCardTitle";
+import { NO_CAPTION_WORDS, type CaptionWords } from "./lib/stickerCaption";
+import { newCaptionWordRowsCache } from "./lib/captionWordStore";
 
 /**
  * NEO-358 — `insertCardRow` asks every card's sport (`sportId`); NEO-363
@@ -65,6 +67,24 @@ function baseSet(overrides: Partial<CardRowSetContext> = {}): CardRowSetContext 
     ...overrides,
   };
 }
+
+describe("buildCardRowForInsert — the sticker caption's words (NEO-856)", () => {
+  const donruss = (words: CaptionWords) =>
+    buildCardRowForInsert(
+      baseCard({ cardNumber: "5" }),
+      baseSet({ setNameValue: "Donruss", titleLevels: [{ name: "Diamond Kings" }, { name: "Gold" }], year: "2024" } as Partial<CardRowSetContext>),
+      1_700_000_000_000,
+      words,
+    ).row.stickerCaption;
+
+  test("born with the table's abbreviation, before any piece drops", () => {
+    expect(donruss({ ...NO_CAPTION_WORDS, abbreviations: [{ key: "diamond king", short: "DK" }] })).toBe("DK Gold Griffey");
+  });
+
+  test("an empty table says the full names", () => {
+    expect(donruss(NO_CAPTION_WORDS)).toBe("Diamond King Gold");
+  });
+});
 
 describe("buildCardRowForInsert — imageUrls is never written", () => {
   test("the built row carries no imageUrls key at all", () => {
@@ -518,6 +538,95 @@ describe("insertCardRow — keepSku (NEO-312 R2)", () => {
       await ctx.db.get(id2),
     ]);
     expect(row1?.sku).not.toBe(row2?.sku);
+  });
+});
+
+describe("insertCardRow — the sticker caption reads the player's own short caption name (NEO-856)", () => {
+  const pcaSet = baseSet({
+    year: "2024",
+    manufacturer: "Topps",
+    setNameValue: "Chrome",
+    titleLevels: [{ name: "Rookie Variation Autographs" }, { name: "Black" }],
+  } as Partial<CardRowSetContext>);
+
+  async function insertWith(
+    t: ReturnType<typeof convexTest>,
+    shortCaptionName: string | undefined,
+    cache?: ReturnType<typeof newCaptionWordRowsCache>,
+  ) {
+    const { selectorOptionId, sportId, indexing } = await seedSelectorOption(t);
+    const pca = await t.run(async (ctx) =>
+      ctx.db.insert("players", {
+        name: "Pete Crow-Armstrong",
+        nameNormalized: "armstrong crow pete",
+        sportId,
+        ...(shortCaptionName ? { shortCaptionName } : {}),
+        lastUpdated: 1_700_000_000_000,
+      }),
+    );
+    const cardId = await t.run(async (ctx) =>
+      insertCardRow(
+        ctx,
+        baseCard({
+          selectorOptionId,
+          cardNumber: "RVA-27",
+          cardName: "Pete Crow-Armstrong",
+          playerIds: [pca],
+          playerLinks: [{ playerId: pca, nameOnCard: "Pete Crow-Armstrong" }],
+          playerNames: ["Pete Crow-Armstrong"],
+        }),
+        pcaSet,
+        { ...indexing, ...(cache ? { captionCache: cache } : {}) },
+        createCardCountLedger(),
+      ),
+    );
+    return (await t.run(async (ctx) => ctx.db.get(cardId)))!.stickerCaption;
+  }
+
+  test("a player with a short caption name is born with it, found by id", async () => {
+    expect(await insertWith(convexTest(schema, modules), "PCA")).toBe("Black #RVA-27 PCA");
+  });
+
+  test("a player without one is born with the caption as before", async () => {
+    expect(await insertWith(convexTest(schema, modules), undefined)).toBe("Black #RVA-27");
+  });
+
+  test("a page's cache reads each player once for every card it inserts", async () => {
+    const t = convexTest(schema, modules);
+    const { selectorOptionId, sportId, indexing } = await seedSelectorOption(t);
+    const pca = await t.run(async (ctx) =>
+      ctx.db.insert("players", {
+        name: "Pete Crow-Armstrong",
+        nameNormalized: "armstrong crow pete",
+        sportId,
+        shortCaptionName: "PCA",
+        lastUpdated: 1_700_000_000_000,
+      }),
+    );
+    const cache = newCaptionWordRowsCache();
+    const captions = await t.run(async (ctx) => {
+      const out: Array<string | undefined> = [];
+      for (const n of ["RVA-27", "RVA-28"]) {
+        const id = await insertCardRow(
+          ctx,
+          baseCard({
+            selectorOptionId,
+            cardNumber: n,
+            cardName: "Pete Crow-Armstrong",
+            playerIds: [pca],
+            playerLinks: [{ playerId: pca, nameOnCard: "Pete Crow-Armstrong" }],
+            playerNames: ["Pete Crow-Armstrong"],
+          }),
+          pcaSet,
+          { ...indexing, captionCache: cache },
+          createCardCountLedger(),
+        );
+        out.push((await ctx.db.get(id))!.stickerCaption);
+      }
+      return out;
+    });
+    expect(captions).toEqual(["Black #RVA-27 PCA", "Black #RVA-28 PCA"]);
+    expect([...cache.shortNames]).toEqual([[pca as string, "PCA"]]);
   });
 });
 

@@ -4,16 +4,17 @@ import { RAIL_PANEL } from "./bits";
 import { statsFit, type StatWidget } from "./stats";
 
 /**
- * NEO-853 — the top band while an order waits to ship: Out the Door leads, and
- * a side column sits beside it. The column is the actions first (the hopper's
- * runs to finish, Needs a Look), which always draw, then the stat widgets
- * (`./stats`), which are only nice to see.
+ * NEO-853, NEO-912 — the top band: a lead section on the left (Out the Door,
+ * the set boards, or the all-shipped tile) with a side column beside it. The
+ * column is the actions first (Needs a Look, then the hopper's runs to
+ * finish), which always draw, then the stat widgets (`./stats`), which are
+ * only nice to see and fill whatever room the lead leaves.
  *
- * Beside Out the Door (`lg` and up) a widget draws only if it fits in the
- * height Out the Door leaves it: the longest run of whole widgets, from the
- * first, under the actions and within the lead's own height. The fit is
- * MEASURED, not guessed from the order count, because Out the Door grows and
- * shrinks (an order's "Show all N cards") and the width wraps text:
+ * Beside the lead (`lg` and up) a widget draws only if it fits in the height
+ * the lead leaves it: the longest run of whole widgets, from the first, under
+ * the actions and within the lead's own height. The fit is MEASURED, not
+ * guessed from a count, because the lead grows and shrinks (an order's "Show
+ * all N cards", a board's rows) and the width wraps text:
  *
  *   - a probe, a copy of every candidate laid out like the real list, sits in
  *     the column out of flow (`h-0 overflow-hidden`, `inert`, hidden from a
@@ -27,8 +28,20 @@ import { statsFit, type StatWidget } from "./stats";
  *     column's: nothing a widget does changes either, so there is no loop.
  *
  * A widget that does not fit is not rendered at all: not in the accessibility
- * tree and not in the tab order. Below `lg` nothing sits beside Out the Door,
- * so every widget draws, two across, under the actions, unmeasured.
+ * tree and not in the tab order. Below `lg` nothing sits beside the lead, so
+ * every widget draws, two across, under the actions, unmeasured.
+ *
+ * The side column is only reserved (`columns`, at `lg`) when something sits in
+ * it: an action, a widget that fits, or `hold` (a read the column waits on has
+ * not answered, so the lead is not drawn full width and then narrowed). With
+ * widgets on offer, none fitting and no actions, the lead takes the full width.
+ * The probe therefore lives in a grid of its own, out of flow and always on
+ * `columns`, so it measures at the side column's real width whether or not the
+ * column is drawn, and the decision can neither stick nor swing.
+ *
+ * With no lead (`null`) there is nothing to match: only the actions draw, in a
+ * narrow column. The actions sit in the same place in the tree either way, so
+ * a lead resolving to none never remounts them (a focused link keeps focus).
  */
 
 /** The column's own gap between the actions and the widgets (`gap-8`), in px. */
@@ -61,16 +74,23 @@ function Stat({ stat, probe = false }: { stat: StatWidget; probe?: boolean }) {
   );
 }
 
-export default function ShippingBand({
+export default function TopBand({
   lead,
+  columns,
   actions,
   stats,
+  hold = false,
 }: {
-  lead: ReactNode;
-  /** The hopper and Needs a Look, or null when neither draws. */
+  /** What leads, or null when nothing does (the actions then draw alone, in a narrow column). */
+  lead: ReactNode | null;
+  /** The grid's columns at `lg`, per lead, as a literal class (so Tailwind finds it): drawn only with a side column. */
+  columns: string;
+  /** Needs a Look and the hopper, or null when neither draws. */
   actions: ReactNode | null;
   /** The widgets on offer, in order, zero ones already left out. */
   stats: readonly StatWidget[];
+  /** True while the side column's content is still to come: keeps the column reserved so the lead never narrows after it draws. */
+  hold?: boolean;
 }) {
   const wide = useMediaQuery("(min-width: 1024px)");
   const sideRef = useRef<HTMLDivElement>(null);
@@ -79,6 +99,7 @@ export default function ShippingBand({
   const probeRef = useRef<HTMLUListElement>(null);
   const [fit, setFit] = useState(0);
 
+  const hasLead = lead !== null;
   const hasActions = actions !== null;
   const keys = stats.map((s) => s.key).join(",");
   useLayoutEffect(() => {
@@ -102,36 +123,36 @@ export default function ShippingBand({
   }, [wide, keys, hasActions]);
 
   const drawn = wide ? stats.slice(0, fit) : stats;
-  const hasSide = hasActions || stats.length > 0;
+  const beside = hasActions || hold || drawn.length > 0;
 
   return (
-    <div className={`grid gap-8 lg:items-start ${hasSide ? "lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]" : ""}`}>
-      <div ref={leadRef} className="min-w-0">
+    <div className={`relative grid gap-8 lg:items-start ${hasLead ? (beside ? columns : "") : "max-w-2xl"}`}>
+      {/* No lead: the cell is not drawn, but it stays in the tree so the side column keeps its place. */}
+      <div ref={leadRef} className={hasLead ? "min-w-0" : "hidden"}>
         {lead}
       </div>
-      {hasSide && (
-        <div ref={sideRef} className="relative flex min-w-0 flex-col gap-8">
-          {hasActions && (
-            <div ref={actionsRef} className="flex min-w-0 flex-col gap-8">
-              {actions}
-            </div>
-          )}
-          {drawn.length > 0 && (
-            <ul aria-label="Totals" className={wide ? "flex flex-col gap-3" : "grid grid-cols-2 gap-3"}>
-              {drawn.map((stat) => (
-                <Stat key={stat.key} stat={stat} />
-              ))}
-            </ul>
-          )}
-          {wide && stats.length > 0 && (
-            <div aria-hidden="true" className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
-              <ul ref={probeRef} inert className="flex flex-col gap-3">
-                {stats.map((stat) => (
-                  <Stat key={stat.key} stat={stat} probe />
-                ))}
-              </ul>
-            </div>
-          )}
+      <div ref={sideRef} className="flex min-w-0 flex-col gap-8 empty:hidden">
+        {hasActions && (
+          <div ref={actionsRef} className="flex min-w-0 flex-col gap-8">
+            {actions}
+          </div>
+        )}
+        {drawn.length > 0 && (
+          <ul aria-label="Totals" className={wide ? "flex flex-col gap-3" : "grid grid-cols-2 gap-3"}>
+            {drawn.map((stat) => (
+              <Stat key={stat.key} stat={stat} />
+            ))}
+          </ul>
+        )}
+      </div>
+      {wide && stats.length > 0 && (
+        <div aria-hidden="true" className={`pointer-events-none invisible absolute inset-x-0 top-0 grid h-0 gap-8 overflow-hidden ${columns}`}>
+          <div />
+          <ul ref={probeRef} inert className="flex min-w-0 flex-col gap-3">
+            {stats.map((stat) => (
+              <Stat key={stat.key} stat={stat} probe />
+            ))}
+          </ul>
         </div>
       )}
     </div>

@@ -49,6 +49,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 | L12 | Pick-list model; price-sticker plan, caption and minimum | `pick/model.ts`, `stickers/stickerPlan.ts`, `convex/lib/{stickerCaption,stickerMinimum}` |
 | L13 | Address parsing, postage error copy, tracking status and delivery progress | `lib/shipping/{parse-address,postage-error,tracking-status,delivery-progress}` |
 | L14 | eBay setup gaps, MySlabs money, marketplace pause and re-auth notices | `lib/marketplace/*`, `convex/lib/{ebayListing,listingReadiness,marketplacePause}` |
+| L15 | Dashboard top band: which section leads, the side column's order, and which stat tiles are offered and how they read | `dashboard/screen/{DashboardScreen,TopBand}.tsx`, `dashboard/screen/{stats.ts,Hopper.tsx,ToDo.tsx}` |
 
 ## A. Sign-in, shell and profile
 
@@ -68,7 +69,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 
 | Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
 |---|---|---|---|---|---|---|---|---|
-| Dashboard | Stats, set board, just completed, hopper, shipping band, new listings, to-do, sync holds | `/dashboard` | `dashboard`, `listingSync`, `inPersonSales`, `syncReports` | — | L5 (title preview) | shipped | — | — |
+| Dashboard | Stats, set board, just completed, hopper, top band (Out the Door, boards or all-shipped tile, with sales and runs-sorted stat tiles filling the column beside it), new listings, to-do, sync holds | `/dashboard` | `dashboard`, `listingSync`, `inPersonSales`, `syncReports` | — | L5 (title preview), L15 | shipped | — | — |
 | Report to crew | Report a data problem from a card or set | dashboard, card drawer | `syncReports` | — | — | shipped | — | — |
 | Card and set requests | Ask the crew for a missing card or set; read the replies | `/requests?request=`, Request dialog | `requests`, `collectionRequests`, `catalogPhotos` | FILE | — | shipped | — | — |
 | Admin dashboard tiles | Crew desk, usage counts, MLB review count, sets to build | `/dashboard` (admins) | `crewDesk`, `adminUsage`, `mlbSyncSuggestions`, `setsToBuild` | — | — | shipped | — | — |
@@ -136,11 +137,12 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 
 | Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
 |---|---|---|---|---|---|---|---|---|
-| Players | Search, edit, merge; MLB, NFL, NBA, NPB, college football and college basketball suggestions; Remove Sync Links | `/admin/players` | `players`, `playerMerge`, `mlbSyncSuggestions`, `careerCoverage` | — | — | shipped | — | — |
+| Players | Search, edit (incl. short caption name for sticker captions), merge; MLB, NFL, NBA, NPB, college football and college basketball suggestions; Remove Sync Links | `/admin/players` | `players`, `playerMerge`, `mlbSyncSuggestions`, `careerCoverage` | — | — | shipped | — | — |
 | Teams | Edit; New Team dialog; team colours | `/admin/teams` | `teams`, `teamColorSources` | — | — | shipped | — | — |
 | Leagues | Edit leagues | `/admin/leagues` | `leagues` | — | — | shipped | — | — |
 | Franchises | Group a club's historical team rows | `/admin/franchises` | `franchises` | — | — | shipped | — | — |
 | Tags | Card-tag vocabulary | `/admin/tags` | `attributeTags` | FILE | — | shipped | — | — |
+| Caption Words | Abbreviations and droppable words for sticker captions; add, edit, remove (a player's short caption name is edited on the player, under Players) | `/admin/caption-words` | `captionWords` | — | — | shipped | — | — |
 | Pipeline runs | Every user's photo pipeline runs; abort | `/admin/pipeline-runs` | `placeholderPipeline` | — | — | shipped | — | — |
 | Card requests | Crew replies to collectors | `/admin/card-requests`, crew desk | `collectionRequests`, `requests`, `crewDesk` | — | — | shipped | — | — |
 | Sync status (all users) | Read-only view of every collector's sync | `/admin/sync-status` | `listingSync`, `adminUsers` | — | — | shipped | — | — |

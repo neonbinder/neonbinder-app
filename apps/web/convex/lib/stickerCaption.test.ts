@@ -3,14 +3,25 @@ import { generateListingTitle, type ListingCardInputs } from "../features/genera
 import {
   captionLevel,
   captionSingular,
+  captionWordKey,
   normalizeStickerCaption,
-  STICKER_CAPTION_DROPPABLE_WORDS,
+  NO_CAPTION_WORDS,
   STICKER_CAPTION_FIT,
   STICKER_CAPTION_MAX,
   gradedCaptionLevel,
-  stickerCaptionFor,
-  stickerCaptionResult,
+  stickerCaptionFor as captionFor,
+  stickerCaptionResult as captionResult,
+  type CaptionWords,
 } from "./stickerCaption";
+
+/**
+ * The table every test below that does not name its own words reads: the two
+ * droppable words the table starts with (NEO-863 had them in code), and nothing
+ * else, so the generator's older behaviour is held as it was.
+ */
+const TABLE: CaptionWords = { ...NO_CAPTION_WORDS, droppable: new Set(["dual", "refractor"]) };
+const stickerCaptionFor = (inputs: ListingCardInputs, words: CaptionWords = TABLE) => captionFor(inputs, words);
+const stickerCaptionResult = (inputs: ListingCardInputs, words: CaptionWords = TABLE) => captionResult(inputs, words);
 
 /**
  * NEO-831 — the sticker caption generator. Jason, 2026-12-14: full form
@@ -688,10 +699,6 @@ describe("more fallbacks inside the over-20 branch (NEO-863)", () => {
       );
       expect(stickerCaptionFor(solo("PTP-26", level("Dual Refractors")))).toBe("#PTP-26");
     });
-
-    test("the constant lists Dual and Refractor", () => {
-      expect(STICKER_CAPTION_DROPPABLE_WORDS).toEqual(["Dual", "Refractor"]);
-    });
   });
 
   describe("a serial number always stays", () => {
@@ -789,5 +796,148 @@ describe("more fallbacks inside the over-20 branch (NEO-863)", () => {
     expect(gradedCaptionLevel("Black Color Blast #4", generated)).toBe("check");
     expect(gradedCaptionLevel("#4", generated)).toBe("clean");
     expect(gradedCaptionLevel("x".repeat(21), generated)).toBe("fix");
+  });
+});
+
+/**
+ * NEO-856 — the table's words. Jason: "build a table in the admin section that
+ * holds these accepted abbreviations for captions and only use those"; chosen
+ * 2026-12-18: an abbreviation is used before any piece drops, and a player's
+ * short name only when the last name makes the caption too long.
+ */
+describe("the caption words table (NEO-856)", () => {
+  const level = (...names: string[]) => names.map((name) => ({ name }));
+  const blue = (caption: string) => ({ caption, level: "check" });
+  const words = (over: Partial<CaptionWords> = {}): CaptionWords => ({
+    abbreviations: [{ key: captionWordKey("Diamond Kings"), short: "DK" }],
+    droppable: new Set(["dual", "refractor"]),
+    playerShortNames: new Map(),
+    ...over,
+  });
+  const donruss: ListingCardInputs = {
+    cardNumber: "5",
+    playerNames: ["Ken Griffey Jr."],
+    year: "2024",
+    setName: "Donruss",
+    titleLevels: level("Diamond Kings", "Gold"),
+  };
+  const pca: ListingCardInputs = {
+    cardNumber: "RVA-27",
+    playerNames: ["Pete Crow-Armstrong"],
+    year: "2024",
+    manufacturer: "Topps",
+    setName: "Chrome",
+    titleLevels: level("Rookie Variation Autographs", "Black"),
+  };
+  const pcaWords = (over: Partial<CaptionWords> = {}) =>
+    words({ playerShortNames: new Map([["Pete Crow-Armstrong", "PCA"]]), ...over });
+
+  describe("abbreviations come before any piece drops", () => {
+    test("2024 Donruss Diamond Kings Gold #5 Griffey is DK Gold Griffey", () => {
+      expect(stickerCaptionResult(donruss, words())).toEqual({ caption: "DK Gold Griffey", level: "clean" });
+    });
+
+    test("without the row the drops run on the full names, as before", () => {
+      expect(stickerCaptionFor(donruss, NO_CAPTION_WORDS)).toBe("Diamond King Gold");
+    });
+
+    test("a full caption that already fits 15 is not abbreviated", () => {
+      expect(stickerCaptionFor({ cardNumber: "5", titleLevels: level("Diamond Kings") }, words())).toBe("Diamond King #5");
+    });
+
+    test("the longest name goes first: Diamond King is DK, not Diamond K", () => {
+      const table = words({
+        abbreviations: [
+          { key: "king", short: "K" },
+          { key: "diamond king", short: "DK" },
+        ],
+      });
+      expect(stickerCaptionFor({ ...donruss, titleLevels: level("Diamond Kings") }, table)).toBe("DK #5 Griffey");
+    });
+
+    test("whole words, any case, singular or plural", () => {
+      const table = words();
+      expect(stickerCaptionFor({ ...donruss, titleLevels: level("diamond king", "Gold") }, table)).toBe("DK Gold Griffey");
+      const kingsley = { ...donruss, titleLevels: level("Diamond Kingsley", "Gold") };
+      expect(stickerCaptionFor(kingsley, table)).toBe(stickerCaptionFor(kingsley, NO_CAPTION_WORDS));
+    });
+
+    test("never the set, the number or a name", () => {
+      const table = words({ abbreviations: [{ key: "donruss", short: "D" }, { key: "griffey", short: "G" }, { key: "5", short: "F" }] });
+      expect(stickerCaptionFor(donruss, table)).toBe(stickerCaptionFor(donruss, NO_CAPTION_WORDS));
+    });
+
+    test("the drops carry on from the shortened levels", () => {
+      // "DK Gold #5 Griffey" is 18, so the number goes: the same drops as the long names would take.
+      expect(stickerCaptionResult({ ...donruss, year: undefined, setName: undefined }, words())).toEqual({
+        caption: "DK Gold Griffey",
+        level: "clean",
+      });
+    });
+  });
+
+  describe("a player's short name", () => {
+    test("Black #RVA-27 PCA when the last name makes the caption too long", () => {
+      // Without it the drops leave "Rookie Variation Autograph Black" and the
+      // fallbacks come to "Black #RVA-27".
+      expect(stickerCaptionResult(pca, words())).toEqual(blue("Black #RVA-27"));
+      expect(stickerCaptionResult(pca, pcaWords())).toEqual(blue("Black #RVA-27 PCA"));
+    });
+
+    test("every level comes first when it fits", () => {
+      expect(stickerCaptionResult({ ...pca, titleLevels: level("Black") }, pcaWords())).toEqual(
+        stickerCaptionResult({ ...pca, titleLevels: level("Black") }, words()),
+      );
+      // "Gold" alone: the drops reach "Gold Crow-Armstrong" (19), so no fallback runs.
+      expect(stickerCaptionFor({ ...pca, titleLevels: level("Gold") }, pcaWords())).toBe("Gold Crow-Armstrong");
+    });
+
+    test("a card whose last name fits keeps it: Crow-Armstrong", () => {
+      expect(stickerCaptionFor({ cardNumber: "7", playerNames: ["Pete Crow-Armstrong"] }, pcaWords())).toBe("7 Crow-Armstrong");
+    });
+
+    test("a namesake with no row is never shortened", () => {
+      // The table's row names another player (`captionWordsFromRows` keys on the id), so this card's
+      // words carry no short name for the name its inputs hold.
+      expect(stickerCaptionResult(pca, words())).toEqual(blue("Black #RVA-27"));
+    });
+
+    test("with two players only the one with a row is swapped", () => {
+      expect(
+        stickerCaptionResult({ ...pca, playerNames: ["Pete Crow-Armstrong", "Ian Happ"], titleLevels: level("Black") }, pcaWords()),
+      ).toEqual(blue("#RVA-27 PCA & Happ"));
+    });
+
+    test("a card with its own name as subject is never shortened", () => {
+      const named = { ...pca, subjectName: "Pete Crow-Armstrong Rookie Variation Special", titleLevels: level("Gold") };
+      expect(stickerCaptionFor(named, pcaWords())).toBe(stickerCaptionFor(named, words()));
+    });
+
+    test("a serial number still comes last", () => {
+      const long = { ...pca, printRun: 10, titleLevels: level("Rookie Variation Autographs", "Black Cracked Ice Shimmer") };
+      expect(stickerCaptionResult(long, words())).toEqual(blue("#RVA-27 /10"));
+      expect(stickerCaptionResult(long, pcaWords())).toEqual(blue("#RVA-27 PCA /10"));
+    });
+  });
+
+  describe("droppable words come from the table", () => {
+    const dual = { cardNumber: "4", playerNames: ["Hank Schlegelsteinhausenberg"], titleLevels: level("Black Color Blast Dual") };
+    test("a listed word goes", () => {
+      expect(stickerCaptionResult(dual, words())).toEqual(blue("Black Color Blast #4"));
+    });
+
+    test("an empty table drops no words", () => {
+      expect(stickerCaptionResult(dual, NO_CAPTION_WORDS)).toEqual(blue("#4"));
+    });
+
+    test("a word is matched singular, any case", () => {
+      const table = words({ droppable: new Set([captionWordKey("Duals")]) });
+      expect(stickerCaptionResult({ ...dual, titleLevels: level("Black Color Blast DUAL") }, table)).toEqual(blue("Black Color Blast #4"));
+    });
+  });
+
+  test("captionWordKey: singular, lower case, single spaces", () => {
+    expect(captionWordKey("  Diamond   Kings ")).toBe("diamond king");
+    expect(captionWordKey("Diamond King")).toBe("diamond king");
   });
 });

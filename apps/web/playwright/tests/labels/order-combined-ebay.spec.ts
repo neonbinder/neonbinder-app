@@ -156,7 +156,7 @@ test(
       // --- Out the Door lists neither (a partly refunded, shipped order is shipped) -----
       await page.goto("/dashboard");
       await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
-      // R2: the section is there (it says "All shipped. Nice." or lists other orders) ...
+      // R2: the section is there (it says "All shipped. Nice!" or lists other orders) ...
       await expect(outTheDoor).toBeVisible();
       // ... and neither order is in it.
       await expect(doorOrder(older)).toHaveCount(0);

@@ -3,8 +3,9 @@
 // which proved the "COMING SOON" page this replaced.
 //
 // R1: the shelf stands, and a section with nothing behind it stays away: no
-// run to finish in the Hopper while nothing is in intake (only the stat of
-// runs sorted, NEO-539), and no Out the Door: the worker's
+// Hopper while nothing is in intake, though a run was sorted this week
+// (NEO-912: sorted runs are a total beside what leads the page, and nothing leads
+// here, so there are no Totals either), and no Out the Door: the worker's
 // account has a saved marketplace sign-in (the bootstrap's) but no order of any
 // kind (the spec resets its account first, NEO-755), and
 // only a stored order puts the sales section up (Jason, 2026-11-10). New on
@@ -25,8 +26,8 @@
 // it (real-hopper-run-link seeds one), so this spec asks for the state it needs:
 // it seeds a run with one open scan (`hopperScan`), then the seed hop's
 // `clearHopper` sets the account's open scans aside. Every scan of that run is
-// out of intake, so it counts as SORTED today: the hopper shows its stat line
-// and no run to finish. (Setting scans aside leaves the run's last activity
+// out of intake, so it counts as SORTED today: a count with nowhere to show, no
+// scan open for the hopper and no lead for the totals to stand beside. (Setting scans aside leaves the run's last activity
 // alone, so the seeded run, made just now, is "this week" whatever else the
 // account holds.) The seeded batch still reads "running" and holds a cap slot, so
 // `afterEach` discards it through /print/placeholders.
@@ -98,20 +99,17 @@ test("Dashboard shows the collector's own binder shelf", { tag: ["@smoke", "@das
 
   // Sections only when there is data. Out the Door shows only for an account
   // with an order stored; this one has none, whatever logins it saved, so there is
-  // no Pick List link either. Nothing is in intake, so the hopper holds no run to
-  // finish: just the stat of the run sorted this week (the seeded one), no lead
-  // line of scans waiting and no "Finish this run" link.
+  // no Pick List link either. Nothing is in intake, so there is no hopper, and no
+  // "Finish this run" link.
   await expect(page.getByRole("heading", { level: 2, name: "Out the Door", exact: true })).toHaveCount(0);
-  await expect(page.getByText("All shipped. Nice.")).toHaveCount(0);
+  await expect(page.getByText("All shipped. Nice!")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Pull them on the Pick List", exact: true })).toHaveCount(0);
-  const hopper = page.getByRole("region", { name: "In the Hopper" });
-  await expect(hopper.getByRole("heading", { level: 2, name: "In the Hopper", exact: true })).toBeVisible();
-  // NEO-853: the week's line stands in the hopper only because this account has no order to ship (with one, it is a widget beside Out the Door).
-  await expect(hopper.getByText(/^\d+ runs? sorted this week$/)).toBeVisible();
-  await expect(hopper.getByText(/all-time/)).toHaveCount(0);
-  await expect(hopper.getByRole("list", { name: "Runs to finish", exact: true })).toHaveCount(0);
-  await expect(hopper.getByRole("link", { name: /^Finish this run/ })).toHaveCount(0);
-  await expect(hopper.getByText(/ to identify| needs? your yes/)).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "In the Hopper" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^Finish this run/ })).toHaveCount(0);
+  // NEO-912: nothing leads the page (no order of any kind, no set being built), so the run sorted this week
+  // is not told: the Totals fill the column beside a lead, and there is none.
+  await expect(page.getByRole("list", { name: "Totals", exact: true })).toHaveCount(0);
+  await expect(page.getByText(/runs? sorted/)).toHaveCount(0);
 
   // With no binder open, the first one on the shelf stands shut beside it, one button to open it.
   await expect(page.getByRole("button", { name: /^Crack open / })).toBeVisible();

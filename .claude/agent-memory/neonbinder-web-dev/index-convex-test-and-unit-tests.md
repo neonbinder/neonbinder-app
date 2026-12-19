@@ -76,3 +76,4 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [convex-test limits object is mutable](reference_convex_test_limits_object_is_mutable_seed_then_cap.md) — seed under a huge documentsRead cap, lower the same object before the query under test
 - [History-run stop test needs two creates](reference_history_run_stop_test_needs_two_creates.md) — lower CARRY_CAPS.planned to 1, season 2 plans 2 creates; offset-resume test must name the apply phase
 - [Roster loader seeds look like this run](reference_roster_loader_seeds_look_like_this_run.md) — `loadStartedAt: 1` turns every name adopt into "created-this-run"; take Date.now() just after the seeds
+- [New required generator arg: wrap in tests](reference_new_required_generator_arg_wrap_in_tests.md) — local default-table wrapper, forward ...args in vi.mock, optional builder param

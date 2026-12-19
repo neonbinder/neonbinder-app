@@ -70,6 +70,7 @@ import { internal } from "./_generated/api";
 import { internalAction, internalMutation, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
+  captionWordsForStoredCard,
   listingInputsForStoredCard,
   newStoredCardReadCache,
   type StoredCardReadCache,
@@ -133,7 +134,7 @@ export async function planCaption(
     return { action: "unchanged", next: card.stickerCaption, level: captionLevel(card.stickerCaption) };
   }
   const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
-  const generated = stickerCaptionResult(inputs);
+  const generated = stickerCaptionResult(inputs, await captionWordsForStoredCard(ctx, card, cache));
   if (!generated.caption) return { action: "empty", next: "", level: "clean" };
   // The generator's own grade, so a fallback caption counts blue.
   return { action: "filled", next: generated.caption, level: generated.level };
