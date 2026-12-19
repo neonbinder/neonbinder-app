@@ -35,16 +35,29 @@ export function hasUnread(counts: NavCounts | undefined): boolean {
 }
 
 /**
- * NEO-720 — the unread count beside a tab's (or menu row's) label. Text, not
- * a bare number: the link's own name stays "Requests" (the badge is hidden
- * from it) and `aria-describedby` on the link reads "3 unread" as its
- * description. The caller passes the `id` it points at.
+ * NEO-720 — the count beside a tab's (or menu row's) label. Text, not a bare
+ * number: the link's own name stays "Requests" (the badge is hidden from it)
+ * and `aria-describedby` on the link reads "3 unread" as its description. The
+ * caller passes the `id` it points at. `word` is what the number counts
+ * ("unread" by default; the admin nav's Collector Requests counts "open", NEO-916)
+ * and `tone="pink"` fills it neon pink with its own ink (the one count that
+ * asks an admin to act), in place of the tab's hue.
  */
-export function NavCountBadge({ id, text }: { id: string; text: string }) {
+export function NavCountBadge({
+  id,
+  text,
+  word = "unread",
+  tone,
+}: {
+  id: string;
+  text: string;
+  word?: "unread" | "open";
+  tone?: "pink";
+}) {
   return (
-    <span id={id} aria-hidden="true" className="tab-count">
+    <span id={id} aria-hidden="true" className={tone === "pink" ? "tab-count tab-count-pink" : "tab-count"}>
       {text}
-      <span className="sr-only"> unread</span>
+      <span className="sr-only"> {word}</span>
     </span>
   );
 }

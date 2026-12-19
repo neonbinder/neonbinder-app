@@ -218,6 +218,14 @@ describe("nothing to decide", () => {
     expect(screen.getByText("The collector closed this request. Nothing left to decide.")).toBeTruthy();
   });
 
+  it("an added one opens as a record, with nothing to decide (NEO-916: opened from Resolved)", () => {
+    answers.set("catalogPhotos:review", review([], { status: "added" }));
+    show();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
+    expect(screen.getByText("Their photo, now the stock photo")).toBeTruthy();
+  });
+
   it("a declined one says its files went", () => {
     answers.set("catalogPhotos:review", review([], { status: "declined" }));
     show();

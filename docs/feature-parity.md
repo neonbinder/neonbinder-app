@@ -145,7 +145,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 | Tags | Card-tag vocabulary | `/admin/tags` | `attributeTags` | FILE | — | shipped | — | — |
 | Caption Words | Abbreviations and droppable words for sticker captions; add, edit, remove (a player's short caption name is edited on the player, under Players) | `/admin/caption-words` | `captionWords` | — | — | shipped | — | — |
 | Pipeline runs | Every user's photo pipeline runs; abort | `/admin/pipeline-runs` | `placeholderPipeline` | — | — | shipped | — | — |
-| Card requests | Crew replies to collectors | `/admin/card-requests`, crew desk | `collectionRequests`, `requests`, `crewDesk` | — | — | shipped | — | — |
+| Collector requests | Every open collector request in one list (Waiting), the card, set and photo requests (Card requests) and the sync reports, the last two with a Resolved switch (off) that lists their decided requests beneath; crew replies, approves, declines or closes; a pink count of open requests on the admin tab (`requests.crewOpenCounts`) | `/admin/card-requests`, crew desk | `collectionRequests`, `requests`, `crewDesk` | — | — | shipped | — | — |
 | Sync status (all users) | Read-only view of every collector's sync | `/admin/sync-status` | `listingSync`, `adminUsers` | — | — | shipped | — | — |
 
 ## I. Public pages (web-only: native apps link to them)

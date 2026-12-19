@@ -35,7 +35,7 @@ export const WITHDREW_SHOWN_MS = 5000;
  *   few named, "N more" opens Requests.
  * - "From collectors" (an admin only): every collector's open asks, ones with
  *   a message not yet opened first ("New message") and then oldest first,
- *   each a link into its review on Card Requests.
+ *   each a link into its review on Collector Requests.
  *
  * An admin with asks of their own sees both, side by side from `lg`. Nothing
  * open on either side: no panels, only the (empty) line that says what a
@@ -303,7 +303,7 @@ function FromCollectors({ asks, more }: { asks: CrewAsk[]; more: boolean }) {
       </ul>
       {(past > 0 || more) && (
         <Link to={ADMIN_REQUESTS_HREF} className={MORE_LINK}>
-          {past > 0 ? `${more ? `${past}+` : past} more on Card Requests` : "More on Card Requests"}
+          {past > 0 ? `${more ? `${past}+` : past} more on Collector Requests` : "More on Collector Requests"}
         </Link>
       )}
     </section>

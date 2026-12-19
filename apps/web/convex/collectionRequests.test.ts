@@ -78,8 +78,8 @@ describe("auth", () => {
   test("review functions are admin-only", async () => {
     const s = await setup();
     const { requestId } = await askBase(s);
-    await expect(s.me.query(api.collectionRequests.queue, {})).rejects.toThrow(/Admin access required/);
-    await expect(s.me.query(api.collectionRequests.waitingCount, {})).rejects.toThrow(/Admin access required/);
+    await expect(s.me.query(api.requests.queue, { view: "open" })).rejects.toThrow(/Admin access required/);
+    await expect(s.me.query(api.requests.crewOpenCounts, {})).rejects.toThrow(/Admin access required/);
     await expect(s.me.query(api.collectionRequests.review, { requestId })).rejects.toThrow(/Admin access required/);
     await expect(
       s.me.mutation(api.collectionRequests.approveCard, { requestId, cardId: s.fx.gooden1 }),
@@ -261,15 +261,16 @@ describe("NEO-720: the collector closing and reopening their own request", () =>
     expect(row).toMatchObject({ state: "closed", closedBy: "collector" });
     expect(row?.resolution).toBeUndefined();
     // Not waiting, not declined: the crew's queues name neither.
-    expect(await s.admin.query(api.collectionRequests.queue, {})).toHaveLength(0);
-    expect(await s.admin.query(api.collectionRequests.queue, { status: "declined" })).toHaveLength(0);
-    expect(await s.admin.query(api.collectionRequests.waitingCount, {})).toBe(0);
+    expect((await s.admin.query(api.requests.queue, { view: "open" })).rows).toHaveLength(0);
+    expect((await s.admin.query(api.requests.queue, { view: "closed", resolution: "declined" })).rows).toHaveLength(0);
+    expect(await s.admin.query(api.requests.crewOpenCounts, {})).toEqual({ open: 0, more: false });
 
     // A crew decline on another request still lists there.
     const other = await askBase(s, {}, s.them);
     await s.admin.mutation(api.collectionRequests.decline, { requestId: other.requestId });
-    expect((await s.admin.query(api.collectionRequests.queue, { status: "declined" })).map((q) => q._id)).toEqual([other.requestId]);
-    expect((await s.admin.query(api.collectionRequests.queue, { status: "declined" }))[0].status).toBe("declined");
+    const declined = (await s.admin.query(api.requests.queue, { view: "closed", resolution: "declined" })).rows;
+    expect(declined.map((q) => q._id)).toEqual([other.requestId]);
+    expect(declined[0].resolution).toBe("declined");
   });
 
   test("a reopened card request stays in the crew's open queue and count, whatever its earlier resolution", async () => {
@@ -278,20 +279,22 @@ describe("NEO-720: the collector closing and reopening their own request", () =>
     const added = await askBase(s, { cardNumber: "#8", player: "Someone Else" });
     await s.admin.mutation(api.collectionRequests.decline, { requestId: declined.requestId });
     await s.admin.mutation(api.collectionRequests.approveCard, { requestId: added.requestId, cardId: s.fx.gooden1 });
-    expect(await s.admin.query(api.collectionRequests.waitingCount, {})).toBe(0);
+    expect(await s.admin.query(api.requests.crewOpenCounts, {})).toEqual({ open: 0, more: false });
 
     await s.me.mutation(api.requests.reply, { id: declined.requestId, body: "Any news?" });
     await s.me.mutation(api.requests.reply, { id: added.requestId, body: "It's not the right card." });
 
-    const queue = await s.admin.query(api.collectionRequests.queue, {});
-    expect(queue.map((q) => [q._id, q.status, q.previousResolution])).toEqual([
-      [declined.requestId, "waiting", "declined"],
-      [added.requestId, "added", "added"],
+    const { rows } = await s.admin.query(api.requests.queue, { view: "open" });
+    // Open again: the earlier resolution rides along ("reopened, was added"), and the row says the collector wrote last.
+    expect(rows.map((q) => [q._id, q.state, q.resolution])).toEqual([
+      [declined.requestId, "open", "declined"],
+      [added.requestId, "open", "added"],
     ]);
-    expect(await s.admin.query(api.collectionRequests.waitingCount, {})).toBe(2);
+    expect(rows.map((q) => q.note)).toEqual(["Any news?", "It's not the right card."]);
+    expect(await s.admin.query(api.requests.crewOpenCounts, {})).toEqual({ open: 2, more: false });
     // Open again, so neither is in the closed views.
-    expect(await s.admin.query(api.collectionRequests.queue, { status: "declined" })).toHaveLength(0);
-    expect(await s.admin.query(api.collectionRequests.queue, { status: "added" })).toHaveLength(0);
+    expect((await s.admin.query(api.requests.queue, { view: "closed", resolution: "declined" })).rows).toHaveLength(0);
+    expect((await s.admin.query(api.requests.queue, { view: "closed", resolution: "added" })).rows).toHaveLength(0);
   });
 });
 
@@ -649,18 +652,20 @@ describe("review", () => {
   test("lists the queue oldest first and flags NB cards that already carry the number", async () => {
     const s = await setup();
     const first = await askBase(s, { cardNumber: "1", player: "Doc Gooden", variantId: undefined, variantName: "Atomic" });
-    await askBase(s, {}, s.them);
-    const queue = await s.admin.query(api.collectionRequests.queue, {});
-    expect(queue.map((q) => q.ownerId)).toEqual([ME.subject, THEM.subject]);
-    expect(await s.admin.query(api.collectionRequests.waitingCount, {})).toBe(2);
+    const second = await askBase(s, {}, s.them);
+    const queue = (await s.admin.query(api.requests.queue, { view: "open" })).rows;
+    expect(queue.map((q) => q._id)).toEqual([first.requestId, second.requestId]);
+    // No collector id on a crew row.
+    expect(queue.every((q) => !("ownerId" in q))).toBe(true);
+    expect(await s.admin.query(api.requests.crewOpenCounts, {})).toEqual({ open: 2, more: false });
     const review = await s.admin.query(api.collectionRequests.review, { requestId: first.requestId });
     expect(review?.sameNumber.map((c) => c._id).sort()).toEqual(
       [s.fx.gooden1, s.fx.gooden1Sliding, s.fx.gold1].sort(),
     );
     expect(review?.privateCard).toMatchObject({ cardNumber: "1", variantName: "Atomic" });
     await s.admin.mutation(api.collectionRequests.decline, { requestId: first.requestId });
-    expect(await s.admin.query(api.collectionRequests.waitingCount, {})).toBe(1);
-    expect(await s.admin.query(api.collectionRequests.queue, { status: "declined" })).toHaveLength(1);
+    expect(await s.admin.query(api.requests.crewOpenCounts, {})).toEqual({ open: 1, more: false });
+    expect((await s.admin.query(api.requests.queue, { view: "closed", resolution: "declined" })).rows).toHaveLength(1);
   });
   // NEO-536 — /admin/card-requests?open=<id> hands the URL's id straight to review; a pasted, cut or
   // hand-typed one must read as "not there", never throw (the page would fall to its error boundary).
@@ -1184,12 +1189,11 @@ describe("NEO-381: photo suggestions in the admin queue", () => {
     const s = await setup();
     const { requestId } = await askBase(s);
     const photo = await photoRequest(s, THEM.subject);
-    const queue = await s.admin.query(api.collectionRequests.queue, {});
+    const queue = (await s.admin.query(api.requests.queue, { view: "open" })).rows;
     expect(queue.map((q) => q._id)).toEqual(expect.arrayContaining([requestId, photo]));
     expect(queue.find((q) => q._id === photo)).toMatchObject({
       kind: "photo",
-      status: "waiting",
-      ownerId: THEM.subject,
+      state: "open",
       label: `${THEM.subject} photo`,
       hasPhotos: true,
     });
@@ -1197,15 +1201,26 @@ describe("NEO-381: photo suggestions in the admin queue", () => {
     expect(queue.find((q) => q._id === requestId)?.hasPhotos).toBe(false);
   });
 
-  test("a decided photo suggestion lists under its decision, with hasPhotos, and not as waiting", async () => {
+  test("a card request with a private card photo reads hasPhotos on the crew's open list", async () => {
+    const s = await setup();
+    const png = await storePhoto(s, "image/png");
+    const withPhoto = await askBase(s, { frontImageId: png });
+    const without = await askBase(s, { cardNumber: "2", player: "Someone Else" });
+    const { rows } = await s.admin.query(api.requests.queue, { view: "open", kind: "catalog" });
+    expect(rows.find((q) => q._id === withPhoto.requestId)?.hasPhotos).toBe(true);
+    expect(rows.find((q) => q._id === without.requestId)?.hasPhotos).toBe(false);
+  });
+
+  test("a decided photo suggestion lists under its decision and not as open", async () => {
     const s = await setup();
     const added = await photoRequest(s, ME.subject, "added");
     const declined = await photoRequest(s, THEM.subject, "declined");
-    expect(await s.admin.query(api.collectionRequests.queue, {})).toEqual([]);
-    const addedQueue = await s.admin.query(api.collectionRequests.queue, { status: "added" });
-    expect(addedQueue.map((q) => [q._id, q.kind, q.status, q.hasPhotos])).toEqual([[added, "photo", "added", true]]);
-    const declinedQueue = await s.admin.query(api.collectionRequests.queue, { status: "declined" });
-    expect(declinedQueue.map((q) => [q._id, q.kind, q.status, q.hasPhotos])).toEqual([[declined, "photo", "declined", true]]);
+    expect((await s.admin.query(api.requests.queue, { view: "open" })).rows).toEqual([]);
+    expect(await s.admin.query(api.requests.crewOpenCounts, {})).toEqual({ open: 0, more: false });
+    const addedQueue = (await s.admin.query(api.requests.queue, { view: "closed", resolution: "added" })).rows;
+    expect(addedQueue.map((q) => [q._id, q.kind, q.resolution])).toEqual([[added, "photo", "added"]]);
+    const declinedQueue = (await s.admin.query(api.requests.queue, { view: "closed", resolution: "declined" })).rows;
+    expect(declinedQueue.map((q) => [q._id, q.kind, q.resolution])).toEqual([[declined, "photo", "declined"]]);
   });
 });
 
