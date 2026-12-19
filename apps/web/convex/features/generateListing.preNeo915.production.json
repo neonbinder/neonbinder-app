@@ -1,0 +1,1531 @@
+{
+ "source": "origin/main 0d2a83cd",
+ "bases": {
+  "plain": {
+   "card": {
+    "cardNumber": "7"
+   },
+   "set": {
+    "setNameValue": "Chrome",
+    "sportValue": "Baseball"
+   },
+   "names": {
+    "playerNames": [
+     "Ichiro"
+    ]
+   },
+   "features": {
+    "season": "2001"
+   }
+  },
+  "rich": {
+   "card": {
+    "cardNumber": "AU-7",
+    "baseAttributes": [
+     "AU",
+     "RC"
+    ],
+    "notes": "Great condition.\nSee photos."
+   },
+   "set": {
+    "setNameValue": "Topps Chrome Update",
+    "sportValue": "Baseball",
+    "insertNameValue": "Chrome Update Autographs",
+    "insertIsRole": true
+   },
+   "names": {
+    "playerNames": [
+     "Ichiro Suzuki"
+    ],
+    "teamNames": [
+     "Seattle Mariners"
+    ]
+   },
+   "features": {
+    "season": "2023",
+    "manufacturer": "Topps",
+    "autographed": "On Card",
+    "signedBy": "Ichiro Suzuki",
+    "countryOfOrigin": "Japan"
+   }
+  },
+  "full": {
+   "card": {
+    "cardNumber": "7"
+   },
+   "set": {
+    "setNameValue": "Chrome",
+    "sportValue": "Baseball",
+    "insertNameValue": "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "insertIsRole": true
+   },
+   "names": {
+    "playerNames": [
+     "Ichiro"
+    ]
+   },
+   "features": {
+    "season": "2001"
+   }
+  }
+ },
+ "scenarios": [
+  {
+   "id": "13-TC",
+   "base": "plain",
+   "attributes": [
+    "TC"
+   ],
+   "rows": [],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nTeam Card (TC).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball TC"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nTeam Card (TC).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: TC.\nSport: Baseball."
+   ],
+   "features": [
+    "Team Card"
+   ]
+  },
+  {
+   "id": "13-CL",
+   "base": "plain",
+   "attributes": [
+    "CL"
+   ],
+   "rows": [],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nChecklist (CL).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball CL"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nChecklist (CL).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: CL.\nSport: Baseball."
+   ],
+   "features": [
+    "Checklist"
+   ]
+  },
+  {
+   "id": "13-LL",
+   "base": "plain",
+   "attributes": [
+    "LL"
+   ],
+   "rows": [],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nLeague Leaders (LL).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball LL"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nLeague Leaders (LL).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: LL.\nSport: Baseball."
+   ],
+   "features": [
+    "League Leaders"
+   ]
+  },
+  {
+   "id": "13-AS",
+   "base": "plain",
+   "attributes": [
+    "AS"
+   ],
+   "rows": [],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nAll-Star (AS).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball AS"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nAll-Star (AS).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: AS.\nSport: Baseball."
+   ],
+   "features": [
+    "All-Star"
+   ]
+  },
+  {
+   "id": "13-HL",
+   "base": "plain",
+   "attributes": [
+    "HL"
+   ],
+   "rows": [],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nHighlight (HL).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball HL"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nHighlight (HL).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: HL.\nSport: Baseball."
+   ],
+   "features": [
+    "Highlight"
+   ]
+  },
+  {
+   "id": "13-RB",
+   "base": "plain",
+   "attributes": [
+    "RB"
+   ],
+   "rows": [],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nRecord Breaker (RB).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball RB"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nRecord Breaker (RB).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: RB.\nSport: Baseball."
+   ],
+   "features": [
+    "Record Breaker"
+   ]
+  },
+  {
+   "id": "13-PS",
+   "base": "plain",
+   "attributes": [
+    "PS"
+   ],
+   "rows": [],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nPostseason (PS).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball PS"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nPostseason (PS).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: PS.\nSport: Baseball."
+   ],
+   "features": [
+    "Postseason"
+   ]
+  },
+  {
+   "id": "13-AW",
+   "base": "plain",
+   "attributes": [
+    "AW"
+   ],
+   "rows": [],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nAward Winner (AW).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball AW"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nAward Winner (AW).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: AW.\nSport: Baseball."
+   ],
+   "features": [
+    "Award Winner"
+   ]
+  },
+  {
+   "id": "13-CO",
+   "base": "plain",
+   "attributes": [
+    "CO"
+   ],
+   "rows": [],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nCoach (CO).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball CO"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nCoach (CO).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: CO.\nSport: Baseball."
+   ],
+   "features": [
+    "Coach"
+   ]
+  },
+  {
+   "id": "13-DP",
+   "base": "plain",
+   "attributes": [
+    "DP"
+   ],
+   "rows": [],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nDraft Pick (DP).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball DP"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nDraft Pick (DP).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: DP.\nSport: Baseball."
+   ],
+   "features": [
+    "Draft Pick"
+   ]
+  },
+  {
+   "id": "13-IR",
+   "base": "plain",
+   "attributes": [
+    "IR"
+   ],
+   "rows": [],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nInstant Replay (IR).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball IR"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nInstant Replay (IR).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: IR.\nSport: Baseball."
+   ],
+   "features": [
+    "Instant Replay"
+   ]
+  },
+  {
+   "id": "13-PB",
+   "base": "plain",
+   "attributes": [
+    "PB"
+   ],
+   "rows": [],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nPro Bowl (PB).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball PB"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nPro Bowl (PB).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: PB.\nSport: Baseball."
+   ],
+   "features": [
+    "Pro Bowl"
+   ]
+  },
+  {
+   "id": "13-1ST",
+   "base": "plain",
+   "attributes": [
+    "1ST"
+   ],
+   "rows": [],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nFirst Card (1st).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball 1ST"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nFirst Card (1st).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: 1ST.\nSport: Baseball."
+   ],
+   "features": [
+    "First Card"
+   ]
+  },
+  {
+   "id": "13-TC-rich",
+   "base": "rich",
+   "attributes": [
+    "TC"
+   ],
+   "rows": [],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam Card (TC).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie",
+    "2023 Topps Chrome Update Chrome Update Autograph Ichiro Suzuki AU-7 RC Rookie TC"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam Card (TC).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam Card (TC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: TC.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam Card (TC).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "Team Card"
+   ]
+  },
+  {
+   "id": "13-CL-rich",
+   "base": "rich",
+   "attributes": [
+    "CL"
+   ],
+   "rows": [],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nChecklist (CL).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie",
+    "2023 Topps Chrome Update Chrome Update Autograph Ichiro Suzuki AU-7 RC Rookie CL"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nChecklist (CL).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nChecklist (CL).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: CL.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nChecklist (CL).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "Checklist"
+   ]
+  },
+  {
+   "id": "13-LL-rich",
+   "base": "rich",
+   "attributes": [
+    "LL"
+   ],
+   "rows": [],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nLeague Leaders (LL).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie",
+    "2023 Topps Chrome Update Chrome Update Autograph Ichiro Suzuki AU-7 RC Rookie LL"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nLeague Leaders (LL).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nLeague Leaders (LL).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: LL.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nLeague Leaders (LL).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "League Leaders"
+   ]
+  },
+  {
+   "id": "13-AS-rich",
+   "base": "rich",
+   "attributes": [
+    "AS"
+   ],
+   "rows": [],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAll-Star (AS).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie",
+    "2023 Topps Chrome Update Chrome Update Autograph Ichiro Suzuki AU-7 RC Rookie AS"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAll-Star (AS).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAll-Star (AS).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: AS.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAll-Star (AS).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "All-Star"
+   ]
+  },
+  {
+   "id": "13-HL-rich",
+   "base": "rich",
+   "attributes": [
+    "HL"
+   ],
+   "rows": [],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nHighlight (HL).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie",
+    "2023 Topps Chrome Update Chrome Update Autograph Ichiro Suzuki AU-7 RC Rookie HL"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nHighlight (HL).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nHighlight (HL).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: HL.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nHighlight (HL).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "Highlight"
+   ]
+  },
+  {
+   "id": "13-RB-rich",
+   "base": "rich",
+   "attributes": [
+    "RB"
+   ],
+   "rows": [],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nRecord Breaker (RB).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie",
+    "2023 Topps Chrome Update Chrome Update Autograph Ichiro Suzuki AU-7 RC Rookie RB"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nRecord Breaker (RB).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nRecord Breaker (RB).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: RB.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nRecord Breaker (RB).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "Record Breaker"
+   ]
+  },
+  {
+   "id": "13-PS-rich",
+   "base": "rich",
+   "attributes": [
+    "PS"
+   ],
+   "rows": [],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nPostseason (PS).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie",
+    "2023 Topps Chrome Update Chrome Update Autograph Ichiro Suzuki AU-7 RC Rookie PS"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nPostseason (PS).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nPostseason (PS).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: PS.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nPostseason (PS).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "Postseason"
+   ]
+  },
+  {
+   "id": "13-AW-rich",
+   "base": "rich",
+   "attributes": [
+    "AW"
+   ],
+   "rows": [],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAward Winner (AW).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie",
+    "2023 Topps Chrome Update Chrome Update Autograph Ichiro Suzuki AU-7 RC Rookie AW"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAward Winner (AW).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAward Winner (AW).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: AW.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAward Winner (AW).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "Award Winner"
+   ]
+  },
+  {
+   "id": "13-CO-rich",
+   "base": "rich",
+   "attributes": [
+    "CO"
+   ],
+   "rows": [],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nCoach (CO).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie",
+    "2023 Topps Chrome Update Chrome Update Autograph Ichiro Suzuki AU-7 RC Rookie CO"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nCoach (CO).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nCoach (CO).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: CO.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nCoach (CO).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "Coach"
+   ]
+  },
+  {
+   "id": "13-DP-rich",
+   "base": "rich",
+   "attributes": [
+    "DP"
+   ],
+   "rows": [],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nDraft Pick (DP).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie",
+    "2023 Topps Chrome Update Chrome Update Autograph Ichiro Suzuki AU-7 RC Rookie DP"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nDraft Pick (DP).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nDraft Pick (DP).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: DP.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nDraft Pick (DP).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "Draft Pick"
+   ]
+  },
+  {
+   "id": "13-IR-rich",
+   "base": "rich",
+   "attributes": [
+    "IR"
+   ],
+   "rows": [],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nInstant Replay (IR).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie",
+    "2023 Topps Chrome Update Chrome Update Autograph Ichiro Suzuki AU-7 RC Rookie IR"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nInstant Replay (IR).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nInstant Replay (IR).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: IR.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nInstant Replay (IR).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "Instant Replay"
+   ]
+  },
+  {
+   "id": "13-PB-rich",
+   "base": "rich",
+   "attributes": [
+    "PB"
+   ],
+   "rows": [],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nPro Bowl (PB).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie",
+    "2023 Topps Chrome Update Chrome Update Autograph Ichiro Suzuki AU-7 RC Rookie PB"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nPro Bowl (PB).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nPro Bowl (PB).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: PB.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nPro Bowl (PB).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "Pro Bowl"
+   ]
+  },
+  {
+   "id": "13-1ST-rich",
+   "base": "rich",
+   "attributes": [
+    "1ST"
+   ],
+   "rows": [],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nFirst Card (1st).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nFirst Card (1st).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nFirst Card (1st).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: 1ST.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nFirst Card (1st).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "First Card"
+   ]
+  },
+  {
+   "id": "13-TC-full",
+   "base": "full",
+   "attributes": [
+    "TC"
+   ],
+   "rows": [],
+   "title": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball",
+   "description": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nTeam Card (TC).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball"
+   ],
+   "descriptions": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nTeam Card (TC).\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nAttribute: TC.\nSport: Baseball."
+   ],
+   "features": [
+    "Team Card"
+   ]
+  },
+  {
+   "id": "13-CL-full",
+   "base": "full",
+   "attributes": [
+    "CL"
+   ],
+   "rows": [],
+   "title": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball",
+   "description": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nChecklist (CL).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball"
+   ],
+   "descriptions": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nChecklist (CL).\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nAttribute: CL.\nSport: Baseball."
+   ],
+   "features": [
+    "Checklist"
+   ]
+  },
+  {
+   "id": "13-LL-full",
+   "base": "full",
+   "attributes": [
+    "LL"
+   ],
+   "rows": [],
+   "title": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball",
+   "description": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nLeague Leaders (LL).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball"
+   ],
+   "descriptions": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nLeague Leaders (LL).\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nAttribute: LL.\nSport: Baseball."
+   ],
+   "features": [
+    "League Leaders"
+   ]
+  },
+  {
+   "id": "13-AS-full",
+   "base": "full",
+   "attributes": [
+    "AS"
+   ],
+   "rows": [],
+   "title": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball",
+   "description": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nAll-Star (AS).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball"
+   ],
+   "descriptions": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nAll-Star (AS).\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nAttribute: AS.\nSport: Baseball."
+   ],
+   "features": [
+    "All-Star"
+   ]
+  },
+  {
+   "id": "13-HL-full",
+   "base": "full",
+   "attributes": [
+    "HL"
+   ],
+   "rows": [],
+   "title": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball",
+   "description": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nHighlight (HL).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball"
+   ],
+   "descriptions": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nHighlight (HL).\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nAttribute: HL.\nSport: Baseball."
+   ],
+   "features": [
+    "Highlight"
+   ]
+  },
+  {
+   "id": "13-RB-full",
+   "base": "full",
+   "attributes": [
+    "RB"
+   ],
+   "rows": [],
+   "title": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball",
+   "description": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nRecord Breaker (RB).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball"
+   ],
+   "descriptions": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nRecord Breaker (RB).\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nAttribute: RB.\nSport: Baseball."
+   ],
+   "features": [
+    "Record Breaker"
+   ]
+  },
+  {
+   "id": "13-PS-full",
+   "base": "full",
+   "attributes": [
+    "PS"
+   ],
+   "rows": [],
+   "title": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball",
+   "description": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nPostseason (PS).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball"
+   ],
+   "descriptions": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nPostseason (PS).\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nAttribute: PS.\nSport: Baseball."
+   ],
+   "features": [
+    "Postseason"
+   ]
+  },
+  {
+   "id": "13-AW-full",
+   "base": "full",
+   "attributes": [
+    "AW"
+   ],
+   "rows": [],
+   "title": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball",
+   "description": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nAward Winner (AW).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball"
+   ],
+   "descriptions": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nAward Winner (AW).\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nAttribute: AW.\nSport: Baseball."
+   ],
+   "features": [
+    "Award Winner"
+   ]
+  },
+  {
+   "id": "13-CO-full",
+   "base": "full",
+   "attributes": [
+    "CO"
+   ],
+   "rows": [],
+   "title": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball",
+   "description": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nCoach (CO).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball"
+   ],
+   "descriptions": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nCoach (CO).\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nAttribute: CO.\nSport: Baseball."
+   ],
+   "features": [
+    "Coach"
+   ]
+  },
+  {
+   "id": "13-DP-full",
+   "base": "full",
+   "attributes": [
+    "DP"
+   ],
+   "rows": [],
+   "title": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball",
+   "description": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nDraft Pick (DP).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball"
+   ],
+   "descriptions": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nDraft Pick (DP).\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nAttribute: DP.\nSport: Baseball."
+   ],
+   "features": [
+    "Draft Pick"
+   ]
+  },
+  {
+   "id": "13-IR-full",
+   "base": "full",
+   "attributes": [
+    "IR"
+   ],
+   "rows": [],
+   "title": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball",
+   "description": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nInstant Replay (IR).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball"
+   ],
+   "descriptions": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nInstant Replay (IR).\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nAttribute: IR.\nSport: Baseball."
+   ],
+   "features": [
+    "Instant Replay"
+   ]
+  },
+  {
+   "id": "13-PB-full",
+   "base": "full",
+   "attributes": [
+    "PB"
+   ],
+   "rows": [],
+   "title": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball",
+   "description": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nPro Bowl (PB).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball"
+   ],
+   "descriptions": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nPro Bowl (PB).\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nAttribute: PB.\nSport: Baseball."
+   ],
+   "features": [
+    "Pro Bowl"
+   ]
+  },
+  {
+   "id": "13-1ST-full",
+   "base": "full",
+   "attributes": [
+    "1ST"
+   ],
+   "rows": [],
+   "title": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball",
+   "description": "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nFirst Card (1st).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Insert Ichiro #7 Baseball"
+   ],
+   "descriptions": [
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nFirst Card (1st).\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nSport: Baseball.",
+    "2001 Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX card of Ichiro, #7.\nInsert: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.\nAttribute: 1ST.\nSport: Baseball."
+   ],
+   "features": [
+    "First Card"
+   ]
+  },
+  {
+   "id": "mix-TC-LL-ERR",
+   "base": "plain",
+   "attributes": [
+    "TC",
+    "ERR",
+    "LL"
+   ],
+   "rows": [],
+   "title": "2001 Chrome Ichiro #7 Baseball ERR",
+   "description": "2001 Chrome card of Ichiro, #7.\nTeam Card (TC).\nError card (ERR).\nLeague Leaders (LL).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball ERR",
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball TC ERR LL"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nTeam Card (TC).\nError card (ERR).\nLeague Leaders (LL).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: TC.\nError card (ERR).\nAttribute: LL.\nSport: Baseball."
+   ],
+   "features": [
+    "Team Card",
+    "Error",
+    "League Leaders"
+   ]
+  },
+  {
+   "id": "mix-rich-TC-LL-ERR",
+   "base": "rich",
+   "attributes": [
+    "TC",
+    "ERR",
+    "LL"
+   ],
+   "rows": [],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam Card (TC).\nError card (ERR).\nLeague Leaders (LL).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie",
+    "2023 Topps Chrome Update Chrome Update Autograph Ichiro Suzuki AU-7 RC Rookie TC"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam Card (TC).\nError card (ERR).\nLeague Leaders (LL).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam Card (TC).\nError card (ERR).\nLeague Leaders (LL).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: TC.\nError card (ERR).\nAttribute: LL.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam Card (TC).\nError card (ERR).\nLeague Leaders (LL).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "Team Card",
+    "Error",
+    "League Leaders"
+   ]
+  },
+  {
+   "id": "staff-unknown",
+   "base": "plain",
+   "attributes": [
+    "HC"
+   ],
+   "rows": [],
+   "title": "2001 Chrome Ichiro #7 Baseball HC",
+   "description": "2001 Chrome card of Ichiro, #7.\nAttribute: HC.\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball HC",
+    "2001 Chrome Ichiro #7 Baseball"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nAttribute: HC.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball."
+   ],
+   "features": [
+    "HC"
+   ]
+  },
+  {
+   "id": "staff-unknown-rich",
+   "base": "rich",
+   "attributes": [
+    "HC"
+   ],
+   "rows": [],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: HC.\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autograph Ichiro Suzuki AU-7 RC Rookie HC",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: HC.\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: HC.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: HC.\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "HC"
+   ]
+  },
+  {
+   "id": "staff-dropped-row",
+   "base": "plain",
+   "attributes": [
+    "HC"
+   ],
+   "rows": [
+    {
+     "token": "HC",
+     "meaning": {
+      "kind": "dropped"
+     }
+    }
+   ],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball HC"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: HC.\nSport: Baseball."
+   ],
+   "features": []
+  },
+  {
+   "id": "staff-named-row",
+   "base": "plain",
+   "attributes": [
+    "HC"
+   ],
+   "rows": [
+    {
+     "token": "HC",
+     "meaning": {
+      "kind": "named",
+      "name": "Head Coach"
+     }
+    }
+   ],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nHead Coach (HC).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball HC"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nHead Coach (HC).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: HC.\nSport: Baseball."
+   ],
+   "features": [
+    "Head Coach"
+   ]
+  },
+  {
+   "id": "staff-named-row-rich",
+   "base": "rich",
+   "attributes": [
+    "HC"
+   ],
+   "rows": [
+    {
+     "token": "HC",
+     "meaning": {
+      "kind": "named",
+      "name": "Head Coach"
+     }
+    }
+   ],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nHead Coach (HC).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie",
+    "2023 Topps Chrome Update Chrome Update Autograph Ichiro Suzuki AU-7 RC Rookie HC"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nHead Coach (HC).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nHead Coach (HC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: HC.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nHead Coach (HC).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "Head Coach"
+   ]
+  },
+  {
+   "id": "alias-HC-to-CO",
+   "base": "plain",
+   "attributes": [
+    "HC"
+   ],
+   "rows": [
+    {
+     "token": "HC",
+     "meaning": {
+      "kind": "chip",
+      "chip": "CO"
+     }
+    }
+   ],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nCoach (CO).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball CO"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nCoach (CO).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: CO.\nSport: Baseball."
+   ],
+   "features": [
+    "Coach"
+   ]
+  },
+  {
+   "id": "alias-HC-to-CO-rich",
+   "base": "rich",
+   "attributes": [
+    "HC"
+   ],
+   "rows": [
+    {
+     "token": "HC",
+     "meaning": {
+      "kind": "chip",
+      "chip": "CO"
+     }
+    }
+   ],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nCoach (CO).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie",
+    "2023 Topps Chrome Update Chrome Update Autograph Ichiro Suzuki AU-7 RC Rookie CO"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nCoach (CO).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nCoach (CO).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: CO.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nCoach (CO).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "Coach"
+   ]
+  },
+  {
+   "id": "alias-HC-to-CO-and-CO",
+   "base": "plain",
+   "attributes": [
+    "CO",
+    "HC"
+   ],
+   "rows": [
+    {
+     "token": "HC",
+     "meaning": {
+      "kind": "chip",
+      "chip": "CO"
+     }
+    }
+   ],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nCoach (CO).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball CO"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nCoach (CO).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: CO.\nSport: Baseball."
+   ],
+   "features": [
+    "Coach"
+   ]
+  },
+  {
+   "id": "alias-FIRST-to-1ST",
+   "base": "plain",
+   "attributes": [
+    "FIRST"
+   ],
+   "rows": [
+    {
+     "token": "FIRST",
+     "meaning": {
+      "kind": "chip",
+      "chip": "1ST"
+     }
+    }
+   ],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nFirst Card (1st).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball 1ST"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nFirst Card (1st).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: 1ST.\nSport: Baseball."
+   ],
+   "features": [
+    "First Card"
+   ]
+  },
+  {
+   "id": "alias-FIRST-to-1ST-rich",
+   "base": "rich",
+   "attributes": [
+    "FIRST"
+   ],
+   "rows": [
+    {
+     "token": "FIRST",
+     "meaning": {
+      "kind": "chip",
+      "chip": "1ST"
+     }
+    }
+   ],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nFirst Card (1st).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nFirst Card (1st).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nFirst Card (1st).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: 1ST.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nFirst Card (1st).\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "First Card"
+   ]
+  },
+  {
+   "id": "alias-ROO-to-RC",
+   "base": "plain",
+   "attributes": [
+    "ROO",
+    "LL"
+   ],
+   "rows": [
+    {
+     "token": "ROO",
+     "meaning": {
+      "kind": "chip",
+      "chip": "RC"
+     }
+    }
+   ],
+   "title": "2001 Chrome Ichiro #7 RC Rookie Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nRookie Card (RC).\nLeague Leaders (LL).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 RC Rookie Baseball",
+    "2001 Chrome Ichiro #7 RC Rookie Baseball LL"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nRookie Card (RC).\nLeague Leaders (LL).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nRookie Card (RC).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nRookie Card (RC).\nAttribute: LL.\nSport: Baseball."
+   ],
+   "features": [
+    "Rookie",
+    "League Leaders"
+   ]
+  },
+  {
+   "id": "two-staff-and-LL",
+   "base": "plain",
+   "attributes": [
+    "HC",
+    "LL",
+    "PC"
+   ],
+   "rows": [],
+   "title": "2001 Chrome Ichiro #7 Baseball HC PC",
+   "description": "2001 Chrome card of Ichiro, #7.\nAttribute: HC.\nLeague Leaders (LL).\nAttribute: PC.\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball HC PC",
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball HC LL PC"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nAttribute: HC.\nLeague Leaders (LL).\nAttribute: PC.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: HC.\nAttribute: LL.\nAttribute: PC.\nSport: Baseball."
+   ],
+   "features": [
+    "HC",
+    "League Leaders",
+    "PC"
+   ]
+  },
+  {
+   "id": "two-staff-and-LL-rich",
+   "base": "rich",
+   "attributes": [
+    "HC",
+    "LL",
+    "PC"
+   ],
+   "rows": [],
+   "title": "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+   "description": "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: HC.\nLeague Leaders (LL).\nAttribute: PC.\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+   "titles": [
+    "2023 Topps Chrome Update Autograph Ichiro Suzuki AU-7 RC Seattle Mariners Rookie",
+    "2023 Topps Chrome Update Chrome Update Autograph Ichiro Suzuki AU-7 RC Rookie HC",
+    "2023 Topps Chrome Update Chrome Update Autographs Ichiro Suzuki #AU-7 RC Rookie"
+   ],
+   "descriptions": [
+    "2023 Topps Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: HC.\nLeague Leaders (LL).\nAttribute: PC.\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: HC.\nLeague Leaders (LL).\nAttribute: PC.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: HC.\nAttribute: LL.\nAttribute: PC.\nTeam: Seattle Mariners.\nSport: Baseball.",
+    "2023 Topps Chrome Update Chrome Update Autographs card of Ichiro Suzuki, #AU-7.\nInsert: Chrome Update Autographs.\nAutographed (AUTO), On Card.\nRookie Card (RC).\nAttribute: HC.\nLeague Leaders (LL).\nAttribute: PC.\nTeam: Seattle Mariners.\nSport: Baseball.\nCountry of origin: Japan.\nNotes:\nGreat condition.\nSee photos."
+   ],
+   "features": [
+    "Rookie",
+    "HC",
+    "League Leaders",
+    "PC"
+   ]
+  },
+  {
+   "id": "staff-dropped-and-unknown",
+   "base": "plain",
+   "attributes": [
+    "HC",
+    "PC"
+   ],
+   "rows": [
+    {
+     "token": "HC",
+     "meaning": {
+      "kind": "dropped"
+     }
+    }
+   ],
+   "title": "2001 Chrome Ichiro #7 Baseball PC",
+   "description": "2001 Chrome card of Ichiro, #7.\nAttribute: PC.\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball PC",
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball HC PC"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nAttribute: PC.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: HC.\nAttribute: PC.\nSport: Baseball."
+   ],
+   "features": [
+    "PC"
+   ]
+  },
+  {
+   "id": "staff-named-and-LL",
+   "base": "plain",
+   "attributes": [
+    "MAS",
+    "LL"
+   ],
+   "rows": [
+    {
+     "token": "MAS",
+     "meaning": {
+      "kind": "named",
+      "name": "Mascot"
+     }
+    }
+   ],
+   "title": "2001 Chrome Ichiro #7 Baseball",
+   "description": "2001 Chrome card of Ichiro, #7.\nMascot (MAS).\nLeague Leaders (LL).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball MAS LL"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nMascot (MAS).\nLeague Leaders (LL).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: MAS.\nAttribute: LL.\nSport: Baseball."
+   ],
+   "features": [
+    "Mascot",
+    "League Leaders"
+   ]
+  },
+  {
+   "id": "unknown-raw-and-LL",
+   "base": "plain",
+   "attributes": [
+    "ZZ",
+    "LL"
+   ],
+   "rows": [],
+   "title": "2001 Chrome Ichiro #7 Baseball ZZ",
+   "description": "2001 Chrome card of Ichiro, #7.\nAttribute: ZZ.\nLeague Leaders (LL).\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball ZZ",
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball ZZ LL"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nAttribute: ZZ.\nLeague Leaders (LL).\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: ZZ.\nAttribute: LL.\nSport: Baseball."
+   ],
+   "features": [
+    "ZZ",
+    "League Leaders"
+   ]
+  },
+  {
+   "id": "alias-and-unknown-staff",
+   "base": "plain",
+   "attributes": [
+    "HC",
+    "PC"
+   ],
+   "rows": [
+    {
+     "token": "HC",
+     "meaning": {
+      "kind": "chip",
+      "chip": "CO"
+     }
+    }
+   ],
+   "title": "2001 Chrome Ichiro #7 Baseball PC",
+   "description": "2001 Chrome card of Ichiro, #7.\nCoach (CO).\nAttribute: PC.\nSport: Baseball.",
+   "titles": [
+    "2001 Chrome Ichiro #7 Baseball PC",
+    "2001 Chrome Ichiro #7 Baseball",
+    "2001 Chrome Ichiro #7 Baseball CO PC"
+   ],
+   "descriptions": [
+    "2001 Chrome card of Ichiro, #7.\nCoach (CO).\nAttribute: PC.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nSport: Baseball.",
+    "2001 Chrome card of Ichiro, #7.\nAttribute: CO.\nAttribute: PC.\nSport: Baseball."
+   ],
+   "features": [
+    "Coach",
+    "PC"
+   ]
+  }
+ ]
+}

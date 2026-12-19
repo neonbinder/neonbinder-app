@@ -163,19 +163,20 @@ describe("editCardNames", () => {
     }
   });
 
-  test("the codes are added to what the card already carries, none removed, and a typed LL stays in the name (NEO-915)", async () => {
+  test("the codes are added to what the card already carries, none removed, and a typed LL comes off like any tag (NEO-915)", async () => {
     const t = newT();
     const id = await t.run(async (ctx) => {
       const w = await seedTidyWorld(ctx);
       return printCard(ctx, w, { number: "9", extra: { attributes: ["RC", "HC"] } });
     });
     const out = await edit(t, id, "Pat Smith LL HC / PC");
-    // LL is a card-type chip, not a name tag: it stays where it was typed.
-    expect(out.names).toEqual(["Pat Smith LL"]);
-    expect((await card(t, id))!.attributes).toEqual(["RC", "HC", "PC"]);
+    // LL is a tag on the Tags list like HC and PC (Jason, 2026-12-19: "work the
+    // same"): the whole run comes off and is stored, once.
+    expect(out.names).toEqual(["Pat Smith"]);
+    expect((await card(t, id))!.attributes).toEqual(["RC", "HC", "LL", "PC"]);
     // Taking the same codes again adds nothing.
     await edit(t, id, "Pat Smith HC / PC");
-    expect((await card(t, id))!.attributes).toEqual(["RC", "HC", "PC"]);
+    expect((await card(t, id))!.attributes).toEqual(["RC", "HC", "LL", "PC"]);
   });
 
   test("a code is stored once, whatever its case on the card (NEO-915)", async () => {
@@ -210,7 +211,7 @@ describe("editCardNames", () => {
       const w = await seedTidyWorld(ctx);
       return printCard(ctx, w, { number: "9" });
     });
-    await admin(t).mutation(api.attributeTags.define, { token: "PC", name: "Pitching Coach" });
+    await admin(t).mutation(api.attributeTags.save, { token: "PC", name: "Pitching Coach" });
     await edit(t, id, "Pat Smith PC");
     const c = (await card(t, id))!;
     expect(c.attributes).toEqual(["PC"]);
@@ -259,6 +260,22 @@ describe("editCardNames", () => {
     await admin(t).mutation(api.attributeTags.forget, { token: "HC" });
     expect((await edit(t, id, "Pat Smith HC")).names).toEqual(["Pat Smith HC"]);
     expect((await edit(t, id, "Pat Smith PC")).names).toEqual(["Pat Smith"]);
+  });
+
+  test("a forgotten card-type chip stays on the name, and is asked about again (NEO-915)", async () => {
+    const t = newT();
+    const id = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      return printCard(ctx, w, { number: "8" });
+    });
+    expect((await edit(t, id, "Pat Smith LL")).names).toEqual(["Pat Smith"]);
+    expect((await card(t, id))!.attributes).toEqual(["LL"]);
+    await admin(t).mutation(api.attributeTags.forget, { token: "LL" });
+    expect((await edit(t, id, "Pat Smith LL")).names).toEqual(["Pat Smith LL"]);
+    // A mixed run comes off whole while every tag in it is on the list.
+    expect((await edit(t, id, "Brian Pozos CO HC")).names).toEqual(["Brian Pozos"]);
+    // The run stops at the forgotten chip: HC comes off, LL stays where it was typed.
+    expect((await edit(t, id, "Brian Pozos LL HC")).names).toEqual(["Brian Pozos LL"]);
   });
 
   test("a lone N, codes in the middle, other case and codes alone are kept as typed (NEO-871)", async () => {

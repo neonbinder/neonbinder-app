@@ -374,12 +374,12 @@ describe("the 'attention' keyword", () => {
     expect(cardMatchesSearch(tagged, "attention", undefined, { knownTags: [] })).toBe(true);
     expect(
       cardMatchesSearch(tagged, "attention", undefined, {
-        knownTags: [{ token: "BKS", meaning: { kind: "named", name: "Black Star" } }],
+        knownTags: [{ token: "BKS", meaning: { name: "Black Star" } }],
       }),
     ).toBe(false);
     expect(
       cardMatchesSearch(tagged, "attention", undefined, {
-        knownTags: [{ token: "BKS", meaning: { kind: "dropped" } }],
+        knownTags: [{ token: "BKS", meaning: {} }],
       }),
     ).toBe(false);
   });
@@ -450,26 +450,50 @@ describe("the 'attention' keyword", () => {
   });
 });
 
-describe("card tags (NEO-743)", () => {
+describe("card tags (NEO-743, NEO-915)", () => {
   const tags = [
-    { token: "HC", meaning: { kind: "chip" as const, chip: "CO" } },
-    { token: "BKS", meaning: { kind: "named" as const, name: "Black Star" } },
+    { token: "HC", meaning: { chip: "CO" } },
+    { token: "BKS", meaning: { name: "Black Star" } },
+    { token: "LL", meaning: { chip: "LL", name: "League Leaders" } },
+    { token: "ROO", meaning: { chip: "RC" } },
+    { token: "GONE", meaning: {} },
   ];
   const live = { knownTags: tags } as never;
 
-  test("a tag matched to a chip is found as the chip, once", () => {
+  test("a tag with a chip is found by the chip and by the tag's own text", () => {
     const c = card({ attributes: ["HC"] });
-    expect(cardSearchFields(c, undefined, tags).features).toEqual(["CO"]);
+    expect(cardSearchFields(c, undefined, tags).features).toEqual(["HC", "CO"]);
     expect(cardMatchesSearch(c, "co", undefined, live)).toBe(true);
+    expect(cardMatchesSearch(c, "hc", undefined, live)).toBe(true);
     // Without the vocabulary it is the raw tag.
     expect(cardSearchFields(c).features).toEqual(["HC"]);
   });
 
-  test("a named tag is found by its token and by its name", () => {
+  test("a tag with a chip and a name is found by chip, tag and name", () => {
+    const c = card({ attributes: ["LL"] });
+    for (const q of ["ll", "league leaders"]) {
+      expect(cardMatchesSearch(c, q, undefined, live), q).toBe(true);
+    }
+    expect(cardMatchesSearch(c, "league leaders")).toBe(false);
+  });
+
+  test("a name-only tag is found by its token and by its name", () => {
     const c = card({ attributes: ["BKS"] });
     expect(cardMatchesSearch(c, "black star", undefined, live)).toBe(true);
     expect(cardMatchesSearch(c, "bks", undefined, live)).toBe(true);
     expect(cardMatchesSearch(c, "black star")).toBe(false);
+  });
+
+  test("a tag with the chip RC is found as RC, rookie and by its own text", () => {
+    const c = card({ attributes: ["ROO"] });
+    for (const q of ["rc", "rookie", "roo"]) {
+      expect(cardMatchesSearch(c, q, undefined, live), q).toBe(true);
+    }
+  });
+
+  test("a left-out tag is found by its token only", () => {
+    const c = card({ attributes: ["GONE"] });
+    expect(cardSearchFields(c, undefined, tags).features).toEqual(["GONE"]);
   });
 });
 

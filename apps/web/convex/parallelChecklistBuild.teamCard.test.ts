@@ -295,7 +295,7 @@ describe("parallel build - team cards (NEO-743)", () => {
     expect(got.get("2")!.attributes ?? []).toEqual([]);
   });
 
-  test("the copy keeps its source's chips, TC once, and the title carries none of them", async () => {
+  test("the copy keeps its source's chips, TC once, and the title carries each as its chip (NEO-915)", async () => {
     const t = convexTest(schema, modules);
     const fx = await seed(t);
     await insertCard(t, fx, "1", { teams: [fx.yankees], extra: { ...ANSWERED, attributes: ["TC", "LL"] } });
@@ -305,7 +305,9 @@ describe("parallel build - team cards (NEO-743)", () => {
     const got = await copies(t, fx);
     expect(got.get("1")!.attributes).toEqual(["TC", "LL"]);
     expect(got.get("2")!.attributes).toEqual(["CL", "TC"]);
-    expect(got.get("1")!.listingTitle).not.toMatch(/\b(TC|LL)\b/);
+    // Every chip is in the title, each once, in stored order.
+    expect(got.get("1")!.listingTitle).toMatch(/\bTC LL$/);
+    expect(got.get("2")!.listingTitle).toMatch(/\bCL TC$/);
   });
 
   test("the source card is never given TC by building its copy", async () => {

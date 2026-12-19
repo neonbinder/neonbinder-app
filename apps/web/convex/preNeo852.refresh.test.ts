@@ -133,7 +133,7 @@ describe("a tag's meaning refreshes it", () => {
   test("the generated card follows the new meaning with the listed name; the hand-typed twin stays", async () => {
     const t = newT();
     const s = await setup(t);
-    await admin(t).mutation(api.attributeTags.define, {
+    await admin(t).mutation(api.attributeTags.save, {
       token: "xyz",
       name: "Cross Zone",
       cardId: s.attr,

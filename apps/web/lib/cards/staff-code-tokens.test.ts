@@ -72,7 +72,7 @@ describe("takeTrailingStaffCodes", () => {
     ["Pat SmithHC"],
     ["Pat HCS"],
     ["Pat HC-TA"],
-    // Not codes: "1ST" is not capitals only, so it never comes off a name's end.
+    // Not read here: "1ST" is on the list (the chip reader needs it) but is not capitals only, so it never comes off a name's end.
     ["Pat Smith 1ST"],
     ["Pat Smith Xyz"],
     // A value that is only codes has no name for them to follow.
@@ -134,17 +134,15 @@ describe("takeTrailingStaffCodes", () => {
     expect(startingTagOf("XYZ")).toBeUndefined();
   });
 
-  it("only MGR is always read; the starting names are the staff codes and the twelve letter chips", () => {
+  it("only MGR is always read; the starting names are the staff codes, the twelve letter chips and 1ST", () => {
     expect([...ALWAYS_NAME_TAGS]).toEqual(["MGR"]);
-    expect([...STARTING_NAME_TAGS].sort()).toEqual(
-      [...STARTING_TAG_TOKENS.filter((token) => token !== "1ST"), "MGR"].sort(),
-    );
+    expect([...STARTING_NAME_TAGS].sort()).toEqual([...STARTING_TAG_TOKENS, "MGR"].sort());
   });
 
   describe("nameTagSetOf (NEO-915)", () => {
     it("keeps capitals of two or more, and N, upper-cased; always adds MGR", () => {
       const set = nameTagSetOf(["hc", " pc ", "N", "R/C", "A", "1ST", "AB1", "TRAINER", ""]);
-      expect([...set].sort()).toEqual(["HC", "MGR", "N", "PC", "TRAINER"]);
+      expect([...set].sort()).toEqual(["1ST", "HC", "MGR", "N", "PC", "TRAINER"]);
     });
 
     it("an empty list still reads MGR", () => {
@@ -153,6 +151,7 @@ describe("takeTrailingStaffCodes", () => {
 
     it("takes a starting-tag record as its token", () => {
       expect([...nameTagSetOf([{ token: "HC" }, { token: "1ST", chip: "1st" }, "pc"])].sort()).toEqual([
+        "1ST",
         "HC",
         "MGR",
         "PC",

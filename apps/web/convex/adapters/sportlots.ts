@@ -28,6 +28,7 @@ import { SL_SCOPE_BY_LEVEL } from "../marketplaceResolvability";
 import { MAX_PLAYER_NAME_LENGTH } from "../../lib/players/name-limits";
 import { MAX_CARD_PLAYERS } from "../features/cardAttention";
 import { displayVariationLabel } from "../../lib/cards/variations";
+import { inChipOrder } from "../../lib/cards/chip-name-tokens";
 import { takeTrailingStaffCodes, type NameTagSet } from "../../lib/cards/staff-code-tokens";
 import { readNameTagsForAction } from "../lib/nameTagAction";
 // NEO-643 — names and labels SportLots serves are cleansed as they come in.
@@ -2320,7 +2321,7 @@ export async function walkSlListcards(
       const cardName = teamCardTeam ?? (staffRun.name || withoutVariation || decodedDescription.trim());
       const rowAttributes = [
         ...attributes,
-        ...staffRun.codes.filter(
+        ...inChipOrder(staffRun.codes).filter(
           (code) => !attributes.some((have) => have.toUpperCase() === code),
         ),
       ];

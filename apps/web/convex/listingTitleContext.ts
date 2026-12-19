@@ -53,7 +53,8 @@ import { MAX_CHECKLIST_TEAM_TEXTS } from "./checklistCandidates";
 import { mapBounded, settleAll } from "./lib/boundedConcurrency";
 import { attributeTagEntriesValidator } from "./lib/attributeTagValidators";
 import { loadTagMap } from "./lib/attributeTagStore";
-import { cardTraits, claimedChipTokens, isCodeAttributeToken } from "./lib/cardAttributes";
+import { cardTraits, isCodeAttributeToken } from "./lib/cardAttributes";
+import { bornCardAttributes, isTeamCardShape } from "./features/deriveCardFeatures";
 
 /** Player ids read per `playerNamesByIds` call: one transaction's budget. */
 export const TITLE_CONTEXT_PLAYER_PAGE = 200;
@@ -326,11 +327,20 @@ export async function buildTitleContext(
       sportId: args.sportId,
       // NEO-606 — the resolved teams' splits come back with the set facts.
       resolvedTeamIds: Array.from(new Set(args.resolved.teamIdByNorm.values())),
-      // NEO-743 — the vocabulary is read only when a card carries a chip the
-      // code table does not know (the only chips it can speak to).
+      // NEO-743 / NEO-915 — the vocabulary is read only when a card is born
+      // with a chip the code table does not know (the only chips it can speak
+      // to): its own, the tags its checklist claims, and the TC a team card is
+      // born with (`bornCardAttributes`, the reading `insertCardRow` makes).
       needsTags: args.cards.some((card) =>
         cardTraits({
-          attributes: [...(card.attributes ?? []), ...claimedChipTokens(card.claimedChips).tokens],
+          attributes: bornCardAttributes({
+            attributes: card.attributes,
+            claimedChips: card.claimedChips,
+            teamCard: isTeamCardShape({
+              players: card.players,
+              teams: card.teams ?? (card.team ? [card.team] : undefined),
+            }),
+          }),
         }).other.some((t) => !isCodeAttributeToken(t)),
       ),
     }) as Promise<SetFacts>,

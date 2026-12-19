@@ -186,11 +186,13 @@ describe("buildTitleContext asks for the vocabulary when only claimedChips names
   test("a claimed tag (or a claimed chip with a tag beside it) needs the tags; code-table chips do not", async () => {
     await build({ claimedChips: ["HC"] });
     await build({ attributes: ["RC"], claimedChips: ["LL", "MAS"] });
-    expect(asked).toEqual([true, true]);
-    asked.length = 0;
-    // Card-type chips and tokens the claim rule drops are code-table words: no read.
+    // NEO-915: a card-type chip is a tag too.
     await build({ claimedChips: ["LL", "CL"] });
+    expect(asked).toEqual([true, true, true]);
+    asked.length = 0;
+    // Tokens the claim rule drops, and code-table chips, are no tags: no read.
     await build({ claimedChips: ["RC", "not a tag"] });
+    await build({ attributes: ["RC", "AU"] });
     await build({});
     expect(asked).toEqual([false, false, false]);
   });

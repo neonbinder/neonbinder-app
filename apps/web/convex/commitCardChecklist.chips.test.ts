@@ -238,7 +238,7 @@ describe("commitCardChecklist: a new card with a team and no player is born a te
     await settle(t);
   });
 
-  test("TC is a chip only: it stays out of the title, and an existing team-only card is not given it", async () => {
+  test("TC is the chip of its tag: it is in the title the card is born with, and an existing team-only card is not given it", async () => {
     const t = convexTest(schema, modules);
     const { sportId, leafId } = await seedTree(t);
     await t.run(async (ctx) => {
@@ -260,7 +260,9 @@ describe("commitCardChecklist: a new card with a team and no player is born a te
 
     const rows = await rowsByNumber(t, leafId);
     expect(rows.get("1")!.attributes).toEqual(["TC"]);
-    expect(rows.get("1")!.listingTitle).not.toMatch(/\bTC\b/);
+    // NEO-915: the born chip reads through the Tags list, so it is in the title.
+    expect(rows.get("1")!.listingTitle).toMatch(/\bTC$/);
+    expect(rows.get("1")!.listingDescription).toContain("Team Card (TC).");
     expect(rows.get("9")!.attributes ?? []).toEqual([]);
     await settle(t);
   });

@@ -124,7 +124,7 @@ describe("ebayCardFacts — the card's traits come from its chips (NEO-693)", ()
     expect(aspects["Autograph Format"]).toEqual(["On Card"]);
   });
 
-  test("a tag the vocabulary maps to a chip goes to eBay as that chip (NEO-743)", async () => {
+  test("a tag with a chip and a name goes to eBay as its name; one with a chip alone as the chip (NEO-915)", async () => {
     const t = convexTest(schema, modules);
     const s = await seed(t, { on: false });
     await t.run(async (ctx) => {
@@ -135,15 +135,27 @@ describe("ebayCardFacts — the card's traits come from its chips (NEO-693)", ()
     const unknown = buildEbayAspects((await factsOf(t, s.onInsert)) as EbayAspectFacts);
     expect(unknown.Features).toEqual(["XYZ"]);
     await t.run((ctx) =>
-      ctx.db.insert("attributeTags", { token: "XYZ", meaning: { kind: "chip", chip: "CO" }, lastUpdated: NOW }),
+      ctx.db.insert("attributeTags", {
+        token: "XYZ",
+        meaning: { kind: "tag", chip: "CO", name: "Coach" },
+        lastUpdated: NOW,
+      }),
     );
     const mapped = await factsOf(t, s.onInsert);
-    expect(mapped.attributeTags).toEqual([{ token: "XYZ", meaning: { kind: "chip", chip: "CO" } }]);
+    expect(mapped.attributeTags).toEqual([{ token: "XYZ", meaning: { chip: "CO", name: "Coach" } }]);
+    // CO is a starting tag with the name Coach: the card stored with CO sends the same word.
     const stored = await factsOf(t, s.onGold);
     expect(buildEbayAspects(mapped as EbayAspectFacts).Features).toEqual(["Coach"]);
     expect(buildEbayAspects(mapped as EbayAspectFacts).Features).toEqual(
       buildEbayAspects(stored as EbayAspectFacts).Features,
     );
+    // A chip with no name goes as the chip.
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query("attributeTags").first();
+      await ctx.db.patch(row!._id, { meaning: { kind: "tag", chip: "XY" }, lastUpdated: NOW + 1 });
+    });
+    const chipOnly = await factsOf(t, s.onInsert);
+    expect(buildEbayAspects(chipOnly as EbayAspectFacts).Features).toEqual(["XY"]);
   });
 
   test("the card's own Card Thickness reaches the facts and the aspect as <n>pt (NEO-773)", async () => {

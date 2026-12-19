@@ -299,10 +299,11 @@ export interface EbayAspectFacts {
   /** NEO-693: the card's chips (`cardChecklist.attributes`), the one record of its traits. */
   attributes?: readonly string[];
   /**
-   * NEO-743: what the `attributeTags` table says about this card's chips that
-   * have a row (named: the name goes in Features; dropped: nothing does).
-   * The card's own slice, resolved by the caller. Absent: every such chip is
-   * unknown and goes as stored. A token mapped to a chip is read as that chip.
+   * NEO-743 / NEO-915: what the `attributeTags` table says about this card's
+   * chips that have a row (the name goes in Features, else the chip; a tag with
+   * neither is left out). The card's own slice, resolved by the caller. Absent:
+   * every such chip is unknown and goes as stored. A tag whose chip is RC reads
+   * as the RC chip.
    */
   attributeTags?: readonly AttributeTagEntry[];
   /** `features.autographed`: the autograph FORMAT ("On Card" / "Sticker/Label"); read only while AU is on. */
@@ -358,11 +359,11 @@ export function ebayFeatureWords(
   if (traits.prospect) words.push(attributeShownText("PROSPECT"));
   if (traits.variation.isVariation) words.push(attributeLongForm("VAR") ?? "Variation");
   for (const token of traits.other) {
-    // NEO-743 — a chip the vocabulary defines: named goes as its name, dropped
-    // not at all. An unknown chip goes as stored, as it always did.
+    // NEO-743 / NEO-915 — a tag the vocabulary defines goes as its name, else
+    // its chip; one with neither is left out. The card-type chips are tags with
+    // today's words as names, so they send what they always sent. An unknown
+    // chip goes as stored, as it always did.
     const meaning = tagMeaningOf(tags, token);
-    // NEO-915: a tag goes as its name, else its chip; a tag with neither is
-    // left out. (Interim wording, assignment 2 owns this.)
     if (meaning !== undefined) {
       const word = meaning.name ?? meaning.chip;
       if (word !== undefined) words.push(word);

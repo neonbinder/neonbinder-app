@@ -75,7 +75,7 @@ const TOOL_DETAILS: Record<
   },
   "/admin/tags": {
     description:
-      "Rename the tags Tidy Up learned, add one, match one to a chip, drop one from listings, or forget it so Tidy Up asks again.",
+      "Rename the tags Tidy Up learned, give each a chip and a name, add one, or forget it so Tidy Up asks again.",
     icon: TagIcon,
     accent: "text-neon-teal-text group-hover:border-neon-teal/50",
   },

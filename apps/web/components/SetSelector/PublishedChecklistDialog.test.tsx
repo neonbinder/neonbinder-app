@@ -87,7 +87,7 @@ describe("PublishedChecklistDialog", () => {
   });
 
   it("leaves a tag that is off the Tags list on the name, and MGR comes off whatever the list holds (NEO-915)", async () => {
-    tagList = STARTING_TAGS.filter((c) => c !== "HC");
+    tagList = STARTING_TAGS.filter((c) => c.token !== "HC");
     open();
     await paste(["12 Pete Rose HC - Cincinnati Reds", "13 Pat Smith MGR - Boston Red Sox"].join("\n"));
     await waitFor(() => expect(screen.getByText("2 rows")).toBeTruthy());

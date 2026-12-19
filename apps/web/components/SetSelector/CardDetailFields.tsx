@@ -33,7 +33,7 @@ import {
 } from "./TitleLengthMeter";
 import { chipShowsLabel, useTitlePreview } from "./useTitlePreview";
 import { linkedNameNote } from "./edit-names-note";
-import type { AttributeTagMap } from "../../convex/lib/attributeTags";
+import { startingTagMap, tagMeaningOf, type AttributeTagMap } from "../../convex/lib/attributeTags";
 import {
   readOnlyTagClass,
   readOnlyTagSrSuffix,
@@ -47,16 +47,20 @@ import MarketplaceChips, { MARKETPLACE_SITES } from "@/components/modules/Market
 import CatalogPhotosField from "@/components/modules/PhotoPairField/CatalogPhotosField";
 import {
   ATTRIBUTE_TOKENS,
-  CARD_TYPE_CHIP_TOKENS,
   attributeLongForm,
   attributeShownText,
   cardTraits,
-  cardTypeLongForm,
   chipAliasOf,
   hasAttribute,
   withoutAttribute,
 } from "../../convex/lib/cardAttributes";
 import { isBareSerialToken } from "../../convex/lib/bscAttributeTokens";
+import {
+  drawerChips,
+  isDrawerChipOn,
+  toggledDrawerChip,
+  type DrawerChip,
+} from "../../convex/lib/drawerChips";
 
 const AUTOGRAPHED_FEATURE = EXPECTED_FEATURES.find(
   (f) => f.key === "autographed",
@@ -150,28 +154,24 @@ const AUTOGRAPHED_FEATURE = EXPECTED_FEATURES.find(
 // so MGR and every card-type chip (TC, CL, LL ...) are toggles too. FY is the
 // one table entry that stays read-only here, as before.
 const READ_ONLY_TABLE_TOKENS: ReadonlySet<string> = new Set(["FY"]);
-// NEO-915 (interim, assignment 5 rebuilds the drawer from the Tags list): the
-// card-type chips left `ATTRIBUTE_TOKENS` (they are tags now) and still toggle
-// here, after the table's own, in their old order.
-const EDITABLE_ATTRIBUTES: readonly string[] = [
-  ...ATTRIBUTE_TOKENS.map((t) => t.token),
-  ...CARD_TYPE_CHIP_TOKENS,
-].filter((token) => !READ_ONLY_TABLE_TOKENS.has(token));
+const EDITABLE_ATTRIBUTES: readonly string[] = ATTRIBUTE_TOKENS.map((t) => t.token).filter(
+  (token) => !READ_ONLY_TABLE_TOKENS.has(token),
+);
 
 const CHIP_TEXT_OVERRIDE: Record<string, string> = { NUM: "#'d" };
 
 /**
  * NEO-743 (Jason, 2026-12-07) — the chips split into "Card attributes" and the
- * quieter "Subset attributes": MGR plus the card-type chips. The card-type
- * half is the table's own `CARD_TYPE_CHIP_TOKENS`, so a chip added there
- * lands in Subset with no second list here; MGR is the one extra. Card
- * attributes are every other editable chip, in the table's order.
+ * quieter "Subset attributes". NEO-915: Subset is MGR, then one toggle per chip
+ * the Tags list holds (`drawerChips`: the thirteen starting chips in their
+ * order, then any other chip A to Z); Card attributes are every other editable
+ * chip of the code table, in the table's order.
  */
-const SUBSET_TOKENS: ReadonlySet<string> = new Set(["MGR", ...CARD_TYPE_CHIP_TOKENS]);
+const SUBSET_TOKENS: ReadonlySet<string> = new Set(["MGR"]);
 const CARD_ATTRIBUTES: readonly string[] = EDITABLE_ATTRIBUTES.filter(
   (token) => !SUBSET_TOKENS.has(token),
 );
-const SUBSET_ATTRIBUTES: readonly string[] = EDITABLE_ATTRIBUTES.filter((token) =>
+const SUBSET_CODE_ATTRIBUTES: readonly string[] = EDITABLE_ATTRIBUTES.filter((token) =>
   SUBSET_TOKENS.has(token),
 );
 
@@ -551,7 +551,9 @@ export type CardDetailFieldsProps = {
    * NEO-743 — the card-tag vocabulary (`api.attributeTags.list`), read once by
    * the host. Names a read-only tag pill's hover: the name when named, "Left
    * out of listings" when dropped. Omitted or no row: the pill keeps its
-   * "Set when the card was made or matched" text.
+   * "Set when the card was made or matched" text. NEO-915: it is also the list
+   * of the "Subset attributes" chip toggles; while it is `undefined` (not read
+   * yet) the starting chips show held, and no chip toggle acts.
    */
   knownTags?: AttributeTagMap;
   /** Which sections to render. */
@@ -1076,6 +1078,13 @@ export function CardDetailFields({
     ],
   );
 
+  // The chip toggles of "Subset attributes" (NEO-915), from the Tags list. While
+  // the list loads the starting tags stand in, so the group keeps its shape and
+  // nothing moves when the answer arrives; a toggle acts only on a loaded list.
+  const tagsLoaded = knownTags !== undefined;
+  const chipTags = useMemo(() => knownTags ?? startingTagMap(), [knownTags]);
+  const subsetChips = useMemo(() => drawerChips(knownTags), [knownTags]);
+
   const toggleAttribute = async (token: string) => {
     // Busy-guard: two toggles in flight would both derive `attributes` from
     // the same pre-toggle array, and the second would undo the first.
@@ -1085,6 +1094,17 @@ export function CardDetailFields({
     const on = hasAttribute(attributes, token, knownTags);
     // `withoutAttribute` also takes a stored bare "SN" off with NUM (NEO-743).
     const next = on ? withoutAttribute(attributes, token, knownTags) : [...attributes, token];
+    await saveAttributes(next);
+  };
+
+  // NEO-915: one toggle per chip text. On adds the tag spelled like the chip
+  // (else the first tag using it); off takes every tag with the chip off the card.
+  const toggleChip = async (chip: DrawerChip) => {
+    if (attributesBusy || !tagsLoaded) return;
+    await saveAttributes(toggledDrawerChip(chip, attributes, knownTags));
+  };
+
+  const saveAttributes = async (next: string[]) => {
     // A chip can add or remove a control (the Card error field with ERR / UER,
     // the autograph format choices with AU). A screen-reader user is told, in
     // the same announcement as the save. Compared as `cardTraits` reads them,
@@ -1311,19 +1331,28 @@ export function CardDetailFields({
   };
 
   // Read-only tokens we render but don't expose as toggles (preserved on save).
+  const subsetChipKeys = useMemo(() => new Set(subsetChips.map((c) => c.key)), [subsetChips]);
   const readOnlyTokens = useMemo(
     () =>
-      attributes.filter(
-        (t) =>
-          !EDITABLE_ATTRIBUTES.includes(t.trim().toUpperCase()) &&
-          !UNMATCHED_TOKENS.includes(t.trim().toUpperCase()) &&
+      attributes.filter((t) => {
+        if (
+          EDITABLE_ATTRIBUTES.includes(t.trim().toUpperCase()) ||
+          UNMATCHED_TOKENS.includes(t.trim().toUpperCase()) ||
           // NEO-743: a bare "SN" is the #'d chip, never a locked pill.
-          !isBareSerialToken(t) &&
-          // NEO-743: a tag matched to a chip is that chip's toggle, never a
-          // locked pill of its own.
-          chipAliasOf(knownTags, t) === undefined,
-      ),
-    [attributes, knownTags],
+          isBareSerialToken(t) ||
+          // NEO-743: a tag matched to RC is the RC toggle, never a locked pill
+          // of its own.
+          chipAliasOf(knownTags, t) !== undefined
+        ) {
+          return false;
+        }
+        // NEO-915: a tag with a chip is that chip's toggle, never a pill of its
+        // own. While the list loads the starting tags stand in, so a starting
+        // chip's token never flashes as a pill.
+        const chip = tagMeaningOf(chipTags, t)?.chip;
+        return chip === undefined || !subsetChipKeys.has(chip.toUpperCase());
+      }),
+    [attributes, knownTags, chipTags, subsetChipKeys],
   );
 
   // One chip of the attributes panel (NEO-743: shared by Card and Subset).
@@ -1342,21 +1371,7 @@ export function CardDetailFields({
     const implied = impliedNote !== undefined;
     const active = stored || implied;
     const shown = attributeShownText(token);
-    // NEO-743: the bare abbreviations (TC, LL, 1st ...) say what
-    // they are to a screen reader, beside the button, so the
-    // visible text and the "Toggle TC" name are untouched.
-    // Only the chips new in NEO-743: VAR, ERR, UER and EXCH were bare
-    // abbreviations before and keep the DOM they had.
-    const longForm = CARD_TYPE_CHIP_TOKENS.includes(token)
-      ? cardTypeLongForm(token)
-      : undefined;
-    const describedBy =
-      [
-        implied ? `${impliedChipNoteId}-${token}` : undefined,
-        longForm !== undefined ? `${chipLongFormId}-${token}` : undefined,
-      ]
-        .filter(Boolean)
-        .join(" ") || undefined;
+    const describedBy = implied ? `${impliedChipNoteId}-${token}` : undefined;
     return (
       <Fragment key={token}>
         <button
@@ -1368,7 +1383,7 @@ export function CardDetailFields({
           aria-describedby={describedBy}
           // Every chip names itself on hover (Jason, 2026-12-07); the
           // implied note still wins while it applies.
-          title={impliedNote ?? attributeLongForm(token) ?? cardTypeLongForm(token) ?? CHIP_FULL_NAME[token]}
+          title={impliedNote ?? attributeLongForm(token) ?? CHIP_FULL_NAME[token]}
           // a11y (audit fix, NEO-216/217): NOT native `disabled`.
           // The busy flag is shared by the whole row (see
           // `toggleAttribute`'s comment), so setting it disables
@@ -1404,12 +1419,42 @@ export function CardDetailFields({
             </span>
           )}
         </button>
-        {longForm !== undefined && (
-          // `hidden`: out of the accessibility tree as text, still
-          // the target of aria-describedby, so it is read once, as
-          // the description (`sr-only` could be read twice).
-          <span id={`${chipLongFormId}-${token}`} hidden>
-            {longForm}
+      </Fragment>
+    );
+  };
+
+  // One chip toggle of "Subset attributes" (NEO-915), from the Tags list. The
+  // toggle says the chip ("Toggle LL"); its hover and its description are the
+  // names of the tags that carry it. aria-disabled (never native `disabled`, see
+  // `renderChip`) while a save is in flight or the list has not loaded.
+  const renderChipToggle = (chip: DrawerChip, index: number) => {
+    const active = isDrawerChipOn(chip, attributes, chipTags);
+    const words = chip.names.length > 0 ? chip.names.join(", ") : undefined;
+    const wordsId = `${chipLongFormId}-${index}`;
+    return (
+      <Fragment key={chip.key}>
+        <button
+          type="button"
+          aria-label={`Toggle ${chip.chip}`}
+          aria-pressed={active}
+          aria-describedby={words !== undefined ? wordsId : undefined}
+          title={words}
+          aria-disabled={attributesBusy || !tagsLoaded || undefined}
+          onClick={() => void toggleChip(chip)}
+          className={`text-xs px-2 py-0.5 rounded border transition-colors aria-disabled:cursor-progress aria-disabled:opacity-60 ${
+            active
+              ? "bg-neon-green text-on-neon-green border-neon-green-text font-semibold"
+              : "bg-transparent text-ink-3 border-control hover:border-neon-green-text hover:text-neon-green-text"
+          }`}
+        >
+          {chip.chip}
+        </button>
+        {words !== undefined && (
+          // `hidden`: out of the accessibility tree as text, still the target
+          // of aria-describedby, so it is read once, as the description
+          // (`sr-only` could be read twice).
+          <span id={wordsId} hidden>
+            {words}
           </span>
         )}
       </Fragment>
@@ -1599,7 +1644,8 @@ export function CardDetailFields({
               attributesError ? attributesErrorId : undefined
             }
           >
-            {SUBSET_ATTRIBUTES.map(renderChip)}
+            {SUBSET_CODE_ATTRIBUTES.map(renderChip)}
+            {subsetChips.map(renderChipToggle)}
           </div>
           <FieldFeedback
             busy={false}

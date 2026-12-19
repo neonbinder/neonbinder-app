@@ -1,8 +1,9 @@
 /**
  * NEO-915 — a card BORN in a parallel build (a marketplace card no source card
  * claims) is stored with the tags the marketplace took off its name, from
- * either side, once: "HC / TA", MGR (the manager claim) and CO. The row's other
- * attributes (LL, RC, ...) are still not carried, and the title stays clean.
+ * either side, once: "HC / TA", MGR (the manager claim), CO and the card-type
+ * chips (LL, ...), which are tags like any other. The row's other attributes
+ * (RC, ...) are still not carried.
  *
  * Both adapters are replaced wholesale, as in `parallelChecklistBuild.nameTags.test.ts`;
  * the stub cards carry `nameTags` as the real adapters do (their own tests pin that).
@@ -353,6 +354,23 @@ describe("a born card holds the tags taken off its name (NEO-915)", () => {
     expect(born.listingDescription).not.toMatch(/\b(HC|TA)\b/);
   });
 
+  test("a card-type chip the name carried is a tag like any other: LL is stored, RC (not a name tag) is not", async () => {
+    const t = convexTest(schema, modules);
+    const parallelId = await parallelWithOneCard(t);
+    bscState.cards.push(
+      listed("41", "Jacoby Dale", "bsc-41", { attributes: ["LL", "HC", "RC"], nameTags: ["LL", "HC"] }),
+    );
+    slState.bySlId["SL-PARALLEL-1"].push(
+      listed("42", "Pete Rose", "sl-42", { attributes: ["LL", "RC"], nameTags: ["LL"] }),
+    );
+
+    const result = await build(t, parallelId, { linkExisting: true });
+
+    expect(result.status).toBe("built");
+    expect((await bornCard(t, parallelId, "41")).attributes).toEqual(["LL", "HC"]);
+    expect((await bornCard(t, parallelId, "42")).attributes).toEqual(["LL"]);
+  });
+
   test("born from SportLots: the same", async () => {
     const t = convexTest(schema, modules);
     const parallelId = await parallelWithOneCard(t);
@@ -419,7 +437,7 @@ describe("a born card holds the tags taken off its name (NEO-915)", () => {
   test("a tag the admin named reads in the born card's description, as on any card", async () => {
     const t = convexTest(schema, modules);
     const parallelId = await parallelWithOneCard(t);
-    await t.withIdentity(ADMIN).mutation(api.attributeTags.define, {
+    await t.withIdentity(ADMIN).mutation(api.attributeTags.save, {
       token: "MAS",
       name: "Mascot",
     });

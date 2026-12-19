@@ -995,3 +995,37 @@ describe("NEO-637 — the box and a title the operator edited", () => {
     });
   });
 });
+
+describe("NEO-915 — a team card's previewed title carries the TC chip the insert puts in", () => {
+  const tcTags = [{ token: "TC", meaning: { chip: "TC", name: "Team Card" } }];
+  // A card is on the step when its title is over the cap; the box text the
+  // operator types ("Chrome") then stands in for the set, which leaves room for TC.
+  const over = context({ setNameValue: OVER_SET, attributeTags: tcTags });
+  const boxed = { ...over, listingShortName: "Chrome" };
+  const draft = { listingShortName: "Chrome" };
+
+  test("a card with a team and no player is titled with TC, as the server builds it", () => {
+    const team = card("5", { cardName: "Dodgers", players: [], teams: ["LA Dodgers"] });
+    const [row] = rowsOf(buildTitleGroups([team], over, undefined, draft).titleGroups);
+    // The server's own assessment of the same card: born with teamCard.
+    const born = assessNewCardListing({ cardNumber: "5", teamCard: true }, boxed, {
+      playerNames: [],
+      cardName: "Dodgers",
+      teamNames: ["Los Angeles Dodgers"],
+    });
+    expect(born.assessment.title).toMatch(/\bTC\b/);
+    expect(row.title).toBe(born.assessment.title);
+  });
+
+  test("a player card is not a team card: no TC in its title", () => {
+    const player = card("6", { teams: ["LA Dodgers"] });
+    const [row] = rowsOf(buildTitleGroups([player], over, undefined, draft).titleGroups);
+    const born = assessNewCardListing({ cardNumber: "6" }, boxed, {
+      playerNames: ["Shohei Ohtani"],
+      cardName: "Card #6",
+      teamNames: ["Los Angeles Dodgers"],
+    });
+    expect(row.title).toBe(born.assessment.title);
+    expect(row.title).not.toMatch(/\bTC\b/);
+  });
+});

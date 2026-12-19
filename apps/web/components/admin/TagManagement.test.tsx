@@ -1,19 +1,19 @@
 /**
- * NEO-743 — `/admin/tags`, the card-tag vocabulary screen.
+ * NEO-743 / NEO-915 — `/admin/tags`, the card-tag vocabulary screen.
  *
  * What is asserted is what is invisible when it breaks:
  *
- *  1. **The list says each tag's state in words**, not only in the pill's edge.
- *  2. **Rename: Enter saves, Escape puts it back, nothing is sent for a
- *     name that did not change**, and the client check mirrors the server's
- *     (`normalizeTagName`) so a bad name never leaves the page.
- *  3. **A dropped tag cannot be named without a name**; switching it back is
- *     `define`, the same call a rename makes.
- *  4. **Drop is `drop`**, with no `cardId` anywhere on this page: edits
- *     here rewrite no stored title.
- *  5. **Forget asks first**, in the house dialog; its confirm does not reuse
- *     the trigger's words, so every button name is unique while it is open.
- *  6. **A refusal shows on the row that caused it**, as an alert.
+ *  1. **The row says what a tag does in words** ("LL · League Leaders", "Left
+ *     out of listings"), not only in the pill's edge.
+ *  2. **One Save writes both fields, and nothing is written before it.** Enter
+ *     saves, Escape discards. Clearing both and saving leaves the tag out of
+ *     listings (so there is no Drop button).
+ *  3. **The chip is free text.** Enter, Tab and leaving the field keep what was
+ *     typed and never swap in a suggestion the admin did not pick; duplicates
+ *     are allowed, and the suggestions show which tags already use a chip.
+ *  4. **A refusal shows under the field it is about**, with the text kept.
+ *  5. **Edits send no `cardId`**: no stored title is rewritten from this page.
+ *  6. **Forget asks first**, in the house dialog.
  *  7. **Focus always lands on a control that still exists.**
  *  8. **Every control carries a distinct name and no DOM id.**
  */
@@ -26,35 +26,29 @@ vi.mock("../../convex/_generated/api", () => ({
   api: {
     attributeTags: {
       list: "attributeTags.list",
-      define: "attributeTags.define",
-      drop: "attributeTags.drop",
+      save: "attributeTags.save",
       forget: "attributeTags.forget",
       add: "attributeTags.add",
-      mapToChip: "attributeTags.mapToChip",
     },
   },
 }));
 
 type Row = {
   token: string;
-  meaning: { kind: "named"; name: string } | { kind: "dropped" } | { kind: "chip"; chip: string };
+  meaning: { chip?: string; name?: string };
   lastUpdated: number;
 };
 
 let tagRows: Row[] | undefined = [];
-const mockDefine = vi.fn();
-const mockDrop = vi.fn();
+const mockSave = vi.fn();
 const mockForget = vi.fn();
-const mockMapToChip = vi.fn();
 const mockAdd = vi.fn();
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string) => (ref === "attributeTags.list" ? tagRows : undefined),
   useMutation: (ref: string) => {
-    if (ref === "attributeTags.define") return mockDefine;
-    if (ref === "attributeTags.drop") return mockDrop;
+    if (ref === "attributeTags.save") return mockSave;
     if (ref === "attributeTags.forget") return mockForget;
-    if (ref === "attributeTags.mapToChip") return mockMapToChip;
     if (ref === "attributeTags.add") return mockAdd;
     return vi.fn();
   },
@@ -62,14 +56,11 @@ vi.mock("convex/react", () => ({
 
 import TagManagement from "./TagManagement";
 
-const CHROME: Row = {
-  token: "CHROME",
-  meaning: { kind: "named", name: "Chrome finish" },
-  lastUpdated: 1,
-};
-const SPX: Row = { token: "SPX", meaning: { kind: "dropped" }, lastUpdated: 2 };
-const HC: Row = { token: "HC", meaning: { kind: "chip", chip: "CO" }, lastUpdated: 4 };
-const ZZ: Row = { token: "ZZ", meaning: { kind: "named", name: "Zed" }, lastUpdated: 3 };
+const CHROME: Row = { token: "CHROME", meaning: { name: "Chrome finish" }, lastUpdated: 1 };
+const SPX: Row = { token: "SPX", meaning: {}, lastUpdated: 2 };
+const ZZ: Row = { token: "ZZ", meaning: { chip: "ZED", name: "Zed" }, lastUpdated: 3 };
+const HC: Row = { token: "HC", meaning: { chip: "CO", name: "Coach" }, lastUpdated: 4 };
+const PC: Row = { token: "PC", meaning: { chip: "co" }, lastUpdated: 5 };
 
 const rowOf = (token: string) => {
   const item = screen
@@ -79,37 +70,43 @@ const rowOf = (token: string) => {
   return item;
 };
 
+const edit = (token: string) => fireEvent.click(screen.getByRole("button", { name: `Edit tag ${token}` }));
+const chipField = (token: string) => screen.getByRole("combobox", { name: `Chip for tag ${token}` }) as HTMLInputElement;
+const nameField = (token: string) => screen.getByRole("textbox", { name: `Name for tag ${token}` }) as HTMLInputElement;
+const typeChip = (token: string, value: string) => fireEvent.change(chipField(token), { target: { value } });
+const typeName = (token: string, value: string) => fireEvent.change(nameField(token), { target: { value } });
+const saveButton = (token: string) => screen.getByRole("button", { name: `Save tag ${token}` });
+const status = () => screen.getByRole("status", { hidden: true }).textContent;
+const shownAlerts = () => screen.getAllByRole("alert").filter((el) => el.textContent);
+
 beforeEach(() => {
   tagRows = [CHROME, SPX, ZZ];
-  mockDefine.mockReset().mockResolvedValue({ token: "X", openCardRetitled: false, scheduled: false });
-  mockDrop.mockReset().mockResolvedValue({ token: "X", openCardRetitled: false, scheduled: false });
+  mockSave.mockReset().mockResolvedValue({ token: "X", openCardRetitled: false, scheduled: false });
   mockForget.mockReset().mockResolvedValue({ removed: true });
-  mockMapToChip.mockReset().mockResolvedValue({ token: "X", openCardRetitled: false, scheduled: false });
   mockAdd.mockReset().mockImplementation(async ({ token }: { token: string }) => ({ token: token.trim().toUpperCase() }));
 });
 
 describe("TagManagement list", () => {
-  it("shows the token and its state in words", () => {
+  it("says what each tag does, in words", () => {
+    tagRows = [CHROME, SPX, ZZ, HC, PC];
     render(<TagManagement />);
-    expect(within(rowOf("CHROME")).getByText("Named:")).toBeTruthy();
-    expect(within(rowOf("CHROME")).getByText("Chrome finish")).toBeTruthy();
-    expect(within(rowOf("SPX")).getByText("Dropped from listings")).toBeTruthy();
+    expect(within(rowOf("HC")).getByText("CO · Coach")).toBeTruthy();
+    expect(within(rowOf("ZZ")).getByText("ZED · Zed")).toBeTruthy();
+    expect(within(rowOf("CHROME")).getByText("No chip · Chrome finish")).toBeTruthy();
+    expect(within(rowOf("PC")).getByText("co · No name")).toBeTruthy();
+    expect(within(rowOf("SPX")).getByText("Left out of listings")).toBeTruthy();
     expect(screen.getByRole("list", { name: "Tags" })).toBeTruthy();
   });
 
-  it("offers Rename and Drop on a named tag, Add name on a dropped one", () => {
+  it("offers Edit and Forget on every tag, and no Drop, Rename or Match chip", () => {
+    tagRows = [CHROME, SPX];
     render(<TagManagement />);
-    const named = within(rowOf("CHROME"));
-    expect(named.getByRole("button", { name: "Rename tag CHROME" })).toBeTruthy();
-    expect(named.getByRole("button", { name: "Drop tag CHROME" })).toBeTruthy();
-    expect(named.getByRole("button", { name: "Forget tag CHROME" })).toBeTruthy();
-    const dropped = within(rowOf("SPX"));
-    expect(dropped.getByRole("button", { name: "Add name to tag SPX" })).toBeTruthy();
-    expect(dropped.queryByRole("button", { name: /^Drop/ })).toBeNull();
-    // Both can be matched to a chip.
-    expect(named.getByRole("button", { name: "Match chip for tag CHROME" })).toBeTruthy();
-    expect(dropped.getByRole("button", { name: "Match chip for tag SPX" })).toBeTruthy();
-    expect(dropped.queryByRole("button", { name: /^Rename/ })).toBeNull();
+    for (const token of ["CHROME", "SPX"]) {
+      const row = within(rowOf(token));
+      expect(row.getByRole("button", { name: `Edit tag ${token}` })).toBeTruthy();
+      expect(row.getByRole("button", { name: `Forget tag ${token}` })).toBeTruthy();
+    }
+    expect(screen.queryByRole("button", { name: /^Drop|^Rename|^Match chip|^Add name/ })).toBeNull();
   });
 
   it("carries no DOM id on a control and a distinct name on each", () => {
@@ -140,213 +137,328 @@ describe("TagManagement list", () => {
   });
 });
 
-describe("TagManagement rename", () => {
-  it("opens the field on the current name with focus in it", () => {
+describe("TagManagement edit", () => {
+  it("opens Chip and Name on the tag's own values, with focus and the text selected in Chip", () => {
+    tagRows = [HC];
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
-    const input = screen.getByRole("textbox", { name: "Name for tag CHROME" }) as HTMLInputElement;
-    expect(input.value).toBe("Chrome finish");
-    expect(document.activeElement).toBe(input);
-    expect(screen.queryByRole("button", { name: "Rename tag CHROME" })).toBeNull();
+    edit("HC");
+    expect(chipField("HC").value).toBe("CO");
+    expect(nameField("HC").value).toBe("Coach");
+    expect(document.activeElement).toBe(chipField("HC"));
+    expect(chipField("HC").selectionStart).toBe(0);
+    expect(chipField("HC").selectionEnd).toBe(2);
+    // Opening on the chip's own text raises no list (nothing else uses it).
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit tag HC" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Forget tag HC" })).toBeNull();
+    // Both fields are named by a visible caption too.
+    expect(screen.getByText("Chip")).toBeTruthy();
+    expect(screen.getByText("Name")).toBeTruthy();
   });
 
-  it("saves on Enter with the trimmed name, no card id, and returns focus to Rename", async () => {
+  it("writes nothing until Save, then sends both fields with no card id", async () => {
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
-    const input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
-    fireEvent.change(input, { target: { value: "  Chromium shine.  " } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(mockDefine).toHaveBeenCalledTimes(1));
-    expect(mockDefine).toHaveBeenCalledWith({ token: "CHROME", name: "Chromium shine" });
-    await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Rename tag CHROME" })),
-    );
+    edit("CHROME");
+    typeChip("CHROME", " CH ");
+    typeName("CHROME", "  Chromium shine.  ");
+    expect(mockSave).not.toHaveBeenCalled();
+    fireEvent.click(saveButton("CHROME"));
+    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
+    expect(mockSave).toHaveBeenCalledWith({ token: "CHROME", chip: "CH", name: "Chromium shine" });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit tag CHROME" })));
+    expect(status()).toBe("Saved CHROME.");
     expect(screen.queryByRole("textbox", { name: /^Name for tag / })).toBeNull();
-    expect(screen.getByRole("status").textContent).toBe("Named CHROME: Chromium shine.");
   });
 
-  it("saves from the Save button too", async () => {
+  it("Enter in the Name field saves, and so does Enter in the Chip field", async () => {
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Rename tag ZZ" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Name for tag ZZ" }), {
-      target: { value: "Zeta" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save name for tag ZZ" }));
-    await waitFor(() => expect(mockDefine).toHaveBeenCalledWith({ token: "ZZ", name: "Zeta" }));
+    edit("CHROME");
+    typeChip("CHROME", "CH");
+    fireEvent.keyDown(nameField("CHROME"), { key: "Enter" });
+    await waitFor(() => expect(mockSave).toHaveBeenCalledWith({ token: "CHROME", chip: "CH", name: "Chrome finish" }));
+    await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
+    edit("SPX");
+    typeChip("SPX", "SX");
+    fireEvent.keyDown(chipField("SPX"), { key: "Enter" });
+    await waitFor(() => expect(mockSave).toHaveBeenLastCalledWith({ token: "SPX", chip: "SX" }));
   });
 
-  it("puts the name back on Escape and sends nothing", () => {
+  it("sends only the field that has text: a name alone, a chip alone", async () => {
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
-    const input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
-    fireEvent.change(input, { target: { value: "Something else" } });
-    fireEvent.keyDown(input, { key: "Escape" });
-    expect(mockDefine).not.toHaveBeenCalled();
-    expect(screen.queryByRole("textbox", { name: /^Name for tag / })).toBeNull();
-    expect(within(rowOf("CHROME")).getByText("Chrome finish")).toBeTruthy();
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Rename tag CHROME" }));
+    edit("SPX");
+    typeName("SPX", "Spectrum");
+    fireEvent.click(saveButton("SPX"));
+    await waitFor(() => expect(mockSave).toHaveBeenLastCalledWith({ token: "SPX", name: "Spectrum" }));
+    await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
+    edit("CHROME");
+    typeName("CHROME", "");
+    typeChip("CHROME", "CH");
+    fireEvent.click(saveButton("CHROME"));
+    await waitFor(() => expect(mockSave).toHaveBeenLastCalledWith({ token: "CHROME", chip: "CH" }));
   });
 
-  it("Discard does what Escape does", () => {
+  it("clearing both and saving leaves the tag out of listings, and says so", async () => {
+    tagRows = [HC];
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
+    edit("HC");
+    typeChip("HC", "");
+    typeName("HC", "");
+    fireEvent.click(saveButton("HC"));
+    await waitFor(() => expect(mockSave).toHaveBeenCalledExactlyOnceWith({ token: "HC" }));
+    await waitFor(() => expect(status()).toBe("HC is now left out of listings."));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit tag HC" })));
+  });
+
+  it("puts everything back on Escape and sends nothing; Discard does the same", () => {
+    render(<TagManagement />);
+    edit("CHROME");
+    typeChip("CHROME", "CH");
+    typeName("CHROME", "Something else");
+    fireEvent.keyDown(nameField("CHROME"), { key: "Escape" });
+    expect(mockSave).not.toHaveBeenCalled();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(within(rowOf("CHROME")).getByText("No chip · Chrome finish")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit tag CHROME" }));
+
+    edit("CHROME");
+    // Reopened on the saved values, not the discarded draft.
+    expect(chipField("CHROME").value).toBe("");
+    expect(nameField("CHROME").value).toBe("Chrome finish");
     fireEvent.click(screen.getByRole("button", { name: "Discard changes to tag CHROME" }));
-    expect(mockDefine).not.toHaveBeenCalled();
-    expect(screen.queryByRole("textbox", { name: /^Name for tag / })).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit tag CHROME" }));
+    expect(mockSave).not.toHaveBeenCalled();
   });
 
-  it("sends nothing when the name did not change", () => {
+  it("sends nothing when neither field changed", () => {
+    tagRows = [HC];
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Name for tag CHROME" }), { key: "Enter" });
-    expect(mockDefine).not.toHaveBeenCalled();
-    expect(screen.queryByRole("textbox", { name: /^Name for tag / })).toBeNull();
+    edit("HC");
+    fireEvent.click(saveButton("HC"));
+    expect(mockSave).not.toHaveBeenCalled();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit tag HC" }));
   });
 
-  it.each([
-    ["", "A name can't be blank."],
-    ["Chrome (Panini)", "A name can't hold brackets."],
-    ["Chrome <Panini>", "A name can't hold angle brackets."],
-    ["x".repeat(41), "A name is at most 40 characters."],
-  ])("refuses %j before it leaves the page", (typed, message) => {
+  it("reads the buttons as disabled (aria-disabled, still focusable) while a write is in flight, and ignores them", async () => {
+    let finish: (v: unknown) => void = () => {};
+    mockSave.mockReturnValue(new Promise((resolve) => (finish = resolve)));
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
-    const input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
-    fireEvent.change(input, { target: { value: typed } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(mockDefine).not.toHaveBeenCalled();
-    expect(within(rowOf("CHROME")).getByRole("alert").textContent).toBe(message);
-    expect(input.getAttribute("aria-invalid")).toBe("true");
-    // Typing again clears it.
-    fireEvent.change(input, { target: { value: "ok" } });
-    expect(within(rowOf("CHROME")).getByRole("alert").textContent).toBe("");
+    edit("CHROME");
+    typeChip("CHROME", "CH");
+    fireEvent.click(saveButton("CHROME"));
+    const busy = await screen.findByRole("button", { name: "Save tag CHROME" });
+    expect(busy.textContent).toBe("Saving…");
+    expect(busy.getAttribute("aria-disabled")).toBe("true");
+    expect(busy.hasAttribute("disabled")).toBe(false);
+    const discard = screen.getByRole("button", { name: "Discard changes to tag CHROME" });
+    expect(discard.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(busy);
+    fireEvent.click(discard);
+    fireEvent.keyDown(nameField("CHROME"), { key: "Escape" });
+    fireEvent.keyDown(nameField("CHROME"), { key: "Enter" });
+    expect(mockSave).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("combobox", { name: "Chip for tag CHROME" })).toBeTruthy();
+    // Typing holds still while the write is out.
+    typeChip("CHROME", "XX");
+    expect(chipField("CHROME").value).toBe("CH");
+    await act(async () => finish({}));
   });
 
-  it("shows the server's refusal on that row only, and keeps the field open", async () => {
-    mockDefine.mockRejectedValue(new ConvexError("NeonBinder already knows that tag, so it can't be renamed."));
+  it("announces each outcome once, and empties the live region first so a repeat is heard again", async () => {
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
-    const input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
-    fireEvent.change(input, { target: { value: "Shiny" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    const alert = within(rowOf("CHROME")).getByRole("alert");
-    await waitFor(() =>
-      expect(alert.textContent).toBe("NeonBinder already knows that tag, so it can't be renamed."),
-    );
-    expect(rowOf("ZZ").querySelector("[role=alert]")?.textContent).toBe("");
-    expect((screen.getByRole("textbox", { name: "Name for tag CHROME" }) as HTMLInputElement).value).toBe("Shiny");
-  });
-
-  it("falls back to a plain line when the failure carries no message", async () => {
-    mockDefine.mockRejectedValue(new Error("Server Error"));
-    render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
-    const input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
-    fireEvent.change(input, { target: { value: "Shiny" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() =>
-      expect(within(rowOf("CHROME")).getByRole("alert").textContent).toBe("Couldn't save that tag. Try again."),
-    );
+    for (let i = 0; i < 2; i += 1) {
+      edit("CHROME");
+      typeChip("CHROME", i === 0 ? "CH" : "CHR");
+      fireEvent.click(saveButton("CHROME"));
+      await waitFor(() => expect(status()).toBe("Saved CHROME."));
+      await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
+    }
+    expect(screen.getAllByRole("status", { hidden: true }).filter((el) => el.textContent)).toHaveLength(1);
   });
 });
 
-describe("TagManagement switching", () => {
-  it("drops a named tag from listings with drop, and says so", async () => {
-    render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Drop tag CHROME" }));
-    await waitFor(() => expect(mockDrop).toHaveBeenCalledWith({ token: "CHROME" }));
-    expect(mockDefine).not.toHaveBeenCalled();
-    expect(screen.getByRole("status").textContent).toBe("Dropped CHROME from listings.");
+describe("TagManagement chip field (free text)", () => {
+  beforeEach(() => {
+    tagRows = [CHROME, HC, PC, ZZ];
   });
 
-  it("refocuses Drop and says why when the switch is refused", async () => {
-    mockDrop.mockRejectedValue(new ConvexError("That card is gone. Refresh and try again."));
+  it("suggests the chips in use with the tags that use them, ignoring case and leaving out the tag itself", () => {
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Drop tag CHROME" }));
-    await waitFor(() =>
-      expect(within(rowOf("CHROME")).getByRole("alert").textContent).toBe("That card is gone. Refresh and try again."),
-    );
-    await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Drop tag CHROME" })),
-    );
+    edit("CHROME");
+    typeChip("CHROME", "c");
+    const list = screen.getByRole("listbox");
+    const options = within(list).getAllByRole("option");
+    // CO (HC and PC, "co" and "CO" are one chip): one row, not two. ZED does not start with c.
+    expect(options).toHaveLength(1);
+    expect(options[0].textContent).toContain("CO");
+    expect(options[0].textContent).toContain("Used by HC, PC");
+    // Not shown for a typed chip nobody else uses.
+    typeChip("CHROME", "q");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    // And never the edited tag's own chip.
+    cleanupEdit();
+    edit("HC");
+    typeChip("HC", "co");
+    expect(within(screen.getByRole("listbox")).getByText("Used by PC")).toBeTruthy();
   });
 
-  it("names a dropped tag only once it has a name: switching back is define", async () => {
+  const cleanupEdit = () =>
+    fireEvent.click(screen.getByRole("button", { name: /^Discard changes to tag / }));
+
+  it("Enter keeps what was typed, even with a suggestion showing, and saves it", async () => {
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Add name to tag SPX" }));
-    const input = screen.getByRole("textbox", { name: "Name for tag SPX" }) as HTMLInputElement;
-    expect(input.value).toBe("");
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(mockDefine).not.toHaveBeenCalled();
-    expect(within(rowOf("SPX")).getByRole("alert").textContent).toBe("A name can't be blank.");
-    fireEvent.change(input, { target: { value: "Spectrum" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(mockDefine).toHaveBeenCalledWith({ token: "SPX", name: "Spectrum" }));
-    expect(mockDrop).not.toHaveBeenCalled();
+    edit("CHROME");
+    typeChip("CHROME", "C");
+    expect(screen.getByRole("listbox")).toBeTruthy();
+    // Nothing is highlighted: Enter has nothing to take.
+    expect(chipField("CHROME").getAttribute("aria-activedescendant")).toBeNull();
+    fireEvent.keyDown(chipField("CHROME"), { key: "Enter" });
+    await waitFor(() => expect(mockSave).toHaveBeenCalledExactlyOnceWith({ token: "CHROME", chip: "C", name: "Chrome finish" }));
   });
 
-  it("reads the row's buttons as disabled (aria-disabled, still focusable) while a write is in flight, and ignores them", async () => {
-    let release: (v: unknown) => void = () => {};
-    mockDrop.mockReturnValue(new Promise((r) => (release = r)));
+  it("an arrow key and then Enter takes the suggestion, and a second Enter saves it", async () => {
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Drop tag CHROME" }));
-    const busy = screen.getByRole("button", { name: "Drop tag CHROME" }) as HTMLButtonElement;
-    expect(busy.disabled).toBe(false);
-    expect(busy.getAttribute("aria-disabled")).toBe("true");
-    expect(busy.textContent).toBe("Dropping…");
-    const forget = screen.getByRole("button", { name: "Forget tag CHROME" });
-    const rename = screen.getByRole("button", { name: "Rename tag CHROME" });
-    expect(forget.getAttribute("aria-disabled")).toBe("true");
-    expect(rename.getAttribute("aria-disabled")).toBe("true");
-    // A press on any of them, or a second Drop, does nothing.
-    fireEvent.click(busy);
-    fireEvent.click(forget);
-    fireEvent.click(rename);
-    expect(mockDrop).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByRole("textbox", { name: /^Name for tag / })).toBeNull();
-    await act(async () => release({}));
+    edit("CHROME");
+    typeChip("CHROME", "C");
+    fireEvent.keyDown(chipField("CHROME"), { key: "ArrowDown" });
+    fireEvent.keyDown(chipField("CHROME"), { key: "Enter" });
+    expect(chipField("CHROME").value).toBe("CO");
+    expect(mockSave).not.toHaveBeenCalled();
+    fireEvent.keyDown(chipField("CHROME"), { key: "Enter" });
+    await waitFor(() => expect(mockSave).toHaveBeenCalledExactlyOnceWith({ token: "CHROME", chip: "CO", name: "Chrome finish" }));
   });
 
-  it("an in-flight rename keeps Save and Discard focusable but inert", async () => {
-    let release: (v: unknown) => void = () => {};
-    mockDefine.mockReturnValue(new Promise((r) => (release = r)));
+  it("a click on a suggestion takes it", () => {
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
-    const input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
-    fireEvent.change(input, { target: { value: "Shiny" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    const save = screen.getByRole("button", { name: "Save name for tag CHROME" }) as HTMLButtonElement;
-    const discard = screen.getByRole("button", { name: "Discard changes to tag CHROME" }) as HTMLButtonElement;
-    expect(save.disabled).toBe(false);
-    expect(save.getAttribute("aria-disabled")).toBe("true");
-    expect(discard.getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(save);
-    fireEvent.click(discard);
-    fireEvent.keyDown(input, { key: "Escape" });
-    expect(mockDefine).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("textbox", { name: "Name for tag CHROME" })).toBeTruthy();
-    await act(async () => release({}));
+    edit("CHROME");
+    typeChip("CHROME", "C");
+    fireEvent.mouseDown(screen.getByRole("option"));
+    expect(chipField("CHROME").value).toBe("CO");
   });
 
-  it("announces the token with each outcome, and empties the live region first so a repeat is heard again", async () => {
+  it("Tab and leaving the field keep the typed text", () => {
     render(<TagManagement />);
-    const status = () => screen.getByRole("status");
-    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
-    let input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
-    fireEvent.change(input, { target: { value: "Shiny" } });
+    edit("CHROME");
+    typeChip("CHROME", "C");
+    fireEvent.keyDown(chipField("CHROME"), { key: "Tab" });
+    fireEvent.blur(chipField("CHROME"));
+    expect(chipField("CHROME").value).toBe("C");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+
+  it("takes a chip another tag already uses (duplicates are allowed)", async () => {
+    render(<TagManagement />);
+    edit("CHROME");
+    typeChip("CHROME", "CO");
+    fireEvent.click(saveButton("CHROME"));
+    await waitFor(() => expect(mockSave).toHaveBeenCalledWith({ token: "CHROME", chip: "CO", name: "Chrome finish" }));
+  });
+
+  it("Escape shuts an open list first, then discards", () => {
+    render(<TagManagement />);
+    edit("CHROME");
+    typeChip("CHROME", "C");
+    fireEvent.keyDown(chipField("CHROME"), { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(chipField("CHROME").value).toBe("C");
+    fireEvent.keyDown(chipField("CHROME"), { key: "Escape" });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+});
+
+describe("TagManagement refusals", () => {
+  it("refuses a built-in's text under the Chip field, sends nothing, keeps the text and focuses the field", async () => {
+    render(<TagManagement />);
+    edit("CHROME");
+    typeChip("CHROME", "SP");
+    fireEvent.click(saveButton("CHROME"));
+    const alert = await waitFor(() => {
+      const hit = shownAlerts();
+      if (hit.length === 0) throw new Error("no refusal");
+      return hit[0];
+    });
+    expect(alert.textContent).toBe("NeonBinder already uses SP for its own chip. Pick different letters.");
+    expect(mockSave).not.toHaveBeenCalled();
+    const field = chipField("CHROME");
+    expect(field.value).toBe("SP");
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(field.getAttribute("aria-describedby")).toBe(alert.id);
+    // Directly under the Chip field, before the Name field.
+    expect(alert.compareDocumentPosition(nameField("CHROME")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(shownAlerts()).toHaveLength(1);
+    // Typing clears it.
+    typeChip("CHROME", "SPX");
+    expect(shownAlerts()).toHaveLength(0);
+    expect(field.getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("refuses a chip over four characters, in the server's own words", () => {
+    render(<TagManagement />);
+    edit("CHROME");
+    typeChip("CHROME", "CHROME");
+    fireEvent.click(saveButton("CHROME"));
+    expect(shownAlerts()[0].textContent).toBe("A chip is at most 4 characters.");
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+
+  it("refuses a bad name under the Name field and focuses it", async () => {
+    render(<TagManagement />);
+    edit("CHROME");
+    typeName("CHROME", "Chrome (finish)");
+    fireEvent.keyDown(nameField("CHROME"), { key: "Enter" });
+    const alert = shownAlerts()[0];
+    expect(alert.textContent).toBe("A name can't hold brackets.");
+    expect(nameField("CHROME").getAttribute("aria-describedby")).toBe(alert.id);
+    expect(chipField("CHROME").getAttribute("aria-invalid")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(nameField("CHROME")));
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+
+  it("shows the server's refusal under the field the admin changed, keeps the text and the row open", async () => {
+    mockSave.mockRejectedValue(new ConvexError("There are already 500 tags. Forget one before adding another."));
+    render(<TagManagement />);
+    edit("CHROME");
+    typeChip("CHROME", "CH");
+    fireEvent.click(saveButton("CHROME"));
+    await waitFor(() => expect(shownAlerts()).toHaveLength(1));
+    expect(shownAlerts()[0].textContent).toBe("There are already 500 tags. Forget one before adding another.");
+    expect(chipField("CHROME").value).toBe("CH");
+    expect(chipField("CHROME").getAttribute("aria-describedby")).toBe(shownAlerts()[0].id);
+    await waitFor(() => expect(document.activeElement).toBe(chipField("CHROME")));
+    expect(status()).toBe("");
+  });
+
+  it("falls back to a plain line when the failure carries no message", async () => {
+    mockSave.mockRejectedValue(new Error("Server Error"));
+    render(<TagManagement />);
+    edit("CHROME");
+    typeName("CHROME", "Chrome finish 2");
+    fireEvent.click(saveButton("CHROME"));
+    await waitFor(() => expect(shownAlerts()).toHaveLength(1));
+    expect(shownAlerts()[0].textContent).toBe("Couldn't save that tag. Try again.");
+    await waitFor(() => expect(document.activeElement).toBe(nameField("CHROME")));
+  });
+
+  it("a count joins the Name field's description, with the error after it, and is no live region", () => {
+    render(<TagManagement />);
+    edit("CHROME");
+    const input = nameField("CHROME");
+    expect(input.getAttribute("aria-describedby")).toBeNull();
+    typeName("CHROME", "x".repeat(29));
+    expect(screen.queryByText(/ of 40$/)).toBeNull();
+    typeName("CHROME", "x".repeat(33));
+    const counter = screen.getByText("33 of 40");
+    expect(counter.closest("[aria-live], [role=status], [role=alert]")).toBeNull();
+    expect(input.getAttribute("aria-describedby")).toBe(counter.id);
+    typeName("CHROME", "x".repeat(41));
+    expect(screen.getByText("41 of 40").className).toContain("text-neon-pink-text");
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(status().textContent).toBe("Named CHROME: Shiny."));
-    // A second, identical sentence: the region is emptied when the write starts.
-    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
-    input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
-    fireEvent.change(input, { target: { value: "Shinier" } });
-    let release: (v: unknown) => void = () => {};
-    mockDefine.mockReturnValue(new Promise((r) => (release = r)));
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(status().textContent).toBe("");
-    await act(async () => release({}));
-    expect(status().textContent).toBe("Named CHROME: Shinier.");
+    const alert = shownAlerts()[0];
+    expect(input.getAttribute("aria-describedby")).toBe(`${screen.getByText("41 of 40").id} ${alert.id}`);
   });
 });
 
@@ -376,7 +488,7 @@ describe("TagManagement forget", () => {
     tagRows = [SPX, ZZ];
     rerender(<TagManagement />);
     await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add name to tag SPX" })),
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit tag SPX" })),
     );
     expect(screen.getByRole("status").textContent).toBe("Forgot CHROME.");
     expect(screen.getByRole("list", { name: "Tags" }).hasAttribute("inert")).toBe(false);
@@ -422,7 +534,7 @@ describe("TagManagement forget", () => {
   });
 });
 
-describe("TagManagement wording and look (NEO-743)", () => {
+describe("TagManagement wording and look", () => {
   it("says once, above the list, when a change takes effect", () => {
     render(<TagManagement />);
     expect(
@@ -430,200 +542,41 @@ describe("TagManagement wording and look (NEO-743)", () => {
     ).toBeTruthy();
   });
 
-  it("Drop reads 'Drop from listings' and is blue; its name stays 'Drop tag X'; Discard is pink", () => {
+  it("Edit is blue and Discard is pink", () => {
     render(<TagManagement />);
-    const drop = screen.getByRole("button", { name: "Drop tag CHROME" });
-    expect(drop.textContent).toBe("Drop from listings");
-    expect(drop.getAttribute("style")).toContain("--neon-blue");
-    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
-    const discard = screen.getByRole("button", { name: "Discard changes to tag CHROME" });
-    expect(discard.getAttribute("style")).toContain("--neon-pink");
+    expect(screen.getByRole("button", { name: "Edit tag CHROME" }).getAttribute("style")).toContain("--neon-blue");
+    edit("CHROME");
+    expect(
+      screen.getByRole("button", { name: "Discard changes to tag CHROME" }).getAttribute("style"),
+    ).toContain("--neon-pink");
   });
 
-  it("named is a solid neutral chip and dropped is dashed", () => {
+  it("a tag with something to print is a solid neutral pill and a left-out one is dashed", () => {
     render(<TagManagement />);
     const named = within(rowOf("CHROME")).getByText("CHROME");
-    const dropped = within(rowOf("SPX")).getByText("SPX");
+    const leftOut = within(rowOf("SPX")).getByText("SPX");
     expect(named.className).not.toContain("border-dashed");
-    expect(named.className).not.toContain("teal");
-    expect(dropped.className).toContain("border-dashed");
+    expect(leftOut.className).toContain("border-dashed");
   });
 
-  it("the name field says what it is for, and counts from 30 characters", () => {
+  it("wraps rather than clips: the pair stacks to one column below sm and long words break", () => {
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
-    const input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
-    expect(input.getAttribute("placeholder")).toBe("What it stands for");
-    fireEvent.change(input, { target: { value: "x".repeat(29) } });
-    expect(screen.queryByText(/ of 40$/)).toBeNull();
-    fireEvent.change(input, { target: { value: "x".repeat(33) } });
-    expect(screen.getByText("33 of 40")).toBeTruthy();
-    fireEvent.change(input, { target: { value: "x".repeat(41) } });
-    expect(screen.getByText("41 of 40").className).toContain("text-neon-pink-text");
-  });
-
-  it("the count is part of what the name field is described by, with the error after it, and is no live region", () => {
-    render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
-    const input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
-    expect(input.getAttribute("aria-describedby")).toBeNull();
-    fireEvent.change(input, { target: { value: "x".repeat(33) } });
-    const counter = screen.getByText("33 of 40");
-    expect(counter.id).not.toBe("");
-    expect(counter.closest("[aria-live], [role=status], [role=alert]")).toBeNull();
-    expect(input.getAttribute("aria-describedby")).toBe(counter.id);
-    fireEvent.change(input, { target: { value: "x".repeat(41) } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    const alert = within(rowOf("CHROME")).getByRole("alert");
-    expect(input.getAttribute("aria-describedby")).toBe(`${screen.getByText("41 of 40").id} ${alert.id}`);
-    fireEvent.change(input, { target: { value: "short" } });
-    expect(input.getAttribute("aria-describedby")).toBeNull();
-  });
-
-  it("a refusal sits directly under the field it is about, inside the edit container", () => {
-    render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
-    const input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
-    fireEvent.change(input, { target: { value: "" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    const alert = within(rowOf("CHROME")).getByRole("alert");
-    const save = screen.getByRole("button", { name: "Save name for tag CHROME" });
-    const container = save.parentElement?.parentElement as HTMLElement;
-    expect(container.contains(alert)).toBe(true);
-    // After the buttons row, so below the input; one alert per row.
-    expect(container.lastElementChild).toBe(alert);
-    expect(within(rowOf("CHROME")).getAllByRole("alert")).toHaveLength(1);
-  });
-});
-
-describe("TagManagement chips (Jason, 2026-12-07: 'Yes, offer chips too')", () => {
-  it("a chip row reads 'Matches chip: Coach (CO)' with Add name, Change chip, Drop and Forget", () => {
-    tagRows = [HC, CHROME];
-    render(<TagManagement />);
-    const row = within(rowOf("HC"));
-    expect(row.getByText("Matches chip:")).toBeTruthy();
-    expect(row.getByText("Coach (CO)")).toBeTruthy();
-    expect(row.getByRole("button", { name: "Add name to tag HC" })).toBeTruthy();
-    expect(row.getByRole("button", { name: "Change chip for tag HC" }).textContent).toBe("Change chip");
-    expect(row.getByRole("button", { name: "Drop tag HC" })).toBeTruthy();
-    expect(row.getByRole("button", { name: "Forget tag HC" })).toBeTruthy();
-    expect(row.queryByRole("button", { name: /^Rename/ })).toBeNull();
-    expect(within(rowOf("HC")).getByText("HC").className).not.toContain("border-dashed");
-  });
-
-  it("Match chip opens the picker with focus in it, Save needs a chip and sends mapToChip with no card id", async () => {
-    render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Match chip for tag CHROME" }));
-    const picker = screen.getByRole("combobox", { name: "Chip for tag CHROME" });
-    expect(document.activeElement).toBe(picker);
-    expect(within(picker).getAllByRole("option").map((o) => o.textContent)).toContain("Coach (CO)");
-    fireEvent.click(screen.getByRole("button", { name: "Save chip for tag CHROME" }));
-    expect(within(rowOf("CHROME")).getByRole("alert").textContent).toBe("Pick a chip to match.");
-    expect(mockMapToChip).not.toHaveBeenCalled();
-    fireEvent.change(picker, { target: { value: "CO" } });
-    expect(within(rowOf("CHROME")).getByRole("alert").textContent).toBe("");
-    fireEvent.click(screen.getByRole("button", { name: "Save chip for tag CHROME" }));
-    await waitFor(() => expect(mockMapToChip).toHaveBeenCalledWith({ token: "CHROME", chip: "CO" }));
-    expect(mockDefine).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Matched CHROME to Coach (CO)."));
-    expect(screen.queryByRole("combobox")).toBeNull();
-  });
-
-  it("Change chip opens on the current chip and sends nothing when it is unchanged", () => {
-    tagRows = [HC];
-    render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Change chip for tag HC" }));
-    const picker = screen.getByRole("combobox", { name: "Chip for tag HC" }) as HTMLSelectElement;
-    expect(picker.value).toBe("CO");
-    fireEvent.click(screen.getByRole("button", { name: "Save chip for tag HC" }));
-    expect(mockMapToChip).not.toHaveBeenCalled();
-    expect(screen.queryByRole("combobox")).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change chip for tag HC" }));
-  });
-
-  it("Discard puts the focus back on Match chip, the control that opened it", () => {
-    render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Match chip for tag CHROME" }));
-    fireEvent.click(screen.getByRole("button", { name: "Discard changes to tag CHROME" }));
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Match chip for tag CHROME" }));
-  });
-
-  it("shows the server's refusal under the picker and keeps it open", async () => {
-    mockMapToChip.mockRejectedValue(new ConvexError("Pick one of NeonBinder's card-type chips for that tag."));
-    render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Match chip for tag SPX" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Chip for tag SPX" }), { target: { value: "LL" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save chip for tag SPX" }));
-    await waitFor(() =>
-      expect(within(rowOf("SPX")).getByRole("alert").textContent).toBe(
-        "Pick one of NeonBinder's card-type chips for that tag.",
-      ),
-    );
-    expect(screen.getByRole("combobox", { name: "Chip for tag SPX" })).toBeTruthy();
-  });
-
-  it("Escape on the picker, or on either of its buttons, puts it back; Enter on the picker does nothing", () => {
-    render(<TagManagement />);
-    const open = () => fireEvent.click(screen.getByRole("button", { name: "Match chip for tag CHROME" }));
-    open();
-    const picker = screen.getByRole("combobox", { name: "Chip for tag CHROME" });
-    fireEvent.change(picker, { target: { value: "CO" } });
-    fireEvent.keyDown(picker, { key: "Enter" });
-    expect(screen.getByRole("combobox", { name: "Chip for tag CHROME" })).toBeTruthy();
-    expect(mockMapToChip).not.toHaveBeenCalled();
-    fireEvent.keyDown(picker, { key: "Escape" });
-    expect(screen.queryByRole("combobox")).toBeNull();
-    expect(mockMapToChip).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Match chip for tag CHROME" }));
-
-    for (const name of ["Save chip for tag CHROME", "Discard changes to tag CHROME"]) {
-      open();
-      fireEvent.keyDown(screen.getByRole("button", { name }), { key: "Escape" });
-      expect(screen.queryByRole("combobox")).toBeNull();
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Match chip for tag CHROME" }));
-    }
-  });
-
-  it("Escape does nothing while the chip is being saved", async () => {
-    let finish: (v: unknown) => void = () => {};
-    mockMapToChip.mockReturnValue(new Promise((resolve) => (finish = resolve)));
-    render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Match chip for tag CHROME" }));
-    const picker = screen.getByRole("combobox", { name: "Chip for tag CHROME" });
-    fireEvent.change(picker, { target: { value: "CO" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save chip for tag CHROME" }));
-    fireEvent.keyDown(picker, { key: "Escape" });
-    expect(screen.getByRole("combobox", { name: "Chip for tag CHROME" })).toBeTruthy();
-    await act(async () => finish({}));
-  });
-
-  it("after a saved chip, focus returns to Match chip, and to Change chip when it was already matched", async () => {
-    mockMapToChip.mockResolvedValue({});
-    tagRows = [CHROME, HC];
-    render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Match chip for tag CHROME" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Chip for tag CHROME" }), { target: { value: "CO" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save chip for tag CHROME" }));
-    await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
-    await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Match chip for tag CHROME" })),
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Change chip for tag HC" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Chip for tag HC" }), { target: { value: "LL" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save chip for tag HC" }));
-    await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
-    await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change chip for tag HC" })),
+    edit("CHROME");
+    const pair = nameField("CHROME").closest("div.grid.grid-cols-1") as HTMLElement;
+    expect(pair).toBeTruthy();
+    expect(pair.className).toContain("sm:grid-cols-[8rem_minmax(0,1fr)]");
+    expect(within(rowOf("CHROME")).getByText("No chip · Chrome finish").closest("p")?.className).toContain(
+      "wrap-anywhere",
     );
   });
 
-  it("every control keeps a distinct name and no DOM id with a chip row on the page", () => {
+  it("every control keeps a distinct name and no DOM id with an edit open", () => {
     tagRows = [HC, CHROME, SPX];
     render(<TagManagement />);
-    const controls = [...screen.getAllByRole("button")];
+    edit("HC");
+    const controls = [...screen.getAllByRole("button"), ...screen.getAllByRole("textbox"), ...screen.getAllByRole("combobox")];
     for (const c of controls) expect(c.getAttribute("id")).toBeNull();
-    const names = controls.map((b) => b.getAttribute("aria-label"));
+    const names = controls.map((c) => c.getAttribute("aria-label") ?? c.textContent);
     expect(new Set(names).size).toBe(names.length);
   });
 });
@@ -657,9 +610,8 @@ describe("TagManagement add (NEO-915)", () => {
     await waitFor(() => expect(status()).toBe("Added TRAINR."));
     expect(field().value).toBe("");
     await waitFor(() => expect(document.activeElement).toBe(field()));
-    // `add` is not `drop`: nothing else was written.
-    expect(mockDrop).not.toHaveBeenCalled();
-    expect(mockDefine).not.toHaveBeenCalled();
+    // `add` is not `save`: nothing else was written.
+    expect(mockSave).not.toHaveBeenCalled();
   });
 
   it("adds on Enter", async () => {

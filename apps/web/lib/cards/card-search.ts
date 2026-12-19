@@ -178,7 +178,7 @@ function badgeTerms(token: string): string[] {
 export function cardSearchFields(
   card: SearchableCard,
   lookups: CardSearchLookups = EMPTY_CARD_SEARCH_LOOKUPS,
-  /** NEO-743: the card-tag vocabulary; a tag matched to a chip is found as the chip, a named one by its name. */
+  /** NEO-743 / NEO-915: the card-tag vocabulary; a tag is found by its text, its chip and its name. */
   tags?: AttributeTagMap,
 ): CardSearchFields {
   const names: string[] = [];
@@ -206,10 +206,12 @@ export function cardSearchFields(
 
   const features: string[] = [];
   for (const stored of card.attributes ?? []) {
-    // NEO-743: as the row prints it (`rowBadges`): the chip a tag is matched
-    // to, or a named tag's token and name.
+    // NEO-743 / NEO-915: as the row prints it (`rowBadges`), and by the tag's
+    // own text, its chip and its name (Jason: a card is found by chip, tag or
+    // name). A tag with the chip RC is the RC badge, and is still found as the tag.
     const alias = chipAliasOf(tags, stored);
     features.push(...badgeTerms(alias ?? stored));
+    if (alias) features.push(stored);
     const meaning = alias || isCodeAttributeToken(stored) ? undefined : tagMeaningOf(tags, stored);
     if (meaning?.name !== undefined) features.push(`${stored} · ${meaning.name}`, meaning.name);
     if (meaning?.chip !== undefined) features.push(meaning.chip);

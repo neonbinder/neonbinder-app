@@ -141,7 +141,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 | Teams | Edit; New Team dialog; team colours | `/admin/teams` | `teams`, `teamColorSources` | — | — | shipped | — | — |
 | Leagues | Edit leagues | `/admin/leagues` | `leagues` | — | — | shipped | — | — |
 | Franchises | Group a club's historical team rows | `/admin/franchises` | `franchises` | — | — | shipped | — | — |
-| Tags | Card-tag vocabulary; also the staff codes (HC, PC, MGR…) taken off the end of a name and stored in the card's attributes; Add tag; the starting tags apply until forgotten | `/admin/tags` | `attributeTags` | FILE | L4 | shipped | — | — |
+| Tags | Card-tag vocabulary: each tag has an optional chip (free text, up to 4 characters, duplicates allowed, with type-ahead of the chips in use) and an optional name, saved together with one Save; neither means left out of listings (Tidy Up's unknown-tag tile takes the same two fields); also the staff codes (HC, PC, MGR…) taken off the end of a name and stored in the card's attributes; Add tag; the starting tags apply until forgotten | `/admin/tags` | `attributeTags` | FILE | L4 | shipped | — | — |
 | Caption Words | Abbreviations and droppable words for sticker captions; add, edit, remove (a player's short caption name is edited on the player, under Players) | `/admin/caption-words` | `captionWords` | — | — | shipped | — | — |
 | Pipeline runs | Every user's photo pipeline runs; abort | `/admin/pipeline-runs` | `placeholderPipeline` | — | — | shipped | — | — |
 | Card requests | Crew replies to collectors | `/admin/card-requests`, crew desk | `collectionRequests`, `requests`, `crewDesk` | — | — | shipped | — | — |

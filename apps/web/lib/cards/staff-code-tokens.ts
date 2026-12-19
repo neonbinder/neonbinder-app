@@ -85,19 +85,27 @@ export type NameTagSet = ReadonlySet<string>;
 /** A tag the rule can read off a name's end: capitals, two or more (and "N", below). */
 const NAME_TAG_SHAPE = /^[A-Z]{2,}$/;
 
+/**
+ * "1ST" is a tag (the first-card chip) but never capitals only: it is in the
+ * set, so the chip reader knows it is on the list ("1st" and FBC follow it),
+ * and the end-of-name reader skips it.
+ */
+const FIRST_CARD_TOKEN = "1ST";
+
 /** "N" is a code only right after another code ("MP / N"); on its own it is never taken off. */
 const AFTER_CODE_ONLY = "N";
 
 /**
  * The set the rule takes, from the tokens of the tags in force (the Tags list;
  * a starting-tag record counts as its token): each upper-cased, kept when it is
- * capitals of two or more (or "N"), plus MGR, which is always read.
+ * capitals of two or more (or "N", or "1ST", which the end-of-name reader
+ * itself never takes), plus MGR, which is always read.
  */
 export function nameTagSetOf(tokens: Iterable<string | { readonly token: string }>): NameTagSet {
   const out = new Set<string>(ALWAYS_NAME_TAGS);
   for (const entry of tokens) {
     const token = (typeof entry === "string" ? entry : entry.token).trim().toUpperCase();
-    if (NAME_TAG_SHAPE.test(token) || token === AFTER_CODE_ONLY) out.add(token);
+    if (NAME_TAG_SHAPE.test(token) || token === AFTER_CODE_ONLY || token === FIRST_CARD_TOKEN) out.add(token);
   }
   return out;
 }
@@ -143,7 +151,8 @@ export function takeTrailingStaffCodes(
     if (end === start || end - start > longest) break;
     const text = name.slice(start, end);
     // "N" is read only while it is on the list, and (below) only right after a code.
-    if (!nameTags.has(text)) break;
+    // "1ST" is on the list for the chip reader but is never read here: capitals only.
+    if (!nameTags.has(text) || text === FIRST_CARD_TOKEN) break;
     tokens.push({ start, end, text });
     end = start;
   }

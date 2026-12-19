@@ -65,7 +65,7 @@ import {
   splitUnnumberedPrintRun,
   takeUnnumberedPrintRun,
 } from "../../lib/cards/unnumbered-print-run";
-import { CHIP_ORDER as CHIP_CATALOGUE_ORDER, takeTrailingChipTokens } from "../../lib/cards/chip-name-tokens";
+import { inChipOrder, takeTrailingChipTokens } from "../../lib/cards/chip-name-tokens";
 import { takeTrailingStaffCodes, type NameTagSet } from "../../lib/cards/staff-code-tokens";
 import { readNameTagsForAction } from "../lib/nameTagAction";
 import { CARD_NOTES_MAX } from "../cardNotes";
@@ -235,6 +235,8 @@ type CardListingGate = {
   grant?: BscGrant;
   /** Fake mode only: the run these calls belong to (`bscCallDomainFor`, the same value the gate was keyed on). */
   fakeNs?: string;
+  /** NEO-915 — the tags in force: only a chip on the list comes off a team text. */
+  nameTags: NameTagSet;
 };
 
 /**
@@ -1380,14 +1382,17 @@ const TEAM_CARD_SUFFIXES = ["TC", "TL"];
  * with no chip token is returned as it is; a name that was only a chip comes
  * back empty, for the caller to leave out.
  */
-function takeChipsFrom(names: readonly string[]): { names: string[]; chips: string[] } {
+function takeChipsFrom(
+  names: readonly string[],
+  nameTags: NameTagSet,
+): { names: string[]; chips: string[] } {
   const found = new Set<string>();
   const out = names.map((name) => {
-    const taken = takeTrailingChipTokens(name);
+    const taken = takeTrailingChipTokens(name, nameTags);
     for (const chip of taken.chips) found.add(chip);
     return taken.name;
   });
-  return { names: out, chips: CHIP_CATALOGUE_ORDER.filter((chip) => found.has(chip)) };
+  return { names: out, chips: inChipOrder(found) };
 }
 
 /**
@@ -1401,12 +1406,12 @@ function takeChipsFrom(names: readonly string[]): { names: string[]; chips: stri
  * "LL". With two PR tokens the last is the run and the earlier one stays in
  * the team text, as everywhere else.
  */
-export function takeBscTeamAttributeTokens(teamName: string): {
+export function takeBscTeamAttributeTokens(teamName: string, nameTags: NameTagSet): {
   team: string;
   tokens: string[];
 } {
   const run = takeUnnumberedPrintRun(teamName);
-  const chips = takeTrailingChipTokens(run.text);
+  const chips = takeTrailingChipTokens(run.text, nameTags);
   return {
     team: chips.name,
     tokens: [...(run.run !== undefined ? [`PR${run.run}`] : []), ...chips.chips],
@@ -1422,17 +1427,14 @@ export function takeBscTeamAttributeTokens(teamName: string): {
  * catalogue's order, the other tags after them in the order printed.
  */
 function withChips(chips: readonly string[], codes: readonly string[] = []): { chips?: string[] } {
-  const all = new Set([...chips, ...codes]);
-  const ordered = [
-    ...CHIP_CATALOGUE_ORDER.filter((chip) => all.has(chip)),
-    ...[...all].filter((token) => !(CHIP_CATALOGUE_ORDER as readonly string[]).includes(token)),
-  ];
+  const ordered = inChipOrder([...chips, ...codes]);
   return ordered.length > 0 ? { chips: ordered } : {};
 }
 
 /**
- * NEO-915 — the codes taken off the name's end, on their own (`nameTags`), each
- * once in the order printed; only when there are some. `chips` above holds them
+ * NEO-915 — the tags the name carried, on their own (`nameTags`), each once
+ * (the run off the name's end in the order printed, then any chip read after
+ * it); only when there are some. `chips` above holds them
  * mixed with the row's other claims, so a caller that must tell the name's tags
  * from the rest (a card born in a parallel build) reads this.
  */
@@ -1480,8 +1482,10 @@ export function parsePlayersFieldTagged(raw: string, nameTags: NameTagSet): {
    */
   chips?: string[];
   /**
-   * NEO-915 - only the codes taken off the name's end ("HC", "TA", "MGR", "CO"),
-   * each once, in the order printed; they are also in `chips`. Present only when
+   * NEO-915 - only the tags the name text carried ("HC", "TA", "MGR", "CO", and
+   * the card-type letters "LL", "CL" ... which are tags like any other), each
+   * once: the run taken off the name's end in the order printed, then any chip
+   * the chip reader took after it. They are also in `chips`. Present only when
    * there is one.
    */
   nameTags?: string[];
@@ -1561,14 +1565,14 @@ export function parsePlayersFieldTagged(raw: string, nameTags: NameTagSet): {
       .trim()
       .replace(/\s+/g, " ");
     // NEO-743: the chip letters come out of the name text, and are the card's claim.
-    const taken = takeChipsFrom([...players.names, described]);
+    const taken = takeChipsFrom([...players.names, described], nameTags);
     const namePrefix = taken.names[taken.names.length - 1];
     return {
       players: taken.names.slice(0, -1).filter(Boolean),
       teams: [],
       ...(namePrefix ? { namePrefix } : {}),
       ...withChips(taken.chips, [...insideRun.codes, ...run.codes]),
-      ...withNameTags([...insideRun.codes, ...run.codes]),
+      ...withNameTags([...insideRun.codes, ...run.codes, ...taken.chips]),
       ...withRun,
       ...(players.unrepresentable ? { unrepresentable: true as const } : {}),
     };
@@ -1577,12 +1581,12 @@ export function parsePlayersFieldTagged(raw: string, nameTags: NameTagSet): {
   // 3. Fallback — today's behavior: a plain single- or multi-player string.
   // NEO-333: the shared player splitter — see `./marketplaceNames`.
   const players = splitMarketplacePlayerNames(working);
-  const taken = takeChipsFrom(players.names);
+  const taken = takeChipsFrom(players.names, nameTags);
   return {
     players: taken.names.filter(Boolean),
     teams: [],
     ...withChips(taken.chips, run.codes),
-    ...withNameTags(run.codes),
+    ...withNameTags([...run.codes, ...taken.chips]),
     ...withRun,
     ...(players.unrepresentable ? { unrepresentable: true as const } : {}),
   };
@@ -2948,6 +2952,7 @@ async function fetchBscCardTeamNameRaw(
       gate: access.gate,
       ...(attempt === 1 && access.grant ? { grant: access.grant } : {}),
       ...(access.fakeNs !== undefined ? { fakeNs: access.fakeNs } : {}),
+      nameTags: access.nameTags,
     });
     if (outcome.ok) return outcome.value;
     if (outcome.rateLimited) {
@@ -3079,7 +3084,7 @@ async function fetchBscCardTeamNameAttempt(
     // run, so they cannot push a valid row over the bound).
     const fromTeam = teamIsAttributeLabel
       ? { team: "", tokens: [] as string[] }
-      : takeBscTeamAttributeTokens(teamNameValue);
+      : takeBscTeamAttributeTokens(teamNameValue, access.nameTags);
     attributeTokens = [...attributeTokens, ...fromTeam.tokens];
     const { printRun } = normalizeBscAttributeTokens(attributeTokens);
     const upstreamTeamName = fromTeam.team;
@@ -3208,6 +3213,8 @@ async function askBscCardTeam(
   // NEO-475 — the one call is recorded, and its summary goes to the log
   // only: this runs once per card from the background queue, and a table
   // row per card would swamp the per-invocation rows the table is for.
+  // NEO-915: the tags in force, so only a chip on the list comes off the team.
+  const nameTags = await readNameTagsForAction(ctx);
   const rec = createBscRecorder("resolveBscCardTeam", { deployment: deploymentName() });
   const stop: BscLookupStop = { rateLimited: false };
   const gate = bscCallGateFor(ctx, domain.gateKey);
@@ -3216,6 +3223,7 @@ async function askBscCardTeam(
     value = await fetchBscCardTeamNameRaw(row.bscCardId, rec, stop, {
       gate,
       ...(domain.fakeNs !== undefined ? { fakeNs: domain.fakeNs } : {}),
+      nameTags,
     });
   } finally {
     await flushBscRecorder(undefined, rec);
@@ -3346,6 +3354,8 @@ export const fetchBscCardTeamNames = internalAction({
     // NEO-628 — one value: it keys the gate and is sent as the namespace.
     const { gateKey, fakeNs } = await bscCallDomainOfCaller(ctx);
     const gate = bscCallGateFor(ctx, gateKey);
+    // NEO-915: one read of the tags in force, for every card's team text.
+    const nameTags = await readNameTagsForAction(ctx);
     let asked = 0;
     // One answer per requested id, in request order, however the waves fell.
     const answers = new Map<number, BscCardTeamLookup>();
@@ -3376,6 +3386,7 @@ export const fetchBscCardTeamNames = internalAction({
               gate,
               grant: acquired.grant,
               ...(fakeNs !== undefined ? { fakeNs } : {}),
+              nameTags,
             }),
           ),
         );

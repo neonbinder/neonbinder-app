@@ -1,11 +1,13 @@
 /**
- * NEO-743 — the card-tag vocabulary's effect on a listing, through the one map
- * resolved at the `listingInputsForCard` boundary:
+ * NEO-743 / NEO-915 — the card-tag vocabulary's effect on a listing, through the
+ * one map resolved at the `listingInputsForCard` boundary:
  *
- *   | state   | title | description     | eBay Features |
- *   | unknown | raw   | "Attribute: X." | raw           |
- *   | named   | out   | "Name (X)."     | the name      |
- *   | dropped | out   | no line         | nothing       |
+ *   | state            | title    | description     | eBay Features |
+ *   | unknown          | raw      | "Attribute: X." | raw           |
+ *   | name only        | out      | "Name (X)."     | the name      |
+ *   | chip only        | the chip | no line         | the chip      |
+ *   | chip and name    | the chip | "Name (X)."     | the name      |
+ *   | neither (left out) | out    | no line         | nothing       |
  *
  * plus the Regenerate recogniser (`readsAsGeneratedDescription`) and the
  * attention check.
@@ -24,11 +26,12 @@ import { listingInputsForCard, mergeCardFeatures, type ListingSetContext } from 
 import { deriveCardAttention, type AttentionCardRow } from "./cardAttention";
 import { buildEbayAspects, ebayFeatureWords } from "../lib/ebayListing";
 import { cardTraits } from "../lib/cardAttributes";
-import { tagMapFromRows, type AttributeTagMap } from "../lib/attributeTags";
+import { startingTagMap, tagMapFromRows, type AttributeTagMap } from "../lib/attributeTags";
 
 const base = { year: "2001", setName: "Chrome", cardNumber: "7", playerNames: ["Ichiro"] };
-const named = (name: string) => ({ kind: "named" as const, name });
-const dropped = { kind: "dropped" as const };
+const named = (name: string) => ({ name });
+/** A tag with neither a chip nor a name: left out of listings. */
+const dropped = {};
 const vocabulary: AttributeTagMap = tagMapFromRows([
   { token: "XYZ", meaning: named("Cross Zone") },
   { token: "QQQ", meaning: dropped },
@@ -75,7 +78,7 @@ describe("title", () => {
     );
   });
 
-  test("named and dropped are out", () => {
+  test("named and left-out tags are out", () => {
     const plain = assessListingTitle(inputsFor([])).title;
     expect(assessListingTitle(inputsFor(["XYZ"])).title).toBe(plain);
     expect(assessListingTitle(inputsFor(["QQQ"])).title).toBe(plain);
@@ -128,7 +131,7 @@ describe("description", () => {
 
 describe("readsAsGeneratedDescription", () => {
   test("every state's generated description still reads as generated", () => {
-    for (const chips of [["Foo"], ["XYZ"], ["QQQ"], ["XYZ", "Foo", "QQQ", "TC"]]) {
+    for (const chips of [["Foo"], ["XYZ"], ["QQQ"], ["XYZ", "Foo", "QQQ"], ["1ST"]]) {
       expect(readsAsGeneratedDescription(generateListingDescription(inputsFor(chips))), chips.join()).toBe(true);
     }
   });
@@ -216,8 +219,13 @@ describe("attention: unknownTag", () => {
     expect(got.level).toBe("check");
   });
 
-  test("a named or dropped chip, a code chip and a print run raise nothing", () => {
-    expect(items(["XYZ", "QQQ", "RC", "TC", "FY", "UNMATCHED-1", "SN25", "1/1"], vocabulary)).toEqual([]);
+  test("a named or left-out tag, a code chip and a print run raise nothing", () => {
+    expect(items(["XYZ", "QQQ", "RC", "FY", "UNMATCHED-1", "SN25", "1/1"], vocabulary)).toEqual([]);
+  });
+
+  test("a card-type chip is a tag now: known when the list has it, unknown when it was forgotten", () => {
+    expect(items(["TC"], startingTagMap())).toEqual([]);
+    expect(items(["TC"], [])).toEqual([{ level: "check", kind: "unknownTag", tokens: ["TC"] }]);
   });
 
   test("with no vocabulary read, nothing is raised: missing data is not a claim", () => {
@@ -240,36 +248,36 @@ describe("attention: unknownTag", () => {
 });
 
 // ---------------------------------------------------------------------------
-// NEO-743 (Jason, 2026-12-07: "Yes, offer chips too") — a tag mapped to a chip
+// NEO-915 (Jason, 2026-12-19: "If a tag has a chip then we show it in the
+// attributes under that chip ... If a tag has a name then it is printed in the
+// description. All Chips get added to the title") — a tag with a chip and a name
 // ---------------------------------------------------------------------------
 
-describe("a tag mapped to a chip reads exactly as that chip", () => {
-  const hcToCo: AttributeTagMap = tagMapFromRows([
-    { token: "HC", meaning: { kind: "chip", chip: "CO" } },
+describe("a tag with a chip and a name", () => {
+  const hc: AttributeTagMap = tagMapFromRows([
+    { token: "HC", meaning: { chip: "CO", name: "Head Coach" } },
     { token: "XYZ", meaning: named("Cross Zone") },
+    { token: "NN", meaning: { chip: "NN" } },
   ]);
-  const withMap = { attributeTags: hcToCo };
+  const withMap = { attributeTags: hc };
 
-  test("title and description are identical to a card stored with CO", () => {
+  test("the card keeps its stored token; the chip is in the title, the name in the description", () => {
     const viaTag = inputsFor(["HC"], withMap);
-    const stored = inputsFor(["CO"], withMap);
-    expect(assessListingTitle(viaTag)).toEqual(assessListingTitle(stored));
-    expect(generateListingDescription(viaTag)).toBe(generateListingDescription(stored));
-    expect(generateListingDescription(viaTag)).toContain("Coach (CO).");
-    expect(generateListingDescription(viaTag)).not.toContain("HC");
-    expect(assessListingTitle(viaTag).title).not.toMatch(/HC|\bCO\b/);
-    expect(viaTag.otherAttributes).toEqual(["CO"]);
-    // A chip row never rides on the card's slice: the chip is already resolved.
-    expect(viaTag.attributeTags).toBeUndefined();
+    expect(viaTag.otherAttributes).toEqual(["HC"]);
+    expect(viaTag.attributeTags).toEqual([{ token: "HC", meaning: { chip: "CO", name: "Head Coach" } }]);
+    expect(assessListingTitle(viaTag).title).toBe(`${assessListingTitle(inputsFor([])).title} CO`);
+    const all = lines(viaTag);
+    expect(all).toContain("Head Coach (HC).");
+    expect(all.some((l) => l.startsWith("Attribute:"))).toBe(false);
     expect(readsAsGeneratedDescription(generateListingDescription(viaTag), viaTag)).toBe(true);
   });
 
-  test("with the other chips and tags the card carries, in stored order, once", () => {
-    const viaTag = inputsFor(["RC", "HC", "xyz", "Foo", "CO"], withMap);
-    const stored = inputsFor(["RC", "CO", "xyz", "Foo"], withMap);
-    expect(generateListingDescription(viaTag)).toBe(generateListingDescription(stored));
-    expect(assessListingTitle(viaTag)).toEqual(assessListingTitle(stored));
-    expect(viaTag.otherAttributes).toEqual(["CO", "xyz", "Foo"]);
+  test("a chip with no name has no description line; a name with no chip has no title text", () => {
+    const chipOnly = inputsFor(["NN"], withMap);
+    expect(assessListingTitle(chipOnly).title.endsWith(" NN")).toBe(true);
+    expect(lines(chipOnly)).toEqual(lines(inputsFor([])));
+    const nameOnly = inputsFor(["XYZ"], withMap);
+    expect(assessListingTitle(nameOnly).title).toBe(assessListingTitle(inputsFor([])).title);
   });
 
   test("without the row the tag is unknown again, as production reads it", () => {
@@ -278,25 +286,21 @@ describe("a tag mapped to a chip reads exactly as that chip", () => {
     expect(assessListingTitle(unknown).title).toContain("HC");
   });
 
-  test("eBay Features says what a CO says", () => {
-    const facts = { ...base, attributes: ["HC"] };
-    const viaTag = buildEbayAspects({ ...facts, attributeTags: [{ token: "HC", meaning: { kind: "chip", chip: "CO" } }] });
-    const stored = buildEbayAspects({ ...base, attributes: ["CO"] });
-    expect(viaTag.Features).toEqual(stored.Features);
-    expect(viaTag.Features).toEqual(["Coach"]);
-    expect(buildEbayAspects(facts).Features).toEqual(["HC"]);
+  test("eBay Features says the name, else the chip", () => {
+    const facts = { ...base, attributes: ["HC", "NN"] };
+    const viaTag = buildEbayAspects({ ...facts, attributeTags: inputsFor(["HC", "NN"], withMap).attributeTags });
+    expect(viaTag.Features).toEqual(["Head Coach", "NN"]);
+    expect(buildEbayAspects(facts).Features).toEqual(["HC", "NN"]);
   });
 
-  test("cardTraits reads it from the map; no map, no change", () => {
-    const entries = [{ token: "HC", meaning: { kind: "chip" as const, chip: "CO" } }];
-    expect(cardTraits({ attributes: ["HC"] }, entries).other).toEqual(["CO"]);
+  test("cardTraits keeps every token but one whose chip is RC; no map, no change", () => {
+    expect(cardTraits({ attributes: ["HC", "co"] }, hc).other).toEqual(["HC", "co"]);
     expect(cardTraits({ attributes: ["HC"] }).other).toEqual(["HC"]);
-    expect(cardTraits({ attributes: ["HC", "co"] }, entries).other).toEqual(["CO"]);
   });
 });
 
 describe("a tag mapped to RC reads exactly as a stored RC (Jason, 2026-12-08)", () => {
-  const rooToRc: AttributeTagMap = tagMapFromRows([{ token: "ROO", meaning: { kind: "chip", chip: "RC" } }]);
+  const rooToRc: AttributeTagMap = tagMapFromRows([{ token: "ROO", meaning: { chip: "RC" } }]);
   const withMap = { attributeTags: rooToRc };
 
   test("title and description are identical to a card stored with RC", () => {
@@ -327,7 +331,7 @@ describe("a tag mapped to RC reads exactly as a stored RC (Jason, 2026-12-08)", 
     const viaTag = buildEbayAspects({
       ...base,
       attributes: ["ROO"],
-      attributeTags: [{ token: "ROO", meaning: { kind: "chip", chip: "RC" } }],
+      attributeTags: [{ token: "ROO", meaning: { chip: "RC" } }],
     });
     const stored = buildEbayAspects({ ...base, attributes: ["RC"] });
     expect(viaTag.Features).toEqual(["Rookie"]);

@@ -267,8 +267,9 @@ describe("listingTitleContext internals", () => {
       needsTags: true,
     });
     // NEO-915: the starting tags are in force beside the stored row.
-    expect(withTags.attributeTags).toContainEqual({ token: "XYZ", meaning: { kind: "named", name: "Cross Zone" } });
-    expect(withTags.attributeTags).toContainEqual({ token: "HC", meaning: { kind: "dropped" } });
+    expect(withTags.attributeTags).toContainEqual({ token: "XYZ", meaning: { name: "Cross Zone" } });
+    expect(withTags.attributeTags).toContainEqual({ token: "HC", meaning: {} });
+    expect(withTags.attributeTags).toContainEqual({ token: "LL", meaning: { chip: "LL", name: "League Leaders" } });
   });
 
   test("buildTitleContext asks for the vocabulary only when a card carries a chip the code does not know (NEO-743 P7)", async () => {
@@ -290,11 +291,34 @@ describe("listingTitleContext internals", () => {
       });
     await build();
     await build([]);
-    await build(["RC", "AU", "TC", "SN25", "1/1", "UNMATCHED-2"]);
+    await build(["RC", "AU", "SN25", "1/1", "UNMATCHED-2"]);
     expect(asked).toEqual([false, false, false]);
     asked.length = 0;
     await build(["RC", "Foo"]);
-    expect(asked).toEqual([true]);
+    // NEO-915: a card-type chip is a tag now, so it needs the list.
+    await build(["TC"]);
+    expect(asked).toEqual([true, true]);
+  });
+
+  test("a card born a team card (a team and no player) needs the vocabulary for its TC (NEO-915)", async () => {
+    const asked: Array<boolean | undefined> = [];
+    const runQuery = (async (_ref: unknown, args: { needsTags?: boolean }) => {
+      asked.push(args.needsTags);
+      return { sportValue: "Baseball", setTeamNames: [], setPlayerNames: [] };
+    }) as never;
+    const build = (card: { players?: string[]; teams?: string[]; team?: string }) =>
+      buildTitleContext({ runQuery }, {
+        selectorOptionId: "s" as Id<"selectorOptions">,
+        sportId: "p" as Id<"selectorOptions">,
+        cards: [card],
+        resolved: emptyResolvedNames(),
+      });
+    await build({ teams: ["Chicago Cubs"] });
+    await build({ team: "Chicago Cubs" });
+    await build({ players: ["Some Player"], teams: ["Chicago Cubs"] });
+    await build({ players: [] });
+    await build({});
+    expect(asked).toEqual([true, true, false, false, false]);
   });
 
   test.each(["titleSetFacts", "playerNamesByIds"])(

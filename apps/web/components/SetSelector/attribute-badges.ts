@@ -1,4 +1,10 @@
-import { isTagLeftOut, tagMeaningOf, type AttributeTagMap } from "../../convex/lib/attributeTags";
+import {
+  cardChips,
+  isTagLeftOut,
+  normalizeTagToken,
+  tagMeaningOf,
+  type AttributeTagMap,
+} from "../../convex/lib/attributeTags";
 import {
   attributeShownText,
   chipAliasOf,
@@ -37,17 +43,34 @@ export function badgeLabel(token: string): { label: string; cls: string } {
 export type RowBadge = { key: string; label: string; cls: string; title?: string; spoken: string };
 
 /**
- * NEO-743 — the badges one row prints. A token the vocabulary matches to a chip
- * is that chip's badge (once, with the chip when it is stored too); a tag the
- * admin named reads "HC · Head Coach"; one dropped from listings is dashed and
- * struck through; one nothing defines yet is the plain badge with "No name
- * yet" on hover. A code chip is as it was.
+ * NEO-743 / NEO-915 — the badges one row prints. A tag with a chip is that
+ * chip's badge (`cardChips`): the chip text once however many of the card's
+ * tags share it, the tags' names on hover. A token the vocabulary matches to
+ * RC is the RC badge (once, with the chip when it is stored too); a tag with a
+ * name and no chip reads "HC · Head Coach"; one left out of listings (no chip,
+ * no name) is dashed and struck through; one nothing defines yet is the plain
+ * badge with "No name yet" on hover. A code chip is as it was.
  */
 export function rowBadges(attributes: readonly string[], tags: AttributeTagMap | undefined): RowBadge[] {
   const out: RowBadge[] = [];
   const seen = new Set<string>();
+  const chips = cardChips(attributes, tags);
   for (const attr of attributes) {
     const token = chipAliasOf(tags, attr) ?? attr;
+    const chip = chips.find((entry) => entry.tokens.some((t) => normalizeTagToken(t) === normalizeTagToken(attr)));
+    if (chip) {
+      const key = chip.chip.toUpperCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        key,
+        label: chip.chip,
+        cls: badgeLabel(key).cls,
+        title: chip.names.length > 0 ? chip.names.join(", ") : undefined,
+        spoken: "",
+      });
+      continue;
+    }
     if (seen.has(token)) continue;
     seen.add(token);
     const { label, cls } = badgeLabel(token);

@@ -120,9 +120,10 @@ import {
 } from "../cards/unnumbered-print-run";
 import { HOBBY_MARKER_PATTERN } from "../cards/print-run-markers";
 import {
-  CHIP_NAME_TOKENS,
+  chipNameTokensOf,
   takeTrailingChipTokens,
-  CHIP_ORDER,
+  withoutCardTypeLetters,
+  inChipOrder,
   chipClaimsOf,
   dropChipTokens,
   trimEndSpacesAndCommas,
@@ -603,11 +604,7 @@ export { chipClaimsOf };
  * then (NEO-915) the other tags a name's end held, in the order met.
  */
 function mergeChips(a: readonly string[], b: readonly string[]): string[] {
-  const all = new Set([...a, ...b]);
-  return [
-    ...CHIP_ORDER.filter((token) => all.has(token)),
-    ...[...all].filter((token) => !(CHIP_ORDER as readonly string[]).includes(token)),
-  ];
+  return inChipOrder([...a, ...b]);
 }
 
 /**
@@ -624,17 +621,18 @@ function claimsOfCodes(codes: readonly string[]): { chips: string[]; manager: bo
  * which is a marker like RC, never a team. Whole capital tokens, as
  * `dropChipTokens` reads them.
  */
-function isChipOnlyPart(part: string): boolean {
-  const rest = part.replace(CHIP_NAME_TOKENS, "$1").replace(/[\s,/]+/g, "");
+function isChipOnlyPart(part: string, nameTags: NameTagSet): boolean {
+  const tokens = chipNameTokensOf(nameTags);
+  const rest = (tokens ? part.replace(tokens, "$1") : part).replace(/[\s,/]+/g, "");
   return part.trim() !== "" && rest === "";
 }
 
 /** A line piece set aside as a note: only markers (RC, SP, 1st) or only chip tokens. */
-function isMarkerOnlyPart(part: string): boolean {
+function isMarkerOnlyPart(part: string, nameTags: NameTagSet): boolean {
   // NEO-790: a piece that is only a print-run token (" - PR5493", ", PR 5493",
   // " - PR5493 RC") is a marker like RC: a note, never the team.
   const cleaned = takeUnnumberedPrintRun(cleanNamePart(part)).text;
-  return cleaned.trim() === "" || isChipOnlyPart(cleaned);
+  return cleaned.trim() === "" || isChipOnlyPart(cleaned, nameTags);
 }
 
 /**
@@ -782,7 +780,25 @@ function isNotAPerson(name: string): boolean {
  */
 function notAPersonSubject(cell: string, nameTags: NameTagSet): string {
   const subject = subjectOf(cell, nameTags);
-  return subject !== "" && isNotAPerson(subject) ? dropChipTokens(subject) : "";
+  return subject !== "" && isNotAPerson(subject) ? dropChipTokens(subject, nameTags) : "";
+}
+
+/** What `splitNames` splits a cell on (with `andToo`). */
+const NAME_SEPARATORS = / & | and |[/;]/;
+
+/**
+ * What follows `kept` in `whole` when `kept` is its start, up to the first name
+ * separator: the chip letters that stay on the part a judgement is made on, or
+ * "". (After a separator they are parts of their own, which read as nothing.)
+ */
+function tailAfter(whole: string, kept: string): string {
+  if (whole.length <= kept.length || !whole.startsWith(kept)) return "";
+  return whole.slice(kept.length).split(NAME_SEPARATORS)[0];
+}
+
+/** A part as `splitNames` hands it on: spacing collapsed, no comma or space at either end. */
+function asNamePart(text: string): string {
+  return trimEndSpacesAndCommas(text.replace(/\s+/g, " ").replace(/^[\s,]+/, ""));
 }
 
 /**
@@ -798,9 +814,23 @@ function readPlayers(
   // NEO-871: a trailing run of staff codes comes off before the cell is split.
   // NEO-915: and the codes are the card's, stored with its chips.
   const taken = takeTrailingStaffCodes(split.name, nameTags);
+  // NEO-915: the card-type letters (TC, LL ...) come off the end with the other
+  // tags, but "not a person" is still decided as origin/main decided it, on the
+  // part with those letters on it ("Mets TC" is a team card, "Mets" is a name).
+  const judged = tailAfter(
+    takeTrailingStaffCodes(split.name, withoutCardTypeLetters(nameTags)).name,
+    taken.name,
+  );
+  const lastPart = judged === "" ? 0 : splitNames(taken.name, true).length;
+  let seen = 0;
   return {
-    names: splitNames(taken.name, true, (name) => !isNotAPerson(name), MAX_CARD_PLAYERS)
-      .map(dropChipTokens)
+    names: splitNames(
+      taken.name,
+      true,
+      (name) => !isNotAPerson(++seen === lastPart ? asNamePart(`${name}${judged}`) : name),
+      MAX_CARD_PLAYERS,
+    )
+      .map((name) => dropChipTokens(name, nameTags))
       .filter((name) => name !== ""),
     codes: taken.codes,
     ...(split.unnumberedPrintRun !== undefined
@@ -930,14 +960,19 @@ function isBareProspectName(name: string): boolean {
  * the card's team and joins `teams` after the cell's other teams. The word
  * alone never travels as a team name, even when something else left it bare.
  */
-function teamsFrom(cell: string, keepBrackets = false, readProspect = true): TeamsRead {
+function teamsFrom(
+  cell: string,
+  nameTags: NameTagSet,
+  keepBrackets = false,
+  readProspect = true,
+): TeamsRead {
   // NEO-790, Jason: a PR on the team is read ("this is true of all attributes
   // not just Print Run"): "Miami Hurricanes PR5493", "(PR5493)" and a cell
   // that is only "PR5493" give the run and leave no team text behind.
   const found = takeCellPrintRun(cell);
   // And the trailing chip letters, as BSC's team path reads them ("Mariners
   // LL" is the team Mariners and the LL chip; "AS Roma" is a club).
-  const trailing = takeTrailingChipTokens(found.text);
+  const trailing = takeTrailingChipTokens(found.text, nameTags);
   const read = teamsFromText(trailing.name, keepBrackets, readProspect);
   return {
     ...read,
@@ -1026,9 +1061,10 @@ function personName(first: string, last: string): string {
 /** The subject of a player cell or part, for the "not a person" test. */
 function subjectOf(cell: string, nameTags: NameTagSet): string {
   // NEO-871: read as the names are, without a trailing run of staff codes, so a
-  // "Royals Team CO" cell is the same subject on both reads.
+  // "Royals Team CO" cell is the same subject on both reads. NEO-915: the
+  // card-type letters stay on it ("Mets TC"), as they did before they were tags.
   const named = splitUnnumberedPrintRun(cleanNamePart(cell)).name;
-  return splitNames(takeTrailingStaffCodes(named, nameTags).name).join(" / ");
+  return splitNames(takeTrailingStaffCodes(named, withoutCardTypeLetters(nameTags)).name).join(" / ");
 }
 
 /** A card number: one token with at least one digit ("60", "BDC-12", "US1", "T-34"). */
@@ -1148,7 +1184,7 @@ const NAME_SUFFIX = /^(?:jr|sr|ii|iii|iv|v)\.?(?=$|[\s,])/i;
  * are a player list with no team. A part after the first that holds only
  * markers (" - SP", ", RC") is a note, never the team.
  */
-function splitPlayerAndTeam(rest: string): { playerPart: string; teamPart: string; notes: string } {
+function splitPlayerAndTeam(rest: string, nameTags: NameTagSet): { playerPart: string; teamPart: string; notes: string } {
   // Whitespace runs collapse to one space first: splitting on
   // `\s+[-–—]\s+` directly backtracks over every run and is quadratic in
   // its length (100k spaces took seconds on the main thread).
@@ -1164,7 +1200,7 @@ function splitPlayerAndTeam(rest: string): { playerPart: string; teamPart: strin
     .split(/ [-–—] /)
     .map((part) => part.replace(/^[-–—] ?| ?[-–—]$/g, "").trim())
     .filter((part, i) => {
-      const keep = i === 0 || !isMarkerOnlyPart(part);
+      const keep = i === 0 || !isMarkerOnlyPart(part, nameTags);
       if (!keep) notes.push(part);
       return keep;
     });
@@ -1183,7 +1219,7 @@ function splitPlayerAndTeam(rest: string): { playerPart: string; teamPart: strin
   for (const piece of (parts[0] ?? "").split(", ")) {
     if (commaParts.length > 0 && NAME_SUFFIX.test(piece)) {
       commaParts[commaParts.length - 1] += `, ${piece}`;
-    } else if (commaParts.length === 0 || !isMarkerOnlyPart(piece)) {
+    } else if (commaParts.length === 0 || !isMarkerOnlyPart(piece, nameTags)) {
       commaParts.push(piece);
     } else {
       notes.push(piece);
@@ -1280,13 +1316,14 @@ function parseLine(
   // Read from the raw line, ahead of everything below that drops a note.
   const variationName = variationNameOf(match[2]);
   const rookie = rookieClaimOf(match[2]);
-  const split = splitPlayerAndTeam(lineText);
+  const split = splitPlayerAndTeam(lineText, nameTags);
   // NEO-743: the chips a line claims are read from its name part and its notes
   // (the bracketed ones and the pieces the split sets aside). The team part
   // gives only the chips it ENDS in (NEO-790, below): "AS Roma" and "AS Monaco"
   // are clubs, not All-Stars.
   const nameChips = chipClaimsOf(
     [split.playerPart, bracketedNotes(lineText), split.notes].join(" "),
+    nameTags,
   );
   let playerPart = restoreProspectClaims(split.playerPart, protectedRest.claims);
   let teamPart = split.teamPart;
@@ -1303,7 +1340,7 @@ function parseLine(
   // is back as the text it was. What is left of the team part is plain text:
   // the word "Prospect" in it is not a claim (its brackets are gone).
   const teamClaimsRead = takeProspectClaims(teamPart, protectedRest.claims);
-  const plain = teamsFrom(teamClaimsRead.text, false, false);
+  const plain = teamsFrom(teamClaimsRead.text, nameTags, false, false);
   // Each claim's X is the card's printed team, after the line's other teams.
   const teams = [...plain.teams];
   const claimed: string[] = [];
@@ -1671,7 +1708,7 @@ function rowFromColumns(
     // team cell claims only the chips it ENDS in (NEO-790, below): "AS Roma"
     // and "AS Monaco" are clubs, not All-Stars.
     if (column !== "number" && column !== "subset" && column !== "teams") {
-      chips = mergeChips(chips, chipClaimsOf(cell));
+      chips = mergeChips(chips, chipClaimsOf(cell, nameTags));
     }
     if (column === "number" && numberCell === "") {
       numberCell = cell;
@@ -1699,7 +1736,7 @@ function rowFromColumns(
     } else if (column === "firstName") {
       firstNames.push(cell);
     } else if (column === "teams") {
-      const read = teamsFrom(cell, options.keepBrackets);
+      const read = teamsFrom(cell, nameTags, options.keepBrackets);
       teams.push(...read.teams);
       if (read.noTeam) noTeam = true;
       if (read.prospect) prospect = true;
@@ -1715,14 +1752,17 @@ function rowFromColumns(
     // The run can sit on either cell, so each is split before the two are joined.
     const firstPart = splitCellPrintRun(firstNames[i] ?? "", (t) => personName("", t));
     const lastPart = splitCellPrintRun(lastNames[i] ?? "", (t) => personName("", t));
-    const taken = takeTrailingStaffCodes(personName(firstPart.name, lastPart.name), nameTags);
+    const joined = personName(firstPart.name, lastPart.name);
+    const taken = takeTrailingStaffCodes(joined, nameTags);
     const name = taken.name;
     if (name === "") continue;
     takeCodes(taken.codes);
     unnumberedPrintRun ??= lastPart.unnumberedPrintRun ?? firstPart.unnumberedPrintRun;
-    if (isNotAPerson(name)) notAPerson ||= dropChipTokens(name);
+    // NEO-915: "not a person" is decided as origin/main decided it (see `readPlayers`).
+    const judged = takeTrailingStaffCodes(joined, withoutCardTypeLetters(nameTags)).name;
+    if (isNotAPerson(judged)) notAPerson ||= dropChipTokens(judged, nameTags);
     else {
-      const kept = dropChipTokens(name);
+      const kept = dropChipTokens(name, nameTags);
       if (kept !== "") players.push(kept);
     }
   }
@@ -2511,7 +2551,7 @@ function readBilingualLines(
       );
       if ("reason" in read) out.skip(record.line, text, read.reason, at);
       else {
-        const tagChips = chipClaimsOf(english.tag);
+        const tagChips = chipClaimsOf(english.tag, nameTags);
         // NEO-790: a print-run token in the tag column is the card's run too.
         const tagRun = takeUnnumberedPrintRun(english.tag).run;
         // The cells' run wins; the tag's only fills after it.
@@ -2776,12 +2816,12 @@ function readNamedColumns(
           const name = taken.name;
           // The printed text decides "not a person", so "Mets TC CO" keeps its row.
           if (name !== "" && !isNotAPerson(joined.name)) {
-            const kept = dropChipTokens(name);
+            const kept = dropChipTokens(name, nameTags);
             if (kept !== "") players.push(kept);
             variationName ??= variationNameOf(cell);
             unnumberedPrintRun ??= joined.unnumberedPrintRun;
             rookie ||= rookieClaimOf(cell);
-            chips = mergeChips(chips, chipClaimsOf(cell));
+            chips = mergeChips(chips, chipClaimsOf(cell, nameTags));
             // NEO-915: the codes taken off the name are the card's claims.
             const claims = claimsOfCodes(taken.codes);
             chips = mergeChips(chips, claims.chips);

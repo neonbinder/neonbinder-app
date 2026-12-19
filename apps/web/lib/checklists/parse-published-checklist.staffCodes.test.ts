@@ -176,7 +176,7 @@ describe("a staff card's trailing role codes in a bare name under a heading", ()
 describe("NEO-915: the tags come from the list passed in, in every place a player is read", () => {
   const starting = nameTagSetOf(STARTING_TAGS);
   const added = nameTagSetOf([...STARTING_TAGS, "TRAINR"]);
-  const without = (code: string) => nameTagSetOf(STARTING_TAGS.filter((c) => c !== code));
+  const without = (code: string) => nameTagSetOf(STARTING_TAGS.filter((c) => c.token !== code));
   const line = (text: string, nameTags: ReadonlySet<string>) =>
     parsePublishedChecklist(text, { nameTags }).rows.map((r) => r.players);
   const run = (text: string, x: number, size = 9.1) => ({ text, x, end: x + text.length * 4.5, size });
@@ -242,6 +242,51 @@ describe("NEO-915: the tags come from the list passed in, in every place a playe
     expect(row("Pat N", starting).chips).toBeUndefined();
     // With N off the list the run is left where it was.
     expect(row("Caitlin Haworth MP / N", without("N")).players).toEqual(["Caitlin Haworth MP", "N"]);
+  });
+
+  it("a mixed run of card-type chips and other tags comes off whole, each stored once, the chips first (NEO-915)", () => {
+    const row = (name: string, nameTags: ReadonlySet<string> = starting) =>
+      parsePublishedChecklist(`Number,Player,Team\n1,${name},Dodgers`, { nameTags }).rows[0];
+    expect(row("Brian Pozos CO LL HC")).toMatchObject({ players: ["Brian Pozos"], chips: ["LL", "CO", "HC"] });
+    expect(row("Pat Smith HC LL")).toMatchObject({ players: ["Pat Smith"], chips: ["LL", "HC"] });
+    expect(row("Pat Smith HC / PC LL")).toMatchObject({ players: ["Pat Smith"], chips: ["LL", "HC", "PC"] });
+    expect(parsePublishedChecklist("1 Pat Smith CO LL HC - Dodgers", { nameTags: starting }).rows[0]).toMatchObject({
+      players: ["Pat Smith"],
+      chips: ["LL", "CO", "HC"],
+    });
+  });
+
+  it("a card-type chip the admin has forgotten stays on the name and claims nothing (NEO-915)", () => {
+    const noLl = without("LL");
+    const csv = (name: string) =>
+      parsePublishedChecklist(`Number,Player,Team\n1,${name},Dodgers`, { nameTags: noLl }).rows[0];
+    expect(csv("Pat Smith LL")).toMatchObject({ players: ["Pat Smith LL"] });
+    expect(csv("Pat Smith LL").chips).toBeUndefined();
+    // The run stops at it: the tag after it still comes off.
+    expect(csv("Pat Smith LL HC")).toMatchObject({ players: ["Pat Smith LL"], chips: ["HC"] });
+    // The other chips are still read.
+    expect(csv("Pat Smith CL")).toMatchObject({ players: ["Pat Smith"], chips: ["CL"] });
+  });
+
+  it("team cards read exactly as they did before the card-type chips were tags (NEO-915)", () => {
+    const rowOf = (name: string, nameTags: ReadonlySet<string> = starting) =>
+      parsePublishedChecklist(`Number,Player,Team\n1,${name},Dodgers`, { nameTags }).rows[0];
+    expect(rowOf("Mets TC")).toMatchObject({ players: [], cardName: "Mets", chips: ["TC"] });
+    expect(rowOf("Team Leaders LL")).toMatchObject({ players: [], cardName: "Team Leaders", chips: ["LL"] });
+    expect(rowOf("Checklist 1-132 CL")).toMatchObject({ players: [], cardName: "Checklist 1-132", chips: ["CL"] });
+    // A tag after the chip joins the claims; the card is still a team card.
+    expect(rowOf("Mets TC HC")).toMatchObject({ players: [], cardName: "Mets", chips: ["TC", "HC"] });
+    // The same on a free line, and in the first/last name columns.
+    expect(parsePublishedChecklist("9 Mets TC", { nameTags: starting }).rows[0]).toMatchObject({
+      players: [],
+      cardName: "Mets",
+      chips: ["TC"],
+    });
+    expect(
+      parsePublishedChecklist("No.\tLast Name\tFirst Name\n1\tTC\tMets", { nameTags: starting }).rows[0],
+    ).toMatchObject({ players: [], cardName: "Mets", chips: ["TC"] });
+    // "Mets" is a name when TC is not on the list at all: the chip stays beside it.
+    expect(rowOf("Mets TC", without("TC"))).toMatchObject({ players: [] , cardName: "Mets TC" });
   });
 
   it("MGR with the card-type chips: MGR is the manager claim and CO is a chip", () => {

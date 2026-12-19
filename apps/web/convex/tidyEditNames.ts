@@ -40,6 +40,7 @@ import { ConvexError, v } from "convex/values";
 import { mutation } from "./_generated/server";
 import { requireAdmin } from "./auth";
 import { splitMarketplacePlayerNames } from "./adapters/marketplaceNames";
+import { inChipOrder } from "../lib/cards/chip-name-tokens";
 import { takeTrailingStaffCodes } from "../lib/cards/staff-code-tokens";
 import { loadNameTags } from "./lib/attributeTagStore";
 import { CARD_NAME_TOO_LONG, cleanCardNameForWrite } from "./lib/cardNameWrite";
@@ -89,8 +90,9 @@ export const editCardNames = mutation({
     if (text.length === 0) throw new ConvexError(EDIT_NAMES_EMPTY);
     // NEO-871: a trailing run of staff codes comes off before the names are split.
     // NEO-915: the tags a name's end may hold, one read of the Tags list, and the
-    // codes taken are added to the card's attributes below (as a trailing "LL"
-    // is stored, never dropped). A typed "LL" stays in the name, as it always has.
+    // codes taken are added to the card's attributes below (never dropped). The
+    // card-type letters are tags on that list like any other: a typed "LL" comes
+    // off the name and is stored, and one the admin has forgotten stays on it.
     const nameTags = await loadNameTags(ctx);
     const taken = takeTrailingStaffCodes(text, nameTags);
     const split = splitMarketplacePlayerNames(taken.name);
@@ -109,7 +111,7 @@ export const editCardNames = mutation({
     // rebuilt once, with them.
     let written = card;
     const have = new Set((card.attributes ?? []).map((a) => a.trim().toUpperCase()));
-    const added = taken.codes.filter((code) => !have.has(code));
+    const added = inChipOrder(taken.codes).filter((code) => !have.has(code));
     if (added.length > 0) {
       const attributes = [...(card.attributes ?? []), ...added];
       await ctx.db.patch(card._id, { attributes });

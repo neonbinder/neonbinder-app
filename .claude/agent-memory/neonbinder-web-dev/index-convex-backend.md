@@ -98,3 +98,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Whole-set read is an action paging per leaf](pattern_whole_set_read_is_an_action_paging_per_leaf.md) — per-leaf paged internal queries, pure grouping in lib/, Impl extraction by hoisting args/returns, caps say what they left
 - [A resumable chain stores its place](reference_resumable_chain_place_is_stored_not_carried.md) — step args hold only the run; blob phase plus a counter patched in the write transaction; same `start` takes over a stopped run
 - [Stored union gains a member: normalise at the one reader](reference_stored_union_gains_a_member_normalise_at_the_one_reader.md) — keep old members, write only new, wire validator on the normalised shape, job args keep the union
+- [Capture main's generator output via esbuild bundle](reference_capture_main_generator_output_with_esbuild_bundle.md) — pin production text in a JSON fixture; mutate to prove the test bites

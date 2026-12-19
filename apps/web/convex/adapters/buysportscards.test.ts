@@ -473,7 +473,7 @@ describe("parsePlayersField takes a trailing staff-code run off the name and kee
       chips: ["HC", "TRAINR"],
     });
     expect(parsePlayersField("Pat Smith TRAINR")).toEqual({ players: ["Pat Smith TRAINR"], teams: [] });
-    const withoutHc = nameTagSetOf(STARTING_TAGS.filter((c) => c !== "HC"));
+    const withoutHc = nameTagSetOf(STARTING_TAGS.filter((c) => c.token !== "HC"));
     expect(parsePlayersField("Pat Smith HC", withoutHc)).toEqual({ players: ["Pat Smith HC"], teams: [] });
     // The run inside a parenthetical list reads the same list.
     expect(parsePlayersField("Coaches (Al Smith, Bo Jones TRAINR)", added)).toEqual({
@@ -485,7 +485,7 @@ describe("parsePlayersField takes a trailing staff-code run off the name and kee
   });
 
   test("N is stored only after another code, and only while N is on the list", () => {
-    const withoutN = nameTagSetOf(STARTING_TAGS.filter((c) => c !== "N"));
+    const withoutN = nameTagSetOf(STARTING_TAGS.filter((c) => c.token !== "N"));
     expect(parsePlayersField("Caitlin Haworth MP / N", withoutN)).toEqual({
       players: ["Caitlin Haworth MP", "N"],
       teams: [],

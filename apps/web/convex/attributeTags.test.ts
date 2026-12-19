@@ -862,13 +862,12 @@ describe("the starting tags (NEO-915)", () => {
     expect(await rows(t)).toHaveLength(0);
   });
 
-  test("the name reader holds the starting tags (1ST is not capitals only) and MGR whatever the list says", async () => {
+  test("the name set holds the starting tags (1ST too, for the chip reader; the end-of-name reader skips it) and MGR whatever the list says", async () => {
     const t = newT();
     const set = new Set(await t.run(async (ctx) => [...(await loadNameTags(ctx))]));
-    for (const token of [...STARTING_TAG_TOKENS.filter((x) => x !== "1ST"), "MGR"]) {
+    for (const token of [...STARTING_TAG_TOKENS, "MGR"]) {
       expect(set.has(token), token).toBe(true);
     }
-    expect(set.has("1ST")).toBe(false);
     await admin(t).mutation(api.attributeTags.forget, { token: "HC" });
     await admin(t).mutation(api.attributeTags.add, { token: "trainr" });
     const after = new Set(await t.run(async (ctx) => [...(await loadNameTags(ctx))]));

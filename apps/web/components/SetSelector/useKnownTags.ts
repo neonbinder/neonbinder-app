@@ -16,8 +16,12 @@ import { tagMapFromRows, type AttributeTagMap } from "../../convex/lib/attribute
  *
  * The map is built by `tagMapFromRows`, the function the server reads the same
  * table through, so the client and the listing code hold one vocabulary: a
- * code token's row, a duplicate, or a chip row whose target is no longer
- * offered reads as no row at all here too.
+ * code token's row or a duplicate reads as no row at all here too. A meaning
+ * is `{chip?, name?}` (NEO-915); the list is live, so a chip an admin gives a
+ * tag reaches every screen that reads this map, an open drawer included.
+ *
+ * Admin only (`api.attributeTags.list` is `requireAdmin`): the set builder
+ * reads it, the collector-facing pages never do.
  */
 export function useKnownTags(): AttributeTagMap | undefined {
   const rows = useQuery(api.attributeTags.list, {});

@@ -50,6 +50,7 @@ function Harness({
   | "inputGeometryClassName"
   | "holdEnter"
   | "getGroup"
+  | "enterKeepsTyped"
 >) {
   const [query, setQuery] = useState(initialQuery);
   return (
@@ -897,5 +898,80 @@ describe("Autocomplete — grouped rows (NEO-569)", () => {
     render(<Harness />);
     openList();
     expect(screen.queryByRole("group")).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-915 — enterKeepsTyped: a FREE-TEXT field the list only suggests into.
+// What was typed is the answer; Enter must never swap in a row the person did
+// not move onto.
+// ---------------------------------------------------------------------------
+
+describe("Autocomplete — enterKeepsTyped (NEO-915)", () => {
+  it("shows no highlight until the person moves, and Enter reaches the host with the text untouched", () => {
+    const onSelect = vi.fn();
+    const hostKey = vi.fn();
+    render(
+      <div onKeyDown={(e) => hostKey(e.key, e.defaultPrevented)}>
+        <Harness onSelect={onSelect} enterKeepsTyped />
+      </div>,
+    );
+    openList();
+    for (const option of screen.getAllByRole("option")) {
+      expect(option.getAttribute("aria-selected")).toBe("false");
+    }
+    expect(input().getAttribute("aria-activedescendant")).toBeNull();
+
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(onSelect).not.toHaveBeenCalled();
+    // Not swallowed: the host sees an Enter it can act on, and the list shuts.
+    expect(hostKey).toHaveBeenLastCalledWith("Enter", false);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect((input() as HTMLInputElement).value).toBe("Ken");
+  });
+
+  it("the first arrow lands on the first row, then Enter picks the row the person moved onto", () => {
+    const onSelect = vi.fn();
+    render(<Harness onSelect={onSelect} enterKeepsTyped />);
+    openList();
+    fireEvent.keyDown(input(), { key: "ArrowDown" });
+    expect(screen.getByText("Ken Griffey Jr.").closest("li")!.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(input(), { key: "ArrowDown" });
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith(ROWS[1]);
+  });
+
+  it("typing again drops the move, so Enter keeps the new text", () => {
+    const onSelect = vi.fn();
+    render(<Harness onSelect={onSelect} enterKeepsTyped />);
+    openList();
+    fireEvent.keyDown(input(), { key: "ArrowDown" });
+    fireEvent.change(input(), { target: { value: "Kent" } });
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("a click still picks a row, and Tab or blur never does", () => {
+    const onSelect = vi.fn();
+    const onDismiss = vi.fn();
+    render(<Harness onSelect={onSelect} onDismiss={onDismiss} enterKeepsTyped />);
+    openList();
+    fireEvent.keyDown(input(), { key: "Tab" });
+    fireEvent.blur(input());
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onDismiss).toHaveBeenCalled();
+    openList();
+    fireEvent.mouseDown(screen.getByText("Kenny Lofton"));
+    expect(onSelect).toHaveBeenCalledWith(ROWS[2]);
+  });
+
+  it("leaves Home and End to the caret until the person has moved", () => {
+    render(<Harness enterKeepsTyped />);
+    openList();
+    const home = fireEvent.keyDown(input(), { key: "Home" });
+    // Not prevented: the key moves the caret.
+    expect(home).toBe(true);
+    fireEvent.keyDown(input(), { key: "ArrowDown" });
+    expect(fireEvent.keyDown(input(), { key: "End" })).toBe(false);
   });
 });

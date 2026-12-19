@@ -18,6 +18,7 @@ import {
   type ChecklistCellRecord,
  } from "./parse-published-checklist";
 import { readChecklistFile } from "./read-checklist-file";
+import { STARTING_NAME_TAGS, nameTagSetOf } from "../cards/staff-code-tokens";
 import {
   buildChecklistPairRequests,
   pairedRowOf,
@@ -48,13 +49,23 @@ describe("chipClaimsOf", () => {
     ["Jackson Holliday 1st Bowman", ["1ST"]],
     ["(1st)", ["1ST"]],
   ])("%j reads %j", (text, chips) => {
-    expect(chipClaimsOf(text)).toEqual(chips);
+    expect(chipClaimsOf(text, STARTING_NAME_TAGS)).toEqual(chips);
   });
 
   it("reads each token once, in the catalogue's order, whatever order it is printed in", () => {
-    expect(chipClaimsOf("1st DP LL AS TC LL ASR")).toEqual(["TC", "LL", "AS", "DP", "1ST"]);
-    expect(chipClaimsOf("CL,LL")).toEqual(["CL", "LL"]);
-    expect(chipClaimsOf("FBC 1st")).toEqual(["1ST"]);
+    expect(chipClaimsOf("1st DP LL AS TC LL ASR", STARTING_NAME_TAGS)).toEqual(["TC", "LL", "AS", "DP", "1ST"]);
+    expect(chipClaimsOf("CL,LL", STARTING_NAME_TAGS)).toEqual(["CL", "LL"]);
+    expect(chipClaimsOf("FBC 1st", STARTING_NAME_TAGS)).toEqual(["1ST"]);
+  });
+
+  it("reads only the chips on the list (NEO-915): ASR follows AS, FBC and 1st follow 1ST", () => {
+    const without = (...gone: string[]) =>
+      nameTagSetOf([...STARTING_NAME_TAGS].filter((token) => !gone.includes(token)));
+    expect(chipClaimsOf("Smith LL AS", without("LL"))).toEqual(["AS"]);
+    expect(chipClaimsOf("Smith ASR", without("AS"))).toEqual([]);
+    expect(chipClaimsOf("Smith ASR", STARTING_NAME_TAGS)).toEqual(["AS"]);
+    expect(chipClaimsOf("Smith FBC 1st", without("1ST"))).toEqual([]);
+    expect(chipClaimsOf("Smith LL", nameTagSetOf([]))).toEqual([]);
   });
 
   it.each([
@@ -80,7 +91,7 @@ describe("chipClaimsOf", () => {
     "ROOKIE",
     "MGR",
   ])("%j is no claim", (text) => {
-    expect(chipClaimsOf(text)).toEqual([]);
+    expect(chipClaimsOf(text, STARTING_NAME_TAGS)).toEqual([]);
   });
 });
 

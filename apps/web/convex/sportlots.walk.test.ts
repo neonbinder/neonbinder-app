@@ -318,13 +318,51 @@ describe("walkSlListcards staff codes (NEO-915)", () => {
 
   test("an added tag comes off and is stored, and a forgotten one stays on the name", async () => {
     rows();
-    const codes = nameTagSetOf([...STARTING_TAGS, "TRAINR"].filter((c) => c !== "HC"));
+    const codes = nameTagSetOf([...STARTING_TAGS, "TRAINR"].filter((c) => (typeof c === "string" ? c : c.token) !== "HC"));
     expect(await walk(codes)).toEqual([
       ["Pat Smith", ["Pat Smith"], ["TRAINR"]],
       ["Pete Rose", ["Pete Rose"], ["MGR"]],
       ["Jacoby Dale HC", ["Jacoby Dale"], ["TA"]],
       ["Brian Pozos", ["Brian Pozos"], ["RC", "CO"]],
       ["Philadelphia Eagles", ["Philadelphia Eagles"], undefined],
+    ]);
+  });
+});
+
+describe("walkSlListcards card-type chips are tags (NEO-915)", () => {
+  const walk = async (nameTags: ReadonlySet<string>) => {
+    stubPages((start) =>
+      start === 1
+        ? [
+            row("1", "2026 Topps #1 Pat Smith LL"),
+            row("2", "2026 Topps #2 Brian Pozos CO LL HC"),
+            row("3", "2026 Topps #3 Mets TC"),
+            row("4", "2026 Topps #4 Philadelphia Eagles Team"),
+          ].join("\n")
+        : "",
+    );
+    const walked = await walkSlListcards(COOKIE, "555", { nameTags, maxPages: 200 });
+    if (!("cards" in walked)) throw new Error("expected a successful walk");
+    return walked.cards.map((c) => [c.cardName, c.players, c.attributes, c.nameTags]);
+  };
+
+  test("LL and the others come off the name and are stored once, the chips first, the mixed run whole", async () => {
+    expect(await walk(STARTING_NAME_TAGS)).toEqual([
+      ["Pat Smith", ["Pat Smith"], ["LL"], ["LL"]],
+      ["Brian Pozos", ["Brian Pozos"], ["LL", "CO", "HC"], ["CO", "LL", "HC"]],
+      ["Mets", undefined, ["TC"], ["TC"]],
+      // A team card keeps today's reading: no run is read.
+      ["Philadelphia Eagles", ["Philadelphia Eagles"], undefined, undefined],
+    ]);
+  });
+
+  test("a chip the admin has forgotten stays on the name, and the run stops at it", async () => {
+    const noLl = new Set([...STARTING_NAME_TAGS].filter((token) => token !== "LL"));
+    expect(await walk(noLl)).toEqual([
+      ["Pat Smith LL", ["Pat Smith"], undefined, undefined],
+      ["Brian Pozos CO LL", ["Brian Pozos CO"], ["HC"], ["HC"]],
+      ["Mets", undefined, ["TC"], ["TC"]],
+      ["Philadelphia Eagles", ["Philadelphia Eagles"], undefined, undefined],
     ]);
   });
 });

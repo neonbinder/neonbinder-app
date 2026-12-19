@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { parsePlayersField, parsePlayersFieldTagged } from "./buysportscards";
 import { walkSlListcards } from "./sportlots";
-import { STARTING_NAME_TAGS } from "../../lib/cards/staff-code-tokens";
+import { STARTING_NAME_TAGS, nameTagSetOf } from "../../lib/cards/staff-code-tokens";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -29,11 +29,23 @@ describe("BSC: parsePlayersFieldTagged exposes the name's own tags", () => {
     for (const tag of nameTags) expect(parsed.chips).toContain(tag);
   });
 
-  test("a card-type chip the name carried is a chip, not a name tag", () => {
+  test("a card-type chip the name carried is a tag like any other (NEO-915)", () => {
     const parsed = parsePlayersFieldTagged("Pete Rose LL MGR", STARTING_NAME_TAGS);
     expect(parsed.chips).toEqual(["LL", "MGR"]);
+    expect(parsed.nameTags).toEqual(["LL", "MGR"]);
+    expect(parsePlayersFieldTagged("Pete Rose LL", STARTING_NAME_TAGS).nameTags).toEqual(["LL"]);
+    // A chip the chip reader takes (before a parenthetical list) is exposed once, too.
+    const paren = parsePlayersFieldTagged("National League Leaders RBI LL (Kyle Schwarber, Pete Alonso)", STARTING_NAME_TAGS);
+    expect(paren.chips).toEqual(["LL"]);
+    expect(paren.nameTags).toEqual(["LL"]);
+  });
+
+  test("a chip the admin has forgotten is not read: it stays on the name and is claimed by nothing", () => {
+    const noLl = nameTagSetOf([...STARTING_NAME_TAGS].filter((token) => token !== "LL"));
+    const parsed = parsePlayersFieldTagged("Pete Rose LL MGR", noLl);
+    expect(parsed.players).toEqual(["Pete Rose LL"]);
+    expect(parsed.chips).toEqual(["MGR"]);
     expect(parsed.nameTags).toEqual(["MGR"]);
-    expect(parsePlayersFieldTagged("Pete Rose LL", STARTING_NAME_TAGS).nameTags).toBeUndefined();
   });
 
   test("a name with no run, and a team card, have none", () => {
