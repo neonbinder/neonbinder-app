@@ -1,13 +1,13 @@
 import { dollars } from "@/app/collection/final/inventory/listing/copy";
 import type { IntakeInProgress, SalesTotals, SoldTotal } from "../fake-data";
 import { count } from "./bits";
-import { sortedLabel, sortedTodayLabel } from "./Hopper";
 
 /**
- * NEO-853 — the dashboard's stat widgets: what sold today and this week, and
- * the runs sorted this week and today. "Nice to see", never an action, so they
- * draw only beside Out the Door (an order waits to ship) and only the ones
- * that fit there (`statsFit`).
+ * NEO-853, NEO-912 — the dashboard's stat widgets: what sold today and this
+ * week, and the runs sorted this week and today. "Nice to see", never an
+ * action, so they fill the side column beside whatever leads the top band (Out
+ * the Door, the set boards or the all-shipped tile), after the actions, and
+ * only the ones that fit there (`statsFit`). With nothing leading, none draw.
  *
  * Jason's order: sales today, sales this week, runs sorted this week, runs
  * sorted today. A widget whose number is zero is not drawn.
@@ -17,10 +17,20 @@ export interface StatWidget {
   key: "salesToday" | "salesWeek" | "runsWeek" | "runsToday";
   /** The big number: "$42.50", "6". A floor reads "$42.50+". */
   value: string;
-  /** Its words beside it: "3 orders today", "runs sorted this week". */
+  /** Its words beside it: "3 orders sold today", "runs sorted this week". */
   words: string;
   /** Sales are lit green (Out the Door's), runs blue (the hopper's score). */
   tone: "green" | "blue";
+}
+
+/** "run sorted this week", "runs sorted this week": the words beside the week's number. */
+export function sortedLabel(sortedThisWeek: number): string {
+  return `${sortedThisWeek === 1 ? "run" : "runs"} sorted this week`;
+}
+
+/** "run sorted today", "runs sorted today": the words beside today's number (NEO-853). */
+export function sortedTodayLabel(sortedToday: number): string {
+  return `${sortedToday === 1 ? "run" : "runs"} sorted today`;
 }
 
 /** "$42.50" for the Sales tab's own formatter; a floor (the read stopped early) adds a plus. */
@@ -43,10 +53,10 @@ export function statWidgets(totals: SalesTotals | undefined, intake: IntakeInPro
   if (!totals) return [];
   const out: StatWidget[] = [];
   if (totals.today.cents > 0) {
-    out.push({ key: "salesToday", value: amount(totals.today), words: `${orders(totals.today)} today`, tone: "green" });
+    out.push({ key: "salesToday", value: amount(totals.today), words: `${orders(totals.today)} sold today`, tone: "green" });
   }
   if (totals.week.cents > 0) {
-    out.push({ key: "salesWeek", value: amount(totals.week), words: `${orders(totals.week)} this week`, tone: "green" });
+    out.push({ key: "salesWeek", value: amount(totals.week), words: `${orders(totals.week)} sold this week`, tone: "green" });
   }
   if (intake && intake.sortedThisWeek > 0) {
     out.push({ key: "runsWeek", value: String(intake.sortedThisWeek), words: sortedLabel(intake.sortedThisWeek), tone: "blue" });

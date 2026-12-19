@@ -72,10 +72,11 @@ export async function holdOneOffReads(page: Page): Promise<OneOffReadsHold> {
 }
 
 /**
- * NEO-853, desktop only (beside Out the Door, not stacked under it): the
- * "Totals" list sits to the right of `lead` (the Out the Door region) and its
- * last widget ends no lower than `lead` does. Polled: an order that opens or
- * closes resizes the lead, and the list is fitted to it again.
+ * NEO-853, NEO-912, desktop only (beside the lead, not stacked under it): the
+ * "Totals" list sits to the right of `lead`, the region that leads the top band
+ * (Out the Door, with orders or all shipped, or the set boards), and its last
+ * widget ends no lower than `lead` does. Polled: a lead that grows or shrinks
+ * (an order opened or closed) has the list fitted to it again.
  */
 export async function expectTotalsWithinLead(totals: Locator, lead: Locator): Promise<void> {
   await expect
@@ -83,12 +84,12 @@ export async function expectTotalsWithinLead(totals: Locator, lead: Locator): Pr
       async () => {
         const [list, beside] = [await totals.boundingBox(), await lead.boundingBox()];
         if (!list || !beside) return "not drawn";
-        if (list.x < beside.x + beside.width) return "not beside Out the Door";
+        if (list.x < beside.x + beside.width) return "not beside the lead";
         const over = list.y + list.height - (beside.y + beside.height);
         // Half a pixel of rounding between the two boxes.
-        return over <= 0.5 ? "within" : `${over}px below Out the Door`;
+        return over <= 0.5 ? "within" : `${over}px below the lead`;
       },
-      { message: "the Totals list stays beside Out the Door and never runs below it" },
+      { message: "the Totals list stays beside the lead and never runs below it" },
     )
     .toBe("within");
 }

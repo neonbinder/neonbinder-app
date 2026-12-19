@@ -17,7 +17,7 @@ import { Pending, PendingLine, PendingSpines } from "./Skeleton";
 import CrewDesk from "./CrewDesk";
 import { useCrew } from "./crew";
 import AdminTiles from "./AdminTiles";
-import ShippingBand from "./ShippingBand";
+import TopBand from "./TopBand";
 import { statWidgets } from "./stats";
 import { useMlbReviewCounts } from "./mlbReview";
 import { useSetsToBuildCount } from "./setsToBuild";
@@ -46,21 +46,22 @@ import "./combined.css";
  *      screen. Only the tiles that exist draw, left to right, wrapping only
  *      when they do not fit; none, none drawn. The signed-in page only.
  *   2. The top band: a lead section with a side column beside it.
- *      - Side: In the Hopper (any scans in intake, or a run sorted this
- *        week), then Needs a Look (a problem order, or a box with cards
- *        not listed).
+ *      - Side, in this order (NEO-912): Needs a Look (a problem order, an
+ *        in-person sale to confirm, or a box with cards not listed), In the
+ *        Hopper (only a scan still open to act on), then the stat widgets
+ *        (`TopBand`, `./stats`): sales today, sales this week, runs sorted
+ *        this week, runs sorted today. A widget whose number is zero is
+ *        skipped. The first two (the actions) always draw, even when they
+ *        leave blank space beside the lead; the widgets draw only as many as
+ *        fit in the height the lead leaves, so the two columns end about level.
  *      - Lead, by one rule: an order waiting to ship puts Out the Door first
  *        (the boards follow the band); otherwise On the Bubble, the set
- *        boards, leads (Out the Door's "all shipped" line follows it).
- *        Out the Door shows only for an account that sells; the boards only
- *        when a set is being built.
- *      NEO-853: with an order waiting to ship (and only then) the side column
- *      is the actions first (the hopper's runs to finish, Needs a Look), then
- *      stat widgets (`ShippingBand`): sales today, sales this week, runs
- *      sorted this week, runs sorted today, each drawn only when its number is
- *      above zero and only the ones that fit in Out the Door's height. The
- *      hopper then leaves the week's score to its widget. Everything else
- *      about the band, and the whole of it with no order to ship, is as it was.
+ *        boards, leads (Out the Door's all-shipped tile follows it), and with
+ *        no boards the all-shipped tile leads. Out the Door shows only for an
+ *        account that sells; the boards only when a set is being built.
+ *      - With no lead at all (an account that does not sell and builds no
+ *        set) there is nothing to match: only the actions draw, in a narrow
+ *        column, and no widgets.
  *      Right below the band and the section that follows it (Out the Door or
  *      the boards), an admin's usage counts (`UsageCounts`,
  *      NEO-787): users and cards in collections and inventory, the nightly
@@ -245,12 +246,8 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
   // The one ordering rule: an order waiting to ship leads; else the boards do. Until it can be decided
   // (the sales, and the boards when no order waits, have answered) one lead skeleton holds the place.
   const ordersToShip = !waiting("sales") && (data.sales?.unshipped.length ?? 0) > 0;
-  // NEO-853: with an order to ship, the week's score is a stat widget beside Out the Door, not repeated in the hopper.
-  const hopper = waiting("hopper") ? (
-    <Pending className="h-28" />
-  ) : hopperShows(data.intake, !ordersToShip) ? (
-    <Hopper intake={data.intake} wanted={wanted} week={!ordersToShip} />
-  ) : null;
+  // NEO-912: the hopper is only the scans still open; the runs sorted are stat widgets.
+  const hopper = waiting("hopper") ? <Pending className="h-28" /> : hopperShows(data.intake) ? <Hopper intake={data.intake} wanted={wanted} /> : null;
   const look = waiting("look") ? <Pending className="h-20" /> : needsALook(data) ? <NeedsALook data={data} /> : null;
   const closest = boards[0] ? { label: boards[0].label, need: boards[0].need } : null;
 
@@ -258,19 +255,28 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
   const shipLeads = ordersToShip || !scoreboard;
   const lead = !leadKnown ? <Pending className="h-64" /> : shipLeads ? ship : scoreboard;
   const after = !leadKnown ? null : shipLeads ? (waiting("boards") ? <Pending className="h-64" /> : scoreboard) : ship;
-  const side =
+  // The actions, Needs a Look first (NEO-912), then the hopper.
+  const actions =
     hopper || look ? (
-      <div className="flex min-w-0 flex-col gap-8">
-        {hopper}
+      <>
         {look}
-      </div>
+        {hopper}
+      </>
     ) : null;
-  const stats = ordersToShip ? statWidgets(data.salesTotals, waiting("hopper") ? null : data.intake) : [];
+  // The widgets fill beside whatever leads (NEO-912), offered only once both actions have answered, so a tile is
+  // never drawn and then pushed out by an action that arrives; with no lead there is nothing to match.
+  const sideKnown = !waiting("hopper") && !waiting("look");
+  const offered = sideKnown ? statWidgets(data.salesTotals, data.intake) : [];
+  const stats = leadKnown && lead ? offered : [];
+  // The side column stays reserved while the totals are unanswered (a real page: `loading` is set; the demo has none)
+  // or the lead is still to be decided with widgets on offer, so the lead is never drawn full width and then narrowed.
+  const totalsPending = data.loading !== undefined && data.salesTotals === undefined;
+  const hold = totalsPending || (!leadKnown && offered.length > 0);
   const sync = waiting("sync") ? <Pending className="h-14 max-w-2xl" /> : data.syncStatus ? <SyncStatus status={data.syncStatus} /> : null;
   // The catalog's news shows for everyone; with nothing else up top, it leads, once everything up top has answered.
   const news = waiting("news") ? <Pending className="h-44" /> : <NewOnNeonBinder sets={data.newSets} />;
   const topKnown = !(["sync", "sales", "boards", "hopper", "look"] as const).some(waiting);
-  const newsLeads = topKnown && !lead && !side && !sync;
+  const newsLeads = topKnown && !lead && !actions && !sync;
 
   // The third shelf is the boxes' once one is in use. An empty shelf carries a way in: shelf 2 to
   // Collection's Add cards while it holds no binder, shelf 3 to Inventory's until there is a box.
@@ -284,7 +290,7 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
   // An open binder with nothing in it stays shut: no pages to turn.
   const openEmpty = open !== null && open.cardCount === 0 && !open.checklist;
 
-  const band = lead && side ? (shipLeads ? "lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]" : "lg:grid-cols-[minmax(0,1fr)_22rem]") : "";
+  const columns = shipLeads ? "lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]" : "lg:grid-cols-[minmax(0,1fr)_22rem]";
 
   return (
     <div ref={rootRef} className="space-y-12">
@@ -310,16 +316,8 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
       <AdminTiles />
       {newsLeads && news}
 
-      {ordersToShip ? (
-        <ShippingBand lead={lead} actions={hopper || look ? <>{hopper}{look}</> : null} stats={stats} />
-      ) : (
-        (lead || side) && (
-          <div className={lead ? `grid gap-8 lg:items-start ${band}` : "max-w-2xl"}>
-            {lead}
-            {side}
-          </div>
-        )
-      )}
+      {/* One TopBand whatever resolves, so a lead settling on none never remounts the actions (a focused link keeps focus). */}
+      {(lead || actions) && <TopBand lead={lead} columns={columns} actions={actions} stats={stats} hold={hold} />}
       {after}
       {/* An admin's usage counts (NEO-787), right below anything that needs action: the signed-in page's only. */}
       <UsageCounts />
