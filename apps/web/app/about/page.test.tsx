@@ -41,6 +41,25 @@ describe("AboutPage player data credit", () => {
     }
   });
 
+  it("credits fastRhockey with its data repo, the CC BY 4.0 licence and a word on changes (NEO-907), and names the NHL nowhere", () => {
+    const section = renderAbout();
+    const paragraph = section.getByText(/^Some of our hockey player details/);
+    expect(paragraph.textContent).toBe(
+      "Some of our hockey player details, like teams and seasons, come from fastRhockey (opens in new tab), shared under CC BY 4.0 (opens in new tab). We adjust what comes in to fit Neon Binder, so our records can differ from theirs.",
+    );
+    const links = [
+      ["fastRhockey (opens in new tab)", "https://github.com/sportsdataverse/fastRhockey-nhl-data"],
+      ["CC BY 4.0 (opens in new tab)", "https://creativecommons.org/licenses/by/4.0/"],
+    ] as const;
+    for (const [name, href] of links) {
+      const link = within(paragraph).getByRole("link", { name });
+      expect(link.getAttribute("href")).toBe(href);
+      expect(link.getAttribute("target")).toBe("_blank");
+      expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    }
+    expect(document.body.textContent).not.toMatch(/\bNHL\b/);
+  });
+
   it("keeps the nflverse and CollegeFootballData credits, and names ESPN nowhere", () => {
     const section = renderAbout();
     expect(

@@ -47,6 +47,11 @@ node_modules to the scratchpad, apply it there, and run tsc plus `vitest related
 A `season` field means different file labels per row kind (NBA label-1, college label):
 state it per row in the spec.
 
+**Measured on NEO-907 (2 player slots, 1 source, 1 team slot):** green typecheck needed
+`bulkLoad.ts` ID_SLOTS + 2 unions and the two sport switches in `mlbSyncSuggestions.ts`,
+nothing in `testing.ts`. A history whose rule writes whole stints (a gap year inside one
+stint) cannot resume by season: give its record a cursor over the team id and per-team rows.
+
 **Why:** a "C1 schema only" unit that owns just `schema.ts`/`sourceSlots.ts`
 cannot hand back a green typecheck without touching `bulkLoad.ts`.
 **How to apply:** when planning a slot/source widening, give the schema unit the

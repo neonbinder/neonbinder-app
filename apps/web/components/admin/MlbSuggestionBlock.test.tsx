@@ -33,12 +33,15 @@ vi.mock("../../convex/_generated/api", () => ({
 let rowsForTarget: unknown[] = [];
 let pendingTargets: { targetIds: string[]; capped: boolean } | undefined;
 let parentLabels: unknown[] | undefined;
+/** The arguments each `listPending` read was asked with (NEO-907). */
+const listPendingArgs: unknown[] = [];
 const mockApprove = vi.fn();
 const mockDismiss = vi.fn();
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string, args: unknown) => {
     if (args === "skip") return undefined;
+    if (ref === "mlbSyncSuggestions.listPending") listPendingArgs.push(args);
     if (ref === "mlbSyncSuggestions.forTarget") return rowsForTarget;
     if (ref === "mlbSyncSuggestions.pendingTargets") return pendingTargets;
     if (ref === "teams.parentClubLabels") return parentLabels;
@@ -67,6 +70,7 @@ const row = (extra: Record<string, unknown>) => ({
 beforeEach(() => {
   rowsForTarget = [];
   pendingTargets = undefined;
+  listPendingArgs.length = 0;
   parentLabels = undefined;
   mockApprove.mockReset().mockResolvedValue({ status: "approved" });
   mockDismiss.mockReset().mockResolvedValue({ status: "dismissed" });
@@ -777,8 +781,8 @@ describe("MlbReviewList", () => {
 });
 
 describe("useMlbReview", () => {
-  function Probe() {
-    const review = useMlbReview("players");
+  function Probe({ sportId }: { sportId?: string } = {}) {
+    const review = useMlbReview("players", sportId as never);
     const location = useLocation();
     return (
       <div>
@@ -812,6 +816,21 @@ describe("useMlbReview", () => {
     expect(screen.getByText("url:?player=p1&review=1")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "flip" }));
     expect(screen.getByText("url:?player=p1")).toBeTruthy();
+  });
+
+  it("asks the list for the sport it was given, and for none when it has none (NEO-907)", () => {
+    pendingTargets = { targetIds: ["p1"], capped: false };
+    const { unmount } = render(<Probe />, "/admin/players?review=1");
+    expect(listPendingArgs.at(-1)).toEqual({ screen: "players" });
+    unmount();
+    render(<Probe sportId="sport-hockey" />, "/admin/players?review=1");
+    expect(listPendingArgs.at(-1)).toEqual({ screen: "players", sportId: "sport-hockey" });
+  });
+
+  it("never reads the list while review is off, whatever the sport (NEO-907)", () => {
+    pendingTargets = { targetIds: ["p1"], capped: false };
+    render(<Probe sportId="sport-hockey" />, "/admin/players");
+    expect(listPendingArgs).toEqual([]);
   });
 
   it("opens in review mode from a pasted link, and drops the param once nothing is left", () => {

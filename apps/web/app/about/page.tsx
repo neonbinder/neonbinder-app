@@ -138,6 +138,35 @@ export default function AboutPage() {
                 </a>
                 . We adjust what comes in to fit Neon Binder, so our records can differ from theirs.
               </p>
+              {/* NEO-907 — fastRhockey shares its NHL roster file under CC BY 4.0
+                  (sportsdataverse). Same three asks: credit, a licence link and
+                  a word on changes. It credits only what the file gives: who
+                  played for each team. The NHL's own data (birth dates, draft
+                  picks, head coaches) gets no credit line, like the ESPN pages
+                  above. */}
+              <p className="text-lg text-ink-2 leading-relaxed mt-4">
+                Some of our hockey player details, like teams and seasons, come from{" "}
+                <a
+                  href="https://github.com/sportsdataverse/fastRhockey-nhl-data"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-neon-blue-text underline underline-offset-2 hover:text-neon-teal-text focus-outline rounded-sm"
+                >
+                  fastRhockey
+                  <span className="sr-only"> (opens in new tab)</span>
+                </a>
+                , shared under{" "}
+                <a
+                  href="https://creativecommons.org/licenses/by/4.0/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-neon-blue-text underline underline-offset-2 hover:text-neon-teal-text focus-outline rounded-sm"
+                >
+                  CC BY 4.0
+                  <span className="sr-only"> (opens in new tab)</span>
+                </a>
+                . We adjust what comes in to fit Neon Binder, so our records can differ from theirs.
+              </p>
               {/* NEO-772 — the college football sync reads CollegeFootballData.com. */}
               <p className="text-lg text-ink-2 leading-relaxed mt-4">
                 Data provided by{" "}
