@@ -74,6 +74,26 @@ describe("one row per signer: a section whose every number repeats", () => {
     expect(split.rows).toEqual(single.rows);
   });
 
+  it("is a manager card when any of its rows is tagged MANAGER (bilingual layout)", () => {
+    const line = (at: number, number: string, name: string, tag?: string) => ({
+      line: at,
+      page: 1,
+      cells: [number, "稲川 ⻯汰", "福岡ソフトバンクホークス", number, name, "Fukuoka Hawks", ...(tag ? [tag] : [])],
+      xs: [72, 100, 200, 360, 400, 500, ...(tag ? [600] : [])],
+    });
+    const records = [
+      line(1, "1", "Ryuta Inagawa"),
+      line(2, "1", "Hiroki Kokubo", "MANAGER"),
+      line(3, "2", "Yuki Yanagita"),
+      line(4, "2", "Kensuke Kondoh"),
+    ];
+    const out = parsePublishedChecklistCells({ format: "pdf", records }, { setYear: "2026" });
+    expect(out.rows.map((r) => [r.players.join(" + "), r.manager])).toEqual([
+      ["Ryuta Inagawa + Hiroki Kokubo", true],
+      ["Yuki Yanagita + Kensuke Kondoh", undefined],
+    ]);
+  });
+
   it("an all-prospect combined row names no mixed claim, as a single row does", () => {
     const split = csv("D,1,A Guy,Prospect (Frisco)", "D,1,B Guy,Prospect (Tulsa)", "D,2,C Guy,Prospect (Reno)", "D,2,E Guy,Prospect (Reno)");
     expect(split.rows[0]).toEqual({
@@ -202,6 +222,13 @@ describe("one row per signer: sections left as they read", () => {
   it("the players under a number are the same player (folded)", () => {
     unchanged(["D,1,José Ramírez,X", "D,1,Jose Ramirez,X", "D,2,E Five,X", "D,2,F Six,X"]);
     unchanged(["D,1,Same Name,X", "D,1,Same Name,Y", "D,2,E Five,X", "D,2,F Six,X"]);
+    // The same name in the other order.
+    unchanged(["D,1,Aaron Judge,X", "D,1,Judge Aaron,X", "D,2,E Five,X", "D,2,F Six,X"]);
+  });
+
+  it("a father and son are different players", () => {
+    const out = csv("D,1,Ken Griffey Sr.,X", "D,1,Ken Griffey Jr.,X", "D,2,E Five,X", "D,2,F Six,X");
+    expect(out.rows[0].players).toEqual(["Ken Griffey Sr.", "Ken Griffey Jr."]);
   });
 
   it("a row has a variation name or a No Team claim", () => {
@@ -216,6 +243,24 @@ describe("one row per signer: sections left as they read", () => {
   it("agreeing print runs combine", () => {
     const out = csv("D,1,A One PR100,X", "D,1,B Two PR100,X", "D,2,E Five,X", "D,2,F Six,X");
     expect(out.rows[0]).toMatchObject({ players: ["A One", "B Two"], unnumberedPrintRun: 100 });
+  });
+
+  it("serial print runs (foil × colour layout): agreeing ones combine, a clash leaves that section alone", () => {
+    const head = "Set,Subset,Name,Checklist,Foil,RWB,Silver,Gold,MEM,BASE";
+    const row = (name: string, number: string, silver: number) => `S,Duals,${name},${number},Prismatic,,${silver},1,No,Auto`;
+    const out = parsePublishedChecklist(
+      [head, row("A One", "D-1", 5), row("B Two", "D-1", 9), row("C Three", "D-2", 5), row("D Four", "D-2", 5)].join("\n"),
+      { mode: "set" },
+    );
+    const inSection = (name: string) =>
+      out.rows.filter((r) => r.subset === name).map((r) => [r.number, r.players.join(" + "), r.printRun]);
+    expect(inSection("Duals Prismatic Gold")).toEqual([["D-1", "A One + B Two", 1], ["D-2", "C Three + D Four", 1]]);
+    expect(inSection("Duals Prismatic Silver")).toEqual([
+      ["D-1", "A One", 5],
+      ["D-1", "B Two", 9],
+      ["D-2", "C Three", 5],
+      ["D-2", "D Four", 5],
+    ]);
   });
 
   it("a combined row would break a limit: the whole section stays", () => {

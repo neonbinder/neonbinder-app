@@ -110,7 +110,7 @@ import {
   type FoilColourRecord,
 } from "./foil-colour-layout";
 import { cleanseExternalName } from "../entities/cleanse-name";
-import { orderedEntityNameCompareKey } from "../entities/normalize-name";
+import { entityNameCompareKey } from "../entities/normalize-name";
 import {
   readBracketedUnnumberedPrintRun,
   splitUnnumberedPrintRun,
@@ -1792,7 +1792,7 @@ function signerRuns(
     if (row.noNumber || row.noTeam || row.variationName !== undefined) return null;
     if (row.players.length !== 1) return null;
     if (run.length > 0 && rows[run[0]].number === row.number) {
-      const key = orderedEntityNameCompareKey(row.players[0]);
+      const key = entityNameCompareKey(row.players[0]);
       if (players.has(key)) return null;
       players.add(key);
       if (printRun !== undefined && row.printRun !== undefined && printRun !== row.printRun) return null;
@@ -1812,7 +1812,7 @@ function signerRuns(
     if (seen.has(row.number)) return null;
     seen.add(row.number);
     run = [i];
-    players = new Set([orderedEntityNameCompareKey(row.players[0])]);
+    players = new Set([entityNameCompareKey(row.players[0])]);
     printRun = row.printRun;
     unnumberedPrintRun = row.unnumberedPrintRun;
   }

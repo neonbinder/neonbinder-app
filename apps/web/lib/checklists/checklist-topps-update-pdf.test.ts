@@ -85,6 +85,10 @@ describe("Topps Update Series 2026 PDF through the real reader and parser", () =
     // NEO-914: the combos and dual autographs print one line per player, so
     // their 238 lines are 119 cards.
     expect(sections.rowCount).toBe(3729);
+    expect(section("VETERAN COMBOS").rows).toHaveLength(16);
+    expect(rowsFor("VETERAN COMBOS", "Shohei Ohtani").map((r) => r.players)).toEqual([
+      ["Shohei Ohtani", "Kyle Tucker"],
+    ]);
     expect(sections.skipped).toHaveLength(28);
     expect(new Set(sections.skipped.map((s) => s.reason))).toEqual(
       new Set(["Only one column here, so it isn't a card"]),
