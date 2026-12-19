@@ -23,7 +23,7 @@ vi.mock("@clerk/clerk-react", () => ({
   }),
 }));
 
-import BinderTabs, { NAV_ITEMS, navCountText, type NavCounts } from "./binder-tabs";
+import BinderTabs, { NAV_ITEMS, NavCountBadge, navCountText, type NavCounts } from "./binder-tabs";
 
 /** What a control's aria-describedby points at, as text. */
 function described(el: HTMLElement): string | undefined {
@@ -151,6 +151,20 @@ describe("BinderTabs", () => {
       renderTabs({ requests: { unread: 2, more: false } });
       expect(screen.queryByRole("link", { name: "Admin" })).toBeNull();
       expect(described(screen.getByRole("link", { name: "Requests" }))).toBe("2 unread");
+    });
+
+    it("NavCountBadge says unread by default, and \"open\" in pink when asked (NEO-916)", () => {
+      const { container } = render(
+        <>
+          <NavCountBadge id="a" text="3" />
+          <NavCountBadge id="b" text="99+" word="open" tone="pink" />
+        </>,
+      );
+      const [plain, pink] = Array.from(container.querySelectorAll(".tab-count"));
+      expect(plain.textContent).toBe("3 unread");
+      expect(plain.classList.contains("tab-count-pink")).toBe(false);
+      expect(pink.textContent).toBe("99+ open");
+      expect(pink.classList.contains("tab-count-pink")).toBe(true);
     });
 
     it("reads nothing for no count", () => {

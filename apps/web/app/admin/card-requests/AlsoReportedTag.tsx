@@ -3,7 +3,7 @@ import { ALSO_REPORTED_INK, alsoReportedLine, alsoReportedSpoken } from "./syncR
 /**
  * NEO-536 — "+3 reported", one look wherever a sync report shows how many
  * other collectors reported the same set: the dashboard's "From collectors"
- * rows and the Sync reports list on Card Requests. A blue pill (the crew's
+ * rows and the Sync reports list on Collector Requests. A blue pill (the crew's
  * colour, not the warning amber). The pill is seen; a reader hears
  * "also reported by 3 other collectors" in its place. Nothing for none.
  */

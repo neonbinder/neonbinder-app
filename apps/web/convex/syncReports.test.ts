@@ -864,8 +864,13 @@ describe("queue and review", () => {
     await record(s, { variantId: s.fx.goldId, problems: held });
     const withCrew = await mk(s.fx.goldId);
     let at = 2_000_000_000_000;
+    // Counted as the engine counts them: the queue reads a thread only when `messageCount` says it has messages.
     const post = (id: Id<"requests">, from: "collector" | "crew", body: string) =>
-      s.t.run((ctx) => ctx.db.insert("requestMessages", { requestId: id, ownerId: ME.subject, from, body, at: (at += 1000) }));
+      s.t.run(async (ctx) => {
+        await ctx.db.insert("requestMessages", { requestId: id, ownerId: ME.subject, from, body, at: (at += 1000) });
+        const was = (await ctx.db.get(id))!;
+        await ctx.db.patch(id, { messageCount: was.messageCount + 1, lastMessageFrom: from });
+      });
     const noteOf = async (id: Id<"requests">) =>
       (await s.admin.query(api.requests.queue, { view: "open", kind: "listings" })).rows.find((r) => r._id === id)?.note;
     // Collector note, then 5 crew replies: it is the 6th newest, out of reach.

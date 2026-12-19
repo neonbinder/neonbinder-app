@@ -21,6 +21,10 @@ export const HOUR_MS = 60 * 60 * 1000;
 export const MAX_MY_REQUESTS = 100;
 /** Requests a crew queue read returns (one more says "more"). */
 export const MAX_CREW_QUEUE = 100;
+/** Resolved requests a crew read returns when it asks for no `limit`, and the step "Show more" takes. */
+export const CLOSED_QUEUE_PAGE = 50;
+/** The most resolved requests one crew read returns, whatever `limit` asks. */
+export const CLOSED_QUEUE_MAX = 500;
 /** Unread requests a badge counts before it reads "99+". */
 export const UNREAD_BADGE_CAP = 99;
 /** The most sync requests one crew close or reply to a group settles. */

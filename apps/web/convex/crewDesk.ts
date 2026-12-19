@@ -38,7 +38,7 @@ import { MAX_OPEN_SYNC_REPORTS } from "../lib/collection/sync-report";
 import type { RequestAwaiting } from "../lib/requests/types";
 
 type SyncRequest = Extract<Doc<"requests">, { kind: "sync" }>;
-/** A card or set request, or (NEO-381) a stock photo suggestion: the asks Card Requests decides. */
+/** A card or set request, or (NEO-381) a stock photo suggestion: the asks Collector Requests decides. */
 type CatalogRequest = Extract<Doc<"requests">, { kind: "card" | "set" | "photo" }>;
 const CATALOG_KINDS = ["card", "set", "photo"] as const;
 const isCatalogRequest = (r: Doc<"requests">): r is CatalogRequest =>
@@ -50,7 +50,7 @@ export const CREW_DESK_SHOWN = 6;
  * Asks of each kind `waiting` lists, oldest first: what the dashboard draws
  * (`app/dashboard/screen/crew.ts` `WAITING_SHOWN`, pinned equal by
  * `CrewDesk.test.tsx`). The dashboard merges the two kinds oldest first and
- * draws that many, so neither kind needs more; the rest live on Card Requests.
+ * draws that many, so neither kind needs more; the rest live on Collector Requests.
  */
 export const CREW_DESK_WAITING = 8;
 /** Unread requests `mine` reads at most for "New reply" rows (open or closed). */

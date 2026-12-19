@@ -9,7 +9,10 @@
 // adds the card, moves the copy onto it, and the outcome says "Their photo is
 // being made into its stock photo." (one side sent). In /requests the crew's
 // message ends "Your photo is being made into this card's stock photo for
-// everyone." (the render posts how it came out as a later note). The photo is made
+// everyone." The render posts how it came out as a later message, "Your photo is
+// now this card's stock photo.": the collector reads that too, at the end (left
+// unread, it would add to the Requests count the account's next spec reads).
+// The photo is made
 // at the stock size in the background; once it lands, the card's face in the
 // collector's drawer is described "Stock photo" (the copy has no photo of its
 // own: the request's photo belonged to the private card, which the approval
@@ -149,14 +152,14 @@ test(
     await expect(page.getByRole("status").filter({ hasText: new RegExp(`#${escapeRe(number)}.*to Main`) })).toBeVisible();
 
     // --- The admin ticks "Also use as the stock photo" and approves --------------
-    await page.goto("/admin/card-requests?status=waiting");
-    await expect(page.getByRole("heading", { level: 2, name: "Card Requests" })).toBeVisible();
+    await page.goto("/admin/card-requests");
+    await expect(page.getByRole("heading", { level: 2, name: "Collector Requests" })).toBeVisible();
     await expect(page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: "Waiting", exact: true })).toBeChecked();
     // The queue is shared by every shard: the request is found by its minted card, never by position.
     const queued = page
       .getByRole("region", { name: "Requests" })
       .getByRole("button", { name: new RegExp(`^Card: ${escapeRe(label)}`) });
-    await expect(queued.getByText(/· photos$/)).toBeVisible();
+    await expect(queued.getByText(/^photos · /)).toBeVisible();
     await queued.click();
     await expect(page).toHaveURL(/[?&]open=/);
     const review = page.getByRole("region", { name: "Review" });
@@ -315,6 +318,21 @@ test(
     } finally {
       await visitorContext.close();
     }
+
+    // --- The collector reads that it is made: the render's own message on the thread ---
+    // From Closed, where an added request always is: the message is a new reply only if it landed after the thread was
+    // last open (landing on the open thread, it was read there).
+    await page.goto("/requests?show=closed");
+    await expect(page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: "Closed", checked: true })).toBeVisible();
+    await row.click();
+    await expect(thread.getByRole("heading", { level: 2, name: label, exact: true })).toBeFocused();
+    await expect(
+      thread.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: "Your photo is now this card's stock photo." }),
+    ).toBeVisible();
+    await stepOutOfThread(page, isMobile, thread, yours);
+    // Read: the row stands, with nothing of it left as a new reply.
+    await expect(row.getByText("Added", { exact: true })).toBeVisible();
+    await expect(row.getByText("New reply", { exact: true })).toHaveCount(0);
 
     // --- Clean up: the copy goes, then the binder --------------------------------------
     const last = await toChecklist();
