@@ -1,8 +1,9 @@
 // NEO-643 (R1): a checklist name written with BSC's backslash for an accent, or
 // with an accent the card does not carry, is the SAME name: it pairs its card
 // in Match Cards at 100% with no name to choose, and a checklist-only row
-// written that way is read and kept under its clean name. READ-ONLY: the spec
-// leaves by Match Cards' Cancel, so nothing is saved and the walk never opens.
+// written that way is read and kept under its clean name. So is one that ends in
+// staff codes ("Mookie Betts HC / TA", NEO-871). READ-ONLY: the spec leaves by
+// Match Cards' Cancel, so nothing is saved and the walk never opens.
 //
 // The change: every name matcher folds accents and DELETES stray junk
 // characters (`\`, soft hyphen, zero-width; `foldNameText`,
@@ -11,7 +12,7 @@
 // "Sh\ohei Ohtani" is read as "Shohei Ohtani". No recorded BSC fixture holds a
 // backslash, so the spec puts the junk in the checklist it uploads (built in
 // memory from the set's capture: the same 10 rows, two of them respelled, plus
-// one checklist-only row).
+// two checklist-only rows).
 //
 // What it proves, in the order the operator meets it:
 //   MATCH CARDS: all 10 cards are Matched. #3 (checklist "Mark DeR\osa") and #5
@@ -21,7 +22,10 @@
 //     separator ("der osa"), so #3 carried the picker.
 //   CHECKLIST ONLY: the row "Sh\ohei Ohtani" (#11, no BSC card) reads "Shohei
 //     Ohtani" and, kept, sits on the Keeping shelf under that clean name.
-//   CANCEL: Match Cards' Cancel discards the one keep; no card is saved, the
+//     "Mookie Betts HC / TA" (#12) does the same as "Mookie Betts": the trailing
+//     staff codes come off before the cell is split into people (NEO-871), or the
+//     row would hold two, "Mookie Betts HC" and "TA".
+//   CANCEL: Match Cards' Cancel discards the two keeps; no card is saved, the
 //     Tidy Up walk never opens, and the checklist holds the cards it held before.
 //
 // NEO-645 (D2): the entry-review wizard is gone, and a walk on this set would
@@ -39,8 +43,8 @@
 // (`checklistTotal`) and proves Cancel left it unchanged; Match Cards opens and
 // pairs the same way on both (measured on the committed set: 10 before, 10
 // after, Matched (10)). Every one of the 10 cards has a row, so BSC is asked for
-// no card (GUIDE, "Checklist first"); the new row #11 is checklist-only and
-// costs no BSC call. Nothing here writes, so it never spends the writer's
+// no card (GUIDE, "Checklist first"); the new rows #11 and #12 are checklist-only
+// and cost no BSC call. Nothing here writes, so it never spends the writer's
 // fresh-only seed.
 //
 import type { Page } from "@playwright/test";
@@ -68,6 +72,9 @@ const REYNOLDS_ACCENT = "Harold Reynólds";
 const OHTANI_JUNK = "Sh\\ohei Ohtani";
 const OHTANI = "Shohei Ohtani";
 const OHTANI_ROW: ChecklistRow = { number: "11", player: OHTANI_JUNK, team: "No Team" };
+/** NEO-871: a second checklist-only row, its name ending in a run of staff codes. */
+const BETTS = "Mookie Betts";
+const BETTS_ROW: ChecklistRow = { number: "12", player: `${BETTS} HC / TA`, team: "No Team" };
 
 /** One cell into CSV (quoted when it holds a comma or a quote). */
 const csvCell = (cell: string) => (/[",\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell);
@@ -93,7 +100,7 @@ async function checklistTotal(page: Page): Promise<number> {
   return total;
 }
 
-/** The capture's rows with #3 and #5 respelled, then the checklist-only row. */
+/** The capture's rows with #3 and #5 respelled, then the two checklist-only rows. */
 function buildChecklist(): { csv: string; rows: number } {
   const capture = checklistRows(CHECKLISTS.starsOfMlbNetwork);
   const respelled = new Map([
@@ -107,14 +114,16 @@ function buildChecklist(): { csv: string; rows: number } {
     expect(row.player, `card #${row.number} in the capture`).toBe(change.from);
     return { ...row, player: change.to };
   });
-  expect(capture.some((row) => row.number === OHTANI_ROW.number), "#11 is not one of BSC's cards").toBe(false);
-  const all = [...rows, OHTANI_ROW];
+  for (const extra of [OHTANI_ROW, BETTS_ROW]) {
+    expect(capture.some((row) => row.number === extra.number), `#${extra.number} is not one of BSC's cards`).toBe(false);
+  }
+  const all = [...rows, OHTANI_ROW, BETTS_ROW];
   const csv = ["number,player,team", ...all.map((r) => [r.number, r.player, r.team].map(csvCell).join(","))].join("\n");
   return { csv: `${csv}\n`, rows: all.length };
 }
 
 test(
-  "Published checklist — a name with BSC's backslash or an extra accent pairs its card at 100%, and a junk checklist-only row is kept under its clean name",
+  "Published checklist — a name with BSC's backslash or an extra accent pairs its card at 100%, and a checklist-only row with junk or trailing staff codes is kept under its clean name",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
     // The spellings really hold the junk (a lost escape would make every assert below vacuous).
@@ -143,7 +152,7 @@ test(
 
     // ── MATCH CARDS: every card paired; the respelled two like any exact pair ──
     await expect(matchCards.getByRole("heading", { name: "BSC only (0)" })).toBeVisible();
-    await expect(matchCards.getByRole("heading", { name: "Checklist only (1)" })).toBeVisible();
+    await expect(matchCards.getByRole("heading", { name: "Checklist only (2)" })).toBeVisible();
     await expect(matchCards.getByRole("heading", { name: "Keeping (0)" })).toBeVisible();
     // The Matched list opens collapsed or open depending on what else the dialog holds; settle on
     // one state first, then open it if it is shut (the user's own step). Matched EXACTLY: the
@@ -179,18 +188,31 @@ test(
     const keepOhtani = matchCards.getByRole("button", { name: new RegExp(`^Keep #11 ${OHTANI}\\b.* as checklist-only$`) });
     await expect(keepOhtani).toBeVisible();
     await expect(matchCards.getByText(/Sh\\ohei/)).toHaveCount(0);
+    // NEO-871: the staff codes are off the row: no code is on screen, and its whole name is one person.
+    const staffCode = matchCards.getByText(/\b(HC|TA)\b/);
+    await expect(staffCode, "no staff code shows on #12").toHaveCount(0);
+    const keepBetts = matchCards.getByRole("button", { name: `Keep #12 ${BETTS} · No Team as checklist-only`, exact: true });
+    await expect(keepBetts, "#12 reads as one person, under the clean name").toBeVisible();
     await keepOhtani.click();
-    await expect(matchCards.getByRole("heading", { name: "Checklist only (0)" })).toBeVisible();
+    await expect(matchCards.getByRole("heading", { name: "Checklist only (1)" })).toBeVisible();
     await expect(matchCards.getByRole("heading", { name: "Keeping (1)" })).toBeVisible();
     // The read-back: the kept card is named as the catalogue spells the player.
     await expect(
       matchCards.getByRole("button", { name: `Edit name for checklist row #11 ${OHTANI}`, exact: true }),
     ).toBeVisible();
-    await expectAccessible(page, { within: matchCards, label: "Match Cards, junk-spelled rows paired and one kept" });
+    await keepBetts.click();
+    await expect(matchCards.getByRole("heading", { name: "Checklist only (0)" })).toBeVisible();
+    await expect(matchCards.getByRole("heading", { name: "Keeping (2)" })).toBeVisible();
+    await expect(
+      matchCards.getByRole("button", { name: `Edit name for checklist row #12 ${BETTS}`, exact: true }),
+      "the kept card is named without its staff codes",
+    ).toBeVisible();
+    await expect(staffCode, "no staff code shows on the kept card").toHaveCount(0);
+    await expectAccessible(page, { within: matchCards, label: "Match Cards, respelled rows paired and two kept" });
 
-    // ── CANCEL: the one keep is discarded, nothing is saved and the walk never opens ──
+    // ── CANCEL: the two keeps are discarded, nothing is saved and the walk never opens ──
     await matchCards.getByRole("button", { name: "Cancel card matching", exact: true }).click();
-    await page.getByRole("button", { name: "Discard 1 pairing", exact: true }).click();
+    await page.getByRole("button", { name: "Discard 2 pairings", exact: true }).click();
     await expect(matchCards).toBeHidden();
     await expect(page.getByText("Sync cancelled — no cards saved.")).toBeVisible();
     expect(await checklistTotal(page), "the cancelled fetch added no card").toBe(cardsBefore);

@@ -1283,3 +1283,37 @@ describe("mergeStep: NEO-771 outside-source ids", () => {
     expect(await player(t, w.away)).not.toBeNull();
   });
 });
+
+describe("mergeStep: NEO-856 short caption name", () => {
+  test("the merged-away player's short caption name moves to the kept player when the kept one has none", async () => {
+    const t = newT();
+    const w = await world(t, {}, { shortCaptionName: "AW" });
+    const p = (await preview(t, w))!;
+    expect(p.conflicts).toEqual([]);
+
+    const out = await runMerge(t, w);
+
+    expect(out.status).toBe("merged");
+    expect((await player(t, w.keep))!.shortCaptionName).toBe("AW");
+    expect(await player(t, w.away)).toBeNull();
+  });
+
+  test("when both hold different ones, the kept player's stays and the preview lists the conflict", async () => {
+    const t = newT();
+    const w = await world(t, { shortCaptionName: "KP" }, { shortCaptionName: "AW" });
+    const p = (await preview(t, w))!;
+    expect(p.conflicts).toEqual([{ field: "Short caption name", kept: "KP", dropped: "AW" }]);
+
+    const out = await runMerge(t, w);
+
+    expect(out.status).toBe("merged");
+    expect((await player(t, w.keep))!.shortCaptionName).toBe("KP");
+  });
+
+  test("a kept player's own short caption name is left alone when the merged-away one has none", async () => {
+    const t = newT();
+    const w = await world(t, { shortCaptionName: "KP" });
+    await runMerge(t, w);
+    expect((await player(t, w.keep))!.shortCaptionName).toBe("KP");
+  });
+});

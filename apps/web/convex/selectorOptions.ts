@@ -81,6 +81,7 @@ import {
 import { generateSku } from "./sku";
 import { attributeTagEntriesValidator } from "./lib/attributeTagValidators";
 import { newAttributeTagReadCache, tagMapForAttributes } from "./lib/attributeTagStore";
+import { captionWordsForNewCard, newCaptionWordRowsCache } from "./lib/captionWordStore";
 import {
   bornCardPlayers,
   insertCardRow,
@@ -7730,7 +7731,12 @@ export const addCustomCard = mutation({
     const listingTitle = assessListingTitle(listingInputs);
     // NEO-711 — why the generated title waits, written beside its flag.
     const cutReason = titleCutReasonFor(listingInputs, listingTitle, listingTitle.title);
-    const addedStickerCaption = stickerCaptionFor(listingInputs);
+    // NEO-856 — the caption's words: the table, and the short caption names of the card's linked
+    // players (read off their records by id; a name typed with no player is never matched).
+    const addedStickerCaption = stickerCaptionFor(
+      listingInputs,
+      await captionWordsForNewCard(ctx, { playerIds, playerLinks, playerNames: linkedPlayerNames }),
+    );
 
     // NEO-358 — the card's sport, stamped once at insert for the collector's
     // search. Already walked when the card carries players; the SKU below
@@ -11596,6 +11602,11 @@ type SetBuilderResetResult = {
    * starts with no tag defined.
    */
   attributeTagsDeleted: number;
+  /**
+   * NEO-856 — the sticker caption word table (`captionWords`). Not a
+   * reference-seed table, so every scope drains it.
+   */
+  captionWordsDeleted: number;
   /** NEO-313 — a player's additional sports, drained before the players. */
   playerSportsDeleted: number;
   /**
@@ -11732,6 +11743,7 @@ async function runSetBuilderReset(
     checklistNameResolutionsDeleted: 0,
     mlbSyncSuggestionsDeleted: 0,
     attributeTagsDeleted: 0,
+    captionWordsDeleted: 0,
     playerSportsDeleted: 0,
     playerSourceIdsDeleted: 0,
     playersDeleted: 0,
@@ -11957,6 +11969,9 @@ async function runSetBuilderReset(
     // NEO-743 — the card-tag vocabulary names no row, so it drains anywhere;
     // not in REFERENCE_SEED_TABLES, so the scoped reset drains it too.
     ["attributeTagsDeleted", internal.selectorOptions.resetAttributeTagsBatch],
+    // NEO-856 — the caption word table. Not in REFERENCE_SEED_TABLES, so the
+    // scoped reset drains it too.
+    ["captionWordsDeleted", internal.selectorOptions.resetCaptionWordsBatch],
     // NEO-313 — a player's additional sports, BEFORE the players they belong
     // to, for the reason the index above goes before the cards.
     ["playerSportsDeleted", internal.selectorOptions.resetPlayerSportsBatch],
@@ -12180,6 +12195,7 @@ export const resetSetBuilderDataFromCli = internalAction({
     mlbSyncSuggestionsDeleted: v.number(),
     // NEO-743 — the card-tag vocabulary.
     attributeTagsDeleted: v.number(),
+    captionWordsDeleted: v.number(),
     // NEO-313 — a player's additional sports.
     playerSportsDeleted: v.number(),
     // NEO-771 — a player's outside-source ids.
@@ -13220,6 +13236,27 @@ export const resetAttributeTagsBatch = internalMutation({
     // Armed-check here as in every batch — see resetSelectorOptionsBatch.
     assertResetArmed();
     const rows = await ctx.db.query("attributeTags").take(RESET_BATCH_SIZE);
+    for (const row of rows) {
+      await ctx.db.delete(row._id);
+    }
+    return { deleted: rows.length, hasMore: rows.length === RESET_BATCH_SIZE };
+  },
+});
+
+/**
+ * Internal: delete up to RESET_BATCH_SIZE rows from `captionWords`, looped by
+ * `runSetBuilderReset` until no rows remain (NEO-856).
+ */
+export const resetCaptionWordsBatch = internalMutation({
+  args: {},
+  returns: v.object({
+    deleted: v.number(),
+    hasMore: v.boolean(),
+  }),
+  handler: async (ctx) => {
+    // Armed-check here as in every batch — see resetSelectorOptionsBatch.
+    assertResetArmed();
+    const rows = await ctx.db.query("captionWords").take(RESET_BATCH_SIZE);
     for (const row of rows) {
       await ctx.db.delete(row._id);
     }
@@ -21325,6 +21362,8 @@ const STORED_TEAM_EVIDENCE_PARALLEL_CALLS = 8;
  * index ranges + writes per chunk): about 10-11.5 operations per card, 5 of
  * them these, so the chunk holds 112 cards (5 chunks, where 8 gave 90 and 7
  * chunks) at about 1,300 operations, inside the ~1,800 that strains.
+ * NEO-856 adds at most one read per distinct player of the chunk (the short
+ * caption name), charged to no card: about 1,400.
  *
  * The career tier of the team fill (`careerVerdictFor`) adds reads that are
  * charged to no card: each distinct career team's row once, plus its league and
@@ -25033,6 +25072,8 @@ export const commitCardChecklistChunk = internalMutation({
     const leagueCache = newCardLeagueCache();
     // NEO-743 — the card-tag vocabulary, read once per chunk if a card needs it.
     const tagCache = newAttributeTagReadCache();
+    // NEO-856 — the sticker caption word table and the cards' players' short caption names, read once per chunk.
+    const captionCache = newCaptionWordRowsCache();
     const cardSport = async (): Promise<Id<"selectorOptions"> | undefined> => {
       if (!chunkSport) {
         chunkSport = {
@@ -25770,7 +25811,7 @@ export const commitCardChecklistChunk = internalMutation({
           // NEO-313 — the new card's player index, kept inside
           // `insertCardRow` with `fresh: true` and this chunk's `cardSport`.
           // NEO-358 — which also stamps the card's `sportId`.
-          { sport: cardSport, leagueCache, tagCache },
+          { sport: cardSport, leagueCache, tagCache, captionCache },
           // NEO-358 — +1 on the leaf's counts, flushed once below.
           countLedger,
         );

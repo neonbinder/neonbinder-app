@@ -2335,6 +2335,80 @@ describe("NEO-743 — a refused attributeTags write persists and schedules nothi
   }
 });
 
+// NEO-856 — the caption word table's three writers are admin-only. A refused
+// call, the edit form (with an id) included, leaves the whole table and the
+// players exactly as they were and schedules nothing.
+describe("NEO-856 — a refused captionWords write persists and schedules nothing", () => {
+  async function wordWorld() {
+    const t = convexTest(schema, modules);
+    const seeded = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const abbreviationId = await ctx.db.insert("captionWords", {
+        kind: "abbreviation",
+        key: "diamond king",
+        name: "Diamond King",
+        short: "DK",
+        lastUpdated: 1_000,
+      });
+      const droppableId = await ctx.db.insert("captionWords", {
+        kind: "droppable",
+        key: "dual",
+        name: "Dual",
+        lastUpdated: 1_000,
+      });
+      return { abbreviationId, droppableId };
+    });
+    return { t, ...seeded };
+  }
+  type WordWorld = Awaited<ReturnType<typeof wordWorld>>;
+  const snapshot = (w: WordWorld) =>
+    w.t.run(async (ctx) => ({
+      words: await ctx.db.query("captionWords").collect(),
+      players: await ctx.db.query("players").collect(),
+    }));
+
+  const calls: Array<[string, (w: WordWorld, t: WordWorld["t"]) => Promise<unknown>]> = [
+    [
+      "captionWords.saveAbbreviation (new)",
+      (_w, t) => t.mutation(api.captionWords.saveAbbreviation, { name: "Refractor Gold", short: "RG" }),
+    ],
+    [
+      "captionWords.saveAbbreviation (edit, with an id)",
+      (w, t) =>
+        t.mutation(api.captionWords.saveAbbreviation, { id: w.abbreviationId, name: "Diamond Kings", short: "DKS" }),
+    ],
+    ["captionWords.saveDroppable (new)", (_w, t) => t.mutation(api.captionWords.saveDroppable, { name: "Refractor" })],
+    [
+      "captionWords.saveDroppable (edit, with an id)",
+      (w, t) => t.mutation(api.captionWords.saveDroppable, { id: w.droppableId, name: "Duals" }),
+    ],
+    ["captionWords.remove", (w, t) => t.mutation(api.captionWords.remove, { id: w.abbreviationId })],
+  ];
+
+  test("the fixture is not vacuous: an admin's writes move the table", async () => {
+    for (const [, call] of calls) {
+      const w = await wordWorld();
+      const before = await snapshot(w);
+      await call(w, w.t.withIdentity(ADMIN));
+      expect((await snapshot(w)).words).not.toEqual(before.words);
+    }
+  });
+
+  for (const [who, identity] of [
+    ["a signed-out caller", undefined],
+    ["a signed-in non-admin", MEMBER],
+  ] as const) {
+    test.each(calls)(`%s refuses ${who} and changes nothing`, async (_name, call) => {
+      const w = await wordWorld();
+      const before = await snapshot(w);
+      const caller = (identity ? w.t.withIdentity(identity) : w.t) as WordWorld["t"];
+      await expect(call(w, caller)).rejects.toThrow(identity ? /admin access required/i : /not authenticated/i);
+      expect(await snapshot(w)).toEqual(before);
+      expect(await scheduledCount(w.t)).toBe(0);
+    });
+  }
+});
+
 // NEO-381 — a catalog card's stock photos. The admin writes refuse a signed-out
 // caller and a signed-in member and leave every row as it was; the collector's
 // calls are owner-scoped; a `submitted` token reaches nobody but its submitter

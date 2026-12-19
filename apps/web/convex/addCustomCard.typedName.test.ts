@@ -119,3 +119,34 @@ describe("addCustomCard with a typed player name (NEO-645 S7)", () => {
     ]);
   });
 });
+
+describe("addCustomCard's sticker caption reads the linked player's own short caption name (NEO-856)", () => {
+  const captionFor = async (shortCaptionName: string | undefined) => {
+    const t = newT();
+    const { sportId, leafId } = await tree(t);
+    const playerId = await t.run((ctx) =>
+      ctx.db.insert("players", {
+        name: "Pete Crow-Armstrong",
+        nameNormalized: "armstrong crow pete",
+        sportId,
+        ...(shortCaptionName ? { shortCaptionName } : {}),
+        lastUpdated: Date.now(),
+      }),
+    );
+    const id = await add(t, leafId, {
+      cardNumber: "RVA-27",
+      cardName: "Pete Crow-Armstrong",
+      players: undefined,
+      playerIds: [playerId],
+    });
+    return (await t.run((ctx) => ctx.db.get(id)))!.stickerCaption;
+  };
+
+  test("the player's short caption name is used, found by the player's id", async () => {
+    expect(await captionFor("PCA")).toBe("Insert #RVA-27 PCA");
+  });
+
+  test("without one the caption is what it was", async () => {
+    expect(await captionFor(undefined)).toBe("Insert #RVA-27");
+  });
+});

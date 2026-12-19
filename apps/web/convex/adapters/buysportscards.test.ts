@@ -327,6 +327,81 @@ describe("parsePlayersField", () => {
  * literal, so lowering a cap tightens the parser instead of stranding it above
  * the DB.
  */
+describe("parsePlayersField takes a trailing staff-code run off the name (NEO-871)", () => {
+  test.each([
+    ["Brett Kennedy PC", ["Brett Kennedy"]],
+    ["Jacoby Dale HC / TA", ["Jacoby Dale"]],
+    ["Caitlin Haworth MP / N", ["Caitlin Haworth"]],
+    ["Mar-Kun / Rine-Chan / Zu-Chan MAS", ["Mar-Kun", "Rine-Chan", "Zu-Chan"]],
+    ["Jose Caceres / Brett Kennedy PC", ["Jose Caceres", "Brett Kennedy"]],
+    ["Lena Valenzuela MGR / SAGM", ["Lena Valenzuela MGR"]],
+    ["Smith SCO, ACO", ["Smith"]],
+  ])("%j gives %j and no chips key", (raw, players) => {
+    expect(parsePlayersField(raw)).toEqual({ players, teams: [] });
+  });
+
+  test("a lone trailing N, codes in the middle and lower or title case stay", () => {
+    for (const raw of ["Pat N", "Pat Smith N", "HC Smith", "Pat HC Smith", "Pat Mas", "Pat Ga"]) {
+      expect(parsePlayersField(raw)).toEqual({ players: [raw], teams: [] });
+    }
+  });
+
+  test("a value that is only codes is as it was", () => {
+    expect(parsePlayersField("HC / TA")).toEqual({ players: ["HC", "TA"], teams: [] });
+    expect(parsePlayersField("MP / N")).toEqual({ players: ["MP", "N"], teams: [] });
+  });
+
+  test("the CO chip is still claimed when CO was in the run", () => {
+    expect(parsePlayersField("Brian Pozos CO")).toEqual({
+      players: ["Brian Pozos"],
+      teams: [],
+      chips: ["CO"],
+    });
+    expect(parsePlayersField("Brian Pozos HC / CO")).toEqual({
+      players: ["Brian Pozos"],
+      teams: [],
+      chips: ["CO"],
+    });
+    expect(parsePlayersField("Brian Pozos LL CO")).toEqual({
+      players: ["Brian Pozos"],
+      teams: [],
+      chips: ["LL", "CO"],
+    });
+  });
+
+  test("CO that is not at the end of a name claims no chip, as before the run came off", () => {
+    expect(parsePlayersField("Brian Pozos CO PC")).toEqual({ players: ["Brian Pozos"], teams: [] });
+    expect(parsePlayersField("Brian Pozos CO LL HC").chips).toEqual(["LL"]);
+    expect(parsePlayersField("Coaches (Al Smith, Bo Jones) CO")).toEqual({
+      players: ["Al Smith", "Bo Jones"],
+      teams: [],
+      namePrefix: "Coaches",
+      chips: ["CO"],
+    });
+  });
+
+  test("the run inside a parenthetical player list comes off before it is split", () => {
+    expect(parsePlayersField("Coaches (Brett Kennedy PC, Jacoby Dale HC / TA)")).toEqual({
+      players: ["Brett Kennedy PC", "Jacoby Dale"],
+      teams: [],
+      namePrefix: "Coaches",
+    });
+  });
+
+  test("a team card's name is left alone", () => {
+    expect(parsePlayersField("Kansas City Royals TC")).toEqual({
+      players: ["Kansas City Royals"],
+      teams: ["Kansas City Royals"],
+    });
+  });
+
+  test("a huge input stays fast", () => {
+    const start = Date.now();
+    parsePlayersField(`Smith${" HC /".repeat(100_000)}`);
+    expect(Date.now() - start).toBeLessThan(2000);
+  });
+});
+
 describe("parsePlayersField bounds what one card can carry (NEO-246, NEO-251)", () => {
   const longName = "Z".repeat(MAX_PLAYER_NAME_LENGTH + 1);
   const atLimitName = "Y".repeat(MAX_PLAYER_NAME_LENGTH);

@@ -99,7 +99,7 @@ import { appendCareerStintsImpl, createCardYearTeamCache, matchedAliasFor } from
 import { assertCareerStintYears, maxCareerYear } from "../lib/players/career-years";
 import { queueRetitledCardNow } from "./listingTitleRequeue";
 import { cameoOfferFor, cameoOfferValidator } from "./tidyCameo";
-import { listingInputsForStoredCard } from "./storedCardTitle";
+import { captionWordsForStoredCard, listingInputsForStoredCard, newStoredCardReadCache } from "./storedCardTitle";
 import { retitleForSetName } from "./features/setNameInTitles";
 import { LISTING_SHORT_NAME_LEVELS, normalizeListingShortName } from "./listingShortName";
 import { stintRoleValidator } from "./lib/stintRole";
@@ -355,8 +355,12 @@ export const cardContext = query({
       if (card.stickerCaption.length > STICKER_CAPTION_FIT) {
         stickerCaptionLevel = captionLevel(card.stickerCaption);
       } else {
-        const { inputs } = await listingInputsForStoredCard(ctx, card);
-        stickerCaptionLevel = gradedCaptionLevel(card.stickerCaption, stickerCaptionResult(inputs));
+        const captionCache = newStoredCardReadCache();
+        const { inputs } = await listingInputsForStoredCard(ctx, card, captionCache);
+        stickerCaptionLevel = gradedCaptionLevel(
+          card.stickerCaption,
+          stickerCaptionResult(inputs, await captionWordsForStoredCard(ctx, card, captionCache)),
+        );
       }
     }
 

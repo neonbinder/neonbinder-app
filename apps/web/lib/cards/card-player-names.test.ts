@@ -70,6 +70,15 @@ describe("cardNameWithSpellingSwapped (NEO-742)", () => {
     ).toBe("Pete Rose & Johnny Bench");
   });
 
+  it("still offers the swap from a saved name that carries a staff code (NEO-871)", () => {
+    // The staff-code run comes off at ingest and in the edit-names mutation, not
+    // in the shared splitter, so a SAVED "Brett Kennedy PC" keeps its code here and
+    // the offer to swap the spelling to "Brett Kennedy" stands.
+    expect(
+      cardNameWithSpellingSwapped("Brett Kennedy PC", "Brett Kennedy PC", "Brett Kennedy"),
+    ).toBe("Brett Kennedy");
+  });
+
   it("is null when the card name holds no old name", () => {
     expect(cardNameWithSpellingSwapped("Team Card", "Pete Rsoe", "Pete Rose")).toBeNull();
     expect(cardNameWithSpellingSwapped("Pete Rose MGR", "Pete Rsoe", "Pete Rose")).toBeNull();
