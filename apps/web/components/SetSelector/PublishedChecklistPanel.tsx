@@ -537,8 +537,6 @@ export function SetChecklistPreviewDialog({
   const [fileNote, setFileNote] = useState<{
     tone: "status" | "error";
     text: string;
-    /** What the note says once the checklist has really been read (the staff codes are in). */
-    readText?: string;
   } | null>(null);
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
   const [blocked, setBlocked] = useState(false);
@@ -595,12 +593,7 @@ export function SetChecklistPreviewDialog({
       format: storedFormatOf(file.name, read.input),
       input: read.input,
     });
-    // "Read" waits until the checklist has really been read, which needs the staff codes.
-    setFileNote({
-      tone: "status",
-      text: `Reading ${file.name}…`,
-      readText: `Read ${file.name}. Check the sections, then save.`,
-    });
+    setFileNote({ tone: "status", text: `Read ${file.name}. Check the sections, then save.` });
   };
 
   const runSave = async (resumeFrom: UploadCheckpoint | null) => {
@@ -751,7 +744,8 @@ export function SetChecklistPreviewDialog({
                 role={fileNote?.tone === "error" ? "alert" : "status"}
                 className={`text-xs ${fileNote?.tone === "error" ? "text-neon-pink-text" : "text-ink-2"}`}
               >
-                {(reading ? fileNote?.text : (fileNote?.readText ?? fileNote?.text)) ?? ""}
+                {/* Not "Read X" until it has been read; the status line alone says it is being read. */}
+                {reading && fileNote?.tone === "status" ? "" : (fileNote?.text ?? "")}
               </p>
 
               {/* What the save gets. Not a live region: the status below speaks. */}

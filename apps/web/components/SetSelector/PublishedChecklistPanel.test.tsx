@@ -407,7 +407,8 @@ describe("PublishedChecklistPanel — the preview", () => {
     const { rerender, onStatus } = renderPanel();
     await choose("Upload checklist", fileOf("first.txt", TOPPS));
     await choose("Choose another file", fileOf("second.txt", TOPPS));
-    expect(within(preview()).getByText("Reading second.txt…")).toBeTruthy();
+    // The status line alone says it is being read: no second "Reading" line beside it.
+    expect(within(preview()).queryByText("Reading second.txt…")).toBeNull();
     expect(within(preview()).queryByText(/^Read second\.txt/)).toBeNull();
     staffCodesList = ["HC", "PC", "MGR"];
     rerender(

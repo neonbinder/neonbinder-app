@@ -318,8 +318,6 @@ export default function PublishedChecklistDialog({
   const [fileNote, setFileNote] = useState<{
     tone: "status" | "error";
     text: string;
-    /** What the note says once the checklist has really been read (the staff codes are in). */
-    readText?: string;
   } | null>(
     null,
   );
@@ -454,12 +452,7 @@ export default function PublishedChecklistDialog({
       setFileSource({ name: file.name, input: read.input });
       setText("");
     }
-    // "Read" waits until the checklist has really been read, which needs the staff codes.
-    setFileNote({
-      tone: "status",
-      text: `Reading ${file.name}…`,
-      readText: `Read ${file.name}. Check the preview, then use it.`,
-    });
+    setFileNote({ tone: "status", text: `Read ${file.name}. Check the preview, then use it.` });
   };
 
   /** Back to the paste box from a spreadsheet or PDF. */
@@ -613,7 +606,8 @@ export default function PublishedChecklistDialog({
                     fileNote?.tone === "error" ? "text-neon-pink-text" : "text-ink-2"
                   }`}
                 >
-                  {(reading ? fileNote?.text : (fileNote?.readText ?? fileNote?.text)) ?? ""}
+                  {/* Not "Read X" until it has been read; the status line alone says it is being read. */}
+                  {reading && fileNote?.tone === "status" ? "" : (fileNote?.text ?? "")}
                 </p>
               </div>
 
