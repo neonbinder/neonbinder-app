@@ -16,6 +16,11 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import { conflictingNames, conflictingPlayers } from "../lib/cards/card-name";
+import type { Doc, Id } from "./_generated/dataModel";
+import { careerGapPairs } from "./lib/careerGapPairs";
+import { normalizeTeamName } from "./teams";
+import { normalizePlayerName } from "./players";
+import { drainScheduled, cancelScheduled } from "../lib/testing/drain-scheduled";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -90,17 +95,28 @@ const CASES = [
   },
 ] as const;
 
-function stubBothMarketplaces(): void {
-  const bscRows = CASES.map((row) => ({
+type StubRow = {
+  cardNumber: string;
+  bsc: string;
+  sl: string;
+  /** BSC's `playerAttribute` for the row, when it has one. */
+  bscAttribute?: string;
+};
+
+function stubBothMarketplaces(rows: ReadonlyArray<StubRow> = CASES): void {
+  const bscRows = rows.map((row) => ({
     id: `bsc-${row.cardNumber}`,
     cardNo: row.cardNumber,
     players: row.bsc,
     setName: "topps",
+    ...(row.bscAttribute ? { playerAttribute: row.bscAttribute } : {}),
   }));
-  const slHtml = `<table>${CASES.map(
-    (row) =>
-      `<tr><td class="smallleft">${row.cardNumber}</td><td class="smallleft">${row.sl}</td></tr>`,
-  ).join("")}</table>`;
+  const slHtml = `<table>${rows
+    .map(
+      (row) =>
+        `<tr><td class="smallleft">${row.cardNumber}</td><td class="smallleft">${row.sl}</td></tr>`,
+    )
+    .join("")}</table>`;
 
   vi.stubGlobal(
     "fetch",
@@ -127,11 +143,11 @@ type AdapterCard = {
   platformRef?: unknown;
 };
 
-async function fetchBoth(): Promise<{
+async function fetchBoth(rows: ReadonlyArray<StubRow> = CASES): Promise<{
   bsc: Map<string, AdapterCard>;
   sl: Map<string, AdapterCard>;
 }> {
-  stubBothMarketplaces();
+  stubBothMarketplaces(rows);
   const asAdmin = convexTest(schema, modules).withIdentity(ADMIN);
   const bscResult = await asAdmin.action(api.adapters.buysportscards.fetchBscChecklist, {
     parentFilters: { sport: "Baseball", year: "2025", setName: "Topps" },
@@ -172,4 +188,134 @@ describe("a staff card's role codes come off the name on both marketplaces (NEO-
       expect(sl.get(row.cardNumber)!.attributes, `SportLots #${row.cardNumber}`).toEqual(row.codes);
     }
   });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-915: from the fetched card to the stored one, through the real commit.
+// ---------------------------------------------------------------------------
+
+const CUBS = "Chicago Cubs";
+
+/** What each marketplace prints for the same staff card, and what the stored card must hold. */
+const STORED = [
+  { cardNumber: "1", bsc: "Jacoby Dale HC / TA", sl: "Jacoby Dale HC / TA", name: "Jacoby Dale", attributes: ["HC", "TA"], manager: false },
+  { cardNumber: "2", bsc: "Brian Pozos CO", sl: "Brian Pozos CO", name: "Brian Pozos", attributes: ["CO"], manager: false },
+  { cardNumber: "3", bsc: "Pete Rose MGR", sl: "Pete Rose MGR", name: "Pete Rose", attributes: ["MGR"], manager: true },
+  // The staff codes sit beside the row's own RC and SP, on each side's own spelling of them.
+  { cardNumber: "4", bsc: "Pat Hall HC", sl: "Pat Hall RC SP HC", bscAttribute: "RC, SP", name: "Pat Hall", attributes: ["RC", "SP", "HC"], manager: false },
+] as const;
+
+async function seedLeaf(t: ReturnType<typeof convexTest>, set: string) {
+  return t.run(async (ctx) => {
+    const sportId = await ctx.db.insert("selectorOptions", {
+      level: "sport",
+      value: "Baseball",
+      sportConfig: { skuCode: "BB", league: "MLB" },
+      platformData: {},
+      children: [],
+      lastUpdated: Date.now(),
+    });
+    const setNameId = await ctx.db.insert("selectorOptions", {
+      level: "setName",
+      value: set,
+      platformData: {},
+      features: { manufacturer: "Topps", season: "2025" },
+      parentId: sportId,
+      children: [],
+      lastUpdated: Date.now(),
+    });
+    const leafId = await ctx.db.insert("selectorOptions", {
+      level: "variantType",
+      value: "Base",
+      platformData: {},
+      features: { manufacturer: "Topps", season: "2025" },
+      parentId: setNameId,
+      children: [],
+      lastUpdated: Date.now(),
+    });
+    await ctx.db.insert("teams", {
+      location: "Chicago",
+      name: "Cubs",
+      nameNormalized: normalizeTeamName(CUBS),
+      sportId,
+      yearsActive: { from: 1876 },
+      lastUpdated: Date.now(),
+    });
+    // The players are known to NB, so the commit links them (a new one waits for the operator).
+    for (const row of STORED) {
+      await ctx.db.insert("players", {
+        name: row.name,
+        nameNormalized: normalizePlayerName(row.name),
+        sportId,
+        lastUpdated: Date.now(),
+      });
+    }
+    return { sportId, leafId };
+  });
+}
+
+/** Commit a side's fetched cards as the wizard hands them on, and read the stored cards back. */
+async function commitSide(
+  t: ReturnType<typeof convexTest>,
+  side: "bsc" | "sportlots",
+  fetched: Map<string, AdapterCard>,
+): Promise<Map<string, Doc<"cardChecklist">>> {
+  const { sportId, leafId } = await seedLeaf(t, side === "bsc" ? "Topps BSC" : "Topps SL");
+  await t.withIdentity(ADMIN).action(api.selectorOptions.commitCardChecklist, {
+    selectorOptionId: leafId as Id<"selectorOptions">,
+    sportId: sportId as Id<"selectorOptions">,
+    cards: STORED.map((row) => {
+      const card = fetched.get(row.cardNumber)!;
+      return {
+        cardNumber: card.cardNumber,
+        cardName: card.cardName,
+        teams: [CUBS],
+        players: card.players ?? [],
+        ...(card.attributes ? { attributes: card.attributes } : {}),
+        platformData: { [side]: { ref: String(card.platformRef) } },
+      };
+    }),
+  });
+  await drainScheduled(t);
+  await cancelScheduled(t);
+  const stored = await t.run((ctx) =>
+    ctx.db
+      .query("cardChecklist")
+      .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", leafId as Id<"selectorOptions">))
+      .collect(),
+  );
+  return new Map(stored.map((card) => [card.cardNumber, card]));
+}
+
+describe("the codes taken off a marketplace name are stored on the created card (NEO-915)", () => {
+  test.each([["bsc"], ["sportlots"]] as const)("a %s-born card holds the codes and the clean name", async (side) => {
+    const { bsc, sl } = await fetchBoth(STORED);
+    const t = convexTest(schema, modules);
+    const cards = await commitSide(t, side, side === "bsc" ? bsc : sl);
+    for (const row of STORED) {
+      const card = cards.get(row.cardNumber)!;
+      // Same set of tags whichever marketplace the card came from; RC / SP spelling is each side's own.
+      expect([...(card.attributes ?? [])].sort(), `${side} #${row.cardNumber}`).toEqual([...row.attributes].sort());
+      expect(card.playerLinks?.map((link) => link.nameOnCard), `${side} #${row.cardNumber} name`).toEqual([row.name]);
+      const players = await t.run(async (ctx) => Promise.all((card.playerIds ?? []).map((id) => ctx.db.get(id))));
+      expect(players.map((p) => p?.name)).toEqual([row.name]);
+    }
+  });
+
+  test.each([["bsc"], ["sportlots"]] as const)(
+    "a %s-born MGR card asks the manager career question, and the others the player one",
+    async (side) => {
+      const { bsc, sl } = await fetchBoth(STORED);
+      const t = convexTest(schema, modules);
+      const cards = await commitSide(t, side, side === "bsc" ? bsc : sl);
+      for (const row of STORED) {
+        const card = cards.get(row.cardNumber)!;
+        expect(card.teamOnCardIds, `${side} #${row.cardNumber} team`).toHaveLength(1);
+        expect(
+          careerGapPairs([card]).map((pair) => pair.role ?? null),
+          `${side} #${row.cardNumber}`,
+        ).toEqual([row.manager ? "manager" : null]);
+      }
+    },
+  );
 });

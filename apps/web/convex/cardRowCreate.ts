@@ -62,6 +62,7 @@ import {
 } from "./cardSecondaryPlayers";
 import { newStoredCardReadCache } from "./storedCardTitle";
 import { tagMapForAttributes, type AttributeTagReadCache } from "./lib/attributeTagStore";
+import { claimedChipTokens } from "./lib/cardAttributes";
 import { MAX_CARD_PLAYERS } from "./features/cardAttention";
 import { withoutLinkedNames } from "./lib/pendingLinkedNames";
 import { stickerCaptionFor, type CaptionWords } from "./lib/stickerCaption";
@@ -632,6 +633,17 @@ export function requireCardSport(
 }
 
 /**
+ * The chips a new card carries that the card-tag vocabulary may speak to: its
+ * `attributes` and the tags its checklist claimed (`claimedChips`), which are
+ * born as chips beside them. What `tagMapForAttributes` reads for a card that
+ * is not a row yet; a caller that titles such a card ahead of `insertCardRow`
+ * reads the vocabulary through the same list.
+ */
+export function cardTagTokens(card: Pick<NewCardRow, "attributes" | "claimedChips">): string[] {
+  return [...(card.attributes ?? []), ...claimedChipTokens(card.claimedChips).tokens];
+}
+
+/**
  * Insert a new card row, keep its derived player index (NEO-313), then patch
  * in its SKU.
  *
@@ -664,9 +676,11 @@ export async function insertCardRow(
 ): Promise<Id<"cardChecklist">> {
   const sportId = requireCardSport(await indexing.sport());
   // NEO-743 — the title and description are born with the card-tag vocabulary,
-  // read through its one reader. A chip the code names never needs it.
+  // read through its one reader. A chip the code names never needs it. A tag
+  // only the checklist claimed (`claimedChips`) is born as a chip too, so it
+  // needs the vocabulary as much as one in `attributes`.
   const attributeTags =
-    set.attributeTags ?? (await tagMapForAttributes(ctx, card.attributes, indexing.tagCache));
+    set.attributeTags ?? (await tagMapForAttributes(ctx, cardTagTokens(card), indexing.tagCache));
   const captionWords = await captionWordsForNewCard(ctx, card, indexing.captionCache);
   const built = buildCardRowForInsert(
     card,

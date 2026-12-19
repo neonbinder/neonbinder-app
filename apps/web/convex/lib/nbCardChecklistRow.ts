@@ -19,7 +19,7 @@ import {
   type ChecklistCardMatch,
   type ChecklistMatchResult,
 } from "../../lib/checklists/match-published-checklist";
-import { claimedChipTokens, hasAttribute } from "./cardAttributes";
+import { MAX_CLAIMED_CHIPS, claimedChipTokens, hasAttribute } from "./cardAttributes";
 import type { PublishedChecklistStoredRow } from "./publishedChecklistCheck";
 
 /** The fields of a stored card the row reads. */
@@ -70,7 +70,7 @@ export function nbCardChecklistRow(
     teams.push(name);
   }
   const noTeam = card.teamNoneConfirmedAt !== undefined && teams.length === 0;
-  const chips = claimedChipTokens(card.attributes).tokens;
+  const chips = claimedChipTokens(card.attributes).tokens.slice(0, MAX_CLAIMED_CHIPS);
   const variationName = card.cardVariation?.trim();
   return {
     number,

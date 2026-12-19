@@ -168,7 +168,9 @@ export function tagsInForce(rows: ReadonlyArray<StoredTagRow>): TagInForce[] {
     const token = normalizeTagToken(row.token);
     if (seen.has(token)) continue;
     seen.add(token);
-    if (row.forgotten === true) continue;
+    // The code table wins: a row whose token later became one of NB's own chips
+    // is not in force, or the parser would claim it and the upload refuse it.
+    if (row.forgotten === true || isCodeAttributeToken(token)) continue;
     out.push({ token, meaning: row.meaning, lastUpdated: row.lastUpdated });
   }
   for (const token of STARTING_TAGS) {

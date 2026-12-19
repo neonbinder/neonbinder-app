@@ -126,6 +126,7 @@ import {
 } from "./selectorOptions";
 import {
   bornCardPlayers,
+  cardTagTokens,
   copyFeaturesForParallel,
   insertCardRow,
   requireCardSport,
@@ -2824,6 +2825,12 @@ const bornValidator = v.object({
    * operator.
    */
   teams: v.optional(v.array(v.string())),
+  /**
+   * NEO-915 — the tags taken off the end of the name on either side, born as
+   * chips (never the row's other attributes), and the manager claim for MGR.
+   */
+  claimedChips: v.optional(v.array(v.string())),
+  isManager: v.optional(v.boolean()),
   /** NEO-591 — a card both sides printed, under different numbers: both, clipped. */
   sourceNumbers: v.optional(sourceNumbersValidator),
   /** The action's own name for this card, so a later variation can name it as its parent. */
@@ -3156,6 +3163,10 @@ async function insertOneBorn(
     unnumberedPrintRun: row.unnumberedPrintRun,
     cardVariation: row.cardVariation,
     ...(row.isVariation === true ? { isVariation: true } : {}),
+    // NEO-915 — the tags taken off the name (MGR as the manager claim), born as
+    // chips; never the marketplace row's other attributes.
+    ...(row.claimedChips && row.claimedChips.length > 0 ? { claimedChips: row.claimedChips } : {}),
+    ...(row.isManager === true ? { isManager: true } : {}),
     platformData: env.toStored({
       ...(row.bsc ? { bsc: row.bsc } : {}),
       ...(row.sportlots ? { sportlots: row.sportlots } : {}),
@@ -3180,7 +3191,14 @@ async function insertOneBorn(
         }
       : {}),
   };
-  const bornSet = { ...env.set, inheritedFeatures: parallelSnapshot };
+  // NEO-915 — the vocabulary the card's tags are read through, so the check
+  // below reads them as `insertCardRow` will (through the same page cache).
+  const bornTags = await tagMapForAttributes(ctx, cardTagTokens(card), env.tagCache);
+  const bornSet = {
+    ...env.set,
+    inheritedFeatures: parallelSnapshot,
+    ...(bornTags ? { attributeTags: bornTags } : {}),
+  };
   // NEO-535 — the title the card is born with, counted when it still fails
   // (over 80 after every cut, or short a first name), as a copy's is: the Card
   // titles dialog's count. No source card, so no hand edit to carry.
@@ -3539,6 +3557,8 @@ type BscChecklistCard = {
   cardVariation?: string;
   /** NEO-714 — the print run that is not serial numbered (BSC's "PR25812"). */
   unnumberedPrintRun?: number;
+  /** NEO-915 — the tags taken off the end of the name (the row's other attributes are not read). */
+  nameTags?: string[];
   platformRef?: string;
   sourceBscSetSlug?: string;
 };
@@ -3555,6 +3575,8 @@ type SlChecklistCard = {
   printRun?: number;
   /** NEO-714 — the print run that is not serial numbered. */
   unnumberedPrintRun?: number;
+  /** NEO-915 — the tags taken off the end of the name (the row's other attributes are not read). */
+  nameTags?: string[];
   platformRef?: string;
 };
 
@@ -3946,6 +3968,7 @@ export const buildParallelChecklist = action({
                     ...(c.unnumberedPrintRun !== undefined
                       ? { unnumberedPrintRun: c.unnumberedPrintRun }
                       : {}),
+                    ...(c.nameTags?.length ? { nameTags: c.nameTags } : {}),
                   },
                 ]
               : [],
@@ -3999,6 +4022,7 @@ export const buildParallelChecklist = action({
               ...(c.unnumberedPrintRun !== undefined
                 ? { unnumberedPrintRun: c.unnumberedPrintRun }
                 : {}),
+              ...(c.nameTags?.length ? { nameTags: c.nameTags } : {}),
             });
           }
         } catch (err) {
@@ -4303,6 +4327,12 @@ export const buildParallelChecklist = action({
         const variation = b.bsc?.cardVariation ?? b.sportlots?.cardVariation;
         // The commit's `bsc.teams ?? sl.teams`: BSC's, else SportLots'.
         const teams = b.bsc?.teams ?? b.sportlots?.teams ?? [];
+        // NEO-915 — the tags taken off the name, from either side, each once.
+        // MGR is the manager claim; the rest are claimed chips and tags (CO too).
+        const takenTags = [
+          ...new Set([...(b.bsc?.nameTags ?? []), ...(b.sportlots?.nameTags ?? [])]),
+        ];
+        const claimedChips = takenTags.filter((tag) => tag !== "MGR");
         // NEO-591 — both sides printed a number and the text differs.
         const sourceNumbers =
           b.bsc && b.sportlots && printedNumbersDiffer(b.bsc.cardNumber, b.sportlots.cardNumber)
@@ -4323,6 +4353,8 @@ export const buildParallelChecklist = action({
           ...(b.sportlots?.printRun !== undefined ? { printRun: b.sportlots.printRun } : {}),
           ...(unnumbered !== undefined ? { unnumberedPrintRun: unnumbered } : {}),
           ...(variation ? { cardVariation: variation } : {}),
+          ...(claimedChips.length > 0 ? { claimedChips } : {}),
+          ...(takenTags.includes("MGR") ? { isManager: true as const } : {}),
           ...((b.bsc?.isVariation ?? b.sportlots?.isVariation) === true
             ? { isVariation: true as const }
             : {}),

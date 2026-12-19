@@ -10,6 +10,7 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { syncPlayerAliases } from "./players";
+import { careerGapPairs } from "./lib/careerGapPairs";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
 import { addPlayer, printCard, seedTidyWorld, WORLD_NOW } from "../lib/testing/tidy-world";
 import {
@@ -203,7 +204,7 @@ describe("editCardNames", () => {
     expect((await card(t, bare))!.attributes).toBeUndefined();
   });
 
-  test("the title is rebuilt once, from the card with its codes already stored (NEO-915)", async () => {
+  test("a named code is stored on the card and named in its description (NEO-915)", async () => {
     const t = newT();
     const id = await t.run(async (ctx) => {
       const w = await seedTidyWorld(ctx);
@@ -222,10 +223,24 @@ describe("editCardNames", () => {
     const t = newT();
     const id = await t.run(async (ctx) => {
       const w = await seedTidyWorld(ctx);
-      return printCard(ctx, w, { number: "9" });
+      await addPlayer(ctx, w, "Pete Rose");
+      return printCard(ctx, w, { number: "9", extra: { teamOnCardIds: [w.padres] } });
     });
     await edit(t, id, "Pete Rose MGR");
-    expect((await card(t, id))!.attributes).toEqual(["MGR"]);
+    const c = (await card(t, id))!;
+    expect(c.attributes).toEqual(["MGR"]);
+    expect(c.playerIds).toHaveLength(1);
+    // The card's own pairs now ask the manager question, which a player-only card does not.
+    expect(careerGapPairs([c]).map((pair) => pair.role)).toEqual(["manager"]);
+    await edit(t, id, "Pete Rose");
+    expect(careerGapPairs([(await card(t, id))!]).map((pair) => pair.role)).toEqual(["manager"]);
+    const plain = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      await addPlayer(ctx, w, "Pete Rose");
+      return printCard(ctx, w, { number: "9", extra: { teamOnCardIds: [w.padres] } });
+    });
+    await edit(t, plain, "Pete Rose");
+    expect(careerGapPairs([(await card(t, plain))!]).map((pair) => pair.role)).toEqual([undefined]);
   });
 
   test("the tags read are the Tags list's: an added tag comes off and a forgotten one stays (NEO-915)", async () => {

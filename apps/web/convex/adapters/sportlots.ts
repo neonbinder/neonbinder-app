@@ -2031,6 +2031,8 @@ export type SlListcardsCard = {
   teams?: string[];
   players?: string[];
   attributes?: string[];
+  /** NEO-915 - only the codes taken off the end of the name (also in `attributes`). */
+  nameTags?: string[];
   printRun?: number;
   /** NEO-714 - a known print run that is not serial numbered; never a /N. */
   unnumberedPrintRun?: number;
@@ -2337,6 +2339,7 @@ export async function walkSlListcards(
         players,
         ...(teamCardTeam ? { teams: [teamCardTeam] } : {}),
         attributes: rowAttributes.length ? rowAttributes : undefined,
+        ...(staffRun.codes.length > 0 ? { nameTags: staffRun.codes } : {}),
         printRun,
         ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
         autographType: attributes.includes("AU") ? "Unknown" : undefined,
@@ -2425,6 +2428,8 @@ export const fetchSportLotsChecklist = action({
         teams: v.optional(v.array(v.string())),
         players: v.optional(v.array(v.string())),
         attributes: v.optional(v.array(v.string())),
+        // NEO-915: only the codes taken off the end of the name.
+        nameTags: v.optional(v.array(v.string())),
         printRun: v.optional(v.number()),
         // NEO-714: a known print run that is not serial numbered.
         unnumberedPrintRun: v.optional(v.number()),

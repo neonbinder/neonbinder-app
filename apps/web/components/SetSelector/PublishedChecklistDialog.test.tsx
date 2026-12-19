@@ -702,6 +702,25 @@ describe("PublishedChecklistDialog — No Team (NEO-489)", () => {
     ]);
   });
 
+  it("hands on the tags a name carried as chips, and MGR as manager, beside the clean name (NEO-915)", async () => {
+    const { onUse } = open();
+    await paste(
+      [
+        "12 Jacoby Dale HC / TA - Cincinnati Reds",
+        "13 Pete Rose MGR - Cincinnati Reds",
+        "14 Lena Valenzuela MGR / SAGM - Boston Red Sox",
+      ].join("\n"),
+    );
+    await waitFor(() => expect(screen.getByText("3 rows")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Use this checklist" }));
+    const rows = onUse.mock.calls[0][0].rows;
+    expect(rows[0]).toMatchObject({ number: "12", players: ["Jacoby Dale"], chips: ["HC", "TA"] });
+    expect(rows[0].manager).toBeUndefined();
+    expect(rows[1]).toMatchObject({ number: "13", players: ["Pete Rose"], manager: true });
+    expect(rows[1].chips).toBeUndefined();
+    expect(rows[2]).toMatchObject({ players: ["Lena Valenzuela"], manager: true, chips: ["SAGM"] });
+  });
+
   it("lists a No Team beside a team under Skipped lines with the parser's reason", async () => {
     open();
     await paste("#,Player,Team\n1,Host One,No Team / Cincinnati Reds\n2,Pat Smith,Cincinnati Reds");

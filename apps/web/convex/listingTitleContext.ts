@@ -53,7 +53,7 @@ import { MAX_CHECKLIST_TEAM_TEXTS } from "./checklistCandidates";
 import { mapBounded, settleAll } from "./lib/boundedConcurrency";
 import { attributeTagEntriesValidator } from "./lib/attributeTagValidators";
 import { loadTagMap } from "./lib/attributeTagStore";
-import { cardTraits, isCodeAttributeToken } from "./lib/cardAttributes";
+import { cardTraits, claimedChipTokens, isCodeAttributeToken } from "./lib/cardAttributes";
 
 /** Player ids read per `playerNamesByIds` call: one transaction's budget. */
 export const TITLE_CONTEXT_PLAYER_PAGE = 200;
@@ -303,6 +303,8 @@ export async function buildTitleContext(
       teams?: string[];
       team?: string;
       attributes?: string[];
+      /** The checklist's claimed chips and tags: born as chips, so they need the vocabulary too. */
+      claimedChips?: ReadonlyArray<string>;
     }>;
     resolved: ResolvedNames;
   },
@@ -327,7 +329,9 @@ export async function buildTitleContext(
       // NEO-743 — the vocabulary is read only when a card carries a chip the
       // code table does not know (the only chips it can speak to).
       needsTags: args.cards.some((card) =>
-        cardTraits({ attributes: card.attributes }).other.some((t) => !isCodeAttributeToken(t)),
+        cardTraits({
+          attributes: [...(card.attributes ?? []), ...claimedChipTokens(card.claimedChips).tokens],
+        }).other.some((t) => !isCodeAttributeToken(t)),
       ),
     }) as Promise<SetFacts>,
     mapBounded(

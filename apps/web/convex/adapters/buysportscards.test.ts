@@ -400,6 +400,19 @@ describe("parsePlayersField takes a trailing staff-code run off the name and kee
     });
   });
 
+  test("pins today's reading of CO beside another code, and CO beside a card-type chip and a code (NEO-915)", () => {
+    expect(parsePlayersField("Brian Pozos CO PC")).toEqual({
+      players: ["Brian Pozos"],
+      teams: [],
+      chips: ["CO", "PC"],
+    });
+    expect(parsePlayersField("Brian Pozos CO LL HC")).toEqual({
+      players: ["Brian Pozos"],
+      teams: [],
+      chips: ["LL", "CO", "HC"],
+    });
+  });
+
   test("the codes of both runs, the whole string's and the parenthetical's, are stored", () => {
     expect(parsePlayersField("Coaches (Brett Kennedy PC, Jacoby Dale HC / TA)")).toEqual({
       players: ["Brett Kennedy PC", "Jacoby Dale"],

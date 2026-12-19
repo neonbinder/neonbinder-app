@@ -732,6 +732,14 @@ describe("parseSlSubjects takes a trailing staff-code run off first (NEO-871)", 
     expect(parseSlSubjects("Brett Kennedy 2 PC")).toEqual({});
   });
 
+  test("pins today's reading of CO beside another code, and beside a card-type chip (NEO-915)", () => {
+    expect(parseSlSubjects("Brian Pozos CO PC")).toEqual({ players: ["Brian Pozos"] });
+    // LL is not a name tag, so the run is only HC: "Brian Pozos CO LL" is what is left to read, and
+    // SportLots' team-abbreviation rule then drops LL but not CO. BSC reads "Brian Pozos" from the
+    // same text, so the two sides name this card differently (reported, not changed here).
+    expect(parseSlSubjects("Brian Pozos CO LL HC")).toEqual({ players: ["Brian Pozos CO"] });
+  });
+
   test("the codes in force are the ones passed in (NEO-915)", () => {
     const added = new Set([...STARTING_NAME_TAGS, "TRAINR"]);
     expect(parseSlSubjects("Pat Smith TRAINR", added)).toEqual({ players: ["Pat Smith"] });

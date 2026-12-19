@@ -45,6 +45,9 @@ type StubCard = {
   cardName: string;
   players?: string[];
   teams?: string[];
+  attributes?: string[];
+  /** What the real adapters add: only the tags taken off the end of the name. */
+  nameTags?: string[];
   isVariation?: boolean;
   cardVariation?: string;
   printRun?: number;
@@ -389,5 +392,46 @@ describe("a rebuild copies the source and links it by the Tags list (NEO-915)", 
     expect(result.notCopied).toBe(1);
     expect(result.extraOnMarketplace.bsc.count).toBe(1);
     expect(result.extraOnMarketplace.bsc.cards).toEqual(["#32 Pete Rose"]);
+  });
+});
+
+describe("the codes a name carried are stored on the parallel's cards (NEO-915)", () => {
+  // Jason, 2026-12-19: "we should store them all".
+  test("a card born from a listing that printed the codes holds them in its attributes", async () => {
+    const t = convexTest(schema, modules);
+    const { insert } = await seedTree(t, "linking");
+    const parallelId = await seedParallel(t, insert);
+    await insertCard(t, insert, { cardNumber: "31", cardName: "Pat Smith" });
+    await insertCard(t, parallelId, { cardNumber: "31", cardName: "Pat Smith" });
+    bscState.cards = [
+      listed("31", "Pat Smith", "bsc-31"),
+      { ...listed("41", "Jacoby Dale", "bsc-41"), attributes: ["HC", "TA", "LL"], nameTags: ["HC", "TA"] },
+    ];
+
+    const result = await build(t, parallelId, { linkExisting: true });
+
+    expect(result.status).toBe("built");
+    const born = (await cardsOn(t, parallelId)).find((c) => c.platformData.bsc?.ref === "bsc-41");
+    expect(born?.cardName).toBe("Jacoby Dale");
+    expect(born?.attributes).toEqual(expect.arrayContaining(["HC", "TA"]));
+    // As on main, the listing's other attributes (here LL) are not carried onto a born card.
+    expect(born?.attributes).not.toContain("LL");
+  });
+
+  test("a copy keeps its source card's tags, and a source without any copies none", async () => {
+    const t = convexTest(schema, modules);
+    const { insert } = await seedTree(t, "none");
+    const parallelId = await seedParallel(t, insert);
+    await insertCard(t, insert, { cardNumber: "41", cardName: "Jacoby Dale", attributes: ["HC", "TA"] });
+    await insertCard(t, insert, { cardNumber: "42", cardName: "Pete Rose", sortOrder: 1 });
+    bscState.cards = [listed("41", "Jacoby Dale", "bsc-41"), listed("42", "Pete Rose", "bsc-42")];
+
+    const result = await build(t, parallelId);
+
+    expect(result.status).toBe("built");
+    expect(result.mode).toBe("rebuild");
+    const byNumber = new Map((await cardsOn(t, parallelId)).map((c) => [c.cardNumber, c]));
+    expect(byNumber.get("41")!.attributes).toEqual(["HC", "TA"]);
+    expect(byNumber.get("42")!.attributes ?? []).toEqual([]);
   });
 });

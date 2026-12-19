@@ -120,6 +120,13 @@ export type FetchedParallelCard = {
    * linker never looks at it.
    */
   teams?: string[];
+  /**
+   * NEO-915 — the tags taken off the end of the row's name ("HC", "TA", "MGR",
+   * "CO"), as the adapter parsed them, each once. Read only by a card born from
+   * this row; the linker never looks at it. The row's other attributes ("LL",
+   * "RC") are not here and are not carried.
+   */
+  nameTags?: string[];
 };
 
 /**

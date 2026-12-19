@@ -19,6 +19,7 @@ import schema from "./schema";
 import { Doc, Id } from "./_generated/dataModel";
 import { cancelScheduled, drainScheduled } from "../lib/testing/drain-scheduled";
 import { teamRowFields } from "./lib/teamRow";
+import { CARD_TYPE_CHIP_TOKENS, MAX_CLAIMED_CHIPS } from "./lib/cardAttributes";
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -174,6 +175,22 @@ describe("commitCardChecklist: a checklist's card-type chip claims", () => {
       ]),
     ).rejects.toThrow(/claims 41 tags; the limit is 40/);
     expect((await rowsByNumber(t, leafId)).size).toBe(0);
+    await settle(t);
+  });
+
+  test("exactly the limit of distinct claims is stored, and one more is refused with nothing written (NEO-915)", async () => {
+    const claims = (n: number) =>
+      [...CARD_TYPE_CHIP_TOKENS, ...Array.from({ length: n }, (_, i) => `T${String.fromCharCode(65 + (i % 26))}${String.fromCharCode(65 + Math.floor(i / 26))}`)].slice(0, n);
+    const t = convexTest(schema, modules);
+    const { sportId, leafId } = await seedTree(t);
+
+    await commit(t, sportId, leafId, [card({ cardNumber: "1", claimedChips: claims(MAX_CLAIMED_CHIPS) })]);
+    expect((await rowsByNumber(t, leafId)).get("1")!.attributes).toHaveLength(MAX_CLAIMED_CHIPS);
+
+    await expect(
+      commit(t, sportId, leafId, [card({ cardNumber: "2", claimedChips: claims(MAX_CLAIMED_CHIPS + 1) })]),
+    ).rejects.toThrow(new RegExp(`claims ${MAX_CLAIMED_CHIPS + 1} tags; the limit is ${MAX_CLAIMED_CHIPS}`));
+    expect((await rowsByNumber(t, leafId)).has("2")).toBe(false);
     await settle(t);
   });
 

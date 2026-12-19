@@ -741,7 +741,7 @@ describe("NEO-743: the card-tag vocabulary is admin-gated", () => {
 describe("NEO-856: the caption word table is admin-gated", () => {
   /**
    * `captionWords.list` and the three writers read and write GLOBAL vocabulary
-   * every card's sticker caption reads, so "admin" is the gate for all five.
+   * every card's sticker caption reads, so "admin" is the gate for all four.
    * Called with valid but inert arguments: the gate runs before any is used.
    */
   const WORD_ADMIN_GATED: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [

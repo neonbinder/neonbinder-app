@@ -14,7 +14,7 @@ import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { cancelScheduled, drainScheduled } from "../lib/testing/drain-scheduled";
-import { addPlayer, printCard, seedTidyWorld, WORLD_NOW } from "../lib/testing/tidy-world";
+import { addPlayer, printCard, seedTidyWorld, stampGeneratedTitle, WORLD_NOW } from "../lib/testing/tidy-world";
 import { listingInputsForStoredCard, newStoredCardReadCache } from "./storedCardTitle";
 import { assessListingTitle, generateListingDescription } from "./features/generateListing";
 import { MAX_ATTRIBUTE_TAGS, unknownTagTokens } from "./lib/attributeTags";
@@ -23,6 +23,10 @@ import { cardFeatures } from "./lib/catalogView";
 import { FactReader } from "./binderRules";
 import { ruleMatches, type StoredRule } from "../lib/collection/binder-rule";
 import { loadNameTags, loadTagMap } from "./lib/attributeTagStore";
+import { RETITLE_TAG_PAGE_SIZE } from "./attributeTags";
+import { nameTagSetOf } from "../lib/cards/staff-code-tokens";
+import { parsePublishedChecklist } from "@/lib/testing/checklist-parse-starting-tags";
+import { checkPublishedChecklist } from "./lib/publishedChecklistCheck";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -917,5 +921,121 @@ describe("a starting tag in Tidy Up and in a title (NEO-915)", () => {
     });
     await drainScheduled(t);
     expect((await card(t, id))!.listingDescription).toContain("Head Coach (HC).");
+  });
+});
+
+describe("the tag list at its bounds, and a row the code table now owns (NEO-915)", () => {
+  const liveRow = (token: string) => ({ token, meaning: { kind: "dropped" as const }, lastUpdated: WORLD_NOW });
+
+  test("a chain that is part-way through the leaf stops when the tag is forgotten, leaving the later pages' text alone", async () => {
+    const t = newT();
+    const { w, open } = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const open = await printCard(ctx, w, { number: "0", extra: { attributes: ["XYZ"] } });
+      for (let n = 1; n <= RETITLE_TAG_PAGE_SIZE + 5; n += 1) {
+        const id = await printCard(ctx, w, { number: String(n), extra: { attributes: ["XYZ"] } });
+        await stampGeneratedTitle(ctx, id);
+      }
+      return { w, open };
+    });
+    const withTag = async () =>
+      (await t.run((ctx) => ctx.db.query("cardChecklist").collect())).filter(
+        (c) => c._id !== open && (c.listingTitle ?? "").includes("XYZ"),
+      ).length;
+    expect(await withTag()).toBe(RETITLE_TAG_PAGE_SIZE + 5);
+
+    await admin(t).mutation(api.attributeTags.define, { token: "XYZ", name: "Cross Zone", cardId: open });
+    const row = (await rows(t)).find((r) => r.token === "XYZ")!;
+    // The first page runs by hand: the leaf is longer than a page, so it schedules the next.
+    const first = await t.mutation(internal.attributeTags.retitleTagPage, {
+      leafId: w.base,
+      token: "XYZ",
+      runId: row.lastUpdated,
+      cursor: null,
+      openCardId: open,
+    });
+    expect(first.done).toBe(false);
+    expect(first.retitled).toBeGreaterThan(0);
+    const afterFirst = await withTag();
+    expect(afterFirst).toBeGreaterThan(0);
+
+    await admin(t).mutation(api.attributeTags.forget, { token: "XYZ" });
+    await drainScheduled(t);
+    // Not one more card was rebuilt once the tag was forgotten.
+    expect(await withTag()).toBe(afterFirst);
+  });
+
+  test("500 live rows beside 17 hidden starting-tag rows still list and map the last token", async () => {
+    const t = newT();
+    await t.run(async (ctx) => {
+      for (let i = 0; i < MAX_ATTRIBUTE_TAGS; i += 1) {
+        await ctx.db.insert("attributeTags", liveRow(`T${String(i).padStart(4, "0")}`));
+      }
+      for (const token of STARTING_TAGS) {
+        await ctx.db.insert("attributeTags", { ...liveRow(token), forgotten: true });
+      }
+    });
+    const list = await admin(t).query(api.attributeTags.list, {});
+    expect(list).toHaveLength(MAX_ATTRIBUTE_TAGS);
+    expect(list.map((r) => r.token)).toContain("T0499");
+    expect((await t.run((ctx) => loadTagMap(ctx))).map((e) => e.token)).toContain("T0499");
+    expect(await t.query(internal.attributeTags.nameTagTokens, {})).toContain("T0499");
+  });
+
+  test("the five-hundredth tag is accepted and the five-hundred-and-first is refused", async () => {
+    const t = newT();
+    await t.run(async (ctx) => {
+      // In force: these plus the 17 starting tags = one short of the cap.
+      for (let i = 0; i < MAX_ATTRIBUTE_TAGS - STARTING_TAGS.length - 1; i += 1) {
+        await ctx.db.insert("attributeTags", liveRow(`T${String(i).padStart(4, "0")}`));
+      }
+    });
+    expect(await admin(t).query(api.attributeTags.list, {})).toHaveLength(MAX_ATTRIBUTE_TAGS - 1);
+    await admin(t).mutation(api.attributeTags.add, { token: "LAST-ONE" });
+    expect(await admin(t).query(api.attributeTags.list, {})).toHaveLength(MAX_ATTRIBUTE_TAGS);
+    await expect(admin(t).mutation(api.attributeTags.add, { token: "ONE-TOO-MANY" })).rejects.toThrow(
+      /already \d+ tags/,
+    );
+  });
+
+  test("a stored row whose token the code table owns is out of the list, the map and the name tokens, and refuses no checklist", async () => {
+    const t = newT();
+    await t.run(async (ctx) => {
+      // Written before MGR and SP were code chips; nothing here can write one now.
+      await ctx.db.insert("attributeTags", { ...liveRow("MGR"), meaning: { kind: "named", name: "Manager" } });
+      await ctx.db.insert("attributeTags", liveRow("SP"));
+      await ctx.db.insert("attributeTags", liveRow("ZZTOP"));
+    });
+    const list = (await admin(t).query(api.attributeTags.list, {})).map((r) => r.token);
+    expect(list).toContain("ZZTOP");
+    expect(list).not.toContain("MGR");
+    expect(list).not.toContain("SP");
+    const map = (await t.run((ctx) => loadTagMap(ctx))).map((e) => e.token);
+    expect(map).toContain("ZZTOP");
+    expect(map).not.toContain("MGR");
+    expect(map).not.toContain("SP");
+    const tokens = await t.query(internal.attributeTags.nameTagTokens, {});
+    expect(tokens).toContain("ZZTOP");
+    expect(tokens).not.toContain("MGR");
+    expect(tokens).not.toContain("SP");
+
+    // The parser reads the same tokens, so what it claims the upload accepts.
+    const nameTags = nameTagSetOf(tokens);
+    const parsed = parsePublishedChecklist("1 Pat Smith SP\n2 Pat Jones ZZTOP\n3 Pete Rose MGR", { nameTags });
+    expect(parsed.rows.map((r) => r.players).slice(1)).toEqual([["Pat Jones"], ["Pete Rose"]]);
+    expect(parsed.rows[1].chips).toEqual(["ZZTOP"]);
+    // The code-table row claims nothing: SP is not a tag chip.
+    expect(parsed.rows[0].chips).toBeUndefined();
+    expect(() =>
+      checkPublishedChecklist({
+        rows: parsed.rows.map(({ number, players, teams, chips, manager }) => ({
+          number,
+          players,
+          teams,
+          ...(chips ? { chips } : {}),
+          ...(manager ? { manager } : {}),
+        })),
+      }),
+    ).not.toThrow();
   });
 });

@@ -51,6 +51,15 @@ describe("checkPublishedChecklist - chips (NEO-743)", () => {
     expect(call).toThrow(/Row 2 .*claims a tag NeonBinder cannot read/);
   });
 
+  test("exactly the limit of distinct claims is kept, and one more is refused (NEO-915)", () => {
+    const claims = (n: number) =>
+      [...CARD_TYPE_CHIP_TOKENS, ...Array.from({ length: n }, (_, i) => `T${String.fromCharCode(65 + (i % 26))}${String.fromCharCode(65 + Math.floor(i / 26))}`)].slice(0, n);
+    expect(checkPublishedChecklist(withChips(claims(MAX_CLAIMED_CHIPS)))!.rows[0].chips).toHaveLength(MAX_CLAIMED_CHIPS);
+    expect(() => checkPublishedChecklist(withChips(claims(MAX_CLAIMED_CHIPS + 1)))).toThrow(
+      new RegExp(`Row 1 .*claims ${MAX_CLAIMED_CHIPS + 1} tags; the limit is ${MAX_CLAIMED_CHIPS}`),
+    );
+  });
+
   test("refuses a list longer than the limit, even of known chips", () => {
     const tooMany = Array.from({ length: MAX_CLAIMED_CHIPS + 1 }, () => "LL");
     expect(() => checkPublishedChecklist(withChips(tooMany))).toThrow(

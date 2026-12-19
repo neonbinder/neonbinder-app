@@ -9,7 +9,7 @@
  * are `chips`, after the card-type chips.
  */
 import { describe, expect, it } from "vitest";
-import { STARTING_TAGS, nameTagSetOf } from "@/lib/cards/staff-code-tokens";
+import { STARTING_TAGS, nameTagSetOf, takeTrailingStaffCodes } from "@/lib/cards/staff-code-tokens";
 import { MAX_CLAIMED_CHIPS } from "@/convex/lib/cardAttributes";
 import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-tags";
 
@@ -93,8 +93,29 @@ describe("a staff card's trailing role codes in a delimited Player cell", () => 
     expect(csv("Brett Kennedy PC", "Sacramento Kings").teams).toEqual(["Sacramento Kings"]);
   });
 
-  it("reads a huge cell in one pass", () => {
-    expect(() => csv(`Smith${" HC /".repeat(50_000)}`)).not.toThrow();
+  it("reads a huge cell in one pass, and reads the name out of it", () => {
+    // The row-length guard skips a 250 000-character cell before the name is read...
+    const huge = parsePublishedChecklist(`Number,Player,Team\n1,Smith${" HC /".repeat(50_000)},Dodgers`);
+    expect(huge.rows).toEqual([]);
+    expect(huge.skipped.map((s) => s.reason)).toEqual(["Longer than 2,000 characters"]);
+    // ...so the take itself is asked directly: the same run, read to its name.
+    const taken = takeTrailingStaffCodes(`Smith${" HC /".repeat(50_000)}`, nameTagSetOf(STARTING_TAGS));
+    expect(taken).toEqual({ name: "Smith", codes: ["HC"] });
+    // And a long cell under the guard comes through as the name and its one code.
+    expect(csv(`Smith${" HC /".repeat(300)}`)).toMatchObject({ players: ["Smith"], chips: ["HC"] });
+  });
+
+  it("pins today's reading of a CO beside other codes and card-type chips (NEO-915)", () => {
+    expect(csv("Brian Pozos CO PC")).toMatchObject({ players: ["Brian Pozos"], chips: ["CO", "PC"] });
+    expect(csv("Brian Pozos CO LL HC")).toMatchObject({ players: ["Brian Pozos"], chips: ["LL", "CO", "HC"] });
+    expect(parsePublishedChecklist("4 Brian Pozos CO PC").rows[0]).toMatchObject({
+      players: ["Brian Pozos"],
+      chips: ["CO", "PC"],
+    });
+    expect(parsePublishedChecklist("4 Brian Pozos CO LL HC").rows[0]).toMatchObject({
+      players: ["Brian Pozos"],
+      chips: ["LL", "CO", "HC"],
+    });
   });
 });
 
@@ -228,6 +249,26 @@ describe("NEO-915: the tags come from the list passed in, in every place a playe
       nameTags: starting,
     }).rows[0];
     expect(row).toMatchObject({ players: ["Lena Valenzuela"], manager: true, chips: ["CO"] });
+  });
+
+  it("exactly the cap of claims is read; one more skips the row (NEO-915)", () => {
+    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXY".split("");
+    const codes = (suffix: string, n: number) => letters.slice(0, n).map((c) => `${c}${suffix}`);
+    const read = (inLast: number) => {
+      const nameTags = nameTagSetOf([...codes("Y", 24), ...codes("Z", inLast)]);
+      const text = [
+        "Number,Player,Last Name,First Name",
+        `1,Pat Smith ${codes("Y", 24).join(" ")},Jones ${codes("Z", inLast).join(" ")},Al`,
+      ].join("\n");
+      return parsePublishedChecklist(text, { nameTags });
+    };
+    const atCap = read(MAX_CLAIMED_CHIPS - 24);
+    expect(atCap.skipped).toEqual([]);
+    expect(atCap.rows).toHaveLength(1);
+    expect(atCap.rows[0].chips).toHaveLength(MAX_CLAIMED_CHIPS);
+    const over = read(MAX_CLAIMED_CHIPS - 24 + 1);
+    expect(over.rows).toEqual([]);
+    expect(over.skipped.map((s) => s.reason)).toEqual([`More than ${MAX_CLAIMED_CHIPS} tags on one card`]);
   });
 
   it("a row over the cap is skipped, never refused with the upload", () => {

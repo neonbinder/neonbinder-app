@@ -1112,6 +1112,9 @@ const checklistCardValidator = v.object({
   players: v.optional(v.array(v.string())),
   // De-duped union of BSC playerAttribute tokens + variant-derived flags.
   attributes: v.optional(v.array(v.string())),
+  // NEO-915: only the tags taken off the end of the name; they are in
+  // `attributes` too.
+  nameTags: v.optional(v.array(v.string())),
   printRun: v.optional(v.number()),
   // NEO-714: a known print run that is not serial numbered ("PR25812" on the
   // end of BSC's `players`), taken off the name. Never a /N.
@@ -1428,6 +1431,17 @@ function withChips(chips: readonly string[], codes: readonly string[] = []): { c
 }
 
 /**
+ * NEO-915 — the codes taken off the name's end, on their own (`nameTags`), each
+ * once in the order printed; only when there are some. `chips` above holds them
+ * mixed with the row's other claims, so a caller that must tell the name's tags
+ * from the rest (a card born in a parallel build) reads this.
+ */
+function withNameTags(codes: readonly string[]): { nameTags?: string[] } {
+  const once = [...new Set(codes)];
+  return once.length > 0 ? { nameTags: once } : {};
+}
+
+/**
  * Parse BSC's raw `players` field (a single string) into clean player
  * names, any detected team name, and — for multi-player insert cards whose
  * player list is wrapped in parens with descriptive text around it (e.g.
@@ -1447,7 +1461,7 @@ function withChips(chips: readonly string[], codes: readonly string[] = []): { c
  *     Schwarber, Pete Alonso, Juan Soto) LL" — the blind split cut the
  *     comma INSIDE the parens, producing two garbage half-strings.
  */
-export function parsePlayersField(raw: string, nameTags: NameTagSet): {
+export function parsePlayersFieldTagged(raw: string, nameTags: NameTagSet): {
   players: string[];
   teams: string[];
   namePrefix?: string;
@@ -1465,6 +1479,12 @@ export function parsePlayersField(raw: string, nameTags: NameTagSet): {
    * team card's suffix.
    */
   chips?: string[];
+  /**
+   * NEO-915 - only the codes taken off the name's end ("HC", "TA", "MGR", "CO"),
+   * each once, in the order printed; they are also in `chips`. Present only when
+   * there is one.
+   */
+  nameTags?: string[];
   /**
    * NEO-246 — present (and always `true`) when this row carried player or team
    * text NB could not represent, so the caller can COUNT it rather than let it
@@ -1548,6 +1568,7 @@ export function parsePlayersField(raw: string, nameTags: NameTagSet): {
       teams: [],
       ...(namePrefix ? { namePrefix } : {}),
       ...withChips(taken.chips, [...insideRun.codes, ...run.codes]),
+      ...withNameTags([...insideRun.codes, ...run.codes]),
       ...withRun,
       ...(players.unrepresentable ? { unrepresentable: true as const } : {}),
     };
@@ -1561,9 +1582,23 @@ export function parsePlayersField(raw: string, nameTags: NameTagSet): {
     players: taken.names.filter(Boolean),
     teams: [],
     ...withChips(taken.chips, run.codes),
+    ...withNameTags(run.codes),
     ...withRun,
     ...(players.unrepresentable ? { unrepresentable: true as const } : {}),
   };
+}
+
+/**
+ * `parsePlayersFieldTagged` without `nameTags`: the parse every reader of a BSC
+ * `players` field pins. Only the checklist mapping needs the name's own tags
+ * apart from the chips, and reads the tagged form.
+ */
+export function parsePlayersField(raw: string, nameTags: NameTagSet): Omit<
+  ReturnType<typeof parsePlayersFieldTagged>,
+  "nameTags"
+> {
+  const { nameTags: _taken, ...rest } = parsePlayersFieldTagged(raw, nameTags);
+  return rest;
 }
 
 /**
@@ -1591,6 +1626,8 @@ export type BscChecklistCard = {
   teams?: string[];
   players?: string[];
   attributes?: string[];
+  /** NEO-915 - only the tags taken off the end of the name (also in `attributes`). */
+  nameTags?: string[];
   printRun?: number;
   /** NEO-714 - a known print run that is not serial numbered; never a /N. */
   unnumberedPrintRun?: number;
@@ -2327,8 +2364,9 @@ async function bscChecklistWithSession(
         namePrefix,
         unnumberedPrintRun: nameRun,
         chips: nameChips,
+        nameTags: nameCodes,
         unrepresentable,
-      } = parsePlayersField(playersRaw, nameTags);
+      } = parsePlayersFieldTagged(playersRaw, nameTags);
 
       // NEO-345: read into NB's vocabulary at the parse, so a numbered card
       // arrives as `NUM` + its print run rather than BSC's raw "SN25". Bounded
@@ -2393,6 +2431,7 @@ async function bscChecklistWithSession(
         teams: teams.length ? teams : undefined,
         players: players.length ? players : undefined,
         attributes: cardAttributes.length ? cardAttributes : undefined,
+        ...(nameCodes ? { nameTags: nameCodes } : {}),
         printRun,
         // NEO-714: off the end of BSC's `players` ("PR25812"); never a /N.
         ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
