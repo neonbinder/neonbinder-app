@@ -998,7 +998,7 @@ export const sweepResolved = internalMutation({
      * college nightly's (NEO-772); "npb" = the npb.jp nightly's (NEO-827);
      * "hoopr", "wehoop" and "espnBasketball" = the basketball night's (NEO-834);
      * "hooprCollege", "wehoopCollege" and "espnCollegeBasketball" = the college
-     * basketball night's (NEO-835).
+     * basketball night's (NEO-835); "nhl" = the NHL night's (NEO-907).
      * Each sync sweeps only its own rows, under its own flag.
      */
     syncSource: v.optional(syncSourceValidator),
@@ -1039,6 +1039,9 @@ export const sweepResolved = internalMutation({
       throw new ConvexError(
         "The college basketball sync is off (COLLEGE_BASKETBALL_SYNC_ENABLED is not true).",
       );
+    }
+    if (args.syncSource === "nhl" && process.env.HOCKEY_SYNC_ENABLED !== "true") {
+      throw new ConvexError("The hockey sync is off (HOCKEY_SYNC_ENABLED is not true).");
     }
     const page = await ctx.db
       .query("mlbSyncSuggestions")
@@ -2262,6 +2265,24 @@ const collegeBasketballTeamIdsOf = (
   span: SeasonSpan,
 ) => linkedTeamIdsOf(ctx, player, season, (ids) => ids.espnCollegeBasketballTeamId !== undefined, span);
 
+/** NEO-907 — the NHL team slot's teams (`nhlTeamId`). One id may sit on two era rows; each stint names its own row. */
+const nhlTeamIdsOf = (ctx: QueryCtx | MutationCtx, player: Doc<"players">, season: number) =>
+  linkedTeamIdsOf(ctx, player, season, (ids) => ids.nhlTeamId !== undefined);
+
+/**
+ * NEO-907 — the stint year an NHL take-off undoes: the one the NHL roster pass
+ * last read (`hockeySyncState` `nhlRosters` `lastRun.season`, NB's stint year,
+ * the season's start year), the calendar year before any night has. Never the
+ * `nhlDraft` row, whose season is a calendar year and writes no stint.
+ */
+async function hockeyUndoSeason(ctx: QueryCtx | MutationCtx): Promise<number> {
+  const row = await ctx.db
+    .query("hockeySyncState")
+    .withIndex("by_pass", (q) => q.eq("pass", "nhlRosters"))
+    .first();
+  return row?.lastRun?.season ?? new Date().getUTCFullYear();
+}
+
 /**
  * NEO-834 — the stint year a basketball take-off undoes: the one the league's
  * roster pass last read (`basketballSyncState` `nbaRosters` / `wnbaRosters`
@@ -2299,10 +2320,12 @@ type UndoPlan = ReturnType<typeof planUndoLink>;
  * read, so taking one league's link back takes only that league's stints.
  * `mcbb` and `wcbb` (NEO-835) are ESPN's men's and women's college athlete ids
  * (`espnMcbbAthleteId`, `espnWcbbAthleteId`), the same rule read for the college
- * basketball team slot with the source's two-year season, `{L-1, L}`. The
- * ESPN id is a link only, and a coach key's stints (NFL, college, NBA or WNBA)
- * are manager stints, which that rule always keeps, so none of them contributes
- * a plan.
+ * basketball team slot with the source's two-year season, `{L-1, L}`. `nhl`
+ * (NEO-907) is the NHL player id (`nhlPlayerId`), the same rule read for the
+ * NHL team slot in the stint year the NHL roster pass last read. The
+ * ESPN id is a link only, and a coach key's stints (NFL, college, NBA, WNBA or
+ * NHL) are manager stints, which that rule always keeps, so none of them
+ * contributes a plan.
  */
 type HeldLinks = {
   held: PlayerSourceIdMap;
@@ -2316,6 +2339,7 @@ type HeldLinks = {
   wnba?: { season: number; plan: UndoPlan };
   mcbb?: { season: number; plan: UndoPlan };
   wcbb?: { season: number; plan: UndoPlan };
+  nhl?: { season: number; plan: UndoPlan };
 };
 
 /** NEO-835 — one college basketball side of `readHeldLinks`: the source's span, its pass's season. */
@@ -2414,6 +2438,17 @@ async function readHeldLinks(
   if (held.espnWcbbAthleteId !== undefined) {
     links.wcbb = await collegeBasketballLink(ctx, player, "wehoopCollege");
   }
+  if (held.nhlPlayerId !== undefined) {
+    const season = await hockeyUndoSeason(ctx);
+    links.nhl = {
+      season,
+      plan: planUndoLink({
+        player,
+        season,
+        mlbTeamIds: await nhlTeamIdsOf(ctx, player, season),
+      }),
+    };
+  }
   return links;
 }
 
@@ -2437,6 +2472,7 @@ function combinedTakeBack(links: HeldLinks): {
     links.wnba?.plan,
     links.mcbb?.plan,
     links.wcbb?.plan,
+    links.nhl?.plan,
   ].filter(
     (plan): plan is UndoPlan => plan !== undefined,
   );
@@ -2616,7 +2652,7 @@ async function raiseSourceQuestion(
  * Take every sync link off a player, in one transaction: what the MLB Undo
  * link did (NEO-699), what each football take-off did (NEO-771; the college
  * one, NEO-772; the npb.jp one, NEO-827; the NBA and WNBA ones, NEO-834; the
- * college basketball ones, NEO-835) and the Wikidata id, as one operation. Nothing is stored about what a link added, so
+ * college basketball ones, NEO-835; the NHL one, NEO-907) and the Wikidata id, as one operation. Nothing is stored about what a link added, so
  * this is the rule in `planUndoLink` (the same one the preview shows), once
  * per side that holds an id:
  *  - the MLB id and the Wikidata id come off `externalIds`; the football ids
@@ -2744,6 +2780,12 @@ export const removeSyncLinks = mutation({
         const key = { slot: "espnWcbbAthleteId" as const, value };
         if (await raiseSourceQuestion(ctx, player, "wehoopCollege", key, links.wcbb)) asked = true;
       }
+    }
+    // NEO-907: the NHL player id, one id per person. The NHL coach link came off in the loop above with no plan or question.
+    const nhlValue = links.held.nhlPlayerId;
+    if (links.nhl && nhlValue !== undefined) {
+      const key = { slot: "nhlPlayerId" as const, value: nhlValue };
+      if (await raiseSourceQuestion(ctx, player, "nhl", key, links.nhl)) asked = true;
     }
     return { status: "removed" as const, asked };
   },
