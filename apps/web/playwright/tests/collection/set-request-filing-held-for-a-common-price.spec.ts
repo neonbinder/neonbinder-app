@@ -132,8 +132,8 @@ test(
     await expect(ownCopies.getByText("For sale · Unsorted", { exact: true })).toBeVisible();
 
     // --- Our crew adds the set: #41 is in two checklists, so neither card matches -------
-    await page.goto("/admin/card-requests?status=waiting");
-    await expect(page.getByRole("heading", { level: 2, name: "Card Requests" })).toBeVisible();
+    await page.goto("/admin/card-requests");
+    await expect(page.getByRole("heading", { level: 2, name: "Collector Requests" })).toBeVisible();
     await page
       .getByRole("region", { name: "Requests" })
       .getByRole("button", { name: new RegExp(`^Set: ${escapeRe(requestLabel)}`) })

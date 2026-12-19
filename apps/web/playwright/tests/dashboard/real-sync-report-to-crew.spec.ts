@@ -17,9 +17,13 @@
 // closes it (the keyboard stays on the chip), and pressing the checked chip
 // clears it and keeps the thread; on a phone, where the thread takes the list's
 // place, the chips narrow the list. The old `?ask=mine` link lands on /requests.
-// On Card Requests the "Show" chips live in the URL: Waiting (`?status=waiting`),
-// Sync reports pushes `?kind=sync`, a row pushes `open=`, and Back steps off each
-// in turn.
+// On Collector Requests (NEO-916) the "Show" chips live in the URL: Waiting is the
+// bare page and lists every open request, sync reports included; Sync reports
+// pushes `?kind=sync`, a row pushes `open=`, and Back steps off each in turn. The
+// report opens from either list. While it is open, the admin nav's Collector
+// Requests link is described by the count of open requests ("N open"). Marked
+// fixed, it leaves the open list, and Sync reports' Resolved switch, off by
+// default, lists it as "Fixed on <date>".
 //
 // The audit round's UI (NEO-720): the thread wears a status pill beside its
 // marketplace chip (Waiting on our crew, Your move, Fixed); the dashboard row is
@@ -31,12 +35,9 @@
 // Not a bug and Mark fixed beside Send; the report list quotes the collector's
 // newest message.
 //
-// The spec enters Card Requests at `?status=waiting`, a URL that names a view: the
-// bare page lands on Sync reports when only sync reports hold an unread message,
-// which other workers' reports decide on a shared deployment (each landing is the
-// unit test `page.test.tsx`). Once, the crew's first visit goes to the bare URL
-// and proves only the live wiring: "Loading…" clears, exactly one of Waiting and
-// Sync reports is checked, and the URL says the same (bare, or `?kind=sync`).
+// The lists and the count are every collector's on a shared deployment, so the
+// spec reads only its own row, and only that a count is there, never its number
+// (the sum, the cap and the hidden zero are unit tests).
 //
 // No @smoke tag, like its sibling real-sync-status-and-sale (the signed-in
 // dashboard writers that make a box are not in the fast subset). Desktop and
@@ -439,44 +440,34 @@ test(
     const syncChip = crewShow.getByRole("radio", { name: "Sync reports", exact: true });
     const KIND_SYNC = /[?&]kind=sync(&|$)/;
     const OPEN_ITEM = /[?&]open=[^&]+/;
-    const WAITING_VIEW = /\/admin\/card-requests\?status=waiting$/;
-    // Card Requests through its chips: Waiting by its own URL (see the header), and Sync reports a view of its own (`?kind=sync`).
-    const openReview = async () => {
-      await crew.goto("/admin/card-requests?status=waiting");
-      await expect(waitingChip).toBeChecked();
-      await expect(crew).toHaveURL(WAITING_VIEW);
+    const WAITING_VIEW = /\/admin\/card-requests$/;
+    // The same report in Waiting's list, whose region is "Requests".
+    const waitingRow = crew.getByRole("region", { name: "Requests", exact: true }).getByRole("button").filter({ hasText: setName });
+    const resolvedSwitch = crew.getByRole("checkbox", { name: "Resolved", exact: true });
+    // From Waiting, the Sync reports chip: a view of its own (`?kind=sync`).
+    const openSyncReports = async () => {
       await syncChip.click();
       await expect(crew).toHaveURL(KIND_SYNC);
       await expect(syncChip).toBeChecked();
       await expect(reportRow).toBeVisible();
     };
-    // The bare URL (no view named) decides its own landing: "Loading…" holds the list until it has, then Waiting (the
-    // URL stays bare) or, when only sync reports hold a message the crew has not opened, Sync reports (`?kind=sync`,
-    // a replace). Which one is the other workers' business on a shared deployment (this report's unread note is one
-    // of many), so the spec does not predict it: it proves the decision lands, once, in the chips and the URL alike.
-    // A full page load in a new tab, so the launch gate applies.
+    // The bare URL is Waiting: every open request, the sync reports included. A full page load in a new tab, so the
+    // launch gate applies.
     await crew.goto("/admin/card-requests");
-    await expect(crew.getByRole("heading", { level: 2, name: "Card Requests", exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
-    const queue = crew.getByRole("region", { name: /^(Requests|Reports)$/ });
-    // Decided: the chosen view's list, or its empty line, stands where "Loading…" was.
+    await expect(crew.getByRole("heading", { level: 2, name: "Collector Requests", exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(crew).toHaveURL(WAITING_VIEW);
+    await expect(waitingChip).toBeChecked();
+    await expect(waitingRow).toContainText(`${BSC}: `);
+    await expect(waitingRow.getByText("New message", { exact: true })).toBeVisible();
+    // Waiting is open requests only: no Resolved switch.
+    await expect(resolvedSwitch).toHaveCount(0);
+    // The tab counts the open requests, every collector's on a shared deployment: with this report open there is a
+    // count, and only its presence is this report's.
     await expect(
-      queue
-        .getByRole("list")
-        .or(queue.getByText(/^(Nothing waiting\. Nice\.|No sync reports open\. Smooth sailing\.)$/))
-        .first(),
-    ).toBeVisible();
-    await expect(queue.getByText("Loading…", { exact: true })).toHaveCount(0);
-    await expect(crewShow.getByRole("radio", { checked: true })).toHaveCount(1);
-    await expect(crewShow.getByRole("radio", { checked: true, name: /^(Waiting|Sync reports)$/ })).toHaveCount(1);
-    if (await syncChip.isChecked()) {
-      await expect(crew).toHaveURL(/\/admin\/card-requests\?kind=sync$/);
-      await expect(crew.getByRole("region", { name: "Reports", exact: true })).toBeVisible();
-    } else {
-      await expect(waitingChip).toBeChecked();
-      await expect(crew).toHaveURL(/\/admin\/card-requests$/);
-      await expect(crew.getByRole("region", { name: "Requests", exact: true })).toBeVisible();
-    }
-    await openReview();
+      crew.getByRole("navigation", { name: "Admin sections" }).getByRole("link", { name: "Collector Requests", exact: true }),
+    ).toHaveAccessibleDescription(/^[1-9]\d*\+? open$/);
+    await expectAccessible(crew, { label: "Collector Requests, Waiting with a sync report and the open count" });
+    await openSyncReports();
     // The collector's note is a message the crew has not opened, and the row quotes it.
     await expect(reportRow).toContainText(`“${note}”`);
     await expect(reportRow.getByText("New message", { exact: true })).toBeVisible();
@@ -499,6 +490,16 @@ test(
     await expect(crew).toHaveURL(WAITING_VIEW);
     await expect(waitingChip).toBeChecked();
     await expect(review.getByText("Pick a request to review it.", { exact: true })).toBeVisible();
+    // Opened from Waiting it is the sync report's review too: its own heading and close actions. Back is Waiting.
+    await waitingRow.click();
+    await expect(crew).toHaveURL(/\/admin\/card-requests\?open=[^&]+$/);
+    await expect(reviewHeading).toBeVisible();
+    await expect(review.getByRole("button", { name: "Mark fixed", exact: true })).toBeVisible();
+    await expect(review.getByRole("button", { name: "Not a bug", exact: true })).toBeVisible();
+    await crew.goBack();
+    await expect(crew).toHaveURL(WAITING_VIEW);
+    await expect(reviewHeading).toHaveCount(0);
+    await expect(waitingRow).toBeVisible();
     // Through the chip and the row again, to answer it.
     await syncChip.click();
     await expect(crew).toHaveURL(KIND_SYNC);
@@ -519,7 +520,7 @@ test(
     await review.getByRole("button", { name: "Send", exact: true }).click();
     await expect(review.getByRole("status").filter({ hasText: /^Sent\.$/ })).toBeVisible();
     await expect(review.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: crewReply })).toContainText("Crew");
-    await expectAccessible(crew, { label: "Card Requests, a sync report thread after a crew reply" });
+    await expectAccessible(crew, { label: "Collector Requests, a sync report thread after a crew reply" });
 
     // --- The collector's dashboard, live: "New reply", the crew's words, the Requests count; Withdraw gone ---
     await expect(row.getByText("New reply", { exact: true })).toBeVisible();
@@ -586,6 +587,22 @@ test(
     await expect(thread.getByText("Sending reopens it for our crew", { exact: true })).toBeVisible();
     await expect(thread.getByRole("button", { name: "Close request", exact: true })).toHaveCount(0);
     await expectAccessible(page, { label: "Requests, a thread the crew marked fixed" });
+
+    // --- The crew's Sync reports: it left the open list, and Resolved (off by default) lists it ---
+    await expect(review.getByRole("status").filter({ hasText: "Marked fixed." })).toBeVisible();
+    await expect(resolvedSwitch).not.toBeChecked();
+    await expect(reportRow).toHaveCount(0);
+    // The switch's input is visually hidden: its label's word is what a person presses.
+    await crew.getByText("Resolved", { exact: true }).click();
+    await expect(resolvedSwitch).toBeChecked();
+    await expect(crew).toHaveURL(/[?&]resolved=1(&|$)/);
+    const resolvedRow = reports
+      .getByRole("list", { name: "Resolved requests", exact: true })
+      .getByRole("button")
+      .filter({ hasText: setName });
+    await expect(resolvedRow).toContainText(`${BSC}: `);
+    await expect(resolvedRow.getByText(/^Fixed on /)).toBeVisible();
+    await expectAccessible(crew, { label: "Collector Requests, Sync reports with Resolved on" });
 
     // --- The dashboard: "Sync to see it land." until a sync lands the card ----------
     // A fresh open of the thread reads the fix note, so the row carries no "New reply" into the sync steps.
@@ -668,11 +685,13 @@ test(
     await onNavLink(page, isMobile, "Admin", (link) => expect(link).toHaveAccessibleDescription(/^\d+\+? unread$/));
 
     // --- The crew sees "New message" on the reopened report, quoting the collector's newest words ---
-    await openReview();
+    await crew.goto("/admin/card-requests");
+    await expect(waitingChip).toBeChecked();
+    await openSyncReports();
     await expect(reportRow.getByText("New message", { exact: true })).toBeVisible();
     await expect(reportRow).toContainText(`“${reopenNote}”`);
     await expect(reportRow).not.toContainText(`“${note}”`);
-    await expectAccessible(crew, { label: "Card Requests, a reopened report with a new message" });
+    await expectAccessible(crew, { label: "Collector Requests, a reopened report with a new message" });
     await reportRow.click();
     await expect(review.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: reopenNote })).toContainText("Collector");
     await expect(reportRow.getByText("New message", { exact: true })).toHaveCount(0);

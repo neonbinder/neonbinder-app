@@ -3,7 +3,7 @@
 // offers "Report to our crew" (NEO-759: under the failure sentence and the lead,
 // above the yellow tile of the card the seeded sync held back for its price,
 // which wears no crew pill); the report's thread on /requests and the crew's
-// review on Card Requests both show the failure sentence; the crew's Mark fixed
+// review on Collector Requests both show the failure sentence; the crew's Mark fixed
 // arrives live on the open thread and leaves the dashboard row at "Sync to see it
 // land."; a later sync that finishes clean takes the row (and the failure) away.
 // The thread's status pill reads "Waiting on our crew", then "Fixed"; once fixed,
@@ -307,7 +307,7 @@ test(
     await expect(review.getByRole("heading", { level: 2, name: setLabel, exact: true })).toBeVisible();
     await expect(review.getByText(TEST_FAILURE, { exact: true })).toBeVisible();
     await expect(review.getByRole("link", { name: "Open their Sync status", exact: true })).toBeVisible();
-    await expectAccessible(crew, { label: "Card Requests, a failed-sync report open for review" });
+    await expectAccessible(crew, { label: "Collector Requests, a failed-sync report open for review" });
     // The one reply box is Mark fixed's note.
     await review.getByRole("textbox", { name: "Reply or closing note", exact: true }).fill(fixNote);
     await review.getByRole("button", { name: "Mark fixed", exact: true }).click();
