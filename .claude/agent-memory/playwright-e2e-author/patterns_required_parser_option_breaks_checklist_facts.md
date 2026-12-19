@@ -6,7 +6,7 @@ metadata:
 ---
 
 `support/published-checklist.ts` runs the product's own parser and matcher. A ticket that makes a
-parser option required (NEO-915, `staffCodes`) fixes the app and the unit tests but not this helper.
+parser option required (NEO-915, `nameTags`) fixes the app and the unit tests but not this helper.
 
 **Why:** the app's typecheck does not cover `playwright/`, and the specs a builder runs may not call
 `checklistFacts`, so the break would first show in CI across every spec that does.

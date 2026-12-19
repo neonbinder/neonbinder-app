@@ -378,8 +378,8 @@ function changedCsv(name: ChecklistName, edits: ChecklistEdits): string {
 
 /**
  * The rows the dialog reads from a CSV's text: the product's own parser, as the upload calls it. The
- * staff codes are the starting ones (NEO-915): they always stand, and a code a parallel spec adds is
- * its own six letters, which end no name in a capture (`support/staff-codes.ts`).
+ * tags that come off a name are the starting ones (NEO-915): they always stand, and a tag a parallel
+ * spec adds is its own six letters, which end no name in a capture (`support/tags.ts`).
  */
 function parsedRows(text: string): PublishedChecklistRow[] {
   return parsePublishedChecklist(text, { nameTags: STARTING_NAME_TAGS }).rows;

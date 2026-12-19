@@ -4,6 +4,9 @@
 // ("League Leaders (LL)."). The letters come out of the card's name like RC does (Jason,
 // 2026-12-06): the cards are "Team Leaders" and "Checklist 1-10", and the title has no LL. A token
 // in the TEAM cell is no claim: "AS Roma" is a club, so that row's card is born with no AS chip.
+// NEO-915: the same for the tags on Admin -> Tags. A run of them closing a player's name ("... HC /
+// TA / MGR") comes off it whole: HC and TA are stored on the card, left out of its listing text, and MGR
+// presses the Manager chip.
 //
 // Jason (NEO-743): a card gets a chip "when the checklist or marketplace data says so (the same
 // way MGR and Prospect are set today)"; "Nothing is guessed from the card's name."
@@ -16,14 +19,16 @@
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `ccl`): ONE hand-made set per attempt, `ccl<token>`, under
 // the REAL `Baseball` › 2024 › `Topps` (card #3 names a catalogue player), `Insert` › `Base`, no
-// marketplace id anywhere beneath it: a pasted three-row checklist is the one source (no Match
+// marketplace id anywhere beneath it: a pasted four-row checklist is the one source (no Match
 // Cards, no BSC). The rows are synthetic (nothing a publisher made):
 //   1 "Team Leaders LL"     No Team   a card with no player, named by the row; claims LL
 //   2 "Checklist 1-10 CL"   No Team   the same, claims CL
 //   3 "Gunnar Henderson"    AS Roma   the catalogue's player (read only); the team cell's "AS"
 //                                     claims nothing
-// The checklist-only Sync COMMITS the three cards; "AS Roma" is no Baseball team, so the Tidy Up
-// walk opens on #3 and is left with "Save for later" (writes nothing). All three cards are
+//   4 "Ana Ccl<token> HC / TA / MGR"  No Team   a name no player has (none is made, so nothing is
+//                                     looked up); claims the tags HC and TA, and MGR
+// The checklist-only Sync COMMITS the four cards; "AS Roma" is no Baseball team, so the Tidy Up
+// walk opens (on #3, and on #4's name) and is left with "Save for later" (writes nothing). All four cards are
 // DELETED at the end; the set and its Base stand (per attempt, read by no other spec).
 // Re-runnable without a re-seed.
 //
@@ -36,13 +41,8 @@ import { cardDescription, cardTitle, closeCardDrawer, openCardDrawer } from "../
 import { confirmDeleteCardButton, deleteCardButton, editCardButton } from "../../support/cards";
 import { usePastedChecklist } from "../../support/published-checklist";
 import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
+import { cardTagPill } from "../../support/tags";
 import { saveForLater, settleWalkAfterCommit } from "../../support/tidy-walk";
-
-const ROWS = [
-  { number: "1", name: "Team Leaders LL", team: "No Team" },
-  { number: "2", name: "Checklist 1-10 CL", team: "No Team" },
-  { number: "3", name: "Gunnar Henderson", team: "AS Roma" },
-] as const;
 
 /** The drawer's card-type chip `name` ("LL", "AS", ...), in its "Subset attributes" group. */
 function chip(drawer: Locator, name: string): Locator {
@@ -50,21 +50,28 @@ function chip(drawer: Locator, name: string): Locator {
 }
 
 test(
-  "Set checklist — a chip token printed in a checklist row's name cell (LL, CL) is born pressed on the new card and named in its description; a team cell's AS Roma claims no AS (NEO-743)",
+  "Set checklist — a chip token printed in a checklist row's name cell (LL, CL) is born pressed on the new card and named in its description; a team cell's AS Roma claims no AS (NEO-743); a name's closing HC / TA / MGR is stored as the tags HC and TA and the Manager chip (NEO-915)",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
     const SET = `ccl${env.ATTEMPT_TOKEN}`;
+    const STAFF = `Ana Ccl${env.ATTEMPT_TOKEN}`;
+    const ROWS = [
+      { number: "1", name: "Team Leaders LL", team: "No Team" },
+      { number: "2", name: "Checklist 1-10 CL", team: "No Team" },
+      { number: "3", name: "Gunnar Henderson", team: "AS Roma" },
+      { number: "4", name: `${STAFF} HC / TA / MGR`, team: "No Team" },
+    ];
 
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
 
-    // ══ THE SET AND ITS CHECKLIST: a hand-made leaf, three pasted rows, a checklist-only Sync ══
+    // ══ THE SET AND ITS CHECKLIST: a hand-made leaf, four pasted rows, a checklist-only Sync ══
     await drillToCustom(page, { sport: "Baseball", year: "2024", manufacturer: "Topps", set: SET, variantType: "Insert", variant: "Base" });
     await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
     const csv = ["number,player,team", ...ROWS.map((r) => `${r.number},${r.name},${r.team}`)].join("\n");
     await usePastedChecklist(page, `${csv}\n`, ROWS.length);
     await syncChecklistButton(page).click();
-    const saved = page.getByText(/^Saved 3 cards\./).first();
+    const saved = page.getByText(/^Saved 4 cards\./).first();
     // Our own commit, no marketplace: the standard 7 s. The cards are saved before the walk
     // opens (NEO-645); "AS Roma" is no team NB knows, so #3 needs a person and the walk opens.
     expect(await settleWalkAfterCommit(page, saved, { opens: true }), "card #3's team needs a person").toBe(true);
@@ -98,6 +105,20 @@ test(
     await expect(chip(drawer, "LL")).toHaveAttribute("aria-pressed", "false");
     // expectAccessible runs axe in light AND dark, ending dark (GUIDE "Accessibility checks").
     await expectAccessible(page, { within: drawer, label: "Card drawer, a player card whose team cell's AS claims no chip" });
+    await closeCardDrawer(drawer);
+
+    // ══ #4: the closing run of tags is off the name and on the card (NEO-915) ══
+    drawer = await openCardDrawer(page, "4");
+    await expect(drawer.getByRole("textbox", { name: "Card name", exact: true }), "the whole run came off the name").toHaveValue(STAFF);
+    for (const tag of ["HC", "TA"]) {
+      await expect(cardTagPill(drawer, tag), `#4 carries ${tag}`).toHaveText(`${tag} (dropped from listings)`);
+    }
+    await expect(chip(drawer, "MGR"), "#4 is born with the checklist's MGR").toHaveAttribute("aria-pressed", "true");
+    await expect(cardTagPill(drawer, "MGR"), "MGR is the chip, not a tag beside it").toHaveCount(0);
+    await expect(cardTitle(drawer)).toHaveValue(new RegExp(`\\b${STAFF}\\b`));
+    await expect(cardTitle(drawer), "a starting tag is left out of the title").not.toHaveValue(/\b(HC|TA)\b/);
+    await expect(cardDescription(drawer)).toHaveValue(new RegExp(`\\b${STAFF}\\b`));
+    await expect(cardDescription(drawer), "and out of the description").not.toHaveValue(/\b(HC|TA)\b/);
     await closeCardDrawer(drawer);
 
     // ══ TIDY: #3 names a catalogue player, so every card goes (the set and its Base stand) ══

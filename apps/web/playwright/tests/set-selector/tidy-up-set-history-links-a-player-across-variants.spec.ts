@@ -58,10 +58,10 @@
 //      lists both; a rename to "<x>" is refused on the row and the field stays open; Discard, then
 //      the rename lands; "Drop tag SER2" turns the match into a drop (the Relics card's drawer then
 //      shows SER2 struck out and HL off, and Regenerate drops the Highlight line); Forget MANU
-//      makes the Silk cards' check come back; Forget SER2 empties the page. The tags table is
-//      global: MANU and SER2 are recorded on no other set and no other spec writes a tag, so no
-//      other spec sees them and the empty page is this spec's; any left are forgotten at the start
-//      and in `finally`.
+//      makes the Silk cards' check come back; Forget SER2 leaves nothing this spec wrote, only the
+//      starting tags (NEO-915). The tags table is global: MANU and SER2 are recorded on no other set
+//      and every other spec writes a tag of its own (SET-REGISTRY.md "Tags"), so no other spec sees
+//      them; any left are forgotten at the start and in `finally`.
 //
 // The Hall of Fame Edit -> "Which Joe Morgan is this?" pick is no longer reachable here: the walk
 // shows a card only when it needs a person, and Morgan's card asks nothing. That pick step is
@@ -96,6 +96,7 @@ import {
 import { addPlayerByHand, expectPlayersLoaded, PLAYERS_MATCHES, playersCounter } from "../../support/players";
 import { expectStepWithSportLots } from "../../support/marketplace-wait";
 import { CHECKLISTS, settleChecklistFetch, usePublishersChecklist, type ChecklistName } from "../../support/published-checklist";
+import { cardTagPill as tagPill, forgetTag, tagRow, tagsList } from "../../support/tags";
 import {
   expectCardSettled,
   saveForLater,
@@ -254,11 +255,6 @@ async function closeCardDrawer(page: Page, drawer: Locator): Promise<void> {
   await expect(drawer).toBeHidden();
 }
 
-/** The drawer's read-only pill for a card tag (its text, then " (dropped from listings)" when dropped). */
-function tagPill(drawer: Locator, token: string): Locator {
-  return drawer.getByRole("group", { name: "Card attributes", exact: true }).getByText(new RegExp(`^${escapeRe(token)}\\b`));
-}
-
 /** The drawer's toggle for a card-type chip (a Subset attribute). */
 function subsetChip(drawer: Locator, chip: string): Locator {
   return drawer.getByRole("group", { name: "Subset attributes", exact: true }).getByRole("button", { name: `Toggle ${chip}`, exact: true });
@@ -292,26 +288,9 @@ async function expectCardText(
   await closeCardDrawer(page, drawer);
 }
 
-/** Admin → Tags: the list of known tags. Contract: a locator, nothing waited for. */
-function tagsList(page: Page): Locator {
-  return page.getByRole("list", { name: "Tags", exact: true });
-}
-
-/** Admin → Tags with no tags: the page's empty line. */
-function noTags(page: Page): Locator {
-  return page.getByText("No tags yet. Name or drop one in Tidy Up and it lands here.", { exact: true });
-}
-
-/** One row of Admin → Tags, by its token pill (the row's buttons change while it is being renamed). */
-function tagRow(page: Page, token: string): Locator {
-  return tagsList(page)
-    .getByRole("listitem")
-    .filter({ has: page.getByText(token, { exact: true }) });
-}
-
 /**
- * Open Admin → Tags the way an admin does, by its link on the /admin hub, and wait for it to
- * settle on its list or its empty line. `afterSignIn`: the page is already on its way to the hub
+ * Open Admin → Tags the way an admin does, by its link on the /admin hub, and wait for its
+ * list (never empty: the starting tags are always on it, NEO-915). `afterSignIn`: the page is already on its way to the hub
  * (`signIn("/admin")` returns mid-hop, so no navigation here), and the link waits LAUNCH_GATE (R4).
  */
 async function openAdminTags(page: Page, { afterSignIn = false }: { afterSignIn?: boolean } = {}): Promise<void> {
@@ -322,7 +301,7 @@ async function openAdminTags(page: Page, { afterSignIn = false }: { afterSignIn?
   await expect(link).toBeVisible({ timeout });
   await link.click();
   await expect(page).toHaveURL(/\/admin\/tags$/);
-  await expect(tagsList(page).or(noTags(page)), "Admin → Tags loaded").toBeVisible();
+  await expect(tagsList(page), "Admin → Tags loaded").toBeVisible();
 }
 
 /** Rename `token` on Admin → Tags: Rename, type, Enter. EXIT the row reads the new name. */
@@ -335,17 +314,6 @@ async function renameTag(page: Page, token: string, name: string): Promise<void>
   await box.press("Enter");
   await expect(row.getByText(`Named: ${name}`, { exact: true })).toBeVisible();
   await expect(box).toHaveCount(0);
-}
-
-/** Forget `token` on Admin → Tags through its confirm dialog. EXIT the row is gone. */
-async function forgetTag(page: Page, token: string, axeLabel?: string): Promise<void> {
-  await tagRow(page, token).getByRole("button", { name: `Forget tag ${token}`, exact: true, disabled: false }).click();
-  const dialog = page.getByRole("dialog", { name: `Forget ${token}?`, exact: true });
-  await expect(dialog).toBeVisible();
-  if (axeLabel) await expectAccessible(page, { label: axeLabel });
-  await dialog.getByRole("button", { name: "Yes, ask again", exact: true, disabled: false }).click();
-  await expect(dialog).toBeHidden();
-  await expect(tagRow(page, token), `${token} is forgotten`).toHaveCount(0);
 }
 
 /** The Player tile's row for `name` on the open card. Contract: a locator, nothing waited for. */
@@ -827,13 +795,13 @@ test(
       await expect(description, `a dropped ${SER2} is out of the description`).not.toHaveValue(word(SER2));
       await expect(drawer.getByRole("textbox", { name: "Card title", exact: true }), `a dropped ${SER2} is out of the title`).not.toHaveValue(word(SER2));
       await closeCardDrawer(page, drawer);
-      // Forget SER2 too: the page is empty again.
+      // Forget SER2 too: nothing this run wrote is left, and only its own tags went.
       await openAdminTags(page);
       await forgetTag(page, SER2);
       leftTags.delete(SER2);
-      await expect(noTags(page)).toBeVisible();
-      await expect(tagsList(page)).toHaveCount(0);
-      await expectAccessible(page, { label: "Admin → Tags, empty" });
+      await expect(tagRow(page, MANU)).toHaveCount(0);
+      await expect(tagRow(page, "HC").getByText("Dropped from listings", { exact: true }), "the starting tags stand").toBeVisible();
+      await expectAccessible(page, { label: "Admin → Tags, both tags forgotten" });
       bodyPassed = true;
     } finally {
       // Forget whatever this run named, matched or dropped and did not forget itself (none on a green run).
