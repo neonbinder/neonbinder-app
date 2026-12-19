@@ -7,6 +7,7 @@
  * (display-only), the open pass's link state and the holds on the next-card pick.
  */
 import { act, render, renderHook, screen } from "@testing-library/react";
+import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../convex/_generated/api", () => {
@@ -2142,6 +2143,146 @@ describe("a set pick: the claim and the hold (NEO-862)", () => {
       await done;
       expect(finished).toBe(true);
       expect(m.isLinkingOnOpen("c0")).toBe(false);
+    });
+  });
+});
+
+describe("the hold from open until the linking pass finishes (NEO-913)", () => {
+  describe("WalkMemory", () => {
+    it("holds a card the open pass has queued, and one it has in flight", () => {
+      const m = new WalkMemory();
+      m.queueBulk(["a", "b"]);
+      expect(m.isLinkingOnOpen("a")).toBe(true);
+      expect(m.isLinkingOnOpen("b")).toBe(true);
+      m.sendBulk(["a"]);
+      expect(m.isLinkingOnOpen("a")).toBe(true);
+      expect(m.isLinkingOnOpen("c")).toBe(false);
+    });
+
+    it("endPass releases cards still queued, in flight or waiting for the pass, and notifies", () => {
+      const m = new WalkMemory({ expectsPass: true });
+      m.holdForOpenPass("pre");
+      m.queueBulk(["q", "f"]);
+      m.sendBulk(["f"]);
+      m.holdForOpenPass("late");
+      const listener = vi.fn();
+      m.subscribe(listener);
+      m.endPass();
+      for (const id of ["pre", "q", "f", "late"]) expect(m.isLinkingOnOpen(id)).toBe(false);
+      expect(listener).toHaveBeenCalled();
+    });
+
+    it("endPass keeps a card whose own link call is still out", () => {
+      const m = new WalkMemory({ expectsPass: true });
+      m.holdForLinkOnOpen("a");
+      m.endPass();
+      expect(m.isLinkingOnOpen("a")).toBe(true);
+    });
+
+    it("a memory built without expectsPass never holds a card for a pass", () => {
+      const m = new WalkMemory();
+      m.holdForOpenPass("a");
+      expect(m.isLinkingOnOpen("a")).toBe(false);
+    });
+
+    it("a memory that expects a pass holds a card from holdForOpenPass until queueBulk", () => {
+      const m = new WalkMemory({ expectsPass: true });
+      m.holdForOpenPass("a");
+      expect(m.isLinkingOnOpen("a")).toBe(true);
+      m.queueBulk(["b"]);
+      expect(m.isLinkingOnOpen("a")).toBe(false);
+      expect(m.isLinkingOnOpen("b")).toBe(true);
+    });
+
+    it("holdForOpenPass does nothing once the pass has started", () => {
+      const m = new WalkMemory({ expectsPass: true });
+      m.queueBulk(["b"]);
+      m.holdForOpenPass("a");
+      expect(m.isLinkingOnOpen("a")).toBe(false);
+    });
+
+    it("holdForOpenPass does nothing once the pass is over", () => {
+      const m = new WalkMemory({ expectsPass: true });
+      m.endPass();
+      m.holdForOpenPass("a");
+      expect(m.isLinkingOnOpen("a")).toBe(false);
+    });
+
+    it("a pass that is skipped (startPipeline false) holds nothing", () => {
+      const m = new WalkMemory({ expectsPass: true });
+      expect(m.startPipeline()).toBe(true);
+      expect(m.startPipeline()).toBe(false);
+      m.holdForOpenPass("a");
+      expect(m.isLinkingOnOpen("a")).toBe(false);
+    });
+  });
+
+  describe("a card's render path, from open to the end of the pass", () => {
+    type Card = { _id: never; pendingPlayerNames?: readonly string[] };
+    const row = (id: string, waiting?: string[]): Card => ({ _id: id as never, pendingPlayerNames: waiting });
+    const onLinked = vi.fn();
+    beforeEach(() => onLinked.mockClear());
+
+    // The card's hook path plus a row below it that records the hold on EVERY render.
+    const setup = (m: WalkMemory) => {
+      const seen: boolean[] = [];
+      function Host() {
+        useSyncExternalStore(m.subscribe, m.getVersion, m.getVersion);
+        useLinkOnOpen(m, row("c1", ["Hyeseong Kim"]), onLinked);
+        seen.push(m.isLinkingOnOpen("c1"));
+        return null;
+      }
+      render(<Host />);
+      return seen;
+    };
+
+    it("is never unheld between the card's own link call and the pass finishing it", async () => {
+      const m = new WalkMemory({ expectsPass: true });
+      const own = deferred<unknown>();
+      mutations["tidyCards.linkOnOpen"] = vi.fn(() => own.promise);
+      const seen = setup(m);
+      expect(seen[0]).toBe(true);
+
+      // The card's own call answers; the leaf facts are still out, so the pass has not queued it.
+      own.resolve(null);
+      await flush();
+      expect(m.isLinkingOnOpen("c1")).toBe(true);
+
+      // The leaf facts land and the pass queues, sends, then finishes the card.
+      act(() => m.queueBulk(["c1"]));
+      let epoch = 0;
+      act(() => {
+        epoch = m.sendBulk(["c1"]);
+      });
+      expect(m.isLinkingOnOpen("c1")).toBe(true);
+      expect(seen.length).toBeGreaterThan(3);
+      expect(seen).not.toContain(false);
+
+      act(() => m.finishBulk(["c1"], epoch));
+      expect(seen.slice(0, -1)).not.toContain(false);
+      expect(seen[seen.length - 1]).toBe(false);
+    });
+
+    it("is released on the render after queueBulk when the pass leaves the card out", async () => {
+      const m = new WalkMemory({ expectsPass: true });
+      mutations["tidyCards.linkOnOpen"] = vi.fn(() => Promise.resolve(null));
+      const seen = setup(m);
+      await flush();
+      expect(seen).not.toContain(false);
+      act(() => m.queueBulk(["other"]));
+      expect(seen[seen.length - 1]).toBe(false);
+      expect(seen.slice(0, -1)).not.toContain(false);
+    });
+
+    it("is released by endPass when the pass ends early", async () => {
+      const m = new WalkMemory({ expectsPass: true });
+      mutations["tidyCards.linkOnOpen"] = vi.fn(() => Promise.resolve(null));
+      const seen = setup(m);
+      await flush();
+      expect(seen).not.toContain(false);
+      act(() => m.endPass());
+      expect(seen[seen.length - 1]).toBe(false);
+      expect(seen.slice(0, -1)).not.toContain(false);
     });
   });
 });
