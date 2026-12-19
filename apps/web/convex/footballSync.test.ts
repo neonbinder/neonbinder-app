@@ -787,12 +787,17 @@ describe("footballSync: the newest id (NEO-817)", () => {
 
   test("a namesake too young at the season is not swapped onto: the loader's new player follows", async () => {
     const t = convexTest(schema, modules);
-    const { id } = await seedQuentin(t, atl, { birthYear: S - 14 });
+    const { id } = await seedQuentin(t, atl, { birthYear: S - 14, espn: false });
     // The file's birth date agrees with his (2012): only the loader's age rule stands in the way.
+    // (He holds no ESPN id: the row's espn_id would otherwise route it to him and create no one.)
     installNflverse({ bodies: { "roster_2026.csv": fixture("roster_2026.csv").replace(lineOf(fixture("roster_2026.csv"), NEW), (l) => l.replace("1998-06-21", `${S - 14}-06-21`)) } });
     await night(t);
     expect((await idsOf(t, id)).gsisId).toBe(OLD);
     expect(await swaps(t, "nflRosters")).toEqual({ apply: 0, plan: 0 });
+    // The loader's new player follows, created with the incoming id.
+    const created = await holderOf(t, "gsisId", NEW);
+    expect(created).not.toBeNull();
+    expect(created?._id).not.toBe(id);
   });
 
   describe("the roster writer's own list", () => {

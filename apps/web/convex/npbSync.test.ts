@@ -868,7 +868,9 @@ describe("npbSync: a person npb.jp gives a new id (NEO-817)", () => {
     });
     await night(t);
     expect((await holderOf(t, OLD))?._id).toBe(kit);
-    expect((await holderOf(t, NEW))?._id).not.toBe(kit);
+    const created = await holderOf(t, NEW);
+    expect(created).not.toBeNull();
+    expect(created?._id).not.toBe(kit);
     expect(await idsSwapped(t)).toBe(0);
   });
 

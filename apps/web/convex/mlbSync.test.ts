@@ -2946,4 +2946,40 @@ describe("a coach whose MLB id changed (NEO-817)", () => {
     expect(await identities(t)).toEqual([]);
   });
 
+  test("a night reads each club's coach roster once per phase: the staff pass reuses the player pass's read", async () => {
+    const t = convexTest(schema, modules);
+    await worldThenManagers(t);
+    const { fake } = installMlb({ ...newIdOnly, rosters: rosterOf([[910777, "Brand Newcomer"]]) });
+    await night(t);
+    const coachReads = fake.mock.calls.filter(([input]) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      return url.pathname.endsWith("/teams/900001/roster") && url.searchParams.get("rosterType") === "coach";
+    });
+    // Two phases (plan, apply), one read each.
+    expect(coachReads).toHaveLength(2);
+  });
+
+  test("one new id on both the player and the coach roster is swapped once, with no question, no second player, and nothing on a second night", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    const mine = await seedCoach(t, [{ teamId: lanterns._id, fromYear: S, toYear: S }, coachStint(lanterns._id)]);
+    const count = (await players(t)).length;
+    const mock = { ...newIdOnly, rosters: rosterOf([[NEW, ODELL.name, ODELL.born]]) };
+    installMlb(mock);
+    await night(t);
+    expect(await failedScheduled(t)).toBe(0);
+    expect((await get(t, mine))?.externalIds?.mlbamId).toBe(NEW);
+    expect(await playerBy(t, OLD)).toBeUndefined();
+    expect((await playerBy(t, NEW))?._id).toBe(mine);
+    expect((await players(t)).length).toBe(count);
+    expect(await identities(t)).toEqual([]);
+    expect((await state(t)).rosters.lastRun?.detail?.counts.idsSwapped).toBe(1);
+    const before = await snapshot(t);
+    installMlb(mock);
+    await night(t);
+    expect(await snapshot(t)).toEqual(before);
+    expect(await identities(t)).toEqual([]);
+    expect((await players(t)).length).toBe(count);
+  });
+
 });

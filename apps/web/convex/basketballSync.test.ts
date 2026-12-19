@@ -1291,6 +1291,10 @@ describe("basketballSync: the newest id (NEO-817)", () => {
     await night(t);
     expect((await idsOf(t, id)).espnWnbaAthleteId).toBe(WNBA_OLD);
     expect(await swaps(t, "wnbaRosters")).toEqual({ apply: 0, plan: 0 });
+    // The loader's new player follows, created with the incoming id.
+    const created = await holderOf(t, "espnWnbaAthleteId", WNBA_NEW);
+    expect(created).not.toBeNull();
+    expect(created?._id).not.toBe(id);
     // Control: the same row for a man born exactly 15 years before the season swaps.
     const t2 = convexTest(schema, modules);
     const control = await seedWnba(t2, larksThrough2026, { birthYear: S - 15 });

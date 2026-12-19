@@ -1381,14 +1381,16 @@ describe("collegeSync: a head coach CFBD gives a new id (NEO-817)", () => {
     }
   });
 
-  test("a namesake too young at the season is not swapped onto: the loader's new coach follows", async () => {
+  test("a namesake too young at the season is not swapped onto: his id is left alone and no second coach is created", async () => {
     const t = convexTest(schema, modules);
     const { mavis: id } = await mavis(t);
     await t.run((ctx) => ctx.db.patch(id, { birthYear: S - 14 }));
     installCfbd();
     await night(t);
     expect((await holderOf(t, "cfbdCoachId", OLD))?._id).toBe(id);
-    expect((await holderOf(t, "cfbdCoachId", NEW))?._id).not.toBe(id);
+    // Nobody takes the incoming id: the loader creates no second Mavis for this row.
+    expect(await holderOf(t, "cfbdCoachId", NEW)).toBeNull();
+    expect(await playersNamed(t, "Mavis Stonebrook")).toHaveLength(1);
     expect((await coachRun(t))?.detail?.counts.idsSwapped).toBe(0);
   });
 
