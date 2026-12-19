@@ -162,6 +162,21 @@ export class WalkMemory implements PassMemory {
    * is being linked right now, so the next-card pick waits for it.
    */
   private bulk = new Map<string, "queued" | "inflight" | "done">();
+  /**
+   * NEO-913: where the open pass is, for a memory that expects one (the walk's). "expected": it
+   * has not queued its cards yet; "running": `queueBulk` ran; "over": `endPass` ran (or the pass
+   * was skipped). A standalone memory is "over" from the start, so it never holds for a pass.
+   */
+  private passState: "expected" | "running" | "over";
+  /**
+   * NEO-913: the cards that opened (with names waiting) before the pass started. Held, like a
+   * card in its own link call, until the pass queues its cards (`queueBulk` clears this) or ends.
+   */
+  private prePass = new Set<string>();
+
+  constructor(options?: { expectsPass?: boolean }) {
+    this.passState = options?.expectsPass ? "expected" : "over";
+  }
   /** The walk's writes so far; a card checked at an older count is checked again before it is shown. */
   private writeEpoch = 0;
   /** `cardId` -> the write count it was last checked at (the open pass or the card's own link on open). */
@@ -327,7 +342,27 @@ export class WalkMemory implements PassMemory {
     this.bump();
   }
   isLinkingOnOpen(cardId: string): boolean {
-    return this.linkingOnOpen.has(cardId) || this.bulk.get(cardId) === "inflight";
+    if (this.linkingOnOpen.has(cardId) || this.prePass.has(cardId)) return true;
+    const pass = this.bulk.get(cardId);
+    return pass === "queued" || pass === "inflight";
+  }
+  /**
+   * NEO-913: a card rendered with names waiting, before the open pass has started, is held until
+   * the pass queues its cards (or ends). Like `holdForLinkOnOpen`: add-only, never notifies, so
+   * the card's first frame is already held.
+   */
+  holdForOpenPass(cardId: string): void {
+    if (this.passState === "expected") this.prePass.add(cardId);
+  }
+  /**
+   * NEO-913: the open pass is over, whatever its outcome (done, failed, closed early, threw):
+   * nothing it queued or sent stays held.
+   */
+  endPass(): void {
+    for (const [id, state] of this.bulk) if (state !== "done") this.bulk.delete(id);
+    this.prePass.clear();
+    this.passState = "over";
+    this.bump();
   }
 
   // ── leaf facts ────────────────────────────────────────────────────────────
@@ -521,7 +556,11 @@ export class WalkMemory implements PassMemory {
   }
   /** The open pass runs once per walk; true to the first caller. */
   startPipeline(): boolean {
-    if (this.pipelineStarted) return false;
+    if (this.pipelineStarted) {
+      // Skipped: a pass that is not coming holds nothing.
+      if (this.passState === "expected") this.passState = "over";
+      return false;
+    }
     this.pipelineStarted = true;
     return true;
   }
@@ -639,6 +678,9 @@ export class WalkMemory implements PassMemory {
   }
   queueBulk(cardIds: readonly string[]): void {
     for (const id of cardIds) if (!this.bulk.has(id)) this.bulk.set(id, "queued");
+    // NEO-913: the pass has its cards now; the ones it left out are released here.
+    this.prePass.clear();
+    if (this.passState === "expected") this.passState = "running";
     this.bump();
   }
   sendBulk(cardIds: readonly string[]): number {
@@ -865,7 +907,7 @@ export const WalkMemoryProvider = WalkMemoryContext.Provider;
 
 /** One memory for the open walk. */
 export function useWalkMemoryStore(): WalkMemory {
-  const [memory] = useState(() => new WalkMemory());
+  const [memory] = useState(() => new WalkMemory({ expectsPass: true }));
   return memory;
 }
 
@@ -934,6 +976,8 @@ export function useLinkOnOpen(
   if (cardId && (waiting?.length ?? 0) > 0 && !memory.isCheckedSinceWrite(cardId)) {
     memory.holdForLinkOnOpen(cardId);
   }
+  // NEO-913: and from the same first render until the open pass has started on it.
+  if (cardId && (waiting?.length ?? 0) > 0) memory.holdForOpenPass(cardId);
   useEffect(() => {
     if (!cardId) {
       memory.setLinkOnOpenCard(null);
@@ -1077,7 +1121,9 @@ export function useOpenPass(
         runNow: (args) => latest.current.runNow(args),
       },
       onLinked: (message) => latest.current.onLinked(message),
-    }).catch(() => {});
+    })
+      .catch(() => {})
+      .finally(() => memory.endPass());
   }, [memory, leafId, ready]);
 }
 
