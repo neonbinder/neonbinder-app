@@ -1300,7 +1300,7 @@ describe("basketballSync: the newest id (NEO-817)", () => {
         "new id first, old id (alias) in a later chunk",
         () => [{ id: COACH_NEW, first: "Thaddeus", last: "Ironwell" }, ...coachFillers, { id: COACH_OLD, first: "Thad", last: "Ironwell" }],
       ],
-    ])("an NBA coach's old id on the team's list under his alias, %s: no swap", async (_label, coaches) => {
+    ])("an NBA coach's old id on the team's list under his alias, %s: no swap, he is asked about", async (_label, coaches) => {
       const t = convexTest(schema, modules);
       const { id } = await seedCoach(t, managerFrom2022);
       installEspn(coachWorld(coaches()));
@@ -1308,6 +1308,10 @@ describe("basketballSync: the newest id (NEO-817)", () => {
       expect((await idsOf(t, id)).espnNbaCoachId).toBe(COACH_OLD);
       expect(await swaps(t, "nbaCoaches")).toEqual({ apply: 0, plan: 0 });
       expect((await holderOf(t, "espnNbaCoachId", COACH_NEW))?._id).not.toBe(id);
+      const questions = (await identities(t)).filter(
+        (r) => r.kind === "playerIdentity" && r.sourceId?.slot === "espnNbaCoachId",
+      );
+      expect(questions.map((r) => r.sourceId?.value)).toEqual([COACH_NEW]);
     });
 
     test("an NBA coach listed under two ids: neither is swapped in", async () => {
