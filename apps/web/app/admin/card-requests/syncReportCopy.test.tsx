@@ -1,5 +1,5 @@
 /**
- * NEO-536 — the words Card Requests' Sync reports and the dashboard's crew
+ * NEO-536 — the words Collector Requests' Sync reports and the dashboard's crew
  * rows say. A `.test.tsx` although it renders nothing: under `app/` only
  * `.test.tsx` is collected (`vitest.include.mjs`).
  */

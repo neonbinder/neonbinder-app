@@ -20,7 +20,7 @@ import type { Marketplace } from "../dash-labels";
  * failed call comes back as the sentence to show.
  */
 
-/** NEO-381 — `photo`: a collector's stock photo suggestion, reviewed on Card Requests like a card request. */
+/** NEO-381 — `photo`: a collector's stock photo suggestion, reviewed on Collector Requests like a card request. */
 export type CrewAskKind = "card" | "set" | "photo" | "report";
 
 /** One open ask on one line. */

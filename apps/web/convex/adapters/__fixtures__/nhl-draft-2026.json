@@ -1,0 +1,8 @@
+{"data":[
+{"playerId":8999101,"playerName":"Alder  Quill","firstName":"Alder","lastName":"Quill","birthDate":"2008-01-02","draftYear":2026,"overallPickNumber":1,"amateurClubName":"Example U"},
+{"playerId":null,"playerName":"FORFEIT","firstName":null,"lastName":null,"birthDate":null,"draftYear":2026,"overallPickNumber":63},
+{"playerId":8999103,"playerName":"Wrong Year","birthDate":"2007-05-06","draftYear":2025,"overallPickNumber":4},
+{"playerId":8999104,"playerName":"  ","firstName":"","lastName":"","birthDate":"2008-03-04","draftYear":2026,"overallPickNumber":5},
+{"playerId":"0123","playerName":"Bad Id Pick","birthDate":"2008-02-30","draftYear":2026,"overallPickNumber":0},
+{"playerId":8999106,"playerName":null,"firstName":"Corin","lastName":"Mallow","birthDate":"2008-07-08T00:00:00","draftYear":2026,"overallPickNumber":7}
+],"total":6}

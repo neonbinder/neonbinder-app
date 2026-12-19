@@ -42,6 +42,10 @@ export const playerSourceSlotValidator = v.union(
   v.literal("espnWcbbAthleteId"), // wehoop women's college athlete_id
   v.literal("espnMcbbCoachId"),
   v.literal("espnWcbbCoachId"),
+  // NEO-907: the NHL's own ids, one per person. A coach who also played has both:
+  // the NHL numbers its players and its coaches separately.
+  v.literal("nhlPlayerId"),
+  v.literal("nhlCoachId"),
 );
 export type PlayerSourceSlot = Infer<typeof playerSourceSlotValidator>;
 export const PLAYER_SOURCE_SLOTS = [
@@ -59,6 +63,8 @@ export const PLAYER_SOURCE_SLOTS = [
   "espnWcbbAthleteId",
   "espnMcbbCoachId",
   "espnWcbbCoachId",
+  "nhlPlayerId",
+  "nhlCoachId",
 ] as const;
 
 /**
@@ -101,6 +107,8 @@ export const SOURCE_SLOT_WORDS: Record<PlayerSourceSlot, string> = {
   espnWcbbAthleteId: "women's college basketball player id",
   espnMcbbCoachId: "men's college basketball coach link",
   espnWcbbCoachId: "women's college basketball coach link",
+  nhlPlayerId: "NHL player id",
+  nhlCoachId: "NHL coach link",
 };
 
 /**
@@ -110,7 +118,9 @@ export const SOURCE_SLOT_WORDS: Record<PlayerSourceSlot, string> = {
  * "espnBasketball" = the NBA and WNBA coach passes. NEO-835: "hooprCollege" =
  * the men's college rosters (night and history), "wehoopCollege" = the women's,
  * "espnCollegeBasketball" = both college coach passes. Never reuse a pro key for
- * college basketball (it would be judged under the pro flag).
+ * college basketball (it would be judged under the pro flag). NEO-907: "nhl" =
+ * the whole NHL night and its histories (players, draft picks and head coaches),
+ * and the NHL only: another hockey league takes a key of its own.
  */
 export const syncSourceValidator = v.union(
   v.literal("nflverse"),
@@ -122,6 +132,7 @@ export const syncSourceValidator = v.union(
   v.literal("hooprCollege"),
   v.literal("wehoopCollege"),
   v.literal("espnCollegeBasketball"),
+  v.literal("nhl"),
 );
 export type SyncSource = Infer<typeof syncSourceValidator>;
 export const SYNC_SOURCES = [
@@ -134,6 +145,7 @@ export const SYNC_SOURCES = [
   "hooprCollege",
   "wehoopCollege",
   "espnCollegeBasketball",
+  "nhl",
 ] as const;
 
 /** nflverse's gsis id: two digits, a dash, seven digits ("00-0033873"). */
@@ -224,6 +236,32 @@ export function isEspnTeamId(x: unknown): x is string {
   return isEspnAthleteId(x);
 }
 
+/** An NHL player id: `8` and six digits, kept as text. */
+export function isNhlPlayerId(x: unknown): x is string {
+  return typeof x === "string" && /^8\d{6}$/.test(x);
+}
+
+/** An NHL coach id: one to six plain digits, no leading zero, kept as text. */
+export function isNhlCoachId(x: unknown): x is string {
+  return typeof x === "string" && /^[1-9]\d{0,5}$/.test(x);
+}
+
+/**
+ * An NHL team id: one to three plain digits, no leading zero. A link only,
+ * stored as text on `teams.externalIds.nhlTeamId`. Never used in arithmetic.
+ */
+export function isNhlTeamId(x: unknown): x is string {
+  return typeof x === "string" && /^[1-9]\d{0,2}$/.test(x);
+}
+
+/**
+ * An NHL franchise id, the same shape as a team id. Not a slot and never stored
+ * on an NB row: it only joins the NHL's coach records to its team ids.
+ */
+export function isNhlFranchiseId(x: unknown): x is string {
+  return typeof x === "string" && /^[1-9]\d{0,2}$/.test(x);
+}
+
 /** The guard for one player slot. */
 export function isPlayerSourceValue(slot: PlayerSourceSlot, x: unknown): x is string {
   switch (slot) {
@@ -248,6 +286,10 @@ export function isPlayerSourceValue(slot: PlayerSourceSlot, x: unknown): x is st
     case "espnMcbbCoachId":
     case "espnWcbbCoachId":
       return isEspnLeagueId(x);
+    case "nhlPlayerId":
+      return isNhlPlayerId(x);
+    case "nhlCoachId":
+      return isNhlCoachId(x);
   }
 }
 
@@ -262,6 +304,8 @@ export const SYNC_SOURCE_SEASON_SPAN: Record<SyncSource, 0 | 1> = {
   hooprCollege: 1,
   wehoopCollege: 1,
   espnCollegeBasketball: 1,
+  // NB stores an NHL season as its start year alone (2026-27 is 2026).
+  nhl: 0,
 };
 
 /** The span of a suggestion row's source; no source is MLB, 0. */

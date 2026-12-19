@@ -93,7 +93,7 @@ const TOOL_DETAILS: Record<
   },
   "/admin/card-requests": {
     description:
-      "Answer the cards and sets collectors asked us to add, and the held-back or failing sets they reported: reply, approve, decline, or close with a note.",
+      "Everything collectors have open with us: the cards, sets and photos they asked us to add, and the held-back or failing sets they reported. Reply, approve, decline, or close with a note.",
     icon: InboxArrowDownIcon,
     accent: "text-neon-blue-text group-hover:border-neon-blue/50",
   },

@@ -623,6 +623,14 @@ describe("planPlayerMerge: NEO-771 outside-source ids", () => {
     },
   );
 
+  test.each([
+    ["nhlPlayerId", "8999001", "8999002"],
+    ["nhlCoachId", "901", "902"],
+  ] as const)("NEO-907: two different %s values refuse", (slot, a, b) => {
+    const plan = planPlayerMerge(keep(), away(), [], [], { keep: { [slot]: a }, merge: { [slot]: b } });
+    expect(plan.refusal).toBe(mergeDifferentSourceId(slot));
+  });
+
   test("the fingerprint moves with the linked slots and holds no value", () => {
     const none = planPlayerMerge(keep(), away(), [], []).fingerprint;
     const linked = planPlayerMerge(keep(), away(), [], [], {

@@ -29,6 +29,7 @@ import {
   applyBackOrBridge,
   classifyStint,
   type StintClass,
+  type StoredStint,
 } from "./mlbSync/stints";
 import type { LivePlayer, PersonPlan } from "./mlbSync/people";
 import type {
@@ -37,9 +38,10 @@ import type {
   RosterLinkResult,
 } from "./mlbSync/identity";
 import { applySeasonSpanBackOrBridge, classifySeasonSpan, type SeasonSpan } from "./collegeSync/seasonSpan";
-import { decideCoachIdentity } from "./footballSync/coaches";
+import { decideCoachIdentity, type CoachIdentity } from "./footballSync/coaches";
 import { nflIdentityDrafts, type NflIncomingPerson } from "./footballSync/identity";
 import { capIdentityCandidates } from "./mlbSyncSuggestion";
+import type { CoachBridgeHolder, decideNhlCoachBridge } from "./hockeySync/identity";
 import {
   playerSlotHoldsMany,
   type PlayerSourceSlot,
@@ -209,9 +211,24 @@ export type RosterSource = SourceBase & {
   ) => PersonPlan;
 };
 
+/**
+ * NEO-907 (D4): a coach record can carry his player id in another slot. For a
+ * coach no NB player holds by `coachSlot`, the holders of that id are read and
+ * `decide` says whether he is one of them (`decideNhlCoachBridge`), a question,
+ * or nobody (the ordinary name rules then run). Injected, so this file does not
+ * import the source's own module.
+ */
+export type CoachIdBridge = {
+  /** The slot the coach's player id is held in (`nhlPlayerId`). */
+  holderSlot: PlayerSourceSlot;
+  decide: typeof decideNhlCoachBridge;
+};
+
 export type CoachSource = SourceBase & {
   /** NEO-835: years a season starts before its label. Absent: 0, `{S, S}`; 1 is `{S-1, S}`. */
   span?: SeasonSpan;
+  /** NEO-907 (D4): the coach-to-player id bridge. Absent: none, a coach is found by his own slot and then by name. */
+  idBridge?: CoachIdBridge;
   /** The slot a coach's own key lives in (football `nflverseCoach`; basketball one per league, e.g. `espnNbaCoachId`). */
   coachSlot: PlayerSourceSlot;
 };
@@ -241,11 +258,8 @@ export type SourceRosterRow = {
 
 export type ApplyRosterRowsArgs = {
   plan: boolean;
-  /** The stint year, written as `{S, S}`. */
+  /** The stint year, written as `{S, S}`. For draftees (`draft: true`) it is only the year a question names. */
   season: number;
-  teamId: Id<"teams">;
-  /** The team's id in `teamSlot` (the person's team in the NEO-701 test). */
-  teamCode: string;
   loadStartedAt: number;
   rows: ReadonlyArray<SourceRosterRow>;
   plannedKeys?: ReadonlyArray<string>;
@@ -262,7 +276,28 @@ export type ApplyRosterRowsArgs = {
   fetchedIds?: ReadonlyArray<string>;
   /** NEO-817: the ids among `fetchedIds` that share a normalised name with another one (`tiedIdsOf`), sent with every chunk; never swapped in. */
   tiedIds?: ReadonlyArray<string>;
-};
+} & (
+  | {
+      draft?: undefined;
+      teamId: Id<"teams">;
+      /** The team's id in `teamSlot` (the person's team in the NEO-701 test). */
+      teamCode: string;
+    }
+  | {
+      /**
+       * NEO-907 (D6): these rows are draft picks, as MLB's `draftStep` sends
+       * them. No stint is written or classified; the loader gets `stints: []`
+       * and an EMPTY team list, which turns its career gate on (a same-name
+       * player with a major-league stint is a question, never an adopt); a
+       * person NB already holds by his id gets no stint change, and his
+       * missing birth date is filled by the same plan as any roster row. A
+       * question the rows raise has no team and `source: "draft"`.
+       */
+      draft: true;
+      teamId?: undefined;
+      teamCode?: undefined;
+    }
+);
 
 /** One person after step 1: what he does to a career NB already holds (`mlbSyncWrites.CorePlan`). */
 type CorePlan = {
@@ -311,7 +346,10 @@ export async function applyRosterRows(
 ): Promise<SourceChunkResult> {
   const write = !args.plan;
   const counts: Counter = {};
-  const { season, teamId } = args;
+  const { season } = args;
+  /** Null for a draft: no team, no stint (MLB's `identifyAndLoad` reads `teamId === null` the same way). */
+  const teamId: Id<"teams"> | null = args.draft === true ? null : args.teamId;
+  const teamCode: string | null = args.draft === true ? null : args.teamCode;
   const sportId = await source.sportId(ctx);
 
   // 1. What each person does to a career we already hold (read only).
@@ -358,9 +396,9 @@ export async function applyRosterRows(
       name: row.fullName,
       ...(year !== undefined ? { birthYear: year, birthDate: row.birthDate } : {}),
       sourceId,
-      sourceTeamIds: { slot: source.teamSlot, values: [args.teamCode] },
+      sourceTeamIds: { slot: source.teamSlot, values: teamCode === null ? [] : [teamCode] },
       ...(source.candidateDrop ? { candidateDrop: source.candidateDrop } : {}),
-      stints: [{ teamId, fromYear: season, toYear: season }],
+      stints: teamId === null ? [] : [{ teamId, fromYear: season, toYear: season }],
     };
     if (swapped.has(row.key) || askedOpen.has(row.key)) {
       plans.push({ index, row, holder: null, leftAlone: true, wire: { ...wire, stints: [] } });
@@ -372,10 +410,12 @@ export async function applyRosterRows(
     let extend: CorePlan["extend"];
     let join: CorePlan["join"];
     if (planned) {
-      bump(counts, "stintsAdded");
+      if (teamId !== null) bump(counts, "stintsAdded");
       wire.stints = [];
     } else if (holder) {
-      const cls = classifyStint(holder.teamYears ?? [], { teamId, season });
+      // A draftee has no stint to classify: his career is left as it is.
+      const cls: StintClass =
+        teamId === null ? { kind: "present" } : classifyStint(holder.teamYears ?? [], { teamId, season });
       if (cls.kind === "present") wire.stints = [];
       else if (cls.kind === "extend") {
         wire.stints = [];
@@ -413,7 +453,7 @@ export async function applyRosterRows(
             ? { mlbBirthDate: row.birthDate }
             : {}),
           otherPlayerIds: capIdentityCandidates(sorted.slice(1)),
-          rosterTeamId: teamId,
+          ...(teamId !== null ? { rosterTeamId: teamId } : { source: "draft" as const }),
         });
         if (outcome !== "invalid") askedIds.push(row.key);
         plans.push({ index, row, holder: null, leftAlone: true, wire: { ...wire, stints: [] } });
@@ -444,7 +484,7 @@ export async function applyRosterRows(
             ? { mlbBirthDate: row.birthDate }
             : {}),
           otherPlayerIds: [],
-          rosterTeamId: teamId,
+          ...(teamId !== null ? { rosterTeamId: teamId } : { source: "draft" as const }),
         });
         if (outcome !== "invalid") askedIds.push(row.key);
         plans.push({ index, row, holder: null, leftAlone: true, wire: { ...wire, stints: [] } });
@@ -496,7 +536,7 @@ export async function applyRosterRows(
           ...(p.row.birthDate !== undefined && isBirthDate(p.row.birthDate)
             ? { mlbBirthDate: p.row.birthDate }
             : {}),
-          rosterTeamId: teamId,
+          ...(teamId !== null ? { rosterTeamId: teamId } : { source: "draft" as const }),
         },
       ]),
     );
@@ -562,7 +602,7 @@ export async function applyRosterRows(
 
   // 3. A season that continues a stint extends it, for the rows consumed.
   for (const p of plans.slice(0, consumed)) {
-    if (!p.holder || (!p.join && !p.extend)) continue;
+    if (teamId === null || !p.holder || (!p.join && !p.extend)) continue;
     const fresh = await ctx.db.get(p.holder._id);
     if (!fresh || !(await playerBelongsToSport(ctx, fresh, sportId))) continue;
     if (p.join) {
@@ -627,10 +667,27 @@ export type SourceCoachEntry = {
   firstWeek?: number;
   lastWeek?: number;
   games?: number;
+  /**
+   * NEO-907 (D4): his player id in `source.idBridge.holderSlot` (an NHL coach
+   * record carries it when he also played). Read only for a coach no NB player
+   * holds by his own key, and only when the source has an `idBridge`.
+   */
+  bridgeId?: string | null;
+  /** NEO-907 (D4): his birth date, shown in a bridge question only (never written). */
+  birthDate?: string | null;
+  /**
+   * NEO-907 (D5): a whole run of seasons on this team, as the stored years
+   * `{fromYear, toYear}` (the source's `span` is not applied). The run joins his
+   * career the way production joins adjacent stints (`classifyCoachRun`); the
+   * call's `season` is not read for this entry, and a question about him names
+   * `fromYear`. One entry per coach per call.
+   */
+  run?: { fromYear: number; toYear: number };
 };
 
 export type ApplyCoachRowsArgs = {
   plan: boolean;
+  /** The stint year, `{S - span, S}`. An entry with a `run` does not read it. */
   season: number;
   teamId: Id<"teams">;
   /** The team's id in the source's team slot (shown in the coach question). */
@@ -666,6 +723,84 @@ function coachIncoming(
   };
 }
 
+/** One manager stint of a coach's whole run on one team, in the years NB stores. */
+type CoachRun = { teamId: Id<"teams">; fromYear: number; toYear: number; role: "manager" };
+
+export type CoachRunClass =
+  | { kind: "present" }
+  | { kind: "new" }
+  | { kind: "join"; career: StoredStint[] };
+
+/**
+ * NEO-907 (D5): what a whole run of seasons on one team does to a career,
+ * production's `classifyStint` over a span of years instead of one season. The
+ * stints of that team and role the run meets (touches or overlaps: a stint
+ * ending the year before it starts, one starting the year after it ends, or
+ * any that shares a year) and the run become ONE stint, the earliest one
+ * widened; an open stint stays open, as `bridge` and `extend` leave it. Nothing
+ * already stored is removed, shortened or re-dated.
+ *  - an undated stint of that team and role is "the same stint": `present`
+ *    (`stintAlreadyPresent`);
+ *  - the stints it meets already cover every year of the run: `present`;
+ *  - it meets none: `new`, for the loader to add;
+ *  - otherwise `join`: the career with the met stints replaced by the widened
+ *    one.
+ * Seasons are years, so the 2004-05 lockout is no break: a run is given as its
+ * first and last stored year.
+ */
+export function classifyCoachRun(
+  career: ReadonlyArray<StoredStint>,
+  run: CoachRun,
+): CoachRunClass {
+  const { teamId, fromYear, toYear, role } = run;
+  const ours = career.flatMap((stint, index) =>
+    stint.teamId === teamId && stint.role === role ? [{ stint, index }] : [],
+  );
+  if (ours.some(({ stint }) => stint.fromYear === undefined)) return { kind: "present" };
+  const from = (s: StoredStint) => s.fromYear as number;
+  const met = ours.filter(
+    ({ stint }) => from(stint) <= toYear + 1 && (stint.toYear === undefined || stint.toYear >= fromYear - 1),
+  );
+  if (met.length === 0) return { kind: "new" };
+  const holds = (year: number) =>
+    met.some(({ stint }) => from(stint) <= year && (stint.toYear === undefined || stint.toYear >= year));
+  let covered = true;
+  for (let year = fromYear; year <= toYear && covered; year += 1) covered = holds(year);
+  if (covered) return { kind: "present" };
+  const earliest = met.reduce((a, b) => (from(b.stint) < from(a.stint) ? b : a));
+  const merged: StoredStint = { ...earliest.stint, fromYear: Math.min(fromYear, ...met.map(({ stint }) => from(stint))) };
+  if (met.some(({ stint }) => stint.toYear === undefined)) delete merged.toYear;
+  else merged.toYear = Math.max(toYear, ...met.map(({ stint }) => stint.toYear as number));
+  const gone = new Set(met.map(({ index }) => index));
+  const next = career.map((s) => ({ ...s }));
+  next[earliest.index] = merged;
+  return { kind: "join", career: next.filter((_, i) => i === earliest.index || !gone.has(i)) };
+}
+
+/**
+ * The season a `managerPlayingOverlap` question names: the call's, or for a run
+ * the first year of it that a playing stint on the team covers (the question is
+ * kept per player and team, so the first is the one a season-by-season walk
+ * would have raised). With no playing stint on it the writer raises nothing.
+ */
+function overlapYear(
+  career: ReadonlyArray<StoredStint>,
+  teamId: Id<"teams">,
+  run: { fromYear: number; toYear: number } | undefined,
+  season: number,
+): number {
+  if (!run) return season;
+  let first = Number.POSITIVE_INFINITY;
+  for (const s of career) {
+    if (s.teamId !== teamId || s.role !== undefined) continue;
+    if (s.fromYear === undefined) first = Math.min(first, run.fromYear);
+    else if (s.fromYear <= run.toYear && (s.toYear === undefined || s.toYear >= run.fromYear)) {
+      first = Math.min(first, Math.max(s.fromYear, run.fromYear));
+    }
+  }
+  return Number.isFinite(first) ? first : run.fromYear;
+}
+
 /**
  * One team's head coaches for the season (D17, D18). Each coach is decided by
  * `decideCoachIdentity` (slot, then a question for any name candidate, then a
@@ -677,6 +812,13 @@ function coachIncoming(
  *  - every manager write raises `managerPlayingOverlap` when a playing stint
  *    on that team covers the season (NEO-678), as the source's question;
  *  - nothing closes a coach stint.
+ * Two options, each off unless the caller sets it (NEO-907):
+ *  - `source.idBridge` with an entry's `bridgeId` (D4): for a coach no player
+ *    holds by his own key, the holders of his player id decide who he is (an
+ *    adopt that attaches his key, or a question, or nobody: the name rules
+ *    run);
+ *  - an entry's `run` (D5): the whole run of seasons is one stint, classified
+ *    by `classifyCoachRun` instead of a season by `classifySeasonSpan`.
  * The caller owns `planOrApply`; the result carries its plan-only fields when
  * `args.plan`.
  */
@@ -724,16 +866,59 @@ export async function applyCoachRows(
     name: string;
     sourceId: { slot: PlayerSourceSlot; value: string };
     stints: Array<{ teamId: Id<"teams">; fromYear: number; toYear: number; role: "manager" }>;
+    /** NEO-907 (D4): the player his player id found; the loader adopts him and attaches `sourceId`. */
+    decision?: { adopt: Id<"players"> };
   }> = [];
+  const runOfKey = new Map(args.entries.flatMap((e) => (e.run ? [[e.key, e.run] as const] : [])));
   /** What a question about each loaded coach says (`nflIdentityDrafts`). */
   const incoming = new Map<string, NflIncomingPerson>();
 
   for (const e of args.entries) {
     if (swapped.has(e.key) || askedOpen.has(e.key)) continue;
+    const run = e.run;
+    // A run that is not whole years in order is held, never written.
+    if (
+      run &&
+      !(Number.isInteger(run.fromYear) && Number.isInteger(run.toYear) && run.fromYear <= run.toYear)
+    ) {
+      bump(counts, "held");
+      continue;
+    }
+    /** The year a question about this coach names: his run's first, else the call's. */
+    const askSeason = run ? run.fromYear : season;
     const slotHolders = await playerIdsBySourceId(ctx, source.coachSlot, e.key);
+    // NEO-907 (D4): a coach no player holds by his own key, whose player id one
+    // NB player holds, is that player; the bridge's other answers are questions.
+    let bridged: Id<"players"> | undefined;
+    if (slotHolders.length === 0 && source.idBridge && e.bridgeId != null) {
+      const holders: CoachBridgeHolder[] = [];
+      for (const id of await playerIdsBySourceId(ctx, source.idBridge.holderSlot, e.bridgeId)) {
+        const holder = await ctx.db.get(id);
+        if (!holder) continue;
+        holders.push({
+          id: holder._id,
+          nameNormalized: holder.nameNormalized,
+          ...(holder.aliases ? { aliases: holder.aliases } : {}),
+          outsideSport: !(await playerBelongsToSport(ctx, holder, sportId)),
+        });
+      }
+      const bridge = source.idBridge.decide({
+        coach: { nhlCoachId: e.key, nhlPlayerId: e.bridgeId, fullName: e.name, birthDate: e.birthDate ?? null },
+        holders,
+        season: askSeason,
+        teamId,
+        source: { slot: source.coachSlot, syncSource: source.syncSource },
+      });
+      if (bridge.kind === "ask") {
+        const outcome = await raise(ctx, counts, bridge.draft);
+        if (outcome !== "invalid") askedKeys.push(e.key);
+        continue;
+      }
+      if (bridge.kind === "adopt") bridged = bridge.playerId;
+    }
     let nameCandidates: Id<"players">[] = [];
     const holdsOtherCoachKey = new Set<Id<"players">>();
-    if (slotHolders.length === 0) {
+    if (slotHolders.length === 0 && bridged === undefined) {
       let key: string | null = null;
       try {
         key = normalizePlayerName(e.name);
@@ -748,21 +933,26 @@ export async function applyCoachRows(
         }
       }
     }
-    const decided = decideCoachIdentity(
-      {
-        coach: e.key,
-        name: e.name,
-        team: args.teamCode,
-        season,
-        ...(e.firstWeek !== undefined ? { firstWeek: e.firstWeek } : {}),
-        ...(e.lastWeek !== undefined ? { lastWeek: e.lastWeek } : {}),
-        ...(e.games !== undefined ? { games: e.games } : {}),
-      },
-      { slotHolders, nameCandidates, holdsOtherCoachKey },
-      teamId,
-      { slot: source.coachSlot, syncSource: source.syncSource },
-    );
-    const stint = { teamId, fromYear: season - span, toYear: season, role };
+    const decided: CoachIdentity =
+      bridged !== undefined
+        ? { kind: "linked", playerId: bridged }
+        : decideCoachIdentity(
+            {
+              coach: e.key,
+              name: e.name,
+              team: args.teamCode,
+              season: askSeason,
+              ...(e.firstWeek !== undefined ? { firstWeek: e.firstWeek } : {}),
+              ...(e.lastWeek !== undefined ? { lastWeek: e.lastWeek } : {}),
+              ...(e.games !== undefined ? { games: e.games } : {}),
+            },
+            { slotHolders, nameCandidates, holdsOtherCoachKey },
+            teamId,
+            { slot: source.coachSlot, syncSource: source.syncSource },
+          );
+    const stint = run
+      ? { teamId, fromYear: run.fromYear, toYear: run.toYear, role }
+      : { teamId, fromYear: season - span, toYear: season, role };
     const sourceId = { slot: source.coachSlot, value: e.key };
 
     if (decided.kind === "ask") {
@@ -785,18 +975,39 @@ export async function applyCoachRows(
       continue;
     }
 
-    // Linked by the slot: what the season does to his career.
+    // Linked by the slot: what the season (or the run) does to his career.
     const player = await ctx.db.get(decided.playerId);
     if (!player) continue;
-    const cls = classifySeasonSpan(player.teamYears ?? [], { teamId, label: season, role, span });
-    if (cls.kind === "present") continue;
-    if (cls.kind === "new") {
-      toLoad.push({ key: e.key, name: player.name, sourceId, stints: [stint] });
+    // A coach found through his player id gets his own key attached by an adopt
+    // row, whatever his stint needs (the loader attaches `sourceId` on an adopt).
+    const send = (stints: Array<typeof stint>) => {
+      toLoad.push({
+        key: e.key,
+        name: player.name,
+        sourceId,
+        stints,
+        ...(bridged !== undefined ? { decision: { adopt: player._id } } : {}),
+      });
       incoming.set(e.key, coachIncoming(source, e, teamId));
+    };
+    const runClass = run ? classifyCoachRun(player.teamYears ?? [], stint) : undefined;
+    const cls = runClass
+      ? runClass.kind === "join"
+        ? undefined
+        : runClass
+      : classifySeasonSpan(player.teamYears ?? [], { teamId, label: season, role, span });
+    if (cls?.kind === "present") {
+      if (bridged !== undefined) send([]);
+      continue;
+    }
+    if (cls?.kind === "new") {
+      send([stint]);
       continue;
     }
     let next: NonNullable<Doc<"players">["teamYears"]> | null = null;
-    if (cls.kind === "extend") {
+    if (runClass?.kind === "join") {
+      next = runClass.career;
+    } else if (cls?.kind === "extend") {
       const career = (player.teamYears ?? []).map((s) => ({ ...s }));
       const at = career[cls.index];
       // A manager stint extends only from a manager stint.
@@ -804,15 +1015,26 @@ export async function applyCoachRows(
         career[cls.index] = { ...at, toYear: cls.toYear };
         next = career;
       }
-    } else if (cls.kind === "extend-back" || cls.kind === "bridge") {
+    } else if (cls?.kind === "extend-back" || cls?.kind === "bridge") {
       next = applySeasonSpanBackOrBridge(player.teamYears ?? [], cls, { teamId, label: season, role, span });
     }
-    if (!next) continue;
+    if (!next) {
+      if (bridged !== undefined) send([]);
+      continue;
+    }
     bump(counts, "stintsExtended");
-    await raiseManagerOverlap(ctx, counts, player, teamId, season, source.syncSource);
+    await raiseManagerOverlap(
+      ctx,
+      counts,
+      player,
+      teamId,
+      overlapYear(player.teamYears ?? [], teamId, run, season),
+      source.syncSource,
+    );
     if (write) {
       await ctx.db.patch(player._id, { teamYears: sortTeamYears(next), lastUpdated: Date.now() });
     }
+    if (bridged !== undefined) send([]);
   }
 
   let consumed = args.entries.length;
@@ -873,7 +1095,10 @@ export async function applyCoachRows(
       for (const st of r.stints) {
         if ((st.outcome !== "added" && st.outcome !== "would-add") || st.teamId === undefined) continue;
         const player = await ctx.db.get(r.playerId);
-        if (player) await raiseManagerOverlap(ctx, counts, player, st.teamId, season, source.syncSource);
+        if (player) {
+          const year = overlapYear(player.teamYears ?? [], st.teamId, runOfKey.get(r.key), season);
+          await raiseManagerOverlap(ctx, counts, player, st.teamId, year, source.syncSource);
+        }
       }
     }
     bump(counts, "stintsAdded", written.summary.stintsAdded);

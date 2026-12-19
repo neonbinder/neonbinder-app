@@ -2773,8 +2773,6 @@ describe("NEO-361: card requests are the caller's own, and their review is admin
   });
 
   const ADMIN_READS: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
-    ["collectionRequests.waitingCount", (t) => t.query(api.collectionRequests.waitingCount, {})],
-    ["collectionRequests.queue", (t) => t.query(api.collectionRequests.queue, {})],
     ["collectionRequests.review", (t) => t.query(api.collectionRequests.review, { requestId: NOT_AN_ID })],
   ];
 
@@ -4512,6 +4510,8 @@ describe("NEO-536: sync reports are the caller's own, and closing them is admin-
     ["requests.queue", (t) => t.query(api.requests.queue, { view: "open" })],
     ["requests.crewThread", (t) => t.query(api.requests.crewThread, { id: NOT_AN_ID })],
     ["requests.crewCounts", (t) => t.query(api.requests.crewCounts, {})],
+    // NEO-916: the admin nav's open-request count.
+    ["requests.crewOpenCounts", (t) => t.query(api.requests.crewOpenCounts, {})],
     ["requests.crewMarkRead", (t) => t.mutation(api.requests.crewMarkRead, { id: NOT_AN_ID })],
     ["requests.crewReply", (t) => t.mutation(api.requests.crewReply, { id: NOT_AN_ID, body: "x" }).catch(refusedAsNotFound)],
     [

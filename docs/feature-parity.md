@@ -50,6 +50,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 | L13 | Address parsing, postage error copy, tracking status and delivery progress | `lib/shipping/{parse-address,postage-error,tracking-status,delivery-progress}` |
 | L14 | eBay setup gaps, MySlabs money, marketplace pause and re-auth notices | `lib/marketplace/*`, `convex/lib/{ebayListing,listingReadiness,marketplacePause}` |
 | L15 | Dashboard top band: which section leads, the side column's order, and which stat tiles are offered and how they read | `dashboard/screen/{DashboardScreen,TopBand}.tsx`, `dashboard/screen/{stats.ts,Hopper.tsx,ToDo.tsx}` |
+| L16 | "Needs review" list narrowing by the search box and Sport/League filter (the sport is also sent to `listPending`, but the browser still applies the filter to what comes back) | `lib/mlb-sync/review-filter.ts`, `components/admin/PlayerManagement.tsx` |
 
 ## A. Sign-in, shell and profile
 
@@ -137,14 +138,14 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 
 | Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
 |---|---|---|---|---|---|---|---|---|
-| Players | Search, edit (incl. short caption name for sticker captions), merge; MLB, NFL, NBA, NPB, college football and college basketball suggestions; Remove Sync Links | `/admin/players` | `players`, `playerMerge`, `mlbSyncSuggestions`, `careerCoverage` | — | — | shipped | — | — |
+| Players | Search, edit (incl. short caption name for sticker captions), merge; MLB, NFL, NBA, NHL, NPB, college football and college basketball suggestions; Remove Sync Links; "Needs review" with a Sport chosen reads that sport's own sources and what the all-sports list shows for it (`listPending` `sportId`, NEO-907) | `/admin/players` | `players`, `playerMerge`, `mlbSyncSuggestions`, `careerCoverage` | — | L16 | shipped | — | — |
 | Teams | Edit; New Team dialog; team colours | `/admin/teams` | `teams`, `teamColorSources` | — | — | shipped | — | — |
 | Leagues | Edit leagues | `/admin/leagues` | `leagues` | — | — | shipped | — | — |
 | Franchises | Group a club's historical team rows | `/admin/franchises` | `franchises` | — | — | shipped | — | — |
 | Tags | Card-tag vocabulary | `/admin/tags` | `attributeTags` | FILE | — | shipped | — | — |
 | Caption Words | Abbreviations and droppable words for sticker captions; add, edit, remove (a player's short caption name is edited on the player, under Players) | `/admin/caption-words` | `captionWords` | — | — | shipped | — | — |
 | Pipeline runs | Every user's photo pipeline runs; abort | `/admin/pipeline-runs` | `placeholderPipeline` | — | — | shipped | — | — |
-| Card requests | Crew replies to collectors | `/admin/card-requests`, crew desk | `collectionRequests`, `requests`, `crewDesk` | — | — | shipped | — | — |
+| Collector requests | Every open collector request in one list (Waiting), the card, set and photo requests (Card requests) and the sync reports, the last two with a Resolved switch (off) that lists their decided requests beneath; crew replies, approves, declines or closes; a pink count of open requests on the admin tab (`requests.crewOpenCounts`) | `/admin/card-requests`, crew desk | `collectionRequests`, `requests`, `crewDesk` | — | — | shipped | — | — |
 | Sync status (all users) | Read-only view of every collector's sync | `/admin/sync-status` | `listingSync`, `adminUsers` | — | — | shipped | — | — |
 
 ## I. Public pages (web-only: native apps link to them)

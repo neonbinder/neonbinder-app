@@ -88,6 +88,7 @@ const TestSeedFootballSuggestion = lazy(() => import("@/app/testing/seed-footbal
 const TestSeedFootballStintLabel = lazy(() => import("@/app/testing/seed-football-stint-label/page"));
 const TestSeedFootballLinks = lazy(() => import("@/app/testing/seed-football-links/page"));
 const TestSeedBasketballSuggestion = lazy(() => import("@/app/testing/seed-basketball-suggestion/page"));
+const TestSeedHockeySuggestion = lazy(() => import("@/app/testing/seed-hockey-suggestion/page"));
 const TestFakeEbayAuthorize = lazy(() => import("@/app/testing/fake-ebay/authorize/page"));
 const Dashboard = lazy(loadDashboard);
 const ProfilePublic = lazy(loadProfilePublic);
@@ -283,6 +284,7 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
           <Route path="/testing/seed-football-stint-label" element={<Deferred><TestSeedFootballStintLabel /></Deferred>} />
           <Route path="/testing/seed-football-links" element={<Deferred><TestSeedFootballLinks /></Deferred>} />
           <Route path="/testing/seed-basketball-suggestion" element={<Deferred><TestSeedBasketballSuggestion /></Deferred>} />
+          <Route path="/testing/seed-hockey-suggestion" element={<Deferred><TestSeedHockeySuggestion /></Deferred>} />
           {/* NEO-555: the fake eBay's consent screen; Connect lands here on a deployment wired to the fake. */}
           <Route path="/testing/fake-ebay/authorize" element={<Deferred><TestFakeEbayAuthorize /></Deferred>} />
 
