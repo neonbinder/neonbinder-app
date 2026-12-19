@@ -31,9 +31,11 @@
 //      or skipped (the seller's tab no longer draws a finished run's steps).
 //      NEO-752: with the two boxed (after that Sync), Chrome holds collected
 //      cards, so in the Set Builder its row reads "Check for new cards" (said
-//      why in its description) and a press rebuilds nothing and finds nothing to
-//      add, the build having kept every card BSC lists ("Chrome — No new cards
-//      (checked BSC).", still 200, the boxed cards kept; `checkChromeForNewCards`).
+//      why in its description) and a press rebuilds nothing. The build kept every
+//      card BSC lists, so the spec first deletes one of Chrome's own two,
+//      `#BCV-53`, from the checklist (199): the press adds back exactly that card
+//      ("Chrome — Added 1 new card (checked BSC).", 200 again, the boxed cards
+//      kept), and a second press finds "No new cards" (`checkChromeForNewCards`).
 //   3. They take both back to 0 and Sync again: the set reads "Synced, 0
 //      listed", and Admin's count line has both taken to 0.
 //   4. They stop: the BSC sign-in is removed and saved again WITHOUT listing=on.
@@ -114,7 +116,7 @@ import { removeBscSignIn, saveBscSignIn } from "../../support/credentials";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { expectAfterMarketplace, expectStepWithSportLots } from "../../support/marketplace-wait";
 import { CHECKLISTS, savedLine, settleChecklistFetch, usePublishersChecklist } from "../../support/published-checklist";
-import { editCardButton } from "../../support/cards";
+import { confirmDeleteCardButton, deleteCardButton, editCardButton } from "../../support/cards";
 import {
   columnOption,
   columnSearch,
@@ -441,10 +443,11 @@ async function expectChromeWhole(page: Page): Promise<void> {
  * marketplaces and see if there are any additional new cards to add and only
  * add those." Called once the collector has boxed #26 and #54: Chrome's row in
  * the Set Builder reads "Check for new cards" instead of "Rebuild from Base",
- * and a press, with no confirm, asks BSC. Chrome lacks none of what BSC lists
- * (NEO-917: the build kept its two own cards), so the press finds "No new
- * cards" and Chrome keeps its 200, the two boxed cards among them. A card added
- * here would be a duplicate of one the build already kept.
+ * and a press, with no confirm, asks BSC. NEO-917: the build kept BSC's two own
+ * cards, so Chrome lacks none of what BSC lists. The admin deletes one of them,
+ * `#BCV-53` (no box holds it), and the press adds exactly that card: 200 again,
+ * the two boxed cards among them. A second press finds nothing more; a card
+ * added there would be a duplicate of one Chrome holds.
  * Chrome has only BSC ids, so the check asks BSC alone and its notice says
  * which side it checked ("(checked BSC)").
  */
@@ -466,17 +469,35 @@ async function checkChromeForNewCards(page: Page, env: FlowEnv): Promise<void> {
   await expect(page.getByRole("heading", { level: 2, name: `Cards (${CHROME_CARDS})`, exact: true })).toBeVisible();
   await expectAccessible(page, { label: "Set Builder, collected Chrome with Check for new cards" });
 
+  // Chrome loses one of BSC's own cards, so there is exactly one to add.
+  const [, missing] = CHROME_OWN_CARDS;
+  const cards = page.getByRole("searchbox", { name: "Search cards" });
+  await cards.fill(missing.number);
+  await deleteCardButton(page, missing.number).click();
+  await confirmDeleteCardButton(page, missing.number).click();
+  await expect(deleteCardButton(page, missing.number)).toHaveCount(0);
+  await cards.fill("");
+  await expect(page.getByRole("heading", { level: 2, name: `Cards (${CHROME_CARDS - 1})`, exact: true })).toBeVisible();
+
   // The checklist's notice (the button's own sr-only status says only "Checking for new cards…").
   const notice = (text: string) => page.getByRole("status").filter({ hasText: new RegExp(`^${escapeRegExp(text)}`) });
-  const noNewCards = notice(`${PARALLEL} — No new cards (checked BSC).`);
+  const added = notice(`${PARALLEL} — Added 1 new card (checked BSC).`);
   // No confirm: the press alone sends the build (a confirm would hold it, and
   // the notice never come). One BSC read of Chrome's checklist.
   await check.click();
-  await expectAfterMarketplace(page, noNewCards, { platform: BSC, what: "Chrome's check for new cards" });
+  await expectAfterMarketplace(page, added, { platform: BSC, what: "Chrome's check for new cards" });
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  // Every card BSC lists is one of Chrome's: none "might already be here".
-  await expect(noNewCards).not.toContainText("might already be here");
-  // Chrome kept every card and gained none.
+  // Every other card BSC lists is one of Chrome's: none "might already be here".
+  await expect(added).not.toContainText("might already be here");
+  // Chrome kept every card and got the missing one back: the 200, `#BCV-53` among them.
+  await expectChromeWhole(page);
+
+  // A second press finds nothing more, and adds nothing.
+  await check.click();
+  await expectAfterMarketplace(page, notice(`${PARALLEL} — No new cards (checked BSC).`), {
+    platform: BSC,
+    what: "Chrome's second check for new cards",
+  });
   await expectChromeWhole(page);
   await expectAccessible(page, { label: "Set Builder, Chrome after its check for new cards" });
 }

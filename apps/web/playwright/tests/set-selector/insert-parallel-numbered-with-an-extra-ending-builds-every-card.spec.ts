@@ -12,8 +12,8 @@
 // The operator's way: the insert's checklist is saved, Group Parallels files the autographs under it
 // (the dialog suggests it), and the parallel builds by itself once the Tidy Up walk has answered the last pink card (NEO-661).
 // The build line says all 180 and nothing else: no "left off" (a source card dropped) and no "added
-// that Rainbow Blue doesn't have" (a marketplace card kept because it matched nothing). A rebuild
-// ends on the same 180, none twice.
+// that Rainbow Blue doesn't have" (a marketplace card kept because it matched nothing). Rebuilding a
+// parallel is `base-parallels-build-from-section`'s feature, not this one's.
 //
 // FIXTURE (SET-REGISTRY.md "Baseball → 2026 → Wild Card › Wild Card Splat Summer Splash"; R7a): a
 // REAL set on the fake BSC, because the feature is the pairing of two marketplace lists. This spec is
@@ -27,7 +27,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { editCardButton } from "../../support/cards";
-import { expectAfterMarketplace } from "../../support/marketplace-wait";
 import { CHECKLISTS, savedLine, settleChecklistFetch, usePublishersChecklist } from "../../support/published-checklist";
 import {
   columnHeading,
@@ -115,7 +114,7 @@ async function expectEveryAutoCard(page: Page): Promise<void> {
 }
 
 test(
-  "An insert's parallel whose numbers only add an ending builds all 180 cards under their own numbers, and a rebuild keeps 180 (NEO-917)",
+  "An insert's parallel whose numbers only add an ending builds all 180 cards under their own numbers (NEO-917)",
   { tag: ["@set-selector", "@parallel-grouping"] },
   async ({ page, signIn, env }) => {
     await signIn("/set-selector");
@@ -177,18 +176,6 @@ test(
     await columnOption(page, "Parallels", PARALLEL).click();
     await expect(columnSelection(page, "Parallels", PARALLEL)).toBeVisible();
     await expectEveryAutoCard(page);
-
-    // ── A REBUILD: the same 180 ──
-    await page.getByRole("button", { name: `Rebuild from ${INSERT}`, exact: true, disabled: false }).click();
-    const confirm = page.getByRole("dialog").filter({ hasText: `Replace ${PARALLEL}'s ${CARDS} cards` });
-    await confirm.getByRole("button", { name: "Replace the cards" }).click();
-    const rebuilt = page.getByRole("status").filter({ hasText: new RegExp(`^${escapeRe(PARALLEL)} — Rebuilt `) });
-    // One BSC read of the parallel's list, then our own write.
-    await expectAfterMarketplace(page, rebuilt, { platform: "BuySportsCards", what: "the Rainbow Blue Auto rebuild" });
-    await expect(rebuilt).toContainText(`${PARALLEL} — Rebuilt ${CARDS} cards`);
-    await expect(rebuilt).not.toContainText(/left off|added that|doesn't have|without a BSC card|matched more than one/);
-    await expectEveryAutoCard(page);
-    await expectAccessible(page, { label: "Rainbow Blue Auto rebuilt, still whole" });
 
     // Back returns to the insert's own checklist.
     await page.goBack();

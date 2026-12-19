@@ -10,12 +10,16 @@
 // probed 2026-11-19) and the same four players' 1989 Pro Set Base Mini cards
 // (89M-1..89M-4), with their real City Designations. Five sections:
 //   - 1989 Pro Set Base, 1989 Pro Set Base Mini: the two card subsets.
-//   - 1989 Pro Set Base Prismatic Blue: every card /5 (the file's own run), so the
-//     parallel takes the run (UNIFORM). BSC lists a parallel by that very name.
-//   - 1989 Pro Set Base Silver Circles RWB RWB: runs 1, 1, 3, 3 (the file has 1 on
-//     every card; two are 3 here), so no run reaches 90% and the parallel shows none
-//     (SPLIT), while each card keeps its own. BSC names its own "… Red, White, and Blue".
-//   - 1989 Pro Set Base Mini Prismatic Gold: every card 1/1. BSC lists it by that name.
+//   - 1989 Pro Set Base Prismatic Blue: every card /5 (the file's own run). BSC lists a
+//     parallel by that very name, with 189 cards.
+//   - 1989 Pro Set Base Silver Circles RWB RWB: every card /3 (the file has 1 on every card),
+//     so the parallel takes the run (UNIFORM). BSC names its own "… Red, White, and Blue".
+//   - 1989 Pro Set Base Mini Prismatic Gold: every card 1/1. BSC lists it by that name, with
+//     189 cards.
+// NEO-917: a build keeps the marketplace's cards the checklist doesn't have. The two parallels
+// BSC lists each gain 185 ("185 added that 1989 Pro Set Base doesn't have") and none of those
+// has a run, so under 90% of the parallel shares one and it shows none, while the four copies
+// keep theirs. The two only the checklist knows hold their four cards.
 //
 // The walk, as an operator meets it:
 //   1. Upload on the SET: the preview lists the five sections; Save.
@@ -32,12 +36,12 @@
 //      sticker caption would be over 20, so it is the number and name, blue (NEO-855). No club is in
 //      its player's career, so each card is blue (a live career gap) and is Skipped, writing
 //      nothing to the catalogue players; the end screen counts four still to check. With no name
-//      left waiting, its four parallels build; Card titles opens on the three copies whose title
-//      left a team out.
-//   5. The built cards carry their runs: every Prismatic Blue card /5; Silver Circles
-//      RWB RWB's #89B-1 /1 and #89B-3 /3. The Minis' cards keep their own 89M-n numbers.
-//   6. The collection Checklists drill reads the parallel's run beside its name: "/5"
-//      (spoken "numbered to 5") on Prismatic Blue, nothing on the split one.
+//      left waiting, its four parallels build; the ledger says what each added and opens onto
+//      those cards, and Card titles opens on the 13 cards whose title left something out.
+//   5. The built cards carry their runs: Prismatic Blue's copies /5, every Silver Circles
+//      RWB RWB card /3. The Minis' cards keep their own 89M-n numbers.
+//   6. The collection Checklists drill reads the parallel's run beside its name: "/3"
+//      (spoken "numbered to 3") on Silver Circles RWB RWB, nothing on the two BSC added to.
 //
 // FIXTURE (SET-REGISTRY.md -> "Baseball -> 2026 -> Pro Set Metal"): Baseball > 2026 >
 // All Brands > Pro Set Metal (BSC files it under the brand Pro Set). SOLE WRITER of that
@@ -84,11 +88,11 @@ const BRAND = "Pro Set";
 
 const BASE = "1989 Pro Set Base";
 const MINI = "1989 Pro Set Base Mini";
-/** Uniform: every card /5. */
+/** Every card of the file /5, and 185 more from BSC with no run: the parallel shows none. */
 const BLUE = "1989 Pro Set Base Prismatic Blue";
-/** Split: 1, 1, 3, 3. */
+/** Uniform: every card /3, and BSC lists no parallel by this name to add to it. */
 const RWB = "1989 Pro Set Base Silver Circles RWB RWB";
-/** Uniform 1/1, a Mini colour: lands under BASE, not under MINI. */
+/** 1/1 on the file's cards and 185 more from BSC; a Mini colour: lands under BASE, not under MINI. */
 const MINI_GOLD = "1989 Pro Set Base Mini Prismatic Gold";
 const PARALLELS = [MINI, MINI_GOLD, BLUE, RWB];
 
@@ -97,23 +101,23 @@ const PARALLELS = [MINI, MINI_GOLD, BLUE, RWB];
  * Designation), and the club each designation names once tidied.
  */
 const CARDS = [
-  { number: "89B-1", name: "Aaron Watson", city: "Cincinnati", team: "Cincinnati Reds", rwb: 1 },
-  { number: "89B-2", name: "Adam Serwinowski", city: "Los Angeles N", team: "Los Angeles Dodgers", rwb: 1 },
-  { number: "89B-3", name: "Aidan West", city: "Los Angeles N", team: "Los Angeles Dodgers", rwb: 3 },
-  { number: "89B-4", name: "Aiva Arquette", city: "Miami", team: "Miami Marlins", rwb: 3 },
+  { number: "89B-1", name: "Aaron Watson", city: "Cincinnati", team: "Cincinnati Reds" },
+  { number: "89B-2", name: "Adam Serwinowski", city: "Los Angeles N", team: "Los Angeles Dodgers" },
+  { number: "89B-3", name: "Aidan West", city: "Los Angeles N", team: "Los Angeles Dodgers" },
+  { number: "89B-4", name: "Aiva Arquette", city: "Miami", team: "Miami Marlins" },
 ];
 
 const csv = buildProSetCsv({
   set: "2026 Pro Set Metal Baseball",
   cards: [
-    ...CARDS.map(({ number, name, city, rwb }) => ({
+    ...CARDS.map(({ number, name, city }) => ({
       subset: BASE,
       number,
       name,
       city,
       foils: [
         { foil: "Prismatic", runs: { Blue: 5 } },
-        { foil: "Silver Circles RWB", runs: { RWB: rwb } },
+        { foil: "Silver Circles RWB", runs: { RWB: 3 } },
       ],
     })),
     ...CARDS.map(({ number, name, city }) => ({
@@ -126,8 +130,19 @@ const csv = buildProSetCsv({
   ],
 });
 
-/** The open card's detail dialog: its print run, then close it. */
+/**
+ * The open checklist's card of that number, found by its player in the search box: a filled checklist
+ * opens on its last cards and draws only the rows on screen, and BSC's two foils hold 189 (NEO-917).
+ */
+async function findCard(page: Page, number: string): Promise<void> {
+  const { name } = CARDS.find((card) => card.number.split("-")[1] === number.split("-")[1])!;
+  await page.getByRole("searchbox", { name: "Search cards" }).fill(name);
+  await expect(editCardButton(page, number)).toBeVisible();
+}
+
+/** The card's detail dialog: its print run, then close it. */
 async function expectCardPrintRun(page: Page, number: string, run: string): Promise<void> {
+  await findCard(page, number);
   await editCardButton(page, number).click();
   const detail = page.getByRole("dialog").filter({ has: page.getByRole("spinbutton", { name: "Print run", exact: true }) });
   await expect(detail.getByRole("spinbutton", { name: "Print run", exact: true })).toHaveValue(run);
@@ -147,6 +162,12 @@ function cardFace(page: Page, { number, name }: { number: string; name: string }
 function rowSays(page: Page, number: string, text: string): Locator {
   return page.getByText(new RegExp(`#${escapeRe(number)}[^#]*${escapeRe(text)}`));
 }
+
+/**
+ * NEO-917: the cards each BSC-listed foil holds that the four-card checklist does not (BSC lists
+ * 189 on each: 89B-1..89B-189 and 89M-1..89M-189). The build adds them as the parallel's own.
+ */
+const ADDED = 185;
 
 /** A built parallel's ledger line, one string in one element (ParallelBuildPanel). */
 function builtLine(page: Page, parallel: string): Locator {
@@ -363,36 +384,62 @@ test(
     // are the same players and the numbers differ only in the prefix (89M-1 against 89B-1), so
     // they pair and the copy keeps the parallel's own number (Jason, 2026-11-24).
     for (const name of PARALLELS) await expect(builtLine(page, name)).toBeVisible();
+    // NEO-917: the two foils BSC lists gained BSC's other cards; the two only the checklist knows did not.
+    for (const name of [BLUE, MINI_GOLD]) {
+      await expect(builtLine(page, name)).toContainText(`, ${ADDED} added that ${BASE} doesn't have`);
+    }
+    for (const name of [MINI, RWB]) await expect(builtLine(page, name)).not.toContainText("added that");
     // Card titles (NEO-535): a copy whose title had to leave something out to fit 80 is one to
     // check, so the build ends on the dialog by itself. A parallel is said after its insert's own
-    // name ("2026 Pro Set Metal 1989 Base Mini Prismatic Gold …", no doubled "Base"), so only
-    // three titles lose a team: one Mini Prismatic Gold, two Silver Circles RWB RWB. Mini and
-    // Prismatic Blue keep every word. The Gold copy's title carries the Mini's own number.
-    await expect(builtLine(page, MINI_GOLD)).toContainText(/, 1 title needs a fix,/);
+    // name ("2026 Pro Set Metal 1989 Base Mini Prismatic Gold …", no doubled "Base"). Measured: two
+    // Silver Circles RWB RWB copies lose a team, and NEO-917's added cards bring their own long
+    // names and teams, three on Prismatic Blue and, with one copy, eight on Mini Prismatic Gold.
+    // Mini keeps every word. The Gold copy's title carries the Mini's own number.
+    await expect(builtLine(page, BLUE)).toContainText(/, 3 titles need a fix,/);
+    await expect(builtLine(page, MINI_GOLD)).toContainText(/, 8 titles need a fix,/);
     await expect(builtLine(page, RWB)).toContainText(/, 2 titles need a fix/);
-    for (const name of [MINI, BLUE]) await expect(builtLine(page, name)).not.toContainText(/needs? a fix/);
+    await expect(builtLine(page, MINI)).not.toContainText(/needs? a fix/);
     const titles = page.getByRole("dialog", { name: "Card titles" });
     await expect(titles).toBeVisible();
-    await expect(titles.getByRole("region", { name: new RegExp(`^${MINI_GOLD} ?1 title$`) })).toBeVisible();
+    await expect(titles.getByRole("region", { name: new RegExp(`^${BLUE} ?3 titles$`) })).toBeVisible();
+    await expect(titles.getByRole("region", { name: new RegExp(`^${MINI_GOLD} ?8 titles$`) })).toBeVisible();
     await expect(titles.getByRole("region", { name: new RegExp(`^${RWB} ?2 titles$`) })).toBeVisible();
     // A title field is named for its parallel and card: "Title for <parallel> #<number> <player>".
     const titleField = (parallel: string, card: string) =>
       titles.getByRole("textbox", { name: `Title for ${parallel} ${card}`, exact: true });
+    // A card the build added is titled like any other: its long team is what went.
+    await expect(titleField(BLUE, "#89B-87 Jackson Flora")).toHaveValue(
+      "2026 Pro Set Metal 1989 Base Prismatic Blue Jackson Flora #89B-87 Baseball",
+    );
     await expect(titleField(MINI_GOLD, "#89M-2 Adam Serwinowski")).toHaveValue(
       "2026 Pro Set Metal 1989 Base Mini Prismatic Gold Adam Serwinowski #89M-2 /1",
     );
     await expect(titleField(RWB, "#89B-2 Adam Serwinowski")).toHaveValue(
-      "2026 Pro Set Metal 1989 Base Silver Circles RWB RWB Adam Serwinowski #89B-2 /1",
+      "2026 Pro Set Metal 1989 Base Silver Circles RWB RWB Adam Serwinowski #89B-2 /3",
     );
     await titles.getByRole("button", { name: "Not now", exact: true }).click();
     await expect(titles).toBeHidden();
-    await expect(page.getByRole("button", { name: "Fix 3 card titles", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Fix 13 card titles", exact: true })).toBeVisible();
     await expectAccessible(page, { label: "1989 Pro Set Base saved and its parallels built" });
+
+    // NEO-917: the ledger's line opens onto the cards it added, named as BSC numbers them.
+    const ledger = page.getByRole("region", { name: `${BASE} parallels — 4 built`, exact: true });
+    const blueItem = ledger.getByRole("listitem").filter({ has: page.getByRole("button", { name: new RegExp(`^${BLUE} — Built`) }) });
+    const blueLine = blueItem.getByRole("button", { name: new RegExp(`^${BLUE} — Built`) });
+    await expect(blueLine).toHaveAttribute("aria-expanded", "false");
+    await blueLine.click();
+    await expect(blueLine).toHaveAttribute("aria-expanded", "true");
+    await expect(blueItem.getByText(`Added (${ADDED})`, { exact: true })).toBeVisible();
+    await expect(blueItem.getByRole("listitem").filter({ hasText: /^#?89B-5 / })).toBeVisible();
+    for (const { number } of CARDS) {
+      await expect(blueItem.getByRole("listitem").filter({ hasText: new RegExp(`^#?${number} `) })).toHaveCount(0);
+    }
+    await expectAccessible(page, { label: "The parallels ledger open on the cards a build added" });
 
     // ══ 5. THE BUILT CARDS CARRY THEIR RUNS ══
     await columnOption(page, "Parallels", BLUE).click();
     await expect(page.getByRole("heading", { name: new RegExp(`^Attributes for ${BLUE}`) })).toBeVisible();
-    for (const { number } of CARDS) await expect(editCardButton(page, number)).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: `Cards (${CARDS.length + ADDED})`, exact: true })).toBeVisible();
     await expectAccessible(page, { label: "A built parallel with its print-run cards" });
     for (const { number } of CARDS) await expectCardPrintRun(page, number, "5");
     // Navigation lives in the URL: Back is the subset with nothing picked under it.
@@ -401,11 +448,9 @@ test(
     await expect(columnOption(page, "Parallels", BLUE)).toBeVisible();
     await expect(columnSelection(page, "Parallels", BLUE)).toHaveCount(0);
 
-    // The split parallel: no shared run, but every card keeps its own.
     await columnOption(page, "Parallels", RWB).click();
     await expect(page.getByRole("heading", { name: new RegExp(`^Attributes for ${RWB}`) })).toBeVisible();
-    await expectCardPrintRun(page, "89B-1", "1");
-    await expectCardPrintRun(page, "89B-3", "3");
+    for (const { number } of CARDS) await expectCardPrintRun(page, number, "3");
 
     // The Minis' cards carry the Mini's own numbers, 89M-1..89M-4, never the subset's 89B-n:
     // only the prefix differs, so each is the same player's card in the parallel, numbered as
@@ -415,13 +460,15 @@ test(
       await expect(columnSelection(page, "Inserts", BASE)).toBeVisible();
       await columnOption(page, "Parallels", mini).click();
       await expect(columnSelection(page, "Parallels", mini)).toBeVisible();
-      for (const { number } of CARDS) await expect(editCardButton(page, number.replace("89B-", "89M-"))).toBeVisible();
-      for (const { number } of CARDS) await expect(editCardButton(page, number)).toHaveCount(0);
+      for (const { number } of CARDS) {
+        await findCard(page, number.replace("89B-", "89M-"));
+        await expect(editCardButton(page, number)).toHaveCount(0);
+      }
     }
-    // Mini Prismatic Gold is 1/1 on every card.
+    // Mini Prismatic Gold's copies are 1/1.
     await expectCardPrintRun(page, "89M-1", "1");
 
-    // ══ 6. THE COLLECTION DRILL: the uniform run beside its name, none on the split ══
+    // ══ 6. THE COLLECTION DRILL: the uniform run beside its name, none on the others ══
     await page.goto("/collection?tab=checklists");
     await expect(page.getByRole("heading", { level: 1, name: "Collection" })).toBeVisible();
     const { cascade, drill } = collectorCascade(page);
@@ -434,14 +481,16 @@ test(
     // The subset's parallels, Mini among them (one level: a Mini is a parallel of its subset).
     const parallels = cascade.getByRole("listbox", { name: `${BASE} parallels` });
     await expect(parallels.getByRole("option", { name: MINI, exact: true })).toBeVisible();
-    // The run sits under the name ("/5", hidden from a listener) and is spoken in the
-    // option's own name instead ("…, numbered to 5"); a split parallel has no run at all.
-    const blue = parallels.getByRole("option", { name: new RegExp(`^${BLUE} ?, numbered to 5$`) });
-    await expect(blue).toBeVisible();
-    await expect(blue.getByText("/5", { exact: true })).toBeVisible();
-    await expect(parallels.getByRole("option", { name: RWB, exact: true })).toBeVisible();
-    await expect(parallels.getByRole("option", { name: new RegExp(`^${RWB} ?,`) })).toHaveCount(0);
-    await expect(parallels.getByRole("option", { name: new RegExp(`^${MINI_GOLD} ?, one of one$`) })).toBeVisible();
+    // The run sits under the name ("/3", hidden from a listener) and is spoken in the
+    // option's own name instead ("…, numbered to 3").
+    const rwb = parallels.getByRole("option", { name: new RegExp(`^${RWB} ?, numbered to 3$`) });
+    await expect(rwb).toBeVisible();
+    await expect(rwb.getByText("/3", { exact: true })).toBeVisible();
+    // A parallel whose cards mostly have no run shows none, though its four copies have one.
+    for (const name of [BLUE, MINI_GOLD]) {
+      await expect(parallels.getByRole("option", { name, exact: true })).toBeVisible();
+      await expect(parallels.getByRole("option", { name: new RegExp(`^${name} ?,`) })).toHaveCount(0);
+    }
     await expectAccessible(page, { label: "Collection drill with a parallel's print run" });
   },
 );

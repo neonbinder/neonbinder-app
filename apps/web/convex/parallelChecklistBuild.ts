@@ -250,6 +250,15 @@ export const MAX_PARALLELS_PER_INSERT = 500;
  */
 export const INSERT_COPIES_PER_PAGE = 150;
 /**
+ * NEO-917 — born cards inserted per transaction, far fewer than copies. A born
+ * card reads its player's other cards to fill its team, and the queued team
+ * lookups (`applyBscTeamResolution`) write one of those every ~0.5 s, so a page
+ * that takes longer than that is replayed until its retries run out and the
+ * build fails. Measured: 150 cards 1.7 s and 50 cards 0.6 s, both failed; 25
+ * cards 0.4 s, 10 cards 0.2 s.
+ */
+export const BORN_CARDS_PER_PAGE = 10;
+/**
  * NEO-528 round 3 — the writes one insert page makes before it hands the rest
  * of its copies back (`processed`), as it does when the read budget runs low.
  * A copy writes its row, its SKU and one index row per player, team and cameo;
@@ -3849,7 +3858,7 @@ async function insertBornCards(
         parallelId: args.parallelId,
         sourceId: args.sourceId,
         copies: [],
-        born: args.newBorn.slice(i, i + INSERT_COPIES_PER_PAGE).map((b) => {
+        born: args.newBorn.slice(i, i + BORN_CARDS_PER_PAGE).map((b) => {
           const { isVariation, ...rest } = b;
           const parent = args.parentOfBorn.get(b.key);
           // A parent born on an earlier page is a card by now.

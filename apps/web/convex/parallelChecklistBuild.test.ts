@@ -24,6 +24,7 @@ import {
   BLOCKED_TOO_MANY_CARDS,
   BLOCKED_UNLINKED_OVER_LINKED_CARDS,
   BLOCKED_SOURCE_NOT_TIDY,
+  BORN_CARDS_PER_PAGE,
   MAX_INSERT_CARDS_FOR_BUILD,
   blockedAllPaused,
   blockedIdsUnreachable,
@@ -2445,6 +2446,31 @@ describe("buildParallelChecklist — number endings and the marketplace's own ca
     const cards = await cardsOn(t, parallelId);
     const parent = cards.find((c) => c.cardNumber === "50")!;
     const variation = cards.find((c) => c.cardNumber === "50b")!;
+    expect(variation.variationOfCardId).toBe(parent._id);
+  });
+
+  test("born cards over several pages are each added once, a variation finding its parent on an earlier page", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    await playerCard(t, insert, sport, "1", "Ken Griffey Jr.");
+    // Two full pages of cards, then the variation (variations are born last).
+    const numbers = Array.from({ length: BORN_CARDS_PER_PAGE * 2 }, (_, n) => String(100 + n));
+    bscState.cards = [
+      fetchedCard("1", "Ken Griffey Jr.", "bsc-1"),
+      fetchedCard("100b", "Only Here 100", "bsc-100b", { isVariation: true, cardVariation: "Gold" }),
+      ...numbers.map((n) => fetchedCard(n, `Only Here ${n}`, `bsc-${n}`)),
+    ];
+
+    const result = await build(t, parallelId);
+
+    expect(result.status).toBe("built");
+    expect(result.copied).toBe(1);
+    expect(result.added?.count).toBe(numbers.length + 1);
+    const cards = await cardsOn(t, parallelId);
+    expect(cards.map((c) => c.cardNumber).sort()).toEqual(["1", "100b", ...numbers].sort());
+    const parent = cards.find((c) => c.cardNumber === "100")!;
+    const variation = cards.find((c) => c.cardNumber === "100b")!;
     expect(variation.variationOfCardId).toBe(parent._id);
   });
 
