@@ -373,7 +373,13 @@ const ANSWERS: Record<string, AnswerOption[]> = {
   titleCut: [{ kind: "setNameInTitles", takes: ["leafId"] }],
   variationOverLimit: [{ kind: "variation", takes: ["cardId", "variation"] }],
   printRun: [{ kind: "usePrintRun", takes: ["cardId", "printRun"] }],
-  unknownTag: [{ kind: "tag", takes: ["token", "define | drop | mapToChip"] }],
+  unknownTag: [
+    {
+      kind: "tag",
+      takes: ["token", "chip?", "name?"],
+      note: "chip is 1 to 4 characters; with neither chip nor name the tag is left out of listings",
+    },
+  ],
 };
 
 /** The answers a question of this kind accepts; none for a kind no answer is described for. */

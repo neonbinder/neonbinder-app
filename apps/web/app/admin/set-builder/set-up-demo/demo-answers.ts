@@ -145,14 +145,19 @@ export function registerSelectorAnswers(client: DemoClient, store: DemoStore) {
 export function registerChecklistAnswers(client: DemoClient, store: DemoStore) {
   client
     // NEO-915: the checklist preview reads the tags in force (the real list is
-    // admin-only). The demo is logged out and has no table: the starting tags,
-    // each left out of listings, sorted as the real list returns them.
+    // admin-only). The demo is logged out and has no table: the starting tags
+    // with their chip and name, sorted as the real list returns them.
     .answerQuery(api.attributeTags.list, () =>
-      [...STARTING_TAGS].sort().map((token) => ({
-        token,
-        meaning: { kind: "dropped" as const },
-        lastUpdated: 0,
-      })),
+      [...STARTING_TAGS]
+        .sort((a, b) => (a.token < b.token ? -1 : a.token > b.token ? 1 : 0))
+        .map((tag) => ({
+          token: tag.token,
+          meaning: {
+            ...(tag.chip !== undefined ? { chip: tag.chip } : {}),
+            ...(tag.name !== undefined ? { name: tag.name } : {}),
+          },
+          lastUpdated: 0,
+        })),
     )
     .answerQuery(api.publishedChecklists.getForSet, () =>
       store.checklist

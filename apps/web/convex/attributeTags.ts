@@ -9,23 +9,21 @@
  *
  * ## Contract
  *
- * - `list` (admin): every row, in token order, for the Admin → Tags page and
- *   the Tidy Up tile's live "known tags".
- * - `define({ token, name, cardId? })`: the token becomes `named`.
- * - `drop({ token, cardId? })`: the token becomes `dropped`.
- * - `mapToChip({ token, chip, cardId? })`: the token becomes one of NB's
- *   card-type chips (Jason, 2026-12-07: "Yes, offer chips too"; `chip` is a
- *   `CARD_TYPE_CHIP_TOKENS` token, e.g. BSC's HC to CO "Coach"). A card carrying
- *   the token then reads exactly as a card carrying the chip: its title,
- *   description, eBay Features, the drawer toggle and the smart-binder rules.
- *   A separate mutation (not a union arg on `define`) so each verb keeps one
- *   plain arg shape, as `drop` does. Same bounds, cap, code-token refusal,
- *   open-card rebuild and leaf retitle chain as the other two.
- * - `add({ token })` (NEO-915, the Tags page): a new tag that starts as
- *   `dropped` (left out of listings); the row's Add name and Match chip do the
- *   rest. Refused when the tag is already on the list or NeonBinder already
- *   knows it. Not `drop`: that would overwrite an existing meaning. Rewrites no
- *   stored text.
+ * NEO-915 (Jason, 2026-12-19: "If a tag has no name and no chip then it is
+ * dropped"; a chip is free text of at most 4 characters, duplicates allowed;
+ * "If a tag has a name then it is printed in the description"): a tag has an
+ * optional chip and an optional name, saved together by ONE mutation.
+ *
+ * - `list` (admin): every tag in force, in token order, for the Admin → Tags
+ *   page and the Tidy Up tile's live "known tags". `meaning` is `{chip?,
+ *   name?}` whatever kind the stored row is (`readTagMeaning`).
+ * - `save({ token, chip?, name?, cardId? })`: the tag's whole meaning. Neither
+ *   field: the tag is left out of listings. Replaces `define`, `drop` and
+ *   `mapToChip`, which each set a part of it.
+ * - `add({ token })` (NEO-915, the Tags page): a new tag that starts with
+ *   neither field (left out of listings); Edit does the rest. Refused when the
+ *   tag is already on the list or NeonBinder already knows it. Not `save`: that
+ *   would overwrite an existing meaning. Rewrites no stored text.
  * - `forget({ token })`: the row goes; the token is unknown again. Rewrites no
  *   stored text (a title written meanwhile keeps what it says). A STARTING tag
  *   (NEO-915, `STARTING_TAGS`) keeps its row with `forgotten: true`, which the
@@ -37,11 +35,14 @@
  * same?" and "we should store them all". Every tag on the list comes off the
  * end of a name and is stored in the card's `attributes` (`takeTrailingStaffCodes`,
  * lib/cards/staff-code-tokens.ts). A fresh deployment starts with the staff
- * codes as `dropped` tags: an overlay in the one reader, not a seed
- * (`tagsInForce`), so a stored row always wins.
+ * codes (neither chip nor name) and the thirteen card-type chips (their chip and
+ * name filled in, Jason: "the 13 fixed card-type chips become starting tags"):
+ * an overlay in the one reader, not a seed (`tagsInForce`), so a stored row
+ * always wins.
  * - All writers are `requireAdmin`. A token the code already names
  *   (`isCodeAttributeToken`) is refused: the code table wins. At most
- *   `MAX_ATTRIBUTE_TAGS` rows.
+ *   `MAX_ATTRIBUTE_TAGS` rows. A chip is checked by `normalizeTagChip` (1-4
+ *   characters, no brackets, never a built-in's text; RC is the alias).
  * - `cardId` is the card the admin has open (Tidy Up). The call rebuilds that
  *   card's title and description in the same transaction (the walk's rule,
  *   always rebuilt: `regenerateListingNow`), then schedules `retitleTagPage`
@@ -74,16 +75,20 @@ import { requireAdmin } from "./auth";
 import { attributeTagMeaningValidator } from "./schema";
 import {
   MAX_ATTRIBUTE_TAGS,
-  chipTargetProblem,
+  normalizeTagChip,
   normalizeTagName,
   normalizeTagToken,
+  readTagMeaning,
+  sameTagMeaning,
+  storedTagMeaning,
   tagMeaningBeforeWrite,
   tagTokenProblem,
   withTagMeaning,
   type AttributeTagMeaning,
 } from "./lib/attributeTags";
+import { attributeTagWireMeaningValidator } from "./lib/attributeTagValidators";
 import { findTagRow, loadTagRows, tagMapForAttributes } from "./lib/attributeTagStore";
-import { STARTING_TAGS } from "../lib/cards/staff-code-tokens";
+import { STARTING_TAG_TOKENS } from "../lib/cards/staff-code-tokens";
 import { cardTraits, isCodeAttributeToken } from "./lib/cardAttributes";
 import {
   generatedTextForms,
@@ -98,7 +103,7 @@ export const RETITLE_TAG_PAGE_SIZE = 100;
 
 const tagRowValidator = v.object({
   token: v.string(),
-  meaning: attributeTagMeaningValidator,
+  meaning: attributeTagWireMeaningValidator,
   lastUpdated: v.number(),
 });
 
@@ -132,13 +137,6 @@ export const nameTagTokens = internalQuery({
   handler: async (ctx) => (await loadTagRows(ctx)).map((row) => row.token),
 });
 
-function sameMeaning(a: AttributeTagMeaning, b: AttributeTagMeaning): boolean {
-  if (a.kind !== b.kind) return false;
-  if (a.kind === "named" && b.kind === "named") return a.name === b.name;
-  if (a.kind === "chip" && b.kind === "chip") return a.chip === b.chip;
-  return true;
-}
-
 /** The one writer of a token's meaning. See the module note. */
 async function saveMeaning(
   ctx: MutationCtx,
@@ -156,8 +154,8 @@ async function saveMeaning(
   if (args.cardId && !card) throw new ConvexError("That card is gone. Refresh and try again.");
 
   const existing = await findTagRow(ctx, token);
-  // What readers saw before this call: a starting tag with no row was `dropped`
-  // (not absent); a forgotten one was absent.
+  // What readers saw before this call: a starting tag with no row was its
+  // starting record (not absent); a forgotten one was absent.
   const before = tagMeaningBeforeWrite(existing, token);
   if (before === undefined && (await loadTagRows(ctx)).length >= MAX_ATTRIBUTE_TAGS) {
     throw new ConvexError(
@@ -166,20 +164,23 @@ async function saveMeaning(
   }
 
   let scheduled = false;
-  if (before === undefined || !sameMeaning(before, meaning)) {
+  if (before === undefined || !sameTagMeaning(before, meaning)) {
     // A run id nothing else holds: two quick saves leave one live chain.
     const runId = Math.max(Date.now(), (existing?.lastUpdated ?? 0) + 1);
     // `forgotten: undefined` clears the flag: saving a meaning brings the tag back.
+    const stored = storedTagMeaning(meaning);
     if (existing) {
-      await ctx.db.patch(existing._id, { meaning, lastUpdated: runId, forgotten: undefined });
+      await ctx.db.patch(existing._id, { meaning: stored, lastUpdated: runId, forgotten: undefined });
     } else {
-      await ctx.db.insert("attributeTags", { token, meaning, lastUpdated: runId });
+      await ctx.db.insert("attributeTags", { token, meaning: stored, lastUpdated: runId });
     }
     if (card) {
       await ctx.scheduler.runAfter(0, internal.attributeTags.retitleTagPage, {
         leafId: card.selectorOptionId,
         token,
-        ...(before ? { oldMeaning: before } : {}),
+        // The job's arg keeps the stored union, so a job scheduled before
+        // NEO-915 (any kind) still validates.
+        ...(before ? { oldMeaning: storedTagMeaning(before) } : {}),
         runId,
         cursor: null,
         openCardId: card._id,
@@ -195,49 +196,32 @@ async function saveMeaning(
   return { token, openCardRetitled, scheduled };
 }
 
-export const define = mutation({
+export const save = mutation({
   args: {
     token: v.string(),
-    name: v.string(),
+    /** The chip: 1-4 characters, shown in the card's attributes and in its title. Blank or absent: none. */
+    chip: v.optional(v.string()),
+    /** The name the description says. Blank or absent: none. */
+    name: v.optional(v.string()),
     /** The card open in Tidy Up, rebuilt in this call. */
     cardId: v.optional(v.id("cardChecklist")),
   },
   returns: saveResultValidator,
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const name = normalizeTagName(args.name);
-    if (!name.ok) throw new ConvexError(name.message);
-    return await saveMeaning(ctx, args, { kind: "named", name: name.name });
-  },
-});
-
-export const drop = mutation({
-  args: {
-    token: v.string(),
-    /** The card open in Tidy Up, rebuilt in this call. */
-    cardId: v.optional(v.id("cardChecklist")),
-  },
-  returns: saveResultValidator,
-  handler: async (ctx, args) => {
-    await requireAdmin(ctx);
-    return await saveMeaning(ctx, args, { kind: "dropped" });
-  },
-});
-
-export const mapToChip = mutation({
-  args: {
-    token: v.string(),
-    /** One of the card-type chips (`CARD_TYPE_CHIP_TOKENS`), e.g. "CO". */
-    chip: v.string(),
-    /** The card open in Tidy Up, rebuilt in this call. */
-    cardId: v.optional(v.id("cardChecklist")),
-  },
-  returns: saveResultValidator,
-  handler: async (ctx, args) => {
-    await requireAdmin(ctx);
-    const problem = chipTargetProblem(args.chip);
-    if (problem) throw new ConvexError(problem);
-    return await saveMeaning(ctx, args, { kind: "chip", chip: args.chip.trim().toUpperCase() });
+    const meaning: AttributeTagMeaning = {};
+    // A blank field says nothing: it is "no chip" or "no name", never an error.
+    if (args.chip !== undefined && args.chip.trim() !== "") {
+      const chip = normalizeTagChip(args.chip);
+      if (!chip.ok) throw new ConvexError(chip.message);
+      meaning.chip = chip.chip;
+    }
+    if (args.name !== undefined && args.name.trim() !== "") {
+      const name = normalizeTagName(args.name);
+      if (!name.ok) throw new ConvexError(name.message);
+      meaning.name = name.name;
+    }
+    return await saveMeaning(ctx, args, meaning);
   },
 });
 
@@ -261,7 +245,7 @@ export const add = mutation({
         `There are already ${MAX_ATTRIBUTE_TAGS} tags. Forget one before adding another.`,
       );
     }
-    const meaning: AttributeTagMeaning = { kind: "dropped" };
+    const meaning = storedTagMeaning({});
     const lastUpdated = Math.max(Date.now(), (existing?.lastUpdated ?? 0) + 1);
     // A forgotten starting tag keeps its row: adding it again clears the flag.
     if (existing) await ctx.db.patch(existing._id, { meaning, lastUpdated, forgotten: undefined });
@@ -283,7 +267,7 @@ export const forget = mutation({
       .query("attributeTags")
       .withIndex("by_token", (q) => q.eq("token", token))
       .take(10);
-    if (STARTING_TAGS.includes(token)) {
+    if (STARTING_TAG_TOKENS.includes(token)) {
       // NEO-915: a starting tag keeps its row, hidden, so it does not come back.
       const [row, ...extra] = rows;
       for (const dup of extra) await ctx.db.delete(dup._id);
@@ -293,7 +277,7 @@ export const forget = mutation({
       else {
         await ctx.db.insert("attributeTags", {
           token,
-          meaning: { kind: "dropped" },
+          meaning: storedTagMeaning({}),
           lastUpdated,
           forgotten: true,
         });
@@ -306,14 +290,17 @@ export const forget = mutation({
 });
 
 /**
- * One scheduled page of `define` / `drop` / `mapToChip`: the leaf's cards in sort order,
+ * One scheduled page of `save`: the leaf's cards in sort order,
  * the ones carrying the token rebuilt where their text is the builder's own.
  */
 export const retitleTagPage = internalMutation({
   args: {
     leafId: v.id("selectorOptions"),
     token: v.string(),
-    /** What the token meant before the save (absent: it was unknown). */
+    /**
+     * What the token meant before the save (absent: it was unknown). The full
+     * stored union: a job scheduled before NEO-915 may hold any of the four.
+     */
     oldMeaning: v.optional(attributeTagMeaningValidator),
     /** The row's `lastUpdated` the save wrote. */
     runId: v.number(),
@@ -341,7 +328,8 @@ export const retitleTagPage = internalMutation({
         (t) => normalizeTagToken(t) === args.token,
       );
       if (!carries) continue;
-      if (await retitleCardForTag(ctx, card, args.token, args.oldMeaning, cache)) retitled += 1;
+      const oldMeaning = args.oldMeaning ? readTagMeaning(args.oldMeaning) : undefined;
+      if (await retitleCardForTag(ctx, card, args.token, oldMeaning, cache)) retitled += 1;
     }
     if (!page.isDone) {
       await ctx.scheduler.runAfter(0, internal.attributeTags.retitleTagPage, {

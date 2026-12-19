@@ -33,6 +33,10 @@ export type AttributeToken = {
  * Every token NB reads, in display order. `shown` is the chip's text;
  * `long` is the description's wording for the tokens that carry detail or
  * only a presence (VAR, ERR, UER, EXCH, FY).
+ *
+ * NEO-915: the thirteen card-type chips (`CARD_TYPE_CHIPS`) are NOT here. They
+ * are starting tags (`STARTING_TAGS`): an admin edits their chip and name on
+ * the Tags page, so the code no longer claims them (`isCodeAttributeToken`).
  */
 export const ATTRIBUTE_TOKENS: ReadonlyArray<AttributeToken> = [
   { token: "RC", shown: "RC" },
@@ -51,31 +55,48 @@ export const ATTRIBUTE_TOKENS: ReadonlyArray<AttributeToken> = [
   { token: "UER", shown: "UER", long: "Uncorrected error" },
   { token: "EXCH", shown: "EXCH", long: "Exchange card" },
   { token: "FY", shown: "FY", long: "First Year" },
-  // NEO-743 — card-type chips: never in the title; in the details and the
-  // description (Jason: "These should not show up in the title, but in the
-  // details & description yes").
-  { token: "TC", shown: "TC", long: "Team Card", inTitle: false },
-  { token: "CL", shown: "CL", long: "Checklist", inTitle: false },
-  { token: "LL", shown: "LL", long: "League Leaders", inTitle: false },
-  { token: "AS", shown: "AS", long: "All-Star", inTitle: false },
-  { token: "HL", shown: "HL", long: "Highlight", inTitle: false },
-  { token: "RB", shown: "RB", long: "Record Breaker", inTitle: false },
-  { token: "PS", shown: "PS", long: "Postseason", inTitle: false },
-  { token: "AW", shown: "AW", long: "Award Winner", inTitle: false },
-  { token: "CO", shown: "CO", long: "Coach", inTitle: false },
-  { token: "DP", shown: "DP", long: "Draft Pick", inTitle: false },
-  { token: "IR", shown: "IR", long: "Instant Replay", inTitle: false },
-  { token: "PB", shown: "PB", long: "Pro Bowl", inTitle: false },
-  { token: "1ST", shown: "1st", long: "First Card", inTitle: false },
 ];
 
 const TOKEN_BY_UPPER: ReadonlyMap<string, AttributeToken> = new Map(
   ATTRIBUTE_TOKENS.map((t) => [t.token, t]),
 );
 
-/** The text a chip is shown with; an unknown token is shown as written. */
+/**
+ * NEO-743 / NEO-915 — the thirteen card-type chips a smart-binder rule can pick
+ * and the collector's "Card type" line names, with today's words. They are also
+ * the starting tags' chips and names (`STARTING_TAGS`); this table is the
+ * collector-facing and binder-rule reading, which stays as it is whatever an
+ * admin does to the tags (Jason: the collection keeps the fixed 13). `shown` is
+ * the text the chip prints; `long` is the card-type word.
+ */
+export const CARD_TYPE_CHIPS: ReadonlyArray<{ token: string; shown: string; long: string }> = [
+  { token: "TC", shown: "TC", long: "Team Card" },
+  { token: "CL", shown: "CL", long: "Checklist" },
+  { token: "LL", shown: "LL", long: "League Leaders" },
+  { token: "AS", shown: "AS", long: "All-Star" },
+  { token: "HL", shown: "HL", long: "Highlight" },
+  { token: "RB", shown: "RB", long: "Record Breaker" },
+  { token: "PS", shown: "PS", long: "Postseason" },
+  { token: "AW", shown: "AW", long: "Award Winner" },
+  { token: "CO", shown: "CO", long: "Coach" },
+  { token: "DP", shown: "DP", long: "Draft Pick" },
+  { token: "IR", shown: "IR", long: "Instant Replay" },
+  { token: "PB", shown: "PB", long: "Pro Bowl" },
+  { token: "1ST", shown: "1st", long: "First Card" },
+];
+
+const CARD_TYPE_BY_UPPER: ReadonlyMap<string, (typeof CARD_TYPE_CHIPS)[number]> = new Map(
+  CARD_TYPE_CHIPS.map((t) => [t.token, t]),
+);
+
+/**
+ * The text a chip is shown with; an unknown token is shown as written. A
+ * card-type chip's token reads as its own shown text ("1ST" is "1st"), which is
+ * what a named tag's description line says: "First Card (1st)."
+ */
 export function attributeShownText(token: string): string {
-  return TOKEN_BY_UPPER.get(token.trim().toUpperCase())?.shown ?? token;
+  const upper = token.trim().toUpperCase();
+  return TOKEN_BY_UPPER.get(upper)?.shown ?? CARD_TYPE_BY_UPPER.get(upper)?.shown ?? token;
 }
 
 /** The description's long form for a token, when it has one. */
@@ -84,41 +105,59 @@ export function attributeLongForm(token: string): string | undefined {
 }
 
 /**
+ * NEO-915 — the collector-facing word for a card-type chip ("LL" is "League
+ * Leaders"), or undefined for any other token. The fixed 13 with today's words
+ * (the collection's "Card type" line, the smart-binder rule picker): it never
+ * reads the Tags list.
+ */
+export function cardTypeLongForm(token: string): string | undefined {
+  return CARD_TYPE_BY_UPPER.get(token.trim().toUpperCase())?.long;
+}
+
+/**
  * NEO-743 — may this chip appear in the listing title? True unless its entry
  * says `inTitle: false`; a token not in the table is true (today's behaviour).
+ * NEO-915: no entry says `false` any more (the card-type chips left the table).
  */
 export function attributeInTitle(token: string): boolean {
   return TOKEN_BY_UPPER.get(token.trim().toUpperCase())?.inTitle !== false;
 }
 
 /**
- * NEO-743 — the card-type chips a source can CLAIM for a card (a checklist
- * prints "LL", "CL", ...). The same thirteen the catalogue above marks
- * `inTitle: false`; `lib/checklists/parse-published-checklist.ts` keeps its
- * own copy (the client does not import a server module).
+ * NEO-915 — is `text` the text of a chip NeonBinder already prints itself (a
+ * built-in, such as SP, AU, AUTO or #'d)? Compared ignoring case. A chip an admin
+ * types is refused when it is one (`normalizeTagChip`): those are read straight
+ * off the stored list (the manager role, career gaps, the autograph format), so
+ * an alias would half work. RC is the one exception and is handled by the caller
+ * (it keeps its alias). Covers every token the code table owns (print runs and
+ * the bare serial number included), each chip's shown text, and AUTO and #'d,
+ * which the title prints for the autograph and numbered traits.
  */
-export const CARD_TYPE_CHIP_TOKENS: ReadonlyArray<string> = [
-  "TC",
-  "CL",
-  "LL",
-  "AS",
-  "HL",
-  "RB",
-  "PS",
-  "AW",
-  "CO",
-  "DP",
-  "IR",
-  "PB",
-  "1ST",
-];
+export function isBuiltInChipText(text: string): boolean {
+  const upper = text.trim().toUpperCase();
+  return (
+    isCodeAttributeToken(text) ||
+    upper === "AUTO" ||
+    upper === "#'D" ||
+    ATTRIBUTE_TOKENS.some((t) => t.shown.toUpperCase() === upper)
+  );
+}
+
+/**
+ * NEO-743 — the card-type chips a source can CLAIM for a card (a checklist
+ * prints "LL", "CL", ...), a smart-binder rule can pick and the collector's
+ * "Card type" line names. `lib/checklists/parse-published-checklist.ts` keeps
+ * its own copy (the client does not import a server module).
+ */
+export const CARD_TYPE_CHIP_TOKENS: ReadonlyArray<string> = CARD_TYPE_CHIPS.map((t) => t.token);
 
 /**
  * NEO-743 (Jason, 2026-12-08: "plus RC, so ROO → Rookie Card works everywhere
- * RC does") — the chips a card tag may be MAPPED to: the card-type chips and
- * RC. A source cannot CLAIM RC this way (`claimedChipTokens` stays on
- * `CARD_TYPE_CHIP_TOKENS`: a checklist's rookie flag has its own door); this is
- * only the target list of a vocabulary row. AU, SP, Relic and the rest stay out.
+ * RC does") — the chips an OLD `{kind: "chip"}` row may name: the card-type
+ * chips and RC (`readTagMeaning` reads such a row). A source cannot CLAIM RC this
+ * way (`claimedChipTokens` stays on `CARD_TYPE_CHIP_TOKENS`: a checklist's
+ * rookie flag has its own door). NEO-915: new saves write a chip of the
+ * admin's own; this list only reads the rows written before.
  */
 export const MAPPABLE_CHIP_TOKENS: ReadonlyArray<string> = [...CARD_TYPE_CHIP_TOKENS, "RC"];
 
@@ -178,16 +217,18 @@ export function claimedChipTokens(raw: ReadonlyArray<string> | null | undefined)
  */
 export type ChipAliasEntries = ReadonlyArray<{
   token: string;
-  meaning: { kind: string; chip?: string };
+  meaning: { chip?: string };
 }>;
 
 /**
- * NEO-743 (Jason, 2026-12-07: "Yes, offer chips too") — the NB chip a stored
- * token is mapped to in the vocabulary, or undefined. A map row `{kind:
- * "chip", chip: "CO"}` makes a stored "HC" read as the `CO` chip everywhere a
- * chip is read. Only a mappable chip (`MAPPABLE_CHIP_TOKENS`: a card-type
- * chip or RC) can be the target, whatever a row says; a code token is never an alias. `tags` holds
- * normalized (trimmed, upper-cased) tokens, as `attributeTags.ts` builds them.
+ * NEO-743 (Jason, 2026-12-08: "plus RC, so ROO → Rookie Card works everywhere
+ * RC does") — the NB chip a stored token is an alias of, or undefined. NEO-915:
+ * only RC. A tag whose chip is "RC" (any case) makes a stored "ROO" read as the
+ * RC chip everywhere RC is read (the rookie trait, the title, the description).
+ * Every other chip text is the tag's own chip: a stored token keeps being itself
+ * (`cardTraits().other`), and `cardChips` (attributeTags.ts) gives its chip. A
+ * code token is never an alias. `tags` holds normalized (trimmed, upper-cased)
+ * tokens, as `attributeTags.ts` builds them.
  */
 export function chipAliasOf(
   tags: ChipAliasEntries | null | undefined,
@@ -196,10 +237,8 @@ export function chipAliasOf(
   if (!tags || tags.length === 0) return undefined;
   const upper = stored.trim().toUpperCase();
   if (upper.length === 0 || isCodeAttributeToken(upper)) return undefined;
-  const meaning = tags.find((entry) => entry.token === upper)?.meaning;
-  if (meaning?.kind !== "chip" || meaning.chip === undefined) return undefined;
-  const chip = meaning.chip.trim().toUpperCase();
-  return MAPPABLE_CHIP_TOKENS.includes(chip) ? chip : undefined;
+  const chip = tags.find((entry) => entry.token === upper)?.meaning.chip;
+  return chip !== undefined && chip.trim().toUpperCase() === "RC" ? "RC" : undefined;
 }
 
 /**
@@ -339,10 +378,11 @@ function trimmedOrUndefined(value: string | null | undefined): string | undefine
 
 /**
  * Read a card's traits from its chips (and its autograph format). Given
- * `tags` (the vocabulary), a stored token mapped to a chip is read AS that
- * chip: it leaves `other` as the chip's own token ("HC" mapped to CO reads as
- * "CO", once), so every reader of `other` (title, description, eBay Features,
- * `unknownTagTokens`) sees the card it would see with the chip stored.
+ * `tags` (the vocabulary), a stored token whose tag has the chip "RC" is read
+ * AS the RC chip (`chipAliasOf`: "ROO" becomes the rookie trait and leaves
+ * `other`). NEO-915: every other stored token stays itself in `other`, so every
+ * reader of `other` (title, description, eBay Features, `unknownTagTokens`,
+ * `cardChips`) resolves its tag through the vocabulary.
  */
 export function cardTraits(card: CardTraitsInput, tags?: ChipAliasEntries | null): CardTraits {
   const attrs = card.attributes ?? [];
@@ -376,7 +416,7 @@ export function cardTraits(card: CardTraitsInput, tags?: ChipAliasEntries | null
   for (const raw of attrs) {
     const stored = raw.trim();
     if (!stored) continue;
-    // NEO-743: a token the vocabulary maps to a chip is that chip.
+    // NEO-743: a token the vocabulary maps to RC is the RC chip.
     const token = chipAliasOf(tags, stored) ?? stored;
     const upper = token.toUpperCase();
     if (NAMED_TOKENS.has(upper)) continue;

@@ -10,7 +10,9 @@ import {
   MAX_NAME_TAGS_PER_NAME,
   STARTING_NAME_TAGS,
   STARTING_TAGS,
+  STARTING_TAG_TOKENS,
   nameTagSetOf,
+  startingTagOf,
   takeTrailingStaffCodes,
 } from "./staff-code-tokens";
 
@@ -34,8 +36,13 @@ describe("takeTrailingStaffCodes", () => {
     ["Smith SAGM / SCO / ACO / INH / GA / KYU / GM / CM / BC / AT / SC", "Smith", [
       "SAGM", "SCO", "ACO", "INH", "GA", "KYU", "GM", "CM", "BC", "AT", "SC",
     ]],
-    // NEO-915: MGR and CO always come off (they are code-table chips).
+    // NEO-915: MGR always comes off (it is a code-table chip); CO is a starting tag.
     ["Lena Valenzuela MGR / SAGM", "Lena Valenzuela", ["MGR", "SAGM"]],
+    // NEO-915 (Jason: the 13 card-type chips "work the same"): the twelve that are
+    // capitals come off a name's end like any tag.
+    ["Pat Smith LL", "Pat Smith", ["LL"]],
+    ["Pat Smith LL HC", "Pat Smith", ["LL", "HC"]],
+    ["Pat Smith TC", "Pat Smith", ["TC"]],
     ["Pat Smith MGR", "Pat Smith", ["MGR"]],
     // A code in the middle of the run is part of it; one before a name is not.
     ["Pete Rose MGR / HC", "Pete Rose", ["MGR", "HC"]],
@@ -65,9 +72,9 @@ describe("takeTrailingStaffCodes", () => {
     ["Pat SmithHC"],
     ["Pat HCS"],
     ["Pat HC-TA"],
-    // Not codes.
-    ["Pat Smith TC"],
-    ["Pat Smith LL"],
+    // Not codes: "1ST" is not capitals only, so it never comes off a name's end.
+    ["Pat Smith 1ST"],
+    ["Pat Smith Xyz"],
     // A value that is only codes has no name for them to follow.
     ["HC"],
     ["HC / TA"],
@@ -93,24 +100,63 @@ describe("takeTrailingStaffCodes", () => {
     }
   });
 
-  it("starts with the staff codes, and MGR and CO are always read", () => {
-    expect([...STARTING_TAGS].sort()).toEqual(
-      [
-        "AT", "SCO", "HC", "PC", "BC", "CM", "GM", "ACO", "MP", "TA", "MAS", "SC", "INH", "GA", "KYU", "SAGM", "N",
-      ].sort(),
+  it("starts with the 17 staff codes (neither chip nor name) and the 13 card-type chips (both)", () => {
+    const staff = [
+      "AT", "SCO", "HC", "PC", "BC", "CM", "GM", "ACO", "MP", "TA", "MAS", "SC", "INH", "GA", "KYU", "SAGM", "N",
+    ];
+    const cardTypes: Array<[string, string, string]> = [
+      ["TC", "TC", "Team Card"],
+      ["CL", "CL", "Checklist"],
+      ["LL", "LL", "League Leaders"],
+      ["AS", "AS", "All-Star"],
+      ["HL", "HL", "Highlight"],
+      ["RB", "RB", "Record Breaker"],
+      ["PS", "PS", "Postseason"],
+      ["AW", "AW", "Award Winner"],
+      ["CO", "CO", "Coach"],
+      ["DP", "DP", "Draft Pick"],
+      ["IR", "IR", "Instant Replay"],
+      ["PB", "PB", "Pro Bowl"],
+      ["1ST", "1st", "First Card"],
+    ];
+    expect(STARTING_TAGS.slice(0, 17)).toEqual(staff.map((token) => ({ token })));
+    expect(STARTING_TAGS.slice(17)).toEqual(cardTypes.map(([token, chip, name]) => ({ token, chip, name })));
+    expect(STARTING_TAGS).toHaveLength(30);
+    expect(STARTING_TAG_TOKENS).toEqual([...staff, ...cardTypes.map(([token]) => token)]);
+    // No chip over the 4-character limit.
+    for (const tag of STARTING_TAGS) expect((tag.chip ?? "").length).toBeLessThanOrEqual(4);
+  });
+
+  it("startingTagOf finds a starting tag by token, ignoring case and padding", () => {
+    expect(startingTagOf(" ll ")).toEqual({ token: "LL", chip: "LL", name: "League Leaders" });
+    expect(startingTagOf("1st")).toEqual({ token: "1ST", chip: "1st", name: "First Card" });
+    expect(startingTagOf("HC")).toEqual({ token: "HC" });
+    expect(startingTagOf("XYZ")).toBeUndefined();
+  });
+
+  it("only MGR is always read; the starting names are the staff codes and the twelve letter chips", () => {
+    expect([...ALWAYS_NAME_TAGS]).toEqual(["MGR"]);
+    expect([...STARTING_NAME_TAGS].sort()).toEqual(
+      [...STARTING_TAG_TOKENS.filter((token) => token !== "1ST"), "MGR"].sort(),
     );
-    expect([...ALWAYS_NAME_TAGS]).toEqual(["MGR", "CO"]);
-    expect([...STARTING_NAME_TAGS].sort()).toEqual([...STARTING_TAGS, "MGR", "CO"].sort());
   });
 
   describe("nameTagSetOf (NEO-915)", () => {
-    it("keeps capitals of two or more, and N, upper-cased; always adds MGR and CO", () => {
+    it("keeps capitals of two or more, and N, upper-cased; always adds MGR", () => {
       const set = nameTagSetOf(["hc", " pc ", "N", "R/C", "A", "1ST", "AB1", "TRAINER", ""]);
-      expect([...set].sort()).toEqual(["CO", "HC", "MGR", "N", "PC", "TRAINER"]);
+      expect([...set].sort()).toEqual(["HC", "MGR", "N", "PC", "TRAINER"]);
     });
 
-    it("an empty list still reads MGR and CO", () => {
-      expect([...nameTagSetOf([])].sort()).toEqual(["CO", "MGR"]);
+    it("an empty list still reads MGR", () => {
+      expect([...nameTagSetOf([])].sort()).toEqual(["MGR"]);
+    });
+
+    it("takes a starting-tag record as its token", () => {
+      expect([...nameTagSetOf([{ token: "HC" }, { token: "1ST", chip: "1st" }, "pc"])].sort()).toEqual([
+        "HC",
+        "MGR",
+        "PC",
+      ]);
     });
   });
 
@@ -131,7 +177,7 @@ describe("takeTrailingStaffCodes", () => {
     });
 
     it("leaves a code that was removed", () => {
-      const codes = nameTagSetOf(STARTING_TAGS.filter((c) => c !== "HC"));
+      const codes = nameTagSetOf(STARTING_TAG_TOKENS.filter((c) => c !== "HC"));
       expect(taken("Pat Smith HC", codes)).toEqual({ name: "Pat Smith HC", codes: [] });
       expect(taken("Pat Smith PC / HC", codes)).toEqual({ name: "Pat Smith PC / HC", codes: [] });
       expect(taken("Pat Smith HC / PC", codes)).toEqual({ name: "Pat Smith HC", codes: ["PC"] });

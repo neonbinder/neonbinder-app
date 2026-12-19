@@ -101,19 +101,37 @@ describe("cardFeatures reads every chip (NEO-743)", () => {
   });
 });
 
-describe("cardFeatures reads a tag mapped to a chip (NEO-743)", () => {
-  const tags = [{ token: "HC", meaning: { kind: "chip" as const, chip: "CO" } }];
+describe("cardFeatures matches a card-type rule by the token or by a tag's chip text (NEO-743, NEO-915)", () => {
+  const tags = [
+    { token: "HC", meaning: { chip: "CO", name: "Coach" } },
+    // The starting tag's chip was renamed on the Tags page: the rule still sees LL by its token.
+    { token: "LL", meaning: { chip: "LEAD", name: "League Leaders" } },
+    // A tag an admin added whose chip reads as a card type.
+    { token: "TEAMCD", meaning: { chip: "tc" } },
+    { token: "NAMEONLY", meaning: { name: "A name" } },
+  ];
 
-  test("a mapped tag is the chip it is mapped to, only given the vocabulary", () => {
+  test("a tag with the chip CO is a CO card, only given the vocabulary", () => {
     expect(cardFeatures(card({ attributes: ["HC"] }), tags)).toEqual(["CO"]);
     expect(cardFeatures(card({ attributes: ["HC"] }), tags)).toEqual(cardFeatures(card({ attributes: ["CO"] })));
     expect(cardFeatures(card({ attributes: ["HC"] }))).toEqual([]);
     expect(cardFeatures(card({ attributes: ["RC", "HC", "co"] }), tags)).toEqual(["RC", "CO"]);
   });
+
+  test("a stored token is a card type whatever its tag's chip says: a rule survives an edit", () => {
+    expect(cardFeatures(card({ attributes: ["LL"] }), tags)).toEqual(["LL"]);
+    expect(cardFeatures(card({ attributes: ["LL"] }))).toEqual(["LL"]);
+    expect(cardFeatures(card({ attributes: ["1ST", "TC", "pb"] }))).toEqual(["TC", "PB", "1ST"]);
+  });
+
+  test("a chip text is compared ignoring case, and a name alone is no chip", () => {
+    expect(cardFeatures(card({ attributes: ["TEAMCD"] }), tags)).toEqual(["TC"]);
+    expect(cardFeatures(card({ attributes: ["NAMEONLY"] }), tags)).toEqual([]);
+  });
 });
 
 describe("cardFeatures reads a tag mapped to RC as RC (NEO-743, Jason 2026-12-08)", () => {
-  const tags = [{ token: "ROO", meaning: { kind: "chip" as const, chip: "RC" } }];
+  const tags = [{ token: "ROO", meaning: { chip: "RC" } }];
 
   test("a rookie rule and the Features list see it, only given the vocabulary", () => {
     expect(cardFeatures(card({ attributes: ["ROO"] }), tags)).toEqual(["RC"]);

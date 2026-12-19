@@ -8,8 +8,9 @@
  * and eBay would come to disagree.
  *
  * NEO-915: the STARTING tags are an overlay applied here, once (`tagsInForce`):
- * a starting tag with no row reads as `dropped`, a stored row always wins, and
- * a forgotten starting tag's row is hidden. Every reader below sees it.
+ * a starting tag with no row reads as its starting record (`STARTING_TAGS`), a
+ * stored row always wins, and a forgotten starting tag's row is hidden. Every
+ * reader below sees it, and every meaning comes out as `{chip?, name?}`.
  *
  * A leaf module on purpose (types and the pure lib only): the stored-card
  * reader that calls it sits in an import chain with `players.ts` and
@@ -22,6 +23,7 @@ import { cardTraits, isCodeAttributeToken } from "./cardAttributes";
 import {
   ATTRIBUTE_TAG_RANGE,
   normalizeTagToken,
+  startingTagMap,
   tagMapFromRows,
   tagsInForce,
   type AttributeTagMap,
@@ -45,8 +47,8 @@ export async function loadStoredTagRows(ctx: TagReadCtx): Promise<Array<Doc<"att
 }
 
 /**
- * The tags in force, in token order: the live rows plus `dropped` for each
- * starting tag with no row (`tagsInForce`, NEO-915). Every reader of the
+ * The tags in force, in token order: the live rows plus the starting record of
+ * each starting tag with no row (`tagsInForce`, NEO-915). Every reader of the
  * vocabulary sees this one reading.
  */
 export async function loadTagRows(ctx: TagReadCtx): Promise<TagInForce[]> {
@@ -112,7 +114,7 @@ export async function tagMapForAttributes(
   if (!needed) return undefined;
   if (cache?.map) return cache.map;
   const reader = ctx as Partial<TagReadCtx>;
-  if (typeof reader.db?.query !== "function") return undefined;
+  if (typeof reader.db?.query !== "function") return startingTagMap();
   const map = await loadTagMap(reader as TagReadCtx);
   if (cache) cache.map = map;
   return map;

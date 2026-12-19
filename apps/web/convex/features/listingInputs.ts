@@ -118,7 +118,8 @@ export type ListingSetContext = {
    * every title, description and eBay Features writer resolves a card's
    * non-code chips through (`attributeTags` on the inputs is the card's own
    * slice of it). Loaded by the caller from `attributeTagStore`; absent reads
-   * every such chip as unknown, which is production's text.
+   * every such chip as unknown, which is production's text. NEO-915: a reader
+   * with no database passes the starting tags (`startingTagMap`).
    */
   attributeTags?: AttributeTagMap;
 };
@@ -337,8 +338,9 @@ export function listingInputsForCard(
     variationOfCardId: card.variationOfCardId,
     cardError: card.cardError,
   }, set.attributeTags);
-  // NEO-743 — `traits.other` already reads a token the vocabulary maps to a
-  // chip AS that chip, so `tagsOnCard` holds only named / dropped entries.
+  // NEO-743 / NEO-915 — `traits.other` keeps every stored token except one
+  // whose tag has the chip RC (the rookie trait), so `tagsOnCard` is the
+  // vocabulary's word ({chip?, name?}) on each of the card's tags that has a row.
   const tagsOnCard = tagMapForTokens(set.attributeTags, traits.other);
   const describedFeatures = describedFeatureFacts(mergedFeatures, names.playerNames);
   return {

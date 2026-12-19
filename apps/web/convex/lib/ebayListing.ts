@@ -361,9 +361,11 @@ export function ebayFeatureWords(
     // NEO-743 — a chip the vocabulary defines: named goes as its name, dropped
     // not at all. An unknown chip goes as stored, as it always did.
     const meaning = tagMeaningOf(tags, token);
-    if (meaning?.kind === "dropped") continue;
-    if (meaning?.kind === "named") {
-      words.push(meaning.name);
+    // NEO-915: a tag goes as its name, else its chip; a tag with neither is
+    // left out. (Interim wording, assignment 2 owns this.)
+    if (meaning !== undefined) {
+      const word = meaning.name ?? meaning.chip;
+      if (word !== undefined) words.push(word);
       continue;
     }
     words.push(EBAY_FEATURE_WORDS[token.toUpperCase()] ?? attributeLongForm(token) ?? attributeShownText(token));

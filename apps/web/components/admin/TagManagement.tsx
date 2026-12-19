@@ -86,10 +86,13 @@ interface TagRowProps {
 
 function TagRow({ entry, onDefine, onMapChip, onDrop, onAskForget }: TagRowProps) {
   const { token, meaning } = entry;
-  const named = meaning.kind === "named";
-  const dropped = meaning.kind === "dropped";
-  const currentName = meaning.kind === "named" ? meaning.name : "";
-  const currentChip = meaning.kind === "chip" ? meaning.chip : "";
+  // NEO-915 (interim, assignment 4 rebuilds this row): a meaning is {chip?, name?};
+  // this row still reads it as one of its three old states.
+  const kind = meaning.name !== undefined ? "named" : meaning.chip !== undefined ? "chip" : "dropped";
+  const named = kind === "named";
+  const dropped = kind === "dropped";
+  const currentName = meaning.name ?? "";
+  const currentChip = meaning.chip ?? "";
   const [editing, setEditing] = useState<Editing>(null);
   const [draft, setDraft] = useState("");
   const [chipDraft, setChipDraft] = useState("");
@@ -234,15 +237,15 @@ function TagRow({ entry, onDefine, onMapChip, onDrop, onAskForget }: TagRowProps
           {token}
         </span>
         <p className="text-sm wrap-anywhere">
-          {meaning.kind === "named" ? (
+          {kind === "named" ? (
             <>
               <span className="text-ink-3">Named: </span>
               <span className="font-medium text-foreground">{meaning.name}</span>
             </>
-          ) : meaning.kind === "chip" ? (
+          ) : kind === "chip" ? (
             <>
               <span className="text-ink-3">Matches chip: </span>
-              <span className="font-medium text-foreground">{chipChoiceLabel(meaning.chip)}</span>
+              <span className="font-medium text-foreground">{chipChoiceLabel(meaning.chip ?? "")}</span>
             </>
           ) : (
             <span className="text-ink-3">Dropped from listings</span>
@@ -368,11 +371,11 @@ function TagRow({ entry, onDefine, onMapChip, onDrop, onAskForget }: TagRowProps
             variant="tertiary"
             outline
             data-tag-focus="chip"
-            aria-label={meaning.kind === "chip" ? `Change chip for tag ${token}` : `Match chip for tag ${token}`}
+            aria-label={kind === "chip" ? `Change chip for tag ${token}` : `Match chip for tag ${token}`}
             aria-disabled={busy !== null || undefined}
             onClick={() => startEditing("chip")}
           >
-            {meaning.kind === "chip" ? "Change chip" : "Match chip"}
+            {kind === "chip" ? "Change chip" : "Match chip"}
           </NeonButton>
           {!dropped && (
             <NeonButton
@@ -412,9 +415,7 @@ function TagRow({ entry, onDefine, onMapChip, onDrop, onAskForget }: TagRowProps
 
 export default function TagManagement() {
   const tags = useQuery(api.attributeTags.list, {}) as TagRowData[] | undefined;
-  const define = useMutation(api.attributeTags.define);
-  const drop = useMutation(api.attributeTags.drop);
-  const mapToChip = useMutation(api.attributeTags.mapToChip);
+  const save = useMutation(api.attributeTags.save);
   const forget = useMutation(api.attributeTags.forget);
   const addTag = useMutation(api.attributeTags.add);
 
@@ -453,23 +454,32 @@ export default function TagManagement() {
     target?.focus();
   }, [tags, forgetToken]);
 
+  // The half of a tag's meaning a write leaves alone.
+  const currentOf = (token: string, keep: "chip" | "name" = "chip") => {
+    const meaning = tags?.find((t) => t.token === token)?.meaning;
+    return keep === "chip"
+      ? meaning?.chip !== undefined ? { chip: meaning.chip } : {}
+      : meaning?.name !== undefined ? { name: meaning.name } : {};
+  };
+
   // Each write empties the live region first, so a repeat of the same
   // sentence is announced again.
   const onDefine = async (token: string, name: string) => {
     setNotice("");
-    await define({ token, name });
+    // `save` replaces the whole meaning: keep the chip the tag already has.
+    await save({ token, name, ...currentOf(token) });
     setNotice(`Named ${token}: ${name}.`);
   };
 
   const onMapChip = async (token: string, chip: string) => {
     setNotice("");
-    await mapToChip({ token, chip });
+    await save({ token, chip, ...currentOf(token, "name") });
     setNotice(`Matched ${token} to ${chipChoiceLabel(chip)}.`);
   };
 
   const onDrop = async (token: string) => {
     setNotice("");
-    await drop({ token });
+    await save({ token });
     setNotice(`Dropped ${token} from listings.`);
   };
 

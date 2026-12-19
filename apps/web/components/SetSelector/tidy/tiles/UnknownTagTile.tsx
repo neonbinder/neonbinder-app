@@ -123,9 +123,9 @@ function TagBlock({
   register: (token: string, el: HTMLInputElement | null) => void;
   focusInput: (token: string) => void;
 }) {
-  const define = useMutation(api.attributeTags.define);
-  const drop = useMutation(api.attributeTags.drop);
-  const mapToChip = useMutation(api.attributeTags.mapToChip);
+  // NEO-915 (interim, assignment 4 rebuilds this tile): one `save` takes the
+  // name, the chip, or neither; an unknown tag has no row, so nothing to keep.
+  const saveTag = useMutation(api.attributeTags.save);
   const write = useTidyWrite();
   const answered = useAnswered();
   const [draft, setDraft] = useState("");
@@ -170,7 +170,7 @@ function TagBlock({
       return;
     }
     setRefusal(null);
-    const ok = await run("save", () => define({ token, name: name.name, cardId: row._id }));
+    const ok = await run("save", () => saveTag({ token, name: name.name, cardId: row._id }));
     if (ok) finish(`Named ${token}: ${name.name}.`);
   };
 
@@ -181,13 +181,13 @@ function TagBlock({
       return;
     }
     setRefusal(null);
-    const ok = await run("map", () => mapToChip({ token, chip, cardId: row._id }));
+    const ok = await run("map", () => saveTag({ token, chip, cardId: row._id }));
     if (ok) finish(`Matched ${token} to ${chipChoiceLabel(chip)}.`);
   };
 
   const dropIt = async () => {
     setRefusal(null);
-    const ok = await run("drop", () => drop({ token, cardId: row._id }));
+    const ok = await run("drop", () => saveTag({ token, cardId: row._id }));
     if (ok) finish(`Dropped ${token} from listings.`);
   };
 

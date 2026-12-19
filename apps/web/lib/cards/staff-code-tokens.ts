@@ -24,18 +24,57 @@
  */
 
 /**
+ * A starting tag as a record: the token a card stores, and the two things the
+ * Tags page lets an admin say about it (NEO-915, Jason, 2026-12-19: "If a tag
+ * has no name and no chip then it is dropped"; "If a tag has a name then it is
+ * printed in the description"; every chip is shown in the card's attributes and
+ * in its title). `chip` is the short text (at most 4 characters); `name` is the
+ * description's words. A record with neither is a staff code: stored on the
+ * card, left out of listings until the admin gives it a chip or a name.
+ */
+export type StartingTag = { readonly token: string; readonly chip?: string; readonly name?: string };
+
+/**
  * The tags a fresh deployment starts with. They are an overlay in the one
  * reader of the table (`convex/lib/attributeTagStore.ts`), not a seed: a tag
- * with no row reads as "left out of listings" until the admin names it or
- * forgets it. MGR and CO are code-table chips, which the Tags page refuses, so
- * the name reader always includes those two (`ALWAYS_NAME_TAGS`).
+ * with no row reads as this record until the admin edits it or forgets it.
+ *
+ * NEO-915 (Jason: "the 13 fixed card-type chips become starting tags with chip
+ * and name filled in, editable"): the first 17 are the staff codes (neither
+ * field); the last 13 are the card-type chips with today's words, in the order
+ * the drawer has always listed them. `1ST` prints "1st", as it always has.
  */
-export const STARTING_TAGS: readonly string[] = [
-  "AT", "SCO", "HC", "PC", "BC", "CM", "GM", "ACO", "MP", "TA", "MAS", "SC", "INH", "GA", "KYU", "SAGM", "N",
+export const STARTING_TAGS: readonly StartingTag[] = [
+  { token: "AT" }, { token: "SCO" }, { token: "HC" }, { token: "PC" }, { token: "BC" },
+  { token: "CM" }, { token: "GM" }, { token: "ACO" }, { token: "MP" }, { token: "TA" },
+  { token: "MAS" }, { token: "SC" }, { token: "INH" }, { token: "GA" }, { token: "KYU" },
+  { token: "SAGM" }, { token: "N" },
+  { token: "TC", chip: "TC", name: "Team Card" },
+  { token: "CL", chip: "CL", name: "Checklist" },
+  { token: "LL", chip: "LL", name: "League Leaders" },
+  { token: "AS", chip: "AS", name: "All-Star" },
+  { token: "HL", chip: "HL", name: "Highlight" },
+  { token: "RB", chip: "RB", name: "Record Breaker" },
+  { token: "PS", chip: "PS", name: "Postseason" },
+  { token: "AW", chip: "AW", name: "Award Winner" },
+  { token: "CO", chip: "CO", name: "Coach" },
+  { token: "DP", chip: "DP", name: "Draft Pick" },
+  { token: "IR", chip: "IR", name: "Instant Replay" },
+  { token: "PB", chip: "PB", name: "Pro Bowl" },
+  { token: "1ST", chip: "1st", name: "First Card" },
 ];
 
+/** The starting tags' tokens, in the order above. */
+export const STARTING_TAG_TOKENS: readonly string[] = STARTING_TAGS.map((tag) => tag.token);
+
+/** The starting tag for `token` (trimmed, upper-cased), or undefined. */
+export function startingTagOf(token: string): StartingTag | undefined {
+  const want = token.trim().toUpperCase();
+  return STARTING_TAGS.find((tag) => tag.token === want);
+}
+
 /** Code-table chips that always come off a name's end, whatever the Tags list says. */
-export const ALWAYS_NAME_TAGS: readonly string[] = ["MGR", "CO"];
+export const ALWAYS_NAME_TAGS: readonly string[] = ["MGR"];
 
 /** At most this many distinct codes come off one name; a longer run is left on the name. */
 export const MAX_NAME_TAGS_PER_NAME = 24;
@@ -50,14 +89,14 @@ const NAME_TAG_SHAPE = /^[A-Z]{2,}$/;
 const AFTER_CODE_ONLY = "N";
 
 /**
- * The set the rule takes, from the tokens of the tags in force (the Tags list):
- * each upper-cased, kept when it is capitals of two or more (or "N"), plus MGR
- * and CO, which are always read.
+ * The set the rule takes, from the tokens of the tags in force (the Tags list;
+ * a starting-tag record counts as its token): each upper-cased, kept when it is
+ * capitals of two or more (or "N"), plus MGR, which is always read.
  */
-export function nameTagSetOf(tokens: Iterable<string>): NameTagSet {
+export function nameTagSetOf(tokens: Iterable<string | { readonly token: string }>): NameTagSet {
   const out = new Set<string>(ALWAYS_NAME_TAGS);
-  for (const raw of tokens) {
-    const token = raw.trim().toUpperCase();
+  for (const entry of tokens) {
+    const token = (typeof entry === "string" ? entry : entry.token).trim().toUpperCase();
     if (NAME_TAG_SHAPE.test(token) || token === AFTER_CODE_ONLY) out.add(token);
   }
   return out;

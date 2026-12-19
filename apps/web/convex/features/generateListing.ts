@@ -3494,8 +3494,10 @@ export function generateListingDescription(
       // dropped says nothing. A code chip is never in the vocabulary, so this
       // is asked only of the chips the code table does not name.
       const meaning = tagMeaningOf(inputs.attributeTags, token);
-      if (meaning?.kind === "dropped") continue;
-      if (meaning?.kind === "named") {
+      // NEO-915 (interim, assignment 2 owns this): a tag with a name says it; a
+      // tag with no name (a chip alone, or neither: left out) says nothing.
+      if (meaning !== undefined && meaning.name === undefined) continue;
+      if (meaning?.name !== undefined) {
         lines.push(namedTagDescriptionLine(meaning.name, token.toUpperCase()));
         continue;
       }

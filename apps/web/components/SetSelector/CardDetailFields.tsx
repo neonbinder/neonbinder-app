@@ -51,6 +51,7 @@ import {
   attributeLongForm,
   attributeShownText,
   cardTraits,
+  cardTypeLongForm,
   chipAliasOf,
   hasAttribute,
   withoutAttribute,
@@ -149,9 +150,13 @@ const AUTOGRAPHED_FEATURE = EXPECTED_FEATURES.find(
 // so MGR and every card-type chip (TC, CL, LL ...) are toggles too. FY is the
 // one table entry that stays read-only here, as before.
 const READ_ONLY_TABLE_TOKENS: ReadonlySet<string> = new Set(["FY"]);
-const EDITABLE_ATTRIBUTES: readonly string[] = ATTRIBUTE_TOKENS.map(
-  (t) => t.token,
-).filter((token) => !READ_ONLY_TABLE_TOKENS.has(token));
+// NEO-915 (interim, assignment 5 rebuilds the drawer from the Tags list): the
+// card-type chips left `ATTRIBUTE_TOKENS` (they are tags now) and still toggle
+// here, after the table's own, in their old order.
+const EDITABLE_ATTRIBUTES: readonly string[] = [
+  ...ATTRIBUTE_TOKENS.map((t) => t.token),
+  ...CARD_TYPE_CHIP_TOKENS,
+].filter((token) => !READ_ONLY_TABLE_TOKENS.has(token));
 
 const CHIP_TEXT_OVERRIDE: Record<string, string> = { NUM: "#'d" };
 
@@ -1343,7 +1348,7 @@ export function CardDetailFields({
     // Only the chips new in NEO-743: VAR, ERR, UER and EXCH were bare
     // abbreviations before and keep the DOM they had.
     const longForm = CARD_TYPE_CHIP_TOKENS.includes(token)
-      ? attributeLongForm(token)
+      ? cardTypeLongForm(token)
       : undefined;
     const describedBy =
       [
@@ -1363,7 +1368,7 @@ export function CardDetailFields({
           aria-describedby={describedBy}
           // Every chip names itself on hover (Jason, 2026-12-07); the
           // implied note still wins while it applies.
-          title={impliedNote ?? attributeLongForm(token) ?? CHIP_FULL_NAME[token]}
+          title={impliedNote ?? attributeLongForm(token) ?? cardTypeLongForm(token) ?? CHIP_FULL_NAME[token]}
           // a11y (audit fix, NEO-216/217): NOT native `disabled`.
           // The busy flag is shared by the whole row (see
           // `toggleAttribute`'s comment), so setting it disables

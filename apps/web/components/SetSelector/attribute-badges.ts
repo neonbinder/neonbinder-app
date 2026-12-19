@@ -1,4 +1,4 @@
-import { tagMeaningOf, type AttributeTagMap } from "../../convex/lib/attributeTags";
+import { isTagLeftOut, tagMeaningOf, type AttributeTagMap } from "../../convex/lib/attributeTags";
 import {
   attributeShownText,
   chipAliasOf,
@@ -59,8 +59,8 @@ export function rowBadges(attributes: readonly string[], tags: AttributeTagMap |
     const meaning = tagMeaningOf(tags, attr);
     out.push({
       key: token,
-      label: meaning?.kind === "named" ? `${label} · ${meaning.name}` : label,
-      cls: meaning?.kind === "dropped" ? `${cls} border-dashed line-through` : cls,
+      label: meaning?.name !== undefined ? `${label} · ${meaning.name}` : label,
+      cls: meaning !== undefined && isTagLeftOut(meaning) ? `${cls} border-dashed line-through` : cls,
       title: tags === undefined ? undefined : readOnlyTagTitle(tags, attr),
       spoken: readOnlyTagSrSuffix(tags, attr),
     });

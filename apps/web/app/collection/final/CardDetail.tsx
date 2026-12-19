@@ -15,7 +15,7 @@ import { StarIcon as StarOutline } from "@heroicons/react/24/outline";
 import MarketplaceChips, { MARKETPLACE_SITES, type MarketplaceChipState } from "@/components/modules/MarketplaceChips";
 import NeonButton from "@/components/modules/NeonButton";
 import { Input } from "@/components/primitives/Input";
-import { attributeLongForm, CARD_TYPE_CHIP_TOKENS } from "@/convex/lib/cardAttributes";
+import { cardTypeLongForm, CARD_TYPE_CHIP_TOKENS } from "@/convex/lib/cardAttributes";
 import { COPY_PHOTO_ACCEPT } from "@/lib/collection/copy-photo-resize";
 import { MAX_PRICE_CENTS } from "@/lib/collection/price-cap";
 import CardFace from "../prototypes/_shared/CardFace";
@@ -1028,7 +1028,7 @@ export function AlsoPicturedRow({ players }: { players?: readonly { name: string
  * lists them. Nothing at all when the card has none.
  */
 export function CardTypesRow({ features }: { features: readonly string[] }) {
-  const words = CARD_TYPE_CHIP_TOKENS.filter((t) => features.includes(t)).map((t) => attributeLongForm(t) ?? t);
+  const words = CARD_TYPE_CHIP_TOKENS.filter((t) => features.includes(t)).map((t) => cardTypeLongForm(t) ?? t);
   if (words.length === 0) return null;
   return (
     <>

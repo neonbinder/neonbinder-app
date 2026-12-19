@@ -211,7 +211,8 @@ export function cardSearchFields(
     const alias = chipAliasOf(tags, stored);
     features.push(...badgeTerms(alias ?? stored));
     const meaning = alias || isCodeAttributeToken(stored) ? undefined : tagMeaningOf(tags, stored);
-    if (meaning?.kind === "named") features.push(`${stored} · ${meaning.name}`, meaning.name);
+    if (meaning?.name !== undefined) features.push(`${stored} · ${meaning.name}`, meaning.name);
+    if (meaning?.chip !== undefined) features.push(meaning.chip);
   }
   if (card.printRun) features.push(`/${card.printRun}`);
   if (card.cardVariation) features.push(card.cardVariation);

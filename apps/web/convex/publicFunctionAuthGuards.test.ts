@@ -2260,7 +2260,7 @@ describe("NEO-726 — a refused player-merge call persists nothing; the preview 
   });
 });
 
-// NEO-743 — the card-tag vocabulary's five writers are admin-only. A refused
+// NEO-743 — the card-tag vocabulary's writers (NEO-915: save, add, forget) are admin-only. A refused
 // call leaves the vocabulary row, the open card's title and description and
 // the scheduler exactly as they were.
 describe("NEO-743 — a refused attributeTags write persists and schedules nothing", () => {
@@ -2294,25 +2294,21 @@ describe("NEO-743 — a refused attributeTags write persists and schedules nothi
 
   const calls: Array<[string, (w: TagWorld, t: TagWorld["t"]) => Promise<unknown>]> = [
     [
-      "attributeTags.define",
-      (w, t) => t.mutation(api.attributeTags.define, { token: "XYZ", name: "Renamed", cardId: w.cardId }),
-    ],
-    ["attributeTags.drop", (w, t) => t.mutation(api.attributeTags.drop, { token: "XYZ", cardId: w.cardId })],
-    [
-      "attributeTags.mapToChip",
-      (w, t) => t.mutation(api.attributeTags.mapToChip, { token: "XYZ", chip: "CO", cardId: w.cardId }),
+      "attributeTags.save",
+      (w, t) =>
+        t.mutation(api.attributeTags.save, { token: "XYZ", chip: "XY", name: "Renamed", cardId: w.cardId }),
     ],
     ["attributeTags.forget", (w, t) => t.mutation(api.attributeTags.forget, { token: "XYZ" })],
     // NEO-915 — staff codes are tags.
     ["attributeTags.add", (w, t) => t.mutation(api.attributeTags.add, { token: "NEWTAG" })],
   ];
 
-  test("the fixture is not vacuous: an admin's define moves the row and the card's text", async () => {
+  test("the fixture is not vacuous: an admin's save moves the row and the card's text", async () => {
     const w = await tagWorld();
     const before = await snapshot(w);
     await w.t
       .withIdentity(ADMIN)
-      .mutation(api.attributeTags.define, { token: "XYZ", name: "Renamed", cardId: w.cardId });
+      .mutation(api.attributeTags.save, { token: "XYZ", name: "Renamed", cardId: w.cardId });
     const after = await snapshot(w);
     expect(after.tags).not.toEqual(before.tags);
     expect(after.card?.listingDescription).not.toEqual(before.card?.listingDescription);
