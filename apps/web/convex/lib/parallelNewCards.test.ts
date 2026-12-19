@@ -6,6 +6,7 @@
 import { describe, expect, test } from "vitest";
 import type { FetchedParallelCard } from "./parallelCardLink";
 import {
+  pairLeftoverAcrossSides,
   planNewParallelCards,
   type ExistingParallelCard,
   type NewParallelCardsInput,
@@ -224,6 +225,72 @@ describe("planNewParallelCards — a source card the parallel lacks", () => {
     const result = plan({ existing, fetched });
     expect(result.alreadyHere.bsc).toEqual(fetched.bsc);
     expect(result.born).toEqual([]);
+  });
+});
+
+describe("planNewParallelCards — a number ending (NEO-917)", () => {
+  test("a source card whose number the marketplace extends with letters is a copy under the marketplace's number", () => {
+    const source = [sourceCard({ id: "s1", who: "Player P", cardNumber: "SSSb1-AB" })];
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-1", who: "Player P", cardNumber: "SSSb1-ABA" })],
+    };
+    const result = plan({ source, fetched });
+    expect(result.copies).toEqual([
+      { sourceCardId: "s1", bsc: fetched.bsc[0], prefixNumber: "SSSb1-ABA" },
+    ]);
+    expect(result.born).toEqual([]);
+  });
+
+  test("an extended number of a different player is born, not paired", () => {
+    const source = [sourceCard({ id: "s1", who: "Player P", cardNumber: "SSSb1-PM" })];
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-1", who: "Player Q", cardNumber: "SSSb1-PMA" })],
+    };
+    const result = plan({ source, fetched });
+    expect(result.copies).toEqual([]);
+    expect(result.born).toEqual([{ cardNumber: "SSSb1-PMA", bsc: fetched.bsc[0] }]);
+  });
+
+  test("two candidates for one source card are a tie, not new cards", () => {
+    const source = [sourceCard({ id: "s1", who: "Player P", cardNumber: "SSSb1-AB" })];
+    const fetched = {
+      bsc: [
+        onMarketplace({ ref: "b-a", who: "Player P", cardNumber: "SSSb1-ABA" }),
+        onMarketplace({ ref: "b-x", who: "Player P", cardNumber: "SSSb1-ABX" }),
+      ],
+    };
+    const result = plan({ source, fetched });
+    expect(result.copies).toEqual([]);
+    expect(result.born).toEqual([]);
+    expect(result.ties.bsc).toEqual(fetched.bsc);
+  });
+});
+
+describe("pairLeftoverAcrossSides (NEO-917, step 4 shared with the rebuild)", () => {
+  test("is the plan's own step 4: an exactly-one pair is one card, the rest stay one-sided", () => {
+    const bsc = [
+      onMarketplace({ ref: "b-1", who: "Player P", cardNumber: "10" }),
+      onMarketplace({ ref: "b-2", who: "Player Q", cardNumber: "11" }),
+    ];
+    const sportlots = [onMarketplace({ ref: "s-1", who: "Player P", cardNumber: "10" })];
+    const { born, ties } = pairLeftoverAcrossSides({ bsc, sportlots }, undefined);
+    expect(born).toEqual([
+      { cardNumber: "10", bsc: bsc[0], sportlots: sportlots[0] },
+      { cardNumber: "11", bsc: bsc[1] },
+    ]);
+    expect(ties).toEqual({ bsc: [], sportlots: [] });
+  });
+
+  test("a rival across sides is a tie on both, never given to the first", () => {
+    const bsc = [onMarketplace({ ref: "b-1", who: "Player P", cardNumber: "10" })];
+    const sportlots = [
+      onMarketplace({ ref: "s-1", who: "Player P", cardNumber: "10" }),
+      onMarketplace({ ref: "s-2", who: "Player P", cardNumber: "10" }),
+    ];
+    const { born, ties } = pairLeftoverAcrossSides({ bsc, sportlots }, undefined);
+    expect(born).toEqual([]);
+    expect(ties.bsc).toEqual(bsc);
+    expect(ties.sportlots).toEqual(sportlots);
   });
 });
 

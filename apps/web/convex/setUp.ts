@@ -147,6 +147,8 @@ export const PICK_PARALLEL_SOURCE_FIRST =
 export const NOTHING_TO_BUILD =
   "Nothing to build here: this set has no Base, inserts or parallels yet.";
 
+/** Most source cards a built report may say were left off (a build copies at most 5,000). */
+export const MAX_LEFT_OFF = 5000;
 /** Longest batch id a parked report may carry (a minted id is a UUID, 36). */
 export const MAX_BATCH_ID_CHARS = 128;
 /** Most sources a parked report may name: BSC, SportLots and the checklist. */
@@ -184,7 +186,11 @@ export const renewRefusalValidator = v.union(
 );
 
 export const reportOutcomeValidator = v.union(
-  v.object({ kind: v.literal("built") }),
+  v.object({
+    kind: v.literal("built"),
+    /** NEO-917 — a built parallel's source cards left off (on no marketplace's list); absent or 0 = none. */
+    leftOff: v.optional(v.number()),
+  }),
   v.object({
     kind: v.literal("parked"),
     batchId: v.string(),
@@ -209,6 +215,8 @@ const jobRowValidator = v.object({
   /** `building` with a lease that ran out reads as `queued`. */
   status: setUpJobStatusValidator,
   failure: v.optional(v.string()),
+  /** NEO-917 — a built parallel's source cards left off; absent when none. */
+  leftOff: v.optional(v.number()),
   candidateBatchId: v.optional(v.string()),
   sources: v.optional(v.array(setUpFetchSourceValidator)),
   attempts: v.number(),
@@ -978,12 +986,20 @@ export const report = mutation({
       candidateBatchId: undefined,
       sources: undefined,
       failure: undefined,
+      leftOff: undefined,
       updatedAt: now,
     };
     switch (outcome.kind) {
-      case "built":
-        await ctx.db.patch(job._id, { ...cleared, status: "built" });
+      case "built": {
+        // A count, whole and never negative; nothing is stored for none.
+        const leftOff = Math.floor(outcome.leftOff ?? 0);
+        await ctx.db.patch(job._id, {
+          ...cleared,
+          status: "built",
+          ...(leftOff > 0 ? { leftOff: Math.min(leftOff, MAX_LEFT_OFF) } : {}),
+        });
         break;
+      }
       case "parked":
         await ctx.db.patch(job._id, {
           ...cleared,
@@ -1194,6 +1210,7 @@ export const jobs = query({
           ...(sourceLeafId ? { sourceLeafId } : {}),
           status: displayStatus(job, now),
           ...(job.failure !== undefined ? { failure: job.failure } : {}),
+          ...(job.status === "built" && job.leftOff !== undefined ? { leftOff: job.leftOff } : {}),
           ...(job.candidateBatchId !== undefined ? { candidateBatchId: job.candidateBatchId } : {}),
           ...(job.sources !== undefined ? { sources: job.sources } : {}),
           attempts: job.attempts,

@@ -51,6 +51,7 @@ import ParallelBuildPanel, {
   SOURCE_LOADING_LABEL,
   SOURCE_MISSING_LABEL,
   builtText,
+  leftOffText,
   addedText,
   CHECK_NEW_LABEL,
   CHECK_NEW_REASON,
@@ -364,6 +365,56 @@ describe("builtText — the per-side, never-summed phrasing", () => {
     expect(builtText(result)).toBe(
       "Rebuilt 5 cards, 2 without a BSC card, 1 matched more than one SportLots card, 3 left off — not on either marketplace's list",
     );
+  });
+});
+
+describe("builtText / detailBuckets — a build that kept the marketplace's own cards (NEO-917)", () => {
+  const keptResult = (over: Partial<ParallelBuildResult> = {}): ParallelBuildResult => ({
+    ...builtResult(),
+    copied: 12,
+    notCopied: 2,
+    rebuilt: false,
+    added: { count: 168, cards: ["#SSSb1-ABA Adrian Beltre"] },
+    ...over,
+  });
+
+  test("says how many cards were added that the source doesn't have, beside the left-off count", () => {
+    expect(builtText(keptResult(), "Rainbow Blue")).toBe(
+      "Built 12 cards, 2 left off — not on either marketplace's list, 168 added that Rainbow Blue doesn't have",
+    );
+  });
+
+  test("a parallel with nothing copied but cards added is a build of those, not 'nothing copied'", () => {
+    expect(builtText(keptResult({ copied: 0, notCopied: 0 }), "Rainbow Blue")).toBe("Built 168 cards");
+  });
+
+  test("a build that added nothing reads as it did", () => {
+    expect(builtText({ ...keptResult(), added: undefined, notCopied: 0 })).toBe("Built 12 cards");
+    expect(
+      builtText({ ...builtResult(), copied: 0, notCopied: 4 }, "Rainbow Blue"),
+    ).toBe("Nothing copied — none of Rainbow Blue's 4 cards turned up on this parallel's marketplace checklists");
+  });
+
+  test("the cards a build could not place are still the ones on a marketplace the source doesn't have", () => {
+    const result = keptResult({
+      extraOnMarketplace: { bsc: { count: 1, cards: ["#999 Too Long"] }, sportlots: { count: 0, cards: [] } },
+    });
+    expect(builtText(result, "Rainbow Blue")).toBe(
+      "Built 12 cards, 2 left off — not on either marketplace's list, 168 added that Rainbow Blue doesn't have, 1 on BSC that Rainbow Blue doesn't have",
+    );
+  });
+
+  test("leftOffText is the one wording the Set Up ledger shares", () => {
+    expect(leftOffText(3)).toBe("3 left off — not on either marketplace's list");
+  });
+
+  test("a rebuild's disclosure lists the added cards", () => {
+    const buckets = detailBuckets(keptResult(), "Rainbow Blue");
+    expect(buckets.find((b) => b.label === "Added")).toEqual({
+      label: "Added",
+      count: 168,
+      cards: ["#SSSb1-ABA Adrian Beltre"],
+    });
   });
 });
 

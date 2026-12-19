@@ -297,6 +297,32 @@ export function cardNumbersDifferOnlyByPrefix(a: string, b: string): boolean {
 }
 
 /**
+ * NEO-917 (Jason, 2026-12-19: "same player, one number is the other plus extra
+ * letters") — do two card numbers differ ONLY by letters added at the end?
+ * "SSSb1-AB" / "SSSb1-ABA": a parallel printing its own ending on the same
+ * number. Read as printed (`exactChecklistNumber`, case kept: "AB" / "ABa" is
+ * an ending, "AB" / "ab" is not a number the other extends), either direction.
+ *
+ * One letter straight after a digit is a variation letter, not an ending
+ * ("38" / "38b", "38a" / "38b": `cardNumbersAgree`, `splitCardNumberPrefix`),
+ * so that is never one. Identical numbers, a no-number ("NNO"), a tail with a
+ * digit or a hyphen in it, and numbers that only share a start are not.
+ */
+export function cardNumbersDifferByEnding(a: string, b: string): boolean {
+  if (isNoNumber(a) || isNoNumber(b)) return false;
+  const ea = exactChecklistNumber(a);
+  const eb = exactChecklistNumber(b);
+  if (ea.length === eb.length) return false;
+  const [shorter, longer] = ea.length < eb.length ? [ea, eb] : [eb, ea];
+  if (!longer.startsWith(shorter)) return false;
+  const tail = longer.slice(shorter.length);
+  if (!/^[A-Za-z]+$/.test(tail)) return false;
+  // A lone letter right after a digit names a variation ("38" / "38b").
+  if (tail.length === 1 && /\d$/.test(shorter)) return false;
+  return true;
+}
+
+/**
  * Which of two numbers NB keeps when two sources name the same card: letters
  * over digits over none (a number with a letter is the more specific print:
  * "38a" over "38", "OV-ANFI" over "NNO"). The same class keeps `own`, so the

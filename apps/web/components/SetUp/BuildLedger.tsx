@@ -2,6 +2,7 @@ import { useId, type MutableRefObject, type Ref } from "react";
 import NeonButton from "@/components/modules/NeonButton";
 import { LiveLine, RunGlyph, SleeveStrip, type RunLineKind } from "@/components/modules/RunLedger";
 import { cardsLeftText } from "@/components/SetSelector/tidy/walk-order";
+import { leftOffText } from "@/components/SetSelector/ParallelBuildPanel";
 import { cardsText } from "./FetchLedger";
 import type { SetUpJobView } from "./setUpApi";
 import { TIDY_ALL_KEY } from "./useTidyAll";
@@ -112,15 +113,22 @@ export function deriveBuildRows(
         };
       case "built": {
         const facts = attention.get(job.leafId);
+        // NEO-917: a parallel that left source cards off says so, in the build line's own words.
+        const leftOff = job.leftOff && job.leftOff > 0 ? ` · ${leftOffText(job.leftOff)}` : "";
         if (facts && facts.attention > 0) {
           return {
             job,
             state: "tidy",
-            text: `Built · ${cardsLeftText(facts.attention)}`,
+            text: `Built · ${cardsLeftText(facts.attention)}${leftOff}`,
             tidyCount: facts.attention,
           };
         }
-        return { job, state: "done", text: facts ? `Built ${cardsText(facts.total)}` : "Built", tidyCount: 0 };
+        return {
+          job,
+          state: "done",
+          text: `${facts ? `Built ${cardsText(facts.total)}` : "Built"}${leftOff}`,
+          tidyCount: 0,
+        };
       }
       case "queued": {
         const source = job.kind === "parallel" && job.sourceLeafId ? byLeaf.get(job.sourceLeafId) : undefined;

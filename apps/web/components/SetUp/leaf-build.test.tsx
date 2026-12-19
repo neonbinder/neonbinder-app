@@ -421,6 +421,14 @@ describe("a parallel job (the call ParallelBuildPanel makes)", () => {
     expect(await buildParallelLeaf(deps, LEAF)).toEqual({ kind: "built" });
   });
 
+  test("a build that left source cards off says how many (NEO-917)", async () => {
+    expect(await buildParallelLeaf(call({ status: "built", notCopied: 3 }), LEAF)).toEqual({
+      kind: "built",
+      leftOff: 3,
+    });
+    expect(await buildParallelLeaf(call({ status: "built", notCopied: 0 }), LEAF)).toEqual({ kind: "built" });
+  });
+
   test("built", async () => {
     const deps = call(built);
     expect(await buildParallelLeaf(deps, LEAF)).toEqual({ kind: "built" });
