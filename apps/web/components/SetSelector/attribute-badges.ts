@@ -45,8 +45,8 @@ export type RowBadge = { key: string; label: string; cls: string; title?: string
 /**
  * NEO-743 / NEO-915 — the badges one row prints. A tag with a chip is that
  * chip's badge (`cardChips`): the chip text once however many of the card's
- * tags share it, the tags' names on hover. A token the vocabulary matches to
- * RC is the RC badge (once, with the chip when it is stored too); a tag with a
+ * tags share it, the tags' names on hover and, for a screen reader, in
+ * `spoken`. A token the vocabulary matches to RC is the RC badge (once, with the chip when it is stored too); a tag with a
  * name and no chip reads "HC · Head Coach"; one left out of listings (no chip,
  * no name) is dashed and struck through; one nothing defines yet is the plain
  * badge with "No name yet" on hover. A code chip is as it was.
@@ -67,7 +67,9 @@ export function rowBadges(attributes: readonly string[], tags: AttributeTagMap |
         label: chip.chip,
         cls: badgeLabel(key).cls,
         title: chip.names.length > 0 ? chip.names.join(", ") : undefined,
-        spoken: "",
+        // The hover is not reliably announced, so a screen reader hears the names too
+        // (the way a read-only tag's "(dropped from listings)" is). No name, nothing.
+        spoken: chip.names.length > 0 ? ` (${chip.names.join(", ")})` : "",
       });
       continue;
     }

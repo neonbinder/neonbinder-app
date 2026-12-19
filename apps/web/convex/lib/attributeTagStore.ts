@@ -62,7 +62,7 @@ export async function loadTagMap(ctx: TagReadCtx): Promise<AttributeTagMap> {
 
 /**
  * NEO-915 — the tags a name's end may hold (`nameTagSetOf`: every tag in force
- * of the right shape, plus MGR and CO). One read: a mutation calls this, an
+ * of the right shape, plus MGR). One read: a mutation calls this, an
  * action asks `internal.attributeTags.nameTagTokens` once instead.
  */
 export async function loadNameTags(ctx: TagReadCtx): Promise<NameTagSet> {

@@ -21,7 +21,7 @@ import {
   type ListingCardInputs,
 } from "./generateListing";
 import { listingInputsForCard } from "./listingInputs";
-import { CARD_TYPE_CHIPS, attributeInTitle } from "../lib/cardAttributes";
+import { CARD_TYPE_CHIPS } from "../lib/cardAttributes";
 import { startingTagMap } from "../lib/attributeTags";
 import { buildEbayAspects } from "../lib/ebayListing";
 
@@ -130,6 +130,82 @@ describe("the card-type chips", () => {
   });
 });
 
+describe("step 1 of the cut list: the tag chips go before the built-in chips (NEO-915)", () => {
+  // Jason, 2026-12-19: "LL goes in the title and is the first thing cut when a
+  // title is too long." A card whose built-in chips (ERR, UER, MGR ...) a title
+  // showed before LL was a chip must still show every one of them.
+  const named = (extra: number): ListingCardInputs => ({
+    ...ichiro,
+    playerNames: [`Ichiro${"o".repeat(extra)}`],
+  });
+  const words = (title: string) => title.split(" ");
+  const BUILT_IN_SETS: string[][] = [["ERR"], ["UER"], ["MGR"], ["ERR", "MGR"], ["UER", "FY"]];
+
+  test.each(BUILT_IN_SETS.map((set) => [set.join(" "), set] as const))(
+    "with LL stored before or after %s, every built-in chip the title showed without LL is still there, at every length around 80",
+    (_label, builtIns) => {
+      for (let extra = 0; extra <= 70; extra += 1) {
+        const base = assessListingTitle({ ...named(extra), otherAttributes: builtIns });
+        const without = base.title;
+        // A name too long for the cap even with nothing else is a different case.
+        if (!base.fits) continue;
+        for (const stored of [["LL", ...builtIns], [...builtIns, "LL"]]) {
+          const withLl = assessListingTitle({
+            ...named(extra),
+            otherAttributes: stored,
+            attributeTags: tagged(stored),
+          }).title;
+          expect(withLl.length, `${stored.join(",")} +${extra}`).toBeLessThanOrEqual(80);
+          for (const chip of builtIns) {
+            if (words(without).includes(chip)) {
+              expect(words(withLl), `${stored.join(",")} +${extra}: ${withLl}`).toContain(chip);
+            }
+          }
+        }
+      }
+    },
+  );
+
+  test("with room for everything, every chip shows, in stored order", () => {
+    for (const stored of [["LL", "ERR", "MGR"], ["ERR", "LL", "MGR"], ["ERR", "MGR", "LL"]]) {
+      expect(assessListingTitle({ ...ichiro, otherAttributes: stored, attributeTags: tagged(stored) }).title).toBe(
+        `2001 Chrome Ichiro #7 ${stored.join(" ")}`,
+      );
+    }
+  });
+
+  test("a title one word too long gives up LL, not ERR", () => {
+    let found = 0;
+    for (let extra = 0; extra <= 70; extra += 1) {
+      const stored = ["LL", "ERR"];
+      const room = assessListingTitle({ ...named(extra), otherAttributes: stored, attributeTags: tagged(stored) }).title;
+      const noLl = assessListingTitle({ ...named(extra), otherAttributes: ["ERR"] });
+      if (room.includes("LL") || !noLl.fits || !noLl.title.includes("ERR")) continue;
+      found += 1;
+      expect(words(room)).toContain("ERR");
+    }
+    expect(found).toBeGreaterThan(0);
+  });
+
+  test("among tag chips the last stored goes first", () => {
+    let found = 0;
+    for (let extra = 0; extra <= 70; extra += 1) {
+      for (const stored of [["ERR", "TC", "LL"], ["ERR", "LL", "TC"]]) {
+        // ERR must have fit on its own for the tag chips to be what costs it.
+        if (!words(assessListingTitle({ ...named(extra), otherAttributes: ["ERR"] }).title).includes("ERR")) continue;
+        const title = assessListingTitle({ ...named(extra), otherAttributes: stored, attributeTags: tagged(stored) }).title;
+        const kept = words(title);
+        // Whatever of the two tag chips is gone, the later stored one is gone first.
+        const [first, second] = stored.filter((t) => t !== "ERR");
+        if (!kept.includes(first) && kept.includes(second)) throw new Error(`${first} went before ${second}: ${title}`);
+        if (kept.includes(first) && !kept.includes(second)) found += 1;
+        if (!kept.includes(first) || !kept.includes(second)) expect(kept).toContain("ERR");
+      }
+    }
+    expect(found).toBeGreaterThan(0);
+  });
+});
+
 describe("a card BSC already built with the raw IR and PB tokens (NEO-743)", () => {
   test("puts them in the title as chips and in the description as names", () => {
     const inputs = listingInputsForCard(
@@ -171,7 +247,6 @@ describe("eBay Features from a stored card (NEO-743)", () => {
 
 describe("what did not change", () => {
   test("MGR is shown text only: in the title as stored, \"Attribute: MGR.\" in the description", () => {
-    expect(attributeInTitle("MGR")).toBe(true);
     expect(assessListingTitle({ ...ichiro, otherAttributes: ["MGR"] }).title).toBe("2001 Chrome Ichiro #7 MGR");
     expect(lines({ otherAttributes: ["MGR"] })).toContain("Attribute: MGR.");
     expect(leftOutOfTitle({ ...ichiro, otherAttributes: ["MGR"] }, "2001 Chrome Ichiro #7")).toContain("MGR");
@@ -183,7 +258,6 @@ describe("what did not change", () => {
   test.each(["ASR", "FBC", "IA", "unmatched-bsc"])(
     "a raw %s keeps its title and its generic description line",
     (raw) => {
-      expect(attributeInTitle(raw)).toBe(true);
       expect(assessListingTitle({ ...ichiro, otherAttributes: [raw] }).title).toBe(`2001 Chrome Ichiro #7 ${raw}`);
       expect(lines({ otherAttributes: [raw] })).toContain(`Attribute: ${raw}.`);
       expect(leftOutOfTitle({ ...ichiro, otherAttributes: [raw] }, "2001 Chrome Ichiro #7")).toContain(raw);
@@ -205,7 +279,6 @@ describe("what did not change", () => {
   });
 
   test("an unknown token is still in the title, as stored", () => {
-    expect(attributeInTitle("ZZ")).toBe(true);
     expect(titleAttributesOf({ otherAttributes: ["ZZ", "TC", "FY"] })).toEqual(["ZZ", "TC", "FY"]);
     expect(titleAttributesOf(withTags(["ZZ", "TC", "FY"]))).toEqual(["ZZ", "TC", "FY"]);
   });

@@ -974,4 +974,27 @@ describe("Autocomplete — enterKeepsTyped (NEO-915)", () => {
     fireEvent.keyDown(input(), { key: "ArrowDown" });
     expect(fireEvent.keyDown(input(), { key: "End" })).toBe(false);
   });
+
+  it("announces the suggestion count politely once the list shows, and updates it when the count changes", () => {
+    const { container, rerender } = render(<Harness items={ROWS} enterKeepsTyped />);
+    const region = () => container.querySelector<HTMLElement>('[aria-live="polite"]')!;
+    // Closed: the region is there and says nothing.
+    expect(region().textContent).toBe("");
+    openList();
+    expect(region().textContent).toBe("3 suggestions. Use the arrow keys to pick one.");
+    // Typing with the same count leaves the text as it was (nothing new to say).
+    fireEvent.change(input(), { target: { value: "Kenn" } });
+    expect(region().textContent).toBe("3 suggestions. Use the arrow keys to pick one.");
+    rerender(<Harness items={ROWS.slice(0, 1)} enterKeepsTyped />);
+    expect(region().textContent).toBe("1 suggestion. Use the arrow keys to pick one.");
+    // No results: the "no matches" row announces itself, so this region is quiet.
+    rerender(<Harness items={[]} enterKeepsTyped />);
+    expect(region().textContent).toBe("");
+  });
+
+  it("adds no live region outside enterKeepsTyped", () => {
+    const { container } = render(<Harness />);
+    openList();
+    expect(container.querySelector('[aria-live="polite"]')).toBeNull();
+  });
 });

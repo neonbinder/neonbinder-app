@@ -8762,8 +8762,9 @@ export const previewListingTitle = query({
       isProspect: v.optional(v.boolean()),
       isVariation: v.optional(v.boolean()),
       otherAttributes: v.optional(v.array(v.string())),
-      // NEO-743 — the vocabulary's word on those chips (named / dropped); the
-      // client re-assesses these inputs, so it must ride along.
+      // NEO-743 — the vocabulary's word on those chips (its chips and names, a
+      // tag with neither left out); the client re-assesses these inputs, so it
+      // must ride along.
       attributeTags: v.optional(attributeTagEntriesValidator),
       cardError: v.optional(v.string()),
       printRun: v.optional(v.number()),

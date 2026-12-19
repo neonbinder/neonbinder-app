@@ -21,12 +21,6 @@ export type AttributeToken = {
   shown: string;
   /** The longer form a description line leads with, where there is one. */
   long?: string;
-  /**
-   * NEO-743 — `false` keeps the chip out of the listing title (it still shows
-   * on the card, in the details and in the description). Absent means the
-   * chip's title behaviour is today's. Read through `attributeInTitle`.
-   */
-  inTitle?: boolean;
 };
 
 /**
@@ -115,23 +109,17 @@ export function cardTypeLongForm(token: string): string | undefined {
 }
 
 /**
- * NEO-743 — may this chip appear in the listing title? True unless its entry
- * says `inTitle: false`; a token not in the table is true (today's behaviour).
- * NEO-915: no entry says `false` any more (the card-type chips left the table).
- */
-export function attributeInTitle(token: string): boolean {
-  return TOKEN_BY_UPPER.get(token.trim().toUpperCase())?.inTitle !== false;
-}
-
-/**
  * NEO-915 — is `text` the text of a chip NeonBinder already prints itself (a
  * built-in, such as SP, AU, AUTO or #'d)? Compared ignoring case. A chip an admin
  * types is refused when it is one (`normalizeTagChip`): those are read straight
  * off the stored list (the manager role, career gaps, the autograph format), so
  * an alias would half work. RC is the one exception and is handled by the caller
- * (it keeps its alias). Covers every token the code table owns (print runs and
- * the bare serial number included), each chip's shown text, and AUTO and #'d,
- * which the title prints for the autograph and numbered traits.
+ * (it keeps its alias). Covers every token the code table owns
+ * (`isCodeAttributeToken`: the listed tokens, `UNMATCHED-*`, `SN<n>`, `1/1`, the
+ * bare serial number), each chip's shown text, and AUTO and #'d, which the title
+ * prints for the autograph and numbered traits. It does NOT cover every print
+ * run: a print-run text such as "/99" passes, because the code table does not
+ * own it.
  */
 export function isBuiltInChipText(text: string): boolean {
   const upper = text.trim().toUpperCase();

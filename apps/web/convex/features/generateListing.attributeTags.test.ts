@@ -15,6 +15,7 @@
 import { describe, expect, test } from "vitest";
 import {
   assessListingTitle,
+  earlierBuildInputs,
   generateListingDescription,
   leftOutOfTitle,
   preNeo693Inputs,
@@ -344,5 +345,83 @@ describe("a tag mapped to RC reads exactly as a stored RC (Jason, 2026-12-08)", 
     const merged = (attributes: string[]) =>
       mergeCardFeatures({ cardNumber: "7", attributes }, set);
     expect(merged(["ROO"])).toEqual(merged(["RC"]));
+  });
+});
+
+describe("a tag mapped to RC that has a name (NEO-915)", () => {
+  // Jason, 2026-12-19: "If a tag has a name then it is printed in the description."
+  const rookieOfYear: AttributeTagMap = tagMapFromRows([
+    { token: "ROO", meaning: { chip: "RC", name: "Rookie of the Year" } },
+    { token: "XYZ", meaning: named("Cross Zone") },
+  ]);
+  const withName = { attributeTags: rookieOfYear };
+  const unnamed: AttributeTagMap = tagMapFromRows([{ token: "ROO", meaning: { chip: "RC" } }]);
+
+  test("it is the rookie trait and its name line follows the rookie wording", () => {
+    const inputs = inputsFor(["ROO"], withName);
+    expect(inputs.isRookie).toBe(true);
+    expect(inputs.otherAttributes).toBeUndefined();
+    expect(lines(inputs)).toEqual([
+      "2001 Chrome card of Ichiro, #7.",
+      "Rookie Card (RC).",
+      "Rookie of the Year (ROO).",
+      "Sport: Baseball.",
+    ]);
+    expect(assessListingTitle(inputs).title).toBe(assessListingTitle(inputsFor(["RC"], withName)).title);
+    expect(readsAsGeneratedDescription(generateListingDescription(inputs))).toBe(true);
+  });
+
+  test("among other named tags it keeps its place after the rookie wording", () => {
+    expect(lines(inputsFor(["XYZ", "ROO"], withName))).toEqual([
+      "2001 Chrome card of Ichiro, #7.",
+      "Rookie Card (RC).",
+      "Rookie of the Year (ROO).",
+      "Cross Zone (XYZ).",
+      "Sport: Baseball.",
+    ]);
+  });
+
+  test("a card holding RC as well reads one rookie line and the name", () => {
+    expect(lines(inputsFor(["RC", "ROO"], withName)).filter((l) => l.startsWith("Rookie Card"))).toEqual([
+      "Rookie Card (RC).",
+    ]);
+    expect(lines(inputsFor(["RC", "ROO"], withName))).toContain("Rookie of the Year (ROO).");
+  });
+
+  test("an RC tag without a name, and the plain RC chip, read exactly as before", () => {
+    const stored = inputsFor(["RC"], { attributeTags: unnamed });
+    const viaTag = inputsFor(["ROO"], { attributeTags: unnamed });
+    expect(viaTag).toEqual(stored);
+    expect(lines(viaTag)).toEqual(["2001 Chrome card of Ichiro, #7.", "Rookie Card (RC).", "Sport: Baseball."]);
+    expect(lines(inputsFor(["RC"], withName))).toEqual(["2001 Chrome card of Ichiro, #7.", "Rookie Card (RC).", "Sport: Baseball."]);
+  });
+
+  test("a description written before the name was printed is still recognised as the builder's", () => {
+    const inputs = inputsFor(["ROO"], withName);
+    const before = "2001 Chrome card of Ichiro, #7.\nRookie Card (RC).\nSport: Baseball.";
+    const forms = [inputs, ...earlierBuildInputs(inputs)].map((form) => generateListingDescription(form));
+    expect(forms).toContain(before);
+    expect(forms[0]).not.toBe(before);
+    // Every earlier form of a card with no RC tag is unchanged by this.
+    const plain = inputsFor(["XYZ"], withName);
+    expect(earlierBuildInputs(plain).length).toBeGreaterThan(0);
+  });
+
+  test("eBay Features carries Rookie and the name, never RC", () => {
+    const features = buildEbayAspects({
+      ...base,
+      sport: "Baseball",
+      attributes: ["ROO"],
+      attributeTags: [{ token: "ROO", meaning: { chip: "RC", name: "Rookie of the Year" } }],
+    }).Features;
+    expect(features).toEqual(["Rookie", "Rookie of the Year"]);
+    expect(
+      buildEbayAspects({
+        ...base,
+        sport: "Baseball",
+        attributes: ["ROO"],
+        attributeTags: [{ token: "ROO", meaning: { chip: "RC" } }],
+      }).Features,
+    ).toEqual(["Rookie"]);
   });
 });

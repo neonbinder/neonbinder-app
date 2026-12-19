@@ -119,7 +119,7 @@ const listingInputsValidator = v.object({
   isProspect: v.optional(v.boolean()),
   isVariation: v.optional(v.boolean()),
   otherAttributes: v.optional(v.array(v.string())),
-  // NEO-743 — the vocabulary's word on those chips (named / dropped).
+  // NEO-743 — the vocabulary's word on those chips (its chips and names, a tag with neither left out).
   attributeTags: v.optional(attributeTagEntriesValidator),
   cardError: v.optional(v.string()),
   printRun: v.optional(v.number()),

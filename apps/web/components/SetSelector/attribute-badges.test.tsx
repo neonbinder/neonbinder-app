@@ -55,7 +55,7 @@ describe("rowBadges — chips (NEO-915)", () => {
 
   it("prints the chip text, with the tag's name on hover", () => {
     const [ll, first] = rowBadges(["LL", "1ST"], tags);
-    expect(ll).toMatchObject({ key: "LL", label: "LL", title: "League Leaders", spoken: "" });
+    expect(ll).toMatchObject({ key: "LL", label: "LL", title: "League Leaders", spoken: " (League Leaders)" });
     expect(first).toMatchObject({ key: "1ST", label: "1st", title: "First Card" });
   });
 
@@ -74,7 +74,11 @@ describe("rowBadges — chips (NEO-915)", () => {
   it("shows two tags that share one chip once, with both names on hover", () => {
     const badges = rowBadges(["LL", "COACH"], tags);
     expect(badges).toHaveLength(1);
-    expect(badges[0]).toMatchObject({ label: "LL", title: "League Leaders, Leader" });
+    expect(badges[0]).toMatchObject({
+      label: "LL",
+      title: "League Leaders, Leader",
+      spoken: " (League Leaders, Leader)",
+    });
   });
 
   it("leaves a name-only tag, a left-out tag and an unknown tag as they were", () => {
@@ -83,6 +87,11 @@ describe("rowBadges — chips (NEO-915)", () => {
     expect(gone.cls).toContain("line-through");
     expect(gone.spoken).toBe(" (dropped from listings)");
     expect(unknown).toMatchObject({ label: "WHO", title: "No name yet. Name it in Tidy Up." });
+  });
+
+  it("a chip whose tags have no name adds nothing for a screen reader", () => {
+    const [bare] = rowBadges(["ABC"], [{ token: "ABC", meaning: { chip: "ABC" } }]);
+    expect(bare).toMatchObject({ label: "ABC", title: undefined, spoken: "" });
   });
 
   it("a tag with the chip RC is the RC badge", () => {

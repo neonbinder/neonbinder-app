@@ -337,7 +337,7 @@ const cardFactsValidator = v.object({
     cardNumber: v.string(),
     parallelName: v.optional(v.string()),
     attributes: v.optional(v.array(v.string())),
-    // NEO-743: the card-tag vocabulary's word on this card's chips (named / dropped).
+    // NEO-743: the card-tag vocabulary's word on this card's chips (its chips and names, a tag with neither left out).
     attributeTags: v.optional(attributeTagEntriesValidator),
     autographed: v.optional(v.string()),
     // NEO-773: the card's own `features.cardThickness` (whole points, as stored).

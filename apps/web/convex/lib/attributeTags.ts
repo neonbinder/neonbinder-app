@@ -99,6 +99,15 @@ export type AttributeTagEntries = ReadonlyArray<AttributeTagEntry>;
 /** Control characters, newlines and the Unicode line separators. */
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
+/**
+ * Format, surrogate and separator characters nobody can see (zero-widths, bidi
+ * overrides, the soft hyphen, a lone surrogate). The same Unicode-property test
+ * `normalizeListingShortName` uses; that module imports Convex, this one stays
+ * pure, so the pattern is written here too. No literal invisible character
+ * appears in this source.
+ */
+const INVISIBLE_CHARS = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
+
 /** A chip as `cardTraits` compares it: trimmed and upper-cased, nothing else. */
 export function normalizeTagToken(raw: string): string {
   return raw.trim().toUpperCase();
@@ -138,6 +147,9 @@ export function normalizeTagName(
   if (CONTROL_CHARS.test(name)) {
     return { ok: false, message: "A name can't hold line breaks or control characters." };
   }
+  if (INVISIBLE_CHARS.test(name)) {
+    return { ok: false, message: "A name can't hold zero-width or invisible characters." };
+  }
   if (name.includes("(") || name.includes(")")) {
     return { ok: false, message: "A name can't hold brackets." };
   }
@@ -155,7 +167,8 @@ const CHIP_BRACKETS = /[()[\]{}<>]/;
  * characters. These can duplicate") — the chip the operator typed as it is
  * stored: trimmed, 1 to `ATTRIBUTE_TAG_CHIP_MAX` characters, the case as typed
  * (a space inside is fine). Refused when blank, too long, carrying a bracket, an
- * angle bracket or a control character, or when it is the text of a chip
+ * angle bracket, a control character or an invisible one (zero-width, bidi, soft
+ * hyphen, lone surrogate), or when it is the text of a chip
  * NeonBinder prints itself (SP, AU, AUTO, ... `isBuiltInChipText`): those are
  * read straight off the stored list, so a tag sharing the text would half work.
  * RC is the one built-in a tag may take; it keeps its alias (`chipAliasOf`:
@@ -176,6 +189,9 @@ export function normalizeTagChip(
   }
   if (CONTROL_CHARS.test(chip)) {
     return { ok: false, message: "A chip can't hold line breaks or control characters." };
+  }
+  if (INVISIBLE_CHARS.test(chip)) {
+    return { ok: false, message: "A chip can't hold zero-width or invisible characters." };
   }
   if (CHIP_BRACKETS.test(chip)) {
     return { ok: false, message: "A chip can't hold brackets or angle brackets." };

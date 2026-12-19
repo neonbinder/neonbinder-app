@@ -533,8 +533,23 @@ export function Autocomplete<T>({
     );
   };
 
+  // `enterKeepsTyped` only: nothing is highlighted while the person types, so no
+  // option is announced either. This polite region says how many suggestions
+  // there are, and only when the list opens or the count changes (the text is
+  // the same between keystrokes, so a region whose text did not change stays
+  // quiet). An empty result already announces through its own "no matches" row.
+  const suggestionCountText =
+    enterKeepsTyped && showPopup && hasResults
+      ? `${items.length} ${items.length === 1 ? "suggestion" : "suggestions"}. Use the arrow keys to pick one.`
+      : "";
+
   return (
     <div ref={containerRef} className={`relative ${className}`}>
+      {enterKeepsTyped && (
+        <span aria-live="polite" aria-atomic="true" className="sr-only">
+          {suggestionCountText}
+        </span>
+      )}
       <Input
         bare
         ref={inputRef}

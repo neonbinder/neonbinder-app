@@ -76,7 +76,6 @@
 
 import { LISTING_DESCRIPTION_MAX, LISTING_TITLE_MAX } from "./listingLimits";
 import {
-  attributeInTitle,
   attributeLongForm,
   attributeShownText,
   cardTypeLongForm,
@@ -1120,8 +1119,12 @@ function olderBuildInputs(
  * derived from it); a card with no such chip adds nothing. Today's build is the
  * caller's own `inputs`.
  */
-export function earlierBuildInputs(inputs: ListingCardInputs): ListingCardInputs[] {
+export function earlierBuildInputs(current: ListingCardInputs): ListingCardInputs[] {
+  // NEO-915: every earlier build also predates the name of a tag whose chip is
+  // RC being printed; the build with just that left out is one more form.
+  const inputs = preRookieTagNameInputs(current);
   const out = olderBuildInputs(inputs);
+  if (inputs !== current) out.push(inputs);
   for (const base of preNeo915Inputs(inputs)) {
     // Its NEO-693 form is the one above (it drops the chips), and its NEO-743
     // form is too unless the chips' own tokens changed (an old alias).
@@ -1129,6 +1132,39 @@ export function earlierBuildInputs(inputs: ListingCardInputs): ListingCardInputs
     out.push(base, ...olderBuildInputs(base, { preNeo693: true, preNeo743: sameTokens }));
   }
   return out;
+}
+
+/**
+ * NEO-915 — the named tags on the card whose chip is RC (a tag that reads as
+ * the rookie trait): the vocabulary's word on them travels in `attributeTags`
+ * beside the others (`listingInputsForCard`). Each is its token and its name.
+ */
+function rookieTagNames(
+  inputs: Pick<ListingCardInputs, "attributeTags" | "preNeo743">,
+): Array<{ token: string; name: string }> {
+  if (inputs.preNeo743 === true) return [];
+  const out: Array<{ token: string; name: string }> = [];
+  for (const entry of inputs.attributeTags ?? []) {
+    const { chip, name } = entry.meaning;
+    if (name !== undefined && chip !== undefined && chip.trim().toUpperCase() === "RC") {
+      out.push({ token: entry.token, name });
+    }
+  }
+  return out;
+}
+
+/**
+ * NEO-915 (existing text is never rewritten) — `inputs` as the card's text was
+ * built before a tag whose chip is RC had its name printed: those entries are
+ * left out of the vocabulary. Returns `inputs` itself when the card has none.
+ */
+function preRookieTagNameInputs(inputs: ListingCardInputs): ListingCardInputs {
+  if (rookieTagNames(inputs).length === 0) return inputs;
+  const { attributeTags, ...rest } = inputs;
+  const kept = (attributeTags ?? []).filter(
+    (entry) => !rookieTagNames({ attributeTags: [entry] }).length,
+  );
+  return kept.length > 0 ? { ...rest, attributeTags: kept } : rest;
 }
 
 /** NEO-693 — the chips `otherAttributes` carries that hold an error's detail. */
@@ -1154,10 +1190,21 @@ function otherAttributesOf(
 export function titleAttributesOf(
   inputs: Pick<ListingCardInputs, "otherAttributes" | "attributeTags" | "preNeo743">,
 ): string[] {
+  return titleAttributeEntries(inputs).map((entry) => entry.text);
+}
+
+/**
+ * NEO-915 — `titleAttributesOf` with where each chip came from: `fromTag` is
+ * true for a chip a tag defines (`cardChips`), false for a built-in chip (ERR,
+ * UER, MGR, FY ...) or an unknown raw token. Step 1 cuts the tag chips first.
+ */
+function titleAttributeEntries(
+  inputs: Pick<ListingCardInputs, "otherAttributes" | "attributeTags" | "preNeo743">,
+): Array<{ text: string; fromTag: boolean }> {
   const others = otherAttributesOf(inputs);
   // NEO-743 — a card written before the card-type chips had every other chip
   // in its title, whatever the chip.
-  if (inputs.preNeo743 === true) return others;
+  if (inputs.preNeo743 === true) return others.map((text) => ({ text, fromTag: false }));
   // The text each chip says, at its first tag; a later tag of the same chip is
   // already said.
   const chipAt = new Map<string, string | null>();
@@ -1166,19 +1213,19 @@ export function titleAttributesOf(
       chipAt.set(normalizeTagToken(token), index === 0 ? entry.chip : null);
     });
   }
-  const out: string[] = [];
+  const out: Array<{ text: string; fromTag: boolean }> = [];
   for (const token of others) {
     const key = normalizeTagToken(token);
     if (chipAt.has(key)) {
       const chip = chipAt.get(key);
       chipAt.set(key, null);
-      if (chip) out.push(chip);
+      if (chip) out.push({ text: chip, fromTag: true });
       continue;
     }
     // A tag with a name only, or neither, says nothing here; an unknown one
     // stays in, as it always did.
     if (tagMeaningOf(inputs.attributeTags, token) !== undefined) continue;
-    if (attributeInTitle(token)) out.push(token);
+    out.push({ text: token, fromTag: false });
   }
   return out;
 }
@@ -1569,6 +1616,11 @@ type TailToken = {
   text: string;
   in: boolean;
   latent?: true;
+  /**
+   * NEO-915 — an "other" chip that a tag defines (not a built-in chip such as
+   * ERR, UER or MGR, and not an unknown raw token): step 1 cuts these first.
+   */
+  fromTag?: true;
   /**
    * NEO-606 — what the title says of a team whose row is split once step 13
    * has cut part of it (`shrunk`): its nickname, or (NEO-711) a college
@@ -2186,16 +2238,16 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
     signature: says(context, SIGNATURE_WORDS),
   };
 
-  const push = (kind: TailKind, text: string) => {
-    state.tail.push({ kind, text, in: true });
+  const push = (kind: TailKind, text: string, fromTag = false) => {
+    state.tail.push({ kind, text, in: true, ...(fromTag ? { fromTag: true as const } : {}) });
   };
   // NEO-742 (Jason: a tag the card name already says, "Mike Trout RC", is not
   // added to the title again) — a chip the card's name says, as a whole word
   // (folded, case aside), is not pushed: the name is never cut, so it says the
   // tag for good.
-  const pushChip = (kind: TailKind, text: string) => {
+  const pushChip = (kind: TailKind, text: string, fromTag = false) => {
     if (!legacyNaming && subject && subjectSays(subject, text)) return;
-    push(kind, text);
+    push(kind, text, fromTag);
   };
   // A token the title already says sits out, latent, in its own place.
   const pushUnlessSaid = (kind: TailKind, text: string) => {
@@ -2301,8 +2353,8 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
   if (sport) pushUnlessSaid("sport", sport);
   // NEO-693 (Jason, Q2) — every other chip closes the title, as stored.
   // EXCH is not one of them on an autographed card: it rides with AUTO (above).
-  for (const token of titleAttributesOf(inputs)) {
-    if (token !== exchange) pushChip("other", token);
+  for (const entry of titleAttributeEntries(inputs)) {
+    if (entry.text !== exchange) pushChip("other", entry.text, entry.fromTag);
   }
   return { state, repeats };
 }
@@ -2440,7 +2492,9 @@ type Cut = {
  * The cut list, in order (1 = first to go; NEO-609, reordered by NEO-711):
  *
  *   1  the other chips (ERR, UER, FY ...), last first (NEO-693); EXCH is one
- *      of them unless the card is autographed, when it rides with AUTO
+ *      of them unless the card is autographed, when it rides with AUTO.
+ *      NEO-915: the chips a tag defines (LL ...) go before all the others,
+ *      last first among themselves
  *   2  Base: a Base level's word, or a type named Base (a variation card is
  *      built without it)
  *   3  "Variation: X" -> "VAR: X", "Variation" -> "VAR" (NEO-693)
@@ -2543,8 +2597,17 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
 
   // Step 1 (NEO-693, Jason Q2): the other chips close the title and go first,
   // last first. Quiet: not a real cut, never listed as left out.
+  // NEO-915 (Jason: "LL goes in the title and is the first thing cut when a
+  // title is too long"): the chips a tag defines go before every other chip
+  // here, last first among themselves; the others keep their order.
   tokens("other").forEach((t, index) => {
-    add(ROW.other, () => { t.in = false; }, [() => { t.in = true; }], false, LAST_FIRST - index);
+    add(
+      ROW.other,
+      () => { t.in = false; },
+      [() => { t.in = true; }],
+      false,
+      (t.fromTag ? TAG_CHIP_PLACES : LAST_FIRST) - index,
+    );
   });
   // Step 2: Base, wherever the chain has it (a level of that name, or a type).
   state.parts.levels.forEach((level, index) => {
@@ -2718,6 +2781,11 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
  * (is cut sooner, and refilled later).
  */
 const LAST_FIRST = 999;
+/**
+ * NEO-915 — the places of the tag chips within step 1: all below the other
+ * chips' (`LAST_FIRST` minus an index), so they are cut first and refilled last.
+ */
+const TAG_CHIP_PLACES = 500;
 /** The cameos' places within their step, last cameo lowest (cut first). */
 const CAMEO_PLACES = 100;
 function cutRank(row: number, within = 0): number {
@@ -3624,7 +3692,15 @@ export function generateListingDescription(
     lines.push(format ? `Autographed (AUTO), ${format}.` : "Autographed (AUTO).");
   }
   if (inputs.isRelic) lines.push("Includes a memorabilia relic piece (RELIC).");
-  if (inputs.isRookie) lines.push("Rookie Card (RC).");
+  if (inputs.isRookie) {
+    lines.push("Rookie Card (RC).");
+    // NEO-915 (Jason: "If a tag has a name then it is printed in the
+    // description"): a tag whose chip is RC is the rookie trait, so it is not
+    // among the other chips; a name it has is its line, like any named tag's.
+    for (const entry of rookieTagNames(inputs)) {
+      lines.push(namedTagDescriptionLine(entry.name, entry.token.toUpperCase()));
+    }
+  }
   if (inputs.shortPrint && inputs.shortPrint !== "None") {
     const label = inputs.shortPrint === "SSP" ? "Super Short Print" : "Short Print";
     lines.push(`${label} (${inputs.shortPrint}).`);

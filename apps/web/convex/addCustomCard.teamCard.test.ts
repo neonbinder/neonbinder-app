@@ -117,4 +117,14 @@ describe("addCustomCard: the TC chip (NEO-743)", () => {
     expect(await chips(t, await add(t, leafId, { cardNumber: "1" }))).toBeUndefined();
     expect(await chips(t, await add(t, leafId, { cardNumber: "2", playerIds: [judge] }))).toBeUndefined();
   });
+
+  test("a team card's stored title carries TC as its chip and its description names it, never as an attribute", async () => {
+    const t = newT();
+    const { leafId, yankees } = await tree(t);
+    const id = await add(t, leafId, { teamOnCardIds: [yankees] });
+    const stored = (await t.run((ctx) => ctx.db.get(id)))!;
+    expect(stored.listingTitle?.split(" ")).toContain("TC");
+    expect(stored.listingDescription).toContain("Team Card (TC).");
+    expect(stored.listingDescription).not.toContain("Attribute: TC");
+  });
 });

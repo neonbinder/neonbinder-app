@@ -73,6 +73,16 @@ describe("normalizeTagName", () => {
     expect(normalizeTagName("x".repeat(ATTRIBUTE_TAG_NAME_MAX)).ok).toBe(true);
   });
 
+  test("refuses invisible, bidirectional, soft-hyphen and lone-surrogate characters", () => {
+    for (const bad of ["a\u200bb", "a\u202eb", "a\u00adb", "ab\ud800", "\u200bab", "a\u2029b"]) {
+      expect(normalizeTagName(bad).ok, JSON.stringify(bad)).toBe(false);
+    }
+    expect(normalizeTagName("a\u200bb")).toEqual({
+      ok: false,
+      message: "A name can't hold zero-width or invisible characters.",
+    });
+  });
+
   test("refuses angle brackets with its own message (S4)", () => {
     for (const bad of ["a<b", "a>b", "<script>", "a > b"]) {
       expect(normalizeTagName(bad), JSON.stringify(bad)).toEqual({
@@ -210,6 +220,16 @@ describe("normalizeTagChip (NEO-915)", () => {
       message: "A chip can't hold line breaks or control characters.",
     });
     expect(normalizeTagChip("ABCDE")).toEqual({ ok: false, message: "A chip is at most 4 characters." });
+  });
+
+  test("refuses invisible, bidirectional, soft-hyphen and lone-surrogate characters", () => {
+    for (const bad of ["A\u200bB", "A\u202eB", "A\u00adB", "A\ud800", "\u200bAB", "A\u2028B"]) {
+      expect(normalizeTagChip(bad).ok, JSON.stringify(bad)).toBe(false);
+    }
+    expect(normalizeTagChip("A\u200bB")).toEqual({
+      ok: false,
+      message: "A chip can't hold zero-width or invisible characters.",
+    });
   });
 
   test("duplicates of another tag's chip are fine: the card-type chips are not built in", () => {

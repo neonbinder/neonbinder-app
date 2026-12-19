@@ -351,7 +351,18 @@ export function ebayFeatureWords(
   tags?: readonly AttributeTagEntry[],
 ): string[] {
   const words: string[] = [];
-  if (traits.rookie) words.push("Rookie");
+  if (traits.rookie) {
+    words.push("Rookie");
+    // NEO-915 — a tag whose chip is RC is the rookie trait; like any named tag
+    // it sends its name too (an unnamed one sends nothing: "Rookie" stands for
+    // the chip, so RC is never sent twice).
+    for (const entry of tags ?? []) {
+      const { chip, name } = entry.meaning;
+      if (name !== undefined && chip !== undefined && chip.trim().toUpperCase() === "RC") {
+        words.push(name);
+      }
+    }
+  }
   if (traits.shortPrint) words.push("Short Print");
   if (traits.relic) words.push("Relic");
   if (traits.reprint) words.push(attributeShownText("REPRINT"));

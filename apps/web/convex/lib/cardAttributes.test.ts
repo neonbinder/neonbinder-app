@@ -5,7 +5,6 @@ import {
   CARD_TYPE_CHIP_TOKENS,
   CARD_TYPE_CHIPS,
   ERROR_DETAIL_TOKENS,
-  attributeInTitle,
   attributeLongForm,
   attributeShownText,
   attributesFromNodeDefaults,
@@ -98,22 +97,14 @@ describe("card-type chips (NEO-743, NEO-915: starting tags, no longer code chips
       expect(ATTRIBUTE_TOKENS.some((t) => t.token === token)).toBe(false);
       // The table's own long form is gone, so an unknown (forgotten) one never reads as a card type.
       expect(attributeLongForm(token)).toBeUndefined();
-      expect(attributeInTitle(token)).toBe(true);
     }
     expect(cardTypeLongForm("HC")).toBeUndefined();
     expect(cardTypeLongForm("MGR")).toBeUndefined();
   });
 
-  test("MGR is shown text only: no long form, title behaviour unchanged", () => {
+  test("MGR is shown text only: no long form", () => {
     expect(attributeShownText("MGR")).toBe("MGR");
     expect(attributeLongForm("MGR")).toBeUndefined();
-    expect(attributeInTitle("MGR")).toBe(true);
-  });
-
-  test("every existing chip and an unknown token stay in the title", () => {
-    for (const token of ["RC", "AU", "RELIC", "SP", "SSP", "NUM", "REPRINT", "CASEHIT", "PROSPECT", "VAR", "ERR", "UER", "EXCH", "FY", "IA", "ASR", "FBC"]) {
-      expect(attributeInTitle(token)).toBe(true);
-    }
   });
 
   test("they land in `other` as the tokens stored", () => {

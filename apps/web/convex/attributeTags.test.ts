@@ -1229,3 +1229,97 @@ describe("the tag list at its bounds, and a row the code table now owns (NEO-915
     ).not.toThrow();
   });
 });
+
+describe("a chip's life on a tag that is not a starting tag (NEO-915)", () => {
+  type Snap = { title: string | undefined; description: string | undefined; attributes: string[] | undefined };
+  const snap = async (t: T, id: Id<"cardChecklist">): Promise<Snap> => {
+    const c = (await card(t, id))!;
+    return { title: c.listingTitle, description: c.listingDescription, attributes: c.attributes };
+  };
+  const save = async (t: T, s: World, args: { chip?: string; name?: string }) => {
+    await admin(t).mutation(api.attributeTags.save, {
+      token: "xyz",
+      ...(args.chip !== undefined ? { chip: args.chip } : {}),
+      ...(args.name !== undefined ? { name: args.name } : {}),
+      cardId: s.open,
+    });
+    await drainScheduled(t);
+  };
+  /** The four saves in turn, each with the three kinds of card and the tag row after it. */
+  async function walk() {
+    const t = newT();
+    const s = await setup(t);
+    const hand = await snap(t, s.typed);
+    const steps: Array<{
+      open: Snap;
+      generated: Snap;
+      typed: Snap;
+      row: unknown;
+    }> = [];
+    const record = async () =>
+      steps.push({
+        open: await snap(t, s.open),
+        generated: await snap(t, s.generated),
+        typed: await snap(t, s.typed),
+        row: (await rows(t)).map((r) => ({ token: r.token, meaning: r.meaning })),
+      });
+    await save(t, s, { chip: "QQ" });
+    await record();
+    await save(t, s, { chip: "ZZ" });
+    await record();
+    await save(t, s, { name: "Cross Zone" });
+    await record();
+    await save(t, s, {});
+    await record();
+    return { t, s, hand, steps };
+  }
+  const tail = (title: string | undefined) => title?.split(" ").slice(-1)[0];
+
+  test("the open card follows each save: chip in the title, name in the description, neither left out", async () => {
+    const { steps } = await walk();
+    const [saved, edited, nameOnly, neither] = steps;
+    expect(saved.row).toEqual([{ token: "XYZ", meaning: { kind: "tag", chip: "QQ" } }]);
+    expect(tail(saved.open.title)).toBe("QQ");
+    expect(saved.open.description).not.toContain("Attribute:");
+    expect(saved.open.description).not.toContain("XYZ");
+
+    expect(edited.row).toEqual([{ token: "XYZ", meaning: { kind: "tag", chip: "ZZ" } }]);
+    expect(tail(edited.open.title)).toBe("ZZ");
+    expect(edited.open.title).not.toContain("QQ");
+
+    expect(nameOnly.row).toEqual([{ token: "XYZ", meaning: { kind: "tag", name: "Cross Zone" } }]);
+    expect(nameOnly.open.title).not.toMatch(/\b(QQ|ZZ|XYZ)\b/);
+    expect(nameOnly.open.description).toContain("Cross Zone (XYZ).");
+
+    expect(neither.row).toEqual([{ token: "XYZ", meaning: { kind: "tag" } }]);
+    expect(neither.open.title).not.toMatch(/\b(QQ|ZZ|XYZ)\b/);
+    expect(neither.open.description).not.toContain("XYZ");
+    expect(neither.open.description).not.toContain("Cross Zone");
+    // The card's own token is kept through all of it.
+    for (const step of steps) expect(step.open.attributes).toEqual(["XYZ"]);
+  });
+
+  test("another card NB wrote follows the open card through every save", async () => {
+    const { steps } = await walk();
+    const [saved, edited, nameOnly, neither] = steps;
+    expect(tail(saved.generated.title)).toBe("QQ");
+    expect(saved.generated.description).not.toContain("Attribute:");
+    expect(tail(edited.generated.title)).toBe("ZZ");
+    expect(nameOnly.generated.title).not.toMatch(/\b(QQ|ZZ|XYZ)\b/);
+    expect(nameOnly.generated.description).toContain("Cross Zone (XYZ).");
+    expect(neither.generated.title).not.toMatch(/\b(QQ|ZZ|XYZ)\b/);
+    expect(neither.generated.description).not.toMatch(/XYZ|Cross Zone/i);
+    // Its own token is kept as written.
+    for (const step of steps) expect(step.generated.attributes).toEqual(["xyz"]);
+  });
+
+  test("a hand-edited card is never touched by any of them", async () => {
+    const { hand, steps } = await walk();
+    expect(hand).toEqual({
+      title: "Hand typed title XYZ",
+      description: "Hand typed description",
+      attributes: ["XYZ"],
+    });
+    for (const step of steps) expect(step.typed).toEqual(hand);
+  });
+});
