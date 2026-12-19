@@ -2446,3 +2446,28 @@ describe("PlayerTile: the same-name list is not cut at 8 (NEO-865)", () => {
     expect(picks()).toHaveLength(32);
   });
 });
+
+describe("PlayerTile: choices stay greyed from open until the linking pass finishes (NEO-913)", () => {
+  beforeEach(() => {
+    memory = new WalkMemory({ expectsPass: true });
+    memory.setLeaf("leaf-1" as never);
+    queryResults["players.nearMatches"] = [
+      { _id: "player-1", name: "Jackson Merrill", confidence: "exact", birthYear: 2003 },
+    ];
+  });
+
+  it("'Link to {name}' is aria-disabled from the first render and live once the pass has released the card", async () => {
+    renderTile({ walk: { seen: [] } });
+    const link = () => screen.getByRole("button", { name: "Link to Jackson Merrill" });
+    // The card's own link call has answered, but the pass has not queued the card yet.
+    await act(async () => {});
+    expect(link().getAttribute("aria-disabled")).toBe("true");
+    // Queued by the pass: still held.
+    act(() => memory.queueBulk([CARD]));
+    expect(link().getAttribute("aria-disabled")).toBe("true");
+    // The pass is over: the choice is live.
+    act(() => memory.endPass());
+    // The card's own link-on-open call (a resolved mutation) releases its hold a tick later.
+    await waitFor(() => expect(link().getAttribute("aria-disabled")).toBeNull());
+  });
+});

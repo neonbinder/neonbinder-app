@@ -54,7 +54,9 @@ import {
   useLeafFacts,
   useLinkOnOpen,
   useNameLookup,
+  useOpenPass,
   useWalkMemory,
+  useWalkMemoryStore,
   type LeafFacts,
   type LookupIo,
 } from "./walk-memory";
@@ -2159,7 +2161,7 @@ describe("the hold from open until the linking pass finishes (NEO-913)", () => {
       expect(m.isLinkingOnOpen("c")).toBe(false);
     });
 
-    it("endPass releases cards still queued, in flight or waiting for the pass, and notifies", () => {
+    it("endPass releases cards still queued or waiting for the pass, leaves in-flight ones, and notifies", () => {
       const m = new WalkMemory({ expectsPass: true });
       m.holdForOpenPass("pre");
       m.queueBulk(["q", "f"]);
@@ -2168,7 +2170,8 @@ describe("the hold from open until the linking pass finishes (NEO-913)", () => {
       const listener = vi.fn();
       m.subscribe(listener);
       m.endPass();
-      for (const id of ["pre", "q", "f", "late"]) expect(m.isLinkingOnOpen(id)).toBe(false);
+      for (const id of ["pre", "q", "late"]) expect(m.isLinkingOnOpen(id)).toBe(false);
+      expect(m.isLinkingOnOpen("f")).toBe(true);
       expect(listener).toHaveBeenCalled();
     });
 
@@ -2214,6 +2217,88 @@ describe("the hold from open until the linking pass finishes (NEO-913)", () => {
       expect(m.startPipeline()).toBe(false);
       m.holdForOpenPass("a");
       expect(m.isLinkingOnOpen("a")).toBe(false);
+    });
+  });
+
+  describe("useOpenPass and useWalkMemoryStore wiring", () => {
+    // The pass waits a macrotask between chunks: virtual time runs every hop deterministically.
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(200)));
+    const passRows = () => new Map([["c1", { _id: "c1", pendingPlayerNames: ["Bo Jackson"] }]]);
+    const args = (over: Record<string, unknown> = {}) => ({
+      leafId: "leaf-1" as never,
+      setSportId: "sport-1" as never,
+      ready: true,
+      cardIds: ["c1"],
+      rows: passRows() as never,
+      onLinked: vi.fn(),
+      ...over,
+    });
+
+    it("releases a card the pass queued but never sent when the walk closes under it", async () => {
+      const m = new WalkMemory({ expectsPass: true });
+      m.holdForOpenPass("c1");
+      m.close();
+      const link = vi.fn(() => Promise.resolve({ linked: [], unvisited: [] }));
+      mutations["tidyCards.linkOnOpenCards"] = link;
+      renderHook(() => useOpenPass(m, args()));
+      await settle();
+      expect(link).not.toHaveBeenCalled();
+      expect(m.isLinkingOnOpen("c1")).toBe(false);
+    });
+
+    it("releases a held card when the pass resolves normally", async () => {
+      const m = new WalkMemory({ expectsPass: true });
+      m.holdForOpenPass("c1");
+      mutations["tidyCards.linkOnOpenCards"] = vi.fn(() => Promise.resolve({ linked: [], unvisited: [] }));
+      renderHook(() => useOpenPass(m, args()));
+      await settle();
+      expect(m.isLinkingOnOpen("c1")).toBe(false);
+    });
+
+    it("releases a held card when the pass throws before it queues anything", async () => {
+      const m = new WalkMemory({ expectsPass: true });
+      m.holdForOpenPass("c1");
+      class Broken extends Map<string, never> {
+        get(): never {
+          throw new Error("rows unreadable");
+        }
+      }
+      renderHook(() => useOpenPass(m, args({ rows: new Broken([["c1", {} as never]]) })));
+      await settle();
+      expect(m.isLinkingOnOpen("c1")).toBe(false);
+    });
+
+    it("keeps a held card held while the facts are not ready, then releases it on an empty pass", async () => {
+      const m = new WalkMemory({ expectsPass: true });
+      m.holdForOpenPass("c1");
+      const { rerender } = renderHook((p: { ready: boolean }) => useOpenPass(m, args({ ...p, cardIds: [] })), {
+        initialProps: { ready: false },
+      });
+      await settle();
+      expect(m.isLinkingOnOpen("c1")).toBe(true);
+      rerender({ ready: true });
+      await settle();
+      expect(m.isLinkingOnOpen("c1")).toBe(false);
+    });
+
+    it("useWalkMemoryStore builds a memory that expects a pass: holds until endPass", () => {
+      const { result } = renderHook(() => useWalkMemoryStore());
+      result.current.holdForOpenPass("a");
+      expect(result.current.isLinkingOnOpen("a")).toBe(true);
+      act(() => result.current.endPass());
+      expect(result.current.isLinkingOnOpen("a")).toBe(false);
+    });
+
+    it("the standalone useWalkMemory has no pass to wait for, so holdForOpenPass has no effect", () => {
+      const { result } = renderHook(() => useWalkMemory());
+      result.current.holdForOpenPass("a");
+      expect(result.current.isLinkingOnOpen("a")).toBe(false);
     });
   });
 
