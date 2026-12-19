@@ -265,7 +265,7 @@ New memories: add the line to the matching `index-*.md`, never here.
 
 ## Topics
 
-- [Convex Backend](index-convex-backend.md) (48) — convex, op budget, paginate, search index, OCC, workpool, validators, bulkload, userProfiles, prod redaction
+- [Convex Backend](index-convex-backend.md) (49) — convex, op budget, paginate, search index, OCC, workpool, validators, bulkload, userProfiles, prod redaction
 - [Convex-Test and Unit Tests](index-convex-test-and-unit-tests.md) (55) — convex-test, vitest, happy-dom, vi.mock, stable useConvex mocks, fixtures, source pins, fake timers
 - [Gates and Tooling](index-gates-and-tooling.md) (27) — tsc red at baseline, typecheck skips, shared-worktree gates, nvmrc, macOS timeout/sed, stash, lockfile, ESLint
 - [Accessibility and Axe](index-a11y-and-axe.md) (39) — axe, aria labels, live region, focus, confirmdialog, sr-only, contrast, radiogroup, listitem names

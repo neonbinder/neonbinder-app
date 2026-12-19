@@ -79,9 +79,10 @@ import { assertCareerStintYears, maxCareerYear } from "../lib/players/career-yea
 import { cleanseExternalName } from "../lib/entities/cleanse-name";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import { tidyLookupEnrichmentFields } from "./lib/tidyLookupEnrichment";
+import { MAX_TIDY_NAME_LENGTH } from "./lib/tidyOpenPass";
 
-/** Longest printed name accepted, in characters. */
-export const MAX_TIDY_NAME_LENGTH = 120;
+/** Longest printed name accepted, in characters. One definition, in `lib/tidyOpenPass.ts` (the web's open pass reads it). */
+export { MAX_TIDY_NAME_LENGTH };
 
 /**
  * Cards one Apply to all write page changes. Do not shrink: more pages re-run
