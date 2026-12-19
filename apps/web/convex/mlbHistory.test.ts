@@ -231,7 +231,7 @@ async function seedLeague(t: T, sportId: Id<"selectorOptions">, name: string, ml
   );
 }
 
-type Stint = { teamId: Id<"teams">; fromYear?: number; toYear?: number; role?: "manager" };
+type Stint = { teamId: Id<"teams">; fromYear?: number; toYear?: number; role?: "manager" | "coach" };
 async function seedPlayer(
   t: T,
   sportId: Id<"selectorOptions">,
@@ -577,6 +577,29 @@ describe("a real two-season run", () => {
     expect((await players(real.t)).map((p) => p.name).sort()).toEqual(
       ["Alden Quillfeather", "Barrett Moonwhistle", MANAGER.name].sort(),
     );
+  });
+
+  test("a coach whose MLB id changed is never given the new id by a history run, and nothing is asked (NEO-817)", async () => {
+    const world = (coach: Person) => ({
+      coaches: {
+        [`${SPARKS}:2024`]: [MANAGER, coach],
+        [`${SPARKS}:2025`]: [MANAGER, coach],
+      },
+    });
+    const coach = { ...person(900301, "Odell Fairhaven"), job: "COAB", born: undefined };
+    const { t, sportId, sparks } = await standard(world(coach));
+    const mine = await seedPlayer(t, sportId, "Odell Fairhaven", {
+      mlbamId: 900399,
+      birthYear: 1968,
+      teamYears: [
+        { teamId: sparks, fromYear: 2024, toYear: 2025, role: "coach" },
+      ],
+    });
+    const before = await t.run((ctx) => ctx.db.get(mine));
+    await history(t);
+    expect(await t.run((ctx) => ctx.db.get(mine))).toEqual(before);
+    expect(await playerBy(t, coach.id)).toBeUndefined();
+    expect((await suggestions(t)).filter((s) => s.kind === "playerIdentity")).toEqual([]);
   });
 
   test("a rehab assignment in 2009 or later is skipped: no stint, and no player is made for a man NB holds no row for", async () => {

@@ -760,6 +760,13 @@ export type TeamPassEnv = {
    * the managers only (coaches are not a backfill).
    */
   staffRoles: ReadonlyArray<StintRole>;
+  /**
+   * NEO-817: whether a coach whose MLB person id changed keeps NB's row and
+   * takes the new id (`coachIdSwaps`). The current season's nightly says true;
+   * the history run says false. Absent = false: nothing swaps unless a caller
+   * asks.
+   */
+  swapCoachIds?: boolean;
   /** Whether the rosters pass has a cursor (a later night: the window is not the season). */
   hasCursor: boolean;
   seenPairs: Set<string>;
@@ -936,6 +943,9 @@ export async function staffOfTeam(
     carry.failures.push({ pass: "rosters", message: res.error });
     return;
   }
+  // NEO-817: the club's whole staff as fetched, managers included, judged before
+  // any name or career is filtered and the same for every chunk of the night.
+  const staffIds = env.swapCoachIds === true ? res.data.map((m) => m.personId) : undefined;
   for (const role of roles) {
     const staff = role === "manager" ? pickManagers(res.data) : pickCoaches(res.data);
     const usable = staff.filter((m) => rosterNameIsUsable(m.fullName));
@@ -960,6 +970,7 @@ export async function staffOfTeam(
           rows: part,
           releases: [],
           role,
+          ...(role === "coach" && staffIds !== undefined ? { staffIds } : {}),
           ...planCarryArgs(carry, plan),
         }),
       ),
@@ -1032,6 +1043,7 @@ async function rostersStep(
     releases: txn.releases,
     readStart,
     staffRoles: ["manager", "coach"],
+    swapCoachIds: true,
     hasCursor,
     seenPairs,
     serial,

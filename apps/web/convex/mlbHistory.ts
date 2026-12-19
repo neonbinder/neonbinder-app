@@ -445,6 +445,8 @@ async function work(
     readEnd: `${pos.season}-12-31`,
     // NEO-858: the backfill keeps managers only; coaches come with the nightly.
     staffRoles: ["manager"],
+    // NEO-817: a changed coach id is the current season's nightly's to swap, never a backfill's.
+    swapCoachIds: false,
     hasCursor: false,
     seenPairs: new Set((carry.targets ?? []).map(([playerId, personId]) => `${playerId}:${personId}`)),
     serial: serialRunner(),

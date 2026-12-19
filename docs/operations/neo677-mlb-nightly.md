@@ -37,6 +37,18 @@ public MLB Stats API host, `statsapi.mlb.com`.
   later night; only approving or dismissing the question frees him. There is one
   open question per MLB person (a new raise replaces the old row), so a rerun is
   quiet.
+- **A coach's changed MLB id (NEO-817).** MLB sometimes gives a former player a
+  second person id when he becomes a coach, so NB's row holds the old one and
+  the name finds one player linked to a different MLB person. In the current
+  season's nightly, for a coach row only, when nobody holds the incoming id,
+  that player is the only one of his name in the sport, he already has a coach
+  stint for this club covering the season, and his held id is not also on that
+  club's coach roster tonight (managers included, judged on the roster as
+  fetched), the player takes the incoming id and no question is raised: the
+  old id is discarded, nothing else on the row changes. Anything else is asked
+  as before. This runs before the leave-alone above, so a question already open
+  for such a coach is answered by the same night's sweep. A history run never
+  does it. No counter records a swap.
 - **Does not:** delete or rename an NB row; overwrite a value NB already holds
   (a difference is a suggestion); create anyone from the people feed; write a
   stint for a club whose name MLB gives differently (its roster waits until an
