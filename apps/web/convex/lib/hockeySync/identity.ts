@@ -11,6 +11,9 @@
  *    an operator question, never a pick. It is the port of the college night's
  *    `decideCollegeBridge` (the id bridge of `applyRosterRows`) over a coach:
  *    the question is raised on the id he holds and keyed by the coach's own id.
+ *    A holder outside hockey is asked about whatever his name says
+ *    (`holderOutsideSport`, keyed by the player id he holds), exactly as the
+ *    college bridge and `applyRosterRows`' bridge ask about theirs.
  *
  * The question's slot and source come in as the caller's `CoachIdentitySource`
  * (`NHL_COACH_SLOT` and the `nhl` sync source).
@@ -56,6 +59,11 @@ export type CoachBridgeHolder = {
   id: Id<"players">;
   nameNormalized: string;
   aliases?: ReadonlyArray<string>;
+  /**
+   * The writer's `!playerBelongsToSport(ctx, holder, sportId)`, never decided
+   * from a text (the college bridge's `outsideFootball`). Absent: in the sport.
+   */
+  outsideSport?: boolean;
 };
 
 export type CoachBridgeDecision =
@@ -69,13 +77,17 @@ export type CoachBridgeDecision =
  * coach no NB player holds by `nhlCoachId`.
  *  - no player id on the record, or nobody holds it: `none` (the ordinary coach
  *    identity rules, by his coach id and then by name, run as for any coach);
- *  - one holder whose name or alias agrees (`namesAgree`, the shared matcher):
- *    `adopt` him;
+ *  - one holder in the sport whose name or alias agrees (`namesAgree`, the
+ *    shared matcher): `adopt` him;
+ *  - one holder outside the sport, whatever his name: a `holderOutsideSport`
+ *    question on him, keyed by the player id he holds (never adopted: the
+ *    loader would refuse a player outside its sport);
  *  - one holder whose name disagrees: a `nameTie` question on him;
  *  - two or more holders: a `nameTie` question on the lowest id, the rest listed
  *    (capped), never the first.
- * The question is a manager question (`source: "manager"`) keyed by the coach's
- * own id in `source.slot`, so approving it links that id.
+ * The question is a manager question (`source: "manager"`), keyed by the coach's
+ * own id in `source.slot` so approving it links that id, except the outside-sport
+ * one, which is keyed by the player id he holds.
  */
 export function decideNhlCoachBridge(args: {
   coach: { nhlCoachId: string; nhlPlayerId: string | null; fullName: string; birthDate?: string | null };
@@ -86,8 +98,28 @@ export function decideNhlCoachBridge(args: {
 }): CoachBridgeDecision {
   const { coach, holders, season, teamId, source } = args;
   if (coach.nhlPlayerId === null || holders.length === 0) return { kind: "none" };
-  if (holders.length === 1 && namesAgree(coach.fullName, holders[0])) {
+  if (holders.length === 1 && holders[0].outsideSport !== true && namesAgree(coach.fullName, holders[0])) {
     return { kind: "adopt", playerId: holders[0].id };
+  }
+  const birth =
+    coach.birthDate != null && isBirthDate(coach.birthDate) ? { mlbBirthDate: coach.birthDate } : {};
+  if (holders.length === 1 && holders[0].outsideSport === true) {
+    return {
+      kind: "ask",
+      draft: {
+        kind: "playerIdentity",
+        targetId: holders[0].id,
+        season,
+        syncSource: source.syncSource,
+        reason: "holderOutsideSport",
+        sourceId: { slot: NHL_PLAYER_SLOT, value: coach.nhlPlayerId },
+        mlbName: coach.fullName,
+        ...birth,
+        otherPlayerIds: [],
+        rosterTeamId: teamId,
+        source: "manager",
+      },
+    };
   }
   const sorted = holders.map((h) => h.id).sort((a, b) => String(a).localeCompare(String(b)));
   return {
@@ -100,7 +132,7 @@ export function decideNhlCoachBridge(args: {
       reason: "nameTie",
       sourceId: { slot: source.slot, value: coach.nhlCoachId },
       mlbName: coach.fullName,
-      ...(coach.birthDate != null && isBirthDate(coach.birthDate) ? { mlbBirthDate: coach.birthDate } : {}),
+      ...birth,
       otherPlayerIds: capIdentityCandidates(sorted.slice(1)),
       rosterTeamId: teamId,
       source: "manager",

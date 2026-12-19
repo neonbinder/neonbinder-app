@@ -96,6 +96,44 @@ describe("decideNhlCoachBridge (D4)", () => {
     if (out.kind === "ask") expect(isStorableSuggestion({ ...out.draft, updatedAt: 0 })).toBe(true);
   });
 
+  test("a holder outside hockey is a question keyed by the id he holds, whatever his name; never an adopt", () => {
+    const out = (name: string) =>
+      decide([{ ...holder("a", name), outsideSport: true }], coach({ birthDate: "1970-02-03" }));
+    for (const name of ["Corwin Ashbell", "Tobias Fennimore"]) {
+      const asked = out(name);
+      expect(asked).toEqual({
+        kind: "ask",
+        draft: {
+          kind: "playerIdentity",
+          targetId: "a",
+          season: 2026,
+          syncSource: "nhl",
+          reason: "holderOutsideSport",
+          sourceId: { slot: NHL_PLAYER_SLOT, value: "8470001" },
+          mlbName: "Corwin Ashbell",
+          mlbBirthDate: "1970-02-03",
+          otherPlayerIds: [],
+          rosterTeamId: team,
+          source: "manager",
+        },
+      });
+      if (asked.kind === "ask") expect(isStorableSuggestion({ ...asked.draft, updatedAt: 0 })).toBe(true);
+    }
+  });
+
+  test("a holder marked in the sport, or not marked, is judged by his name alone", () => {
+    expect(decide([{ ...holder("a", "Corwin Ashbell"), outsideSport: false }]).kind).toBe("adopt");
+    expect(decide([{ ...holder("a", "Tobias Fennimore"), outsideSport: false }])).toMatchObject({
+      kind: "ask",
+      draft: { reason: "nameTie", sourceId: { slot: NHL_COACH_SLOT, value: "5001" } },
+    });
+  });
+
+  test("two holders are a nameTie even when one is outside hockey", () => {
+    const out = decide([holder("b", "Corwin Ashbell"), { ...holder("a", "Corwin Ashbell"), outsideSport: true }]);
+    expect(out).toMatchObject({ kind: "ask", draft: { reason: "nameTie", targetId: "a", otherPlayerIds: ["b"] } });
+  });
+
   test("no player id on the record, or nobody holding it, leaves the coach to the ordinary rules", () => {
     expect(decide([holder("a", "Corwin Ashbell")], coach({ nhlPlayerId: null }))).toEqual({ kind: "none" });
     expect(decide([])).toEqual({ kind: "none" });
