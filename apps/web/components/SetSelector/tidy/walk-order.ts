@@ -36,88 +36,16 @@
  * A new sitting (the commit landing, the pill pressed) starts both empty, so a
  * card skipped last time is offered again. A refresh keeps them.
  */
-import { compareCardNumbers } from "@/lib/cards/card-number";
-import {
-  deriveCardAttention,
-  isAwaitingTeamLookup,
-  liveAttentionFor,
-  type AttentionCardRow,
-  type LiveCareerGap,
-  type TitleDrops,
-} from "../card-attention";
-import type { AttributeTagMap } from "../../../convex/lib/attributeTags";
 import type { TidyAttention } from "./tile-types";
 
-/** The career gaps read live, by card id (`useLeafCareerGaps`). A card with none is absent. */
-export type CareerGapsByCard = ReadonlyMap<string, readonly LiveCareerGap[]>;
-const NO_GAPS: CareerGapsByCard = new Map();
-
-/** The row fields the walk reads, on top of what the attention rule reads. */
-export type WalkRow = AttentionCardRow & {
-  _id: string;
-  cardNumber: string;
-  /** The checklist the card was printed in; on a guest it is the home set (NEO-710 reads it). */
-  selectorOptionId?: string;
-};
-
-/**
- * Have this card's lookups finished? Its automatic team lookup has answered.
- * A lookup never blocks a card, it only moves it later.
- */
-export function lookupsFinished(row: WalkRow): boolean {
-  return !isAwaitingTeamLookup(row);
-}
-
-export type WalkEntry<Row extends WalkRow> = {
-  row: Row;
-  attention: TidyAttention;
-  /** The card's lookups have finished. */
-  ready: boolean;
-};
-
-/** Every card that needs a person, in walk order. */
-export function walkOrder<Row extends WalkRow>(
-  rows: readonly Row[],
-  careerGaps: CareerGapsByCard = NO_GAPS,
-  leafRank: (row: Row) => number = () => 0,
-  /**
-   * NEO-710: the checklist's own leaf and its default Print run, so a home card
-   * whose run differs joins the walk (blue). Omitted: no card raises that item.
-   * NEO-711: and its "Drop Team / Drop Number when necessary" settings, so a
-   * home card whose cut title they release leaves the walk. Omitted: none is
-   * released.
-   */
-  leaf?: {
-    leafId: string;
-    printRun: number | undefined;
-    titleDrops?: TitleDrops;
-    /**
-     * NEO-743: the card-tag vocabulary, so a card carrying an unknown tag joins
-     * the walk (blue). Omitted (not read yet): no card raises it.
-     */
-    knownTags?: AttributeTagMap;
-  },
-): WalkEntry<Row>[] {
-  const entries: WalkEntry<Row>[] = [];
-  for (const row of rows) {
-    const attention = deriveCardAttention(
-      row,
-      leaf
-        ? liveAttentionFor(row, leaf.leafId, careerGaps.get(row._id), leaf.printRun, leaf.titleDrops, leaf.knownTags)
-        : { careerGaps: careerGaps.get(row._id) },
-    );
-    if (attention.level === "none") continue;
-    entries.push({ row, attention, ready: lookupsFinished(row) });
-  }
-  // The rank is computed once per card, not inside the comparator.
-  const rank = new Map(entries.map((e) => [e.row._id, leafRank(e.row)]));
-  return entries.sort(
-    (a, b) =>
-      Number(!a.ready) - Number(!b.ready) ||
-      (rank.get(a.row._id) ?? 0) - (rank.get(b.row._id) ?? 0) ||
-      compareCardNumbers(a.row.cardNumber, b.row.cardNumber),
-  );
-}
+// NEO-906: the walk's membership and order live in `convex/lib/tidyWalkOrder.ts`.
+export {
+  lookupsFinished,
+  walkOrder,
+  type CareerGapsByCard,
+  type WalkEntry,
+  type WalkRow,
+} from "../../../convex/lib/tidyWalkOrder";
 
 /** What a sitting remembers. */
 export type WalkSitting = {

@@ -2,7 +2,7 @@ import { query, mutation, internalMutation, internalQuery } from "./_generated/s
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { PaginationResult } from "convex/server";
 import { internal } from "./_generated/api";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer, type ObjectType } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   getCurrentUserId,
@@ -293,51 +293,67 @@ export const findManyByNameAndSport = internalQuery({
  * `label` is composed here rather than in each client so a team reads the same
  * way — "Winnipeg Jets · 1972–1996" — wherever the choice is offered.
  */
-export const erasByNameAndSport = query({
-  args: {
+const erasByNameAndSportArgs = {
+  name: v.string(),
+  sportId: v.id("selectorOptions"),
+};
+
+const erasByNameAndSportReturns = v.array(
+  v.object({
+    _id: v.id("teams"),
     name: v.string(),
-    sportId: v.id("selectorOptions"),
-  },
-  returns: v.array(
-    v.object({
-      _id: v.id("teams"),
-      name: v.string(),
-      location: v.optional(v.string()),
-      yearsActive: v.optional(
-        v.object({ from: v.number(), to: v.optional(v.number()) }),
-      ),
-      label: v.string(),
-      /**
-       * NEO-602 — `true` when the row only ANSWERS to the name (an alias) and
-       * is not called it. Absent for a row whose own name it is. Lets the New
-       * Team form say "answers to this name as an alias" instead of "already
-       * exists", which is false for these.
-       */
-      viaAlias: v.optional(v.boolean()),
-    }),
-  ),
+    location: v.optional(v.string()),
+    yearsActive: v.optional(
+      v.object({ from: v.number(), to: v.optional(v.number()) }),
+    ),
+    label: v.string(),
+    /**
+     * NEO-602 — `true` when the row only ANSWERS to the name (an alias) and
+     * is not called it. Absent for a row whose own name it is. Lets the New
+     * Team form say "answers to this name as an alias" instead of "already
+     * exists", which is false for these.
+     */
+    viaAlias: v.optional(v.boolean()),
+  }),
+);
+
+export const erasByNameAndSport = query({
+  args: erasByNameAndSportArgs,
+  returns: erasByNameAndSportReturns,
   handler: async (ctx, args) => {
     if (!(await getCurrentUserId(ctx))) return [];
-    const rows = await findTeamsByFullName(ctx, args.sportId, args.name);
-    const key = normalizeTeamName(args.name);
-    return rows
-      .map((team) => ({
-        _id: team._id,
-        name: team.name,
-        ...(team.nameNormalized !== key ? { viaAlias: true } : {}),
-        ...(team.location !== undefined ? { location: team.location } : {}),
-        ...(team.yearsActive !== undefined
-          ? { yearsActive: team.yearsActive }
-          : {}),
-        label: teamOptionLabel(teamFullName(team), team.yearsActive),
-      }))
-      // Oldest era first: a lineage reads forwards, and an operator scanning
-      // "1972–1996 / 2011–present" is reading a history.
-      .sort(
-        (a, b) => (a.yearsActive?.from ?? Infinity) - (b.yearsActive?.from ?? Infinity),
-      );
+    return await erasByNameAndSportImpl(ctx, args);
   },
 });
+
+/**
+ * NEO-906: `erasByNameAndSport`'s body after the sign-in check, so the server's
+ * whole-set worklist offers a listing's printed team name as the same choices
+ * the Tidy Up team tile does.
+ */
+export async function erasByNameAndSportImpl(
+  ctx: QueryCtx,
+  args: ObjectType<typeof erasByNameAndSportArgs>,
+): Promise<Infer<typeof erasByNameAndSportReturns>> {
+  const rows = await findTeamsByFullName(ctx, args.sportId, args.name);
+  const key = normalizeTeamName(args.name);
+  return rows
+    .map((team) => ({
+      _id: team._id,
+      name: team.name,
+      ...(team.nameNormalized !== key ? { viaAlias: true } : {}),
+      ...(team.location !== undefined ? { location: team.location } : {}),
+      ...(team.yearsActive !== undefined
+        ? { yearsActive: team.yearsActive }
+        : {}),
+      label: teamOptionLabel(teamFullName(team), team.yearsActive),
+    }))
+    // Oldest era first: a lineage reads forwards, and an operator scanning
+    // "1972–1996 / 2011–present" is reading a history.
+    .sort(
+      (a, b) => (a.yearsActive?.from ?? Infinity) - (b.yearsActive?.from ?? Infinity),
+    );
+}
 
 /**
  * NEO-208 security condition — a bound on an operator-typed team name.

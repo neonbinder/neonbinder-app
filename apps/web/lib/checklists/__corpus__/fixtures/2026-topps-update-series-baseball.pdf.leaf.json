@@ -44954,62 +44954,99 @@
         "rookie": true,
         "subset": "ROOKIE DEBUT"
       },
-      {"number":"US26","players":["Gleyber Torres"],"teams":["Detroit Tigers"],"subset":"VETERAN COMBOS"},
-      {"number":"US26","players":["Kevin McGonigle"],"teams":["Detroit Tigers"],"rookie":true,"subset":"VETERAN COMBOS"},
+      {
+        "number": "US26",
+        "players": ["Gleyber Torres","Kevin McGonigle"],
+        "teams": ["Detroit Tigers"],
+        "rookie": true,
+        "subset": "VETERAN COMBOS"
+      },
       {
         "number": "US80",
-        "players": ["Konnor Griffin"],
+        "players": ["Konnor Griffin","Oneil Cruz"],
         "teams": ["Pittsburgh Pirates"],
         "rookie": true,
         "subset": "VETERAN COMBOS"
       },
-      {"number":"US80","players":["Oneil Cruz"],"teams":["Pittsburgh Pirates"],"subset":"VETERAN COMBOS"},
-      {"number":"US93","players":["Manny Machado"],"teams":["San Diego Padres"],"subset":"VETERAN COMBOS"},
-      {"number":"US93","players":["Fernando Tatis Jr."],"teams":["San Diego Padres"],"subset":"VETERAN COMBOS"},
-      {"number":"US102","players":["Shohei Ohtani"],"teams":["Los Angeles Dodgers"],"subset":"VETERAN COMBOS"},
-      {"number":"US102","players":["Kyle Tucker"],"teams":["Los Angeles Dodgers"],"subset":"VETERAN COMBOS"},
+      {
+        "number": "US93",
+        "players": ["Manny Machado","Fernando Tatis Jr."],
+        "teams": ["San Diego Padres"],
+        "subset": "VETERAN COMBOS"
+      },
+      {
+        "number": "US102",
+        "players": ["Shohei Ohtani","Kyle Tucker"],
+        "teams": ["Los Angeles Dodgers"],
+        "subset": "VETERAN COMBOS"
+      },
       {
         "number": "US103",
-        "players": ["Munetaka Murakami"],
+        "players": ["Munetaka Murakami","Miguel Vargas"],
         "teams": ["Chicago White Sox"],
         "rookie": true,
         "subset": "VETERAN COMBOS"
       },
-      {"number":"US103","players":["Miguel Vargas"],"teams":["Chicago White Sox"],"subset":"VETERAN COMBOS"},
-      {"number":"US130","players":["Bobby Witt Jr."],"teams":["Kansas City Royals"],"subset":"VETERAN COMBOS"},
-      {"number":"US130","players":["Salvador Perez"],"teams":["Kansas City Royals"],"subset":"VETERAN COMBOS"},
-      {"number":"US134","players":["Zach Neto"],"teams":["Angels"],"subset":"VETERAN COMBOS"},
-      {"number":"US134","players":["Mike trout"],"teams":["Angels"],"subset":"VETERAN COMBOS"},
-      {"number":"US153","players":["Francisco Lindor"],"teams":["New York Mets"],"subset":"VETERAN COMBOS"},
-      {"number":"US153","players":["Bo Bichette"],"teams":["New York Mets"],"subset":"VETERAN COMBOS"},
-      {"number":"US169","players":["Aaron Judge"],"teams":["New York Yankees"],"subset":"VETERAN COMBOS"},
-      {"number":"US169","players":["Cody Bellinger"],"teams":["New York Yankees"],"subset":"VETERAN COMBOS"},
-      {"number":"US176","players":["Masyn Winn"],"teams":["St. Louis Cardinals"],"subset":"VETERAN COMBOS"},
+      {
+        "number": "US130",
+        "players": ["Bobby Witt Jr.","Salvador Perez"],
+        "teams": ["Kansas City Royals"],
+        "subset": "VETERAN COMBOS"
+      },
+      {"number":"US134","players":["Zach Neto","Mike trout"],"teams":["Angels"],"subset":"VETERAN COMBOS"},
+      {
+        "number": "US153",
+        "players": ["Francisco Lindor","Bo Bichette"],
+        "teams": ["New York Mets"],
+        "subset": "VETERAN COMBOS"
+      },
+      {
+        "number": "US169",
+        "players": ["Aaron Judge","Cody Bellinger"],
+        "teams": ["New York Yankees"],
+        "subset": "VETERAN COMBOS"
+      },
       {
         "number": "US176",
-        "players": ["JJ Wetherholt"],
+        "players": ["Masyn Winn","JJ Wetherholt"],
         "teams": ["St. Louis Cardinals"],
         "rookie": true,
         "subset": "VETERAN COMBOS"
       },
-      {"number":"US184","players":["Vladimir Guerrero Jr."],"teams":["Toronto Blue Jays"],"subset":"VETERAN COMBOS"},
       {
         "number": "US184",
-        "players": ["Kazuma Okamoto"],
+        "players": ["Vladimir Guerrero Jr.","Kazuma Okamoto"],
         "teams": ["Toronto Blue Jays"],
         "rookie": true,
         "subset": "VETERAN COMBOS"
       },
-      {"number":"US247","players":["Roman Anthony"],"teams":["Boston Red Sox"],"rookie":true,"subset":"VETERAN COMBOS"},
-      {"number":"US247","players":["Willson Contreras"],"teams":["Boston Red Sox"],"subset":"VETERAN COMBOS"},
-      {"number":"US267","players":["Pete Alonso"],"teams":["Baltimore Orioles"],"subset":"VETERAN COMBOS"},
-      {"number":"US267","players":["Gunnar Henderson"],"teams":["Baltimore Orioles"],"subset":"VETERAN COMBOS"},
-      {"number":"US325","players":["Alex Bregman"],"teams":["Chicago Cubs"],"subset":"VETERAN COMBOS"},
-      {"number":"US325","players":["Dansby Swanson"],"teams":["Chicago Cubs"],"subset":"VETERAN COMBOS"},
-      {"number":"US337","players":["Elly De La Cruz"],"teams":["Cincinnati Reds"],"subset":"VETERAN COMBOS"},
-      {"number":"US337","players":["Sal Stewart"],"teams":["Cincinnati Reds"],"rookie":true,"subset":"VETERAN COMBOS"},
-      {"number":"US347","players":["Ronald Acuña Jr."],"teams":["Atlanta Braves"],"subset":"VETERAN COMBOS"},
-      {"number":"US347","players":["Michael Harris II"],"teams":["Atlanta Braves"],"subset":"VETERAN COMBOS"},
+      {
+        "number": "US247",
+        "players": ["Roman Anthony","Willson Contreras"],
+        "teams": ["Boston Red Sox"],
+        "rookie": true,
+        "subset": "VETERAN COMBOS"
+      },
+      {
+        "number": "US267",
+        "players": ["Pete Alonso","Gunnar Henderson"],
+        "teams": ["Baltimore Orioles"],
+        "subset": "VETERAN COMBOS"
+      },
+      {"number":"US325","players":["Alex Bregman","Dansby Swanson"],"teams":["Chicago Cubs"],"subset":"VETERAN COMBOS"},
+      {
+        "number": "US337",
+        "players": ["Elly De La Cruz","Sal Stewart"],
+        "teams": ["Cincinnati Reds"],
+        "rookie": true,
+        "subset": "VETERAN COMBOS"
+      },
+      {
+        "number": "US347",
+        "players": ["Ronald Acuña Jr.","Michael Harris II"],
+        "teams": ["Atlanta Braves"],
+        "subset": "VETERAN COMBOS"
+      },
       {"number":"US33","players":["Pete Crow-Armstrong"],"teams":["Chicago Cubs"],"subset":"SEASON HIGHLIGHTS"},
       {
         "number": "US99",
@@ -47010,190 +47047,104 @@
       },
       {
         "number": "US26",
-        "players": ["Gleyber Torres"],
-        "teams": ["Detroit Tigers"],
-        "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
-      },
-      {
-        "number": "US26",
-        "players": ["Kevin McGonigle"],
+        "players": ["Gleyber Torres","Kevin McGonigle"],
         "teams": ["Detroit Tigers"],
         "rookie": true,
         "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
       },
       {
         "number": "US80",
-        "players": ["Konnor Griffin"],
+        "players": ["Konnor Griffin","Oneil Cruz"],
         "teams": ["Pittsburgh Pirates"],
         "rookie": true,
         "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
       },
       {
-        "number": "US80",
-        "players": ["Oneil Cruz"],
-        "teams": ["Pittsburgh Pirates"],
-        "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
-      },
-      {
         "number": "US93",
-        "players": ["Manny Machado"],
-        "teams": ["San Diego Padres"],
-        "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
-      },
-      {
-        "number": "US93",
-        "players": ["Fernando Tatis Jr."],
+        "players": ["Manny Machado","Fernando Tatis Jr."],
         "teams": ["San Diego Padres"],
         "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
       },
       {
         "number": "US102",
-        "players": ["Shohei Ohtani"],
-        "teams": ["Los Angeles Dodgers"],
-        "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
-      },
-      {
-        "number": "US102",
-        "players": ["Kyle Tucker"],
+        "players": ["Shohei Ohtani","Kyle Tucker"],
         "teams": ["Los Angeles Dodgers"],
         "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
       },
       {
         "number": "US103",
-        "players": ["Munetaka Murakami"],
+        "players": ["Munetaka Murakami","Miguel Vargas"],
         "teams": ["Chicago White Sox"],
         "rookie": true,
         "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
       },
       {
-        "number": "US103",
-        "players": ["Miguel Vargas"],
-        "teams": ["Chicago White Sox"],
-        "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
-      },
-      {
         "number": "US130",
-        "players": ["Bobby Witt Jr."],
+        "players": ["Bobby Witt Jr.","Salvador Perez"],
         "teams": ["Kansas City Royals"],
         "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
       },
       {
-        "number": "US130",
-        "players": ["Salvador Perez"],
-        "teams": ["Kansas City Royals"],
-        "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
-      },
-      {"number":"US134","players":["Zach Neto"],"teams":["Angels"],"subset":"VETERANS COMBOS GOLDEN MIRROR VARIATION"},
-      {"number":"US134","players":["Mike Trout"],"teams":["Angels"],"subset":"VETERANS COMBOS GOLDEN MIRROR VARIATION"},
-      {
-        "number": "US153",
-        "players": ["Francisco Lindor"],
-        "teams": ["New York Mets"],
+        "number": "US134",
+        "players": ["Zach Neto","Mike Trout"],
+        "teams": ["Angels"],
         "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
       },
       {
         "number": "US153",
-        "players": ["Bo Bichette"],
+        "players": ["Francisco Lindor","Bo Bichette"],
         "teams": ["New York Mets"],
         "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
       },
       {
         "number": "US169",
-        "players": ["Aaron Judge"],
-        "teams": ["New York Yankees"],
-        "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
-      },
-      {
-        "number": "US169",
-        "players": ["Cody Bellinger"],
+        "players": ["Aaron Judge","Cody Bellinger"],
         "teams": ["New York Yankees"],
         "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
       },
       {
         "number": "US176",
-        "players": ["Masyn Winn"],
-        "teams": ["St. Louis Cardinals"],
-        "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
-      },
-      {
-        "number": "US176",
-        "players": ["JJ Wetherholt"],
+        "players": ["Masyn Winn","JJ Wetherholt"],
         "teams": ["St. Louis Cardinals"],
         "rookie": true,
         "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
       },
       {
         "number": "US184",
-        "players": ["Vladimir Guerrero Jr."],
-        "teams": ["Toronto Blue Jays"],
-        "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
-      },
-      {
-        "number": "US184",
-        "players": ["Kazuma Okamoto"],
+        "players": ["Vladimir Guerrero Jr.","Kazuma Okamoto"],
         "teams": ["Toronto Blue Jays"],
         "rookie": true,
         "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
       },
       {
         "number": "US247",
-        "players": ["Roman Anthony"],
+        "players": ["Roman Anthony","Willson Contreras"],
         "teams": ["Boston Red Sox"],
         "rookie": true,
         "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
       },
       {
-        "number": "US247",
-        "players": ["Willson Contreras"],
-        "teams": ["Boston Red Sox"],
-        "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
-      },
-      {
         "number": "US267",
-        "players": ["Pete Alonso"],
-        "teams": ["Baltimore Orioles"],
-        "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
-      },
-      {
-        "number": "US267",
-        "players": ["Gunnar Henderson"],
+        "players": ["Pete Alonso","Gunnar Henderson"],
         "teams": ["Baltimore Orioles"],
         "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
       },
       {
         "number": "US325",
-        "players": ["Alex Bregman"],
-        "teams": ["Chicago Cubs"],
-        "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
-      },
-      {
-        "number": "US325",
-        "players": ["Dansby Swanson"],
+        "players": ["Alex Bregman","Dansby Swanson"],
         "teams": ["Chicago Cubs"],
         "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
       },
       {
         "number": "US337",
-        "players": ["Elly De La Cruz"],
-        "teams": ["Cincinnati Reds"],
-        "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
-      },
-      {
-        "number": "US337",
-        "players": ["Sal Stewart"],
+        "players": ["Elly De La Cruz","Sal Stewart"],
         "teams": ["Cincinnati Reds"],
         "rookie": true,
         "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
       },
       {
         "number": "US347",
-        "players": ["Ronald Acuña Jr."],
-        "teams": ["Atlanta Braves"],
-        "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
-      },
-      {
-        "number": "US347",
-        "players": ["Michael Harris II"],
+        "players": ["Ronald Acuña Jr.","Michael Harris II"],
         "teams": ["Atlanta Braves"],
         "subset": "VETERANS COMBOS GOLDEN MIRROR VARIATION"
       },
@@ -47926,175 +47877,104 @@
       },
       {
         "number": "US26",
-        "players": ["Gleyber Torres"],
-        "teams": ["Detroit Tigers"],
-        "subset": "VETERAN COMBOS CLEAR VARIATION"
-      },
-      {
-        "number": "US26",
-        "players": ["Kevin McGonigle"],
+        "players": ["Gleyber Torres","Kevin McGonigle"],
         "teams": ["Detroit Tigers"],
         "rookie": true,
         "subset": "VETERAN COMBOS CLEAR VARIATION"
       },
       {
         "number": "US80",
-        "players": ["Konnor Griffin"],
+        "players": ["Konnor Griffin","Oneil Cruz"],
         "teams": ["Pittsburgh Pirates"],
         "rookie": true,
         "subset": "VETERAN COMBOS CLEAR VARIATION"
       },
       {
-        "number": "US80",
-        "players": ["Oneil Cruz"],
-        "teams": ["Pittsburgh Pirates"],
-        "subset": "VETERAN COMBOS CLEAR VARIATION"
-      },
-      {
         "number": "US93",
-        "players": ["Manny Machado"],
-        "teams": ["San Diego Padres"],
-        "subset": "VETERAN COMBOS CLEAR VARIATION"
-      },
-      {
-        "number": "US93",
-        "players": ["Fernando Tatis Jr."],
+        "players": ["Manny Machado","Fernando Tatis Jr."],
         "teams": ["San Diego Padres"],
         "subset": "VETERAN COMBOS CLEAR VARIATION"
       },
       {
         "number": "US102",
-        "players": ["Shohei Ohtani"],
-        "teams": ["Los Angeles Dodgers"],
-        "subset": "VETERAN COMBOS CLEAR VARIATION"
-      },
-      {
-        "number": "US102",
-        "players": ["Kyle Tucker"],
+        "players": ["Shohei Ohtani","Kyle Tucker"],
         "teams": ["Los Angeles Dodgers"],
         "subset": "VETERAN COMBOS CLEAR VARIATION"
       },
       {
         "number": "US103",
-        "players": ["Munetaka Murakami"],
+        "players": ["Munetaka Murakami","Miguel Vargas"],
         "teams": ["Chicago White Sox"],
         "rookie": true,
         "subset": "VETERAN COMBOS CLEAR VARIATION"
       },
       {
-        "number": "US103",
-        "players": ["Miguel Vargas"],
-        "teams": ["Chicago White Sox"],
-        "subset": "VETERAN COMBOS CLEAR VARIATION"
-      },
-      {
         "number": "US130",
-        "players": ["Bobby Witt Jr."],
+        "players": ["Bobby Witt Jr.","Salvador Perez"],
         "teams": ["Kansas City Royals"],
         "subset": "VETERAN COMBOS CLEAR VARIATION"
       },
       {
-        "number": "US130",
-        "players": ["Salvador Perez"],
-        "teams": ["Kansas City Royals"],
+        "number": "US134",
+        "players": ["Zach Neto","Mike Trout"],
+        "teams": ["Angels"],
         "subset": "VETERAN COMBOS CLEAR VARIATION"
       },
-      {"number":"US134","players":["Zach Neto"],"teams":["Angels"],"subset":"VETERAN COMBOS CLEAR VARIATION"},
-      {"number":"US134","players":["Mike Trout"],"teams":["Angels"],"subset":"VETERAN COMBOS CLEAR VARIATION"},
       {
         "number": "US153",
-        "players": ["Francisco Lindor"],
+        "players": ["Francisco Lindor","Bo Bichette"],
         "teams": ["New York Mets"],
         "subset": "VETERAN COMBOS CLEAR VARIATION"
       },
-      {"number":"US153","players":["Bo Bichette"],"teams":["New York Mets"],"subset":"VETERAN COMBOS CLEAR VARIATION"},
       {
         "number": "US169",
-        "players": ["Aaron Judge"],
-        "teams": ["New York Yankees"],
-        "subset": "VETERAN COMBOS CLEAR VARIATION"
-      },
-      {
-        "number": "US169",
-        "players": ["Cody Bellinger"],
+        "players": ["Aaron Judge","Cody Bellinger"],
         "teams": ["New York Yankees"],
         "subset": "VETERAN COMBOS CLEAR VARIATION"
       },
       {
         "number": "US176",
-        "players": ["Masyn Winn"],
-        "teams": ["St. Louis Cardinals"],
-        "subset": "VETERAN COMBOS CLEAR VARIATION"
-      },
-      {
-        "number": "US176",
-        "players": ["JJ Wetherholt"],
+        "players": ["Masyn Winn","JJ Wetherholt"],
         "teams": ["St. Louis Cardinals"],
         "rookie": true,
         "subset": "VETERAN COMBOS CLEAR VARIATION"
       },
       {
         "number": "US184",
-        "players": ["Vladimir Guerrero Jr."],
-        "teams": ["Toronto Blue Jays"],
-        "subset": "VETERAN COMBOS CLEAR VARIATION"
-      },
-      {
-        "number": "US184",
-        "players": ["Kazuma Okamoto"],
+        "players": ["Vladimir Guerrero Jr.","Kazuma Okamoto"],
         "teams": ["Toronto Blue Jays"],
         "rookie": true,
         "subset": "VETERAN COMBOS CLEAR VARIATION"
       },
       {
         "number": "US247",
-        "players": ["Roman Anthony"],
+        "players": ["Roman Anthony","Willson Contreras"],
         "teams": ["Boston Red Sox"],
         "rookie": true,
         "subset": "VETERAN COMBOS CLEAR VARIATION"
       },
       {
-        "number": "US247",
-        "players": ["Willson Contreras"],
-        "teams": ["Boston Red Sox"],
-        "subset": "VETERAN COMBOS CLEAR VARIATION"
-      },
-      {
         "number": "US267",
-        "players": ["Pete Alonso"],
+        "players": ["Pete Alonso","Gunnar Henderson"],
         "teams": ["Baltimore Orioles"],
         "subset": "VETERAN COMBOS CLEAR VARIATION"
       },
       {
-        "number": "US267",
-        "players": ["Gunnar Henderson"],
-        "teams": ["Baltimore Orioles"],
-        "subset": "VETERAN COMBOS CLEAR VARIATION"
-      },
-      {"number":"US325","players":["Alex Bregman"],"teams":["Chicago Cubs"],"subset":"VETERAN COMBOS CLEAR VARIATION"},
-      {"number":"US325","players":["Dansby Swanson"],"teams":["Chicago Cubs"],"subset":"VETERAN COMBOS CLEAR VARIATION"},
-      {
-        "number": "US337",
-        "players": ["Elly De La Cruz"],
-        "teams": ["Cincinnati Reds"],
+        "number": "US325",
+        "players": ["Alex Bregman","Dansby Swanson"],
+        "teams": ["Chicago Cubs"],
         "subset": "VETERAN COMBOS CLEAR VARIATION"
       },
       {
         "number": "US337",
-        "players": ["Sal Stewart"],
+        "players": ["Elly De La Cruz","Sal Stewart"],
         "teams": ["Cincinnati Reds"],
         "rookie": true,
         "subset": "VETERAN COMBOS CLEAR VARIATION"
       },
       {
         "number": "US347",
-        "players": ["Ronald Acuña Jr."],
-        "teams": ["Atlanta Braves"],
-        "subset": "VETERAN COMBOS CLEAR VARIATION"
-      },
-      {
-        "number": "US347",
-        "players": ["Michael Harris II"],
+        "players": ["Ronald Acuña Jr.","Michael Harris II"],
         "teams": ["Atlanta Braves"],
         "subset": "VETERAN COMBOS CLEAR VARIATION"
       },
@@ -48661,190 +48541,104 @@
       },
       {
         "number": "US26",
-        "players": ["Gleyber Torres"],
-        "teams": ["Detroit Tigers"],
-        "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
-      },
-      {
-        "number": "US26",
-        "players": ["Kevin McGonigle"],
+        "players": ["Gleyber Torres","Kevin McGonigle"],
         "teams": ["Detroit Tigers"],
         "rookie": true,
         "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
       },
       {
         "number": "US80",
-        "players": ["Konnor Griffin"],
+        "players": ["Konnor Griffin","Oneil Cruz"],
         "teams": ["Pittsburgh Pirates"],
         "rookie": true,
         "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
       },
       {
-        "number": "US80",
-        "players": ["Oneil Cruz"],
-        "teams": ["Pittsburgh Pirates"],
-        "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
-      },
-      {
         "number": "US93",
-        "players": ["Manny Machado"],
-        "teams": ["San Diego Padres"],
-        "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
-      },
-      {
-        "number": "US93",
-        "players": ["Fernando Tatis Jr."],
+        "players": ["Manny Machado","Fernando Tatis Jr."],
         "teams": ["San Diego Padres"],
         "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
       },
       {
         "number": "US102",
-        "players": ["Shohei Ohtani"],
-        "teams": ["Los Angeles Dodgers"],
-        "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
-      },
-      {
-        "number": "US102",
-        "players": ["Kyle Tucker"],
+        "players": ["Shohei Ohtani","Kyle Tucker"],
         "teams": ["Los Angeles Dodgers"],
         "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
       },
       {
         "number": "US103",
-        "players": ["Munetaka Murakami"],
+        "players": ["Munetaka Murakami","Miguel Vargas"],
         "teams": ["Chicago White Sox"],
         "rookie": true,
         "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
       },
       {
-        "number": "US103",
-        "players": ["Miguel Vargas"],
-        "teams": ["Chicago White Sox"],
-        "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
-      },
-      {
         "number": "US130",
-        "players": ["Bobby Witt Jr."],
+        "players": ["Bobby Witt Jr.","Salvador Perez"],
         "teams": ["Kansas City Royals"],
         "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
       },
       {
-        "number": "US130",
-        "players": ["Salvador Perez"],
-        "teams": ["Kansas City Royals"],
-        "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
-      },
-      {"number":"US134","players":["Zach Neto"],"teams":["Angels"],"subset":"VETERAN COMBOS TRUE PHOTO VARIATION"},
-      {"number":"US134","players":["Mike Trout"],"teams":["Angels"],"subset":"VETERAN COMBOS TRUE PHOTO VARIATION"},
-      {
-        "number": "US153",
-        "players": ["Francisco Lindor"],
-        "teams": ["New York Mets"],
+        "number": "US134",
+        "players": ["Zach Neto","Mike Trout"],
+        "teams": ["Angels"],
         "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
       },
       {
         "number": "US153",
-        "players": ["Bo Bichette"],
+        "players": ["Francisco Lindor","Bo Bichette"],
         "teams": ["New York Mets"],
         "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
       },
       {
         "number": "US169",
-        "players": ["Aaron Judge"],
-        "teams": ["New York Yankees"],
-        "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
-      },
-      {
-        "number": "US169",
-        "players": ["Cody Bellinger"],
+        "players": ["Aaron Judge","Cody Bellinger"],
         "teams": ["New York Yankees"],
         "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
       },
       {
         "number": "US176",
-        "players": ["Masyn Winn"],
-        "teams": ["St. Louis Cardinals"],
-        "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
-      },
-      {
-        "number": "US176",
-        "players": ["JJ Wetherholt"],
+        "players": ["Masyn Winn","JJ Wetherholt"],
         "teams": ["St. Louis Cardinals"],
         "rookie": true,
         "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
       },
       {
         "number": "US184",
-        "players": ["Vladimir Guerrero Jr."],
-        "teams": ["Toronto Blue Jays"],
-        "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
-      },
-      {
-        "number": "US184",
-        "players": ["Kazuma Okamoto"],
+        "players": ["Vladimir Guerrero Jr.","Kazuma Okamoto"],
         "teams": ["Toronto Blue Jays"],
         "rookie": true,
         "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
       },
       {
         "number": "US247",
-        "players": ["Roman Anthony"],
+        "players": ["Roman Anthony","Willson Contreras"],
         "teams": ["Boston Red Sox"],
         "rookie": true,
         "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
       },
       {
-        "number": "US247",
-        "players": ["Willson Contreras"],
-        "teams": ["Boston Red Sox"],
-        "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
-      },
-      {
         "number": "US267",
-        "players": ["Pete Alonso"],
-        "teams": ["Baltimore Orioles"],
-        "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
-      },
-      {
-        "number": "US267",
-        "players": ["Gunnar Henderson"],
+        "players": ["Pete Alonso","Gunnar Henderson"],
         "teams": ["Baltimore Orioles"],
         "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
       },
       {
         "number": "US325",
-        "players": ["Alex Bregman"],
-        "teams": ["Chicago Cubs"],
-        "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
-      },
-      {
-        "number": "US325",
-        "players": ["Dansby Swanson"],
+        "players": ["Alex Bregman","Dansby Swanson"],
         "teams": ["Chicago Cubs"],
         "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
       },
       {
         "number": "US337",
-        "players": ["Elly De La Cruz"],
-        "teams": ["Cincinnati Reds"],
-        "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
-      },
-      {
-        "number": "US337",
-        "players": ["Sal Stewart"],
+        "players": ["Elly De La Cruz","Sal Stewart"],
         "teams": ["Cincinnati Reds"],
         "rookie": true,
         "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
       },
       {
         "number": "US347",
-        "players": ["Ronald Acuña Jr."],
-        "teams": ["Atlanta Braves"],
-        "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
-      },
-      {
-        "number": "US347",
-        "players": ["Michael Harris II"],
+        "players": ["Ronald Acuña Jr.","Michael Harris II"],
         "teams": ["Atlanta Braves"],
         "subset": "VETERAN COMBOS TRUE PHOTO VARIATION"
       },
@@ -49416,200 +49210,104 @@
       },
       {
         "number": "US26",
-        "players": ["Gleyber Torres"],
-        "teams": ["Detroit Tigers"],
-        "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
-      },
-      {
-        "number": "US26",
-        "players": ["Kevin McGonigle"],
+        "players": ["Gleyber Torres","Kevin McGonigle"],
         "teams": ["Detroit Tigers"],
         "rookie": true,
         "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
       },
       {
         "number": "US80",
-        "players": ["Konnor Griffin"],
+        "players": ["Konnor Griffin","Oneil Cruz"],
         "teams": ["Pittsburgh Pirates"],
         "rookie": true,
         "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
       },
       {
-        "number": "US80",
-        "players": ["Oneil Cruz"],
-        "teams": ["Pittsburgh Pirates"],
-        "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
-      },
-      {
         "number": "US93",
-        "players": ["Manny Machado"],
-        "teams": ["San Diego Padres"],
-        "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
-      },
-      {
-        "number": "US93",
-        "players": ["Fernando Tatis Jr."],
+        "players": ["Manny Machado","Fernando Tatis Jr."],
         "teams": ["San Diego Padres"],
         "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
       },
       {
         "number": "US102",
-        "players": ["Shohei Ohtani"],
-        "teams": ["Los Angeles Dodgers"],
-        "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
-      },
-      {
-        "number": "US102",
-        "players": ["Kyle Tucker"],
+        "players": ["Shohei Ohtani","Kyle Tucker"],
         "teams": ["Los Angeles Dodgers"],
         "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
       },
       {
         "number": "US103",
-        "players": ["Munetaka Murakami"],
+        "players": ["Munetaka Murakami","Miguel Vargas"],
         "teams": ["Chicago White Sox"],
         "rookie": true,
         "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
       },
       {
-        "number": "US103",
-        "players": ["Miguel Vargas"],
-        "teams": ["Chicago White Sox"],
-        "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
-      },
-      {
         "number": "US130",
-        "players": ["Bobby Witt Jr."],
-        "teams": ["Kansas City Royals"],
-        "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
-      },
-      {
-        "number": "US130",
-        "players": ["Salvador Perez"],
+        "players": ["Bobby Witt Jr.","Salvador Perez"],
         "teams": ["Kansas City Royals"],
         "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
       },
       {
         "number": "US134",
-        "players": ["Zach Neto"],
-        "teams": ["Angels"],
-        "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
-      },
-      {
-        "number": "US134",
-        "players": ["Mike Trout"],
+        "players": ["Zach Neto","Mike Trout"],
         "teams": ["Angels"],
         "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
       },
       {
         "number": "US153",
-        "players": ["Francisco Lindor"],
-        "teams": ["New York Mets"],
-        "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
-      },
-      {
-        "number": "US153",
-        "players": ["Bo Bichette"],
+        "players": ["Francisco Lindor","Bo Bichette"],
         "teams": ["New York Mets"],
         "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
       },
       {
         "number": "US169",
-        "players": ["Aaron Judge"],
-        "teams": ["New York Yankees"],
-        "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
-      },
-      {
-        "number": "US169",
-        "players": ["Cody Bellinger"],
+        "players": ["Aaron Judge","Cody Bellinger"],
         "teams": ["New York Yankees"],
         "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
       },
       {
         "number": "US176",
-        "players": ["Masyn Winn"],
-        "teams": ["St. Louis Cardinals"],
-        "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
-      },
-      {
-        "number": "US176",
-        "players": ["JJ Wetherholt"],
+        "players": ["Masyn Winn","JJ Wetherholt"],
         "teams": ["St. Louis Cardinals"],
         "rookie": true,
         "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
       },
       {
         "number": "US184",
-        "players": ["Vladimir Guerrero Jr."],
-        "teams": ["Toronto Blue Jays"],
-        "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
-      },
-      {
-        "number": "US184",
-        "players": ["Kazuma Okamoto"],
+        "players": ["Vladimir Guerrero Jr.","Kazuma Okamoto"],
         "teams": ["Toronto Blue Jays"],
         "rookie": true,
         "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
       },
       {
         "number": "US247",
-        "players": ["Roman Anthony"],
+        "players": ["Roman Anthony","Willson Contreras"],
         "teams": ["Boston Red Sox"],
         "rookie": true,
         "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
       },
       {
-        "number": "US247",
-        "players": ["Willson Contreras"],
-        "teams": ["Boston Red Sox"],
-        "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
-      },
-      {
         "number": "US267",
-        "players": ["Pete Alonso"],
-        "teams": ["Baltimore Orioles"],
-        "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
-      },
-      {
-        "number": "US267",
-        "players": ["Gunnar Henderson"],
+        "players": ["Pete Alonso","Gunnar Henderson"],
         "teams": ["Baltimore Orioles"],
         "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
       },
       {
         "number": "US325",
-        "players": ["Alex Bregman"],
-        "teams": ["Chicago Cubs"],
-        "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
-      },
-      {
-        "number": "US325",
-        "players": ["Dansby Swanson"],
+        "players": ["Alex Bregman","Dansby Swanson"],
         "teams": ["Chicago Cubs"],
         "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
       },
       {
         "number": "US337",
-        "players": ["Elly De La Cruz"],
-        "teams": ["Cincinnati Reds"],
-        "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
-      },
-      {
-        "number": "US337",
-        "players": ["Sal Stewart"],
+        "players": ["Elly De La Cruz","Sal Stewart"],
         "teams": ["Cincinnati Reds"],
         "rookie": true,
         "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
       },
       {
         "number": "US347",
-        "players": ["Ronald Acuña Jr."],
-        "teams": ["Atlanta Braves"],
-        "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
-      },
-      {
-        "number": "US347",
-        "players": ["Michael Harris II"],
+        "players": ["Ronald Acuña Jr.","Michael Harris II"],
         "teams": ["Atlanta Braves"],
         "subset": "VETERAN COMBOS TEAM COLOR BORDER VARIATION"
       },
@@ -50186,190 +49884,104 @@
       },
       {
         "number": "US26",
-        "players": ["Gleyber Torres"],
-        "teams": ["Detroit Tigers"],
-        "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
-      },
-      {
-        "number": "US26",
-        "players": ["Kevin McGonigle"],
+        "players": ["Gleyber Torres","Kevin McGonigle"],
         "teams": ["Detroit Tigers"],
         "rookie": true,
         "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
       },
       {
         "number": "US80",
-        "players": ["Konnor Griffin"],
+        "players": ["Konnor Griffin","Oneil Cruz"],
         "teams": ["Pittsburgh Pirates"],
         "rookie": true,
         "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
       },
       {
-        "number": "US80",
-        "players": ["Oneil Cruz"],
-        "teams": ["Pittsburgh Pirates"],
-        "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
-      },
-      {
         "number": "US93",
-        "players": ["Manny Machado"],
-        "teams": ["San Diego Padres"],
-        "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
-      },
-      {
-        "number": "US93",
-        "players": ["Fernando Tatis Jr."],
+        "players": ["Manny Machado","Fernando Tatis Jr."],
         "teams": ["San Diego Padres"],
         "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
       },
       {
         "number": "US102",
-        "players": ["Shohei Ohtani"],
-        "teams": ["Los Angeles Dodgers"],
-        "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
-      },
-      {
-        "number": "US102",
-        "players": ["Kyle Tucker"],
+        "players": ["Shohei Ohtani","Kyle Tucker"],
         "teams": ["Los Angeles Dodgers"],
         "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
       },
       {
         "number": "US103",
-        "players": ["Munetaka Murakami"],
+        "players": ["Munetaka Murakami","Miguel Vargas"],
         "teams": ["Chicago White Sox"],
         "rookie": true,
         "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
       },
       {
-        "number": "US103",
-        "players": ["Miguel Vargas"],
-        "teams": ["Chicago White Sox"],
-        "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
-      },
-      {
         "number": "US130",
-        "players": ["Bobby Witt Jr."],
+        "players": ["Bobby Witt Jr.","Salvador Perez"],
         "teams": ["Kansas City Royals"],
         "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
       },
       {
-        "number": "US130",
-        "players": ["Salvador Perez"],
-        "teams": ["Kansas City Royals"],
-        "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
-      },
-      {"number":"US134","players":["Zach Neto"],"teams":["Angels"],"subset":"VETERAN COMBOS VINTAGE STOCK VARIATION"},
-      {"number":"US134","players":["Mike Trout"],"teams":["Angels"],"subset":"VETERAN COMBOS VINTAGE STOCK VARIATION"},
-      {
-        "number": "US153",
-        "players": ["Francisco Lindor"],
-        "teams": ["New York Mets"],
+        "number": "US134",
+        "players": ["Zach Neto","Mike Trout"],
+        "teams": ["Angels"],
         "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
       },
       {
         "number": "US153",
-        "players": ["Bo Bichette"],
+        "players": ["Francisco Lindor","Bo Bichette"],
         "teams": ["New York Mets"],
         "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
       },
       {
         "number": "US169",
-        "players": ["Aaron Judge"],
-        "teams": ["New York Yankees"],
-        "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
-      },
-      {
-        "number": "US169",
-        "players": ["Cody Bellinger"],
+        "players": ["Aaron Judge","Cody Bellinger"],
         "teams": ["New York Yankees"],
         "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
       },
       {
         "number": "US176",
-        "players": ["Masyn Winn"],
-        "teams": ["St. Louis Cardinals"],
-        "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
-      },
-      {
-        "number": "US176",
-        "players": ["JJ Wetherholt"],
+        "players": ["Masyn Winn","JJ Wetherholt"],
         "teams": ["St. Louis Cardinals"],
         "rookie": true,
         "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
       },
       {
         "number": "US184",
-        "players": ["Vladimir Guerrero Jr."],
-        "teams": ["Toronto Blue Jays"],
-        "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
-      },
-      {
-        "number": "US184",
-        "players": ["Kazuma Okamoto"],
+        "players": ["Vladimir Guerrero Jr.","Kazuma Okamoto"],
         "teams": ["Toronto Blue Jays"],
         "rookie": true,
         "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
       },
       {
         "number": "US247",
-        "players": ["Roman Anthony"],
+        "players": ["Roman Anthony","Willson Contreras"],
         "teams": ["Boston Red Sox"],
         "rookie": true,
         "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
       },
       {
-        "number": "US247",
-        "players": ["Willson Contreras"],
-        "teams": ["Boston Red Sox"],
-        "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
-      },
-      {
         "number": "US267",
-        "players": ["Pete Alonso"],
-        "teams": ["Baltimore Orioles"],
-        "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
-      },
-      {
-        "number": "US267",
-        "players": ["Gunnar Henderson"],
+        "players": ["Pete Alonso","Gunnar Henderson"],
         "teams": ["Baltimore Orioles"],
         "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
       },
       {
         "number": "US325",
-        "players": ["Alex Bregman"],
-        "teams": ["Chicago Cubs"],
-        "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
-      },
-      {
-        "number": "US325",
-        "players": ["Dansby Swanson"],
+        "players": ["Alex Bregman","Dansby Swanson"],
         "teams": ["Chicago Cubs"],
         "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
       },
       {
         "number": "US337",
-        "players": ["Elly De La Cruz"],
-        "teams": ["Cincinnati Reds"],
-        "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
-      },
-      {
-        "number": "US337",
-        "players": ["Sal Stewart"],
+        "players": ["Elly De La Cruz","Sal Stewart"],
         "teams": ["Cincinnati Reds"],
         "rookie": true,
         "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
       },
       {
         "number": "US347",
-        "players": ["Ronald Acuña Jr."],
-        "teams": ["Atlanta Braves"],
-        "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
-      },
-      {
-        "number": "US347",
-        "players": ["Michael Harris II"],
+        "players": ["Ronald Acuña Jr.","Michael Harris II"],
         "teams": ["Atlanta Braves"],
         "subset": "VETERAN COMBOS VINTAGE STOCK VARIATION"
       },
@@ -50946,200 +50558,104 @@
       },
       {
         "number": "US26",
-        "players": ["Gleyber Torres"],
-        "teams": ["Detroit Tigers"],
-        "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
-      },
-      {
-        "number": "US26",
-        "players": ["Kevin McGonigle"],
+        "players": ["Gleyber Torres","Kevin McGonigle"],
         "teams": ["Detroit Tigers"],
         "rookie": true,
         "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
       },
       {
         "number": "US80",
-        "players": ["Konnor Griffin"],
+        "players": ["Konnor Griffin","Oneil Cruz"],
         "teams": ["Pittsburgh Pirates"],
         "rookie": true,
         "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
       },
       {
-        "number": "US80",
-        "players": ["Oneil Cruz"],
-        "teams": ["Pittsburgh Pirates"],
-        "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
-      },
-      {
         "number": "US93",
-        "players": ["Manny Machado"],
-        "teams": ["San Diego Padres"],
-        "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
-      },
-      {
-        "number": "US93",
-        "players": ["Fernando Tatis Jr."],
+        "players": ["Manny Machado","Fernando Tatis Jr."],
         "teams": ["San Diego Padres"],
         "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
       },
       {
         "number": "US102",
-        "players": ["Shohei Ohtani"],
-        "teams": ["Los Angeles Dodgers"],
-        "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
-      },
-      {
-        "number": "US102",
-        "players": ["Kyle Tucker"],
+        "players": ["Shohei Ohtani","Kyle Tucker"],
         "teams": ["Los Angeles Dodgers"],
         "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
       },
       {
         "number": "US103",
-        "players": ["Munetaka Murakami"],
+        "players": ["Munetaka Murakami","Miguel Vargas"],
         "teams": ["Chicago White Sox"],
         "rookie": true,
         "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
       },
       {
-        "number": "US103",
-        "players": ["Miguel Vargas"],
-        "teams": ["Chicago White Sox"],
-        "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
-      },
-      {
         "number": "US130",
-        "players": ["Bobby Witt Jr."],
-        "teams": ["Kansas City Royals"],
-        "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
-      },
-      {
-        "number": "US130",
-        "players": ["Salvador Perez"],
+        "players": ["Bobby Witt Jr.","Salvador Perez"],
         "teams": ["Kansas City Royals"],
         "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
       },
       {
         "number": "US134",
-        "players": ["Zach Neto"],
-        "teams": ["Angels"],
-        "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
-      },
-      {
-        "number": "US134",
-        "players": ["Mike Trout"],
+        "players": ["Zach Neto","Mike Trout"],
         "teams": ["Angels"],
         "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
       },
       {
         "number": "US153",
-        "players": ["Francisco Lindor"],
-        "teams": ["New York Mets"],
-        "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
-      },
-      {
-        "number": "US153",
-        "players": ["Bo Bichette"],
+        "players": ["Francisco Lindor","Bo Bichette"],
         "teams": ["New York Mets"],
         "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
       },
       {
         "number": "US169",
-        "players": ["Aaron Judge"],
-        "teams": ["New York Yankees"],
-        "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
-      },
-      {
-        "number": "US169",
-        "players": ["Cody Bellinger"],
+        "players": ["Aaron Judge","Cody Bellinger"],
         "teams": ["New York Yankees"],
         "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
       },
       {
         "number": "US176",
-        "players": ["Masyn Winn"],
-        "teams": ["St. Louis Cardinals"],
-        "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
-      },
-      {
-        "number": "US176",
-        "players": ["JJ Wetherholt"],
+        "players": ["Masyn Winn","JJ Wetherholt"],
         "teams": ["St. Louis Cardinals"],
         "rookie": true,
         "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
       },
       {
         "number": "US184",
-        "players": ["Vladimir Guerrero Jr."],
-        "teams": ["Toronto Blue Jays"],
-        "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
-      },
-      {
-        "number": "US184",
-        "players": ["Kazuma Okamoto"],
+        "players": ["Vladimir Guerrero Jr.","Kazuma Okamoto"],
         "teams": ["Toronto Blue Jays"],
         "rookie": true,
         "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
       },
       {
         "number": "US247",
-        "players": ["Roman Anthony"],
+        "players": ["Roman Anthony","Willson Contreras"],
         "teams": ["Boston Red Sox"],
         "rookie": true,
         "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
       },
       {
-        "number": "US247",
-        "players": ["Willson Contreras"],
-        "teams": ["Boston Red Sox"],
-        "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
-      },
-      {
         "number": "US267",
-        "players": ["Pete Alonso"],
-        "teams": ["Baltimore Orioles"],
-        "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
-      },
-      {
-        "number": "US267",
-        "players": ["Gunnar Henderson"],
+        "players": ["Pete Alonso","Gunnar Henderson"],
         "teams": ["Baltimore Orioles"],
         "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
       },
       {
         "number": "US325",
-        "players": ["Alex Bregman"],
-        "teams": ["Chicago Cubs"],
-        "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
-      },
-      {
-        "number": "US325",
-        "players": ["Dansby Swanson"],
+        "players": ["Alex Bregman","Dansby Swanson"],
         "teams": ["Chicago Cubs"],
         "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
       },
       {
         "number": "US337",
-        "players": ["Elly De La Cruz"],
-        "teams": ["Cincinnati Reds"],
-        "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
-      },
-      {
-        "number": "US337",
-        "players": ["Sal Stewart"],
+        "players": ["Elly De La Cruz","Sal Stewart"],
         "teams": ["Cincinnati Reds"],
         "rookie": true,
         "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
       },
       {
         "number": "US347",
-        "players": ["Ronald Acuña Jr."],
-        "teams": ["Atlanta Braves"],
-        "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
-      },
-      {
-        "number": "US347",
-        "players": ["Michael Harris II"],
+        "players": ["Ronald Acuña Jr.","Michael Harris II"],
         "teams": ["Atlanta Braves"],
         "subset": "VETERAN COMBOS VALUE BOX HOLIDAY VARIATION"
       },
@@ -56492,85 +56008,43 @@
       },
       {
         "number": "MLMDA-BB",
-        "players": ["Jeff Bagwell"],
-        "teams": ["Houston Astros"],
-        "subset": "MAJOR LEAGUE MATERIAL DUAL AUTOGRAPH CARDS"
-      },
-      {
-        "number": "MLMDA-BB",
-        "players": ["Craig Biggio"],
+        "players": ["Jeff Bagwell","Craig Biggio"],
         "teams": ["Houston Astros"],
         "subset": "MAJOR LEAGUE MATERIAL DUAL AUTOGRAPH CARDS"
       },
       {
         "number": "MLMDA-BL",
-        "players": ["Byron Buxton"],
-        "teams": ["Minnesota Twins"],
-        "subset": "MAJOR LEAGUE MATERIAL DUAL AUTOGRAPH CARDS"
-      },
-      {
-        "number": "MLMDA-BL",
-        "players": ["Royce Lewis"],
+        "players": ["Byron Buxton","Royce Lewis"],
         "teams": ["Minnesota Twins"],
         "subset": "MAJOR LEAGUE MATERIAL DUAL AUTOGRAPH CARDS"
       },
       {
         "number": "MLMDA-CAN",
-        "players": ["Kristian Campbell"],
-        "teams": ["Boston Red Sox"],
-        "subset": "MAJOR LEAGUE MATERIAL DUAL AUTOGRAPH CARDS"
-      },
-      {
-        "number": "MLMDA-CAN",
-        "players": ["Roman Anthony"],
+        "players": ["Kristian Campbell","Roman Anthony"],
         "teams": ["Boston Red Sox"],
         "subset": "MAJOR LEAGUE MATERIAL DUAL AUTOGRAPH CARDS"
       },
       {
         "number": "MLMDA-MCS",
-        "players": ["Paul Skenes"],
-        "teams": ["Pittsburgh Pirates"],
-        "subset": "MAJOR LEAGUE MATERIAL DUAL AUTOGRAPH CARDS"
-      },
-      {
-        "number": "MLMDA-MCS",
-        "players": ["Andrew McCutchen"],
+        "players": ["Paul Skenes","Andrew McCutchen"],
         "teams": ["Pittsburgh Pirates"],
         "subset": "MAJOR LEAGUE MATERIAL DUAL AUTOGRAPH CARDS"
       },
       {
         "number": "MLMDA-RJH",
-        "players": ["Gunnar Henderson"],
-        "teams": ["Baltimore Orioles"],
-        "subset": "MAJOR LEAGUE MATERIAL DUAL AUTOGRAPH CARDS"
-      },
-      {
-        "number": "MLMDA-RJH",
-        "players": ["Cal Ripken Jr."],
+        "players": ["Gunnar Henderson","Cal Ripken Jr."],
         "teams": ["Baltimore Orioles"],
         "subset": "MAJOR LEAGUE MATERIAL DUAL AUTOGRAPH CARDS"
       },
       {
         "number": "MLMDA-SJ",
-        "players": ["Jared Jones"],
-        "teams": ["Pittsburgh Pirates"],
-        "subset": "MAJOR LEAGUE MATERIAL DUAL AUTOGRAPH CARDS"
-      },
-      {
-        "number": "MLMDA-SJ",
-        "players": ["Paul Skenes"],
+        "players": ["Jared Jones","Paul Skenes"],
         "teams": ["Pittsburgh Pirates"],
         "subset": "MAJOR LEAGUE MATERIAL DUAL AUTOGRAPH CARDS"
       },
       {
         "number": "MLMDA-TJT",
-        "players": ["Trea Turner"],
-        "teams": ["Philadelphia Phillies"],
-        "subset": "MAJOR LEAGUE MATERIAL DUAL AUTOGRAPH CARDS"
-      },
-      {
-        "number": "MLMDA-TJT",
-        "players": ["J.T. Realmuto"],
+        "players": ["Trea Turner","J.T. Realmuto"],
         "teams": ["Philadelphia Phillies"],
         "subset": "MAJOR LEAGUE MATERIAL DUAL AUTOGRAPH CARDS"
       },
@@ -65649,38 +65123,27 @@
         "key": "veteran combos",
         "group": "BASE SET",
         "rows": [
-          {"number":"US26","players":["Gleyber Torres"],"teams":["Detroit Tigers"]},
-          {"number":"US26","players":["Kevin McGonigle"],"teams":["Detroit Tigers"],"rookie":true},
-          {"number":"US80","players":["Konnor Griffin"],"teams":["Pittsburgh Pirates"],"rookie":true},
-          {"number":"US80","players":["Oneil Cruz"],"teams":["Pittsburgh Pirates"]},
-          {"number":"US93","players":["Manny Machado"],"teams":["San Diego Padres"]},
-          {"number":"US93","players":["Fernando Tatis Jr."],"teams":["San Diego Padres"]},
-          {"number":"US102","players":["Shohei Ohtani"],"teams":["Los Angeles Dodgers"]},
-          {"number":"US102","players":["Kyle Tucker"],"teams":["Los Angeles Dodgers"]},
-          {"number":"US103","players":["Munetaka Murakami"],"teams":["Chicago White Sox"],"rookie":true},
-          {"number":"US103","players":["Miguel Vargas"],"teams":["Chicago White Sox"]},
-          {"number":"US130","players":["Bobby Witt Jr."],"teams":["Kansas City Royals"]},
-          {"number":"US130","players":["Salvador Perez"],"teams":["Kansas City Royals"]},
-          {"number":"US134","players":["Zach Neto"],"teams":["Angels"]},
-          {"number":"US134","players":["Mike trout"],"teams":["Angels"]},
-          {"number":"US153","players":["Francisco Lindor"],"teams":["New York Mets"]},
-          {"number":"US153","players":["Bo Bichette"],"teams":["New York Mets"]},
-          {"number":"US169","players":["Aaron Judge"],"teams":["New York Yankees"]},
-          {"number":"US169","players":["Cody Bellinger"],"teams":["New York Yankees"]},
-          {"number":"US176","players":["Masyn Winn"],"teams":["St. Louis Cardinals"]},
-          {"number":"US176","players":["JJ Wetherholt"],"teams":["St. Louis Cardinals"],"rookie":true},
-          {"number":"US184","players":["Vladimir Guerrero Jr."],"teams":["Toronto Blue Jays"]},
-          {"number":"US184","players":["Kazuma Okamoto"],"teams":["Toronto Blue Jays"],"rookie":true},
-          {"number":"US247","players":["Roman Anthony"],"teams":["Boston Red Sox"],"rookie":true},
-          {"number":"US247","players":["Willson Contreras"],"teams":["Boston Red Sox"]},
-          {"number":"US267","players":["Pete Alonso"],"teams":["Baltimore Orioles"]},
-          {"number":"US267","players":["Gunnar Henderson"],"teams":["Baltimore Orioles"]},
-          {"number":"US325","players":["Alex Bregman"],"teams":["Chicago Cubs"]},
-          {"number":"US325","players":["Dansby Swanson"],"teams":["Chicago Cubs"]},
-          {"number":"US337","players":["Elly De La Cruz"],"teams":["Cincinnati Reds"]},
-          {"number":"US337","players":["Sal Stewart"],"teams":["Cincinnati Reds"],"rookie":true},
-          {"number":"US347","players":["Ronald Acuña Jr."],"teams":["Atlanta Braves"]},
-          {"number":"US347","players":["Michael Harris II"],"teams":["Atlanta Braves"]}
+          {"number":"US26","players":["Gleyber Torres","Kevin McGonigle"],"teams":["Detroit Tigers"],"rookie":true},
+          {"number":"US80","players":["Konnor Griffin","Oneil Cruz"],"teams":["Pittsburgh Pirates"],"rookie":true},
+          {"number":"US93","players":["Manny Machado","Fernando Tatis Jr."],"teams":["San Diego Padres"]},
+          {"number":"US102","players":["Shohei Ohtani","Kyle Tucker"],"teams":["Los Angeles Dodgers"]},
+          {"number":"US103","players":["Munetaka Murakami","Miguel Vargas"],"teams":["Chicago White Sox"],"rookie":true},
+          {"number":"US130","players":["Bobby Witt Jr.","Salvador Perez"],"teams":["Kansas City Royals"]},
+          {"number":"US134","players":["Zach Neto","Mike trout"],"teams":["Angels"]},
+          {"number":"US153","players":["Francisco Lindor","Bo Bichette"],"teams":["New York Mets"]},
+          {"number":"US169","players":["Aaron Judge","Cody Bellinger"],"teams":["New York Yankees"]},
+          {"number":"US176","players":["Masyn Winn","JJ Wetherholt"],"teams":["St. Louis Cardinals"],"rookie":true},
+          {
+            "number": "US184",
+            "players": ["Vladimir Guerrero Jr.","Kazuma Okamoto"],
+            "teams": ["Toronto Blue Jays"],
+            "rookie": true
+          },
+          {"number":"US247","players":["Roman Anthony","Willson Contreras"],"teams":["Boston Red Sox"],"rookie":true},
+          {"number":"US267","players":["Pete Alonso","Gunnar Henderson"],"teams":["Baltimore Orioles"]},
+          {"number":"US325","players":["Alex Bregman","Dansby Swanson"],"teams":["Chicago Cubs"]},
+          {"number":"US337","players":["Elly De La Cruz","Sal Stewart"],"teams":["Cincinnati Reds"],"rookie":true},
+          {"number":"US347","players":["Ronald Acuña Jr.","Michael Harris II"],"teams":["Atlanta Braves"]}
         ]
       },
       {
@@ -66066,38 +65529,27 @@
         "key": "veterans combos golden mirror variation",
         "group": "BASE SET VARIATIONS",
         "rows": [
-          {"number":"US26","players":["Gleyber Torres"],"teams":["Detroit Tigers"]},
-          {"number":"US26","players":["Kevin McGonigle"],"teams":["Detroit Tigers"],"rookie":true},
-          {"number":"US80","players":["Konnor Griffin"],"teams":["Pittsburgh Pirates"],"rookie":true},
-          {"number":"US80","players":["Oneil Cruz"],"teams":["Pittsburgh Pirates"]},
-          {"number":"US93","players":["Manny Machado"],"teams":["San Diego Padres"]},
-          {"number":"US93","players":["Fernando Tatis Jr."],"teams":["San Diego Padres"]},
-          {"number":"US102","players":["Shohei Ohtani"],"teams":["Los Angeles Dodgers"]},
-          {"number":"US102","players":["Kyle Tucker"],"teams":["Los Angeles Dodgers"]},
-          {"number":"US103","players":["Munetaka Murakami"],"teams":["Chicago White Sox"],"rookie":true},
-          {"number":"US103","players":["Miguel Vargas"],"teams":["Chicago White Sox"]},
-          {"number":"US130","players":["Bobby Witt Jr."],"teams":["Kansas City Royals"]},
-          {"number":"US130","players":["Salvador Perez"],"teams":["Kansas City Royals"]},
-          {"number":"US134","players":["Zach Neto"],"teams":["Angels"]},
-          {"number":"US134","players":["Mike Trout"],"teams":["Angels"]},
-          {"number":"US153","players":["Francisco Lindor"],"teams":["New York Mets"]},
-          {"number":"US153","players":["Bo Bichette"],"teams":["New York Mets"]},
-          {"number":"US169","players":["Aaron Judge"],"teams":["New York Yankees"]},
-          {"number":"US169","players":["Cody Bellinger"],"teams":["New York Yankees"]},
-          {"number":"US176","players":["Masyn Winn"],"teams":["St. Louis Cardinals"]},
-          {"number":"US176","players":["JJ Wetherholt"],"teams":["St. Louis Cardinals"],"rookie":true},
-          {"number":"US184","players":["Vladimir Guerrero Jr."],"teams":["Toronto Blue Jays"]},
-          {"number":"US184","players":["Kazuma Okamoto"],"teams":["Toronto Blue Jays"],"rookie":true},
-          {"number":"US247","players":["Roman Anthony"],"teams":["Boston Red Sox"],"rookie":true},
-          {"number":"US247","players":["Willson Contreras"],"teams":["Boston Red Sox"]},
-          {"number":"US267","players":["Pete Alonso"],"teams":["Baltimore Orioles"]},
-          {"number":"US267","players":["Gunnar Henderson"],"teams":["Baltimore Orioles"]},
-          {"number":"US325","players":["Alex Bregman"],"teams":["Chicago Cubs"]},
-          {"number":"US325","players":["Dansby Swanson"],"teams":["Chicago Cubs"]},
-          {"number":"US337","players":["Elly De La Cruz"],"teams":["Cincinnati Reds"]},
-          {"number":"US337","players":["Sal Stewart"],"teams":["Cincinnati Reds"],"rookie":true},
-          {"number":"US347","players":["Ronald Acuña Jr."],"teams":["Atlanta Braves"]},
-          {"number":"US347","players":["Michael Harris II"],"teams":["Atlanta Braves"]}
+          {"number":"US26","players":["Gleyber Torres","Kevin McGonigle"],"teams":["Detroit Tigers"],"rookie":true},
+          {"number":"US80","players":["Konnor Griffin","Oneil Cruz"],"teams":["Pittsburgh Pirates"],"rookie":true},
+          {"number":"US93","players":["Manny Machado","Fernando Tatis Jr."],"teams":["San Diego Padres"]},
+          {"number":"US102","players":["Shohei Ohtani","Kyle Tucker"],"teams":["Los Angeles Dodgers"]},
+          {"number":"US103","players":["Munetaka Murakami","Miguel Vargas"],"teams":["Chicago White Sox"],"rookie":true},
+          {"number":"US130","players":["Bobby Witt Jr.","Salvador Perez"],"teams":["Kansas City Royals"]},
+          {"number":"US134","players":["Zach Neto","Mike Trout"],"teams":["Angels"]},
+          {"number":"US153","players":["Francisco Lindor","Bo Bichette"],"teams":["New York Mets"]},
+          {"number":"US169","players":["Aaron Judge","Cody Bellinger"],"teams":["New York Yankees"]},
+          {"number":"US176","players":["Masyn Winn","JJ Wetherholt"],"teams":["St. Louis Cardinals"],"rookie":true},
+          {
+            "number": "US184",
+            "players": ["Vladimir Guerrero Jr.","Kazuma Okamoto"],
+            "teams": ["Toronto Blue Jays"],
+            "rookie": true
+          },
+          {"number":"US247","players":["Roman Anthony","Willson Contreras"],"teams":["Boston Red Sox"],"rookie":true},
+          {"number":"US267","players":["Pete Alonso","Gunnar Henderson"],"teams":["Baltimore Orioles"]},
+          {"number":"US325","players":["Alex Bregman","Dansby Swanson"],"teams":["Chicago Cubs"]},
+          {"number":"US337","players":["Elly De La Cruz","Sal Stewart"],"teams":["Cincinnati Reds"],"rookie":true},
+          {"number":"US347","players":["Ronald Acuña Jr.","Michael Harris II"],"teams":["Atlanta Braves"]}
         ]
       },
       {
@@ -66249,38 +65701,27 @@
         "key": "veteran combos clear variation",
         "group": "HOBBY EXCLUSIVE",
         "rows": [
-          {"number":"US26","players":["Gleyber Torres"],"teams":["Detroit Tigers"]},
-          {"number":"US26","players":["Kevin McGonigle"],"teams":["Detroit Tigers"],"rookie":true},
-          {"number":"US80","players":["Konnor Griffin"],"teams":["Pittsburgh Pirates"],"rookie":true},
-          {"number":"US80","players":["Oneil Cruz"],"teams":["Pittsburgh Pirates"]},
-          {"number":"US93","players":["Manny Machado"],"teams":["San Diego Padres"]},
-          {"number":"US93","players":["Fernando Tatis Jr."],"teams":["San Diego Padres"]},
-          {"number":"US102","players":["Shohei Ohtani"],"teams":["Los Angeles Dodgers"]},
-          {"number":"US102","players":["Kyle Tucker"],"teams":["Los Angeles Dodgers"]},
-          {"number":"US103","players":["Munetaka Murakami"],"teams":["Chicago White Sox"],"rookie":true},
-          {"number":"US103","players":["Miguel Vargas"],"teams":["Chicago White Sox"]},
-          {"number":"US130","players":["Bobby Witt Jr."],"teams":["Kansas City Royals"]},
-          {"number":"US130","players":["Salvador Perez"],"teams":["Kansas City Royals"]},
-          {"number":"US134","players":["Zach Neto"],"teams":["Angels"]},
-          {"number":"US134","players":["Mike Trout"],"teams":["Angels"]},
-          {"number":"US153","players":["Francisco Lindor"],"teams":["New York Mets"]},
-          {"number":"US153","players":["Bo Bichette"],"teams":["New York Mets"]},
-          {"number":"US169","players":["Aaron Judge"],"teams":["New York Yankees"]},
-          {"number":"US169","players":["Cody Bellinger"],"teams":["New York Yankees"]},
-          {"number":"US176","players":["Masyn Winn"],"teams":["St. Louis Cardinals"]},
-          {"number":"US176","players":["JJ Wetherholt"],"teams":["St. Louis Cardinals"],"rookie":true},
-          {"number":"US184","players":["Vladimir Guerrero Jr."],"teams":["Toronto Blue Jays"]},
-          {"number":"US184","players":["Kazuma Okamoto"],"teams":["Toronto Blue Jays"],"rookie":true},
-          {"number":"US247","players":["Roman Anthony"],"teams":["Boston Red Sox"],"rookie":true},
-          {"number":"US247","players":["Willson Contreras"],"teams":["Boston Red Sox"]},
-          {"number":"US267","players":["Pete Alonso"],"teams":["Baltimore Orioles"]},
-          {"number":"US267","players":["Gunnar Henderson"],"teams":["Baltimore Orioles"]},
-          {"number":"US325","players":["Alex Bregman"],"teams":["Chicago Cubs"]},
-          {"number":"US325","players":["Dansby Swanson"],"teams":["Chicago Cubs"]},
-          {"number":"US337","players":["Elly De La Cruz"],"teams":["Cincinnati Reds"]},
-          {"number":"US337","players":["Sal Stewart"],"teams":["Cincinnati Reds"],"rookie":true},
-          {"number":"US347","players":["Ronald Acuña Jr."],"teams":["Atlanta Braves"]},
-          {"number":"US347","players":["Michael Harris II"],"teams":["Atlanta Braves"]}
+          {"number":"US26","players":["Gleyber Torres","Kevin McGonigle"],"teams":["Detroit Tigers"],"rookie":true},
+          {"number":"US80","players":["Konnor Griffin","Oneil Cruz"],"teams":["Pittsburgh Pirates"],"rookie":true},
+          {"number":"US93","players":["Manny Machado","Fernando Tatis Jr."],"teams":["San Diego Padres"]},
+          {"number":"US102","players":["Shohei Ohtani","Kyle Tucker"],"teams":["Los Angeles Dodgers"]},
+          {"number":"US103","players":["Munetaka Murakami","Miguel Vargas"],"teams":["Chicago White Sox"],"rookie":true},
+          {"number":"US130","players":["Bobby Witt Jr.","Salvador Perez"],"teams":["Kansas City Royals"]},
+          {"number":"US134","players":["Zach Neto","Mike Trout"],"teams":["Angels"]},
+          {"number":"US153","players":["Francisco Lindor","Bo Bichette"],"teams":["New York Mets"]},
+          {"number":"US169","players":["Aaron Judge","Cody Bellinger"],"teams":["New York Yankees"]},
+          {"number":"US176","players":["Masyn Winn","JJ Wetherholt"],"teams":["St. Louis Cardinals"],"rookie":true},
+          {
+            "number": "US184",
+            "players": ["Vladimir Guerrero Jr.","Kazuma Okamoto"],
+            "teams": ["Toronto Blue Jays"],
+            "rookie": true
+          },
+          {"number":"US247","players":["Roman Anthony","Willson Contreras"],"teams":["Boston Red Sox"],"rookie":true},
+          {"number":"US267","players":["Pete Alonso","Gunnar Henderson"],"teams":["Baltimore Orioles"]},
+          {"number":"US325","players":["Alex Bregman","Dansby Swanson"],"teams":["Chicago Cubs"]},
+          {"number":"US337","players":["Elly De La Cruz","Sal Stewart"],"teams":["Cincinnati Reds"],"rookie":true},
+          {"number":"US347","players":["Ronald Acuña Jr.","Michael Harris II"],"teams":["Atlanta Braves"]}
         ]
       },
       {
@@ -66400,38 +65841,27 @@
         "key": "veteran combos true photo variation",
         "group": "HOBBY EXCLUSIVE",
         "rows": [
-          {"number":"US26","players":["Gleyber Torres"],"teams":["Detroit Tigers"]},
-          {"number":"US26","players":["Kevin McGonigle"],"teams":["Detroit Tigers"],"rookie":true},
-          {"number":"US80","players":["Konnor Griffin"],"teams":["Pittsburgh Pirates"],"rookie":true},
-          {"number":"US80","players":["Oneil Cruz"],"teams":["Pittsburgh Pirates"]},
-          {"number":"US93","players":["Manny Machado"],"teams":["San Diego Padres"]},
-          {"number":"US93","players":["Fernando Tatis Jr."],"teams":["San Diego Padres"]},
-          {"number":"US102","players":["Shohei Ohtani"],"teams":["Los Angeles Dodgers"]},
-          {"number":"US102","players":["Kyle Tucker"],"teams":["Los Angeles Dodgers"]},
-          {"number":"US103","players":["Munetaka Murakami"],"teams":["Chicago White Sox"],"rookie":true},
-          {"number":"US103","players":["Miguel Vargas"],"teams":["Chicago White Sox"]},
-          {"number":"US130","players":["Bobby Witt Jr."],"teams":["Kansas City Royals"]},
-          {"number":"US130","players":["Salvador Perez"],"teams":["Kansas City Royals"]},
-          {"number":"US134","players":["Zach Neto"],"teams":["Angels"]},
-          {"number":"US134","players":["Mike Trout"],"teams":["Angels"]},
-          {"number":"US153","players":["Francisco Lindor"],"teams":["New York Mets"]},
-          {"number":"US153","players":["Bo Bichette"],"teams":["New York Mets"]},
-          {"number":"US169","players":["Aaron Judge"],"teams":["New York Yankees"]},
-          {"number":"US169","players":["Cody Bellinger"],"teams":["New York Yankees"]},
-          {"number":"US176","players":["Masyn Winn"],"teams":["St. Louis Cardinals"]},
-          {"number":"US176","players":["JJ Wetherholt"],"teams":["St. Louis Cardinals"],"rookie":true},
-          {"number":"US184","players":["Vladimir Guerrero Jr."],"teams":["Toronto Blue Jays"]},
-          {"number":"US184","players":["Kazuma Okamoto"],"teams":["Toronto Blue Jays"],"rookie":true},
-          {"number":"US247","players":["Roman Anthony"],"teams":["Boston Red Sox"],"rookie":true},
-          {"number":"US247","players":["Willson Contreras"],"teams":["Boston Red Sox"]},
-          {"number":"US267","players":["Pete Alonso"],"teams":["Baltimore Orioles"]},
-          {"number":"US267","players":["Gunnar Henderson"],"teams":["Baltimore Orioles"]},
-          {"number":"US325","players":["Alex Bregman"],"teams":["Chicago Cubs"]},
-          {"number":"US325","players":["Dansby Swanson"],"teams":["Chicago Cubs"]},
-          {"number":"US337","players":["Elly De La Cruz"],"teams":["Cincinnati Reds"]},
-          {"number":"US337","players":["Sal Stewart"],"teams":["Cincinnati Reds"],"rookie":true},
-          {"number":"US347","players":["Ronald Acuña Jr."],"teams":["Atlanta Braves"]},
-          {"number":"US347","players":["Michael Harris II"],"teams":["Atlanta Braves"]}
+          {"number":"US26","players":["Gleyber Torres","Kevin McGonigle"],"teams":["Detroit Tigers"],"rookie":true},
+          {"number":"US80","players":["Konnor Griffin","Oneil Cruz"],"teams":["Pittsburgh Pirates"],"rookie":true},
+          {"number":"US93","players":["Manny Machado","Fernando Tatis Jr."],"teams":["San Diego Padres"]},
+          {"number":"US102","players":["Shohei Ohtani","Kyle Tucker"],"teams":["Los Angeles Dodgers"]},
+          {"number":"US103","players":["Munetaka Murakami","Miguel Vargas"],"teams":["Chicago White Sox"],"rookie":true},
+          {"number":"US130","players":["Bobby Witt Jr.","Salvador Perez"],"teams":["Kansas City Royals"]},
+          {"number":"US134","players":["Zach Neto","Mike Trout"],"teams":["Angels"]},
+          {"number":"US153","players":["Francisco Lindor","Bo Bichette"],"teams":["New York Mets"]},
+          {"number":"US169","players":["Aaron Judge","Cody Bellinger"],"teams":["New York Yankees"]},
+          {"number":"US176","players":["Masyn Winn","JJ Wetherholt"],"teams":["St. Louis Cardinals"],"rookie":true},
+          {
+            "number": "US184",
+            "players": ["Vladimir Guerrero Jr.","Kazuma Okamoto"],
+            "teams": ["Toronto Blue Jays"],
+            "rookie": true
+          },
+          {"number":"US247","players":["Roman Anthony","Willson Contreras"],"teams":["Boston Red Sox"],"rookie":true},
+          {"number":"US267","players":["Pete Alonso","Gunnar Henderson"],"teams":["Baltimore Orioles"]},
+          {"number":"US325","players":["Alex Bregman","Dansby Swanson"],"teams":["Chicago Cubs"]},
+          {"number":"US337","players":["Elly De La Cruz","Sal Stewart"],"teams":["Cincinnati Reds"],"rookie":true},
+          {"number":"US347","players":["Ronald Acuña Jr.","Michael Harris II"],"teams":["Atlanta Braves"]}
         ]
       },
       {
@@ -66551,38 +65981,27 @@
         "key": "veteran combos team color border variation",
         "group": "HOBBY EXCLUSIVE",
         "rows": [
-          {"number":"US26","players":["Gleyber Torres"],"teams":["Detroit Tigers"]},
-          {"number":"US26","players":["Kevin McGonigle"],"teams":["Detroit Tigers"],"rookie":true},
-          {"number":"US80","players":["Konnor Griffin"],"teams":["Pittsburgh Pirates"],"rookie":true},
-          {"number":"US80","players":["Oneil Cruz"],"teams":["Pittsburgh Pirates"]},
-          {"number":"US93","players":["Manny Machado"],"teams":["San Diego Padres"]},
-          {"number":"US93","players":["Fernando Tatis Jr."],"teams":["San Diego Padres"]},
-          {"number":"US102","players":["Shohei Ohtani"],"teams":["Los Angeles Dodgers"]},
-          {"number":"US102","players":["Kyle Tucker"],"teams":["Los Angeles Dodgers"]},
-          {"number":"US103","players":["Munetaka Murakami"],"teams":["Chicago White Sox"],"rookie":true},
-          {"number":"US103","players":["Miguel Vargas"],"teams":["Chicago White Sox"]},
-          {"number":"US130","players":["Bobby Witt Jr."],"teams":["Kansas City Royals"]},
-          {"number":"US130","players":["Salvador Perez"],"teams":["Kansas City Royals"]},
-          {"number":"US134","players":["Zach Neto"],"teams":["Angels"]},
-          {"number":"US134","players":["Mike Trout"],"teams":["Angels"]},
-          {"number":"US153","players":["Francisco Lindor"],"teams":["New York Mets"]},
-          {"number":"US153","players":["Bo Bichette"],"teams":["New York Mets"]},
-          {"number":"US169","players":["Aaron Judge"],"teams":["New York Yankees"]},
-          {"number":"US169","players":["Cody Bellinger"],"teams":["New York Yankees"]},
-          {"number":"US176","players":["Masyn Winn"],"teams":["St. Louis Cardinals"]},
-          {"number":"US176","players":["JJ Wetherholt"],"teams":["St. Louis Cardinals"],"rookie":true},
-          {"number":"US184","players":["Vladimir Guerrero Jr."],"teams":["Toronto Blue Jays"]},
-          {"number":"US184","players":["Kazuma Okamoto"],"teams":["Toronto Blue Jays"],"rookie":true},
-          {"number":"US247","players":["Roman Anthony"],"teams":["Boston Red Sox"],"rookie":true},
-          {"number":"US247","players":["Willson Contreras"],"teams":["Boston Red Sox"]},
-          {"number":"US267","players":["Pete Alonso"],"teams":["Baltimore Orioles"]},
-          {"number":"US267","players":["Gunnar Henderson"],"teams":["Baltimore Orioles"]},
-          {"number":"US325","players":["Alex Bregman"],"teams":["Chicago Cubs"]},
-          {"number":"US325","players":["Dansby Swanson"],"teams":["Chicago Cubs"]},
-          {"number":"US337","players":["Elly De La Cruz"],"teams":["Cincinnati Reds"]},
-          {"number":"US337","players":["Sal Stewart"],"teams":["Cincinnati Reds"],"rookie":true},
-          {"number":"US347","players":["Ronald Acuña Jr."],"teams":["Atlanta Braves"]},
-          {"number":"US347","players":["Michael Harris II"],"teams":["Atlanta Braves"]}
+          {"number":"US26","players":["Gleyber Torres","Kevin McGonigle"],"teams":["Detroit Tigers"],"rookie":true},
+          {"number":"US80","players":["Konnor Griffin","Oneil Cruz"],"teams":["Pittsburgh Pirates"],"rookie":true},
+          {"number":"US93","players":["Manny Machado","Fernando Tatis Jr."],"teams":["San Diego Padres"]},
+          {"number":"US102","players":["Shohei Ohtani","Kyle Tucker"],"teams":["Los Angeles Dodgers"]},
+          {"number":"US103","players":["Munetaka Murakami","Miguel Vargas"],"teams":["Chicago White Sox"],"rookie":true},
+          {"number":"US130","players":["Bobby Witt Jr.","Salvador Perez"],"teams":["Kansas City Royals"]},
+          {"number":"US134","players":["Zach Neto","Mike Trout"],"teams":["Angels"]},
+          {"number":"US153","players":["Francisco Lindor","Bo Bichette"],"teams":["New York Mets"]},
+          {"number":"US169","players":["Aaron Judge","Cody Bellinger"],"teams":["New York Yankees"]},
+          {"number":"US176","players":["Masyn Winn","JJ Wetherholt"],"teams":["St. Louis Cardinals"],"rookie":true},
+          {
+            "number": "US184",
+            "players": ["Vladimir Guerrero Jr.","Kazuma Okamoto"],
+            "teams": ["Toronto Blue Jays"],
+            "rookie": true
+          },
+          {"number":"US247","players":["Roman Anthony","Willson Contreras"],"teams":["Boston Red Sox"],"rookie":true},
+          {"number":"US267","players":["Pete Alonso","Gunnar Henderson"],"teams":["Baltimore Orioles"]},
+          {"number":"US325","players":["Alex Bregman","Dansby Swanson"],"teams":["Chicago Cubs"]},
+          {"number":"US337","players":["Elly De La Cruz","Sal Stewart"],"teams":["Cincinnati Reds"],"rookie":true},
+          {"number":"US347","players":["Ronald Acuña Jr.","Michael Harris II"],"teams":["Atlanta Braves"]}
         ]
       },
       {
@@ -66702,38 +66121,27 @@
         "key": "veteran combos vintage stock variation",
         "group": "HOBBY EXCLUSIVE",
         "rows": [
-          {"number":"US26","players":["Gleyber Torres"],"teams":["Detroit Tigers"]},
-          {"number":"US26","players":["Kevin McGonigle"],"teams":["Detroit Tigers"],"rookie":true},
-          {"number":"US80","players":["Konnor Griffin"],"teams":["Pittsburgh Pirates"],"rookie":true},
-          {"number":"US80","players":["Oneil Cruz"],"teams":["Pittsburgh Pirates"]},
-          {"number":"US93","players":["Manny Machado"],"teams":["San Diego Padres"]},
-          {"number":"US93","players":["Fernando Tatis Jr."],"teams":["San Diego Padres"]},
-          {"number":"US102","players":["Shohei Ohtani"],"teams":["Los Angeles Dodgers"]},
-          {"number":"US102","players":["Kyle Tucker"],"teams":["Los Angeles Dodgers"]},
-          {"number":"US103","players":["Munetaka Murakami"],"teams":["Chicago White Sox"],"rookie":true},
-          {"number":"US103","players":["Miguel Vargas"],"teams":["Chicago White Sox"]},
-          {"number":"US130","players":["Bobby Witt Jr."],"teams":["Kansas City Royals"]},
-          {"number":"US130","players":["Salvador Perez"],"teams":["Kansas City Royals"]},
-          {"number":"US134","players":["Zach Neto"],"teams":["Angels"]},
-          {"number":"US134","players":["Mike Trout"],"teams":["Angels"]},
-          {"number":"US153","players":["Francisco Lindor"],"teams":["New York Mets"]},
-          {"number":"US153","players":["Bo Bichette"],"teams":["New York Mets"]},
-          {"number":"US169","players":["Aaron Judge"],"teams":["New York Yankees"]},
-          {"number":"US169","players":["Cody Bellinger"],"teams":["New York Yankees"]},
-          {"number":"US176","players":["Masyn Winn"],"teams":["St. Louis Cardinals"]},
-          {"number":"US176","players":["JJ Wetherholt"],"teams":["St. Louis Cardinals"],"rookie":true},
-          {"number":"US184","players":["Vladimir Guerrero Jr."],"teams":["Toronto Blue Jays"]},
-          {"number":"US184","players":["Kazuma Okamoto"],"teams":["Toronto Blue Jays"],"rookie":true},
-          {"number":"US247","players":["Roman Anthony"],"teams":["Boston Red Sox"],"rookie":true},
-          {"number":"US247","players":["Willson Contreras"],"teams":["Boston Red Sox"]},
-          {"number":"US267","players":["Pete Alonso"],"teams":["Baltimore Orioles"]},
-          {"number":"US267","players":["Gunnar Henderson"],"teams":["Baltimore Orioles"]},
-          {"number":"US325","players":["Alex Bregman"],"teams":["Chicago Cubs"]},
-          {"number":"US325","players":["Dansby Swanson"],"teams":["Chicago Cubs"]},
-          {"number":"US337","players":["Elly De La Cruz"],"teams":["Cincinnati Reds"]},
-          {"number":"US337","players":["Sal Stewart"],"teams":["Cincinnati Reds"],"rookie":true},
-          {"number":"US347","players":["Ronald Acuña Jr."],"teams":["Atlanta Braves"]},
-          {"number":"US347","players":["Michael Harris II"],"teams":["Atlanta Braves"]}
+          {"number":"US26","players":["Gleyber Torres","Kevin McGonigle"],"teams":["Detroit Tigers"],"rookie":true},
+          {"number":"US80","players":["Konnor Griffin","Oneil Cruz"],"teams":["Pittsburgh Pirates"],"rookie":true},
+          {"number":"US93","players":["Manny Machado","Fernando Tatis Jr."],"teams":["San Diego Padres"]},
+          {"number":"US102","players":["Shohei Ohtani","Kyle Tucker"],"teams":["Los Angeles Dodgers"]},
+          {"number":"US103","players":["Munetaka Murakami","Miguel Vargas"],"teams":["Chicago White Sox"],"rookie":true},
+          {"number":"US130","players":["Bobby Witt Jr.","Salvador Perez"],"teams":["Kansas City Royals"]},
+          {"number":"US134","players":["Zach Neto","Mike Trout"],"teams":["Angels"]},
+          {"number":"US153","players":["Francisco Lindor","Bo Bichette"],"teams":["New York Mets"]},
+          {"number":"US169","players":["Aaron Judge","Cody Bellinger"],"teams":["New York Yankees"]},
+          {"number":"US176","players":["Masyn Winn","JJ Wetherholt"],"teams":["St. Louis Cardinals"],"rookie":true},
+          {
+            "number": "US184",
+            "players": ["Vladimir Guerrero Jr.","Kazuma Okamoto"],
+            "teams": ["Toronto Blue Jays"],
+            "rookie": true
+          },
+          {"number":"US247","players":["Roman Anthony","Willson Contreras"],"teams":["Boston Red Sox"],"rookie":true},
+          {"number":"US267","players":["Pete Alonso","Gunnar Henderson"],"teams":["Baltimore Orioles"]},
+          {"number":"US325","players":["Alex Bregman","Dansby Swanson"],"teams":["Chicago Cubs"]},
+          {"number":"US337","players":["Elly De La Cruz","Sal Stewart"],"teams":["Cincinnati Reds"],"rookie":true},
+          {"number":"US347","players":["Ronald Acuña Jr.","Michael Harris II"],"teams":["Atlanta Braves"]}
         ]
       },
       {
@@ -66853,38 +66261,27 @@
         "key": "veteran combos value box holiday variation",
         "group": "HOLIDAY TIN EXCLUSIVE",
         "rows": [
-          {"number":"US26","players":["Gleyber Torres"],"teams":["Detroit Tigers"]},
-          {"number":"US26","players":["Kevin McGonigle"],"teams":["Detroit Tigers"],"rookie":true},
-          {"number":"US80","players":["Konnor Griffin"],"teams":["Pittsburgh Pirates"],"rookie":true},
-          {"number":"US80","players":["Oneil Cruz"],"teams":["Pittsburgh Pirates"]},
-          {"number":"US93","players":["Manny Machado"],"teams":["San Diego Padres"]},
-          {"number":"US93","players":["Fernando Tatis Jr."],"teams":["San Diego Padres"]},
-          {"number":"US102","players":["Shohei Ohtani"],"teams":["Los Angeles Dodgers"]},
-          {"number":"US102","players":["Kyle Tucker"],"teams":["Los Angeles Dodgers"]},
-          {"number":"US103","players":["Munetaka Murakami"],"teams":["Chicago White Sox"],"rookie":true},
-          {"number":"US103","players":["Miguel Vargas"],"teams":["Chicago White Sox"]},
-          {"number":"US130","players":["Bobby Witt Jr."],"teams":["Kansas City Royals"]},
-          {"number":"US130","players":["Salvador Perez"],"teams":["Kansas City Royals"]},
-          {"number":"US134","players":["Zach Neto"],"teams":["Angels"]},
-          {"number":"US134","players":["Mike Trout"],"teams":["Angels"]},
-          {"number":"US153","players":["Francisco Lindor"],"teams":["New York Mets"]},
-          {"number":"US153","players":["Bo Bichette"],"teams":["New York Mets"]},
-          {"number":"US169","players":["Aaron Judge"],"teams":["New York Yankees"]},
-          {"number":"US169","players":["Cody Bellinger"],"teams":["New York Yankees"]},
-          {"number":"US176","players":["Masyn Winn"],"teams":["St. Louis Cardinals"]},
-          {"number":"US176","players":["JJ Wetherholt"],"teams":["St. Louis Cardinals"],"rookie":true},
-          {"number":"US184","players":["Vladimir Guerrero Jr."],"teams":["Toronto Blue Jays"]},
-          {"number":"US184","players":["Kazuma Okamoto"],"teams":["Toronto Blue Jays"],"rookie":true},
-          {"number":"US247","players":["Roman Anthony"],"teams":["Boston Red Sox"],"rookie":true},
-          {"number":"US247","players":["Willson Contreras"],"teams":["Boston Red Sox"]},
-          {"number":"US267","players":["Pete Alonso"],"teams":["Baltimore Orioles"]},
-          {"number":"US267","players":["Gunnar Henderson"],"teams":["Baltimore Orioles"]},
-          {"number":"US325","players":["Alex Bregman"],"teams":["Chicago Cubs"]},
-          {"number":"US325","players":["Dansby Swanson"],"teams":["Chicago Cubs"]},
-          {"number":"US337","players":["Elly De La Cruz"],"teams":["Cincinnati Reds"]},
-          {"number":"US337","players":["Sal Stewart"],"teams":["Cincinnati Reds"],"rookie":true},
-          {"number":"US347","players":["Ronald Acuña Jr."],"teams":["Atlanta Braves"]},
-          {"number":"US347","players":["Michael Harris II"],"teams":["Atlanta Braves"]}
+          {"number":"US26","players":["Gleyber Torres","Kevin McGonigle"],"teams":["Detroit Tigers"],"rookie":true},
+          {"number":"US80","players":["Konnor Griffin","Oneil Cruz"],"teams":["Pittsburgh Pirates"],"rookie":true},
+          {"number":"US93","players":["Manny Machado","Fernando Tatis Jr."],"teams":["San Diego Padres"]},
+          {"number":"US102","players":["Shohei Ohtani","Kyle Tucker"],"teams":["Los Angeles Dodgers"]},
+          {"number":"US103","players":["Munetaka Murakami","Miguel Vargas"],"teams":["Chicago White Sox"],"rookie":true},
+          {"number":"US130","players":["Bobby Witt Jr.","Salvador Perez"],"teams":["Kansas City Royals"]},
+          {"number":"US134","players":["Zach Neto","Mike Trout"],"teams":["Angels"]},
+          {"number":"US153","players":["Francisco Lindor","Bo Bichette"],"teams":["New York Mets"]},
+          {"number":"US169","players":["Aaron Judge","Cody Bellinger"],"teams":["New York Yankees"]},
+          {"number":"US176","players":["Masyn Winn","JJ Wetherholt"],"teams":["St. Louis Cardinals"],"rookie":true},
+          {
+            "number": "US184",
+            "players": ["Vladimir Guerrero Jr.","Kazuma Okamoto"],
+            "teams": ["Toronto Blue Jays"],
+            "rookie": true
+          },
+          {"number":"US247","players":["Roman Anthony","Willson Contreras"],"teams":["Boston Red Sox"],"rookie":true},
+          {"number":"US267","players":["Pete Alonso","Gunnar Henderson"],"teams":["Baltimore Orioles"]},
+          {"number":"US325","players":["Alex Bregman","Dansby Swanson"],"teams":["Chicago Cubs"]},
+          {"number":"US337","players":["Elly De La Cruz","Sal Stewart"],"teams":["Cincinnati Reds"],"rookie":true},
+          {"number":"US347","players":["Ronald Acuña Jr.","Michael Harris II"],"teams":["Atlanta Braves"]}
         ]
       },
       {
@@ -68245,20 +67642,13 @@
         "key": "major league material dual autograph cards",
         "group": "AUTOGRAPH RELIC",
         "rows": [
-          {"number":"MLMDA-BB","players":["Jeff Bagwell"],"teams":["Houston Astros"]},
-          {"number":"MLMDA-BB","players":["Craig Biggio"],"teams":["Houston Astros"]},
-          {"number":"MLMDA-BL","players":["Byron Buxton"],"teams":["Minnesota Twins"]},
-          {"number":"MLMDA-BL","players":["Royce Lewis"],"teams":["Minnesota Twins"]},
-          {"number":"MLMDA-CAN","players":["Kristian Campbell"],"teams":["Boston Red Sox"]},
-          {"number":"MLMDA-CAN","players":["Roman Anthony"],"teams":["Boston Red Sox"]},
-          {"number":"MLMDA-MCS","players":["Paul Skenes"],"teams":["Pittsburgh Pirates"]},
-          {"number":"MLMDA-MCS","players":["Andrew McCutchen"],"teams":["Pittsburgh Pirates"]},
-          {"number":"MLMDA-RJH","players":["Gunnar Henderson"],"teams":["Baltimore Orioles"]},
-          {"number":"MLMDA-RJH","players":["Cal Ripken Jr."],"teams":["Baltimore Orioles"]},
-          {"number":"MLMDA-SJ","players":["Jared Jones"],"teams":["Pittsburgh Pirates"]},
-          {"number":"MLMDA-SJ","players":["Paul Skenes"],"teams":["Pittsburgh Pirates"]},
-          {"number":"MLMDA-TJT","players":["Trea Turner"],"teams":["Philadelphia Phillies"]},
-          {"number":"MLMDA-TJT","players":["J.T. Realmuto"],"teams":["Philadelphia Phillies"]}
+          {"number":"MLMDA-BB","players":["Jeff Bagwell","Craig Biggio"],"teams":["Houston Astros"]},
+          {"number":"MLMDA-BL","players":["Byron Buxton","Royce Lewis"],"teams":["Minnesota Twins"]},
+          {"number":"MLMDA-CAN","players":["Kristian Campbell","Roman Anthony"],"teams":["Boston Red Sox"]},
+          {"number":"MLMDA-MCS","players":["Paul Skenes","Andrew McCutchen"],"teams":["Pittsburgh Pirates"]},
+          {"number":"MLMDA-RJH","players":["Gunnar Henderson","Cal Ripken Jr."],"teams":["Baltimore Orioles"]},
+          {"number":"MLMDA-SJ","players":["Jared Jones","Paul Skenes"],"teams":["Pittsburgh Pirates"]},
+          {"number":"MLMDA-TJT","players":["Trea Turner","J.T. Realmuto"],"teams":["Philadelphia Phillies"]}
         ]
       },
       {
@@ -70017,6 +69407,6 @@
       }
     ],
     "skippedSections": [],
-    "rowCount": 3848
+    "rowCount": 3729
   }
 }

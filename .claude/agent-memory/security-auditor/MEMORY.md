@@ -218,3 +218,4 @@
 - [Native client agents](patterns_native_client_agents.md) — test hop compiled out; xcresult/UIA dumps leak; scanner via Clerk session not machine token
 - [Bearer page group widening](patterns_bearer_page_group_widening.md) — token page folding siblings by derived key: owner+platform eq, self-in-group, cap, key reuse over time
 - [Neo873 namesake window](patterns_neo873_namesake_window_and_fresh_admission.md) — reads===0 is not first-of-page; per-rule caps multiply; widened window voids calibration
+- [Neo906 LLM-facing set runners](patterns_neo906_llm_facing_set_runners.md) — root setId level unchecked; poison-leaf cursor; v.any() public returns

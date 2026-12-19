@@ -1,0 +1,278 @@
+{
+  "file": "2026-pro-set-metal-football.xlsx",
+  "mode": "set",
+  "options": {"setYear":"2026","mode":"set"},
+  "read": {
+    "kind": "cells",
+    "cells": {
+      "format": "xlsx",
+      "records": {
+        "items": 26716,
+        "sha1": "a49f8cfb0147dc9688acaf3d49dc54e0e7a20f9f",
+        "first": [
+          {"line":1,"cells":["Set","Number","Name","Print Run"]},
+          {"line":2,"cells":["1989 Pro Set Auto Mini Prismatic Black","89AM-AG1","Aaron Gregory","1"]},
+          {"line":3,"cells":["1989 Pro Set Auto Mini Prismatic Black","89AM-AH1","Ahmad Hardy","1"]}
+        ],
+        "last": [
+          {"line":26714,"cells":["Talent Tornado Base Super Prismatic Gold Silver","TB-49","Tramell Jones Jr.","1"]},
+          {"line":26715,"cells":["Talent Tornado Base Super Prismatic Gold Silver","TB-50","Tristen Keys","1"]},
+          {"line":26716,"cells":["Talent Tornado Base Super Prismatic Gold Silver","TB-51","Will Griffin","1"]}
+        ]
+      }
+    }
+  },
+  "parse": {
+    "rows": {
+      "items": 26423,
+      "sha1": "66625ab7babb8ffa49acea6551ca7483e5a50355",
+      "first": [
+        {"number":"89AM-AG1","players":["Aaron Gregory"],"teams":[],"subset":"1989 Pro Set Auto Mini Prismatic Black"},
+        {"number":"89AM-AH1","players":["Ahmad Hardy"],"teams":[],"subset":"1989 Pro Set Auto Mini Prismatic Black"},
+        {"number":"89AM-ASJ","players":["Akili Smith Jr."],"teams":[],"subset":"1989 Pro Set Auto Mini Prismatic Black"}
+      ],
+      "last": [
+        {
+          "number": "TB-49",
+          "players": ["Tramell Jones Jr."],
+          "teams": [],
+          "subset": "Talent Tornado Base Super Prismatic Gold Silver"
+        },
+        {
+          "number": "TB-50",
+          "players": ["Tristen Keys"],
+          "teams": [],
+          "subset": "Talent Tornado Base Super Prismatic Gold Silver"
+        },
+        {
+          "number": "TB-51",
+          "players": ["Will Griffin"],
+          "teams": [],
+          "subset": "Talent Tornado Base Super Prismatic Gold Silver"
+        }
+      ]
+    },
+    "skipped": [],
+    "format": "xlsx",
+    "subsets": {
+      "items": 373,
+      "sha1": "476a496dd5a66f7b9060dababa76722e3ecb6d86",
+      "first": [
+        "1989 Pro Set Auto Mini Prismatic Black",
+        "1989 Pro Set Auto Mini Prismatic Blue",
+        "1989 Pro Set Auto Mini Prismatic Gold"
+      ],
+      "last": [
+        "Talent Tornado Base Prismatic Silver",
+        "Talent Tornado Base Red Flood",
+        "Talent Tornado Base Super Prismatic Gold Silver"
+      ]
+    }
+  },
+  "sections": {
+    "format": "xlsx",
+    "sections": {
+      "items": 373,
+      "sha1": "46c4c2abee9f700eb4062d3ae6bc51afe7b12431",
+      "first": [
+        {
+          "name": "1989 Pro Set Auto Mini Prismatic Black",
+          "key": "1989 pro set auto mini prismatic black",
+          "rows": {
+            "items": 184,
+            "sha1": "8ce3131255a43309cea15b203ae841a5c4399af1",
+            "first": [
+              {"number":"89AM-AG1","players":["Aaron Gregory"],"teams":[]},
+              {"number":"89AM-AH1","players":["Ahmad Hardy"],"teams":[]},
+              {"number":"89AM-ASJ","players":["Akili Smith Jr."],"teams":[]}
+            ],
+            "last": [
+              {"number":"89AM-WG1","players":["Will Griffin"],"teams":[]},
+              {"number":"89AM-WCM","players":["Wonderful “Champ” Monds IV"],"teams":[]},
+              {"number":"89AM-ZK1","players":["Zac Katz"],"teams":[]}
+            ]
+          }
+        },
+        {
+          "name": "1989 Pro Set Auto Mini Prismatic Blue",
+          "key": "1989 pro set auto mini prismatic blue",
+          "rows": {
+            "items": 184,
+            "sha1": "8ce3131255a43309cea15b203ae841a5c4399af1",
+            "first": [
+              {"number":"89AM-AG1","players":["Aaron Gregory"],"teams":[]},
+              {"number":"89AM-AH1","players":["Ahmad Hardy"],"teams":[]},
+              {"number":"89AM-ASJ","players":["Akili Smith Jr."],"teams":[]}
+            ],
+            "last": [
+              {"number":"89AM-WG1","players":["Will Griffin"],"teams":[]},
+              {"number":"89AM-WCM","players":["Wonderful “Champ” Monds IV"],"teams":[]},
+              {"number":"89AM-ZK1","players":["Zac Katz"],"teams":[]}
+            ]
+          }
+        },
+        {
+          "name": "1989 Pro Set Auto Mini Prismatic Gold",
+          "key": "1989 pro set auto mini prismatic gold",
+          "rows": {
+            "items": 184,
+            "sha1": "8ce3131255a43309cea15b203ae841a5c4399af1",
+            "first": [
+              {"number":"89AM-AG1","players":["Aaron Gregory"],"teams":[]},
+              {"number":"89AM-AH1","players":["Ahmad Hardy"],"teams":[]},
+              {"number":"89AM-ASJ","players":["Akili Smith Jr."],"teams":[]}
+            ],
+            "last": [
+              {"number":"89AM-WG1","players":["Will Griffin"],"teams":[]},
+              {"number":"89AM-WCM","players":["Wonderful “Champ” Monds IV"],"teams":[]},
+              {"number":"89AM-ZK1","players":["Zac Katz"],"teams":[]}
+            ]
+          }
+        }
+      ],
+      "last": [
+        {
+          "name": "Talent Tornado Base Prismatic Silver",
+          "key": "talent tornado base prismatic silver",
+          "rows": [
+            {"number":"TB-1","players":["Ahmad Hardy"],"teams":[]},
+            {"number":"TB-2","players":["Bryce Underwood"],"teams":[]},
+            {"number":"TB-3","players":["Byrum Brown"],"teams":[]},
+            {"number":"TB-4","players":["Cam Coleman"],"teams":[]},
+            {"number":"TB-6","players":["CJ Carr"],"teams":[]},
+            {"number":"TB-8","players":["Conner Weigman"],"teams":[]},
+            {"number":"TB-9","players":["Dante Moore"],"teams":[]},
+            {"number":"TB-10","players":["Demond Williams Jr."],"teams":[]},
+            {"number":"TB-11","players":["Deuce Knight"],"teams":[]},
+            {"number":"TB-12","players":["Dia Bell"],"teams":[]},
+            {"number":"TB-14","players":["DJ Lagway"],"teams":[]},
+            {"number":"TB-15","players":["Drew Mestemaker"],"teams":[]},
+            {"number":"TB-16","players":["Ethan Grunkemeyer"],"teams":[]},
+            {"number":"TB-17","players":["Ferzell Shepard"],"teams":[]},
+            {"number":"TB-18","players":["George MacIntyre"],"teams":[]},
+            {"number":"TB-19","players":["Girard Pringle"],"teams":[]},
+            {"number":"TB-20","players":["Gunner Stockton"],"teams":[]},
+            {"number":"TB-21","players":["Harlem Berry"],"teams":[]},
+            {"number":"TB-22","players":["Jaime Ffrench"],"teams":[]},
+            {"number":"TB-23","players":["James Simon"],"teams":[]},
+            {"number":"TB-24","players":["Jamier Brown"],"teams":[]},
+            {"number":"TB-25","players":["Jared Curtis"],"teams":[]},
+            {"number":"TB-27","players":["Ju Ju Lewis"],"teams":[]},
+            {"number":"TB-28","players":["Justice Haynes"],"teams":[]},
+            {"number":"TB-29","players":["Kaleb Jackson"],"teams":[]},
+            {"number":"TB-31","players":["Lamar “Bo” Jackson"],"teams":[]},
+            {"number":"TB-32","players":["LaNorris Sellers"],"teams":[]},
+            {"number":"TB-33","players":["Le’Veon Moss"],"teams":[]},
+            {"number":"TB-34","players":["Leonard Moore"],"teams":[]},
+            {"number":"TB-36","players":["Malachi Toney"],"teams":[]},
+            {"number":"TB-39","players":["Micah Hudson"],"teams":[]},
+            {"number":"TB-40","players":["Noah Knigga"],"teams":[]},
+            {"number":"TB-41","players":["Osani Gayles"],"teams":[]},
+            {"number":"TB-42","players":["Peyton Houston"],"teams":[]},
+            {"number":"TB-45","players":["Ryan Montgomery"],"teams":[]},
+            {"number":"TB-46","players":["Salesi Moa"],"teams":[]},
+            {"number":"TB-47","players":["Sawyer Robertson"],"teams":[]},
+            {"number":"TB-49","players":["Tramell Jones Jr."],"teams":[]},
+            {"number":"TB-50","players":["Tristen Keys"],"teams":[]},
+            {"number":"TB-51","players":["Will Griffin"],"teams":[]}
+          ]
+        },
+        {
+          "name": "Talent Tornado Base Red Flood",
+          "key": "talent tornado base red flood",
+          "rows": [
+            {"number":"TB-1","players":["Ahmad Hardy"],"teams":[]},
+            {"number":"TB-2","players":["Bryce Underwood"],"teams":[]},
+            {"number":"TB-3","players":["Byrum Brown"],"teams":[]},
+            {"number":"TB-4","players":["Cam Coleman"],"teams":[]},
+            {"number":"TB-6","players":["CJ Carr"],"teams":[]},
+            {"number":"TB-8","players":["Conner Weigman"],"teams":[]},
+            {"number":"TB-9","players":["Dante Moore"],"teams":[]},
+            {"number":"TB-10","players":["Demond Williams Jr."],"teams":[]},
+            {"number":"TB-11","players":["Deuce Knight"],"teams":[]},
+            {"number":"TB-12","players":["Dia Bell"],"teams":[]},
+            {"number":"TB-14","players":["DJ Lagway"],"teams":[]},
+            {"number":"TB-15","players":["Drew Mestemaker"],"teams":[]},
+            {"number":"TB-16","players":["Ethan Grunkemeyer"],"teams":[]},
+            {"number":"TB-17","players":["Ferzell Shepard"],"teams":[]},
+            {"number":"TB-18","players":["George MacIntyre"],"teams":[]},
+            {"number":"TB-19","players":["Girard Pringle"],"teams":[]},
+            {"number":"TB-20","players":["Gunner Stockton"],"teams":[]},
+            {"number":"TB-21","players":["Harlem Berry"],"teams":[]},
+            {"number":"TB-22","players":["Jaime Ffrench"],"teams":[]},
+            {"number":"TB-23","players":["James Simon"],"teams":[]},
+            {"number":"TB-24","players":["Jamier Brown"],"teams":[]},
+            {"number":"TB-25","players":["Jared Curtis"],"teams":[]},
+            {"number":"TB-27","players":["Ju Ju Lewis"],"teams":[]},
+            {"number":"TB-28","players":["Justice Haynes"],"teams":[]},
+            {"number":"TB-29","players":["Kaleb Jackson"],"teams":[]},
+            {"number":"TB-31","players":["Lamar “Bo” Jackson"],"teams":[]},
+            {"number":"TB-32","players":["LaNorris Sellers"],"teams":[]},
+            {"number":"TB-33","players":["Le’Veon Moss"],"teams":[]},
+            {"number":"TB-34","players":["Leonard Moore"],"teams":[]},
+            {"number":"TB-36","players":["Malachi Toney"],"teams":[]},
+            {"number":"TB-39","players":["Micah Hudson"],"teams":[]},
+            {"number":"TB-40","players":["Noah Knigga"],"teams":[]},
+            {"number":"TB-41","players":["Osani Gayles"],"teams":[]},
+            {"number":"TB-42","players":["Peyton Houston"],"teams":[]},
+            {"number":"TB-45","players":["Ryan Montgomery"],"teams":[]},
+            {"number":"TB-46","players":["Salesi Moa"],"teams":[]},
+            {"number":"TB-47","players":["Sawyer Robertson"],"teams":[]},
+            {"number":"TB-49","players":["Tramell Jones Jr."],"teams":[]},
+            {"number":"TB-50","players":["Tristen Keys"],"teams":[]},
+            {"number":"TB-51","players":["Will Griffin"],"teams":[]}
+          ]
+        },
+        {
+          "name": "Talent Tornado Base Super Prismatic Gold Silver",
+          "key": "talent tornado base super prismatic gold silver",
+          "rows": [
+            {"number":"TB-1","players":["Ahmad Hardy"],"teams":[]},
+            {"number":"TB-2","players":["Bryce Underwood"],"teams":[]},
+            {"number":"TB-3","players":["Byrum Brown"],"teams":[]},
+            {"number":"TB-4","players":["Cam Coleman"],"teams":[]},
+            {"number":"TB-6","players":["CJ Carr"],"teams":[]},
+            {"number":"TB-8","players":["Conner Weigman"],"teams":[]},
+            {"number":"TB-9","players":["Dante Moore"],"teams":[]},
+            {"number":"TB-10","players":["Demond Williams Jr."],"teams":[]},
+            {"number":"TB-11","players":["Deuce Knight"],"teams":[]},
+            {"number":"TB-12","players":["Dia Bell"],"teams":[]},
+            {"number":"TB-14","players":["DJ Lagway"],"teams":[]},
+            {"number":"TB-15","players":["Drew Mestemaker"],"teams":[]},
+            {"number":"TB-16","players":["Ethan Grunkemeyer"],"teams":[]},
+            {"number":"TB-17","players":["Ferzell Shepard"],"teams":[]},
+            {"number":"TB-18","players":["George MacIntyre"],"teams":[]},
+            {"number":"TB-19","players":["Girard Pringle"],"teams":[]},
+            {"number":"TB-20","players":["Gunner Stockton"],"teams":[]},
+            {"number":"TB-21","players":["Harlem Berry"],"teams":[]},
+            {"number":"TB-22","players":["Jaime Ffrench"],"teams":[]},
+            {"number":"TB-23","players":["James Simon"],"teams":[]},
+            {"number":"TB-24","players":["Jamier Brown"],"teams":[]},
+            {"number":"TB-25","players":["Jared Curtis"],"teams":[]},
+            {"number":"TB-27","players":["Ju Ju Lewis"],"teams":[]},
+            {"number":"TB-28","players":["Justice Haynes"],"teams":[]},
+            {"number":"TB-29","players":["Kaleb Jackson"],"teams":[]},
+            {"number":"TB-31","players":["Lamar “Bo” Jackson"],"teams":[]},
+            {"number":"TB-32","players":["LaNorris Sellers"],"teams":[]},
+            {"number":"TB-33","players":["Le’Veon Moss"],"teams":[]},
+            {"number":"TB-34","players":["Leonard Moore"],"teams":[]},
+            {"number":"TB-36","players":["Malachi Toney"],"teams":[]},
+            {"number":"TB-39","players":["Micah Hudson"],"teams":[]},
+            {"number":"TB-40","players":["Noah Knigga"],"teams":[]},
+            {"number":"TB-41","players":["Osani Gayles"],"teams":[]},
+            {"number":"TB-42","players":["Peyton Houston"],"teams":[]},
+            {"number":"TB-45","players":["Ryan Montgomery"],"teams":[]},
+            {"number":"TB-46","players":["Salesi Moa"],"teams":[]},
+            {"number":"TB-47","players":["Sawyer Robertson"],"teams":[]},
+            {"number":"TB-49","players":["Tramell Jones Jr."],"teams":[]},
+            {"number":"TB-50","players":["Tristen Keys"],"teams":[]},
+            {"number":"TB-51","players":["Will Griffin"],"teams":[]}
+          ]
+        }
+      ]
+    },
+    "skipped": [],
+    "skippedSections": [],
+    "rowCount": 26423
+  }
+}
