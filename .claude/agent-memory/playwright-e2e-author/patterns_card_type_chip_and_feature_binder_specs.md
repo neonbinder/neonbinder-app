@@ -8,23 +8,25 @@ metadata:
 - **A team card needs no fixture data:** `addCardViaForm` with `beforeSubmit: () => createTeamInCardForm(page, team)`
   and no player picked is born with TC pressed (`isTeamCardShape`: a team and no player). A card with neither is
   not TC, which gives a same-set negative for a feature filter.
-- **Card-type chips are in the description, never the title.** After "Regenerate card title" wait on the
-  description lines (`toHaveValue(/^Team Card \(TC\)\.$/m)`), then assert the title has no `\bTC\b`. Pick a card
-  name with no word of the long forms, or the description assert can pass on the name.
+- **Chips are in the title AND the description (NEO-915).** They close the title after the sport, in stored order,
+  and are the first thing a full title gives up (then listed in "Left out to fit", with no Tidy Up check). So EVERY
+  hand-added card with a team and no picked player (`addCardViaForm`'s name is not a player) is born TC and its title
+  ends " TC" when there is room: compute exact titles with `otherAttributes: ["TC"]` and
+  `attributeTags: startingTagMap()` in the `assessListingTitle` inputs, and pad the token so the cut is the same on
+  every runner. Pick a card name with no word of the long forms, or the description assert can pass on the name.
 - **MGR is a toggle since NEO-743**: a `getByText("MGR", { exact: true })` count of 0 now fails on every card (the
   chip always shows its text). Assert `Toggle MGR` `aria-pressed` instead; the count of 1 stays the "no read-only
   twin" proof.
 - **Collector labels for a hand-made `Insert` › `Base` card carry the row name:** Find cards' button reads
   `Add 2024 <set> Base #1, <team> from Main`; the Have button stays `Have #1`. The rule summary in Find cards reads
   `Cards you already have that fit: 2024 Topps <set>, and team cards.` (the Sets picker's option is `2024 <set>`).
-- **Plants:** `attributeInTitle` forced true reddens the title assert (the title gains "TC LL"); the binder
+- **Plants:** dropping the tag-chip push in `titleAttributeEntries` should redden the title asserts; the binder
   feature leaf (`lib/collection/binder-rule.ts`) matching everything reddens the other card's `toHaveCount(0)`
   (lib/ plant needs a convex/ comment touch, see [[patterns-checklist-total-and-lib-plants-reaching-convex]]);
   `isTeamCardShape` false reddens both.
 
-- **A Regenerate after a card-type chip change says no "Saved Card title"**: the title is unchanged (the chip is
-  never in it), so wait on the description line (`/^First Card \(1st\)\.$/m`, or the TC line's absence); Regenerate
-  sets the title field before it writes the description. A toggle within 10 s of a Regenerate reads
+- **After a Regenerate** wait on the exact title and on the description line (`/^First Card \(1st\)\.$/m`), never on
+  "Saved Card title" (not said when the chip had no room). A toggle within 10 s of a Regenerate reads
   `Saved Attributes. Description rebuilt`; aria-pressed reads the stored row, so its flip is the save proof.
 - **Long forms are `hidden` spans behind aria-describedby**: `toHaveAccessibleDescription("Team Card")` reads them.
   Plant: point the chip's describedby at another id (Received "").
@@ -33,8 +35,6 @@ metadata:
   positive binder before the negated one, or the card it holds is out of Main and its absence proves nothing.
   Summary reads `..., and not team cards.`. Plant: drop the `!` in `binder-rule.ts`'s negate branch (with a convex/
   file in the same plant so it is pushed).
-- **Precise title plant for a new chip**: remove `inTitle: false` from the one token (e.g. 1ST) so earlier asserts
-  stay green; the title then ends "... 1ST".
 
 Related: [[patterns_trait_chip_specs_neo693]].
 

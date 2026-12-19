@@ -2,8 +2,9 @@
 // "Checklist 1-10 CL") is the checklist's claim about the card: the card the commit makes from the
 // row is born with that chip pressed, and its description, rebuilt, says the chip's long form
 // ("League Leaders (LL)."). The letters come out of the card's name like RC does (Jason,
-// 2026-12-06): the cards are "Team Leaders" and "Checklist 1-10", and the title has no LL. A token
-// in the TEAM cell is no claim: "AS Roma" is a club, so that row's card is born with no AS chip.
+// 2026-12-06): the cards are "Team Leaders" and "Checklist 1-10"; the chip closes the title instead
+// (NEO-915, Jason: "All Chips get added to the title of the card"). A token in the TEAM cell is no
+// claim: "AS Roma" is a club, so that row's card is born with no AS chip.
 // NEO-915: the same for the tags on Admin -> Tags. A run of them closing a player's name ("... HC /
 // TA / MGR") comes off it whole: HC and TA are stored on the card, left out of its listing text, and MGR
 // presses the Manager chip.
@@ -34,23 +35,17 @@
 //
 // R3: `drillToCustom` (R9), `usePastedChecklist`, `settleWalkAfterCommit`/`saveForLater`,
 // `openCardDrawer`/`closeCardDrawer`/`cardDescription`; the drawer chip handles are the NEO-743
-// card-type chip spec's (`card-type-chips-team-card-born-tc-and-only-in-the-description`).
-import type { Locator } from "@playwright/test";
+// card-type chip spec's (`card-type-chips-team-card-born-tc-and-in-the-title-and-description`).
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { cardDescription, cardTitle, closeCardDrawer, openCardDrawer } from "../../support/also-pictured";
 import { confirmDeleteCardButton, deleteCardButton, editCardButton } from "../../support/cards";
 import { usePastedChecklist } from "../../support/published-checklist";
 import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
-import { cardTagPill } from "../../support/tags";
+import { cardTagPill, subsetChip as chip } from "../../support/tags";
 import { saveForLater, settleWalkAfterCommit } from "../../support/tidy-walk";
 
-/** The drawer's card-type chip `name` ("LL", "AS", ...), in its "Subset attributes" group. */
-function chip(drawer: Locator, name: string): Locator {
-  return drawer.getByRole("group", { name: "Subset attributes", exact: true }).getByRole("button", { name: `Toggle ${name}`, exact: true });
-}
-
 test(
-  "Set checklist — a chip token printed in a checklist row's name cell (LL, CL) is born pressed on the new card and named in its description; a team cell's AS Roma claims no AS (NEO-743); a name's closing HC / TA / MGR is stored as the tags HC and TA and the Manager chip (NEO-915)",
+  "Set checklist — a chip token printed in a checklist row's name cell (LL, CL) is born pressed on the new card, in its title and named in its description; a team cell's AS Roma claims no AS (NEO-743); a name's closing HC / TA / MGR is stored as the tags HC and TA and the Manager chip (NEO-915)",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
     const SET = `ccl${env.ATTEMPT_TOKEN}`;
@@ -87,7 +82,7 @@ test(
     await drawer.getByRole("button", { name: "Regenerate card title", exact: true, disabled: false }).click();
     await expect(cardDescription(drawer), "the description says the chip's long form").toHaveValue(/^League Leaders \(LL\)\.$/m);
     await expect(cardDescription(drawer)).not.toHaveValue(/^Checklist \(CL\)\.$/m);
-    await expect(cardTitle(drawer), "the title carries no LL letters").not.toHaveValue(/\bLL\b/);
+    await expect(cardTitle(drawer), "the chip closes the title").toHaveValue(/^2024 Topps .* Team Leaders #1 Baseball LL$/);
     await expectAccessible(page, { within: drawer, label: "Card drawer, a card born with the checklist's LL chip, description rebuilt" });
     await closeCardDrawer(drawer);
 
