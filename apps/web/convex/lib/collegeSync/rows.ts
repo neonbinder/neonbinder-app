@@ -8,7 +8,7 @@
  *    repeated id never becomes two rows), names the roster loader would
  *    refuse dropped and counted (`rosterNameIsUsable`, `mlbSyncWrites.ts`
  *    718), the rest grouped by team. The grouping key is CFBD's team id, and
- *    each group is then routed by `routeCollegeTeam`.
+ *    each group is then routed by `routeTeam`.
  *  - `collegeCoachEntries` is `coaches.coachTeamSeasons`
  *    (`lib/footballSync/coaches.ts` 63-106) with CFBD's own counting rule: a
  *    season row counts only with `games > 0` (D19, P8; the port of D18's
@@ -21,8 +21,52 @@ import type { Id } from "../../_generated/dataModel";
 import { rosterNameIsUsable } from "../../mlbSyncWrites";
 import { normalizePlayerName } from "../../players";
 import { isCfbdCoachId } from "../sourceSlots";
-import { routeCollegeTeam, type CollegeTeamRoute } from "./classification";
+import { createsPeople, routeTeam, type CollegeTeamRoute } from "./classification";
 import type { CollegeCoachRow, CollegeRosterRow } from "./types";
+
+/** One NB-linked team's rows (route `full` or `extendOnly`); `code` is the source's team id. */
+export type RoutedTeam<T, Code> = {
+  code: Code;
+  teamId: Id<"teams">;
+  route: Extract<CollegeTeamRoute, "full" | "extendOnly">;
+  rows: T[];
+};
+
+/**
+ * Group rows by team and route each team by `routeTeam` (NEO-835: the caller
+ * says whether a team creates people; the team's first row answers for it).
+ * `linked` maps a source's team id to the NB team holding it. `teams` is in the
+ * order each team's first row appears; `waiting` is unlinked teams that would
+ * create (their rows wait, P5, and the caller names the school); `skipped` is
+ * the other unlinked ones (counted only).
+ */
+export function routeTeamRows<T, Code>(
+  rows: ReadonlyArray<T>,
+  teamOf: (row: T) => Code,
+  createsOf: (row: T) => boolean,
+  linked: ReadonlyMap<Code, Id<"teams">>,
+): {
+  teams: RoutedTeam<T, Code>[];
+  waiting: Array<{ code: Code; rows: number }>;
+  skipped: Array<{ code: Code; rows: number }>;
+} {
+  const groups = new Map<Code, { creates: boolean; rows: T[] }>();
+  for (const row of rows) {
+    const code = teamOf(row);
+    const g = groups.get(code);
+    if (g) g.rows.push(row);
+    else groups.set(code, { creates: createsOf(row), rows: [row] });
+  }
+  const out: ReturnType<typeof routeTeamRows<T, Code>> = { teams: [], waiting: [], skipped: [] };
+  for (const [code, g] of groups) {
+    const teamId = linked.get(code);
+    const route = routeTeam(g.creates, teamId !== undefined);
+    if (route === "waiting") out.waiting.push({ code, rows: g.rows.length });
+    else if (route === "skipped") out.skipped.push({ code, rows: g.rows.length });
+    else out.teams.push({ code, teamId: teamId as Id<"teams">, route, rows: g.rows });
+  }
+  return out;
+}
 
 /** One NB-linked team's rows (route `full` or `extendOnly`). */
 export type CollegeTeamGroup<T> = {
@@ -44,32 +88,20 @@ export type CollegeRouted<T> = {
   skipped: CollegeUnlinkedTeam[];
 };
 
-/**
- * Group rows by CFBD team and route each team by `routeCollegeTeam`.
- * `linked` maps a CFBD team id to the NB team holding it (`cfbdTeamId` slot).
- */
-export function routeCollegeRows<T>(
+/** `routeTeamRows` by CFBD team id, a team creating by its classification (FBS and FCS). */
+function routeCollegeRows<T>(
   rows: ReadonlyArray<T>,
   teamOf: (row: T) => number,
   classificationOf: (row: T) => string | undefined,
   linked: ReadonlyMap<number, Id<"teams">>,
 ): CollegeRouted<T> {
-  const groups = new Map<number, { classification: string | undefined; rows: T[] }>();
-  for (const row of rows) {
-    const key = teamOf(row);
-    const g = groups.get(key);
-    if (g) g.rows.push(row);
-    else groups.set(key, { classification: classificationOf(row), rows: [row] });
-  }
-  const out: CollegeRouted<T> = { teams: [], waiting: [], skipped: [] };
-  for (const [cfbdTeamId, g] of groups) {
-    const teamId = linked.get(cfbdTeamId);
-    const route = routeCollegeTeam(g.classification, teamId !== undefined);
-    if (route === "waiting") out.waiting.push({ cfbdTeamId, rows: g.rows.length });
-    else if (route === "skipped") out.skipped.push({ cfbdTeamId, rows: g.rows.length });
-    else out.teams.push({ cfbdTeamId, teamId: teamId as Id<"teams">, route, rows: g.rows });
-  }
-  return out;
+  const byCfbdId = <G extends { code: number }>({ code, ...rest }: G) => ({ cfbdTeamId: code, ...rest });
+  const routed = routeTeamRows(rows, teamOf, (r) => createsPeople(classificationOf(r)), linked);
+  return {
+    teams: routed.teams.map(byCfbdId),
+    waiting: routed.waiting.map(byCfbdId),
+    skipped: routed.skipped.map(byCfbdId),
+  };
 }
 
 /**

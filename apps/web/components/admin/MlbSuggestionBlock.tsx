@@ -414,6 +414,46 @@ function needsYears(ours: MlbOurs | undefined): boolean {
   return ours !== undefined && ours.yearsActive === undefined;
 }
 
+/**
+ * The season a player question is about: "2026", or both its years when the
+ * server gives the year it starts in ("2025–2026", a college basketball season,
+ * NEO-835), printed as every stint's years are.
+ */
+function seasonText(row: View): string {
+  return row.seasonFromYear === undefined
+    ? String(row.season)
+    : stintRange({ fromYear: row.seasonFromYear, toYear: row.season });
+}
+
+/**
+ * NEO-835: a college basketball question names its season in its accessible
+ * names, so a player with two open questions (one per season, or two sources
+ * for one season) can be told apart. Only a playerIdentity row with a season
+ * start year; every other row reads as it always has.
+ */
+function seasonSuffixOf(row: View): string {
+  return row.kind === "playerIdentity" && row.seasonFromYear !== undefined
+    ? `, ${seasonText(row)} season`
+    : "";
+}
+
+/**
+ * Where a row stands among the rows asking the same question: another
+ * playerIdentity row with a season start year, the same name and the same
+ * season, whatever its source. Set only when there are two or more.
+ */
+function questionOf(row: View, rows: View[]): { n: number; of: number } | undefined {
+  if (row.kind !== "playerIdentity" || row.seasonFromYear === undefined) return undefined;
+  const twins = rows.filter(
+    (r) =>
+      r.kind === "playerIdentity" &&
+      r.seasonFromYear !== undefined &&
+      r.mlbName === row.mlbName &&
+      seasonText(r) === seasonText(row),
+  );
+  return twins.length >= 2 ? { n: twins.indexOf(row) + 1, of: twins.length } : undefined;
+}
+
 /** The sentence the status line reads once a suggestion is settled. */
 function settledText(
   row: View,
@@ -442,8 +482,8 @@ function settledText(
     case "playerIdentity":
       if (outcome === "dismissed") {
         return row.source === "manager" || row.source === "coach"
-          ? `Dismissed the ${row.season} ${inSentence(stintLabel)} question.`
-          : `Dismissed ${nameOf(row)}.`;
+          ? `Dismissed the ${seasonText(row)} ${inSentence(stintLabel)} question.`
+          : `Dismissed ${nameOf(row)}${seasonSuffixOf(row)}.`;
       }
       return choice === "new"
         ? `Added ${nameOf(row)} as a new player.`
@@ -803,6 +843,7 @@ export function MlbSuggestionBlock({
             problem={problem?.rowId === row._id ? problem : null}
             choice={choices[row._id]}
             managingStintLabel={managingStintLabel}
+            question={questionOf(row, rows)}
             onChoice={(value) => setChoices((c) => ({ ...c, [row._id]: value }))}
             onApprove={() => void doApprove(row)}
             onDismiss={() => void doDismiss(row)}
@@ -821,6 +862,7 @@ function Suggestion({
   problem,
   choice,
   managingStintLabel,
+  question,
   onChoice,
   onApprove,
   onDismiss,
@@ -831,6 +873,8 @@ function Suggestion({
   problem: Problem | null;
   choice: string | undefined;
   managingStintLabel: string;
+  /** NEO-835: which of several identical college questions this is. */
+  question?: { n: number; of: number };
   onChoice: (value: string) => void;
   onApprove: () => void;
   onDismiss: () => void;
@@ -839,9 +883,16 @@ function Suggestion({
   const stintLabel = stintLabelOf(row, managingStintLabel);
   const roleLabel = rowRoleLabelOf(row, managingStintLabel);
   const managing = inSentence(roleLabel);
+  // NEO-835: the season, and which of several twins this is, tell two open
+  // college questions for one player apart by name.
+  const nameSuffix = `${seasonSuffixOf(row)}${
+    question ? `, question ${question.n} of ${question.of}` : ""
+  }`;
   const groupName = `${src.name} suggestion: ${kindLabelOf(row).toLowerCase()}${
     row.kind === "playerIdentity" && row.mlbName ? ` for ${row.mlbName}` : ""
-  }${row.kind === "managerPlayingOverlap" ? ` with ${overlapTeamName(row)}` : ""}`;
+  }${row.kind === "managerPlayingOverlap" ? ` with ${overlapTeamName(row)}` : ""}${
+    row.kind === "playerIdentity" ? nameSuffix : ""
+  }`;
   const frame =
     "rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 space-y-2 shadow-offset";
   const line = "text-sm text-ink-2";
@@ -966,12 +1017,18 @@ function Suggestion({
       // The one player holding MLB's id is outside baseball: one choice (he is
       // him) or dismiss; "A new player" would mint a second row for his id.
       const outsideSport = row.reason === "holderOutsideSport";
+      const season = seasonText(row);
       // NEO-771 (D18): a coach question says which weeks he coached.
       const weeks = row.source === "manager" ? weeksText(row.weeks) : null;
       const isCoach = row.source === "coach";
       return (
         <fieldset aria-busy={busy} className={frame}>
           <legend className="sr-only">{groupName}</legend>
+          {question && (
+            <p className={line}>
+              Question {question.n} of {question.of}
+            </p>
+          )}
           {outsideSport ? (
             <p className={line}>
               {src.name} lists {row.mlbName} in {src.sport}; {row.targetName} isn&apos;t in{" "}
@@ -984,10 +1041,10 @@ function Suggestion({
               {born ? ` (born ${born})` : ""}{" "}
               {row.rosterTeam ? (
                 <>
-                  as the {row.season} {managing} of the <Chip team={row.rosterTeam} />
+                  as the {season} {managing} of the <Chip team={row.rosterTeam} />
                 </>
               ) : (
-                <>as {aOrAn(`${row.season} ${managing}`)} {row.season} {managing}</>
+                <>as {aOrAn(`${season} ${managing}`)} {season} {managing}</>
               )}
               {weeks ? `, ${weeks}` : ""}. Who is this?
             </p>
@@ -998,11 +1055,11 @@ function Suggestion({
               {born ? ` (born ${born})` : ""}{" "}
               {row.rosterTeam ? (
                 <>
-                  as {aOrAn(`${row.season} ${managing}`)} {row.season} {managing} of the{" "}
+                  as {aOrAn(`${season} ${managing}`)} {season} {managing} of the{" "}
                   <Chip team={row.rosterTeam} />
                 </>
               ) : (
-                <>as {aOrAn(`${row.season} ${managing}`)} {row.season} {managing}</>
+                <>as {aOrAn(`${season} ${managing}`)} {season} {managing}</>
               )}
               . Who is this?
             </p>
@@ -1010,11 +1067,11 @@ function Suggestion({
             // NEO-678: a draft pick has no club yet.
             <p className={line}>
               {src.name} lists {row.mlbName}
-              {born ? ` (born ${born})` : ""} as a {row.season} draft pick. Who is this?
+              {born ? ` (born ${born})` : ""} as a {season} draft pick. Who is this?
             </p>
           ) : (
             <p className={line}>
-              {src.name}&apos;s {row.season} roster has {row.mlbName}
+              {src.name}&apos;s {season} roster has {row.mlbName}
               {born ? ` (born ${born})` : ""}
               {row.rosterTeam && (
                 <>
@@ -1061,14 +1118,14 @@ function Suggestion({
                       <Chip team={row.rosterTeam} />{" "}
                     </>
                   )}
-                  {row.season}
+                  {season}
                   {weeks ? `, ${weeks}` : ""}
                 </dd>
               </div>
             </dl>
             <div
               role="radiogroup"
-              aria-label={`Who is ${row.mlbName}`}
+              aria-label={`Who is ${row.mlbName}${nameSuffix}`}
               className="space-y-2 md:col-start-1 md:row-start-1"
             >
               <Option
@@ -1114,9 +1171,9 @@ function Suggestion({
           </div>
           <Actions
             approveLabel="Link"
-            approveName={`Link ${row.mlbName}`}
+            approveName={`Link ${row.mlbName}${nameSuffix}`}
             dismissLabel="Dismiss"
-            dismissName={`Dismiss ${row.mlbName}`}
+            dismissName={`Dismiss ${row.mlbName}${nameSuffix}`}
             busy={busy}
             approveDisabled={choice === undefined}
             approveHint="Pick who this is first."
@@ -1131,6 +1188,7 @@ function Suggestion({
       // NEO-678: the nightly wrote a manager stint beside a playing stint on
       // the same team and season. Years read the way Career history prints them.
       const team = overlapTeamName(row);
+      const season = seasonText(row);
       const years = (row.playingStints ?? []).map(stintRange).join(", ");
       return (
         <div role="group" aria-label={groupName} aria-busy={busy} className={frame}>
@@ -1145,8 +1203,8 @@ function Suggestion({
             )}
             {years ? ` (${years})` : ""}, and {src.name} lists them as{" "}
             {row.overlapRole === "coach"
-              ? `${aOrAn(`${row.season} ${managing}`)} ${row.season} ${managing}`
-              : `the ${row.season} ${managing}`}
+              ? `${aOrAn(`${season} ${managing}`)} ${season} ${managing}`
+              : `the ${season} ${managing}`}
             .
           </p>
           <Actions

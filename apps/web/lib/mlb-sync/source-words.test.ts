@@ -20,6 +20,12 @@ describe("source words", () => {
     expect(sourceWordsOf("espnBasketball")).toEqual({ name: "ESPN", sport: "basketball" });
   });
 
+  test("NEO-835: the college basketball keys read hoopR, wehoop and ESPN and play basketball", () => {
+    expect(sourceWordsOf("hooprCollege")).toEqual({ name: "hoopR", sport: "basketball" });
+    expect(sourceWordsOf("wehoopCollege")).toEqual({ name: "wehoop", sport: "basketball" });
+    expect(sourceWordsOf("espnCollegeBasketball")).toEqual({ name: "ESPN", sport: "basketball" });
+  });
+
   test("a row with no source is MLB's; an unknown key reads as itself", () => {
     expect(sourceWordsOf(undefined)).toBe(MLB_WORDS);
     expect(sourceWordsOf("other")).toEqual({ name: "other", sport: "other" });

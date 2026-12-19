@@ -7,6 +7,7 @@ import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import schema from "../../schema";
 import { basketballSportId, findBasketballSportId } from "./sportRow";
+import { COLLEGE_BASKETBALL_LEASE_PASS } from "./state";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -20,6 +21,12 @@ const PASSES = [
   "nbaCoachHistory",
   "wnbaCoachHistory",
   "wnbaRosterHistory",
+  "mcbbRosters",
+  "wcbbRosters",
+  "mcbbCoaches",
+  "wcbbCoaches",
+  "mcbbRosterHistory",
+  "wcbbRosterHistory",
 ] as const;
 
 describe("basketballSyncState", () => {
@@ -88,6 +95,61 @@ describe("basketballSyncState", () => {
       });
     });
     expect(await t.run(async (ctx) => ctx.db.query("basketballSyncState").collect())).toHaveLength(3);
+  });
+});
+
+describe("basketballSyncState: the college rows (NEO-835)", () => {
+  test("the lease row stores the label in both season fields, the college lease and the staged blob", async () => {
+    const t = convexTest(schema, modules);
+    const { id, storageId } = await t.run(async (ctx) => {
+      const storageId = await ctx.storage.store(new Blob(["rows"]));
+      const id = await ctx.db.insert("basketballSyncState", {
+        pass: COLLEGE_BASKETBALL_LEASE_PASS,
+        lastRun: {
+          startedAt: 1,
+          finishedAt: 2,
+          outcome: "ok",
+          counts: { fetched: 1, created: 0, updated: 0, raised: 0, cleared: 0, failedFetches: 0 },
+          season: 2027,
+          sourceSeason: 2027,
+        },
+        lease: { runId: "r", expiresAt: 3 },
+        stagedBlob: { runId: "r", storageId },
+      });
+      return { id, storageId };
+    });
+    const row = await t.run(async (ctx) => ctx.db.get(id));
+    expect(row?.pass).toBe("mcbbRosters");
+    expect(row?.lastRun?.season).toBe(2027);
+    expect(row?.lastRun?.sourceSeason).toBe(row?.lastRun?.season);
+    expect(row?.lease).toEqual({ runId: "r", expiresAt: 3 });
+    expect(row?.stagedBlob).toEqual({ runId: "r", storageId });
+  });
+
+  test("each college history row holds its own record", async () => {
+    const t = convexTest(schema, modules);
+    const record = (rosterRows: number) => ({
+      runId: "r",
+      fromSeason: 2003,
+      toSeason: 2026,
+      dryRun: false,
+      loadStartedAt: 1,
+      cursor: 2003,
+      done: false,
+      seasons: [{ season: 2003, outcome: "ok" as const, rosterRows, teams: 330, counts: {}, failures: [] }],
+      waiting: [{ espnTeamId: "9300003", team: "Fixture State Herons", firstSeason: 2003, lastSeason: 2004, rows: 12 }],
+      waitingTotal: 1,
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.insert("basketballSyncState", { pass: "mcbbRosterHistory", collegeRosterHistory: record(4800) });
+      await ctx.db.insert("basketballSyncState", { pass: "wcbbRosterHistory", collegeRosterHistory: record(4500) });
+    });
+    const read = (pass: "mcbbRosterHistory" | "wcbbRosterHistory") =>
+      t.run(async (ctx) =>
+        ctx.db.query("basketballSyncState").withIndex("by_pass", (q) => q.eq("pass", pass)).unique(),
+      );
+    expect((await read("mcbbRosterHistory"))?.collegeRosterHistory).toEqual(record(4800));
+    expect((await read("wcbbRosterHistory"))?.collegeRosterHistory).toEqual(record(4500));
   });
 });
 

@@ -37,7 +37,11 @@ export function routeCollegeTeam(
   classification: CfbdClassification | undefined,
   linked: boolean,
 ): CollegeTeamRoute {
-  const creates = createsPeople(classification);
+  return routeTeam(createsPeople(classification), linked);
+}
+
+/** The same rule for a caller that already knows whether the team creates people (NEO-835). */
+export function routeTeam(creates: boolean, linked: boolean): CollegeTeamRoute {
   if (linked) return creates ? "full" : "extendOnly";
   return creates ? "waiting" : "skipped";
 }

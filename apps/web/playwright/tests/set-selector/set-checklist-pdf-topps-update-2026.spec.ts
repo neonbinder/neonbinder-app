@@ -8,8 +8,11 @@
 // prints "US12 Adolis García" in one cell, with no number cell, read as an NNO card named
 // "US12 Adolis García".
 //
+// NEO-914: the dual autographs and the Veteran Combos print one line per player under one card
+// number, and read as one card per number, not one per player.
+//
 // The walk:
-//   1. Upload on the SET: the preview reads 98 sections and 3,848 cards. Sections the tag column
+//   1. Upload on the SET: the preview reads 98 sections and 3,729 cards. Sections the tag column
 //      used to empty (ROOKIES 85, REAL ONE RELICS 18, ...) hold every card, the glued sections
 //      read numbered ranges ("41 to US340", never "NNO only"), and only 28 lines are set aside
 //      (27 one-cell lines and the title), none for too many columns. Save.
@@ -38,7 +41,7 @@
 // deleted (R7): the sport, its set and checklist, the `Insert` › `Flagship Real One Autograph
 // Cards` row and its 56 cards stand, read by no other spec. No player or team is written.
 //
-// Budgets (R5): every step is the standard 7 s, the 3,848-card checklist save (two whole-section
+// Budgets (R5): every step is the standard 7 s, the 3,729-card checklist save (two whole-section
 // calls) and the 56-card fetch included; the drill helper's own column waits are its own.
 import type { Locator, Page } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -60,8 +63,10 @@ const PDF = new URL(`../../fixtures/checklists/${FILE}`, import.meta.url).pathna
 
 /**
  * Preview rows: [section, cards, Numbers]. The first six are the sections the Rookie tag column
- * used to empty; the next six print the number glued to the name; the last three print a long
- * code the reader merged into the name cell.
+ * used to empty; the next six print the number glued to the name; the next three print a long
+ * code the reader merged into the name cell. The dual autographs and VETERAN COMBOS print one line
+ * per player under a shared number: each number is one card (NEO-914), so 14 lines are 7 cards and
+ * 32 lines are 16.
  */
 const PREVIEW_ROWS = [
   ["ROOKIES", 85, "US1 to US349"],
@@ -77,8 +82,9 @@ const PREVIEW_ROWS = [
   ["THE FLAGSHIP COLLECTION CHROME BASE CARDS", 90, "1 to 90"],
   ["THE FLAGSHIP COLLECTION CHROME BASE CARDS AUTOGRAPH PARALLEL", 56, "1 to 93"],
   ["USA 250 PATCH RELIC REDEMPTIONS", 426, "USA250-AA to USA250-ZW"],
-  ["MAJOR LEAGUE MATERIAL DUAL AUTOGRAPH CARDS", 14, "MLMDA-BB to MLMDA-TJT"],
+  ["MAJOR LEAGUE MATERIAL DUAL AUTOGRAPH CARDS", 7, "MLMDA-BB to MLMDA-TJT"],
   ["TOPPS FLAGSHIP AUTOGRAPH PATCH CARDS", 56, "TFAPU-BH to TFAP2-ZW"],
+  ["VETERAN COMBOS", 16, "US26 to US347"],
 ] as const;
 
 /** The section built: glued numbers AND the tag column, in 56 cards. */
@@ -132,7 +138,7 @@ const rcToggle = (drawer: Locator) =>
   drawer.getByRole("group", { name: "Card attributes", exact: true }).getByRole("button", { name: "Toggle RC", exact: true });
 
 test(
-  "Set checklist — a PDF with a Rookie tag column and numbers glued to names reads all 3,848 cards in 98 sections, and a tagged card is built with RC (NEO-734)",
+  "Set checklist — a PDF with a Rookie tag column and numbers glued to names reads all 3,729 cards in 98 sections, and a tagged card is built with RC (NEO-734, NEO-914)",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env, isMobile }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -154,7 +160,7 @@ test(
     const preview = page.getByRole("dialog", { name: "Checklist preview" });
     await expect(preview).toBeVisible();
     await expect(preview.getByText("98 sections", { exact: true })).toBeVisible();
-    await expect(preview.getByText("3,848 cards", { exact: true })).toBeVisible();
+    await expect(preview.getByText("3,729 cards", { exact: true })).toBeVisible();
     const sections = preview.getByRole("table", { name: "Sections the checklist will save" });
     for (const [name, cards, numbers] of PREVIEW_ROWS) {
       const row = sections.getByRole("row").filter({ has: page.getByRole("rowheader", { name, exact: true }) });
@@ -172,9 +178,9 @@ test(
 
     await preview.getByRole("button", { name: "Save checklist" }).click();
     await expect(preview).toBeHidden();
-    await expect(page.getByText("Checklist saved: 98 sections, 3,848 cards.")).toBeVisible();
+    await expect(page.getByText("Checklist saved: 98 sections, 3,729 cards.")).toBeVisible();
     await expect(panel.getByText(FILE, { exact: true })).toBeVisible();
-    await expect(panel.getByText(/^98 sections, 3,848 cards\. Saved .*\. Syncs in this set read its sections\.$/)).toBeVisible();
+    await expect(panel.getByText(/^98 sections, 3,729 cards\. Saved .*\. Syncs in this set read its sections\.$/)).toBeVisible();
 
     // ══ 2. BUILD ONE SECTION: glued numbers and the tag column together ══
     await selectOrCreate(page, "Variant Types", "Insert", { via: "list" });

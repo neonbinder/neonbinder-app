@@ -8,13 +8,22 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
+  COLLEGE_MAX_BYTES,
+  COLLEGE_SPORTSDATAVERSE_URLS,
   MAX_BYTES,
   SPORTSDATAVERSE_URLS,
   birthDateOf,
+  collegeJerseyOf,
+  collegePersonName,
+  getCollegeGameRosterPairs,
+  getCollegePlayerCore,
+  getCollegeRoster,
+  getLatestCollegeRosterLabel,
   getLatestRosterLabel,
   getPlayerCore,
   getRoster,
   getWnbaGameRosterPairs,
+  heightInchesOf,
   stintYear,
   type SportsdataverseOptions,
 } from "./sportsdataverse";
@@ -465,5 +474,325 @@ describe("size caps", () => {
     const r = await getRoster("nba", 2027, opts(f, { maxBytes: 200 }));
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toContain("over the size limit");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// College (NEO-835).
+
+describe("college files", () => {
+  const serve = (body: string) => fakeFetch(() => csv(body));
+  const quiet = (f: { impl: typeof fetch }, extra: SportsdataverseOptions = {}): SportsdataverseOptions => ({
+    fetch: f.impl,
+    ...noWait,
+    ...extra,
+  });
+  const rosters = () => fixture("mcbb_rosters_2027.csv");
+  const games = () => fixture("wcbb_game_rosters_2024.csv");
+  const core = () => fixture("mcbb_player_core_2005.csv");
+  const READS = [
+    ["rosters", (o: SportsdataverseOptions) => getCollegeRoster("mcbb", 2027, o), rosters, "birth_place_city"],
+    ["game rosters", (o: SportsdataverseOptions) => getCollegeGameRosterPairs("wcbb", 2024, o), games, "athlete_jersey"],
+    ["player_core", (o: SportsdataverseOptions) => getCollegePlayerCore("mcbb", 2005, o), core, "birth_state"],
+  ] as const;
+
+  afterEach(() => expect(realFetch).not.toHaveBeenCalled());
+
+  test("each gender has its own release tags", () => {
+    const base = "https://github.com/sportsdataverse/sportsdataverse-data/releases/download";
+    expect(COLLEGE_SPORTSDATAVERSE_URLS.roster("mcbb", 2027)).toBe(
+      `${base}/espn_mens_college_basketball_rosters/rosters_2027.csv`,
+    );
+    expect(COLLEGE_SPORTSDATAVERSE_URLS.gameRosters("wcbb", 2024)).toBe(
+      `${base}/espn_womens_college_basketball_game_rosters/game_rosters_2024.csv`,
+    );
+    expect(COLLEGE_SPORTSDATAVERSE_URLS.playerCore("wcbb", 2005)).toBe(
+      `${base}/espn_womens_college_basketball_player_core/player_core_2005.csv`,
+    );
+  });
+
+  test.each(["mcbb", "wcbb"] as const)("%s: the newest label is the newest file that exists", async (league) => {
+    const f = fakeFetch((call) => csv("", call.url.endsWith("_2028.csv") ? 404 : 200));
+    const now = () => Date.UTC(2027, 0, 10);
+    expect(await getLatestCollegeRosterLabel(league, { ...quiet(f), now })).toEqual({ ok: true, data: 2027 });
+    expect(f.calls.map((c) => [c.init?.method, c.url])).toEqual([
+      ["HEAD", COLLEGE_SPORTSDATAVERSE_URLS.roster(league, 2028)],
+      ["HEAD", COLLEGE_SPORTSDATAVERSE_URLS.roster(league, 2027)],
+    ]);
+  });
+
+  test("no roster file for three years, or a refused check, is a failed label", async () => {
+    const now = () => Date.UTC(2026, 11, 18);
+    const none = await getLatestCollegeRosterLabel("wcbb", { ...quiet(fakeFetch(() => csv("", 404))), now });
+    expect(none).toEqual({ ok: false, error: "sportsdataverse has no wcbb roster file for 2027, 2026 or 2025" });
+    const refused = await getLatestCollegeRosterLabel("mcbb", { ...quiet(fakeFetch(() => csv("", 403))), now });
+    expect(refused.ok).toBe(false);
+  });
+
+  test("a roster row keeps the listed fields only; unusable rows are skipped and counted", async () => {
+    const r = await getCollegeRoster("mcbb", 2027, quiet(serve(rosters())));
+    expect(r).toEqual({
+      ok: true,
+      data: {
+        rows: [
+          {
+            label: 2027,
+            athleteId: "9300001",
+            teamId: "9000201",
+            fullName: "Corwin Applegarth",
+            jersey: "4",
+            birthDate: "2006-03-14",
+            birthCity: "Mirrorfield",
+            birthState: "OH",
+            heightInches: 79,
+          },
+          { label: 2027, athleteId: "9300002", teamId: "9000201", fullName: "Dashiell Quorne" },
+          {
+            label: 2027,
+            athleteId: "9300003",
+            teamId: "9000202",
+            fullName: "Tobias Wrenlow Jr.",
+            jersey: "0",
+            birthCity: "St. Elmstead",
+            heightInches: 71,
+          },
+          { label: 2027, athleteId: "9300009", teamId: "9000202", fullName: "Teamer Nullworth", jersey: "12" },
+        ],
+        // Three names that are nobody's, two bad athlete ids, one bad team id, one other label.
+        skipped: 7,
+      },
+    });
+  });
+
+  test("game rosters collapse to one entry per athlete and team, with the row count", async () => {
+    const r = await getCollegeGameRosterPairs("wcbb", 2024, quiet(serve(games())));
+    const label = 2024;
+    expect(r).toEqual({
+      ok: true,
+      data: {
+        rows: [
+          { label, athleteId: "9400001", teamId: "9000201", fullName: "Isolde Marchbank", jersey: "15", gameRows: 3 },
+          // Never played: kept.
+          { label, athleteId: "9400002", teamId: "9000201", fullName: "Philippa Thornquist", gameRows: 1 },
+          { label, athleteId: "9400003", teamId: "9000201", fullName: "Beatrix Oldcastle", jersey: "22", gameRows: 1 },
+          // Wore 5 once and 7 twice; one row has no jersey.
+          { label, athleteId: "9400003", teamId: "9000202", fullName: "Beatrix Oldcastle", jersey: "7", gameRows: 4 },
+        ],
+        skipped: 5,
+      },
+    });
+  });
+
+  test("a retired team id reads as the school's current one, before rows are collapsed", async () => {
+    // LIU: 2341 in the older women's files, 112358 now. Half of one player's games stand under each.
+    const [header, first] = games().split("\n");
+    const under = (id: string) => first.replace("9000201", id);
+    expect(under("2341")).not.toBe(first);
+    const r = await getCollegeGameRosterPairs("wcbb", 2024, quiet(serve([header, under("2341"), under("112358")].join("\n"))));
+    expect(r.ok && r.data.rows.map((p) => [p.teamId, p.gameRows])).toEqual([["112358", 2]]);
+
+    const roster = await getCollegeRoster("mcbb", 2027, quiet(serve(rosters().replaceAll("9000201", "2341"))));
+    expect(roster.ok && [...new Set(roster.data.rows.map((p) => p.teamId))]).toEqual(["112358", "9000202"]);
+  });
+
+  test("a season where nobody played still returns everyone", async () => {
+    const all = games().replace(/,(?:true|TRUE|false|FALSE),true,false,$/gm, ",true,true,false,");
+    const r = await getCollegeGameRosterPairs("wcbb", 2024, quiet(serve(all)));
+    expect(r.ok && r.data.rows).toHaveLength(4);
+  });
+
+  test("a large file streams in small pieces to the same counts", async () => {
+    const [header, first] = games().split("\n");
+    const encoder = new TextEncoder();
+    const block = encoder.encode(`${first}\n`.repeat(500));
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent === 0) controller.enqueue(encoder.encode(`${header}\n`));
+        // 13 bytes past a row each time, so pieces never line up with rows.
+        else if (sent <= 40) {
+          controller.enqueue(block.slice(0, 13));
+          controller.enqueue(block.slice(13));
+        } else controller.close();
+        sent += 1;
+      },
+    });
+    const r = await getCollegeGameRosterPairs("wcbb", 2024, quiet(fakeFetch(() => new Response(body))));
+    expect(r.ok && r.data.rows.map((p) => p.gameRows)).toEqual([20_000]);
+  });
+
+  test("player_core keeps the evidence fields only, and a row with none still reads", async () => {
+    const r = await getCollegePlayerCore("mcbb", 2005, quiet(serve(core())));
+    expect(r).toEqual({
+      ok: true,
+      data: {
+        rows: [
+          {
+            label: 2005,
+            athleteId: "9300101",
+            birthDate: "1984-06-02",
+            birthCity: "Mirrorfield",
+            birthState: "OH",
+            heightInches: 79,
+          },
+          { label: 2005, athleteId: "9300102" },
+          { label: 2005, athleteId: "9300103", birthCity: "Upper Elmstead" },
+        ],
+        skipped: 3,
+      },
+    });
+  });
+
+  describe.each(READS)("%s: a bad file fails as a whole", (_name, read, body, column) => {
+    test("a missing column", async () => {
+      const r = await read(quiet(serve(body().replace(column, `${column}_renamed`))));
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.error).toContain(`header has no "${column}" column`);
+    });
+
+    test("an oversize file, by its declared length and by its bytes", async () => {
+      const declared = fakeFetch(
+        () => new Response(body(), { headers: { "content-length": String(COLLEGE_MAX_BYTES.gameRosters + 1) } }),
+      );
+      for (const r of [await read(quiet(declared)), await read(quiet(serve(body()), { maxBytes: 600 }))]) {
+        expect(r.ok).toBe(false);
+        if (!r.ok) expect(r.error).toContain("over the size limit");
+      }
+    });
+
+    test("a file cut off mid-row, and a connection lost mid-file", async () => {
+      const cut = await read(quiet(serve(body().slice(0, body().lastIndexOf("9000") + 2))));
+      expect(cut.ok).toBe(false);
+      if (!cut.ok) expect(cut.error).toContain("not the expected shape");
+      const lost = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(body()));
+        },
+        pull(controller) {
+          controller.error(new Error("terminated"));
+        },
+      });
+      const dropped = await read(quiet(fakeFetch(() => new Response(lost))));
+      expect(dropped.ok).toBe(false);
+      if (!dropped.ok) expect(dropped.error).toContain("terminated");
+    });
+
+    test("a server error is retried once; a thrown fetch is a failure, not a throw", async () => {
+      const f = fakeFetch((_call, n) => (n === 1 ? csv("busy", 503) : csv(body())));
+      expect((await read(quiet(f))).ok).toBe(true);
+      expect(f.calls).toHaveLength(2);
+      const thrown = fakeFetch(() => {
+        throw new Error("socket hang up");
+      });
+      expect((await read(quiet(thrown))).ok).toBe(false);
+      expect(thrown.calls).toHaveLength(1);
+    });
+  });
+
+  test("the retry does not count a game row twice", async () => {
+    const f = fakeFetch((_call, n) => (n === 1 ? csv(games(), 500) : csv(games())));
+    const r = await getCollegeGameRosterPairs("wcbb", 2024, quiet(f));
+    expect(r.ok && r.data.rows[0].gameRows).toBe(3);
+  });
+
+  test("a label that is not a year makes no call", async () => {
+    const f = serve(rosters());
+    expect((await getCollegeRoster("mcbb", 27, quiet(f))).ok).toBe(false);
+    expect((await getCollegeGameRosterPairs("wcbb", 2024.5, quiet(f))).ok).toBe(false);
+    expect((await getCollegePlayerCore("mcbb", NaN, quiet(f))).ok).toBe(false);
+    expect(f.calls).toHaveLength(0);
+  });
+
+  test("a name that is nobody's is absent, whatever shape it takes", () => {
+    const nobody = [
+      ...["", "-", "- ", "- 99", "-  07", "3 3"],
+      ...["Team", " Team", "- Team", "-  team", "- Team2", "Team Team", "Team Player", "NULL", "- Null", "- Player"],
+      ...["Unknown", "- Unknown", "Unknown Team", "Unknown Unknown", "Unknown Vance"],
+      ...["Msu Team", "Marsh State Team"],
+    ];
+    for (const name of nobody) expect(collegePersonName(name), name).toBeUndefined();
+  });
+
+  test("a real name survives a placeholder's word or a digit in it", () => {
+    for (const name of ["Orla Player", "Orla Null", "Orla Teamer", "Teamus Vance", "Player Vance", "R2 Quimby"]) {
+      expect(collegePersonName(name), name).toBe(name);
+    }
+  });
+
+  test("a leading dash is dropped from a real name, and a hyphen inside it is kept", () => {
+    expect(collegePersonName("- Wickstead")).toBe("Wickstead");
+    expect(collegePersonName("-  Maude  Fairlight")).toBe("Maude Fairlight");
+    expect(collegePersonName("- Fairlight-Pim")).toBe("Fairlight-Pim");
+    expect(collegePersonName("Orson Pim - Vance")).toBe("Orson Pim - Vance");
+  });
+
+  test("an apostrophe whose & was lost is repaired", () => {
+    expect(collegePersonName("Orson Oapos;Fenn")).toBe("Orson O'Fenn");
+    expect(collegePersonName("Dapos;Orla Vance")).toBe("D'Orla Vance");
+    expect(collegePersonName("Orson Quimbeapos;")).toBe("Orson Quimbe'");
+    expect(collegePersonName("Orson O&apos;Fenn")).toBe("Orson O'Fenn");
+  });
+
+  test.each([
+    ["only placeholder words", ["Tbd Tbd", "Name Name", "- Bench", "Practice Player", "Random Player", "No Player", "X Test", "Test 2"]],
+    ["a closing number word", ["Mystery Player One", "Mystery Player Two", "Player Ten"]],
+    ["Test as the first word", ["Test Red", "Test3 Gold"]],
+    ["only single letters", ["X", " X", "A A", "N A"]],
+  ])("a name that is nobody's: %s", (_rule, names) => {
+    for (const name of names) expect(collegePersonName(name), name).toBeUndefined();
+  });
+
+  test("a leading N/A is a missing first name, like the dash", () => {
+    expect(collegePersonName("N/A Wickstead")).toBe("Wickstead");
+    expect(collegePersonName("n/a  Maude Fairlight")).toBe("Maude Fairlight");
+    expect(collegePersonName("N/A")).toBeUndefined();
+    expect(collegePersonName("N/A Player")).toBeUndefined();
+    expect(collegePersonName("N/Adair Wickstead")).toBe("N/Adair Wickstead");
+  });
+
+  test("a surname that is also a placeholder, a number word or one letter keeps its person", () => {
+    const people = [
+      ...["Orla Tester", "Orla Staff", "Orla No", "Orla Last", "Orla New", "New Wickstead", "Orla Guest"],
+      ...["Orla Center", "Orla Coach", "Orla Test", "Orla Name", "Orla Bench", "Orla One", "X Wickstead"],
+      ...["Wickstead", "Wick", "AJ Wickstead", "J. Wickstead", "J Wickstead", "A.J.", "Testa Wickstead"],
+      ...["O'Fenn", "Orson Apostolou"],
+    ];
+    for (const name of people) expect(collegePersonName(name), name).toBe(name);
+  });
+
+  test("a jersey is one or two digits as printed; 0 and 00 differ", () => {
+    for (const jersey of ["0", "00", "5", "05", "23"]) expect(collegeJerseyOf(jersey)).toBe(jersey);
+    expect(collegeJerseyOf("15 ")).toBe("15");
+    for (const bad of ["", "-1", "NA", "1.0", "123", "G"]) expect(collegeJerseyOf(bad), bad).toBeUndefined();
+  });
+
+  test.each(["mcbb", "wcbb"] as const)("%s: both files skip nobody's rows, drop the dash and blank a bad jersey", async (league) => {
+    const people = [["9300021", "- Wickstead", "-1"], ["9300022", "Orla Player", "00"], ["9300023", "- 99", "99"], ["9300024", "Msu Team", "4"], ["9300025", "Orson Oapos;Fenn", "7"], ["9300026", "Mystery Player One", "8"]];
+    const file = (nameColumn: string, jerseyColumn: string) =>
+      [
+        `season,team_id,athlete_id,${nameColumn},${jerseyColumn},date_of_birth,birth_place_city,birth_place_state,height`,
+        ...people.map(([id, name, jersey]) => `2027,9000201,${id},${name},${jersey},,,,`),
+      ].join("\n");
+    const kept = [
+      { label: 2027, athleteId: "9300021", teamId: "9000201", fullName: "Wickstead" },
+      { label: 2027, athleteId: "9300022", teamId: "9000201", fullName: "Orla Player", jersey: "00" },
+      { label: 2027, athleteId: "9300025", teamId: "9000201", fullName: "Orson O'Fenn", jersey: "7" },
+    ];
+    expect(await getCollegeRoster(league, 2027, quiet(serve(file("full_name", "jersey"))))).toEqual({
+      ok: true,
+      data: { rows: kept, skipped: 3 },
+    });
+    const games = serve(file("athlete_display_name", "athlete_jersey"));
+    expect(await getCollegeGameRosterPairs(league, 2027, quiet(games))).toEqual({
+      ok: true,
+      data: { rows: kept.map((row) => ({ ...row, gameRows: 1 })), skipped: 3 },
+    });
+  });
+
+  test("height reads in both files' forms and never guesses", () => {
+    expect(heightInchesOf("79.0")).toBe(79);
+    expect(heightInchesOf("6' 7\"")).toBe(79);
+    expect(heightInchesOf("5' 11\"")).toBe(71);
+    for (const bad of ["", "NA", "0.0", "6-7", "tall"]) expect(heightInchesOf(bad), bad).toBeUndefined();
   });
 });

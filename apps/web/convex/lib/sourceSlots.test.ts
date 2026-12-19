@@ -4,6 +4,7 @@ import {
   PLAYER_SOURCE_SLOTS,
   SOURCE_SLOT_WORDS,
   SYNC_SOURCES,
+  SYNC_SOURCE_SEASON_SPAN,
   isCfbdAthleteId,
   isCfbdCoachId,
   isCfbdTeamId,
@@ -16,6 +17,8 @@ import {
   isNpbPlayerId,
   isNpbTeamCode,
   isPlayerSourceValue,
+  playerSlotHoldsMany,
+  seasonSpanOfSource,
 } from "./sourceSlots";
 
 describe("isGsisId", () => {
@@ -172,6 +175,10 @@ describe("isPlayerSourceValue", () => {
       "espnWnbaAthleteId",
       "espnNbaCoachId",
       "espnWnbaCoachId",
+      "espnMcbbAthleteId",
+      "espnWcbbAthleteId",
+      "espnMcbbCoachId",
+      "espnWcbbCoachId",
     ] as const) {
       expect(isPlayerSourceValue(slot, "9100001")).toBe(true);
       expect(isPlayerSourceValue(slot, "91")).toBe(true);
@@ -187,8 +194,12 @@ describe("isPlayerSourceValue", () => {
       "cfbdAthleteId",
       "cfbdCoachId",
       "espnAthleteId",
+      "espnMcbbAthleteId",
+      "espnMcbbCoachId",
       "espnNbaAthleteId",
       "espnNbaCoachId",
+      "espnWcbbAthleteId",
+      "espnWcbbCoachId",
       "espnWnbaAthleteId",
       "espnWnbaCoachId",
       "gsisId",
@@ -205,12 +216,26 @@ describe("isPlayerSourceValue", () => {
     expect(SOURCE_SLOT_WORDS.espnWnbaAthleteId).toBe("WNBA player id");
     expect(SOURCE_SLOT_WORDS.espnNbaCoachId).toBe("NBA coach link");
     expect(SOURCE_SLOT_WORDS.espnWnbaCoachId).toBe("WNBA coach link");
+    expect(SOURCE_SLOT_WORDS.espnMcbbAthleteId).toBe("men's college basketball player id");
+    expect(SOURCE_SLOT_WORDS.espnWcbbAthleteId).toBe("women's college basketball player id");
+    expect(SOURCE_SLOT_WORDS.espnMcbbCoachId).toBe("men's college basketball coach link");
+    expect(SOURCE_SLOT_WORDS.espnWcbbCoachId).toBe("women's college basketball coach link");
     expect(Object.keys(SOURCE_SLOT_WORDS).sort()).toEqual([...PLAYER_SOURCE_SLOTS].sort());
   });
 });
 
+describe("playerSlotHoldsMany", () => {
+  test("NEO-822/835: exactly the college athlete slots hold many; every coach slot holds one", () => {
+    expect(PLAYER_SOURCE_SLOTS.filter(playerSlotHoldsMany)).toEqual([
+      "cfbdAthleteId",
+      "espnMcbbAthleteId",
+      "espnWcbbAthleteId",
+    ]);
+  });
+});
+
 describe("SYNC_SOURCES", () => {
-  test("NEO-772: cfbd joins nflverse; NEO-827: npb joins them; NEO-834: the three basketball keys", () => {
+  test("NEO-772: cfbd joins nflverse; NEO-827: npb joins them; NEO-834: the three basketball keys; NEO-835: the three college ones", () => {
     expect([...SYNC_SOURCES]).toEqual([
       "nflverse",
       "cfbd",
@@ -218,6 +243,20 @@ describe("SYNC_SOURCES", () => {
       "hoopr",
       "wehoop",
       "espnBasketball",
+      "hooprCollege",
+      "wehoopCollege",
+      "espnCollegeBasketball",
     ]);
+  });
+
+  test("NEO-835: the season span is 1 for exactly the three college basketball keys, and 0 for MLB (no source)", () => {
+    expect(Object.keys(SYNC_SOURCE_SEASON_SPAN).sort()).toEqual([...SYNC_SOURCES].sort());
+    expect(SYNC_SOURCES.filter((s) => seasonSpanOfSource(s) === 1)).toEqual([
+      "hooprCollege",
+      "wehoopCollege",
+      "espnCollegeBasketball",
+    ]);
+    expect(SYNC_SOURCES.filter((s) => seasonSpanOfSource(s) === 0)).toHaveLength(SYNC_SOURCES.length - 3);
+    expect(seasonSpanOfSource(undefined)).toBe(0);
   });
 });

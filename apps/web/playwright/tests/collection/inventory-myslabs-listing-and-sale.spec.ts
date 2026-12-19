@@ -1048,7 +1048,7 @@ test(
     // Every line pulled, the order has shipped: a fresh load of the dashboard has it out of Out the Door ...
     await page.goto("/dashboard");
     await expect(dashboardHeading).toBeVisible({ timeout: LAUNCH_GATE });
-    // R2: Out the Door stands (the account sells: other orders, or "All shipped. Nice."), without this order.
+    // R2: Out the Door stands (the account sells: other orders, or "All shipped. Nice!"), without this order.
     await expect(outTheDoor).toBeVisible();
     await expect(doorOrder).toHaveCount(0);
     // ... and Back (a full load), the Pick List no longer holds it, so it waits on no later spec's list.

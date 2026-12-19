@@ -110,3 +110,61 @@ describe("isLinkSeasonStint", () => {
     expect(isLinkSeasonStint({ teamId: OMAHA, fromYear: S, toYear: S + 1 }, S)).toBe(false);
   });
 });
+
+/** NEO-835: a college basketball season labelled S is the stint `{S-1, S}`. */
+describe("a season that spans two years (span 1)", () => {
+  const two = { teamId: OMAHA, fromYear: S - 1, toYear: S };
+  const one = { teamId: OMAHA, fromYear: S, toYear: S };
+  const removed = (teamYears: Parameters<typeof planUndoLink>[0]["player"]["teamYears"], span?: 0 | 1) =>
+    planUndoLink({
+      player: { teamYears },
+      season: S,
+      mlbTeamIds: MLB_TEAMS,
+      ...(span !== undefined ? { span } : {}),
+    }).removeStintIndexes;
+
+  test("takes the {S-1, S} stint an approval wrote, and only with the span", () => {
+    expect(removed([two], 1)).toEqual([0]);
+    expect(removed([two], 0)).toEqual([]);
+    expect(removed([two])).toEqual([]);
+  });
+
+  test("leaves a one-year {S, S} stint, which no span or span 0 takes", () => {
+    expect(removed([one], 1)).toEqual([]);
+    expect(removed([one], 0)).toEqual([0]);
+    expect(removed([one])).toEqual([0]);
+  });
+
+  test("keeps every other stint: longer, earlier, later, open, undated, manager, unlinked team", () => {
+    expect(
+      removed(
+        [
+          { teamId: OMAHA, fromYear: S - 2, toYear: S },
+          { teamId: OMAHA, fromYear: S - 2, toYear: S - 1 },
+          { teamId: OMAHA, fromYear: S, toYear: S + 1 },
+          { teamId: OMAHA, fromYear: S - 1 },
+          { teamId: OMAHA },
+          { ...two, role: "manager" },
+          { ...two, teamId: INDIE },
+        ],
+        1,
+      ),
+    ).toEqual([]);
+  });
+
+  test("the birth date and year follow the same rule with a span", () => {
+    const player = { birthDate: "2005-03-01", birthYear: 2004, teamYears: [two] };
+    expect(planUndoLink({ player, season: S, mlbTeamIds: MLB_TEAMS, span: 1 })).toEqual({
+      clearBirthDate: true,
+      clearBirthYear: false,
+      removeStintIndexes: [0],
+      removedStints: [two],
+    });
+  });
+
+  test("isLinkSeasonStint reads the span", () => {
+    expect(isLinkSeasonStint(two, S, 1)).toBe(true);
+    expect(isLinkSeasonStint(two, S)).toBe(false);
+    expect(isLinkSeasonStint({ ...two, role: "coach" }, S, 1)).toBe(false);
+  });
+});
