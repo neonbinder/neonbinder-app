@@ -1446,6 +1446,43 @@ describe("people on a night-wide shared target are counted as suggestions by the
   });
 });
 
+describe("swapped ids count toward the safety stop's suggestions limit (NEO-817)", () => {
+  const COUNT = 301;
+  const nameOf = (i: number) => `Fixture Swapped${i} Surname${i}`;
+
+  test("a night whose questions plus swaps pass the limit writes nothing; the override applies every swap", { timeout: 60_000 }, async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    for (let i = 0; i < COUNT; i++) {
+      await seedPlayer(t, w.sportId, nameOf(i), {
+        mlbamId: 910000 + i,
+        teamYears: [{ teamId: w.sparks, fromYear: S, toYear: S }],
+      });
+    }
+    const mock = {
+      rosters: { 900511: roster(...Array.from({ length: COUNT }, (_, i) => ({ id: 920000 + i, name: nameOf(i) }))) },
+    };
+    installMlb(mock);
+    await night(t, { override: false });
+    const s = await state(t);
+    expect(s.rosters.lastRun?.outcome).toBe("failed");
+    // Each swap is a question the night used to raise: the sum is judged against the one limit, and says so.
+    expect(s.rosters.lastRun?.error).toMatch(/Safety stop: .*301 suggestions raised \(limit 300\)\. Suggestions count the ids swapped/);
+    expect(await suggestions(t)).toEqual([]);
+    const held = (await players(t)).map((p) => p.externalIds?.mlbamId);
+    expect(held.filter((id) => id !== undefined && id >= 920000)).toEqual([]);
+    expect(held.filter((id) => id !== undefined && id < 920000)).toHaveLength(COUNT);
+
+    installMlb(mock);
+    await night(t, { override: true });
+    const after = (await players(t)).map((p) => p.externalIds?.mlbamId);
+    expect(after.filter((id) => id !== undefined && id >= 920000)).toHaveLength(COUNT);
+    expect(await suggestions(t)).toEqual([]);
+    // The stored and shown counts keep the two apart: swaps are not suggestions.
+    expect((await state(t)).rosters.lastRun?.detail?.counts).toMatchObject({ idsSwapped: COUNT, suggestionsRaised: 0 });
+  });
+});
+
 describe("the plan's carry is bounded arrays (D2)", () => {
   test("more than 1024 newly linked players: the night applies whole and no step argument holds a wide object", { timeout: 60_000 }, async () => {
     const t = convexTest(schema, modules);

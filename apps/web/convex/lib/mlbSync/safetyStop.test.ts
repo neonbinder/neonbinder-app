@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { APPLY_OVERRUN_MARGIN, DEFAULT_SAFETY_THRESHOLDS, checkApplyOverrun, checkSafetyStop } from "./safetyStop";
+import { emptyCounts, safetyCountsOf } from "./runCounts";
 
 const zero = { playersCreated: 0, teamsCreated: 0, leaguesCreated: 0, suggestionsRaised: 0 };
 
@@ -101,5 +102,41 @@ describe("checkApplyOverrun: suggestions are held to the threshold, not the plan
   });
   test("creates still stop at the plan plus the margin", () => {
     expect(checkApplyOverrun({ ...plan, playersCreated: 4000 + APPLY_OVERRUN_MARGIN + 1 }, plan, DEFAULT_SAFETY_THRESHOLDS, true).ok).toBe(false);
+  });
+});
+
+describe("swapped ids count with the suggestions (NEO-817)", () => {
+  const counts = (suggestionsRaised: number, idsSwapped: number) => ({ ...emptyCounts(), suggestionsRaised, idsSwapped });
+
+  test("the safety stop reads suggestions plus swaps and leaves the counts themselves apart", () => {
+    const total = counts(200, 101);
+    expect(safetyCountsOf(total).suggestionsRaised).toBe(301);
+    expect(total.suggestionsRaised).toBe(200);
+    expect(total.idsSwapped).toBe(101);
+  });
+
+  test("at the limit passes; one over stops, with a message that says swaps are counted", () => {
+    expect(checkSafetyStop(safetyCountsOf(counts(150, 150))).ok).toBe(true);
+    const v = checkSafetyStop(safetyCountsOf(counts(150, 151)));
+    expect(v.ok).toBe(false);
+    if (v.ok) return;
+    expect(v.reason).toMatch(/301 suggestions raised \(limit 300\)\. Suggestions count the ids swapped to the newest as well\. Nothing was written/);
+    expect(checkSafetyStop(safetyCountsOf(counts(0, 301)), DEFAULT_SAFETY_THRESHOLDS, true).ok).toBe(true);
+  });
+
+  test("a stop on another counter does not carry the swap note", () => {
+    const v = checkSafetyStop({ ...zero, leaguesCreated: 9 });
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.reason).not.toMatch(/swapped/);
+  });
+
+  test("the apply phase stops past the same limit", () => {
+    // Without the override the apply stops past the threshold, swaps counted; with it, past the plan's count plus the margin.
+    const plan = safetyCountsOf(counts(0, 301));
+    const v = checkApplyOverrun(safetyCountsOf(counts(0, 301)), plan);
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.reason).toMatch(/301 suggestions raised \(limit 300\).* Suggestions count the ids swapped to the newest as well\./);
+    expect(checkApplyOverrun(safetyCountsOf(counts(0, 301 + APPLY_OVERRUN_MARGIN)), plan, DEFAULT_SAFETY_THRESHOLDS, true).ok).toBe(true);
+    expect(checkApplyOverrun(safetyCountsOf(counts(0, 302 + APPLY_OVERRUN_MARGIN)), plan, DEFAULT_SAFETY_THRESHOLDS, true).ok).toBe(false);
   });
 });

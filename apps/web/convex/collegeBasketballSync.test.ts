@@ -957,3 +957,146 @@ describe("collegeBasketballSync: the safety stop", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// NEO-817: a head coach whose ESPN id changed takes the newest id. The rule is
+// the coach path's; the college rosters hold many ids per person and never
+// swap. The season is `{L-1, L}`, so only a stint covering both years counts.
+// ---------------------------------------------------------------------------
+
+describe("collegeBasketballSync: the newest coach id (NEO-817)", () => {
+  const OLD = "9100050";
+  const NEW = "9100051";
+  const COACH = "Thessaly Brindlemoor";
+  const answer = (id: string = NEW) => [{ id, first: "Thessaly", last: "Brindlemoor" }];
+  const coachWorld = (coaches: Array<{ id: string; first: string; last: string }> = answer()) =>
+    world({ window: IN_SEASON, coaches: { "9000201": coaches } });
+  const managerOn = (teamId: Id<"teams">, fromYear: number, toYear: number): Stint => ({ teamId, fromYear, toYear, role: "manager" });
+  const identities = async (t: T) => (await snapshot(t)).questions.filter((q) => q.kind === "playerIdentity");
+  const getPlayer = (t: T, id: Id<"players">) => t.run((ctx) => ctx.db.get(id));
+  const setYears = (t: T, id: Id<"players">, teamYears: Stint[]) => t.run((ctx) => ctx.db.patch(id, { teamYears }));
+  const swaps = async (t: T) => {
+    const detail = (await state(t)).mcbbCoaches.lastRun?.detail;
+    return { apply: detail?.counts.idsSwapped ?? 0, plan: detail?.planCounts?.idsSwapped ?? 0 };
+  };
+  async function seedCoach(teamYears: (w: Awaited<ReturnType<typeof seedWorld>>) => Stint[]) {
+    const w = await seedWorld();
+    const id = await seedPlayer(w.t, w.sportId, COACH, { slots: { espnMcbbCoachId: OLD }, teamYears: teamYears(w) });
+    await w.t.run((ctx) => ctx.db.patch(id, { birthYear: 1972, aliases: ["Thess Brindlemoor"] }));
+    return { ...w, id };
+  }
+
+  test("takes the new id; the question is gone after one night; nothing else on her changes", async () => {
+    // Her stint ended in 2023: the rule does not apply and the question is raised, as before.
+    const { t, id, marsh } = await seedCoach((w) => [managerOn(w.marsh, 2022, 2023)]);
+    install(coachWorld());
+    await night(t);
+    const open = (await identities(t)).filter((q) => q.targetId === id);
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ syncSource: "espnCollegeBasketball", sourceId: { slot: "espnMcbbCoachId", value: NEW } });
+    expect(await idsOf(t, id)).toEqual([`espnMcbbCoachId:${OLD}`]);
+
+    // She now has the head-coach stint covering both years of the season: the question is still open.
+    await setYears(t, id, [managerOn(marsh, 2022, 2023), managerOn(marsh, L - 1, L)]);
+    const before = (await getPlayer(t, id))!;
+    const count = (await snapshot(t)).players.length;
+    install(coachWorld());
+    await night(t);
+
+    expect(await idsOf(t, id)).toEqual([`espnMcbbCoachId:${NEW}`]);
+    expect(await holderOf(t, "espnMcbbCoachId", OLD)).toBeNull();
+    expect(await identities(t)).toEqual([]);
+    const { lastUpdated: _a, ...was } = before;
+    const { lastUpdated: _b, ...now } = (await getPlayer(t, id))!;
+    expect(now).toEqual(was);
+    expect((await snapshot(t)).players.length).toBe(count);
+    expect(await swaps(t)).toEqual({ apply: 1, plan: 1 });
+    expect((await state(t)).mcbbCoaches.lastRun?.counts.cleared).toBe(1);
+  });
+
+  test("a second night writes nothing; a dry run writes nothing and counts the swap it would make", async () => {
+    const { t } = await seedCoach((w) => [managerOn(w.marsh, L - 1, L)]);
+    install(coachWorld());
+    const first = await snapshot(t);
+    await night(t, { dryRun: true });
+    expect(await snapshot(t)).toEqual(first);
+    expect((await swaps(t)).apply).toBe(1);
+    await night(t);
+    const after = await snapshot(t);
+    install(coachWorld());
+    await night(t);
+    expect(await snapshot(t)).toEqual(after);
+    expect(await swaps(t)).toEqual({ apply: 0, plan: 0 });
+  });
+
+  test("the loader's age rule reads the season's first year (L-1): too young there is not swapped onto", async () => {
+    // A birth year L-15 is 14 years before L-1 (the loader drops him) and 15 before L (which would allow him).
+    const { t, id } = await seedCoach((w) => [managerOn(w.marsh, L - 1, L)]);
+    await t.run((ctx) => ctx.db.patch(id, { birthYear: L - 15 }));
+    install(coachWorld());
+    await night(t);
+    expect(await idsOf(t, id)).toEqual([`espnMcbbCoachId:${OLD}`]);
+    expect(await swaps(t)).toEqual({ apply: 0, plan: 0 });
+    // One year older and he swaps.
+    await t.run((ctx) => ctx.db.patch(id, { birthYear: L - 16 }));
+    install(coachWorld());
+    await night(t);
+    expect(await idsOf(t, id)).toEqual([`espnMcbbCoachId:${NEW}`]);
+  });
+
+  test("the women's slot swaps the same way", async () => {
+    const w = await seedWorld();
+    const id = await seedPlayer(w.t, w.sportId, COACH, {
+      slots: { espnWcbbCoachId: OLD },
+      teamYears: [managerOn(w.marsh, L - 1, L)],
+    });
+    install(world({}, { window: IN_SEASON, coaches: { "9000201": answer() } }));
+    await night(w.t);
+    expect(await idsOf(w.t, id)).toEqual([`espnWcbbCoachId:${NEW}`]);
+  });
+
+  type Case = {
+    title: string;
+    years: (w: Awaited<ReturnType<typeof seedWorld>>) => Stint[];
+    extra?: (w: Awaited<ReturnType<typeof seedWorld>>) => Promise<unknown>;
+  };
+  const cases: Case[] = [
+    { title: "his manager stint is on another school", years: (w) => [managerOn(w.quarry, L - 1, L)] },
+    { title: "his manager stint ended the year before (it would extend, not cover)", years: (w) => [managerOn(w.marsh, L - 2, L - 1)] },
+    { title: "his stint only starts in the season's ending year (it would extend back, not cover)", years: (w) => [managerOn(w.marsh, L, L)] },
+    { title: "his stint on this school is a playing stint", years: (w) => [{ teamId: w.marsh, fromYear: L - 1, toYear: L }] },
+    {
+      title: "another player of his name exists",
+      years: (w) => [managerOn(w.marsh, L - 1, L)],
+      extra: (w) => seedPlayer(w.t, w.sportId, COACH, { birthDate: "1980-01-01" }),
+    },
+  ];
+  test.each(cases)("asks as before: $title", async ({ years, extra }) => {
+    const w = await seedCoach(years);
+    if (extra) await extra(w);
+    install(coachWorld());
+    await night(w.t);
+    expect(await idsOf(w.t, w.id)).toEqual([`espnMcbbCoachId:${OLD}`]);
+    expect((await holderOf(w.t, "espnMcbbCoachId", NEW))?._id).not.toBe(w.id);
+    expect(await swaps(w.t)).toEqual({ apply: 0, plan: 0 });
+  });
+
+  test("a call with no list never swaps; the same call with the school's list does", async () => {
+    const { t, id, marsh } = await seedCoach((w) => [managerOn(w.marsh, L - 1, L)]);
+    const call = (fetchedIds?: string[]) =>
+      t.mutation(internal.collegeBasketballSyncWrites.applyCoaches, {
+        plan: false,
+        league: "mcbb",
+        season: L,
+        teamId: marsh,
+        teamCode: "9000201",
+        loadStartedAt: Date.now(),
+        entries: [{ coachId: NEW, name: COACH }],
+        ...(fetchedIds !== undefined ? { fetchedIds } : {}),
+      });
+    expect((await call()).counts.idsSwapped).toBeUndefined();
+    expect(await idsOf(t, id)).toEqual([`espnMcbbCoachId:${OLD}`]);
+    expect((await call([NEW])).counts.idsSwapped).toBe(1);
+    expect(await idsOf(t, id)).toEqual([`espnMcbbCoachId:${NEW}`]);
+  });
+});

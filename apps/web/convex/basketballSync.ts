@@ -100,6 +100,7 @@ import { MLB_SYNC_DETAIL_FAILURES_MAX, truncateSyncError } from "./lib/mlbSyncSu
 import { chunk, mapLimit, MAX_IN_FLIGHT, messageOf, serialRunner } from "./mlbSync";
 import { rosterNameIsUsable } from "./mlbSyncWrites";
 import { deploymentName } from "./observability";
+import { tiedIdsOf } from "./lib/newestId";
 
 /** A runaway guard on the sweep's paging loop (= footballSync's). */
 const MAX_SWEEP_PAGES = 500;
@@ -222,6 +223,37 @@ export function rosterRowsByTeam(
 // Steps
 // ---------------------------------------------------------------------------
 
+/**
+ * NEO-817: every athlete id the file gave each team, as the adapter returned the
+ * rows (it drops unnamed or unreadable ones first), before the dedupe across
+ * teams and the name filter above: what a person's held id is checked against
+ * when the newest id is taken (`lib/newestId.ts`).
+ */
+export function rawIdsByTeam(rows: ReadonlyArray<SdvRosterRow>): Map<string, string[]> {
+  const out = new Map<string, Set<string>>();
+  for (const r of rows) {
+    const ids = out.get(r.teamId) ?? new Set<string>();
+    ids.add(r.athleteId);
+    out.set(r.teamId, ids);
+  }
+  return new Map([...out].map(([team, ids]) => [team, [...ids]]));
+}
+
+/**
+ * NEO-817: for each team, the ids of `rawIdsByTeam` that share a normalised name
+ * with another id of the same team. Worked out on the whole team so a chunk
+ * boundary cannot hide the pair; sent with every chunk.
+ */
+export function tiedIdsByTeam(rows: ReadonlyArray<SdvRosterRow>): Map<string, string[]> {
+  const out = new Map<string, Array<{ id: string; name: string }>>();
+  for (const r of rows) {
+    const list = out.get(r.teamId) ?? [];
+    list.push({ id: r.athleteId, name: r.fullName });
+    out.set(r.teamId, list);
+  }
+  return new Map([...out].map(([team, list]) => [team, tiedIdsOf(list)]));
+}
+
 /** B3: each league's newest roster label. A failed read fails that league only. */
 async function labelsStep(carry: BasketballCarry, tally: Tally<BasketballNightPass>): Promise<void> {
   for (const league of BASKETBALL_LEAGUES) {
@@ -258,6 +290,8 @@ async function rostersStep(
   }
   if (res.data.skipped > 0) tally(pass, { held: res.data.skipped });
   const byTeam = rosterRowsByTeam(res.data.rows, tally, pass);
+  const rawIds = rawIdsByTeam(res.data.rows);
+  const tiedIds = tiedIdsByTeam(res.data.rows);
   const detected: Array<{ code: string; state: string; eraId?: Id<"teams"> }> = [];
   for (const part of chunk([...byTeam.keys()].sort(), BASKETBALL_DETECT_CHUNK)) {
     detected.push(
@@ -284,6 +318,8 @@ async function rostersStep(
             fullName: r.fullName,
             ...(r.birthDate !== undefined ? { birthDate: r.birthDate } : {}),
           })),
+          fetchedIds: rawIds.get(code) ?? [],
+          tiedIds: tiedIds.get(code) ?? [],
           ...planCarryArgs(carry, plan),
         }),
       );
@@ -365,6 +401,9 @@ async function coachesStep(
             teamCode: code,
             loadStartedAt: run.startedAt,
             entries: part,
+            // NEO-817: the team's whole coach list, with every chunk.
+            fetchedIds: rows.map((r) => r.coachId),
+            tiedIds: tiedIdsOf(rows.map((r) => ({ id: r.coachId, name: r.name }))),
             ...(plan ? { plannedKeys: carry.planned, plannedAskedKeys: carry.asked ?? [] } : {}),
           }),
         );
