@@ -1,0 +1,301 @@
+/**
+ * The MCP server (NEO-928): stateless Streamable HTTP at `POST /mcp`.
+ *
+ * A remote MCP server any LLM client can be pointed at (Claude, ChatGPT, Gemini
+ * and the next ones). It is deliberately thin: it authenticates the caller
+ * (auth.ts), opens the caller's own Convex session (session.ts) and lets a tool
+ * call a public Convex function as that user (registry.ts). No rule lives here.
+ *
+ * ## Transport
+ *
+ *  - POST /mcp carries one JSON-RPC message. JSON responses only, no SSE, so a
+ *    request is one request and a client never holds a stream open.
+ *  - GET and DELETE answer 405: there is no server-initiated stream and no
+ *    server-held session to end.
+ *  - A JSON array (a batch) is refused: the 2025-06-18 revision dropped batching.
+ *  - Notifications and client responses are accepted with 202 and no body.
+ *  - No CORS. These clients call from a server or a desktop app, never a page.
+ *  - Protocol version negotiation, `instructions` on initialize, ping and the
+ *    tools/list + tools/call plumbing come from the official SDK's web-standard
+ *    transport, which runs in Convex's default runtime. One server and one
+ *    transport are built PER REQUEST: the SDK refuses to reuse a stateless
+ *    transport, and the tool list depends on who is calling.
+ *
+ * ## Who may see what
+ *
+ *  - tools/list is the registry filtered by the caller's scopes.
+ *  - A tools/call for a tool the caller's scopes do not cover is refused with
+ *    403 and `WWW-Authenticate: … error="insufficient_scope"`, the signal a
+ *    client uses to ask the user for more. A caller with none of this server's
+ *    scopes gets that on every request.
+ *
+ * ## Responses
+ *
+ *  - 401 + `WWW-Authenticate: Bearer resource_metadata="<url>"` for any bad
+ *    credential (one constant answer, like /machine/token), pointing the client
+ *    at the protected-resource metadata so it can start an OAuth sign-in.
+ *  - 502 Clerk did not answer; 503 not configured.
+ *  - The Clerk session id is echoed back as `Mcp-Session-Id` once one has been
+ *    opened, so the next call can reuse it (session.ts).
+ */
+
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { ConvexHttpClient } from "convex/browser";
+import { httpAction } from "../_generated/server";
+import {
+  MCP_SCOPES,
+  metadataUrlFor,
+  readMcpConfig,
+  verifyCaller,
+  type McpConfig,
+} from "./auth";
+import { MCP_GUIDE } from "./guide";
+import {
+  toolByName,
+  toolsForScopes,
+  type McpToolRow,
+  type ToolContext,
+} from "./registry";
+import { openSession, type McpSession } from "./session";
+
+const SERVER_INFO = { name: "neonbinder", version: "0.1.0" } as const;
+
+/** Largest request body we read. A tool call is a few hundred bytes. */
+const MAX_BODY_BYTES = 64 * 1024;
+
+/** Longest `Mcp-Session-Id` we pass on (a Clerk session id is ~30 characters). */
+const MAX_SESSION_HEADER_CHARS = 200;
+
+/** What a tool failure tells the model. Constant: no upstream text leaks. */
+const TOOL_FAILED_TEXT =
+  "NeonBinder could not run this tool for this account. It may not be signed in as an admin, or the service may be unavailable. Try again, or ask the admin to check their access.";
+
+/** Injected by tests; production uses the loopback client on this deployment. */
+export type McpDeps = {
+  makeConvexClient: (jwt: string) => Pick<ConvexHttpClient, "query">;
+};
+
+const defaultDeps: McpDeps = {
+  makeConvexClient: (jwt) => {
+    const url = process.env.CONVEX_CLOUD_URL;
+    if (!url) throw new Error("CONVEX_CLOUD_URL is not set");
+    const client = new ConvexHttpClient(url);
+    client.setAuth(jwt);
+    return client;
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Response helpers
+// ---------------------------------------------------------------------------
+
+function json(status: number, body: unknown, headers: Record<string, string> = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      ...headers,
+    },
+  });
+}
+
+function rpcError(status: number, code: number, message: string, headers = {}) {
+  return json(status, { jsonrpc: "2.0", error: { code, message }, id: null }, headers);
+}
+
+function challenge(metadataUrl: string, extra = ""): string {
+  return `Bearer ${extra}resource_metadata="${metadataUrl}"`;
+}
+
+function unauthorized(config: McpConfig): Response {
+  return json(
+    401,
+    { error: "invalid credentials" },
+    { "www-authenticate": challenge(config.metadataUrl) },
+  );
+}
+
+function insufficientScope(config: McpConfig, scope: string): Response {
+  return json(
+    403,
+    { error: "insufficient scope" },
+    {
+      "www-authenticate": challenge(
+        config.metadataUrl,
+        `error="insufficient_scope", scope="${scope}", `,
+      ),
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// POST /mcp
+// ---------------------------------------------------------------------------
+
+export async function handleMcpPost(
+  request: Request,
+  deps: McpDeps = defaultDeps,
+): Promise<Response> {
+  const config = readMcpConfig();
+  if (!config) {
+    console.warn(JSON.stringify({ msg: "mcp_auth_failed", stage: "unconfigured" }));
+    return json(503, { error: "mcp is not configured" });
+  }
+  const result = await verifyCaller(request, config);
+  if (!result.ok) {
+    if (result.reason === "upstream") {
+      return json(502, { error: "auth upstream unavailable" });
+    }
+    return unauthorized(config);
+  }
+  const { caller } = result;
+
+  // A credential that carries none of this server's scopes can do nothing here.
+  if (!caller.scopes.some((s) => (MCP_SCOPES as readonly string[]).includes(s))) {
+    return insufficientScope(config, MCP_SCOPES[0]);
+  }
+
+  // ---- the body -----------------------------------------------------------
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > MAX_BODY_BYTES) {
+    return rpcError(413, -32600, "Request too large");
+  }
+  const text = await request.text();
+  if (text.length > MAX_BODY_BYTES) {
+    return rpcError(413, -32600, "Request too large");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return rpcError(400, -32700, "Parse error");
+  }
+  if (Array.isArray(parsed)) {
+    return rpcError(400, -32600, "Batch requests are not supported");
+  }
+
+  // ---- scope check for a named tool ---------------------------------------
+  const body = parsed as { method?: unknown; params?: { name?: unknown } };
+  if (body && body.method === "tools/call" && typeof body.params?.name === "string") {
+    const tool = toolByName(body.params.name);
+    if (tool && !caller.scopes.includes(tool.scope)) {
+      return insufficientScope(config, tool.scope);
+    }
+  }
+
+  // ---- build this caller's server, answer, discard it ---------------------
+  const echoed = request.headers.get("mcp-session-id") ?? undefined;
+  let session: McpSession | undefined;
+  let client: Pick<ConvexHttpClient, "query"> | undefined;
+  const ctx: ToolContext = {
+    convex: async () => {
+      if (!client) {
+        session ??= await openSession(
+          config,
+          caller.subject,
+          echoed && echoed.length <= MAX_SESSION_HEADER_CHARS ? echoed : undefined,
+        );
+        if (!session.ok) throw new Error("no session");
+        client = deps.makeConvexClient(session.jwt);
+      }
+      return client;
+    },
+  };
+
+  const server = buildServer(toolsForScopes(caller.scopes), ctx, caller.via);
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+    enableJsonResponse: true,
+  });
+  await server.connect(transport);
+
+  const forwarded = new Request(request.url, {
+    method: "POST",
+    headers: request.headers,
+    body: text,
+  });
+  const response = await transport.handleRequest(forwarded, { parsedBody: parsed });
+
+  const headers = new Headers(response.headers);
+  headers.set("cache-control", "no-store");
+  if (session?.ok) headers.set("mcp-session-id", session.sessionId);
+  return new Response(response.body, { status: response.status, headers });
+}
+
+function buildServer(
+  tools: readonly McpToolRow[],
+  ctx: ToolContext,
+  via: string,
+): McpServer {
+  const server = new McpServer(SERVER_INFO, { instructions: MCP_GUIDE });
+  if (tools.length === 0) {
+    // The SDK wires tools/list only once a tool is registered. A credential
+    // whose scopes cover no tool still gets an honest empty list, not
+    // "method not found".
+    server.server.registerCapabilities({ tools: {} });
+    server.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [] }));
+  }
+  for (const tool of tools) {
+    server.registerTool(
+      tool.name,
+      {
+        title: tool.title,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+        ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
+        annotations: tool.annotations,
+      },
+      async (args: Record<string, unknown>) => {
+        try {
+          const out = await tool.run(args, ctx);
+          // Which tool and how it ended. Never the inputs, never a token.
+          console.log(JSON.stringify({ msg: "mcp_tool_call", tool: tool.name, via, ok: true }));
+          return {
+            content: [{ type: "text" as const, text: out.text }],
+            ...(out.structured ? { structuredContent: out.structured } : {}),
+          };
+        } catch {
+          console.warn(JSON.stringify({ msg: "mcp_tool_call", tool: tool.name, via, ok: false }));
+          return {
+            isError: true,
+            content: [{ type: "text" as const, text: TOOL_FAILED_TEXT }],
+          };
+        }
+      },
+    );
+  }
+  return server;
+}
+
+// ---------------------------------------------------------------------------
+// GET / DELETE /mcp and the resource metadata
+// ---------------------------------------------------------------------------
+
+export function handleMcpMethodNotAllowed(): Response {
+  return rpcError(405, -32000, "Method not allowed", { allow: "POST" });
+}
+
+/**
+ * RFC 9728 protected-resource metadata: which resource this is and which
+ * authorization server issues tokens for it (Clerk). Public by design.
+ */
+export function handleResourceMetadata(): Response {
+  const config = readMcpConfig();
+  if (!config || metadataUrlFor(config.resourceUrl) === null) {
+    return json(503, { error: "mcp is not configured" });
+  }
+  return json(200, {
+    resource: config.resourceUrl,
+    authorization_servers: [config.fapiOrigin],
+    scopes_supported: [...MCP_SCOPES],
+    bearer_methods_supported: ["header"],
+    resource_name: "NeonBinder",
+  });
+}
+
+export const mcpPost = httpAction(async (_ctx, request) => handleMcpPost(request));
+export const mcpMethodNotAllowed = httpAction(async () => handleMcpMethodNotAllowed());
+export const mcpResourceMetadata = httpAction(async () => handleResourceMetadata());
