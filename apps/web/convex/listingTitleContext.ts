@@ -55,6 +55,7 @@ import { attributeTagEntriesValidator } from "./lib/attributeTagValidators";
 import { loadTagMap } from "./lib/attributeTagStore";
 import { cardTraits, isCodeAttributeToken } from "./lib/cardAttributes";
 import { bornCardAttributes, isTeamCardShape } from "./features/deriveCardFeatures";
+import { hasStadiumWords } from "./features/autoCardChips";
 
 /** Player ids read per `playerNamesByIds` call: one transaction's budget. */
 export const TITLE_CONTEXT_PLAYER_PAGE = 200;
@@ -300,6 +301,7 @@ export async function buildTitleContext(
     selectorOptionId: Id<"selectorOptions">;
     sportId: Id<"selectorOptions">;
     cards: ReadonlyArray<{
+      cardName?: string;
       players?: string[];
       teams?: string[];
       team?: string;
@@ -340,6 +342,9 @@ export async function buildTitleContext(
               players: card.players,
               teams: card.teams ?? (card.team ? [card.team] : undefined),
             }),
+            // NEO-923 — a stadium's name earns STAD, a tag with a chip.
+            autoChips:
+              card.cardName !== undefined && hasStadiumWords(card.cardName) ? ["STAD"] : undefined,
           }),
         }).other.some((t) => !isCodeAttributeToken(t)),
       ),

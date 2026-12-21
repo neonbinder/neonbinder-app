@@ -370,3 +370,54 @@ describe("parallel build - team cards (NEO-743)", () => {
     expect(got.get("2")!.attributes).toEqual(["TC"]);
   });
 });
+
+describe("parallel build - the chips a copy's name earns (NEO-923)", () => {
+  test("a copy named after its team is TC even when the team was typed as its player; a stadium copy is STAD", async () => {
+    const t = convexTest(schema, modules);
+    const fx = await seed(t);
+    await insertCard(t, fx, "1", {
+      teams: [fx.yankees],
+      extra: { ...ANSWERED, cardName: "New York Yankees", pendingPlayerNames: ["New York Yankees"] },
+    });
+    await insertCard(t, fx, "2", { teams: [fx.yankees], extra: { ...ANSWERED, cardName: "Yankee Stadium" } });
+    await insertCard(t, fx, "3", {
+      teams: [fx.yankees],
+      extra: { ...ANSWERED, cardName: "New York Yankees", pendingPlayerNames: ["Aaron Judge"] },
+    });
+    // A pending player name holds the build as not tidy; the copy rule is what is under test.
+    hold.off = true;
+    await build(t, fx);
+
+    const got = await copies(t, fx);
+    // Shape says "a player is on it" for card 1 (a pending name), the name says it is the team.
+    expect(got.get("1")!.attributes).toEqual(["TC"]);
+    // A team and no player is still TC by shape (NEO-743); the name adds STAD.
+    expect(got.get("2")!.attributes).toEqual(["TC", "STAD"]);
+    // A pending player who is not the team: not a team card, whatever its name says.
+    expect(got.get("3")!.attributes ?? []).toEqual([]);
+  });
+
+  test("a copy of a source whose players are in dispute earns neither chip", async () => {
+    const t = convexTest(schema, modules);
+    const fx = await seed(t);
+    await insertCard(t, fx, "1", {
+      teams: [fx.yankees],
+      extra: {
+        ...ANSWERED,
+        cardName: "Yankee Stadium",
+        sourceDisagreements: [
+          {
+            field: "players",
+            values: [
+              { value: ["Aaron Judge"], sources: ["bsc"] },
+              { value: ["Juan Soto"], sources: ["sportlots"] },
+            ],
+          },
+        ],
+      },
+    });
+    hold.off = true;
+    await build(t, fx);
+    expect((await copies(t, fx)).get("1")!.attributes ?? []).toEqual([]);
+  });
+});

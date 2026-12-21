@@ -191,6 +191,8 @@ export type ListingCardFacts = {
   /** NEO-743 — the checklist's card-type chips and the team-card shape, folded into chips the same way. */
   claimedChips?: ReadonlyArray<string>;
   teamCard?: boolean;
+  /** NEO-923 — the chips the card gets by itself from its name (`autoCardChips`), folded into chips the same way. */
+  autoChips?: ReadonlyArray<string>;
   /** Observed only: folded into `features.autographed`. */
   autographType?: string;
   cardVariation?: string;
@@ -331,6 +333,7 @@ export function listingInputsForCard(
     isVariation: card.isVariation,
     claimedChips: card.claimedChips,
     teamCard: card.teamCard,
+    autoChips: card.autoChips,
   });
   const traits = cardTraits({
     attributes: chips,
@@ -655,6 +658,7 @@ export function assessNewCardListing(
       isVariation: card.isVariation,
       claimedChips: card.claimedChips,
       teamCard: card.teamCard,
+      autoChips: card.autoChips,
       inheritedFeatures: card.baseFeatures ?? set.inheritedFeatures,
       copy: card.baseFeatures !== undefined,
     }),

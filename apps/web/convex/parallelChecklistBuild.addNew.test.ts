@@ -1408,6 +1408,43 @@ describe("a born card's printed teams resolve as the commit resolves them", () =
     expect(playerCard.attributes ?? []).not.toContain("TC");
   });
 
+  test("NEO-923: a new card named after its team is TC even with the team typed as its player, and a stadium is STAD", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
+    const mariners = await insertTeam(t, parallelId, "Seattle", "Mariners");
+    bscState.cards = [
+      bscGriffey,
+      {
+        cardNumber: "142",
+        cardName: "Seattle Mariners",
+        players: ["Seattle Mariners"],
+        teams: ["Seattle Mariners"],
+        platformRef: "bsc-142",
+        sourceBscSetSlug: "anime-kanji",
+      },
+      {
+        cardNumber: "143",
+        cardName: "T-Mobile Park",
+        players: [],
+        teams: [],
+        platformRef: "bsc-143",
+        sourceBscSetSlug: "anime-kanji",
+      },
+    ];
+    slState.bySlId["SL-PARALLEL-1"] = [slGriffey];
+
+    await build(t, parallelId);
+
+    const cards = await cardsOn(t, parallelId);
+    const named = cards.find((c) => c.cardNumber === "142")!;
+    expect(named.teamOnCardIds).toEqual([mariners]);
+    expect(named.attributes ?? []).toContain("TC");
+    const stadium = cards.find((c) => c.cardNumber === "143")!;
+    expect(stadium.attributes ?? []).toEqual(["STAD"]);
+    const playerCard = cards.find((c) => c.cardNumber !== "142" && c.cardNumber !== "143" && (c.playerIds ?? []).length > 0)!;
+    expect(playerCard.attributes ?? []).not.toContain("STAD");
+  });
+
   test("the printed teams are BSC's, else SportLots', never both", async () => {
     const t = convexTest(schema, modules);
     const { parallelId, bscGriffey, slGriffey } = await collectedParallel(t);

@@ -46,6 +46,12 @@ import {
 } from "./features/deriveCardFeatures";
 import { resolvedCardKeys, resolvedTraitKeys } from "./features/cardFeatureResolution";
 import {
+  autoChipsForPatch,
+  autoChipsOfCard,
+  newTeamFormsCache,
+  patchNamesAutoChipFacts,
+} from "./cardAutoChips";
+import {
   assessListingTitle,
   generateListingDescription,
   type ListingCardInputs,
@@ -7624,6 +7630,19 @@ export const addCustomCard = mutation({
         players: hasLinkedPlayers ? playerIds : (pendingPlayerNames ?? []),
         teams: hasLinkedTeams ? teamOnCardIds : (pendingTeamNames ?? []),
       }),
+      // NEO-923 — and by its name: a card named after its team (a team typed as
+      // a player), a stadium.
+      autoChips: await autoChipsOfCard(
+        ctx,
+        {
+          cardName: args.cardName,
+          linkedPlayerCount: hasLinkedPlayers ? playerIds.length : 0,
+          pendingPlayerNames,
+          teamOnCardIds,
+          pendingTeamNames,
+        },
+        newTeamFormsCache(),
+      ),
     });
     const storedAttributes = bornAttributes.length > 0 ? bornAttributes : args.attributes;
     // NEO-710 — the form has no run field, so the card is born with its row's
@@ -8495,6 +8514,20 @@ export const updateCard = mutation({
     for (const key of ["pendingPlayerNames", "pendingTeamNames"] as const) {
       const value = filtered[key];
       if (Array.isArray(value) && value.length === 0) filtered[key] = undefined;
+    }
+
+    // NEO-923 — a write that changes the card's name, players or teams may make
+    // it a team card or a stadium: the chips its name now earns are added in
+    // this same patch, before the description (and, on the walk, the title)
+    // read them. Add-only; a call that sets `attributes` itself is left alone.
+    if (patchNamesAutoChipFacts(filtered)) {
+      const earned = await autoChipsForPatch(
+        ctx,
+        await loadStoredCard(),
+        filtered as Partial<Doc<"cardChecklist">>,
+        newTeamFormsCache(),
+      );
+      if (earned) filtered.attributes = earned;
     }
 
     // NEO-645 T4 — the walk's write rebuilds the title and description from
@@ -10253,6 +10286,8 @@ export const cascadeSelectorOptionTeams = internalMutation({
     // NEO-569 — the new teams' leagues, read once for the page.
     const leagueCache = newCardLeagueCache();
     const descriptionCache = newStoredCardReadCache();
+    // NEO-923 — the new teams' names, read once for the page.
+    const cascadeChipTeams = newTeamFormsCache();
     while (nodeIndex < nodeIds.length && budget > 0) {
       const nodeId = nodeIds[nodeIndex];
       const after = cursor;
@@ -10275,15 +10310,26 @@ export const cascadeSelectorOptionTeams = internalMutation({
         // NEO-535 — the card's description names its team: an unedited one
         // follows it, in the same write. One lookup cache per page, so the
         // chain and the teams are read once.
-        const listingDescription = await refreshedListingDescription(
+        //
+        // NEO-923 — and the chips its name earns with that team (a card named
+        // after its team gets TC), in the same write, before the description
+        // reads them. Add-only.
+        const earnedChips = await autoChipsForPatch(
           ctx,
           card,
           { teamOnCardIds: [...next] },
+          cascadeChipTeams,
+        );
+        const listingDescription = await refreshedListingDescription(
+          ctx,
+          card,
+          { teamOnCardIds: [...next], ...(earnedChips ? { attributes: earnedChips } : {}) },
           descriptionCache,
         );
         await ctx.db.patch(card._id, {
           teamOnCardIds: [...next],
           leagueId,
+          ...(earnedChips ? { attributes: earnedChips } : {}),
           ...(listingDescription !== undefined ? { listingDescription } : {}),
           lastUpdated: Date.now(),
         });
@@ -25016,6 +25062,9 @@ export const commitCardChecklistChunk = internalMutation({
     // cards), for its split. A card's teams are its row's, so a card whose
     // names are not these rows' (typed, pending) finds no split to match.
     const cardTeamSplitCache = new Map<string, ListingTeamSplit | null>();
+    // NEO-923 — a new card's own teams, read once per chunk for the name rule
+    // (`autoCardChips`), and only for a card with no player on it.
+    const autoChipTeams = newTeamFormsCache();
     const splitsOfTeamIds = async (
       ids: ReadonlyArray<Id<"teams">> | undefined,
     ): Promise<ListingTeamSplit[]> => {
@@ -25761,6 +25810,20 @@ export const commitCardChecklistChunk = internalMutation({
                 players: [...(born.playerIds ?? []), ...insertPendingPlayerNames],
                 teams: [...(insertTeamOnCardIds ?? []), ...insertPendingTeamNames],
               }),
+            // NEO-923 — and the chips its name earns (TC: named after its team,
+            // STAD: a stadium), by the one rule. Same dispute guard.
+            autoChips: await autoChipsOfCard(
+              ctx,
+              {
+                cardName: card.cardName,
+                linkedPlayerCount: born.playerIds?.length ?? 0,
+                pendingPlayerNames: insertPendingPlayerNames,
+                teamOnCardIds: insertTeamOnCardIds,
+                pendingTeamNames: insertPendingTeamNames,
+                playersInDispute,
+              },
+              autoChipTeams,
+            ),
             printRun: card.printRun,
             // NEO-714 — born with the card; no row default, no variant refresh.
             unnumberedPrintRun: card.unnumberedPrintRun,
