@@ -35,7 +35,7 @@
  * See `APPLY_TO_ALL_PAGE_SIZE` and `applyNameToAll`.
  */
 
-import { ConvexError, v, type Infer } from "convex/values";
+import { ConvexError, v, type Infer, type ObjectType } from "convex/values";
 import {
   action,
   internalMutation,
@@ -742,107 +742,120 @@ export const createPlayerEnrichmentValidator = v.object({
  * not hold is dropped like an unmatched team. A Wikidata id that comes with it is
  * ignored (NEO-905): the new player is stored without one.
  */
-export const createPlayer = mutation({
-  args: {
-    cardId: v.id("cardChecklist"),
-    name: v.string(),
-    sportId: v.id("selectorOptions"),
-    oneNamePlayer: v.optional(v.literal(true)),
-    addSetSport: v.optional(v.literal(true)),
-    excludedCareerTeamNames: v.optional(v.array(v.string())),
-    enrichment: v.optional(createPlayerEnrichmentValidator),
-  },
-  returns: v.object({ playerId: v.id("players") }),
-  handler: async (ctx, args) => {
-    const userId = await requireAdmin(ctx);
-    const { key } = nameAndKey(args.name);
-    const card = await ctx.db.get(args.cardId);
-    if (!card) throw new ConvexError("That card is gone. Refresh and try again.");
-    await assertSport(ctx, args.sportId);
-    // The name already answered on this card: Change it first.
-    if (
-      (card.playerLinks ?? []).some((l) => normalizeEntityName(l.nameOnCard) === key)
-    ) {
-      throw new ConvexError("This name already has an answer. Change it first.");
-    }
-    // Only a name the card is waiting on can get a new player (main's guard).
-    if (!cardHoldsName(card, "player", key)) {
-      throw new ConvexError("That name isn't on this card.");
-    }
-    // NEO-643 (career-check's `cleanNewPlayerName`, ported): the name a new player
-    // is stored under is cleansed (stray backslash, soft hyphen, zero-width and
-    // other invisible characters gone, whitespace collapsed) like every external name.
-    const name = cleanseExternalName(args.name);
-    if (name.length > MAX_PLAYER_NAME_LENGTH) {
+const createPlayerArgs = {
+  cardId: v.id("cardChecklist"),
+  name: v.string(),
+  sportId: v.id("selectorOptions"),
+  oneNamePlayer: v.optional(v.literal(true)),
+  addSetSport: v.optional(v.literal(true)),
+  excludedCareerTeamNames: v.optional(v.array(v.string())),
+  enrichment: v.optional(createPlayerEnrichmentValidator),
+};
+export type CreatePlayerArgs = ObjectType<typeof createPlayerArgs>;
+const createPlayerResultValidator = v.object({ playerId: v.id("players") });
+
+/** The body of `createPlayer`, callable with a user id and no browser identity; the caller owns the authorization. */
+export async function createPlayerImpl(
+  ctx: MutationCtx,
+  userId: string,
+  args: CreatePlayerArgs,
+): Promise<Infer<typeof createPlayerResultValidator>> {
+  const { key } = nameAndKey(args.name);
+  const card = await ctx.db.get(args.cardId);
+  if (!card) throw new ConvexError("That card is gone. Refresh and try again.");
+  await assertSport(ctx, args.sportId);
+  // The name already answered on this card: Change it first.
+  if (
+    (card.playerLinks ?? []).some((l) => normalizeEntityName(l.nameOnCard) === key)
+  ) {
+    throw new ConvexError("This name already has an answer. Change it first.");
+  }
+  // Only a name the card is waiting on can get a new player (main's guard).
+  if (!cardHoldsName(card, "player", key)) {
+    throw new ConvexError("That name isn't on this card.");
+  }
+  // NEO-643 (career-check's `cleanNewPlayerName`, ported): the name a new player
+  // is stored under is cleansed (stray backslash, soft hyphen, zero-width and
+  // other invisible characters gone, whitespace collapsed) like every external name.
+  const name = cleanseExternalName(args.name);
+  if (name.length > MAX_PLAYER_NAME_LENGTH) {
+    throw new ConvexError(
+      `A player name is ${name.length} characters; the limit is ${MAX_PLAYER_NAME_LENGTH}.`,
+    );
+  }
+  // NEO-463: a one-word name that is part of a fuller-named player is refused
+  // unless the operator confirmed a one-name player. Nothing is written first.
+  await assertNotNameFragment(ctx, name, args.sportId, args.oneNamePlayer);
+  const excluded = normalizeExcludedCareerTeamNames(args.excludedCareerTeamNames ?? []);
+
+  const enrichment = args.enrichment;
+  const careerTeams = enrichment?.careerTeams ?? [];
+  if (careerTeams.length > 64) {
+    throw new ConvexError(`At most 64 career teams can come with a new player.`);
+  }
+  const teamYearByKey = new Map<
+    string,
+    { teamId: Id<"teams">; fromYear: number; toYear?: number }
+  >();
+  for (const ct of careerTeams) {
+    if (ct.name.length > MAX_TEAM_NAME_LENGTH) {
       throw new ConvexError(
-        `A player name is ${name.length} characters; the limit is ${MAX_PLAYER_NAME_LENGTH}.`,
+        `A team name is ${ct.name.length} characters; the limit is ${MAX_TEAM_NAME_LENGTH}.`,
       );
     }
-    // NEO-463: a one-word name that is part of a fuller-named player is refused
-    // unless the operator confirmed a one-name player. Nothing is written first.
-    await assertNotNameFragment(ctx, name, args.sportId, args.oneNamePlayer);
-    const excluded = normalizeExcludedCareerTeamNames(args.excludedCareerTeamNames ?? []);
+    // NEO-212: a team the operator unticked is never matched.
+    if (excluded.has(normalizeEntityName(ct.name))) continue;
+    if (!careerYearsHoldable(ct.fromYear, ct.toYear)) continue;
+    // Match only (NEO-236): a stint at a team nobody reviewed is dropped, not invented.
+    const { teamId } = await resolveTeamForSetYear(ctx, args.sportId, ct.name, ct.fromYear);
+    if (!teamId) continue;
+    teamYearByKey.set(`${teamId}|${ct.fromYear}`, {
+      teamId,
+      fromYear: ct.fromYear,
+      ...(ct.toYear !== undefined ? { toYear: ct.toYear } : {}),
+    });
+  }
+  const teamYears = sortTeamYears(Array.from(teamYearByKey.values()));
+  const playerId = await ctx.db.insert("players", {
+    name,
+    nameNormalized: normalizeEntityName(name),
+    sportId: args.sportId,
+    createdByUserId: userId,
+    lastUpdated: Date.now(),
+    ...(teamYears.length ? { teamYears } : {}),
+    ...(enrichment?.isHallOfFame !== undefined ? { isHallOfFame: enrichment.isHallOfFame } : {}),
+    // NEO-254: the lookup's birthYear is deliberately not written. It is what
+    // tells two same-name people apart, and a Wikidata year for a name the
+    // operator just said is NEW would be the previous person's.
+  });
+  console.log(
+    JSON.stringify({ msg: "tidy_player_created", playerId, sportId: args.sportId, userId }),
+  );
+  if (args.addSetSport) {
+    const setSportId = await findSportForSelectorOption(ctx, card.selectorOptionId);
+    const created = await ctx.db.get(playerId);
+    if (created && setSportId && created.sportId !== setSportId) {
+      await addPlayerSport(ctx, created, setSportId);
+    }
+  }
+  // The player was just made in `sportId`: no sport check to run.
+  await applyAnswer(ctx, userId, {
+    cardId: card._id,
+    kind: "player",
+    name: args.name,
+    sportId: args.sportId,
+    input: { kind: "linkPlayer", playerId },
+    offered: true,
+  });
+  return { playerId };
+}
 
-    const enrichment = args.enrichment;
-    const careerTeams = enrichment?.careerTeams ?? [];
-    if (careerTeams.length > 64) {
-      throw new ConvexError(`At most 64 career teams can come with a new player.`);
-    }
-    const teamYearByKey = new Map<
-      string,
-      { teamId: Id<"teams">; fromYear: number; toYear?: number }
-    >();
-    for (const ct of careerTeams) {
-      if (ct.name.length > MAX_TEAM_NAME_LENGTH) {
-        throw new ConvexError(
-          `A team name is ${ct.name.length} characters; the limit is ${MAX_TEAM_NAME_LENGTH}.`,
-        );
-      }
-      // NEO-212: a team the operator unticked is never matched.
-      if (excluded.has(normalizeEntityName(ct.name))) continue;
-      if (!careerYearsHoldable(ct.fromYear, ct.toYear)) continue;
-      // Match only (NEO-236): a stint at a team nobody reviewed is dropped, not invented.
-      const { teamId } = await resolveTeamForSetYear(ctx, args.sportId, ct.name, ct.fromYear);
-      if (!teamId) continue;
-      teamYearByKey.set(`${teamId}|${ct.fromYear}`, {
-        teamId,
-        fromYear: ct.fromYear,
-        ...(ct.toYear !== undefined ? { toYear: ct.toYear } : {}),
-      });
-    }
-    const teamYears = sortTeamYears(Array.from(teamYearByKey.values()));
-    const playerId = await ctx.db.insert("players", {
-      name,
-      nameNormalized: normalizeEntityName(name),
-      sportId: args.sportId,
-      createdByUserId: userId,
-      lastUpdated: Date.now(),
-      ...(teamYears.length ? { teamYears } : {}),
-      ...(enrichment?.isHallOfFame !== undefined ? { isHallOfFame: enrichment.isHallOfFame } : {}),
-      // NEO-254: the lookup's birthYear is deliberately not written. It is what
-      // tells two same-name people apart, and a Wikidata year for a name the
-      // operator just said is NEW would be the previous person's.
-    });
-    console.log(
-      JSON.stringify({ msg: "tidy_player_created", playerId, sportId: args.sportId, userId }),
-    );
-    if (args.addSetSport) {
-      const setSportId = await findSportForSelectorOption(ctx, card.selectorOptionId);
-      const created = await ctx.db.get(playerId);
-      if (created && setSportId && created.sportId !== setSportId) {
-        await addPlayerSport(ctx, created, setSportId);
-      }
-    }
-    // The player was just made in `sportId`: no sport check to run.
-    await applyAnswer(ctx, userId, {
-      cardId: card._id,
-      kind: "player",
-      name: args.name,
-      sportId: args.sportId,
-      input: { kind: "linkPlayer", playerId },
-      offered: true,
-    });
-    return { playerId };
+export const createPlayer = mutation({
+  args: createPlayerArgs,
+  returns: createPlayerResultValidator,
+  handler: async (ctx, args) => {
+    const userId = await requireAdmin(ctx);
+    return await createPlayerImpl(ctx, userId, args);
   },
 });
 

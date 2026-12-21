@@ -1225,38 +1225,51 @@ export const enqueueBscTeamBackfill = internalMutation({
  * it would invalidate the `baseVersion` of a sync review the operator may have
  * open in another tab, turning an unrelated accepted diff stale.
  */
+const confirmCardNoTeamArgs = {
+  cardId: v.id("cardChecklist"),
+  /**
+   * NEO-645 T4 — the Tidy Up walk's answer: rebuild the title and
+   * description from the card as it stands, always. Only the walk sends it.
+   */
+  regenerateListing: v.optional(v.literal(true)),
+};
+export type ConfirmCardNoTeamArgs = ObjectType<typeof confirmCardNoTeamArgs>;
+const confirmCardNoTeamResultValidator = v.object({
+  /** The row now carries a "no team" confirmation. */
+  confirmed: v.boolean(),
+  /** THIS call wrote it. False when it was already confirmed, or refused. */
+  stamped: v.boolean(),
+});
+
+/** The body of `confirmCardNoTeam`, callable with a user id and no browser identity; the caller owns the authorization. */
+export async function confirmCardNoTeamImpl(
+  ctx: MutationCtx,
+  userId: string,
+  args: ConfirmCardNoTeamArgs,
+): Promise<Infer<typeof confirmCardNoTeamResultValidator>> {
+
+  const row = await ctx.db.get(args.cardId);
+  if (!row) return { confirmed: false, stamped: false };
+  if (row.teamOnCardIds && row.teamOnCardIds.length > 0) {
+    return { confirmed: false, stamped: false };
+  }
+  if (row.teamNoneConfirmedAt) {
+    if (args.regenerateListing) await regenerateListingNow(ctx, row._id);
+    return { confirmed: true, stamped: false };
+  }
+
+  // NEO-556 — the one stamp builder every writer shares.
+  await ctx.db.patch(row._id, stampNoTeam(userId, Date.now()));
+  if (args.regenerateListing) await regenerateListingNow(ctx, row._id);
+  return { confirmed: true, stamped: true };
+}
+
 export const confirmCardNoTeam = mutation({
-  args: {
-    cardId: v.id("cardChecklist"),
-    /**
-     * NEO-645 T4 — the Tidy Up walk's answer: rebuild the title and
-     * description from the card as it stands, always. Only the walk sends it.
-     */
-    regenerateListing: v.optional(v.literal(true)),
-  },
-  returns: v.object({
-    /** The row now carries a "no team" confirmation. */
-    confirmed: v.boolean(),
-    /** THIS call wrote it. False when it was already confirmed, or refused. */
-    stamped: v.boolean(),
-  }),
+  args: confirmCardNoTeamArgs,
+  returns: confirmCardNoTeamResultValidator,
   handler: async (ctx, args) => {
     const userId = await requireAdmin(ctx);
-
-    const row = await ctx.db.get(args.cardId);
-    if (!row) return { confirmed: false, stamped: false };
-    if (row.teamOnCardIds && row.teamOnCardIds.length > 0) {
-      return { confirmed: false, stamped: false };
-    }
-    if (row.teamNoneConfirmedAt) {
-      if (args.regenerateListing) await regenerateListingNow(ctx, row._id);
-      return { confirmed: true, stamped: false };
-    }
-
-    // NEO-556 — the one stamp builder every writer shares.
-    await ctx.db.patch(row._id, stampNoTeam(userId, Date.now()));
-    if (args.regenerateListing) await regenerateListingNow(ctx, row._id);
-    return { confirmed: true, stamped: true };
+    return await confirmCardNoTeamImpl(ctx, userId, args);
   },
 });
 
