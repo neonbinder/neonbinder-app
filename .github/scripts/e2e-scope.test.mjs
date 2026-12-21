@@ -91,6 +91,7 @@ test("pull_request: every allow-list shape is inert", () => {
   const files = [
     ".claude/agent-memory/devops-automator/x.md",
     ".claude/skills/pr-close/SKILL.md",
+    ".agents/skills/neonbinder-set-builder",
     "docs/operations/runbook.md",
     "docs/img/a.png",
     "CLAUDE.md",
@@ -101,7 +102,7 @@ test("pull_request: every allow-list shape is inert", () => {
   ];
   const r = run(pr(files));
   assert.equal(verdict(r), "true");
-  assert.match(r.out.reason, /all 9 changed paths/);
+  assert.match(r.out.reason, /all 10 changed paths/);
 });
 
 test("pull_request: one outside file makes it full; the reason counts and sanitises", () => {
@@ -131,6 +132,9 @@ test("near-misses of the allow-list are not inert", () => {
     "docs", // a file named docs
     ".claude", // a file named .claude
     ".claudex/x",
+    ".agents", // a file named .agents
+    ".agentsx/x",
+    "apps/web/.agents/x",
     ".github/workflows/e2e.yml",
     ".github/scripts/e2e-scope.sh",
     "package.json",
