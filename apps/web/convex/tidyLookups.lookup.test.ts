@@ -226,7 +226,7 @@ describe("a player lookup", () => {
     expect(row.enrichment).toBeUndefined();
   });
 
-  test.each([500, 429])(
+  test.each([500, 429, 403])(
     "that found Wikidata unavailable (a %i) writes nothing, stays queued and throws retryably",
     async (status) => {
       stubSlowFailure(status);
