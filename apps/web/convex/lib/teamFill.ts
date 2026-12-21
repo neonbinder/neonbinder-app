@@ -55,15 +55,21 @@
  *  stint; otherwise undated stints are ignored. See `withUndatedRule`.
  *
  *  **oneTeamCareerInLeague** (legends). With NOTHING in the window — a
- *  retired player on a modern insert, or no set year at all — a career of
- *  exactly one team pre-fills only when that team is in the set's own league
- *  (rank 0). The Phase 1 year-blind shortcut pre-filled any one-team career,
- *  and enrichment routinely lacks a college stint, so a draft-product card in
- *  a college uniform got the pro team; tying it to the set's league keeps the
- *  legends case (a Reds-only Johnny Bench on an MLB insert) without that
- *  trap. No set league, or a team at rank 1 or 2, is no pre-fill. A legend
- *  with several teams comes back unselected, longest stint first (C8). A
- *  window hit always comes first.
+ *  retired player on a modern insert, no set year at all, or a set year before
+ *  the career — a career of exactly one team pre-fills when that team is in the
+ *  set's own league (rank 0). A career of SEVERAL teams pre-fills when exactly
+ *  one is in the set's own league and the set is a retired player's: no set
+ *  year, or a set year at or after that team's first dated stint (Jason,
+ *  2026-12-21, NEO-922: "A one-club NHL legend on an NHL set still gets his
+ *  team filled in, whatever he did in the minors."). A set from before the
+ *  in-league career gets no pre-fill. The Phase 1 year-blind shortcut
+ *  pre-filled any one-team career, and enrichment routinely lacks a college
+ *  stint, so a draft-product card in a college uniform got the pro team; tying
+ *  it to the set's league keeps the legends case (a Reds-only Johnny Bench on
+ *  an MLB insert) without that trap. The career's other teams stay as
+ *  unselected candidates (C8: ranked, then longest stint first). Two or more
+ *  rank-0 teams, no set league, or no team at rank 0 is no pre-fill; the
+ *  career comes back unselected. A window hit always comes first.
  *
  *  **preferredInWindow.** Two or more teams in the window, and the set's own
  *  league breaks the tie (C2b): exactly one of them ranks best, and best is
@@ -175,7 +181,8 @@ export type CareerVerdict<K extends string> = {
   answer: { tier: "oneTeamInWindow" | "preferredInWindow" | "oneTeamCareerInLeague"; key: K } | null;
   /**
    * With an answer: the OTHER teams in the window, so a tie-break never
-   * hides the teams it ranked below (empty for a one-team window). Without:
+   * hides the teams it ranked below (empty for a one-team window); for
+   * `oneTeamCareerInLeague`, the rest of the career (NEO-922). Without:
    * the window's teams, else the whole career. Preference rank first, then
    * years with the team, longest first, then first seen.
    */
@@ -253,12 +260,30 @@ export function careerTeamVerdict<K extends string>(input: {
     }
     return { answer: null, candidates: sorted };
   }
-  // Nothing in the window (a legend on a modern insert, or no set year): a
-  // ONE-team career pre-fills only when that team is in the set's own league
-  // (Jason, NEO-335 Phase 2). A Yankees-only legend on an MLB insert is a
-  // Yankee; the same name on a college or minor-league set is not evidence.
-  if (order.length === 1 && ranks.get(order[0]) === 0) {
-    return { answer: { tier: "oneTeamCareerInLeague", key: order[0] }, candidates: [] };
+  // Nothing in the window (a legend on a modern insert, or no set year). A
+  // ONE-team career pre-fills when that team is in the set's own league, as
+  // on main (NEO-335 Phase 2). A career of SEVERAL teams pre-fills when exactly
+  // one of them is in the set's own league and the set is a retired player's:
+  // no set year, or a set year at or after that team's first dated stint
+  // (Jason, 2026-12-21, NEO-922: "A one-club NHL legend on an NHL set still gets
+  // his team filled in, whatever he did in the minors", approved for "a
+  // retired player"). A set from before the in-league career gets no pre-fill
+  // and the whole career as choices. The rest of the career stays as
+  // candidates, as `preferredInWindow` keeps its own.
+  const inLeague = order.filter((key) => ranks.get(key) === 0);
+  if (inLeague.length === 1) {
+    const key = inLeague[0];
+    const firstYear = Math.min(
+      ...stints
+        .filter((stint) => stint.key === key && stint.fromYear !== undefined)
+        .map((stint) => stint.fromYear!),
+    );
+    if (order.length === 1 || year === undefined || year >= firstYear) {
+      return {
+        answer: { tier: "oneTeamCareerInLeague", key },
+        candidates: ordered(order).filter((other) => other !== key),
+      };
+    }
   }
   return { answer: null, candidates: ordered(order) };
 }

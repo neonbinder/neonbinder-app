@@ -364,8 +364,12 @@ describe("suggestTeamsForPlayer — league preference (C2b) only breaks a window
   });
 });
 
-// Jason, NEO-335 Phase 2: a legend's one-team career pre-fills only when that
-// team is in the set's own league (rank 0). The window still comes first.
+// Jason, NEO-335 Phase 2: a legend's career pre-fills only through the set's
+// own league (rank 0). The window still comes first. Jason, 2026-12-21,
+// NEO-922: it is ONE rank-0 team that pre-fills, whatever other teams the
+// career holds: "A one-club NHL legend on an NHL set still gets his team filled
+// in, whatever he did in the minors. Baseball players with minor-league years
+// get it too." The other teams stay as unselected candidates.
 describe("suggestTeamsForPlayer — legends (oneTeamCareerInLeague)", () => {
   const bench = career([T1, 1967, 1983]);
 
@@ -391,14 +395,85 @@ describe("suggestTeamsForPlayer — legends (oneTeamCareerInLeague)", () => {
     expect(suggest({ year: 2026, player: bench }).answer).toBeNull();
   });
 
-  test("a multi-team legend stays unselected, even when one team is in the set's league", () => {
+  test("a multi-team legend with ONE team in the set's league pre-fills it (NEO-922)", () => {
     const result = suggest({
       year: 2026,
       player: career([T1, 1914, 1919], [T2, 1920, 1934]),
-      rankOf: ranked({ [T1]: 0, [T2]: 0 }),
+      rankOf: ranked({ [T1]: 0, [T2]: 1 }),
+    });
+    expect(result.answer).toEqual({ tier: "oneTeamCareerInLeague", teamIds: [T1] });
+    expect(result.candidates).toEqual([T2]);
+  });
+
+  test("NHL + AHL + junior career on an NHL set: the NHL team pre-fills, the rest stay choices", () => {
+    const NHL = T1;
+    const AHL = T2;
+    const JUNIOR = T3;
+    const result = suggest({
+      year: 2026,
+      player: career([JUNIOR, 1988, 1990], [AHL, 1991, 1992], [NHL, 1992, 2005]),
+      rankOf: ranked({ [NHL]: 0, [AHL]: 1, [JUNIOR]: 2 }),
+    });
+    expect(result.answer).toEqual({ tier: "oneTeamCareerInLeague", teamIds: [NHL] });
+    // Rank, then longest stint first.
+    expect(result.candidates).toEqual([AHL, JUNIOR]);
+  });
+
+  test("two teams in the set's league → no pre-fill, whole career unselected", () => {
+    const result = suggest({
+      year: 2026,
+      player: career([T1, 1914, 1919], [T2, 1920, 1934], [T3, 1935, 1936]),
+      rankOf: ranked({ [T1]: 0, [T2]: 0, [T3]: 1 }),
     });
     expect(result.answer).toBeNull();
+    expect(result.candidates).toEqual([T2, T1, T3]);
+  });
+
+  test("no set league (nothing ranked) on a multi-team career → no pre-fill", () => {
+    const result = suggest({ year: 2026, player: career([T1, 1990, 1995], [T2, 1996, 2005]) });
+    expect(result.answer).toBeNull();
     expect(result.candidates).toEqual([T2, T1]);
+  });
+
+  test("several teams, set year BEFORE the in-league team's first stint → no pre-fill, whole career offered", () => {
+    // Nothing covers 1980; the in-league team starts in 1990.
+    const result = suggest({
+      year: 1980,
+      player: career([T1, 1990, 2000], [T2, 2001, 2003]),
+      rankOf: ranked({ [T1]: 0, [T2]: 2 }),
+    });
+    expect(result.answer).toBeNull();
+    expect(result.candidates).toEqual([T1, T2]);
+  });
+
+  test("several teams, set year AFTER the in-league team's first stint (retired) → pre-fills", () => {
+    const result = suggest({
+      year: 2010,
+      player: career([T2, 1985, 1989], [T1, 1990, 2000]),
+      rankOf: ranked({ [T1]: 0, [T2]: 2 }),
+    });
+    expect(result.answer).toEqual({ tier: "oneTeamCareerInLeague", teamIds: [T1] });
+    expect(result.candidates).toEqual([T2]);
+  });
+
+  test("several teams, no set year → pre-fills", () => {
+    const result = suggest({
+      player: career([T1, 1990, 2000], [T2, 2001, 2003]),
+      rankOf: ranked({ [T1]: 0, [T2]: 2 }),
+    });
+    expect(result.answer).toEqual({ tier: "oneTeamCareerInLeague", teamIds: [T1] });
+  });
+
+  test("a ONE-team career before its start is unchanged: still pre-fills", () => {
+    const result = suggest({
+      year: 1980,
+      player: career([T1, 1990, 2000]),
+      rankOf: ranked({ [T1]: 0 }),
+    });
+    expect(result).toEqual({
+      answer: { tier: "oneTeamCareerInLeague", teamIds: [T1] },
+      candidates: [],
+    });
   });
 
   test("a window hit takes precedence over the legend rule", () => {
@@ -522,6 +597,23 @@ describe("careerTeamVerdict — NEO-569 undated stints", () => {
       setHasLeagues: true,
     });
     expect(inWindow.answer?.key).toBe("duke");
+  });
+
+  test("an undated out-of-league stint beside a dated in-league one is ignored, the in-league team still pre-fills (NEO-922)", () => {
+    const verdict = careerTeamVerdict<K>({
+      stints: [
+        { key: "wake", fromYear: 1990, toYear: 2000 },
+        { key: "mets" },
+      ],
+      year: 2026,
+      currentYear: CURRENT_YEAR,
+      rankOf: rank(["wake"]),
+      setHasLeagues: true,
+    });
+    expect(verdict).toEqual({
+      answer: { tier: "oneTeamCareerInLeague", key: "wake" },
+      candidates: [],
+    });
   });
 
   test("an undated team outside the set's leagues never decides the card", () => {
