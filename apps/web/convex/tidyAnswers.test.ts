@@ -525,6 +525,26 @@ describe("editNames", () => {
     expect(await world(t)).toEqual(before);
   });
 
+  test("text the tile would trim is compared and written trimmed: padded text against the stored names is alreadySo and writes nothing", async () => {
+    const t = newT();
+    const f = await seed(t, setup);
+    await one(t, f.w.set, edit(f));
+    const before = await world(t);
+    const padded = await one(t, f.w.set, edit(f, ` ${ANA} / Nobody Atall\n`));
+    expect(padded).toMatchObject({ status: "alreadySo", cards: { applied: 0, alreadySo: 1, refused: [] } });
+    expect(await world(t)).toEqual(before);
+  });
+
+  test("padded text with a line break is written as the tile submits it (one line, trimmed)", async () => {
+    const { result, worldA, worldB } = await twin<F>(
+      setup,
+      (t, f) => one(t, f.w.set, edit(f, `  ${ANA} /\nNobody Atall \n`)),
+      (t, f) => admin(t).mutation(api.tidyEditNames.editCardNames, { cardId: f.cards[0], text: `${ANA} / Nobody Atall` }),
+    );
+    expect(result).toMatchObject({ status: "applied", cards: { applied: 1 } });
+    expect(worldA).toEqual(worldB);
+  });
+
   test("another card named in cardIds is refused, untouched; text that is no name is refused", async () => {
     const t = newT();
     const f = await seed(t, setup);
@@ -826,6 +846,17 @@ describe("autographFormat", () => {
     expect(await one(t, f.w.set, a)).toMatchObject({ status: "alreadySo", cards: { alreadySo: 3 } });
   });
 
+  test("a real row run reports the cascade it scheduled, as its dry run does", async () => {
+    const real = newT();
+    const fr = await seed(real, setup);
+    const out = await one(real, fr.w.set, { kind: "autographFormat", key: "k", format: "On Card", scope: "row", cardIds: fr.cards });
+    expect(out).toMatchObject({ status: "applied", scheduled: 1 });
+    const dry = newT();
+    const fd = await seed(dry, setup);
+    const preview = (await answer(dry, fd.w.set, [{ kind: "autographFormat", key: "k", format: "On Card", scope: "row", cardIds: fd.cards }], true)).results[0];
+    expect(preview.scheduled).toBe(1);
+  });
+
   test("a row answer whose cards sit in two checklists is refused whole and writes nothing", async () => {
     const t = newT();
     const f = await seed(t, async (ctx, w) => ({
@@ -917,6 +948,39 @@ describe("setNameInTitles", () => {
     const out = await one(t, f.w.set, { ...set(f), cardId: f.foreign, cardIds: [...f.cards, f.foreign] });
     expect(out).toMatchObject({ status: "refused", cards: { applied: 0 } });
     expect(out.cards.refused.map((r) => r.cardId).sort()).toEqual([...f.cards, f.foreign].sort());
+    expect(await world(t)).toEqual(before);
+    expect(await t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).length)).toBe(0);
+  });
+});
+
+describe("setNameInTitles leafId", () => {
+  test("an own cardId with a leafId that is no checklist of the cards named is refused whole: nothing scheduled, world unchanged", async () => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => {
+      const ana = await addPlayer(ctx, w, ANA);
+      const cards: Card[] = [];
+      for (const n of ["1", "2"]) {
+        const id = await linkedCard(ctx, w, n, ana, ANA);
+        await stampGeneratedTitle(ctx, id);
+        cards.push(id);
+      }
+      const foreign = await cardInAnotherSet(ctx, w);
+      return { cards, foreignLeaf: (await ctx.db.get(foreign))!.selectorOptionId };
+    });
+    const before = await world(t);
+    const leafBefore = await t.run((ctx) => ctx.db.get(f.foreignLeaf));
+    for (const leafId of [f.foreignLeaf, f.w.insert]) {
+      const out = await one(t, f.w.set, {
+        kind: "setNameInTitles", key: "k", leafId, cardId: f.cards[0], listingShortName: "Chr", cardIds: f.cards,
+      });
+      expect(out.status).toBe("refused");
+      expect(out.cards.applied).toBe(0);
+      expect(out.cards.refused).toEqual(
+        f.cards.map((cardId) => ({ cardId, reason: "leafId has to be the checklist of one of the cards named here." })),
+      );
+      expect(out.scheduled).toBeUndefined();
+    }
+    expect(await t.run((ctx) => ctx.db.get(f.foreignLeaf))).toEqual(leafBefore);
     expect(await world(t)).toEqual(before);
     expect(await t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).length)).toBe(0);
   });
@@ -1094,6 +1158,18 @@ describe("addToCareer", () => {
     expect(await world(t)).toEqual(before);
   });
 
+  test("a card carrying MGR whose career already holds the manager pair is alreadySo, and nothing is written", async () => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => {
+      const ana = await addPlayer(ctx, w, ANA, [{ teamId: w.padres, fromYear: 2020, toYear: 2021, role: "manager" }] as never);
+      return { ana, card: await linkedCard(ctx, w, "1", ana, ANA, { teamOnCardIds: [w.padres], attributes: ["MGR"] }) };
+    });
+    const before = await world(t);
+    const out = await one(t, f.w.set, add({ ...f, bare: f.card } as F));
+    expect(out).toMatchObject({ status: "alreadySo", cards: { applied: 0, alreadySo: 1, refused: [] } });
+    expect(await world(t)).toEqual(before);
+  });
+
   test("a card with no team on it (a pink card) is refused with the tile's sentence and writes nothing", async () => {
     const t = newT();
     const f = await seed(t, setup);
@@ -1204,6 +1280,55 @@ describe("the set and the card list", () => {
       expect(r, r.key).toMatchObject({ status: "refused", reason: "cardId has to be one of the cards named in cardIds." });
     }
     expect(await world(t)).toEqual(before);
+  });
+
+  test("a one-card answer over several pages: its in-set cardId on page 1 is answered, the page-2 cards get the not-this-card sentence", async () => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => ({ cards: await pendingCards(ctx, w, [ANA], 60) }));
+    const out = await one(t, f.w.set, { kind: "title", key: "k", cardId: f.cards[0], title: "Short", cardIds: f.cards });
+    expect(out.status).toBe("partial");
+    expect(out.cards.applied).toBe(1);
+    expect(out.cards.refused).toHaveLength(59);
+    expect(new Set(out.cards.refused.map((r) => r.reason))).toEqual(new Set(["This answer is for the card named in cardId only."]));
+    expect((await get(t, f.cards[0]))!.listingTitle).toBe("Short");
+  });
+
+  test("a one-card answer whose cardId is a foreign card on page 2 writes nothing: page 2 says the card isn't in the set, page 1 is not-this-card", async () => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => ({ cards: await pendingCards(ctx, w, [ANA], 59), foreign: await cardInAnotherSet(ctx, w) }));
+    const before = await world(t);
+    const cardIds = [...f.cards, f.foreign];
+    const out = await one(t, f.w.set, { kind: "title", key: "k", cardId: f.foreign, title: "Short", cardIds });
+    expect(out.cards.applied).toBe(0);
+    expect(out.cards.refused).toHaveLength(60);
+    const reasonOf = (id: Card) => out.cards.refused.find((r) => r.cardId === id)!.reason;
+    expect(reasonOf(f.cards[0])).toBe("This answer is for the card named in cardId only.");
+    expect(reasonOf(f.foreign)).toBe("That card isn't in this set.");
+    expect(await world(t)).toEqual(before);
+  });
+
+  test("a page of all-foreign cards is refused without a throw for a row autograph, a set name and a tag: nothing scheduled, nothing written", async () => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => {
+      const foreign = await cardInAnotherSet(ctx, w);
+      await ctx.db.patch(foreign, { attributes: ["ZZ"] });
+      return { foreign };
+    });
+    const before = await world(t);
+    const reason = "That card isn't in this set.";
+    const { results } = await answer(t, f.w.set, [
+      { kind: "autographFormat", key: "au", format: "On Card", scope: "row", cardIds: [f.foreign] },
+      { kind: "setNameInTitles", key: "sn", leafId: f.w.base, cardId: f.foreign, listingShortName: "Chr", cardIds: [f.foreign] },
+      { kind: "tag", key: "tg", token: "ZZ", chip: "ZZ", name: "Zig Zag", cardIds: [f.foreign] },
+      { kind: "tag", key: "tg2", token: "ZZ", chip: "ZZ", name: "Zig Zag", cardId: f.foreign, cardIds: [f.foreign] },
+    ]);
+    for (const r of results) {
+      expect(r.status, r.key).toBe("refused");
+      expect(r.cards.refused, r.key).toEqual([{ cardId: f.foreign, reason }]);
+      expect(r.scheduled, r.key).toBeUndefined();
+    }
+    expect(await world(t)).toEqual(before);
+    expect(await t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).length)).toBe(0);
   });
 
   test("a card that is gone is refused with the refresh sentence", async () => {

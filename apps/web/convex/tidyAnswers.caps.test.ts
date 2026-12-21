@@ -10,6 +10,8 @@ import type { Id } from "./_generated/dataModel";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
 import { addTeam, printCard, seedTidyWorld } from "../lib/testing/tidy-world";
 import { answersFor } from "./lib/tidyQuestions";
+import { MAX_CARD_TEAMS } from "./features/cardAttention";
+import { MAX_CARD_PLAYERS } from "./lib/splitPlayerNames";
 import {
   ANSWERS_MAX,
   ANSWER_CARDS_MAX,
@@ -144,18 +146,57 @@ describe("answer", () => {
     });
     expect(out.results.map((r) => [r.key, r.status, r.reason])).toEqual([
       ["teams", "refused", `${ANSWER_TEAMS_MAX + 1} teams is more than a card carries; send at most ${ANSWER_TEAMS_MAX}.`],
-      ["teamsAtCap", "refused", undefined],
+      ["teamsAtCap", "applied", undefined],
       ["stints", "refused", `${ANSWER_STINTS_MAX + 1} stints is more than an answer takes; send at most ${ANSWER_STINTS_MAX}.`],
       ["pick", "refused", `${ANSWER_PICK_NAMES_MAX + 1} names is more than a value holds; send at most ${ANSWER_PICK_NAMES_MAX}.`],
     ]);
     // the over-cap answers named the card and were refused for it, never truncated to the cap
     expect(out.results[0].cards.refused.map((r) => r.cardId)).toEqual([cardId]);
-    // the at-cap answer got past the cap (its own refusal is the write's, not the cap's)
+    // the at-cap answer got past the cap and was written
     expect(out.results[1].reason ?? "").not.toMatch(/more than/);
     // nothing the refused answers named was written (the at-cap answer may have set the card's teams)
     expect((await snapshot()).players).toEqual(before.players);
     const card = await t.run((ctx) => ctx.db.get(cardId as Id<"cardChecklist">));
     expect(card?.pendingPlayerNames).toEqual(["Ana Test"]);
+  });
+
+  test("the list caps are the bounds a card carries: its teams and its players", () => {
+    expect(ANSWER_TEAMS_MAX).toBe(MAX_CARD_TEAMS);
+    expect(ANSWER_PICK_NAMES_MAX).toBe(MAX_CARD_PLAYERS);
+  });
+
+  test("a list exactly at its cap is not refused as too long: setTeams, stints, a players pick and a teams pick", async () => {
+    const t = newT();
+    const { w, cardId } = await world(t);
+    const teams = await t.run(async (ctx) => {
+      const ids = [];
+      for (let i = 0; i < ANSWER_TEAMS_MAX; i += 1) ids.push(await addTeam(ctx, w, `Place${i}`, `Team${i}`));
+      return ids;
+    });
+    const names = (n: number) => Array.from({ length: n }, (_, i) => `N${i}`);
+    const out = await t.withIdentity(ADMIN).action(api.tidyAnswers.answer, {
+      setId: w.set,
+      answers: [
+        { kind: "setTeams", key: "teams", teamIds: teams, cardIds: [cardId] },
+        {
+          kind: "createPlayer", key: "stints", printed: "Ana Test", sportId: w.sport, cardIds: [cardId],
+          stints: Array.from({ length: ANSWER_STINTS_MAX }, () => ({ teamId: teams[0], fromYear: 2000 })),
+        },
+        { kind: "pickSource", key: "pickPlayers", cardId, cardIds: [cardId], field: "players", value: names(ANSWER_PICK_NAMES_MAX) },
+        { kind: "pickSource", key: "pickTeams", cardId, cardIds: [cardId], field: "teams", value: names(ANSWER_TEAMS_MAX) },
+      ],
+    });
+    for (const r of out.results) expect(r.reason ?? "", r.key).not.toMatch(/more than/);
+    const over = await t.withIdentity(ADMIN).action(api.tidyAnswers.answer, {
+      setId: w.set,
+      answers: [
+        { kind: "pickSource", key: "pickTeams", cardId, cardIds: [cardId], field: "teams", value: names(ANSWER_TEAMS_MAX + 1) },
+      ],
+    });
+    expect(over.results[0]).toMatchObject({
+      status: "refused",
+      reason: `${ANSWER_TEAMS_MAX + 1} names is more than a value holds; send at most ${ANSWER_TEAMS_MAX}.`,
+    });
   });
 
   test("the validator refuses an unknown kind and an answer with no cardIds", async () => {

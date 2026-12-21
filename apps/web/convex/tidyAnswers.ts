@@ -34,6 +34,8 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import { AUTOGRAPH_FORMATS } from "./features/deriveCardFeatures";
+import { MAX_CARD_TEAMS } from "./features/cardAttention";
+import { MAX_CARD_PLAYERS } from "./lib/splitPlayerNames";
 import { stintRoleValidator } from "./lib/stintRole";
 import {
   classifyAgainstEndState,
@@ -284,11 +286,11 @@ export function cardCapRefusal(count: number): string | null {
 }
 
 /** Most teams one setTeams answer names (a card carries at most this many). */
-export const ANSWER_TEAMS_MAX = 20;
+export const ANSWER_TEAMS_MAX = MAX_CARD_TEAMS;
 /** Most stints a createPlayer answer brings. */
 export const ANSWER_STINTS_MAX = 50;
-/** Most names a pickSource value holds. */
-export const ANSWER_PICK_NAMES_MAX = 20;
+/** Most names a pickSource players value holds (a card carries at most this many players). A teams value holds `ANSWER_TEAMS_MAX`. */
+export const ANSWER_PICK_NAMES_MAX = MAX_CARD_PLAYERS;
 
 /** An answer carrying a list past its cap is refused whole, never cut; `null` when every list is within its cap. */
 export function innerCapRefusal(answer: AnswerInput): string | null {
@@ -298,8 +300,11 @@ export function innerCapRefusal(answer: AnswerInput): string | null {
   if (answer.kind === "createPlayer" && (answer.stints?.length ?? 0) > ANSWER_STINTS_MAX) {
     return `${answer.stints?.length} stints is more than an answer takes; send at most ${ANSWER_STINTS_MAX}.`;
   }
-  if (answer.kind === "pickSource" && answer.value.length > ANSWER_PICK_NAMES_MAX) {
-    return `${answer.value.length} names is more than a value holds; send at most ${ANSWER_PICK_NAMES_MAX}.`;
+  if (answer.kind === "pickSource") {
+    const max = answer.field === "teams" ? ANSWER_TEAMS_MAX : ANSWER_PICK_NAMES_MAX;
+    if (answer.value.length > max) {
+      return `${answer.value.length} names is more than a value holds; send at most ${max}.`;
+    }
   }
   return null;
 }
@@ -834,6 +839,7 @@ async function autographFlow(
   if (open.length === 0) return;
   try {
     await setAutographFormatImpl(ctx, { selectorOptionId: leafId, value: answer.format, regenerateListing: true });
+    st.scheduled += 1;
     for (const card of open) st.outcomes.set(card._id, applied(card._id));
   } catch (error) {
     const reason = reasonOf(error);
@@ -935,9 +941,11 @@ async function dispatch(st: PageState): Promise<void> {
       });
     case "editNames":
       return await oneCard(st, async (card) => {
+        // The tile submits its field trimmed, with a line break as one space; the same text is compared and written here.
+        const text = answer.text.replace(/(?:\r?\n)+/g, " ").trim();
         // The names the card shows are already this text: nothing to write.
-        if (cardPlayerNamesText(card) === answer.text) return already(card._id);
-        await editCardNamesImpl(ctx, st.userId, { cardId: card._id, text: answer.text });
+        if (cardPlayerNamesText(card) === text) return already(card._id);
+        await editCardNamesImpl(ctx, st.userId, { cardId: card._id, text });
         return applied(card._id);
       });
     case "setTeams":
@@ -1111,9 +1119,11 @@ async function runPage(
   }
   // An id the answer carries (cardId, leafId) is acted on by the write, so it has to be a card or a
   // checklist of this set's own cards named on the page: otherwise the whole page is refused, nothing written.
+  // A card the answer carries that sits on another page is checked on its own page; the cards here are
+  // refused as not-this-card by their kind (a one-card kind) or never share a page with it (a row-level answer is one page).
   const carried = cardIdOf(answer);
   const carriedProblem =
-    carried !== undefined && !live.some((c) => c._id === carried)
+    carried !== undefined && args.cardIds.includes(carried) && !live.some((c) => c._id === carried)
       ? CARRIED_NOT_IN_SET
       : answer.kind === "setNameInTitles" && !live.some((c) => c.selectorOptionId === answer.leafId)
         ? LEAF_NOT_IN_SET
