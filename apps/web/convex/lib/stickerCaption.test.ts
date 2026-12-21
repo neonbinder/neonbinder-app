@@ -4,6 +4,7 @@ import {
   captionLevel,
   captionSingular,
   captionWordKey,
+  copySerialText,
   normalizeStickerCaption,
   NO_CAPTION_WORDS,
   STICKER_CAPTION_FIT,
@@ -106,6 +107,39 @@ describe("the full form and the drop order", () => {
   });
 });
 
+describe("a copy's own serial number (NEO-929)", () => {
+  const withSerial = (inputs: ListingCardInputs, serial: string) =>
+    captionResult(inputs, TABLE, copySerialText(serial, inputs.printRun));
+
+  test("Jason's example: card 146 of 200 says Name 146/200", () => {
+    const card = { ...griffey, printRun: 200 };
+    expect(stickerCaptionFor(card)).toBe("38 Griffey /200");
+    expect(withSerial(card, "146/200")).toEqual({ caption: "Griffey 146/200", level: "clean" });
+  });
+
+  test("reads the ways a seller types it; anything else is no serial number", () => {
+    expect(copySerialText("146/200", 200)).toBe("146/200");
+    expect(copySerialText(" 146 / 200 ", 200)).toBe("146/200");
+    expect(copySerialText("#146", 200)).toBe("146/200");
+    expect(copySerialText("146 of 200", undefined)).toBe("146/200");
+    expect(copySerialText("07/25", 25)).toBe("07/25");
+    expect(copySerialText("146", undefined)).toBeUndefined();
+    expect(copySerialText("on back", 200)).toBeUndefined();
+    expect(copySerialText("", 200)).toBeUndefined();
+    expect(copySerialText(undefined, 200)).toBeUndefined();
+  });
+
+  test("the fallbacks keep it last too", () => {
+    const card: ListingCardInputs = {
+      cardNumber: "7",
+      playerNames: ["Ken Griffey Jr."],
+      insertName: "Dugout Collection",
+      printRun: 25,
+    };
+    expect(withSerial(card, "12/25")).toEqual({ caption: "7 Griffey 12/25", level: "check" });
+  });
+});
+
 describe("the 2-piece floor", () => {
   test("never fewer than 2 pieces, even when they are over 20 characters", () => {
     const caption = stickerCaptionFor({
@@ -184,8 +218,19 @@ describe("the pieces are the title's", () => {
     expect(stickerCaptionFor({ cardNumber: "4", printRun: 99, unnumberedPrintRun: 25812 })).toBe("#4 /99 PR 25812");
   });
 
-  test("NNO is the title's number token", () => {
-    expect(stickerCaptionFor({ cardNumber: "NNO", playerNames: ["Mike Trout"] })).toBe("#NNO Trout");
+  test("an NNO number is skipped, however it is written; the title keeps it", () => {
+    for (const cardNumber of ["NNO", "nno", "#NNO", "NNO."]) {
+      expect(stickerCaptionFor({ cardNumber, playerNames: ["Mike Trout"] })).toBe("Trout");
+    }
+    const card: ListingCardInputs = { cardNumber: "NNO", playerNames: ["Mike Trout"], year: "2011" };
+    expect(stickerCaptionFor(card)).toBe("2011 Trout");
+    expect(stickerCaptionFor({ ...card, printRun: 10 })).toBe("2011 Trout /10");
+    expect(generateListingTitle(card)).toContain("#NNO");
+  });
+
+  test("an NNO card captions exactly as a card with no number, over 20 too", () => {
+    const long: ListingCardInputs = { insertName: "Dugout Collection", playerNames: ["Ken Griffey Jr."] };
+    expect(stickerCaptionResult({ ...long, cardNumber: "NNO" })).toEqual(stickerCaptionResult({ ...long, cardNumber: "" }));
   });
 });
 

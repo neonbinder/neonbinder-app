@@ -13,9 +13,14 @@
  *    said. A level says the leading words it shares with the one above it
  *    once, as the title does (`parallelAfterInsert`), and every plural word is
  *    singular (`captionSingular`; caption only, never the set).
- *  - Number: "#" + the card number, the title's number token.
+ *  - Number: "#" + the card number, the title's number token. A card whose
+ *    number is NNO has no number piece (NEO-929; Jason, 2026-12-21: "if the
+ *    number is NNO skip it"); the title still says it.
  *  - Last Name: `titleSurnames` joined with the title's " & ".
- *  - Print Run: the title's tokens, "/N" and/or "PR N".
+ *  - Print Run: the title's tokens, "/N" and/or "PR N". On a sticker for a copy
+ *    whose serial number is known, "146/200" stands in for the "/200"
+ *    (NEO-929; Jason, 2026-12-21: "if the card in hand is number 146 and the
+ *    print run is 200 we should print "Name 146/200""). See `copySerialText`.
  *
  * Fit to 15 (Jason): while the caption is over 15 characters a piece drops, in
  * this order: year, set, card number, last name, the variant levels from the
@@ -77,6 +82,7 @@ import {
   type ListingCardInputs,
 } from "../features/generateListing";
 import { parallelAfterInsert } from "../listingShortName";
+import { isNoNumber } from "../../lib/cards/card-number";
 
 /** The longest caption a save may keep: Tidy Up and the dealer override refuse more (Jason: "do not allow any saves over 20"). */
 export const STICKER_CAPTION_MAX = 20;
@@ -228,8 +234,25 @@ function abbreviated(text: string, abbreviations: CaptionWords["abbreviations"])
   return text.replace(matcher.pattern, (hit) => matcher.shorts.get(captionWordKey(hit)) ?? hit);
 }
 
+/**
+ * A copy's serial number as its sticker says it: "146/200". The number alone
+ * takes the card's print run. Undefined when there is none, or when the text is
+ * not a serial number (the field is free text), and the caption says "/200".
+ */
+export function copySerialText(raw: string | undefined, printRun: number | undefined): string | undefined {
+  const match = /^#?\s*(\d+)(?:\s*(?:\/|of)\s*(\d+))?$/i.exec(raw?.trim() ?? "");
+  if (!match) return undefined;
+  const run = match[2] ?? printRun;
+  return run ? `${match[1]}/${run}` : undefined;
+}
+
+/** The serial piece: the copy's own number when it is known, else the card's "/N". */
+function serialRun(inputs: ListingCardInputs, copySerial: string | undefined): string | undefined {
+  return copySerial ?? (inputs.printRun ? `/${inputs.printRun}` : undefined);
+}
+
 /** Every piece the card has, as the title says it, in reading order. */
-function piecesOf(inputs: ListingCardInputs): Piece[] {
+function piecesOf(inputs: ListingCardInputs, copySerial?: string): Piece[] {
   const pieces: Piece[] = [];
   const add = (kind: PieceKind, text: string | undefined) => {
     if (text) pieces.push({ kind, text });
@@ -246,10 +269,11 @@ function piecesOf(inputs: ListingCardInputs): Piece[] {
     add("level", captionSingular(parallelAfterInsert(level.name, above)));
     above = level.name;
   }
-  add("number", inputs.cardNumber?.trim());
+  add("number", isNoNumber(inputs.cardNumber ?? "") ? undefined : inputs.cardNumber?.trim());
   add("name", titleSurnames(inputs).filter(Boolean).join(" & "));
   const run: string[] = [];
-  if (inputs.printRun) run.push(`/${inputs.printRun}`);
+  const serial = serialRun(inputs, copySerial);
+  if (serial) run.push(serial);
   if (inputs.unnumberedPrintRun) run.push(unnumberedPrintRunText(inputs.unnumberedPrintRun));
   add("run", run.join(" "));
   return pieces;
@@ -289,9 +313,14 @@ function withAbbreviations(pieces: readonly Piece[], words: CaptionWords): reado
  * (`check`) so the operator is told the rest was left out; a card none of them
  * fits keeps the dropped caption, pink. Empty only when the card has no piece
  * at all. The level is derived here every time; no flag is stored.
+ * `copySerial` (`copySerialText`) is one copy's own serial number, for its sticker.
  */
-export function stickerCaptionResult(inputs: ListingCardInputs, words: CaptionWords): StickerCaptionResult {
-  const full = piecesOf(inputs);
+export function stickerCaptionResult(
+  inputs: ListingCardInputs,
+  words: CaptionWords,
+  copySerial?: string,
+): StickerCaptionResult {
+  const full = piecesOf(inputs, copySerial);
   const fits = fitted(full, STICKER_CAPTION_FIT);
   if (fits !== undefined) return { caption: fits, level: captionLevel(fits) };
   const all = withAbbreviations(full, words);
@@ -308,7 +337,7 @@ export function stickerCaptionResult(inputs: ListingCardInputs, words: CaptionWo
   // At the floor, a caption still over 15 loses its "#", silently.
   const floor = render(kept, false);
   if (floor.length > STICKER_CAPTION_MAX) {
-    const fallback = fallbackCaption(inputs, all, words);
+    const fallback = fallbackCaption(inputs, all, words, copySerial);
     if (fallback !== undefined) return { caption: fallback, level: "check" };
   }
   return { caption: floor, level: captionLevel(floor) };
@@ -358,6 +387,7 @@ function fallbackCaption(
   inputs: ListingCardInputs,
   all: readonly Piece[],
   words: CaptionWords,
+  copySerial: string | undefined,
 ): string | undefined {
   const number = all.find(({ kind }) => kind === "number");
   if (!number) return undefined;
@@ -365,7 +395,8 @@ function fallbackCaption(
   const levels = all.filter(({ kind }) => kind === "level");
   const lastLevel = levels.slice(-1);
   // The serial number ("/10") always stays; "PR N" is not printed on the card, so it is left out here.
-  const serial: Piece[] = inputs.printRun ? [{ kind: "run", text: `/${inputs.printRun}` }] : [];
+  const serialText = serialRun(inputs, copySerial);
+  const serial: Piece[] = serialText ? [{ kind: "run", text: serialText }] : [];
   // Only the level pieces lose droppable words; a level with nothing left skips the step.
   const trimmed = (pieces: readonly Piece[]) => {
     const left = pieces.map((piece) => withoutDroppable(piece, words.droppable)).filter((piece): piece is Piece => piece !== undefined);

@@ -15,6 +15,7 @@ import { mutation, query, type QueryCtx } from "./_generated/server";
 import { requireSignedIn } from "./auth";
 import {
   captionLevel,
+  copySerialText,
   normalizeStickerCaption,
   stickerCaptionFor,
   stickerCaptionResult,
@@ -52,6 +53,36 @@ export async function stickerCaptionOf(
   if (card.stickerCaption !== undefined) return { caption: card.stickerCaption, override: false };
   const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
   return { caption: stickerCaptionFor(inputs, await captionWordsForStoredCard(ctx, card, cache)), override: false };
+}
+
+/**
+ * NEO-929 — the caption for one copy whose serial number is known: "146/200"
+ * where the card's says "/200". `shown` is what `stickerCaptionOf` answered.
+ * A caption the generator makes is made again with the serial number, so it is
+ * fitted the same way; a hand-edited one only has its "/200" filled in. The
+ * dealer's own caption is printed as typed. When the serial number does not
+ * fit 20 the caption stays as it was: a sticker is never refused for it.
+ */
+export async function copyStickerCaption(
+  ctx: Pick<QueryCtx, "db">,
+  card: Doc<"cardChecklist">,
+  serialNumber: string | undefined,
+  shown: CardStickerCaption,
+  cache: StoredCardReadCache,
+): Promise<string> {
+  if (shown.override || !serialNumber) return shown.caption;
+  const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
+  const serial = copySerialText(serialNumber, inputs.printRun);
+  if (serial === undefined) return shown.caption;
+  const words = await captionWordsForStoredCard(ctx, card, cache);
+  const caption =
+    stickerCaptionFor(inputs, words) === shown.caption
+      ? stickerCaptionResult(inputs, words, serial).caption
+      : shown.caption
+          .split(" ")
+          .map((word) => (inputs.printRun && word === `/${inputs.printRun}` ? serial : word))
+          .join(" ");
+  return captionLevel(caption) === "fix" ? shown.caption : caption;
 }
 
 /**

@@ -30,10 +30,19 @@ describe("the count rule (Q2)", () => {
   it("sums over every line that shares a sticker, and dedupes the token", () => {
     // A raw card in two conditions is two lines and one sticker; each scan adds one, so each copy gets its own.
     const copies = [copy("a", 2), copy("b", 3)];
-    const plan = planStickers(copies, answer(minted("a", "tok-1"), minted("b", "tok-1")));
+    const plan = planStickers(copies, answer(minted("a", "tok-1"), minted("b", "tok-1", 5, "#a Griffey")));
     expect(plan.stickers).toEqual([{ token: "tok-1", dollars: 5, caption: "#a Griffey", count: 5 }]);
     expect(plan.total).toBe(5);
     expect(stickerPages(plan, true)).toHaveLength(5);
+  });
+
+  it("keeps each serial-numbered copy's own caption when they share a token (NEO-929)", () => {
+    const plan = planStickers(
+      [copy("a", 1), copy("b", 1), copy("c", 2)],
+      answer(minted("a", "tok-1", 5, "Griffey 146/200"), minted("b", "tok-1", 5, "Griffey 9/200"), minted("c", "tok-1", 5, "Griffey /200")),
+    );
+    expect(plan.total).toBe(4);
+    expect(stickerPages(plan, true).map((p) => p.caption)).toEqual(["Griffey 146/200", "Griffey 9/200", "Griffey /200", "Griffey /200"]);
   });
 
   it("prints the server's caption (the dealer's own, else the card's), never the host's name for the card", () => {

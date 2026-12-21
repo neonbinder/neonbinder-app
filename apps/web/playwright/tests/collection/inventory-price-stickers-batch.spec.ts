@@ -7,7 +7,9 @@
 // #4-WAVELENGTH-MATERIAL ("#4-W…" below) at $2 whose catalog caption is over 20 characters, and #5 at $1. On the checklist's "In stock" chip, "Print price stickers" says
 // 3 stickers to print and lists, under "Left out", "Under your $0.90 minimum: #2, #3" and "Caption too long. Shorten it on the card: #4-W…". The print is one page per copy held
 // (#1 twice, #5 once): two copy groups, two stickers, #1's two pages the same link. Each page's
-// caption is what prints: #1's is the dealer's override, #5's the card's own. The minimum holds
+// caption is what prints: #1's is the dealer's override, #5's the card's own. #5 is numbered to 200
+// and its copy is number 146, so its page says "146/200" where the card's caption says "/200"
+// (NEO-929). The minimum holds
 // back only a batch: #3 prints from its own panel. A buyer scanning #1's decoded link gets #1 at
 // $3, and #5's gets #5 at $1.
 //
@@ -44,7 +46,7 @@
 // R5: every step at 7 s except the two set-builder waits copied from
 // add-cards-box-run-per-card-price.spec.ts (inherited there, unsigned; see that spec's note).
 import type { Locator } from "@playwright/test";
-import { addCardViaForm, escapeRe } from "../../support/cards";
+import { addCardViaForm, editCardButton, escapeRe } from "../../support/cards";
 import {
   backToBoxes,
   confirmRemoved,
@@ -61,6 +63,10 @@ import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtu
 import { stubPrintDialog } from "../../support/print-capture";
 import { buyerContext, buyerStack, printPriceStickers, rowPrice, scanSticker } from "../../support/price-stickers";
 import { VARIANT_TYPES_SYNC, columnHeading, drillToCustom, selectOrCreate, setBuilderReady } from "../../support/set-builder";
+
+/** #5 is serial numbered: the card's print run, and the number of the copy in the box (NEO-929). */
+const DART_RUN = "200";
+const DART_SERIAL = `146/${DART_RUN}`;
 
 /** The dealer's own caption for #1 (15 or fewer: no note). */
 const OVERRIDE = "Ace Show Deal";
@@ -107,6 +113,16 @@ test(
     await selectOrCreate(page, "Inserts", "Base", { via: "list" });
     await expect(page.getByRole("button", { name: "Open add card form" })).toBeVisible();
     for (const card of Object.values(cards)) await addCardViaForm(page, { cardNumber: card.n, playerName: card.name });
+    // #5's print run, on its set-builder drawer.
+    {
+      await editCardButton(page, cards.dart.n).click();
+      const printRun = page.getByRole("spinbutton", { name: "Print run", exact: true });
+      await printRun.fill(DART_RUN);
+      await printRun.press("Enter");
+      await expect(page.getByText(/Saved Print run/)).toBeVisible();
+      await page.getByRole("button", { name: "Done", exact: true }).click();
+      await expect(printRun).toBeHidden();
+    }
 
     // --- A box, and the copies in it ------------------------------------------------------------
     await page.goto("/inventory?tab=boxes");
@@ -146,11 +162,12 @@ test(
       await drawer.getByRole("button", { name: "Close card detail" }).click();
       await expect(drawer).toBeHidden();
     };
-    const priceLine = async (drawer: Locator, n: string, price: string) => {
+    const priceLine = async (drawer: Locator, n: string, price: string, serial?: string) => {
       const copies = copiesOf(drawer, n);
       const form = copies.getByRole("form", { name: /^Edit / });
       await expect(form, "Details opens the line's edit form").toBeVisible();
       await form.getByRole("spinbutton", { name: "Price", exact: true }).fill(price);
+      if (serial !== undefined) await form.getByRole("textbox", { name: `Serial number (out of ${DART_RUN})`, exact: true }).fill(serial);
       await form.getByRole("button", { name: "Save copy" }).click();
       await expect(drawer.getByRole("status").filter({ hasText: `Saved #${n}` })).toBeVisible();
       await expect(form).toHaveCount(0);
@@ -203,13 +220,11 @@ test(
       await expectAccessible(page, { within: drawer, label: "Card panel, a catalog sticker caption over 20" });
       await closePanel(drawer);
     }
-    // #5: $1, the card's own caption. Back closes the panel (it rides on the URL).
-    let dartCaption = "";
+    // #5: $1, number 146 of 200, the card's own caption. Back closes the panel (it rides on the URL).
     {
       const drawer = await openPanel(cards.dart.n);
-      await priceLine(drawer, cards.dart.n, cards.dart.price);
-      await expect(captionBox(drawer), "#5 has a caption of its own").not.toHaveValue("");
-      dartCaption = await captionBox(drawer).inputValue();
+      await priceLine(drawer, cards.dart.n, cards.dart.price, DART_SERIAL);
+      await expect(captionBox(drawer), "#5's own caption says its print run").toHaveValue(new RegExp(` /${DART_RUN}$`));
       await page.goBack();
       await expect(drawer).toBeHidden();
       await expect(checklist.getByRole("button", { name: `Details for #${cards.dart.n}`, exact: true })).toBeVisible();
@@ -254,13 +269,13 @@ test(
     // One page per copy held; one sticker per priced copy group.
     expect(run.pages, "one page per copy held: #1 twice, #5 once").toHaveLength(3);
     expect(new Set(run.tokens).size, "two priced copy groups, two stickers").toBe(2);
-    const pagesOf = (caption: string) => run.captions.flatMap((c, i) => (c === caption ? [run.tokens[i]] : []));
-    // The printed caption is the dealer's override for #1, the card's own for #5.
-    const aceTokens = pagesOf(OVERRIDE);
+    const pagesWhere = (matches: (caption: string) => boolean) => run.captions.flatMap((c, i) => (c !== null && matches(c) ? [run.tokens[i]] : []));
+    // The printed caption is the dealer's override for #1, the card's own with the copy's serial number for #5.
+    const aceTokens = pagesWhere((c) => c === OVERRIDE);
     expect(aceTokens, `#1's two pages print the dealer's caption (printed: ${JSON.stringify(run.captions)})`).toHaveLength(2);
     expect(new Set(aceTokens).size, "#1's two copies share one sticker").toBe(1);
-    const dartTokens = pagesOf(dartCaption);
-    expect(dartTokens, `#5's page prints its own caption (printed: ${JSON.stringify(run.captions)})`).toHaveLength(1);
+    const dartTokens = pagesWhere((c) => c.endsWith(` ${DART_SERIAL}`));
+    expect(dartTokens, `#5's page prints its copy's serial number (printed: ${JSON.stringify(run.captions)})`).toHaveLength(1);
     expect(dartTokens[0]).not.toBe(aceTokens[0]);
     expect(run.tokens, "the under-minimum card's sticker is not in the batch").not.toContain(coveToken);
 

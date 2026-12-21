@@ -90,6 +90,7 @@ type CopyOver = {
   grading?: { grader: "PSA" | "BGS" | "SGC" | "CGC" | "TAG"; grade: string; cert?: string };
   minPriceCents?: number;
   acquiredOn?: string;
+  serialNumber?: string;
 };
 
 function addCopy(s: S, over: CopyOver & { homeId: Id<"collectionContainers"> }) {
@@ -547,6 +548,46 @@ describe("saleStickers.mint: the caption each sticker prints", () => {
     const priced = await addCopy(s, { homeId: s.box2, minPriceCents: 300 });
     await s.me.mutation(api.stickerCaptions.set, { cardId: s.cardA, caption: "Dugout Griffey" });
     expect(minted(await mint(s, [priced])).caption).toBe("Dugout Griffey");
+  });
+
+  describe("a copy with its own serial number (NEO-929)", () => {
+    const numbered = (s: S, fields: { printRun?: number; stickerCaption?: string }) =>
+      s.t.run((ctx) => ctx.db.patch(s.cardA, fields));
+    const serial = (s: S, serialNumber: string) => addCopy(s, { homeId: s.box, minPriceCents: 300, serialNumber });
+
+    test("prints it, and each copy of the card its own, on one token", async () => {
+      const s = await setup();
+      await numbered(s, { printRun: 200 });
+      const plain = await addCopy(s, { homeId: s.box, minPriceCents: 300 });
+      const out = await mint(s, [await serial(s, "146/200"), await serial(s, "9"), plain]);
+      expect(minted(out, 0).caption).toMatch(/ 146\/200$/);
+      expect(minted(out, 1).caption).toMatch(/ 9\/200$/);
+      expect(minted(out, 2).caption).toMatch(/ \/200$/);
+      expect(new Set([0, 1, 2].map((i) => minted(out, i).token)).size).toBe(1);
+      expect(await stickers(s.t)).toHaveLength(1);
+    });
+
+    test("fills in a hand-edited caption's print run and changes nothing else in it", async () => {
+      const s = await setup();
+      await numbered(s, { printRun: 200, stickerCaption: "Junior /200" });
+      expect(minted(await mint(s, [await serial(s, "146/200")])).caption).toBe("Junior 146/200");
+      await numbered(s, { stickerCaption: "Junior" });
+      expect(minted(await mint(s, [await serial(s, "147/200")])).caption).toBe("Junior");
+    });
+
+    test("leaves the caption alone when it would pass 20, and never refuses the sticker", async () => {
+      const s = await setup();
+      await numbered(s, { printRun: 200, stickerCaption: "Junior Griffey /200" });
+      expect(minted(await mint(s, [await serial(s, "146/200")])).caption).toBe("Junior Griffey /200");
+    });
+
+    test("a dealer's own caption prints as typed", async () => {
+      const s = await setup();
+      await numbered(s, { printRun: 200 });
+      const c = await serial(s, "146/200");
+      await s.me.mutation(api.stickerCaptions.set, { cardId: s.cardA, caption: "Gold /200" });
+      expect(minted(await mint(s, [c])).caption).toBe("Gold /200");
+    });
   });
 
   test("a caption of exactly 20 prints", async () => {
