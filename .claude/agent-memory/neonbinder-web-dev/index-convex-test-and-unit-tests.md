@@ -77,3 +77,4 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [History-run stop test needs two creates](reference_history_run_stop_test_needs_two_creates.md) — lower CARRY_CAPS.planned to 1, season 2 plans 2 creates; offset-resume test must name the apply phase
 - [Roster loader seeds look like this run](reference_roster_loader_seeds_look_like_this_run.md) — `loadStartedAt: 1` turns every name adopt into "created-this-run"; take Date.now() just after the seeds
 - [New required generator arg: wrap in tests](reference_new_required_generator_arg_wrap_in_tests.md) — local default-table wrapper, forward ...args in vi.mock, optional builder param
+- [Instant mock rejection races the landing frame](reference_instant_mock_rejection_races_the_landing_frame.md) — refused-save focus tests: reject after a setTimeout, not instantly; read-once cache forget bumps a round
