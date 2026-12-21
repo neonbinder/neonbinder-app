@@ -1,0 +1,17 @@
+# Using and maintaining the shared skill
+
+The authoritative instructions and supporting references live together in the NeonBinder monorepo at `.claude/skills/neonbinder-set-builder/`. The public version is for admins and developers, not a dump of private build logs. Neither the skill nor a symlink grants access to NeonBinder, a marketplace, or production data.
+
+## Local project use
+
+- Claude Code discovers the canonical directory via its existing project skill support.
+- Codex discovers the directory through `.agents/skills/neonbinder-set-builder`, a Git symlink to `../../.claude/skills/neonbinder-set-builder` (relative to `.agents/skills/`). The contents exist only once. Use a checkout and filesystem that support symlinks.
+- To use outside a project folder on a local machine, configure a personal loader or link in the agent's personal skills location to an authorized checkout. Remove or disable any stale duplicate after verifying the canonical skill is available; do not overwrite unrelated skills. Pull the reviewed branch to update the local checkout. Git checkout state, not an automatic account-wide sync, determines which local version is loaded.
+
+## Cloud and mobile use
+
+A ChatGPT cloud skill can act as a small launcher that fetches the current canonical `SKILL.md` and its supporting files from `neonbinder/neonbinder-app` on the reviewed branch with the supported GitHub connector. Use the exact same commit for that run's references when possible, confirm all required content is available, and report if unavailable. Do not silently use stale rules. The cloud launcher is separately installed and needs authorized access to the repository and to the requested NeonBinder environment. A local filesystem symlink alone cannot install or synchronize a cloud skill.
+
+## Changes
+
+Update canonical instructions and linked references in one reviewed feature branch/PR per the repo's existing workflow. Read CLAUDE.md to maintain consistency with product invariants. Keep public business rules, synthetic examples, and generic integration guidance here; store personal preferences, production-specific operational evidence and other non-public material in a private, authorized location. Do not check credentials, admin record identifiers, customer details, or private exports into the public repo. Preserve a version history through reviewed repository commits. After merge, validate skill discovery in the actual local client and confirm the cloud launcher can read the canonical directory; then remove any superseded full copies.
