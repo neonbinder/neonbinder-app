@@ -248,4 +248,11 @@ describe("buildTitleContext asks for the vocabulary when only claimedChips names
     expect(asked).toEqual([true]);
     expect(context.attributeTags).toEqual([{ code: "STAD", label: "Stadium" }]);
   });
+
+  test("a short-form card name beside a pending long team form reads the vocabulary", async () => {
+    // "Hawks" printed with the player "Fukuoka SoftBank Hawks" is born with TC
+    // once the team rows say the name is a form of the card's team.
+    await buildWithTags({ cardName: "Hawks", players: ["Fukuoka SoftBank Hawks"] });
+    expect(asked).toEqual([true]);
+  });
 });

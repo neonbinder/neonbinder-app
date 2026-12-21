@@ -317,15 +317,16 @@ export function emptyResolvedNames(): ResolvedNames {
 }
 
 /**
- * NEO-923 — does the card print no player but, at most, its own name? Only such
- * a card can earn TC from its name, so only it makes the title read the tag
- * vocabulary for a chip the team rows will decide.
+ * NEO-923 — does every player the card prints read as its own name (the same
+ * words, or the one a short form of the other: card "Hawks", player "Fukuoka
+ * SoftBank Hawks")? Only such a card can earn TC from its name, so only it
+ * makes the title read the tag vocabulary for a chip the team rows will decide.
  */
 function playersAreOnlyItsName(card: { cardName?: string; players?: string[] }): boolean {
   const own = entityNameTokens(card.cardName ?? "").join(" ");
   return (card.players ?? []).every((player) => {
     const key = entityNameTokens(player).join(" ");
-    return key === "" || key === own;
+    return key === "" || key === own || (own !== "" && (key.endsWith(` ${own}`) || own.endsWith(` ${key}`)));
   });
 }
 

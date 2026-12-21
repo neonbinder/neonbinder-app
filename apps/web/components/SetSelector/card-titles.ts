@@ -549,10 +549,10 @@ function assessAll(
       titleContext,
     );
     const names = { ...born, cardName: card.cardName };
-    // NEO-923 — the commit's own guard: sources still disputing the players
-    // born no chip from the name (the disputed field holds nothing, but the
-    // sources name someone). `buildDisagreements` is what the commit stores;
-    // a card it would refuse is not one the preview can title.
+    // NEO-923 — the commit's own guard on the chips the NAME earns: sources
+    // still disputing the players born no such chip (the disputed field holds
+    // nothing, but the sources name someone). `buildDisagreements` is what the
+    // commit stores; a card it would refuse is not one the preview can title.
     const playersInDispute = playersDisputed(card);
     const facts = {
       cardNumber: card.cardNumber,
@@ -566,12 +566,10 @@ function assessAll(
       // one rule (`isTeamCardShape`) over what the card will carry: its players
       // (printed, or the set's "Player on every card") and its teams (printed,
       // or the set's team).
-      teamCard:
-        !playersInDispute &&
-        isTeamCardShape({
-          players: [...(card.players ?? []).map((p) => p.trim()).filter(Boolean), ...names.playerNames],
-          teams: [...printedTeams(card), ...names.teamNames],
-        }),
+      teamCard: isTeamCardShape({
+        players: [...(card.players ?? []).map((p) => p.trim()).filter(Boolean), ...names.playerNames],
+        teams: [...printedTeams(card), ...names.teamNames],
+      }),
       // NEO-923 — and the chips its name earns (TC for a card named after its
       // team, STAD for a stadium): the same rule, over the same inputs, the
       // commit's insert gives it (`autoChipsOfCard`).

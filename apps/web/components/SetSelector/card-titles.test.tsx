@@ -1100,15 +1100,14 @@ describe("NEO-923 — the previewed title carries the chips the card's NAME earn
     expect(title).not.toMatch(/\b(TC|STAD)\b/);
   });
 
-  test("a card whose players the sources still dispute gets no chip, even named after its team", () => {
+  test("a stadium card whose players the sources still dispute gets no chip from its name", () => {
     const disputed = card("1", {
-      cardName: "Kansas City Royals",
+      cardName: "Haymarket Park",
       players: [],
-      teams: ["Kansas City Royals"],
-      checklistConflict: { players: { marketplace: ["Bo Jackson"], checklist: ["Kansas City Royals"] } },
+      checklistConflict: { players: { marketplace: ["Bo Jackson"], checklist: ["Haymarket Park"] } },
     });
     const title = titleOf(disputed);
-    expect(title).toBe(bornTitle("Kansas City Royals", [], [], ["Kansas City Royals"]));
-    expect(title).not.toMatch(/\bTC\b/);
+    expect(title).toBe(bornTitle("Haymarket Park", []));
+    expect(title).not.toMatch(/\bSTAD\b/);
   });
 });
