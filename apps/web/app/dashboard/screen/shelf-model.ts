@@ -38,6 +38,11 @@ export interface ShelfBinder {
    * more than `count`. Absent: `couldFit` is all of them.
    */
   couldFitTotal?: { count: number; more: boolean };
+  /**
+   * NEO-925 — the could-fit cards whose spare copies are all in boxes: their
+   * links open on the Inventory side. Absent: none.
+   */
+  couldFitBoxed?: readonly string[];
   /** Only when a smart binder's rule names a checklist. */
   checklist: { have: number; total: number; percent: number } | null;
   /**

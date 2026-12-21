@@ -570,6 +570,17 @@ export interface BinderSettings {
   sort?: BinderSort;
   emptySlots?: boolean;
   publicEmptySlots?: true;
+  /**
+   * NEO-925 — a smart binder shows an empty slot for every parallel its rule
+   * takes in, not only the ones it holds a card of. Display only. Absent = off.
+   */
+  allParallels?: true;
+  /**
+   * NEO-925 — a smart binder takes more than one copy of a card: Find cards,
+   * Add cards and Could fit keep suggesting a card already filed here.
+   * Absent = off (one of each). Never gates a save.
+   */
+  extraCopies?: true;
 }
 
 /** A change to `BinderSettings`: `null` puts a field back to its default. */

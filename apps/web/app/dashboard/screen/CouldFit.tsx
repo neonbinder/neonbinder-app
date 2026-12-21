@@ -10,6 +10,11 @@ import type { ShelfBinder } from "./shelf-model";
  * listing titles, "+N" beyond. Replaces prototype 4's "Filed themselves".
  *
  * The heading is a placeholder for Jason to pick.
+ *
+ * NEO-925 — a card whose spare copies are all in boxes says "In a box" and
+ * opens on the Inventory side; its ↑ ↓ walk the strip's other boxed cards,
+ * so each list stays on its own side (Jason, 2026-12-21: "the fluid
+ * movement between Inventory & Collection").
  */
 
 /** Cards a strip names; the signed-in page hydrates only these. */
@@ -38,8 +43,11 @@ export default function CouldFit({ binders, wanted }: { binders: ShelfBinder[]; 
 
 function Strip({ binder, wanted }: { binder: ShelfBinder; wanted: Set<string> }) {
   const shown = binder.couldFit.slice(0, COULD_FIT_PREVIEW);
-  // ↑ ↓ in a card's panel walk every candidate the strip holds.
-  const list = binder.couldFit.map((c) => c.id);
+  // ↑ ↓ in a card's panel walk every candidate the strip holds on that
+  // card's side: the boxed ones on Inventory, the rest on Collection.
+  const boxed = new Set(binder.couldFitBoxed ?? []);
+  const boxedList = binder.couldFit.filter((c) => boxed.has(c.id)).map((c) => c.id);
+  const filedList = binder.couldFit.filter((c) => !boxed.has(c.id)).map((c) => c.id);
   const total = binder.couldFitTotal?.count ?? binder.couldFit.length;
   const more = binder.couldFitTotal?.more ?? false;
   const rest = total - shown.length;
@@ -64,7 +72,13 @@ function Strip({ binder, wanted }: { binder: ShelfBinder; wanted: Set<string> })
         <ul aria-label={`Cards that could fit ${binder.name}`} className="flex flex-col gap-2">
           {shown.map((c) => (
             <li key={c.id}>
-              <CardLine card={c} thumb="w-9" wanted={wanted.has(c.id)} link={{ side: "collection", list }} />
+              {boxed.has(c.id) ? (
+                <CardLine card={c} thumb="w-9" wanted={wanted.has(c.id)} link={{ side: "inventory", list: boxedList }}>
+                  <span className="mt-0.5 block font-semibold text-ink-2">In a box</span>
+                </CardLine>
+              ) : (
+                <CardLine card={c} thumb="w-9" wanted={wanted.has(c.id)} link={{ side: "collection", list: filedList }} />
+              )}
             </li>
           ))}
         </ul>

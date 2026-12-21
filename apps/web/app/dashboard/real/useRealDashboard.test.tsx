@@ -1310,9 +1310,9 @@ describe("the hopper: intakeOf", () => {
 describe("could fit: couldFitByBinder", () => {
   it("hydrates only each strip's preview, in the server's order, and counts every card; a binder with no answer gets none", () => {
     const raw = new Map<string, CouldFitRaw | null>([
-      ["smart", { cardIds: [cardB.id, "gone", cardA.id, "fourth", "fifth"] as never, more: true }],
+      ["smart", { cardIds: [cardB.id, "gone", cardA.id, "fourth", "fifth"] as never, more: true, boxed: [] }],
       ["other", null],
-      ["empty", { cardIds: [], more: false }],
+      ["empty", { cardIds: [], more: false, boxed: [] }],
     ]);
     expect(couldFitPreviewIds(raw)).toEqual([cardB.id, "gone", cardA.id]);
     const out = couldFitByBinder(raw, cardsAB());
@@ -1323,8 +1323,26 @@ describe("could fit: couldFitByBinder", () => {
     expect(couldFitByBinder(raw, undefined).size).toBe(0);
   });
 
+  it("NEO-925: carries the server's boxed cards among the shown ones, onto a smart spine only", () => {
+    const raw = new Map<string, CouldFitRaw | null>([
+      ["smart", { cardIds: [cardB.id, cardA.id, "fourth", "fifth"] as never, more: false, boxed: [cardA.id, "fifth"] as never }],
+    ]);
+    const out = couldFitByBinder(raw, cardsAB());
+    // "fifth" is past the preview: only the shown ones are carried.
+    expect(out.get("smart")?.boxed).toEqual([cardA.id]);
+    const rule = { version: 1 as const, match: "all" as const, terms: [{ test: { kind: "player" as const, playerIds: ["p1"] } }] };
+    const smart = shelfBinderOf(container({ id: "smart", smartRule: rule }), [], { couldFit: out.get("smart") });
+    expect(smart.couldFitBoxed).toEqual([cardA.id]);
+    const plain = shelfBinderOf(container({ id: "plain" }), [], { couldFit: out.get("smart") });
+    expect(plain.couldFitBoxed).toBeUndefined();
+    const none = shelfBinderOf(container({ id: "smart", smartRule: rule }), [], {
+      couldFit: { cards: [toDash(cardA)], count: 1, more: false, boxed: [] },
+    });
+    expect(none.couldFitBoxed).toBeUndefined();
+  });
+
   it("only a smart spine carries could-fit cards", () => {
-    const fit = { cards: [toDash(cardA)], count: 7, more: false };
+    const fit = { cards: [toDash(cardA)], count: 7, more: false, boxed: [] };
     const plain = shelfBinderOf(container({ id: "plain" }), [], { couldFit: fit });
     expect(plain.couldFit).toEqual([]);
     expect(plain.couldFitTotal).toBeUndefined();
@@ -1375,7 +1393,7 @@ describe("useRealDashboard: sales to ship, the hopper and what could fit", () =>
   it("asks could-fit for the smart binders only, and draws the strip", () => {
     store.containers = smartShelf();
     store.summary = SUMMARY;
-    server.couldFit = new Map([["smart", { cardIds: [cardA.id, cardB.id, "c3", "c4", "c5"] as never, more: true }]]);
+    server.couldFit = new Map([["smart", { cardIds: [cardA.id, cardB.id, "c3", "c4", "c5"] as never, more: true, boxed: [] }]]);
     const { result } = renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
     expect(server.couldFitAsked.at(-1)).toEqual(["smart"]);
     const data = result.current!;
@@ -1386,6 +1404,22 @@ describe("useRealDashboard: sales to ship, the hopper and what could fit", () =>
     expect(screen.getByRole("heading", { name: "Could fit your smart binders" })).toBeTruthy();
     expect(screen.getByText("4+ could fit")).toBeTruthy();
     expect(screen.getByText("+2")).toBeTruthy();
+  });
+
+  it("NEO-925: a boxed could-fit card says it is in a box and opens on the Inventory side; the rest open on Collection", () => {
+    store.containers = smartShelf();
+    store.summary = SUMMARY;
+    server.couldFit = new Map([["smart", { cardIds: [cardA.id, cardB.id] as never, more: false, boxed: [cardB.id] as never }]]);
+    const { result } = renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
+    render(<DashboardScreen data={result.current!} />, { wrapper: wrapper("/dashboard") });
+    const strip = screen.getByRole("list", { name: "Cards that could fit Contenders, every card" });
+    const links = within(strip).getAllByRole("link");
+    expect(links).toHaveLength(2);
+    const [filed, boxed] = links;
+    expect(filed.getAttribute("href")).toBe(`/dashboard?detail=${encodeURIComponent(cardA.id)}`);
+    expect(filed.textContent).not.toContain("In a box");
+    expect(boxed.getAttribute("href")).toBe(`/dashboard?detail=${encodeURIComponent(cardB.id)}&side=inventory`);
+    expect(within(boxed).getByText("In a box")).toBeTruthy();
   });
 
   it("fills the hopper from the intake read, and draws it", () => {
@@ -1836,7 +1870,7 @@ describe("useRealDashboard: card hydration is held per section", () => {
       ],
       more: false,
     } as unknown as SyncAlertsRaw;
-    server.couldFit = new Map([["smart", { cardIds: [fitCard.id] as never, more: false }]]);
+    server.couldFit = new Map([["smart", { cardIds: [fitCard.id] as never, more: false, boxed: [] }]]);
     server.intake = {
       needsYou: 1,
       unidentified: 0,

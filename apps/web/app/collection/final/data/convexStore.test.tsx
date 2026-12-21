@@ -3060,6 +3060,43 @@ describe("NEO-765: setBoxSort", () => {
   });
 });
 
+describe("NEO-925: a smart binder's parallels and copies settings", () => {
+  const writes = () => calls.list.filter((c) => c.name !== "collectionContainers:ensureSystem");
+  const actions = () => renderHook(() => useCollectionActions(), { wrapper }).result.current;
+  const ROW = { _id: "b1", kind: "binder", name: "Wall", count: { copies: 1, lines: 1 }, settings: { sort: "player" } };
+  const BINDER = { id: "b1", kind: "binder" as const, name: "Wall", count: null };
+
+  it("sends each setting, and its undo puts every setting back as it was, the new two included", async () => {
+    calls.answers.set("collectionContainers:setSettings", { previous: { sort: "player", extraCopies: true } });
+    const result = await actions().setBinderSettings(BINDER, { allParallels: true });
+    expect(writes()[0]).toEqual({ name: "collectionContainers:setSettings", args: { containerId: "b1", allParallels: true } });
+    await act(result.undo);
+    expect(writes()[1]).toEqual({
+      name: "collectionContainers:setSettings",
+      args: {
+        containerId: "b1",
+        show: null,
+        sort: "player",
+        emptySlots: null,
+        publicEmptySlots: null,
+        allParallels: null,
+        extraCopies: true,
+      },
+    });
+  });
+
+  it("draws them at once: true sets the field, null drops it, the rest stay", async () => {
+    local.set("collectionContainers:list", {}, [ROW]);
+    calls.answers.set("collectionContainers:setSettings", { previous: {} });
+    await actions().setBinderSettings(BINDER, { allParallels: true, extraCopies: true });
+    expect(local.get("collectionContainers:list", {})).toEqual([
+      { ...ROW, settings: { sort: "player", allParallels: true, extraCopies: true } },
+    ]);
+    await actions().setBinderSettings(BINDER, { allParallels: null, extraCopies: null });
+    expect(local.get("collectionContainers:list", {})).toEqual([ROW]);
+  });
+});
+
 describe("the owned search (NEO-794)", () => {
   const match = (cardId: string) => ({ cardId, lastUpdated: 1 });
   const NAME = "collectionOwnedSearch:ownedMatches";

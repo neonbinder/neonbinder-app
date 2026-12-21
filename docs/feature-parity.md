@@ -70,7 +70,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 
 | Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
 |---|---|---|---|---|---|---|---|---|
-| Dashboard | Stats, set board, just completed, hopper, top band (Out the Door, boards or all-shipped tile, with sales and runs-sorted stat tiles filling the column beside it), new listings, to-do, sync holds | `/dashboard` | `dashboard`, `listingSync`, `inPersonSales`, `syncReports` | — | L5 (title preview), L15 | shipped | — | — |
+| Dashboard | Stats, set board, just completed, hopper, top band (Out the Door, boards or all-shipped tile, with sales and runs-sorted stat tiles filling the column beside it), new listings, to-do, sync holds; could fit (smart binders), boxed copies included and opened on the Inventory side | `/dashboard` | `dashboard`, `listingSync`, `inPersonSales`, `syncReports` | — | L5 (title preview), L15 | shipped | — | — |
 | Report to crew | Report a data problem from a card or set | dashboard, card drawer | `syncReports` | — | — | shipped | — | — |
 | Card and set requests | Ask the crew for a missing card or set; read the replies | `/requests?request=`, Request dialog | `requests`, `collectionRequests`, `catalogPhotos` | FILE | — | shipped | — | — |
 | Admin dashboard tiles | Crew desk, usage counts, MLB review count, sets to build | `/dashboard` (admins) | `crewDesk`, `adminUsage`, `mlbSyncSuggestions`, `setsToBuild` | — | — | shipped | — | — |
@@ -82,7 +82,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 | My Cards | Owned shelf, need list, quick add, find card, scoreboard | `/collection?tab=cards` | `collection`, `collectionOwnedSearch`, `collectionWants` | KEY | L6 | shipped | — | — |
 | Checklists | Sport, year, brand, set cascade; search; have and want toggles; jump to a card | `/collection?tab=checklists`, `/inventory?tab=checklists` | `collectionCatalog`, `collection`, `collectionWants` | KEY | `convex/lib/catalogView` | shipped | — | — |
 | My Binders desk | Binders, 9-pocket pages, page turns, pack tray, binder settings, label designer | `/collection?tab=binders` | `collectionContainers`, `boxPages`, `collectionBoxSections` | DND, KEY | L6 | shipped | — | — |
-| Smart binders | Rule builder; scheduled fits | binder settings | `binderRules` | — | L6 | shipped | — | — |
+| Smart binders | Rule builder; scheduled fits; show every parallel and more than one copy settings; owned and boxed copies count toward could fit | binder settings | `binderRules`, `binderFits`, `collectionContainers`, `dashboard` | — | L6 | shipped | — | — |
 | Binder scope | "Binder: All" pick narrows every view | `?scope=` | `collection` | — | L6 | shipped | — | — |
 | Card drawer | Detail, copies, condition, notes, types, also pictured, move between homes, previous and next | `?card=` on any tab | `collection`, `collectionContainers`, `cardNotes` | KEY | L6 | shipped | — | — |
 | Card photos | Copy photos and catalog photos: add, pair front and back, crop, rotate | card drawer | `copyPhotos`, `photoEdits`, `catalogPhotos` | FILE | L8 | shipped | — | — |
@@ -107,7 +107,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 
 | Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
 |---|---|---|---|---|---|---|---|---|
-| Add cards from photos | One run per home and set; lanes (Reading, Pairing, Matching, Needs you, Saved); save, swap, unpair, set aside; change set; recent runs; held tray | `?tab=add&run=` (both sides) | `intakeRuns`, `intakePhotos`, `placeholderStream`, `placeholderPairing`, `placeholderPipeline`, `adapters/placeholderUploads` | FILE, DND, KEY | L7, L8, L11 | shipped | — | — |
+| Add cards from photos | One run per home and set; lanes (Reading, Pairing, Matching, Needs you, Saved); save, swap, unpair, set aside; change set; recent runs; held tray; Fits: smart binder suggestions (file a card straight into a binder its rule takes it in) | `?tab=add&run=` (both sides) | `intakeRuns`, `intakePhotos`, `placeholderStream`, `placeholderPairing`, `placeholderPipeline`, `adapters/placeholderUploads`, `binderRules` | FILE, DND, KEY | L7, L8, L11 | shipped | — | — |
 | Scanner | Duplex sheet-fed scan of each card, front then back, into the open run. Web today: a separate Mac CLI (`apps/scanner`, bundled SANE) joins by six-character code using an API key. Native: drives the scanner itself, with no code, key or extra download, and uploads with the signed-in user's Clerk session (never an API key or machine token, never `joinIntakeRunByScannerCode`; a function that accepts only the machine token is a server endpoint needed). | Add cards → Use a scanner | today `intakeScanner`, `adapters/placeholderUploads`, `placeholderStream`; native the same minus the join | SCN | Per-model scanner settings, tone, settle, stall watchdog, release on stop (`apps/scanner/src/{scanimage,tone,session}.ts`) | shipped (CLI, Mac only) | — | — |
 | Placeholder sheets | Upload scans; review grid; hand-crop rescue; print a 3×3 true-size sheet | `/print/placeholders?jobId=` | `placeholderPipeline`, `placeholderPairing`, `placeholderStream` | FILE, PRT | L7, L8, L9 | shipped | — | — |
 

@@ -190,6 +190,8 @@ export interface CouldFitCards {
   cards: DashCard[];
   count: number;
   more: boolean;
+  /** NEO-925 — the cards whose spare copies are all in boxes (the server's `boxed`). */
+  boxed: CardId[];
 }
 
 /**
@@ -215,6 +217,7 @@ export function shelfBinderOf(container: Container, pockets: Pocket[] = [], extr
     newCards: extras.newCards ?? [],
     couldFit: smart ? (extras.couldFit?.cards ?? []) : [],
     ...(smart && extras.couldFit ? { couldFitTotal: { count: extras.couldFit.count, more: extras.couldFit.more } } : {}),
+    ...(smart && extras.couldFit && extras.couldFit.boxed.length > 0 ? { couldFitBoxed: extras.couldFit.boxed } : {}),
     checklist: list ? { have: list.have, total: list.total, percent: percentOf(list.have, list.total) } : null,
     // NEO-528 — the cameos' own count, kept apart (even when the binder's own players fill none of it).
     ...(smart && extras.checklist?.secondary && extras.checklist.secondary.total > 0
@@ -788,6 +791,7 @@ export function couldFitPreviewIds(raw: ReadonlyMap<string, CouldFitRaw | null> 
  * (its fits'), hydrated (a card not hydrated yet waits; one gone from the
  * catalog is left out of the count too), and how many there are. A binder
  * with none, or no honest answer, has no entry.
+ * `boxed`: the shown ones whose spare copies are all in boxes (NEO-925).
  */
 export function couldFitByBinder(
   raw: ReadonlyMap<string, CouldFitRaw | null> | undefined,
@@ -800,7 +804,13 @@ export function couldFitByBinder(
     const preview = answer.cardIds.slice(0, COULD_FIT_PREVIEW) as CardId[];
     const shown = dashCardsOf(preview, cards);
     const gone = preview.filter((c) => !cards.has(c)).length;
-    out.set(id, { cards: shown, count: answer.cardIds.length - gone, more: answer.more });
+    const boxed = new Set<string>(answer.boxed);
+    out.set(id, {
+      cards: shown,
+      count: answer.cardIds.length - gone,
+      more: answer.more,
+      boxed: shown.filter((c) => boxed.has(c.id)).map((c) => c.id),
+    });
   }
   return out;
 }

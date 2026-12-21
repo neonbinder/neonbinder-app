@@ -2501,7 +2501,7 @@ function useConvexActions(): CollectionActions {
           shelf.map((c) => {
             if (c._id !== args.containerId) return c;
             const next: BinderSettings = { ...(c.settings ?? {}) };
-            for (const key of ["show", "sort", "emptySlots", "publicEmptySlots"] as const) {
+            for (const key of ["show", "sort", "emptySlots", "publicEmptySlots", "allParallels", "extraCopies"] as const) {
               const value = args[key];
               if (value === undefined) continue;
               if (value === null) delete next[key];
@@ -2945,6 +2945,8 @@ function useConvexActions(): CollectionActions {
           sort: previous.sort ?? null,
           emptySlots: previous.emptySlots ?? null,
           publicEmptySlots: previous.publicEmptySlots ?? null,
+          allParallels: previous.allParallels ?? null,
+          extraCopies: previous.extraCopies ?? null,
         };
         return {
           undo: async () => {
