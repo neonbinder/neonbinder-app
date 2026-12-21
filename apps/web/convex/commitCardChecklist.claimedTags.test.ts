@@ -196,4 +196,56 @@ describe("buildTitleContext asks for the vocabulary when only claimedChips names
     await build({});
     expect(asked).toEqual([false, false, false]);
   });
+
+  // NEO-923 — a name can earn a tag chip (STAD, or TC from the team rows the
+  // gate has not read yet), so the vocabulary is read for such a card.
+  const buildWithTags = async (card: { cardName: string; players: string[] }) => {
+    const tagMap = [{ code: "STAD", label: "Stadium" }];
+    const result = await buildTitleContext(
+      {
+        runQuery: (async (_ref: unknown, args: { needsTags?: boolean }) => {
+          asked.push(args.needsTags);
+          return {
+            sportValue: "Baseball",
+            setTeamNames: [],
+            setPlayerNames: [],
+            ...(args.needsTags ? { attributeTags: tagMap } : {}),
+          };
+        }) as never,
+      },
+      {
+        selectorOptionId: "s" as Id<"selectorOptions">,
+        sportId: "p" as Id<"selectorOptions">,
+        cards: [card],
+        resolved: emptyResolvedNames(),
+      },
+    );
+    return result;
+  };
+
+  test("a stadium-named card with no player reads the vocabulary and the context carries the tag map", async () => {
+    const context = await buildWithTags({ cardName: "Haymarket Park", players: [] });
+    expect(asked).toEqual([true]);
+    expect(context.attributeTags).toEqual([{ code: "STAD", label: "Stadium" }]);
+  });
+
+  test("stadium words alone ask for the vocabulary, even beside a printed player", async () => {
+    await buildWithTags({ cardName: "Haymarket Park", players: ["Joe Smith"] });
+    expect(asked).toEqual([true]);
+  });
+
+  test("a card with a real player (and no stadium words) does not read the vocabulary", async () => {
+    const context = await buildWithTags({ cardName: "Nolan Ryan Rookie", players: ["Nolan Ryan"] });
+    expect(asked).toEqual([false]);
+    expect(context.attributeTags).toBeUndefined();
+  });
+
+  test("a card whose only player is its own name reads the vocabulary", async () => {
+    const context = await buildWithTags({
+      cardName: "Kansas City Royals",
+      players: ["Kansas City Royals"],
+    });
+    expect(asked).toEqual([true]);
+    expect(context.attributeTags).toEqual([{ code: "STAD", label: "Stadium" }]);
+  });
 });
