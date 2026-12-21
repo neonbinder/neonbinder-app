@@ -24,6 +24,7 @@ import {
   BLOCKED_TOO_MANY_CARDS,
   BLOCKED_UNLINKED_OVER_LINKED_CARDS,
   BLOCKED_SOURCE_NOT_TIDY,
+  BORN_CARDS_PER_PAGE,
   MAX_INSERT_CARDS_FOR_BUILD,
   blockedAllPaused,
   blockedIdsUnreachable,
@@ -1312,11 +1313,14 @@ describe("buildParallelChecklist — earlierLinksMissing / stillListedNotRelinke
     // insert card stays ambiguous on BSC. Neither candidate is "bsc-old-ref",
     // so the earlier-link tiebreak (which would otherwise resolve it) never
     // sees it as a candidate; "bsc-old-ref" is still listed under an
-    // unrelated number, which is what "stillListedNotRelinked" means.
+    // unrelated number, which is what "stillListedNotRelinked" means. (NEO-917:
+    // a listed card no insert card claims is born as a card of the parallel and
+    // so keeps its link; this one has a number too long to store, so the build
+    // leaves it for the operator and the old link is not re-linked.)
     bscState.cards = [
       { cardNumber: "1", cardName: "A", platformRef: "bsc-cand-a" },
       { cardNumber: "1", cardName: "B", platformRef: "bsc-cand-b" },
-      { cardNumber: "999", cardName: "Unrelated", platformRef: "bsc-old-ref" },
+      { cardNumber: "9".repeat(40), cardName: "Unrelated", platformRef: "bsc-old-ref" },
     ];
     slState.bySlId["SL-PARALLEL-1"] = [
       { cardNumber: "1", cardName: "Team Card", platformRef: "sl-1" },
@@ -1363,7 +1367,7 @@ describe("buildParallelChecklist — earlierLinksMissing / stillListedNotRelinke
 });
 
 describe("buildParallelChecklist — capped result lists (MAX_LISTED_CARDS)", () => {
-  test("extraOnMarketplace.cards and cards.leftOff are capped at 50, counts stay exact", async () => {
+  test("extraOnMarketplace.cards, added.cards and cards.leftOff are capped at 50, counts stay exact", async () => {
     const t = convexTest(schema, modules);
     const { insert } = await seedTree(t);
     const parallelId = await seedParallel(t, insert);
@@ -1371,8 +1375,10 @@ describe("buildParallelChecklist — capped result lists (MAX_LISTED_CARDS)", ()
     await insertCard(t, insert, { cardNumber: "1", cardName: "Copies Fine" });
     bscState.cards = [{ cardNumber: "1", cardName: "Copies Fine", platformRef: "bsc-1" }];
 
-    // 60 insert cards that link nowhere — left off — and 60 BSC cards no
-    // insert card claims — unclaimed/extra.
+    // 60 insert cards that link nowhere — left off — 60 BSC cards no insert
+    // card claims, which the build keeps as cards of the parallel (NEO-917),
+    // and 60 more with a number too long to store, which it cannot place: the
+    // operator's, counted in extraOnMarketplace.
     await t.run(async (ctx) => {
       for (let i = 0; i < 60; i++) {
         await insertTestCard(ctx, {
@@ -1394,6 +1400,11 @@ describe("buildParallelChecklist — capped result lists (MAX_LISTED_CARDS)", ()
         cardName: `Extra ${i}`,
         platformRef: `bsc-extra-${i}`,
       });
+      bscState.cards.push({
+        cardNumber: `${"9".repeat(40)}-${i}`,
+        cardName: `Too long ${i}`,
+        platformRef: `bsc-long-${i}`,
+      });
     }
 
     const result = await t
@@ -1402,6 +1413,8 @@ describe("buildParallelChecklist — capped result lists (MAX_LISTED_CARDS)", ()
 
     expect(result.notCopied).toBe(60);
     expect(result.cards.leftOff).toHaveLength(50);
+    expect(result.added?.count).toBe(60);
+    expect(result.added?.cards).toHaveLength(50);
     expect(result.extraOnMarketplace.bsc.count).toBe(60);
     expect(result.extraOnMarketplace.bsc.cards).toHaveLength(50);
   });
@@ -2071,5 +2084,454 @@ describe("buildParallelChecklist — a parallel with no marketplace ids (NEO-496
     expect(copy.platformData).toEqual({});
     const row = await t.run((ctx) => ctx.db.get(parallelId));
     expect(row?.platformData).toEqual({ bsc: { b0: "anime-kanji" } });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-917 — a parallel that prints a different number ENDING, and the cards the
+// marketplace lists that the source does not have
+// ---------------------------------------------------------------------------
+
+describe("buildParallelChecklist — number endings and the marketplace's own cards (NEO-917)", () => {
+  // A born card with a BSC link owes a team lookup; the lane's component is not
+  // mounted here, so the enqueue lands in a list.
+  beforeEach(() => {
+    captureBscTeamLane();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** An insert card for a named player, as the checklist saves it. */
+  async function playerCard(
+    t: T,
+    insertId: Id<"selectorOptions">,
+    sport: Id<"selectorOptions">,
+    cardNumber: string,
+    name: string,
+    extra: Partial<Doc<"cardChecklist">> = {},
+  ) {
+    const playerId = await insertPlayer(t, sport, name);
+    return insertCard(t, insertId, {
+      cardNumber,
+      cardName: name,
+      playerIds: [playerId],
+      playerLinks: [{ playerId, nameOnCard: name }],
+      ...extra,
+    });
+  }
+  const fetchedCard = (
+    cardNumber: string,
+    name: string,
+    ref: string,
+    extra: Partial<StubCard> = {},
+  ): StubCard => ({
+    cardNumber,
+    cardName: name,
+    players: [name],
+    platformRef: ref,
+    sourceBscSetSlug: "anime-kanji",
+    ...extra,
+  });
+  const build = (t: T, parallelId: Id<"selectorOptions">) =>
+    t.withIdentity(ADMIN).action(api.parallelChecklistBuild.buildParallelChecklist, { parallelId });
+
+  test("a card the parallel prints with extra letters on its number is copied under the parallel's own number", async () => {
+    // Jason, 2026-12-19: "Match on a different ending: same player, one number
+    // is the other plus extra letters, and exactly one possible match each
+    // way. The card keeps its own printed number."
+    const t = convexTest(schema, modules);
+    const { sport, insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    await playerCard(t, insert, sport, "SSSb1-AB", "Adrian Beltre");
+    await playerCard(t, insert, sport, "SSSb1-PM", "Paul Molitor", { sortOrder: 1 });
+    await playerCard(t, insert, sport, "SSSb1-PM", "Pedro Martinez", { sortOrder: 2 });
+    bscState.cards = [
+      fetchedCard("SSSb1-PMA", "Pedro Martinez", "bsc-pedro"),
+      fetchedCard("SSSb1-ABA", "Adrian Beltre", "bsc-adrian"),
+      fetchedCard("SSSb1-PMA", "Paul Molitor", "bsc-paul"),
+    ];
+
+    const result = await build(t, parallelId);
+
+    expect(result.status).toBe("built");
+    expect(result.copied).toBe(3);
+    expect(result.notCopied).toBe(0);
+    expect(result.added).toBeUndefined();
+    expect(result.extraOnMarketplace.bsc.count).toBe(0);
+    const cards = await cardsOn(t, parallelId);
+    expect(cards.map((c) => [c.cardNumber, c.cardName, c.platformData.bsc?.ref]).sort()).toEqual([
+      ["SSSb1-ABA", "Adrian Beltre", "bsc-adrian"],
+      ["SSSb1-PMA", "Paul Molitor", "bsc-paul"],
+      ["SSSb1-PMA", "Pedro Martinez", "bsc-pedro"],
+    ]);
+  });
+
+  test("the marketplace's own cards no source card claims are added, and a parent card on no marketplace is still left off", async () => {
+    // Jason, 2026-12-19: "Keep the parallel's unmatched cards: add them as
+    // their own cards."
+    const t = convexTest(schema, modules);
+    const { sport, insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    await playerCard(t, insert, sport, "1", "Ken Griffey Jr.");
+    await playerCard(t, insert, sport, "2", "Gone Player", { sortOrder: 1 });
+    bscState.cards = [
+      fetchedCard("1", "Ken Griffey Jr.", "bsc-1"),
+      fetchedCard("77", "Only Here", "bsc-77"),
+      // The same number as a source card, a different player: its own card.
+      fetchedCard("2", "Someone Else", "bsc-2"),
+    ];
+
+    const result = await build(t, parallelId);
+
+    expect(result.status).toBe("built");
+    expect(result.copied).toBe(1);
+    expect(result.notCopied).toBe(1);
+    expect(result.cards.leftOff).toEqual(["#2 Gone Player"]);
+    expect(result.added?.count).toBe(2);
+    expect([...(result.added?.cards ?? [])].sort()).toEqual(["#2 Someone Else", "#77 Only Here"]);
+    expect(result.extraOnMarketplace.bsc.count).toBe(0);
+    const cards = await cardsOn(t, parallelId);
+    expect(cards.map((c) => [c.cardNumber, c.platformData.bsc?.ref]).sort()).toEqual([
+      ["1", "bsc-1"],
+      ["2", "bsc-2"],
+      ["77", "bsc-77"],
+    ]);
+  });
+
+  test("a parallel with nothing copied but cards born is a real build", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    await playerCard(t, insert, sport, "1", "Ken Griffey Jr.");
+    bscState.cards = [fetchedCard("500", "Only Here", "bsc-500")];
+
+    const result = await build(t, parallelId);
+
+    expect(result.status).toBe("built");
+    expect(result.copied).toBe(0);
+    expect(result.notCopied).toBe(1);
+    expect(result.added?.count).toBe(1);
+    expect((await cardsOn(t, parallelId)).map((c) => c.cardNumber)).toEqual(["500"]);
+  });
+
+  test("a rebuild keeps a born card's SKU when its key and ref are unchanged", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    await playerCard(t, insert, sport, "1", "Ken Griffey Jr.");
+    await insertCard(t, parallelId, {
+      cardNumber: "500",
+      cardName: "Only Here",
+      pendingPlayerNames: ["Only Here"],
+      platformData: { bsc: { ref: "bsc-500", src: "b0" } },
+      sku: "NB-BB-BORN-SKU",
+    });
+    bscState.cards = [
+      fetchedCard("1", "Ken Griffey Jr.", "bsc-1"),
+      fetchedCard("500", "Only Here", "bsc-500"),
+    ];
+
+    const result = await build(t, parallelId);
+
+    expect(result.status).toBe("built");
+    expect(result.rebuilt).toBe(true);
+    expect(result.copied).toBe(1);
+    expect(result.added?.count).toBe(1);
+    // The old link rode along on the born card: relinked, not dropped.
+    expect(result.earlierLinksMissing.bsc).toBe(0);
+    expect(result.stillListedNotRelinked.bsc).toBe(0);
+    const cards = await cardsOn(t, parallelId);
+    const born = cards.find((c) => c.cardNumber === "500")!;
+    expect(born.platformData.bsc?.ref).toBe("bsc-500");
+    // Same key and same ref, exactly one each way: the SKU stays.
+    expect(born.sku).toBe("NB-BB-BORN-SKU");
+  });
+
+  test("nothing copied over cards the parallel already holds is refused and deletes nothing, though unrelated marketplace cards come back", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    await playerCard(t, insert, sport, "1", "Ken Griffey Jr.");
+    await insertCard(t, parallelId, {
+      cardNumber: "500",
+      cardName: "Only Here",
+      pendingPlayerNames: ["Only Here"],
+      platformData: { bsc: { ref: "bsc-500", src: "b0" } },
+      sku: "NB-BB-KEEP",
+    });
+    bscState.cards = [
+      fetchedCard("500", "Only Here", "bsc-500"),
+      fetchedCard("600", "Someone Else", "bsc-600"),
+    ];
+
+    const result = await build(t, parallelId);
+
+    expect(result.status).toBe("blocked");
+    expect(result.blockedReason).toBe(BLOCKED_NOTHING_MATCHED);
+    const cards = await cardsOn(t, parallelId);
+    expect(cards.map((c) => [c.cardNumber, c.sku])).toEqual([["500", "NB-BB-KEEP"]]);
+  });
+
+  test("a card BSC lists that SportLots files under another number is not born beside its copy: same player", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    await playerCard(t, insert, sport, "SSSb1-AB", "Adrian Beltre");
+    bscState.cards = [fetchedCard("SSSb1-AB", "Adrian Beltre", "bsc-adrian")];
+    slState.bySlId["SL-PARALLEL-1"] = [fetchedCard("1", "Adrian Beltre", "sl-1")];
+
+    const result = await build(t, parallelId);
+
+    expect(result.status).toBe("built");
+    expect(result.copied).toBe(1);
+    expect(result.added).toBeUndefined();
+    expect(result.extraOnMarketplace.sportlots.count).toBe(1);
+    const cards = await cardsOn(t, parallelId);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].platformData.bsc?.ref).toBe("bsc-adrian");
+    expect(cards[0].platformData.sportlots).toBeUndefined();
+  });
+
+  test("a two-player card on BSC and a SportLots team-style row on the same number: one card, the row counted extra", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    const judge = await insertPlayer(t, sport, "Aaron Judge");
+    const soto = await insertPlayer(t, sport, "Juan Soto");
+    await insertCard(t, insert, {
+      cardNumber: "200",
+      cardName: "Aaron Judge / Juan Soto",
+      playerIds: [judge, soto],
+      playerLinks: [
+        { playerId: judge, nameOnCard: "Aaron Judge" },
+        { playerId: soto, nameOnCard: "Juan Soto" },
+      ],
+    });
+    bscState.cards = [
+      fetchedCard("200", "Aaron Judge / Juan Soto", "bsc-200", {
+        players: ["Aaron Judge", "Juan Soto"],
+      }),
+    ];
+    slState.bySlId["SL-PARALLEL-1"] = [
+      fetchedCard("200", "Yankees Leaders", "sl-200", { players: [] }),
+    ];
+
+    const result = await build(t, parallelId);
+
+    expect(result.copied).toBe(1);
+    expect(result.added).toBeUndefined();
+    expect(result.extraOnMarketplace.sportlots.count).toBe(1);
+    expect(await cardsOn(t, parallelId)).toHaveLength(1);
+  });
+
+  test("a build that would make more cards than a rebuild can replace is refused before anything is deleted", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    await playerCard(t, insert, sport, "1", "Ken Griffey Jr.");
+    await insertCard(t, parallelId, { cardNumber: "1", cardName: "Old", sku: "NB-BB-OLD" });
+    bscState.cards = [
+      fetchedCard("1", "Ken Griffey Jr.", "bsc-1"),
+      ...Array.from({ length: MAX_INSERT_CARDS_FOR_BUILD }, (_, i) =>
+        fetchedCard(`X${i + 1000}`, `Extra ${i}`, `bsc-x-${i}`),
+      ),
+    ];
+
+    const result = await build(t, parallelId);
+
+    expect(result.status).toBe("blocked");
+    expect(result.blockedReason).toBe(BLOCKED_TOO_MANY_CARDS);
+    expect((await cardsOn(t, parallelId)).map((c) => c.sku)).toEqual(["NB-BB-OLD"]);
+  }, 30_000);
+
+  test("the added cards' labels are cleaned of control characters, as the extra list is", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    await playerCard(t, insert, sport, "1", "Ken Griffey Jr.");
+    bscState.cards = [
+      fetchedCard("1", "Ken Griffey Jr.", "bsc-1"),
+      fetchedCard("77", "Only\nHere", "bsc-77", { players: [] }),
+    ];
+
+    const result = await build(t, parallelId);
+
+    expect(result.added?.count).toBe(1);
+    expect(result.added?.cards[0]).not.toMatch(/[\u0000-\u001F]/);
+  });
+
+  test("a born card survives a rebuild: built twice, the parallel holds each card once", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    await playerCard(t, insert, sport, "SSSb1-AB", "Adrian Beltre");
+    bscState.cards = [
+      fetchedCard("SSSb1-ABA", "Adrian Beltre", "bsc-adrian"),
+      fetchedCard("SSSb1-ZZ", "Zed Extra", "bsc-zed"),
+    ];
+
+    await build(t, parallelId);
+    const second = await build(t, parallelId);
+
+    expect(second.status).toBe("built");
+    expect(second.rebuilt).toBe(true);
+    expect(second.copied).toBe(1);
+    expect(second.added?.count).toBe(1);
+    expect(second.earlierLinksMissing.bsc).toBe(0);
+    expect(second.stillListedNotRelinked.bsc).toBe(0);
+    const cards = await cardsOn(t, parallelId);
+    expect(cards.map((c) => [c.cardNumber, c.platformData.bsc?.ref]).sort()).toEqual([
+      ["SSSb1-ABA", "bsc-adrian"],
+      ["SSSb1-ZZ", "bsc-zed"],
+    ]);
+  });
+
+  test("two candidates for one card are left for the operator: neither copies, neither is added", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    await playerCard(t, insert, sport, "SSSb1-AB", "Adrian Beltre");
+    bscState.cards = [
+      fetchedCard("SSSb1-ABA", "Adrian Beltre", "bsc-a"),
+      fetchedCard("SSSb1-ABX", "Adrian Beltre", "bsc-x"),
+    ];
+
+    const result = await build(t, parallelId);
+
+    expect(result.status).toBe("built");
+    expect(result.copied).toBe(0);
+    expect(result.notCopied).toBe(1);
+    expect(result.added).toBeUndefined();
+    expect(result.extraOnMarketplace.bsc.count).toBe(2);
+    expect(await cardsOn(t, parallelId)).toEqual([]);
+  });
+
+  test("a card BSC and SportLots both list is one added card holding both links", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    await playerCard(t, insert, sport, "1", "Ken Griffey Jr.");
+    bscState.cards = [
+      fetchedCard("1", "Ken Griffey Jr.", "bsc-1"),
+      fetchedCard("90", "Only Here", "bsc-90"),
+    ];
+    slState.bySlId["SL-PARALLEL-1"] = [
+      fetchedCard("1", "Ken Griffey Jr.", "sl-1"),
+      fetchedCard("90", "Only Here", "sl-90"),
+    ];
+
+    const result = await build(t, parallelId);
+
+    expect(result.added?.count).toBe(1);
+    const born = (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "90")!;
+    expect(born.platformData.bsc?.ref).toBe("bsc-90");
+    expect(born.platformData.sportlots?.ref).toBe("sl-90");
+  });
+
+  test("a born variation takes the born card of its number as its parent", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    await playerCard(t, insert, sport, "1", "Ken Griffey Jr.");
+    bscState.cards = [
+      fetchedCard("1", "Ken Griffey Jr.", "bsc-1"),
+      fetchedCard("50b", "Only Here", "bsc-50b", { isVariation: true, cardVariation: "Gold" }),
+      fetchedCard("50", "Only Here", "bsc-50"),
+    ];
+
+    const result = await build(t, parallelId);
+
+    expect(result.added?.count).toBe(2);
+    const cards = await cardsOn(t, parallelId);
+    const parent = cards.find((c) => c.cardNumber === "50")!;
+    const variation = cards.find((c) => c.cardNumber === "50b")!;
+    expect(variation.variationOfCardId).toBe(parent._id);
+  });
+
+  test("born cards over several pages are each added once, a variation finding its parent on an earlier page", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    await playerCard(t, insert, sport, "1", "Ken Griffey Jr.");
+    // Two full pages of cards, then the variation (variations are born last).
+    const numbers = Array.from({ length: BORN_CARDS_PER_PAGE * 2 }, (_, n) => String(100 + n));
+    bscState.cards = [
+      fetchedCard("1", "Ken Griffey Jr.", "bsc-1"),
+      fetchedCard("100b", "Only Here 100", "bsc-100b", { isVariation: true, cardVariation: "Gold" }),
+      ...numbers.map((n) => fetchedCard(n, `Only Here ${n}`, `bsc-${n}`)),
+    ];
+
+    const result = await build(t, parallelId);
+
+    expect(result.status).toBe("built");
+    expect(result.copied).toBe(1);
+    expect(result.added?.count).toBe(numbers.length + 1);
+    const cards = await cardsOn(t, parallelId);
+    expect(cards.map((c) => c.cardNumber).sort()).toEqual(["1", "100b", ...numbers].sort());
+    const parent = cards.find((c) => c.cardNumber === "100")!;
+    const variation = cards.find((c) => c.cardNumber === "100b")!;
+    expect(variation.variationOfCardId).toBe(parent._id);
+  });
+
+  test("a born card's number too long to store is left for the operator and counted", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    await playerCard(t, insert, sport, "1", "Ken Griffey Jr.");
+    bscState.cards = [
+      fetchedCard("1", "Ken Griffey Jr.", "bsc-1"),
+      fetchedCard("9".repeat(40), "Too Long", "bsc-long"),
+    ];
+
+    const result = await build(t, parallelId);
+
+    expect(result.added).toBeUndefined();
+    expect(result.extraOnMarketplace.bsc.count).toBe(1);
+    expect(await cardsOn(t, parallelId)).toHaveLength(1);
+  });
+
+  test("the born pages refuse a parallel another build already filled (expectEmpty) or emptied (firstCreatedId)", async () => {
+    const t = convexTest(schema, modules);
+    const { insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    const heldCard = await insertCard(t, parallelId, { cardNumber: "1", cardName: "Held" });
+    const born = [{ cardNumber: "9", cardName: "Born", players: [] as string[] }];
+
+    const full = await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, {
+      parallelId,
+      sourceId: insert,
+      copies: [],
+      born,
+      remap: [],
+      expectEmpty: true,
+    });
+    expect(full.changed).toBe(true);
+    expect(full.bornLabels).toEqual([]);
+
+    await t.run(async (ctx) => {
+      await ctx.db.delete(heldCard);
+    });
+    const gone = await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, {
+      parallelId,
+      sourceId: insert,
+      copies: [],
+      born,
+      remap: [],
+      firstCreatedId: heldCard,
+    });
+    expect(gone.changed).toBe(true);
+    expect(await cardsOn(t, parallelId)).toEqual([]);
+
+    const ok = await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, {
+      parallelId,
+      sourceId: insert,
+      copies: [],
+      born,
+      remap: [],
+      expectEmpty: true,
+    });
+    expect(ok.changed).toBe(false);
+    expect(ok.bornLabels).toHaveLength(1);
   });
 });

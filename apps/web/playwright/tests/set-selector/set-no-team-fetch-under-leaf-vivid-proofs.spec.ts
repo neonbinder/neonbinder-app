@@ -59,6 +59,8 @@ const CHECKLIST = `number,player,team\nNNO,${CLAIMED.player},${CLAIMED.team}`;
 // first parallel the build reaches (Clear Green, alphabetically), so that parallel pairs both.
 const BASE_CARDS = ["Derek Curiel", "Kenedy Corona"];
 const FIRST_PARALLEL = "Animated Autographs Pre-Production Proofs Clear Green";
+/** NEO-917: BSC lists 25 cards on Clear Green; the 23 that are not Base's two are added as its own. */
+const ADDED = 23;
 
 test(
   "Set-level No Team on a real Leaf set — fetched cards commit No Team and a checklist's team is kept; teamless Base cards hold the parallels back until they are marked No Team, then the copies read No Team (NEO-556, NEO-661)",
@@ -284,6 +286,7 @@ test(
     await followParallelBuild(page, "Base", { what: "the parallels build stopping" });
     await expect(page.getByRole("heading", { name: /^Base parallels — stopped after [1-9][0-9]* of [0-9]+/ })).toBeVisible();
     await expect(ledgerLine(`${FIRST_PARALLEL} — Built ${BASE_CARDS.length} card`)).toBeVisible();
+    await expect(ledgerLine(`${FIRST_PARALLEL} — Built ${BASE_CARDS.length} card`)).toContainText(`, ${ADDED} added that Base doesn't have`);
     const titles = page.getByRole("dialog", { name: "Card titles" });
     await expect(titles).toBeVisible();
     for (const player of BASE_CARDS) {
@@ -296,10 +299,12 @@ test(
     await expectAccessible(page, { label: "Base parallels build stopped, set under No Team" });
 
     // Both copies read No Team (the stamp came with the copy), and neither is flagged teamless.
-    // Both rows are on screen (a two-card checklist), so each missing mark is a real absence.
+    // Each is searched for (the list draws only the rows on screen, and NEO-917's added cards share
+    // it), so its row is on screen and the missing mark is a real absence.
     await columnOption(page, "Parallels", FIRST_PARALLEL).click();
-    await expect(page.getByText("Cards (2)")).toBeVisible();
+    await expect(page.getByRole("heading", { name: `Cards (${BASE_CARDS.length + ADDED})`, exact: true })).toBeVisible();
     for (const player of BASE_CARDS) {
+      await search.fill(player);
       await expect(rowSays(player, "No Team")).toBeVisible();
       await expect(flaggedNoTeam(player)).toHaveCount(0);
     }

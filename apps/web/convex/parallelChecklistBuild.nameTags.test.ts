@@ -371,7 +371,7 @@ describe("buildParallelChecklist follows the Tags list (NEO-915)", () => {
 });
 
 describe("a rebuild copies the source and links it by the Tags list (NEO-915)", () => {
-  test("the added tag's card is linked and copied; the forgotten tag's card is not, and its listing is extra", async () => {
+  test("the added tag's card is linked and copied; the forgotten tag's card is not, and its listing is born as its own card (NEO-917)", async () => {
     const t = convexTest(schema, modules);
     await added(t);
     await forgotten(t);
@@ -386,12 +386,16 @@ describe("a rebuild copies the source and links it by the Tags list (NEO-915)", 
     expect(result.status).toBe("built");
     expect(result.mode).toBe("rebuild");
     const copies = await cardsOn(t, parallelId);
-    // A rebuild copies only the source cards a marketplace listing links to.
-    expect(copies.map((c) => [c.cardName, c.platformData.bsc?.ref])).toEqual([["Pat Smith TRAINR", "bsc-31"]]);
+    // A rebuild copies only the source cards a marketplace listing links to; the
+    // listing no source card claims (HC was forgotten, so "Pete Rose HC" does not
+    // agree with it) is born as its own card (NEO-917), not copied from the source.
+    expect(copies.map((c) => [c.cardName, c.platformData.bsc?.ref])).toEqual([
+      ["Pat Smith TRAINR", "bsc-31"],
+      ["Pete Rose", "bsc-32"],
+    ]);
     expect(result.copied).toBe(1);
     expect(result.notCopied).toBe(1);
-    expect(result.extraOnMarketplace.bsc.count).toBe(1);
-    expect(result.extraOnMarketplace.bsc.cards).toEqual(["#32 Pete Rose"]);
+    expect(result.extraOnMarketplace.bsc.count).toBe(0);
   });
 });
 

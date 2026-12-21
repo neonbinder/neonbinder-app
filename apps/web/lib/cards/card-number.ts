@@ -297,6 +297,38 @@ export function cardNumbersDifferOnlyByPrefix(a: string, b: string): boolean {
 }
 
 /**
+ * The longest card number a batch may carry (NEO-602, security review): the
+ * number is a client-supplied string echoed into error messages and stored on
+ * review rows, so it is bounded at the boundary. The longest real number is a
+ * handful of characters ("RP36", "CHR-123a", "BDC-172"); 32 is far above any.
+ */
+export const MAX_CARD_NUMBER_LENGTH = 32;
+
+/**
+ * NEO-917 (Jason, 2026-12-19: "same player, one number is the other plus extra
+ * letters") — do two card numbers differ ONLY by letters added at the end?
+ * "SSSb1-AB" / "SSSb1-ABA": a parallel printing its own ending on the same
+ * number. Read as printed (`exactChecklistNumber`, case kept: "AB" / "ABa" is
+ * an ending, "AB" / "ab" is not a number the other extends), either direction.
+ *
+ * Letters straight after a digit are variation-like, never an ending: "38" /
+ * "38b", "38" / "38SP" and "RC-10" / "RC-10AU" (the shorter ends in a digit),
+ * and "38a" / "38ab" (the shorter ends in a digit and one letter). Identical
+ * numbers, a no-number ("NNO"), a tail with a digit or a hyphen in it, and
+ * numbers that only share a start are not endings either.
+ */
+export function cardNumbersDifferByEnding(a: string, b: string): boolean {
+  if (isNoNumber(a) || isNoNumber(b)) return false;
+  const ea = exactChecklistNumber(a);
+  const eb = exactChecklistNumber(b);
+  if (ea.length === eb.length) return false;
+  const [shorter, longer] = ea.length < eb.length ? [ea, eb] : [eb, ea];
+  if (!longer.startsWith(shorter)) return false;
+  if (!/^[A-Za-z]+$/.test(longer.slice(shorter.length))) return false;
+  return !/\d[A-Za-z]?$/.test(shorter);
+}
+
+/**
  * Which of two numbers NB keeps when two sources name the same card: letters
  * over digits over none (a number with a letter is the more specific print:
  * "38a" over "38", "OV-ANFI" over "NNO"). The same class keeps `own`, so the

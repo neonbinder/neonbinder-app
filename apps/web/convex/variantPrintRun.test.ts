@@ -128,6 +128,18 @@ describe("printRunsFromChecklistRows", () => {
     ]);
   });
 
+  test("a row whose number adds letters to the card's gives its number beside the run (NEO-917)", () => {
+    const facts = checklistRowFactsForCards(
+      [mk("a", "SSSb1-AB", "Adrian Beltre"), mk("b", "38", "Ken Griffey")],
+      [r("SSSb1-ABA", "Adrian Beltre", 1), r("38b", "Ken Griffey", 5)],
+    );
+    // 38 / 38b is a variation letter, not an ending: that row gives only its run.
+    expect([...facts]).toEqual([
+      ["a", { printRun: 1, cardNumber: "SSSb1-ABA" }],
+      ["b", { printRun: 5 }],
+    ]);
+  });
+
   test("a row with the card's own number, a different remainder or a different player gives no number", () => {
     const same = checklistRowFactsForCards([mk("a", "89B-1", "Joe Montana")], [r("89B-1", "Joe Montana", 5)]);
     expect(same.get("a")).toEqual({ printRun: 5 });

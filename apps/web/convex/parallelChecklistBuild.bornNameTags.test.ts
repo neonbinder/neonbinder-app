@@ -451,4 +451,25 @@ describe("a born card holds the tags taken off its name (NEO-915)", () => {
     expect(born.listingDescription).toContain("Mascot (MAS).");
     expect(born.listingTitle).not.toMatch(/\bMAS\b/);
   });
+
+  test("a card born on a REBUILD from an unclaimed listing carries its HC tag and the manager chip, with a clean name", async () => {
+    const t = convexTest(schema, modules);
+    const { insert } = await seedTree(t, "none");
+    const parallelId = await seedParallel(t, insert);
+    await insertCard(t, insert, { cardNumber: "31", cardName: "Pat Smith" });
+    bscState.cards = [
+      listed("31", "Pat Smith", "bsc-31"),
+      listed("41", "Jacoby Dale", "bsc-41", { attributes: ["HC", "MGR", "LL"], nameTags: ["HC", "MGR"] }),
+    ];
+
+    const result = await build(t, parallelId);
+
+    expect(result.status).toBe("built");
+    expect(result.mode).toBe("rebuild");
+    const born = await bornCard(t, parallelId, "41");
+    expect(born.platformData.bsc?.ref).toBe("bsc-41");
+    expect(born.cardName).toBe("Jacoby Dale");
+    // HC is a claimed chip; MGR (the manager claim) is born as the MGR chip.
+    expect(born.attributes).toEqual(["MGR", "HC"]);
+  });
 });

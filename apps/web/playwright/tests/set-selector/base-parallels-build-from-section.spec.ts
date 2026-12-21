@@ -9,14 +9,21 @@
 // its cards Have through the real /collection. The section then names that
 // parallel as one that only gets new cards (and nothing is blocked), the replace
 // confirm leaves it out of its count, and a second run, stopped after that
-// parallel, adds exactly the marketplace cards the first run's line reported
-// as "N on BSC that Base doesn't have" ("No new cards" when there were none),
-// with the parallel's card total up by that many and never down. The copy is
-// removed through the card drawer before the spec ends (R7, self-cleaning; a
+// parallel, checks it instead of rebuilding it: "No new cards", and the
+// parallel's card total is what it was. There is nothing for it to add because
+// of NEO-917: the first run already kept the marketplace's own cards. The copy
+// is removed through the card drawer before the spec ends (R7, self-cleaning; a
 // `finally` so a red body still lets go of it), and with it gone the parallel's
 // own row offers "Rebuild from Base" again in place of "Check for new cards".
-// The cards the second run added go at this spec's next first run, which
-// rebuilds the parallel from Base.
+//
+// NEO-917 — A BUILD KEEPS THE MARKETPLACE'S OWN CARDS. A card the parallel's
+// marketplace lists and no Base card claims is added as a card of the parallel.
+// The first run's line says how many (", N added that Base doesn't have"), the
+// line opens onto them under "Added (N)", and the parallel's total is the copies
+// plus those cards. Which parallel is built first is the seed's order, so N is
+// read off the line; a parallel whose marketplace lists only Base's cards says
+// nothing and shows no Added list. 2026 Bowman's Chrome, which always has two,
+// pins the exact case (inventory-bsc-listing-2026-bowman-chrome-prefix).
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
   columnOption,
@@ -43,7 +50,7 @@ const addOnlySentence = (parallel: string) => `${parallel} is in a collection, s
 const ANY_ADD_ONLY_SENTENCE = / (is|are) in a collection, so (it|they) only gets? new cards\./;
 
 test(
-  "2024 Topps Chrome Parallel — Build the base set's parallels from Base, stop after one, the copy's title names its parallel, and a collector's copy makes that parallel's run add only its new cards (NEO-321, NEO-752)",
+  "2024 Topps Chrome Parallel — Build the base set's parallels from Base, stop after one, the copy's title names its parallel, and a collector's copy makes that parallel's run check for new cards, never rebuild (NEO-321, NEO-752, NEO-917)",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
     // Live, SportLots contributes 41 parallels; paused, only BSC's count is known to be non-zero.
@@ -98,11 +105,26 @@ test(
     const builtLine = (await built.textContent()) ?? "";
     const parallel = builtLine.split(" — ")[0].trim();
     expect(parallel.length).toBeGreaterThan(0);
-    // NEO-752: the marketplace cards this rebuild left off for not being Base's.
-    // They are the cards a later add-only run of this parallel adds.
-    const extraOn = (side: string) =>
-      Number(new RegExp(`, ([0-9]+) on ${side} that Base doesn't have`).exec(builtLine)?.[1] ?? 0);
-    const extras = { bsc: extraOn("BSC"), sportlots: extraOn("SportLots") };
+    const copied = Number(/ — (?:Built|Rebuilt) ([0-9]+) cards?/.exec(builtLine)?.[1]);
+    // NEO-917: the marketplace cards no Base card claims, which this build kept.
+    const kept = Number(/, ([0-9]+) added that Base doesn't have/.exec(builtLine)?.[1] ?? 0);
+    test.info().annotations.push({ type: "built line", description: builtLine });
+    // "N on BSC that Base doesn't have" is now only for a card the build could not place.
+    // With BSC the only side (SportLots paused) there is no rival side, so every one is placed.
+    if (env.SL_PAUSED) await expect(built).not.toContainText(/[0-9]+ on (BSC|SportLots) that Base doesn't have/);
+    // The line is the disclosure of which cards it left off and which it added.
+    const which = section.getByRole("button", { name: builtLine, exact: true });
+    await expect(which).toHaveAttribute("aria-expanded", "false");
+    await which.click();
+    await expect(which).toHaveAttribute("aria-expanded", "true");
+    const line = section.getByRole("listitem").filter({ has: page.getByRole("button", { name: builtLine, exact: true }) });
+    if (kept > 0) {
+      await expect(line.getByText(`Added (${kept})`, { exact: true })).toBeVisible();
+    } else {
+      await expect(line.getByText(/^(Left off|Without a|Matched more than one) .+ \([0-9]+\)$/).first()).toBeVisible();
+      await expect(line.getByText(/^Added \(/)).toHaveCount(0);
+    }
+    await expectAccessible(page, { label: "Base parallels build, the built line opened onto its cards" });
 
     // NEO-496 (Jason): a finished run's ledger belongs to the row that started it, and the set
     // builder retires it once the operator picks another row. A sibling parallel's pick takes it
@@ -130,12 +152,14 @@ test(
     const cardsHeading = page.getByRole("heading", { level: 2, name: /^Cards \([0-9]+\)$/ });
     await expect(cardsHeading).toBeVisible();
     const totalBefore = Number(/\(([0-9]+)\)/.exec((await cardsHeading.textContent()) ?? "")?.[1]);
-    expect(totalBefore, "the built parallel holds cards").toBeGreaterThan(0);
+    expect(totalBefore, `"${parallel}" holds its ${copied} copies of Base and the ${kept} card(s) Base doesn't have`).toBe(
+      copied + kept,
+    );
 
     await page.getByRole("button", { name: /^Edit card .+/ }).last().click();
     await expect(page.getByRole("textbox", { name: "Card title" })).toHaveValue(new RegExp(escapeRegExp(parallel)));
 
-    // --- NEO-752: a collector's copy makes a run add only the new cards -------
+    // --- NEO-752: a collector's copy makes a run check for new cards, never rebuild ---
     const target: CollectorSet = { ...TOPPS_CHROME_2024, checklist: { type: "Parallel", name: parallel } };
     /** The copy this spec put in the collection, until it is removed again. */
     let held: string | undefined;
@@ -198,43 +222,21 @@ test(
       await followParallelBuild(page, "Base", { what: "the add-only run stopping after the collected parallel" });
       await expect(page.getByRole("heading", { name: `Base parallels — stopped after 1 of ${parallels}` })).toBeVisible();
 
-      // THE FEATURE: the run asked the marketplaces and added only the cards
-      // the parallel lacked: the ones the first run named as on BSC but not in
-      // Base. Paused, BSC is the only side, so the count is exact. Live, a BSC
-      // card and a SportLots card may be one NB card, so the line's own count
-      // is read and bounded by the two sides' extras.
+      // THE FEATURE: the run asked the marketplaces and rebuilt nothing. It also
+      // added nothing: the first run kept every card the marketplace lists (NEO-917),
+      // so a card added here would be a second copy of one the parallel holds.
       // The ledger's own list item (a live region repeats lines for a screen reader).
       const ledgerLines = section.getByRole("listitem");
-      const addedLine = ledgerLines.getByText(new RegExp(`^${escapeRegExp(parallel)} — (Added [0-9]+ new cards?|No new cards)$`));
-      await expect(addedLine).toBeVisible();
-      const addedText = ((await addedLine.textContent()) ?? "").split(" — ")[1];
-      const added = Number(/^Added ([0-9]+) /.exec(addedText)?.[1] ?? 0);
-      if (env.SL_PAUSED) {
-        expect(added, `"${parallel}" added the ${extras.bsc} BSC card(s) Base doesn't have`).toBe(extras.bsc);
-      } else {
-        expect(added).toBeGreaterThanOrEqual(Math.max(extras.bsc, extras.sportlots));
-        expect(added).toBeLessThanOrEqual(extras.bsc + extras.sportlots);
-      }
-      await expect(addedLine).toHaveText(
-        `${parallel} — ${added === 0 ? "No new cards" : added === 1 ? "Added 1 new card" : `Added ${added} new cards`}`,
-      );
+      await expect(ledgerLines.getByText(`${parallel} — No new cards`, { exact: true })).toBeVisible();
       // Nothing was rebuilt: no line for this parallel says Built or Rebuilt.
       await expect(ledgerLines.getByText(new RegExp(`^${escapeRegExp(parallel)} — (Built|Rebuilt) `))).toHaveCount(0);
-      if (added > 0) {
-        // The line opens the cards it added.
-        await section.getByRole("button", { name: `${parallel} — Added ${added} new card` }).click();
-        await expect(section.getByText(`Added (${added})`, { exact: true })).toBeVisible();
-      }
-      await expectAccessible(page, { label: "Base parallels run, the collected parallel's new cards added" });
+      await expectAccessible(page, { label: "Base parallels run, the collected parallel checked for new cards" });
 
-      // The parallel's cards were kept and the new ones joined them: its total
-      // went up by exactly what the line says, never down.
+      // The parallel's cards were kept: its total is what it was, never down.
       await columnSearch(page, "Parallels").fill(parallel);
       await columnOption(page, "Parallels", parallel).click();
       await expect(page.getByRole("heading", { name: `Attributes for ${parallel}` })).toBeVisible();
-      await expect(
-        page.getByRole("heading", { level: 2, name: `Cards (${totalBefore + added})`, exact: true }),
-      ).toBeVisible();
+      await expect(page.getByRole("heading", { level: 2, name: `Cards (${totalBefore})`, exact: true })).toBeVisible();
       bodyFailed = false;
     } finally {
       // Let go of the copy so the next run rebuilds the parallel from Base.

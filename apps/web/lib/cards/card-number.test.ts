@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  cardNumbersDifferByEnding,
   cardNumbersDifferOnlyByPrefix,
   compareCardNumbers,
   splitCardNumberPrefix,
@@ -253,5 +254,58 @@ describe("cardNumbersDifferOnlyByPrefix (NEO-616)", () => {
   it("is false when a number has no remainder", () => {
     expect(cardNumbersDifferOnlyByPrefix("NNO", "NNO")).toBe(false);
     expect(cardNumbersDifferOnlyByPrefix("OV-A", "XX-A")).toBe(false);
+  });
+});
+
+describe("cardNumbersDifferByEnding (NEO-917)", () => {
+  it("is true when one number is the other plus extra letters, either way round", () => {
+    expect(cardNumbersDifferByEnding("SSSb1-AB", "SSSb1-ABA")).toBe(true);
+    expect(cardNumbersDifferByEnding("SSSb1-ABA", "SSSb1-AB")).toBe(true);
+    expect(cardNumbersDifferByEnding("SSSb2-DV", "SSSb2-DVAA")).toBe(true);
+    expect(cardNumbersDifferByEnding("PM", "PMA")).toBe(true);
+  });
+
+  it("is false for a single letter straight after a digit: that is a variation letter", () => {
+    expect(cardNumbersDifferByEnding("38", "38b")).toBe(false);
+    expect(cardNumbersDifferByEnding("38b", "38")).toBe(false);
+    expect(cardNumbersDifferByEnding("38", "38a")).toBe(false);
+    expect(cardNumbersDifferByEnding("RC-10", "RC-10A")).toBe(false);
+  });
+
+  it("is false for any letters straight after a digit: that is variation-like", () => {
+    expect(cardNumbersDifferByEnding("38", "38SP")).toBe(false);
+    expect(cardNumbersDifferByEnding("38SP", "38")).toBe(false);
+    expect(cardNumbersDifferByEnding("89B-1", "89B-1AB")).toBe(false);
+    expect(cardNumbersDifferByEnding("RC-10", "RC-10AU")).toBe(false);
+  });
+
+  it("is false when the shorter number ends in a digit and one letter: 38a / 38ab", () => {
+    expect(cardNumbersDifferByEnding("38a", "38ab")).toBe(false);
+    expect(cardNumbersDifferByEnding("38ab", "38a")).toBe(false);
+    expect(cardNumbersDifferByEnding("SSS1B", "SSS1BA")).toBe(false);
+  });
+
+  it("is false for 38a against 38b, identical numbers and numbers that only share a start", () => {
+    expect(cardNumbersDifferByEnding("38a", "38b")).toBe(false);
+    expect(cardNumbersDifferByEnding("SSSb1-AB", "SSSb1-AB")).toBe(false);
+    expect(cardNumbersDifferByEnding("SSSb1-AB", "SSSb1-AC")).toBe(false);
+    expect(cardNumbersDifferByEnding("12", "123")).toBe(false);
+  });
+
+  it("is false when the extra part is not letters only", () => {
+    expect(cardNumbersDifferByEnding("SSS-AB", "SSS-AB-A")).toBe(false);
+    expect(cardNumbersDifferByEnding("SSS-AB", "SSS-AB2")).toBe(false);
+    expect(cardNumbersDifferByEnding("SSS-AB", "SSS-ABA2")).toBe(false);
+  });
+
+  it("reads numbers as printed: case kept, '#' and spaces dropped", () => {
+    expect(cardNumbersDifferByEnding("#SSS-AB", "SSS-AB A")).toBe(true);
+    expect(cardNumbersDifferByEnding("SSS-AB", "sss-aba")).toBe(false);
+    expect(cardNumbersDifferByEnding("SSS-AB", "SSS-ABa")).toBe(true);
+  });
+
+  it("is false for a blank or no-number card", () => {
+    expect(cardNumbersDifferByEnding("NNO", "NNOA")).toBe(false);
+    expect(cardNumbersDifferByEnding("", "A")).toBe(false);
   });
 });

@@ -45564,6 +45564,2366 @@ exports[`golden — CSV fixtures > 2026-topps-update-1991-topps-baseball-35th-an
 }
 `;
 
+exports[`golden — CSV fixtures > 2026-wild-card-splat-summer-splash-insert-rainbow-blue.csv: leaf and set parses > leaf parse 1`] = `
+{
+  "format": "csv",
+  "rows": [
+    {
+      "noTeam": true,
+      "number": "SSSb1-AB",
+      "players": [
+        "Adrian Beltre",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-AR",
+      "players": [
+        "Agustin Ramirez",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-BC",
+      "players": [
+        "Billy Carlson",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-CF",
+      "players": [
+        "Cecil Fielder",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-CM",
+      "players": [
+        "Chase Meidroth",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-CR",
+      "players": [
+        "Cal Raleigh",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-CS",
+      "players": [
+        "Cam Smith",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-CS",
+      "players": [
+        "Chandler Simpson",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-CY",
+      "players": [
+        "Carl Yastrzemski",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-DB",
+      "players": [
+        "Drew Burress",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-DM",
+      "players": [
+        "Don Mattingly",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-DO",
+      "players": [
+        "David Ortiz",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-DP",
+      "players": [
+        "Daniel Pierce",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-DV",
+      "players": [
+        "Dylan Volantis",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-ET",
+      "players": [
+        "Eduardo Tait",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-GK",
+      "players": [
+        "Gavin Kilen",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-GS",
+      "players": [
+        "Genei Sato",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-HJ",
+      "players": [
+        "Howard Johnson",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-II",
+      "players": [
+        "Ike Irish",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-JB",
+      "players": [
+        "Jesse Barfield",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-JB",
+      "players": [
+        "Johnny Bench",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-JE",
+      "players": [
+        "JC Escarra",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-JG",
+      "players": [
+        "Jordin Griffin",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-JL",
+      "players": [
+        "Jhonny Level",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-JM",
+      "players": [
+        "Jacob Melton",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-JM",
+      "players": [
+        "Jesus Made",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-JW",
+      "players": [
+        "Jacob Wilson",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-JW",
+      "players": [
+        "Jett Williams",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-JY",
+      "players": [
+        "Jordan Yost",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-KG",
+      "players": [
+        "Konnor Griffin",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-KM",
+      "players": [
+        "Kevin McGonigle",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-KS",
+      "players": [
+        "KJ Scobey",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-LB",
+      "players": [
+        "Lawrence Butler",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-LC",
+      "players": [
+        "Levi Clark",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-LH",
+      "players": [
+        "Luis Hernandez",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-MB",
+      "players": [
+        "Moises Ballesteros",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-MH",
+      "players": [
+        "Marek Houston",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-MM",
+      "players": [
+        "Mark McGwire",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-MN",
+      "players": [
+        "Mason Neville",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-MR",
+      "players": [
+        "Manuel Rodriguez",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-MR",
+      "players": [
+        "Mariano Rivera",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-MW",
+      "players": [
+        "Matt Wilkinson",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-NK",
+      "players": [
+        "Nick Kurtz",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-NR",
+      "players": [
+        "Nolan Ryan",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-NS",
+      "players": [
+        "Noah Sheffield",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-PM",
+      "players": [
+        "Paul Molitor",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-PM",
+      "players": [
+        "Pedro Martinez",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-RC",
+      "players": [
+        "Roger Clemens",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-RP",
+      "players": [
+        "Rafael Palmeiro",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-RR",
+      "players": [
+        "Rainiel Rodriguez",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-SC",
+      "players": [
+        "Steve Carlton",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-SG",
+      "players": [
+        "Sean Gamble",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-SG",
+      "players": [
+        "Steve Garvey",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-SS",
+      "players": [
+        "Sammy Sosa",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-TB",
+      "players": [
+        "Travis Bazzana",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-TP",
+      "players": [
+        "Tony Perez",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-VA",
+      "players": [
+        "Victor Arias",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-WB",
+      "players": [
+        "Wade Boggs",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-XN",
+      "players": [
+        "Xavier Neyens",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb1-YM",
+      "players": [
+        "Yadier Molina",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-AB",
+      "players": [
+        "Adrian Beltre",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-AR",
+      "players": [
+        "Agustin Ramirez",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-BC",
+      "players": [
+        "Billy Carlson",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-CF",
+      "players": [
+        "Cecil Fielder",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-CM",
+      "players": [
+        "Chase Meidroth",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-CR",
+      "players": [
+        "Cal Raleigh",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-CS",
+      "players": [
+        "Cam Smith",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-CS",
+      "players": [
+        "Chandler Simpson",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-CY",
+      "players": [
+        "Carl Yastrzemski",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-DB",
+      "players": [
+        "Drew Burress",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-DM",
+      "players": [
+        "Don Mattingly",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-DO",
+      "players": [
+        "David Ortiz",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-DP",
+      "players": [
+        "Daniel Pierce",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-DV",
+      "players": [
+        "Dylan Volantis",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-ET",
+      "players": [
+        "Eduardo Tait",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-GK",
+      "players": [
+        "Gavin Kilen",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-GS",
+      "players": [
+        "Genei Sato",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-HJ",
+      "players": [
+        "Howard Johnson",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-II",
+      "players": [
+        "Ike Irish",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-JB",
+      "players": [
+        "Jesse Barfield",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-JB",
+      "players": [
+        "Johnny Bench",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-JE",
+      "players": [
+        "JC Escarra",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-JG",
+      "players": [
+        "Jordin Griffin",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-JL",
+      "players": [
+        "Jhonny Level",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-JM",
+      "players": [
+        "Jacob Melton",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-JM",
+      "players": [
+        "Jesus Made",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-JW",
+      "players": [
+        "Jacob Wilson",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-JW",
+      "players": [
+        "Jett Williams",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-JY",
+      "players": [
+        "Jordan Yost",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-KG",
+      "players": [
+        "Konnor Griffin",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-KM",
+      "players": [
+        "Kevin McGonigle",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-KS",
+      "players": [
+        "KJ Scobey",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-LB",
+      "players": [
+        "Lawrence Butler",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-LC",
+      "players": [
+        "Levi Clark",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-LH",
+      "players": [
+        "Luis Hernandez",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-MB",
+      "players": [
+        "Moises Ballesteros",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-MH",
+      "players": [
+        "Marek Houston",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-MM",
+      "players": [
+        "Mark McGwire",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-MN",
+      "players": [
+        "Mason Neville",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-MR",
+      "players": [
+        "Manuel Rodriguez",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-MR",
+      "players": [
+        "Mariano Rivera",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-MW",
+      "players": [
+        "Matt Wilkinson",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-NK",
+      "players": [
+        "Nick Kurtz",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-NR",
+      "players": [
+        "Nolan Ryan",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-NS",
+      "players": [
+        "Noah Sheffield",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-PM",
+      "players": [
+        "Paul Molitor",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-PM",
+      "players": [
+        "Pedro Martinez",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-RC",
+      "players": [
+        "Roger Clemens",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-RP",
+      "players": [
+        "Rafael Palmeiro",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-RR",
+      "players": [
+        "Rainiel Rodriguez",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-SC",
+      "players": [
+        "Steve Carlton",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-SG",
+      "players": [
+        "Sean Gamble",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-SG",
+      "players": [
+        "Steve Garvey",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-SS",
+      "players": [
+        "Sammy Sosa",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-TB",
+      "players": [
+        "Travis Bazzana",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-TP",
+      "players": [
+        "Tony Perez",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-VA",
+      "players": [
+        "Victor Arias",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-WB",
+      "players": [
+        "Wade Boggs",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-XN",
+      "players": [
+        "Xavier Neyens",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb2-YM",
+      "players": [
+        "Yadier Molina",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-AB",
+      "players": [
+        "Adrian Beltre",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-AR",
+      "players": [
+        "Agustin Ramirez",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-BC",
+      "players": [
+        "Billy Carlson",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-CF",
+      "players": [
+        "Cecil Fielder",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-CM",
+      "players": [
+        "Chase Meidroth",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-CR",
+      "players": [
+        "Cal Raleigh",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-CS",
+      "players": [
+        "Cam Smith",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-CS",
+      "players": [
+        "Chandler Simpson",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-CY",
+      "players": [
+        "Carl Yastrzemski",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-DB",
+      "players": [
+        "Drew Burress",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-DM",
+      "players": [
+        "Don Mattingly",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-DO",
+      "players": [
+        "David Ortiz",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-DP",
+      "players": [
+        "Daniel Pierce",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-DV",
+      "players": [
+        "Dylan Volantis",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-ET",
+      "players": [
+        "Eduardo Tait",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-GK",
+      "players": [
+        "Gavin Kilen",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-GS",
+      "players": [
+        "Genei Sato",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-HJ",
+      "players": [
+        "Howard Johnson",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-II",
+      "players": [
+        "Ike Irish",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-JB",
+      "players": [
+        "Jesse Barfield",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-JB",
+      "players": [
+        "Johnny Bench",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-JE",
+      "players": [
+        "JC Escarra",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-JG",
+      "players": [
+        "Jordin Griffin",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-JL",
+      "players": [
+        "Jhonny Level",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-JM",
+      "players": [
+        "Jacob Melton",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-JM",
+      "players": [
+        "Jesus Made",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-JW",
+      "players": [
+        "Jacob Wilson",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-JW",
+      "players": [
+        "Jett Williams",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-JY",
+      "players": [
+        "Jordan Yost",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-KG",
+      "players": [
+        "Konnor Griffin",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-KM",
+      "players": [
+        "Kevin McGonigle",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-KS",
+      "players": [
+        "KJ Scobey",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-LB",
+      "players": [
+        "Lawrence Butler",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-LC",
+      "players": [
+        "Levi Clark",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-LH",
+      "players": [
+        "Luis Hernandez",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-MB",
+      "players": [
+        "Moises Ballesteros",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-MH",
+      "players": [
+        "Marek Houston",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-MM",
+      "players": [
+        "Mark McGwire",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-MN",
+      "players": [
+        "Mason Neville",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-MR",
+      "players": [
+        "Manuel Rodriguez",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-MR",
+      "players": [
+        "Mariano Rivera",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-MW",
+      "players": [
+        "Matt Wilkinson",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-NK",
+      "players": [
+        "Nick Kurtz",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-NR",
+      "players": [
+        "Nolan Ryan",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-NS",
+      "players": [
+        "Noah Sheffield",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-PM",
+      "players": [
+        "Paul Molitor",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-PM",
+      "players": [
+        "Pedro Martinez",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-RC",
+      "players": [
+        "Roger Clemens",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-RP",
+      "players": [
+        "Rafael Palmeiro",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-RR",
+      "players": [
+        "Rainiel Rodriguez",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-SC",
+      "players": [
+        "Steve Carlton",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-SG",
+      "players": [
+        "Sean Gamble",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-SG",
+      "players": [
+        "Steve Garvey",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-SS",
+      "players": [
+        "Sammy Sosa",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-TB",
+      "players": [
+        "Travis Bazzana",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-TP",
+      "players": [
+        "Tony Perez",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-VA",
+      "players": [
+        "Victor Arias",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-WB",
+      "players": [
+        "Wade Boggs",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-XN",
+      "players": [
+        "Xavier Neyens",
+      ],
+      "teams": [],
+    },
+    {
+      "noTeam": true,
+      "number": "SSSb3-YM",
+      "players": [
+        "Yadier Molina",
+      ],
+      "teams": [],
+    },
+  ],
+  "skipped": [],
+}
+`;
+
+exports[`golden — CSV fixtures > 2026-wild-card-splat-summer-splash-insert-rainbow-blue.csv: leaf and set parses > set parse 1`] = `
+{
+  "format": "csv",
+  "rowCount": 0,
+  "sections": [],
+  "skipped": [
+    {
+      "line": 2,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-AB,Adrian Beltre,No Team",
+    },
+    {
+      "line": 3,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-AR,Agustin Ramirez,No Team",
+    },
+    {
+      "line": 4,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-BC,Billy Carlson,No Team",
+    },
+    {
+      "line": 5,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-CF,Cecil Fielder,No Team",
+    },
+    {
+      "line": 6,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-CM,Chase Meidroth,No Team",
+    },
+    {
+      "line": 7,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-CR,Cal Raleigh,No Team",
+    },
+    {
+      "line": 8,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-CS,Cam Smith,No Team",
+    },
+    {
+      "line": 9,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-CS,Chandler Simpson,No Team",
+    },
+    {
+      "line": 10,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-CY,Carl Yastrzemski,No Team",
+    },
+    {
+      "line": 11,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-DB,Drew Burress,No Team",
+    },
+    {
+      "line": 12,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-DM,Don Mattingly,No Team",
+    },
+    {
+      "line": 13,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-DO,David Ortiz,No Team",
+    },
+    {
+      "line": 14,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-DP,Daniel Pierce,No Team",
+    },
+    {
+      "line": 15,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-DV,Dylan Volantis,No Team",
+    },
+    {
+      "line": 16,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-ET,Eduardo Tait,No Team",
+    },
+    {
+      "line": 17,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-GK,Gavin Kilen,No Team",
+    },
+    {
+      "line": 18,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-GS,Genei Sato,No Team",
+    },
+    {
+      "line": 19,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-HJ,Howard Johnson,No Team",
+    },
+    {
+      "line": 20,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-II,Ike Irish,No Team",
+    },
+    {
+      "line": 21,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-JB,Jesse Barfield,No Team",
+    },
+    {
+      "line": 22,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-JB,Johnny Bench,No Team",
+    },
+    {
+      "line": 23,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-JE,JC Escarra,No Team",
+    },
+    {
+      "line": 24,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-JG,Jordin Griffin,No Team",
+    },
+    {
+      "line": 25,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-JL,Jhonny Level,No Team",
+    },
+    {
+      "line": 26,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-JM,Jacob Melton,No Team",
+    },
+    {
+      "line": 27,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-JM,Jesus Made,No Team",
+    },
+    {
+      "line": 28,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-JW,Jacob Wilson,No Team",
+    },
+    {
+      "line": 29,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-JW,Jett Williams,No Team",
+    },
+    {
+      "line": 30,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-JY,Jordan Yost,No Team",
+    },
+    {
+      "line": 31,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-KG,Konnor Griffin,No Team",
+    },
+    {
+      "line": 32,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-KM,Kevin McGonigle,No Team",
+    },
+    {
+      "line": 33,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-KS,KJ Scobey,No Team",
+    },
+    {
+      "line": 34,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-LB,Lawrence Butler,No Team",
+    },
+    {
+      "line": 35,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-LC,Levi Clark,No Team",
+    },
+    {
+      "line": 36,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-LH,Luis Hernandez,No Team",
+    },
+    {
+      "line": 37,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-MB,Moises Ballesteros,No Team",
+    },
+    {
+      "line": 38,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-MH,Marek Houston,No Team",
+    },
+    {
+      "line": 39,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-MM,Mark McGwire,No Team",
+    },
+    {
+      "line": 40,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-MN,Mason Neville,No Team",
+    },
+    {
+      "line": 41,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-MR,Manuel Rodriguez,No Team",
+    },
+    {
+      "line": 42,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-MR,Mariano Rivera,No Team",
+    },
+    {
+      "line": 43,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-MW,Matt Wilkinson,No Team",
+    },
+    {
+      "line": 44,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-NK,Nick Kurtz,No Team",
+    },
+    {
+      "line": 45,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-NR,Nolan Ryan,No Team",
+    },
+    {
+      "line": 46,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-NS,Noah Sheffield,No Team",
+    },
+    {
+      "line": 47,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-PM,Paul Molitor,No Team",
+    },
+    {
+      "line": 48,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-PM,Pedro Martinez,No Team",
+    },
+    {
+      "line": 49,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-RC,Roger Clemens,No Team",
+    },
+    {
+      "line": 50,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-RP,Rafael Palmeiro,No Team",
+    },
+    {
+      "line": 51,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-RR,Rainiel Rodriguez,No Team",
+    },
+    {
+      "line": 52,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-SC,Steve Carlton,No Team",
+    },
+    {
+      "line": 53,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-SG,Sean Gamble,No Team",
+    },
+    {
+      "line": 54,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-SG,Steve Garvey,No Team",
+    },
+    {
+      "line": 55,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-SS,Sammy Sosa,No Team",
+    },
+    {
+      "line": 56,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-TB,Travis Bazzana,No Team",
+    },
+    {
+      "line": 57,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-TP,Tony Perez,No Team",
+    },
+    {
+      "line": 58,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-VA,Victor Arias,No Team",
+    },
+    {
+      "line": 59,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-WB,Wade Boggs,No Team",
+    },
+    {
+      "line": 60,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-XN,Xavier Neyens,No Team",
+    },
+    {
+      "line": 61,
+      "reason": "Not under any section heading",
+      "text": "SSSb1-YM,Yadier Molina,No Team",
+    },
+    {
+      "line": 62,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-AB,Adrian Beltre,No Team",
+    },
+    {
+      "line": 63,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-AR,Agustin Ramirez,No Team",
+    },
+    {
+      "line": 64,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-BC,Billy Carlson,No Team",
+    },
+    {
+      "line": 65,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-CF,Cecil Fielder,No Team",
+    },
+    {
+      "line": 66,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-CM,Chase Meidroth,No Team",
+    },
+    {
+      "line": 67,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-CR,Cal Raleigh,No Team",
+    },
+    {
+      "line": 68,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-CS,Cam Smith,No Team",
+    },
+    {
+      "line": 69,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-CS,Chandler Simpson,No Team",
+    },
+    {
+      "line": 70,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-CY,Carl Yastrzemski,No Team",
+    },
+    {
+      "line": 71,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-DB,Drew Burress,No Team",
+    },
+    {
+      "line": 72,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-DM,Don Mattingly,No Team",
+    },
+    {
+      "line": 73,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-DO,David Ortiz,No Team",
+    },
+    {
+      "line": 74,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-DP,Daniel Pierce,No Team",
+    },
+    {
+      "line": 75,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-DV,Dylan Volantis,No Team",
+    },
+    {
+      "line": 76,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-ET,Eduardo Tait,No Team",
+    },
+    {
+      "line": 77,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-GK,Gavin Kilen,No Team",
+    },
+    {
+      "line": 78,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-GS,Genei Sato,No Team",
+    },
+    {
+      "line": 79,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-HJ,Howard Johnson,No Team",
+    },
+    {
+      "line": 80,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-II,Ike Irish,No Team",
+    },
+    {
+      "line": 81,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-JB,Jesse Barfield,No Team",
+    },
+    {
+      "line": 82,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-JB,Johnny Bench,No Team",
+    },
+    {
+      "line": 83,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-JE,JC Escarra,No Team",
+    },
+    {
+      "line": 84,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-JG,Jordin Griffin,No Team",
+    },
+    {
+      "line": 85,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-JL,Jhonny Level,No Team",
+    },
+    {
+      "line": 86,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-JM,Jacob Melton,No Team",
+    },
+    {
+      "line": 87,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-JM,Jesus Made,No Team",
+    },
+    {
+      "line": 88,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-JW,Jacob Wilson,No Team",
+    },
+    {
+      "line": 89,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-JW,Jett Williams,No Team",
+    },
+    {
+      "line": 90,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-JY,Jordan Yost,No Team",
+    },
+    {
+      "line": 91,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-KG,Konnor Griffin,No Team",
+    },
+    {
+      "line": 92,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-KM,Kevin McGonigle,No Team",
+    },
+    {
+      "line": 93,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-KS,KJ Scobey,No Team",
+    },
+    {
+      "line": 94,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-LB,Lawrence Butler,No Team",
+    },
+    {
+      "line": 95,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-LC,Levi Clark,No Team",
+    },
+    {
+      "line": 96,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-LH,Luis Hernandez,No Team",
+    },
+    {
+      "line": 97,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-MB,Moises Ballesteros,No Team",
+    },
+    {
+      "line": 98,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-MH,Marek Houston,No Team",
+    },
+    {
+      "line": 99,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-MM,Mark McGwire,No Team",
+    },
+    {
+      "line": 100,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-MN,Mason Neville,No Team",
+    },
+    {
+      "line": 101,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-MR,Manuel Rodriguez,No Team",
+    },
+    {
+      "line": 102,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-MR,Mariano Rivera,No Team",
+    },
+    {
+      "line": 103,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-MW,Matt Wilkinson,No Team",
+    },
+    {
+      "line": 104,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-NK,Nick Kurtz,No Team",
+    },
+    {
+      "line": 105,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-NR,Nolan Ryan,No Team",
+    },
+    {
+      "line": 106,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-NS,Noah Sheffield,No Team",
+    },
+    {
+      "line": 107,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-PM,Paul Molitor,No Team",
+    },
+    {
+      "line": 108,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-PM,Pedro Martinez,No Team",
+    },
+    {
+      "line": 109,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-RC,Roger Clemens,No Team",
+    },
+    {
+      "line": 110,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-RP,Rafael Palmeiro,No Team",
+    },
+    {
+      "line": 111,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-RR,Rainiel Rodriguez,No Team",
+    },
+    {
+      "line": 112,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-SC,Steve Carlton,No Team",
+    },
+    {
+      "line": 113,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-SG,Sean Gamble,No Team",
+    },
+    {
+      "line": 114,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-SG,Steve Garvey,No Team",
+    },
+    {
+      "line": 115,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-SS,Sammy Sosa,No Team",
+    },
+    {
+      "line": 116,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-TB,Travis Bazzana,No Team",
+    },
+    {
+      "line": 117,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-TP,Tony Perez,No Team",
+    },
+    {
+      "line": 118,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-VA,Victor Arias,No Team",
+    },
+    {
+      "line": 119,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-WB,Wade Boggs,No Team",
+    },
+    {
+      "line": 120,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-XN,Xavier Neyens,No Team",
+    },
+    {
+      "line": 121,
+      "reason": "Not under any section heading",
+      "text": "SSSb2-YM,Yadier Molina,No Team",
+    },
+    {
+      "line": 122,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-AB,Adrian Beltre,No Team",
+    },
+    {
+      "line": 123,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-AR,Agustin Ramirez,No Team",
+    },
+    {
+      "line": 124,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-BC,Billy Carlson,No Team",
+    },
+    {
+      "line": 125,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-CF,Cecil Fielder,No Team",
+    },
+    {
+      "line": 126,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-CM,Chase Meidroth,No Team",
+    },
+    {
+      "line": 127,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-CR,Cal Raleigh,No Team",
+    },
+    {
+      "line": 128,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-CS,Cam Smith,No Team",
+    },
+    {
+      "line": 129,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-CS,Chandler Simpson,No Team",
+    },
+    {
+      "line": 130,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-CY,Carl Yastrzemski,No Team",
+    },
+    {
+      "line": 131,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-DB,Drew Burress,No Team",
+    },
+    {
+      "line": 132,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-DM,Don Mattingly,No Team",
+    },
+    {
+      "line": 133,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-DO,David Ortiz,No Team",
+    },
+    {
+      "line": 134,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-DP,Daniel Pierce,No Team",
+    },
+    {
+      "line": 135,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-DV,Dylan Volantis,No Team",
+    },
+    {
+      "line": 136,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-ET,Eduardo Tait,No Team",
+    },
+    {
+      "line": 137,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-GK,Gavin Kilen,No Team",
+    },
+    {
+      "line": 138,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-GS,Genei Sato,No Team",
+    },
+    {
+      "line": 139,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-HJ,Howard Johnson,No Team",
+    },
+    {
+      "line": 140,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-II,Ike Irish,No Team",
+    },
+    {
+      "line": 141,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-JB,Jesse Barfield,No Team",
+    },
+    {
+      "line": 142,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-JB,Johnny Bench,No Team",
+    },
+    {
+      "line": 143,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-JE,JC Escarra,No Team",
+    },
+    {
+      "line": 144,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-JG,Jordin Griffin,No Team",
+    },
+    {
+      "line": 145,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-JL,Jhonny Level,No Team",
+    },
+    {
+      "line": 146,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-JM,Jacob Melton,No Team",
+    },
+    {
+      "line": 147,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-JM,Jesus Made,No Team",
+    },
+    {
+      "line": 148,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-JW,Jacob Wilson,No Team",
+    },
+    {
+      "line": 149,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-JW,Jett Williams,No Team",
+    },
+    {
+      "line": 150,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-JY,Jordan Yost,No Team",
+    },
+    {
+      "line": 151,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-KG,Konnor Griffin,No Team",
+    },
+    {
+      "line": 152,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-KM,Kevin McGonigle,No Team",
+    },
+    {
+      "line": 153,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-KS,KJ Scobey,No Team",
+    },
+    {
+      "line": 154,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-LB,Lawrence Butler,No Team",
+    },
+    {
+      "line": 155,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-LC,Levi Clark,No Team",
+    },
+    {
+      "line": 156,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-LH,Luis Hernandez,No Team",
+    },
+    {
+      "line": 157,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-MB,Moises Ballesteros,No Team",
+    },
+    {
+      "line": 158,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-MH,Marek Houston,No Team",
+    },
+    {
+      "line": 159,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-MM,Mark McGwire,No Team",
+    },
+    {
+      "line": 160,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-MN,Mason Neville,No Team",
+    },
+    {
+      "line": 161,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-MR,Manuel Rodriguez,No Team",
+    },
+    {
+      "line": 162,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-MR,Mariano Rivera,No Team",
+    },
+    {
+      "line": 163,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-MW,Matt Wilkinson,No Team",
+    },
+    {
+      "line": 164,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-NK,Nick Kurtz,No Team",
+    },
+    {
+      "line": 165,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-NR,Nolan Ryan,No Team",
+    },
+    {
+      "line": 166,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-NS,Noah Sheffield,No Team",
+    },
+    {
+      "line": 167,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-PM,Paul Molitor,No Team",
+    },
+    {
+      "line": 168,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-PM,Pedro Martinez,No Team",
+    },
+    {
+      "line": 169,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-RC,Roger Clemens,No Team",
+    },
+    {
+      "line": 170,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-RP,Rafael Palmeiro,No Team",
+    },
+    {
+      "line": 171,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-RR,Rainiel Rodriguez,No Team",
+    },
+    {
+      "line": 172,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-SC,Steve Carlton,No Team",
+    },
+    {
+      "line": 173,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-SG,Sean Gamble,No Team",
+    },
+    {
+      "line": 174,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-SG,Steve Garvey,No Team",
+    },
+    {
+      "line": 175,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-SS,Sammy Sosa,No Team",
+    },
+    {
+      "line": 176,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-TB,Travis Bazzana,No Team",
+    },
+    {
+      "line": 177,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-TP,Tony Perez,No Team",
+    },
+    {
+      "line": 178,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-VA,Victor Arias,No Team",
+    },
+    {
+      "line": 179,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-WB,Wade Boggs,No Team",
+    },
+    {
+      "line": 180,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-XN,Xavier Neyens,No Team",
+    },
+    {
+      "line": 181,
+      "reason": "Not under any section heading",
+      "text": "SSSb3-YM,Yadier Molina,No Team",
+    },
+  ],
+  "skippedSections": [],
+}
+`;
+
 exports[`golden — CSV fixtures > prospect-team-cells.csv: leaf and set parses > leaf parse 1`] = `
 {
   "format": "csv",

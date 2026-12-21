@@ -190,7 +190,7 @@ export type ParallelBuildResult = {
    * short that many cards until it is built again.
    */
   deletedCount?: number;
-  /** Per side: cards the parallel's marketplace lists that the source does not have. */
+  /** Per side: cards the parallel's marketplace lists that the source does not have and the build did not keep (a rival, a number too long to store). */
   extraOnMarketplace: {
     bsc: { count: number; cards: string[] };
     sportlots: { count: number; cards: string[] };
@@ -213,7 +213,11 @@ export type ParallelBuildResult = {
    * fields below are read only for `addNew`.
    */
   mode?: "rebuild" | "addNew";
-  /** Cards born from a marketplace row this run, which cards (capped at 50). */
+  /**
+   * Cards born from a marketplace row this run, which cards (capped at 50).
+   * NEO-917: a rebuild sets it too, for the marketplace's own cards no source
+   * card claimed, which it keeps as cards of the parallel.
+   */
   added?: { count: number; cards: string[] };
   /** Per side: marketplace cards that might already be here — left for the operator. */
   ties?: {
@@ -354,6 +358,11 @@ export function addedText(result: ParallelBuildResult): string {
   return parts.join(", ");
 }
 
+/** "3 left off — not on either marketplace's list": the built line's clause (NEO-917). The Set Up ledger says just "3 left off". */
+export function leftOffText(count: number): string {
+  return `${count} left off — not on either marketplace's list`;
+}
+
 /** NEO-535 — the built line's clause for copies whose titles need a fix. */
 export function titlesToFixText(count: number): string {
   return `${count} ${count === 1 ? "title needs" : "titles need"} a fix`;
@@ -460,7 +469,8 @@ export function builtText(
     ([side, count]) => `${count} on ${SIDE_LABEL[side]} that ${source} doesn't have`,
   );
 
-  if (!result.rebuilt && result.copied === 0) {
+  const added = result.added?.count ?? 0;
+  if (!result.rebuilt && result.copied === 0 && added === 0) {
     const total = result.copied + result.notCopied;
     return [
       `Nothing copied — none of ${possessive(source)} ${plural(total, "card", "cards")} turned up on this parallel's marketplace checklists`,
@@ -469,7 +479,10 @@ export function builtText(
   }
 
   const verb = result.rebuilt ? "Rebuilt" : "Built";
-  const parts = [`${verb} ${plural(result.copied, "card", "cards")}`];
+  // NEO-917 — a parallel with nothing copied but cards added is a build of those.
+  const parts = [
+    `${verb} ${plural(result.copied > 0 || added === 0 ? result.copied : added, "card", "cards")}`,
+  ];
   for (const side of SIDES) {
     if (result.unlinked[side] > 0) {
       parts.push(`${result.unlinked[side]} without a ${SIDE_LABEL[side]} card`);
@@ -483,7 +496,7 @@ export function builtText(
     }
   }
   if (result.notCopied > 0) {
-    parts.push(`${result.notCopied} left off — not on either marketplace's list`);
+    parts.push(leftOffText(result.notCopied));
   }
   if ((result.skippedChangedSource ?? 0) > 0) {
     parts.push(
@@ -520,6 +533,9 @@ export function builtText(
     parts.push(
       `${plural(legacy, "old link", "old links")} to ${possessive(source)} cards removed`,
     );
+  }
+  if (added > 0) {
+    parts.push(`${added} added that ${source} doesn't have`);
   }
   parts.push(...extraClauses);
   return parts.join(", ");
@@ -730,6 +746,8 @@ export function detailBuckets(
   }
   const lists = result.cards;
   const buckets: DetailBucket[] = [
+    // NEO-917 — the marketplace's own cards a rebuild kept as cards of the parallel.
+    { label: "Added", count: result.added?.count ?? 0, cards: result.added?.cards ?? [] },
     {
       label: "Left off — not on either marketplace's list",
       count: result.notCopied,

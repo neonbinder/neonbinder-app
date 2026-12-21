@@ -75,11 +75,35 @@
  *     way, and the fetched card is wanted by no card's full key, so a tie
  *     stays unlinked. The link carries `via: "prefix"`: the copy then takes the
  *     fetched card's own number.
+ *   • ENDING (NEO-917, Jason 2026-12-19: "Match on a different ending: same
+ *     player, one number is the other plus extra letters, and exactly one
+ *     possible match each way. The card keeps its own printed number."). The
+ *     prefix tier's twin, on the other end of the number: "SSSb1-AB" against
+ *     "SSSb1-ABA" (`cardNumbersDifferByEnding`, either direction; letters
+ *     straight after a digit are variation-like, so "38" / "38b" and "38" /
+ *     "38SP" never qualify). The prefix tier settles FIRST, on its own
+ *     candidates and reach, exactly as before the ending tier existed; the
+ *     ending tier then runs only for a card with no prefix candidate, against
+ *     fetched cards that are no card's prefix candidate. Same guards as the
+ *     prefix tier: the same players (`sameWho`; a team card keyed on its
+ *     number alone has no player, so it never takes an ending) and variation,
+ *     the fetched card wanted by no card's full key and reachable by number
+ *     from no card, and a link only on exactly one candidate each way (counted
+ *     among the ending tier's own cards). A number longer than
+ *     `MAX_CARD_NUMBER_LENGTH` takes no part. The link carries `via: "ending"`:
+ *     the copy takes the fetched card's own number, as for a prefix.
+ *     `options.noEndingFor` lists NB cards that sit the ending tier out (the
+ *     add-new build's source cards already on the parallel). A fetched card
+ *     that is an ending candidate of a card left unlinked is a TIE, not a new
+ *     card: it is not in `unclaimed` (`tied`), so nothing is born from it.
  */
 
 import { cardNumberStem } from "../../lib/cards/variations";
 import {
+  MAX_CARD_NUMBER_LENGTH,
+  cardNumbersDifferByEnding,
   cardNumbersDifferOnlyByPrefix,
+  exactChecklistNumber,
   splitCardNumberPrefix,
 } from "../../lib/cards/card-number";
 import { nameKey, playersKey } from "../../lib/cards/card-name";
@@ -130,10 +154,12 @@ export type FetchedParallelCard = {
 };
 
 /**
- * How a link was made: the full key, the number alone, an earlier link, or a
- * number that differs from the NB card's only in its prefix (NEO-616).
+ * How a link was made: the full key, the number alone, an earlier link, a
+ * number that differs from the NB card's only in its prefix (NEO-616), or one
+ * that is the NB card's number plus (or minus) extra letters at the end
+ * (NEO-917).
  */
-export type LinkVia = "key" | "number" | "earlierLink" | "prefix";
+export type LinkVia = "key" | "number" | "earlierLink" | "prefix" | "ending";
 
 export type CardLinkOutcome =
   | { kind: "linked"; card: FetchedParallelCard; via: LinkVia }
@@ -152,6 +178,13 @@ export type SideLinkResult = {
    * fetch order.
    */
   unclaimed: FetchedParallelCard[];
+  /**
+   * NEO-917 — fetched cards left out of `unclaimed` because the ending tier
+   * found them a candidate of a card it then did not link (a rival, or a card
+   * that had two candidates): a tie for the operator, never a new card. In
+   * fetch order.
+   */
+  tied: FetchedParallelCard[];
 };
 
 export type LinkOptions = {
@@ -166,6 +199,11 @@ export type LinkOptions = {
    * only to break a tie between candidates (see the header).
    */
   earlierRefsByKey?: ReadonlyMap<string, ReadonlySet<string>>;
+  /**
+   * NEO-917 — ids of NB cards that take no part in the ending tier (they can
+   * neither link by an ending nor be counted as rivals for one).
+   */
+  noEndingFor?: ReadonlySet<string>;
 };
 
 type Identity =
@@ -232,6 +270,20 @@ function sameWho(id: Identity, f: FetchedParallelCard, nameTags: NameTagSet): bo
   }
   // A card with no recorded names: its title is the only string it kept.
   return id.key.length > 0 && fetchedNameKey === id.key;
+}
+
+/**
+ * NEO-917 — is a marketplace card the same player(s) as an NB card, by the
+ * linker's own name test (`sameWho`)? A card keyed on its number alone (a team
+ * card) names no player, so it is never the same player as anything.
+ */
+export function sameWhoAsCard(
+  card: LinkableNbCard,
+  f: FetchedParallelCard,
+  nameTags: NameTagSet,
+): boolean {
+  const who = identityOf(card, nameTags);
+  return who.kind !== "number" && sameWho(who, f, nameTags);
 }
 
 /** Name suffixes that are not a surname: "Ken Griffey Jr." → "griffey". */
@@ -315,6 +367,20 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   const bucket = map.get(key);
   if (bucket) bucket.push(value);
   else map.set(key, [value]);
+}
+
+/**
+ * NEO-917 — each number a printed number reduces to by taking a trailing run of
+ * letters off its end ("SSSb1-ABA" → "SSSb1-AB", "SSSb1-A"): the numbers it
+ * could be an ending of. Candidates only; `cardNumbersDifferByEnding` decides.
+ */
+function endingBases(printed: string): string[] {
+  const bases: string[] = [];
+  for (let end = printed.length - 1; end > 0; end--) {
+    if (!/[A-Za-z]/.test(printed[end])) break;
+    bases.push(printed.slice(0, end));
+  }
+  return bases;
 }
 
 /**
@@ -443,6 +509,37 @@ export function linkCardsToSide(
     );
   };
 
+  // NEO-917 — the fetched cards by the number they extend (each way a trailing
+  // run of letters can come off) and by the number as printed, for the ending
+  // tier. As printed, case kept, like the prefix tier.
+  const byPrinted = new Map<string, number[]>();
+  const byEndingBase = new Map<string, number[]>();
+  fetched.forEach((f, i) => {
+    const printed = exactChecklistNumber(f.cardNumber);
+    push(byPrinted, printed, i);
+    for (const base of endingBases(printed)) push(byEndingBase, base, i);
+  });
+  const endingCandidatesOf = (card: LinkableNbCard): number[] => {
+    const who = identityOf(card, options.nameTags);
+    // A team card is keyed on its number alone: no player to be "the same".
+    if (who.kind === "number") return [];
+    if (card.cardNumber.trim().length > MAX_CARD_NUMBER_LENGTH) return [];
+    const printed = exactChecklistNumber(card.cardNumber);
+    const near = new Set<number>(byEndingBase.get(printed) ?? []);
+    for (const base of endingBases(printed)) {
+      for (const i of byPrinted.get(base) ?? []) near.add(i);
+    }
+    return [...near]
+      .filter(
+        (i) =>
+          fetched[i].cardNumber.trim().length <= MAX_CARD_NUMBER_LENGTH &&
+          cardNumbersDifferByEnding(card.cardNumber, fetched[i].cardNumber) &&
+          sameVariation(card, i) &&
+          sameWho(who, fetched[i], options.nameTags),
+      )
+      .sort((a, b) => a - b);
+  };
+
   const outcomes = new Map<string, CardLinkOutcome>();
   const taken = new Set<number>();
   for (const card of nbCards) {
@@ -468,7 +565,7 @@ export function linkCardsToSide(
   };
   // NEO-616 — the prefix tier's candidates, for every unlinked card, and how
   // many such cards each fetched card is a candidate of (the reverse end of
-  // its exactly-one guard).
+  // its exactly-one guard). Settled first, on its own.
   const prefixHits = new Map<string, number[]>();
   const prefixReach = new Map<number, number>();
   for (const card of nbCards) {
@@ -478,6 +575,24 @@ export function linkCardsToSide(
     const hits = prefixCandidatesOf(card);
     prefixHits.set(card.id, hits);
     for (const i of hits) prefixReach.set(i, (prefixReach.get(i) ?? 0) + 1);
+  }
+  // NEO-917 — the ending tier, only for an unlinked card with no prefix
+  // candidate and fetched cards that are no card's prefix candidate, with its
+  // own reach count. A fetched card it found for a card left unlinked is a tie
+  // if no link takes it (see `tied`).
+  const endingHits = new Map<string, number[]>();
+  const endingReach = new Map<number, number>();
+  const endingReached = new Set<number>();
+  for (const card of nbCards) {
+    if (outcomes.get(card.id)?.kind === "linked") continue;
+    if ((prefixHits.get(card.id) ?? []).length > 0) continue;
+    if (options.noEndingFor?.has(card.id)) continue;
+    const hits = endingCandidatesOf(card).filter((i) => !prefixReach.has(i));
+    endingHits.set(card.id, hits);
+    for (const i of hits) {
+      endingReach.set(i, (endingReach.get(i) ?? 0) + 1);
+      endingReached.add(i);
+    }
   }
   for (const card of nbCards) {
     const outcome = outcomes.get(card.id);
@@ -507,6 +622,17 @@ export function linkCardsToSide(
         (numberReach.get(byPrefix[0]) ?? 0) === 0
       ) {
         propose(card.id, byPrefix[0], "prefix");
+        continue;
+      }
+      // Ending (NEO-917): the same guards, for a card with no prefix candidate.
+      const byEnding = endingHits.get(card.id) ?? [];
+      if (
+        byEnding.length === 1 &&
+        endingReach.get(byEnding[0]) === 1 &&
+        (claimsByFetched.get(byEnding[0]) ?? 0) === 0 &&
+        (numberReach.get(byEnding[0]) ?? 0) === 0
+      ) {
+        propose(card.id, byEnding[0], "ending");
       }
     } else if (outcome?.kind === "ambiguous" && options.earlierRefsByKey) {
       const earlier = options.earlierRefsByKey.get(cardKey(card, options.nameTags));
@@ -533,7 +659,12 @@ export function linkCardsToSide(
     else none++;
   }
   const unclaimed = fetched.filter(
-    (_, i) => !taken.has(i) && (claimsByFetched.get(i) ?? 0) === 0,
+    (_, i) =>
+      !taken.has(i) && (claimsByFetched.get(i) ?? 0) === 0 && !endingReached.has(i),
   );
-  return { outcomes, linked, ambiguous, none, unclaimed };
+  const tied = fetched.filter(
+    (_, i) =>
+      !taken.has(i) && (claimsByFetched.get(i) ?? 0) === 0 && endingReached.has(i),
+  );
+  return { outcomes, linked, ambiguous, none, unclaimed, tied };
 }

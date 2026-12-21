@@ -150,6 +150,13 @@ export const CHECKLISTS = {
    * Insert by "Make insert of…"; its fetch still reads BSC's parallel filter.
    */
   toppsUpdate2026Oversized1991: "2026-topps-update-1991-topps-baseball-35th-anniversary-oversized",
+  /**
+   * Baseball 2026 Wild Card Splat Summer Splash, Insert "Rainbow Blue": all 180 cards (60 players, each on
+   * `SSSb1-`, `SSSb2-` and `SSSb3-`), `No Team` on every row (the set is unlicensed and BSC names no team).
+   * 21 numbers are each on two players' rows (`SSSb1-PM` is Paul Molitor and Pedro Martinez), so those
+   * pair by number and name together (NEO-917).
+   */
+  wildCardRainbowBlue2026: "2026-wild-card-splat-summer-splash-insert-rainbow-blue",
 } as const;
 
 export type ChecklistName = (typeof CHECKLISTS)[keyof typeof CHECKLISTS];
@@ -223,6 +230,8 @@ const MATCH_CARDS: Record<ChecklistName, MatchCardsFact> = {
   // A capture of BSC's own 76 cards: every row is its card, by number and name.
   "2026-topps-update-1991-topps-baseball-35th-anniversary-chrome-autographs": opens(false),
   "2026-topps-update-1991-topps-baseball-35th-anniversary-oversized": opens(false),
+  // BSC's own 180 cards; the 21 shared numbers are told apart by player.
+  "2026-wild-card-splat-summer-splash-insert-rainbow-blue": opens(false),
 };
 
 /** NEO-640: does this fetch open Match Cards, on this run's SportLots switch? */

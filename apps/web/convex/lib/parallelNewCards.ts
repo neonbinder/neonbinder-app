@@ -46,10 +46,11 @@ import {
   cardKey,
   fetchedIsVariation,
   linkCardsToSide,
+  sameWhoAsCard,
   type FetchedParallelCard,
   type LinkableNbCard,
 } from "./parallelCardLink";
-import { preferCardNumber } from "../../lib/cards/card-number";
+import { exactChecklistNumber, preferCardNumber } from "../../lib/cards/card-number";
 import type { NameTagSet } from "../../lib/cards/staff-code-tokens";
 import type { PlatformSide } from "../platformSlots";
 
@@ -151,6 +152,113 @@ function asLinkable(f: FetchedParallelCard, id: string): LinkableNbCard {
   };
 }
 
+/**
+ * Step 4 of the add-new plan, and the rebuild's too (NEO-917): the marketplace
+ * cards no source card claims, on each side, become the cards BORN from them.
+ * A BSC card and a SportLots card share one born card only on an exactly-one
+ * pair (`linkCardsToSide` with one side's cards as the NB cards and the other's
+ * as the fetched ones); a rival is a TIE on both sides, left for the operator.
+ * A born card's number is the marketplace's number as given, trimmed; across
+ * sides the one `preferCardNumber` picks (BSC first on a tie). BSC's cards
+ * first (fetch order), then SportLots-only ones.
+ */
+export function pairLeftoverAcrossSides(
+  leftover: Record<PlatformSide, readonly FetchedParallelCard[]>,
+  parallelPrefix: string | undefined,
+  nameTags: NameTagSet,
+): { born: PlannedBorn[]; ties: Record<PlatformSide, FetchedParallelCard[]> } {
+  const ties: Record<PlatformSide, FetchedParallelCard[]> = { bsc: [], sportlots: [] };
+  const born: PlannedBorn[] = [];
+  const strip = (f: FetchedParallelCard): string => f.cardNumber.trim();
+  const bscLeft = leftover.bsc;
+  const slLeft = leftover.sportlots;
+  const paired = new Set<FetchedParallelCard>();
+  if (bscLeft.length > 0 && slLeft.length > 0) {
+    const asNb = bscLeft.map((f, i) => asLinkable(f, String(i)));
+    const across = linkCardsToSide(asNb, slLeft, {
+      nb: parallelPrefix,
+      fetched: parallelPrefix,
+    }, { nameTags });
+    const slUnclaimed = new Set(across.unclaimed);
+    const slTaken = new Set<FetchedParallelCard>();
+    bscLeft.forEach((b, i) => {
+      const outcome = across.outcomes.get(String(i));
+      if (outcome?.kind === "linked") {
+        slTaken.add(outcome.card);
+        paired.add(b);
+        paired.add(outcome.card);
+        born.push({
+          cardNumber: preferCardNumber(strip(b), strip(outcome.card)),
+          bsc: b,
+          sportlots: outcome.card,
+        });
+      } else if (outcome?.kind === "ambiguous") {
+        paired.add(b);
+        ties.bsc.push(b);
+      }
+    });
+    for (const s of slLeft) {
+      if (slTaken.has(s)) continue;
+      if (!slUnclaimed.has(s)) {
+        paired.add(s);
+        ties.sportlots.push(s);
+      }
+    }
+  }
+  for (const b of bscLeft) {
+    if (!paired.has(b)) born.push({ cardNumber: strip(b), bsc: b });
+  }
+  for (const s of slLeft) {
+    if (!paired.has(s)) born.push({ cardNumber: strip(s), sportlots: s });
+  }
+  return { born, ties };
+}
+
+/** One copy of a rebuild, reduced to what `withholdLeftoverSeenOnACopy` reads. */
+export type RebuildCopyFacts = {
+  /** The insert card the copy is made from (who is on it, whether a variation). */
+  card: LinkableNbCard;
+  /** The number the copy will carry. */
+  cardNumber: string;
+  /** Which sides the copy holds a link on. */
+  linked: Record<PlatformSide, boolean>;
+};
+
+/**
+ * NEO-917 (rebuild only) — a leftover marketplace card from one side is NOT
+ * born when a copy in this build lacks that side and is plausibly the same card:
+ * the same player(s) (the linker's own name test, `sameWhoAsCard`), or the same
+ * number and variation flag. It stays counted in `extraOnMarketplace`, as on
+ * main, instead of becoming a second card beside the copy. The add-new build
+ * does not use it.
+ */
+export function withholdLeftoverSeenOnACopy(
+  leftover: Record<PlatformSide, readonly FetchedParallelCard[]>,
+  copies: readonly RebuildCopyFacts[],
+  nameTags: NameTagSet,
+): {
+  kept: Record<PlatformSide, FetchedParallelCard[]>;
+  withheld: Record<PlatformSide, FetchedParallelCard[]>;
+} {
+  const kept: Record<PlatformSide, FetchedParallelCard[]> = { bsc: [], sportlots: [] };
+  const withheld: Record<PlatformSide, FetchedParallelCard[]> = { bsc: [], sportlots: [] };
+  for (const side of SIDES) {
+    const lacking = copies.filter((c) => !c.linked[side]);
+    for (const f of leftover[side]) {
+      const number = exactChecklistNumber(f.cardNumber);
+      const seen = lacking.some(
+        (c) =>
+          sameWhoAsCard(c.card, f, nameTags) ||
+          ((exactChecklistNumber(c.cardNumber) === number ||
+            exactChecklistNumber(c.card.cardNumber) === number) &&
+            fetchedIsVariation(f) === c.card.isVariation),
+      );
+      (seen ? withheld : kept)[side].push(f);
+    }
+  }
+  return { kept, withheld };
+}
+
 export function planNewParallelCards(
   input: NewParallelCardsInput,
 ): NewParallelCardsPlan {
@@ -218,10 +326,19 @@ export function planNewParallelCards(
     if (fresh.length === 0) continue;
 
     // 3. The new cards against the insert's source cards.
-    const toSource = linkCardsToSide(source, fresh, {
-      nb: prefixes.source,
-      fetched: prefixes.parallel,
-    }, { nameTags });
+    // NEO-917 — a source card already on the parallel takes no ending: a new
+    // card "S-ABA" is not its twin when the parallel already holds "S-AB".
+    const toSource = linkCardsToSide(
+      source,
+      fresh,
+      { nb: prefixes.source, fetched: prefixes.parallel },
+      {
+        nameTags,
+        noEndingFor: new Set(
+          source.filter((c) => parallelKeys.has(cardKey(c, nameTags))).map((c) => c.id),
+        ),
+      },
+    );
     const claimed = new Set<FetchedParallelCard>();
     for (const [sourceId, outcome] of toSource.outcomes) {
       if (outcome.kind !== "linked") continue;
@@ -234,7 +351,7 @@ export function planNewParallelCards(
       }
       const copy = copiesBySource.get(sourceId) ?? { sourceCardId: sourceId };
       copy[side] = outcome.card;
-      if (outcome.via === "prefix") {
+      if (outcome.via === "prefix" || outcome.via === "ending") {
         const numbers = prefixNumbers.get(sourceId) ?? {};
         numbers[side] = outcome.card.cardNumber.trim();
         prefixNumbers.set(sourceId, numbers);
@@ -250,51 +367,9 @@ export function planNewParallelCards(
   }
 
   // 4. Across sides: one card holds both links only on an exactly-one pair.
-  const born: PlannedBorn[] = [];
-  const strip = (f: FetchedParallelCard): string => f.cardNumber.trim();
-  const bscLeft = leftover.bsc;
-  const slLeft = leftover.sportlots;
-  const paired = new Set<FetchedParallelCard>();
-  if (bscLeft.length > 0 && slLeft.length > 0) {
-    const asNb = bscLeft.map((f, i) => asLinkable(f, String(i)));
-    const across = linkCardsToSide(asNb, slLeft, {
-      nb: prefixes.parallel,
-      fetched: prefixes.parallel,
-    }, { nameTags });
-    const slUnclaimed = new Set(across.unclaimed);
-    const slTaken = new Set<FetchedParallelCard>();
-    bscLeft.forEach((b, i) => {
-      const outcome = across.outcomes.get(String(i));
-      if (outcome?.kind === "linked") {
-        slTaken.add(outcome.card);
-        paired.add(b);
-        paired.add(outcome.card);
-        born.push({
-          cardNumber: preferCardNumber(strip(b), strip(outcome.card)),
-          bsc: b,
-          sportlots: outcome.card,
-        });
-      } else if (outcome?.kind === "ambiguous") {
-        paired.add(b);
-        ties.bsc.add(b);
-      }
-    });
-    for (const s of slLeft) {
-      if (slTaken.has(s)) continue;
-      if (!slUnclaimed.has(s)) {
-        paired.add(s);
-        ties.sportlots.add(s);
-      }
-    }
-  }
-  const bornAlone = (side: PlatformSide) =>
-    leftover[side].filter((f) => !paired.has(f));
-  for (const b of bornAlone("bsc")) {
-    born.push({ cardNumber: strip(b), bsc: b });
-  }
-  for (const s of bornAlone("sportlots")) {
-    born.push({ cardNumber: strip(s), sportlots: s });
-  }
+  const across = pairLeftoverAcrossSides(leftover, prefixes.parallel, nameTags);
+  const born = across.born;
+  for (const side of SIDES) for (const f of across.ties[side]) ties[side].add(f);
 
   const copies = [...copiesBySource.values()]
     .sort(

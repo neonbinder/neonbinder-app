@@ -128,6 +128,7 @@ import {
 import {
   cardNumbersAgree,
   compareCardNumbers,
+  MAX_CARD_NUMBER_LENGTH,
   preferCardNumber,
 } from "../lib/cards/card-number";
 // NEO-212: the SINGLE career-timeline ordering, shared with `enrichPlayer` in
@@ -5363,15 +5364,8 @@ const MAX_LABEL_LENGTH = 200;
 // use while still bounding the blast radius.
 const MAX_CARDS_PER_COMMIT = 5000;
 
-/**
- * NEO-602 (security review) — the longest card number a batch may carry. The
- * number is a client-supplied string that is echoed into error messages
- * (`card #...`) and stored on the same-name pick step's review row
- * (`playerContext.cards[].number`), so it is bounded at the boundary like
- * every name beside it. The longest real number is a handful of characters
- * ("RP36", "CHR-123a", "BDC-172"); 32 is far above any of them.
- */
-export const MAX_CARD_NUMBER_LENGTH = 32;
+/** NEO-602 — the longest card number a batch may carry; defined in `lib/cards/card-number.ts` (NEO-917), re-exported here. */
+export { MAX_CARD_NUMBER_LENGTH };
 
 /**
  * NEO-251 (security review) — the shape this bound needs to see.
