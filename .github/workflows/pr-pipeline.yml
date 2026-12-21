@@ -1910,19 +1910,16 @@ jobs:
       - name: .agents holds only links to .claude/skills
         run: |
           set -euo pipefail
-          [ -e .agents ] || [ -L .agents ] || { echo "OK — no .agents."; exit 0; }
           bad=0
-          if [ -L .agents ] || [ -L .agents/skills ]; then
-            echo "::error::.agents and .agents/skills must be real directories."
-            bad=1
-          fi
-          while IFS= read -r -d '' p; do
-            name="${p#.agents/skills/}"
-            if [ ! -L "$p" ] || [ "$p" != ".agents/skills/$name" ] || [ "$(readlink "$p")" != "../../.claude/skills/$name" ] || [ ! -f "$p/SKILL.md" ]; then
+          # The git index, not the disk: a submodule entry checks out as an
+          # empty directory. 120000 is git's mode for a symlink.
+          while IFS= read -r -d '' e; do
+            p="${e#*$'\t'}"; name="${p#.agents/skills/}"
+            if [ "${e%% *}" != 120000 ] || [ "$p" != ".agents/skills/$name" ] || [ "$(readlink "$p")" != "../../.claude/skills/$name" ] || [ ! -f "$p/SKILL.md" ]; then
               printf '::error::Not a link to its skill in .claude/skills: %q\n' "$p"
               bad=1
             fi
-          done < <(find .agents ! -type d -print0)
+          done < <(git ls-files -s -z -- .agents)
           [ "$bad" -eq 0 ] || exit 1
           echo "OK — .agents holds only links to .claude/skills."
 
