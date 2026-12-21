@@ -6336,3 +6336,44 @@ describe("NEO-906: tidyWorklist.setWorklist is admin-gated", () => {
     );
   });
 });
+
+/**
+ * NEO-924 — `tidyAnswers.answer` is an operator action (`requireAdmin` before any
+ * work), and everything it calls is internal. Behaviour is pinned in
+ * `tidyAnswers*.test.ts`.
+ */
+describe("NEO-924: tidyAnswers.answer is admin-gated", () => {
+  const src = () => readFileSync(join(__dirname, "tidyAnswers.ts"), "utf8");
+
+  test("answer is a public action and calls requireAdmin before any work", () => {
+    expect(src()).toContain("export const answer = action({");
+    const body = src().slice(src().indexOf("export const answer = action("));
+    const guard = body.indexOf("await requireAdmin(ctx)");
+    expect(guard).toBeGreaterThan(-1);
+    expect(guard).toBeLessThan(body.indexOf("answerPass(ctx"));
+  });
+
+  test.each([
+    ["answerAs", "internalAction"],
+    ["applyAnswerPage", "internalMutation"],
+    ["answerNameLookup", "internalQuery"],
+    ["answerCardLeaf", "internalQuery"],
+  ])("%s trusts its arguments, so it is internal", (fn, kind) => {
+    expect(src()).toContain(`export const ${fn} = ${kind}({`);
+    expect(src()).not.toMatch(new RegExp(`export const ${fn} = (action|query|mutation)\\(`));
+  });
+
+  test("an anonymous call is refused", async () => {
+    const t = convexTest(schema, modules);
+    const id = await seedSport(t);
+    await expect(t.action(api.tidyAnswers.answer, { setId: id, answers: [] })).rejects.toThrow(/not authenticated/i);
+  });
+
+  test("a signed-in non-admin is refused", async () => {
+    const t = convexTest(schema, modules);
+    const id = await seedSport(t);
+    await expect(t.withIdentity(SIGNED_IN).action(api.tidyAnswers.answer, { setId: id, answers: [] })).rejects.toThrow(
+      /admin access required/i,
+    );
+  });
+});
