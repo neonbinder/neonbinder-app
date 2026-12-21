@@ -13,6 +13,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import schema from "../schema";
 import { MCP_GUIDE } from "./guide";
+import { Protocol } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import { handleMcpPost, type McpDeps } from "./server";
 
 const modules = (import.meta as unknown as {
@@ -32,6 +33,12 @@ const OTHER_SESSION = "sess_2belongstosomeoneelse000000";
 const CREATED_SESSION = "sess_2freshlycreatedbyclerk00000";
 const JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyXzIifQ.signature-do-not-log";
 const TICKET = "sit_one_time_ticket_secret_do_not_log";
+const OAUTH_JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyXzIifQ.c2lnbmF0dXJl";
+const INIT = {
+  protocolVersion: "2025-06-18",
+  capabilities: {},
+  clientInfo: { name: "test", version: "1" },
+};
 
 const SETS_RESULT = {
   sets: [{ setId: "k1", label: "2026 Topps Series 1", sportLabel: "Baseball" }],
@@ -146,9 +153,11 @@ beforeEach(() => {
   process.env.CLERK_SECRET_KEY = SECRET_KEY;
   process.env.CLERK_FRONTEND_API_URL = FAPI_URL;
   process.env.MCP_RESOURCE_URL = RESOURCE;
+  process.env.CLERK_JWT_KEY = "-----BEGIN PUBLIC KEY-----\nexample\n-----END PUBLIC KEY-----";
 });
 
 afterEach(() => {
+  delete process.env.CLERK_JWT_KEY;
   delete process.env.CLERK_SECRET_KEY;
   delete process.env.CLERK_FRONTEND_API_URL;
   delete process.env.MCP_RESOURCE_URL;
@@ -178,6 +187,65 @@ describe("JSON-RPC over POST /mcp", () => {
       },
     });
     expect(json?.result.capabilities.tools).toBeDefined();
+  });
+
+  test("initialize opens the caller's session and returns Mcp-Session-Id", async () => {
+    const calls = stubClerk();
+    const { res, json } = await call(rpc("initialize", INIT));
+    expect(res.status).toBe(200);
+    expect(json?.result.serverInfo.name).toBe("neonbinder");
+    expect(res.headers.get("mcp-session-id")).toBe(CREATED_SESSION);
+    expect(calls.some((c) => c.includes("/sign_in_tokens"))).toBe(true);
+  });
+
+  test("initialize that cannot open a session still answers, with no header", async () => {
+    stubClerk({ mint: { status: 500, body: {} } });
+    const { res, json } = await call(rpc("initialize", INIT));
+    expect(res.status).toBe(200);
+    expect(json?.result.serverInfo.name).toBe("neonbinder");
+    expect(res.headers.get("mcp-session-id")).toBeNull();
+  });
+
+  test("the next call echoes the id from initialize and reuses it: no second session is created", async () => {
+    const calls = stubClerk({
+      sessions: { [CREATED_SESSION]: { user_id: SUBJECT, status: "active" } },
+    });
+    const init = await call(rpc("initialize", INIT));
+    const id = init.res.headers.get("mcp-session-id");
+    expect(id).toBe(CREATED_SESSION);
+    const ticketsAfterInit = calls.filter((c) => c.includes("/sign_in_tokens")).length;
+    const next = await call(rpc("tools/call", { name: "sets_to_build", arguments: {} }), {
+      headers: { "mcp-session-id": id! },
+    });
+    expect(next.json?.result.isError).toBeUndefined();
+    expect(calls.filter((c) => c.includes("/sign_in_tokens"))).toHaveLength(ticketsAfterInit);
+    expect(next.res.headers.get("mcp-session-id")).toBe(CREATED_SESSION);
+  });
+
+  test("the tool-call log line says whether the session was reused", async () => {
+    stubClerk({ sessions: { [OWN_SESSION]: { user_id: SUBJECT, status: "active" } } });
+    const logs = captureLogs();
+    try {
+      await call(rpc("tools/call", { name: "sets_to_build", arguments: {} }), {
+        headers: { "mcp-session-id": OWN_SESSION },
+      });
+      await call(rpc("tools/call", { name: "sets_to_build", arguments: {} }));
+    } finally {
+      logs.restore();
+    }
+    const lines = logs.lines.filter((l) => l.includes("mcp_tool_call")).map((l) => JSON.parse(l));
+    expect(lines.map((l) => l.reusedSession)).toEqual([true, false]);
+  });
+
+  test("an echoed id that stopped being active or owned is re-checked on initialize too", async () => {
+    const calls = stubClerk({
+      sessions: { [OTHER_SESSION]: { user_id: OTHER_SUBJECT, status: "active" } },
+    });
+    const { res } = await call(rpc("initialize", INIT), {
+      headers: { "mcp-session-id": OTHER_SESSION },
+    });
+    expect(calls.some((c) => c.includes(`/sessions/${OTHER_SESSION}/tokens`))).toBe(false);
+    expect(res.headers.get("mcp-session-id")).toBe(CREATED_SESSION);
   });
 
   test("an unknown protocol version is answered with one the server supports", async () => {
@@ -311,6 +379,14 @@ describe("authentication answers", () => {
     expect(bad.text).toBe(missing.text);
   });
 
+  test("an OAuth JWT with no CLERK_JWT_KEY is 503, and Clerk is never called", async () => {
+    const calls = stubClerk();
+    delete process.env.CLERK_JWT_KEY;
+    const { res } = await call(rpc("ping"), { token: OAUTH_JWT });
+    expect(res.status).toBe(503);
+    expect(calls).toHaveLength(0);
+  });
+
   test("Clerk being down is 502, an unconfigured deployment is 503", async () => {
     stubClerk({ verify: { status: 500, body: {} } });
     expect((await call(rpc("ping"))).res.status).toBe(502);
@@ -441,6 +517,16 @@ describe("the minted JWT never leaves the process", () => {
   test("not in any response, header or log line, whole or in part", async () => {
     stubClerk();
     const logs = captureLogs();
+    const seenByHandlers: Array<Record<string, string>> = [];
+    const original = (Protocol.prototype as any)._onrequest;
+    vi.spyOn(Protocol.prototype as any, "_onrequest").mockImplementation(function (
+      this: unknown,
+      request: unknown,
+      extra: { requestInfo?: { headers?: Record<string, string> } },
+    ) {
+      seenByHandlers.push({ ...(extra?.requestInfo?.headers ?? {}) });
+      return original.call(this, request, extra);
+    });
     let all = "";
     try {
       for (const body of [
@@ -469,11 +555,37 @@ describe("the minted JWT never leaves the process", () => {
       expect(all).not.toContain(fragment);
       expect(logs.lines.join("\n")).not.toContain(fragment);
     }
-    // The one line per call names the tool and the outcome, nothing else.
+    // The bearer credential is not in anything the SDK hands to a handler.
+    expect(seenByHandlers.length).toBeGreaterThanOrEqual(4);
+    for (const headers of seenByHandlers) {
+      expect(headers.authorization).toBeUndefined();
+      expect(Object.keys(headers)).not.toContain("authorization");
+      expect(JSON.stringify(headers)).not.toContain(KEY);
+      // Not every header is stripped: the rest of the request still arrives.
+      expect(headers["content-type"]).toBe("application/json");
+    }
+    // The one line per call names who, the tool and the outcome, nothing else:
+    // the public credential id, never the key itself.
     const toolLines = logs.lines.filter((l) => l.includes("mcp_tool_call")).map((l) => JSON.parse(l));
     expect(toolLines).toEqual([
-      { msg: "mcp_tool_call", tool: "sets_to_build", via: "key", ok: true },
-      { msg: "mcp_tool_call", tool: "guide", via: "key", ok: true },
+      {
+        msg: "mcp_tool_call",
+        tool: "sets_to_build",
+        via: "key",
+        subject: SUBJECT,
+        credentialId: KEY_ID,
+        reusedSession: false,
+        ok: true,
+      },
+      {
+        msg: "mcp_tool_call",
+        tool: "guide",
+        via: "key",
+        subject: SUBJECT,
+        credentialId: KEY_ID,
+        reusedSession: false,
+        ok: true,
+      },
     ]);
   });
 });

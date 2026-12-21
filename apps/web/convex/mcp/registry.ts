@@ -97,6 +97,7 @@ const setsToBuild = defineTool({
   inputSchema: {
     sportId: z
       .string()
+      .max(64)
       .optional()
       .describe("A sport id from this tool's own `sports` list; omit for every sport."),
   },

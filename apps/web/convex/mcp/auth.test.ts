@@ -23,6 +23,7 @@ const RESOURCE = "https://mcp.neonbinder.test/mcp";
 const SUBJECT = "user_2xhFjEI5X2qWRvtV13BzSj8H6Dk";
 const KEY = "ak_live_5d41402abc4b2a76b9719d911017c592";
 const KEY_ID = "ak_3beecc9c60adb5f9b850e91a8ee1e992";
+const JWT_KEY = "-----BEGIN PUBLIC KEY-----\nMIIBIjANexample\n-----END PUBLIC KEY-----";
 // Three base64url segments: the shape of a JWT, so it takes the OAuth branch.
 const OAUTH_JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyXzIifQ.c2lnbmF0dXJl";
 
@@ -76,6 +77,7 @@ beforeEach(() => {
   process.env.CLERK_SECRET_KEY = SECRET_KEY;
   process.env.CLERK_FRONTEND_API_URL = FAPI_URL;
   process.env.MCP_RESOURCE_URL = RESOURCE;
+  process.env.CLERK_JWT_KEY = JWT_KEY;
   verifyMachineAuthToken.mockReset();
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -85,6 +87,7 @@ afterEach(() => {
   delete process.env.CLERK_SECRET_KEY;
   delete process.env.CLERK_FRONTEND_API_URL;
   delete process.env.MCP_RESOURCE_URL;
+  delete process.env.CLERK_JWT_KEY;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -222,11 +225,35 @@ describe("OAuth branch", () => {
         via: "oauth",
       },
     });
-    // The verifier is told the audience too, and the secret key; nothing else.
+    // The verifier is told the audience, the secret key and the PEM public key
+    // (so it verifies the signature without a JWKS fetch); nothing else.
     expect(verifyMachineAuthToken).toHaveBeenCalledWith(OAUTH_JWT, {
       secretKey: SECRET_KEY,
+      jwtKey: JWT_KEY,
       audience: RESOURCE,
     });
+  });
+
+  test("a JWT makes no outbound fetch of its own", async () => {
+    const calls = stubVerify({ status: 200, body: apiKey() });
+    verifyMachineAuthToken.mockResolvedValue(oauthToken());
+    await expect(verifyCaller(req(OAUTH_JWT))).resolves.toMatchObject({ ok: true });
+    expect(calls).toHaveLength(0);
+  });
+
+  test("a JWT with no CLERK_JWT_KEY fails closed as not configured: never verified remotely", async () => {
+    const calls = stubVerify({ status: 200, body: apiKey() });
+    verifyMachineAuthToken.mockResolvedValue(oauthToken());
+    delete process.env.CLERK_JWT_KEY;
+    expect(readMcpConfig()).not.toBeNull();
+    await expect(verifyCaller(req(OAUTH_JWT))).resolves.toEqual({
+      ok: false,
+      reason: "unconfigured",
+    });
+    expect(verifyMachineAuthToken).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+    // The key branch does not need the PEM key.
+    await expect(verifyCaller(req(KEY))).resolves.toMatchObject({ ok: true });
   });
 
   test("an opaque oat_ token takes the OAuth branch too", async () => {
@@ -308,5 +335,19 @@ describe("OAuth branch", () => {
     const huge = `${"a".repeat(9000)}.b.c`;
     await expect(verifyCaller(req(huge))).resolves.toMatchObject({ reason: "unauthorized" });
     expect(verifyMachineAuthToken).not.toHaveBeenCalled();
+  });
+
+  test("an opaque oat_ token is capped at the key length; a JWT keeps the larger cap", async () => {
+    verifyMachineAuthToken.mockResolvedValue(oauthToken());
+    const opaque = `oat_${"a".repeat(509)}`;
+    expect(opaque).toHaveLength(513);
+    await expect(verifyCaller(req(opaque))).resolves.toMatchObject({ reason: "unauthorized" });
+    expect(verifyMachineAuthToken).not.toHaveBeenCalled();
+    await expect(verifyCaller(req(`oat_${"a".repeat(508)}`))).resolves.toMatchObject({
+      ok: true,
+    });
+
+    const bigJwt = `${"a".repeat(2000)}.${"b".repeat(2000)}.${"c".repeat(2000)}`;
+    await expect(verifyCaller(req(bigJwt))).resolves.toMatchObject({ ok: true });
   });
 });

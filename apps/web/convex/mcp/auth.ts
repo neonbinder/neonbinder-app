@@ -14,9 +14,15 @@
  *    as the scopes it carries.
  *  - `via: "oauth"` — a Clerk OAuth access token (an admin signed in through
  *    Clerk from Claude, ChatGPT or Gemini). Verified by `@clerk/backend`, and its
- *    `aud` must equal this server's resource URL EXACTLY, so a token minted for
- *    another resource (or the `convex` session template) is never accepted here.
- *    An OAuth token's scopes are what the user consented to; none means none.
+ *    `aud` must CONTAIN this server's resource URL (an exact string match against
+ *    one entry, nothing normalised), so a token minted for another resource (or
+ *    the `convex` session template) is never accepted here. An OAuth token's
+ *    scopes are what the user consented to; none means none.
+ *    A JWT is verified WITHOUT the network: against the instance's PEM public key
+ *    (`CLERK_JWT_KEY`), so a presented token can never make this server fetch a
+ *    JWKS. With no key configured a JWT is refused as "not configured" (503),
+ *    never verified remotely. An opaque `oat_…` token is checked through the
+ *    Backend API and is capped at the same length as a key.
  *
  * ## What this module does NOT decide
  *
@@ -41,6 +47,9 @@
  *                                the JWT issuer in auth.config.ts); the first
  *                                authorization server in the resource metadata.
  *  - `CLERK_SECRET_KEY`        — already set; authorises the Backend API calls.
+ *  - `CLERK_JWT_KEY`           — the instance's PEM public key (Clerk dashboard,
+ *                                API keys → "JWT public key"); verifies OAuth JWTs
+ *                                with no network call. Unset: JWTs fail closed.
  */
 
 import { verifyMachineAuthToken } from "@clerk/backend/internal";
@@ -76,6 +85,8 @@ export type McpConfig = {
   resourceUrl: string;
   /** Where the protected-resource metadata for `resourceUrl` is served. */
   metadataUrl: string;
+  /** The instance's PEM public key for networkless JWT verification, if set. */
+  jwtKey?: string;
 };
 
 /**
@@ -103,10 +114,13 @@ export function readMcpConfig(): McpConfig | null {
   const fapiOrigin = frontendApiOrigin(fapiRaw);
   const metadataUrl = metadataUrlFor(resourceUrl);
   if (!fapiOrigin || !metadataUrl) return null;
-  return { secretKey, fapiOrigin, resourceUrl, metadataUrl };
+  const jwtKey = process.env.CLERK_JWT_KEY?.trim();
+  return { secretKey, fapiOrigin, resourceUrl, metadataUrl, ...(jwtKey ? { jwtKey } : {}) };
 }
 
-/** Longest OAuth access token (a JWT) we will hand to the verifier. */
+/** Longest OAuth access token that is a JWT we will hand to the verifier. An
+ *  opaque `oat_` token is capped at MAX_PRESENTED_KEY_CHARS: it goes into an
+ *  outbound Backend API body that carries our secret key. */
 const MAX_OAUTH_TOKEN_CHARS = 8192;
 
 const JWT_SHAPE_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
@@ -143,8 +157,18 @@ export async function verifyCaller(
     return { ok: false, reason: "unauthorized" };
   }
 
-  const isOAuth = JWT_SHAPE_RE.test(token) || token.startsWith(OPAQUE_OAUTH_PREFIX);
-  return isOAuth ? verifyOAuth(token, config) : verifyKey(token, config);
+  if (JWT_SHAPE_RE.test(token)) {
+    // Networkless only: no key to verify against means no verification at all.
+    if (!config.jwtKey) {
+      logReject("jwt_key_unconfigured");
+      return { ok: false, reason: "unconfigured" };
+    }
+    return verifyOAuth(token, config, MAX_OAUTH_TOKEN_CHARS);
+  }
+  if (token.startsWith(OPAQUE_OAUTH_PREFIX)) {
+    return verifyOAuth(token, config, MAX_PRESENTED_KEY_CHARS);
+  }
+  return verifyKey(token, config);
 }
 
 // ---------------------------------------------------------------------------
@@ -181,8 +205,12 @@ async function verifyKey(token: string, config: McpConfig): Promise<CallerResult
 
 const USER_SUBJECT_RE = /^user_[A-Za-z0-9]+$/;
 
-async function verifyOAuth(token: string, config: McpConfig): Promise<CallerResult> {
-  if (token.length > MAX_OAUTH_TOKEN_CHARS) {
+async function verifyOAuth(
+  token: string,
+  config: McpConfig,
+  maxChars: number,
+): Promise<CallerResult> {
+  if (token.length > maxChars) {
     logReject("oauth_too_long");
     return { ok: false, reason: "unauthorized" };
   }
@@ -191,8 +219,10 @@ async function verifyOAuth(token: string, config: McpConfig): Promise<CallerResu
   try {
     result = await verifyMachineAuthToken(token, {
       secretKey: config.secretKey,
-      // The SDK checks `aud` too; the exact comparison below is the one that
-      // counts, so a change in the SDK's matching can only narrow, not widen.
+      // A JWT is verified against this key, so it never triggers a JWKS fetch.
+      ...(config.jwtKey ? { jwtKey: config.jwtKey } : {}),
+      // The SDK checks `aud` too; the contains-the-resource comparison below is
+      // the one that counts, so a change in the SDK's matching can only narrow.
       audience: config.resourceUrl,
     });
   } catch {

@@ -35,8 +35,11 @@
  *    credential (one constant answer, like /machine/token), pointing the client
  *    at the protected-resource metadata so it can start an OAuth sign-in.
  *  - 502 Clerk did not answer; 503 not configured.
- *  - The Clerk session id is echoed back as `Mcp-Session-Id` once one has been
- *    opened, so the next call can reuse it (session.ts).
+ *  - The Clerk session id is returned as `Mcp-Session-Id` on the `initialize`
+ *    response (the session is opened there) and on any later call that opens or
+ *    reuses one, so the next call can echo it (session.ts). Every call
+ *    re-checks that the echoed session is active and owned by the verified
+ *    caller; a call without the header opens a fresh session.
  */
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -49,6 +52,7 @@ import {
   metadataUrlFor,
   readMcpConfig,
   verifyCaller,
+  type McpCaller,
   type McpConfig,
 } from "./auth";
 import { MCP_GUIDE } from "./guide";
@@ -149,6 +153,10 @@ export async function handleMcpPost(
     if (result.reason === "upstream") {
       return json(502, { error: "auth upstream unavailable" });
     }
+    if (result.reason === "unconfigured") {
+      // e.g. an OAuth JWT with no CLERK_JWT_KEY: fails closed, never verified remotely.
+      return json(503, { error: "mcp is not configured" });
+    }
     return unauthorized(config);
   }
   const { caller } = result;
@@ -188,16 +196,14 @@ export async function handleMcpPost(
 
   // ---- build this caller's server, answer, discard it ---------------------
   const echoed = request.headers.get("mcp-session-id") ?? undefined;
+  const validEchoed =
+    echoed && echoed.length <= MAX_SESSION_HEADER_CHARS ? echoed : undefined;
   let session: McpSession | undefined;
   let client: Pick<ConvexHttpClient, "query"> | undefined;
   const ctx: ToolContext = {
     convex: async () => {
       if (!client) {
-        session ??= await openSession(
-          config,
-          caller.subject,
-          echoed && echoed.length <= MAX_SESSION_HEADER_CHARS ? echoed : undefined,
-        );
+        session ??= await openSession(config, caller.subject, validEchoed);
         if (!session.ok) throw new Error("no session");
         client = deps.makeConvexClient(session.jwt);
       }
@@ -205,16 +211,30 @@ export async function handleMcpPost(
     },
   };
 
-  const server = buildServer(toolsForScopes(caller.scopes), ctx, caller.via);
+  // `initialize` opens the caller's Clerk session so the InitializeResult can
+  // hand the client its `Mcp-Session-Id`; later calls echo it and skip the
+  // three-call create. A Clerk failure here does not fail initialize: the
+  // client just gets no header and the first tool call opens one.
+  if (body && body.method === "initialize") {
+    session = await openSession(config, caller.subject, validEchoed);
+  }
+
+  const reusedSession = () =>
+    session?.ok === true && validEchoed !== undefined && session.sessionId === validEchoed;
+  const server = buildServer(toolsForScopes(caller.scopes), ctx, caller, reusedSession);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
   });
   await server.connect(transport);
 
+  // The SDK hands every handler `extra.requestInfo.headers`. The caller's
+  // bearer credential is already verified and must not reach a handler.
+  const forwardedHeaders = new Headers(request.headers);
+  forwardedHeaders.delete("authorization");
   const forwarded = new Request(request.url, {
     method: "POST",
-    headers: request.headers,
+    headers: forwardedHeaders,
     body: text,
   });
   const response = await transport.handleRequest(forwarded, { parsedBody: parsed });
@@ -225,10 +245,32 @@ export async function handleMcpPost(
   return new Response(response.body, { status: response.status, headers });
 }
 
+/**
+ * One audit line per tool call: who (the Clerk user and the PUBLIC credential
+ * id), which tool, how it ended. Never the inputs, the key, a token or the JWT.
+ */
+function toolCallLine(
+  tool: string,
+  caller: McpCaller,
+  ok: boolean,
+  reusedSession: boolean,
+): string {
+  return JSON.stringify({
+    msg: "mcp_tool_call",
+    tool,
+    via: caller.via,
+    subject: caller.subject,
+    credentialId: caller.credentialId,
+    reusedSession,
+    ok,
+  });
+}
+
 function buildServer(
   tools: readonly McpToolRow[],
   ctx: ToolContext,
-  via: string,
+  caller: McpCaller,
+  reusedSession: () => boolean,
 ): McpServer {
   const server = new McpServer(SERVER_INFO, { instructions: MCP_GUIDE });
   if (tools.length === 0) {
@@ -252,13 +294,13 @@ function buildServer(
         try {
           const out = await tool.run(args, ctx);
           // Which tool and how it ended. Never the inputs, never a token.
-          console.log(JSON.stringify({ msg: "mcp_tool_call", tool: tool.name, via, ok: true }));
+          console.log(toolCallLine(tool.name, caller, true, reusedSession()));
           return {
             content: [{ type: "text" as const, text: out.text }],
             ...(out.structured ? { structuredContent: out.structured } : {}),
           };
         } catch {
-          console.warn(JSON.stringify({ msg: "mcp_tool_call", tool: tool.name, via, ok: false }));
+          console.warn(toolCallLine(tool.name, caller, false, reusedSession()));
           return {
             isError: true,
             content: [{ type: "text" as const, text: TOOL_FAILED_TEXT }],
