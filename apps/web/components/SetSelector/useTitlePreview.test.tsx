@@ -256,10 +256,28 @@ describe("titleSourceChips — chips are the card's traits (NEO-693)", () => {
     expect(chips.slice(-2)).toEqual(["Attribute:UER", "Attribute:EXCH"]);
   });
 
-  it("a card-type chip (TC, LL, 1ST ...) is not built into the title, so it has no chip (NEO-743)", () => {
-    const chips = pairs(fullInputs({ otherAttributes: ["UER", "TC", "LL", "1ST", "MGR"] }));
-    expect(chips.slice(-2)).toEqual(["Attribute:UER", "Attribute:MGR"]);
-    expect(chips.filter((c) => /TC|LL|1ST/.test(c))).toEqual([]);
+  it("a tag with a chip is built into the title as the chip, once however many tags share it (NEO-915)", () => {
+    const attributeTags = [
+      { token: "TC", meaning: { chip: "TC", name: "Team Card" } },
+      { token: "LL", meaning: { chip: "LL", name: "League Leaders" } },
+      { token: "LEAD", meaning: { chip: "ll" } },
+      { token: "1ST", meaning: { chip: "1st", name: "First Card" } },
+    ];
+    const chips = pairs(
+      fullInputs({ otherAttributes: ["UER", "TC", "LL", "LEAD", "1ST", "MGR"], attributeTags }),
+    );
+    expect(chips.slice(-5)).toEqual([
+      "Attribute:UER",
+      "Attribute:TC",
+      "Attribute:LL",
+      "Attribute:1st",
+      "Attribute:MGR",
+    ]);
+  });
+
+  it("a chip the vocabulary does not define is the raw token, as the title builds it (NEO-915)", () => {
+    const chips = pairs(fullInputs({ otherAttributes: ["TC"], attributeTags: [] }));
+    expect(chips.slice(-1)).toEqual(["Attribute:TC"]);
   });
 
   it("Prospect is never a title chip", () => {
@@ -289,12 +307,20 @@ describe("the preview's inputs keep the card-tag vocabulary (NEO-743)", () => {
     expect(tagged().filter((p) => p.endsWith(":BKS") || p.endsWith(":ZZ")).length).toBe(2);
   });
 
-  it("a named and a dropped tag leave the chips", () => {
+  it("a tag with a name only and a tag with neither leave the chips", () => {
     const rows = tagged([
-      { token: "BKS", meaning: { kind: "named", name: "Black Star" } },
-      { token: "ZZ", meaning: { kind: "dropped" } },
+      { token: "BKS", meaning: { name: "Black Star" } },
+      { token: "ZZ", meaning: {} },
     ]);
     expect(rows.some((p) => p.endsWith(":BKS") || p.endsWith(":ZZ"))).toBe(false);
+  });
+
+  it("a tag with a chip says the chip, not the tag's own text", () => {
+    const rows = tagged([
+      { token: "BKS", meaning: { chip: "BS", name: "Black Star" } },
+      { token: "ZZ", meaning: { chip: "BS" } },
+    ]);
+    expect(rows.filter((p) => p.startsWith("Attribute:"))).toEqual(["Attribute:BS"]);
   });
 });
 

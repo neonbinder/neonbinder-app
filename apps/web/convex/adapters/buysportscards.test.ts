@@ -4,7 +4,7 @@ import {
   isBscVariationRow,
   normalizeBscAttributeTokens,
   parsePlayerAttributeTokens,
-  parsePlayersField,
+  parsePlayersField as parsePlayersFieldWith,
   parseBscErrorNote,
   parseVariationDescription,
   withBscErrorNote,
@@ -19,6 +19,16 @@ import {
 } from "../lib/bscAttributeTokens";
 import { MAX_PLAYER_NAME_LENGTH } from "../../lib/players/name-limits";
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS } from "../features/cardAttention";
+import {
+  STARTING_NAME_TAGS,
+  STARTING_TAGS,
+  nameTagSetOf,
+  type NameTagSet,
+} from "../../lib/cards/staff-code-tokens";
+
+/** NEO-915: the tags a name's end may hold are a required argument; these tests read with the starting tags unless one says so. */
+const parsePlayersField = (raw: string, nameTags: NameTagSet = STARTING_NAME_TAGS) =>
+  parsePlayersFieldWith(raw, nameTags);
 
 /**
  * Fixtures below are the exact real strings pulled live from BSC's
@@ -327,17 +337,32 @@ describe("parsePlayersField", () => {
  * literal, so lowering a cap tightens the parser instead of stranding it above
  * the DB.
  */
-describe("parsePlayersField takes a trailing staff-code run off the name (NEO-871)", () => {
+describe("parsePlayersField takes a trailing staff-code run off the name and keeps it (NEO-871, NEO-915)", () => {
+  // Jason, 2026-12-19: "we should store them all". The codes come back in `chips`,
+  // which `bscRowAttributeTokens` appends to the row's attributes.
   test.each([
-    ["Brett Kennedy PC", ["Brett Kennedy"]],
-    ["Jacoby Dale HC / TA", ["Jacoby Dale"]],
-    ["Caitlin Haworth MP / N", ["Caitlin Haworth"]],
-    ["Mar-Kun / Rine-Chan / Zu-Chan MAS", ["Mar-Kun", "Rine-Chan", "Zu-Chan"]],
-    ["Jose Caceres / Brett Kennedy PC", ["Jose Caceres", "Brett Kennedy"]],
-    ["Lena Valenzuela MGR / SAGM", ["Lena Valenzuela MGR"]],
-    ["Smith SCO, ACO", ["Smith"]],
-  ])("%j gives %j and no chips key", (raw, players) => {
-    expect(parsePlayersField(raw)).toEqual({ players, teams: [] });
+    ["Brett Kennedy PC", ["Brett Kennedy"], ["PC"]],
+    ["Jacoby Dale HC / TA", ["Jacoby Dale"], ["HC", "TA"]],
+    ["Caitlin Haworth MP / N", ["Caitlin Haworth"], ["MP", "N"]],
+    ["Mar-Kun / Rine-Chan / Zu-Chan MAS", ["Mar-Kun", "Rine-Chan", "Zu-Chan"], ["MAS"]],
+    ["Jose Caceres / Brett Kennedy PC", ["Jose Caceres", "Brett Kennedy"], ["PC"]],
+    ["Lena Valenzuela MGR / SAGM", ["Lena Valenzuela"], ["MGR", "SAGM"]],
+    ["Pete Rose MGR", ["Pete Rose"], ["MGR"]],
+    ["Smith SCO, ACO", ["Smith"], ["SCO", "ACO"]],
+  ])("%j gives %j and the chips %j", (raw, players, chips) => {
+    expect(parsePlayersField(raw)).toEqual({ players, teams: [], chips });
+  });
+
+  test("the stored attributes carry the codes, beside BSC's own tokens", () => {
+    const { chips } = parsePlayersField("Jacoby Dale HC / TA");
+    expect(normalizeBscAttributeTokens(bscRowAttributeTokens("RC, SP", chips)).attributes).toEqual([
+      "RC",
+      "SP",
+      "HC",
+      "TA",
+    ]);
+    const co = parsePlayersField("Brian Pozos HC / CO").chips;
+    expect(normalizeBscAttributeTokens(bscRowAttributeTokens(undefined, co)).attributes).toEqual(["CO", "HC"]);
   });
 
   test("a lone trailing N, codes in the middle and lower or title case stay", () => {
@@ -351,7 +376,7 @@ describe("parsePlayersField takes a trailing staff-code run off the name (NEO-87
     expect(parsePlayersField("MP / N")).toEqual({ players: ["MP", "N"], teams: [] });
   });
 
-  test("the CO chip is still claimed when CO was in the run", () => {
+  test("CO is stored with the other codes, and with the chips the name carried", () => {
     expect(parsePlayersField("Brian Pozos CO")).toEqual({
       players: ["Brian Pozos"],
       teams: [],
@@ -360,18 +385,13 @@ describe("parsePlayersField takes a trailing staff-code run off the name (NEO-87
     expect(parsePlayersField("Brian Pozos HC / CO")).toEqual({
       players: ["Brian Pozos"],
       teams: [],
-      chips: ["CO"],
+      chips: ["CO", "HC"],
     });
     expect(parsePlayersField("Brian Pozos LL CO")).toEqual({
       players: ["Brian Pozos"],
       teams: [],
       chips: ["LL", "CO"],
     });
-  });
-
-  test("CO that is not at the end of a name claims no chip, as before the run came off", () => {
-    expect(parsePlayersField("Brian Pozos CO PC")).toEqual({ players: ["Brian Pozos"], teams: [] });
-    expect(parsePlayersField("Brian Pozos CO LL HC").chips).toEqual(["LL"]);
     expect(parsePlayersField("Coaches (Al Smith, Bo Jones) CO")).toEqual({
       players: ["Al Smith", "Bo Jones"],
       teams: [],
@@ -380,12 +400,103 @@ describe("parsePlayersField takes a trailing staff-code run off the name (NEO-87
     });
   });
 
-  test("the run inside a parenthetical player list comes off before it is split", () => {
+  test("pins today's reading of CO beside another code, and CO beside a card-type chip and a code (NEO-915)", () => {
+    expect(parsePlayersField("Brian Pozos CO PC")).toEqual({
+      players: ["Brian Pozos"],
+      teams: [],
+      chips: ["CO", "PC"],
+    });
+    expect(parsePlayersField("Brian Pozos CO LL HC")).toEqual({
+      players: ["Brian Pozos"],
+      teams: [],
+      chips: ["LL", "CO", "HC"],
+    });
+  });
+
+  test("the codes of both runs, the whole string's and the parenthetical's, are stored", () => {
     expect(parsePlayersField("Coaches (Brett Kennedy PC, Jacoby Dale HC / TA)")).toEqual({
       players: ["Brett Kennedy PC", "Jacoby Dale"],
       teams: [],
       namePrefix: "Coaches",
+      chips: ["HC", "TA"],
     });
+    expect(parsePlayersField("Coaches (Al Smith, Bo Jones HC) CO")).toEqual({
+      players: ["Al Smith", "Bo Jones"],
+      teams: [],
+      namePrefix: "Coaches",
+      chips: ["CO", "HC"],
+    });
+    expect(parsePlayersField("Managers (Pete Rose MGR, Sparky Anderson MGR)")).toEqual({
+      players: ["Pete Rose MGR", "Sparky Anderson"],
+      teams: [],
+      namePrefix: "Managers",
+      chips: ["MGR"],
+    });
+  });
+
+  test("MGR is stored beside the card-type chips (NEO-915)", () => {
+    expect(parsePlayersField("Pete Rose LL MGR")).toEqual({ players: ["Pete Rose"], teams: [], chips: ["LL", "MGR"] });
+    expect(parsePlayersField("Pete Rose MGR CO")).toEqual({ players: ["Pete Rose"], teams: [], chips: ["CO", "MGR"] });
+    expect(parsePlayersField("Pete Rose MGR / HC / CO")).toEqual({
+      players: ["Pete Rose"],
+      teams: [],
+      chips: ["CO", "MGR", "HC"],
+    });
+  });
+
+  test("MGR and CO come off a name even when the Tags list holds neither", () => {
+    expect(parsePlayersField("Pete Rose MGR", nameTagSetOf([]))).toEqual({
+      players: ["Pete Rose"],
+      teams: [],
+      chips: ["MGR"],
+    });
+    expect(parsePlayersField("Pat Smith HC", nameTagSetOf([]))).toEqual({ players: ["Pat Smith HC"], teams: [] });
+  });
+
+  test("an alias a tag spells is stored as the tag and BSC's reader reads it as the chip (NEO-915)", () => {
+    const withAlias = nameTagSetOf([...STARTING_TAGS, "ASR"]);
+    const parsed = parsePlayersField("Steve Bartkowski ASR", withAlias);
+    expect(parsed).toEqual({ players: ["Steve Bartkowski"], teams: [], chips: ["ASR"] });
+    expect(normalizeBscAttributeTokens(bscRowAttributeTokens(undefined, parsed.chips)).attributes).toEqual(["AS"]);
+  });
+
+  test("the tags in force are the ones passed in (NEO-915)", () => {
+    const added = nameTagSetOf([...STARTING_TAGS, "TRAINR"]);
+    expect(parsePlayersField("Pat Smith TRAINR", added)).toEqual({
+      players: ["Pat Smith"],
+      teams: [],
+      chips: ["TRAINR"],
+    });
+    expect(parsePlayersField("Jacoby Dale HC / TRAINR", added)).toEqual({
+      players: ["Jacoby Dale"],
+      teams: [],
+      chips: ["HC", "TRAINR"],
+    });
+    expect(parsePlayersField("Pat Smith TRAINR")).toEqual({ players: ["Pat Smith TRAINR"], teams: [] });
+    const withoutHc = nameTagSetOf(STARTING_TAGS.filter((c) => c.token !== "HC"));
+    expect(parsePlayersField("Pat Smith HC", withoutHc)).toEqual({ players: ["Pat Smith HC"], teams: [] });
+    // The run inside a parenthetical list reads the same list.
+    expect(parsePlayersField("Coaches (Al Smith, Bo Jones TRAINR)", added)).toEqual({
+      players: ["Al Smith", "Bo Jones"],
+      teams: [],
+      namePrefix: "Coaches",
+      chips: ["TRAINR"],
+    });
+  });
+
+  test("N is stored only after another code, and only while N is on the list", () => {
+    const withoutN = nameTagSetOf(STARTING_TAGS.filter((c) => c.token !== "N"));
+    expect(parsePlayersField("Caitlin Haworth MP / N", withoutN)).toEqual({
+      players: ["Caitlin Haworth MP", "N"],
+      teams: [],
+    });
+  });
+
+  test("a run of more than 24 distinct codes is left on the name", () => {
+    const codes = "ABCDEFGHIJKLMNOPQRSTUVWXY".split("").map((c) => `${c}Z`);
+    const set = nameTagSetOf(codes);
+    expect(parsePlayersField(`Pat Smith ${codes.join(" ")}`, set).chips).toBeUndefined();
+    expect(parsePlayersField(`Pat Smith ${codes.slice(0, 24).join(" ")}`, set).chips).toEqual(codes.slice(0, 24));
   });
 
   test("a team card's name is left alone", () => {
@@ -395,10 +506,8 @@ describe("parsePlayersField takes a trailing staff-code run off the name (NEO-87
     });
   });
 
-  test("a huge input stays fast", () => {
-    const start = Date.now();
-    parsePlayersField(`Smith${" HC /".repeat(100_000)}`);
-    expect(Date.now() - start).toBeLessThan(2000);
+  test("a huge input is read in one pass", () => {
+    expect(parsePlayersField(`Smith${" HC /".repeat(100_000)}`).players).toEqual(["Smith"]);
   });
 });
 

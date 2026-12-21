@@ -2,14 +2,17 @@ import { describe, expect, test } from "vitest";
 import {
   ATTRIBUTE_TOKENS,
   CARD_TRAIT_FEATURE_KEYS,
+  CARD_TYPE_CHIP_TOKENS,
+  CARD_TYPE_CHIPS,
   ERROR_DETAIL_TOKENS,
-  attributeInTitle,
   attributeLongForm,
   attributeShownText,
   attributesFromNodeDefaults,
   cardTraits,
+  cardTypeLongForm,
   chipAliasOf,
   hasAttribute,
+  isBuiltInChipText,
   isCodeAttributeToken,
   withoutAttribute,
   withoutParallelOwnedTraitChips,
@@ -33,19 +36,6 @@ describe("token table", () => {
       "UER",
       "EXCH",
       "FY",
-      "TC",
-      "CL",
-      "LL",
-      "AS",
-      "HL",
-      "RB",
-      "PS",
-      "AW",
-      "CO",
-      "DP",
-      "IR",
-      "PB",
-      "1ST",
     ]);
     expect(attributeShownText("REPRINT")).toBe("Reprint");
     expect(attributeShownText("casehit")).toBe("Case Hit");
@@ -72,8 +62,8 @@ describe("token table", () => {
   });
 });
 
-describe("card-type chips (NEO-743)", () => {
-  test.each([
+describe("card-type chips (NEO-743, NEO-915: starting tags, no longer code chips)", () => {
+  const WORDS: Array<[string, string, string]> = [
     ["TC", "TC", "Team Card"],
     ["CL", "CL", "Checklist"],
     ["LL", "LL", "League Leaders"],
@@ -87,28 +77,52 @@ describe("card-type chips (NEO-743)", () => {
     ["IR", "IR", "Instant Replay"],
     ["PB", "PB", "Pro Bowl"],
     ["1ST", "1st", "First Card"],
-  ])("%s is shown %s, reads %s, and stays out of the title", (token, shown, long) => {
+  ];
+
+  test("the fixed 13 keep today's words and order for the binder rules and the collection", () => {
+    expect(CARD_TYPE_CHIP_TOKENS).toEqual(WORDS.map(([token]) => token));
+    expect(CARD_TYPE_CHIPS.map((t) => [t.token, t.shown, t.long])).toEqual(WORDS);
+  });
+
+  test.each(WORDS)("%s is shown %s and its card-type word is %s", (token, shown, long) => {
     expect(attributeShownText(token)).toBe(shown);
     expect(attributeShownText(token.toLowerCase())).toBe(shown);
-    expect(attributeLongForm(token)).toBe(long);
-    expect(attributeInTitle(token)).toBe(false);
-    expect(attributeInTitle(` ${token.toLowerCase()} `)).toBe(false);
+    expect(cardTypeLongForm(token)).toBe(long);
+    expect(cardTypeLongForm(` ${token.toLowerCase()} `)).toBe(long);
   });
 
-  test("MGR is shown text only: no long form, title behaviour unchanged", () => {
+  test("they are not code chips: the Tags list owns them, so the code table never claims them", () => {
+    for (const [token] of WORDS) {
+      expect(isCodeAttributeToken(token)).toBe(false);
+      expect(ATTRIBUTE_TOKENS.some((t) => t.token === token)).toBe(false);
+      // The table's own long form is gone, so an unknown (forgotten) one never reads as a card type.
+      expect(attributeLongForm(token)).toBeUndefined();
+    }
+    expect(cardTypeLongForm("HC")).toBeUndefined();
+    expect(cardTypeLongForm("MGR")).toBeUndefined();
+  });
+
+  test("MGR is shown text only: no long form", () => {
     expect(attributeShownText("MGR")).toBe("MGR");
     expect(attributeLongForm("MGR")).toBeUndefined();
-    expect(attributeInTitle("MGR")).toBe(true);
   });
 
-  test("every existing chip and an unknown token stay in the title", () => {
-    for (const token of ["RC", "AU", "RELIC", "SP", "SSP", "NUM", "REPRINT", "CASEHIT", "PROSPECT", "VAR", "ERR", "UER", "EXCH", "FY", "IA", "ASR", "FBC"]) {
-      expect(attributeInTitle(token)).toBe(true);
+  test("they land in `other` as the tokens stored", () => {
+    expect(cardTraits({ attributes: ["TC", "LL", "1ST"] }).other).toEqual(["TC", "LL", "1ST"]);
+  });
+});
+
+describe("isBuiltInChipText (NEO-915)", () => {
+  test("every chip NeonBinder prints itself is built in, whatever the case", () => {
+    for (const text of ["SP", "sp", " SSP ", "AU", "AUTO", "auto", "#'d", "#'D", "NUM", "VAR", "ERR", "UER", "EXCH", "FY", "MGR", "RC", "RELIC", "SN", "SN25", "1/1", "UNMATCHED-X", "Reprint", "Case Hit"]) {
+      expect(isBuiltInChipText(text), text).toBe(true);
     }
   });
 
-  test("the new chips are not named traits: they land in `other`", () => {
-    expect(cardTraits({ attributes: ["TC", "LL", "1ST"] }).other).toEqual(["TC", "LL", "1ST"]);
+  test("the card-type chips and any other text are not built in", () => {
+    for (const text of ["TC", "LL", "1st", "CO", "HC", "ASR", "FBC", "X", "ab", "A B", "1ST"]) {
+      expect(isBuiltInChipText(text), text).toBe(false);
+    }
   });
 });
 
@@ -374,42 +388,39 @@ describe("withoutParallelOwnedTraitChips", () => {
   });
 });
 
-describe("a token mapped to a chip in the vocabulary (NEO-743: \"Yes, offer chips too\")", () => {
+describe("a tag whose chip is RC in the vocabulary (NEO-743, NEO-915: RC keeps its alias)", () => {
   const tags = [
-    { token: "HC", meaning: { kind: "chip", chip: "CO" } },
-    { token: "WHAT", meaning: { kind: "chip", chip: "AU" } },
-    { token: "ROO", meaning: { kind: "chip", chip: "RC" } },
-    { token: "NAME", meaning: { kind: "named", name: "A name" } },
-    { token: "NONE", meaning: { kind: "dropped" } },
+    { token: "HC", meaning: { chip: "CO", name: "Coach" } },
+    { token: "ROO", meaning: { chip: "RC" } },
+    { token: "ROK", meaning: { chip: "rc" } },
+    { token: "NAME", meaning: { name: "A name" } },
+    { token: "NONE", meaning: {} },
   ];
 
-  test("chipAliasOf answers the card-type chip a token is mapped to, and nothing else", () => {
-    expect(chipAliasOf(tags, "HC")).toBe("CO");
-    expect(chipAliasOf(tags, " hc ")).toBe("CO");
+  test("chipAliasOf answers RC for a tag whose chip is RC, and nothing else", () => {
+    expect(chipAliasOf(tags, "ROO")).toBe("RC");
+    expect(chipAliasOf(tags, " roo ")).toBe("RC");
+    // The chip text is compared ignoring case.
+    expect(chipAliasOf(tags, "ROK")).toBe("RC");
+    // Every other chip is the tag's own: HC keeps being HC.
+    expect(chipAliasOf(tags, "HC")).toBeUndefined();
     expect(chipAliasOf(tags, "NAME")).toBeUndefined();
     expect(chipAliasOf(tags, "NONE")).toBeUndefined();
     expect(chipAliasOf(tags, "Foo")).toBeUndefined();
-    // A row naming a chip that is not offered (AU) reads as nothing.
-    expect(chipAliasOf(tags, "WHAT")).toBeUndefined();
-    // RC is offered (Jason, 2026-12-08).
-    expect(chipAliasOf(tags, "ROO")).toBe("RC");
-    expect(chipAliasOf(undefined, "HC")).toBeUndefined();
-    expect(chipAliasOf([], "HC")).toBeUndefined();
+    expect(chipAliasOf(undefined, "ROO")).toBeUndefined();
+    expect(chipAliasOf([], "ROO")).toBeUndefined();
     // A code token is never an alias, whatever a row says.
-    expect(chipAliasOf([{ token: "TC", meaning: { kind: "chip", chip: "CO" } }], "TC")).toBeUndefined();
+    expect(chipAliasOf([{ token: "AU", meaning: { chip: "RC" } }], "AU")).toBeUndefined();
   });
 
-  test("hasAttribute counts a mapped token as the chip, only when given the map", () => {
-    expect(hasAttribute(["HC"], "CO", tags)).toBe(true);
-    expect(hasAttribute(["HC"], "co", tags)).toBe(true);
-    expect(hasAttribute(["HC"], "CO")).toBe(false);
-    expect(hasAttribute(["HC"], "TC", tags)).toBe(false);
-    expect(hasAttribute(["WHAT"], "AU", tags)).toBe(false);
+  test("hasAttribute counts a token with the chip RC as RC, only when given the map", () => {
     expect(hasAttribute(["ROO"], "RC", tags)).toBe(true);
     expect(hasAttribute(["ROO"], "RC")).toBe(false);
+    // A tag with another chip is not an alias of it.
+    expect(hasAttribute(["HC"], "CO", tags)).toBe(false);
   });
 
-  test("a token mapped to RC is a rookie, and leaves `other`, only given the map (NEO-743)", () => {
+  test("a token with the chip RC is a rookie, and leaves `other`, only given the map (NEO-743)", () => {
     const asTag = cardTraits({ attributes: ["Foo", "ROO"] }, tags);
     const stored = cardTraits({ attributes: ["Foo", "RC"] });
     expect(asTag).toEqual(stored);
@@ -421,22 +432,15 @@ describe("a token mapped to a chip in the vocabulary (NEO-743: \"Yes, offer chip
     expect(cardTraits({ attributes: ["RC", "roo"] }, tags)).toEqual(cardTraits({ attributes: ["RC"] }));
   });
 
-  test("withoutAttribute(RC) removes a token mapped to RC too", () => {
+  test("withoutAttribute(RC) removes a token with the chip RC too", () => {
     expect(withoutAttribute(["ROO", "RC", "Foo"], "RC", tags)).toEqual(["Foo"]);
     expect(withoutAttribute(["ROO", "Foo"], "RC")).toEqual(["ROO", "Foo"]);
   });
 
-  test("withoutAttribute removes the chip and every token mapped to it, order kept", () => {
-    expect(withoutAttribute(["RC", "HC", "CO", "Foo"], "CO", tags)).toEqual(["RC", "Foo"]);
-    expect(withoutAttribute(["RC", "hc", "Foo"], "CO", tags)).toEqual(["RC", "Foo"]);
-    expect(withoutAttribute(["RC", "HC"], "CO")).toEqual(["RC", "HC"]);
-    // Another chip's toggle leaves the mapped token alone.
-    expect(withoutAttribute(["HC", "TC"], "TC", tags)).toEqual(["HC"]);
-  });
-
-  test("cardTraits.other holds the chip, not the token", () => {
-    expect(cardTraits({ attributes: ["Foo", "HC"] }, tags).other).toEqual(["Foo", "CO"]);
-    expect(cardTraits({ attributes: ["CO", "HC"] }, tags).other).toEqual(["CO"]);
+  test("cardTraits.other keeps every other stored token, so HC stays HC", () => {
+    expect(cardTraits({ attributes: ["Foo", "HC"] }, tags).other).toEqual(["Foo", "HC"]);
+    expect(cardTraits({ attributes: ["CO", "HC"] }, tags).other).toEqual(["CO", "HC"]);
     expect(cardTraits({ attributes: ["HC"] }).other).toEqual(["HC"]);
+    expect(withoutAttribute(["RC", "HC", "CO", "Foo"], "CO", tags)).toEqual(["RC", "HC", "Foo"]);
   });
 });

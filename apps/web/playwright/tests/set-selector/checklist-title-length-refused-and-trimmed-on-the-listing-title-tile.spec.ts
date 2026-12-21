@@ -18,7 +18,8 @@
 // at 11.5 when that alone fits, "VAR" at 17.5). With 64 characters of name the
 // rebuilt title still has to leave the name out (`assessListingTitle`).
 // Trimmed to "Gold" the rebuilt title keeps "VAR: Gold" (or "Variation: Gold")
-// and leaves nothing out on every worker.
+// and leaves out nothing but the TC chip on every worker (a card with a team and
+// no player is born a Team Card, NEO-915; a chip is the first thing a full title drops).
 // Before NEO-693 the name was never cut, so Regenerate on the tile rebuilt an
 // over-80 title; now it rebuilds one that fits, so on #101 the refusing editor
 // is proved with a typed title. A REGENERATED title over 80 is proved last, on
@@ -79,8 +80,10 @@ test(
     // Short single-token names (R7a, `tlf` in SET-REGISTRY.md), each padded to the longest
     // ATTEMPT_TOKEN (12) so every worker builds the same titles (NEO-713, header): the whole
     // generated title, the card's name, "Insert" and the sport included, fits 80 (78 for #101,
-    // 79 for #102 and #103), so nothing but the variation below is ever left out. The set is
-    // per attempt, so its cards can carry plain numbers.
+    // 79 for #102 and #103). A card with a team and no player is born a Team Card (NEO-915), and
+    // its TC chip is the first thing a full title gives up: #101 makes room for it by its "#"
+    // (exactly 80), #102 and #103 leave it out. The set is per attempt, so its cards can carry
+    // plain numbers.
     const num = "101";
     const team = `TLF${env.ATTEMPT_TOKEN}`.padEnd(15, "x");
     // The cards' own names (NEO-645: in every title, ahead of the number).
@@ -101,13 +104,13 @@ test(
     const pill = (item: string) => new RegExp(`^${escapeRe(item)}(,\\s*)?$`);
     const leftOutList = (within: typeof drawer) => within.getByRole("list", { name: "Left out to fit", exact: true });
     // Born with nothing left out, the card's name after the level and before the number.
-    const generated = new RegExp(`^2024 Topps ${set} Base Insert ${name} #${num} ${team} Baseball$`);
+    const generated = new RegExp(`^2024 Topps ${set} Base Insert ${name} ${num} ${team} Baseball TC$`);
     const variationText = "Gold Refractor Image Variation Wearing Sunglasses Holding Bat In Dugout";
     // What the trim saves: short enough that the rebuilt title says "VAR: Gold" and leaves
-    // nothing out (NEO-693). "Gold Refractor" no longer does: it is cut to "Variation".
+    // out only the TC chip (NEO-693, NEO-915). "Gold Refractor" does not: it is cut to "Variation".
     const trimmed = "Gold";
     expect(variationText.startsWith(`${trimmed} `)).toBe(true);
-    // The title every walk write rebuilds once the trim lands: nothing left out. NEO-693: a
+    // The title every walk write rebuilds once the trim lands: only TC left out. NEO-693: a
     // variation reads "Variation: <name>", shortened first to "VAR: <name>" (row 1.5, quiet).
     // With " VAR: Gold" the full title is 8 over for #101 and 9 over for the one-letter-longer
     // #102/#103 names. NEO-713 takes the fewest characters: for #101 "Insert " and the "#"
@@ -409,7 +412,8 @@ test(
     });
     await expect(regenerated).toBeVisible();
     await expect(shownTitle).toHaveCount(0);
-    await expect(leftOutPills).toHaveText([pill(variationText)]);
+    // The title is full, so the TC chip is out of it too.
+    await expect(leftOutPills).toHaveText([pill(variationText), pill("TC")]);
 
     // ── The variation trimmed: at 65 the note and the pink go ──
     await trim.fill(variationText.slice(0, 65));
@@ -422,10 +426,9 @@ test(
     await titleTile.getByRole("button", { name: "Save variation", exact: true }).click();
     await expect(titleTile.getByRole("status").filter({ hasText: "Variation saved." })).toBeVisible();
     await expect(trim).toHaveValue(trimmed);
-    // NEO-645 T4: the walk's write rebuilt the title, the variation in it and nothing left out.
+    // NEO-645 T4: the walk's write rebuilt the title, the variation in it and only the chip left out.
     await expect(titleTile.getByText(retitled(num, name), { exact: true })).toBeVisible();
-    // Nothing left out, so no "Left out to fit" list (R2: paired with the retitled line just above).
-    await expect(leftOutList(titleTile)).toHaveCount(0);
+    await expect(leftOutPills).toHaveText([pill("TC")]);
     // ── Apply to all: the trim offered to the two other cards with the same variation ──
     // The hand-typed title on #103 is no reason to leave it out: only the variation is compared,
     // and the write rebuilds its title like any walk write.

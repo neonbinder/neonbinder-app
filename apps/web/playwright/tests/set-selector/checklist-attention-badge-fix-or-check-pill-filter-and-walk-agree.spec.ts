@@ -30,7 +30,8 @@
 //   704 a 70-character team (no Location) -> blue: listing title was cut short.
 //       It has no player; its own name is in the title (NEO-645): "2024 Topps
 //       cna-<w>-<id> Base [Insert] AttnDelta #704 <team> [Baseball]".
-//       Without the team it is 57 to 69 characters with nothing else left out
+//       Without the team it is 60 to 72 characters, its TC chip included (a team
+//       and no player is a Team Card, NEO-915), with nothing else left out
 //       (offline, as above), and the 70-character team never fits beside it:
 //       the Tidy Up cut, every run, never the purple set-name note (no set name
 //       was shortened).

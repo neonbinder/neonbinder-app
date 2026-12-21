@@ -13,13 +13,12 @@ import {
   PRINT_RUN_WITHOUT_FOIL,
   printRunClashReason,
 } from "./foil-colour-layout";
-import {
+import { 
   ABOVE_THE_HEADER,
-  parsePublishedChecklist,
-  parsePublishedChecklistCells,
   type ChecklistCellRecord,
   type PublishedChecklistParse,
-} from "./parse-published-checklist";
+ } from "./parse-published-checklist";
+import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-tags";
 
 const HEADER = ["Set", "Subset", "Name", "Checklist", "Foil", "RWB", "Silver", "Gold", "MEM", "BASE", "City Designation"];
 

@@ -391,18 +391,7 @@ export function buildCardRowForInsert(
   // holds. A parallel copy (it brings `baseFeatures`) keeps its source's chips
   // only. The title below is built from the SAME chips that are stored, and
   // the features never carry a trait key.
-  const bornAttributes = bornCardAttributes({
-    attributes: card.attributes,
-    isRookie: card.isRookie,
-    isRelic: card.isRelic,
-    isProspect: card.isProspect,
-    isManager: card.isManager,
-    isVariation: card.isVariation,
-    inheritedFeatures: set.inheritedFeatures,
-    copy: card.baseFeatures !== undefined,
-    teamCard: card.teamCard,
-    claimedChips: card.claimedChips,
-  });
+  const bornAttributes = bornAttributesOfNewCard(card, set.inheritedFeatures);
   // NEO-710 — the Print run it is born with: its own when it brings one, else
   // the row's default (`bornCardPrintRun`). The title below and the stored
   // `printRun` read this one answer.
@@ -632,6 +621,58 @@ export function requireCardSport(
 }
 
 /**
+ * The chips a new card is BORN with (NEO-693): what it arrives with, its typed
+ * flags, VAR for a variation row, the leaf's trait defaults (`inheritedFeatures`),
+ * TC for a team card, and the tags its checklist claimed. The ONE reading the
+ * stored row, its title and the vocabulary read (`cardTagTokens`), so they cannot
+ * disagree about a chip the card gets at birth (NEO-915: the TC of a team card
+ * is a tag with a chip, so the title needs the vocabulary for it).
+ */
+export function bornAttributesOfNewCard(
+  card: Pick<
+    NewCardRow,
+    | "attributes"
+    | "isRookie"
+    | "isRelic"
+    | "isProspect"
+    | "isManager"
+    | "isVariation"
+    | "teamCard"
+    | "claimedChips"
+    | "baseFeatures"
+  >,
+  inheritedFeatures?: Readonly<Record<string, string>> | null,
+): string[] {
+  return bornCardAttributes({
+    attributes: card.attributes,
+    isRookie: card.isRookie,
+    isRelic: card.isRelic,
+    isProspect: card.isProspect,
+    isManager: card.isManager,
+    isVariation: card.isVariation,
+    inheritedFeatures,
+    copy: card.baseFeatures !== undefined,
+    teamCard: card.teamCard,
+    claimedChips: card.claimedChips,
+  });
+}
+
+/**
+ * The chips a new card carries that the card-tag vocabulary may speak to: the
+ * ones it is born with (`bornAttributesOfNewCard`, its checklist's claimed tags
+ * and a team card's TC among them). What `tagMapForAttributes` reads for a card
+ * that is not a row yet; a caller that titles such a card ahead of
+ * `insertCardRow` reads the vocabulary through the same list. The leaf's trait
+ * defaults are code chips, which the vocabulary never speaks to, so they are not
+ * asked for here.
+ */
+export function cardTagTokens(
+  card: Parameters<typeof bornAttributesOfNewCard>[0],
+): string[] {
+  return bornAttributesOfNewCard(card);
+}
+
+/**
  * Insert a new card row, keep its derived player index (NEO-313), then patch
  * in its SKU.
  *
@@ -664,9 +705,11 @@ export async function insertCardRow(
 ): Promise<Id<"cardChecklist">> {
   const sportId = requireCardSport(await indexing.sport());
   // NEO-743 — the title and description are born with the card-tag vocabulary,
-  // read through its one reader. A chip the code names never needs it.
+  // read through its one reader. A chip the code names never needs it. A tag
+  // only the checklist claimed (`claimedChips`) is born as a chip too, so it
+  // needs the vocabulary as much as one in `attributes`.
   const attributeTags =
-    set.attributeTags ?? (await tagMapForAttributes(ctx, card.attributes, indexing.tagCache));
+    set.attributeTags ?? (await tagMapForAttributes(ctx, cardTagTokens(card), indexing.tagCache));
   const captionWords = await captionWordsForNewCard(ctx, card, indexing.captionCache);
   const built = buildCardRowForInsert(
     card,

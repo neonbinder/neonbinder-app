@@ -11,6 +11,7 @@ import {
   type ExistingParallelCard,
   type NewParallelCardsInput,
 } from "./parallelNewCards";
+import { STARTING_NAME_TAGS } from "../../lib/cards/staff-code-tokens";
 
 /** A card already on the parallel, named by who is on it. */
 function onParallel(
@@ -45,6 +46,8 @@ function plan(input: Partial<NewParallelCardsInput>) {
     source: [],
     fetched: {},
     prefixes: {},
+    // NEO-915: the staff codes in force are required input.
+    nameTags: STARTING_NAME_TAGS,
     ...input,
   });
 }
@@ -106,6 +109,17 @@ describe("planNewParallelCards — a card the parallel lacks", () => {
     expect(result.born).toEqual([]);
     expect(result.copies).toEqual([]);
     expect(result.ties.bsc).toEqual([]);
+  });
+
+  test("a card saved with a staff code is the same card once the code is on the list (NEO-915)", () => {
+    const existing = [onParallel({ id: "p1", who: "Pat Smith TRAINR", cardNumber: "142" })];
+    const fetched = { bsc: [onMarketplace({ ref: "b-142", who: "Pat Smith", cardNumber: "142" })] };
+    const added = plan({ existing, fetched, nameTags: new Set([...STARTING_NAME_TAGS, "TRAINR"]) });
+    expect(added.alreadyHere.bsc).toEqual(fetched.bsc);
+    expect(added.born).toEqual([]);
+    // Not on the list: the saved name differs, so the fetched card is new.
+    const notAdded = plan({ existing, fetched });
+    expect(notAdded.born).toHaveLength(1);
   });
 
   test("two candidates for one unlinked card are a tie, never given to the first", () => {
@@ -300,7 +314,7 @@ describe("pairLeftoverAcrossSides (NEO-917, step 4 shared with the rebuild)", ()
       onMarketplace({ ref: "b-2", who: "Player Q", cardNumber: "11" }),
     ];
     const sportlots = [onMarketplace({ ref: "s-1", who: "Player P", cardNumber: "10" })];
-    const { born, ties } = pairLeftoverAcrossSides({ bsc, sportlots }, undefined);
+    const { born, ties } = pairLeftoverAcrossSides({ bsc, sportlots }, undefined, STARTING_NAME_TAGS);
     expect(born).toEqual([
       { cardNumber: "10", bsc: bsc[0], sportlots: sportlots[0] },
       { cardNumber: "11", bsc: bsc[1] },
@@ -314,7 +328,7 @@ describe("pairLeftoverAcrossSides (NEO-917, step 4 shared with the rebuild)", ()
       onMarketplace({ ref: "s-1", who: "Player P", cardNumber: "10" }),
       onMarketplace({ ref: "s-2", who: "Player P", cardNumber: "10" }),
     ];
-    const { born, ties } = pairLeftoverAcrossSides({ bsc, sportlots }, undefined);
+    const { born, ties } = pairLeftoverAcrossSides({ bsc, sportlots }, undefined, STARTING_NAME_TAGS);
     expect(born).toEqual([]);
     expect(ties.bsc).toEqual(bsc);
     expect(ties.sportlots).toEqual(sportlots);

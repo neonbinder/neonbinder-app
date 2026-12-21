@@ -54,8 +54,8 @@
 // #3 <team> Baseball". ATTEMPT_TOKEN is 1 to 12 characters, so the shortest core
 // the cut can leave (sport, type name and Base gone) is "2024 Topps twk<token>
 // WalkC #3", 23 to 34 characters: the 70-character team never fits beside
-// it (>= 94), and the title without the team always does (at most 56 characters,
-// nothing else dropped). NEO-831: the card names carry no token (the set is per
+// it (>= 94), and the title without the team always does (at most 59 characters,
+// its TC chip included (a team and no player is a Team Card, NEO-915), nothing else dropped). NEO-831: the card names carry no token (the set is per
 // attempt, so they need none): the sticker caption fits 20,
 // where a token in the name could take it over, pink. The team has
 // no Location, so it can only go whole: the Tidy Up cut (NEO-609), "listing

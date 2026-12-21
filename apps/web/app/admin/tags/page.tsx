@@ -3,8 +3,8 @@ import TagManagement from "@/components/admin/TagManagement";
 /**
  * /admin/tags — Tags (NEO-743).
  *
- * The card-tag vocabulary Tidy Up builds: rename a tag, switch it between named
- * and dropped from listings, or forget it so Tidy Up asks again.
+ * The card-tag vocabulary Tidy Up builds: give a tag a chip and a name (NEO-915),
+ * leave it out of listings by clearing both, or forget it so Tidy Up asks again.
  *
  * The h1 lives in the section layout, so this heads its content with an h2.
  */

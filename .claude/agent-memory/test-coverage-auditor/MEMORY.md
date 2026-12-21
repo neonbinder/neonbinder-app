@@ -40,3 +40,4 @@
 - [Fallback image proved on another surface](fallback-image-proved-on-another-surface.md) — own/stock/drawn fallback: one live assert per read path (in-app, public, demo, admin); mocked hooks hide precedence
 - [Capped shared list, crowded branch](capped-shared-list-crowded-branch.md) — crowded skip must pin shown===cap; first read crowded = whole run unproven
 - [Silent no-op walk helper](silent-noop-walk-helper-new-tile.md) — new tile answered by a helper that skips when not pink proves nothing; settings/modal/drop-path gaps
+- [Recognition fix at one caller](recognition-fix-tested-at-one-caller.md) — older-text helper tested via one caller; rewritten test file silently drops describes

@@ -107,7 +107,7 @@ import {
   splitCardNumberPrefix,
 } from "../../lib/cards/card-number";
 import { nameKey, playersKey } from "../../lib/cards/card-name";
-import { takeTrailingStaffCodes } from "../../lib/cards/staff-code-tokens";
+import { takeTrailingStaffCodes, type NameTagSet } from "../../lib/cards/staff-code-tokens";
 
 /** One NB card of the insert, reduced to what the key reads. */
 export type LinkableNbCard = {
@@ -144,6 +144,13 @@ export type FetchedParallelCard = {
    * linker never looks at it.
    */
   teams?: string[];
+  /**
+   * NEO-915 — the tags taken off the end of the row's name ("HC", "TA", "MGR",
+   * "CO"), as the adapter parsed them, each once. Read only by a card born from
+   * this row; the linker never looks at it. The row's other attributes ("LL",
+   * "RC") are not here and are not carried.
+   */
+  nameTags?: string[];
 };
 
 /**
@@ -182,6 +189,12 @@ export type SideLinkResult = {
 
 export type LinkOptions = {
   /**
+   * NEO-915 — the tags a name's end may hold (the Tags list, read once per
+   * action by the caller), required so a caller cannot link with a list nobody
+   * chose. Names are compared without a trailing run of them.
+   */
+  nameTags: NameTagSet;
+  /**
    * `cardKey` of an OLD parallel card → the refs it held on this side. Read
    * only to break a tie between candidates (see the header).
    */
@@ -205,28 +218,28 @@ type Identity =
  * sides here: a name that kept its code on both ("Brian Pozos HC" off "Brian
  * Pozos HC LL") must still equal itself. Nothing stored changes.
  */
-function namesToCompare(printed: readonly string[]): string[] {
+function namesToCompare(printed: readonly string[], nameTags: NameTagSet): string[] {
   const names = printed.map((n) => n.trim()).filter(Boolean);
-  const { name, codes } = takeTrailingStaffCodes(names.join(" / "));
+  const { name, codes } = takeTrailingStaffCodes(names.join(" / "), nameTags);
   return codes.length > 0 ? name.split(" / ") : names;
 }
 
 /** A card's own name, for comparing only, read the same way. */
-function cardNameToCompare(cardName: string): string {
-  return takeTrailingStaffCodes(cardName).name;
+function cardNameToCompare(cardName: string, nameTags: NameTagSet): string {
+  return takeTrailingStaffCodes(cardName, nameTags).name;
 }
 
-function identityOf(card: LinkableNbCard): Identity {
-  const names = namesToCompare(card.namesOnCard);
+function identityOf(card: LinkableNbCard, nameTags: NameTagSet): Identity {
+  const names = namesToCompare(card.namesOnCard, nameTags);
   if (names.length > 0) {
     return {
       kind: "players",
       key: playersKey(names),
-      nameKey: nameKey(cardNameToCompare(card.cardName)),
+      nameKey: nameKey(cardNameToCompare(card.cardName, nameTags)),
     };
   }
   if (card.isTeamCard) return { kind: "number" };
-  return { kind: "name", key: nameKey(cardNameToCompare(card.cardName)) };
+  return { kind: "name", key: nameKey(cardNameToCompare(card.cardName, nameTags)) };
 }
 
 /**
@@ -236,8 +249,8 @@ function identityOf(card: LinkableNbCard): Identity {
  * tell — used to find the old parallel card a new copy replaces (earlier-link
  * tiebreak, SKU carry). Never unique on its own: callers apply exactly-one.
  */
-export function cardKey(card: Omit<LinkableNbCard, "id">): string {
-  const who = identityOf({ ...card, id: "" });
+export function cardKey(card: Omit<LinkableNbCard, "id">, nameTags: NameTagSet): string {
+  const who = identityOf({ ...card, id: "" }, nameTags);
   const whoKey =
     who.kind === "number" ? "#team" : who.kind === "players" ? `p:${who.key}` : `n:${who.key}`;
   // Case kept (NEO-489): "1a" and "1A" are two checklist entries. Both ends
@@ -246,10 +259,10 @@ export function cardKey(card: Omit<LinkableNbCard, "id">): string {
   return `${card.cardNumber.trim()}\u0000${whoKey}\u0000${card.isVariation ? 1 : 0}`;
 }
 
-function sameWho(id: Identity, f: FetchedParallelCard): boolean {
+function sameWho(id: Identity, f: FetchedParallelCard, nameTags: NameTagSet): boolean {
   if (id.kind === "number") return true;
-  const fetchedPlayers = namesToCompare(f.players ?? []);
-  const fetchedNameKey = nameKey(cardNameToCompare(f.cardName));
+  const fetchedPlayers = namesToCompare(f.players ?? [], nameTags);
+  const fetchedNameKey = nameKey(cardNameToCompare(f.cardName, nameTags));
   if (id.kind === "players") {
     return fetchedPlayers.length > 0
       ? playersKey(fetchedPlayers) === id.key
@@ -264,9 +277,13 @@ function sameWho(id: Identity, f: FetchedParallelCard): boolean {
  * linker's own name test (`sameWho`)? A card keyed on its number alone (a team
  * card) names no player, so it is never the same player as anything.
  */
-export function sameWhoAsCard(card: LinkableNbCard, f: FetchedParallelCard): boolean {
-  const who = identityOf(card);
-  return who.kind !== "number" && sameWho(who, f);
+export function sameWhoAsCard(
+  card: LinkableNbCard,
+  f: FetchedParallelCard,
+  nameTags: NameTagSet,
+): boolean {
+  const who = identityOf(card, nameTags);
+  return who.kind !== "number" && sameWho(who, f, nameTags);
 }
 
 /** Name suffixes that are not a surname: "Ken Griffey Jr." → "griffey". */
@@ -286,9 +303,9 @@ function surnamesOf(names: readonly string[]): Set<string> {
 }
 
 /** A marketplace card's names: its roster, else its title split on joiners. */
-function fetchedNames(f: FetchedParallelCard): string[] {
-  const players = namesToCompare(f.players ?? []);
-  return players.length > 0 ? players : cardNameToCompare(f.cardName).split(/\s*[/|&]\s*/);
+function fetchedNames(f: FetchedParallelCard, nameTags: NameTagSet): string[] {
+  const players = namesToCompare(f.players ?? [], nameTags);
+  return players.length > 0 ? players : cardNameToCompare(f.cardName, nameTags).split(/\s*[/|&]\s*/);
 }
 
 /**
@@ -296,11 +313,11 @@ function fetchedNames(f: FetchedParallelCard): string[] {
  * common between the NB card's printed names (else its title) and the
  * marketplace card's.
  */
-function namesLooselyAgree(card: LinkableNbCard, f: FetchedParallelCard): boolean {
-  const nbNames = namesToCompare(card.namesOnCard);
-  const mine = surnamesOf(nbNames.length > 0 ? nbNames : [cardNameToCompare(card.cardName)]);
+function namesLooselyAgree(card: LinkableNbCard, f: FetchedParallelCard, nameTags: NameTagSet): boolean {
+  const nbNames = namesToCompare(card.namesOnCard, nameTags);
+  const mine = surnamesOf(nbNames.length > 0 ? nbNames : [cardNameToCompare(card.cardName, nameTags)]);
   if (mine.size === 0) return false;
-  for (const surname of surnamesOf(fetchedNames(f))) {
+  for (const surname of surnamesOf(fetchedNames(f, nameTags))) {
     if (mine.has(surname)) return true;
   }
   return false;
@@ -376,7 +393,7 @@ export function linkCardsToSide(
   nbCards: readonly LinkableNbCard[],
   fetched: readonly FetchedParallelCard[],
   prefixes: { nb?: string; fetched?: string } = {},
-  options: LinkOptions = {},
+  options: LinkOptions,
 ): SideLinkResult {
   // Three indexes over the fetched list, one per number tier. Indexed by
   // POSITION so two fetched rows that happen to share a ref (SportLots'
@@ -421,9 +438,9 @@ export function linkCardsToSide(
 
   /** The full key: number tier, variation, and who. */
   const candidatesOf = (card: LinkableNbCard): number[] => {
-    const who = identityOf(card);
+    const who = identityOf(card, options.nameTags);
     const accept = (i: number): boolean =>
-      sameVariation(card, i) && sameWho(who, fetched[i]);
+      sameVariation(card, i) && sameWho(who, fetched[i], options.nameTags);
     for (const tier of numberTiers(card)) {
       const hits = (tier ?? []).filter(accept);
       if (hits.length === 0) continue;
@@ -483,12 +500,12 @@ export function linkCardsToSide(
   const prefixCandidatesOf = (card: LinkableNbCard): number[] => {
     const split = splitCardNumberPrefix(card.cardNumber);
     if (!split) return [];
-    const who = identityOf(card);
+    const who = identityOf(card, options.nameTags);
     return (byRemainder.get(split.remainder) ?? []).filter(
       (i) =>
         cardNumbersDifferOnlyByPrefix(card.cardNumber, fetched[i].cardNumber) &&
         sameVariation(card, i) &&
-        sameWho(who, fetched[i]),
+        sameWho(who, fetched[i], options.nameTags),
     );
   };
 
@@ -503,7 +520,7 @@ export function linkCardsToSide(
     for (const base of endingBases(printed)) push(byEndingBase, base, i);
   });
   const endingCandidatesOf = (card: LinkableNbCard): number[] => {
-    const who = identityOf(card);
+    const who = identityOf(card, options.nameTags);
     // A team card is keyed on its number alone: no player to be "the same".
     if (who.kind === "number") return [];
     if (card.cardNumber.trim().length > MAX_CARD_NUMBER_LENGTH) return [];
@@ -518,7 +535,7 @@ export function linkCardsToSide(
           fetched[i].cardNumber.trim().length <= MAX_CARD_NUMBER_LENGTH &&
           cardNumbersDifferByEnding(card.cardNumber, fetched[i].cardNumber) &&
           sameVariation(card, i) &&
-          sameWho(who, fetched[i]),
+          sameWho(who, fetched[i], options.nameTags),
       )
       .sort((a, b) => a - b);
   };
@@ -588,7 +605,7 @@ export function linkCardsToSide(
         byNumber.length === 1 &&
         numberReach.get(byNumber[0]) === 1 &&
         (claimsByFetched.get(byNumber[0]) ?? 0) === 0 &&
-        namesLooselyAgree(card, fetched[byNumber[0]])
+        namesLooselyAgree(card, fetched[byNumber[0]], options.nameTags)
       ) {
         propose(card.id, byNumber[0], "number");
         continue;
@@ -618,7 +635,7 @@ export function linkCardsToSide(
         propose(card.id, byEnding[0], "ending");
       }
     } else if (outcome?.kind === "ambiguous" && options.earlierRefsByKey) {
-      const earlier = options.earlierRefsByKey.get(cardKey(card));
+      const earlier = options.earlierRefsByKey.get(cardKey(card, options.nameTags));
       if (!earlier || earlier.size === 0) continue;
       const held = (candidates.get(card.id) ?? []).filter((i) =>
         earlier.has(fetched[i].ref),

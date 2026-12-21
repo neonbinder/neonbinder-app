@@ -68,14 +68,17 @@
 //   T1/T2  40 + 7 + " <name 15>" 16 + " #1" 3 + " <team 24>" 25 + 9 = 100. The
 //          type name (93), the sport (84), the "#" trim (83) do not fit; the
 //          team (step 19) does (59). The refill: the team (84) no, the sport
-//          and the type name yes: 75. Steps out: 19.
+//          and the type name yes: 75. Steps out: 19. A card with a team and no
+//          player is born a Team Card (NEO-915): its TC chip is the first thing
+//          cut and the last put back, and it fits: 78.
 //   N1     40 + 7 + 16 + " #<number 26>" 28 + " <team 14>" 15 + 9 = 115. The
 //          type name, the sport, the team (84, 83 trimmed), then the number:
 //          56. The refill: the number (84, bare 83) no, the team (71) and the
-//          sport (80) yes, the type name (87) no: 80. Steps out: 20.
+//          sport (80) yes, the type name (87) no: 80, and TC has no room (a
+//          chip left out is no step and no reason to check). Steps out: 20.
 //   B      the same with a 24-character team: 125. Both the team and the number
 //          go and neither fits back (the number 84 / bare 83, the team 81): 72
-//          with the type name and the sport. Steps out: 19 and 20.
+//          with the type name and the sport, 75 with TC. Steps out: 19 and 20.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { drillToCustom, escapeRe, openAttributesPanel, setBuilderReady } from "../../support/set-builder";
 import { addCardViaForm, createTeamInCardForm } from "../../support/cards";
@@ -115,10 +118,11 @@ test(
     const t2 = { number: "2", name: named("Kb"), team: long("Tb") };
     const b = { number: `B${token}`.padEnd(26, "0"), name: named("Kd"), team: long("Td") };
     const n1 = { number: `N${token}`.padEnd(26, "0"), name: named("Kc"), team: `Tc${token}` };
-    const titleT1 = `${description} Insert ${t1.name} #1 Baseball`;
-    const titleB = `${description} Insert ${b.name} Baseball`;
+    // A card with a team and no player is born a Team Card, so its title closes with that chip (NEO-915).
+    const titleT1 = `${description} Insert ${t1.name} #1 Baseball TC`;
+    const titleB = `${description} Insert ${b.name} Baseball TC`;
     expect([set.length, description.length, t1.name.length, n1.team.length, b.number.length]).toEqual([24, 40, 15, 14, 26]);
-    expect([titleT1.length, titleB.length]).toEqual([75, 72]);
+    expect([titleT1.length, titleB.length]).toEqual([78, 75]);
     const walkName = tidyUpName({ year: "2024", set, variant: ROW });
 
     const walk = tidyWalk(page);

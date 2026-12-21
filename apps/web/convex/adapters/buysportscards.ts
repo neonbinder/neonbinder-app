@@ -65,8 +65,9 @@ import {
   splitUnnumberedPrintRun,
   takeUnnumberedPrintRun,
 } from "../../lib/cards/unnumbered-print-run";
-import { CHIP_ORDER as CHIP_CATALOGUE_ORDER, takeTrailingChipTokens } from "../../lib/cards/chip-name-tokens";
-import { takeTrailingStaffCodes } from "../../lib/cards/staff-code-tokens";
+import { inChipOrder, takeTrailingChipTokens } from "../../lib/cards/chip-name-tokens";
+import { takeTrailingStaffCodes, type NameTagSet } from "../../lib/cards/staff-code-tokens";
+import { readNameTagsForAction } from "../lib/nameTagAction";
 import { CARD_NOTES_MAX } from "../cardNotes";
 // NEO-321 follow-up — a structured reason beside `success: false`, and the
 // self-imposed-limiter log line.
@@ -234,6 +235,8 @@ type CardListingGate = {
   grant?: BscGrant;
   /** Fake mode only: the run these calls belong to (`bscCallDomainFor`, the same value the gate was keyed on). */
   fakeNs?: string;
+  /** NEO-915 — the tags in force: only a chip on the list comes off a team text. */
+  nameTags: NameTagSet;
 };
 
 /**
@@ -1111,6 +1114,9 @@ const checklistCardValidator = v.object({
   players: v.optional(v.array(v.string())),
   // De-duped union of BSC playerAttribute tokens + variant-derived flags.
   attributes: v.optional(v.array(v.string())),
+  // NEO-915: only the tags taken off the end of the name; they are in
+  // `attributes` too.
+  nameTags: v.optional(v.array(v.string())),
   printRun: v.optional(v.number()),
   // NEO-714: a known print run that is not serial numbered ("PR25812" on the
   // end of BSC's `players`), taken off the name. Never a /N.
@@ -1376,14 +1382,17 @@ const TEAM_CARD_SUFFIXES = ["TC", "TL"];
  * with no chip token is returned as it is; a name that was only a chip comes
  * back empty, for the caller to leave out.
  */
-function takeChipsFrom(names: readonly string[]): { names: string[]; chips: string[] } {
+function takeChipsFrom(
+  names: readonly string[],
+  nameTags: NameTagSet,
+): { names: string[]; chips: string[] } {
   const found = new Set<string>();
   const out = names.map((name) => {
-    const taken = takeTrailingChipTokens(name);
+    const taken = takeTrailingChipTokens(name, nameTags);
     for (const chip of taken.chips) found.add(chip);
     return taken.name;
   });
-  return { names: out, chips: CHIP_CATALOGUE_ORDER.filter((chip) => found.has(chip)) };
+  return { names: out, chips: inChipOrder(found) };
 }
 
 /**
@@ -1397,12 +1406,12 @@ function takeChipsFrom(names: readonly string[]): { names: string[]; chips: stri
  * "LL". With two PR tokens the last is the run and the earlier one stays in
  * the team text, as everywhere else.
  */
-export function takeBscTeamAttributeTokens(teamName: string): {
+export function takeBscTeamAttributeTokens(teamName: string, nameTags: NameTagSet): {
   team: string;
   tokens: string[];
 } {
   const run = takeUnnumberedPrintRun(teamName);
-  const chips = takeTrailingChipTokens(run.text);
+  const chips = takeTrailingChipTokens(run.text, nameTags);
   return {
     team: chips.name,
     tokens: [...(run.run !== undefined ? [`PR${run.run}`] : []), ...chips.chips],
@@ -1410,19 +1419,28 @@ export function takeBscTeamAttributeTokens(teamName: string): {
 }
 
 /**
- * NEO-871: "CO" is both a staff code and a card-type chip. Taking the staff run
- * off must not change what the chip claims, so `printed` (the same texts with
- * the run still on) alone decides CO; the other chips are `chips`' own. In the
- * catalogue's order.
+ * The `chips` key, only when there is a claim (the common row stays `{ players, teams }`).
+ *
+ * NEO-915 (Jason, 2026-12-19: "we should store them all"): the card-type chips
+ * the name text carried, then the codes taken off the name's end (CO among them,
+ * which is both a code and a chip), each once. The card-type chips come in the
+ * catalogue's order, the other tags after them in the order printed.
  */
-function withStaffChips(chips: readonly string[], printed: readonly string[]): string[] {
-  const co = takeChipsFrom(printed).chips.includes("CO");
-  return CHIP_CATALOGUE_ORDER.filter((chip) => (chip === "CO" ? co : chips.includes(chip)));
+function withChips(chips: readonly string[], codes: readonly string[] = []): { chips?: string[] } {
+  const ordered = inChipOrder([...chips, ...codes]);
+  return ordered.length > 0 ? { chips: ordered } : {};
 }
 
-/** The `chips` key, only when there is a claim (the common row stays `{ players, teams }`). */
-function withChips(chips: readonly string[]): { chips?: string[] } {
-  return chips.length > 0 ? { chips: [...chips] } : {};
+/**
+ * NEO-915 — the tags the name carried, on their own (`nameTags`), each once
+ * (the run off the name's end in the order printed, then any chip read after
+ * it); only when there are some. `chips` above holds them
+ * mixed with the row's other claims, so a caller that must tell the name's tags
+ * from the rest (a card born in a parallel build) reads this.
+ */
+function withNameTags(codes: readonly string[]): { nameTags?: string[] } {
+  const once = [...new Set(codes)];
+  return once.length > 0 ? { nameTags: once } : {};
 }
 
 /**
@@ -1431,6 +1449,10 @@ function withChips(chips: readonly string[]): { chips?: string[] } {
  * player list is wrapped in parens with descriptive text around it (e.g.
  * League Leaders, or other duo/trio insert types) — the surrounding
  * descriptive text for use in `cardName`.
+ *
+ * `nameTags` is the tags a name's end may hold (NEO-915, the Tags list, read
+ * once per action by the caller): the trailing run of them comes off the name
+ * and is stored with the card's chips (`chips`).
  *
  * Replaces a naive comma/slash split on the whole string, which breaks
  * on two real BSC conventions (confirmed live against a real 708-card base
@@ -1441,7 +1463,7 @@ function withChips(chips: readonly string[]): { chips?: string[] } {
  *     Schwarber, Pete Alonso, Juan Soto) LL" — the blind split cut the
  *     comma INSIDE the parens, producing two garbage half-strings.
  */
-export function parsePlayersField(raw: string): {
+export function parsePlayersFieldTagged(raw: string, nameTags: NameTagSet): {
   players: string[];
   teams: string[];
   namePrefix?: string;
@@ -1454,9 +1476,19 @@ export function parsePlayersField(raw: string): {
    * NEO-743 - the card-type chips ("LL", "CL", ...) taken off the card's name
    * text (the players and the description around a parenthetical list), the way
    * the published-checklist parser takes them off its own; the card's claim.
-   * Present only when there is one. Never read from a team card's suffix.
+   * NEO-915: then the codes taken off the name's end ("PC", "HC", "TA"), which
+   * are stored with them. Present only when there is one. Never read from a
+   * team card's suffix.
    */
   chips?: string[];
+  /**
+   * NEO-915 - only the tags the name text carried ("HC", "TA", "MGR", "CO", and
+   * the card-type letters "LL", "CL" ... which are tags like any other), each
+   * once: the run taken off the name's end in the order printed, then any chip
+   * the chip reader took after it. They are also in `chips`. Present only when
+   * there is one.
+   */
+  nameTags?: string[];
   /**
    * NEO-246 — present (and always `true`) when this row carried player or team
    * text NB could not represent, so the caller can COUNT it rather than let it
@@ -1505,9 +1537,11 @@ export function parsePlayersField(raw: string): {
   }
 
   // NEO-871: a trailing run of staff codes ("Brett Kennedy PC", "Jacoby Dale HC /
-  // TA") comes off before the name is split into people; it is dropped, never
-  // stored. After the team-card branch, so a team name is left alone.
-  const working = takeTrailingStaffCodes(trimmed).name;
+  // TA") comes off before the name is split into people. NEO-915: the codes are
+  // stored with the card's chips. After the team-card branch, so a team name is
+  // left alone.
+  const run = takeTrailingStaffCodes(trimmed, nameTags);
+  const working = run.name;
 
   // 2. Parenthetical player list — e.g. "<description> (<players>) <tag>".
   // Extract names from INSIDE the parens (safe to comma/slash-split there,
@@ -1520,7 +1554,8 @@ export function parsePlayersField(raw: string): {
   if (parenMatch) {
     const [, before, rawInside, after] = parenMatch;
     // NEO-871: the same run, on the text inside the parens, before it is split.
-    const inside = takeTrailingStaffCodes(rawInside).name;
+    const insideRun = takeTrailingStaffCodes(rawInside, nameTags);
+    const inside = insideRun.name;
     // NEO-333: the shared player splitter (`,`, `/`, `|`, suffix re-attach,
     // case-insensitive dedupe, bounded).
     const players = splitMarketplacePlayerNames(inside);
@@ -1530,16 +1565,14 @@ export function parsePlayersField(raw: string): {
       .trim()
       .replace(/\s+/g, " ");
     // NEO-743: the chip letters come out of the name text, and are the card's claim.
-    const taken = takeChipsFrom([...players.names, described]);
+    const taken = takeChipsFrom([...players.names, described], nameTags);
     const namePrefix = taken.names[taken.names.length - 1];
     return {
       players: taken.names.slice(0, -1).filter(Boolean),
       teams: [],
       ...(namePrefix ? { namePrefix } : {}),
-      ...withChips(withStaffChips(taken.chips, [
-        ...splitMarketplacePlayerNames(rawInside).names,
-        `${before} ${after}${trimmed.slice(working.length)}`,
-      ])),
+      ...withChips(taken.chips, [...insideRun.codes, ...run.codes]),
+      ...withNameTags([...insideRun.codes, ...run.codes, ...taken.chips]),
       ...withRun,
       ...(players.unrepresentable ? { unrepresentable: true as const } : {}),
     };
@@ -1548,21 +1581,36 @@ export function parsePlayersField(raw: string): {
   // 3. Fallback — today's behavior: a plain single- or multi-player string.
   // NEO-333: the shared player splitter — see `./marketplaceNames`.
   const players = splitMarketplacePlayerNames(working);
-  const taken = takeChipsFrom(players.names);
+  const taken = takeChipsFrom(players.names, nameTags);
   return {
     players: taken.names.filter(Boolean),
     teams: [],
-    ...withChips(withStaffChips(taken.chips, splitMarketplacePlayerNames(trimmed).names)),
+    ...withChips(taken.chips, run.codes),
+    ...withNameTags([...run.codes, ...taken.chips]),
     ...withRun,
     ...(players.unrepresentable ? { unrepresentable: true as const } : {}),
   };
 }
 
 /**
+ * `parsePlayersFieldTagged` without `nameTags`: the parse every reader of a BSC
+ * `players` field pins. Only the checklist mapping needs the name's own tags
+ * apart from the chips, and reads the tagged form.
+ */
+export function parsePlayersField(raw: string, nameTags: NameTagSet): Omit<
+  ReturnType<typeof parsePlayersFieldTagged>,
+  "nameTags"
+> {
+  const { nameTags: _taken, ...rest } = parsePlayersFieldTagged(raw, nameTags);
+  return rest;
+}
+
+/**
  * NEO-743: one row's attribute tokens, BSC's own bounded FIRST and the chips its
- * name text carried appended after. The chips are a fixed vocabulary (at most
- * thirteen), so they cannot push a valid row over `MAX_BSC_ATTRIBUTE_TOKENS` and
- * drop its print run along with the whole list.
+ * name text carried appended after (NEO-915: and the codes taken off the name's
+ * end, at most 24 distinct). Only BSC's own list is bounded by
+ * `MAX_BSC_ATTRIBUTE_TOKENS`, so what the name carried cannot drop its print run
+ * along with the whole list.
  */
 export function bscRowAttributeTokens(
   playerAttribute: unknown,
@@ -1582,6 +1630,8 @@ export type BscChecklistCard = {
   teams?: string[];
   players?: string[];
   attributes?: string[];
+  /** NEO-915 - only the tags taken off the end of the name (also in `attributes`). */
+  nameTags?: string[];
   printRun?: number;
   /** NEO-714 - a known print run that is not serial numbered; never a /N. */
   unnumberedPrintRun?: number;
@@ -1765,6 +1815,11 @@ async function bscChecklistWithSession(
      * to BSC exactly as before. Read and written per REQUEST, in `runOne`.
      */
     cacheSetId?: Id<"selectorOptions">;
+    /**
+     * NEO-915 — the tags a name's end may hold, read once by a batch caller; absent,
+     * this call reads them once itself, after the answer has come back.
+     */
+    nameTags?: NameTagSet;
   } = {},
 ): Promise<BscChecklistResult> {
   // Build nested `filters: { sport: [...], year: [...], ... }`.
@@ -2292,6 +2347,8 @@ async function bscChecklistWithSession(
   // of the `SN<n>` attribute token instead). `team`/`teams` are populated
   // ONLY when `players` decodes to a Team Checklist card (parsePlayersField) —
   // the raw response itself never carries a separate team field.
+  // NEO-915: one read of the tags a name's end may hold, for every row below.
+  const nameTags = limits.nameTags ?? (await readNameTagsForAction(ctx));
   const seenRefs = new Set<string>();
   const mapped = tagged
     .map(({ raw: r, queriedSlug }) => {
@@ -2311,8 +2368,9 @@ async function bscChecklistWithSession(
         namePrefix,
         unnumberedPrintRun: nameRun,
         chips: nameChips,
+        nameTags: nameCodes,
         unrepresentable,
-      } = parsePlayersField(playersRaw);
+      } = parsePlayersFieldTagged(playersRaw, nameTags);
 
       // NEO-345: read into NB's vocabulary at the parse, so a numbered card
       // arrives as `NUM` + its print run rather than BSC's raw "SN25". Bounded
@@ -2377,6 +2435,7 @@ async function bscChecklistWithSession(
         teams: teams.length ? teams : undefined,
         players: players.length ? players : undefined,
         attributes: cardAttributes.length ? cardAttributes : undefined,
+        ...(nameCodes ? { nameTags: nameCodes } : {}),
         printRun,
         // NEO-714: off the end of BSC's `players` ("PR25812"); never a /N.
         ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
@@ -2741,6 +2800,16 @@ export const probeBscChecklistBatch = internalAction({
       }
 
       const session: BscSession = { token };
+      // NEO-915: the name tags, read once for the whole batch. A read that fails fails
+      // every id like the token read above; no other list stands in.
+      let nameTags: NameTagSet;
+      try {
+        nameTags = await readNameTagsForAction(ctx);
+      } catch {
+        const failed = allFailed("unknown");
+        log(failed, "name_tags_read_failed");
+        return failed;
+      }
       // One budget for the whole batch, from the first request: an id it does
       // not reach fails `timeout` without a request (NEO-325).
       const deadlineAt = Date.now() + BSC_PROBE_DEADLINE_MS;
@@ -2753,6 +2822,7 @@ export const probeBscChecklistBatch = internalAction({
             {
               deadlineAt,
               recorder: rec,
+              nameTags,
               ...(args.cacheSetId ? { cacheSetId: args.cacheSetId } : {}),
             },
           );
@@ -2882,6 +2952,7 @@ async function fetchBscCardTeamNameRaw(
       gate: access.gate,
       ...(attempt === 1 && access.grant ? { grant: access.grant } : {}),
       ...(access.fakeNs !== undefined ? { fakeNs: access.fakeNs } : {}),
+      nameTags: access.nameTags,
     });
     if (outcome.ok) return outcome.value;
     if (outcome.rateLimited) {
@@ -3013,7 +3084,7 @@ async function fetchBscCardTeamNameAttempt(
     // run, so they cannot push a valid row over the bound).
     const fromTeam = teamIsAttributeLabel
       ? { team: "", tokens: [] as string[] }
-      : takeBscTeamAttributeTokens(teamNameValue);
+      : takeBscTeamAttributeTokens(teamNameValue, access.nameTags);
     attributeTokens = [...attributeTokens, ...fromTeam.tokens];
     const { printRun } = normalizeBscAttributeTokens(attributeTokens);
     const upstreamTeamName = fromTeam.team;
@@ -3142,6 +3213,8 @@ async function askBscCardTeam(
   // NEO-475 — the one call is recorded, and its summary goes to the log
   // only: this runs once per card from the background queue, and a table
   // row per card would swamp the per-invocation rows the table is for.
+  // NEO-915: the tags in force, so only a chip on the list comes off the team.
+  const nameTags = await readNameTagsForAction(ctx);
   const rec = createBscRecorder("resolveBscCardTeam", { deployment: deploymentName() });
   const stop: BscLookupStop = { rateLimited: false };
   const gate = bscCallGateFor(ctx, domain.gateKey);
@@ -3150,6 +3223,7 @@ async function askBscCardTeam(
     value = await fetchBscCardTeamNameRaw(row.bscCardId, rec, stop, {
       gate,
       ...(domain.fakeNs !== undefined ? { fakeNs: domain.fakeNs } : {}),
+      nameTags,
     });
   } finally {
     await flushBscRecorder(undefined, rec);
@@ -3280,6 +3354,8 @@ export const fetchBscCardTeamNames = internalAction({
     // NEO-628 — one value: it keys the gate and is sent as the namespace.
     const { gateKey, fakeNs } = await bscCallDomainOfCaller(ctx);
     const gate = bscCallGateFor(ctx, gateKey);
+    // NEO-915: one read of the tags in force, for every card's team text.
+    const nameTags = await readNameTagsForAction(ctx);
     let asked = 0;
     // One answer per requested id, in request order, however the waves fell.
     const answers = new Map<number, BscCardTeamLookup>();
@@ -3310,6 +3386,7 @@ export const fetchBscCardTeamNames = internalAction({
               gate,
               grant: acquired.grant,
               ...(fakeNs !== undefined ? { fakeNs } : {}),
+              nameTags,
             }),
           ),
         );

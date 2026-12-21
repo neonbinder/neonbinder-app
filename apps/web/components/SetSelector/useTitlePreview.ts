@@ -115,11 +115,13 @@ type PreviewResult = {
     /** NEO-693 — every chip with no field of its own (ERR, UER, EXCH, FY ...). */
     otherAttributes?: string[];
     /**
-     * NEO-743 — the vocabulary's word on this card's own non-code chips
-     * (named or dropped). Kept on the inputs so the client-side title rebuild
-     * (`titleAttributesOf`, the "Left out to fit" read) leaves them out as the
-     * server's does. Optional: an older deploy predates it, and a chip without
-     * a row is unknown (printed as it always was).
+     * NEO-743 / NEO-915 — the vocabulary's word on this card's own non-code
+     * chips (`{chip?, name?}` each). Kept on the inputs, exactly as the server
+     * builds them, so the client-side title rebuild (`titleAttributesOf`, the
+     * "Left out to fit" read, the chips row) says what the server will say: a
+     * tag's chip once, a tag with a name only or neither nothing. Optional: an
+     * older deploy predates it, and a chip without a row is unknown (printed
+     * as it always was).
      */
     attributeTags?: AttributeTagMap;
     /** NEO-693 — the detail of an ERR / UER chip. */
@@ -266,7 +268,8 @@ export function titleSourceChips(inputs: PreviewResult["inputs"]): TitleSourceCh
     if (name) chips.push({ label: "Team", value: name });
   }
   push("Sport", inputs.sport);
-  // NEO-743: a card-type chip is not in the title, so it is not built into it.
+  // NEO-915: the chips the title says, from the same function and the same tags
+  // as the server's build (`titleAttributesOf`).
   for (const token of titleAttributesOf(inputs)) {
     chips.push({ label: "Attribute", value: token });
   }

@@ -131,6 +131,7 @@ import {
 } from "./selectorOptions";
 import {
   bornCardPlayers,
+  cardTagTokens,
   copyFeaturesForParallel,
   insertCardRow,
   requireCardSport,
@@ -182,6 +183,7 @@ import {
   type FetchedParallelCard,
   type LinkableNbCard,
 } from "./lib/parallelCardLink";
+import { readNameTagsForAction } from "./lib/nameTagAction";
 import type { ListingTeamSplit } from "./features/generateListing";
 // NEO-358 — the one card delete (with its collector guard) and the counts.
 import { cardIsCollected, collectedCardIds, removeCardRow } from "./cardRowDelete";
@@ -2513,10 +2515,17 @@ async function insertOneCopy(
       // NEO-743 — a copy born with a team and no player is a team card,
       // read off the copy's own row (its default player and Set Team
       // included), not off its source.
-      teamCard: isTeamCardShape({
-        players: [...(born.playerIds ?? []), ...(source.pendingPlayerNames ?? [])],
-        teams: [...(teamOnCardIds ?? []), ...(source.pendingTeamNames ?? [])],
-      }),
+      //
+      // NEO-915 — not when the source's players are still in dispute: the
+      // source holds no player for it, but its sources name someone, and the
+      // copy (which does not carry the review state) must not read that as
+      // a team card.
+      teamCard:
+        !(source.sourceDisagreements ?? []).some((e) => e.field === "players") &&
+        isTeamCardShape({
+          players: [...(born.playerIds ?? []), ...(source.pendingPlayerNames ?? [])],
+          teams: [...(teamOnCardIds ?? []), ...(source.pendingTeamNames ?? [])],
+        }),
     }),
     printRun: copy.printRun,
     // NEO-714 — the copy's own marketplace row's value, never the source's.
@@ -2842,6 +2851,12 @@ const bornValidator = v.object({
    * operator.
    */
   teams: v.optional(v.array(v.string())),
+  /**
+   * NEO-915 — the tags taken off the end of the name on either side, born as
+   * chips (never the row's other attributes), and the manager claim for MGR.
+   */
+  claimedChips: v.optional(v.array(v.string())),
+  isManager: v.optional(v.boolean()),
   /** NEO-591 — a card both sides printed, under different numbers: both, clipped. */
   sourceNumbers: v.optional(sourceNumbersValidator),
   /** The action's own name for this card, so a later variation can name it as its parent. */
@@ -3176,6 +3191,10 @@ async function insertOneBorn(
     unnumberedPrintRun: row.unnumberedPrintRun,
     cardVariation: row.cardVariation,
     ...(row.isVariation === true ? { isVariation: true } : {}),
+    // NEO-915 — the tags taken off the name (MGR as the manager claim), born as
+    // chips; never the marketplace row's other attributes.
+    ...(row.claimedChips && row.claimedChips.length > 0 ? { claimedChips: row.claimedChips } : {}),
+    ...(row.isManager === true ? { isManager: true } : {}),
     platformData: env.toStored({
       ...(row.bsc ? { bsc: row.bsc } : {}),
       ...(row.sportlots ? { sportlots: row.sportlots } : {}),
@@ -3201,7 +3220,14 @@ async function insertOneBorn(
         }
       : {}),
   };
-  const bornSet = { ...env.set, inheritedFeatures: parallelSnapshot };
+  // NEO-915 — the vocabulary the card's tags are read through, so the check
+  // below reads them as `insertCardRow` will (through the same page cache).
+  const bornTags = await tagMapForAttributes(ctx, cardTagTokens(card), env.tagCache);
+  const bornSet = {
+    ...env.set,
+    inheritedFeatures: parallelSnapshot,
+    ...(bornTags ? { attributeTags: bornTags } : {}),
+  };
   // NEO-535 — the title the card is born with, counted when it still fails
   // (over 80 after every cut, or short a first name), as a copy's is: the Card
   // titles dialog's count. No source card, so no hand edit to carry.
@@ -3584,6 +3610,8 @@ type BscChecklistCard = {
   cardVariation?: string;
   /** NEO-714 — the print run that is not serial numbered (BSC's "PR25812"). */
   unnumberedPrintRun?: number;
+  /** NEO-915 — the tags taken off the end of the name (the row's other attributes are not read). */
+  nameTags?: string[];
   platformRef?: string;
   sourceBscSetSlug?: string;
 };
@@ -3600,6 +3628,8 @@ type SlChecklistCard = {
   printRun?: number;
   /** NEO-714 — the print run that is not serial numbered. */
   unnumberedPrintRun?: number;
+  /** NEO-915 — the tags taken off the end of the name (the row's other attributes are not read). */
+  nameTags?: string[];
   platformRef?: string;
 };
 
@@ -3662,6 +3692,9 @@ type BornDraft = {
   unnumberedPrintRun?: number;
   cardVariation?: string;
   isVariation?: true;
+  /** NEO-915 — the tags taken off the name, born as chips (MGR is `isManager` instead). */
+  claimedChips?: string[];
+  isManager?: true;
   /** NEO-917 — a rebuild only: the SKU of the old card this one clearly replaces. */
   keepSku?: string;
 };
@@ -3692,6 +3725,12 @@ function shapeBornCards(born: readonly PlannedBorn[]): {
     const variation = b.bsc?.cardVariation ?? b.sportlots?.cardVariation;
     // The commit's `bsc.teams ?? sl.teams`: BSC's, else SportLots'.
     const teams = b.bsc?.teams ?? b.sportlots?.teams ?? [];
+    // NEO-915 — the tags taken off the name, from either side, each once.
+    // MGR is the manager claim; the rest are claimed chips and tags (CO too).
+    const takenTags = [
+      ...new Set([...(b.bsc?.nameTags ?? []), ...(b.sportlots?.nameTags ?? [])]),
+    ];
+    const claimedChips = takenTags.filter((tag) => tag !== "MGR");
     // NEO-591 — both sides printed a number and the text differs.
     const sourceNumbers =
       b.bsc && b.sportlots && printedNumbersDiffer(b.bsc.cardNumber, b.sportlots.cardNumber)
@@ -3712,6 +3751,8 @@ function shapeBornCards(born: readonly PlannedBorn[]): {
       ...(b.sportlots?.printRun !== undefined ? { printRun: b.sportlots.printRun } : {}),
       ...(unnumbered !== undefined ? { unnumberedPrintRun: unnumbered } : {}),
       ...(variation ? { cardVariation: variation } : {}),
+      ...(claimedChips.length > 0 ? { claimedChips } : {}),
+      ...(takenTags.includes("MGR") ? { isManager: true as const } : {}),
       ...((b.bsc?.isVariation ?? b.sportlots?.isVariation) === true
         ? { isVariation: true as const }
         : {}),
@@ -4245,6 +4286,7 @@ export const buildParallelChecklist = action({
                     ...(c.unnumberedPrintRun !== undefined
                       ? { unnumberedPrintRun: c.unnumberedPrintRun }
                       : {}),
+                    ...(c.nameTags?.length ? { nameTags: c.nameTags } : {}),
                   },
                 ]
               : [],
@@ -4298,6 +4340,7 @@ export const buildParallelChecklist = action({
               ...(c.unnumberedPrintRun !== undefined
                 ? { unnumberedPrintRun: c.unnumberedPrintRun }
                 : {}),
+              ...(c.nameTags?.length ? { nameTags: c.nameTags } : {}),
             });
           }
         } catch (err) {
@@ -4334,6 +4377,8 @@ export const buildParallelChecklist = action({
     };
 
     // ── 4. link and decide the copies ───────────────────────────────────────
+    // NEO-915: the tags a name's end may hold, one read for every name compared below.
+    const nameTags = await readNameTagsForAction(ctx);
     const linkable: LinkableNbCard[] = insertCards.cards.map((c) => ({
       id: c._id,
       cardNumber: c.cardNumber,
@@ -4351,7 +4396,7 @@ export const buildParallelChecklist = action({
         isTeamCard: card.isTeamCard,
         isVariation: card.isVariation,
         ...(card.cardVariation ? { cardVariation: card.cardVariation } : {}),
-      });
+      }, nameTags);
 
     // Each old card's key, once — every lookup below goes through it.
     const oldKeys = old.cards.map(keyOfOld);
@@ -4386,7 +4431,7 @@ export const buildParallelChecklist = action({
         linkable,
         fetchedCards(side),
         { nb: plan.sourcePrefix, fetched: plan.parallelPrefix },
-        { earlierRefsByKey },
+        { earlierRefsByKey, nameTags },
       );
       outcomes[side] = result.outcomes;
       ambiguous[side] = result.ambiguous;
@@ -4467,6 +4512,7 @@ export const buildParallelChecklist = action({
         source: linkable,
         fetched: { bsc: fetchedCards("bsc"), sportlots: fetchedCards("sportlots") },
         prefixes: { source: plan.sourcePrefix, parallel: plan.parallelPrefix },
+        nameTags,
       });
       const sourceCardById = new Map(insertCards.cards.map((c) => [c._id as string, c]));
       const linkOf = linkOfFetched;
@@ -4565,7 +4611,7 @@ export const buildParallelChecklist = action({
           isTeamCard: c.isTeamCard,
           isVariation: c.isVariation,
           ...(c.cardVariation ? { cardVariation: c.cardVariation } : {}),
-        });
+        }, nameTags);
       const parentOnParallel = (
         sourceParentId: Id<"cardChecklist">,
       ): Id<"cardChecklist"> | undefined => {
@@ -4810,7 +4856,7 @@ export const buildParallelChecklist = action({
           isTeamCard: card.isTeamCard,
           isVariation: card.isVariation,
           ...(card.cardVariation ? { cardVariation: card.cardVariation } : {}),
-        }),
+        }, nameTags),
         ...(bsc ? { bsc: { ref: bsc.ref, ...(bsc.setId ? { setId: bsc.setId } : {}) } } : {}),
         ...(sl ? { sportlots: { ref: sl.ref, ...(sl.setId ? { setId: sl.setId } : {}) } } : {}),
         // M3 — the print run is the PARALLEL's. SportLots states it per card
@@ -4859,8 +4905,9 @@ export const buildParallelChecklist = action({
         cardNumber: c.cardNumber ?? c.expect.cardNumber,
         linked: { bsc: c.bsc !== undefined, sportlots: c.sportlots !== undefined },
       })),
+      nameTags,
     );
-    const bornPlan = pairLeftoverAcrossSides(seenOnCopy.kept, plan.parallelPrefix);
+    const bornPlan = pairLeftoverAcrossSides(seenOnCopy.kept, plan.parallelPrefix, nameTags);
     const bornShaped = shapeBornCards(bornPlan.born);
     const sourceCardById = new Map(insertCards.cards.map((c) => [c._id as string, c]));
     const unplaced: Record<PlatformSide, Set<FetchedParallelCard>> = {
@@ -4955,7 +5002,7 @@ export const buildParallelChecklist = action({
             isTeamCard: draft.players.length === 0 && (draft.teams?.length ?? 0) > 0,
             isVariation: draft.isVariation === true,
             ...(draft.cardVariation ? { cardVariation: draft.cardVariation } : {}),
-          }),
+          }, nameTags),
         ) ?? []
       ).filter((i) => {
         const card = old.cards[i];

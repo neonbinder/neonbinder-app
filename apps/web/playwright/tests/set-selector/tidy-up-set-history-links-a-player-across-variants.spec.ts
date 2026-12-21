@@ -43,25 +43,27 @@
 //   7. Weeks's page lists exactly his two cards as Baseball guest cards.
 //   8. NEO-743, unknown card tags (Jason, 2026-12-07: "Tidy Up should present an unknown tag to the
 //      admin to define. They should have the option to fill in a name for it or drop it from the
-//      listings."; "Yes, offer chips too"). BSC's player attribute carries MANU on every Silk
+//      listings.") and NEO-915 (2026-12-19: a tag has a chip, a name, both, or neither and is then
+//      left out). BSC's player attribute carries MANU on every Silk
 //      Collection card and SER2 on Peak Performance Relics and Career Best Jumbo Jerseys cards;
 //      neither is in the code table, so each is a BLUE "Card tag" check (never pink) and every such
 //      card joins the walk. In phase 2 the walk's first card shows the tile for MANU, and its title
 //      prints MANU (or, already at the limit, leaves it out to fit and offers it back); naming it
-//      ("Manufactured Relic") takes MANU out of that title for good, writes "Manufactured Relic
-//      (MANU)." into its description, and the leaf's retitle takes it out of the other Silk cards'
-//      titles (STAR's and Brantley's, read on the walk). In phase 6 SER2 is matched to the Highlight
-//      (HL) chip on a Relics card (choosing it in the picker writes nothing; Match does): the walk
-//      shows "Matched SER2 to Highlight (HL).", the title loses SER2 and gains no HL (a card-type
-//      chip is never in a title), the description gains "Highlight (HL).", and the drawer shows
-//      HL's toggle pressed with no SER2 pill. Then Admin → Tags (reached by its link on /admin)
-//      lists both; a rename to "<x>" is refused on the row and the field stays open; Discard, then
-//      the rename lands; "Drop tag SER2" turns the match into a drop (the Relics card's drawer then
-//      shows SER2 struck out and HL off, and Regenerate drops the Highlight line); Forget MANU
-//      makes the Silk cards' check come back; Forget SER2 empties the page. The tags table is
-//      global: MANU and SER2 are recorded on no other set and no other spec writes a tag, so no
-//      other spec sees them and the empty page is this spec's; any left are forgotten at the start
-//      and in `finally`.
+//      ("Manufactured Relic", no chip) takes MANU out of that title for good, writes "Manufactured
+//      Relic (MANU)." into its description, and the leaf's retitle takes it out of the other Silk
+//      cards' titles (STAR's and Brantley's, read on the walk). Save with both fields blank is refused
+//      first: leaving a tag out of listings has its own button. In phase 6 SER2 is given a chip, S2,
+//      and a name, "Series Two", on a Relics card whose title prints SER2 (typing writes nothing;
+//      Save does): the walk shows "Saved SER2.", the title has S2 where it had SER2, the description
+//      gains "Series Two (SER2).", and the drawer shows an S2 toggle pressed with no SER2 pill. Then
+//      Admin → Tags (reached by its link on /admin) lists both; a name of "<x>" is refused on the
+//      row and the field stays open; Discard, then the new name lands; both of SER2's fields cleared
+//      leave it out of listings (the Relics card's drawer then shows SER2 struck out and no S2 toggle,
+//      and Regenerate drops S2 from the title and the Series Two line); Forget MANU
+//      makes the Silk cards' check come back; Forget SER2 leaves nothing this spec wrote, only the
+//      starting tags (NEO-915). The tags table is global: MANU and SER2 are recorded on no other set
+//      and every other spec writes a tag of its own (SET-REGISTRY.md "Tags"), so no other spec sees
+//      them; any left are forgotten at the start and in `finally`.
 //
 // The Hall of Fame Edit -> "Which Joe Morgan is this?" pick is no longer reachable here: the walk
 // shows a card only when it needs a person, and Morgan's card asks nothing. That pick step is
@@ -96,6 +98,20 @@ import {
 import { addPlayerByHand, expectPlayersLoaded, PLAYERS_MATCHES, playersCounter } from "../../support/players";
 import { expectStepWithSportLots } from "../../support/marketplace-wait";
 import { CHECKLISTS, settleChecklistFetch, usePublishersChecklist, type ChecklistName } from "../../support/published-checklist";
+import {
+  cardTagPill as tagPill,
+  chipField,
+  forgetTag,
+  LEFT_OUT,
+  nameField,
+  openTagEdit,
+  saveTagButton,
+  setTag,
+  subsetChip,
+  tagRow,
+  tagSays,
+  tagsList,
+} from "../../support/tags";
 import {
   expectCardSettled,
   saveForLater,
@@ -190,10 +206,15 @@ const MANU = "MANU";
 const SER2 = "SER2";
 const MANU_NAME = "Manufactured Relic";
 const MANU_RENAMED = "Manufactured Patch";
-/** The card-type chip SER2 is matched to: never in a title, "Highlight (HL)." in a description. */
-const SER2_CHIP = "HL";
-const SER2_CHIP_LABEL = "Highlight (HL)";
-const SER2_CHIP_LINE = /^Highlight \(HL\)\.$/m;
+/** The chip and name SER2 is given: its own, never a starting tag's chip (SET-REGISTRY.md "Tags"). */
+const SER2_CHIP = "S2";
+const SER2_NAME = "Series Two";
+const SER2_LINE = /^Series Two \(SER2\)\.$/m;
+/**
+ * BSC lists this Relics card twice, number, player and team alike (SET-REGISTRY.md, the publisher's
+ * checklist table), so the set holds two. It is the first in the walk whose title has room for SER2.
+ */
+const TWIN_NUMBER = "PPR-DU";
 /** The token as a whole word, for a title or description. */
 function word(token: string): RegExp {
   return new RegExp(`\\b${escapeRe(token)}\\b`);
@@ -209,18 +230,22 @@ function putBack(page: Page, token: string): Locator {
   return tidyTile(page, "Listing title").getByRole("button", { name: `Put back ${token}`, exact: true });
 }
 
-/**
- * An unknown tag is the builder's as it always was: printed in the open card's title, or, on a
- * title already at the limit, left out to fit and offered back.
- */
-async function expectTagInTitle(page: Page, surname: string, token: string): Promise<void> {
-  await expect(
-    titleLine(page, surname).filter({ hasText: word(token) }).or(putBack(page, token)),
-    `the title prints ${token} or leaves it out to fit`,
-  ).toBeVisible();
+/** Does the open, settled card's title print `token`? Read once; nothing waited for past the title. */
+async function titlePrints(page: Page, surname: string, token: string): Promise<boolean> {
+  await expect(titleLine(page, surname)).toBeVisible();
+  return word(token).test((await titleLine(page, surname).textContent()) ?? "");
 }
 
-/** A named or dropped tag is out of the open card's title, and not offered back either. */
+/**
+ * An unknown tag is the builder's as it always was: printed in the open card's title (and then not
+ * offered back), or, on a title already at the limit, left out to fit and offered back.
+ */
+async function expectTagInTitle(page: Page, surname: string, token: string): Promise<void> {
+  const printed = await titlePrints(page, surname, token);
+  await expect(putBack(page, token), `the title prints ${token}, or it is left out to fit`).toHaveCount(printed ? 0 : 1);
+}
+
+/** A tag with a name and no chip, or with neither, is out of the open card's title, and not offered back either. */
 async function expectTagOutOfTitle(page: Page, surname: string, token: string, why: string): Promise<void> {
   await expect(titleLine(page, surname)).toBeVisible();
   await expect(titleLine(page, surname), why).not.toContainText(word(token));
@@ -239,11 +264,17 @@ async function openCardOnScreen(page: Page): Promise<CardOnScreen> {
   return { number: m[1].trim(), who, surname: who.split(" ").pop() ?? who };
 }
 
-/** In the open checklist: find `card` by its player and open its drawer. EXIT the drawer is open. */
+/**
+ * In the open checklist: find `card` by its player and open its drawer. EXIT the drawer is open.
+ * For the twins (`TWIN_NUMBER`) it opens the first of the two: they are the same card twice, with
+ * the same tags, so either one reads the answer.
+ */
 async function openCardDrawer(page: Page, card: CardOnScreen): Promise<Locator> {
   await page.getByRole("searchbox", { name: "Search cards" }).fill(card.who);
-  await expect(editCardButton(page, card.number), `one #${card.number} card of ${card.who}`).toHaveCount(1);
-  await editCardButton(page, card.number).click();
+  const edit = editCardButton(page, card.number);
+  const rows = card.number === TWIN_NUMBER ? 2 : 1;
+  await expect(edit, `#${card.number} cards of ${card.who}`).toHaveCount(rows);
+  await edit.first().click();
   const drawer = page.getByRole("dialog");
   await expect(drawer.getByRole("textbox", { name: "Card title", exact: true })).toHaveValue(new RegExp(escapeRe(card.surname)));
   return drawer;
@@ -254,21 +285,11 @@ async function closeCardDrawer(page: Page, drawer: Locator): Promise<void> {
   await expect(drawer).toBeHidden();
 }
 
-/** The drawer's read-only pill for a card tag (its text, then " (dropped from listings)" when dropped). */
-function tagPill(drawer: Locator, token: string): Locator {
-  return drawer.getByRole("group", { name: "Card attributes", exact: true }).getByText(new RegExp(`^${escapeRe(token)}\\b`));
-}
-
-/** The drawer's toggle for a card-type chip (a Subset attribute). */
-function subsetChip(drawer: Locator, chip: string): Locator {
-  return drawer.getByRole("group", { name: "Subset attributes", exact: true }).getByRole("button", { name: `Toggle ${chip}`, exact: true });
-}
-
 /**
  * In the open checklist: find `card` by its player and read its drawer's stored title and
  * description. The title names the player and lacks `token`; the description names the player
- * too and carries `description` when given, else lacks `token`. With `chip`, `token` is matched to
- * that card-type chip: its toggle is pressed, no pill shows `token`, and neither is in the title.
+ * too and carries `description` when given, else lacks `token`. With `chip`, that is `token`'s chip:
+ * its toggle is pressed, no pill shows `token`, and the title prints the chip.
  */
 async function expectCardText(
   page: Page,
@@ -282,36 +303,19 @@ async function expectCardText(
   await expect(title, `${token} is out of ${card.who}'s title`).not.toHaveValue(word(token));
   await expect(text).toHaveValue(new RegExp(escapeRe(card.surname)));
   if (description) await expect(text, `${card.who}'s description`).toHaveValue(description);
-  // A named tag's line names its token ("Name (TOKEN)."); a matched or dropped one leaves none.
-  if (!description || chip) await expect(text, `${token} is out of ${card.who}'s description`).not.toHaveValue(word(token));
+  // A named tag's line names its token ("Name (TOKEN)."); one left out of listings leaves none.
+  if (!description) await expect(text, `${token} is out of ${card.who}'s description`).not.toHaveValue(word(token));
   if (chip) {
     await expect(subsetChip(drawer, chip), `${token} reads as the ${chip} chip`).toHaveAttribute("aria-pressed", "true");
-    await expect(tagPill(drawer, token), `a matched ${token} has no pill of its own`).toHaveCount(0);
-    await expect(title, "a card-type chip is never in a title").not.toHaveValue(word(chip));
+    await expect(tagPill(drawer, token), `a ${token} with a chip has no pill of its own`).toHaveCount(0);
+    await expect(title, `${token}'s chip is in ${card.who}'s title`).toHaveValue(word(chip));
   }
   await closeCardDrawer(page, drawer);
 }
 
-/** Admin → Tags: the list of known tags. Contract: a locator, nothing waited for. */
-function tagsList(page: Page): Locator {
-  return page.getByRole("list", { name: "Tags", exact: true });
-}
-
-/** Admin → Tags with no tags: the page's empty line. */
-function noTags(page: Page): Locator {
-  return page.getByText("No tags yet. Name or drop one in Tidy Up and it lands here.", { exact: true });
-}
-
-/** One row of Admin → Tags, by its token pill (the row's buttons change while it is being renamed). */
-function tagRow(page: Page, token: string): Locator {
-  return tagsList(page)
-    .getByRole("listitem")
-    .filter({ has: page.getByText(token, { exact: true }) });
-}
-
 /**
- * Open Admin → Tags the way an admin does, by its link on the /admin hub, and wait for it to
- * settle on its list or its empty line. `afterSignIn`: the page is already on its way to the hub
+ * Open Admin → Tags the way an admin does, by its link on the /admin hub, and wait for its
+ * list (never empty: the starting tags are always on it, NEO-915). `afterSignIn`: the page is already on its way to the hub
  * (`signIn("/admin")` returns mid-hop, so no navigation here), and the link waits LAUNCH_GATE (R4).
  */
 async function openAdminTags(page: Page, { afterSignIn = false }: { afterSignIn?: boolean } = {}): Promise<void> {
@@ -322,30 +326,7 @@ async function openAdminTags(page: Page, { afterSignIn = false }: { afterSignIn?
   await expect(link).toBeVisible({ timeout });
   await link.click();
   await expect(page).toHaveURL(/\/admin\/tags$/);
-  await expect(tagsList(page).or(noTags(page)), "Admin → Tags loaded").toBeVisible();
-}
-
-/** Rename `token` on Admin → Tags: Rename, type, Enter. EXIT the row reads the new name. */
-async function renameTag(page: Page, token: string, name: string): Promise<void> {
-  const row = tagRow(page, token);
-  await row.getByRole("button", { name: `Rename tag ${token}`, exact: true, disabled: false }).click();
-  const box = row.getByRole("textbox", { name: `Name for tag ${token}`, exact: true });
-  await expect(box).toBeFocused();
-  await box.fill(name);
-  await box.press("Enter");
-  await expect(row.getByText(`Named: ${name}`, { exact: true })).toBeVisible();
-  await expect(box).toHaveCount(0);
-}
-
-/** Forget `token` on Admin → Tags through its confirm dialog. EXIT the row is gone. */
-async function forgetTag(page: Page, token: string, axeLabel?: string): Promise<void> {
-  await tagRow(page, token).getByRole("button", { name: `Forget tag ${token}`, exact: true, disabled: false }).click();
-  const dialog = page.getByRole("dialog", { name: `Forget ${token}?`, exact: true });
-  await expect(dialog).toBeVisible();
-  if (axeLabel) await expectAccessible(page, { label: axeLabel });
-  await dialog.getByRole("button", { name: "Yes, ask again", exact: true, disabled: false }).click();
-  await expect(dialog).toBeHidden();
-  await expect(tagRow(page, token), `${token} is forgotten`).toHaveCount(0);
+  await expect(tagsList(page), "Admin → Tags loaded").toBeVisible();
 }
 
 /** The Player tile's row for `name` on the open card. Contract: a locator, nothing waited for. */
@@ -486,12 +467,12 @@ test(
   "Tidy Up — a name linked on a saved card of the set links to the same player on the set's next variant (another sport's player, a Hall of Famer), the Player tile shows the link with no note and its Edit re-asks it; a club held in several eras links from its player's stint, never from set history; a year on, the prior year's edition suggests the same player (NEO-424, NEO-602)",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
-    // NEO-743: the tags table is global. A crashed run may have left MANU or SER2 named or dropped,
+    // NEO-743: the tags table is global. A crashed run may have left MANU or SER2 answered,
     // which would hide this run's checks: forget them first (a fresh seed has none).
     await signIn("/admin");
     await openAdminTags(page, { afterSignIn: true });
     for (const token of [MANU, SER2]) if ((await tagRow(page, token).count()) > 0) await forgetTag(page, token);
-    /** The tags this run named or dropped and has not forgotten yet: `finally` forgets them. */
+    /** The tags this run answered and has not forgotten yet: `finally` forgets them. */
     const leftTags = new Set<string>();
     let bodyPassed = false;
     try {
@@ -529,7 +510,7 @@ test(
       await expectCardSettled(page);
       const manuCard = await openCardOnScreen(page);
       const tagTile = tidyTile(page, "Card tag");
-      const nameManu = tagTile.getByRole("textbox", { name: `Name for ${MANU}`, exact: true });
+      const nameManu = nameField(tagTile, MANU);
       await expect(nameManu, `${manuCard.who}'s card asks what ${MANU} stands for`).toBeVisible();
       await expect(tagTile.getByText("To check", { exact: true }), "a card tag is blue").toHaveCount(1);
       await expect(tagTile.getByText("To fix", { exact: true }), "a card tag is never pink").toHaveCount(0);
@@ -538,10 +519,19 @@ test(
       await expect(tagTile.getByText(/^On 201 cards in this set: #NNO .+ and 196 more\.$/)).toBeVisible();
       // Global, and the tile says so (Jason, 2026-12-07: "Global, and say so").
       await expect(tagTile.getByText(`Applies to ${MANU} on every card in NeonBinder.`, { exact: true })).toBeVisible();
-      await expect(tagTile.getByRole("button", { name: `Save name for ${MANU}`, exact: true, disabled: false })).toBeVisible();
+      await expect(chipField(tagTile, MANU)).toHaveValue("");
+      await expect(saveTagButton(tagTile, MANU)).toBeVisible();
       await expect(tagTile.getByRole("button", { name: `Drop from listings: ${MANU}`, exact: true, disabled: false })).toBeVisible();
       await expectTagInTitle(page, manuCard.surname, MANU);
       await expectAccessible(page, { within: tidyWalk(page), label: "Tidy Up walk, an unknown card tag (blue)" });
+      // Neither a chip nor a name is refused: leaving a tag out of listings is the other button's.
+      await saveTagButton(tagTile, MANU).click();
+      await expect(tagTile.getByRole("alert").filter({ hasText: /\S/ })).toHaveText(
+        "Add a chip or a name. To drop the tag, use Drop from listings.",
+      );
+      await expect(chipField(tagTile, MANU), "the refusal hands focus to the Chip field").toBeFocused();
+      await expectTagInTitle(page, manuCard.surname, MANU);
+      await expectAccessible(page, { within: tidyWalk(page), label: "Tidy Up walk, a card tag saved with both fields blank, refused" });
       // Enter in the Name field saves (keyboard-first): the open card is rebuilt in the same write.
       await nameManu.fill(MANU_NAME);
       leftTags.add(MANU);
@@ -697,32 +687,32 @@ test(
       await drillToSet(page, env, TARGET);
       expect(await fetchInsert(page, env, SIXTH, { reconcile: false }), `${WEEKS} is a suggestion, so the walk opens`).toBe(true);
       // NEO-743: SER2 is still unknown, so Relics cards carrying it are in the walk too. On the first
-      // of them SER2 is matched to the Highlight (HL) chip; Weeks's row is answered wherever his card
-      // comes.
-      const relics: { matched?: CardOnScreen; sawWeeks: boolean } = { sawWeeks: false };
+      // whose title has room to print it (Dan Uggla's, George Kell's, Ian Kinsler's...; computed with
+      // `assessListingTitle`) SER2 is given a chip and a name; the chip is shorter, so it fits there
+      // too. Weeks's row is answered wherever his card comes.
+      const relics: { answered?: CardOnScreen; sawWeeks: boolean } = { sawWeeks: false };
       met = await visitWalk(page, async () => {
         const tile = tidyTile(page, "Card tag");
-        const chipPicker = tile.getByRole("combobox", { name: `Or match a chip for ${SER2}`, exact: true });
-        if (relics.matched === undefined && (await chipPicker.count()) > 0) {
+        if (relics.answered === undefined && (await nameField(tile, SER2).count()) > 0) {
           const card = await openCardOnScreen(page);
-          relics.matched = card;
-          await expect(tile.getByText("To check", { exact: true }), "a card tag is blue").toHaveCount(1);
-          await expectTagInTitle(page, card.surname, SER2);
-          // Choosing a chip only holds the choice: nothing is written until Match.
-          await chipPicker.selectOption({ label: SER2_CHIP_LABEL });
-          await expect(chipPicker).toHaveValue(SER2_CHIP);
-          await expect(tile, `choosing ${SER2_CHIP_LABEL} writes nothing`).toBeVisible();
-          await expectTagInTitle(page, card.surname, SER2);
-          await expectAccessible(page, { within: tidyWalk(page), label: "Tidy Up walk, a card tag with a chip chosen" });
-          leftTags.add(SER2);
-          await tile.getByRole("button", { name: `Match chip for ${SER2}`, exact: true, disabled: false }).click();
-          await expect(tile, `matching ${SER2} answers the tile`).toHaveCount(0);
-          // The answer is said AND shown: an sr-only line passes toBeVisible, so its box is measured.
-          const said = tidyWalk(page).getByRole("status").filter({ hasText: `Matched ${SER2} to ${SER2_CHIP_LABEL}.` });
-          await expect(said).toHaveText(`Matched ${SER2} to ${SER2_CHIP_LABEL}.`);
-          expect((await said.boundingBox())?.height ?? 0, "the matched line is on screen, not only spoken").toBeGreaterThan(1);
-          await expectTagOutOfTitle(page, card.surname, SER2, `a matched tag leaves ${card.who}'s title`);
-          await expect(titleLine(page, card.surname), "a card-type chip is never in a title").not.toContainText(word(SER2_CHIP));
+          if (await titlePrints(page, card.surname, SER2)) {
+            relics.answered = card;
+            await expect(tile.getByText("To check", { exact: true }), "a card tag is blue").toHaveCount(1);
+            // Typing only holds the answer: nothing is written until Save.
+            await chipField(tile, SER2).fill(SER2_CHIP);
+            await nameField(tile, SER2).fill(SER2_NAME);
+            await expect(titleLine(page, card.surname), "typing a chip writes nothing").toContainText(word(SER2));
+            await expectAccessible(page, { within: tidyWalk(page), label: "Tidy Up walk, a card tag with a chip and a name typed" });
+            leftTags.add(SER2);
+            await saveTagButton(tile, SER2).click();
+            await expect(tile, `saving ${SER2} answers the tile`).toHaveCount(0);
+            // The answer is said AND shown: an sr-only line passes toBeVisible, so its box is measured.
+            const said = tidyWalk(page).getByRole("status").filter({ hasText: `Saved ${SER2}.` });
+            await expect(said).toHaveText(`Saved ${SER2}.`);
+            expect((await said.boundingBox())?.height ?? 0, "the saved line is on screen, not only spoken").toBeGreaterThan(1);
+            await expectTagOutOfTitle(page, card.surname, SER2, `${card.who}'s title says the chip, not the tag`);
+            await expect(titleLine(page, card.surname), "the chip is in the title").toContainText(word(SER2_CHIP));
+          }
         }
         if (!relics.sawWeeks && (await openPlayerRow(page, WEEKS).count()) > 0) {
           relics.sawWeeks = true;
@@ -739,15 +729,15 @@ test(
           await expect(editPlayer(weeks, WEEKS), `${WEEKS} is linked`).toBeVisible();
           await expect(linkWeeks).toHaveCount(0);
         }
-        return relics.sawWeeks && relics.matched !== undefined ? "stop" : "next";
+        return relics.sawWeeks && relics.answered !== undefined ? "stop" : "next";
       });
       expect(relics.sawWeeks, `${SIXTH}'s walk shows ${WEEKS}'s open row`).toBe(true);
-      const ser2Card = relics.matched;
-      if (ser2Card === undefined) throw new Error(`no card of ${SIXTH}'s walk offered "Or match a chip for ${SER2}"`);
+      const ser2Card = relics.answered;
+      if (ser2Card === undefined) throw new Error(`no card of ${SIXTH}'s walk asked about ${SER2} with ${SER2} in its title`);
       expect(met).toBe(true);
       await saveForLater(page);
-      // The matched tag reads as the chip: HL's toggle pressed, no SER2 pill, the chip's line.
-      await expectCardText(page, ser2Card, SER2, { description: SER2_CHIP_LINE, chip: SER2_CHIP });
+      // The stored card reads the same: S2's toggle pressed, no SER2 pill, S2 in the title, the name's line.
+      await expectCardText(page, ser2Card, SER2, { description: SER2_LINE, chip: SER2_CHIP });
 
       // ── PHASE 7: Weeks's page lists both cards as Baseball GUEST cards ──
       await page.goto("/admin/players");
@@ -761,42 +751,37 @@ test(
       await expect(weeksCards).toContainText(SIXTH);
       await expect(weeksCards.getByText(TARGET.sport, { exact: true })).toHaveCount(2);
 
-      // ── PHASE 8 (NEO-743): Admin → Tags lists what the walk wrote; rename, drop, Forget ──
+      // ── PHASE 8 (NEO-743, NEO-915): Admin → Tags lists what the walk wrote; rename, clear, Forget ──
       await openAdminTags(page);
       await expect(page.getByText("Changes reach a card's title and description the next time it's rebuilt.", { exact: true })).toBeVisible();
-      await expect(tagRow(page, MANU).getByText(`Named: ${MANU_NAME}`, { exact: true })).toBeVisible();
-      await expect(tagRow(page, SER2).getByText(`Matches chip: ${SER2_CHIP_LABEL}`, { exact: true })).toBeVisible();
-      await expectAccessible(page, { label: "Admin → Tags, a named tag and a tag matched to a chip" });
-      // A refused rename: the row says why, under the field, and the field stays open.
+      await expect(tagSays(page, MANU, `No chip · ${MANU_NAME}`)).toBeVisible();
+      await expect(tagSays(page, SER2, `${SER2_CHIP} · ${SER2_NAME}`)).toBeVisible();
+      await expectAccessible(page, { label: "Admin → Tags, a tag with a name and a tag with a chip and a name" });
+      // A refused name: the row says why, under the field, and the field stays open.
       const manuRow = tagRow(page, MANU);
-      await manuRow.getByRole("button", { name: `Rename tag ${MANU}`, exact: true, disabled: false }).click();
-      const manuBox = manuRow.getByRole("textbox", { name: `Name for tag ${MANU}`, exact: true });
-      await expect(manuBox).toBeFocused();
+      await openTagEdit(page, MANU);
+      const manuBox = nameField(manuRow, MANU);
       await manuBox.fill("<x>");
       await manuBox.press("Enter");
-      const refusal = manuRow.getByRole("alert");
+      const refusal = manuRow.getByRole("alert").filter({ hasText: /\S/ });
       await expect(refusal).toHaveText("A name can't hold angle brackets.");
-      await expect(manuBox, "a refused rename keeps the field open").toBeVisible();
+      await expect(manuBox, "a refused name keeps the field open").toBeVisible();
       await expect(manuBox).toHaveValue("<x>");
-      await expect(manuRow.getByText(`Named: ${MANU_NAME}`, { exact: true }), "nothing was written").toBeVisible();
+      await expect(tagSays(page, MANU, `No chip · ${MANU_NAME}`), "nothing was written").toBeVisible();
       const boxAt = await manuBox.boundingBox();
       const alertAt = await refusal.boundingBox();
       expect(boxAt !== null && alertAt !== null && alertAt.y >= boxAt.y + boxAt.height, "the refusal sits under the field").toBe(true);
-      await expectAccessible(page, { label: "Admin → Tags, the rename field open with its refusal" });
-      // Discard closes the field and keeps the name; then the rename lands.
+      await expectAccessible(page, { label: "Admin → Tags, the Name field open with its refusal" });
+      // Discard closes the fields and keeps the name; then the new name lands.
       await manuRow.getByRole("button", { name: `Discard changes to tag ${MANU}`, exact: true, disabled: false }).click();
       await expect(manuBox).toHaveCount(0);
-      await expect(manuRow.getByText(`Named: ${MANU_NAME}`, { exact: true })).toBeVisible();
-      await renameTag(page, MANU, MANU_RENAMED);
-      // Drop on the Tags page turns SER2's match into a drop.
-      const dropSer2 = tagRow(page, SER2).getByRole("button", { name: `Drop tag ${SER2}`, exact: true, disabled: false });
-      await expect(dropSer2).toHaveText("Drop from listings");
-      await dropSer2.click();
-      await expect(tagRow(page, SER2).getByText("Dropped from listings", { exact: true })).toBeVisible();
-      await expect(tagRow(page, SER2).getByText(/^Matches chip:/)).toHaveCount(0);
+      await expect(tagSays(page, MANU, `No chip · ${MANU_NAME}`)).toBeVisible();
+      await setTag(page, MANU, { chip: "", name: MANU_RENAMED });
+      // No chip and no name leaves SER2 out of listings.
+      await setTag(page, SER2, { chip: "", name: "" });
       await forgetTag(page, MANU, "Admin → Tags, the Forget dialog open");
       leftTags.delete(MANU);
-      await expect(tagRow(page, SER2).getByText("Dropped from listings", { exact: true })).toBeVisible();
+      await expect(tagSays(page, SER2, LEFT_OUT)).toBeVisible();
       // MANU is unknown again, so the Silk cards are worth a check once more (read live, rule 9).
       await drillToSet(page, env, TARGET);
       await columnOption(page, "Variant Types", "Insert").click();
@@ -806,8 +791,8 @@ test(
         page.getByRole("img", { name: /^Card NNO, [^:]+ is worth a check: a card tag needs naming or dropping$/ }).first(),
         `forgetting ${MANU} brings its check back on the Silk cards`,
       ).toBeVisible();
-      // SER2, now dropped, on the Relics card it was matched on, read live: its pill is back, struck
-      // out, and HL is off. The stored text changes only when the card is rebuilt (Regenerate).
+      // SER2, now left out, on the Relics card it was answered on, read live: its pill is back, struck
+      // out, and no tag has the chip S2, so its toggle is gone. The stored text changes only when the card is rebuilt (Regenerate).
       await drillToSet(page, env, TARGET);
       await columnOption(page, "Variant Types", "Insert").click();
       await columnSearch(page, "Inserts").fill(SIXTH);
@@ -818,25 +803,30 @@ test(
       await expect(drawer.getByRole("group", { name: "Card attributes", exact: true }).getByTitle("Dropped from listings", { exact: true })).toHaveText(
         `${SER2} (dropped from listings)`,
       );
-      await expect(subsetChip(drawer, SER2_CHIP), `a dropped ${SER2} is no longer ${SER2_CHIP}`).toHaveAttribute("aria-pressed", "false");
+      // Paired (R2): the starting chips are there, so the list has loaded.
+      await expect(subsetChip(drawer, "LL")).toBeVisible();
+      await expect(subsetChip(drawer, SER2_CHIP), `no tag has the chip ${SER2_CHIP} now`).toHaveCount(0);
+      const title = drawer.getByRole("textbox", { name: "Card title", exact: true });
       const description = drawer.getByRole("textbox", { name: "Card description", exact: true });
-      await expect(description, "the stored text keeps the chip's line until a rebuild").toHaveValue(SER2_CHIP_LINE);
+      await expect(description, "the stored text keeps the name's line until a rebuild").toHaveValue(SER2_LINE);
+      await expect(title, "and the title keeps the chip").toHaveValue(word(SER2_CHIP));
       await drawer.getByRole("button", { name: "Regenerate card title", exact: true, disabled: false }).click();
-      await expect(description, "a rebuild drops the chip's line").not.toHaveValue(SER2_CHIP_LINE);
+      await expect(description, "a rebuild drops the name's line").not.toHaveValue(SER2_LINE);
       await expect(description).toHaveValue(new RegExp(escapeRe(ser2Card.surname)));
-      await expect(description, `a dropped ${SER2} is out of the description`).not.toHaveValue(word(SER2));
-      await expect(drawer.getByRole("textbox", { name: "Card title", exact: true }), `a dropped ${SER2} is out of the title`).not.toHaveValue(word(SER2));
+      await expect(description, `a left-out ${SER2} is out of the description`).not.toHaveValue(word(SER2));
+      await expect(title, "its chip is out of the title").not.toHaveValue(word(SER2_CHIP));
+      await expect(title, `and ${SER2} is not back in it`).not.toHaveValue(word(SER2));
       await closeCardDrawer(page, drawer);
-      // Forget SER2 too: the page is empty again.
+      // Forget SER2 too: nothing this run wrote is left, and only its own tags went.
       await openAdminTags(page);
       await forgetTag(page, SER2);
       leftTags.delete(SER2);
-      await expect(noTags(page)).toBeVisible();
-      await expect(tagsList(page)).toHaveCount(0);
-      await expectAccessible(page, { label: "Admin → Tags, empty" });
+      await expect(tagRow(page, MANU)).toHaveCount(0);
+      await expect(tagSays(page, "HC", LEFT_OUT), "the starting tags stand").toBeVisible();
+      await expectAccessible(page, { label: "Admin → Tags, both tags forgotten" });
       bodyPassed = true;
     } finally {
-      // Forget whatever this run named, matched or dropped and did not forget itself (none on a green run).
+      // Forget whatever this run answered and did not forget itself (none on a green run).
       // A failure here is annotated, never thrown over the body's own error.
       const leftovers: string[] = [];
       if (leftTags.size > 0) {

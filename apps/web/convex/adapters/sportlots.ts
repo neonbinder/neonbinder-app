@@ -28,7 +28,9 @@ import { SL_SCOPE_BY_LEVEL } from "../marketplaceResolvability";
 import { MAX_PLAYER_NAME_LENGTH } from "../../lib/players/name-limits";
 import { MAX_CARD_PLAYERS } from "../features/cardAttention";
 import { displayVariationLabel } from "../../lib/cards/variations";
-import { takeTrailingStaffCodes } from "../../lib/cards/staff-code-tokens";
+import { inChipOrder } from "../../lib/cards/chip-name-tokens";
+import { takeTrailingStaffCodes, type NameTagSet } from "../../lib/cards/staff-code-tokens";
+import { readNameTagsForAction } from "../lib/nameTagAction";
 // NEO-643 — names and labels SportLots serves are cleansed as they come in.
 // Ids (`value`, the set radio id, `platformRef`) are never passed through it.
 import { cleanseExternalName, stripNameJunk } from "../../lib/entities/cleanse-name";
@@ -522,7 +524,7 @@ async function walkSlListcardsCached(
   target: CacheTarget | undefined,
   sessionCookie: string,
   setRadioId: string,
-  opts: { maxPages: number; deadlineAt?: number },
+  opts: { maxPages: number; deadlineAt?: number; nameTags: NameTagSet },
   keepTruncated: boolean,
 ): Promise<SlListcardsWalk> {
   const acquired = target ? await acquireCacheAnswer(ctx, target) : undefined;
@@ -1814,7 +1816,7 @@ const SL_MAX_SUBJECT_LENGTH = MAX_PLAYER_NAME_LENGTH;
  * 10. Dedupe case-insensitively within the row; emit `players` only if at
  *     least one name survives.
  */
-export function parseSlSubjects(residual: string): { players?: string[] } {
+export function parseSlSubjects(residual: string, nameTags: NameTagSet): { players?: string[] } {
   // NOTE: this does NOT decode. It is handed text the caller has ALREADY
   // decoded exactly once — see the docstring. The guard below therefore runs
   // on the same bytes production derives every other field from.
@@ -1825,7 +1827,7 @@ export function parseSlSubjects(residual: string): { players?: string[] } {
   // NEO-871: a trailing run of staff codes ("Jacoby Dale HC / TA") comes off
   // before the split, or "TA" would stand as a subject of its own.
   const parts: string[] = [];
-  for (const part of takeTrailingStaffCodes(residual).name.split(/\||,|\s\/\s|\s&\s/)) {
+  for (const part of takeTrailingStaffCodes(residual, nameTags).name.split(/\||,|\s\/\s|\s&\s/)) {
     if (parts.length > 0 && SL_SUFFIX_ONLY_PART.test(part)) {
       parts[parts.length - 1] = `${parts[parts.length - 1].trimEnd()} ${part.trim()}`;
       continue;
@@ -2030,6 +2032,8 @@ export type SlListcardsCard = {
   teams?: string[];
   players?: string[];
   attributes?: string[];
+  /** NEO-915 - only the codes taken off the end of the name (also in `attributes`). */
+  nameTags?: string[];
   printRun?: number;
   /** NEO-714 - a known print run that is not serial numbered; never a /N. */
   unnumberedPrintRun?: number;
@@ -2084,13 +2088,16 @@ export const SL_MAX_PAGES = 200;
  * takes. Reaching it is a `timeout` failure carrying no rows, like any other
  * page failure.
  *
+ * `opts.nameTags` is the tags a name's end may hold (NEO-915), read once by the
+ * caller; a trailing run of them comes off each name.
+ *
  * Throws only for something unexpected outside a page request (a parse bug);
  * every page-level failure is returned.
  */
 export async function walkSlListcards(
   sessionCookie: string,
   setRadioId: string,
-  opts: { maxPages: number; deadlineAt?: number },
+  opts: { maxPages: number; deadlineAt?: number; nameTags: NameTagSet },
 ): Promise<SlListcardsWalk> {
   // Parse card table rows.
   //
@@ -2306,9 +2313,18 @@ export async function walkSlListcards(
       const { team: teamCardTeam } = parseSlTeamCard(residual);
       // NEO-871: the staff-code run is off the name here too, so the card's
       // name agrees with BSC's. `platformRef` below still keeps the raw text.
-      const cardName =
-        teamCardTeam ??
-        (takeTrailingStaffCodes(residual).name || withoutVariation || decodedDescription.trim());
+      // NEO-915: and the codes are stored with the row's attributes, never on a
+      // team card (its name is the team's, with no run to read).
+      const staffRun = teamCardTeam
+        ? { name: teamCardTeam, codes: [] as string[] }
+        : takeTrailingStaffCodes(residual, opts.nameTags);
+      const cardName = teamCardTeam ?? (staffRun.name || withoutVariation || decodedDescription.trim());
+      const rowAttributes = [
+        ...attributes,
+        ...inChipOrder(staffRun.codes).filter(
+          (code) => !attributes.some((have) => have.toUpperCase() === code),
+        ),
+      ];
 
       // NEO-251: player names off the same residual `cardName` is built
       // from. Returns `{}` (so `players` stays undefined) on any doubt; see
@@ -2316,14 +2332,15 @@ export async function walkSlListcards(
       // marketplace's own string; `team` never is.
       const { players } = teamCardTeam
         ? { players: [teamCardTeam] }
-        : parseSlSubjects(residual);
+        : parseSlSubjects(residual, opts.nameTags);
 
       pageCards.push({
         cardNumber,
         cardName,
         players,
         ...(teamCardTeam ? { teams: [teamCardTeam] } : {}),
-        attributes: attributes.length ? attributes : undefined,
+        attributes: rowAttributes.length ? rowAttributes : undefined,
+        ...(staffRun.codes.length > 0 ? { nameTags: staffRun.codes } : {}),
         printRun,
         ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
         autographType: attributes.includes("AU") ? "Unknown" : undefined,
@@ -2412,6 +2429,8 @@ export const fetchSportLotsChecklist = action({
         teams: v.optional(v.array(v.string())),
         players: v.optional(v.array(v.string())),
         attributes: v.optional(v.array(v.string())),
+        // NEO-915: only the codes taken off the end of the name.
+        nameTags: v.optional(v.array(v.string())),
         printRun: v.optional(v.number()),
         // NEO-714: a known print run that is not serial numbered.
         unnumberedPrintRun: v.optional(v.number()),
@@ -2512,12 +2531,14 @@ export const fetchSportLotsChecklist = action({
         };
       }
 
+      // NEO-915: the tags a name's end may hold, read once for every row of the walk.
+      const nameTags = await readNameTagsForAction(ctx);
       const walked = await walkSlListcardsCached(
         ctx,
         cacheTarget,
         sessionCookie,
         setRadioId,
-        { maxPages: SL_MAX_PAGES },
+        { maxPages: SL_MAX_PAGES, nameTags },
         true,
       );
       if ("failure" in walked) {
@@ -2668,6 +2689,16 @@ export const probeSlListcardsBatch = internalAction({
       return results;
     }
     const cookie = sessionCookie;
+    // NEO-915: the name tags, read once for every walk of the call. A read
+    // that fails fails every walk like the sign-in reads above; no other list stands in.
+    let nameTags: NameTagSet;
+    try {
+      nameTags = await readNameTagsForAction(ctx);
+    } catch {
+      const results = allFailedWalk("unknown");
+      log(results, "name_tags_read_failed");
+      return results;
+    }
     // One budget for the whole call, from the first walk: an id the budget
     // does not reach fails `timeout` without a request.
     const deadlineAt = Date.now() + SL_PROBE_DEADLINE_MS;
@@ -2684,7 +2715,7 @@ export const probeSlListcardsBatch = internalAction({
             args.mode === "count" ? targets.get(id) : undefined,
             cookie,
             id,
-            { maxPages, deadlineAt },
+            { maxPages, deadlineAt, nameTags },
             false,
           );
           if ("failure" in walked) {

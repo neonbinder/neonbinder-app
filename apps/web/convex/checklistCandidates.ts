@@ -20,7 +20,7 @@ import { cardNumberStem } from "../lib/cards/variations";
 // at this boundary too — see `startCandidateBatch`'s handler.
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS } from "./features/cardAttention";
 import { MAX_PLAYER_NAME_LENGTH } from "../lib/players/name-limits";
-import { CARD_TYPE_CHIP_TOKENS, claimedChipTokens } from "./lib/cardAttributes";
+import { MAX_CLAIMED_CHIPS, claimedChipTokens } from "./lib/cardAttributes";
 import { mergeBscAttributeFill } from "./lib/bscAttributeFill";
 // NEO-333 — the whole-name-first team match, through the one resolution the
 // review gate and the commit prelude also use.
@@ -550,17 +550,17 @@ export const startCandidateBatch = internalMutation({
           `startCandidateBatch: card #${c.cardNumber.slice(0, MAX_SOURCE_NUMBER_LENGTH)} carries a team cell of ${c.teamCell.length} characters; the limit is ${MAX_TEAM_CELL_LENGTH}.`,
         );
       }
-      // NEO-743 — a claimed chip is one of the card-type chips, nothing else,
-      // and there are only so many; refused whole, as at upload.
+      // NEO-743 — a claimed chip is a card-type chip or (NEO-915) a tag a name's
+      // end can hold, and there are only so many; refused whole, as at upload.
       if (c.chips !== undefined) {
-        if (c.chips.length > CARD_TYPE_CHIP_TOKENS.length) {
+        if (c.chips.length > MAX_CLAIMED_CHIPS) {
           throw new Error(
-            `startCandidateBatch: card #${c.cardNumber.slice(0, MAX_SOURCE_NUMBER_LENGTH)} claims ${c.chips.length} card-type chips; the limit is ${CARD_TYPE_CHIP_TOKENS.length}.`,
+            `startCandidateBatch: card #${c.cardNumber.slice(0, MAX_SOURCE_NUMBER_LENGTH)} claims ${c.chips.length} tags; the limit is ${MAX_CLAIMED_CHIPS}.`,
           );
         }
         if (claimedChipTokens(c.chips).unknown > 0) {
           throw new Error(
-            `startCandidateBatch: card #${c.cardNumber.slice(0, MAX_SOURCE_NUMBER_LENGTH)} claims a card-type chip NeonBinder does not have.`,
+            `startCandidateBatch: card #${c.cardNumber.slice(0, MAX_SOURCE_NUMBER_LENGTH)} claims a tag NeonBinder cannot read.`,
           );
         }
       }

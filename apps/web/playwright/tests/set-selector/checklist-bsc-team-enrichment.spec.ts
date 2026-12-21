@@ -49,7 +49,7 @@ test(
     // in both branches above (a lookup that waits changes the team, never the link). Each chip
     // reads "<name>, on|off" (BSC with its long form between); the text matchers read the whole
     // text, sr-only spans included. Exactly three, in order, and none is off. The hand-made card's
-    // off state is card-type-chips-team-card-born-tc-and-only-in-the-description's.
+    // off state is card-type-chips-team-card-born-tc-and-in-the-title-and-description's.
     const listedChips = drawer.getByRole("list", { name: "Listable", exact: true }).getByRole("listitem");
     await expect(listedChips).toHaveText(["BSC (BuySportsCards), on", "eBay, on", "MySlabs, on"]);
     await expect(listedChips.filter({ hasText: /, off$/ })).toHaveCount(0);

@@ -62,6 +62,12 @@ describe("bornCardAttributes: teamCard and claimedChips", () => {
     ).toEqual(["TC", "LL"]);
   });
 
+  test("a claimed name tag is stored beside the chips, card-type chips first; MGR and an invalid token are not claims (NEO-915)", () => {
+    expect(bornCardAttributes({ claimedChips: ["HC", "LL", "MGR", "<b>", "n0pe", "hc"] })).toEqual(["LL", "HC"]);
+    // MGR comes through its own door, the manager claim, ahead of the claimed tags.
+    expect(bornCardAttributes({ isManager: true, claimedChips: ["HC", "LL", "MGR"] })).toEqual(["MGR", "LL", "HC"]);
+  });
+
   test("teamCard and claimedChips apply to a copy too", () => {
     expect(
       bornCardAttributes({

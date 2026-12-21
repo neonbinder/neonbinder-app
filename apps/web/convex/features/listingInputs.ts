@@ -45,7 +45,7 @@ import {
   RETIRED_FEATURE_KEYS,
   stripCardTraitFeatures,
 } from "./deriveCardFeatures";
-import { cardTraits } from "../lib/cardAttributes";
+import { cardTraits, chipAliasOf } from "../lib/cardAttributes";
 import { tagMapForTokens, type AttributeTagMap } from "../lib/attributeTags";
 import {
   assessListingTitle,
@@ -118,7 +118,8 @@ export type ListingSetContext = {
    * every title, description and eBay Features writer resolves a card's
    * non-code chips through (`attributeTags` on the inputs is the card's own
    * slice of it). Loaded by the caller from `attributeTagStore`; absent reads
-   * every such chip as unknown, which is production's text.
+   * every such chip as unknown, which is production's text. NEO-915: a reader
+   * with no database passes the starting tags (`startingTagMap`).
    */
   attributeTags?: AttributeTagMap;
 };
@@ -321,25 +322,35 @@ export function listingInputsForCard(
   // NEO-693 — the traits are read off the card's chips, one reading
   // (`cardTraits`) shared with every other surface. `features` appears only
   // for an autograph's FORMAT, meaningful while AU is on.
+  const chips = bornCardAttributes({
+    attributes: card.attributes,
+    isRookie: card.isRookie,
+    isRelic: card.isRelic,
+    isProspect: card.isProspect,
+    isManager: card.isManager,
+    isVariation: card.isVariation,
+    claimedChips: card.claimedChips,
+    teamCard: card.teamCard,
+  });
   const traits = cardTraits({
-    attributes: bornCardAttributes({
-      attributes: card.attributes,
-      isRookie: card.isRookie,
-      isRelic: card.isRelic,
-      isProspect: card.isProspect,
-      isManager: card.isManager,
-      isVariation: card.isVariation,
-      claimedChips: card.claimedChips,
-      teamCard: card.teamCard,
-    }),
+    attributes: chips,
     features: mergedFeatures,
     cardVariation: card.cardVariation,
     variationOfCardId: card.variationOfCardId,
     cardError: card.cardError,
   }, set.attributeTags);
-  // NEO-743 — `traits.other` already reads a token the vocabulary maps to a
-  // chip AS that chip, so `tagsOnCard` holds only named / dropped entries.
-  const tagsOnCard = tagMapForTokens(set.attributeTags, traits.other);
+  // NEO-743 / NEO-915 — `traits.other` keeps every stored token except one
+  // whose tag has the chip RC (the rookie trait), so `tagsOnCard` is the
+  // vocabulary's word ({chip?, name?}) on each of the card's tags that has a row.
+  // NEO-915 (Jason: "If a tag has a name then it is printed in the
+  // description"): a tag whose chip is RC is the rookie trait, so it is not in
+  // `traits.other`; its name, when it has one, travels beside the others so the
+  // description prints its line after the rookie wording.
+  const rookieTags = tagMapForTokens(
+    set.attributeTags,
+    chips.filter((token) => chipAliasOf(set.attributeTags, token) !== undefined),
+  ).filter((entry) => entry.meaning.name !== undefined);
+  const tagsOnCard = [...tagMapForTokens(set.attributeTags, traits.other), ...rookieTags];
   const describedFeatures = describedFeatureFacts(mergedFeatures, names.playerNames);
   return {
     cardNumber: card.cardNumber,

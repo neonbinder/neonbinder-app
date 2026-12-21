@@ -3,6 +3,7 @@
  * of `matchPublishedChecklist` (which is unchanged and not re-tested here).
  */
 import { describe, expect, test } from "vitest";
+import { MAX_CLAIMED_CHIPS } from "./cardAttributes";
 import { matchAgainstNbCards, nbCardChecklistRow } from "./nbCardChecklistRow";
 
 const fetched = (cardNumber: string, name: string, ref: string) => ({
@@ -44,6 +45,30 @@ describe("nbCardChecklistRow", () => {
     expect(nbCardChecklistRow({ cardNumber: "1", cardName: "a", teamNoneConfirmedAt: 1 }, ["Reds"]).noTeam).toBeUndefined();
     const row = nbCardChecklistRow({ cardNumber: "1", cardName: "a", attributes: ["RC", "MGR"] }, []);
     expect(row).toMatchObject({ rookie: true, manager: true });
+  });
+});
+
+describe("nbCardChecklistRow: the card's tags as the row's chips (NEO-915)", () => {
+  const rowOf = (attributes: string[]) => nbCardChecklistRow({ cardNumber: "1", cardName: "a", attributes }, []);
+
+  test("a stored name tag is a chip beside the card-type chips, MGR is the manager claim and not a chip", () => {
+    const row = rowOf(["HC", "LL", "MGR", "TA"]);
+    expect(row.chips).toEqual(["LL", "HC", "TA"]);
+    expect(row.manager).toBe(true);
+  });
+
+  test("RC, an unreadable token and a marker are not chips; a card with none has no chips key", () => {
+    expect(rowOf(["RC", "SP", "unmatched-bsc", "n0pe"]).chips).toBeUndefined();
+    expect("chips" in rowOf([])).toBe(false);
+  });
+
+  test("a card with more tags than the limit offers exactly the limit", () => {
+    const tag = (i: number) => `T${String.fromCharCode(65 + (i % 26))}${String.fromCharCode(65 + Math.floor(i / 26))}`;
+    const many = Array.from({ length: MAX_CLAIMED_CHIPS + 5 }, (_, i) => tag(i));
+    expect(rowOf(many.slice(0, MAX_CLAIMED_CHIPS)).chips).toHaveLength(MAX_CLAIMED_CHIPS);
+    const over = rowOf(many).chips!;
+    expect(over).toHaveLength(MAX_CLAIMED_CHIPS);
+    expect(over).toEqual(many.slice(0, MAX_CLAIMED_CHIPS));
   });
 });
 

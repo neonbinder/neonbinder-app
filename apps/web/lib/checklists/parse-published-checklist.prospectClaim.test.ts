@@ -4,8 +4,8 @@
  * reads as printed. `teams` and `prospect` mean what they always did.
  */
 import { describe, expect, it } from "vitest";
-import { parsePublishedChecklist } from "./parse-published-checklist";
 import { checklistClaimText } from "./prospect-team-text";
+import { parsePublishedChecklist } from "@/lib/testing/checklist-parse-starting-tags";
 
 const csv = (cell: string) =>
   parsePublishedChecklist(`Card #,Player,Team\n1,Cord Rager,"${cell}"\n`).rows[0];

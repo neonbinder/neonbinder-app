@@ -14,12 +14,12 @@ import {
   pastSectionLimitReason,
   sectionTooBigReason,
 } from "./checklist-sections";
-import {
+import { 
   NOT_IN_A_SECTION,
-  parsePublishedChecklist,
   type PublishedChecklistParse,
   type PublishedChecklistRow,
-} from "./parse-published-checklist";
+ } from "./parse-published-checklist";
+import { parsePublishedChecklist } from "@/lib/testing/checklist-parse-starting-tags";
 
 function parseOf(rows: PublishedChecklistRow[], extra: Partial<PublishedChecklistParse> = {}) {
   return { rows, skipped: [], format: "csv" as const, ...extra };

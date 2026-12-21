@@ -21,6 +21,7 @@ vi.mock("../../convex/_generated/api", () => ({
       finish: "publishedChecklists.finish",
       remove: "publishedChecklists.remove",
     },
+    attributeTags: { list: "attributeTags.list" },
   },
 }));
 
@@ -35,13 +36,20 @@ type Stored = {
 } | null;
 
 let stored: Stored | undefined;
+// NEO-915: the tags on the Tags list; undefined = still loading.
+let tagList: string[] | undefined = ["HC", "PC"];
 const mockStart = vi.fn();
 const mockAddSections = vi.fn();
 const mockFinish = vi.fn();
 const mockRemove = vi.fn();
 
 vi.mock("convex/react", () => ({
-  useQuery: (ref: string) => (ref === "publishedChecklists.getForSet" ? stored : undefined),
+  useQuery: (ref: string) => {
+    if (ref === "attributeTags.list") {
+      return tagList?.map((token) => ({ token, meaning: { kind: "dropped" }, lastUpdated: 0 }));
+    }
+    return ref === "publishedChecklists.getForSet" ? stored : undefined;
+  },
   useMutation: (ref: string) => {
     if (ref === "publishedChecklists.start") return mockStart;
     if (ref === "publishedChecklists.addSections") return mockAddSections;
@@ -51,6 +59,7 @@ vi.mock("convex/react", () => ({
   },
 }));
 
+import { READING_THE_CHECKLIST } from "@/src/hooks/useNameTags";
 import { HIDDEN_FILE_NAME_CHARS as HIDDEN_FILE_NAME } from "@/lib/checklists/read-checklist-file";
 import PublishedChecklistPanel, {
   NO_SECTIONS_FOUND,
@@ -114,6 +123,7 @@ const preview = () => screen.getByRole("dialog", { name: "Checklist preview" });
 
 beforeEach(() => {
   stored = null;
+  tagList = ["HC", "PC"];
   mockStart.mockReset().mockResolvedValue({ checklistId: CHECKLIST_ID });
   let saved = 0;
   let rows = 0;
@@ -355,6 +365,133 @@ describe("PublishedChecklistPanel — the preview", () => {
     expect(table.querySelector('[scope="colgroup"]')).toBeNull();
     // Nothing is saved by looking.
     expect(mockStart).not.toHaveBeenCalled();
+  });
+
+  it("takes the Tags list's staff codes off the names it saves, and saves them as the card's claims (NEO-915)", async () => {
+    tagList = ["TRAINR"];
+    renderPanel();
+    await choose(
+      "Upload checklist",
+      fileOf("staff.txt", ["BASE CARDS", "1 Pete Rose MGR - Cincinnati Reds", "2 Pat Smith TRAINR - Boston Red Sox", "3 Joe Hall HC - Boston Red Sox"].join("\n")),
+    );
+    const dialog = await waitFor(preview);
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: /^Save/ }));
+    });
+    await waitFor(() => expect(mockAddSections).toHaveBeenCalled());
+    const rows = mockAddSections.mock.calls[0][0].sections[0].rows as Array<{
+      players?: string[];
+      chips?: string[];
+      manager?: boolean;
+    }>;
+    expect(rows.map((r) => r.players)).toEqual([["Pete Rose"], ["Pat Smith"], ["Joe Hall HC"]]);
+    // The codes taken off are stored with the row: MGR as the manager claim, the rest as chips.
+    expect(rows.map((r) => r.manager)).toEqual([true, undefined, undefined]);
+    expect(rows.map((r) => r.chips)).toEqual([undefined, ["TRAINR"], undefined]);
+  });
+
+  it("reads nothing while the tags load, keeps the file, and reads it when they arrive (NEO-915)", async () => {
+    tagList = undefined;
+    const { rerender, onStatus } = renderPanel();
+    await choose("Upload checklist", fileOf("topps.txt", TOPPS));
+    // Nothing is parsed with a list nobody chose, and nothing is refused either.
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("table", { name: "Sections the checklist will save" })).toBeNull();
+    // It says what it is doing, in the status line and in place of the count, never "0 sections".
+    const dialog = preview();
+    expect(within(dialog).getAllByText(READING_THE_CHECKLIST)).toHaveLength(2);
+    expect(within(dialog).queryByText("0 sections")).toBeNull();
+    expect(within(dialog).queryByText("0 cards")).toBeNull();
+    tagList = ["HC", "PC"];
+    rerender(
+      <PublishedChecklistPanel setId={SET_ID} setName="2026 Topps Chrome" setYear="2026" onStatus={onStatus} />,
+    );
+    await waitFor(() => expect(within(preview()).getByText("3 sections")).toBeTruthy());
+    expect(within(preview()).queryByText(READING_THE_CHECKLIST)).toBeNull();
+    expect(mockStart).not.toHaveBeenCalled();
+  });
+
+  it("a file chosen inside the preview is not said to be read until the tags are in (NEO-915)", async () => {
+    tagList = undefined;
+    const { rerender, onStatus } = renderPanel();
+    await choose("Upload checklist", fileOf("first.txt", TOPPS));
+    await choose("Choose another file", fileOf("second.txt", TOPPS));
+    // The status line alone says it is being read: no second "Reading" line beside it.
+    expect(within(preview()).queryByText("Reading second.txt…")).toBeNull();
+    expect(within(preview()).queryByText(/^Read second\.txt/)).toBeNull();
+    tagList = ["HC", "PC"];
+    rerender(
+      <PublishedChecklistPanel setId={SET_ID} setName="2026 Topps Chrome" setYear="2026" onStatus={onStatus} />,
+    );
+    await waitFor(() =>
+      expect(within(preview()).getByText("Read second.txt. Check the sections, then save.")).toBeTruthy(),
+    );
+    expect(within(preview()).queryByText("Reading second.txt…")).toBeNull();
+  });
+
+  it("Save pressed while the tags load starts nothing, and saves once they arrive (NEO-915)", async () => {
+    tagList = undefined;
+    const { rerender, onStatus } = renderPanel();
+    await choose("Upload checklist", fileOf("topps.txt", TOPPS));
+    await act(async () => {
+      fireEvent.click(within(preview()).getByRole("button", { name: /^Save/ }));
+    });
+    expect(mockStart).not.toHaveBeenCalled();
+    expect(mockAddSections).not.toHaveBeenCalled();
+    // The press was early, not refused: no "nothing to save" and no alert.
+    expect(within(preview()).queryByText(NOTHING_TO_SAVE)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    tagList = ["HC", "PC"];
+    rerender(
+      <PublishedChecklistPanel setId={SET_ID} setName="2026 Topps Chrome" setYear="2026" onStatus={onStatus} />,
+    );
+    await waitFor(() => expect(within(preview()).getByText("3 sections")).toBeTruthy());
+    await act(async () => {
+      fireEvent.click(within(preview()).getByRole("button", { name: /^Save/ }));
+    });
+    await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+  });
+
+  it("says nothing about reading while the tags load and nothing is pasted or picked (NEO-915)", () => {
+    tagList = undefined;
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Paste one instead" }));
+    const dialog = preview();
+    expect(within(dialog).queryByText(READING_THE_CHECKLIST)).toBeNull();
+    // A press with nothing to save is answered as it always was.
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Save/ }));
+    expect(within(dialog).getByText(NOTHING_TO_SAVE)).toBeTruthy();
+    expect(mockStart).not.toHaveBeenCalled();
+  });
+
+  it("keeps the first list that loaded, so Try again parses the file the way the first save did (NEO-915)", async () => {
+    tagList = ["TRAINR"];
+    mockAddSections.mockReset().mockRejectedValueOnce(new Error("network down"));
+    const { rerender, onStatus } = renderPanel();
+    await choose(
+      "Upload checklist",
+      fileOf("staff.txt", ["BASE CARDS", "1 Pete Rose MGR - Cincinnati Reds", "2 Pat Smith TRAINR - Boston Red Sox"].join("\n")),
+    );
+    await act(async () => {
+      fireEvent.click(within(preview()).getByRole("button", { name: /^Save/ }));
+    });
+    const retry = await waitFor(() => within(preview()).getByRole("button", { name: "Try again" }));
+    expect(mockAddSections).toHaveBeenCalledTimes(1);
+    // An admin changes the tags between the failed save and Try again.
+    tagList = ["HC"];
+    rerender(
+      <PublishedChecklistPanel setId={SET_ID} setName="2026 Topps Chrome" setYear="2026" onStatus={onStatus} />,
+    );
+    mockAddSections.mockResolvedValue({ sectionCount: 1, rowCount: 2, byteSize: 100 });
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    await waitFor(() => expect(mockAddSections).toHaveBeenCalledTimes(2));
+    // Both uploads carry the names as the first list read them.
+    for (const call of mockAddSections.mock.calls) {
+      const rows = call[0].sections[0].rows as Array<{ players?: string[] }>;
+      expect(rows.map((r) => r.players)).toEqual([["Pete Rose"], ["Pat Smith"]]);
+    }
   });
 
   it("groups skipped lines by reason, with each reason's count", async () => {

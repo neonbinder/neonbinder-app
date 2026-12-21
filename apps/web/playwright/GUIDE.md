@@ -406,6 +406,16 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   own rows, and wrap the body in
   `withCaptionWordCleanup(page, env.ATTEMPT_TOKEN, body, { player? })`, `player` being
   one your spec made and gave a short name (SET-REGISTRY.md, "Caption words").
+- `support/tags.ts` (NEO-915): Admin -> Tags (`openTagsTab`, `addTag`, `setTag` for a tag's
+  chip and name in one Save, `forgetTag`, `tagSays` for what a row reads, the list, row,
+  field and notice locators) and a card drawer's two readings of a stored tag: `subsetChip`,
+  the toggle of a tag with a chip, and `cardTagPill`, the pill of a tag without one. The list
+  is global: add only `ownTag(env)`, with only `ownChip(env)` as its chip, never edit or forget
+  a starting tag, and wrap the body in `withTagCleanup(page, tags, body)` (SET-REGISTRY.md,
+  "Tags"). A starting tag (HC, TA, LL...) is never an example of an unknown one.
+- A card with a team and no player is born a Team Card, so a hand-added one's title ends in
+  " TC" while there is room (NEO-915). Chips close the title after the sport, are the first
+  thing a full title gives up, and are then listed in "Left out to fit" (no Tidy Up check).
 - `support/cards.ts`: hand-made card helpers for a worker's own subtree
   (`addCustomCard`, `addCardViaForm`, `openVariant`, `ensureAndSelect`,
   edit/delete button locators).

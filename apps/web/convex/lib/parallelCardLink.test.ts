@@ -9,11 +9,26 @@
 import { describe, expect, test } from "vitest";
 import fixtureJson from "./__fixtures__/parallel-number-endings.json";
 import {
-  cardKey,
-  linkCardsToSide,
+  cardKey as cardKeyWith,
+  linkCardsToSide as linkCardsToSideWith,
   type FetchedParallelCard,
   type LinkableNbCard,
+  type LinkOptions,
 } from "./parallelCardLink";
+import { STARTING_NAME_TAGS } from "../../lib/cards/staff-code-tokens";
+
+/**
+ * NEO-915: the staff codes in force are a required option; these tests link with
+ * the starting codes unless one says so.
+ */
+const linkCardsToSide = (
+  nbCards: readonly LinkableNbCard[],
+  fetchedCards: readonly FetchedParallelCard[],
+  prefixes: { nb?: string; fetched?: string } = {},
+  options: Partial<LinkOptions> = {},
+) => linkCardsToSideWith(nbCards, fetchedCards, prefixes, { nameTags: STARTING_NAME_TAGS, ...options });
+const cardKey = (card: Omit<LinkableNbCard, "id">, nameTags: ReadonlySet<string> = STARTING_NAME_TAGS) =>
+  cardKeyWith(card, nameTags);
 
 /** An NB card, with sensible defaults so a test states only what it means. */
 function nb(opts: Partial<LinkableNbCard> & { id: string }): LinkableNbCard {
@@ -917,5 +932,35 @@ describe("linkCardsToSide — a real parallel whose numbers all end in an extra 
         expect(outcome.card.cardName).toBe(byId.get(id)!.cardName);
       }
     }
+  });
+});
+
+describe("linkCardsToSide — the codes in force are the ones passed in (NEO-915)", () => {
+  const card = nb({ id: "a", cardNumber: "31", cardName: "Pat Smith TRAINR", namesOnCard: ["Pat Smith TRAINR"] });
+  const row = fetched({ ref: "r", cardNumber: "31", cardName: "Pat Smith", players: ["Pat Smith"] });
+
+  test("an added code comes off both sides, so the saved name links to the clean one", () => {
+    const added = new Set([...STARTING_NAME_TAGS, "TRAINR"]);
+    expect(linkCardsToSide([card], [row], {}, { nameTags: added }).outcomes.get("a")).toMatchObject({
+      kind: "linked",
+      via: "key",
+    });
+    expect(cardKey(card, added)).toBe(cardKey({ ...card, cardName: "Pat Smith", namesOnCard: ["Pat Smith"] }, added));
+    // Not on the list: the saved name still carries it and does not link.
+    expect(linkCardsToSide([card], [row]).outcomes.get("a")).toEqual({ kind: "none" });
+  });
+
+  test("a removed code stays on the name", () => {
+    const withoutPc = new Set([...STARTING_NAME_TAGS].filter((c) => c !== "PC"));
+    const saved = nb({ id: "a", cardNumber: "31", cardName: "Brett Kennedy PC", namesOnCard: ["Brett Kennedy PC"] });
+    const clean = fetched({ ref: "r", cardNumber: "31", cardName: "Brett Kennedy", players: ["Brett Kennedy"] });
+    expect(linkCardsToSide([saved], [clean]).outcomes.get("a")).toMatchObject({ kind: "linked", via: "key" });
+    expect(linkCardsToSide([saved], [clean], {}, { nameTags: withoutPc }).outcomes.get("a")).toEqual({ kind: "none" });
+  });
+
+  test("MGR always comes off a saved name", () => {
+    const saved = nb({ id: "a", cardNumber: "31", cardName: "Pete Rose MGR", namesOnCard: ["Pete Rose MGR"] });
+    const clean = fetched({ ref: "r", cardNumber: "31", cardName: "Pete Rose", players: ["Pete Rose"] });
+    expect(linkCardsToSide([saved], [clean]).outcomes.get("a")).toMatchObject({ kind: "linked", via: "key" });
   });
 });

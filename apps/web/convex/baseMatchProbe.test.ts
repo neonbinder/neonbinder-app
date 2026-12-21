@@ -50,7 +50,19 @@ const st = vi.hoisted(() => ({
   tokens: {} as Record<string, string | null>,
   authCalls: 0,
   onAuth: undefined as undefined | (() => void),
+  /** NEO-915: make the name-tag read fail, as a database error would. */
+  codesFail: false,
 }));
+
+// NEO-915: the probes read the tags a name's end may hold once per call; one test makes that read fail.
+vi.mock("./lib/nameTagAction", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/nameTagAction")>();
+  return {
+    ...actual,
+    readNameTagsForAction: (ctx: Parameters<typeof actual.readNameTagsForAction>[0]) =>
+      st.codesFail ? Promise.reject(new Error("name tags unavailable")) : actual.readNameTagsForAction(ctx),
+  };
+});
 
 vi.mock("./credentials", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./credentials")>();
@@ -100,6 +112,7 @@ beforeEach(() => {
   st.tokens = { sportlots: SL_COOKIE, buysportscards: BSC_TOKEN };
   st.authCalls = 0;
   st.onAuth = undefined;
+  st.codesFail = false;
   logSpies = (["log", "warn", "error", "info"] as const).map((m) =>
     vi.spyOn(console, m).mockImplementation(() => {}),
   );
@@ -1720,5 +1733,92 @@ describe("probeBscSets: waitKey", () => {
     await probeBsc(t, parallel, ["gold"]);
 
     expect(await waitRows(t)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-915: the probes read the tags a name's end may hold, once per call
+// ---------------------------------------------------------------------------
+
+/** TRAINR added, HC forgotten: the Tags list differs from the starting tags both ways. */
+async function editTags(t: T) {
+  await asAdmin(t).mutation(api.attributeTags.add, { token: "TRAINR" });
+  await asAdmin(t).mutation(api.attributeTags.forget, { token: "HC" });
+}
+
+describe("the probes follow the Tags list (NEO-915)", () => {
+  test("probeSlFirstPage: an added tag comes off the first card's name, a forgotten one stays on it", async () => {
+    stubSl((id) => slRow("1", id === "11" ? "Pat Smith TRAINR" : "Pat Smith HC"));
+    const t = convexTest(schema, modules);
+    await editTags(t);
+
+    const out = await asAdmin(t).action(api.baseMatchProbe.probeSlFirstPage, { setIds: ["11", "22"] });
+
+    expect(out.map((r) => (r.status === "ok" ? r.first : r))).toEqual([
+      { cardNumber: "1", cardName: "Pat Smith", players: ["Pat Smith"] },
+      // HC was forgotten: it stays on the title. The player list still drops it, but by
+      // origin/main's own rule 7 (a trailing 2-3 capital letters is SportLots' team
+      // abbreviation), which no Tags edit reaches.
+      { cardNumber: "1", cardName: "Pat Smith HC", players: ["Pat Smith"] },
+    ]);
+  });
+
+  test("probeBscSets: an added tag comes off the first card's name, a forgotten one stays on it", async () => {
+    stubBsc((call) => [
+      bscCard("1", call.filters.variantName?.[0] === "gold" ? "Pat Smith TRAINR" : "Pat Smith HC"),
+    ]);
+    const t = convexTest(schema, modules);
+    const { parallel } = await seedTree(t);
+    await editTags(t);
+
+    const out = await probeBsc(t, parallel, ["gold", "blue"]);
+
+    expect(out.map((r) => (r.status === "ok" ? r.first : r))).toEqual([
+      { cardNumber: "1", cardName: "Pat Smith", players: ["Pat Smith"] },
+      { cardNumber: "1", cardName: "Pat Smith HC", players: ["Pat Smith HC"] },
+    ]);
+  });
+
+  test("the starting tags read without any row: a probe takes HC off the first card's name", async () => {
+    stubBsc(() => [bscCard("1", "Pat Smith HC")]);
+    const t = convexTest(schema, modules);
+    const { parallel } = await seedTree(t);
+
+    const out = await probeBsc(t, parallel, ["gold"]);
+
+    expect(out.map((r) => (r.status === "ok" ? r.first : r))).toEqual([
+      { cardNumber: "1", cardName: "Pat Smith", players: ["Pat Smith"] },
+    ]);
+  });
+
+  test("probeSlFirstPage: a failed tag read fails every id as unknown, asks SportLots for nothing, and says so", async () => {
+    const { calls } = stubSl(() => slRow("1", "Mike Trout"));
+    const t = convexTest(schema, modules);
+    st.codesFail = true;
+
+    const out = await asAdmin(t).action(api.baseMatchProbe.probeSlFirstPage, { setIds: ["11", "22"] });
+
+    expect(out).toEqual([
+      { id: "11", status: "failed", kind: "unknown" },
+      { id: "22", status: "failed", kind: "unknown" },
+    ]);
+    expect(calls).toHaveLength(0);
+    expect(loggedText()).toContain("name_tags_read_failed");
+  });
+
+  test("probeBscSets: a failed tag read fails every id as unknown, asks BuySportsCards for nothing, and says so", async () => {
+    const calls = stubBsc(() => [bscCard("1", "Mike Trout")]);
+    const t = convexTest(schema, modules);
+    const { parallel } = await seedTree(t);
+    st.codesFail = true;
+
+    const out = await probeBsc(t, parallel, ["gold", "blue"]);
+
+    expect(out).toEqual([
+      { id: "gold", status: "failed", kind: "unknown" },
+      { id: "blue", status: "failed", kind: "unknown" },
+    ]);
+    expect(calls).toHaveLength(0);
+    expect(loggedText()).toContain("name_tags_read_failed");
   });
 });

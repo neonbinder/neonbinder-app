@@ -21,8 +21,8 @@
 //      cancels (the walk stays open, the pencil gets focus back: Esc there never means Save for
 //      later).
 //   3. "Edit names" again; the operator types `Kai Tep<t> / Uma Teq<t> HC` and presses Enter (Enter
-//      there never means Save & next). The trailing staff code comes off before the names are split
-//      (NEO-871), so everything below reads Uma's name without it. The walk says "Saved the
+//      there never means Save & next). The trailing tag comes off before the names are split
+//      (NEO-871, NEO-915), so everything below reads Uma's name without it. The walk says "Saved the
 //      names. Linked Kai Tep<t>."; Kai's row is linked, Uma's is a new pink name, the header names
 //      the players, and the title still reads `… Kai Tep<t> Leaders #2 …`: the card name, with
 //      neither Kai nor Uma beside it. One name became two, so no "Apply to card name" is offered.
@@ -143,7 +143,7 @@ test(
     await expect(editNames, "Esc gave the pencil its focus back").toBeFocused();
     await expect(tidyCardHeader(page, `#2 · ${MESSY}`), "Esc wrote nothing").toBeVisible();
 
-    // ── STEP 3: Edit names, type the two names and a trailing staff code, Enter ──
+    // ── STEP 3: Edit names, type the two names and a trailing tag, Enter ──
     await editNames.click();
     await expect(field).toHaveValue(MESSY);
     await expect(field).toBeFocused();
@@ -156,8 +156,8 @@ test(
       "the walk says what the save did",
     ).toHaveCount(1);
     await expect(field, "the save closed the field").toHaveCount(0);
-    // NEO-871: the code typed after the last name is dropped, and the tile then reads just the two names.
-    await expect(playerTile.getByText(/\bHC\b/), "no staff code is left on the Player tile").toHaveCount(0);
+    // NEO-871: the tag typed after the last name comes off it, and the tile then reads just the two names.
+    await expect(playerTile.getByText(/\bHC\b/), "no tag is left on the Player tile").toHaveCount(0);
     await expect(playerTile.getByText(EDITED, { exact: true }), "the tile shows the players' new names").toBeVisible();
     // One name became two: no spelling to swap, so nothing is offered. (The field closes only after
     // the save has recorded what it changed, so an offer would be on screen by now.)

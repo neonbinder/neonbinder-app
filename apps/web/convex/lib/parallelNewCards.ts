@@ -51,6 +51,7 @@ import {
   type LinkableNbCard,
 } from "./parallelCardLink";
 import { exactChecklistNumber, preferCardNumber } from "../../lib/cards/card-number";
+import type { NameTagSet } from "../../lib/cards/staff-code-tokens";
 import type { PlatformSide } from "../platformSlots";
 
 const SIDES: readonly PlatformSide[] = ["bsc", "sportlots"];
@@ -76,6 +77,8 @@ export type NewParallelCardsInput = {
    * `parallel`: the one on the parallel's.
    */
   prefixes: { source?: string; parallel?: string };
+  /** NEO-915 — the tags a name's end may hold, read once per action (see `LinkOptions`). */
+  nameTags: NameTagSet;
 };
 
 /** A new marketplace card that pairs with a source card the parallel lacks. */
@@ -162,6 +165,7 @@ function asLinkable(f: FetchedParallelCard, id: string): LinkableNbCard {
 export function pairLeftoverAcrossSides(
   leftover: Record<PlatformSide, readonly FetchedParallelCard[]>,
   parallelPrefix: string | undefined,
+  nameTags: NameTagSet,
 ): { born: PlannedBorn[]; ties: Record<PlatformSide, FetchedParallelCard[]> } {
   const ties: Record<PlatformSide, FetchedParallelCard[]> = { bsc: [], sportlots: [] };
   const born: PlannedBorn[] = [];
@@ -174,7 +178,7 @@ export function pairLeftoverAcrossSides(
     const across = linkCardsToSide(asNb, slLeft, {
       nb: parallelPrefix,
       fetched: parallelPrefix,
-    });
+    }, { nameTags });
     const slUnclaimed = new Set(across.unclaimed);
     const slTaken = new Set<FetchedParallelCard>();
     bscLeft.forEach((b, i) => {
@@ -231,6 +235,7 @@ export type RebuildCopyFacts = {
 export function withholdLeftoverSeenOnACopy(
   leftover: Record<PlatformSide, readonly FetchedParallelCard[]>,
   copies: readonly RebuildCopyFacts[],
+  nameTags: NameTagSet,
 ): {
   kept: Record<PlatformSide, FetchedParallelCard[]>;
   withheld: Record<PlatformSide, FetchedParallelCard[]>;
@@ -243,7 +248,7 @@ export function withholdLeftoverSeenOnACopy(
       const number = exactChecklistNumber(f.cardNumber);
       const seen = lacking.some(
         (c) =>
-          sameWhoAsCard(c.card, f) ||
+          sameWhoAsCard(c.card, f, nameTags) ||
           ((exactChecklistNumber(c.cardNumber) === number ||
             exactChecklistNumber(c.card.cardNumber) === number) &&
             fetchedIsVariation(f) === c.card.isVariation),
@@ -257,8 +262,8 @@ export function withholdLeftoverSeenOnACopy(
 export function planNewParallelCards(
   input: NewParallelCardsInput,
 ): NewParallelCardsPlan {
-  const { existing, source, fetched, prefixes } = input;
-  const parallelKeys = new Set(existing.map((c) => cardKey(c)));
+  const { existing, source, fetched, prefixes, nameTags } = input;
+  const parallelKeys = new Set(existing.map((c) => cardKey(c, nameTags)));
   const sourceById = new Map(source.map((c) => [c.id, c]));
   const sourceOrder = new Map(source.map((c, i) => [c.id, i]));
 
@@ -304,7 +309,7 @@ export function planNewParallelCards(
     const own = linkCardsToSide(unlinkedExisting, rest, {
       nb: prefixes.parallel,
       fetched: prefixes.parallel,
-    });
+    }, { nameTags });
     const taken = new Set<FetchedParallelCard>();
     for (const [cardId, outcome] of own.outcomes) {
       if (outcome.kind !== "linked") continue;
@@ -328,7 +333,10 @@ export function planNewParallelCards(
       fresh,
       { nb: prefixes.source, fetched: prefixes.parallel },
       {
-        noEndingFor: new Set(source.filter((c) => parallelKeys.has(cardKey(c))).map((c) => c.id)),
+        nameTags,
+        noEndingFor: new Set(
+          source.filter((c) => parallelKeys.has(cardKey(c, nameTags))).map((c) => c.id),
+        ),
       },
     );
     const claimed = new Set<FetchedParallelCard>();
@@ -337,7 +345,7 @@ export function planNewParallelCards(
       claimed.add(outcome.card);
       const sourceCard = sourceById.get(sourceId);
       if (!sourceCard) continue;
-      if (parallelKeys.has(cardKey(sourceCard))) {
+      if (parallelKeys.has(cardKey(sourceCard, nameTags))) {
         ties[side].add(outcome.card);
         continue;
       }
@@ -359,7 +367,7 @@ export function planNewParallelCards(
   }
 
   // 4. Across sides: one card holds both links only on an exactly-one pair.
-  const across = pairLeftoverAcrossSides(leftover, prefixes.parallel);
+  const across = pairLeftoverAcrossSides(leftover, prefixes.parallel, nameTags);
   const born = across.born;
   for (const side of SIDES) for (const f of across.ties[side]) ties[side].add(f);
 

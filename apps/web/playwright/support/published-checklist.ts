@@ -23,6 +23,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { parsePublishedChecklist, type PublishedChecklistRow } from "../../lib/checklists/parse-published-checklist";
 import { matchPublishedChecklist, type ChecklistMatchResult } from "../../lib/checklists/match-published-checklist";
 import { pairNamesFirst } from "../../lib/cards/pair-names-first";
+import { STARTING_NAME_TAGS } from "../../lib/cards/staff-code-tokens";
 import { expectAccessible } from "./fixtures";
 import { expectAfterMarketplace } from "./marketplace-wait";
 import type { FlowEnv } from "./env";
@@ -384,9 +385,13 @@ function changedCsv(name: ChecklistName, edits: ChecklistEdits): string {
   return `${out.join("\n")}\n`;
 }
 
-/** The rows the dialog reads from a CSV's text: the product's own parser, default options (as the upload). */
+/**
+ * The rows the dialog reads from a CSV's text: the product's own parser, as the upload calls it. The
+ * tags that come off a name are the starting ones (NEO-915): they always stand, and a tag a parallel
+ * spec adds is its own six letters, which end no name in a capture (`support/tags.ts`).
+ */
 function parsedRows(text: string): PublishedChecklistRow[] {
-  return parsePublishedChecklist(text).rows;
+  return parsePublishedChecklist(text, { nameTags: STARTING_NAME_TAGS }).rows;
 }
 
 /** Does this row answer its card's team: a named team (a `Prospect (X)` cell's X is one) or "No Team" (`applyChecklistRow`'s `answered`). */
