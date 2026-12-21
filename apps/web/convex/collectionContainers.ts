@@ -790,6 +790,11 @@ function refuseUnlessBinder(row: Pick<ContainerRow, "kind" | "system">): void {
  * stored one; `null` puts it back to its default. `previous` is what the
  * settings were (undo = `setSettings` with every field of it, `null` for
  * what was absent).
+ *
+ * NEO-925 — `allParallels` and `extraCopies` are accepted on any binder and
+ * mean something only on a smart one. Turning `allParallels` on or off on a
+ * binder with a rule changes which cards it stores, so its fits are
+ * recomputed (`scheduleFits`: the slots say they are refreshing).
  */
 export const setSettings = mutation({
   args: {
@@ -798,6 +803,8 @@ export const setSettings = mutation({
     sort: v.optional(v.union(v.literal("checklist"), v.literal("player"), v.literal("team"), v.null())),
     emptySlots: v.optional(v.union(v.boolean(), v.null())),
     publicEmptySlots: v.optional(v.union(v.literal(true), v.null())),
+    allParallels: v.optional(v.union(v.literal(true), v.null())),
+    extraCopies: v.optional(v.union(v.literal(true), v.null())),
   },
   returns: v.object({ previous: collectionBinderSettingsValidator }),
   handler: async (ctx, args) => {
@@ -815,6 +822,8 @@ export const setSettings = mutation({
     apply("sort", args.sort);
     apply("emptySlots", args.emptySlots);
     apply("publicEmptySlots", args.publicEmptySlots);
+    apply("allParallels", args.allParallels);
+    apply("extraCopies", args.extraCopies);
     if (next.sort && (row.count?.lines ?? 0) > MAX_SORTED_LINES) {
       refuse(
         COLLECTION_ERRORS.limit,
@@ -825,6 +834,9 @@ export const setSettings = mutation({
       settings: Object.keys(next).length ? next : undefined,
       lastUpdated: Date.now(),
     });
+    if (row.rule && (previous.allParallels === true) !== (next.allParallels === true)) {
+      await scheduleFits(ctx, ownerId, row._id);
+    }
     return { previous };
   },
 });
