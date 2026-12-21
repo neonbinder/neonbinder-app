@@ -11,17 +11,82 @@
  * past `ANSWERS_MAX` answers is refused whole; an answer naming no card, or more
  * than `ANSWER_CARDS_MAX`, comes back refused and the rest run.
  *
- * PHASE A: the validators, caps and signatures. Every answer is refused "not
- * built" until the dispatcher (`applyAnswerPage`, pages of `ANSWER_PAGE` cards,
- * dry run by a thrown `ConvexError({dryRunResult})`) lands.
+ * Each answer runs through `applyAnswerPage` (an internal mutation): the cards
+ * are checked against the set, the answer's production write is called (the same
+ * `…Impl` the Tidy Up tile calls, with the arguments the tile passes), and the
+ * titles are read before and after. Per-card answers go in pages of
+ * `ANSWER_PAGE` cards; an answer whose write is one thing for a whole row
+ * (set name in titles, an autograph format on the row, a tag's meaning, a
+ * stint) is one page of up to `ANSWER_CARDS_MAX`. A dry run runs the first page
+ * and throws `ConvexError({dryRunResult})`, which rolls the page back and which
+ * the action catches.
  */
 import { ConvexError, v, type Infer } from "convex/values";
-import { action, internalAction, internalMutation, internalQuery } from "./_generated/server";
+import {
+  action,
+  internalAction,
+  internalMutation,
+  internalQuery,
+  type ActionCtx,
+  type MutationCtx,
+} from "./_generated/server";
 import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import { AUTOGRAPH_FORMATS } from "./features/deriveCardFeatures";
 import { stintRoleValidator } from "./lib/stintRole";
-import { refusedResult, type AnswerResult } from "./lib/tidyAnswerResults";
+import {
+  classifyAgainstEndState,
+  diffTitles,
+  mergePageResults,
+  refusedResult,
+  resultFromCards,
+  tallyCards,
+  type AnswerPlayer,
+  type AnswerResult,
+  type CardOutcome,
+} from "./lib/tidyAnswerResults";
+import { oneLine } from "./lib/oneLine";
+import { findSetForSelectorOption } from "./lib/selectorAncestry";
+import { normalizeStickerCaption } from "./lib/stickerCaption";
+import { nameKeyOf, takeFactsInto } from "./lib/tidyOpenPass";
+import { normalizeEntityName } from "../lib/entities/normalize-name";
+import { hasCardName } from "../lib/cards/unnamed-card";
+import { teamFullName } from "../lib/teams/team-name";
+import { roleField } from "../lib/players/stint-role";
+import {
+  applyNameToCardsImpl,
+  applyAnswer,
+  createPlayerEnrichmentValidator,
+  createPlayerImpl,
+  nameAndKey,
+  type GateItem,
+  tidyApplyInputValidator,
+  tidyAnswerInputValidator,
+} from "./tidyNames";
+import { editCardNamesImpl } from "./tidyEditNames";
+import { cardHoldsName } from "./tidyCardWrites";
+import { entryFor } from "./tidyPickSource";
+import {
+  applySetNameToTitlesImpl,
+  applyTeamToPlayerCardsImpl,
+  pickSourceValueImpl,
+  retitleLeafPageImpl,
+  saveCardImpl,
+  usePrintRunImpl,
+  type RetitleLeafPageArgs,
+} from "./tidyCards";
+import { confirmCardNoTeamImpl } from "./cardChecklist";
+import { appendCareerStintsImpl } from "./players";
+import {
+  setAutographFormatImpl,
+  cascadeAutographFormatPageImpl,
+  type CascadeAutographFormatPageArgs,
+} from "./autographFormat";
+import { retitleTagPageImpl, saveTagImpl, type RetitleTagPageArgs } from "./attributeTags";
+import { setCardFeatureImpl, tidyLeafFactsImpl, updateCardImpl } from "./selectorOptions";
+import { nameLookupAnswer } from "./tidyLookups";
+import { setHistoryOffersPlayer } from "./setHistory";
 
 /** Answers one call takes; a call past it is refused whole. */
 export const ANSWERS_MAX = 25;
@@ -29,8 +94,6 @@ export const ANSWERS_MAX = 25;
 export const ANSWER_CARDS_MAX = 200;
 /** Cards one `applyAnswerPage` transaction works through. */
 export const ANSWER_PAGE = 50;
-
-export const ANSWER_NOT_BUILT = "Answering isn't built yet.";
 
 // ─── the answers ───────────────────────────────────────────────────────────
 // One variant per kind `lib/tidyQuestions.ANSWERS` describes; the fields are
@@ -218,17 +281,1070 @@ export function cardCapRefusal(count: number): string | null {
   return null;
 }
 
+/**
+ * An answer whose write is one thing for a whole row or a whole token, not one
+ * write per card: its cards are read and reported in one page (up to
+ * `ANSWER_CARDS_MAX`), and the write runs once.
+ */
+export function isRowLevel(answer: AnswerInput): boolean {
+  return (
+    answer.kind === "setNameInTitles" ||
+    answer.kind === "addStint" ||
+    answer.kind === "tag" ||
+    (answer.kind === "autographFormat" && answer.scope === "row")
+  );
+}
+
+/** The `cardId` an answer carries, when it carries one. */
+function cardIdOf(answer: AnswerInput): Id<"cardChecklist"> | undefined {
+  return "cardId" in answer ? answer.cardId : undefined;
+}
+
+const NOT_ON_CARD = "That name isn't on this card.";
+const NOT_THIS_CARD = "This answer is for the card named in cardId only.";
+const NOT_IN_LIST = "cardId has to be one of the cards named in cardIds.";
+
+// ─── one page ──────────────────────────────────────────────────────────────
+
+/** What the action worked out once for an answer and hands every page. */
+const hintsValidator = v.object({
+  /** linkPlayer: the lookup itself offered this player (`answerOfferedName`'s `offered`). */
+  offered: v.optional(v.boolean()),
+  /** linkPlayer: the set's history offers this player for the name (`answerOfferedName`'s `proven`). */
+  proven: v.optional(v.boolean()),
+  /** createPlayer: what the lookup found, as the tile's `seen`. */
+  enrichment: v.optional(createPlayerEnrichmentValidator),
+  /** createPlayer: the player an earlier page made; the page links to them. */
+  playerId: v.optional(v.id("players")),
+  /** setTeams: a card an earlier page gave the teams; the page copies from it. */
+  sourceCardId: v.optional(v.id("cardChecklist")),
+});
+type Hints = Infer<typeof hintsValidator>;
+
+const pageOutValidator = v.object({
+  result: answerResultValidator,
+  carry: v.optional(
+    v.object({
+      playerId: v.optional(v.id("players")),
+      sourceCardId: v.optional(v.id("cardChecklist")),
+    }),
+  ),
+});
+type PageOut = Infer<typeof pageOutValidator>;
+
+type Card = Doc<"cardChecklist">;
+
+type PageState = {
+  ctx: MutationCtx;
+  userId: string;
+  setId: Id<"selectorOptions">;
+  answer: AnswerInput;
+  first: boolean;
+  hints: Hints;
+  /** The cards that are there and in the set. */
+  live: Card[];
+  outcomes: Map<string, CardOutcome>;
+  carry: NonNullable<PageOut["carry"]>;
+  player?: AnswerPlayer;
+};
+
+const applied = (cardId: string): CardOutcome => ({ cardId, outcome: "applied" });
+const already = (cardId: string): CardOutcome => ({ cardId, outcome: "alreadySo" });
+const refused = (cardId: string, reason: string): CardOutcome => ({ cardId, outcome: "refused", reason });
+
+/** The sentence a refusal carries: a `ConvexError`'s own words. */
+function reasonOf(error: unknown): string | null {
+  if (!(error instanceof ConvexError)) return null;
+  return typeof error.data === "string" ? error.data : "That didn't save.";
+}
+
+/** Runs `write`; a `ConvexError` refusal is the card's outcome, anything else propagates and rolls the page back. */
+async function tryCard(cardId: string, write: () => Promise<CardOutcome>): Promise<CardOutcome> {
+  try {
+    return await write();
+  } catch (error) {
+    const reason = reasonOf(error);
+    if (reason === null) throw error;
+    return refused(cardId, reason);
+  }
+}
+
+async function playerLabel(ctx: MutationCtx, playerId: Id<"players">): Promise<string> {
+  return (await ctx.db.get(playerId))?.name ?? "another player";
+}
+
+async function teamsLabel(ctx: MutationCtx, teamIds: readonly Id<"teams">[]): Promise<string> {
+  const names: string[] = [];
+  for (const id of teamIds) {
+    const team = await ctx.db.get(id);
+    if (team) names.push(teamFullName(team));
+  }
+  return names.length > 0 ? names.join(" and ") : "another team";
+}
+
+// ─── the names ─────────────────────────────────────────────────────────────
+
+type NameSpec = {
+  kind: "player" | "team";
+  printed: string;
+  sportId: Id<"selectorOptions">;
+  /** What Apply to all copies to the cards after the first. */
+  apply: Infer<typeof tidyApplyInputValidator>;
+  /** What the first waiting card is answered with (the tile's own answer). */
+  head: Infer<typeof tidyAnswerInputValidator>;
+  offered?: boolean;
+  proven?: boolean;
+};
+
+const keyMatches = (key: string) => (name: string) => normalizeEntityName(name) === key;
+
+/** One card against a name answer: already so, refused, waiting to be written, or not for this card. */
+async function classifyName(
+  ctx: MutationCtx,
+  card: Card,
+  spec: NameSpec,
+  key: string,
+): Promise<CardOutcome | "waiting"> {
+  const id = card._id as string;
+  if (spec.kind === "team") {
+    if ((card.pendingTeamNames ?? []).some(keyMatches(key))) return "waiting";
+    const teamId = spec.apply.kind === "linkTeam" ? spec.apply.teamId : undefined;
+    if (teamId !== undefined && (card.teamOnCardIds ?? []).includes(teamId)) return already(id);
+    return refused(id, NOT_ON_CARD);
+  }
+  const links = (card.playerLinks ?? []).filter((l) => keyMatches(key)(l.nameOnCard));
+  const pending = (card.pendingPlayerNames ?? []).some(keyMatches(key));
+  if (spec.apply.kind === "linkPlayer") {
+    const target = spec.apply.playerId;
+    const linked = links.length > 0 ? await playerLabel(ctx, links[0].playerId) : undefined;
+    const outcome = classifyAgainstEndState({
+      cardId: id,
+      inEndState: links.some((l) => l.playerId === target),
+      linkedTo: linked,
+    });
+    if (outcome) return outcome;
+    return pending ? "waiting" : refused(id, NOT_ON_CARD);
+  }
+  // notEntity: the name is off the card. A card linked to someone is not changed.
+  if (pending) return "waiting";
+  const linked = links.length > 0 ? await playerLabel(ctx, links[0].playerId) : undefined;
+  return classifyAgainstEndState({ cardId: id, inEndState: links.length === 0, linkedTo: linked }) ?? already(id);
+}
+
+/** Whether a card now reads as the answer's end state. */
+function nameEndState(card: Card, spec: NameSpec, key: string): boolean {
+  if (spec.kind === "team") {
+    const teamId = spec.apply.kind === "linkTeam" ? spec.apply.teamId : undefined;
+    return (
+      !(card.pendingTeamNames ?? []).some(keyMatches(key)) &&
+      teamId !== undefined &&
+      (card.teamOnCardIds ?? []).includes(teamId)
+    );
+  }
+  const links = (card.playerLinks ?? []).filter((l) => keyMatches(key)(l.nameOnCard));
+  const pending = (card.pendingPlayerNames ?? []).some(keyMatches(key));
+  if (spec.apply.kind === "linkPlayer") {
+    const target = spec.apply.playerId;
+    return !pending && links.some((l) => l.playerId === target);
+  }
+  return !pending && links.length === 0;
+}
+
+/**
+ * The tile's answer on the first waiting card (`applyAnswer`, which checks the
+ * sport and the player), then Apply to all for the rest of the page
+ * (`applyNameToCardsImpl`: only cards still waiting on the name are written).
+ * Every page re-proves the answer on its own first waiting card, so a page that
+ * follows an all-linked one never writes a player nobody checked.
+ */
+async function nameFlow(st: PageState, spec: NameSpec): Promise<void> {
+  const { ctx } = st;
+  let key: string;
+  try {
+    key = nameAndKey(spec.printed).key;
+  } catch (error) {
+    const reason = reasonOf(error);
+    if (reason === null) throw error;
+    for (const card of st.live) st.outcomes.set(card._id, refused(card._id, reason));
+    return;
+  }
+  const waiting: Card[] = [];
+  for (const card of st.live) {
+    const outcome = await classifyName(ctx, card, spec, key);
+    if (outcome === "waiting") waiting.push(card);
+    else st.outcomes.set(card._id, outcome);
+  }
+  if (waiting.length === 0) return;
+  const head = waiting[0];
+  try {
+    await applyAnswer(ctx, st.userId, {
+      cardId: head._id,
+      kind: spec.kind,
+      name: spec.printed,
+      sportId: spec.sportId,
+      input: spec.head,
+      offered: spec.offered === true,
+      ...(spec.proven !== undefined ? { proven: spec.proven } : {}),
+    });
+  } catch (error) {
+    const reason = reasonOf(error);
+    if (reason === null) throw error;
+    for (const card of waiting) st.outcomes.set(card._id, refused(card._id, reason));
+    return;
+  }
+  st.outcomes.set(head._id, applied(head._id));
+  await rest(st, spec, key, waiting.slice(1));
+}
+
+/** Apply to all, for the waiting cards after the first; each is read again to say what happened. */
+async function rest(st: PageState, spec: NameSpec, key: string, cards: Card[]): Promise<void> {
+  if (cards.length === 0) return;
+  await applyNameToCardsImpl(st.ctx, {
+    cardIds: cards.map((c) => c._id),
+    kind: spec.kind,
+    key,
+    answer: spec.apply,
+    userId: st.userId,
+  });
+  for (const card of cards) {
+    const now = await st.ctx.db.get(card._id);
+    st.outcomes.set(
+      card._id,
+      now && nameEndState(now, spec, key)
+        ? applied(card._id)
+        : refused(card._id, "This card can't take that answer now."),
+    );
+  }
+}
+
+/** The player an answer made or linked, as the result shows them. */
+async function playerSummary(ctx: MutationCtx, playerId: Id<"players">): Promise<AnswerPlayer | undefined> {
+  const player = await ctx.db.get(playerId);
+  if (!player) return undefined;
+  const career: AnswerPlayer["career"] = [];
+  for (const stint of player.teamYears ?? []) {
+    const team = await ctx.db.get(stint.teamId);
+    if (!team || stint.fromYear === undefined) continue;
+    career.push({
+      teamName: teamFullName(team),
+      fromYear: stint.fromYear,
+      ...(stint.toYear !== undefined ? { toYear: stint.toYear } : {}),
+    });
+  }
+  return {
+    name: player.name,
+    ...(player.birthYear !== undefined ? { birthYear: player.birthYear } : {}),
+    career,
+  };
+}
+
+async function createPlayerFlow(
+  st: PageState,
+  answer: Extract<AnswerInput, { kind: "createPlayer" }>,
+): Promise<void> {
+  const { ctx } = st;
+  if (st.hints.playerId !== undefined) {
+    // An earlier page made the player: this page links its cards to them, as a link would.
+    const playerId = st.hints.playerId;
+    st.carry.playerId = playerId;
+    await nameFlow(st, {
+      kind: "player",
+      printed: answer.printed,
+      sportId: answer.sportId,
+      apply: { kind: "linkPlayer", playerId },
+      head: { kind: "linkPlayer", playerId },
+      offered: true,
+    });
+    return;
+  }
+  let key: string;
+  try {
+    key = nameAndKey(answer.printed).key;
+  } catch (error) {
+    const reason = reasonOf(error);
+    if (reason === null) throw error;
+    for (const card of st.live) st.outcomes.set(card._id, refused(card._id, reason));
+    return;
+  }
+  const waiting: Card[] = [];
+  for (const card of st.live) {
+    const links = (card.playerLinks ?? []).filter((l) => keyMatches(key)(l.nameOnCard));
+    if ((card.pendingPlayerNames ?? []).some(keyMatches(key))) {
+      waiting.push(card);
+    } else if (links.length > 0) {
+      st.outcomes.set(
+        card._id,
+        refused(card._id, `This card is already linked to ${await playerLabel(ctx, links[0].playerId)}.`),
+      );
+    } else {
+      st.outcomes.set(card._id, refused(card._id, NOT_ON_CARD));
+    }
+  }
+  if (waiting.length === 0) return;
+  const head = waiting[0];
+  // A refusal here propagates: the new player would otherwise stay behind a card that did not take it.
+  const { playerId } = await createPlayerImpl(ctx, st.userId, {
+    cardId: head._id,
+    name: answer.printed,
+    sportId: answer.sportId,
+    ...(answer.oneNamePlayer ? { oneNamePlayer: true as const } : {}),
+    ...(answer.addSetSport ? { addSetSport: true as const } : {}),
+    ...((answer.excludedCareerTeamNames?.length ?? 0) > 0
+      ? { excludedCareerTeamNames: answer.excludedCareerTeamNames }
+      : {}),
+    ...(st.hints.enrichment ? { enrichment: st.hints.enrichment } : {}),
+  });
+  if ((answer.stints?.length ?? 0) > 0) {
+    await appendCareerStintsImpl(
+      ctx,
+      (answer.stints ?? []).map((s) => ({
+        playerId,
+        teamId: s.teamId,
+        fromYear: s.fromYear,
+        ...(s.toYear !== undefined ? { toYear: s.toYear } : {}),
+        ...roleField(s.role),
+      })),
+    );
+  }
+  st.carry.playerId = playerId;
+  st.outcomes.set(head._id, applied(head._id));
+  await rest(
+    st,
+    {
+      kind: "player",
+      printed: answer.printed,
+      sportId: answer.sportId,
+      apply: { kind: "linkPlayer", playerId },
+      head: { kind: "linkPlayer", playerId },
+    },
+    key,
+    waiting.slice(1),
+  );
+  const summary = await playerSummary(ctx, playerId);
+  if (summary) st.player = summary;
+}
+
+// ─── the cards ─────────────────────────────────────────────────────────────
+
+/** `updateCardImpl` on one card, the way a tile calls it. */
+async function updateOne(
+  st: PageState,
+  cardId: Id<"cardChecklist">,
+  fields: Omit<Parameters<typeof updateCardImpl>[2], "id">,
+): Promise<void> {
+  await updateCardImpl(st.ctx, st.userId, { id: cardId, ...fields });
+}
+
+async function setTeamsFlow(st: PageState, teamIds: Id<"teams">[]): Promise<void> {
+  const { ctx } = st;
+  const wanted = [...new Set(teamIds)];
+  const waiting: Card[] = [];
+  for (const card of st.live) {
+    const has = card.teamOnCardIds ?? [];
+    const outcome = classifyAgainstEndState({
+      cardId: card._id,
+      inEndState: has.length === wanted.length && wanted.every((t) => has.includes(t)),
+      linkedTo: has.length > 0 ? await teamsLabel(ctx, has) : undefined,
+    });
+    if (outcome) {
+      st.outcomes.set(card._id, outcome);
+      if (!st.carry.sourceCardId && outcome.outcome === "alreadySo") st.carry.sourceCardId = card._id;
+    } else waiting.push(card);
+  }
+  if (waiting.length === 0) return;
+  let source = st.hints.sourceCardId ?? st.carry.sourceCardId;
+  let copyTo = waiting;
+  if (source === undefined) {
+    const head = waiting[0];
+    st.outcomes.set(
+      head._id,
+      await tryCard(head._id, async () => {
+        await updateOne(st, head._id, { teamOnCardIds: wanted, regenerateListing: true });
+        return applied(head._id);
+      }),
+    );
+    if (st.outcomes.get(head._id)?.outcome !== "applied") {
+      // The first card is the one the others copy from: without it they wait for another answer.
+      const reason = (st.outcomes.get(head._id) as { reason?: string }).reason ?? "That didn't save.";
+      for (const card of waiting) st.outcomes.set(card._id, refused(card._id, reason));
+      return;
+    }
+    source = head._id;
+    st.carry.sourceCardId = head._id;
+    copyTo = waiting.slice(1);
+  }
+  if (copyTo.length === 0) return;
+  try {
+    await applyTeamToPlayerCardsImpl(ctx, st.userId, {
+      sourceCardId: source,
+      teamIds: wanted,
+      cardIds: copyTo.map((c) => c._id),
+    });
+  } catch (error) {
+    const reason = reasonOf(error);
+    if (reason === null) throw error;
+    for (const card of copyTo) st.outcomes.set(card._id, refused(card._id, reason));
+    return;
+  }
+  for (const card of copyTo) {
+    const now = await ctx.db.get(card._id);
+    const has = now?.teamOnCardIds ?? [];
+    const done = has.length === wanted.length && wanted.every((t) => has.includes(t));
+    st.outcomes.set(
+      card._id,
+      done ? applied(card._id) : refused(card._id, "This card isn't on the same team line, or has a team already."),
+    );
+  }
+}
+
+async function noTeamFlow(st: PageState): Promise<void> {
+  for (const card of st.live) {
+    const has = card.teamOnCardIds ?? [];
+    const outcome = classifyAgainstEndState({
+      cardId: card._id,
+      inEndState: has.length === 0 && card.teamNoneConfirmedAt !== undefined,
+      linkedTo: has.length > 0 ? await teamsLabel(st.ctx, has) : undefined,
+    });
+    if (outcome) {
+      st.outcomes.set(card._id, outcome);
+      continue;
+    }
+    st.outcomes.set(
+      card._id,
+      await tryCard(card._id, async () => {
+        const { confirmed } = await confirmCardNoTeamImpl(st.ctx, st.userId, {
+          cardId: card._id,
+          regenerateListing: true,
+        });
+        return confirmed ? applied(card._id) : refused(card._id, "This card has a team, so it can't be marked No Team.");
+      }),
+    );
+  }
+}
+
+/** The one card an answer is for. Every other card it lists is refused. */
+async function oneCard(
+  st: PageState,
+  write: (card: Card) => Promise<CardOutcome>,
+): Promise<void> {
+  const target = cardIdOf(st.answer);
+  for (const card of st.live) {
+    if (card._id !== target) {
+      st.outcomes.set(card._id, refused(card._id, NOT_THIS_CARD));
+      continue;
+    }
+    st.outcomes.set(card._id, await tryCard(card._id, () => write(card)));
+  }
+}
+
+const SET_NAME_BLANK = "Type the set name for titles.";
+
+async function rowTitlesFlow(
+  st: PageState,
+  answer: Extract<AnswerInput, { kind: "setNameInTitles" }>,
+): Promise<void> {
+  const name = answer.listingShortName.trim();
+  const reasonAll = (reason: string) => {
+    for (const card of st.live) st.outcomes.set(card._id, refused(card._id, reason));
+  };
+  if (!name) return reasonAll(SET_NAME_BLANK);
+  try {
+    const { openCardRetitled, scheduled } = await applySetNameToTitlesImpl(st.ctx, {
+      leafId: answer.leafId,
+      cardId: answer.cardId,
+      listingShortName: name,
+      regenerateListing: true,
+    });
+    const done = openCardRetitled || scheduled;
+    for (const card of st.live) st.outcomes.set(card._id, done ? applied(card._id) : already(card._id));
+  } catch (error) {
+    const reason = reasonOf(error);
+    if (reason === null) throw error;
+    reasonAll(reason);
+  }
+}
+
+async function autographFlow(
+  st: PageState,
+  answer: Extract<AnswerInput, { kind: "autographFormat" }>,
+): Promise<void> {
+  const { ctx } = st;
+  const done = (card: Card) => card.features?.autographed === answer.format;
+  if (answer.scope === "card") {
+    for (const card of st.live) {
+      if (done(card)) {
+        st.outcomes.set(card._id, already(card._id));
+        continue;
+      }
+      st.outcomes.set(
+        card._id,
+        await tryCard(card._id, async () => {
+          await setCardFeatureImpl(ctx, {
+            cardChecklistId: card._id,
+            key: "autographed",
+            value: answer.format,
+            regenerateListing: true,
+          });
+          return applied(card._id);
+        }),
+      );
+    }
+    return;
+  }
+  const leaves = new Set(st.live.map((c) => c.selectorOptionId as string));
+  if (leaves.size > 1) {
+    for (const card of st.live) {
+      st.outcomes.set(card._id, refused(card._id, "A row's format is for the cards of one row; name one row's cards."));
+    }
+    return;
+  }
+  const leafId = st.live[0]?.selectorOptionId;
+  if (leafId === undefined) return;
+  const open = st.live.filter((c) => !done(c));
+  for (const card of st.live) if (done(card)) st.outcomes.set(card._id, already(card._id));
+  if (open.length === 0) return;
+  try {
+    await setAutographFormatImpl(ctx, { selectorOptionId: leafId, value: answer.format, regenerateListing: true });
+    for (const card of open) st.outcomes.set(card._id, applied(card._id));
+  } catch (error) {
+    const reason = reasonOf(error);
+    if (reason === null) throw error;
+    for (const card of open) st.outcomes.set(card._id, refused(card._id, reason));
+  }
+}
+
+async function tagFlow(st: PageState, answer: Extract<AnswerInput, { kind: "tag" }>): Promise<void> {
+  const cardId = answer.cardId ?? st.live[0]?._id;
+  if (cardId === undefined) return;
+  try {
+    const result = await saveTagImpl(st.ctx, {
+      token: answer.token,
+      ...(answer.chip !== undefined ? { chip: answer.chip } : {}),
+      ...(answer.name !== undefined ? { name: answer.name } : {}),
+      cardId,
+    });
+    const done = result.scheduled || result.openCardRetitled;
+    for (const card of st.live) st.outcomes.set(card._id, done ? applied(card._id) : already(card._id));
+  } catch (error) {
+    const reason = reasonOf(error);
+    if (reason === null) throw error;
+    for (const card of st.live) st.outcomes.set(card._id, refused(card._id, reason));
+  }
+}
+
+async function addStintFlow(st: PageState, answer: Extract<AnswerInput, { kind: "addStint" }>): Promise<void> {
+  try {
+    const counts = await appendCareerStintsImpl(st.ctx, [
+      {
+        playerId: answer.playerId,
+        teamId: answer.teamId,
+        fromYear: answer.fromYear,
+        ...(answer.toYear !== undefined ? { toYear: answer.toYear } : {}),
+        ...roleField(answer.role),
+      },
+    ]);
+    for (const card of st.live) {
+      st.outcomes.set(
+        card._id,
+        counts.added > 0
+          ? applied(card._id)
+          : counts.existing > 0
+            ? already(card._id)
+            : refused(card._id, "That stint can't go on this player's career (the team, the sport or the years don't fit)."),
+      );
+    }
+  } catch (error) {
+    const reason = reasonOf(error);
+    if (reason === null) throw error;
+    for (const card of st.live) st.outcomes.set(card._id, refused(card._id, reason));
+  }
+}
+
+/** Every answer kind, to the production write the tile calls. */
+async function dispatch(st: PageState): Promise<void> {
+  const { ctx, answer } = st;
+  switch (answer.kind) {
+    case "linkPlayer":
+      return await nameFlow(st, {
+        kind: "player",
+        printed: answer.printed,
+        sportId: answer.sportId,
+        apply: { kind: "linkPlayer", playerId: answer.playerId },
+        head: {
+          kind: "linkPlayer",
+          playerId: answer.playerId,
+          ...(answer.addSetSport ? { addSetSport: true as const } : {}),
+          ...(answer.saveAsAlias ? { saveAsAlias: true as const } : {}),
+        },
+        offered: st.hints.offered === true,
+        ...(st.hints.proven !== undefined ? { proven: st.hints.proven } : {}),
+      });
+    case "createPlayer":
+      return await createPlayerFlow(st, answer);
+    case "notEntity":
+      return await nameFlow(st, {
+        kind: "player",
+        printed: answer.printed,
+        sportId: answer.sportId,
+        apply: { kind: "notEntity" },
+        head: { kind: "notEntity" },
+      });
+    case "linkTeam":
+      return await nameFlow(st, {
+        kind: "team",
+        printed: answer.printed,
+        sportId: answer.sportId,
+        apply: { kind: "linkTeam", teamId: answer.teamId },
+        head: {
+          kind: "linkTeam",
+          teamId: answer.teamId,
+          ...(answer.saveAsAlias ? { saveAsAlias: true as const } : {}),
+        },
+      });
+    case "editNames":
+      return await oneCard(st, async (card) => {
+        await editCardNamesImpl(ctx, st.userId, { cardId: card._id, text: answer.text });
+        return applied(card._id);
+      });
+    case "setTeams":
+      return await setTeamsFlow(st, answer.teamIds);
+    case "noTeam":
+      return await noTeamFlow(st);
+    case "pickSource":
+      return await oneCard(st, async (card) => {
+        if (!entryFor(card, answer.field)) return already(card._id);
+        await pickSourceValueImpl(ctx, st.userId, {
+          cardId: card._id,
+          field: answer.field,
+          value: answer.value,
+        });
+        return applied(card._id);
+      });
+    case "cardName":
+      return await oneCard(st, async (card) => {
+        const name = answer.name.replace(/\s+/g, " ").trim();
+        if (!hasCardName(name)) return refused(card._id, "Type what this card is, like Checklist or Team Card.");
+        if (card.cardName === name) return already(card._id);
+        await updateOne(st, card._id, { cardName: name, regenerateListing: true });
+        return applied(card._id);
+      });
+    case "title":
+      return await oneCard(st, async (card) => {
+        const title = oneLine(answer.title).trim();
+        if (card.listingTitle === title) return already(card._id);
+        await updateOne(st, card._id, { listingTitle: title });
+        return applied(card._id);
+      });
+    case "caption":
+      return await oneCard(st, async (card) => {
+        const caption = oneLine(answer.caption);
+        const checked = normalizeStickerCaption(caption);
+        if (checked.ok && card.stickerCaption === checked.caption) return already(card._id);
+        await updateOne(st, card._id, { stickerCaption: caption });
+        return applied(card._id);
+      });
+    case "variation":
+      return await oneCard(st, async (card) => {
+        const next = answer.variation.trim();
+        if (next === (card.cardVariation ?? "").trim()) return already(card._id);
+        await updateOne(st, card._id, { cardVariation: next, regenerateListing: true });
+        return applied(card._id);
+      });
+    case "autographFormat":
+      return await autographFlow(st, answer);
+    case "setNameInTitles":
+      return await rowTitlesFlow(st, answer);
+    case "addStint":
+      return await addStintFlow(st, answer);
+    case "addToCareer":
+      return await oneCard(st, async (card) => {
+        const before = (await ctx.db.get(answer.playerId))?.teamYears?.length ?? 0;
+        await saveCardImpl(ctx, { cardId: card._id, gaps: [{ playerId: answer.playerId, teamId: answer.teamId }] });
+        const after = (await ctx.db.get(answer.playerId))?.teamYears?.length ?? 0;
+        return after > before ? applied(card._id) : already(card._id);
+      });
+    case "relink":
+      return await oneCard(st, async (card) => {
+        const ids = card.playerIds ?? [];
+        if (ids.includes(answer.toPlayerId) && !ids.includes(answer.fromPlayerId)) return already(card._id);
+        if (!ids.includes(answer.fromPlayerId)) {
+          return refused(card._id, `${await playerLabel(ctx, answer.fromPlayerId)} isn't on this card.`);
+        }
+        const next = [...new Set(ids.map((id) => (id === answer.fromPlayerId ? answer.toPlayerId : id)))];
+        await updateOne(st, card._id, { playerIds: next, regenerateListing: true });
+        return applied(card._id);
+      });
+    case "usePrintRun":
+      for (const card of st.live) {
+        st.outcomes.set(
+          card._id,
+          await tryCard(card._id, async () => {
+            await usePrintRunImpl(ctx, { cardId: card._id });
+            const now = await ctx.db.get(card._id);
+            const same =
+              now?.printRun === card.printRun &&
+              JSON.stringify(now?.attributes ?? []) === JSON.stringify(card.attributes ?? []);
+            return same ? already(card._id) : applied(card._id);
+          }),
+        );
+      }
+      return;
+    case "tag":
+      return await tagFlow(st, answer);
+  }
+}
+
+// ─── scheduled chains ──────────────────────────────────────────────────────
+
+type ScheduledRow = { _id: string; name: string; args: unknown[] };
+
+/** The newest scheduled functions, to tell the ones a page adds from the ones already waiting. */
+async function recentScheduled(ctx: MutationCtx): Promise<ScheduledRow[]> {
+  const rows = await ctx.db.system.query("_scheduled_functions").order("desc").take(100);
+  return rows.map((r) => ({ _id: r._id as string, name: r.name, args: r.args as unknown[] }));
+}
+
+/** Rows to run inline on a dry run: one page of a chain the answer scheduled, so the preview shows its titles. */
+const PREVIEW_PAGE = 100;
+
+async function previewChains(ctx: MutationCtx, added: readonly ScheduledRow[]): Promise<void> {
+  for (const row of added) {
+    const arg = row.args[0];
+    if (arg === undefined || typeof arg !== "object") continue;
+    // The deployment names a function "module.js:name"; a test names it "module:name".
+    const name = row.name.replace(/\.js(?=:)/, "");
+    if (name.endsWith("tidyCards:retitleLeafPage")) {
+      await retitleLeafPageImpl(ctx, arg as RetitleLeafPageArgs, PREVIEW_PAGE);
+    } else if (name.endsWith("attributeTags:retitleTagPage")) {
+      await retitleTagPageImpl(ctx, arg as RetitleTagPageArgs, PREVIEW_PAGE);
+    } else if (name.endsWith("autographFormat:cascadeAutographFormat")) {
+      await cascadeAutographFormatPageImpl(ctx, {
+        ...(arg as CascadeAutographFormatPageArgs),
+        scanLimit: PREVIEW_PAGE,
+      });
+    }
+  }
+}
+
+async function runPage(
+  ctx: MutationCtx,
+  args: {
+    userId: string;
+    setId: Id<"selectorOptions">;
+    answer: AnswerInput;
+    cardIds: Id<"cardChecklist">[];
+    first: boolean;
+    dryRun: boolean;
+    hints?: Hints;
+  },
+): Promise<PageOut> {
+  const { answer } = args;
+  const cap = isRowLevel(answer) ? ANSWER_CARDS_MAX : ANSWER_PAGE;
+  if (args.cardIds.length > cap) {
+    throw new ConvexError(`A page of this answer holds at most ${cap} cards.`);
+  }
+  if (isRowLevel(answer) && !args.first) {
+    throw new ConvexError("A row-level answer runs in one page.");
+  }
+  const base = { key: answer.key, printed: printedOf(answer) };
+  const outcomes = new Map<string, CardOutcome>();
+  const live: Card[] = [];
+  const setOfLeaf = new Map<string, Id<"selectorOptions"> | undefined>();
+  for (const id of args.cardIds) {
+    const card = await ctx.db.get(id);
+    if (!card) {
+      outcomes.set(id, refused(id, "That card is gone. Refresh and try again."));
+      continue;
+    }
+    const leaf = card.selectorOptionId as string;
+    if (!setOfLeaf.has(leaf)) setOfLeaf.set(leaf, await findSetForSelectorOption(ctx, card.selectorOptionId));
+    if (setOfLeaf.get(leaf) !== args.setId) {
+      outcomes.set(id, refused(id, "That card isn't in this set."));
+      continue;
+    }
+    live.push(card);
+  }
+  const before = new Map(live.map((c) => [c._id as string, c.listingTitle ?? ""] as const));
+  const scheduledBefore = new Set((await recentScheduled(ctx)).map((r) => r._id));
+
+  const st: PageState = {
+    ctx,
+    userId: args.userId,
+    setId: args.setId,
+    answer,
+    first: args.first,
+    hints: args.hints ?? {},
+    live,
+    outcomes,
+    carry: {},
+  };
+  await dispatch(st);
+
+  const added = (await recentScheduled(ctx)).filter((r) => !scheduledBefore.has(r._id));
+  if (args.dryRun) await previewChains(ctx, added);
+
+  const after = new Map<string, string>();
+  for (const card of live) {
+    const now = await ctx.db.get(card._id);
+    if (now) after.set(card._id, now.listingTitle ?? "");
+  }
+  const cards = tallyCards(
+    args.cardIds.map(
+      (id) => outcomes.get(id) ?? refused(id, "Nothing was written for this card."),
+    ),
+  );
+  const result = resultFromCards(base, cards, {
+    titles: diffTitles(before, after),
+    ...(added.length > 0 ? { scheduled: added.length } : {}),
+    ...(st.player ? { player: st.player } : {}),
+  });
+  const carry =
+    st.carry.playerId !== undefined || st.carry.sourceCardId !== undefined ? { carry: st.carry } : {};
+  return { result, ...carry };
+}
+
+/**
+ * One page of one answer, in one transaction. A dry run throws
+ * `ConvexError({dryRunResult})` after the work, which rolls back every write and
+ * scheduled call; the caller reads the result off the error.
+ */
+export const applyAnswerPage = internalMutation({
+  args: {
+    userId: v.string(),
+    setId: v.id("selectorOptions"),
+    answer: answerValidator,
+    cardIds: v.array(v.id("cardChecklist")),
+    first: v.boolean(),
+    dryRun: v.boolean(),
+    hints: v.optional(hintsValidator),
+  },
+  returns: pageOutValidator,
+  handler: async (ctx, args): Promise<PageOut> => {
+    const out = await runPage(ctx, args);
+    if (args.dryRun) throw new ConvexError({ dryRunResult: out });
+    return out;
+  },
+});
+
+// ─── what the action reads first ───────────────────────────────────────────
+
+/** The checklist a card sits in, for the facts the lookup is read with. Internal. */
+export const answerCardLeaf = internalQuery({
+  args: { cardId: v.id("cardChecklist") },
+  returns: v.union(v.id("selectorOptions"), v.null()),
+  handler: async (ctx, args) => (await ctx.db.get(args.cardId))?.selectorOptionId ?? null,
+});
+
+/**
+ * What the Tidy Up name tile reads before it answers: the players the lookup
+ * offers (`offeredIds` in `PlayerNameRow`) and what it found for a new player
+ * (`seen`). Same read as `tidyLookups.nameLookup`, without the sign-in. Internal.
+ */
+export const answerNameLookup = internalQuery({
+  args: {
+    cardId: v.id("cardChecklist"),
+    name: v.string(),
+    sportId: v.id("selectorOptions"),
+    historyPlayerIds: v.optional(v.array(v.id("players"))),
+    preselect: v.optional(
+      v.object({
+        playerId: v.id("players"),
+        sportId: v.id("selectorOptions"),
+        sportValue: v.string(),
+        reason: v.union(v.literal("priorYearProduct"), v.literal("onlyNamesake")),
+      }),
+    ),
+    full: v.optional(v.literal(true)),
+  },
+  returns: v.object({
+    offeredPlayerIds: v.array(v.id("players")),
+    seen: v.optional(createPlayerEnrichmentValidator),
+  }),
+  handler: async (ctx, args) => {
+    const lookup = await nameLookupAnswer(ctx, { ...args, kind: "player" });
+    const enrichment = lookup.enrichment;
+    const offered = [
+      ...(enrichment?.preselect ? [enrichment.preselect.playerId] : []),
+      ...(enrichment?.existingCandidates ?? []).map((c) => c.playerId),
+    ];
+    const seen =
+      enrichment &&
+      (enrichment.isHallOfFame !== undefined || (enrichment.careerTeams?.length ?? 0) > 0)
+        ? {
+            ...(enrichment.isHallOfFame !== undefined ? { isHallOfFame: enrichment.isHallOfFame } : {}),
+            ...(enrichment.careerTeams
+              ? {
+                  careerTeams: enrichment.careerTeams.map((ct) => ({
+                    name: ct.name,
+                    fromYear: ct.fromYear,
+                    ...(ct.toYear !== undefined ? { toYear: ct.toYear } : {}),
+                    ...(ct.wikidataId !== undefined ? { wikidataId: ct.wikidataId } : {}),
+                  })),
+                }
+              : {}),
+          }
+        : undefined;
+    return { offeredPlayerIds: offered, ...(seen ? { seen } : {}) };
+  },
+});
+
+// ─── the action ────────────────────────────────────────────────────────────
+
+/** The facts a name's lookup is read with (the set's history, the obvious candidate), once per checklist per call. */
+type FactsCache = Map<string, Map<string, GateItem>>;
+
+async function gateItemFor(
+  ctx: ActionCtx,
+  cache: FactsCache,
+  leafId: Id<"selectorOptions">,
+  name: string,
+): Promise<GateItem | undefined> {
+  let items = cache.get(leafId);
+  if (!items) {
+    items = new Map();
+    try {
+      const facts = await tidyLeafFactsImpl(ctx, { selectorOptionId: leafId });
+      takeFactsInto(facts, items, new Set());
+    } catch {
+      // Missing data is not a claim: the name is read without it.
+    }
+    cache.set(leafId, items);
+  }
+  return items.get(nameKeyOf("player", name));
+}
+
+/** What a name answer reads before its pages: the lookup (as the tile reads it), and the history proof an offered pick needs. */
+async function nameHints(
+  ctx: ActionCtx,
+  cache: FactsCache,
+  answer: Extract<AnswerInput, { kind: "linkPlayer" | "createPlayer" }>,
+): Promise<Hints> {
+  const cardId = answer.cardIds[0];
+  const leafId = await ctx.runQuery(internal.tidyAnswers.answerCardLeaf, { cardId });
+  if (!leafId) return {};
+  let lookup: { offeredPlayerIds: Id<"players">[]; seen?: Infer<typeof createPlayerEnrichmentValidator> };
+  try {
+    const gate = await gateItemFor(ctx, cache, leafId, answer.printed);
+    lookup = await ctx.runQuery(internal.tidyAnswers.answerNameLookup, {
+      cardId,
+      name: answer.printed,
+      sportId: answer.sportId,
+      ...((gate?.historyPlayerIds?.length ?? 0) > 0 ? { historyPlayerIds: gate?.historyPlayerIds } : {}),
+      ...(gate?.preselect ? { preselect: gate.preselect } : {}),
+      // "Add as new player" asks the full lookup, as the tile's Add anyway does.
+      ...(answer.kind === "createPlayer" ? { full: true as const } : {}),
+    });
+  } catch {
+    // A lookup that failed or never ran blocks nothing.
+    return {};
+  }
+  if (answer.kind === "createPlayer") return lookup.seen ? { enrichment: lookup.seen } : {};
+  const offered = lookup.offeredPlayerIds.includes(answer.playerId);
+  if (!offered) return {};
+  // `answerOfferedName`'s order: the cheap probe first, the history scan only when it says so.
+  let proven = false;
+  const probe = await ctx.runQuery(internal.tidyNames.offeredProofProbe, {
+    cardId,
+    name: answer.printed,
+    sportId: answer.sportId,
+    playerId: answer.playerId,
+  });
+  if (probe.needsProof && probe.selectorOptionId) {
+    try {
+      proven = await setHistoryOffersPlayer(
+        ctx,
+        probe.selectorOptionId,
+        nameAndKey(answer.printed).name,
+        answer.playerId,
+      );
+    } catch {
+      proven = false;
+    }
+  }
+  return { offered: true, proven };
+}
+
+/** What a page that threw (not a dry run) says for its cards. */
+function pageRefusal(
+  base: { key: string; printed?: string },
+  error: unknown,
+  cardIds: readonly string[],
+): AnswerResult {
+  const reason = error instanceof ConvexError && typeof error.data === "string"
+    ? error.data
+    : "That didn't save. Try again.";
+  return refusedResult(base, reason, cardIds);
+}
+
+/** The result a dry run's thrown `ConvexError` carries, or `null` when the error is anything else. */
+function dryRunResultOf(error: unknown): PageOut | null {
+  if (!(error instanceof ConvexError)) return null;
+  const data = error.data as { dryRunResult?: PageOut } | string | undefined;
+  return typeof data === "object" && data !== null && data.dryRunResult ? data.dryRunResult : null;
+}
+
+async function runAnswer(
+  ctx: ActionCtx,
+  args: { userId: string; setId: Id<"selectorOptions">; dryRun: boolean },
+  cache: FactsCache,
+  input: AnswerInput,
+): Promise<AnswerResult> {
+  const base = { key: input.key, printed: printedOf(input) };
+  const capped = cardCapRefusal(input.cardIds.length);
+  if (capped) return refusedResult(base, capped);
+  const cardIds = [...new Set(input.cardIds)];
+  const carried = cardIdOf(input);
+  if (carried !== undefined && !cardIds.includes(carried)) return refusedResult(base, NOT_IN_LIST, cardIds);
+
+  let hints: Hints = {};
+  if (input.kind === "linkPlayer" || input.kind === "createPlayer") {
+    hints = await nameHints(ctx, cache, input);
+  }
+
+  const size = isRowLevel(input) ? ANSWER_CARDS_MAX : ANSWER_PAGE;
+  const pages: AnswerResult[] = [];
+  for (let at = 0; at < cardIds.length; at += size) {
+    const page = cardIds.slice(at, at + size);
+    try {
+      const out: PageOut = await ctx.runMutation(internal.tidyAnswers.applyAnswerPage, {
+        userId: args.userId,
+        setId: args.setId,
+        answer: input,
+        cardIds: page,
+        first: at === 0,
+        dryRun: args.dryRun,
+        hints,
+      });
+      pages.push(out.result);
+      if (out.carry) hints = { ...hints, ...out.carry };
+    } catch (error) {
+      const previewed = dryRunResultOf(error);
+      if (previewed) {
+        // A dry run shows the first page only.
+        const merged = mergePageResults(input.key, [previewed.result]);
+        return { ...merged, previewed: { n: page.length, of: cardIds.length } };
+      }
+      pages.push(pageRefusal(base, error, page));
+    }
+    if (args.dryRun) break;
+  }
+  const merged = mergePageResults(input.key, pages);
+  return args.dryRun ? { ...merged, previewed: { n: Math.min(size, cardIds.length), of: cardIds.length } } : merged;
+}
+
 async function answerPass(
-  args: { setId: string; answers: AnswerInput[]; dryRun?: boolean },
-  _userId: string,
+  ctx: ActionCtx,
+  args: { setId: Id<"selectorOptions">; answers: AnswerInput[]; dryRun?: boolean },
+  userId: string,
 ): Promise<AnswersResult> {
   assertAnswerCount(args.answers.length);
-  const results: AnswerResult[] = args.answers.map((answer) => {
-    const question = { key: answer.key, printed: printedOf(answer) };
-    const capped = cardCapRefusal(answer.cardIds.length);
-    return refusedResult(question, capped ?? ANSWER_NOT_BUILT, capped ? [] : answer.cardIds);
-  });
-  return { dryRun: args.dryRun === true, results };
+  const dryRun = args.dryRun === true;
+  const cache: FactsCache = new Map();
+  const results: AnswerResult[] = [];
+  for (const input of args.answers) {
+    results.push(await runAnswer(ctx, { userId, setId: args.setId, dryRun }, cache, input));
+  }
+  return { dryRun, results };
 }
 
 /**
@@ -244,7 +1360,7 @@ export const answer = action({
   returns: answersResultValidator,
   handler: async (ctx, args): Promise<AnswersResult> => {
     const userId = await requireAdmin(ctx);
-    return await answerPass(args, userId);
+    return await answerPass(ctx, args, userId);
   },
 });
 
@@ -258,77 +1374,6 @@ export const answerAs = internalAction({
   },
   returns: answersResultValidator,
   handler: async (ctx, args): Promise<AnswersResult> => {
-    return await answerPass(args, args.userId);
-  },
-});
-
-// ─── dryRun probe ──────────────────────────────────────────────────────────
-
-/**
- * NEO-924 (NEO-339 step 1, PR 2) — dryRun probe. Proves, on convex-test and on a
- * live deployment, the two things `applyAnswerPage`'s dry run rests on:
- *   1. a `ConvexError` thrown by a mutation run through `ctx.runMutation` from an
- *      action reaches the action's catch with its structured `data` intact;
- *   2. the mutation's writes AND its `ctx.scheduler.runAfter` calls are rolled back.
- * Writes only the `numbers` table. Internal; nothing calls it but the probe test
- * and `npx convex run tidyAnswers:dryRunProbe`.
- */
-export const dryRunProbeMutation = internalMutation({
-  args: { value: v.number() },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    await ctx.db.insert("numbers", { value: args.value });
-    await ctx.scheduler.runAfter(0, internal.tidyAnswers.dryRunProbeScheduled, {
-      value: args.value + 1,
-    });
-    throw new ConvexError({ dryRunResult: { wrote: args.value, nested: { list: [1, 2, 3] } } });
-  },
-});
-
-/** What a scheduled probe call would write, if it ever ran. */
-export const dryRunProbeScheduled = internalMutation({
-  args: { value: v.number() },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    await ctx.db.insert("numbers", { value: args.value });
-    return null;
-  },
-});
-
-export const dryRunProbeCounts = internalQuery({
-  args: {},
-  returns: v.object({ numbers: v.number(), scheduled: v.number() }),
-  handler: async (ctx) => {
-    const numbers = await ctx.db.query("numbers").collect();
-    const scheduled = await ctx.db.system.query("_scheduled_functions").collect();
-    return { numbers: numbers.length, scheduled: scheduled.length };
-  },
-});
-
-type ProbeCounts = { numbers: number; scheduled: number };
-type DryRunProbeOut = {
-  isConvexError: boolean;
-  caught: unknown;
-  before: ProbeCounts;
-  after: ProbeCounts;
-};
-
-export const dryRunProbe = internalAction({
-  args: { value: v.optional(v.number()), waitMs: v.optional(v.number()) },
-  returns: v.any(),
-  handler: async (ctx, args): Promise<DryRunProbeOut> => {
-    const before: ProbeCounts = await ctx.runQuery(internal.tidyAnswers.dryRunProbeCounts, {});
-    let caught: unknown = null;
-    let isConvexError = false;
-    try {
-      await ctx.runMutation(internal.tidyAnswers.dryRunProbeMutation, { value: args.value ?? 41 });
-    } catch (error) {
-      isConvexError = error instanceof ConvexError;
-      caught = error instanceof ConvexError ? error.data : String(error);
-    }
-    // Give a scheduled call (if one survived) time to run.
-    await new Promise((resolve) => setTimeout(resolve, args.waitMs ?? 0));
-    const after: ProbeCounts = await ctx.runQuery(internal.tidyAnswers.dryRunProbeCounts, {});
-    return { isConvexError, caught, before, after };
+    return await answerPass(ctx, args, args.userId);
   },
 });

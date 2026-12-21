@@ -1,6 +1,6 @@
 /**
- * NEO-924 (phase A) — `tidyAnswers.answer` / `answerAs`: the admin gate, the caps
- * and the validator. Every answer is refused "not built" until the dispatcher lands.
+ * NEO-924 — `tidyAnswers.answer` / `answerAs`: the admin gate, the caps and the
+ * validator.
  */
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -10,7 +10,7 @@ import type { Id } from "./_generated/dataModel";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
 import { printCard, seedTidyWorld } from "../lib/testing/tidy-world";
 import { answersFor } from "./lib/tidyQuestions";
-import { ANSWERS_MAX, ANSWER_CARDS_MAX, ANSWER_NOT_BUILT, answerValidator } from "./tidyAnswers";
+import { ANSWERS_MAX, ANSWER_CARDS_MAX, answerValidator } from "./tidyAnswers";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -54,7 +54,7 @@ describe("answer", () => {
     await expect(t.withIdentity(MEMBER).action(api.tidyAnswers.answer, args)).rejects.toThrow(/admin access required/i);
   });
 
-  test("an admin's answers come back in order, each refused as not built, echoing key and printed", async () => {
+  test("an admin's answers come back in order, echoing key and printed", async () => {
     const t = newT();
     const { w, cardId } = await world(t);
     const out = await t.withIdentity(ADMIN).action(api.tidyAnswers.answer, {
@@ -68,11 +68,11 @@ describe("answer", () => {
     });
     expect(out.dryRun).toBe(true);
     expect(out.results.map((r) => [r.key, r.printed, r.status, r.reason])).toEqual([
-      ["player|ana test|s", "Ana Test", "refused", ANSWER_NOT_BUILT],
-      ["unknownTag|zz", "ZZ", "refused", ANSWER_NOT_BUILT],
-      ["printRun|leaf", undefined, "refused", ANSWER_NOT_BUILT],
+      ["player|ana test|s", "Ana Test", "applied", undefined],
+      ["unknownTag|zz", "ZZ", "applied", undefined],
+      ["printRun|leaf", undefined, "refused", undefined],
     ]);
-    expect(out.results[0].cards.refused).toEqual([{ cardId, reason: ANSWER_NOT_BUILT }]);
+    expect(out.results[2].cards.refused).toEqual([{ cardId, reason: "This row has no Print run to use." }]);
   });
 
   test("more than ANSWERS_MAX answers is refused whole, never cut to the first 25", async () => {
@@ -105,10 +105,11 @@ describe("answer", () => {
     expect(out.results.map((r) => [r.key, r.reason])).toEqual([
       ["none", "An answer needs at least one card."],
       ["many", `${ANSWER_CARDS_MAX + 1} cards is more than an answer takes; name at most ${ANSWER_CARDS_MAX}.`],
-      ["edge", ANSWER_NOT_BUILT],
+      ["edge", undefined],
     ]);
     expect(out.results[0].cards.refused).toEqual([]);
-    expect(out.results[2].cards.refused).toHaveLength(ANSWER_CARDS_MAX);
+    // the same card named 200 times is one card
+    expect(out.results[2]).toMatchObject({ status: "applied", cards: { applied: 1, refused: [] } });
   });
 
   test("the validator refuses an unknown kind and an answer with no cardIds", async () => {
@@ -122,15 +123,17 @@ describe("answer", () => {
     await expect(call([{ kind: "createPlayer", key: "k", cardIds: [cardId] }])).rejects.toThrow();
   });
 
-  test("the writes behind it stay untouched in phase A", async () => {
+  test("a dry run leaves the card as it was", async () => {
     const t = newT();
     const { w, cardId } = await world(t);
     await t.withIdentity(ADMIN).action(api.tidyAnswers.answer, {
       setId: w.set,
       answers: [{ kind: "noTeam", key: "k", cardIds: [cardId] }],
+      dryRun: true,
     });
     const card = await t.run((ctx) => ctx.db.get(cardId as Id<"cardChecklist">));
     expect(card?.pendingPlayerNames).toEqual(["Ana Test"]);
+    expect(card?.teamNoneConfirmedAt).toBeUndefined();
   });
 });
 
@@ -144,7 +147,8 @@ describe("answerAs", () => {
       answers: [{ kind: "usePrintRun", key: "k", cardIds: [cardId] }],
     });
     expect(out.dryRun).toBe(false);
-    expect(out.results[0]).toMatchObject({ key: "k", status: "refused", reason: ANSWER_NOT_BUILT });
+    expect(out.results[0]).toMatchObject({ key: "k", status: "refused" });
+    expect(out.results[0].cards.refused).toEqual([{ cardId, reason: "This row has no Print run to use." }]);
   });
 });
 
