@@ -14,6 +14,10 @@ import {
 } from "../../convex/features/listingInputs";
 // Browser-safe too: the one rule that says a card is born with TC.
 import { isTeamCardShape } from "../../convex/features/deriveCardFeatures";
+// NEO-923 — and the one rule for the chips a card's NAME earns (TC, STAD), with
+// the one reading of a conflict the commit stores as a disagreement.
+import { autoCardChips, type TeamForms } from "../../convex/features/autoCardChips";
+import { buildDisagreements } from "../../convex/features/sourceDisagreements";
 import {
   titleDescription,
   type ListingCardInputs,
@@ -93,6 +97,17 @@ export interface PreviewCardForTitles {
   /** NEO-743 — the checklist's card-type chips, folded into the chips the card is born with. */
   claimedChips?: string[];
   isVariation?: boolean;
+  /**
+   * NEO-923 — the two sources' (or the checklist's) disagreement about the
+   * players, unsettled. The commit stores it on the new row, and a card whose
+   * players are in dispute is born with no chip from its name
+   * (`autoCardChips`), so the preview reads it the same way.
+   */
+  playersConflict?: { bsc: string[]; sportlots: string[] };
+  checklistConflict?: {
+    players?: { marketplace: string[]; checklist: string[] };
+    teams?: { marketplace: string[]; checklist: string[] };
+  };
   printRun?: number;
   /** NEO-714 — a print run that is not serial numbered (never `/N`). */
   unnumberedPrintRun?: number;
@@ -167,6 +182,15 @@ interface NameIndex {
   playerById: (id: string) => string | null;
   newPlayerByRef: (ref: string) => string | null;
   team: (printed: string) => string | null;
+  /**
+   * NEO-923 — a printed name nobody answered: its review row has no decision
+   * yet, so the commit keeps it as a pending name (an answered one, skipped
+   * included, is not pending; `unreviewedPlayerNames`).
+   */
+  playerPending: (printed: string) => boolean;
+  teamPending: (printed: string) => boolean;
+  /** NEO-923 — a team's names as the chip rule reads them, by its full name. */
+  formsOfTeam: (fullName: string) => TeamForms;
   teamById: (id: string) => string | null;
   /**
    * NEO-606 — every Location / Name the title could use: the server context's,
@@ -194,8 +218,28 @@ function nameIndex(context: TitleContext, sources: TitleNameSources | undefined)
     const split = created ? teamSplitOf(created) : undefined;
     if (split) splits.push(split);
   }
+  // NEO-923 — a team's Name / Location / aliases by its full name: the server's
+  // rows first (they carry the aliases), then the splits the title already has,
+  // else the full name alone.
+  const formsByName = new Map<string, TeamForms>();
+  for (const split of splits) {
+    const key = norm(teamFullName(split));
+    if (!formsByName.has(key)) formsByName.set(key, { name: split.name, location: split.location });
+  }
+  for (const forms of context.teamForms ?? []) formsByName.set(norm(teamFullName(forms)), forms);
   return {
     splits,
+    playerPending(raw) {
+      const row = playerRows.get(norm(raw.trim()));
+      return !!row && !row.decision;
+    },
+    teamPending(raw) {
+      const row = teamRows.get(norm(raw.trim()));
+      return !!row && !row.decision;
+    },
+    formsOfTeam(fullName) {
+      return formsByName.get(norm(fullName)) ?? { name: fullName };
+    },
     player(raw) {
       const printed = raw.trim();
       if (!printed) return null;
@@ -243,6 +287,24 @@ function nameIndex(context: TitleContext, sources: TitleNameSources | undefined)
   };
 }
 
+/** Are the card's players still in dispute between its sources (what the commit stores as `sourceDisagreements`)? */
+function playersDisputed(card: PreviewCardForTitles): boolean {
+  if (!card.playersConflict && !card.checklistConflict?.players) return false;
+  try {
+    return buildDisagreements(
+      {
+        cardNumber: card.cardNumber,
+        playersConflict: card.playersConflict,
+        checklistConflict: card.checklistConflict,
+      },
+      [],
+    ).some((entry) => entry.field === "players");
+  } catch {
+    // Over the bounds the commit refuses: it names the card then, not here.
+    return true;
+  }
+}
+
 function printedTeams(card: PreviewCardForTitles): string[] {
   const named = (card.teams ?? []).map((t) => t.trim()).filter(Boolean);
   if (named.length === 0 && card.team?.trim()) named.push(card.team.trim());
@@ -266,9 +328,13 @@ function cardNames(
   teamNames: string[];
   teamSplits: ListingTeamSplit[];
   cameoNames: string[];
+  /** NEO-923 — the printed names still waiting for an answer, and the card's teams as the chip rule reads them. */
+  pendingPlayerNames: string[];
+  teamForms: TeamForms[];
 } {
   let playerNames: string[] = [];
   const printedPlayerNames: string[] = [];
+  const pendingPlayerNames: string[] = [];
   for (const p of card.players ?? []) {
     // NEO-574 — a name the operator relinked to another player is that
     // player's, as the commit writes it. A relinked player whose name has not
@@ -285,6 +351,8 @@ function cardNames(
       // The commit keeps the card's own string, trimmed, beside the linked id
       // (`nameOnCard = p.trim()`), a name per player it resolved.
       printedPlayerNames.push(p.trim());
+    } else if (p.trim() && index.playerPending(p)) {
+      pendingPlayerNames.push(p.trim());
     }
   }
   // NEO-528 — a new card whose listing names nobody is born with the row's
@@ -301,6 +369,10 @@ function cardNames(
     .filter((n): n is string => !!n);
   const strings = teamAnswer?.teams?.length ? teamAnswer.teams : printedTeams(card);
   const fromStrings = strings.map((t) => index.team(t)).filter((n): n is string => !!n);
+  // NEO-923 — a printed team nobody answered is a pending team name on the row.
+  const pendingTeamNames = strings
+    .filter((t) => t.trim() && !index.team(t) && index.teamPending(t))
+    .map((t) => t.trim());
   let teamNames = [...fromIds, ...fromStrings];
   if (fromIds.length > 0 || teamAnswer?.teams?.length) {
     teamNames = Array.from(new Set(teamNames)).slice(0, MAX_CARD_TEAMS);
@@ -313,7 +385,19 @@ function cardNames(
   const cameoNames = (context.setCameoNames ?? [])
     .filter((n) => !own.has(normalizeEntityName(n)))
     .slice(0, MAX_CARD_PLAYERS);
-  return { playerNames, printedPlayerNames, teamNames, teamSplits: index.splits, cameoNames };
+  const teamForms: TeamForms[] = [
+    ...teamNames.map((name) => index.formsOfTeam(name)),
+    ...pendingTeamNames.map((name) => ({ name })),
+  ];
+  return {
+    playerNames,
+    printedPlayerNames,
+    teamNames,
+    teamSplits: index.splits,
+    cameoNames,
+    pendingPlayerNames,
+    teamForms,
+  };
 }
 
 /** The variation the card will be saved with: a valid trimmed answer, else its own. */
@@ -458,10 +542,18 @@ function assessAll(
     // NEO-742 — the card's own name stands where the players go, and the names
     // it printed for them count as people, as the born row titles it
     // (`buildCardRowForInsert`).
-    const names = {
-      ...cardNames(card, teamAnswers?.[i], index, titleContext),
-      cardName: card.cardName,
-    };
+    const { pendingPlayerNames, teamForms, ...born } = cardNames(
+      card,
+      teamAnswers?.[i],
+      index,
+      titleContext,
+    );
+    const names = { ...born, cardName: card.cardName };
+    // NEO-923 — the commit's own guard: sources still disputing the players
+    // born no chip from the name (the disputed field holds nothing, but the
+    // sources name someone). `buildDisagreements` is what the commit stores;
+    // a card it would refuse is not one the preview can title.
+    const playersInDispute = playersDisputed(card);
     const facts = {
       cardNumber: card.cardNumber,
       isRookie: card.isRookie,
@@ -474,9 +566,21 @@ function assessAll(
       // one rule (`isTeamCardShape`) over what the card will carry: its players
       // (printed, or the set's "Player on every card") and its teams (printed,
       // or the set's team).
-      teamCard: isTeamCardShape({
-        players: [...(card.players ?? []).map((p) => p.trim()).filter(Boolean), ...names.playerNames],
-        teams: [...printedTeams(card), ...names.teamNames],
+      teamCard:
+        !playersInDispute &&
+        isTeamCardShape({
+          players: [...(card.players ?? []).map((p) => p.trim()).filter(Boolean), ...names.playerNames],
+          teams: [...printedTeams(card), ...names.teamNames],
+        }),
+      // NEO-923 — and the chips its name earns (TC for a card named after its
+      // team, STAD for a stadium): the same rule, over the same inputs, the
+      // commit's insert gives it (`autoChipsOfCard`).
+      autoChips: autoCardChips({
+        cardName: card.cardName,
+        linkedPlayerCount: names.playerNames.length,
+        pendingPlayerNames,
+        teams: teamForms,
+        playersInDispute,
       }),
       isVariation: card.isVariation,
       autographType: card.autographType,

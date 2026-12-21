@@ -56,6 +56,8 @@ import { loadTagMap } from "./lib/attributeTagStore";
 import { cardTraits, isCodeAttributeToken } from "./lib/cardAttributes";
 import { bornCardAttributes, isTeamCardShape } from "./features/deriveCardFeatures";
 import { hasStadiumWords } from "./features/autoCardChips";
+import { teamFormsOfRow } from "./cardAutoChips";
+import { entityNameTokens } from "../lib/entities/normalize-name";
 
 /** Player ids read per `playerNamesByIds` call: one transaction's budget. */
 export const TITLE_CONTEXT_PLAYER_PAGE = 200;
@@ -69,6 +71,13 @@ const MAX_ANCESTOR_DEPTH = 16;
 // NEO-711 — `college`: the team's league is a college league, so the title
 // keeps its school and gives up its mascot (`lib/teamTitleSplit.ts`).
 const teamSplitValidator = listingTeamSplitValidator;
+
+// NEO-923 — a team's names as `autoCardChips` reads them.
+const teamFormsValidator = v.object({
+  name: v.string(),
+  location: v.optional(v.string()),
+  aliases: v.optional(v.array(v.string())),
+});
 
 const nameMapValidator = v.array(v.object({ printed: v.string(), name: v.string() }));
 
@@ -85,6 +94,8 @@ export const titleContextValidator = v.object({
   // ones and every resolved printed team) that have a location; the title
   // matches them to a card's team by whole name.
   teamSplits: v.optional(v.array(teamSplitValidator)),
+  // NEO-923 — the same teams' names and aliases, for the chips a name earns.
+  teamForms: v.optional(v.array(teamFormsValidator)),
   // NEO-528 round 3 — optional on the wire: an older server sends none.
   setPlayerNames: v.optional(v.array(v.string())),
   setPlayerId: v.optional(v.id("players")),
@@ -105,6 +116,7 @@ const setFactsValidator = v.object({
   ...titleChainFactsFields,
   setTeamNames: v.array(v.string()),
   teamSplits: v.optional(v.array(teamSplitValidator)),
+  teamForms: v.optional(v.array(teamFormsValidator)),
   setPlayerNames: v.optional(v.array(v.string())),
   setPlayerId: v.optional(v.id("players")),
   // NEO-528 + NEO-535 — the default cameos a new card is born with.
@@ -179,6 +191,19 @@ export const titleSetFacts = internalQuery({
     // team, exactly as a teamless one's does.
     const setTeamNames: string[] = [];
     const setTeamSplits: ListingTeamSplit[] = [];
+    // NEO-923 — the same teams' names and aliases, from the same reads.
+    const teamForms: NonNullable<TitleContext["teamForms"]> = [];
+    const seenForms = new Set<string>();
+    const addForms = (team: Doc<"teams">) => {
+      if (seenForms.has(team._id)) return;
+      seenForms.add(team._id);
+      const forms = teamFormsOfRow(team);
+      teamForms.push({
+        name: forms.name,
+        ...(forms.location ? { location: forms.location } : {}),
+        ...(forms.aliases ? { aliases: [...forms.aliases] } : {}),
+      });
+    };
     // NEO-711 — each distinct league read once for its level.
     const leagueCollege = newLeagueCollegeCache();
     const leafDefault = teamDefaultOf(leaf);
@@ -186,6 +211,7 @@ export const titleSetFacts = internalQuery({
     for (const teamId of leafDefault.kind === "teams" ? leafDefault.teamIds : []) {
       const team = await ctx.db.get(teamId);
       if (team) {
+        addForms(team);
         setTeamNames.push(teamFullName(team));
         const split = await titleSplitOfTeam(ctx, team, leagueCollege);
         if (split) setTeamSplits.push(split);
@@ -198,6 +224,7 @@ export const titleSetFacts = internalQuery({
     const resolvedTeams = await mapBounded(args.resolvedTeamIds ?? [], (id) => ctx.db.get(id));
     const seenSplits = new Set(setTeamSplits.map((split) => teamFullName(split)));
     for (const team of resolvedTeams) {
+      if (team) addForms(team);
       const split = team ? await titleSplitOfTeam(ctx, team, leagueCollege) : undefined;
       if (!split || seenSplits.has(teamFullName(split))) continue;
       seenSplits.add(teamFullName(split));
@@ -232,6 +259,7 @@ export const titleSetFacts = internalQuery({
       ...titleChainFacts(titleChain),
       setTeamNames,
       ...(setTeamSplits.length > 0 ? { teamSplits: setTeamSplits } : {}),
+      ...(teamForms.length > 0 ? { teamForms } : {}),
       setPlayerNames,
       ...(setPlayerId ? { setPlayerId } : {}),
       ...(setCameoNames.length > 0 ? { setCameoNames } : {}),
@@ -289,6 +317,19 @@ export function emptyResolvedNames(): ResolvedNames {
 }
 
 /**
+ * NEO-923 — does the card print no player but, at most, its own name? Only such
+ * a card can earn TC from its name, so only it makes the title read the tag
+ * vocabulary for a chip the team rows will decide.
+ */
+function playersAreOnlyItsName(card: { cardName?: string; players?: string[] }): boolean {
+  const own = entityNameTokens(card.cardName ?? "").join(" ");
+  return (card.players ?? []).every((player) => {
+    const key = entityNameTokens(player).join(" ");
+    return key === "" || key === own;
+  });
+}
+
+/**
  * Assemble the `TitleContext` for the confirmed cards: the set facts, then
  * every printed player/team spelling on the cards that the gate resolved,
  * with its canonical name. Spellings are listed verbatim (trimmed) so the
@@ -342,9 +383,16 @@ export async function buildTitleContext(
               players: card.players,
               teams: card.teams ?? (card.team ? [card.team] : undefined),
             }),
-            // NEO-923 — a stadium's name earns STAD, a tag with a chip.
+            // NEO-923 — a stadium's name earns STAD, and a card with no player
+            // of its own (but for its own name) may earn TC from the team its
+            // name reads as (`autoCardChips`, which needs the team rows the
+            // gate has not read yet): both are tags with a chip, so they
+            // need the vocabulary.
             autoChips:
-              card.cardName !== undefined && hasStadiumWords(card.cardName) ? ["STAD"] : undefined,
+              card.cardName !== undefined &&
+              (hasStadiumWords(card.cardName) || playersAreOnlyItsName(card))
+                ? ["STAD"]
+                : undefined,
           }),
         }).other.some((t) => !isCodeAttributeToken(t)),
       ),

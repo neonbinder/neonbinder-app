@@ -148,6 +148,13 @@ export type TitleContext = ListingSetContext & {
    */
   teamSplits?: ListingTeamSplit[];
   /**
+   * NEO-923 — the names (name, location, aliases) of the same teams, so the
+   * pre-save title earns the chips the insert will (`autoCardChips` reads a
+   * team's aliases, which the splits above do not carry). Optional: an older
+   * server sends none.
+   */
+  teamForms?: Array<{ name: string; location?: string; aliases?: string[] }>;
+  /**
    * NEO-528 round 3 — the NB name of the player a new card with no player of
    * its own is born with ("Player on every card"), or empty. Optional: an
    * older server sends none.
