@@ -7961,717 +7961,731 @@ function normalizeCardError(raw: string): string | undefined {
   return trimmed;
 }
 
-export const updateCard = mutation({
-  args: {
-    id: v.id("cardChecklist"),
-    cardNumber: v.optional(v.string()),
-    cardName: v.optional(v.string()),
-    /**
-     * NEO-254 — the name this card PRINTS for a player, when it differs from
-     * the player's own.
-     *
-     * Optional and rarely sent: a picker hands over an id, and the honest
-     * default is the player's name, because that is what the operator saw when
-     * they picked it. A caller that captured the printed spelling ("Doc
-     * Gooden" on a card linked to Dwight Gooden) sends it here. See
-     * `cardChecklist.playerLinks` in schema.ts.
-     */
-    playerNamesOnCard: v.optional(
-      v.array(v.object({ playerId: v.id("players"), nameOnCard: v.string() })),
-    ),
+const updateCardArgs = v.object({
+  id: v.id("cardChecklist"),
+  cardNumber: v.optional(v.string()),
+  cardName: v.optional(v.string()),
+  /**
+   * NEO-254 — the name this card PRINTS for a player, when it differs from
+   * the player's own.
+   *
+   * Optional and rarely sent: a picker hands over an id, and the honest
+   * default is the player's name, because that is what the operator saw when
+   * they picked it. A caller that captured the printed spelling ("Doc
+   * Gooden" on a card linked to Dwight Gooden) sends it here. See
+   * `cardChecklist.playerLinks` in schema.ts.
+   */
+  playerNamesOnCard: v.optional(
+    v.array(v.object({ playerId: v.id("players"), nameOnCard: v.string() })),
+  ),
 
-    // NEO-26: full-replacement teams patch. Callers pass the entire
-    // desired array of team entity ids (or omit to leave untouched).
-    // Empty array clears the link; the legacy free-text `team` field
-    // was removed in this PR.
-    teamOnCardIds: v.optional(v.array(v.id("teams"))),
-    // NEO-569 — an admin's explicit league for this card (the card panel's
-    // League select): a league of the card's own sport, or `null` to clear.
-    // Omit to leave it alone. When `teamOnCardIds` is in the same call, the
-    // teams settle the league first and this value then wins.
-    leagueId: v.optional(v.union(v.id("leagues"), v.null())),
-    attributes: v.optional(v.array(v.string())),
-    // NEO-25: structured per-card fields now editable from the card detail
-    // panel. All are full-replacement (omit to leave untouched). Clearing a
-    // string field is done by sending "" (sending undefined leaves it
-    // untouched).
-    //
-    // NEO-217: `printRun` is the one NUMBER an operator can clear, and a
-    // number has no "" to send. It therefore accepts an explicit `null`,
-    // which means exactly one thing — DELETE the field. Widened as a union
-    // rather than a second "clearPrintRun" arg so the release is additive: an
-    // old SPA simply never sends `null`.
-    printRun: v.optional(v.union(v.number(), v.null())),
-    /**
-     * NEO-714 — the card's print run when it is known but NOT serial numbered
-     * ("PR25812"). Same shape as `printRun`: a whole number 1..1,000,000, and
-     * an explicit `null` deletes it. It is the card's own value, so no variant
-     * refresh follows a change.
-     */
-    unnumberedPrintRun: v.optional(v.union(v.number(), v.null())),
-    autographType: v.optional(v.string()),
-    cardVariation: v.optional(v.string()),
-    /**
-     * NEO-693 — the detail behind an ERR / UER chip (what the error is). NB's
-     * own text: "" clears it, over the notes cap is refused. BSC's note is
-     * offered at creation only; no sync writes this.
-     */
-    cardError: v.optional(v.string()),
-    /**
-     * NEO-693 (D8) — LEGACY: an old tab still derives these from `attributes`
-     * and sends them. They are not columns any more: they become adding or
-     * removing the RC / RELIC chip, and nothing else.
-     */
-    isRookie: v.optional(v.boolean()),
-    isRelic: v.optional(v.boolean()),
-    playerIds: v.optional(v.array(v.id("players"))),
-    // NEO-221 — the unresolved names still sitting on the row, full
-    // replacement, omit to leave untouched. An EMPTY array is the meaningful
-    // write: it is how the attention walker's unreviewed-name fixer says "I
-    // have dealt with these", after linking the real player/team through
-    // `playerIds`/`teamOnCardIds` in the same call or deciding the name was
-    // never one. Stored `undefined` when empty, because "no pending names" is
-    // the absence of the field everywhere else in this file.
-    //
-    // Accepted as an argument rather than derived, unlike the
-    // `pendingTeamNames` retirement below: that one follows from a team having
-    // been LINKED, and there is no equivalent write to infer "this name was
-    // junk" from. Admin-gated like every other argument here.
-    //
-    // NEO-246: bounded by `normalizePendingNames` — the same count and
-    // per-name length `addCustomCard`'s free-text args have had since NEO-208
-    // — with the same refusal wording, because it is the same helper.
-    pendingPlayerNames: v.optional(v.array(v.string())),
-    pendingTeamNames: v.optional(v.array(v.string())),
-    listingTitle: v.optional(v.string()),
-    listingDescription: v.optional(v.string()),
-    /**
-     * NEO-831 — the sticker caption, typed in Tidy Up's Caption field. Squashed
-     * to one line and refused when blank or over 20 characters (Jason: "do not
-     * allow any saves over 20"); no title or retitle follows from it.
-     */
-    stickerCaption: v.optional(v.string()),
-    /**
-     * NEO-535 — the card detail panel's Regenerate: rebuild the description
-     * from the card's facts now, unless an operator wrote it
-     * (`regeneratedDescription`). Not stored; ignored when the same call
-     * sends `listingDescription`.
-     */
-    regenerateDescription: v.optional(v.literal(true)),
-    /**
-     * NEO-609 — the Tidy Up walker's save: the operator looked at this card's
-     * title and answered, so `listingTitleTruncated` clears whatever the title
-     * is (a Regenerated one that still carries a cut included), exactly as
-     * Keep does in `saveTitleFixes`. Not stored; sent only by `TitleFixer`.
-     */
-    titleReviewed: v.optional(v.literal(true)),
-    // NEO-367 — NB's own note about the card. "" clears it, like every other
-    // string here; see `normalizeCardNotes`.
-    notes: v.optional(v.string()),
-    // NEO-773 (security): there is no `features` argument. A card's features
-    // are edited one key at a time through `setCardFeature`, the one door that
-    // normalises, bounds (one line, 200 characters) and validates a value. A
-    // full-replacement map here skipped all three, so it was removed: nothing
-    // sent it, and a caller that does is refused by the argument validator.
-    /**
-     * NEO-556 — "No Team": the operator says this card carries no team.
-     *
-     * A REQUEST, not a field: the stamp (`teamNoneConfirmedAt` now,
-     * `teamNoneConfirmedByUserId` this admin) is written server-side, for the
-     * reason the NEO-102 note below gives — a client-supplied timestamp is
-     * review suppression the client can mint. The same patch empties
-     * `teamOnCardIds` (and its `cardTeamLinks`) and `pendingTeamNames`, and a
-     * listing title or description nobody typed is regenerated without the
-     * team. Refused beside a team (picked or typed). An existing
-     * confirmation keeps its original stamp. Giving the card a team also
-     * retires the stamp (NEO-102, below).
-     *
-     * `false` UN-confirms: both stamp fields are cleared and the card is
-     * teamless again, so the missing-team item asks about it. Nothing else
-     * moves — its teams were already empty, and the listing text never named
-     * "No Team" — so there is no text to regenerate. A no-op on a card that
-     * is not stamped. Absent does nothing.
-     */
-    teamNone: v.optional(v.boolean()),
-    /**
-     * NEO-645 T4 — the Tidy Up walk's save: rebuild the listing title and
-     * description from the card as this write leaves it, ALWAYS (a title the
-     * operator typed is overwritten; the walk does not track hand edits).
-     * Not stored. Only the walk sends it; the card panel's saves keep the
-     * typed-text rules above. A title or description sent in the same call
-     * is the operator's words for that field and is kept.
-     */
-    regenerateListing: v.optional(v.literal(true)),
-  },
+  // NEO-26: full-replacement teams patch. Callers pass the entire
+  // desired array of team entity ids (or omit to leave untouched).
+  // Empty array clears the link; the legacy free-text `team` field
+  // was removed in this PR.
+  teamOnCardIds: v.optional(v.array(v.id("teams"))),
+  // NEO-569 — an admin's explicit league for this card (the card panel's
+  // League select): a league of the card's own sport, or `null` to clear.
+  // Omit to leave it alone. When `teamOnCardIds` is in the same call, the
+  // teams settle the league first and this value then wins.
+  leagueId: v.optional(v.union(v.id("leagues"), v.null())),
+  attributes: v.optional(v.array(v.string())),
+  // NEO-25: structured per-card fields now editable from the card detail
+  // panel. All are full-replacement (omit to leave untouched). Clearing a
+  // string field is done by sending "" (sending undefined leaves it
+  // untouched).
+  //
+  // NEO-217: `printRun` is the one NUMBER an operator can clear, and a
+  // number has no "" to send. It therefore accepts an explicit `null`,
+  // which means exactly one thing — DELETE the field. Widened as a union
+  // rather than a second "clearPrintRun" arg so the release is additive: an
+  // old SPA simply never sends `null`.
+  printRun: v.optional(v.union(v.number(), v.null())),
+  /**
+   * NEO-714 — the card's print run when it is known but NOT serial numbered
+   * ("PR25812"). Same shape as `printRun`: a whole number 1..1,000,000, and
+   * an explicit `null` deletes it. It is the card's own value, so no variant
+   * refresh follows a change.
+   */
+  unnumberedPrintRun: v.optional(v.union(v.number(), v.null())),
+  autographType: v.optional(v.string()),
+  cardVariation: v.optional(v.string()),
+  /**
+   * NEO-693 — the detail behind an ERR / UER chip (what the error is). NB's
+   * own text: "" clears it, over the notes cap is refused. BSC's note is
+   * offered at creation only; no sync writes this.
+   */
+  cardError: v.optional(v.string()),
+  /**
+   * NEO-693 (D8) — LEGACY: an old tab still derives these from `attributes`
+   * and sends them. They are not columns any more: they become adding or
+   * removing the RC / RELIC chip, and nothing else.
+   */
+  isRookie: v.optional(v.boolean()),
+  isRelic: v.optional(v.boolean()),
+  playerIds: v.optional(v.array(v.id("players"))),
+  // NEO-221 — the unresolved names still sitting on the row, full
+  // replacement, omit to leave untouched. An EMPTY array is the meaningful
+  // write: it is how the attention walker's unreviewed-name fixer says "I
+  // have dealt with these", after linking the real player/team through
+  // `playerIds`/`teamOnCardIds` in the same call or deciding the name was
+  // never one. Stored `undefined` when empty, because "no pending names" is
+  // the absence of the field everywhere else in this file.
+  //
+  // Accepted as an argument rather than derived, unlike the
+  // `pendingTeamNames` retirement below: that one follows from a team having
+  // been LINKED, and there is no equivalent write to infer "this name was
+  // junk" from. Admin-gated like every other argument here.
+  //
+  // NEO-246: bounded by `normalizePendingNames` — the same count and
+  // per-name length `addCustomCard`'s free-text args have had since NEO-208
+  // — with the same refusal wording, because it is the same helper.
+  pendingPlayerNames: v.optional(v.array(v.string())),
+  pendingTeamNames: v.optional(v.array(v.string())),
+  listingTitle: v.optional(v.string()),
+  listingDescription: v.optional(v.string()),
+  /**
+   * NEO-831 — the sticker caption, typed in Tidy Up's Caption field. Squashed
+   * to one line and refused when blank or over 20 characters (Jason: "do not
+   * allow any saves over 20"); no title or retitle follows from it.
+   */
+  stickerCaption: v.optional(v.string()),
+  /**
+   * NEO-535 — the card detail panel's Regenerate: rebuild the description
+   * from the card's facts now, unless an operator wrote it
+   * (`regeneratedDescription`). Not stored; ignored when the same call
+   * sends `listingDescription`.
+   */
+  regenerateDescription: v.optional(v.literal(true)),
+  /**
+   * NEO-609 — the Tidy Up walker's save: the operator looked at this card's
+   * title and answered, so `listingTitleTruncated` clears whatever the title
+   * is (a Regenerated one that still carries a cut included), exactly as
+   * Keep does in `saveTitleFixes`. Not stored; sent only by `TitleFixer`.
+   */
+  titleReviewed: v.optional(v.literal(true)),
+  // NEO-367 — NB's own note about the card. "" clears it, like every other
+  // string here; see `normalizeCardNotes`.
+  notes: v.optional(v.string()),
+  // NEO-773 (security): there is no `features` argument. A card's features
+  // are edited one key at a time through `setCardFeature`, the one door that
+  // normalises, bounds (one line, 200 characters) and validates a value. A
+  // full-replacement map here skipped all three, so it was removed: nothing
+  // sent it, and a caller that does is refused by the argument validator.
+  /**
+   * NEO-556 — "No Team": the operator says this card carries no team.
+   *
+   * A REQUEST, not a field: the stamp (`teamNoneConfirmedAt` now,
+   * `teamNoneConfirmedByUserId` this admin) is written server-side, for the
+   * reason the NEO-102 note below gives — a client-supplied timestamp is
+   * review suppression the client can mint. The same patch empties
+   * `teamOnCardIds` (and its `cardTeamLinks`) and `pendingTeamNames`, and a
+   * listing title or description nobody typed is regenerated without the
+   * team. Refused beside a team (picked or typed). An existing
+   * confirmation keeps its original stamp. Giving the card a team also
+   * retires the stamp (NEO-102, below).
+   *
+   * `false` UN-confirms: both stamp fields are cleared and the card is
+   * teamless again, so the missing-team item asks about it. Nothing else
+   * moves — its teams were already empty, and the listing text never named
+   * "No Team" — so there is no text to regenerate. A no-op on a card that
+   * is not stamped. Absent does nothing.
+   */
+  teamNone: v.optional(v.boolean()),
+  /**
+   * NEO-645 T4 — the Tidy Up walk's save: rebuild the listing title and
+   * description from the card as this write leaves it, ALWAYS (a title the
+   * operator typed is overwritten; the walk does not track hand edits).
+   * Not stored. Only the walk sends it; the card panel's saves keep the
+   * typed-text rules above. A title or description sent in the same call
+   * is the operator's words for that field and is kept.
+   */
+  regenerateListing: v.optional(v.literal(true)),
+});
+export type UpdateCardArgs = Infer<typeof updateCardArgs>;
+
+export const updateCard = mutation({
+  args: updateCardArgs.fields,
   returns: v.null(),
   handler: async (ctx, args) => {
     const operatorUserId = await requireAdmin(ctx);
-    /*
-     * NEO-254 — `playerNamesOnCard` is an INPUT, not a column.
-     *
-     * It tells the write what name to record for each player; the column it
-     * feeds is `playerLinks`, written below from the shared helper. Left in
-     * `updates` it would be spread straight into `ctx.db.patch` and refused by
-     * the schema as an unexpected field — which is exactly what happened.
-     */
-    // NEO-569 — `leagueId` too: it is validated and written AFTER the team
-    // settle below (and `null` is not a storable value), never spread.
-    //
-    // NEO-556 — `teamNone` likewise: it asks for a stamp the server writes.
-    // NEO-535 — and `regenerateDescription`: a request, not a column.
-    const {
-      id,
-      playerNamesOnCard: _printedNames,
-      teamNone: teamNoneArg,
-      regenerateDescription,
-      regenerateListing,
-      titleReviewed,
-      leagueId: requestedLeagueId,
-      // NEO-693 (D8) — translated into the RC / RELIC chip below, never spread.
-      isRookie: legacyRookie,
-      isRelic: legacyRelic,
-      ...updates
-    } = args;
-    const teamNone = teamNoneArg === true;
-    const teamNoneUndone = teamNoneArg === false;
-    if (
-      teamNone &&
-      ((args.teamOnCardIds?.length ?? 0) > 0 ||
-        (args.pendingTeamNames ?? []).some((name) => name.trim() !== ""))
-    ) {
-      throw new ConvexError(CARD_NO_TEAM_WITH_TEAMS_REFUSAL);
-    }
-    const filtered: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(updates)) {
-      if (value !== undefined) {
-        filtered[key] = value;
-      }
-    }
-    // NEO-645 — a card name is cleansed and bounded before any write.
-    if (typeof filtered.cardName === "string") {
-      filtered.cardName = cleanCardNameForWrite(filtered.cardName);
-    }
-
-    // NEO-217 — clearing a NUMBER.
-    //
-    // Every other editable field already has a spelling for "nothing" that
-    // survives the loop above: "" for a string, [] for an array, false for a
-    // boolean. A number has none, so `printRun` takes an explicit `null` and
-    // that `null` NEVER reaches `ctx.db.patch` — `undefined` in a patch is how
-    // Convex deletes a field, and a stored `null` would fail the schema's
-    // `v.optional(v.number())` on the very next read.
-    //
-    // A non-null value must be a whole number in a range a print run can
-    // actually take: the panel's Print run is a free-text input, and /0, /-1
-    // and /2.5 are not print runs. Rejected loudly rather than coerced,
-    // because silently storing a nonsense print run puts it in a listing
-    // title.
-    //
-    // The CEILING is not decoration. `Number.isInteger` is true of any finite
-    // double with no fractional part, including magnitudes far past
-    // MAX_SAFE_INTEGER — so without it `1e21` round-trips and reaches an eBay
-    // title verbatim as "1e+21", which is both nonsense and a title-length
-    // problem NEO-101's cap would then have to absorb. A million is orders of
-    // magnitude above the largest real print run ever produced, so the bound
-    // costs nothing an operator will ever hit.
-    if (filtered.printRun === null) {
-      filtered.printRun = undefined;
-    } else if (filtered.printRun !== undefined) {
-      const requestedPrintRun = filtered.printRun as number;
-      if (
-        !Number.isInteger(requestedPrintRun) ||
-        requestedPrintRun < 1 ||
-        requestedPrintRun > 1_000_000
-      ) {
-        throw new ConvexError(
-          `Print run must be a whole number between 1 and 1,000,000; received ${requestedPrintRun}.`,
-        );
-      }
-    }
-    // NEO-714 — the same clear-with-null and the same bound for the print run
-    // that is not serial numbered.
-    if (filtered.unnumberedPrintRun === null) {
-      filtered.unnumberedPrintRun = undefined;
-    } else if (filtered.unnumberedPrintRun !== undefined) {
-      const requestedUnnumberedPrintRun: unknown = filtered.unnumberedPrintRun;
-      if (!isUnnumberedPrintRun(requestedUnnumberedPrintRun)) {
-        throw new ConvexError(
-          `Print run (not numbered) must be a whole number between 1 and 1,000,000; received ${String(requestedUnnumberedPrintRun)}.`,
-        );
-      }
-    }
-    // NEO-101: the hard title cap, enforced HERE because this is the single
-    // mutation every operator title edit goes through — the card detail panel
-    // and the attention walker's title fixer both land on it, and the panel's
-    // own counter is UI only. eBay REJECTS an over-length title rather than
-    // truncating it (see features/listingLimits.ts), so an unbounded write
-    // here is a listing that fails months later, at re-list time, across a
-    // whole hand-built set at once.
-    //
-    // Trim first, so trailing whitespace an operator could not see is neither
-    // stored nor counted against them.
-    //
-    // The error message carries the CAP and the LENGTH and never the title
-    // itself: this string travels through Convex's error path into Sentry and
-    // the browser console, and row content has no business there.
-    // NEO-101 security follow-up: the two branches below both need the STORED
-    // row. Loaded lazily and at most once — the common `updateCard` call is a
-    // plain field patch that enters neither branch and must not pay for a read
-    // it never uses.
-    let storedCard: Doc<"cardChecklist"> | null = null;
-    let storedCardLoaded = false;
-    const loadStoredCard = async (): Promise<Doc<"cardChecklist">> => {
-      if (!storedCardLoaded) {
-        storedCard = await ctx.db.get(id);
-        storedCardLoaded = true;
-      }
-      if (!storedCard) throw new ConvexError("updateCard: no such card");
-      return storedCard;
-    };
-
-    // NEO-693 (D8) — an old tab's `isRookie` / `isRelic` is the RC / RELIC chip
-    // going on (true) or off (false); no column is written. Applied to the
-    // chips this call sends, else the stored ones, and written only when the
-    // list actually changes (or the call already sends one).
-    if (legacyRookie !== undefined || legacyRelic !== undefined) {
-      const base: string[] = Array.isArray(filtered.attributes)
-        ? [...(filtered.attributes as string[])]
-        : [...((await loadStoredCard()).attributes ?? [])];
-      let next = base;
-      let changed = false;
-      for (const [token, wanted] of [
-        ["RC", legacyRookie],
-        ["RELIC", legacyRelic],
-      ] as const) {
-        if (wanted === undefined) continue;
-        if (wanted && !hasAttribute(next, token)) {
-          next = [...next, token];
-          changed = true;
-        }
-        if (!wanted && hasAttribute(next, token)) {
-          next = next.filter((a) => a.trim().toUpperCase() !== token);
-          changed = true;
-        }
-      }
-      if (changed || "attributes" in filtered) filtered.attributes = next;
-    }
-
-    // NEO-693 — the error note: trimmed, "" clears it (`undefined` in a patch
-    // deletes the field), over the notes cap refused rather than cut.
-    if (typeof filtered.cardError === "string") {
-      filtered.cardError = normalizeCardError(filtered.cardError);
-    }
-
-    // NEO-535 — set when the stored title actually changes; queues the card
-    // for eBay after the patch (`listingTitleRequeue`).
-    let titleChanged = false;
-    if (typeof filtered.listingTitle === "string") {
-      const trimmedTitle = filtered.listingTitle.trim();
-      // NEO-358 — a card's title is never stored blank (Jason: a card's title
-      // is required). Refused, never regenerated: the operator cleared it, and
-      // only they can say what it should read instead. The panel shows this
-      // and puts the title back.
-      if (trimmedTitle.length === 0) {
-        throw new ConvexError(BLANK_LISTING_TITLE_REFUSAL);
-      }
-      if (trimmedTitle.length > LISTING_TITLE_MAX) {
-        throw new ConvexError(
-          `Listing title is ${trimmedTitle.length} characters; the limit is ${LISTING_TITLE_MAX}.`,
-        );
-      }
-      filtered.listingTitle = trimmedTitle;
-      // A human has now authored this title, so whether the GENERATOR's core
-      // fit is no longer a question anyone is asking — `undefined` in a patch
-      // is how Convex deletes a field.
-      //
-      // ONLY WHEN THE TITLE ACTUALLY CHANGED, though. `CardDetailPanel` sends
-      // `listingTitle` on EVERY save, whether or not the operator touched it,
-      // so keying the clear off "present in args" meant adding a team or
-      // flipping RC silently retired the "auto title was cut short" item —
-      // the row stops being badged while the title is still missing the words
-      // the generator cut. Same discipline as the `teamNoneConfirmedAt`
-      // retirement below, which is likewise conditioned on the write being a
-      // real one rather than merely present.
-      const storedCard = await loadStoredCard();
-      if (trimmedTitle !== storedCard.listingTitle) {
-        // NEO-609 — a title the generator writes for the card as it stands
-        // (the drawer's and the walker's Regenerate send exactly that) is
-        // GENERATED, and is stored with the flag its assessment gives it: a
-        // Tidy Up cut still out keeps the card in Tidy Up. Only a title
-        // somebody typed clears it.
-        const generated = await titleForStoredCard(ctx, storedCard);
-        // NEO-711 — the flag and its reason together: a typed title clears both.
-        const cut = titleCutFields(generated.inputs, generated, trimmedTitle);
-        filtered.listingTitleTruncated = cut.listingTitleTruncated;
-        filtered.listingTitleCutReason = cut.listingTitleCutReason;
-        titleChanged = true;
-      }
-    }
-    // NEO-609 — the walker's save is the operator's answer: the flag clears
-    // even when the title is Regenerated and still carries a cut, or unchanged.
-    if (titleReviewed) Object.assign(filtered, NO_TITLE_CUT);
-
-    // NEO-535 — the description is what a collector's card search reads
-    // (`search_listing_description`), so, like the title, it is never stored
-    // blank. Refused, never regenerated; the panel shows this and puts the
-    // stored description back. Trimmed, as the panel already sends it. Held
-    // to `LISTING_DESCRIPTION_MAX` (eBay's description cap) like the title:
-    // the message carries the length and the cap, never the text.
-    if (typeof filtered.listingDescription === "string") {
-      const trimmedDescription = filtered.listingDescription.trim();
-      if (trimmedDescription.length === 0) {
-        throw new ConvexError(BLANK_LISTING_DESCRIPTION_REFUSAL);
-      }
-      if (trimmedDescription.length > LISTING_DESCRIPTION_MAX) {
-        throw new ConvexError(
-          `Listing description is ${trimmedDescription.length} characters; the limit is ${LISTING_DESCRIPTION_MAX}.`,
-        );
-      }
-      filtered.listingDescription = trimmedDescription;
-    }
-
-    // NEO-831 — a caption is never stored blank, never over 20 characters, and
-    // never with a control or hidden character: refused, never cut. The
-    // message carries the length and the limit, never the text.
-    if (typeof filtered.stickerCaption === "string") {
-      const checked = normalizeStickerCaption(filtered.stickerCaption);
-      if (!checked.ok) throw new ConvexError(checked.reason);
-      filtered.stickerCaption = checked.caption;
-    }
-
-    // NEO-367 — trimmed, capped, and blank deletes the field (`undefined` in a
-    // patch), so a cleared note is absent rather than stored as "".
-    if (typeof filtered.notes === "string") {
-      filtered.notes = normalizeCardNotes(filtered.notes);
-    }
-
-    // NEO-101 deliberately does NOT cap `cardVariation` here, even though
-    // eBay's aspect-value limit is 65. No NB field is yet proven to map
-    // verbatim onto an eBay item specific, and hard-blocking an operator edit
-    // on that guess is the over-structuring NEO-189 rolled back. It surfaces
-    // as a warn-only `aspectValueOverLimit` attention item instead.
-
-    // NEO-102 security follow-up: `teamOnCardIds` arrives from admin clients
-    // — the card detail panel's TeamPicker, the attention walker's
-    // MissingTeamFixer, and (NEO-208) the quick-add form's TeamPicker via
-    // `addCustomCard` — and the 8-team cap those enforce is UI only. The
-    // validation lives in `resolveTeamOnCardIdsForWrite` above, shared
-    // verbatim with `addCustomCard` so the born-with-a-team path and the
-    // given-one-later path cannot diverge on what they accept.
-    if (Array.isArray(filtered.teamOnCardIds)) {
-      const { ids } = await resolveTeamOnCardIdsForWrite(
-        ctx,
-        (await loadStoredCard()).selectorOptionId,
-        filtered.teamOnCardIds as Array<Id<"teams">>,
-      );
-      filtered.teamOnCardIds = ids;
-    }
-
-    // NEO-246: `playerIds` gets the SAME treatment, from the same shared
-    // helper, for the same reason. It arrives from admin clients — the card
-    // detail panel's PlayerPicker and the attention walker's
-    // `UnreviewedNameFixer` — whose 20-player cap is UI only, and until now it
-    // was the one full-replacement entity array on this mutation written
-    // straight through: no dedupe, no cap, no existence check, no sport check.
-    // A card added through `addCustomCard` was born validated and could be
-    // edited into an unvalidated state on the very next save (#229).
-    //
-    // `resolvePlayerIdsForWrite` is shared verbatim with `addCustomCard`, so
-    // the born-with-a-player path and the given-one-later path cannot diverge
-    // on what they accept, and the operator sees the same refusal wording
-    // whichever one they are standing in.
-    let playerLinksIndexWrite:
-      | { ids: Array<Id<"players">>; sportId: Id<"selectorOptions"> | undefined }
-      | undefined;
-    if (Array.isArray(filtered.playerIds)) {
-      const { ids, links, sportId: cardSportId } = await resolvePlayerIdsForWrite(
-        ctx,
-        (await loadStoredCard()).selectorOptionId,
-        filtered.playerIds as Array<Id<"players">>,
-        nameOnCardMap(args.playerNamesOnCard),
-      );
-      filtered.playerIds = ids;
-      // NEO-254 — written in the same breath as the ids. The two lists are one
-      // fact; see the `playerLinks` note in schema.ts.
-      filtered.playerLinks = links;
-      // NEO-313 — and the derived index, after the patch below. An emptied
-      // list walked no sport; the card's rows are removed either way.
-      playerLinksIndexWrite = { ids, sportId: cardSportId };
-    }
-
-    // NEO-246: the TYPED spelling of those same two fields gets the same
-    // treatment, from the same shared normaliser `addCustomCard` uses. #229
-    // added these two arguments for the attention walker's
-    // `UnreviewedNameFixer` and left them as bare `v.array(v.string())` — no
-    // trim, no cap, no per-name length — while the free-text args on
-    // `addCustomCard` had been bounded since NEO-208. An unbounded write here
-    // parks arbitrary text on a row that the listing-title generator, the
-    // entity-review wizard and the row sub-line all render.
-    //
-    // Runs BEFORE the derived clears below, so a `pendingTeamNames` that a
-    // non-empty `teamOnCardIds` write is about to retire is still validated on
-    // the way past — a refusal must not depend on which other field happened
-    // to be in the same call.
-    //
-    // `[]` survives as `[]` and is turned into a deleted field by the
-    // explicitly-emptied loop further down; a list of nothing but whitespace
-    // normalises to `[]` and lands in exactly the same place, which is the
-    // right answer for both.
-    if (Array.isArray(filtered.pendingPlayerNames)) {
-      filtered.pendingPlayerNames = normalizePendingNames(
-        filtered.pendingPlayerNames as string[],
-        "player",
-        MAX_PENDING_PLAYER_NAMES,
-      );
-    }
-    if (Array.isArray(filtered.pendingTeamNames)) {
-      filtered.pendingTeamNames = normalizePendingNames(
-        filtered.pendingTeamNames as string[],
-        "team",
-        MAX_PENDING_TEAM_NAMES,
-      );
-    }
-
-    // NEO-556 — "No Team": empty both team fields (the explicitly-emptied
-    // loop below turns `[]` into an absent `pendingTeamNames`; the index is
-    // synced after the patch), stamp the card, and regenerate listing text
-    // nobody typed, which named the team the card no longer carries.
-    if (teamNone) {
-      const stored = await loadStoredCard();
-      filtered.teamOnCardIds = [];
-      filtered.pendingTeamNames = [];
-      if (stored.teamNoneConfirmedAt === undefined) {
-        Object.assign(filtered, stampNoTeam(operatorUserId, Date.now()));
-      }
-      const regenerated = await regeneratedTextWithoutTeams(ctx, stored, {
-        title: filtered.listingTitle as string | undefined,
-        description: filtered.listingDescription as string | undefined,
-      });
-      Object.assign(filtered, regenerated);
-      // NEO-535 — a title rebuilt without the team is new eBay item content
-      // too, so it queues the card like an operator's edit does.
-      if (
-        regenerated.listingTitle !== undefined &&
-        regenerated.listingTitle !== stored.listingTitle
-      ) {
-        titleChanged = true;
-      }
-    }
-
-    // NEO-556 — `teamNone: false`, the operator taking "No Team" back. Both
-    // stamp fields go together (`undefined` in a patch deletes a field);
-    // only when the card carries a stamp, so a no-op call writes nothing.
-    if (teamNoneUndone) {
-      const stored = await loadStoredCard();
-      if (
-        stored.teamNoneConfirmedAt !== undefined ||
-        stored.teamNoneConfirmedByUserId !== undefined
-      ) {
-        filtered.teamNoneConfirmedAt = undefined;
-        filtered.teamNoneConfirmedByUserId = undefined;
-      }
-    }
-
-    // NEO-102: giving this card a real team RETIRES the operator's "no team"
-    // confirmation, in the same patch, so the two can never contradict each
-    // other on the row.
-    //
-    // DERIVED from the write, never accepted as an argument. Note that this
-    // mutation patches a filtered SPREAD of its own args — adding
-    // `teamNoneConfirmedAt` to the validator above would make a
-    // review-suppression timestamp directly settable by any admin client,
-    // which is exactly what the schema comment forbids. Patching `undefined`
-    // is how Convex deletes a field.
-    //
-    // Only a NON-EMPTY write clears it. `teamOnCardIds: []` is the operator
-    // unlinking every team, which leaves the card teamless and the
-    // confirmation still true.
-    const writtenTeamIds = filtered.teamOnCardIds;
-    if (Array.isArray(writtenTeamIds) && writtenTeamIds.length > 0) {
-      filtered.teamNoneConfirmedAt = undefined;
-      filtered.teamNoneConfirmedByUserId = undefined;
-      // NEO-208: and it retires any TYPED team name still sitting on the row.
-      // `pendingTeamNames` is "the operator named a team no `teams` row
-      // existed for yet"; linking a real team is that same intent, answered.
-      // Leaving both would print the row's team twice — once resolved, once
-      // as "(unconfirmed)" in the row sub-line and the drawer — and would
-      // leave the next sync's resolve pass still chasing a name nobody is
-      // waiting on. Same discipline as the two fields above: DERIVED from the
-      // write, never accepted as an argument (it is not in this mutation's
-      // validator), and only on a NON-EMPTY write — `teamOnCardIds: []` is the
-      // operator unlinking every team, which leaves the typed name as the only
-      // thing the row still knows about its team.
-      filtered.pendingTeamNames = undefined;
-    }
-
-    // NEO-221 — an explicitly-emptied pending-name list is stored as the
-    // ABSENCE of the field, matching how every writer of these two fields
-    // spells "none" (see `addCustomCard` and the commit chunk). The loop above
-    // keeps `[]` because `[]` is a real value for the full-replacement array
-    // arguments; here it means "cleared". Only ever applied when the argument
-    // was actually SENT — `filtered` holds the key only in that case, so a
-    // caller that omits it still leaves the row's names alone.
-    for (const key of ["pendingPlayerNames", "pendingTeamNames"] as const) {
-      const value = filtered[key];
-      if (Array.isArray(value) && value.length === 0) filtered[key] = undefined;
-    }
-
-    // NEO-923 — a write that changes the card's name, players or teams may make
-    // it a team card or a stadium: the chips its name now earns are added in
-    // this same patch, before the description (and, on the walk, the title)
-    // read them. Add-only; a call that sets `attributes` itself is left alone.
-    if (patchNamesAutoChipFacts(filtered)) {
-      const earned = await autoChipsForPatch(
-        ctx,
-        await loadStoredCard(),
-        filtered as Partial<Doc<"cardChecklist">>,
-        newTeamFormsCache(),
-      );
-      if (earned) filtered.attributes = earned;
-    }
-
-    // NEO-645 T4 — the walk's write rebuilds the title and description from
-    // the card as this write leaves it, whatever the stored text is. Runs on
-    // the final `filtered` (teams, players, names, features all settled), and
-    // skips a field the call itself sets.
-    let walkRetitled = false;
-    if (regenerateListing) {
-      const stored = await loadStoredCard();
-      // The facts only: whatever text this call or the "No Team" branch above
-      // put in `filtered` is replaced by the rebuild.
-      const {
-        listingTitle: _title,
-        listingTitleTruncated: _truncated,
-        listingTitleCutReason: _reason,
-        listingDescription: _description,
-        ...facts
-      } = filtered as Partial<Doc<"cardChecklist">>;
-      const rebuilt: Partial<Doc<"cardChecklist">> = facts;
-      // A player this write makes the card's own is no longer a cameo: the text
-      // is built without that cameo, and the cameo is dropped after the patch.
-      const textCard = withoutPrimaryCameos({
-        ...stored,
-        ...(Array.isArray(facts.playerIds)
-          ? { playerIds: facts.playerIds, playerLinks: facts.playerLinks }
-          : {}),
-      });
-      const { titleChanged: moved } = await rebuildListingText(
-        ctx,
-        textCard,
-        rebuilt,
-        newStoredCardReadCache(),
-      );
-      if (typeof args.listingTitle !== "string") {
-        filtered.listingTitle = rebuilt.listingTitle ?? stored.listingTitle;
-        if (!titleReviewed) {
-          filtered.listingTitleTruncated =
-            "listingTitleTruncated" in rebuilt
-              ? rebuilt.listingTitleTruncated
-              : stored.listingTitleTruncated;
-          // NEO-711 — the reason follows the flag, the same way.
-          filtered.listingTitleCutReason =
-            "listingTitleCutReason" in rebuilt
-              ? rebuilt.listingTitleCutReason
-              : stored.listingTitleCutReason;
-        }
-        if (moved) walkRetitled = true;
-      }
-      if (args.listingDescription === undefined) {
-        filtered.listingDescription = rebuilt.listingDescription ?? stored.listingDescription;
-      }
-      // NEO-831 — the caption follows the facts too, unless this call sets it
-      // (the rebuild left it alone then). Never a retitle.
-      if (args.stickerCaption === undefined && rebuilt.stickerCaption !== undefined) {
-        filtered.stickerCaption = rebuilt.stickerCaption;
-      }
-    }
-
-    // NEO-535 — the description follows the facts. A write that changes a
-    // fact the description carries rebuilds it, but only when the stored one
-    // is what the builder made from the facts BEFORE this write (never a
-    // hand-edited one), in this same patch (`cardDescriptionRefresh`).
-    // Regenerate asks for a rebuild outright; it still leaves an operator's
-    // own description alone. A description sent in this call wins either way.
-    if (
-      filtered.listingDescription === undefined &&
-      (regenerateDescription || patchNamesDescriptionFacts(filtered))
-    ) {
-      const stored = await loadStoredCard();
-      const description = regenerateDescription
-        ? await regeneratedDescription(ctx, stored)
-        : await refreshedListingDescription(
-            ctx,
-            stored,
-            filtered as Partial<Doc<"cardChecklist">>,
-          );
-      if (description !== undefined) filtered.listingDescription = description;
-    }
-
-    // NEO-616 — read BEFORE the patch: the row's shown print run follows the
-    // card's, so it is only recomputed when this save really moves the run
-    // (a `null` clear is `undefined` here, the same stored-or-absent compare).
-    let printRunMoved = false;
-    if ("printRun" in filtered) {
-      const before = await loadStoredCard();
-      printRunMoved = before.printRun !== filtered.printRun;
-    }
-
-    if (Object.keys(filtered).length > 0) {
-      await ctx.db.patch(id, { ...filtered, lastUpdated: Date.now() });
-    }
-    if (printRunMoved) {
-      await ctx.scheduler.runAfter(0, internal.variantPrintRun.refreshVariantPrintRun, {
-        selectorOptionId: (await loadStoredCard()).selectorOptionId,
-      });
-    }
-    if (playerLinksIndexWrite) {
-      await syncCardPlayerLinks(
-        ctx,
-        id,
-        playerLinksIndexWrite.ids,
-        playerLinksIndexWrite.sportId,
-      );
-      // NEO-645 — the walk's player write: a cameo who is now the card's own
-      // player stops being one (the panel's own saves keep their rules).
-      if (regenerateListing) {
-        const after = await ctx.db.get(id);
-        if (after) await dropCameosNowPrimary(ctx, after);
-      }
-    }
-    // NEO-358 — the team → cards index follows a written `teamOnCardIds`
-    // (validated and deduped above), emptied lists included.
-    // NEO-569 — and the card's league is re-derived on a real team change
-    // (inside the seam); an earlier admin pick does not survive it.
-    if (Array.isArray(filtered.teamOnCardIds)) {
-      await syncCardTeamLinks(
-        ctx,
-        await loadStoredCard(),
-        filtered.teamOnCardIds as Array<Id<"teams">>,
-        { leagueCache: newCardLeagueCache() },
-      );
-    }
-    // NEO-569 — the admin's explicit league wins over whatever the teams
-    // settled. A league of the card's sport, or null to clear.
-    if (requestedLeagueId !== undefined) {
-      const card = await ctx.db.get(id);
-      if (!card) throw new ConvexError("updateCard: no such card");
-      const leagueId = await resolveCardLeagueForWrite(ctx, card, requestedLeagueId);
-      if (leagueId !== card.leagueId) {
-        await ctx.db.patch(id, { leagueId, lastUpdated: Date.now() });
-      }
-    }
-    // NEO-535 — a new title is new eBay item content (and the way out of an
-    // over-80 `titleTooLong` hold): queue the card for eBay for every owner
-    // who holds it in a box, so it is listed without a Sync press. Inline for
-    // a card with a page of copies or fewer, a scheduled paged chain beyond
-    // that (`listingTitleRequeue`), so the save stays light however many
-    // collectors hold the card.
-    if (titleChanged || walkRetitled) {
-      await queueRetitledCardNow(ctx, id);
-    }
-    return null;
+    return await updateCardImpl(ctx, operatorUserId, args);
   },
 });
+
+/**
+ * `updateCard` without the sign-in: the caller has already decided who may call it (operatorUserId is the operator it acts as).
+ */
+export async function updateCardImpl(
+  ctx: MutationCtx,
+  operatorUserId: string,
+  args: UpdateCardArgs,
+): Promise<null> {
+  /*
+   * NEO-254 — `playerNamesOnCard` is an INPUT, not a column.
+   *
+   * It tells the write what name to record for each player; the column it
+   * feeds is `playerLinks`, written below from the shared helper. Left in
+   * `updates` it would be spread straight into `ctx.db.patch` and refused by
+   * the schema as an unexpected field — which is exactly what happened.
+   */
+  // NEO-569 — `leagueId` too: it is validated and written AFTER the team
+  // settle below (and `null` is not a storable value), never spread.
+  //
+  // NEO-556 — `teamNone` likewise: it asks for a stamp the server writes.
+  // NEO-535 — and `regenerateDescription`: a request, not a column.
+  const {
+    id,
+    playerNamesOnCard: _printedNames,
+    teamNone: teamNoneArg,
+    regenerateDescription,
+    regenerateListing,
+    titleReviewed,
+    leagueId: requestedLeagueId,
+    // NEO-693 (D8) — translated into the RC / RELIC chip below, never spread.
+    isRookie: legacyRookie,
+    isRelic: legacyRelic,
+    ...updates
+  } = args;
+  const teamNone = teamNoneArg === true;
+  const teamNoneUndone = teamNoneArg === false;
+  if (
+    teamNone &&
+    ((args.teamOnCardIds?.length ?? 0) > 0 ||
+      (args.pendingTeamNames ?? []).some((name) => name.trim() !== ""))
+  ) {
+    throw new ConvexError(CARD_NO_TEAM_WITH_TEAMS_REFUSAL);
+  }
+  const filtered: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(updates)) {
+    if (value !== undefined) {
+      filtered[key] = value;
+    }
+  }
+  // NEO-645 — a card name is cleansed and bounded before any write.
+  if (typeof filtered.cardName === "string") {
+    filtered.cardName = cleanCardNameForWrite(filtered.cardName);
+  }
+
+  // NEO-217 — clearing a NUMBER.
+  //
+  // Every other editable field already has a spelling for "nothing" that
+  // survives the loop above: "" for a string, [] for an array, false for a
+  // boolean. A number has none, so `printRun` takes an explicit `null` and
+  // that `null` NEVER reaches `ctx.db.patch` — `undefined` in a patch is how
+  // Convex deletes a field, and a stored `null` would fail the schema's
+  // `v.optional(v.number())` on the very next read.
+  //
+  // A non-null value must be a whole number in a range a print run can
+  // actually take: the panel's Print run is a free-text input, and /0, /-1
+  // and /2.5 are not print runs. Rejected loudly rather than coerced,
+  // because silently storing a nonsense print run puts it in a listing
+  // title.
+  //
+  // The CEILING is not decoration. `Number.isInteger` is true of any finite
+  // double with no fractional part, including magnitudes far past
+  // MAX_SAFE_INTEGER — so without it `1e21` round-trips and reaches an eBay
+  // title verbatim as "1e+21", which is both nonsense and a title-length
+  // problem NEO-101's cap would then have to absorb. A million is orders of
+  // magnitude above the largest real print run ever produced, so the bound
+  // costs nothing an operator will ever hit.
+  if (filtered.printRun === null) {
+    filtered.printRun = undefined;
+  } else if (filtered.printRun !== undefined) {
+    const requestedPrintRun = filtered.printRun as number;
+    if (
+      !Number.isInteger(requestedPrintRun) ||
+      requestedPrintRun < 1 ||
+      requestedPrintRun > 1_000_000
+    ) {
+      throw new ConvexError(
+        `Print run must be a whole number between 1 and 1,000,000; received ${requestedPrintRun}.`,
+      );
+    }
+  }
+  // NEO-714 — the same clear-with-null and the same bound for the print run
+  // that is not serial numbered.
+  if (filtered.unnumberedPrintRun === null) {
+    filtered.unnumberedPrintRun = undefined;
+  } else if (filtered.unnumberedPrintRun !== undefined) {
+    const requestedUnnumberedPrintRun: unknown = filtered.unnumberedPrintRun;
+    if (!isUnnumberedPrintRun(requestedUnnumberedPrintRun)) {
+      throw new ConvexError(
+        `Print run (not numbered) must be a whole number between 1 and 1,000,000; received ${String(requestedUnnumberedPrintRun)}.`,
+      );
+    }
+  }
+  // NEO-101: the hard title cap, enforced HERE because this is the single
+  // mutation every operator title edit goes through — the card detail panel
+  // and the attention walker's title fixer both land on it, and the panel's
+  // own counter is UI only. eBay REJECTS an over-length title rather than
+  // truncating it (see features/listingLimits.ts), so an unbounded write
+  // here is a listing that fails months later, at re-list time, across a
+  // whole hand-built set at once.
+  //
+  // Trim first, so trailing whitespace an operator could not see is neither
+  // stored nor counted against them.
+  //
+  // The error message carries the CAP and the LENGTH and never the title
+  // itself: this string travels through Convex's error path into Sentry and
+  // the browser console, and row content has no business there.
+  // NEO-101 security follow-up: the two branches below both need the STORED
+  // row. Loaded lazily and at most once — the common `updateCard` call is a
+  // plain field patch that enters neither branch and must not pay for a read
+  // it never uses.
+  let storedCard: Doc<"cardChecklist"> | null = null;
+  let storedCardLoaded = false;
+  const loadStoredCard = async (): Promise<Doc<"cardChecklist">> => {
+    if (!storedCardLoaded) {
+      storedCard = await ctx.db.get(id);
+      storedCardLoaded = true;
+    }
+    if (!storedCard) throw new ConvexError("updateCard: no such card");
+    return storedCard;
+  };
+
+  // NEO-693 (D8) — an old tab's `isRookie` / `isRelic` is the RC / RELIC chip
+  // going on (true) or off (false); no column is written. Applied to the
+  // chips this call sends, else the stored ones, and written only when the
+  // list actually changes (or the call already sends one).
+  if (legacyRookie !== undefined || legacyRelic !== undefined) {
+    const base: string[] = Array.isArray(filtered.attributes)
+      ? [...(filtered.attributes as string[])]
+      : [...((await loadStoredCard()).attributes ?? [])];
+    let next = base;
+    let changed = false;
+    for (const [token, wanted] of [
+      ["RC", legacyRookie],
+      ["RELIC", legacyRelic],
+    ] as const) {
+      if (wanted === undefined) continue;
+      if (wanted && !hasAttribute(next, token)) {
+        next = [...next, token];
+        changed = true;
+      }
+      if (!wanted && hasAttribute(next, token)) {
+        next = next.filter((a) => a.trim().toUpperCase() !== token);
+        changed = true;
+      }
+    }
+    if (changed || "attributes" in filtered) filtered.attributes = next;
+  }
+
+  // NEO-693 — the error note: trimmed, "" clears it (`undefined` in a patch
+  // deletes the field), over the notes cap refused rather than cut.
+  if (typeof filtered.cardError === "string") {
+    filtered.cardError = normalizeCardError(filtered.cardError);
+  }
+
+  // NEO-535 — set when the stored title actually changes; queues the card
+  // for eBay after the patch (`listingTitleRequeue`).
+  let titleChanged = false;
+  if (typeof filtered.listingTitle === "string") {
+    const trimmedTitle = filtered.listingTitle.trim();
+    // NEO-358 — a card's title is never stored blank (Jason: a card's title
+    // is required). Refused, never regenerated: the operator cleared it, and
+    // only they can say what it should read instead. The panel shows this
+    // and puts the title back.
+    if (trimmedTitle.length === 0) {
+      throw new ConvexError(BLANK_LISTING_TITLE_REFUSAL);
+    }
+    if (trimmedTitle.length > LISTING_TITLE_MAX) {
+      throw new ConvexError(
+        `Listing title is ${trimmedTitle.length} characters; the limit is ${LISTING_TITLE_MAX}.`,
+      );
+    }
+    filtered.listingTitle = trimmedTitle;
+    // A human has now authored this title, so whether the GENERATOR's core
+    // fit is no longer a question anyone is asking — `undefined` in a patch
+    // is how Convex deletes a field.
+    //
+    // ONLY WHEN THE TITLE ACTUALLY CHANGED, though. `CardDetailPanel` sends
+    // `listingTitle` on EVERY save, whether or not the operator touched it,
+    // so keying the clear off "present in args" meant adding a team or
+    // flipping RC silently retired the "auto title was cut short" item —
+    // the row stops being badged while the title is still missing the words
+    // the generator cut. Same discipline as the `teamNoneConfirmedAt`
+    // retirement below, which is likewise conditioned on the write being a
+    // real one rather than merely present.
+    const storedCard = await loadStoredCard();
+    if (trimmedTitle !== storedCard.listingTitle) {
+      // NEO-609 — a title the generator writes for the card as it stands
+      // (the drawer's and the walker's Regenerate send exactly that) is
+      // GENERATED, and is stored with the flag its assessment gives it: a
+      // Tidy Up cut still out keeps the card in Tidy Up. Only a title
+      // somebody typed clears it.
+      const generated = await titleForStoredCard(ctx, storedCard);
+      // NEO-711 — the flag and its reason together: a typed title clears both.
+      const cut = titleCutFields(generated.inputs, generated, trimmedTitle);
+      filtered.listingTitleTruncated = cut.listingTitleTruncated;
+      filtered.listingTitleCutReason = cut.listingTitleCutReason;
+      titleChanged = true;
+    }
+  }
+  // NEO-609 — the walker's save is the operator's answer: the flag clears
+  // even when the title is Regenerated and still carries a cut, or unchanged.
+  if (titleReviewed) Object.assign(filtered, NO_TITLE_CUT);
+
+  // NEO-535 — the description is what a collector's card search reads
+  // (`search_listing_description`), so, like the title, it is never stored
+  // blank. Refused, never regenerated; the panel shows this and puts the
+  // stored description back. Trimmed, as the panel already sends it. Held
+  // to `LISTING_DESCRIPTION_MAX` (eBay's description cap) like the title:
+  // the message carries the length and the cap, never the text.
+  if (typeof filtered.listingDescription === "string") {
+    const trimmedDescription = filtered.listingDescription.trim();
+    if (trimmedDescription.length === 0) {
+      throw new ConvexError(BLANK_LISTING_DESCRIPTION_REFUSAL);
+    }
+    if (trimmedDescription.length > LISTING_DESCRIPTION_MAX) {
+      throw new ConvexError(
+        `Listing description is ${trimmedDescription.length} characters; the limit is ${LISTING_DESCRIPTION_MAX}.`,
+      );
+    }
+    filtered.listingDescription = trimmedDescription;
+  }
+
+  // NEO-831 — a caption is never stored blank, never over 20 characters, and
+  // never with a control or hidden character: refused, never cut. The
+  // message carries the length and the limit, never the text.
+  if (typeof filtered.stickerCaption === "string") {
+    const checked = normalizeStickerCaption(filtered.stickerCaption);
+    if (!checked.ok) throw new ConvexError(checked.reason);
+    filtered.stickerCaption = checked.caption;
+  }
+
+  // NEO-367 — trimmed, capped, and blank deletes the field (`undefined` in a
+  // patch), so a cleared note is absent rather than stored as "".
+  if (typeof filtered.notes === "string") {
+    filtered.notes = normalizeCardNotes(filtered.notes);
+  }
+
+  // NEO-101 deliberately does NOT cap `cardVariation` here, even though
+  // eBay's aspect-value limit is 65. No NB field is yet proven to map
+  // verbatim onto an eBay item specific, and hard-blocking an operator edit
+  // on that guess is the over-structuring NEO-189 rolled back. It surfaces
+  // as a warn-only `aspectValueOverLimit` attention item instead.
+
+  // NEO-102 security follow-up: `teamOnCardIds` arrives from admin clients
+  // — the card detail panel's TeamPicker, the attention walker's
+  // MissingTeamFixer, and (NEO-208) the quick-add form's TeamPicker via
+  // `addCustomCard` — and the 8-team cap those enforce is UI only. The
+  // validation lives in `resolveTeamOnCardIdsForWrite` above, shared
+  // verbatim with `addCustomCard` so the born-with-a-team path and the
+  // given-one-later path cannot diverge on what they accept.
+  if (Array.isArray(filtered.teamOnCardIds)) {
+    const { ids } = await resolveTeamOnCardIdsForWrite(
+      ctx,
+      (await loadStoredCard()).selectorOptionId,
+      filtered.teamOnCardIds as Array<Id<"teams">>,
+    );
+    filtered.teamOnCardIds = ids;
+  }
+
+  // NEO-246: `playerIds` gets the SAME treatment, from the same shared
+  // helper, for the same reason. It arrives from admin clients — the card
+  // detail panel's PlayerPicker and the attention walker's
+  // `UnreviewedNameFixer` — whose 20-player cap is UI only, and until now it
+  // was the one full-replacement entity array on this mutation written
+  // straight through: no dedupe, no cap, no existence check, no sport check.
+  // A card added through `addCustomCard` was born validated and could be
+  // edited into an unvalidated state on the very next save (#229).
+  //
+  // `resolvePlayerIdsForWrite` is shared verbatim with `addCustomCard`, so
+  // the born-with-a-player path and the given-one-later path cannot diverge
+  // on what they accept, and the operator sees the same refusal wording
+  // whichever one they are standing in.
+  let playerLinksIndexWrite:
+    | { ids: Array<Id<"players">>; sportId: Id<"selectorOptions"> | undefined }
+    | undefined;
+  if (Array.isArray(filtered.playerIds)) {
+    const { ids, links, sportId: cardSportId } = await resolvePlayerIdsForWrite(
+      ctx,
+      (await loadStoredCard()).selectorOptionId,
+      filtered.playerIds as Array<Id<"players">>,
+      nameOnCardMap(args.playerNamesOnCard),
+    );
+    filtered.playerIds = ids;
+    // NEO-254 — written in the same breath as the ids. The two lists are one
+    // fact; see the `playerLinks` note in schema.ts.
+    filtered.playerLinks = links;
+    // NEO-313 — and the derived index, after the patch below. An emptied
+    // list walked no sport; the card's rows are removed either way.
+    playerLinksIndexWrite = { ids, sportId: cardSportId };
+  }
+
+  // NEO-246: the TYPED spelling of those same two fields gets the same
+  // treatment, from the same shared normaliser `addCustomCard` uses. #229
+  // added these two arguments for the attention walker's
+  // `UnreviewedNameFixer` and left them as bare `v.array(v.string())` — no
+  // trim, no cap, no per-name length — while the free-text args on
+  // `addCustomCard` had been bounded since NEO-208. An unbounded write here
+  // parks arbitrary text on a row that the listing-title generator, the
+  // entity-review wizard and the row sub-line all render.
+  //
+  // Runs BEFORE the derived clears below, so a `pendingTeamNames` that a
+  // non-empty `teamOnCardIds` write is about to retire is still validated on
+  // the way past — a refusal must not depend on which other field happened
+  // to be in the same call.
+  //
+  // `[]` survives as `[]` and is turned into a deleted field by the
+  // explicitly-emptied loop further down; a list of nothing but whitespace
+  // normalises to `[]` and lands in exactly the same place, which is the
+  // right answer for both.
+  if (Array.isArray(filtered.pendingPlayerNames)) {
+    filtered.pendingPlayerNames = normalizePendingNames(
+      filtered.pendingPlayerNames as string[],
+      "player",
+      MAX_PENDING_PLAYER_NAMES,
+    );
+  }
+  if (Array.isArray(filtered.pendingTeamNames)) {
+    filtered.pendingTeamNames = normalizePendingNames(
+      filtered.pendingTeamNames as string[],
+      "team",
+      MAX_PENDING_TEAM_NAMES,
+    );
+  }
+
+  // NEO-556 — "No Team": empty both team fields (the explicitly-emptied
+  // loop below turns `[]` into an absent `pendingTeamNames`; the index is
+  // synced after the patch), stamp the card, and regenerate listing text
+  // nobody typed, which named the team the card no longer carries.
+  if (teamNone) {
+    const stored = await loadStoredCard();
+    filtered.teamOnCardIds = [];
+    filtered.pendingTeamNames = [];
+    if (stored.teamNoneConfirmedAt === undefined) {
+      Object.assign(filtered, stampNoTeam(operatorUserId, Date.now()));
+    }
+    const regenerated = await regeneratedTextWithoutTeams(ctx, stored, {
+      title: filtered.listingTitle as string | undefined,
+      description: filtered.listingDescription as string | undefined,
+    });
+    Object.assign(filtered, regenerated);
+    // NEO-535 — a title rebuilt without the team is new eBay item content
+    // too, so it queues the card like an operator's edit does.
+    if (
+      regenerated.listingTitle !== undefined &&
+      regenerated.listingTitle !== stored.listingTitle
+    ) {
+      titleChanged = true;
+    }
+  }
+
+  // NEO-556 — `teamNone: false`, the operator taking "No Team" back. Both
+  // stamp fields go together (`undefined` in a patch deletes a field);
+  // only when the card carries a stamp, so a no-op call writes nothing.
+  if (teamNoneUndone) {
+    const stored = await loadStoredCard();
+    if (
+      stored.teamNoneConfirmedAt !== undefined ||
+      stored.teamNoneConfirmedByUserId !== undefined
+    ) {
+      filtered.teamNoneConfirmedAt = undefined;
+      filtered.teamNoneConfirmedByUserId = undefined;
+    }
+  }
+
+  // NEO-102: giving this card a real team RETIRES the operator's "no team"
+  // confirmation, in the same patch, so the two can never contradict each
+  // other on the row.
+  //
+  // DERIVED from the write, never accepted as an argument. Note that this
+  // mutation patches a filtered SPREAD of its own args — adding
+  // `teamNoneConfirmedAt` to the validator above would make a
+  // review-suppression timestamp directly settable by any admin client,
+  // which is exactly what the schema comment forbids. Patching `undefined`
+  // is how Convex deletes a field.
+  //
+  // Only a NON-EMPTY write clears it. `teamOnCardIds: []` is the operator
+  // unlinking every team, which leaves the card teamless and the
+  // confirmation still true.
+  const writtenTeamIds = filtered.teamOnCardIds;
+  if (Array.isArray(writtenTeamIds) && writtenTeamIds.length > 0) {
+    filtered.teamNoneConfirmedAt = undefined;
+    filtered.teamNoneConfirmedByUserId = undefined;
+    // NEO-208: and it retires any TYPED team name still sitting on the row.
+    // `pendingTeamNames` is "the operator named a team no `teams` row
+    // existed for yet"; linking a real team is that same intent, answered.
+    // Leaving both would print the row's team twice — once resolved, once
+    // as "(unconfirmed)" in the row sub-line and the drawer — and would
+    // leave the next sync's resolve pass still chasing a name nobody is
+    // waiting on. Same discipline as the two fields above: DERIVED from the
+    // write, never accepted as an argument (it is not in this mutation's
+    // validator), and only on a NON-EMPTY write — `teamOnCardIds: []` is the
+    // operator unlinking every team, which leaves the typed name as the only
+    // thing the row still knows about its team.
+    filtered.pendingTeamNames = undefined;
+  }
+
+  // NEO-221 — an explicitly-emptied pending-name list is stored as the
+  // ABSENCE of the field, matching how every writer of these two fields
+  // spells "none" (see `addCustomCard` and the commit chunk). The loop above
+  // keeps `[]` because `[]` is a real value for the full-replacement array
+  // arguments; here it means "cleared". Only ever applied when the argument
+  // was actually SENT — `filtered` holds the key only in that case, so a
+  // caller that omits it still leaves the row's names alone.
+  for (const key of ["pendingPlayerNames", "pendingTeamNames"] as const) {
+    const value = filtered[key];
+    if (Array.isArray(value) && value.length === 0) filtered[key] = undefined;
+  }
+
+  // NEO-923 — a write that changes the card's name, players or teams may make
+  // it a team card or a stadium: the chips its name now earns are added in
+  // this same patch, before the description (and, on the walk, the title)
+  // read them. Add-only; a call that sets `attributes` itself is left alone.
+  if (patchNamesAutoChipFacts(filtered)) {
+    const earned = await autoChipsForPatch(
+      ctx,
+      await loadStoredCard(),
+      filtered as Partial<Doc<"cardChecklist">>,
+      newTeamFormsCache(),
+    );
+    if (earned) filtered.attributes = earned;
+  }
+
+  // NEO-645 T4 — the walk's write rebuilds the title and description from
+  // the card as this write leaves it, whatever the stored text is. Runs on
+  // the final `filtered` (teams, players, names, features all settled), and
+  // skips a field the call itself sets.
+  let walkRetitled = false;
+  if (regenerateListing) {
+    const stored = await loadStoredCard();
+    // The facts only: whatever text this call or the "No Team" branch above
+    // put in `filtered` is replaced by the rebuild.
+    const {
+      listingTitle: _title,
+      listingTitleTruncated: _truncated,
+      listingTitleCutReason: _reason,
+      listingDescription: _description,
+      ...facts
+    } = filtered as Partial<Doc<"cardChecklist">>;
+    const rebuilt: Partial<Doc<"cardChecklist">> = facts;
+    // A player this write makes the card's own is no longer a cameo: the text
+    // is built without that cameo, and the cameo is dropped after the patch.
+    const textCard = withoutPrimaryCameos({
+      ...stored,
+      ...(Array.isArray(facts.playerIds)
+        ? { playerIds: facts.playerIds, playerLinks: facts.playerLinks }
+        : {}),
+    });
+    const { titleChanged: moved } = await rebuildListingText(
+      ctx,
+      textCard,
+      rebuilt,
+      newStoredCardReadCache(),
+    );
+    if (typeof args.listingTitle !== "string") {
+      filtered.listingTitle = rebuilt.listingTitle ?? stored.listingTitle;
+      if (!titleReviewed) {
+        filtered.listingTitleTruncated =
+          "listingTitleTruncated" in rebuilt
+            ? rebuilt.listingTitleTruncated
+            : stored.listingTitleTruncated;
+        // NEO-711 — the reason follows the flag, the same way.
+        filtered.listingTitleCutReason =
+          "listingTitleCutReason" in rebuilt
+            ? rebuilt.listingTitleCutReason
+            : stored.listingTitleCutReason;
+      }
+      if (moved) walkRetitled = true;
+    }
+    if (args.listingDescription === undefined) {
+      filtered.listingDescription = rebuilt.listingDescription ?? stored.listingDescription;
+    }
+    // NEO-831 — the caption follows the facts too, unless this call sets it
+    // (the rebuild left it alone then). Never a retitle.
+    if (args.stickerCaption === undefined && rebuilt.stickerCaption !== undefined) {
+      filtered.stickerCaption = rebuilt.stickerCaption;
+    }
+  }
+
+  // NEO-535 — the description follows the facts. A write that changes a
+  // fact the description carries rebuilds it, but only when the stored one
+  // is what the builder made from the facts BEFORE this write (never a
+  // hand-edited one), in this same patch (`cardDescriptionRefresh`).
+  // Regenerate asks for a rebuild outright; it still leaves an operator's
+  // own description alone. A description sent in this call wins either way.
+  if (
+    filtered.listingDescription === undefined &&
+    (regenerateDescription || patchNamesDescriptionFacts(filtered))
+  ) {
+    const stored = await loadStoredCard();
+    const description = regenerateDescription
+      ? await regeneratedDescription(ctx, stored)
+      : await refreshedListingDescription(
+          ctx,
+          stored,
+          filtered as Partial<Doc<"cardChecklist">>,
+        );
+    if (description !== undefined) filtered.listingDescription = description;
+  }
+
+  // NEO-616 — read BEFORE the patch: the row's shown print run follows the
+  // card's, so it is only recomputed when this save really moves the run
+  // (a `null` clear is `undefined` here, the same stored-or-absent compare).
+  let printRunMoved = false;
+  if ("printRun" in filtered) {
+    const before = await loadStoredCard();
+    printRunMoved = before.printRun !== filtered.printRun;
+  }
+
+  if (Object.keys(filtered).length > 0) {
+    await ctx.db.patch(id, { ...filtered, lastUpdated: Date.now() });
+  }
+  if (printRunMoved) {
+    await ctx.scheduler.runAfter(0, internal.variantPrintRun.refreshVariantPrintRun, {
+      selectorOptionId: (await loadStoredCard()).selectorOptionId,
+    });
+  }
+  if (playerLinksIndexWrite) {
+    await syncCardPlayerLinks(
+      ctx,
+      id,
+      playerLinksIndexWrite.ids,
+      playerLinksIndexWrite.sportId,
+    );
+    // NEO-645 — the walk's player write: a cameo who is now the card's own
+    // player stops being one (the panel's own saves keep their rules).
+    if (regenerateListing) {
+      const after = await ctx.db.get(id);
+      if (after) await dropCameosNowPrimary(ctx, after);
+    }
+  }
+  // NEO-358 — the team → cards index follows a written `teamOnCardIds`
+  // (validated and deduped above), emptied lists included.
+  // NEO-569 — and the card's league is re-derived on a real team change
+  // (inside the seam); an earlier admin pick does not survive it.
+  if (Array.isArray(filtered.teamOnCardIds)) {
+    await syncCardTeamLinks(
+      ctx,
+      await loadStoredCard(),
+      filtered.teamOnCardIds as Array<Id<"teams">>,
+      { leagueCache: newCardLeagueCache() },
+    );
+  }
+  // NEO-569 — the admin's explicit league wins over whatever the teams
+  // settled. A league of the card's sport, or null to clear.
+  if (requestedLeagueId !== undefined) {
+    const card = await ctx.db.get(id);
+    if (!card) throw new ConvexError("updateCard: no such card");
+    const leagueId = await resolveCardLeagueForWrite(ctx, card, requestedLeagueId);
+    if (leagueId !== card.leagueId) {
+      await ctx.db.patch(id, { leagueId, lastUpdated: Date.now() });
+    }
+  }
+  // NEO-535 — a new title is new eBay item content (and the way out of an
+  // over-80 `titleTooLong` hold): queue the card for eBay for every owner
+  // who holds it in a box, so it is listed without a Sync press. Inline for
+  // a card with a page of copies or fewer, a scheduled paged chain beyond
+  // that (`listingTitleRequeue`), so the save stays light however many
+  // collectors hold the card.
+  if (titleChanged || walkRetitled) {
+    await queueRetitledCardNow(ctx, id);
+  }
+  return null;
+}
 
 /**
  * NEO-358 — `updateCard`'s refusal of a blank listing title. The card detail
@@ -10409,58 +10423,69 @@ export async function seedSignedByOnAutograph(
   }
 }
 
+const setCardFeatureArgs = v.object({
+  cardChecklistId: v.id("cardChecklist"),
+  key: v.string(),
+  value: v.string(),
+  /**
+   * NEO-645 T4 — the Tidy Up walk's save: rebuild the title and description
+   * from the card as this write leaves it, always (a typed title is
+   * overwritten). Only the walk sends it.
+   */
+  regenerateListing: v.optional(v.literal(true)),
+});
+export type SetCardFeatureArgs = Infer<typeof setCardFeatureArgs>;
+
 export const setCardFeature = mutation({
-  args: {
-    cardChecklistId: v.id("cardChecklist"),
-    key: v.string(),
-    value: v.string(),
-    /**
-     * NEO-645 T4 — the Tidy Up walk's save: rebuild the title and description
-     * from the card as this write leaves it, always (a typed title is
-     * overwritten). Only the walk sends it.
-     */
-    regenerateListing: v.optional(v.literal(true)),
-  },
+  args: setCardFeatureArgs.fields,
   returns: v.null(),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    // NEO-345 — a card has no autograph format of its own.
-    refuseKeyWithItsOwnDoor(args.key);
-    // NEO-693 (D8) — and no trait key: the chips are the one record.
-    if (CARD_TRAIT_FEATURE_KEYS.includes(args.key)) {
-      throw new ConvexError(CARD_TRAIT_FEATURE_REFUSAL);
-    }
-    // NEO-710 — a node-only key (the default Print run) never lives on a
-    // card: its run is `printRun`, never a feature.
-    if (NODE_ONLY_FEATURE_KEYS.has(args.key)) {
-      throw new ConvexError(DEFAULT_PRINT_RUN_CARD_REFUSAL);
-    }
-    const card = await ctx.db.get(args.cardChecklistId);
-    if (!card) {
-      throw new Error(`cardChecklist ${args.cardChecklistId} not found`);
-    }
-    // NEO-217: `""` removes the key rather than storing an empty value.
-    const features = applyFeatureEdit(card.features, args.key, args.value);
-
-    // Autographed flipping from blank/None to a real format: default Signed
-    // By to the player(s) already attached to this card (see
-    // `seedSignedByOnAutograph`).
-    if (args.key === "autographed") {
-      await seedSignedByOnAutograph(ctx, card, features);
-    }
-
-    // NEO-535 — an autograph, short print or parallel the description carries
-    // rebuilds an unedited description in the same write.
-    const listingDescription = await refreshedListingDescription(ctx, card, { features });
-    await ctx.db.patch(args.cardChecklistId, {
-      features,
-      ...(listingDescription !== undefined ? { listingDescription } : {}),
-      lastUpdated: Date.now(),
-    });
-    if (args.regenerateListing) await regenerateListingNow(ctx, args.cardChecklistId);
-    return null;
+    return await setCardFeatureImpl(ctx, args);
   },
 });
+
+/** `setCardFeature` without the sign-in: the caller has already decided who may call it. */
+export async function setCardFeatureImpl(
+  ctx: MutationCtx,
+  args: SetCardFeatureArgs,
+): Promise<null> {
+  // NEO-345 — a card has no autograph format of its own.
+  refuseKeyWithItsOwnDoor(args.key);
+  // NEO-693 (D8) — and no trait key: the chips are the one record.
+  if (CARD_TRAIT_FEATURE_KEYS.includes(args.key)) {
+    throw new ConvexError(CARD_TRAIT_FEATURE_REFUSAL);
+  }
+  // NEO-710 — a node-only key (the default Print run) never lives on a
+  // card: its run is `printRun`, never a feature.
+  if (NODE_ONLY_FEATURE_KEYS.has(args.key)) {
+    throw new ConvexError(DEFAULT_PRINT_RUN_CARD_REFUSAL);
+  }
+  const card = await ctx.db.get(args.cardChecklistId);
+  if (!card) {
+    throw new Error(`cardChecklist ${args.cardChecklistId} not found`);
+  }
+  // NEO-217: `""` removes the key rather than storing an empty value.
+  const features = applyFeatureEdit(card.features, args.key, args.value);
+
+  // Autographed flipping from blank/None to a real format: default Signed
+  // By to the player(s) already attached to this card (see
+  // `seedSignedByOnAutograph`).
+  if (args.key === "autographed") {
+    await seedSignedByOnAutograph(ctx, card, features);
+  }
+
+  // NEO-535 — an autograph, short print or parallel the description carries
+  // rebuilds an unedited description in the same write.
+  const listingDescription = await refreshedListingDescription(ctx, card, { features });
+  await ctx.db.patch(args.cardChecklistId, {
+    features,
+    ...(listingDescription !== undefined ? { listingDescription } : {}),
+    lastUpdated: Date.now(),
+  });
+  if (args.regenerateListing) await regenerateListingNow(ctx, args.cardChecklistId);
+  return null;
+}
 
 // Returns all `level=insert` rows under a variantType, each with its own
 // `level=parallel` children inlined. Powers ParallelGroupingModal — one

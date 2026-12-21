@@ -38,11 +38,12 @@
  * skipped before the fill is called, and counted.
  */
 
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer, type ObjectType } from "convex/values";
 import {
   internalAction,
   internalMutation,
   mutation,
+  type MutationCtx,
 } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -103,65 +104,76 @@ const WRONG_LEVEL = "An autograph format goes on a base, insert or parallel.";
  * AU cards that arrived since (the fill is idempotent; a formatted card costs
  * nothing).
  */
+const setAutographFormatArgs = {
+  selectorOptionId: v.id("selectorOptions"),
+  value: v.union(formatValidator, v.literal("")),
+  /**
+   * NEO-645 T4 — the Tidy Up walk's answer: every card the cascade fills
+   * also has its title and description rebuilt (always, a typed title
+   * included). Only the walk sends it.
+   */
+  regenerateListing: v.optional(v.literal(true)),
+};
+export type SetAutographFormatArgs = ObjectType<typeof setAutographFormatArgs>;
+
+/** The body of `setAutographFormat`; the caller owns the authorization. */
+export async function setAutographFormatImpl(
+  ctx: MutationCtx,
+  args: SetAutographFormatArgs,
+): Promise<null> {
+  const leaf = await ctx.db.get(args.selectorOptionId);
+  if (!leaf) throw new ConvexError(ROW_GONE);
+  if (!AUTOGRAPH_FORMAT_LEVELS.has(leaf.level)) {
+    throw new ConvexError(WRONG_LEVEL);
+  }
+  const stored = leaf.features?.autographFormat;
+
+  if (args.value === "") {
+    if (stored === undefined) return null;
+    const features = { ...(leaf.features ?? {}) };
+    delete features.autographFormat;
+    await ctx.db.patch(args.selectorOptionId, {
+      features,
+      lastUpdated: Date.now(),
+    });
+    return null;
+  }
+
+  // The validator already holds the vocabulary; this is the same guard
+  // every feature write passes, so the two doors cannot drift.
+  validateFeatureValue("autographFormat", args.value);
+  if (stored !== args.value) {
+    await ctx.db.patch(args.selectorOptionId, {
+      features: { ...(leaf.features ?? {}), autographFormat: args.value },
+      lastUpdated: Date.now(),
+    });
+  }
+  // The PREVIOUS format is what cards formatted by an earlier answer carry;
+  // the cascade may move those along with it. A stored value outside the
+  // vocabulary (hand-edited data) is no previous answer at all.
+  const previousFormat =
+    stored === "On Card" || stored === "Sticker/Label" ? stored : undefined;
+  await ctx.scheduler.runAfter(
+    0,
+    internal.autographFormat.cascadeAutographFormat,
+    {
+      selectorOptionId: args.selectorOptionId,
+      format: args.value,
+      ...(previousFormat && previousFormat !== args.value
+        ? { previousFormat }
+        : {}),
+      ...(args.regenerateListing ? { regenerateListing: true as const } : {}),
+    },
+  );
+  return null;
+}
+
 export const setAutographFormat = mutation({
-  args: {
-    selectorOptionId: v.id("selectorOptions"),
-    value: v.union(formatValidator, v.literal("")),
-    /**
-     * NEO-645 T4 — the Tidy Up walk's answer: every card the cascade fills
-     * also has its title and description rebuilt (always, a typed title
-     * included). Only the walk sends it.
-     */
-    regenerateListing: v.optional(v.literal(true)),
-  },
+  args: setAutographFormatArgs,
   returns: v.null(),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const leaf = await ctx.db.get(args.selectorOptionId);
-    if (!leaf) throw new ConvexError(ROW_GONE);
-    if (!AUTOGRAPH_FORMAT_LEVELS.has(leaf.level)) {
-      throw new ConvexError(WRONG_LEVEL);
-    }
-    const stored = leaf.features?.autographFormat;
-
-    if (args.value === "") {
-      if (stored === undefined) return null;
-      const features = { ...(leaf.features ?? {}) };
-      delete features.autographFormat;
-      await ctx.db.patch(args.selectorOptionId, {
-        features,
-        lastUpdated: Date.now(),
-      });
-      return null;
-    }
-
-    // The validator already holds the vocabulary; this is the same guard
-    // every feature write passes, so the two doors cannot drift.
-    validateFeatureValue("autographFormat", args.value);
-    if (stored !== args.value) {
-      await ctx.db.patch(args.selectorOptionId, {
-        features: { ...(leaf.features ?? {}), autographFormat: args.value },
-        lastUpdated: Date.now(),
-      });
-    }
-    // The PREVIOUS format is what cards formatted by an earlier answer carry;
-    // the cascade may move those along with it. A stored value outside the
-    // vocabulary (hand-edited data) is no previous answer at all.
-    const previousFormat =
-      stored === "On Card" || stored === "Sticker/Label" ? stored : undefined;
-    await ctx.scheduler.runAfter(
-      0,
-      internal.autographFormat.cascadeAutographFormat,
-      {
-        selectorOptionId: args.selectorOptionId,
-        format: args.value,
-        ...(previousFormat && previousFormat !== args.value
-          ? { previousFormat }
-          : {}),
-        ...(args.regenerateListing ? { regenerateListing: true as const } : {}),
-      },
-    );
-    return null;
+    return await setAutographFormatImpl(ctx, args);
   },
 });
 
@@ -179,104 +191,112 @@ const pageResultValidator = v.object({
   skippedOverride: v.number(),
 });
 
+const cascadeAutographFormatPageArgs = {
+  selectorOptionId: v.id("selectorOptions"),
+  format: formatValidator,
+  previousFormat: v.optional(formatValidator),
+  after: v.optional(v.number()),
+  /** Tests only: can make a page SMALLER, never larger. */
+  scanLimit: v.optional(v.number()),
+  /** Tests only: can make a page SMALLER, never larger. */
+  writeLimit: v.optional(v.number()),
+  /** NEO-645 T4: rebuild each filled card's title and description. */
+  regenerateListing: v.optional(v.literal(true)),
+};
+export type CascadeAutographFormatPageArgs = ObjectType<typeof cascadeAutographFormatPageArgs>;
+
 /**
  * One bounded page of the cascade: the leaf's cards after `after`, AU cards
  * only, through `applyBscAttributeFill`.
  */
-export const cascadeAutographFormatPage = internalMutation({
-  args: {
-    selectorOptionId: v.id("selectorOptions"),
-    format: formatValidator,
-    previousFormat: v.optional(formatValidator),
-    after: v.optional(v.number()),
-    /** Tests only: can make a page SMALLER, never larger. */
-    scanLimit: v.optional(v.number()),
-    /** Tests only: can make a page SMALLER, never larger. */
-    writeLimit: v.optional(v.number()),
-    /** NEO-645 T4: rebuild each filled card's title and description. */
-    regenerateListing: v.optional(v.literal(true)),
-  },
-  returns: pageResultValidator,
-  handler: async (ctx, args) => {
-    const leaf = await ctx.db.get(args.selectorOptionId);
-    if (!leaf || leaf.features?.autographFormat !== args.format) {
-      return {
-        abandoned: true,
-        done: true,
-        after: args.after ?? null,
-        scanned: 0,
-        formatted: 0,
-        skippedOverride: 0,
-      };
-    }
-    const scanLimit = clampLimit(args.scanLimit, CASCADE_SCAN_PER_PAGE);
-    const regenerate = args.regenerateListing === true;
-    const writeLimit = clampLimit(
-      args.writeLimit,
-      regenerate ? CASCADE_REGENERATING_WRITES_PER_PAGE : CASCADE_WRITES_PER_PAGE,
-    );
-    const titles = newStoredCardReadCache();
-    const after = args.after;
-    const rows = await ctx.db
-      .query("cardChecklist")
-      .withIndex("by_selector_option", (q) =>
-        after === undefined
-          ? q.eq("selectorOptionId", args.selectorOptionId)
-          : q
-              .eq("selectorOptionId", args.selectorOptionId)
-              .gt("_creationTime", after),
-      )
-      .take(scanLimit);
-
-    let lastExamined: number | null = args.after ?? null;
-    let scanned = 0;
-    let writes = 0;
-    let formatted = 0;
-    let skippedOverride = 0;
-    let stoppedOnWrites = false;
-    for (const row of rows) {
-      // End the page BEFORE a row it cannot afford, so the cursor points at
-      // it and the next page decides it whole. The first row of a page is
-      // always affordable (writes starts at 0, limit >= 1).
-      if (writes >= writeLimit) {
-        stoppedOnWrites = true;
-        break;
-      }
-      lastExamined = row._creationTime;
-      scanned++;
-      if (!carriesAutographToken(row.attributes)) continue;
-      const current = row.features?.autographed;
-      if (
-        current !== undefined &&
-        current !== "None" &&
-        current !== args.format &&
-        current !== args.previousFormat
-      ) {
-        skippedOverride++;
-        continue;
-      }
-      const result = await applyBscAttributeFill(ctx, row, {
-        tokens: row.attributes ?? [],
-        autographFormat: args.format,
-        ...(args.previousFormat
-          ? { previousAutographFormat: args.previousFormat }
-          : {}),
-      });
-      if (result.wrote) {
-        writes++;
-        if (regenerate) await regenerateListingNow(ctx, row._id, titles);
-      }
-      if (result.autographFormatted) formatted++;
-    }
+export async function cascadeAutographFormatPageImpl(
+  ctx: MutationCtx,
+  args: CascadeAutographFormatPageArgs,
+): Promise<Infer<typeof pageResultValidator>> {
+  const leaf = await ctx.db.get(args.selectorOptionId);
+  if (!leaf || leaf.features?.autographFormat !== args.format) {
     return {
-      abandoned: false,
-      done: !stoppedOnWrites && rows.length < scanLimit,
-      after: lastExamined,
-      scanned,
-      formatted,
-      skippedOverride,
+      abandoned: true,
+      done: true,
+      after: args.after ?? null,
+      scanned: 0,
+      formatted: 0,
+      skippedOverride: 0,
     };
-  },
+  }
+  const scanLimit = clampLimit(args.scanLimit, CASCADE_SCAN_PER_PAGE);
+  const regenerate = args.regenerateListing === true;
+  const writeLimit = clampLimit(
+    args.writeLimit,
+    regenerate ? CASCADE_REGENERATING_WRITES_PER_PAGE : CASCADE_WRITES_PER_PAGE,
+  );
+  const titles = newStoredCardReadCache();
+  const after = args.after;
+  const rows = await ctx.db
+    .query("cardChecklist")
+    .withIndex("by_selector_option", (q) =>
+      after === undefined
+        ? q.eq("selectorOptionId", args.selectorOptionId)
+        : q
+            .eq("selectorOptionId", args.selectorOptionId)
+            .gt("_creationTime", after),
+    )
+    .take(scanLimit);
+
+  let lastExamined: number | null = args.after ?? null;
+  let scanned = 0;
+  let writes = 0;
+  let formatted = 0;
+  let skippedOverride = 0;
+  let stoppedOnWrites = false;
+  for (const row of rows) {
+    // End the page BEFORE a row it cannot afford, so the cursor points at
+    // it and the next page decides it whole. The first row of a page is
+    // always affordable (writes starts at 0, limit >= 1).
+    if (writes >= writeLimit) {
+      stoppedOnWrites = true;
+      break;
+    }
+    lastExamined = row._creationTime;
+    scanned++;
+    if (!carriesAutographToken(row.attributes)) continue;
+    const current = row.features?.autographed;
+    if (
+      current !== undefined &&
+      current !== "None" &&
+      current !== args.format &&
+      current !== args.previousFormat
+    ) {
+      skippedOverride++;
+      continue;
+    }
+    const result = await applyBscAttributeFill(ctx, row, {
+      tokens: row.attributes ?? [],
+      autographFormat: args.format,
+      ...(args.previousFormat
+        ? { previousAutographFormat: args.previousFormat }
+        : {}),
+    });
+    if (result.wrote) {
+      writes++;
+      if (regenerate) await regenerateListingNow(ctx, row._id, titles);
+    }
+    if (result.autographFormatted) formatted++;
+  }
+  return {
+    abandoned: false,
+    done: !stoppedOnWrites && rows.length < scanLimit,
+    after: lastExamined,
+    scanned,
+    formatted,
+    skippedOverride,
+  };
+}
+
+export const cascadeAutographFormatPage = internalMutation({
+  args: cascadeAutographFormatPageArgs,
+  returns: pageResultValidator,
+  handler: async (ctx, args) => await cascadeAutographFormatPageImpl(ctx, args),
 });
 
 /**

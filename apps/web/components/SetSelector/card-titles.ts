@@ -1,4 +1,5 @@
 import type { Id } from "../../convex/_generated/dataModel";
+import { oneLine } from "../../convex/lib/oneLine";
 import { normalizeEntityName } from "../../convex/lib/entityNearMatch";
 import { listingNamesAPlayer } from "../../convex/lib/cardPlayerDefaults";
 import { teamFullName, teamSplitOf } from "../../lib/teams/team-name";
@@ -478,14 +479,8 @@ export interface TitleReviewOptions {
   listingShortName?: string;
 }
 
-/**
- * NEO-535 — a title (or the "Set name in titles" box) is one line. Its field
- * wraps so the whole text stays in view, but a newline (a paste, say) is
- * never part of the value: each run of line breaks reads as one space.
- */
-export function oneLine(raw: string): string {
-  return raw.replace(/\s*[\r\n]+\s*/g, " ");
-}
+// NEO-535 — a title is one line. The rule moved to `convex/lib/oneLine.ts` (NEO-924); every import here keeps working.
+export { oneLine };
 
 /**
  * NEO-335 — the short-name draft that counts: trimmed, within the rule both

@@ -331,28 +331,41 @@ export function groupQuestions(cards: readonly WorklistCard[], options: GroupOpt
 /** One answer a question accepts, described: the kind and the fields it takes (`?` = optional). */
 export type AnswerOption = { kind: string; takes: string[]; note?: string };
 
-const CARD_IDS = "cardIds?";
+/** The cards an answer applies to: required on every answer, 1 to 200. */
+const CARD_IDS = "cardIds";
+/** A name answer echoes the question's printed spelling and the sport it is asked in. */
+const NAME = ["printed", "sportId"];
 
 /**
- * The answers each question kind accepts (plan §4, PR 2), described only: no
- * write path exists yet. Left out on purpose: Drop Team / Drop Number (the
- * human reviewer's), a team created from a name (not offered yet, D12), and an
- * autograph format saved as a guess (D11), which is why that answer says so.
+ * The answers each question kind accepts (plan §4, PR 2), as `tidyAnswers.answer`
+ * takes them. Every answer also carries the question's `key`. Left out on
+ * purpose: Drop Team / Drop Number (the human reviewer's), a team created from
+ * a name (not offered yet, D12), and an autograph format saved as a guess
+ * (D11), which is why that answer says so.
  */
 const ANSWERS: Record<string, AnswerOption[]> = {
   playerName: [
-    { kind: "linkPlayer", takes: ["playerId", CARD_IDS, "addSetSport?", "saveAsAlias?"] },
-    { kind: "createPlayer", takes: ["name?", "stints?", CARD_IDS] },
-    { kind: "notEntity", takes: [CARD_IDS] },
-    { kind: "editNames", takes: ["text", "cardId"] },
+    { kind: "linkPlayer", takes: [...NAME, "playerId", CARD_IDS, "addSetSport?", "saveAsAlias?"] },
+    {
+      kind: "createPlayer",
+      takes: [...NAME, CARD_IDS, "stints?", "oneNamePlayer?", "excludedCareerTeamNames?"],
+    },
+    { kind: "notEntity", takes: [...NAME, CARD_IDS] },
+    { kind: "editNames", takes: ["text", "cardId", CARD_IDS] },
   ],
-  teamName: [{ kind: "linkTeam", takes: ["teamId", CARD_IDS, "saveAsAlias?"] }],
+  teamName: [{ kind: "linkTeam", takes: [...NAME, "teamId", CARD_IDS, "saveAsAlias?"] }],
   noTeam: [
     { kind: "setTeams", takes: ["teamIds", CARD_IDS] },
     { kind: "noTeam", takes: [CARD_IDS] },
   ],
-  sourcesDisagree: [{ kind: "pickSource", takes: ["cardId", "field", "source"] }],
-  needsName: [{ kind: "cardName", takes: ["cardId", "name"] }],
+  sourcesDisagree: [
+    {
+      kind: "pickSource",
+      takes: ["cardId", "field", "value", CARD_IDS],
+      note: "value is one of the evidence values[].value",
+    },
+  ],
+  needsName: [{ kind: "cardName", takes: ["cardId", "name", CARD_IDS] }],
   autograph: [
     {
       kind: "autographFormat",
@@ -361,22 +374,22 @@ const ANSWERS: Record<string, AnswerOption[]> = {
     },
   ],
   titleOverLimit: [
-    { kind: "title", takes: ["cardId", "title"] },
-    { kind: "setNameInTitles", takes: ["leafId"] },
+    { kind: "title", takes: ["cardId", "title", CARD_IDS] },
+    { kind: "setNameInTitles", takes: ["leafId", "cardId", "listingShortName", CARD_IDS] },
   ],
-  captionOverLimit: [{ kind: "caption", takes: ["cardId", "caption"] }],
+  captionOverLimit: [{ kind: "caption", takes: ["cardId", "caption", CARD_IDS] }],
   careerGap: [
-    { kind: "addStint", takes: ["playerId", "teamId", "fromYear", "toYear?", "role?"] },
-    { kind: "addToCareer", takes: ["cardId"] },
-    { kind: "relink", takes: ["cardId", "fromPlayerId", "toPlayerId"] },
+    { kind: "addStint", takes: ["playerId", "teamId", "fromYear", "toYear?", "role?", CARD_IDS] },
+    { kind: "addToCareer", takes: ["cardId", "playerId", "teamId", CARD_IDS] },
+    { kind: "relink", takes: ["cardId", "fromPlayerId", "toPlayerId", CARD_IDS] },
   ],
-  titleCut: [{ kind: "setNameInTitles", takes: ["leafId"] }],
-  variationOverLimit: [{ kind: "variation", takes: ["cardId", "variation"] }],
-  printRun: [{ kind: "usePrintRun", takes: ["cardId", "printRun"] }],
+  titleCut: [{ kind: "setNameInTitles", takes: ["leafId", "cardId", "listingShortName", CARD_IDS] }],
+  variationOverLimit: [{ kind: "variation", takes: ["cardId", "variation", CARD_IDS] }],
+  printRun: [{ kind: "usePrintRun", takes: [CARD_IDS] }],
   unknownTag: [
     {
       kind: "tag",
-      takes: ["token", "chip?", "name?"],
+      takes: ["token", "chip?", "name?", "cardId?", CARD_IDS],
       note: "chip is 1 to 4 characters; with neither chip nor name the tag is left out of listings",
     },
   ],

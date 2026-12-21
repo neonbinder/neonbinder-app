@@ -382,6 +382,12 @@ export const cardContext = query({
 /** The most career gaps one Save & next names (a card carries at most `MAX_CARD_TEAMS` teams). */
 export const SAVE_CARD_MAX_GAPS = MAX_CARD_TEAMS;
 
+const saveCardArgs = v.object({
+  cardId: v.id("cardChecklist"),
+  gaps: v.array(v.object({ playerId: v.id("players"), teamId: v.id("teams") })),
+});
+export type SaveCardArgs = Infer<typeof saveCardArgs>;
+
 /**
  * Save & next on a card: refuses while a pink item remains, then answers each
  * career gap the operator was shown with main's default, "Add to career".
@@ -409,53 +415,55 @@ export const SAVE_CARD_MAX_GAPS = MAX_CARD_TEAMS;
  * - Writes no field of the card: no `lastUpdated`, no title.
  */
 export const saveCard = mutation({
-  args: {
-    cardId: v.id("cardChecklist"),
-    gaps: v.array(v.object({ playerId: v.id("players"), teamId: v.id("teams") })),
-  },
+  args: saveCardArgs.fields,
   returns: v.null(),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    if (args.gaps.length > SAVE_CARD_MAX_GAPS) {
-      throw new ConvexError(`At most ${SAVE_CARD_MAX_GAPS} career gaps can be saved at once.`);
-    }
-    const card = await ctx.db.get(args.cardId);
-    if (!card) throw new Error("Card not found");
-    if (deriveCardAttention(card).level === "fix") {
-      throw new ConvexError("Fix the pink items first.");
-    }
-    const playerIds = card.playerIds ?? [];
-    if (args.gaps.length === 0 || playerIds.length !== 1) return null;
-    const setYear = await findSetYearForSelectorOption(ctx, card.selectorOptionId);
-    if (setYear === undefined) return null;
-    // NEO-715: a card carrying the MGR chip is a manager career question: any
-    // stint covers it, and the default stint is a manager stint.
-    const role = hasAttribute(card.attributes, "MGR") ? ("manager" as const) : undefined;
-    const pairs = (card.teamOnCardIds ?? []).map((teamId) => ({
-      playerId: playerIds[0],
-      teamId,
-      ...(role ? { role } : {}),
-    }));
-    const covered = await computeCoverage(ctx, { sportId: card.sportId, setYear, pairs });
-    const open = covered.filter((c) => !c.covered);
-    const shown = new Set(args.gaps.map((g) => `${g.playerId}|${g.teamId}`));
-    // A year the career will not hold leaves the gap in place.
-    const stint = defaultGapStint(setYear);
-    if (!careerStintYearsHoldable(stint.fromYear, stint.toYear)) return null;
-    for (const gap of open) {
-      if (!shown.has(`${gap.playerId}|${gap.teamId}`)) continue;
-      await appendCareerStintsImpl(ctx, [
-        {
-          playerId: gap.playerId,
-          teamId: gap.teamId as Id<"teams">,
-          ...stint,
-          ...(role ? { role } : {}),
-        },
-      ]);
-    }
-    return null;
+    return await saveCardImpl(ctx, args);
   },
 });
+
+/** `saveCard` without the sign-in: the caller has already decided who may call it. */
+export async function saveCardImpl(ctx: MutationCtx, args: SaveCardArgs): Promise<null> {
+  if (args.gaps.length > SAVE_CARD_MAX_GAPS) {
+    throw new ConvexError(`At most ${SAVE_CARD_MAX_GAPS} career gaps can be saved at once.`);
+  }
+  const card = await ctx.db.get(args.cardId);
+  if (!card) throw new Error("Card not found");
+  if (deriveCardAttention(card).level === "fix") {
+    throw new ConvexError("Fix the pink items first.");
+  }
+  const playerIds = card.playerIds ?? [];
+  if (args.gaps.length === 0 || playerIds.length !== 1) return null;
+  const setYear = await findSetYearForSelectorOption(ctx, card.selectorOptionId);
+  if (setYear === undefined) return null;
+  // NEO-715: a card carrying the MGR chip is a manager career question: any
+  // stint covers it, and the default stint is a manager stint.
+  const role = hasAttribute(card.attributes, "MGR") ? ("manager" as const) : undefined;
+  const pairs = (card.teamOnCardIds ?? []).map((teamId) => ({
+    playerId: playerIds[0],
+    teamId,
+    ...(role ? { role } : {}),
+  }));
+  const covered = await computeCoverage(ctx, { sportId: card.sportId, setYear, pairs });
+  const open = covered.filter((c) => !c.covered);
+  const shown = new Set(args.gaps.map((g) => `${g.playerId}|${g.teamId}`));
+  // A year the career will not hold leaves the gap in place.
+  const stint = defaultGapStint(setYear);
+  if (!careerStintYearsHoldable(stint.fromYear, stint.toYear)) return null;
+  for (const gap of open) {
+    if (!shown.has(`${gap.playerId}|${gap.teamId}`)) continue;
+    await appendCareerStintsImpl(ctx, [
+      {
+        playerId: gap.playerId,
+        teamId: gap.teamId as Id<"teams">,
+        ...stint,
+        ...(role ? { role } : {}),
+      },
+    ]);
+  }
+  return null;
+}
 
 /** `assertCareerStintYears` as a yes/no, so a caller can skip ONLY that case. */
 function careerStintYearsHoldable(fromYear: number, toYear: number | undefined): boolean {
@@ -468,6 +476,9 @@ function careerStintYearsHoldable(fromYear: number, toYear: number | undefined):
 }
 
 // ─── usePrintRun ────────────────────────────────────────────────────────────
+
+const usePrintRunArgs = v.object({ cardId: v.id("cardChecklist") });
+export type UsePrintRunArgs = Infer<typeof usePrintRunArgs>;
 
 /**
  * NEO-710 — the Print run tile's one action, "Use /N": set the card's run to
@@ -488,37 +499,52 @@ function careerStintYearsHoldable(fromYear: number, toYear: number | undefined):
  * - Keeping the card's run is not a write: there is nothing to answer.
  */
 export const usePrintRun = mutation({
-  args: { cardId: v.id("cardChecklist") },
+  args: usePrintRunArgs.fields,
   returns: v.null(),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const card = await ctx.db.get(args.cardId);
-    if (!card) throw new Error("Card not found");
-    const row = await ctx.db.get(card.selectorOptionId);
-    const rowRun = bornCardPrintRun(undefined, row?.features);
-    if (rowRun === undefined) {
-      throw new ConvexError("This row has no Print run to use.");
-    }
-    const patch: Partial<Doc<"cardChecklist">> = {};
-    if (card.printRun !== rowRun) patch.printRun = rowRun;
-    const attributes = card.attributes ?? [];
-    const kept = attributes.filter((t) => {
-      const n = printRunFromToken(t);
-      return n === undefined || n === rowRun;
-    });
-    if (kept.length !== attributes.length) patch.attributes = kept;
-    if (Object.keys(patch).length === 0) return null;
-    const listingDescription = await refreshedListingDescription(ctx, card, patch);
-    if (listingDescription !== undefined) patch.listingDescription = listingDescription;
-    await ctx.db.patch(card._id, { ...patch, lastUpdated: Date.now() });
-    await ctx.scheduler.runAfter(0, internal.variantPrintRun.refreshVariantPrintRun, {
-      selectorOptionId: card.selectorOptionId,
-    });
-    return null;
+    return await usePrintRunImpl(ctx, args);
   },
 });
 
+/** `usePrintRun` without the sign-in: the caller has already decided who may call it. */
+export async function usePrintRunImpl(ctx: MutationCtx, args: UsePrintRunArgs): Promise<null> {
+  const card = await ctx.db.get(args.cardId);
+  if (!card) throw new Error("Card not found");
+  const row = await ctx.db.get(card.selectorOptionId);
+  const rowRun = bornCardPrintRun(undefined, row?.features);
+  if (rowRun === undefined) {
+    throw new ConvexError("This row has no Print run to use.");
+  }
+  const patch: Partial<Doc<"cardChecklist">> = {};
+  if (card.printRun !== rowRun) patch.printRun = rowRun;
+  const attributes = card.attributes ?? [];
+  const kept = attributes.filter((t) => {
+    const n = printRunFromToken(t);
+    return n === undefined || n === rowRun;
+  });
+  if (kept.length !== attributes.length) patch.attributes = kept;
+  if (Object.keys(patch).length === 0) return null;
+  const listingDescription = await refreshedListingDescription(ctx, card, patch);
+  if (listingDescription !== undefined) patch.listingDescription = listingDescription;
+  await ctx.db.patch(card._id, { ...patch, lastUpdated: Date.now() });
+  await ctx.scheduler.runAfter(0, internal.variantPrintRun.refreshVariantPrintRun, {
+    selectorOptionId: card.selectorOptionId,
+  });
+  return null;
+}
+
 // ─── write mutations ────────────────────────────────────────────────────────
+
+const pickSourceValueArgs = v.object({
+  cardId: v.id("cardChecklist"),
+  field: v.union(v.literal("players"), v.literal("teams")),
+  value: v.array(v.string()),
+  typed: v.optional(v.literal(true)),
+  cardIds: v.optional(v.array(v.id("cardChecklist"))),
+  offered: v.optional(v.array(v.array(v.string()))),
+});
+export type PickSourceValueArgs = Infer<typeof pickSourceValueArgs>;
 
 /**
  * Sources disagree: use one value.
@@ -555,14 +581,7 @@ export const usePrintRun = mutation({
  * and the cards refused.
  */
 export const pickSourceValue = mutation({
-  args: {
-    cardId: v.id("cardChecklist"),
-    field: v.union(v.literal("players"), v.literal("teams")),
-    value: v.array(v.string()),
-    typed: v.optional(v.literal(true)),
-    cardIds: v.optional(v.array(v.id("cardChecklist"))),
-    offered: v.optional(v.array(v.array(v.string()))),
-  },
+  args: pickSourceValueArgs.fields,
   returns: v.object({
     applied: v.number(),
     scheduled: v.number(),
@@ -570,58 +589,69 @@ export const pickSourceValue = mutation({
   }),
   handler: async (ctx, args) => {
     const userId = await requireAdmin(ctx);
-    if (args.value.length > MAX_PICK_NAMES) {
-      throw new ConvexError(`A value holds at most ${MAX_PICK_NAMES} names.`);
-    }
-    const names = cleanPickNames(args.value);
-    if (args.typed && names.length === 0) throw new ConvexError("Type a name to use.");
-    const others = [...new Set(args.cardIds ?? [])].filter((id) => id !== args.cardId);
-    if (others.length > MAX_APPLY_CARDS) {
-      throw new ConvexError(`At most ${MAX_APPLY_CARDS} cards can be changed at once.`);
-    }
-    const card = await ctx.db.get(args.cardId);
-    if (!card) throw new ConvexError("That card is gone. Refresh and try again.");
-    // The card's own entry, else the values the walk kept (D13).
-    const found = entryFor(card, args.field);
-    const entry = found ? found.entry : entryFromOffered(args.field, args.offered);
-    if (!args.typed && !entry.values.some((o) => sameValue(o.value, names))) {
-      throw new ConvexError("That isn't one of the values the sources gave.");
-    }
-    const cache = newNameWriteCache(ctx);
-    await applyPickToCard(ctx, card, {
-      field: args.field,
-      names,
-      typed: args.typed === true,
-      userId,
-      cache,
-      entry,
-    });
-
-    // The same disagreement on other cards: checked per card, never assumed.
-    const accepted: Array<Id<"cardChecklist">> = [];
-    let refused = 0;
-    for (const id of others) {
-      const other = await ctx.db.get(id);
-      const theirs = other ? entryFor(other, args.field) : undefined;
-      if (other && theirs && sameDisagreement(entry, theirs.entry)) {
-        accepted.push(id);
-      } else refused += 1;
-    }
-    for (let at = 0; at < accepted.length; at += APPLY_PAGE_SIZE) {
-      await ctx.scheduler.runAfter(0, internal.tidyCards.pickSourceValuePage, {
-        field: args.field,
-        value: names,
-        typed: args.typed,
-        // The open card's own entry: each page checks every card it is handed
-        // against it, so a card edited since this call is never trusted.
-        offered: entry.values.map((o) => o.value),
-        cardIds: accepted.slice(at, at + APPLY_PAGE_SIZE),
-        userId,
-      });
-    }
-    return { applied: 1, scheduled: accepted.length, refused };
+    return await pickSourceValueImpl(ctx, userId, args);
   },
 });
+
+/**
+ * `pickSourceValue` without the sign-in: the caller has already decided who may call it (userId is the operator it acts as).
+ */
+export async function pickSourceValueImpl(
+  ctx: MutationCtx,
+  userId: string,
+  args: PickSourceValueArgs,
+): Promise<{ applied: number; scheduled: number; refused: number }> {
+  if (args.value.length > MAX_PICK_NAMES) {
+    throw new ConvexError(`A value holds at most ${MAX_PICK_NAMES} names.`);
+  }
+  const names = cleanPickNames(args.value);
+  if (args.typed && names.length === 0) throw new ConvexError("Type a name to use.");
+  const others = [...new Set(args.cardIds ?? [])].filter((id) => id !== args.cardId);
+  if (others.length > MAX_APPLY_CARDS) {
+    throw new ConvexError(`At most ${MAX_APPLY_CARDS} cards can be changed at once.`);
+  }
+  const card = await ctx.db.get(args.cardId);
+  if (!card) throw new ConvexError("That card is gone. Refresh and try again.");
+  // The card's own entry, else the values the walk kept (D13).
+  const found = entryFor(card, args.field);
+  const entry = found ? found.entry : entryFromOffered(args.field, args.offered);
+  if (!args.typed && !entry.values.some((o) => sameValue(o.value, names))) {
+    throw new ConvexError("That isn't one of the values the sources gave.");
+  }
+  const cache = newNameWriteCache(ctx);
+  await applyPickToCard(ctx, card, {
+    field: args.field,
+    names,
+    typed: args.typed === true,
+    userId,
+    cache,
+    entry,
+  });
+
+  // The same disagreement on other cards: checked per card, never assumed.
+  const accepted: Array<Id<"cardChecklist">> = [];
+  let refused = 0;
+  for (const id of others) {
+    const other = await ctx.db.get(id);
+    const theirs = other ? entryFor(other, args.field) : undefined;
+    if (other && theirs && sameDisagreement(entry, theirs.entry)) {
+      accepted.push(id);
+    } else refused += 1;
+  }
+  for (let at = 0; at < accepted.length; at += APPLY_PAGE_SIZE) {
+    await ctx.scheduler.runAfter(0, internal.tidyCards.pickSourceValuePage, {
+      field: args.field,
+      value: names,
+      typed: args.typed,
+      // The open card's own entry: each page checks every card it is handed
+      // against it, so a card edited since this call is never trusted.
+      offered: entry.values.map((o) => o.value),
+      cardIds: accepted.slice(at, at + APPLY_PAGE_SIZE),
+      userId,
+    });
+  }
+  return { applied: 1, scheduled: accepted.length, refused };
+}
 
 /** Most names the walk may hold back in one `linkOnOpen` call (a card carries at most `MAX_CARD_PLAYERS`). */
 const LINK_ON_OPEN_MAX_SKIP = MAX_CARD_PLAYERS;
@@ -1114,6 +1144,13 @@ export const pickSourceValuePage = internalMutation({
   },
 });
 
+const applyTeamToPlayerCardsArgs = v.object({
+  sourceCardId: v.id("cardChecklist"),
+  teamIds: v.array(v.id("teams")),
+  cardIds: v.array(v.id("cardChecklist")),
+});
+export type ApplyTeamToPlayerCardsArgs = Infer<typeof applyTeamToPlayerCardsArgs>;
+
 /**
  * "Apply to all" on the Team tile: the answer the operator just gave one card,
  * offered to the rest of its LINE (main's Tidy Up wizard, `teams-on-cards.ts`).
@@ -1145,54 +1182,61 @@ export const pickSourceValuePage = internalMutation({
  * Returns the cards accepted for writing and the cards skipped.
  */
 export const applyTeamToPlayerCards = mutation({
-  args: {
-    sourceCardId: v.id("cardChecklist"),
-    teamIds: v.array(v.id("teams")),
-    cardIds: v.array(v.id("cardChecklist")),
-  },
+  args: applyTeamToPlayerCardsArgs.fields,
   returns: v.object({ applied: v.number(), skipped: v.number() }),
   handler: async (ctx, args) => {
     const userId = await requireAdmin(ctx);
-    const ids = [...new Set(args.cardIds)].filter((id) => id !== args.sourceCardId);
-    if (ids.length > MAX_APPLY_CARDS) {
-      throw new ConvexError(`At most ${MAX_APPLY_CARDS} cards can be changed at once.`);
-    }
-    const teamIds = [...new Set(args.teamIds)];
-    if (teamIds.length === 0 || teamIds.length > MAX_CARD_TEAMS) {
-      throw new ConvexError(`A card carries between 1 and ${MAX_CARD_TEAMS} teams.`);
-    }
-    const source = await ctx.db.get(args.sourceCardId);
-    if (!source) throw new ConvexError("That card is gone. Refresh and try again.");
-    const onSource = new Set<string>(source.teamOnCardIds ?? []);
-    if (!teamIds.every((id) => onSource.has(id))) {
-      throw new ConvexError("Give this card the team first.");
-    }
-    const line = { leafId: source.selectorOptionId, lineKey: teamLineKey(source) };
-    if (!hasTeamLine(line.lineKey)) {
-      throw new ConvexError("Apply to all is for cards with a player.");
-    }
-    const accepted: Array<Id<"cardChecklist">> = [];
-    for (const id of ids) {
-      const card = await ctx.db.get(id);
-      if (card && cardTakesLineTeams(card, line)) accepted.push(id);
-    }
-    const cache = newNameWriteCache(ctx);
-    const now = accepted.slice(0, APPLY_PAGE_SIZE);
-    for (const id of now) {
-      const card = await ctx.db.get(id);
-      if (card) await writeTeamFill(ctx, card, teamIds, cache, userId);
-    }
-    for (let at = APPLY_PAGE_SIZE; at < accepted.length; at += APPLY_PAGE_SIZE) {
-      await ctx.scheduler.runAfter(0, internal.tidyCards.applyTeamPage, {
-        ...line,
-        teamIds,
-        cardIds: accepted.slice(at, at + APPLY_PAGE_SIZE),
-        userId,
-      });
-    }
-    return { applied: accepted.length, skipped: ids.length - accepted.length };
+    return await applyTeamToPlayerCardsImpl(ctx, userId, args);
   },
 });
+
+/**
+ * `applyTeamToPlayerCards` without the sign-in: the caller has already decided who may call it (userId is the operator it acts as).
+ */
+export async function applyTeamToPlayerCardsImpl(
+  ctx: MutationCtx,
+  userId: string,
+  args: ApplyTeamToPlayerCardsArgs,
+): Promise<{ applied: number; skipped: number }> {
+  const ids = [...new Set(args.cardIds)].filter((id) => id !== args.sourceCardId);
+  if (ids.length > MAX_APPLY_CARDS) {
+    throw new ConvexError(`At most ${MAX_APPLY_CARDS} cards can be changed at once.`);
+  }
+  const teamIds = [...new Set(args.teamIds)];
+  if (teamIds.length === 0 || teamIds.length > MAX_CARD_TEAMS) {
+    throw new ConvexError(`A card carries between 1 and ${MAX_CARD_TEAMS} teams.`);
+  }
+  const source = await ctx.db.get(args.sourceCardId);
+  if (!source) throw new ConvexError("That card is gone. Refresh and try again.");
+  const onSource = new Set<string>(source.teamOnCardIds ?? []);
+  if (!teamIds.every((id) => onSource.has(id))) {
+    throw new ConvexError("Give this card the team first.");
+  }
+  const line = { leafId: source.selectorOptionId, lineKey: teamLineKey(source) };
+  if (!hasTeamLine(line.lineKey)) {
+    throw new ConvexError("Apply to all is for cards with a player.");
+  }
+  const accepted: Array<Id<"cardChecklist">> = [];
+  for (const id of ids) {
+    const card = await ctx.db.get(id);
+    if (card && cardTakesLineTeams(card, line)) accepted.push(id);
+  }
+  const cache = newNameWriteCache(ctx);
+  const now = accepted.slice(0, APPLY_PAGE_SIZE);
+  for (const id of now) {
+    const card = await ctx.db.get(id);
+    if (card) await writeTeamFill(ctx, card, teamIds, cache, userId);
+  }
+  for (let at = APPLY_PAGE_SIZE; at < accepted.length; at += APPLY_PAGE_SIZE) {
+    await ctx.scheduler.runAfter(0, internal.tidyCards.applyTeamPage, {
+      ...line,
+      teamIds,
+      cardIds: accepted.slice(at, at + APPLY_PAGE_SIZE),
+      userId,
+    });
+  }
+  return { applied: accepted.length, skipped: ids.length - accepted.length };
+}
 
 /** The line an Apply-to-all answer belongs to: the checklist and `teamLineKey`. */
 type TeamLine = { leafId: Id<"selectorOptions">; lineKey: string };
@@ -1247,6 +1291,13 @@ export const applyTeamPage = internalMutation({
   },
 });
 
+const applyVariationArgs = v.object({
+  cardIds: v.array(v.id("cardChecklist")),
+  from: v.string(),
+  to: v.string(),
+});
+export type ApplyVariationArgs = Infer<typeof applyVariationArgs>;
+
 /**
  * Apply a corrected card variation to the cards that print the same one.
  *
@@ -1263,46 +1314,50 @@ export const applyTeamPage = internalMutation({
  * Returns the cards written and the cards skipped.
  */
 export const applyVariation = mutation({
-  args: {
-    cardIds: v.array(v.id("cardChecklist")),
-    from: v.string(),
-    to: v.string(),
-  },
+  args: applyVariationArgs.fields,
   returns: v.object({ applied: v.number(), skipped: v.number() }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const from = args.from.trim();
-    const to = args.to.trim();
-    if (!from) throw new ConvexError("There is no variation to change.");
-    if (to.length > MAX_VARIATION_LENGTH) {
-      throw new ConvexError(
-        `A variation is ${to.length} characters; the limit is ${MAX_VARIATION_LENGTH}.`,
-      );
-    }
-    const ids = [...new Set(args.cardIds)];
-    if (ids.length > MAX_APPLY_CARDS) {
-      throw new ConvexError(`At most ${MAX_APPLY_CARDS} cards can be changed at once.`);
-    }
-    const accepted: Array<Id<"cardChecklist">> = [];
-    for (const id of ids) {
-      const card = await ctx.db.get(id);
-      if (card && (card.cardVariation ?? "").trim() === from) accepted.push(id);
-    }
-    const cache = newNameWriteCache(ctx);
-    for (const id of accepted.slice(0, APPLY_PAGE_SIZE)) {
-      const card = await ctx.db.get(id);
-      if (card) await writeVariation(ctx, card, from, to, cache);
-    }
-    for (let at = APPLY_PAGE_SIZE; at < accepted.length; at += APPLY_PAGE_SIZE) {
-      await ctx.scheduler.runAfter(0, internal.tidyCards.applyVariationPage, {
-        cardIds: accepted.slice(at, at + APPLY_PAGE_SIZE),
-        from,
-        to,
-      });
-    }
-    return { applied: accepted.length, skipped: ids.length - accepted.length };
+    return await applyVariationImpl(ctx, args);
   },
 });
+
+/** `applyVariation` without the sign-in: the caller has already decided who may call it. */
+export async function applyVariationImpl(
+  ctx: MutationCtx,
+  args: ApplyVariationArgs,
+): Promise<{ applied: number; skipped: number }> {
+  const from = args.from.trim();
+  const to = args.to.trim();
+  if (!from) throw new ConvexError("There is no variation to change.");
+  if (to.length > MAX_VARIATION_LENGTH) {
+    throw new ConvexError(
+      `A variation is ${to.length} characters; the limit is ${MAX_VARIATION_LENGTH}.`,
+    );
+  }
+  const ids = [...new Set(args.cardIds)];
+  if (ids.length > MAX_APPLY_CARDS) {
+    throw new ConvexError(`At most ${MAX_APPLY_CARDS} cards can be changed at once.`);
+  }
+  const accepted: Array<Id<"cardChecklist">> = [];
+  for (const id of ids) {
+    const card = await ctx.db.get(id);
+    if (card && (card.cardVariation ?? "").trim() === from) accepted.push(id);
+  }
+  const cache = newNameWriteCache(ctx);
+  for (const id of accepted.slice(0, APPLY_PAGE_SIZE)) {
+    const card = await ctx.db.get(id);
+    if (card) await writeVariation(ctx, card, from, to, cache);
+  }
+  for (let at = APPLY_PAGE_SIZE; at < accepted.length; at += APPLY_PAGE_SIZE) {
+    await ctx.scheduler.runAfter(0, internal.tidyCards.applyVariationPage, {
+      cardIds: accepted.slice(at, at + APPLY_PAGE_SIZE),
+      from,
+      to,
+    });
+  }
+  return { applied: accepted.length, skipped: ids.length - accepted.length };
+}
 
 /** The longest variation `applyVariation` writes. */
 export const MAX_VARIATION_LENGTH = 200;
@@ -1342,6 +1397,21 @@ export const applyVariationPage = internalMutation({
   },
 });
 
+const applySetNameToTitlesArgs = v.object({
+  leafId: v.id("selectorOptions"),
+  /** The open card, patched in the call. */
+  cardId: v.id("cardChecklist"),
+  listingShortName: v.string(),
+  /**
+   * NEO-645 T4 — pressed from the walk: every card's title and description
+   * is rebuilt, a hand-typed title included (Jason: "always overwrite").
+   * Absent, the NEO-637 rules above keep a hand edit that does not show
+   * "Left out". Only the walk sends it.
+   */
+  regenerateListing: v.optional(v.literal(true)),
+});
+export type ApplySetNameToTitlesArgs = Infer<typeof applySetNameToTitlesArgs>;
+
 /**
  * "Shorten the set name for every card": save the new set name and retitle.
  *
@@ -1360,71 +1430,67 @@ export const applyVariationPage = internalMutation({
  * Returns whether the open card was retitled and whether pages were scheduled.
  */
 export const applySetNameToTitles = mutation({
-  args: {
-    leafId: v.id("selectorOptions"),
-    /** The open card, patched in the call. */
-    cardId: v.id("cardChecklist"),
-    listingShortName: v.string(),
-    /**
-     * NEO-645 T4 — pressed from the walk: every card's title and description
-     * is rebuilt, a hand-typed title included (Jason: "always overwrite").
-     * Absent, the NEO-637 rules above keep a hand edit that does not show
-     * "Left out". Only the walk sends it.
-     */
-    regenerateListing: v.optional(v.literal(true)),
-  },
+  args: applySetNameToTitlesArgs.fields,
   returns: v.object({
     openCardRetitled: v.boolean(),
     scheduled: v.boolean(),
   }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const leaf = await ctx.db.get(args.leafId);
-    if (!leaf) throw new ConvexError("That row is gone. Refresh and try again.");
-    if (!LISTING_SHORT_NAME_LEVELS.has(leaf.level)) {
-      throw new ConvexError("A short name goes on a set or a part of one.");
-    }
-    const card = await ctx.db.get(args.cardId);
-    if (!card || card.selectorOptionId !== args.leafId) {
-      throw new ConvexError("That card isn't in this checklist.");
-    }
-    const next = normalizeListingShortName(args.listingShortName);
-    const old = leaf.metadata?.listingShortName;
-    if ((old ?? undefined) === next) return { openCardRetitled: false, scheduled: false };
-
-    const metadata = { ...(leaf.metadata ?? {}) };
-    if (next) metadata.listingShortName = next;
-    else delete metadata.listingShortName;
-    // The run id of the retitle chain this save starts (the NEO-535 run id,
-    // `listingShortNameSavedAt`, written the same way). A chain pages on only
-    // while the leaf still holds ITS id and ITS box, so two quick saves leave
-    // one live chain: the older one would otherwise swap a stale old -> new
-    // pair into titles the newer one has already settled.
-    const runId = Math.max(Date.now(), (leaf.metadata?.listingShortNameSavedAt ?? 0) + 1);
-    metadata.listingShortNameSavedAt = runId;
-    await ctx.db.patch(args.leafId, {
-      metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
-      lastUpdated: Date.now(),
-    });
-
-    const cache = newNameWriteCache(ctx);
-    const overwrite = args.regenerateListing === true;
-    const openCardRetitled = await retitleCardForSetName(ctx, card, old, next, cache, overwrite);
-    await ctx.scheduler.runAfter(0, internal.tidyCards.retitleLeafPage, {
-      leafId: args.leafId,
-      oldShortName: old,
-      newShortName: next,
-      runId,
-      cursor: null,
-      ...(overwrite ? { regenerateListing: true as const } : {}),
-      // The open card was decided in this call. A second pass would read the
-      // title this one wrote against the same old -> new pair: a swapped hand
-      // edit no longer holds the old name, so it would be rebuilt.
-      openCardId: args.cardId,
-    });
-    return { openCardRetitled, scheduled: true };
+    return await applySetNameToTitlesImpl(ctx, args);
   },
 });
+
+/** `applySetNameToTitles` without the sign-in: the caller has already decided who may call it. */
+export async function applySetNameToTitlesImpl(
+  ctx: MutationCtx,
+  args: ApplySetNameToTitlesArgs,
+): Promise<{ openCardRetitled: boolean; scheduled: boolean }> {
+  const leaf = await ctx.db.get(args.leafId);
+  if (!leaf) throw new ConvexError("That row is gone. Refresh and try again.");
+  if (!LISTING_SHORT_NAME_LEVELS.has(leaf.level)) {
+    throw new ConvexError("A short name goes on a set or a part of one.");
+  }
+  const card = await ctx.db.get(args.cardId);
+  if (!card || card.selectorOptionId !== args.leafId) {
+    throw new ConvexError("That card isn't in this checklist.");
+  }
+  const next = normalizeListingShortName(args.listingShortName);
+  const old = leaf.metadata?.listingShortName;
+  if ((old ?? undefined) === next) return { openCardRetitled: false, scheduled: false };
+
+  const metadata = { ...(leaf.metadata ?? {}) };
+  if (next) metadata.listingShortName = next;
+  else delete metadata.listingShortName;
+  // The run id of the retitle chain this save starts (the NEO-535 run id,
+  // `listingShortNameSavedAt`, written the same way). A chain pages on only
+  // while the leaf still holds ITS id and ITS box, so two quick saves leave
+  // one live chain: the older one would otherwise swap a stale old -> new
+  // pair into titles the newer one has already settled.
+  const runId = Math.max(Date.now(), (leaf.metadata?.listingShortNameSavedAt ?? 0) + 1);
+  metadata.listingShortNameSavedAt = runId;
+  await ctx.db.patch(args.leafId, {
+    metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
+    lastUpdated: Date.now(),
+  });
+
+  const cache = newNameWriteCache(ctx);
+  const overwrite = args.regenerateListing === true;
+  const openCardRetitled = await retitleCardForSetName(ctx, card, old, next, cache, overwrite);
+  await ctx.scheduler.runAfter(0, internal.tidyCards.retitleLeafPage, {
+    leafId: args.leafId,
+    oldShortName: old,
+    newShortName: next,
+    runId,
+    cursor: null,
+    ...(overwrite ? { regenerateListing: true as const } : {}),
+    // The open card was decided in this call. A second pass would read the
+    // title this one wrote against the same old -> new pair: a swapped hand
+    // edit no longer holds the old name, so it would be rebuilt.
+    openCardId: args.cardId,
+  });
+  return { openCardRetitled, scheduled: true };
+}
 
 /** Cards one scheduled retitle page writes. */
 export const RETITLE_PAGE_SIZE = 100;
@@ -1474,61 +1540,73 @@ async function retitleCardForSetName(
   return true;
 }
 
+const retitleLeafPageArgs = v.object({
+  leafId: v.id("selectorOptions"),
+  oldShortName: v.optional(v.string()),
+  newShortName: v.optional(v.string()),
+  /** The `metadata.listingShortNameSavedAt` the save that started this chain wrote. */
+  runId: v.number(),
+  cursor: v.union(v.string(), v.null()),
+  /** The card `applySetNameToTitles` already decided; the pages skip it. */
+  openCardId: v.optional(v.id("cardChecklist")),
+  /** NEO-645 T4: rebuild every title, a typed one included. */
+  regenerateListing: v.optional(v.literal(true)),
+});
+export type RetitleLeafPageArgs = Infer<typeof retitleLeafPageArgs>;
+
 /** One scheduled page of `applySetNameToTitles`, over the leaf's cards in sort order. */
 export const retitleLeafPage = internalMutation({
-  args: {
-    leafId: v.id("selectorOptions"),
-    oldShortName: v.optional(v.string()),
-    newShortName: v.optional(v.string()),
-    /** The `metadata.listingShortNameSavedAt` the save that started this chain wrote. */
-    runId: v.number(),
-    cursor: v.union(v.string(), v.null()),
-    /** The card `applySetNameToTitles` already decided; the pages skip it. */
-    openCardId: v.optional(v.id("cardChecklist")),
-    /** NEO-645 T4: rebuild every title, a typed one included. */
-    regenerateListing: v.optional(v.literal(true)),
-  },
+  args: retitleLeafPageArgs.fields,
   returns: v.object({ retitled: v.number(), done: v.boolean() }),
   handler: async (ctx, args) => {
-    // A newer save, or any other writer of the box, ends this chain.
-    const leaf = await ctx.db.get(args.leafId);
-    if (
-      !leaf ||
-      leaf.metadata?.listingShortNameSavedAt !== args.runId ||
-      leaf.metadata?.listingShortName !== args.newShortName
-    ) {
-      return { retitled: 0, done: true };
-    }
-    const page = await ctx.db
-      .query("cardChecklist")
-      .withIndex("by_selector_option_and_sort", (q) => q.eq("selectorOptionId", args.leafId))
-      .paginate({ numItems: RETITLE_PAGE_SIZE, cursor: args.cursor });
-    const cache = newNameWriteCache(ctx);
-    let retitled = 0;
-    for (const card of page.page) {
-      if (card._id === args.openCardId) continue;
-      if (
-        await retitleCardForSetName(
-          ctx,
-          card,
-          args.oldShortName,
-          args.newShortName,
-          cache,
-          args.regenerateListing === true,
-        )
-      ) {
-        retitled += 1;
-      }
-    }
-    if (!page.isDone) {
-      await ctx.scheduler.runAfter(0, internal.tidyCards.retitleLeafPage, {
-        ...args,
-        cursor: page.continueCursor,
-      });
-    }
-    return { retitled, done: page.isDone };
+    return await retitleLeafPageImpl(ctx, args);
   },
 });
+
+/** `retitleLeafPage` without the sign-in: the caller has already decided who may call it. */
+export async function retitleLeafPageImpl(
+  ctx: MutationCtx,
+  args: RetitleLeafPageArgs,
+  pageSize: number = RETITLE_PAGE_SIZE,
+): Promise<{ retitled: number; done: boolean }> {
+  // A newer save, or any other writer of the box, ends this chain.
+  const leaf = await ctx.db.get(args.leafId);
+  if (
+    !leaf ||
+    leaf.metadata?.listingShortNameSavedAt !== args.runId ||
+    leaf.metadata?.listingShortName !== args.newShortName
+  ) {
+    return { retitled: 0, done: true };
+  }
+  const page = await ctx.db
+    .query("cardChecklist")
+    .withIndex("by_selector_option_and_sort", (q) => q.eq("selectorOptionId", args.leafId))
+    .paginate({ numItems: pageSize, cursor: args.cursor });
+  const cache = newNameWriteCache(ctx);
+  let retitled = 0;
+  for (const card of page.page) {
+    if (card._id === args.openCardId) continue;
+    if (
+      await retitleCardForSetName(
+        ctx,
+        card,
+        args.oldShortName,
+        args.newShortName,
+        cache,
+        args.regenerateListing === true,
+      )
+    ) {
+      retitled += 1;
+    }
+  }
+  if (!page.isDone) {
+    await ctx.scheduler.runAfter(0, internal.tidyCards.retitleLeafPage, {
+      ...args,
+      cursor: page.continueCursor,
+    });
+  }
+  return { retitled, done: page.isDone };
+}
 
 /**
  * NEO-656 — kept as a no-op for one release. After Add to career this paged the
