@@ -305,11 +305,28 @@ describe("answersFor", () => {
     expect(answersFor("autograph")[0].note).toMatch(/never a guess/);
   });
 
+  test("every answer takes cardIds, and the fields match what production takes", () => {
+    const kinds = [
+      "playerName", "teamName", "noTeam", "sourcesDisagree", "needsName", "autograph", "titleOverLimit",
+      "captionOverLimit", "careerGap", "titleCut", "variationOverLimit", "printRun", "unknownTag",
+    ];
+    for (const k of kinds) for (const a of answersFor(k)) expect(a.takes).toContain("cardIds");
+    const take = (k: string, kind: string) => answersFor(k).find((a) => a.kind === kind)!.takes;
+    expect(take("playerName", "createPlayer")).not.toContain("name?");
+    expect(take("playerName", "createPlayer")).toEqual(
+      expect.arrayContaining(["oneNamePlayer?", "excludedCareerTeamNames?", "stints?"]),
+    );
+    expect(take("sourcesDisagree", "pickSource")).toEqual(["cardId", "field", "value", "cardIds"]);
+    expect(take("titleOverLimit", "setNameInTitles")).toEqual(["leafId", "cardId", "listingShortName", "cardIds"]);
+    expect(take("careerGap", "addToCareer")).toEqual(["cardId", "playerId", "teamId", "cardIds"]);
+    expect(take("printRun", "usePrintRun")).toEqual(["cardIds"]);
+  });
+
   test("an unknown tag is answered with one save: the token, and a chip and/or a name (NEO-915)", () => {
     expect(answersFor("unknownTag")).toEqual([
       {
         kind: "tag",
-        takes: ["token", "chip?", "name?"],
+        takes: ["token", "chip?", "name?", "cardId?", "cardIds"],
         note: "chip is 1 to 4 characters; with neither chip nor name the tag is left out of listings",
       },
     ]);

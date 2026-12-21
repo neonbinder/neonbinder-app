@@ -1,0 +1,174 @@
+/**
+ * NEO-924 (phase A) — `tidyAnswers.answer` / `answerAs`: the admin gate, the caps
+ * and the validator. Every answer is refused "not built" until the dispatcher lands.
+ */
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { api, internal } from "./_generated/api";
+import schema from "./schema";
+import type { Id } from "./_generated/dataModel";
+import { cancelScheduled } from "../lib/testing/drain-scheduled";
+import { printCard, seedTidyWorld } from "../lib/testing/tidy-world";
+import { answersFor } from "./lib/tidyQuestions";
+import { ANSWERS_MAX, ANSWER_CARDS_MAX, ANSWER_NOT_BUILT, answerValidator } from "./tidyAnswers";
+
+const modules = (import.meta as unknown as {
+  glob: (pattern: string) => Record<string, () => Promise<unknown>>;
+}).glob("./**/*.*s");
+
+const ADMIN = { subject: "user_answers_admin", role: "admin" };
+const MEMBER = { subject: "user_answers_member" };
+type T = ReturnType<typeof convexTest>;
+
+const live: T[] = [];
+const newT = () => {
+  const t = convexTest(schema, modules);
+  live.push(t);
+  return t;
+};
+beforeEach(() => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+});
+afterEach(async () => {
+  for (const t of live.splice(0)) await cancelScheduled(t);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+async function world(t: T) {
+  return t.run(async (ctx) => {
+    const w = await seedTidyWorld(ctx);
+    await ctx.db.patch(w.set, { children: [w.base, w.insert, w.parallel] });
+    const cardId = await printCard(ctx, w, { number: "1", printed: [{ kind: "player", name: "Ana Test" }] });
+    return { w, cardId };
+  });
+}
+
+describe("answer", () => {
+  test("an anonymous call and a signed-in non-admin are refused", async () => {
+    const t = newT();
+    const { w, cardId } = await world(t);
+    const args = { setId: w.set, answers: [{ kind: "noTeam" as const, key: "k", cardIds: [cardId] }] };
+    await expect(t.action(api.tidyAnswers.answer, args)).rejects.toThrow(/not authenticated/i);
+    await expect(t.withIdentity(MEMBER).action(api.tidyAnswers.answer, args)).rejects.toThrow(/admin access required/i);
+  });
+
+  test("an admin's answers come back in order, each refused as not built, echoing key and printed", async () => {
+    const t = newT();
+    const { w, cardId } = await world(t);
+    const out = await t.withIdentity(ADMIN).action(api.tidyAnswers.answer, {
+      setId: w.set,
+      answers: [
+        { kind: "notEntity", key: "player|ana test|s", printed: "Ana Test", sportId: w.sport, cardIds: [cardId] },
+        { kind: "tag", key: "unknownTag|zz", token: "ZZ", chip: "Z", cardIds: [cardId] },
+        { kind: "usePrintRun", key: "printRun|leaf", cardIds: [cardId] },
+      ],
+      dryRun: true,
+    });
+    expect(out.dryRun).toBe(true);
+    expect(out.results.map((r) => [r.key, r.printed, r.status, r.reason])).toEqual([
+      ["player|ana test|s", "Ana Test", "refused", ANSWER_NOT_BUILT],
+      ["unknownTag|zz", "ZZ", "refused", ANSWER_NOT_BUILT],
+      ["printRun|leaf", undefined, "refused", ANSWER_NOT_BUILT],
+    ]);
+    expect(out.results[0].cards.refused).toEqual([{ cardId, reason: ANSWER_NOT_BUILT }]);
+  });
+
+  test("more than ANSWERS_MAX answers is refused whole, never cut to the first 25", async () => {
+    const t = newT();
+    const { w, cardId } = await world(t);
+    const answers = Array.from({ length: ANSWERS_MAX + 1 }, (_, i) => ({
+      kind: "noTeam" as const,
+      key: `k${i}`,
+      cardIds: [cardId],
+    }));
+    await expect(t.withIdentity(ADMIN).action(api.tidyAnswers.answer, { setId: w.set, answers })).rejects.toThrow(
+      /more than a call takes/,
+    );
+    const ok = await t.withIdentity(ADMIN).action(api.tidyAnswers.answer, { setId: w.set, answers: answers.slice(0, ANSWERS_MAX) });
+    expect(ok.results).toHaveLength(ANSWERS_MAX);
+  });
+
+  test("an answer with no card, or more than ANSWER_CARDS_MAX, is refused and the rest still come back", async () => {
+    const t = newT();
+    const { w, cardId } = await world(t);
+    const many = Array.from({ length: ANSWER_CARDS_MAX + 1 }, () => cardId);
+    const out = await t.withIdentity(ADMIN).action(api.tidyAnswers.answer, {
+      setId: w.set,
+      answers: [
+        { kind: "noTeam", key: "none", cardIds: [] },
+        { kind: "noTeam", key: "many", cardIds: many },
+        { kind: "noTeam", key: "edge", cardIds: many.slice(0, ANSWER_CARDS_MAX) },
+      ],
+    });
+    expect(out.results.map((r) => [r.key, r.reason])).toEqual([
+      ["none", "An answer needs at least one card."],
+      ["many", `${ANSWER_CARDS_MAX + 1} cards is more than an answer takes; name at most ${ANSWER_CARDS_MAX}.`],
+      ["edge", ANSWER_NOT_BUILT],
+    ]);
+    expect(out.results[0].cards.refused).toEqual([]);
+    expect(out.results[2].cards.refused).toHaveLength(ANSWER_CARDS_MAX);
+  });
+
+  test("the validator refuses an unknown kind and an answer with no cardIds", async () => {
+    const t = newT();
+    const { w, cardId } = await world(t);
+    const call = (answers: unknown[]) =>
+      t.withIdentity(ADMIN).action(api.tidyAnswers.answer, { setId: w.set, answers: answers as never });
+    await expect(call([{ kind: "dropTeam", key: "k", cardIds: [cardId] }])).rejects.toThrow();
+    await expect(call([{ kind: "noTeam", key: "k" }])).rejects.toThrow();
+    // a createPlayer takes the printed name, not an optional one; sportId is required too
+    await expect(call([{ kind: "createPlayer", key: "k", cardIds: [cardId] }])).rejects.toThrow();
+  });
+
+  test("the writes behind it stay untouched in phase A", async () => {
+    const t = newT();
+    const { w, cardId } = await world(t);
+    await t.withIdentity(ADMIN).action(api.tidyAnswers.answer, {
+      setId: w.set,
+      answers: [{ kind: "noTeam", key: "k", cardIds: [cardId] }],
+    });
+    const card = await t.run((ctx) => ctx.db.get(cardId as Id<"cardChecklist">));
+    expect(card?.pendingPlayerNames).toEqual(["Ana Test"]);
+  });
+});
+
+describe("answerAs", () => {
+  test("an internal call answers for the user it is given, with the same caps", async () => {
+    const t = newT();
+    const { w, cardId } = await world(t);
+    const out = await t.action(internal.tidyAnswers.answerAs, {
+      userId: "user_mcp",
+      setId: w.set,
+      answers: [{ kind: "usePrintRun", key: "k", cardIds: [cardId] }],
+    });
+    expect(out.dryRun).toBe(false);
+    expect(out.results[0]).toMatchObject({ key: "k", status: "refused", reason: ANSWER_NOT_BUILT });
+  });
+});
+
+describe("answerValidator", () => {
+  test("has one variant for each kind lib/tidyQuestions describes, and takes each field it lists", () => {
+    const members = (answerValidator as unknown as {
+      members: { fields: Record<string, { value?: string; isOptional: string }> }[];
+    }).members;
+    const validatorKinds = members.map((m) => m.fields.kind.value).sort();
+    const kinds = [
+      "playerName", "teamName", "noTeam", "sourcesDisagree", "needsName", "autograph", "titleOverLimit",
+      "captionOverLimit", "careerGap", "titleCut", "variationOverLimit", "printRun", "unknownTag",
+    ];
+    const described = [...new Set(kinds.flatMap((k) => answersFor(k)))];
+    expect(validatorKinds).toEqual([...new Set(described.map((a) => a.kind))].sort());
+    for (const option of described) {
+      const fields = members.find((m) => m.fields.kind.value === option.kind)!.fields;
+      // `takes` lists the fields besides the question's key; "scope (row | card)" is the field `scope`.
+      const listed = option.takes.map((t) => t.replace(/\?$/, "").replace(/ \(.*\)$/, "")).sort();
+      expect(Object.keys(fields).filter((f) => f !== "kind" && f !== "key").sort()).toEqual(listed);
+      for (const t of option.takes) {
+        const name = t.replace(/\?$/, "").replace(/ \(.*\)$/, "");
+        expect(fields[name].isOptional === "optional", `${option.kind}.${name}`).toBe(t.endsWith("?"));
+      }
+    }
+  });
+});
