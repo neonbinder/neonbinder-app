@@ -7,7 +7,7 @@ import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 export const PRIVACY_CONTACT_EMAIL = "support@neonbinder.io";
 
 /** The date this policy last changed, shown at the top. Update it with the text. */
-const LAST_UPDATED = { iso: "2026-12-15", label: "December 15, 2026" };
+const LAST_UPDATED = { iso: "2026-12-21", label: "December 21, 2026" };
 
 /**
  * NEO-421 — the public privacy policy at /privacy. eBay asks for its URL
@@ -350,6 +350,12 @@ export default function PrivacyPage() {
             </List>
             <P>
               We do not sell your personal data, and we do not share it for advertising.
+            </P>
+            <P>
+              NeonBinder admins can connect an AI assistant to NeonBinder with their own sign-in. The
+              assistant can look up players and teams and help finish building the card sets we
+              keep for everyone. Its tools do set building only: none of them read your collection,
+              your boxes or your sales.
             </P>
           </Section>
 

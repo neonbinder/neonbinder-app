@@ -40,7 +40,7 @@ describe("PrivacyPage", () => {
 
   it("shows the last-updated date", () => {
     renderPrivacy();
-    expect(screen.getByText("December 15, 2026").getAttribute("datetime")).toBe("2026-12-15");
+    expect(screen.getByText("December 21, 2026").getAttribute("datetime")).toBe("2026-12-21");
   });
 
   it("says what a buyer with the link and an order number sees, and that a linked order joins the label's address (NEO-800)", () => {

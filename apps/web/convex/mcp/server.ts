@@ -46,7 +46,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { ConvexHttpClient } from "convex/browser";
-import { httpAction } from "../_generated/server";
+import { api, internal } from "../_generated/api";
+import { httpAction, type ActionCtx } from "../_generated/server";
+import { deploymentName, shouldCaptureAdapterEvents } from "../observability";
 import {
   MCP_SCOPES,
   metadataUrlFor,
@@ -56,6 +58,7 @@ import {
   type McpConfig,
 } from "./auth";
 import { MCP_GUIDE } from "./guide";
+import { takeMcpCall } from "./limits";
 import {
   toolByName,
   toolsForScopes,
@@ -72,24 +75,62 @@ const MAX_BODY_BYTES = 64 * 1024;
 /** Longest `Mcp-Session-Id` we pass on (a Clerk session id is ~30 characters). */
 const MAX_SESSION_HEADER_CHARS = 200;
 
+/** What an over-limit call tells the model. Constant: no counts, no upstream text. */
+const RATE_LIMITED_TEXT =
+  "NeonBinder is receiving calls too quickly from this account. Slow down: wait about a minute, then carry on with fewer calls.";
+
 /** What a tool failure tells the model. Constant: no upstream text leaks. */
 const TOOL_FAILED_TEXT =
   "NeonBinder could not run this tool for this account. It may not be signed in as an admin, or the service may be unavailable. Try again, or ask the admin to check their access.";
 
-/** Injected by tests; production uses the loopback client on this deployment. */
-export type McpDeps = {
-  makeConvexClient: (jwt: string) => Pick<ConvexHttpClient, "query">;
+/** One tool call, as the usage event sees it. Never the inputs or the answers. */
+export type McpUsageEvent = {
+  tool: string;
+  via: McpCaller["via"];
+  credentialId: string;
+  ok: boolean;
+  ms: number;
+  dryRun: boolean;
 };
 
-const defaultDeps: McpDeps = {
-  makeConvexClient: (jwt) => {
-    const url = process.env.CONVEX_CLOUD_URL;
-    if (!url) throw new Error("CONVEX_CLOUD_URL is not set");
-    const client = new ConvexHttpClient(url);
-    client.setAuth(jwt);
-    return client;
-  },
+/** Injected by tests; production uses the loopback client on this deployment. */
+export type McpDeps = {
+  makeConvexClient: (jwt: string) => Pick<ConvexHttpClient, "query" | "action">;
+  /** Takes one call's tokens for this caller; false = over a limit. Absent = unlimited (tests). */
+  takeCall?: (
+    who: { subject: string; credentialId: string },
+    writes: boolean,
+  ) => Promise<boolean>;
+  /** Reports one finished call (PostHog). Never awaited for its result, never throws. Absent = none. */
+  recordUsage?: (subject: string, event: McpUsageEvent) => Promise<void>;
 };
+
+const loopbackClient = (jwt: string) => {
+  const url = process.env.CONVEX_CLOUD_URL;
+  if (!url) throw new Error("CONVEX_CLOUD_URL is not set");
+  const client = new ConvexHttpClient(url);
+  client.setAuth(jwt);
+  return client;
+};
+
+/** Production wiring for one request: loopback client, the rate limiter, PostHog. */
+export function productionDeps(ctx: ActionCtx): McpDeps {
+  return {
+    makeConvexClient: loopbackClient,
+    takeCall: (who, writes) => takeMcpCall(ctx, who, writes),
+    recordUsage: async (subject, event) => {
+      if (!process.env.POSTHOG_API_KEY || !shouldCaptureAdapterEvents()) return;
+      const deployment = deploymentName();
+      await ctx.scheduler.runAfter(0, internal.posthog.captureEvent, {
+        distinctId: subject,
+        event: "mcp_tool_call",
+        properties: { ...event, ...(deployment ? { deployment } : {}) },
+      });
+    },
+  };
+}
+
+const defaultDeps: McpDeps = { makeConvexClient: loopbackClient };
 
 // ---------------------------------------------------------------------------
 // Response helpers
@@ -199,7 +240,7 @@ export async function handleMcpPost(
   const validEchoed =
     echoed && echoed.length <= MAX_SESSION_HEADER_CHARS ? echoed : undefined;
   let session: McpSession | undefined;
-  let client: Pick<ConvexHttpClient, "query"> | undefined;
+  let client: Pick<ConvexHttpClient, "query" | "action"> | undefined;
   const ctx: ToolContext = {
     convex: async () => {
       if (!client) {
@@ -221,7 +262,9 @@ export async function handleMcpPost(
 
   const reusedSession = () =>
     session?.ok === true && validEchoed !== undefined && session.sessionId === validEchoed;
-  const server = buildServer(toolsForScopes(caller.scopes), ctx, caller, reusedSession);
+  let tools = toolsForScopes(caller.scopes);
+  if (body && body.method === "tools/list") tools = await onlyForAdmins(tools, ctx);
+  const server = buildServer(tools, ctx, caller, reusedSession, deps);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -255,6 +298,7 @@ function toolCallLine(
   caller: McpCaller,
   ok: boolean,
   reusedSession: boolean,
+  reason?: "rate_limited",
 ): string {
   return JSON.stringify({
     msg: "mcp_tool_call",
@@ -264,7 +308,26 @@ function toolCallLine(
     credentialId: caller.credentialId,
     reusedSession,
     ok,
+    ...(reason ? { reason } : {}),
   });
+}
+
+/**
+ * `tools/list` for a signed-in non-admin is empty: every tool would only refuse
+ * them. Cosmetic, never a gate (each tool's own Convex function still calls
+ * `requireAdmin`), so anything that goes wrong lists the tools as before.
+ */
+async function onlyForAdmins(
+  tools: McpToolRow[],
+  ctx: ToolContext,
+): Promise<McpToolRow[]> {
+  try {
+    const convex = await ctx.convex();
+    const { isAdmin } = await convex.query(api.mcpAccess.whoami, {});
+    return isAdmin ? tools : [];
+  } catch {
+    return tools;
+  }
 }
 
 function buildServer(
@@ -272,6 +335,7 @@ function buildServer(
   ctx: ToolContext,
   caller: McpCaller,
   reusedSession: () => boolean,
+  deps: McpDeps,
 ): McpServer {
   const server = new McpServer(SERVER_INFO, { instructions: MCP_GUIDE });
   if (tools.length === 0) {
@@ -292,16 +356,45 @@ function buildServer(
         annotations: tool.annotations,
       },
       async (args: Record<string, unknown>) => {
+        const started = Date.now();
+        // Fire and forget: usage never delays or fails the call it describes.
+        const report = (ok: boolean) => {
+          try {
+            void deps
+              .recordUsage?.(caller.subject, {
+                tool: tool.name,
+                via: caller.via,
+                credentialId: caller.credentialId,
+                ok,
+                ms: Date.now() - started,
+                dryRun: tool.dryRun === true,
+              })
+              ?.catch(() => {});
+          } catch {
+            // telemetry never fails a call
+          }
+        };
         try {
+          const within = await deps.takeCall?.(caller, tool.writes);
+          if (within === false) {
+            console.warn(toolCallLine(tool.name, caller, false, reusedSession(), "rate_limited"));
+            report(false);
+            return {
+              isError: true,
+              content: [{ type: "text" as const, text: RATE_LIMITED_TEXT }],
+            };
+          }
           const out = await tool.run(args, ctx);
           // Which tool and how it ended. Never the inputs, never a token.
           console.log(toolCallLine(tool.name, caller, true, reusedSession()));
+          report(true);
           return {
             content: [{ type: "text" as const, text: out.text }],
             ...(out.structured ? { structuredContent: out.structured } : {}),
           };
         } catch {
           console.warn(toolCallLine(tool.name, caller, false, reusedSession()));
+          report(false);
           return {
             isError: true,
             content: [{ type: "text" as const, text: TOOL_FAILED_TEXT }],
@@ -339,6 +432,8 @@ export function handleResourceMetadata(): Response {
   });
 }
 
-export const mcpPost = httpAction(async (_ctx, request) => handleMcpPost(request));
+export const mcpPost = httpAction(async (ctx, request) =>
+  handleMcpPost(request, productionDeps(ctx)),
+);
 export const mcpMethodNotAllowed = httpAction(async () => handleMcpMethodNotAllowed());
 export const mcpResourceMetadata = httpAction(async () => handleResourceMetadata());
