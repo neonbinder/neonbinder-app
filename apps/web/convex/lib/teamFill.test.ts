@@ -464,6 +464,24 @@ describe("suggestTeamsForPlayer — legends (oneTeamCareerInLeague)", () => {
     expect(result.answer).toEqual({ tier: "oneTeamCareerInLeague", teamIds: [T1] });
   });
 
+  test("several teams, the year before the in-league team started → no pre-fill", () => {
+    const player = career([T1, 1990, 2000], [T2, 2005, 2008]);
+    const rankOf = ranked({ [T1]: 0, [T2]: 2 });
+    expect(suggest({ year: 1989, player, rankOf }).answer).toBeNull();
+    // The first year itself is a window hit, not this rule.
+    expect(suggest({ year: 1990, player, rankOf }).answer).toEqual({ tier: "oneTeamInWindow", teamIds: [T1] });
+  });
+
+  test("several teams, a gap year after the in-league team started → pre-fills, as a one-team career does", () => {
+    const result = suggest({
+      year: 1998,
+      player: career([T1, 1990, 1995], [T2, 2001, 2010]),
+      rankOf: ranked({ [T1]: 0, [T2]: 2 }),
+    });
+    expect(result.answer).toEqual({ tier: "oneTeamCareerInLeague", teamIds: [T1] });
+    expect(result.candidates).toEqual([T2]);
+  });
+
   test("a ONE-team career before its start is unchanged: still pre-fills", () => {
     const result = suggest({
       year: 1980,
@@ -614,6 +632,17 @@ describe("careerTeamVerdict — NEO-569 undated stints", () => {
       answer: { tier: "oneTeamCareerInLeague", key: "wake" },
       candidates: [],
     });
+  });
+
+  test("an undated in-league stint beside dated others: the window rule answers with a year, this one without (NEO-922)", () => {
+    const base = {
+      stints: [{ key: "duke" }, { key: "wake", fromYear: 1990, toYear: 2000 }] satisfies { key: K; fromYear?: number; toYear?: number }[],
+      currentYear: CURRENT_YEAR,
+      rankOf: rank(["duke"]),
+      setHasLeagues: true,
+    };
+    expect(careerTeamVerdict<K>({ ...base, year: 2026 }).answer).toEqual({ tier: "oneTeamInWindow", key: "duke" });
+    expect(careerTeamVerdict<K>(base).answer).toEqual({ tier: "oneTeamCareerInLeague", key: "duke" });
   });
 
   test("an undated team outside the set's leagues never decides the card", () => {
