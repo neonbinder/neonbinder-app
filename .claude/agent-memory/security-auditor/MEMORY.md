@@ -220,3 +220,4 @@
 - [Neo873 namesake window](patterns_neo873_namesake_window_and_fresh_admission.md) — reads===0 is not first-of-page; per-rule caps multiply; widened window voids calibration
 - [Neo906 LLM-facing set runners](patterns_neo906_llm_facing_set_runners.md) — root setId level unchecked; poison-leaf cursor; v.any() public returns
 - [Neo924 batched answer action](patterns_neo924_batched_answer_action.md) — carried cardId/leafId vs live set cards; proof hint bound to its leaf; inner caps
+- [Neo925 save-door home redirect](patterns_neo925_save_door_home_redirect.md) — optional target home on a save door: owner vs run identity, shelves, strip price; cards x binders cost
