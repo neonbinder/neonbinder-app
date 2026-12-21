@@ -150,9 +150,11 @@ export const WIKIDATA_FETCH_TIMEOUT_MS = 30_000;
  * What retries in-call: a status ≥ 500, a 429, a 403 or a thrown fetch (DNS, reset,
  * TLS) that ended within `WIKIDATA_FAST_FAILURE_MS`. What does NOT: any other
  * 4xx — a 400 is a bad query and asking it again is the same bad query — a
- * 200, ever, even one whose body fails to parse, and (NEO-301) any failure
- * that took longer than `WIKIDATA_FAST_FAILURE_MS`, which includes every
- * timeout.
+ * 200, ever, even one whose body fails to parse, any failure that took
+ * longer than `WIKIDATA_FAST_FAILURE_MS` (NEO-301), which includes every
+ * timeout, and (NEO-926) a 403 or 429 whose `Retry-After` asks for longer than
+ * this pause: the endpoint has said when to come back, so asking again 1.5 s
+ * later only spends a request, and the work goes to the pool's ladder instead.
  *
  * ## Why a slow failure is not retried in-call (NEO-301)
  *
@@ -169,7 +171,8 @@ const WIKIDATA_RETRY_BACKOFF_MS = 1_500;
 /**
  * NEO-301 — the line between a blip and a degradation, for the in-call retry
  * above. A failed attempt that ended within this long is retried once after
- * `WIKIDATA_RETRY_BACKOFF_MS`; a slower one is left to the pool's ladder.
+ * `WIKIDATA_RETRY_BACKOFF_MS`; a slower one is left to the pool's ladder, as is
+ * a 403/429 whose `Retry-After` asks for longer (NEO-926).
  * 5 s is ~10× a healthy round trip (0.16–0.49 s measured) and a sixth of the
  * timeout, so it separates "the gateway bounced us" from "the query engine is
  * struggling" without needing to know which status code said so.
@@ -255,7 +258,20 @@ function sparqlStringLiteral(raw: string): string {
  */
 type SparqlAttemptOutcome =
   | { ok: true; results: SparqlResults; meta: SparqlReplyMeta }
-  | { ok: false; retryable: boolean; reason: string };
+  | {
+      ok: false;
+      retryable: boolean;
+      reason: string;
+      /**
+       * Set when a response arrived: ms from the request being sent to the
+       * response's headers, BEFORE any refusal body was read. The loop's "fast"
+       * test reads this so a slow body read cannot turn a fast refusal slow.
+       * Absent for a thrown fetch (the loop times those itself).
+       */
+      elapsedMs?: number;
+      /** A 403/429's `Retry-After` as ms from arrival; null when absent or unreadable. */
+      retryAfterMs?: number | null;
+    };
 
 /**
  * NEO-413 — what a 200 looked like, for the empty-search log line. Header
@@ -309,29 +325,44 @@ function replyMeta(response: Response): SparqlReplyMeta {
  * "Error: 429, Too many requests (620f469) at <date>", with `Retry-After` on a
  * 429), so an outage could not be told from a block.
  *
- * Carries the status, `Retry-After` when present, and Wikimedia's error line
- * from the body: `<style>`/`<script>` blocks and tags stripped, whitespace
- * collapsed, everything from "Sensitive client information" onward dropped
- * (that block is the caller's IP address), any address-shaped text masked, and
- * the whole detail capped at `WIKIDATA_REFUSAL_DETAIL_MAX`. Never the query,
- * never the address. Never throws and never waits past
- * `WIKIDATA_REFUSAL_BODY_MS`: a body that will not read just leaves the line
- * without detail.
+ * Only a 403 or a 429 is described: every other non-OK status logs
+ * `[wikidata] SPARQL <status>` alone and its body is never read. For those
+ * two the line carries the status, `Retry-After` when present, and — only when
+ * Wikimedia's own `Error:` line is found in the body — that line, after
+ * `<style>`/`<script>` blocks and tags are stripped, control and format
+ * characters turned to spaces, whitespace collapsed, everything from
+ * "Sensitive client information" onward dropped (that block is the caller's IP
+ * address), address-shaped text masked, and the whole detail capped at
+ * `WIKIDATA_REFUSAL_DETAIL_MAX`. A body with no `Error:` line contributes
+ * nothing: a query-engine refusal can echo the query, which embeds
+ * operator-typed names. Never the query, never the address.
+ *
+ * The body is read through a reader that stops at `WIKIDATA_REFUSAL_BODY_MAX_BYTES`
+ * and is cancelled once capped (or once `WIKIDATA_REFUSAL_BODY_MS` passes), and
+ * the sanitiser itself slices its input to the same size, so a hostile or
+ * enormous body costs a bounded read and bounded regex work. Never throws and
+ * never waits past `WIKIDATA_REFUSAL_BODY_MS`: a body that will not read just
+ * leaves the line without detail.
  */
 const WIKIDATA_REFUSAL_DETAIL_MAX = 200;
 const WIKIDATA_REFUSAL_BODY_MS = 2_000;
+const WIKIDATA_REFUSAL_BODY_MAX_BYTES = 8 * 1024;
 
 export function sanitizeRefusalBody(raw: string): string {
   let text = raw
-    .replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
-    .replace(/<[^>]*>/g, " ")
+    .slice(0, WIKIDATA_REFUSAL_BODY_MAX_BYTES)
+    .replace(/<(style|script)\b[^<>]*>[\s\S]*?<\/\1\s*>/gi, " ")
+    // `[^<>]`, not `[^>]`: a run of unclosed `<` must not rescan to the end of
+    // the input from every one of them.
+    .replace(/<[^<>]*>/g, " ")
+    .replace(/[\p{Cc}\p{Cf}]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
   const cut = text.search(/sensitive client information/i);
   if (cut >= 0) text = text.slice(0, cut).trim();
   const errorLine = /\bError:.*/i.exec(text);
-  if (errorLine) text = errorLine[0];
-  text = text
+  if (!errorLine) return "";
+  text = errorLine[0]
     .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "[ip]")
     // IPv6: eight full groups, or a "::" form. A bare "10:00:00" clock time has
     // neither, so the error line's date survives.
@@ -339,33 +370,92 @@ export function sanitizeRefusalBody(raw: string): string {
       /(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,6}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,5})?|::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?/gi,
       "[ip]",
     );
-  return text.slice(0, WIKIDATA_REFUSAL_DETAIL_MAX).trim();
+  return Array.from(text).slice(0, WIKIDATA_REFUSAL_DETAIL_MAX).join("").trim();
 }
 
-async function describeRefusal(response: Response): Promise<string> {
-  let line = `[wikidata] SPARQL ${response.status}`;
-  try {
-    const retryAfter = response.headers?.get?.("retry-after");
-    if (retryAfter) line += ` retry-after=${retryAfter.slice(0, 40)}`;
-  } catch {
-    // A test double may carry no headers; the status is still logged.
-  }
+/**
+ * At most `WIKIDATA_REFUSAL_BODY_MAX_BYTES` of the body as text, or "" if it
+ * does not arrive in `WIKIDATA_REFUSAL_BODY_MS`. The stream is cancelled when
+ * the cap is reached and on the way out (including the timeout), so the
+ * connection is not left draining an arbitrarily large page. A response
+ * without a readable `body` (a test double) falls back to `text()`, sliced.
+ */
+async function readRefusalBody(response: Response): Promise<string> {
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const read = async (): Promise<string> => {
+    const stream = response.body;
+    if (!stream || typeof stream.getReader !== "function") {
+      return (await response.text()).slice(0, WIKIDATA_REFUSAL_BODY_MAX_BYTES);
+    }
+    reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    let bytes = 0;
+    while (bytes < WIKIDATA_REFUSAL_BODY_MAX_BYTES) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      const room = WIKIDATA_REFUSAL_BODY_MAX_BYTES - bytes;
+      const part = value.length > room ? value.subarray(0, room) : value;
+      bytes += part.length;
+      text += decoder.decode(part, { stream: true });
+    }
+    return (text + decoder.decode()).slice(0, WIKIDATA_REFUSAL_BODY_MAX_BYTES);
+  };
   try {
-    const body = await Promise.race([
-      response.text(),
+    return await Promise.race([
+      read(),
       new Promise<string>((resolve) => {
         timer = setTimeout(() => resolve(""), WIKIDATA_REFUSAL_BODY_MS);
       }),
     ]);
-    const detail = sanitizeRefusalBody(body);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    try {
+      void reader?.cancel().catch(() => {});
+    } catch {
+      // Nothing left to release.
+    }
+  }
+}
+
+function isRefusalStatus(status: number): boolean {
+  return status === 403 || status === 429;
+}
+
+async function describeRefusal(response: Response, retryAfter: string | null): Promise<string> {
+  let line = `[wikidata] SPARQL ${response.status}`;
+  if (!isRefusalStatus(response.status)) return line;
+  if (retryAfter) line += ` retry-after=${retryAfter.slice(0, 40)}`;
+  try {
+    const detail = sanitizeRefusalBody(await readRefusalBody(response));
     if (detail) line += ` :: ${detail}`;
   } catch {
     // Unreadable body: log the status alone.
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
   }
   return line;
+}
+
+/**
+ * A `Retry-After` header as milliseconds from `now`: delta-seconds, or an
+ * HTTP-date (a date already past is 0). Anything else — empty, negative,
+ * garbage — is null, i.e. ignored.
+ */
+export function parseRetryAfterMs(header: string | null, now: number): number | null {
+  const value = header?.trim();
+  if (!value) return null;
+  if (/^\d+$/.test(value)) return Number(value) * 1_000;
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? Math.max(0, at - now) : null;
+}
+
+function readRetryAfter(response: Response): string | null {
+  try {
+    return response.headers?.get?.("retry-after") ?? null;
+  } catch {
+    // A test double may carry no headers.
+    return null;
+  }
 }
 
 /**
@@ -375,6 +465,7 @@ async function describeRefusal(response: Response): Promise<string> {
  */
 async function sparqlAttempt(url: string): Promise<SparqlAttemptOutcome> {
   let response: Response;
+  const sentAt = Date.now();
   try {
     response = await fetch(url, {
       headers: {
@@ -397,7 +488,12 @@ async function sparqlAttempt(url: string): Promise<SparqlAttemptOutcome> {
     return { ok: false, retryable: true, reason: isTimeout ? "timeout" : "network" };
   }
   if (!response.ok) {
-    console.warn(await describeRefusal(response));
+    // Taken BEFORE the refusal body is read: a slow body must not turn a fast
+    // refusal into a "slow failure" the loop will not retry.
+    const arrivedAt = Date.now();
+    const elapsedMs = arrivedAt - sentAt;
+    const retryAfter = isRefusalStatus(response.status) ? readRetryAfter(response) : null;
+    console.warn(await describeRefusal(response, retryAfter));
     // 5xx, 429 and 403 are the endpoint's "not right now"; every other 4xx is
     // "not like that", which a second identical request cannot change. A 403 is
     // Wikimedia's per-address+User-Agent limiter answering from one of the many
@@ -405,7 +501,13 @@ async function sparqlAttempt(url: string): Promise<SparqlAttemptOutcome> {
     // from another address, is not refused.
     const retryable =
       response.status >= 500 || response.status === 429 || response.status === 403;
-    return { ok: false, retryable, reason: `http_${response.status}` };
+    return {
+      ok: false,
+      retryable,
+      reason: `http_${response.status}`,
+      elapsedMs,
+      retryAfterMs: parseRetryAfterMs(retryAfter, arrivedAt),
+    };
   }
   try {
     const meta = replyMeta(response);
@@ -449,7 +551,8 @@ function sleep(ms: number): Promise<void> {
  * NEO-288 / NEO-301: a FAST transport failure (5xx, 429, 403, thrown fetch, ended
  * within `WIKIDATA_FAST_FAILURE_MS`) on the first attempt is retried exactly
  * once after `WIKIDATA_RETRY_BACKOFF_MS`; a slow one — every timeout included
- * — is not, and is left to the pool's ladder. The arithmetic and the
+ * — is not, and neither is a 403/429 whose `Retry-After` asks for longer than
+ * that pause (NEO-926); both are left to the pool's ladder. The arithmetic and the
  * reasoning live on those constants. A 4xx other than 429 and 403 is not retried,
  * and a 200 is never retried. The `LookupTrace` markers trip only when the
  * LAST attempt failed — a recovered retry is a success, not a transport
@@ -489,8 +592,11 @@ async function runSparqlWithMeta(
       };
       return { results: outcome.results, meta };
     }
-    const fast = Date.now() - startedAt < WIKIDATA_FAST_FAILURE_MS;
-    if (outcome.retryable && fast && attempt < WIKIDATA_MAX_ATTEMPTS) {
+    const fast = (outcome.elapsedMs ?? Date.now() - startedAt) < WIKIDATA_FAST_FAILURE_MS;
+    // NEO-926: a 403/429 that says when to come back, later than our pause, is
+    // not asked again in-call; the pool's ladder spaces the next try.
+    const askedToWait = (outcome.retryAfterMs ?? 0) > WIKIDATA_RETRY_BACKOFF_MS;
+    if (outcome.retryable && fast && !askedToWait && attempt < WIKIDATA_MAX_ATTEMPTS) {
       // Structured, and deliberately WITHOUT the query: the existing lines
       // never carry it, and a query embeds operator-typed names.
       console.warn(JSON.stringify({ msg: "wikidata_sparql_retry", reason: outcome.reason }));

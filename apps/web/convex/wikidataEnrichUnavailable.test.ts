@@ -185,6 +185,8 @@ describe("enrichPlayer — unavailable throws retryable, no-match is final", () 
   test.each([
     ["the search times out", (d: string) => (isPlayerDetail(d) ? jsonResponse({}) : "timeout"), "timeout"],
     ["the search gets a 502", (_d: string) => new Response("bad gateway", { status: 502 }), "http_502"],
+    // NEO-926: Wikimedia's per-address limiter answers 403; retryable like a 429.
+    ["the search gets a 403", (_d: string) => new Response("Error: 403, Forbidden", { status: 403 }), "http_403"],
     [
       "the search matches but the detail query's network fails",
       (d: string) =>

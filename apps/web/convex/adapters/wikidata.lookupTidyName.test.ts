@@ -9,6 +9,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "convex-test";
 import { api } from "../_generated/api";
+import { __setEmptySearchReaskBackoffForTests } from "./wikidata";
 import schema from "../schema";
 import type { Id } from "../_generated/dataModel";
 import { cancelScheduled } from "../../lib/testing/drain-scheduled";
@@ -110,6 +111,21 @@ describe("lookupTidyName: a same-name choice or a preselect waits for the operat
     const s = await setup([]);
     await ask(s);
     expect(fetchSpy).toHaveBeenCalled();
+  });
+
+  test("a Wikidata 403 (twice) is an `error` result, not a throw, after at most two requests (NEO-926)", async () => {
+    __setEmptySearchReaskBackoffForTests(0);
+    try {
+      fetchSpy.mockReset();
+      fetchSpy.mockImplementation(async () => new Response("Error: 403, Forbidden", { status: 403 }));
+      const s = await setup([]);
+      const out = await ask(s);
+      expect(out.status).toBe("error");
+      expect(fetchSpy.mock.calls.length).toBeGreaterThanOrEqual(1);
+      expect(fetchSpy.mock.calls.length).toBeLessThanOrEqual(2);
+    } finally {
+      __setEmptySearchReaskBackoffForTests(undefined);
+    }
   });
 
   test("a team name is always looked up (it has no same-name choice)", async () => {
