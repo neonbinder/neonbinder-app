@@ -30,6 +30,34 @@ nflverse's public GitHub release and data files.
   person whose identity is not certain, and a coach whose name an NB player
   already carries (a coach is never linked by name). These appear as
   "nflverse:" suggestions in Player Management.
+- **A changed id (NEO-817).** nflverse sometimes gives a player a second gsis
+  id, and a coach a respelled string, so NB's row holds the old one and the name
+  finds one player linked to a different value, asked about every night. Jason,
+  2026-12-19: "I'd rather have the newest id stored so that we correctly pick up
+  any updates, like changing teams", for players and coaches, in every sync
+  (`lib/newestId.ts`). In the nightly, a row whose id nobody holds takes the
+  place of the id NB already holds for the one player it fits, and no question
+  is raised, when: nobody holds the incoming id; he is the only player of his
+  name in the sport (aliases count); he holds a different value in that slot;
+  his birth year does not conflict with the row's (only both known and different
+  blocks); he already has a stint for this team, in this role, covering the
+  season (an undated or open stint counts); his held id is not in the team's
+  file tonight (every gsis id its roster rows gave, as the adapter returns the
+  rows, before the cross-team dedupe and the name filter here) for a roster row,
+  or the team's coach strings in games.csv for a head coach; the incoming id
+  does not share a normalised name with another different id of the same team
+  tonight (none of them is swapped in, whichever write chunk it falls in; one
+  person listed twice under one id is not a tie); he is not too young at the
+  season for the loader to match (the NEO-725 age rule); the row's second id,
+  if it has one, is not held in a bridge slot by a different player; and no
+  other row of the same call would take the same player. The old id is discarded, nothing else on the
+  player changes. Anything else is asked as before. It runs before the
+  leave-alone of a person with an open question, so such a question is answered
+  by the same night's sweep. A history run never does it. Each swap is counted
+  (`idsSwapped`, a count only, in the night's detail counts, plan and apply
+  alike). Each swap is a question the night used to raise, so the safety stop
+  adds `idsSwapped` to `suggestionsRaised` against the suggestions limit (300),
+  and its message says so; the stored and shown counts stay apart.
 - **Waits:** a team code no single NB team holds for S (a relocation, a team
   not linked yet). Its rows are not written and the code is listed in
   `lastRun.detail.failures` as `Waiting: ...`. Link the team, and the next

@@ -14,6 +14,11 @@
 // takes the card and its copy away. On a phone the thread takes the list's
 // place, with "Back to requests".
 //
+// NEO-916: the admin page is Collector Requests. The open request is listed
+// under Waiting (the bare page) and under Card requests. Declined, it leaves
+// both; Card requests' Resolved switch, off by default, lists it under
+// "Resolved requests" as "Declined on <date>", and Back brings that view back.
+//
 // One account plays both parts, as in card-request-approve-moves-copy (which
 // proves the approve path); the shared admin queue is searched by the minted
 // card number and player, never by position.
@@ -84,16 +89,25 @@ test(
     await expect(page.getByRole("status").filter({ hasText: new RegExp(`#${escapeRe(number)}.*to Main`) })).toBeVisible();
 
     // --- The admin declines it, with a note --------------------------------------
-    // Card Requests by a URL that names Waiting: the bare page lands on Sync reports when only sync reports hold an
-    // unread message, which other workers decide on a shared deployment.
-    await page.goto("/admin/card-requests?status=waiting");
-    await expect(page.getByRole("heading", { level: 2, name: "Card Requests" })).toBeVisible();
-    await expect(page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: "Waiting", exact: true })).toBeChecked();
+    await page.goto("/admin/card-requests");
+    await expect(page.getByRole("heading", { level: 2, name: "Collector Requests" })).toBeVisible();
+    const crewShow = page.getByRole("radiogroup", { name: "Show" });
+    const waitingChip = crewShow.getByRole("radio", { name: "Waiting", exact: true });
+    const cardsChip = crewShow.getByRole("radio", { name: "Card requests", exact: true });
+    const resolvedSwitch = page.getByRole("checkbox", { name: "Resolved", exact: true });
     const label = `2024 ${setName} ${checklistName} #${number} ${player}`;
-    await page
-      .getByRole("region", { name: "Requests" })
-      .getByRole("button", { name: new RegExp(`^Card: ${escapeRe(label)}`) })
-      .click();
+    // The queue is shared by every shard: the request is found by its minted card, never by position or count.
+    const queue = page.getByRole("region", { name: "Requests" });
+    const queued = queue.getByRole("button", { name: new RegExp(`^Card: ${escapeRe(label)}`) });
+    // Open, it is under Waiting (open requests only, so no Resolved switch) and under Card requests (Resolved off).
+    await expect(waitingChip).toBeChecked();
+    await expect(queued).toBeVisible();
+    await expect(resolvedSwitch).toHaveCount(0);
+    await cardsChip.click();
+    await expect(page).toHaveURL(/\/admin\/card-requests\?kind=catalog$/);
+    await expect(cardsChip).toBeChecked();
+    await expect(resolvedSwitch).not.toBeChecked();
+    await queued.click();
     const review = page.getByRole("region", { name: "Review" });
     await expect(review.getByRole("heading", { level: 3, name: `Card: ${label}` })).toBeFocused();
     // A typed checklist can't be added from here: the set builder comes first.
@@ -102,6 +116,31 @@ test(
     await review.getByLabel("Note to the collector (optional)").fill(crewNote);
     await review.getByRole("button", { name: "Decline", exact: true }).click();
     await expect(review.getByRole("status").filter({ hasText: "Declined. It stays theirs, just for them." })).toBeVisible();
+
+    // --- Declined, it leaves the open lists; Resolved shows it -------------------
+    await expect(queued).toHaveCount(0);
+    await expect(resolvedSwitch).not.toBeChecked();
+    // The switch's input is visually hidden: its label's word is what a person presses.
+    await page.getByText("Resolved", { exact: true }).click();
+    await expect(resolvedSwitch).toBeChecked();
+    await expect(page).toHaveURL(/[?&]resolved=1(&|$)/);
+    const resolvedRow = queue
+      .getByRole("list", { name: "Resolved requests", exact: true })
+      .getByRole("button", { name: new RegExp(`^Card: ${escapeRe(label)}`) });
+    await expect(resolvedRow.getByText(/^Declined on /)).toBeVisible();
+    await expectAccessible(page, { label: "Collector Requests, Card requests with Resolved on" });
+    await waitingChip.click();
+    await expect(page).toHaveURL(/\/admin\/card-requests$/);
+    await expect(waitingChip).toBeChecked();
+    // Settled: Waiting's own list, or its empty line, before the row's absence says anything.
+    await expect(queue.getByRole("list").or(queue.getByText("Nothing waiting. Nice.", { exact: true }))).toBeVisible();
+    await expect(queued).toHaveCount(0);
+    await expect(resolvedSwitch).toHaveCount(0);
+    // Back: Card requests again, Resolved still on.
+    await page.goBack();
+    await expect(cardsChip).toBeChecked();
+    await expect(resolvedSwitch).toBeChecked();
+    await expect(resolvedRow).toBeVisible();
 
     // --- Still theirs: in My Cards, tagged unlisted -------------------------------
     await page.goto("/collection");
@@ -229,14 +268,12 @@ test(
 
     // --- The crew sees a new message on Waiting, and declines again -------------
     await page.goto("/admin/card-requests");
-    await expect(page.getByRole("heading", { level: 2, name: "Card Requests" })).toBeVisible();
-    const waiting = page
-      .getByRole("region", { name: "Requests" })
-      .getByRole("button", { name: new RegExp(`^Card: ${escapeRe(label)}`) });
-    await expect(waiting.getByText("New message", { exact: true })).toBeVisible();
-    await expect(waiting.getByText(/reopened, was declined/)).toBeVisible();
-    await expectAccessible(page, { label: "Card Requests, a reopened request with a new message" });
-    await waiting.click();
+    await expect(page.getByRole("heading", { level: 2, name: "Collector Requests" })).toBeVisible();
+    await expect(waitingChip).toBeChecked();
+    await expect(queued.getByText("New message", { exact: true })).toBeVisible();
+    await expect(queued.getByText(/reopened, was declined/)).toBeVisible();
+    await expectAccessible(page, { label: "Collector Requests, a reopened request with a new message" });
+    await queued.click();
     await expect(review.getByRole("heading", { level: 3, name: `Card: ${label}` })).toBeFocused();
     const crewMessages = review.getByRole("list", { name: "Messages" });
     await expect(crewMessages.getByRole("listitem").filter({ hasText: reply }).getByText("Collector", { exact: true })).toBeVisible();

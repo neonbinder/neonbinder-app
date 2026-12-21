@@ -267,8 +267,8 @@ test(
     await closeDrawer(secondTry);
 
     // --- The admin's queue: both suggestions wait -------------------------------
-    await page.goto("/admin/card-requests?status=waiting");
-    await expect(page.getByRole("heading", { level: 2, name: "Card Requests" })).toBeVisible();
+    await page.goto("/admin/card-requests");
+    await expect(page.getByRole("heading", { level: 2, name: "Collector Requests" })).toBeVisible();
     await expect(page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: "Waiting", exact: true })).toBeChecked();
     // The queue is shared by every shard: a suggestion is found by its minted card name, never by position.
     const queue = page.getByRole("region", { name: "Requests" });
@@ -277,7 +277,7 @@ test(
       queue.getByRole("button", { name: new RegExp(`^Photo: .*#${card.number} ${escapeRe(card.name)}`) });
     await expect(queued(kept)).toBeVisible();
     await expect(queued(declined)).toBeVisible();
-    await expectAccessible(page, { label: "Card Requests, photo suggestions waiting" });
+    await expectAccessible(page, { label: "Collector Requests, photo suggestions waiting" });
 
     // --- The dashboard's crew desk: card 1 is a Photo suggestion, its row opens the review --
     await page.goto("/dashboard");
@@ -396,8 +396,8 @@ test(
       const resuggest = await openEdit(await toChecklist(), kept.number);
       await suggest(resuggest);
       await closeDrawer(resuggest);
-      await page.goto("/admin/card-requests?status=waiting");
-      await expect(page.getByRole("heading", { level: 2, name: "Card Requests" })).toBeVisible();
+      await page.goto("/admin/card-requests");
+      await expect(page.getByRole("heading", { level: 2, name: "Collector Requests" })).toBeVisible();
       await queued(kept).click();
       await expect(reviewHeading(kept)).toBeFocused();
       const stockFrontNow = stockNow

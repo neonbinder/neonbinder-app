@@ -38,12 +38,18 @@ export type SafetyVerdict =
   | { ok: true; overridden: boolean; exceeded: SafetyExceeded[] }
   | { ok: false; reason: string; exceeded: SafetyExceeded[] };
 
+/** NEO-817: the suggestions count also holds the ids a night would swap (they were questions before). */
+const SUGGESTIONS_NOTE = " Suggestions count the ids swapped to the newest as well.";
+
 const LABEL: Record<SafetyCounter, string> = {
   playersCreated: "players created",
   teamsCreated: "teams created",
   leaguesCreated: "leagues created",
   suggestionsRaised: "suggestions raised",
 };
+
+const noteFor = (exceeded: ReadonlyArray<SafetyExceeded>): string =>
+  exceeded.some((e) => e.counter === "suggestionsRaised") ? SUGGESTIONS_NOTE : "";
 
 /**
  * `ok` when no count is over its threshold. Over, and `override` is true: still
@@ -67,7 +73,7 @@ export function checkSafetyStop(
   const parts = exceeded.map((e) => `${e.count} ${LABEL[e.counter]} (limit ${e.threshold})`);
   return {
     ok: false,
-    reason: `Safety stop: the night would write ${parts.join(", ")}. Nothing was written; rerun with the override to go through.`,
+    reason: `Safety stop: the night would write ${parts.join(", ")}.${noteFor(exceeded)} Nothing was written; rerun with the override to go through.`,
     exceeded,
   };
 }
@@ -111,7 +117,7 @@ export function checkApplyOverrun(
   const parts = exceeded.map((e) => `${e.count} ${LABEL[e.counter]} (limit ${e.threshold})`);
   return {
     ok: false,
-    reason: `Safety stop: the night wrote ${parts.join(", ")}, past what its plan counted. No further chunk was written; the rest is read again on the next run.`,
+    reason: `Safety stop: the night wrote ${parts.join(", ")}, past what its plan counted.${noteFor(exceeded)} No further chunk was written; the rest is read again on the next run.`,
     exceeded,
   };
 }

@@ -13,6 +13,7 @@ import type { Id } from "./_generated/dataModel";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { normalizeTeamName } from "./teams";
 import { normalizePlayerName } from "./players";
+import { linkPlayerSourceId, sourceIdsOfPlayer } from "./lib/playerSourceIds";
 import { basketballSyncIo } from "./basketballSync";
 import { CARRY_CAPS } from "./lib/mlbSync/carryCaps";
 import { emptyCounts } from "./lib/mlbSync/runCounts";
@@ -492,6 +493,33 @@ describe("basketballCoachHistory: a run", () => {
     expect(asked.map((r) => [r.kind, r.syncSource])).toEqual([["playerIdentity", "espnBasketball"]]);
     const row = await t.run(async (ctx) => ctx.db.get(ewan));
     expect(row?.teamYears).toBeUndefined();
+  });
+
+  // NEO-817: the history run never takes a newer id. Only the nightly sends the
+  // team's fetched list, and without it a changed id is asked about as before.
+  test("a coach NB holds under another id, with the season already covered, is asked about, never given the new id", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const rowena = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("players", {
+        name: "Rowena Thistledown",
+        nameNormalized: normalizePlayerName("Rowena Thistledown"),
+        sportId: w.sportId,
+        birthYear: 1970,
+        teamYears: [{ teamId: w.foxes, fromYear: 2013, toYear: 2013, role: "manager" }],
+        lastUpdated: 1_700_000_000_000,
+      });
+      await linkPlayerSourceId(ctx, id, "espnNbaCoachId", "9100099");
+      return id;
+    });
+    installEspn(nbaWorld());
+    await run(t, { league: "nba", fromSeason: 2013, toSeason: 2013 });
+    expect((await t.run((ctx) => sourceIdsOfPlayer(ctx, rowena))).espnNbaCoachId).toBe("9100099");
+    expect(await holderOf(t, "espnNbaCoachId", "9100001")).toBeNull();
+    const asked = await t.run(async (ctx) =>
+      (await ctx.db.query("mlbSyncSuggestions").collect()).filter((r) => r.targetId === rowena),
+    );
+    expect(asked.map((r) => [r.kind, r.syncSource])).toEqual([["playerIdentity", "espnBasketball"]]);
   });
 
   test("a failed team read fails that team only; the others are written and the season is partial", async () => {

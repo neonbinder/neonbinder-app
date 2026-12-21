@@ -11,20 +11,26 @@
  * carries that for everyone else.
  */
 
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // The hub and layout render without Convex, but the Teams page underneath
 // needs a provider. These cases stub the sub-routes, so the mock only has to
 // satisfy imports.
-vi.mock("convex/react", () => ({
-  useQuery: () => undefined,
+const openCounts = vi.hoisted(() => ({ answer: undefined as { open: number; more: boolean } | undefined }));
+
+vi.mock("convex/react", async () => {
+  const { getFunctionName } = await import("convex/server");
+  return {
+  // NEO-916: the one query the layout itself reads, the open-request count behind the pink bubble.
+  useQuery: (ref: never) => (getFunctionName(ref) === "requests:crewOpenCounts" ? openCounts.answer : undefined),
   useMutation: () => vi.fn(),
   useAction: () => vi.fn(),
   // The hub's "Sets to build" reads once through the client; here it never answers.
   useConvex: () => ({ query: () => new Promise(() => {}) }),
-}));
+  };
+});
 
 vi.mock("@/src/hooks/useIsAdmin", () => ({ useIsAdmin: () => ({ isAdmin: true, isLoaded: true }) }));
 
@@ -54,6 +60,10 @@ function renderAt(path: string) {
 }
 
 describe("AdminSectionLayout", () => {
+  beforeEach(() => {
+    openCounts.answer = undefined;
+  });
+
   it("links to every tool", () => {
     renderAt("/admin");
     const nav = screen.getByRole("navigation", { name: "Admin sections" });
@@ -78,7 +88,7 @@ describe("AdminSectionLayout", () => {
       ["Caption Words", "/admin/caption-words"],
       ["Pipeline Runs", "/admin/pipeline-runs"],
       // NEO-361.
-      ["Card Requests", "/admin/card-requests"],
+      ["Collector Requests", "/admin/card-requests"],
       // NEO-370.
       ["Sync Status", "/admin/sync-status"],
     ]);
@@ -93,7 +103,7 @@ describe("AdminSectionLayout", () => {
     ["/admin/tags", "Tags"],
     ["/admin/caption-words", "Caption Words"],
     ["/admin/pipeline-runs", "Pipeline Runs"],
-    ["/admin/card-requests", "Card Requests"],
+    ["/admin/card-requests", "Collector Requests"],
     ["/admin/sync-status", "Sync Status"],
   ])("marks %s as the current page", (path, label) => {
     renderAt(path);
@@ -103,6 +113,44 @@ describe("AdminSectionLayout", () => {
     ).toBe("page");
     // Exactly one — two current tools is as wrong as none.
     expect(nav.querySelectorAll("[aria-current='page']").length).toBe(1);
+  });
+
+  describe("the pink count on Collector Requests (NEO-916)", () => {
+    const requestsLink = () => screen.getByRole("link", { name: "Collector Requests" });
+
+    it("shows nothing while the count loads and at zero", () => {
+      renderAt("/admin/set-builder");
+      expect(requestsLink().querySelector(".tab-count")).toBeNull();
+      expect(requestsLink().hasAttribute("aria-describedby")).toBe(false);
+      cleanup();
+      openCounts.answer = { open: 0, more: false };
+      renderAt("/admin/set-builder");
+      expect(requestsLink().querySelector(".tab-count")).toBeNull();
+    });
+
+    it.each([
+      [{ open: 7, more: false }, "7"],
+      [{ open: 99, more: true }, "99+"],
+    ])("shows %j as %s, pink, with the word open as its description and the link's name unchanged", (answer, text) => {
+      openCounts.answer = answer;
+      renderAt("/admin/set-builder");
+      const link = requestsLink();
+      const badge = link.querySelector(".tab-count");
+      expect(badge?.classList.contains("tab-count-pink")).toBe(true);
+      expect(badge?.textContent).toBe(`${text} open`);
+      expect(badge?.getAttribute("aria-hidden")).toBe("true");
+      // The name is the label alone; the count is the description.
+      expect(screen.getByRole("link", { name: "Collector Requests" })).toBe(link);
+      expect(link.getAttribute("aria-describedby")).toBe(badge?.id);
+    });
+
+    it("sits on the tab whether it is the current page or not, and on no other tab", () => {
+      openCounts.answer = { open: 3, more: false };
+      renderAt("/admin/card-requests");
+      expect(requestsLink().getAttribute("aria-current")).toBe("page");
+      expect(requestsLink().querySelector(".tab-count")).not.toBeNull();
+      expect(screen.getByRole("navigation", { name: "Admin sections" }).querySelectorAll(".tab-count")).toHaveLength(1);
+    });
   });
 
   it("heads the section with the one h1 on the page", () => {

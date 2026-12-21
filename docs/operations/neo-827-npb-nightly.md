@@ -46,6 +46,30 @@ team-season, an id) reach NB.
   printed romaji nor readable kana) is not created and is listed in the run
   detail as `Could not name <id> (<club>)`; a question needs an NB player to
   hang on, and there is none.
+- **A changed player id (NEO-817).** npb.jp sometimes prints a person under a
+  new player id, so NB's row holds the old one and his name finds one player
+  linked to a different npb.jp id, asked about every night. Jason: "I'd rather
+  have the newest id stored so that we correctly pick up any updates, like
+  changing teams", for players and coaches, in every sync (`lib/newestId.ts`).
+  The person takes the incoming id and no question is raised when: nobody holds
+  the incoming id; he is the only player of his name in baseball (aliases
+  count); he holds a different npb.jp id; his birth year does not conflict with
+  the row's (only both known and different blocks); he already has a stint for
+  this club covering the season (an undated or open stint counts); his held id
+  is not among the ids on the club's roster page that night (every printed id,
+  including people who could not be named; both ids on the page is two people,
+  so it asks); the incoming id does not share a normalised name with another
+  different id of the people the page names (none of them is swapped in,
+  whichever write chunk it falls in; one person listed twice under one id is not
+  a tie); he is not too young at the season for the loader to match (the NEO-725
+  age rule); and no other row of the same call would take the same player.
+  The old id is discarded, nothing else on the row changes (his birth date is
+  not filled that night), and a question already open for him is answered by
+  the same night's sweep. The run counts each swap (`idsSwapped` in the night's
+  detail counts, plan and apply alike); each swap is a question the night used
+  to raise, so the safety stop adds `idsSwapped` to `suggestionsRaised` against
+  the suggestions limit (300), and its message says so; the stored and shown
+  counts stay apart.
 
 ## 1. The commands
 

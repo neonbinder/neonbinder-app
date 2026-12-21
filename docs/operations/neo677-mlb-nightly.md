@@ -37,6 +37,40 @@ public MLB Stats API host, `statsapi.mlb.com`.
   later night; only approving or dismissing the question frees him. There is one
   open question per MLB person (a new raise replaces the old row), so a rerun is
   quiet.
+- **A changed MLB id (NEO-817).** MLB sometimes gives a person a second person
+  id (a former player becomes a coach), so NB's row holds the old one and the
+  name finds one player linked to a different MLB person, asked about every
+  night. Jason: "I'd rather have the newest id stored so that we correctly pick
+  up any updates, like changing teams", for players and coaches, in every sync
+  (`lib/newestId.ts`). In the current season's nightly, for a roster, manager or
+  coach row (a rehab row and the draft are left out), the player takes the
+  incoming id and no question is raised when: nobody holds the incoming id; he is
+  the only player of his name in the sport (aliases count); he holds a different
+  MLB id; his birth year does not conflict with the row's (only both known and
+  different blocks); he already has a stint for this club, in this role,
+  covering the season (an undated or open stint counts); his held id is not on
+  the club's list tonight (its player roster and its coach roster, managers
+  included, each as the MLB adapter returns the rows; it drops unnamed ones
+  first); the incoming id does not share a normalised name with another
+  different id on that list (two ids with one name on the club are two people
+  or a repeat, so none is swapped in, whichever chunk or group they fall in;
+  one person listed twice under one id is not a tie); he is not too young at the
+  season for the loader to match (the NEO-725 age rule, with the season the
+  loader writes the stint in); and no other row of the same call would take the
+  same player. The club's coach roster is read before the player write and the
+  same list (and tie list) goes to the players, the managers and the coaches, so
+  the old id on the coach roster and the new one on the player roster still
+  asks, on every night. If either roster read failed, no list goes to any group
+  and nothing swaps, while the players and staff are written as before. The old
+  id is discarded, nothing else on the row changes. Anything else is asked as before. This runs before the
+  leave-alone above, so a question already open for such a person is answered by
+  the same night's sweep. A swapped person is left alone for the rest of that
+  night. A history run never does it. The rosters pass counts each swap
+  (`idsSwapped`, a count only, in the night's detail counts, plan and apply
+  alike). Each swap is a question the night used to raise, so the safety stop
+  adds `idsSwapped` to `suggestionsRaised` when it compares against the
+  suggestions limit (300), and its message says so; the stored and shown counts
+  stay apart.
 - **Does not:** delete or rename an NB row; overwrite a value NB already holds
   (a difference is a suggestion); create anyone from the people feed; write a
   stint for a club whose name MLB gives differently (its roster waits until an

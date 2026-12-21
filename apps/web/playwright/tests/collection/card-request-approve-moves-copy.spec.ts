@@ -1,5 +1,5 @@
 // NEO-361 (R1): a collector asks for a card the catalog doesn't have, owns it
-// straight away, and when our crew adds it (the admin's Card Requests review,
+// straight away, and when our crew adds it (the admin's Collector Requests review,
 // "Add and approve") their copy lands on the new catalog card by itself: the
 // checklist shows it held. (NEO-431: the request carries a front and a back
 // photo through the photo box the card drawer's Add form shares; they preview
@@ -15,9 +15,8 @@
 // thread takes the list's place, with "Back to requests"; on desktop browser
 // Back steps out of the thread.
 //
-// The admin enters Card Requests at `?status=waiting`, a URL that names a view:
-// the bare page lands on Sync reports when only sync reports hold an unread
-// message, which other workers decide on a shared deployment.
+// The admin enters Collector Requests at its bare URL, which is always Waiting:
+// every open request, whatever its kind (NEO-916).
 //
 // One account plays both parts: the worker's account is the collector who asks
 // (through /collection > Checklists > "Request a card") and the admin who
@@ -153,14 +152,14 @@ test(
     await expect(page.getByRole("status").filter({ hasText: new RegExp(`#${escapeRe(number)}.*to Main`) })).toBeVisible();
 
     // --- The admin adds it and approves ------------------------------------------
-    await page.goto("/admin/card-requests?status=waiting");
-    await expect(page.getByRole("heading", { level: 2, name: "Card Requests" })).toBeVisible();
+    await page.goto("/admin/card-requests");
+    await expect(page.getByRole("heading", { level: 2, name: "Collector Requests" })).toBeVisible();
     await expect(page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: "Waiting", exact: true })).toBeChecked();
     const queued = page
       .getByRole("region", { name: "Requests" })
       .getByRole("button", { name: new RegExp(`^Card: ${escapeRe(label)}`) });
     // The queue says the request came with photos.
-    await expect(queued.getByText(/· photos$/)).toBeVisible();
+    await expect(queued.getByText(/^photos · /)).toBeVisible();
     await queued.click();
     const review = page.getByRole("region", { name: "Review" });
     await expect(review.getByRole("heading", { level: 3, name: `Card: ${label}` })).toBeFocused();

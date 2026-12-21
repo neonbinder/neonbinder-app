@@ -63,6 +63,7 @@ import {
 } from "./lib/playerSourceIds";
 import { basketballSportId, findBasketballSportId } from "./lib/basketballSync/sportRow";
 import { findFootballSportId, footballSportId } from "./lib/footballSync/sportRow";
+import { findHockeySportId, hockeySportId } from "./lib/hockeySync/sportRow";
 import { sourceWordsOf } from "../lib/mlb-sync/source-words";
 import { assertBirthDate, isBirthDate } from "./lib/birthDate";
 import { isMlbamId } from "./lib/mlbamId";
@@ -348,6 +349,8 @@ async function findSourceSportId(
     case "wehoopCollege":
     case "espnCollegeBasketball":
       return await findBasketballSportId(ctx);
+    case "nhl":
+      return await findHockeySportId(ctx);
   }
 }
 
@@ -369,6 +372,8 @@ async function sourceSportId(
     case "wehoopCollege":
     case "espnCollegeBasketball":
       return await basketballSportId(ctx);
+    case "nhl":
+      return await hockeySportId(ctx);
   }
 }
 
@@ -416,6 +421,8 @@ async function livePending(
   cap: number,
   /** `total`: `cap` rows are examined across every kind (the subscribed reads); else `cap` per kind. */
   scope: "total" | "perKind" = "perKind",
+  /** NEO-907: filled with the id of every row examined and found dead, for `livePendingInSport`. */
+  dead?: Set<string>,
 ): Promise<{
   rows: Array<{ row: SuggestionRow; target: Doc<"teams"> | Doc<"players"> }>;
   capped: boolean;
@@ -436,11 +443,111 @@ async function livePending(
       const target = await readTarget(ctx, row);
       if (target !== null && (await holdsLive(ctx, row, target))) {
         rows.push({ row, target });
+      } else {
+        dead?.add(row._id);
       }
     }
   }
   if (rows.length > cap) capped = true;
   return { rows: rows.slice(0, cap), capped };
+}
+
+/** NEO-907 — the NB sport's sources: MLB (`undefined`, baseball's) and every other source that maps to it. */
+async function sourcesOfSport(
+  ctx: QueryCtx,
+  sportId: Id<"selectorOptions">,
+): Promise<Array<SyncSource | undefined>> {
+  const out: Array<SyncSource | undefined> = [];
+  if ((await findBaseballSportId(ctx)) === sportId) out.push(undefined);
+  for (const source of SYNC_SOURCES) {
+    if ((await findSourceSportId(ctx, source)) === sportId) out.push(source);
+  }
+  return out;
+}
+
+/**
+ * NEO-907 — the player "Needs review" list for one sport.
+ *
+ * `livePending` reads the oldest `LIST_CAP` rows of each kind across every
+ * sport, so a sport whose rows sit behind thousands of another sport's older
+ * ones (hockey behind football) was never in the answer. The sport's own part
+ * is therefore read from the sport's sources (`by_kind_and_source`), and added
+ * to the rows today's unscoped read returns for that sport, so nothing shown
+ * before disappears. A row is in the sport when its player's home or an
+ * additional sport is it, the test the screen's own filter applies.
+ *
+ *  - Unscoped part: exactly `livePending(players, LIST_CAP)`, kept when the
+ *    target is in the sport.
+ *  - Own part: per kind, up to `LIST_CAP` rows across the sport's sources (a
+ *    row the unscoped part judged dead, or already kept, is skipped, but still
+ *    counts against the bound), at most `LIST_CAP` live rows in all.
+ *  - Order: kind order, then creation order, the order the unscoped read has.
+ *
+ * Documents read, worst case: the unscoped read as today (4 kinds x 201 rows,
+ * each with its target and the live check's reads), plus the own part (4 x 201
+ * rows and the same per row), plus about a dozen sport lookups and one
+ * additional-sports read per kept row. In practice the two overlap and the own
+ * part adds the sport's own rows only.
+ *
+ * `capped` is true when the sport's own rows were cut off: more rows from its
+ * sources than the bound examined, or more live ones than `LIST_CAP`. The
+ * unscoped part does not set it: a row it left unread could belong to the sport
+ * only through another source's row for a player who also plays it, which
+ * cannot be told without reading every row, so the flag speaks for what can be
+ * counted.
+ */
+async function livePendingInSport(
+  ctx: QueryCtx,
+  sportId: Id<"selectorOptions">,
+): Promise<{
+  rows: Array<{ row: SuggestionRow; target: Doc<"teams"> | Doc<"players"> }>;
+  capped: boolean;
+}> {
+  const dead = new Set<string>();
+  const unscoped = await livePending(ctx, "players", LIST_CAP, "perKind", dead);
+  const rows: Array<{ row: SuggestionRow; target: Doc<"teams"> | Doc<"players"> }> = [];
+  const kept = new Set<string>();
+  for (const entry of unscoped.rows) {
+    if (await playerBelongsToSport(ctx, entry.target as Doc<"players">, sportId)) {
+      rows.push(entry);
+      kept.add(entry.row._id);
+    }
+  }
+  const own: typeof rows = [];
+  let capped = false;
+  const sources = await sourcesOfSport(ctx, sportId);
+  for (const kind of PLAYER_SUGGESTION_KINDS) {
+    let budget = LIST_CAP;
+    for (const syncSource of sources) {
+      const found = await ctx.db
+        .query("mlbSyncSuggestions")
+        .withIndex("by_kind_and_source", (q) => q.eq("kind", kind).eq("syncSource", syncSource))
+        .take(budget + 1);
+      if (found.length > budget) capped = true;
+      const examined = found.slice(0, budget);
+      budget -= examined.length;
+      for (const row of examined) {
+        if (dead.has(row._id) || kept.has(row._id)) continue;
+        const target = await readTarget(ctx, row);
+        if (
+          target !== null &&
+          (await holdsLive(ctx, row, target)) &&
+          (await playerBelongsToSport(ctx, target as Doc<"players">, sportId))
+        ) {
+          own.push({ row, target });
+        }
+      }
+    }
+  }
+  if (own.length > LIST_CAP) capped = true;
+  rows.push(...own.slice(0, LIST_CAP));
+  const kindOrder = new Map<string, number>(PLAYER_SUGGESTION_KINDS.map((k, i) => [k, i]));
+  rows.sort(
+    (a, b) =>
+      (kindOrder.get(a.row.kind) ?? 0) - (kindOrder.get(b.row.kind) ?? 0) ||
+      a.row._creationTime - b.row._creationTime,
+  );
+  return { rows, capped };
 }
 
 /**
@@ -993,7 +1100,7 @@ export const sweepResolved = internalMutation({
      * college nightly's (NEO-772); "npb" = the npb.jp nightly's (NEO-827);
      * "hoopr", "wehoop" and "espnBasketball" = the basketball night's (NEO-834);
      * "hooprCollege", "wehoopCollege" and "espnCollegeBasketball" = the college
-     * basketball night's (NEO-835).
+     * basketball night's (NEO-835); "nhl" = the NHL night's (NEO-907).
      * Each sync sweeps only its own rows, under its own flag.
      */
     syncSource: v.optional(syncSourceValidator),
@@ -1034,6 +1141,9 @@ export const sweepResolved = internalMutation({
       throw new ConvexError(
         "The college basketball sync is off (COLLEGE_BASKETBALL_SYNC_ENABLED is not true).",
       );
+    }
+    if (args.syncSource === "nhl" && process.env.HOCKEY_SYNC_ENABLED !== "true") {
+      throw new ConvexError("The hockey sync is off (HOCKEY_SYNC_ENABLED is not true).");
     }
     const page = await ctx.db
       .query("mlbSyncSuggestions")
@@ -1129,13 +1239,20 @@ export const pendingTargets = query({
   },
 });
 
-/** The "Needs review" list: every pending row of a screen, regardless of its sport. */
+/**
+ * The "Needs review" list: every pending row of a screen, regardless of its
+ * sport, or (NEO-907, players) the rows of the `sportId` given.
+ */
 export const listPending = query({
-  args: { screen: screenValidator },
+  args: { screen: screenValidator, sportId: v.optional(v.id("selectorOptions")) },
   returns: v.object({ rows: v.array(suggestionViewValidator), capped: v.boolean() }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const { rows, capped } = await livePending(ctx, args.screen, LIST_CAP);
+    // NEO-907: with a sport, the players screen reads that sport's own rows too.
+    const { rows, capped } =
+      args.screen === "players" && args.sportId !== undefined
+        ? await livePendingInSport(ctx, args.sportId)
+        : await livePending(ctx, args.screen, LIST_CAP);
     const cache: TeamLabelCache = new Map();
     const out: SuggestionView[] = [];
     for (const { row, target } of rows) {
@@ -2257,6 +2374,24 @@ const collegeBasketballTeamIdsOf = (
   span: SeasonSpan,
 ) => linkedTeamIdsOf(ctx, player, season, (ids) => ids.espnCollegeBasketballTeamId !== undefined, span);
 
+/** NEO-907 — the NHL team slot's teams (`nhlTeamId`). One id may sit on two era rows; each stint names its own row. */
+const nhlTeamIdsOf = (ctx: QueryCtx | MutationCtx, player: Doc<"players">, season: number) =>
+  linkedTeamIdsOf(ctx, player, season, (ids) => ids.nhlTeamId !== undefined);
+
+/**
+ * NEO-907 — the stint year an NHL take-off undoes: the one the NHL roster pass
+ * last read (`hockeySyncState` `nhlRosters` `lastRun.season`, NB's stint year,
+ * the season's start year), the calendar year before any night has. Never the
+ * `nhlDraft` row, whose season is a calendar year and writes no stint.
+ */
+async function hockeyUndoSeason(ctx: QueryCtx | MutationCtx): Promise<number> {
+  const row = await ctx.db
+    .query("hockeySyncState")
+    .withIndex("by_pass", (q) => q.eq("pass", "nhlRosters"))
+    .first();
+  return row?.lastRun?.season ?? new Date().getUTCFullYear();
+}
+
 /**
  * NEO-834 — the stint year a basketball take-off undoes: the one the league's
  * roster pass last read (`basketballSyncState` `nbaRosters` / `wnbaRosters`
@@ -2294,10 +2429,12 @@ type UndoPlan = ReturnType<typeof planUndoLink>;
  * read, so taking one league's link back takes only that league's stints.
  * `mcbb` and `wcbb` (NEO-835) are ESPN's men's and women's college athlete ids
  * (`espnMcbbAthleteId`, `espnWcbbAthleteId`), the same rule read for the college
- * basketball team slot with the source's two-year season, `{L-1, L}`. The
- * ESPN id is a link only, and a coach key's stints (NFL, college, NBA or WNBA)
- * are manager stints, which that rule always keeps, so none of them contributes
- * a plan.
+ * basketball team slot with the source's two-year season, `{L-1, L}`. `nhl`
+ * (NEO-907) is the NHL player id (`nhlPlayerId`), the same rule read for the
+ * NHL team slot in the stint year the NHL roster pass last read. The
+ * ESPN id is a link only, and a coach key's stints (NFL, college, NBA, WNBA or
+ * NHL) are manager stints, which that rule always keeps, so none of them
+ * contributes a plan.
  */
 type HeldLinks = {
   held: PlayerSourceIdMap;
@@ -2311,6 +2448,7 @@ type HeldLinks = {
   wnba?: { season: number; plan: UndoPlan };
   mcbb?: { season: number; plan: UndoPlan };
   wcbb?: { season: number; plan: UndoPlan };
+  nhl?: { season: number; plan: UndoPlan };
 };
 
 /** NEO-835 — one college basketball side of `readHeldLinks`: the source's span, its pass's season. */
@@ -2409,6 +2547,17 @@ async function readHeldLinks(
   if (held.espnWcbbAthleteId !== undefined) {
     links.wcbb = await collegeBasketballLink(ctx, player, "wehoopCollege");
   }
+  if (held.nhlPlayerId !== undefined) {
+    const season = await hockeyUndoSeason(ctx);
+    links.nhl = {
+      season,
+      plan: planUndoLink({
+        player,
+        season,
+        mlbTeamIds: await nhlTeamIdsOf(ctx, player, season),
+      }),
+    };
+  }
   return links;
 }
 
@@ -2432,6 +2581,7 @@ function combinedTakeBack(links: HeldLinks): {
     links.wnba?.plan,
     links.mcbb?.plan,
     links.wcbb?.plan,
+    links.nhl?.plan,
   ].filter(
     (plan): plan is UndoPlan => plan !== undefined,
   );
@@ -2611,7 +2761,7 @@ async function raiseSourceQuestion(
  * Take every sync link off a player, in one transaction: what the MLB Undo
  * link did (NEO-699), what each football take-off did (NEO-771; the college
  * one, NEO-772; the npb.jp one, NEO-827; the NBA and WNBA ones, NEO-834; the
- * college basketball ones, NEO-835) and the Wikidata id, as one operation. Nothing is stored about what a link added, so
+ * college basketball ones, NEO-835; the NHL one, NEO-907) and the Wikidata id, as one operation. Nothing is stored about what a link added, so
  * this is the rule in `planUndoLink` (the same one the preview shows), once
  * per side that holds an id:
  *  - the MLB id and the Wikidata id come off `externalIds`; the football ids
@@ -2739,6 +2889,12 @@ export const removeSyncLinks = mutation({
         const key = { slot: "espnWcbbAthleteId" as const, value };
         if (await raiseSourceQuestion(ctx, player, "wehoopCollege", key, links.wcbb)) asked = true;
       }
+    }
+    // NEO-907: the NHL player id, one id per person. The NHL coach link came off in the loop above with no plan or question.
+    const nhlValue = links.held.nhlPlayerId;
+    if (links.nhl && nhlValue !== undefined) {
+      const key = { slot: "nhlPlayerId" as const, value: nhlValue };
+      if (await raiseSourceQuestion(ctx, player, "nhl", key, links.nhl)) asked = true;
     }
     return { status: "removed" as const, asked };
   },

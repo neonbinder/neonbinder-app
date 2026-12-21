@@ -124,8 +124,12 @@ export const REVIEW_PARAM = "review";
  * league filter beside it. `on` reads false the moment the count reaches zero
  * (the toggle hides at zero, and a list the operator cannot leave would be a
  * trap) and the stale param is dropped.
+ *
+ * `sportId` (NEO-907, Players) is the screen's Sport filter: the list then
+ * reads that sport's own rows (a sport's rows can sit behind another sport's
+ * older ones). The count and the badges stay across every sport.
  */
-export function useMlbReview(screen: Screen) {
+export function useMlbReview(screen: Screen, sportId?: Id<"selectorOptions">) {
   const [searchParams, setSearchParams] = useSearchParams();
   const wanted = searchParams.get(REVIEW_PARAM) === "1";
   const targets = useQuery(api.mlbSyncSuggestions.pendingTargets, { screen });
@@ -151,7 +155,7 @@ export function useMlbReview(screen: Screen) {
   }, [wanted, empty, setOn]);
   const list = useQuery(
     api.mlbSyncSuggestions.listPending,
-    on ? { screen } : "skip",
+    on ? { screen, ...(sportId !== undefined ? { sportId } : {}) } : "skip",
   );
   const targetIds = useMemo(
     () => new Set<string>((targets?.targetIds ?? []) as string[]),

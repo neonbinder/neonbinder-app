@@ -160,6 +160,15 @@ describe("RequestReview", () => {
     expect(screen.queryByLabelText("Note to the collector (optional)")).toBeNull();
   });
 
+  it("an added request opens as a record: its thread, and nothing to decide (NEO-916: opened from Resolved)", () => {
+    answers.set("collectionRequests:review", review({ status: "added", decidedAt: 5 }));
+    show();
+    expect(threadProps.at(-1)).toEqual({ side: "crew", id: "r1" });
+    expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add and approve" })).toBeNull();
+    expect(screen.queryByText("That request isn't there anymore.")).toBeNull();
+  });
+
   it("a declined request can still be approved (a change of mind), with no Decline", () => {
     answers.set("collectionRequests:review", review({ status: "declined", decidedAt: 5 }));
     show();

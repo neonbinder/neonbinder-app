@@ -359,6 +359,13 @@ export const applyCoaches = internalMutation({
     entries: v.array(v.object({ coachId: v.string(), name: v.string() })),
     plannedKeys: v.optional(v.array(v.string())),
     plannedAskedKeys: v.optional(v.array(v.string())),
+    /**
+     * NEO-817: every id the source gave for this team tonight, as the adapter
+     * returned the rows (it drops unnamed or unreadable ones first), sent by
+     * the current night with each chunk. Absent (a history run) a changed id is
+     * never swapped (`lib/newestId.ts`).
+     */
+    fetchedIds: v.optional(v.array(v.string())),
   },
   returns: footballChunkResultValidator,
   handler: async (ctx, args) =>
@@ -373,6 +380,7 @@ export const applyCoaches = internalMutation({
         entries: args.entries.map((e) => ({ key: e.coachId, name: e.name })),
         plannedKeys: keysInSlot(slot, args.plannedKeys),
         plannedAskedKeys: keysInSlot(slot, args.plannedAskedKeys),
+        ...(args.fetchedIds !== undefined ? { fetchedIds: args.fetchedIds } : {}),
       });
       return scopedResult(slot, out);
     }),

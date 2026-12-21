@@ -210,6 +210,19 @@ export const applyRoster = internalMutation({
     plannedAdoptedKeys: v.optional(v.array(v.string())),
     plannedAskedKeys: v.optional(v.array(v.string())),
     nightShared: v.optional(v.array(v.id("players"))),
+    /**
+     * NEO-817: every id the source gave for this team tonight, as the adapter
+     * returned the rows (it drops unnamed or unreadable ones first), sent by
+     * the current night with each chunk. Absent (a history run) a changed id is
+     * never swapped (`lib/newestId.ts`).
+     */
+    fetchedIds: v.optional(v.array(v.string())),
+    /**
+     * NEO-817: the ids among `fetchedIds` that share a normalised name with
+     * another one of the team's (`tiedIdsOf`), sent with each chunk; none is
+     * swapped in. Absent (a history run) nothing swaps at all.
+     */
+    tiedIds: v.optional(v.array(v.string())),
   },
   returns: footballChunkResultValidator,
   handler: async (ctx, args) =>
@@ -232,6 +245,8 @@ export const applyRoster = internalMutation({
         plannedAdoptedKeys: args.plannedAdoptedKeys,
         plannedAskedKeys: args.plannedAskedKeys,
         nightShared: args.nightShared,
+        ...(args.fetchedIds !== undefined ? { fetchedIds: args.fetchedIds } : {}),
+        ...(args.tiedIds !== undefined ? { tiedIds: args.tiedIds } : {}),
       });
 
       // 5. D4: a CUT ends an OPEN playing stint on this team at S (BC2).
@@ -291,6 +306,19 @@ export const applyCoaches = internalMutation({
     entries: v.array(coachEntryValidator),
     plannedKeys: v.optional(v.array(v.string())),
     plannedAskedKeys: v.optional(v.array(v.string())),
+    /**
+     * NEO-817: every id the source gave for this team tonight, as the adapter
+     * returned the rows (it drops unnamed or unreadable ones first), sent by
+     * the current night with each chunk. Absent (a history run) a changed id is
+     * never swapped (`lib/newestId.ts`).
+     */
+    fetchedIds: v.optional(v.array(v.string())),
+    /**
+     * NEO-817: the ids among `fetchedIds` that share a normalised name with
+     * another one of the team's (`tiedIdsOf`), sent with each chunk; none is
+     * swapped in. Absent (a history run) nothing swaps at all.
+     */
+    tiedIds: v.optional(v.array(v.string())),
   },
   returns: footballChunkResultValidator,
   handler: async (ctx, args) =>
@@ -310,6 +338,8 @@ export const applyCoaches = internalMutation({
         })),
         plannedKeys: args.plannedKeys,
         plannedAskedKeys: args.plannedAskedKeys,
+        ...(args.fetchedIds !== undefined ? { fetchedIds: args.fetchedIds } : {}),
+        ...(args.tiedIds !== undefined ? { tiedIds: args.tiedIds } : {}),
       }),
     ),
 });
