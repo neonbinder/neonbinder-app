@@ -5,8 +5,9 @@
  * agent cannot starve the account's other connections and one account cannot
  * spread a flood over many keys:
  *
- *   - every `tools/call`        120 a minute
- *   - calls that write           30 a minute (on top of the above)
+ *   - every request that passes verification (initialize, tools/list,
+ *     tools/call, ping)         120 a minute
+ *   - tool calls that write      30 a minute (on top of the above)
  *
  * The counters live in the `@convex-dev/rate-limiter` component's own tables;
  * nothing of ours stores them. Not configurable at runtime (Jason: no knob).
@@ -36,21 +37,19 @@ const limiter = new RateLimiter(components.rateLimiter, {
 type LimitCtx = Parameters<typeof limiter.limit>[0];
 
 /**
- * Takes one call's tokens. `false` means over a limit: the call must not run.
- * Stops at the first budget that refuses.
+ * Takes one token from one budget: `"calls"` for a request, `"writes"` for a
+ * tool call that writes (taken as well as, never instead of, the request's
+ * own `"calls"` token). `false` means over the limit: the request must not run.
  */
 export async function takeMcpCall(
   ctx: LimitCtx,
   who: { subject: string; credentialId: string },
-  writes: boolean,
+  budget: "calls" | "writes",
 ): Promise<boolean> {
-  const keys = [`user:${who.subject}`, `credential:${who.credentialId}`];
-  const names = writes ? (["mcpCalls", "mcpWrites"] as const) : (["mcpCalls"] as const);
-  for (const name of names) {
-    for (const key of keys) {
-      const result = await limiter.limit(ctx, name, { key });
-      if (!result.ok) return false;
-    }
+  const name = budget === "writes" ? "mcpWrites" : "mcpCalls";
+  for (const key of [`user:${who.subject}`, `credential:${who.credentialId}`]) {
+    const result = await limiter.limit(ctx, name, { key });
+    if (!result.ok) return false;
   }
   return true;
 }

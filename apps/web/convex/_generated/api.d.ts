@@ -342,6 +342,7 @@ import type * as lib_splitPlayerNames from "../lib/splitPlayerNames.js";
 import type * as lib_stickerCaption from "../lib/stickerCaption.js";
 import type * as lib_stickerMinimum from "../lib/stickerMinimum.js";
 import type * as lib_stintRole from "../lib/stintRole.js";
+import type * as lib_stripInvisible from "../lib/stripInvisible.js";
 import type * as lib_syncActor from "../lib/syncActor.js";
 import type * as lib_syncSportRow from "../lib/syncSportRow.js";
 import type * as lib_teamEra from "../lib/teamEra.js";
@@ -831,6 +832,7 @@ declare const fullApi: ApiFromModules<{
   "lib/stickerCaption": typeof lib_stickerCaption;
   "lib/stickerMinimum": typeof lib_stickerMinimum;
   "lib/stintRole": typeof lib_stintRole;
+  "lib/stripInvisible": typeof lib_stripInvisible;
   "lib/syncActor": typeof lib_syncActor;
   "lib/syncSportRow": typeof lib_syncSportRow;
   "lib/teamEra": typeof lib_teamEra;

@@ -55,6 +55,7 @@ import { hasAttribute } from "./lib/cardAttributes";
 import { normalizeStickerCaption } from "./lib/stickerCaption";
 import { nameKeyOf, takeFactsInto } from "./lib/tidyOpenPass";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
+import { stripInvisible } from "./lib/stripInvisible";
 import { hasCardName } from "../lib/cards/unnamed-card";
 import { cardPlayerNamesText } from "../lib/cards/card-player-names";
 import { teamFullName } from "../lib/teams/team-name";
@@ -432,7 +433,23 @@ type NameSpec = {
   proofLeafId?: Id<"selectorOptions">;
 };
 
-const keyMatches = (key: string) => (name: string) => normalizeEntityName(name) === key;
+/**
+ * An answer's `printed` may reach us from the MCP, whose results show names with
+ * invisible characters stripped (`stripInvisible`), so the stored spelling can
+ * carry characters the echo lacks. Both sides are stripped before they are
+ * compared. The web sends the stored string itself: identical behaviour.
+ */
+const keyMatches = (key: string) => (name: string) =>
+  normalizeEntityName(stripInvisible(name)) === key;
+
+/** The key of an answer's printed name, read the way `keyMatches` reads a stored one. */
+const printedKey = (printed: string): string => nameAndKey(stripInvisible(printed)).key;
+
+/** The spelling a card holds for the answered name while it waits, for the writers that match by stored key. */
+function waitingNameOn(card: Card, kind: "player" | "team", key: string): string | undefined {
+  const names = kind === "team" ? card.pendingTeamNames : card.pendingPlayerNames;
+  return (names ?? []).find(keyMatches(key));
+}
 
 /** One card against a name answer: already so, refused, waiting to be written, or not for this card. */
 async function classifyName(
@@ -497,7 +514,7 @@ async function nameFlow(st: PageState, spec: NameSpec): Promise<void> {
   const { ctx } = st;
   let key: string;
   try {
-    key = nameAndKey(spec.printed).key;
+    key = printedKey(spec.printed);
   } catch (error) {
     const reason = reasonOf(error);
     if (reason === null) throw error;
@@ -512,12 +529,14 @@ async function nameFlow(st: PageState, spec: NameSpec): Promise<void> {
   }
   if (waiting.length === 0) return;
   const head = waiting[0];
+  const storedName = waitingNameOn(head, spec.kind, key) ?? spec.printed;
   // A refusal here propagates, as the tile's own answer would throw: the page rolls back (an alias or a sport
   // written before the throw included) and the action reports the reason for the page's cards.
   await applyAnswer(ctx, st.userId, {
     cardId: head._id,
     kind: spec.kind,
-    name: spec.printed,
+    // The writer matches the card's own stored name by key, so it is handed that spelling.
+    name: storedName,
     sportId: spec.sportId,
     input: spec.head,
     offered: spec.offered === true,
@@ -525,16 +544,23 @@ async function nameFlow(st: PageState, spec: NameSpec): Promise<void> {
     ...(spec.proven !== undefined && spec.proofLeafId === head.selectorOptionId ? { proven: spec.proven } : {}),
   });
   st.outcomes.set(head._id, applied(head._id));
-  await rest(st, spec, key, waiting.slice(1));
+  await rest(st, spec, key, waiting.slice(1), nameAndKey(storedName).key);
 }
 
 /** Apply to all, for the waiting cards after the first; each is read again to say what happened. */
-async function rest(st: PageState, spec: NameSpec, key: string, cards: Card[]): Promise<void> {
+async function rest(
+  st: PageState,
+  spec: NameSpec,
+  key: string,
+  cards: Card[],
+  /** The key the cards store the name under, when it differs from the answer's (invisible characters). */
+  writeKey: string = key,
+): Promise<void> {
   if (cards.length === 0) return;
   await applyNameToCardsImpl(st.ctx, {
     cardIds: cards.map((c) => c._id),
     kind: spec.kind,
-    key,
+    key: writeKey,
     answer: spec.apply,
     userId: st.userId,
   });
@@ -591,7 +617,7 @@ async function createPlayerFlow(
   }
   let key: string;
   try {
-    key = nameAndKey(answer.printed).key;
+    key = printedKey(answer.printed);
   } catch (error) {
     const reason = reasonOf(error);
     if (reason === null) throw error;

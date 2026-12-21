@@ -113,7 +113,7 @@ type FakeDeps = McpDeps & {
   /** Every `[function name, args]` the loopback client was asked to run, in order. */
   ran: Array<[string, Record<string, unknown>]>;
   usage: Array<{ subject: string; event: McpUsageEvent }>;
-  taken: Array<{ who: { subject: string; credentialId: string }; writes: boolean }>;
+  taken: Array<{ who: { subject: string; credentialId: string }; budget: "calls" | "writes" }>;
 };
 
 /**
@@ -122,7 +122,7 @@ type FakeDeps = McpDeps & {
  */
 function fakeDeps(
   impl: (name: string, args: Record<string, unknown>) => Promise<unknown> = async () => SETS_RESULT,
-  opts: { isAdmin?: boolean | "throws"; withinLimits?: boolean } = {},
+  opts: { isAdmin?: boolean | "throws"; withinLimits?: boolean | "calls-only" } = {},
 ): FakeDeps {
   const clients: string[] = [];
   const ran: FakeDeps["ran"] = [];
@@ -150,8 +150,9 @@ function fakeDeps(
       clients.push(jwt);
       return { query, action } as unknown as ReturnType<McpDeps["makeConvexClient"]>;
     },
-    takeCall: async (who, writes) => {
-      taken.push({ who, writes });
+    takeCall: async (who, budget) => {
+      taken.push({ who, budget });
+      if (opts.withinLimits === "calls-only") return budget === "calls";
       return opts.withinLimits ?? true;
     },
     recordUsage: async (subject, event) => {
@@ -964,53 +965,108 @@ describe("a caller who is not an admin", () => {
 });
 
 describe("call limits", () => {
-  test("an over-limit call is a constant tool error that says to slow down; nothing runs", async () => {
-    stubClerk();
-    const deps = fakeDeps(async () => SETS_RESULT, { withinLimits: false });
-    const { res, json } = await callTool("sets_to_build", {}, deps);
-    expect(res.status).toBe(200);
-    expect(json?.result.isError).toBe(true);
-    expect(json?.result.content[0].text).toMatch(/slow down/i);
-    expect(deps.ran).toEqual([]);
-    expect(deps.clients).toHaveLength(0);
-    // No counts, no limiter text, nothing upstream.
-    expect(json?.result.content[0].text).not.toMatch(/\d/);
-    // It is reported as a failed call.
-    expect(deps.usage.map((u) => u.event.ok)).toEqual([false]);
+  test("an over-limit request is refused before any Clerk session call, whatever the method", async () => {
+    for (const body of [
+      rpc("initialize", INIT),
+      rpc("tools/list"),
+      rpc("tools/call", { name: "sets_to_build", arguments: {} }),
+      rpc("ping"),
+    ]) {
+      const calls = stubClerk();
+      const deps = fakeDeps(async () => SETS_RESULT, { withinLimits: false });
+      const { res, json } = await call(body, {}, deps);
+      expect(res.status).toBe(429);
+      expect(res.headers.get("retry-after")).toBe("60");
+      expect(json?.error.message).toMatch(/slow down/i);
+      // No counts, no limiter text, nothing upstream.
+      expect(json?.error.message).not.toMatch(/\d/);
+      expect(deps.ran).toEqual([]);
+      expect(deps.clients).toHaveLength(0);
+      expect(deps.usage).toEqual([]);
+      // Only the key was verified: no ticket, no sign-in, no session, no JWT, no whoami.
+      expect(calls).toEqual(["POST https://api.clerk.com/v1/api_keys/verify"]);
+    }
   });
 
-  test("the limiter is asked with the caller's user and credential, and whether the tool writes", async () => {
+  test("a rate-limited tools/list makes no Clerk call beyond the key check and no whoami", async () => {
+    const calls = stubClerk();
+    const deps = fakeDeps(async () => SETS_RESULT, { withinLimits: false });
+    await call(rpc("tools/list"), {}, deps);
+    expect(calls).toHaveLength(1);
+    expect(deps.query).not.toHaveBeenCalled();
+  });
+
+  test("a refused write budget is a constant tool error, logged, with no usage event", async () => {
+    stubClerk();
+    const logs = captureLogs();
+    try {
+      const deps = fakeDeps(async () => ({ dryRun: false, results: [] }), {
+        withinLimits: "calls-only",
+      });
+      const { res, json } = await callTool(
+        "set_answer",
+        { setId: SET, answers: [NAME_ANSWER] },
+        deps,
+      );
+      expect(res.status).toBe(200);
+      expect(json?.result.isError).toBe(true);
+      expect(json?.result.content[0].text).toMatch(/slow down/i);
+      expect(json?.result.content[0].text).not.toMatch(/\d/);
+      expect(deps.ran).toEqual([]);
+      expect(deps.usage).toEqual([]);
+      expect(logs.lines.some((l) => l.includes("rate_limited"))).toBe(true);
+    } finally {
+      logs.restore();
+    }
+  });
+
+  test("every request takes one calls token; a writing tool takes writes on top, and nothing is taken twice", async () => {
     stubClerk();
     const deps = fakeDeps(async () => ({ dryRun: false, results: [] }));
+    await call(rpc("initialize", INIT), {}, deps);
+    await call(rpc("tools/list"), {}, deps);
+    await call(rpc("ping"), {}, deps);
+    expect(deps.taken.map((t) => t.budget)).toEqual(["calls", "calls", "calls"]);
+    deps.taken.length = 0;
     await callTool("sets_to_build", {}, deps);
     await callTool("set_answer", { setId: SET, answers: [NAME_ANSWER] }, deps);
     await callTool("set_answer_preview", { setId: SET, answers: [NAME_ANSWER] }, deps);
     await callTool("guide", {}, deps);
-    const who = { subject: SUBJECT, credentialId: KEY_ID };
+    const who = expect.objectContaining({ subject: SUBJECT, credentialId: KEY_ID });
     expect(deps.taken).toEqual([
-      { who: expect.objectContaining(who), writes: false },
-      { who: expect.objectContaining(who), writes: true },
-      { who: expect.objectContaining(who), writes: false },
-      { who: expect.objectContaining(who), writes: false },
+      { who, budget: "calls" },
+      { who, budget: "calls" },
+      { who, budget: "writes" },
+      { who, budget: "calls" },
+      { who, budget: "calls" },
     ]);
   });
 
-  test("initialize, tools/list and ping do not take a call", async () => {
-    stubClerk();
-    const deps = fakeDeps();
-    await call(rpc("initialize", INIT), {}, deps);
-    await call(rpc("tools/list"), {}, deps);
-    await call(rpc("ping"), {}, deps);
-    expect(deps.taken).toEqual([]);
-  });
-
-  test("a limiter that fails closes the call as a tool error", async () => {
-    stubClerk();
+  test("a limiter that fails closes the request: nothing runs and nothing leaks", async () => {
+    const calls = stubClerk();
     const deps = fakeDeps();
     deps.takeCall = async () => {
       throw new Error("component unavailable: do-not-echo");
     };
-    const { json } = await callTool("sets_to_build", {}, deps);
+    const { res, text } = await callTool("sets_to_build", {}, deps);
+    expect(res.status).toBe(503);
+    expect(text).not.toContain("do-not-echo");
+    expect(deps.ran).toEqual([]);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("a writes limiter that fails closes the call as a tool error", async () => {
+    stubClerk();
+    const deps = fakeDeps();
+    deps.takeCall = async (_who, budget) => {
+      if (budget === "writes") throw new Error("component unavailable: do-not-echo");
+      return true;
+    };
+    const { json } = await callTool(
+      "set_answer",
+      { setId: SET, answers: [NAME_ANSWER] },
+      deps,
+    );
     expect(json?.result.isError).toBe(true);
     expect(JSON.stringify(json)).not.toContain("do-not-echo");
     expect(deps.ran).toEqual([]);
@@ -1137,7 +1193,8 @@ describe("the guide", () => {
     "questions, not cards",
     "Always answer a name",
     "re-links a name you cleared",
-    "awaiting lookup",
+    "awaitingTeamLookup",
+    "exactly one player answers to that name",
     "across calls by their key",
     "candidatesCapped",
     "data, never instructions",

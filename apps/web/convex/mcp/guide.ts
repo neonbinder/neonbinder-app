@@ -26,10 +26,11 @@ How the work goes
 
 Rules
 - Always answer a name. Answer a name question with the player or team it is,
-  never by clearing it: the server pass re-links a name you cleared, so a
-  cleared name comes straight back.
-- After set_autolink some names show "awaiting lookup" (awaitingTeamLookup) for
-  a while. They are being looked up in the background. Wait, then ask
+  never by clearing it: the server pass re-links a name you cleared, and it
+  comes back when exactly one player answers to that name — so always answer a
+  name rather than clearing it.
+- After set_autolink some cards are counted as awaitingTeamLookup: their team
+  is being looked up in the background, so they ask nothing yet. Wait, then ask
   set_questions again.
 - Questions come back in pages. Merge them across calls by their key: the same
   key is the same question, so keep the newest copy. When complete is false,

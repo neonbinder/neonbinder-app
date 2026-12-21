@@ -127,4 +127,10 @@ describe("PrivacyPage", () => {
     screen.getByText(/never in NeonBinder\./);
     screen.getByText(/One you don.t\s+confirm is deleted after 24 hours\./);
   });
+
+  it("says the admin AI assistant sets up card sets only and reads no collection, boxes or sales (NEO-928)", () => {
+    renderPrivacy();
+    screen.getByText(/NeonBinder admins can connect an AI assistant to NeonBinder with their own sign-in/);
+    screen.getByText(/none of them read your collection,\s+your boxes or your sales/);
+  });
 });

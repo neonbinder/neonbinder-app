@@ -10,17 +10,21 @@
  *        and tab, which a card name or a note has no business carrying)
  *  - Cf  format characters (zero-width space and joiner, bidi overrides and
  *        isolates, the BOM, tag characters)
+ *  - Co / Cs  private-use and surrogate code points
  *  - Zl / Zp  the Unicode line and paragraph separators
+ *  - variation selectors and the Hangul fillers (blank-looking letters)
+ *
+ * The exact set lives in `../lib/stripInvisible`, shared with the answer path.
  *
  * Plain visible text, accents and emoji pass through untouched. This is the one
  * helper; the registry applies it to every structured result (keys included, as
  * `evidence` is free-form), then derives the compact text from the cleaned value.
  */
 
-const STRIPPED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+import { stripInvisible } from "../lib/stripInvisible";
 
 export function stripControlChars(text: string): string {
-  return text.replace(STRIPPED, "");
+  return stripInvisible(text);
 }
 
 /** `value` with every string (and object key) cleaned. Numbers, booleans and null pass. */

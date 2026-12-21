@@ -195,6 +195,33 @@ describe("linkPlayer", () => {
     }
   });
 
+  test.each([
+    ["a zero-width space", "Ana\u200b Test"],
+    ["a variation selector", "Ana\ufe0f Test"],
+    ["a Hangul filler", "Ana\u3164 Test"],
+    // Read as whitespace by the name key, so the stripped echo "AnaTest" only matches once both sides are stripped.
+    ["a line separator", "Ana\u2028Test"],
+  ])("a stored name with %s is answered by its stripped form", async (_label, stored) => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => {
+      const ana = await addPlayer(ctx, w, ANA);
+      return { ana, cards: await pendingCards(ctx, w, [stored]) };
+    });
+    // What the MCP shows an agent is the stripped name; that is what comes back.
+    const echoed = stored.replace(/[\u200b\ufe0f\u3164\u2028]/g, "");
+    expect(echoed).not.toBe(stored);
+    const out = await one(t, f.w.set, { ...link(f), printed: echoed });
+    expect(out).toMatchObject({ status: "applied", cards: { applied: 3, alreadySo: 0, refused: [] } });
+    for (const id of f.cards) {
+      const c = (await get(t, id))!;
+      expect(c.playerIds).toEqual([f.ana]);
+      expect(c.playerLinks).toEqual([{ playerId: f.ana, nameOnCard: stored }]);
+      expect(c.pendingPlayerNames ?? []).toEqual([]);
+    }
+    // And the stripped echo again is a repeat.
+    expect(await one(t, f.w.set, { ...link(f), printed: echoed })).toMatchObject({ status: "alreadySo" });
+  });
+
   test("a repeat is alreadySo on every card and writes nothing", async () => {
     const t = newT();
     const f = await seed(t, setup);

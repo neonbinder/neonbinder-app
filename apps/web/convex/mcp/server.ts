@@ -96,10 +96,14 @@ export type McpUsageEvent = {
 /** Injected by tests; production uses the loopback client on this deployment. */
 export type McpDeps = {
   makeConvexClient: (jwt: string) => Pick<ConvexHttpClient, "query" | "action">;
-  /** Takes one call's tokens for this caller; false = over a limit. Absent = unlimited (tests). */
+  /**
+   * Takes one token of a budget for this caller (`calls`: every request;
+   * `writes`: a tool call that writes, on top of its `calls` token); false =
+   * over the limit. Absent = unlimited (tests).
+   */
   takeCall?: (
     who: { subject: string; credentialId: string },
-    writes: boolean,
+    budget: "calls" | "writes",
   ) => Promise<boolean>;
   /** Reports one finished call (PostHog). Never awaited for its result, never throws. Absent = none. */
   recordUsage?: (subject: string, event: McpUsageEvent) => Promise<void>;
@@ -117,7 +121,7 @@ const loopbackClient = (jwt: string) => {
 export function productionDeps(ctx: ActionCtx): McpDeps {
   return {
     makeConvexClient: loopbackClient,
-    takeCall: (who, writes) => takeMcpCall(ctx, who, writes),
+    takeCall: (who, budget) => takeMcpCall(ctx, who, budget),
     recordUsage: async (subject, event) => {
       if (!process.env.POSTHOG_API_KEY || !shouldCaptureAdapterEvents()) return;
       const deployment = deploymentName();
@@ -205,6 +209,29 @@ export async function handleMcpPost(
   // A credential that carries none of this server's scopes can do nothing here.
   if (!caller.scopes.some((s) => (MCP_SCOPES as readonly string[]).includes(s))) {
     return insufficientScope(config, MCP_SCOPES[0]);
+  }
+
+  // ---- meter every verified request ---------------------------------------
+  // Before the body, before any Clerk call (openSession, whoami): initialize,
+  // tools/list and tools/call all cost this caller one `mcpCalls` token, so a
+  // flood of cheap calls cannot spend Clerk's rate limit. The extra `mcpWrites`
+  // token for a writing tool is taken in the tool handler.
+  try {
+    const within = await deps.takeCall?.(caller, "calls");
+    if (within === false) {
+      console.warn(
+        JSON.stringify({
+          msg: "mcp_rate_limited",
+          via: caller.via,
+          subject: caller.subject,
+          credentialId: caller.credentialId,
+        }),
+      );
+      return rpcError(429, -32000, RATE_LIMITED_TEXT, { "retry-after": "60" });
+    }
+  } catch {
+    // The limiter is the guard: if it cannot answer, the request does not run.
+    return rpcError(503, -32603, TOOL_FAILED_TEXT);
   }
 
   // ---- the body -----------------------------------------------------------
@@ -375,10 +402,12 @@ function buildServer(
           }
         };
         try {
-          const within = await deps.takeCall?.(caller, tool.writes);
+          // The request's `calls` token was taken in handleMcpPost; a writing
+          // tool takes the `writes` one as well.
+          const within = tool.writes ? await deps.takeCall?.(caller, "writes") : true;
           if (within === false) {
+            // Logged, but no usage event: a refused call never ran.
             console.warn(toolCallLine(tool.name, caller, false, reusedSession(), "rate_limited"));
-            report(false);
             return {
               isError: true,
               content: [{ type: "text" as const, text: RATE_LIMITED_TEXT }],

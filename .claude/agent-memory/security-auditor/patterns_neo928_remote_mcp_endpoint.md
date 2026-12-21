@@ -76,3 +76,27 @@ destructive tools `destructiveHint`. See also [[patterns-neo172-machine-auth]].
   is still forwarded (defence-in-depth gap only).
 - `credentialId` is public: key -> BAPI `id` (ak_), OAuth JWT -> `jti`,
   opaque -> BAPI resource `id`, never the token.
+
+## Write-tools round (PR 1): what to re-check
+
+- Fixed after the PR 1 audit: `handleMcpPost` takes one `mcpCalls` token for
+  EVERY verified request before the body, `openSession` and the whoami probe;
+  only the extra `mcpWrites` token stays in the tool handler. Re-check that
+  nothing calling `ctx.convex()` / `openSession` sits above the meter, and that
+  a tools/call never takes `mcpCalls` twice.
+- Keys `user:<subject>` + `credential:<id>`: rotating keys or sessions does
+  not dodge the user bucket. OAuth credentialId is `jti`, so the credential
+  bucket resets per token refresh; the user bucket is the real bound.
+- Usage telemetry on a refused call schedules one function per refusal (the
+  limiter does not bound its own refusals): a refused call logs a warn line
+  and reports nothing.
+- A "preview" tool on the read scope that calls a writing action with a
+  literal `dryRun: true` is safe only if the dry run rolls back inside one
+  mutation (ConvexError throw) and the action-level prelude writes nothing.
+- The sanitizer's class list is one shared helper (`convex/lib/stripInvisible.ts`:
+  Cc Cf Co Cs Zl Zp, variation selectors, Hangul fillers); the answer path
+  strips both sides with it before comparing a name, so a new class goes in
+  that one place. See [[patterns-listing-text-trust-path]].
+- Signed-in-only public reads exposed as tools are not a widening (the web
+  client can call them with the same session); hiding them in tools/list is
+  cosmetic.

@@ -300,7 +300,8 @@ const setAutolink = defineTool({
   role: "admin",
   scope: "sets:build",
   writes: true,
-  annotations: { ...writeAnnotations(false), idempotentHint: true },
+  // openWorldHint: it queues background lookups against outside sources.
+  annotations: { ...writeAnnotations(false), idempotentHint: true, openWorldHint: true },
   inputSchema: { setId: SET_ID, cursor: CURSOR },
   outputSchema: {
     complete: z.boolean(),
