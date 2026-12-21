@@ -59,7 +59,9 @@ export async function stickerCaptionOf(
  * NEO-929 — the caption for one copy whose serial number is known: "146/200"
  * where the card's says "/200". `shown` is what `stickerCaptionOf` answered.
  * A caption the generator makes is made again with the serial number, so it is
- * fitted the same way; a hand-edited one only has its "/200" filled in. The
+ * fitted the same way (so is one made before the card had its print run: a
+ * print run set in the card drawer does not rebuild the stored caption); a
+ * hand-edited one only has its "/200" filled in. The
  * dealer's own caption is printed as typed. When the serial number does not
  * fit 20 the caption stays as it was: a sticker is never refused for it.
  */
@@ -75,8 +77,11 @@ export async function copyStickerCaption(
   const serial = copySerialText(serialNumber, inputs.printRun);
   if (serial === undefined) return shown.caption;
   const words = await captionWordsForStoredCard(ctx, card, cache);
+  const generated =
+    stickerCaptionFor(inputs, words) === shown.caption ||
+    stickerCaptionFor({ ...inputs, printRun: undefined }, words) === shown.caption;
   const caption =
-    stickerCaptionFor(inputs, words) === shown.caption
+    generated
       ? stickerCaptionResult(inputs, words, serial).caption
       : shown.caption
           .split(" ")

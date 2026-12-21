@@ -8,7 +8,8 @@
 // 3 stickers to print and lists, under "Left out", "Under your $0.90 minimum: #2, #3" and "Caption too long. Shorten it on the card: #4-W…". The print is one page per copy held
 // (#1 twice, #NNO once): two copy groups, two stickers, #1's two pages the same link. Each page's
 // caption is what prints: #1's is the dealer's override, #NNO's the card's own. #NNO is numbered to 200
-// and its copy is number 146, so its page says "Dart 146/200" where the card's caption says "Dart /200",
+// and its copy is number 146, so its page says "Base 146/200" where the card's caption says "Base Dart"
+// (the name drops to fit 15; a print run set in the drawer does not rebuild the stored caption),
 // and neither says NNO (NEO-929). The minimum holds
 // back only a batch: #3 prints from its own panel. A buyer scanning #1's decoded link gets #1 at
 // $3, and #NNO's gets #NNO at $1.
@@ -120,7 +121,7 @@ test(
       await printRun.fill(DART_RUN);
       await printRun.press("Enter");
       await expect(page.getByText(/Saved Print run/)).toBeVisible();
-      await page.getByRole("button", { name: "Done", exact: true }).click();
+      await page.getByRole("button", { name: "Done editing card" }).click();
       await expect(printRun).toBeHidden();
     }
 
@@ -224,7 +225,7 @@ test(
     {
       const drawer = await openPanel(cards.dart.n);
       await priceLine(drawer, cards.dart.n, cards.dart.price, DART_SERIAL);
-      await expect(captionBox(drawer), "#NNO's own caption says its print run").toHaveValue(`${cards.dart.name} /${DART_RUN}`);
+      await expect(captionBox(drawer), "#NNO's own caption skips the number").toHaveValue(`Base ${cards.dart.name}`);
       await page.goBack();
       await expect(drawer).toBeHidden();
       await expect(checklist.getByRole("button", { name: `Details for #${cards.dart.n}`, exact: true })).toBeVisible();
@@ -274,7 +275,7 @@ test(
     const aceTokens = pagesOf(OVERRIDE);
     expect(aceTokens, `#1's two pages print the dealer's caption (printed: ${JSON.stringify(run.captions)})`).toHaveLength(2);
     expect(new Set(aceTokens).size, "#1's two copies share one sticker").toBe(1);
-    const dartTokens = pagesOf(`${cards.dart.name} ${DART_SERIAL}`);
+    const dartTokens = pagesOf(`Base ${DART_SERIAL}`);
     expect(dartTokens, `#NNO's page prints its copy's serial number (printed: ${JSON.stringify(run.captions)})`).toHaveLength(1);
     expect(dartTokens[0]).not.toBe(aceTokens[0]);
     expect(run.tokens, "the under-minimum card's sticker is not in the batch").not.toContain(coveToken);

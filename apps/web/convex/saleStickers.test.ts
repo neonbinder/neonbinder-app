@@ -581,6 +581,13 @@ describe("saleStickers.mint: the caption each sticker prints", () => {
       expect(minted(await mint(s, [await serial(s, "146/200")])).caption).toBe("#NNO Trout 146/200");
     });
 
+    test("is printed when the stored caption was made before the card had its print run", async () => {
+      const s = await setup();
+      const born = minted(await mint(s, [await addCopy(s, { homeId: s.box, minPriceCents: 300 })])).caption;
+      await numbered(s, { printRun: 200, stickerCaption: born });
+      expect(minted(await mint(s, [await serial(s, "146/200")])).caption).toMatch(/ 146\/200$/);
+    });
+
     test("prints a full serial number on a card with no print run of its own", async () => {
       const s = await setup();
       expect(minted(await mint(s, [await serial(s, "146/200")])).caption).toMatch(/ 146\/200$/);
