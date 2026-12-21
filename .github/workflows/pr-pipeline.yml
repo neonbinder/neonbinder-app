@@ -1904,6 +1904,27 @@ jobs:
             exit 1
           fi
           echo "OK — the repo root .claude/ is the only one."
+      # NEO-921: .agents/ only points Codex at the skills in .claude/skills, and
+      # e2e-scope.sh treats it as inert. A real file or a link elsewhere would
+      # be a second copy, or content that skips E2E, so neither is allowed.
+      - name: .agents holds only links to .claude/skills
+        run: |
+          set -euo pipefail
+          [ -e .agents ] || [ -L .agents ] || { echo "OK — no .agents."; exit 0; }
+          bad=0
+          if [ -L .agents ] || [ -L .agents/skills ]; then
+            echo "::error::.agents and .agents/skills must be real directories."
+            bad=1
+          fi
+          while IFS= read -r -d '' p; do
+            name="${p#.agents/skills/}"
+            if [ ! -L "$p" ] || [ "$p" != ".agents/skills/$name" ] || [ "$(readlink "$p")" != "../../.claude/skills/$name" ] || [ ! -f "$p/SKILL.md" ]; then
+              printf '::error::Not a link to its skill in .claude/skills: %q\n' "$p"
+              bad=1
+            fi
+          done < <(find .agents ! -type d -print0)
+          [ "$bad" -eq 0 ] || exit 1
+          echo "OK — .agents holds only links to .claude/skills."
 
   # NEO-299: cheap, always-runs, no path filter (like repo-hygiene above) —
   # the three numbers that describe preprocess capacity

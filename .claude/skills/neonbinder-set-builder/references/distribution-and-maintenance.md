@@ -6,11 +6,11 @@ The authoritative instructions and supporting references live together in the Ne
 
 - Claude Code discovers the canonical directory via its existing project skill support.
 - Codex discovers the directory through `.agents/skills/neonbinder-set-builder`, a Git symlink to `../../.claude/skills/neonbinder-set-builder` (relative to `.agents/skills/`). The contents exist only once. Use a checkout and filesystem that support symlinks.
-- To use outside a project folder on a local machine, configure a personal loader or link in the agent's personal skills location to an authorized checkout. Remove or disable any stale duplicate after verifying the canonical skill is available; do not overwrite unrelated skills. Pull the reviewed branch to update the local checkout. Git checkout state, not an automatic account-wide sync, determines which local version is loaded.
+- To use outside a project folder on a local machine, configure a personal loader or link in the agent's personal skills location to an authorized checkout that is kept on `main`. Remove or disable any stale duplicate after verifying the canonical skill is available; do not overwrite unrelated skills. Pull `main` to update the local checkout. Git checkout state, not an automatic account-wide sync, determines which local version is loaded.
 
 ## Cloud and mobile use
 
-A ChatGPT cloud skill can act as a small launcher that fetches the current canonical `SKILL.md` and its supporting files from `neonbinder/neonbinder-app` on the reviewed branch with the supported GitHub connector. Use the exact same commit for that run's references when possible, confirm all required content is available, and report if unavailable. Do not silently use stale rules. The cloud launcher is separately installed and needs authorized access to the repository and to the requested NeonBinder environment. A local filesystem symlink alone cannot install or synchronize a cloud skill.
+A ChatGPT cloud skill can act as a small launcher that fetches the current canonical `SKILL.md` and its supporting files from `neonbinder/neonbinder-app` with the supported GitHub connector, from the `main` branch only, never a fork, a pull request or a feature branch. Resolve `main` to one commit SHA, read every file at that SHA, and record the SHA in the run log. If any file cannot be read, stop before making changes and report it; never fall back to stale rules. The cloud launcher is separately installed and needs authorized access to the repository and to the requested NeonBinder environment. A local filesystem symlink alone cannot install or synchronize a cloud skill.
 
 ## Changes
 

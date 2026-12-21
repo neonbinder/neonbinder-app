@@ -56,7 +56,7 @@ Use actual timestamps or measured calls when available; explicitly mark estimate
 
 ## Regression cases and maintenance
 
-Use these synthetic scenarios to test the workflow and future automation before relying on new behavior:
+Use these synthetic scenarios to test the workflow and future automation before relying on new behavior. Run them only on a dev or preview deployment, never production:
 
 - Combine manufacturer Hobby and Mega checklists with common and distinct sections; preserve raw codes and all subjects, and distinguish proven derived variants. Compare an aggregate regular base plus image variations with the manufacturer’s regular base. Exercise a parallel that legitimately contains a nested variation and a second parallel that does not.
 - Distinguish same-count but different subject lists, separate dual/single and signed/unsigned families, and keep a verified smaller child roster. Select the most common color per family; verify an independently numbered autograph and a checklist-only card actually receive their expected flags. Verify a signed suffix matches correctly without merging two different names sharing a code.
