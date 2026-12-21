@@ -255,4 +255,15 @@ describe("buildTitleContext asks for the vocabulary when only claimedChips names
     await buildWithTags({ cardName: "Hawks", players: ["Fukuoka SoftBank Hawks"] });
     expect(asked).toEqual([true]);
   });
+
+  test("a \"Team <place>\" card beside the bare place as a pending player reads the vocabulary", async () => {
+    await buildWithTags({ cardName: "Team Italy", players: ["Italy"] });
+    expect(asked).toEqual([true]);
+  });
+
+  test("a Team Photo or Staff Photo card reads the vocabulary whatever player it prints", async () => {
+    await buildWithTags({ cardName: "Team Photo", players: ["Kansas City Royals"] });
+    await buildWithTags({ cardName: "Staff Photo", players: ["Royals"] });
+    expect(asked).toEqual([true, true]);
+  });
 });

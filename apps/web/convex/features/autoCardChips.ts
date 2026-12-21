@@ -48,7 +48,7 @@ const STADIUM_WORDS: ReadonlySet<string> = new Set([
 const STADIUM_LAST_WORDS: ReadonlySet<string> = new Set(["park", "field"]);
 
 /** Names that are a team card with no team named in them. */
-const TEAM_PHOTO_KEYS: ReadonlySet<string> = new Set(["team photo", "staff photo"]);
+export const TEAM_PHOTO_KEYS: ReadonlySet<string> = new Set(["team photo", "staff photo"]);
 
 /** The folded, ordered key of a name ("" when nothing is left of it). */
 function keyOf(raw: string | undefined): string {

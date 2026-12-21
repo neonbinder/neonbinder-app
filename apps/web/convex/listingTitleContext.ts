@@ -55,7 +55,7 @@ import { attributeTagEntriesValidator } from "./lib/attributeTagValidators";
 import { loadTagMap } from "./lib/attributeTagStore";
 import { cardTraits, isCodeAttributeToken } from "./lib/cardAttributes";
 import { bornCardAttributes, isTeamCardShape } from "./features/deriveCardFeatures";
-import { hasStadiumWords } from "./features/autoCardChips";
+import { hasStadiumWords, TEAM_PHOTO_KEYS } from "./features/autoCardChips";
 import { teamFormsOfRow } from "./cardAutoChips";
 import { entityNameTokens } from "../lib/entities/normalize-name";
 
@@ -319,14 +319,20 @@ export function emptyResolvedNames(): ResolvedNames {
 /**
  * NEO-923 — does every player the card prints read as its own name (the same
  * words, or the one a short form of the other: card "Hawks", player "Fukuoka
- * SoftBank Hawks")? Only such a card can earn TC from its name, so only it
- * makes the title read the tag vocabulary for a chip the team rows will decide.
+ * SoftBank Hawks"; card "Team Italy", player "Italy")? A "Team Photo" or
+ * "Staff Photo" card names no team in it, so it is always one. Only such a card
+ * can earn TC from its name, so only it makes the title read the tag
+ * vocabulary for a chip the team rows will decide.
  */
 function playersAreOnlyItsName(card: { cardName?: string; players?: string[] }): boolean {
   const own = entityNameTokens(card.cardName ?? "").join(" ");
+  if (TEAM_PHOTO_KEYS.has(own)) return true;
+  const bare = own.startsWith("team ") ? own.slice("team ".length) : own;
+  const reads = (key: string, name: string) =>
+    name !== "" && (key === name || key.endsWith(` ${name}`) || name.endsWith(` ${key}`));
   return (card.players ?? []).every((player) => {
     const key = entityNameTokens(player).join(" ");
-    return key === "" || key === own || (own !== "" && (key.endsWith(` ${own}`) || own.endsWith(` ${key}`)));
+    return key === "" || key === own || reads(key, own) || reads(key, bare);
   });
 }
 
