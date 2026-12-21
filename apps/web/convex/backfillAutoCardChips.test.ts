@@ -281,3 +281,114 @@ describe("what an armed run adds", () => {
     expect(first.counts.changed + rest.counts.changed).toBe(8);
   });
 });
+
+describe("backfill edge names (adversarial)", () => {
+  async function extra(names: Array<{ name: string; over?: Partial<Card> }>) {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    const hawks = await t.run((ctx) =>
+      ctx.db.insert("teams", {
+        ...teamRowFields({ location: "Quintana Roo", name: "Tigres" }),
+        aliases: ["Tigres de Quintana Roo"],
+        sportId: fx.sportId,
+        lastUpdated: 1,
+      }),
+    );
+    const ids: Id<"cardChecklist">[] = [];
+    let n = 500;
+    for (const { name, over } of names) {
+      n += 1;
+      ids.push(
+        await t.run((ctx) =>
+          insertTestCard(ctx, {
+            selectorOptionId: fx.leafId,
+            cardNumber: String(n),
+            cardName: name,
+            platformData: {},
+            sortOrder: n,
+            lastUpdated: 7,
+            ...over,
+          }),
+        ),
+      );
+    }
+    return { t, fx, hawks, ids };
+  }
+
+  test("a pending player named Park, a linked Central Park, an empty name and a WS card get nothing", async () => {
+    const { t, fx, ids } = await extra([
+      { name: "Chan Ho Park", over: { pendingPlayerNames: ["Chan Ho Park"] } },
+      { name: "Central Park", over: { playerIds: [], pendingPlayerNames: [] } },
+      { name: "   " },
+      { name: "Kansas City Royals WS", over: { teamOnCardIds: [] } },
+      { name: "Team Checklist Kansas City Royals" },
+    ]);
+    // The second one is given a real linked player so only the player blocks it.
+    const judge = (await t.run((ctx) => ctx.db.query("players").first()))!._id;
+    await t.run((ctx) => ctx.db.patch(ids[1], { playerIds: [judge], playerLinks: [{ playerId: judge, nameOnCard: "Aaron Judge" }] }));
+    void fx;
+    const result = await t.action(internal.backfillAutoCardChips.run, ARMED);
+    for (const id of ids) expect((await get(t, id)).attributes).toBeUndefined();
+    expect(result.counts.scanned).toBeGreaterThan(ids.length);
+  });
+
+  test("a Spanish-order name matches through the alias, accents folded", async () => {
+    const { t, hawks, ids } = await extra([
+      { name: "Tigres de Quintana Roo" },
+      { name: "TÍGRES DE QUINTANA ROO" },
+    ]);
+    for (const id of ids) await t.run((ctx) => ctx.db.patch(id, { teamOnCardIds: [hawks] }));
+    await t.action(internal.backfillAutoCardChips.run, ARMED);
+    expect((await get(t, ids[0])).attributes).toEqual(["TC"]);
+    // "TÍGRES" is not "Tigres" with one accent folded away: 'í' folds to 'i', so it matches too.
+    expect((await get(t, ids[1])).attributes).toEqual(["TC"]);
+  });
+
+  test("a card holding two teams is TC when named after either", async () => {
+    const { t, fx, hawks, ids } = await extra([{ name: "Tigres" }]);
+    await t.run((ctx) => ctx.db.patch(ids[0], { teamOnCardIds: [fx.royals, hawks] }));
+    await t.action(internal.backfillAutoCardChips.run, ARMED);
+    expect((await get(t, ids[0])).attributes).toEqual(["TC"]);
+  });
+
+  test("a stadium card with a pending player name is left alone, and a disputed stadium is counted", async () => {
+    const { t, ids } = await extra([
+      { name: "Kauffman Stadium", over: { pendingPlayerNames: ["Salvador Perez"] } },
+      {
+        name: "Rickwood Field",
+        over: {
+          sourceDisagreements: [
+            {
+              field: "players",
+              values: [
+                { value: ["A"], sources: ["bsc"] },
+                { value: ["B"], sources: ["sportlots"] },
+              ],
+            },
+          ],
+        },
+      },
+    ]);
+    const result = await t.action(internal.backfillAutoCardChips.run, ARMED);
+    expect((await get(t, ids[0])).attributes).toBeUndefined();
+    expect((await get(t, ids[1])).attributes).toBeUndefined();
+    expect(result.counts.skippedDispute).toBe(2);
+  });
+
+  test("a dry run reports a stadium's chip with its example and writes nothing", async () => {
+    const { t, ids } = await extra([{ name: "Hawks Field STAD" }]);
+    const before = await get(t, ids[0]);
+    const result = await t.action(internal.backfillAutoCardChips.run, {});
+    expect(result.chips.find((c) => c.chip === "STAD")?.cards).toBeGreaterThan(0);
+    expect(result.examples.some((e) => e.cardId === ids[0])).toBe(true);
+    expect(await get(t, ids[0])).toEqual(before);
+  });
+
+  test("a card whose chip an operator removed is added back (add-only cannot know), and only once", async () => {
+    const { t, ids } = await extra([{ name: "Haymarket Park", over: { attributes: [] } }]);
+    await t.action(internal.backfillAutoCardChips.run, ARMED);
+    expect((await get(t, ids[0])).attributes).toEqual(["STAD"]);
+    const second = await t.action(internal.backfillAutoCardChips.run, ARMED);
+    expect(second.counts.changed).toBe(0);
+  });
+});

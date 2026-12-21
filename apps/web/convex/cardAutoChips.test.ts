@@ -197,6 +197,90 @@ describe("the tidy name writer", () => {
   });
 });
 
+describe("add-only and change detection (adversarial)", () => {
+  const update = (t: T, id: Id<"cardChecklist">, over: Record<string, unknown>) =>
+    t.withIdentity(ADMIN).mutation(api.selectorOptions.updateCard, { id, ...over });
+
+  test("an operator-removed TC is not re-added by a write that leaves name, players and teams as they were", async () => {
+    const t = newT();
+    const fx = await tree(t);
+    const id = await add(t, fx.leafId, { teamOnCardIds: [fx.royals] });
+    expect((await get(t, id)).attributes).toEqual(["TC"]);
+    await update(t, id, { attributes: [] });
+    expect((await get(t, id)).attributes ?? []).toEqual([]);
+    await update(t, id, { cardVariation: "Kanji" });
+    await update(t, id, { cardName: "Kansas City Royals", teamOnCardIds: [fx.royals], pendingPlayerNames: [] });
+    expect((await get(t, id)).attributes ?? []).toEqual([]);
+  });
+
+  test("a patch that carries attributes wins even when the name changes", async () => {
+    const t = newT();
+    const fx = await tree(t);
+    const id = await add(t, fx.leafId, { cardName: "Some Card", teamOnCardIds: [fx.royals], players: ["Some Player"] });
+    expect((await get(t, id)).attributes).toBeUndefined();
+    await update(t, id, { cardName: "Kansas City Royals", pendingPlayerNames: [], attributes: ["LL"] });
+    expect((await get(t, id)).attributes).toEqual(["LL"]);
+  });
+
+  test("renaming a card into its team's name adds TC, keeping the chips it had", async () => {
+    const t = newT();
+    const fx = await tree(t);
+    const id = await add(t, fx.leafId, { cardName: "Some Card", teamOnCardIds: [fx.royals], players: ["Some Player"], attributes: ["LL"] });
+    expect((await get(t, id)).attributes).toEqual(["LL"]);
+    await update(t, id, { cardName: "Kansas City Royals", pendingPlayerNames: [] });
+    expect((await get(t, id)).attributes).toEqual(["LL", "TC"]);
+  });
+
+  test("renaming a card into a stadium name adds STAD", async () => {
+    const t = newT();
+    const fx = await tree(t);
+    const id = await add(t, fx.leafId, { cardName: "Some Card" });
+    await update(t, id, { cardName: "Haymarket Park" });
+    expect((await get(t, id)).attributes).toEqual(["STAD"]);
+  });
+
+  test("a card with two linked teams is TC when named after the second", async () => {
+    const t = newT();
+    const fx = await tree(t);
+    const id = await add(t, fx.leafId, { cardName: "Yankees", teamOnCardIds: [fx.royals, fx.yankees], players: ["Some Player"] });
+    expect((await get(t, id)).attributes).toBeUndefined();
+    await update(t, id, { pendingPlayerNames: [] });
+    expect((await get(t, id)).attributes).toEqual(["TC"]);
+  });
+
+  test("a pending team name alone (no team row) is enough once only it changes", async () => {
+    const t = newT();
+    const fx = await tree(t);
+    const id = await add(t, fx.leafId, { cardName: "Team Italy" });
+    expect((await get(t, id)).attributes).toBeUndefined();
+    await update(t, id, { pendingTeamNames: ["Italy"] });
+    expect((await get(t, id)).attributes).toEqual(["TC"]);
+  });
+
+  test("autoChipsForPatch: a patch with attributes, an unchanged name, or a blank name adds nothing", async () => {
+    const t = newT();
+    const fx = await tree(t);
+    const id = await add(t, fx.leafId, { cardName: "Some Card", teamOnCardIds: [fx.royals], players: ["Some Player"] });
+    const card = await get(t, id);
+    expect(card.attributes).toBeUndefined();
+    await t.run(async (ctx) => {
+      const cache = newTeamFormsCache();
+      expect(await autoChipsForPatch(ctx, card, { cardName: "Kansas City Royals", attributes: [] }, cache)).toBeUndefined();
+      expect(await autoChipsForPatch(ctx, card, { cardName: "Some Card" }, cache)).toBeUndefined();
+      expect(await autoChipsForPatch(ctx, card, { cardName: "   " }, cache)).toBeUndefined();
+      expect(await autoChipsForPatch(ctx, card, { cardName: "Kansas City Royals", pendingPlayerNames: [] }, cache)).toEqual(["TC"]);
+    });
+  });
+
+  test("a card with a linked player is not tagged when it is renamed to its team", async () => {
+    const t = newT();
+    const fx = await tree(t);
+    const id = await add(t, fx.leafId, { cardName: "Some Card", teamOnCardIds: [fx.royals], playerIds: [fx.judge] });
+    await update(t, id, { cardName: "Kansas City Royals" });
+    expect((await get(t, id)).attributes).toBeUndefined();
+  });
+});
+
 describe("a team resolved onto a card", () => {
   test("the BSC team answer links the team a card is named after: TC joins the same write", async () => {
     const t = newT();

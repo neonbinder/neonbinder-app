@@ -175,3 +175,73 @@ describe("ruleNameOf", () => {
     });
   });
 });
+
+describe("autoCardChips: names that must NOT be tagged (adversarial)", () => {
+  const rawhide = [{ name: "Rawhide", location: "Visalia" }];
+
+  test("a player's name that ends in Park is not a stadium while it is a pending player", () => {
+    expect(run("Chan Ho Park", { teams: [], pendingPlayerNames: ["Chan Ho Park"] })).toEqual([]);
+  });
+
+  test("a stadium-worded name with a linked player gets nothing", () => {
+    expect(run("Central Park", { teams: [], linkedPlayerCount: 1 })).toEqual([]);
+  });
+
+  test("postseason, logo, checklist and combo names are not team cards", () => {
+    expect(run("Milwaukee Brewers WS", { teams: [{ name: "Brewers", location: "Milwaukee" }] })).toEqual([]);
+    expect(run("Brewers WS", { teams: [{ name: "Brewers", location: "Milwaukee" }] })).toEqual([]);
+    expect(run("Team Checklist Visalia Rawhide", { teams: rawhide })).toEqual([]);
+    expect(run("Visalia Rawhide Logo", { teams: rawhide })).toEqual([]);
+    expect(run("Royals CPC Cubs")).toEqual([]);
+  });
+
+  test("a trailing code keeps TC off: TC reads the name as stored even when tags are given", () => {
+    expect(run("Kansas City Royals CL", { nameTags: new Set(["CL"]) })).toEqual([]);
+  });
+
+  test("whitespace-only and empty pending names are not a pending player", () => {
+    expect(run("   ", { teams: [] })).toEqual([]);
+    expect(run("Haymarket Park", { teams: [], pendingPlayerNames: ["  ", ""] })).toEqual(["STAD"]);
+    expect(run("Kansas City Royals", { pendingPlayerNames: ["  "] })).toEqual(["TC"]);
+  });
+
+  test("Team Photo with a real pending player is not a team card", () => {
+    expect(run("Team Photo", { pendingPlayerNames: ["Salvador Perez"] })).toEqual([]);
+  });
+});
+
+describe("autoCardChips: names that SHOULD be tagged (adversarial)", () => {
+  test("a card with two teams is a team card when its name is either team's", () => {
+    const teams = [{ name: "Royals", location: "Kansas City" }, { name: "Cubs", location: "Chicago" }];
+    expect(run("Cubs", { teams })).toEqual(["TC"]);
+    expect(run("Chicago Cubs", { teams })).toEqual(["TC"]);
+    expect(run("Royals / Cubs", { teams })).toEqual([]);
+  });
+
+  test("a team whose whole name is one common word still matches only that word", () => {
+    const teams = [{ name: "Stars", location: "Dallas" }];
+    expect(run("Stars", { teams })).toEqual(["TC"]);
+    expect(run("Stars Club", { teams })).toEqual([]);
+    expect(run("All Stars", { teams })).toEqual([]);
+  });
+
+  test("an accented team name matches the unaccented card name, and the reverse", () => {
+    expect(run("Cafeteros de Cordoba", { teams: [{ name: "Cafeteros de Córdoba" }] })).toEqual(["TC"]);
+    expect(run("Cafeteros de Córdoba", { teams: [{ name: "Cafeteros de Cordoba" }] })).toEqual(["TC"]);
+  });
+
+  test("Spanish order matches through an alias even though location + name does not", () => {
+    const teams = [{ name: "Tigres", location: "Quintana Roo", aliases: ["Tigres de Quintana Roo"] }];
+    expect(run("Tigres de Quintana Roo", { teams })).toEqual(["TC"]);
+    expect(run("Quintana Roo Tigres", { teams })).toEqual(["TC"]);
+  });
+
+  test("Staff Photo on a card whose team is only typed", () => {
+    expect(run("Staff Photo", { teams: [{ name: "Kansas City Royals" }] })).toEqual(["TC"]);
+  });
+
+  test("a stadium name with its code on a saved card: STAD only through nameTags", () => {
+    expect(run("Hawks Field STAD", { teams: [], nameTags: TAGS })).toEqual(["STAD"]);
+    expect(run("Estadio Alfredo Harp Helú STAD", { teams: [], nameTags: TAGS })).toEqual(["STAD"]);
+  });
+});
