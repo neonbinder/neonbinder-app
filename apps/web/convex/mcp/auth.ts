@@ -114,7 +114,8 @@ export function readMcpConfig(): McpConfig | null {
   const fapiOrigin = frontendApiOrigin(fapiRaw);
   const metadataUrl = metadataUrlFor(resourceUrl);
   if (!fapiOrigin || !metadataUrl) return null;
-  const jwtKey = process.env.CLERK_JWT_KEY?.trim();
+  // A PEM stored with literal "\n" escapes would fail every JWT as a bad token.
+  const jwtKey = process.env.CLERK_JWT_KEY?.replace(/\\n/g, "\n").trim();
   return { secretKey, fapiOrigin, resourceUrl, metadataUrl, ...(jwtKey ? { jwtKey } : {}) };
 }
 

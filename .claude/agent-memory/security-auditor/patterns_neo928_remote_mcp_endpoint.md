@@ -54,3 +54,25 @@ untrusted checklist/marketplace text in tool output is a prompt-injection path
 into an agent holding write scope: refuse Cc/Cf (see
 [[patterns-listing-text-trust-path]]), keep writes behind dryRun/preview, mark
 destructive tools `destructiveHint`. See also [[patterns-neo172-machine-auth]].
+
+## Fix round (all four traps closed) and what to re-check
+
+- Networkless JWT: `verifyMachineAuthToken` with `jwtKey` loads the PEM for
+  BOTH JWT branches (OAuth `at+jwt` and M2M `sub: mch_…`) and ignores `kid`;
+  no `jwtKey` means it falls back to the remote JWKS, so the house code must
+  refuse a JWT itself when the key is unset (it does: 503 before the SDK).
+  A PEM stored with literal `\n` escapes fails closed as 401, not 503:
+  misconfig looks like a bad token. Test pattern that proves it: real SDK,
+  locally generated RSA key, `fetch` stubbed to throw.
+- Cap ordering: JWT-shape regex (linear, anchored) -> key check -> length cap
+  -> SDK. `oat_` reuses the 512 key cap.
+- Session on `initialize`: moves the create earlier, does not add a door;
+  any signed-in caller with one MCP scope could already open sessions via
+  `tools/call` (session is minted before requireAdmin runs). Still no per-
+  subject rate limit on session creation. Clerk failure at initialize = same
+  200 without the header (helpers never throw), not an oracle.
+- Header strip: copy `new Headers(request.headers)` then delete
+  `authorization`; only the copy reaches `transport.handleRequest`. `cookie`
+  is still forwarded (defence-in-depth gap only).
+- `credentialId` is public: key -> BAPI `id` (ak_), OAuth JWT -> `jti`,
+  opaque -> BAPI resource `id`, never the token.

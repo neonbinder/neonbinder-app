@@ -232,6 +232,7 @@ export async function handleMcpPost(
   // bearer credential is already verified and must not reach a handler.
   const forwardedHeaders = new Headers(request.headers);
   forwardedHeaders.delete("authorization");
+  forwardedHeaders.delete("cookie");
   const forwarded = new Request(request.url, {
     method: "POST",
     headers: forwardedHeaders,
