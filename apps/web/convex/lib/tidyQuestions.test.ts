@@ -316,6 +316,9 @@ describe("answersFor", () => {
     expect(take("playerName", "createPlayer")).toEqual(
       expect.arrayContaining(["oneNamePlayer?", "excludedCareerTeamNames?", "stints?"]),
     );
+    // production's create call never sends addSetSport; the link answer keeps it
+    expect(take("playerName", "createPlayer")).not.toContain("addSetSport?");
+    expect(take("playerName", "linkPlayer")).toContain("addSetSport?");
     expect(take("sourcesDisagree", "pickSource")).toEqual(["cardId", "field", "value", "cardIds"]);
     expect(take("titleOverLimit", "setNameInTitles")).toEqual(["leafId", "cardId", "listingShortName", "cardIds"]);
     expect(take("careerGap", "addToCareer")).toEqual(["cardId", "playerId", "teamId", "cardIds"]);

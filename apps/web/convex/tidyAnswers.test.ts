@@ -240,6 +240,27 @@ describe("linkPlayer", () => {
     expect((await get(t, f.cards[0]))!.pendingPlayerNames).toEqual([ANA]);
   });
 
+  test("a head card the write refuses rolls the whole page back and refuses every card of it, the already-linked one included", async () => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => {
+      const hockey = await ctx.db.insert("selectorOptions", {
+        level: "sport", value: "Hockey", platformData: {}, children: [], lastUpdated: WORLD_NOW,
+      });
+      const puck = await addPlayer(ctx, { sport: hockey }, "Unrelated Puck");
+      const linked = await linkedCard(ctx, w, "1", puck, ANA);
+      const waiting = await printCard(ctx, w, { number: "2", pendingPlayerNames: [ANA] });
+      return { puck, linked, waiting };
+    });
+    const before = await world(t);
+    const out = await one(t, f.w.set, { kind: "linkPlayer", key: "k", printed: ANA, sportId: f.w.sport, playerId: f.puck, saveAsAlias: true, cardIds: [f.linked, f.waiting] });
+    expect(out).toMatchObject({ status: "refused", cards: { applied: 0, alreadySo: 0 } });
+    expect(out.cards.refused).toEqual([
+      { cardId: f.linked, reason: "That player isn't in this sport." },
+      { cardId: f.waiting, reason: "That player isn't in this sport." },
+    ]);
+    expect(await world(t)).toEqual(before);
+  });
+
   describe("an offered player who plays another sport and answers to the name only through the set's history", () => {
     /** The history is a card on another checklist of this set, linked to the player under the printed name. */
     const setupHistory = (withHistory: boolean) => async (ctx: Ctx, w: TidyWorld) => {
@@ -274,6 +295,31 @@ describe("linkPlayer", () => {
       expect(out).toMatchObject({ status: "applied", cards: { applied: 3, refused: [] } });
       const cards = await Promise.all(f.cards.map((id) => get(t, id)));
       expect(cards.map((c) => c!.playerIds)).toEqual(Array(3).fill([f.earvin]));
+    });
+
+    test("a foreign card named first does not stand in for the set: the proof is read from the first card in the set", async () => {
+      const t = newT();
+      const f = await seed(t, async (ctx, w) => ({ ...(await setupHistory(true)(ctx, w)), foreign: await cardInAnotherSet(ctx, w) }));
+      const foreignBefore = await get(t, f.foreign);
+      const out = await one(t, f.w.set, { ...link(f), cardIds: [f.foreign, ...f.cards] });
+      expect(out).toMatchObject({ status: "partial", cards: { applied: 3, refused: [{ cardId: f.foreign, reason: "That card isn't in this set." }] } });
+      expect(await get(t, f.foreign)).toEqual(foreignBefore);
+    });
+
+    test("a proof read for one checklist is not applied to a head card on another: the ordinary sport check runs", async () => {
+      const t = newT();
+      const f = await seed(t, async (ctx, w) => {
+        const base = await setupHistory(true)(ctx, w);
+        const other = (await ctx.db.query("players").collect()).find((p) => p.name === "Other Johnson")!._id;
+        // The first card named sits on the base checklist and is taken by another player; the card that waits is on the parallel's.
+        const taken = await linkedCard(ctx, w, "4", other, "Magic Johnson");
+        const elsewhere = await printCard(ctx, w, { leaf: w.parallel, number: "5", printed: [{ kind: "player", name: "Magic Johnson" }] });
+        return { ...base, taken, elsewhere };
+      });
+      const out = await one(t, f.w.set, { ...link(f), cardIds: [f.taken, f.elsewhere] });
+      expect(out.cards.applied).toBe(0);
+      expect(out.cards.refused.map((r) => r.reason)).toEqual(Array(2).fill("That player isn't in this sport."));
+      expect((await get(t, f.elsewhere))!.playerIds).toBeUndefined();
     });
 
     test("without that history the same pick is refused by the sport check, cards untouched", async () => {
@@ -440,9 +486,12 @@ describe("linkTeam", () => {
       });
       return { ...(await setup(ctx, w)), flames: await addTeam(ctx, { sport: hockey }, "Calgary", "Flames") };
     });
-    const out = await one(t, f.w.set, { ...link(f), teamId: f.flames });
+    const before = await world(t);
+    const out = await one(t, f.w.set, { ...link(f), teamId: f.flames, saveAsAlias: true });
     expect(out.status).toBe("refused");
     expect(out.cards.refused[0].reason).toBe("That team isn't in this sport.");
+    // the throw rolls the page back: no alias is left on the team
+    expect(await world(t)).toEqual(before);
   });
 });
 
@@ -466,13 +515,13 @@ describe("editNames", () => {
     expect(worldA).toEqual(worldB);
   });
 
-  test("a repeat writes nothing more (it reports applied: the write has no already-so test)", async () => {
+  test("a repeat is alreadySo: the names the card shows already read as the text, so nothing is written", async () => {
     const t = newT();
     const f = await seed(t, setup);
     await one(t, f.w.set, edit(f));
     const before = await world(t);
     const again = await one(t, f.w.set, edit(f));
-    expect(again.status).toBe("applied");
+    expect(again).toMatchObject({ status: "alreadySo", cards: { applied: 0, alreadySo: 1, refused: [] } });
     expect(await world(t)).toEqual(before);
   });
 
@@ -830,11 +879,46 @@ describe("setNameInTitles", () => {
     expect(blank).toMatchObject({ status: "refused", cards: { refused: [{ reason: "Type the set name for titles." }, {}, {}] } });
   });
 
-  test("a cardId from another checklist is refused as the tile refuses it", async () => {
+  test("a cardId from another checklist of the set is refused as the tile refuses it", async () => {
     const t = newT();
     const f = await seed(t, async (ctx, w) => ({ ...(await setup(ctx, w)), elsewhere: await printCard(ctx, w, { leaf: w.insert, number: "8" }) }));
-    const out = await one(t, f.w.set, { ...set(f), cardId: f.elsewhere, cardIds: [f.elsewhere] });
-    expect(out).toMatchObject({ status: "refused", cards: { refused: [{ reason: "That card isn't in this checklist." }] } });
+    const out = await one(t, f.w.set, { ...set(f), cardId: f.elsewhere, cardIds: [f.cards[0], f.elsewhere] });
+    expect(out.cards.refused).toEqual([
+      { cardId: f.cards[0], reason: "That card isn't in this checklist." },
+      { cardId: f.elsewhere, reason: "That card isn't in this checklist." },
+    ]);
+    expect(out.status).toBe("refused");
+  });
+
+  test("a leafId that is no checklist of the named cards is refused, and the foreign leaf and card are left alone", async () => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => {
+      const base = await setup(ctx, w);
+      const foreign = await cardInAnotherSet(ctx, w);
+      return { ...base, foreign, foreignLeaf: (await ctx.db.get(foreign))!.selectorOptionId };
+    });
+    const before = await world(t);
+    const leafBefore = await t.run((ctx) => ctx.db.get(f.foreignLeaf));
+    const out = await one(t, f.w.set, {
+      ...set(f), leafId: f.foreignLeaf, cardId: f.foreign, cardIds: [...f.cards, f.foreign],
+    });
+    expect(out.status).toBe("refused");
+    expect(out.cards.applied).toBe(0);
+    expect(out.scheduled).toBeUndefined();
+    expect(await t.run((ctx) => ctx.db.get(f.foreignLeaf))).toEqual(leafBefore);
+    expect(await world(t)).toEqual(before);
+    expect(await t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).length)).toBe(0);
+  });
+
+  test("an own leafId with a foreign cardId is refused whole, own cards untouched, nothing scheduled", async () => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => ({ ...(await setup(ctx, w)), foreign: await cardInAnotherSet(ctx, w) }));
+    const before = await world(t);
+    const out = await one(t, f.w.set, { ...set(f), cardId: f.foreign, cardIds: [...f.cards, f.foreign] });
+    expect(out).toMatchObject({ status: "refused", cards: { applied: 0 } });
+    expect(out.cards.refused.map((r) => r.cardId).sort()).toEqual([...f.cards, f.foreign].sort());
+    expect(await world(t)).toEqual(before);
+    expect(await t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).length)).toBe(0);
   });
 });
 
@@ -866,6 +950,27 @@ describe("tag", () => {
     expect(await one(t, f.w.set, tag(f))).toMatchObject({ status: "alreadySo" });
     const known = await one(t, f.w.set, { ...tag(f), token: "RC" });
     expect(known).toMatchObject({ status: "refused", cards: { refused: [{ reason: "NeonBinder already knows that tag, so it can't be renamed." }] } });
+  });
+
+  test("a cardId from another set is refused whole: the foreign card and the tag list are untouched, nothing is scheduled", async () => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => {
+      const base = await setup(ctx, w);
+      const foreign = await cardInAnotherSet(ctx, w);
+      await ctx.db.patch(foreign, { attributes: ["ZZ"] });
+      return { ...base, foreign };
+    });
+    const foreignBefore = await get(t, f.foreign);
+    const before = await world(t);
+    const out = await one(t, f.w.set, { ...tag(f), cardId: f.foreign, cardIds: [f.card, f.foreign] });
+    expect(out.status).toBe("refused");
+    expect(out.cards.applied).toBe(0);
+    expect(out.cards.refused).toEqual([{ cardId: f.card, reason: "The card named in cardId isn't in this set." }, { cardId: f.foreign, reason: "That card isn't in this set." }]);
+    expect(out.scheduled).toBeUndefined();
+    expect(await get(t, f.foreign)).toEqual(foreignBefore);
+    expect(await world(t)).toEqual(before);
+    expect((await world(t)).attributeTags).toHaveLength(0);
+    expect(await t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).length)).toBe(0);
   });
 });
 
@@ -963,6 +1068,30 @@ describe("addToCareer", () => {
     await one(t, f.w.set, add(f));
     expect((await t.run((ctx) => ctx.db.get(f.ana)))!.teamYears).toHaveLength(1);
     expect(await one(t, f.w.set, add(f))).toMatchObject({ status: "alreadySo" });
+  });
+
+  test("a player row that is gone is refused, and the card is untouched", async () => {
+    const t = newT();
+    const f = await seed(t, setup);
+    await t.run((ctx) => ctx.db.delete(f.ana));
+    const before = await get(t, f.card);
+    expect(await one(t, f.w.set, add(f))).toMatchObject({
+      status: "refused",
+      cards: { applied: 0, alreadySo: 0, refused: [{ cardId: f.card, reason: "That player is gone." }] },
+    });
+    expect(await get(t, f.card)).toEqual(before);
+  });
+
+  test("a team that is not a gap on the card is refused, not called alreadySo, and writes nothing", async () => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => ({ ...(await setup(ctx, w)), mets: await addTeam(ctx, w, "New York", "Mets") }));
+    const before = await world(t);
+    const out = await one(t, f.w.set, { ...add(f), teamId: f.mets });
+    expect(out).toMatchObject({
+      status: "refused",
+      cards: { applied: 0, alreadySo: 0, refused: [{ cardId: f.card, reason: "That gap isn't open on this card." }] },
+    });
+    expect(await world(t)).toEqual(before);
   });
 
   test("a card with no team on it (a pink card) is refused with the tile's sentence and writes nothing", async () => {

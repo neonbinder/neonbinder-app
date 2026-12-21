@@ -135,6 +135,27 @@ describe("dry run through applyAnswerPage", () => {
     expect(await counts(t)).toEqual(before);
   });
 
+  test("a row answer over more cards than its chain page says how many cards the preview covered, not how many were named", async () => {
+    const t = newT();
+    const { w, cardIds } = await world(t);
+    const many = await t.run(async (ctx) => {
+      const ids = [...cardIds];
+      for (let n = 4; n <= 120; n += 1) ids.push(await printCard(ctx, w, { number: String(n) }));
+      return ids;
+    });
+    const before = await counts(t);
+    const out = await t.action(internal.tidyAnswers.answerAs, {
+      userId: "user_mcp",
+      setId: w.set,
+      dryRun: true,
+      answers: [
+        { kind: "setNameInTitles", key: "titleCut|leaf", leafId: w.base, cardId: cardIds[0], listingShortName: "Chr", cardIds: many },
+      ],
+    });
+    expect(out.results[0]).toMatchObject({ status: "applied", previewed: { n: 100, of: 120 }, scheduled: 1 });
+    expect(await counts(t)).toEqual(before);
+  });
+
   test("a dry run previews the first page only and says how many cards it tried", async () => {
     const t = newT();
     const { w, cardIds } = await world(t);

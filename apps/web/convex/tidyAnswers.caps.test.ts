@@ -8,9 +8,16 @@ import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
-import { printCard, seedTidyWorld } from "../lib/testing/tidy-world";
+import { addTeam, printCard, seedTidyWorld } from "../lib/testing/tidy-world";
 import { answersFor } from "./lib/tidyQuestions";
-import { ANSWERS_MAX, ANSWER_CARDS_MAX, answerValidator } from "./tidyAnswers";
+import {
+  ANSWERS_MAX,
+  ANSWER_CARDS_MAX,
+  ANSWER_PICK_NAMES_MAX,
+  ANSWER_STINTS_MAX,
+  ANSWER_TEAMS_MAX,
+  answerValidator,
+} from "./tidyAnswers";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -110,6 +117,45 @@ describe("answer", () => {
     expect(out.results[0].cards.refused).toEqual([]);
     // the same card named 200 times is one card
     expect(out.results[2]).toMatchObject({ status: "applied", cards: { applied: 1, refused: [] } });
+  });
+
+  test("a list past its cap refuses that answer whole and writes nothing; the answers around it still run", async () => {
+    const t = newT();
+    const { w, cardId } = await world(t);
+    const snapshot = () =>
+      t.run(async (ctx) => ({ players: await ctx.db.query("players").collect(), cards: await ctx.db.query("cardChecklist").collect() }));
+    const before = await snapshot();
+    const teams = await t.run(async (ctx) => {
+      const ids = [];
+      for (let i = 0; i < ANSWER_TEAMS_MAX + 1; i += 1) ids.push(await addTeam(ctx, w, `Place${i}`, `Team${i}`));
+      return ids;
+    });
+    const out = await t.withIdentity(ADMIN).action(api.tidyAnswers.answer, {
+      setId: w.set,
+      answers: [
+        { kind: "setTeams", key: "teams", teamIds: teams, cardIds: [cardId] },
+        { kind: "setTeams", key: "teamsAtCap", teamIds: teams.slice(0, ANSWER_TEAMS_MAX), cardIds: [cardId] },
+        {
+          kind: "createPlayer", key: "stints", printed: "Ana Test", sportId: w.sport, cardIds: [cardId],
+          stints: Array.from({ length: ANSWER_STINTS_MAX + 1 }, () => ({ teamId: teams[0], fromYear: 2000 })),
+        },
+        { kind: "pickSource", key: "pick", cardId, cardIds: [cardId], field: "players", value: Array.from({ length: ANSWER_PICK_NAMES_MAX + 1 }, (_, i) => `N${i}`) },
+      ],
+    });
+    expect(out.results.map((r) => [r.key, r.status, r.reason])).toEqual([
+      ["teams", "refused", `${ANSWER_TEAMS_MAX + 1} teams is more than a card carries; send at most ${ANSWER_TEAMS_MAX}.`],
+      ["teamsAtCap", "refused", undefined],
+      ["stints", "refused", `${ANSWER_STINTS_MAX + 1} stints is more than an answer takes; send at most ${ANSWER_STINTS_MAX}.`],
+      ["pick", "refused", `${ANSWER_PICK_NAMES_MAX + 1} names is more than a value holds; send at most ${ANSWER_PICK_NAMES_MAX}.`],
+    ]);
+    // the over-cap answers named the card and were refused for it, never truncated to the cap
+    expect(out.results[0].cards.refused.map((r) => r.cardId)).toEqual([cardId]);
+    // the at-cap answer got past the cap (its own refusal is the write's, not the cap's)
+    expect(out.results[1].reason ?? "").not.toMatch(/more than/);
+    // nothing the refused answers named was written (the at-cap answer may have set the card's teams)
+    expect((await snapshot()).players).toEqual(before.players);
+    const card = await t.run((ctx) => ctx.db.get(cardId as Id<"cardChecklist">));
+    expect(card?.pendingPlayerNames).toEqual(["Ana Test"]);
   });
 
   test("the validator refuses an unknown kind and an answer with no cardIds", async () => {

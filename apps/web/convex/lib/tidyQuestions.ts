@@ -348,7 +348,7 @@ const ANSWERS: Record<string, AnswerOption[]> = {
     { kind: "linkPlayer", takes: [...NAME, "playerId", CARD_IDS, "addSetSport?", "saveAsAlias?"] },
     {
       kind: "createPlayer",
-      takes: [...NAME, CARD_IDS, "stints?", "oneNamePlayer?", "excludedCareerTeamNames?", "addSetSport?"],
+      takes: [...NAME, CARD_IDS, "stints?", "oneNamePlayer?", "excludedCareerTeamNames?"],
     },
     { kind: "notEntity", takes: [...NAME, CARD_IDS] },
     { kind: "editNames", takes: ["text", "cardId", CARD_IDS] },
