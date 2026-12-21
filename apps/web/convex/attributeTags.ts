@@ -61,7 +61,7 @@
  * The table is read only through `lib/attributeTagStore.ts`.
  */
 
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type ObjectType } from "convex/values";
 import {
   internalMutation,
   internalQuery,
@@ -143,7 +143,6 @@ async function saveMeaning(
   args: { token: string; cardId?: Id<"cardChecklist"> },
   meaning: AttributeTagMeaning,
 ): Promise<{ token: string; openCardRetitled: boolean; scheduled: boolean }> {
-  await requireAdmin(ctx);
   const problem = tagTokenProblem(args.token);
   if (problem) throw new ConvexError(problem);
   const token = normalizeTagToken(args.token);
@@ -196,32 +195,43 @@ async function saveMeaning(
   return { token, openCardRetitled, scheduled };
 }
 
+const saveArgs = {
+  token: v.string(),
+  /** The chip: 1-4 characters, shown in the card's attributes and in its title. Blank or absent: none. */
+  chip: v.optional(v.string()),
+  /** The name the description says. Blank or absent: none. */
+  name: v.optional(v.string()),
+  /** The card open in Tidy Up, rebuilt in this call. */
+  cardId: v.optional(v.id("cardChecklist")),
+};
+export type SaveTagArgs = ObjectType<typeof saveArgs>;
+
+/**
+ * The body of `save`, callable without a browser identity: the caller owns the
+ * authorization (`save` checks admin first).
+ */
+export async function saveTagImpl(ctx: MutationCtx, args: SaveTagArgs) {
+  const meaning: AttributeTagMeaning = {};
+  // A blank field says nothing: it is "no chip" or "no name", never an error.
+  if (args.chip !== undefined && args.chip.trim() !== "") {
+    const chip = normalizeTagChip(args.chip);
+    if (!chip.ok) throw new ConvexError(chip.message);
+    meaning.chip = chip.chip;
+  }
+  if (args.name !== undefined && args.name.trim() !== "") {
+    const name = normalizeTagName(args.name);
+    if (!name.ok) throw new ConvexError(name.message);
+    meaning.name = name.name;
+  }
+  return await saveMeaning(ctx, args, meaning);
+}
+
 export const save = mutation({
-  args: {
-    token: v.string(),
-    /** The chip: 1-4 characters, shown in the card's attributes and in its title. Blank or absent: none. */
-    chip: v.optional(v.string()),
-    /** The name the description says. Blank or absent: none. */
-    name: v.optional(v.string()),
-    /** The card open in Tidy Up, rebuilt in this call. */
-    cardId: v.optional(v.id("cardChecklist")),
-  },
+  args: saveArgs,
   returns: saveResultValidator,
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const meaning: AttributeTagMeaning = {};
-    // A blank field says nothing: it is "no chip" or "no name", never an error.
-    if (args.chip !== undefined && args.chip.trim() !== "") {
-      const chip = normalizeTagChip(args.chip);
-      if (!chip.ok) throw new ConvexError(chip.message);
-      meaning.chip = chip.chip;
-    }
-    if (args.name !== undefined && args.name.trim() !== "") {
-      const name = normalizeTagName(args.name);
-      if (!name.ok) throw new ConvexError(name.message);
-      meaning.name = name.name;
-    }
-    return await saveMeaning(ctx, args, meaning);
+    return await saveTagImpl(ctx, args);
   },
 });
 
@@ -293,52 +303,62 @@ export const forget = mutation({
  * One scheduled page of `save`: the leaf's cards in sort order,
  * the ones carrying the token rebuilt where their text is the builder's own.
  */
-export const retitleTagPage = internalMutation({
-  args: {
-    leafId: v.id("selectorOptions"),
-    token: v.string(),
-    /**
-     * What the token meant before the save (absent: it was unknown). The full
-     * stored union: a job scheduled before NEO-915 may hold any of the four.
-     */
-    oldMeaning: v.optional(attributeTagMeaningValidator),
-    /** The row's `lastUpdated` the save wrote. */
-    runId: v.number(),
-    cursor: v.union(v.string(), v.null()),
-    /** The card the save already rebuilt; the pages skip it. */
-    openCardId: v.optional(v.id("cardChecklist")),
-  },
-  returns: v.object({ retitled: v.number(), done: v.boolean() }),
-  handler: async (ctx, args) => {
-    // A newer save, or a forget, ends this chain.
-    const row = await findTagRow(ctx, args.token);
-    if (!row || row.forgotten === true || row.lastUpdated !== args.runId) {
-      return { retitled: 0, done: true };
-    }
+const retitleTagPageArgs = {
+  leafId: v.id("selectorOptions"),
+  token: v.string(),
+  /**
+   * What the token meant before the save (absent: it was unknown). The full
+   * stored union: a job scheduled before NEO-915 may hold any of the four.
+   */
+  oldMeaning: v.optional(attributeTagMeaningValidator),
+  /** The row's `lastUpdated` the save wrote. */
+  runId: v.number(),
+  cursor: v.union(v.string(), v.null()),
+  /** The card the save already rebuilt; the pages skip it. */
+  openCardId: v.optional(v.id("cardChecklist")),
+};
+export type RetitleTagPageArgs = ObjectType<typeof retitleTagPageArgs>;
 
-    const page = await ctx.db
-      .query("cardChecklist")
-      .withIndex("by_selector_option_and_sort", (q) => q.eq("selectorOptionId", args.leafId))
-      .paginate({ numItems: RETITLE_TAG_PAGE_SIZE, cursor: args.cursor });
-    const cache = newStoredCardReadCache();
-    let retitled = 0;
-    for (const card of page.page) {
-      if (card._id === args.openCardId) continue;
-      const carries = cardTraits({ attributes: card.attributes }).other.some(
-        (t) => normalizeTagToken(t) === args.token,
-      );
-      if (!carries) continue;
-      const oldMeaning = args.oldMeaning ? readTagMeaning(args.oldMeaning) : undefined;
-      if (await retitleCardForTag(ctx, card, args.token, oldMeaning, cache)) retitled += 1;
-    }
-    if (!page.isDone) {
-      await ctx.scheduler.runAfter(0, internal.attributeTags.retitleTagPage, {
-        ...args,
-        cursor: page.continueCursor,
-      });
-    }
-    return { retitled, done: page.isDone };
-  },
+/** The body of `retitleTagPage`; `pageSize` lets a caller run one smaller page inline. */
+export async function retitleTagPageImpl(
+  ctx: MutationCtx,
+  args: RetitleTagPageArgs,
+  pageSize: number = RETITLE_TAG_PAGE_SIZE,
+): Promise<{ retitled: number; done: boolean }> {
+  // A newer save, or a forget, ends this chain.
+  const row = await findTagRow(ctx, args.token);
+  if (!row || row.forgotten === true || row.lastUpdated !== args.runId) {
+    return { retitled: 0, done: true };
+  }
+
+  const page = await ctx.db
+    .query("cardChecklist")
+    .withIndex("by_selector_option_and_sort", (q) => q.eq("selectorOptionId", args.leafId))
+    .paginate({ numItems: pageSize, cursor: args.cursor });
+  const cache = newStoredCardReadCache();
+  let retitled = 0;
+  for (const card of page.page) {
+    if (card._id === args.openCardId) continue;
+    const carries = cardTraits({ attributes: card.attributes }).other.some(
+      (t) => normalizeTagToken(t) === args.token,
+    );
+    if (!carries) continue;
+    const oldMeaning = args.oldMeaning ? readTagMeaning(args.oldMeaning) : undefined;
+    if (await retitleCardForTag(ctx, card, args.token, oldMeaning, cache)) retitled += 1;
+  }
+  if (!page.isDone) {
+    await ctx.scheduler.runAfter(0, internal.attributeTags.retitleTagPage, {
+      ...args,
+      cursor: page.continueCursor,
+    });
+  }
+  return { retitled, done: page.isDone };
+}
+
+export const retitleTagPage = internalMutation({
+  args: retitleTagPageArgs,
+  returns: v.object({ retitled: v.number(), done: v.boolean() }),
+  handler: async (ctx, args) => await retitleTagPageImpl(ctx, args),
 });
 
 /**

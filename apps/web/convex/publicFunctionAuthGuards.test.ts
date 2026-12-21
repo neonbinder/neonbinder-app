@@ -4139,3 +4139,54 @@ describe("NEO-906 — a refused open pass touches nothing; the worklist ships no
     expect(text).not.toContain("user_audit_marker_906");
   });
 });
+
+// NEO-924 — `tidyAnswers.answer` writes with Tidy Up's own writes, so a refused
+// caller must reach none of them: no card linked, no player made, no tag saved.
+describe("NEO-924 — a refused tidyAnswers.answer call links nothing, makes no player and saves no tag", () => {
+  async function answerWorld() {
+    const t = convexTest(schema, modules);
+    const seeded = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      await ctx.db.patch(w.set, { children: [w.base, w.insert, w.parallel] });
+      const player = await addPlayer(ctx, w, "Ana Test");
+      const card = await printCard(ctx, w, { number: "1", pendingPlayerNames: ["Ana Test"], extra: { attributes: ["ZZ"] } });
+      return { w, player, card };
+    });
+    const answers = (c: typeof seeded) => [
+      { kind: "linkPlayer" as const, key: "player|ana test|s", printed: "Ana Test", sportId: c.w.sport, playerId: c.player, cardIds: [c.card] },
+      { kind: "createPlayer" as const, key: "player|new|s", printed: "Zed Newname", sportId: c.w.sport, cardIds: [c.card] },
+      { kind: "tag" as const, key: "unknownTag|zz", token: "ZZ", chip: "ZZ", name: "Zig Zag", cardId: c.card, cardIds: [c.card] },
+    ];
+    return { t, ...seeded, answers: answers(seeded) };
+  }
+  const snapshot = (c: Awaited<ReturnType<typeof answerWorld>>) =>
+    c.t.run(async (ctx) => ({
+      card: await ctx.db.get(c.card),
+      players: await ctx.db.query("players").collect(),
+      tags: await ctx.db.query("attributeTags").collect(),
+      scheduled: await ctx.db.system.query("_scheduled_functions").collect(),
+    }));
+
+  test("an anonymous caller and a non-admin are refused, and nothing is written or scheduled", async () => {
+    const c = await answerWorld();
+    const before = await snapshot(c);
+    expect(before.card?.playerIds).toBeUndefined();
+    await expect(c.t.action(api.tidyAnswers.answer, { setId: c.w.set, answers: c.answers })).rejects.toThrow(/not authenticated/i);
+    await expect(
+      c.t.withIdentity(MEMBER).action(api.tidyAnswers.answer, { setId: c.w.set, answers: c.answers, dryRun: false }),
+    ).rejects.toThrow(/admin access required/i);
+    expect(await snapshot(c)).toEqual(before);
+    expect(before.players).toHaveLength(1);
+    expect(before.tags).toHaveLength(0);
+  });
+
+  test("control: an admin's same call links the card and saves the tag, so the refusals above are not vacuous", async () => {
+    const c = await answerWorld();
+    const out = await c.t.withIdentity(ADMIN).action(api.tidyAnswers.answer, { setId: c.w.set, answers: c.answers });
+    await cancelScheduled(c.t);
+    expect(out.results[0]).toMatchObject({ status: "applied" });
+    const after = await snapshot(c);
+    expect(after.card?.playerIds).toEqual([c.player]);
+    expect(after.tags).toHaveLength(1);
+  });
+});

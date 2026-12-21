@@ -173,8 +173,11 @@ describe("NEO-358: every teamOnCardIds writer and every card delete reaches the 
 
   test("updateCard syncs the index after its patch, for a written teamOnCardIds", () => {
     const src = read("selectorOptions.ts");
-    const start = src.indexOf("export const updateCard = mutation(");
-    const body = src.slice(start, src.indexOf("\n});", start));
+    // NEO-924: the public mutation is requireAdmin + updateCardImpl; the body lives in the Impl.
+    const wrapper = src.slice(src.indexOf("export const updateCard = mutation("), src.indexOf("export async function updateCardImpl("));
+    expect(wrapper).toContain("updateCardImpl(ctx,");
+    const start = src.indexOf("export async function updateCardImpl(");
+    const body = src.slice(start, src.indexOf("\n}\n", start));
     const patch = body.indexOf("ctx.db.patch(id,");
     expect(patch).toBeGreaterThan(0);
     expect(body.slice(patch)).toMatch(

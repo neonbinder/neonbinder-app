@@ -145,8 +145,11 @@ describe("NEO-313: every playerIds writer and every card delete reaches the help
   });
 
   test("updateCard syncs the index after its patch", () => {
-    const start = SRC.indexOf("export const updateCard = mutation(");
-    const body = SRC.slice(start, SRC.indexOf("\n});", start));
+    // NEO-924: the public mutation is requireAdmin + updateCardImpl; the body lives in the Impl.
+    const wrapper = SRC.slice(SRC.indexOf("export const updateCard = mutation("), SRC.indexOf("export async function updateCardImpl("));
+    expect(wrapper).toContain("updateCardImpl(ctx,");
+    const start = SRC.indexOf("export async function updateCardImpl(");
+    const body = SRC.slice(start, SRC.indexOf("\n}\n", start));
     expect(body).toContain("filtered.playerIds = ids;");
     expect(body).toContain("syncCardPlayerLinks(");
   });
