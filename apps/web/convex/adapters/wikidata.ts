@@ -90,7 +90,7 @@ import {
  * the row unenriched. The UI must always treat these fields as optional.
  *
  * NEO-301: "no entry" and "could not ask" are different outcomes. A lookup
- * whose SPARQL call timed out, failed on the network, or got a 5xx / 429 is
+ * whose SPARQL call timed out, failed on the network, or got a 5xx / 429 / 403 is
  * UNAVAILABLE, not a miss: the pool work items throw for `wikidataPool`'s
  * retry ladder instead of recording it (see `LookupTrace`).
  */
@@ -142,12 +142,12 @@ export const WIKIDATA_FETCH_TIMEOUT_MS = 30_000;
 /**
  * NEO-288 — ONE in-call retry on a FAST transport failure, with a fixed pause.
  *
- * Why it exists: query.wikidata.org flaps, and a one-off 5xx / 429 / reset that
+ * Why it exists: query.wikidata.org flaps, and a one-off 5xx / 429 / 403 / reset that
  * comes back in a fraction of a second is usually gone 1.5 s later. Retrying it
  * inside the same call keeps the common blip invisible, where the pool's ladder
  * (NEO-301) would make the row wait tens of seconds for its next attempt.
  *
- * What retries in-call: a status ≥ 500, a 429 or a thrown fetch (DNS, reset,
+ * What retries in-call: a status ≥ 500, a 429, a 403 or a thrown fetch (DNS, reset,
  * TLS) that ended within `WIKIDATA_FAST_FAILURE_MS`. What does NOT: any other
  * 4xx — a 400 is a bad query and asking it again is the same bad query — a
  * 200, ever, even one whose body fails to parse, and (NEO-301) any failure
@@ -304,6 +304,71 @@ function replyMeta(response: Response): SparqlReplyMeta {
 }
 
 /**
+ * NEO-926 — why Wikidata refused, as one log line. The bare status said a 403
+ * happened and nothing about which limit (Wikimedia's page reads like
+ * "Error: 429, Too many requests (620f469) at <date>", with `Retry-After` on a
+ * 429), so an outage could not be told from a block.
+ *
+ * Carries the status, `Retry-After` when present, and Wikimedia's error line
+ * from the body: `<style>`/`<script>` blocks and tags stripped, whitespace
+ * collapsed, everything from "Sensitive client information" onward dropped
+ * (that block is the caller's IP address), any address-shaped text masked, and
+ * the whole detail capped at `WIKIDATA_REFUSAL_DETAIL_MAX`. Never the query,
+ * never the address. Never throws and never waits past
+ * `WIKIDATA_REFUSAL_BODY_MS`: a body that will not read just leaves the line
+ * without detail.
+ */
+const WIKIDATA_REFUSAL_DETAIL_MAX = 200;
+const WIKIDATA_REFUSAL_BODY_MS = 2_000;
+
+export function sanitizeRefusalBody(raw: string): string {
+  let text = raw
+    .replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const cut = text.search(/sensitive client information/i);
+  if (cut >= 0) text = text.slice(0, cut).trim();
+  const errorLine = /\bError:.*/i.exec(text);
+  if (errorLine) text = errorLine[0];
+  text = text
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "[ip]")
+    // IPv6: eight full groups, or a "::" form. A bare "10:00:00" clock time has
+    // neither, so the error line's date survives.
+    .replace(
+      /(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,6}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,5})?|::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?/gi,
+      "[ip]",
+    );
+  return text.slice(0, WIKIDATA_REFUSAL_DETAIL_MAX).trim();
+}
+
+async function describeRefusal(response: Response): Promise<string> {
+  let line = `[wikidata] SPARQL ${response.status}`;
+  try {
+    const retryAfter = response.headers?.get?.("retry-after");
+    if (retryAfter) line += ` retry-after=${retryAfter.slice(0, 40)}`;
+  } catch {
+    // A test double may carry no headers; the status is still logged.
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const body = await Promise.race([
+      response.text(),
+      new Promise<string>((resolve) => {
+        timer = setTimeout(() => resolve(""), WIKIDATA_REFUSAL_BODY_MS);
+      }),
+    ]);
+    const detail = sanitizeRefusalBody(body);
+    if (detail) line += ` :: ${detail}`;
+  } catch {
+    // Unreadable body: log the status alone.
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  return line;
+}
+
+/**
  * One attempt. Never throws: every failure is mapped to `{ ok: false }` with
  * a retryability verdict, so the loop in `runSparql` is the only place that
  * decides what to do about it.
@@ -332,10 +397,14 @@ async function sparqlAttempt(url: string): Promise<SparqlAttemptOutcome> {
     return { ok: false, retryable: true, reason: isTimeout ? "timeout" : "network" };
   }
   if (!response.ok) {
-    console.warn(`[wikidata] SPARQL ${response.status}`);
-    // 5xx and 429 are the endpoint's "not right now"; every other 4xx is
-    // "not like that", which a second identical request cannot change.
-    const retryable = response.status >= 500 || response.status === 429;
+    console.warn(await describeRefusal(response));
+    // 5xx, 429 and 403 are the endpoint's "not right now"; every other 4xx is
+    // "not like that", which a second identical request cannot change. A 403 is
+    // Wikimedia's per-address+User-Agent limiter answering from one of the many
+    // shared addresses Convex sends from (NEO-926): the next attempt, usually
+    // from another address, is not refused.
+    const retryable =
+      response.status >= 500 || response.status === 429 || response.status === 403;
     return { ok: false, retryable, reason: `http_${response.status}` };
   }
   try {
@@ -377,11 +446,11 @@ function sleep(ms: number): Promise<void> {
  * Never throws: every adapter in this directory is no-throw (see
  * `LookupTrace` for why, and for how a caller tells a failure from a miss).
  *
- * NEO-288 / NEO-301: a FAST transport failure (5xx, 429, thrown fetch, ended
+ * NEO-288 / NEO-301: a FAST transport failure (5xx, 429, 403, thrown fetch, ended
  * within `WIKIDATA_FAST_FAILURE_MS`) on the first attempt is retried exactly
  * once after `WIKIDATA_RETRY_BACKOFF_MS`; a slow one — every timeout included
  * — is not, and is left to the pool's ladder. The arithmetic and the
- * reasoning live on those constants. A 4xx other than 429 is not retried,
+ * reasoning live on those constants. A 4xx other than 429 and 403 is not retried,
  * and a 200 is never retried. The `LookupTrace` markers trip only when the
  * LAST attempt failed — a recovered retry is a success, not a transport
  * failure, and the fixture capture (`captureOne`) relies on exactly that
@@ -431,7 +500,7 @@ async function runSparqlWithMeta(
     if (trace) {
       trace.transportFailed = true;
       // NEO-301: only the endpoint's "not right now" — a timeout, a thrown
-      // fetch, a 5xx or a 429 — is UNAVAILABLE. A 400 or an unreadable 200 is
+      // fetch, a 5xx, a 429 or a 403 — is UNAVAILABLE. A 400 or an unreadable 200 is
       // a round trip that did not complete (so a capture must not record it),
       // but asking again later would get the same answer, so the work item
       // must not retry it either: it stays the no-match it always was.
@@ -465,8 +534,8 @@ async function runSparqlWithMeta(
  *   - `transportFailed`: ANY failed last attempt — a non-OK status, a timeout,
  *     a thrown fetch, an unreadable 200. The capture drops such an entry, so
  *     an outage is never frozen into the repo as a no-match.
- *   - `unavailable`: the retryable subset — a timeout, a thrown fetch, a 5xx
- *     or a 429 on the last attempt. This is what a work item turns into a
+ *   - `unavailable`: the retryable subset — a timeout, a thrown fetch, a 5xx,
+ *     a 429 or a 403 on the last attempt. This is what a work item turns into a
  *     retry. A 400 (a bad query) is `transportFailed` but not `unavailable`.
  *
  * Optional on the `*Live` bodies and on the three fixture-reading wrappers; a
