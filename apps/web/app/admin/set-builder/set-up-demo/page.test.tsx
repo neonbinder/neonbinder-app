@@ -8,6 +8,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import SetUpDemoPage from "./page";
 import { BUILD_ROWS, ROW_BY_ID } from "./fixture";
+import { parsePublishedChecklist } from "@/lib/testing/checklist-parse-starting-tags";
 
 // The theme switch reads Clerk; it is not what these tests are about.
 vi.mock("@/app/collection/final/DemoThemeToggle", () => ({ default: () => null }));
@@ -46,6 +47,41 @@ describe("Set Up demo on the shared shell", () => {
   it("opens on the checklist without a step", () => {
     renderAt("/demo/set-up");
     expect(screen.getByText("Step 1 of 8")).toBeTruthy();
+  });
+
+  it("opens the paste preview and takes a staff code off a name, with no backend (NEO-915)", async () => {
+    // The demo's fake client has no `attributeTags.list` unless it is answered: the preview
+    // would stay on "Reading the checklist…" for good, or throw on the first read.
+    renderAt("/demo/set-up");
+    fireEvent.click(await screen.findByRole("button", { name: "Paste a replacement" }));
+    const dialog = await screen.findByRole("dialog", { name: "Checklist preview" });
+    fireEvent.change(within(dialog).getByLabelText("Paste the set's checklist"), {
+      target: { value: ["BASE CARDS", "1 Pete Rose MGR - Cincinnati Reds"].join("\n") },
+    });
+    const sections = await within(dialog).findByRole("table", { name: "Sections the checklist will save" });
+    expect(within(sections).getByText("BASE CARDS")).toBeTruthy();
+    expect(within(dialog).getByText("1 section")).toBeTruthy();
+    expect(within(dialog).queryByText("Reading the checklist…")).toBeNull();
+  });
+
+  it("reads a card-type chip off a name and a team card's TC as a chip, never as an attribute line (NEO-915)", async () => {
+    // The demo's preview shows counts, not names, so the reading is pinned on the parser it runs.
+    const parsed = parsePublishedChecklist(
+      ["BASE CARDS", "1 Pete Rose LL - Cincinnati Reds", "2 Cincinnati Reds TC"].join("\n"),
+    );
+    expect(parsed.rows[0]).toMatchObject({ players: ["Pete Rose"], teams: ["Cincinnati Reds"], chips: ["LL"] });
+    expect(parsed.rows[1]).toMatchObject({ cardName: "Cincinnati Reds", chips: ["TC"] });
+
+    renderAt("/demo/set-up");
+    fireEvent.click(await screen.findByRole("button", { name: "Paste a replacement" }));
+    const dialog = await screen.findByRole("dialog", { name: "Checklist preview" });
+    fireEvent.change(within(dialog).getByLabelText("Paste the set's checklist"), {
+      target: { value: ["BASE CARDS", "1 Pete Rose LL - Cincinnati Reds", "2 Cincinnati Reds TC"].join("\n") },
+    });
+    await within(dialog).findByRole("table", { name: "Sections the checklist will save" });
+    expect(within(dialog).getByText("2 cards")).toBeTruthy();
+    expect(within(dialog).getByText("None. Every line made it.")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Attribute:");
   });
 
   it("offers Tidy Up All on the Build step, and it opens the first tidy row's walk in the URL (NEO-681)", async () => {

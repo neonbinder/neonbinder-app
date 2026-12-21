@@ -3,13 +3,18 @@ import path from "node:path";
 import { describe, expect, test } from "vitest";
 import {
   decodeSlEntities,
-  parseSlSubjects,
+  parseSlSubjects as parseSlSubjectsWith,
   parseSlTeamCard,
   parseSlVariationMarker,
   stripBrandPrefixForLabel,
 } from "./sportlots";
 import { MAX_PLAYER_NAME_LENGTH } from "../../lib/players/name-limits";
 import { MAX_CARD_PLAYERS } from "../features/cardAttention";
+import { STARTING_NAME_TAGS, type NameTagSet } from "../../lib/cards/staff-code-tokens";
+
+/** NEO-915: the tags a name's end may hold are a required argument; these tests read with the starting tags unless one says so. */
+const parseSlSubjects = (residual: string, nameTags: NameTagSet = STARTING_NAME_TAGS) =>
+  parseSlSubjectsWith(residual, nameTags);
 
 /**
  * NEO-189 — SportLots variation markers.
@@ -725,6 +730,34 @@ describe("parseSlSubjects takes a trailing staff-code run off first (NEO-871)", 
   test("the existing refusals stand", () => {
     expect(parseSlSubjects("Ichiro HC")).toEqual({});
     expect(parseSlSubjects("Brett Kennedy 2 PC")).toEqual({});
+  });
+
+  test("a mixed run of a code, a card-type chip and another code comes off whole (NEO-915)", () => {
+    expect(parseSlSubjects("Brian Pozos CO PC")).toEqual({ players: ["Brian Pozos"] });
+    // LL is a tag on the list like CO and HC (Jason: "work the same"), so the whole run comes
+    // off and SportLots names this card as BSC does. It used to leave "Brian Pozos CO".
+    expect(parseSlSubjects("Brian Pozos CO LL HC")).toEqual({ players: ["Brian Pozos"] });
+    // A forgotten chip stays on the name: SportLots' team-abbreviation rule then reads it, as before.
+    const noLl = new Set([...STARTING_NAME_TAGS].filter((token) => token !== "LL"));
+    expect(parseSlSubjects("Brian Pozos CO LL HC", noLl)).toEqual({ players: ["Brian Pozos CO"] });
+  });
+
+  test("the codes in force are the ones passed in (NEO-915)", () => {
+    const added = new Set([...STARTING_NAME_TAGS, "TRAINR"]);
+    expect(parseSlSubjects("Pat Smith TRAINR", added)).toEqual({ players: ["Pat Smith"] });
+    expect(parseSlSubjects("Jose Caceres / Pat Smith HC / TRAINR", added)).toEqual({
+      players: ["Jose Caceres", "Pat Smith"],
+    });
+    // Not on the list: the token stays on the name, as before.
+    expect(parseSlSubjects("Pat Smith TRAINR")).toEqual({ players: ["Pat Smith TRAINR"] });
+    const withoutHc = new Set([...STARTING_NAME_TAGS].filter((c) => c !== "HC"));
+    // Still "Pat Smith" with HC off the list: not the table, but parseSlSubjects' rule 7
+    // (a trailing 2-3 capital letters is SportLots' team abbreviation, dropped when two
+    // name tokens stand in front of it). origin/main does the same to any such token.
+    expect(parseSlSubjects("Pat Smith HC", withoutHc)).toEqual({ players: ["Pat Smith"] });
+    // MGR always comes off: "HC / MGR" comes off whole.
+    expect(parseSlSubjects("Pat Smith HC / MGR")).toEqual({ players: ["Pat Smith"] });
+    expect(parseSlSubjects("Pete Rose MGR")).toEqual({ players: ["Pete Rose"] });
   });
 });
 

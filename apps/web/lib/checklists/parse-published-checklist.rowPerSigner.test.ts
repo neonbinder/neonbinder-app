@@ -9,13 +9,13 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { PUBLISHED_CHECKLIST_MAX_ROWS, type PublishedChecklistRow } from "./parse-published-checklist";
+import { readChecklistFile } from "./read-checklist-file";
 import {
-  PUBLISHED_CHECKLIST_MAX_ROWS,
+  parseChecklistInput,
   parsePublishedChecklist,
   parsePublishedChecklistCells,
-  type PublishedChecklistRow,
-} from "./parse-published-checklist";
-import { parseChecklistInput, readChecklistFile } from "./read-checklist-file";
+} from "@/lib/testing/checklist-parse-starting-tags";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = join(HERE, "../../playwright/fixtures/checklists");
@@ -38,6 +38,19 @@ describe("one row per signer: a section whose every number repeats", () => {
       { number: "DA-2", players: ["Barry Sanders", "Billy Sims"], teams: ["Detroit Lions"], subset: "Duals" },
     ]);
     expect(out.skipped).toEqual([]);
+  });
+
+  it("keeps the tags taken off each signer's name on the combined card (NEO-915)", () => {
+    const out = csv(
+      "Duals,DA-1,Brett Kennedy PC,Royals",
+      "Duals,DA-1,Jacoby Dale HC / TA,Royals",
+      "Duals,DA-2,Pat Smith MGR,Cubs",
+      "Duals,DA-2,Sam Jones,Cubs",
+    );
+    expect(out.rows.map((r) => [r.players, r.chips, r.manager])).toEqual([
+      [["Brett Kennedy", "Jacoby Dale"], ["PC", "HC", "TA"], undefined],
+      [["Pat Smith", "Sam Jones"], undefined, true],
+    ]);
   });
 
   it("reads exactly what the single 'A / B' row reads", () => {

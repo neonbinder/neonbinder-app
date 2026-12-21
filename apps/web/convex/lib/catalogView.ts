@@ -33,7 +33,7 @@ import {
   tagMapForAttributes,
   type AttributeTagReadCache,
 } from "./attributeTagStore";
-import type { AttributeTagMap } from "./attributeTags";
+import { cardChips, type AttributeTagMap } from "./attributeTags";
 
 type Ctx = Pick<QueryCtx, "db">;
 type Row = Doc<"selectorOptions">;
@@ -238,9 +238,11 @@ export type CardFeature = Infer<typeof cardFeatureValidator>;
  * (NEO-693, `cardTraits`). The raw chips never leave; only these words do.
  */
 export function cardFeatures(card: CardRow, tags?: AttributeTagMap): CardFeature[] {
-  // NEO-743 — `tags` is the card-tag vocabulary (`CatalogReader.tagsFor`): a
-  // stored token mapped to a chip counts as that chip, so a smart-binder rule
-  // and the Features list read an "HC" mapped to CO as CO.
+  // NEO-743 — `tags` is the card-tag vocabulary (`CatalogReader.tagsFor`).
+  // NEO-915: a card-type rule (LL, CO ...) matches by the stored token OR by a
+  // tag's chip text, so a rule survives an edit on the Tags page: an "HC" tag
+  // whose chip is "CO" is a CO card, and so is a stored "CO" whose chip an
+  // admin renamed. The fixed 13 and their words stay as they were.
   const traits = cardTraits({
     attributes: card.attributes,
     features: card.features,
@@ -268,9 +270,13 @@ export function cardFeatures(card: CardRow, tags?: AttributeTagMap): CardFeature
         return traits.caseHit;
       case "REPRINT":
         return traits.reprint;
-      // The remaining chips are present when the card carries the token.
+      // The remaining chips are present when the card carries the token, or a
+      // tag whose chip reads as it (NEO-915).
       default:
-        return hasAttribute(card.attributes, feature, tags);
+        return (
+          hasAttribute(card.attributes, feature, tags) ||
+          cardChips(card.attributes, tags).some((c) => c.chip.toUpperCase() === feature.toUpperCase())
+        );
     }
   };
   return RULE_FEATURES.filter(has);

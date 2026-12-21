@@ -2221,21 +2221,24 @@ export const bscCallSummaryFields = {
 export const bscCallSummaryValidator = v.object(bscCallSummaryFields);
 
 /**
- * NEO-743 — what an `attributeTags` row says a chip token means. Shared by
- * the table and by the define mutation's args and the list query's returns,
- * so the stored and wire shapes cannot drift. Our own code writes it, so it
- * is a closed union: a new meaning is additive and must deploy before
- * anything writes it.
+ * NEO-743 / NEO-915 — what an `attributeTags` row says a chip token means.
+ * Shared by the table and the retitle job's `oldMeaning`, so the stored shapes
+ * cannot drift. Our own code writes it, so it is a closed union: a new meaning
+ * is additive and must deploy before anything writes it.
  *
- * - `named`: the operator's name for the token. Out of the title; the
- *   description reads "Name (TOKEN)."; eBay Features carries the name.
- * - `dropped`: left out of listings entirely (title, description, Features).
- * - `chip`: the token IS one of NB's own card-type chips (`chip` is a
- *   `CARD_TYPE_CHIP_TOKENS` token, e.g. BSC's HC -> CO "Coach"). A card
- *   carrying the token reads exactly as a card carrying that chip: the drawer
- *   toggle, the smart-binder rules, the title (out), the description and
- *   eBay Features. Added after `named` and `dropped`: additive, so no
- *   migration.
+ * NEO-915 (Jason, 2026-12-19: "If a tag has no name and no chip then it is
+ * dropped"; a chip is free text of at most 4 characters; a name is printed in
+ * the description) — new saves write ONLY `tag`; the three older members are
+ * still read, because the table holds rows of every kind. Every reader goes
+ * through `readTagMeaning` (`lib/attributeTags.ts`), which gives it `{chip?,
+ * name?}` whatever the row holds:
+ *
+ * - `tag`: the admin's chip and name, each optional. Neither: the tag is left
+ *   out of listings.
+ * - `named` (old): a name only.
+ * - `dropped` (old): neither.
+ * - `chip` (old): the token was one of NB's own card-type chips (or RC); read as
+ *   that chip with its starting name.
  *
  * There is no "unknown" member: unknown is the ABSENCE of a row.
  */
@@ -2243,6 +2246,11 @@ export const attributeTagMeaningValidator = v.union(
   v.object({ kind: v.literal("named"), name: v.string() }),
   v.object({ kind: v.literal("dropped") }),
   v.object({ kind: v.literal("chip"), chip: v.string() }),
+  v.object({
+    kind: v.literal("tag"),
+    chip: v.optional(v.string()),
+    name: v.optional(v.string()),
+  }),
 );
 
 // Using Clerk for authentication - users are identified by Clerk user IDs
@@ -7322,9 +7330,19 @@ export default defineSchema({
    *   it finds or inserts; the read and the insert are one serialisable
    *   transaction, so two concurrent defines cannot both insert. Readers use
    *   `.first()`, never `.unique()`, so a duplicate can never brick a page.
-   * - `meaning.name` is trimmed, 1-40 characters, no control characters.
-   * - At most MAX_ATTRIBUTE_TAGS rows (the define refuses past it), so the
-   *   whole vocabulary is one bounded `by_token` range read.
+   * - `meaning.name` is trimmed, 1-40 characters, no control characters;
+   *   `meaning.chip` (NEO-915) is trimmed, 1-4 characters, kept as typed, no
+   *   brackets or control characters.
+   * - At most MAX_ATTRIBUTE_TAGS tags in force (the writers refuse past it),
+   *   plus the hidden rows of forgotten starting tags, so the whole vocabulary
+   *   is one bounded `by_token` range read.
+   * - NEO-915: the STARTING tags (`STARTING_TAGS`: the staff codes AT SCO HC PC
+   *   BC CM GM ACO MP TA MAS SC INH GA KYU SAGM N, and the thirteen card-type
+   *   chips TC CL LL AS HL RB PS AW CO DP IR PB 1ST) are an overlay in the one
+   *   reader (`lib/attributeTagStore.ts`), not a seed: a starting tag with no
+   *   row reads as its starting record (a staff code has neither chip nor name,
+   *   so it is left out of listings). A stored row always wins. Forget on a starting tag
+   *   keeps its row with `forgotten: true`, which the reader hides.
    *
    * Not a per-card answer: the card's chips stay the record (rule 9); this
    * is vocabulary, like a league. Unknown = a token in `cardTraits().other`
@@ -7339,6 +7357,13 @@ export default defineSchema({
     token: v.string(),
     meaning: attributeTagMeaningValidator,
     lastUpdated: v.number(),
+    /**
+     * NEO-915 — set only on a STARTING tag's row (`STARTING_TAGS`), by Forget:
+     * the row stays so the starting tag does not come back, and every reader
+     * hides it. Saving a meaning or adding the tag again clears it. Any other
+     * tag's row is deleted by Forget, as before.
+     */
+    forgotten: v.optional(v.boolean()),
   })
     // Every read: the define/forget upsert (eq token, .first()); the tag map
     // and the live known-tags set (full range, take MAX_ATTRIBUTE_TAGS); the

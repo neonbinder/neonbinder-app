@@ -40,20 +40,20 @@
 //      Gretzky" row, and no "Player Wayne Gretzky" row; the Listing title tile shows the rebuilt
 //      title. Save & next is usable (nothing is left pink on the card, the held line is gone) and moves on; Back returns to
 //      #17 with the cameo still on it and no Sources disagree tile (the card keeps only the result).
-//   4. Save for later: #17 leaves the to-fix count, to "18 need you, 15 to fix" (a cameo is not
-//      the card's player, so #17 has no career gap). It stays one of the 18: BSC's chip on #17 is a
-//      card tag NB has no word for, a blue "Card tag" check (NEO-743), which never holds Save & next.
+//   4. Save for later: #17 leaves both counts, to "17 need you, 15 to fix" (a cameo is not the
+//      card's player, so #17 has no career gap). BSC's chip on #17, MAS, asks nothing: it is a
+//      starting tag (NEO-915), so it is on the card, left out of its listings, with no "Card tag" check.
 //   5. The saved card reads back in its drawer: Card name "Scorch", the rebuilt Card title.
 //
 // The expected title was computed first with `assessListingTitle` (npx tsx), as the commit's
 // inputs give it: year 1995, the set's brand unknown (left out), set "Fort Worth Fire CHL", Base
 // (kept: the title fits), subject "Scorch", cameo "Wayne Gretzky", team Fort Worth Fire (left out:
-// the set name already says it), sport Hockey, and BSC's "MAS" chip on #17 (a code with no NB
-// meaning, so it closes the title after the sport, NEO-693): "1995 Fort Worth Fire CHL Base Scorch
-// Wayne Gretzky #17 Hockey MAS" (65). No minted token reaches it, so it is the same on every worker
+// the set name already says it), sport Hockey, and BSC's "MAS" chip on #17 left out (a
+// starting tag, dropped from listings, NEO-915): "1995 Fort Worth Fire CHL Base Scorch
+// Wayne Gretzky #17 Hockey" (61). No minted token reaches it, so it is the same on every worker
 // and attempt. Without the cameo the same card titles "1995 Fort Worth Fire CHL Base Scorch #17
-// Hockey MAS" (51), and as the checklist's player "1995 Fort Worth Fire CHL Base Wayne Gretzky #17
-// Hockey MAS" (58): the exact string below is the proof that the card's name leads and the cameo
+// Hockey" (47), and as the checklist's player "1995 Fort Worth Fire CHL Base Wayne Gretzky #17
+// Hockey" (54): the exact string below is the proof that the card's name leads and the cameo
 // follows it.
 //
 // FIXTURE (SET-REGISTRY.md -> "Hockey -> 1995 -> Unknown -> Fort Worth Fire CHL"): SOLE WRITER of
@@ -79,6 +79,7 @@ import {
   usePastedChecklist,
 } from "../../support/published-checklist";
 import { openOneMarketplaceSetBase, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
+import { cardTagPill } from "../../support/tags";
 import {
   createTeamOnOpenRow,
   expectCardSettled,
@@ -107,7 +108,9 @@ const SURNAME = "Gretzky";
 /** The team every row prints; NB holds no team of that name until the spec creates it. */
 const CLUB = "Fort Worth Fire";
 /** `assessListingTitle` for the card after the shortcut (see the top comment). */
-const TITLE = "1995 Fort Worth Fire CHL Base Scorch Wayne Gretzky #17 Hockey MAS";
+const TITLE = "1995 Fort Worth Fire CHL Base Scorch Wayne Gretzky #17 Hockey";
+/** BSC's chip on #17 (mascot): a starting tag, so it is known and left out of listings. */
+const MASCOT_TAG = "MAS";
 
 /** The pill's whole name for N cards needing you, M of them pink. */
 function pillName(needYou: number, toFix: number): string {
@@ -229,15 +232,14 @@ test(
     await expect(playerTile.getByRole("group", { name: /^Player / })).toHaveCount(1);
     await expect(pinkTile(page, "Player")).toHaveCount(0);
     await expect(pinkTile(page, "Team")).toHaveCount(0);
-    // The title is rebuilt: the card's name, then the cameo, Base kept while it fits (65).
+    // The title is rebuilt: the card's name, then the cameo, Base kept while it fits (61).
     await expect(tidyTile(page, "Listing title").getByText(TITLE, { exact: true })).toBeVisible();
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, the cameo shortcut taken" });
 
     // Nothing on #17 is pink any more: the held line is gone and Save & next takes it and moves on.
-    // Its one check left is blue (NEO-743: BSC's chip is a tag NB has no word for), and blue never
-    // holds Save & next.
-    await expect(tidyTile(page, "Card tag")).toHaveAccessibleDescription("To check");
+    // Nor is it blue: BSC's chip is a starting tag, so nobody is asked what it means (NEO-915).
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
+    await expect(tidyTile(page, "Card tag"), `${MASCOT_TAG} is a known tag`).toHaveCount(0);
     await expect(mustFixLine(page)).toHaveCount(0);
     await saveAndNext(page);
     await expect(walk.getByText(/^#17 · /)).toHaveCount(0);
@@ -250,12 +252,9 @@ test(
     // sitting that made it (J4: "Once you pick a source, the card keeps only the result.").
     await expect(tidyTile(page, "Sources disagree")).toHaveCount(0);
 
-    // ── 4. The pill's to-fix count drops by #17 ──
-    // #17 is no longer pink but still needs you: its blue Card tag check stays until the tag is
-    // named or dropped (nothing records a card as seen).
-    await expect(tidyTile(page, "Card tag")).toHaveAccessibleDescription("To check");
+    // ── 4. Both of the pill's counts drop by #17: nothing on it needs a person ──
     await saveForLater(page);
-    await expect(pill).toHaveAccessibleName(pillName(18, 15));
+    await expect(pill).toHaveAccessibleName(pillName(17, 15));
 
     // ── 5. The saved card reads back ──
     await openOneMarketplaceSetBase(page, env, { set: SET });
@@ -264,6 +263,7 @@ test(
     const drawer = page.getByRole("dialog");
     await expect(drawer.getByRole("textbox", { name: "Card name" })).toHaveValue(MASCOT);
     await expect(drawer.getByRole("textbox", { name: "Card title", exact: true })).toHaveValue(TITLE);
+    await expect(cardTagPill(drawer, MASCOT_TAG), "BSC's chip is stored on the card").toHaveText(`${MASCOT_TAG} (dropped from listings)`);
     await drawer.getByRole("button", { name: "Done editing card" }).click();
     await expect(drawer.getByRole("textbox", { name: "Card name" })).toBeHidden();
   },

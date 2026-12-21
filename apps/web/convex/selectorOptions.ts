@@ -54,7 +54,7 @@ import {
 import { LISTING_DESCRIPTION_MAX, LISTING_TITLE_MAX } from "./features/listingLimits";
 import {
   CARD_TRAIT_FEATURE_KEYS,
-  CARD_TYPE_CHIP_TOKENS,
+  MAX_CLAIMED_CHIPS,
   claimedChipTokens,
   hasAttribute,
 } from "./lib/cardAttributes";
@@ -5451,11 +5451,11 @@ function assertCardBatchWithinLimits(
     const where = card.cardNumber
       ? `card #${card.cardNumber}`
       : `card at index ${index}`;
-    // NEO-743 — a card claims at most one of each card-type chip (as at upload).
+    // NEO-743 — a card claims at most so many chips and tags (as at upload).
     const chipCount = card.claimedChips?.length ?? 0;
-    if (chipCount > CARD_TYPE_CHIP_TOKENS.length) {
+    if (chipCount > MAX_CLAIMED_CHIPS) {
       throw new Error(
-        `${fnName}: ${where} claims ${chipCount} card-type chips; the limit is ${CARD_TYPE_CHIP_TOKENS.length}.`,
+        `${fnName}: ${where} claims ${chipCount} tags; the limit is ${MAX_CLAIMED_CHIPS}.`,
       );
     }
     const players = card.players ?? [];
@@ -8762,8 +8762,9 @@ export const previewListingTitle = query({
       isProspect: v.optional(v.boolean()),
       isVariation: v.optional(v.boolean()),
       otherAttributes: v.optional(v.array(v.string())),
-      // NEO-743 — the vocabulary's word on those chips (named / dropped); the
-      // client re-assesses these inputs, so it must ride along.
+      // NEO-743 — the vocabulary's word on those chips (its chips and names, a
+      // tag with neither left out); the client re-assesses these inputs, so it
+      // must ride along.
       attributeTags: v.optional(attributeTagEntriesValidator),
       cardError: v.optional(v.string()),
       printRun: v.optional(v.number()),
@@ -25575,6 +25576,9 @@ export const commitCardChecklistChunk = internalMutation({
         const teamsInDispute = (card.sourceDisagreements ?? []).some(
           (e) => e.field === "teams",
         );
+        const playersInDispute = (card.sourceDisagreements ?? []).some(
+          (e) => e.field === "players",
+        );
         const listingNamesATeam = (card.bscTeamHint?.trim() ?? "") !== "" || teamsInDispute;
         const bornTeams = defaultTeamOnCardIds(
           {
@@ -25753,10 +25757,16 @@ export const commitCardChecklistChunk = internalMutation({
             // is born with a team and no player (`isTeamCardShape`, the card's
             // own row as it is inserted). New cards only.
             claimedChips: card.claimedChips,
-            teamCard: isTeamCardShape({
-              players: [...(born.playerIds ?? []), ...insertPendingPlayerNames],
-              teams: [...(insertTeamOnCardIds ?? []), ...insertPendingTeamNames],
-            }),
+            // NEO-915 — and not when the sources still dispute the players: the
+            // disputed field holds nothing on the new row, but the sources
+            // name someone, so the card is not a team card (product invariant
+            // 8: missing because disputed is a data claim, not an absence).
+            teamCard:
+              !playersInDispute &&
+              isTeamCardShape({
+                players: [...(born.playerIds ?? []), ...insertPendingPlayerNames],
+                teams: [...(insertTeamOnCardIds ?? []), ...insertPendingTeamNames],
+              }),
             printRun: card.printRun,
             // NEO-714 — born with the card; no row default, no variant refresh.
             unnumberedPrintRun: card.unnumberedPrintRun,
@@ -29766,7 +29776,7 @@ export const commitCardChecklist = action({
         ),
         MAX_PENDING_TEAM_NAMES,
       );
-      // NEO-743 — the client is not trusted: only card-type chips, each once.
+      // NEO-743 — the client is not trusted: only card-type chips (and, NEO-915, name tags), each once.
       const claimedChips = claimedChipTokens(c.claimedChips).tokens;
       // What the operator is actually told about — see `stampedUnreviewedNames`.
       for (const n of pendingPlayerNames) stampedUnreviewedNames.add(n);

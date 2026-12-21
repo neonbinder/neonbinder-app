@@ -19,6 +19,7 @@ import schema from "./schema";
 import { Doc, Id } from "./_generated/dataModel";
 import { cancelScheduled, drainScheduled } from "../lib/testing/drain-scheduled";
 import { teamRowFields } from "./lib/teamRow";
+import { CARD_TYPE_CHIP_TOKENS, MAX_CLAIMED_CHIPS } from "./lib/cardAttributes";
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -88,6 +89,10 @@ function card(opts: {
   attributes?: string[];
   applyFields?: string[];
   baseVersion?: number;
+  checklistConflict?: {
+    players?: { marketplace: string[]; checklist: string[] };
+    teams?: { marketplace: string[]; checklist: string[] };
+  };
 }) {
   return {
     cardNumber: opts.cardNumber,
@@ -100,6 +105,7 @@ function card(opts: {
     ...(opts.attributes ? { attributes: opts.attributes } : {}),
     ...(opts.applyFields ? { applyFields: opts.applyFields } : {}),
     ...(opts.baseVersion !== undefined ? { baseVersion: opts.baseVersion } : {}),
+    ...(opts.checklistConflict ? { checklistConflict: opts.checklistConflict } : {}),
   };
 }
 
@@ -151,28 +157,45 @@ describe("commitCardChecklist: a checklist's card-type chip claims", () => {
     await settle(t);
   });
 
-  test("a claimed chip is trimmed, upper-cased and held to the card-type chips, each once", async () => {
+  test("a claimed chip is trimmed, upper-cased and held to the card-type chips and the tags a name's end can hold, each once", async () => {
     const t = convexTest(schema, modules);
     const { sportId, leafId } = await seedTree(t);
 
     await commit(t, sportId, leafId, [
-      card({ cardNumber: "1", claimedChips: [" ll ", "LL", "SSP", "RC", "nonsense"] }),
+      card({ cardNumber: "1", claimedChips: [" ll ", "LL", "SSP", "RC", "n0nsense", " hc ", "HC"] }),
     ]);
 
-    expect((await rowsByNumber(t, leafId)).get("1")!.attributes).toEqual(["LL"]);
+    // Card-type chips first, then the tags (NEO-915); a code the code table owns is not a tag.
+    expect((await rowsByNumber(t, leafId)).get("1")!.attributes).toEqual(["LL", "HC"]);
     await settle(t);
   });
 
-  test("a list longer than the card-type chips there are is refused, and nothing is written", async () => {
+  test("a list longer than the limit is refused, and nothing is written", async () => {
     const t = convexTest(schema, modules);
     const { sportId, leafId } = await seedTree(t);
 
     await expect(
       commit(t, sportId, leafId, [
-        card({ cardNumber: "1", claimedChips: Array.from({ length: 14 }, () => "LL") }),
+        card({ cardNumber: "1", claimedChips: Array.from({ length: 41 }, () => "LL") }),
       ]),
-    ).rejects.toThrow(/claims 14 card-type chips; the limit is 13/);
+    ).rejects.toThrow(/claims 41 tags; the limit is 40/);
     expect((await rowsByNumber(t, leafId)).size).toBe(0);
+    await settle(t);
+  });
+
+  test("exactly the limit of distinct claims is stored, and one more is refused with nothing written (NEO-915)", async () => {
+    const claims = (n: number) =>
+      [...CARD_TYPE_CHIP_TOKENS, ...Array.from({ length: n }, (_, i) => `T${String.fromCharCode(65 + (i % 26))}${String.fromCharCode(65 + Math.floor(i / 26))}`)].slice(0, n);
+    const t = convexTest(schema, modules);
+    const { sportId, leafId } = await seedTree(t);
+
+    await commit(t, sportId, leafId, [card({ cardNumber: "1", claimedChips: claims(MAX_CLAIMED_CHIPS) })]);
+    expect((await rowsByNumber(t, leafId)).get("1")!.attributes).toHaveLength(MAX_CLAIMED_CHIPS);
+
+    await expect(
+      commit(t, sportId, leafId, [card({ cardNumber: "2", claimedChips: claims(MAX_CLAIMED_CHIPS + 1) })]),
+    ).rejects.toThrow(new RegExp(`claims ${MAX_CLAIMED_CHIPS + 1} tags; the limit is ${MAX_CLAIMED_CHIPS}`));
+    expect((await rowsByNumber(t, leafId)).has("2")).toBe(false);
     await settle(t);
   });
 
@@ -220,7 +243,7 @@ describe("commitCardChecklist: a new card with a team and no player is born a te
     await settle(t);
   });
 
-  test("TC is a chip only: it stays out of the title, and an existing team-only card is not given it", async () => {
+  test("TC is the chip of its tag: it is in the title the card is born with, and an existing team-only card is not given it", async () => {
     const t = convexTest(schema, modules);
     const { sportId, leafId } = await seedTree(t);
     await t.run(async (ctx) => {
@@ -242,8 +265,84 @@ describe("commitCardChecklist: a new card with a team and no player is born a te
 
     const rows = await rowsByNumber(t, leafId);
     expect(rows.get("1")!.attributes).toEqual(["TC"]);
-    expect(rows.get("1")!.listingTitle).not.toMatch(/\bTC\b/);
+    // NEO-915: the born chip reads through the Tags list, so it is in the title.
+    expect(rows.get("1")!.listingTitle).toMatch(/\bTC$/);
+    expect(rows.get("1")!.listingDescription).toContain("Team Card (TC).");
     expect(rows.get("9")!.attributes ?? []).toEqual([]);
+    await settle(t);
+  });
+});
+
+describe("commitCardChecklist: a card whose players are in dispute is not born a team card (NEO-915)", () => {
+  const noTc = (row: Doc<"cardChecklist">) => {
+    expect(row.attributes ?? []).not.toContain("TC");
+    expect(row.listingTitle).not.toMatch(/\bTC\b/);
+    expect(row.listingDescription).not.toContain("Team Card (TC)");
+  };
+
+  test("players disputed against the publisher's checklist: no TC at birth, and none once the operator settles the player", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, leafId } = await seedTree(t);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("players", {
+        name: "Pete Rose",
+        nameNormalized: "pete rose",
+        sportId,
+        lastUpdated: 1,
+      });
+    });
+
+    await commit(t, sportId, leafId, [
+      card({
+        cardNumber: "1",
+        bscRef: "B1",
+        teams: ["Cincinnati Reds"],
+        checklistConflict: { players: { marketplace: ["Pete Rose"], checklist: ["Johnny Bench"] } },
+      }),
+    ]);
+
+    const born = (await rowsByNumber(t, leafId)).get("1")!;
+    expect(born.sourceDisagreements?.map((e) => e.field)).toEqual(["players"]);
+    expect(born.playerIds ?? []).toEqual([]);
+    expect(born.pendingPlayerNames ?? []).toEqual([]);
+    noTc(born);
+
+    await t.withIdentity(ADMIN_IDENTITY).mutation(api.tidyCards.pickSourceValue, {
+      cardId: born._id,
+      field: "players",
+      value: ["Pete Rose"],
+    });
+    const settled = (await rowsByNumber(t, leafId)).get("1")!;
+    expect(settled.playerIds?.length ?? 0).toBe(1);
+    expect(settled.sourceDisagreements).toBeUndefined();
+    noTc(settled);
+    await settle(t);
+  });
+
+  test("a real team card (no source names a player) is still born with TC", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, leafId } = await seedTree(t);
+    await commit(t, sportId, leafId, [card({ cardNumber: "1", bscRef: "B1", teams: ["Cincinnati Reds"] })]);
+    const born = (await rowsByNumber(t, leafId)).get("1")!;
+    expect(born.sourceDisagreements).toBeUndefined();
+    expect(born.attributes).toEqual(["TC"]);
+    expect(born.listingTitle).toMatch(/\bTC$/);
+    await settle(t);
+  });
+
+  test("only the teams in dispute (no player named): the team is held, so no TC, as before", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, leafId } = await seedTree(t);
+    await commit(t, sportId, leafId, [
+      card({
+        cardNumber: "1",
+        bscRef: "B1",
+        checklistConflict: { teams: { marketplace: ["Cincinnati Reds"], checklist: ["Chicago Cubs"] } },
+      }),
+    ]);
+    const born = (await rowsByNumber(t, leafId)).get("1")!;
+    expect(born.sourceDisagreements?.map((e) => e.field)).toEqual(["teams"]);
+    noTc(born);
     await settle(t);
   });
 });

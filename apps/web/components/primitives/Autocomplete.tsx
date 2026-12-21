@@ -230,6 +230,16 @@ export interface AutocompleteProps<T> {
    * highlight resets to row 0, the best match, and the next Enter takes it.
    */
   holdEnter?: (item: T) => boolean;
+  /**
+   * NEO-915 — the field is FREE TEXT and the list only suggests. What was
+   * typed is the answer, so Enter keeps it: Enter takes a suggestion only
+   * after the person has moved onto one (an arrow key, or the pointer over a
+   * row), and no row shows as highlighted before that. Without a move, Enter
+   * closes the list and goes to the host (a row's Save) with the typed text
+   * untouched. A click on a row still picks it. Tab and blur never pick, in
+   * either mode.
+   */
+  enterKeepsTyped?: boolean;
 }
 
 export function Autocomplete<T>({
@@ -259,9 +269,12 @@ export function Autocomplete<T>({
   describedBy,
   invalid = false,
   holdEnter,
+  enterKeepsTyped = false,
 }: AutocompleteProps<T>) {
   const [open, setOpen] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState(0);
+  /** `enterKeepsTyped`: the person has moved onto a suggestion since they last typed. */
+  const [moved, setMoved] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   /**
@@ -301,6 +314,7 @@ export function Autocomplete<T>({
   if (signature !== prevSignature) {
     setPrevSignature(signature);
     setHighlightIdx(0);
+    setMoved(false);
   }
 
   // Close on an outside click. A combobox left open over other controls
@@ -329,7 +343,9 @@ export function Autocomplete<T>({
     open &&
     (openOnEmpty || query.trim().length > 0) &&
     !(hideWhenEmpty && !hasResults && !loading);
-  const highlighted = hasResults ? items[highlightIdx] : undefined;
+  // In `enterKeepsTyped` mode nothing is highlighted until the person moves.
+  const highlightLive = !enterKeepsTyped || moved;
+  const highlighted = hasResults && highlightLive ? items[highlightIdx] : undefined;
   const activeId =
     highlighted !== undefined
       ? autocompleteOptionId(listboxId, getKey(highlighted))
@@ -462,7 +478,7 @@ export function Autocomplete<T>({
         key={getKey(item)}
         id={autocompleteOptionId(listboxId, getKey(item))}
         role="option"
-        aria-selected={idx === highlightIdx}
+        aria-selected={highlightLive && idx === highlightIdx}
         // NEO-518 — mousemove, not mouseenter. A list that opens, or
         // re-renders with new rows, under a RESTING pointer fires
         // mouseenter on whatever row lands there, and that stole the
@@ -471,6 +487,7 @@ export function Autocomplete<T>({
         // moves claims it, and only when it is not already there.
         onMouseMove={() => {
           if (idx !== highlightIdx) setHighlightIdx(idx);
+          setMoved(true);
         }}
         // onMouseDown, not onClick: the input's blur fires first on a
         // click and would close the list before the click lands.
@@ -479,7 +496,7 @@ export function Autocomplete<T>({
           select(item);
         }}
         className={`cursor-pointer px-3 py-2 text-sm ${
-          idx === highlightIdx
+          highlightLive && idx === highlightIdx
             ? "bg-neon-green/20 text-neon-green-text"
             : "text-ink-2 hover:bg-hover"
         }`}
@@ -516,8 +533,23 @@ export function Autocomplete<T>({
     );
   };
 
+  // `enterKeepsTyped` only: nothing is highlighted while the person types, so no
+  // option is announced either. This polite region says how many suggestions
+  // there are, and only when the list opens or the count changes (the text is
+  // the same between keystrokes, so a region whose text did not change stays
+  // quiet). An empty result already announces through its own "no matches" row.
+  const suggestionCountText =
+    enterKeepsTyped && showPopup && hasResults
+      ? `${items.length} ${items.length === 1 ? "suggestion" : "suggestions"}. Use the arrow keys to pick one.`
+      : "";
+
   return (
     <div ref={containerRef} className={`relative ${className}`}>
+      {enterKeepsTyped && (
+        <span aria-live="polite" aria-atomic="true" className="sr-only">
+          {suggestionCountText}
+        </span>
+      )}
       <Input
         bare
         ref={inputRef}
@@ -547,6 +579,7 @@ export function Autocomplete<T>({
         autoComplete="off"
         onChange={(e) => {
           onQueryChange(e.target.value);
+          setMoved(false);
           openFrom(e.currentTarget);
         }}
         onFocus={(e) => {
@@ -585,20 +618,34 @@ export function Autocomplete<T>({
           if (e.key === "ArrowDown") {
             e.preventDefault();
             openFrom(e.currentTarget);
-            setHighlightIdx((i) => (hasResults ? Math.min(i + 1, items.length - 1) : 0));
+            if (enterKeepsTyped && !moved) {
+              // The first arrow lands ON the first suggestion.
+              setMoved(true);
+              setHighlightIdx(0);
+            } else {
+              setHighlightIdx((i) => (hasResults ? Math.min(i + 1, items.length - 1) : 0));
+            }
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
-            setHighlightIdx((i) => Math.max(i - 1, 0));
-          } else if (e.key === "Home" && showPopup) {
+            if (enterKeepsTyped && !moved) {
+              setMoved(true);
+              setHighlightIdx(Math.max(items.length - 1, 0));
+            } else {
+              setHighlightIdx((i) => Math.max(i - 1, 0));
+            }
+          } else if (e.key === "Home" && showPopup && highlightLive) {
             e.preventDefault();
             setHighlightIdx(0);
-          } else if (e.key === "End" && showPopup) {
+          } else if (e.key === "End" && showPopup && highlightLive) {
             e.preventDefault();
             setHighlightIdx(Math.max(items.length - 1, 0));
           } else if (e.key === "Enter") {
             // Never let Enter bubble to a host form's submit or a dialog's
             // confirm shortcut while a suggestion is highlighted.
-            if (showPopup && hasResults) {
+            if (enterKeepsTyped && !moved) {
+              // Typed text stands: shut the list and let the host have Enter.
+              setOpen(false);
+            } else if (showPopup && hasResults) {
               e.preventDefault();
               const item = items[highlightIdx];
               if (item === undefined || holdEnter?.(item)) return;

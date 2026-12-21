@@ -1,24 +1,23 @@
 /**
- * NEO-743 — "Card tag": a blue tile per unknown tag on the card, with the
- * cards that carry it, a Name field (Enter saves) and "Drop from listings".
+ * NEO-743 / NEO-915 — "Card tag": a blue tile per unknown tag on the card, with
+ * the cards that carry it, a Chip and a Name field, ONE Save, and "Drop from
+ * listings".
  */
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../../convex/_generated/api", () => ({
-  api: { attributeTags: { define: "define", drop: "drop", mapToChip: "mapToChip" } },
+  api: { attributeTags: { list: "list", save: "save" } },
 }));
-const mockDefine = vi.fn();
-const mockDrop = vi.fn();
-const mockMapToChip = vi.fn();
+const mockSave = vi.fn();
+let listRows: Array<{ token: string; meaning: { chip?: string; name?: string }; lastUpdated: number }> | undefined = [];
 vi.mock("convex/react", () => ({
-  useMutation: (ref: string) =>
-    ref === "define" ? mockDefine : ref === "drop" ? mockDrop : ref === "mapToChip" ? mockMapToChip : vi.fn(),
+  useMutation: (ref: string) => (ref === "save" ? mockSave : vi.fn()),
+  useQuery: (ref: string) => (ref === "list" ? listRows : undefined),
 }));
 
 import { AnsweredProvider } from "../answered";
 import UnknownTagTile, { NAME_COUNTER_FROM, TAG_CARDS_SHOWN, cardsCarryingTag } from "./UnknownTagTile";
-import { MAPPABLE_CHIP_TOKENS } from "../../../../convex/lib/cardAttributes";
 import type { TidyAttention, TidyRow, TidyTileProps } from "../tile-types";
 
 const mk = (id: string, number: string, name: string, attributes: string[]) =>
@@ -53,9 +52,11 @@ function renderTile(
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockDefine.mockResolvedValue(null);
-  mockDrop.mockResolvedValue(null);
-  mockMapToChip.mockResolvedValue(null);
+  mockSave.mockResolvedValue(null);
+  listRows = [
+    { token: "HC", meaning: { chip: "CO", name: "Coach" }, lastUpdated: 1 },
+    { token: "PC", meaning: { chip: "CO" }, lastUpdated: 2 },
+  ];
 });
 
 describe("cardsCarryingTag", () => {
@@ -80,20 +81,31 @@ describe("cardsCarryingTag", () => {
 });
 
 describe("UnknownTagTile", () => {
+  const chip = (t = "BKS") => screen.getByRole("combobox", { name: `Chip for tag ${t}` }) as HTMLInputElement;
+  const name = (t = "BKS") => screen.getByRole("textbox", { name: `Name for tag ${t}` }) as HTMLInputElement;
+  const save = (t = "BKS") => screen.getByRole("button", { name: `Save tag ${t}` });
+  const drop = (t = "BKS") => screen.getByRole("button", { name: `Drop from listings: ${t}` });
+  const shown = () => screen.getAllByRole("alert").filter((el) => el.textContent);
+
   it("renders nothing without an unknownTag item", () => {
     const { container } = renderTile(none);
     expect(container.textContent).toBe("");
   });
 
-  it("is a blue check with the token, the cards carrying it, a Name field and both actions", () => {
+  it("is a blue check with the token, the cards carrying it, Chip and Name fields and both actions", () => {
     renderTile(withTokens("BKS"), [row, mk("c2", "8", "Al Jones", ["BKS"]), mk("c3", "9", "No Tag", [])]);
     const tile = screen.getByRole("group", { name: "Card tag" });
     expect(tile.getAttribute("data-tidy-level")).toBe("check");
     expect(within(tile).getByText("BKS")).toBeTruthy();
     expect(within(tile).getByText("On 2 cards in this set: #7 Jo Smith, #8 Al Jones.")).toBeTruthy();
-    expect(within(tile).getByRole("textbox", { name: "Name for BKS" })).toBeTruthy();
-    expect(within(tile).getByRole("button", { name: "Save name for BKS" })).toBeTruthy();
-    expect(within(tile).getByRole("button", { name: "Drop from listings: BKS" }).textContent).toBe("Drop from listings");
+    expect(chip()).toBeTruthy();
+    expect(name()).toBeTruthy();
+    expect(save().textContent).toBe("Save");
+    expect(drop().textContent).toBe("Drop from listings");
+    expect(screen.getByText("Chip")).toBeTruthy();
+    expect(screen.getByText("Name")).toBeTruthy();
+    // One Save: no second "Match" button any more.
+    expect(screen.queryByRole("button", { name: /^Match chip/ })).toBeNull();
   });
 
   it("says what it covers: every card in NeonBinder, not this set", () => {
@@ -110,9 +122,8 @@ describe("UnknownTagTile", () => {
     expect(screen.getByText("No name yet, so they print in the title as they are.")).toBeTruthy();
   });
 
-  it("captions the Name field and wears the neutral chip, not orange", () => {
+  it("wears the neutral chip, not orange", () => {
     renderTile(withTokens("BKS"));
-    expect(screen.getByText("Name")).toBeTruthy();
     const pill = screen.getByText("BKS");
     expect(pill.className).toContain("bg-chip");
     expect(pill.className).toContain("border-control");
@@ -121,7 +132,7 @@ describe("UnknownTagTile", () => {
 
   it("the count joins the Name field's description, and the error after it; the count is no live region", () => {
     renderTile(withTokens("BKS"));
-    const input = screen.getByRole("textbox", { name: "Name for BKS" });
+    const input = name();
     expect(input.getAttribute("aria-describedby")).toBeNull();
     fireEvent.change(input, { target: { value: "x".repeat(NAME_COUNTER_FROM) } });
     const counter = screen.getByText("30 of 40");
@@ -130,118 +141,192 @@ describe("UnknownTagTile", () => {
     expect(input.getAttribute("aria-describedby")).toBe(counter.id);
     fireEvent.change(input, { target: { value: "x".repeat(44) } });
     fireEvent.keyDown(input, { key: "Enter" });
-    const alert = screen.getByRole("alert");
+    const alert = shown()[0];
     expect(input.getAttribute("aria-describedby")).toBe(`${counter.id} ${alert.id}`);
+    expect(screen.getByText("44 of 40").className).toContain("text-neon-pink-text");
   });
 
   it("counts the name from 30 characters and says nothing before", () => {
     renderTile(withTokens("BKS"));
-    const input = screen.getByRole("textbox", { name: "Name for BKS" });
-    fireEvent.change(input, { target: { value: "x".repeat(NAME_COUNTER_FROM - 1) } });
+    fireEvent.change(name(), { target: { value: "x".repeat(NAME_COUNTER_FROM - 1) } });
     expect(screen.queryByText(/ of 40$/)).toBeNull();
-    fireEvent.change(input, { target: { value: "x".repeat(NAME_COUNTER_FROM) } });
-    expect(screen.getByText("30 of 40")).toBeTruthy();
-    fireEvent.change(input, { target: { value: "x".repeat(44) } });
-    expect(screen.getByText("44 of 40").className).toContain("text-neon-pink-text");
   });
 
-  it("gives every unknown tag its own block with distinct control names", () => {
+  it("gives every unknown tag its own block with distinct control names and no DOM id", () => {
     renderTile(withTokens("BKS", "ZZ"));
     expect(screen.getByRole("group", { name: "Card tags" })).toBeTruthy();
     for (const t of ["BKS", "ZZ"]) {
-      expect(screen.getByRole("textbox", { name: `Name for ${t}` })).toBeTruthy();
-      expect(screen.getByRole("button", { name: `Save name for ${t}` })).toBeTruthy();
-      expect(screen.getByRole("button", { name: `Drop from listings: ${t}` })).toBeTruthy();
+      expect(chip(t)).toBeTruthy();
+      expect(name(t)).toBeTruthy();
+      expect(save(t)).toBeTruthy();
+      expect(drop(t)).toBeTruthy();
     }
+    const controls = [...screen.getAllByRole("button"), ...screen.getAllByRole("combobox"), ...screen.getAllByRole("textbox")];
+    const names = controls.map((el) => el.getAttribute("aria-label"));
+    expect(new Set(names).size).toBe(names.length);
+    for (const el of controls) expect(el.getAttribute("id")).toBeNull();
   });
 
-  it("Save defines the token with the typed name and this card, then hands focus on", async () => {
+  it("Save sends the chip and the name together with this card, then hands focus on", async () => {
     const onAnswered = vi.fn();
     renderTile(withTokens("BKS"), [row], onAnswered);
-    fireEvent.change(screen.getByRole("textbox", { name: "Name for BKS" }), { target: { value: " Black Star. " } });
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save name for BKS" })));
-    expect(mockDefine).toHaveBeenCalledTimes(1);
-    expect(mockDefine).toHaveBeenCalledWith({ token: "BKS", name: "Black Star", cardId: "card-1" });
-    expect(mockDrop).not.toHaveBeenCalled();
-    expect(onAnswered).toHaveBeenCalledWith("Named BKS: Black Star.", { tag: true });
+    fireEvent.change(chip(), { target: { value: " BK " } });
+    fireEvent.change(name(), { target: { value: " Black Star. " } });
+    expect(mockSave).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(save()));
+    expect(mockSave).toHaveBeenCalledExactlyOnceWith({ token: "BKS", chip: "BK", name: "Black Star", cardId: "card-1" });
+    expect(onAnswered).toHaveBeenCalledWith("Saved BKS.", { tag: true });
   });
 
-  it("Enter in the field saves", async () => {
+  it("a name alone, or a chip alone, is enough", async () => {
     renderTile(withTokens("BKS"));
-    const input = screen.getByRole("textbox", { name: "Name for BKS" });
-    fireEvent.change(input, { target: { value: "Black Star" } });
-    await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
-    expect(mockDefine).toHaveBeenCalledWith({ token: "BKS", name: "Black Star", cardId: "card-1" });
+    fireEvent.change(name(), { target: { value: "Black Star" } });
+    await act(async () => fireEvent.click(save()));
+    expect(mockSave).toHaveBeenLastCalledWith({ token: "BKS", name: "Black Star", cardId: "card-1" });
+    fireEvent.change(name(), { target: { value: "" } });
+    fireEvent.change(chip(), { target: { value: "BK" } });
+    await act(async () => fireEvent.click(save()));
+    expect(mockSave).toHaveBeenLastCalledWith({ token: "BKS", chip: "BK", cardId: "card-1" });
   });
 
-  it("a blank name is refused in place, without a call", async () => {
+  it("Enter in either field saves; in Chip it keeps what was typed over a suggestion", async () => {
+    renderTile(withTokens("BKS"));
+    fireEvent.change(chip(), { target: { value: "C" } });
+    // HC and PC use CO: suggested, but not taken by Enter.
+    expect(screen.getByRole("listbox")).toBeTruthy();
+    await act(async () => fireEvent.keyDown(chip(), { key: "Enter" }));
+    expect(mockSave).toHaveBeenLastCalledWith({ token: "BKS", chip: "C", cardId: "card-1" });
+    fireEvent.change(chip(), { target: { value: "" } });
+    fireEvent.change(name(), { target: { value: "Black Star" } });
+    await act(async () => fireEvent.keyDown(name(), { key: "Enter" }));
+    expect(mockSave).toHaveBeenLastCalledWith({ token: "BKS", name: "Black Star", cardId: "card-1" });
+  });
+
+  it("an arrow and Enter takes a suggestion without saving", async () => {
+    renderTile(withTokens("BKS"));
+    fireEvent.change(chip(), { target: { value: "c" } });
+    const option = within(screen.getByRole("listbox")).getByRole("option");
+    expect(option.textContent).toContain("Used by HC, PC");
+    fireEvent.keyDown(chip(), { key: "ArrowDown" });
+    await act(async () => fireEvent.keyDown(chip(), { key: "Enter" }));
+    expect(chip().value).toBe("CO");
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+
+  it("saving with neither is refused, with a short line, no call, and focus on Chip", async () => {
     const onAnswered = vi.fn();
     renderTile(withTokens("BKS"), [row], onAnswered);
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save name for BKS" })));
-    expect(screen.getByRole("alert").textContent).toBe("A name can't be blank.");
-    expect(mockDefine).not.toHaveBeenCalled();
+    fireEvent.change(name(), { target: { value: "   " } });
+    await act(async () => fireEvent.click(save()));
+    expect(shown()).toHaveLength(1);
+    expect(shown()[0].textContent).toBe(
+      "Add a chip or a name. To drop the tag, use Drop from listings.",
+    );
+    expect(chip().getAttribute("aria-describedby")).toBe(shown()[0].id);
+    expect(mockSave).not.toHaveBeenCalled();
     expect(onAnswered).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Name for BKS" }));
+    expect(document.activeElement).toBe(chip());
+    // Typing clears it.
+    fireEvent.change(chip(), { target: { value: "B" } });
+    expect(shown()).toHaveLength(0);
   });
 
-  it("Drop from listings drops the token for this card", async () => {
+  it("a built-in's text is refused under Chip, in the server's words, with the text kept", async () => {
+    renderTile(withTokens("BKS"));
+    fireEvent.change(chip(), { target: { value: "SP" } });
+    await act(async () => fireEvent.click(save()));
+    expect(shown()[0].textContent).toBe("NeonBinder already uses SP for its own chip. Pick different letters.");
+    expect(chip().value).toBe("SP");
+    expect(chip().getAttribute("aria-invalid")).toBe("true");
+    expect(mockSave).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(chip());
+  });
+
+  it("a bad name is refused under Name and focuses it", async () => {
+    renderTile(withTokens("BKS"));
+    fireEvent.change(name(), { target: { value: "Black (Star)" } });
+    await act(async () => fireEvent.click(save()));
+    expect(shown()[0].textContent).toBe("A name can't hold brackets.");
+    expect(name().getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(name());
+  });
+
+  it("Drop from listings sends neither field for this card", async () => {
     const onAnswered = vi.fn();
     renderTile(withTokens("BKS"), [row], onAnswered);
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Drop from listings: BKS" })));
-    expect(mockDrop).toHaveBeenCalledWith({ token: "BKS", cardId: "card-1" });
-    expect(mockDefine).not.toHaveBeenCalled();
+    fireEvent.change(chip(), { target: { value: "BK" } });
+    await act(async () => fireEvent.click(drop()));
+    expect(mockSave).toHaveBeenCalledExactlyOnceWith({ token: "BKS", cardId: "card-1" });
     expect(onAnswered).toHaveBeenCalledWith("Dropped BKS from listings.", { tag: true });
   });
 
-  it("shows the server's refusal in an alert and does not hand focus on", async () => {
-    mockDefine.mockRejectedValue(
-      Object.assign(new Error("Server Error"), { data: "NeonBinder already knows that tag, so it can't be renamed." }),
+  it("shows the server's refusal under the field filled in, keeps the text, and does not hand focus on", async () => {
+    mockSave.mockRejectedValue(
+      Object.assign(new Error("Server Error"), { data: "There are already 500 tags. Forget one before adding another." }),
     );
     const onAnswered = vi.fn();
     renderTile(withTokens("BKS"), [row], onAnswered);
-    fireEvent.change(screen.getByRole("textbox", { name: "Name for BKS" }), { target: { value: "x" } });
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save name for BKS" })));
-    expect(screen.getByRole("alert").textContent).toBe("NeonBinder already knows that tag, so it can't be renamed.");
+    fireEvent.change(chip(), { target: { value: "BK" } });
+    await act(async () => fireEvent.click(save()));
+    expect(shown()[0].textContent).toBe("There are already 500 tags. Forget one before adding another.");
+    expect(chip().getAttribute("aria-describedby")).toBe(shown()[0].id);
+    expect(chip().value).toBe("BK");
     expect(onAnswered).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(chip());
   });
 
   it("a refused drop says so too", async () => {
-    mockDrop.mockRejectedValue(Object.assign(new Error("Server Error"), { data: "That card is gone. Refresh and try again." }));
+    mockSave.mockRejectedValue(Object.assign(new Error("Server Error"), { data: "That card is gone. Refresh and try again." }));
     renderTile(withTokens("BKS"));
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Drop from listings: BKS" })));
-    expect(screen.getByRole("alert").textContent).toBe("That card is gone. Refresh and try again.");
+    await act(async () => fireEvent.click(drop()));
+    expect(shown()[0].textContent).toBe("That card is gone. Refresh and try again.");
   });
 
   it("a second press while a write is in flight writes once, and both buttons read as disabled", async () => {
     let release: (v: null) => void = () => {};
-    mockDefine.mockReturnValue(new Promise((r) => (release = r)));
+    mockSave.mockReturnValue(new Promise((r) => (release = r)));
     renderTile(withTokens("BKS"));
-    fireEvent.change(screen.getByRole("textbox", { name: "Name for BKS" }), { target: { value: "Black Star" } });
-    const save = screen.getByRole("button", { name: "Save name for BKS" });
-    fireEvent.click(save);
-    fireEvent.click(save);
-    expect(mockDefine).toHaveBeenCalledTimes(1);
-    expect(save.getAttribute("aria-disabled")).toBe("true");
-    // A6: the name says what is happening while it does.
-    expect(save.getAttribute("aria-label")).toBe("Saving name for BKS");
-    expect(screen.queryByRole("button", { name: "Save name for BKS" })).toBeNull();
-    expect(save.textContent).toBe("Saving…");
-    expect(screen.getByRole("button", { name: "Drop from listings: BKS" }).getAttribute("aria-disabled")).toBe("true");
+    fireEvent.change(name(), { target: { value: "Black Star" } });
+    const button = save();
+    fireEvent.click(button);
+    fireEvent.click(button);
+    fireEvent.keyDown(name(), { key: "Enter" });
+    expect(mockSave).toHaveBeenCalledTimes(1);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    // The name says what is happening while it does.
+    expect(button.getAttribute("aria-label")).toBe("Saving tag BKS");
+    expect(button.textContent).toBe("Saving…");
+    expect(drop().getAttribute("aria-disabled")).toBe("true");
+    // Typing holds still, and the field keeps focus.
+    fireEvent.change(chip(), { target: { value: "ZZ" } });
+    expect(chip().value).toBe("");
     await act(async () => release(null));
+  });
+
+  it("stacks Chip over Name below sm and wraps its sentences", () => {
+    renderTile(withTokens("BKS"));
+    const pair = name().closest("div.grid.grid-cols-1") as HTMLElement;
+    expect(pair.className).toContain("sm:grid-cols-[8rem_minmax(0,1fr)]");
+    expect(screen.getByText("Applies to BKS on every card in NeonBinder.").className).toContain("wrap-anywhere");
   });
 });
 
 describe("UnknownTagTile focus between blocks (A4)", () => {
-  it("with another tag still waiting, Save keeps focus off the walk and moves it to that tag's Name field", async () => {
+  const chip = (t: string) => screen.getByRole("combobox", { name: `Chip for tag ${t}` }) as HTMLInputElement;
+  const name = (t: string) => screen.getByRole("textbox", { name: `Name for tag ${t}` });
+
+  it("with another tag still waiting, Save keeps focus off the walk and moves it to that tag's Chip field", async () => {
     const onAnswered = vi.fn();
     renderTile(withTokens("BKS", "ZZ"), [row], onAnswered);
-    const first = screen.getByRole("textbox", { name: "Name for BKS" });
+    const first = name("BKS");
     first.focus();
     fireEvent.change(first, { target: { value: "Black Star" } });
     await act(async () => fireEvent.keyDown(first, { key: "Enter" }));
     expect(onAnswered).toHaveBeenCalledTimes(1);
-    expect(onAnswered).toHaveBeenCalledWith("Named BKS: Black Star.", { keepFocus: true, tag: true });
-    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Name for ZZ" }));
+    expect(onAnswered).toHaveBeenCalledWith("Saved BKS.", { keepFocus: true, tag: true });
+    expect(document.activeElement).toBe(chip("ZZ"));
+    // Handed over quietly: the other tag's suggestions did not pop open.
+    expect(screen.queryByRole("listbox")).toBeNull();
   });
 
   it("Drop does the same, and the last block's focus goes to the one before it", async () => {
@@ -249,116 +334,27 @@ describe("UnknownTagTile focus between blocks (A4)", () => {
     renderTile(withTokens("BKS", "ZZ"), [row], onAnswered);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Drop from listings: ZZ" })));
     expect(onAnswered).toHaveBeenCalledWith("Dropped ZZ from listings.", { keepFocus: true, tag: true });
-    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Name for BKS" }));
+    expect(document.activeElement).toBe(chip("BKS"));
   });
 
   it("the card's last tag keeps the default: no options, so the walk lands on Save & next", async () => {
     const onAnswered = vi.fn();
     renderTile(withTokens("BKS"), [row], onAnswered);
-    fireEvent.change(screen.getByRole("textbox", { name: "Name for BKS" }), { target: { value: "Black Star" } });
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save name for BKS" })));
+    fireEvent.change(name("BKS"), { target: { value: "Black Star" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save tag BKS" })));
     expect(onAnswered).toHaveBeenCalledTimes(1);
-    expect(onAnswered.mock.calls[0]).toEqual(["Named BKS: Black Star.", { tag: true }]);
+    expect(onAnswered.mock.calls[0]).toEqual(["Saved BKS.", { tag: true }]);
   });
 
-  it("a refused save moves focus nowhere", async () => {
-    mockDefine.mockRejectedValue(new Error("Server Error"));
+  it("a refused save moves focus on nowhere", async () => {
+    mockSave.mockRejectedValue(new Error("Server Error"));
     const onAnswered = vi.fn();
     renderTile(withTokens("BKS", "ZZ"), [row], onAnswered);
-    const first = screen.getByRole("textbox", { name: "Name for BKS" });
+    const first = name("BKS");
     first.focus();
     fireEvent.change(first, { target: { value: "Black Star" } });
     await act(async () => fireEvent.keyDown(first, { key: "Enter" }));
     expect(onAnswered).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(first);
-  });
-});
-
-describe("UnknownTagTile: match a chip (Jason, 2026-12-07: 'Yes, offer chips too')", () => {
-  const picker = (token = "BKS") => screen.getByRole("combobox", { name: `Or match a chip for ${token}` });
-
-  it("the caption is a label tied to the picker, and the picker keeps its own name", () => {
-    renderTile(withTokens("BKS"));
-    const caption = screen.getByText("Or match a chip");
-    expect(caption.closest("label")?.contains(picker())).toBe(true);
-    expect(picker().getAttribute("aria-label")).toBe("Or match a chip for BKS");
-  });
-
-  it("offers every chip the server allows, by long form, under a visible caption", () => {
-    renderTile(withTokens("BKS"));
-    expect(screen.getByText("Or match a chip")).toBeTruthy();
-    const options = within(picker()).getAllByRole("option").map((o) => o.textContent);
-    expect(options[0]).toBe("Pick a chip");
-    expect(options.slice(1)).toHaveLength(MAPPABLE_CHIP_TOKENS.length);
-    expect(options).toContain("Coach (CO)");
-    expect(options).toContain("First Card (1st)");
-    expect(options).toContain("Rookie Card (RC)");
-  });
-
-  it("choosing a chip writes nothing until Match is pressed", () => {
-    renderTile(withTokens("BKS"));
-    fireEvent.change(picker(), { target: { value: "CO" } });
-    expect(mockMapToChip).not.toHaveBeenCalled();
-  });
-
-  it("Match maps the token to the chosen chip for this card and says so", async () => {
-    const onAnswered = vi.fn();
-    renderTile(withTokens("BKS"), [row], onAnswered);
-    fireEvent.change(picker(), { target: { value: "CO" } });
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Match chip for BKS" })));
-    expect(mockMapToChip).toHaveBeenCalledWith({ token: "BKS", chip: "CO", cardId: "card-1" });
-    expect(mockDefine).not.toHaveBeenCalled();
-    expect(mockDrop).not.toHaveBeenCalled();
-    expect(onAnswered).toHaveBeenCalledWith("Matched BKS to Coach (CO).", { tag: true });
-  });
-
-  it("Match with no chip picked is refused in place and focuses the picker", async () => {
-    renderTile(withTokens("BKS"));
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Match chip for BKS" })));
-    expect(screen.getByRole("alert").textContent).toBe("Pick a chip to match.");
-    expect(mockMapToChip).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(picker());
-  });
-
-  it("shows the server's refusal in the alert", async () => {
-    mockMapToChip.mockRejectedValue(
-      Object.assign(new Error("Server Error"), { data: "Pick one of NeonBinder's card-type chips for that tag." }),
-    );
-    const onAnswered = vi.fn();
-    renderTile(withTokens("BKS"), [row], onAnswered);
-    fireEvent.change(picker(), { target: { value: "CO" } });
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Match chip for BKS" })));
-    expect(screen.getByRole("alert").textContent).toBe("Pick one of NeonBinder's card-type chips for that tag.");
-    expect(onAnswered).not.toHaveBeenCalled();
-  });
-
-  it("with another tag waiting, Match moves focus to that tag's Name field", async () => {
-    const onAnswered = vi.fn();
-    renderTile(withTokens("BKS", "ZZ"), [row], onAnswered);
-    fireEvent.change(picker(), { target: { value: "AS" } });
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Match chip for BKS" })));
-    expect(onAnswered).toHaveBeenCalledWith("Matched BKS to All-Star (AS).", { keepFocus: true, tag: true });
-    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Name for ZZ" }));
-  });
-
-  it("reads as busy while the write is in flight, and names every control distinctly with no DOM id", async () => {
-    let release: (v: null) => void = () => {};
-    mockMapToChip.mockReturnValue(new Promise((r) => (release = r)));
-    renderTile(withTokens("BKS", "ZZ"));
-    fireEvent.change(picker(), { target: { value: "CO" } });
-    const match = screen.getByRole("button", { name: "Match chip for BKS" });
-    fireEvent.click(match);
-    fireEvent.click(match);
-    expect(mockMapToChip).toHaveBeenCalledTimes(1);
-    expect(match.getAttribute("aria-label")).toBe("Matching chip for BKS");
-    expect(match.textContent).toBe("Matching…");
-    expect(picker().getAttribute("aria-disabled")).toBe("true");
-    await act(async () => release(null));
-
-    const names = [...screen.getAllByRole("button"), ...screen.getAllByRole("combobox"), ...screen.getAllByRole("textbox")].map(
-      (el) => el.getAttribute("aria-label"),
-    );
-    expect(new Set(names).size).toBe(names.length);
-    for (const el of screen.getAllByRole("combobox")) expect(el.getAttribute("id")).toBeNull();
+    expect(document.activeElement).toBe(chip("BKS"));
   });
 });

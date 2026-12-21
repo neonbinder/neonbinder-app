@@ -51,7 +51,8 @@ Related: [[reference_survey_fake_bsc_recordings_for_a_fixture]], [[patterns_trai
 
 **Spec shape that landed (set-history spec, 2026-12-07):**
 - A Silk title sits at 79/80, so an unknown MANU is often NOT printed: it shows under "Left out to fit"
-  as button "Put back MANU". A "title carries the tag" proof must accept either (`.or`), and the whole
+  as button "Put back MANU". A "title carries the tag" proof reads the title once and asserts the button's
+  count from it (0 when printed, 1 when not), never `.or()`; or it picks a card whose title prints it. The whole
   "Listing title" group's text contains the token via that button: assert on the title paragraph
   (`getByRole("paragraph").filter({ hasText: surname })`) and on `Put back <token>` count 0 after.
 - Admin → Tags rows have no name; in rename mode the row's Forget/Rename buttons are replaced by
@@ -69,16 +70,19 @@ Separately, the Title tile's "Shorten the set name for every card" opens on the 
 name when clicked before the card's `previewListingTitle` answers (no perceivable loading state):
 an intermittent red in the 1996 Score spec, a product race, not a spec fix.
 
-**Chip mapping and Admin → Tags (2026-12-08, after 5588f906/9ddbc566/82b6b3e0):**
-- Tile: native select = `combobox "Or match a chip for T"` (`selectOption({ label: "Highlight (HL)" })`
-  writes nothing), then button `Match chip for T`. Only card-type chips + RC are offered (no relic chip).
+**Chip and name (NEO-915 replaced the chip mapping, 2026-12-19):**
+- Tile and Admin → Tags share two fields: `combobox "Chip for tag T"` (free text, at most 4) and
+  `textbox "Name for tag T"`, one `Save tag T`. Use the helpers in `support/tags.ts`. The tile refuses both
+  blank; the Tags page takes it as "Left out of listings".
+- The list is global and a chip shared by two tags is ONE drawer toggle naming both: never give an own tag a
+  starting tag's chip (it would change the LL toggle in every worker's drawer). Use `ownChip(env)`.
 - The walk's answer line is a `role=status` that is sr-only except for a card-tag answer: prove
   "shown" by its boundingBox height > 1 (toBeVisible passes on sr-only).
-- A mapped tag in the drawer: `Toggle HL` (group "Subset attributes") pressed, no pill in group
-  "Card attributes". A dropped one: pill text "T (dropped from listings)", title "Dropped from listings".
-- Admin drop/map do NOT rebuild stored text ("next time it's rebuilt"): prove a Tags-page drop on a
+- A tag with a chip in the drawer: `Toggle <chip>` (group "Subset attributes") pressed, no pill in group
+  "Card attributes". One with neither chip nor name: pill text "T (dropped from listings)", title "Dropped from listings".
+- Admin edits do NOT rebuild stored text ("next time it's rebuilt"): prove a Tags-page change on a
   card by Regenerate in the drawer.
-- Only the set-history spec writes tags, so the Tags empty state ("No tags yet. …") is assertable there.
+- The starting tags are always listed, so the Tags empty state is never on screen.
 - Reaching /admin/tags by the hub link right after `signIn("/admin")`: never `page.goto` first —
   signIn returns mid-hop and a goto lands on the Clerk sign-in page. Wait on the link with LAUNCH_GATE.
 - After picking an insert, the Inserts column search is gone: re-drill (`drillToSet` + Variant Types

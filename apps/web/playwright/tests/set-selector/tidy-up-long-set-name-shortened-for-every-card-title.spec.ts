@@ -93,7 +93,8 @@
 // workers 0-11): on the short names #901/#902 read "<short> <name, 20>
 // #<n> <sport>", 47-60 characters, built from the set-name box with nothing
 // left out (the purple case); #904 with its team is 105-128, and without the
-// team (the only cut) 47-60 (the blue case). #903 under the parallel reads
+// team (the only cut) 50-63, its TC chip included (the blue case; a card with
+// a team and no player is born a Team Card, NEO-915). #903 under the parallel reads
 // "<short> <parallel> Tup903<token> #903" (the box takes the parallel's name
 // after it), 65-77, the sport and the 37-character team cut. Neither parallel name starts with the
 // insert's, so the prefix rule is the only thing that can put the insert's name

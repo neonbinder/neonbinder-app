@@ -17,12 +17,17 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import schema from "../schema";
 import { __resetEspnTeamListCache, fetchEspnTeamInfo, fetchEspnTeamList } from "./espn";
-import { parsePlayersField, parseVariationDescription } from "./buysportscards";
+import { parsePlayersField as parsePlayersFieldWith, parseVariationDescription } from "./buysportscards";
 import {
   lookupLeagueEnrichmentLive,
   lookupPlayerEnrichmentLive,
   type SportEnrichmentContext,
 } from "./wikidata";
+import { STARTING_NAME_TAGS, type NameTagSet } from "../../lib/cards/staff-code-tokens";
+
+/** NEO-915: the tags a name's end may hold are a required argument; these tests read with the starting tags unless one says so. */
+const parsePlayersField = (raw: string, nameTags: NameTagSet = STARTING_NAME_TAGS) =>
+  parsePlayersFieldWith(raw, nameTags);
 
 // convex-test finds the functions directory from the keys, which must read
 // "./<module>" as they do for a test at the convex/ root. A glob from here

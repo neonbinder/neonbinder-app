@@ -3887,8 +3887,7 @@
     "test": "parseChecklistInput / readChecklistSections on the committed samples > leaf mode keeps the subset on each row for the dialog's ticks",
     "fn": "parsePublishedChecklist",
     "args": [
-      "Spreadsheet made available by Checklist Insider.\nCARD SET,CARD #,ATHLETE,TEAM,SEQ\nBase,1,Ken Griffey Jr.,Seattle Mariners,\nBase,2,Johnny Bench,Cincinnati Reds,\nBase,3,Chase DeLauter,Cleveland Guardians,\nBase,4,Byung-Hyun Kim,Arizona Diamondbacks,\nBase,5,Bubba Chandler,Pittsburgh Pirates,\nBase Rated Prospects,101,Konnor Griffin,Pittsburgh Pirates,\nBase Rated Prospects,102,Andrew Fischer,Milwaukee Brewers,\nBase Rated Prospects,103,Mike Sirota,Los Angeles Dodgers,\nBomb Squad,1,Bryce Eldridge,San Francisco Giants,\nBomb Squad,2,Ken Griffey Jr.,Seattle Mariners,\nBomb Squad,3,Roman Anthony,Boston Red Sox,\nBomb Squad Red Ice,1,Bryce Eldridge,San Francisco Giants,149\nBomb Squad Red Ice,2,Ken Griffey Jr.,Seattle Mariners,149\nBomb Squad Red Ice,3,Roman Anthony,Boston Red Sox,149\n",
-      {}
+      "Spreadsheet made available by Checklist Insider.\nCARD SET,CARD #,ATHLETE,TEAM,SEQ\nBase,1,Ken Griffey Jr.,Seattle Mariners,\nBase,2,Johnny Bench,Cincinnati Reds,\nBase,3,Chase DeLauter,Cleveland Guardians,\nBase,4,Byung-Hyun Kim,Arizona Diamondbacks,\nBase,5,Bubba Chandler,Pittsburgh Pirates,\nBase Rated Prospects,101,Konnor Griffin,Pittsburgh Pirates,\nBase Rated Prospects,102,Andrew Fischer,Milwaukee Brewers,\nBase Rated Prospects,103,Mike Sirota,Los Angeles Dodgers,\nBomb Squad,1,Bryce Eldridge,San Francisco Giants,\nBomb Squad,2,Ken Griffey Jr.,Seattle Mariners,\nBomb Squad,3,Roman Anthony,Boston Red Sox,\nBomb Squad Red Ice,1,Bryce Eldridge,San Francisco Giants,149\nBomb Squad Red Ice,2,Ken Griffey Jr.,Seattle Mariners,149\nBomb Squad Red Ice,3,Roman Anthony,Boston Red Sox,149\n"
     ],
     "result": {
       "rows": [

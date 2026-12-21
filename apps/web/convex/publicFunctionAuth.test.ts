@@ -694,20 +694,18 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
 
 describe("NEO-743: the card-tag vocabulary is admin-gated", () => {
   /**
-   * `attributeTags.list` and the four writers read and write GLOBAL
+   * `attributeTags.list` and the three writers read and write GLOBAL
    * vocabulary every listing's title, description and eBay Features read, so
    * "admin" is the gate for all four. Called with valid but inert arguments:
    * the gate runs before any of them is used.
    */
   const TAG_ADMIN_GATED: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
     ["attributeTags.list", (t) => t.query(api.attributeTags.list, {})],
-    [
-      "attributeTags.define",
-      (t) => t.mutation(api.attributeTags.define, { token: "XYZ", name: "Cross Zone" }),
-    ],
-    ["attributeTags.drop", (t) => t.mutation(api.attributeTags.drop, { token: "XYZ" })],
-    ["attributeTags.mapToChip", (t) => t.mutation(api.attributeTags.mapToChip, { token: "XYZ", chip: "CO" })],
+    // NEO-915 — one writer for a tag's chip and name; it replaced define, drop and mapToChip.
+    ["attributeTags.save", (t) => t.mutation(api.attributeTags.save, { token: "XYZ", chip: "XY", name: "Cross Zone" })],
     ["attributeTags.forget", (t) => t.mutation(api.attributeTags.forget, { token: "XYZ" })],
+    // NEO-915 — staff codes are tags: a tag is added from the Tags page.
+    ["attributeTags.add", (t) => t.mutation(api.attributeTags.add, { token: "XYZ" })],
   ];
 
   test.each(TAG_ADMIN_GATED)("%s rejects an anonymous caller", async (_name, call) => {
@@ -720,9 +718,25 @@ describe("NEO-743: the card-tag vocabulary is admin-gated", () => {
     await expect(call(t.withIdentity(SIGNED_IN))).rejects.toThrow(/Admin access required/);
   });
 
+  test("the three writers NEO-915 replaced are gone, so nothing public is left unpinned", () => {
+    const src = readFileSync(join(__dirname, "attributeTags.ts"), "utf8");
+    for (const gone of ["define", "drop", "mapToChip"]) {
+      expect(src).not.toMatch(new RegExp(`export const ${gone} = (mutation|query|action)\\(`));
+    }
+    // Every public export of the module is pinned in TAG_ADMIN_GATED above.
+    const exported = [...src.matchAll(/export const (\w+) = (mutation|query|action)\(/g)].map((m) => m[1]).sort();
+    expect(exported).toEqual(["add", "forget", "list", "save"]);
+  });
+
   test("retitleTagPage is internal, not public", () => {
     const src = readFileSync(join(__dirname, "attributeTags.ts"), "utf8");
     expect(src).toContain("export const retitleTagPage = internalMutation(");
+  });
+
+  test("nameTagTokens, the read the actions use, is internal, not public (NEO-915)", () => {
+    const src = readFileSync(join(__dirname, "attributeTags.ts"), "utf8");
+    expect(src).toContain("export const nameTagTokens = internalQuery(");
+    expect(src).not.toMatch(/export const nameTagTokens = query\(/);
   });
 });
 

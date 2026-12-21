@@ -1,22 +1,28 @@
-// NEO-743 (R1): a card-type chip says what kind of card it is (Team Card,
-// League Leaders ...), so it is in the card's description and never in its
-// listing title. A card hand-added with a team and no player is born a team
-// card (TC pressed); turning on LL, IR and PB and pressing Regenerate leaves
-// every chip out of the title while the description says "Team Card (TC).",
-// "League Leaders (LL).", "Instant Replay (IR)." and "Pro Bowl (PB).". MGR is
-// a toggle too. TC turned off leaves the description
-// (LL stays); 1st turned on joins the description and not the title; each
-// chip's long form is its accessible description; the chips are the stored
-// record (a reload reads them back); the group's last chip fits on screen.
+// NEO-743, NEO-915 (R1): a card-type chip says what kind of card it is (Team
+// Card, League Leaders ...). It is a starting tag with a chip and a name, so its
+// chip closes the card's listing title and its name is a line of the
+// description. A card hand-added with a team and no player is born a team card
+// (TC pressed, " TC" in the title); LL, IR and PB turned on and Regenerate
+// pressed, the description says "Team Card (TC).", "League Leaders (LL).",
+// "Instant Replay (IR)." and "Pro Bowl (PB).", and the title takes the chips it
+// has room for, in the order they were put on. Chips are the first thing a title
+// gives up: IR and PB do not fit, so the number, the team and the sport all stay
+// and IR and PB are "Left out to fit". TC turned off leaves both texts and the
+// room it held goes to IR. 1st turned on joins the description. MGR is a toggle
+// too. Each chip's name is its accessible description; the chips are the stored
+// record (a reload reads them back); the last of the thirteen fits on screen.
 // The drawer's chips sit in three sections, in order: the "Card attributes"
 // group (RC and the other traits, each named on hover), the "Subset
-// attributes" group (MGR and the card-type chips) and the "Listable" list
+// attributes" group (MGR and the chips of the Tags list) and the "Listable" list
 // (where the card can be listed: BSC only with a BSC link, so off on this
 // hand-made card; eBay and MySlabs always on. The chips read only their
 // names; the state is colour plus screen-reader-only ", on" / ", off", NEO-793).
 //
-// Jason (NEO-743): "These should not show up in the title, but in the details
-// & description yes".
+// Jason (NEO-915): "All Chips get added to the title of the card".
+//
+// Title arithmetic, exact on every runner (`assessListingTitle`): the set and the
+// team carry the token padded to 12 characters, so the title without a chip is
+// 73. " TC" is 76, " TC LL" 79, and a third chip would be 82.
 //
 // R7a: a per-attempt hand-made set `ctk<token>` under the REAL Baseball ›
 // 2024 › Topps, `Insert` › `Base`, no marketplace id anywhere beneath it
@@ -46,19 +52,23 @@ function cardDrawer(page: Page, cardNumber: string): Locator {
 }
 
 test(
-  "Card drawer: a team-only card is born TC, and the card-type chips go in the description, never the title",
+  "Card drawer: a team-only card is born TC, and the card-type chips go in the title while it has room and in the description always (NEO-915)",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
     const num = "1";
     // A card name with no word of either chip's long form, so the description
     // asserts below can only pass on the chip lines.
     const cardName = "Roster";
-    const team = `Ckt${env.ATTEMPT_TOKEN}`;
+    const token = env.ATTEMPT_TOKEN.padEnd(12, "x");
+    const team = `Ckt${token}`;
+    const set = `ctk${token}`;
+    const plainTitle = `2024 Topps ${set} Base Insert ${cardName} #${num} ${team} Baseball`;
+    expect(plainTitle, "the header's title arithmetic").toHaveLength(73);
     const build: CustomTarget = {
       sport: "Baseball",
       year: "2024",
       manufacturer: "Topps",
-      set: `ctk${env.ATTEMPT_TOKEN}`,
+      set,
       variantType: "Insert",
       variant: "Base",
     };
@@ -104,11 +114,16 @@ test(
       drawer.getByRole("button", { name: "Regenerate card title", exact: true, disabled: false }).click();
     const title = drawer.getByRole("textbox", { name: "Card title" });
     const description = drawer.getByRole("textbox", { name: "Card description" });
+    // NEO-665: one pill per thing the title gave up; every pill but the last ends in an sr-only ", ".
+    const leftOut = drawer.getByRole("list", { name: "Left out to fit", exact: true }).getByRole("listitem");
+    const pill = (item: string) => new RegExp(`^${escapeRe(item)}(,\\s*)?$`);
 
     // Born a team card: TC pressed, the other card-type chips offered and off.
     await expect(chip("TC")).toHaveAttribute("aria-pressed", "true");
     await expect(chip("LL")).toHaveAttribute("aria-pressed", "false");
-    // Hovering a chip shows its long form (its title).
+    await expect(title, "a team card's title closes with TC").toHaveValue(`${plainTitle} TC`);
+    await expect(leftOut).toHaveCount(0);
+    // Hovering a chip shows its name (its title).
     await expect(chips.getByTitle("Team Card", { exact: true })).toHaveAccessibleName("Toggle TC");
     // MGR is a toggle now, not a read-only token, and a Subset attribute: it
     // is not among the Card attributes (whose RC is there, named on hover).
@@ -149,20 +164,16 @@ test(
       await expect(chip(abbr)).toHaveAttribute("aria-pressed", "true");
     }
 
-    // Regenerate rebuilds the title and the description (NEO-535). The
-    // description lines are the proof the rebuild landed; then the title,
-    // rebuilt from the same chips, names neither.
+    // Regenerate rebuilds the title and the description (NEO-535): every chip's
+    // line in the description, and in the title the chips that fit, after the
+    // sport. The two that do not are left out, and nothing else is.
     await drawer.getByRole("button", { name: "Regenerate card title", exact: true, disabled: false }).click();
     await expect(description).toHaveValue(/^Team Card \(TC\)\.$/m);
     await expect(description).toHaveValue(/^League Leaders \(LL\)\.$/m);
     await expect(description).toHaveValue(/^Instant Replay \(IR\)\.$/m);
     await expect(description).toHaveValue(/^Pro Bowl \(PB\)\.$/m);
-    await expect(title).toHaveValue(new RegExp(`#${escapeRe(num)}\\b`));
-    await expect(title).toHaveValue(new RegExp(escapeRe(team)));
-    await expect(title).not.toHaveValue(/\bTC\b/);
-    await expect(title).not.toHaveValue(/\bLL\b/);
-    await expect(title).not.toHaveValue(/\bIR\b/);
-    await expect(title).not.toHaveValue(/\bPB\b/);
+    await expect(title).toHaveValue(`${plainTitle} TC LL`);
+    await expect(leftOut).toHaveText([pill("IR"), pill("PB")]);
     await expect(drawer.getByRole("button", { name: "Regenerate card title", exact: true })).toBeVisible();
     // The whole drawer, so its three chip groups (Card, Subset, Listable) too.
     await expectAccessible(page, {
@@ -170,11 +181,12 @@ test(
       label: "Card drawer with Card, Subset and Listable chips after Regenerate with TC, LL, IR and PB on",
     });
 
-    // Each card-type chip's long form is its accessible description; the
-    // visible text and the name stay the abbreviation.
+    // Each chip's name is its accessible description; the visible text and the
+    // accessible name stay the chip.
     await expect(chip("TC")).toHaveAccessibleDescription("Team Card");
 
-    // TC off: the next Regenerate drops its description line; LL's stays.
+    // TC off: the next Regenerate drops its description line and its letters
+    // from the title, where the room goes to IR; LL stays in both.
     // aria-pressed reads the stored row, so its flip is the save's proof.
     await chips.getByRole("button", { name: "Toggle TC", exact: true, disabled: false }).click();
     await expect(chip("TC")).toHaveAttribute("aria-pressed", "false");
@@ -182,32 +194,33 @@ test(
     await regenerate();
     await expect(description).not.toHaveValue(/^Team Card \(TC\)\.$/m);
     await expect(description).toHaveValue(/^League Leaders \(LL\)\.$/m);
-    await expect(title).not.toHaveValue(/\bLL\b/);
+    await expect(title).toHaveValue(`${plainTitle} LL IR`);
+    await expect(leftOut).toHaveText([pill("PB")]);
 
-    // One more card-type chip: 1st joins the description, never the title.
+    // One more card-type chip: 1st joins the description. The title is full, so
+    // 1st, the last one put on, is left out of it beside PB.
     await chips.getByRole("button", { name: "Toggle 1st", exact: true, disabled: false }).click();
     await expect(chip("1st")).toHaveAttribute("aria-pressed", "true");
     await expect(savedAfterRegenerate).toBeVisible();
     await regenerate();
     await expect(description).toHaveValue(/^First Card \(1st\)\.$/m);
-    await expect(title).toHaveValue(new RegExp(escapeRe(team)));
-    await expect(title).not.toHaveValue(/\b1st\b/i);
-    // The title is unchanged by either press (no chip of these is in it), so
-    // no "Saved Card title" is said; the description line is the landing proof
-    // (Regenerate sets the title field before it writes the description).
+    await expect(title).toHaveValue(`${plainTitle} LL IR`);
+    await expect(leftOut).toHaveText([pill("PB"), pill("1st")]);
 
     // Reload: the chips are the stored record, not drawer state.
     await page.reload();
     await expect(editCardButton(page, num)).toBeVisible({ timeout: LAUNCH_GATE });
     await editCardButton(page, num).click();
     await expect(drawer.getByRole("textbox", { name: "Card name" })).toHaveValue(cardName);
+    await expect(title).toHaveValue(`${plainTitle} LL IR`);
     await expect(chip("LL")).toHaveAttribute("aria-pressed", "true");
     await expect(chip("1st")).toHaveAttribute("aria-pressed", "true");
     await expect(chip("IR")).toHaveAttribute("aria-pressed", "true");
     await expect(chip("PB")).toHaveAttribute("aria-pressed", "true");
     await expect(chip("TC")).toHaveAttribute("aria-pressed", "false");
 
-    // The group's last chip (1st) wraps onto the screen, never clipped: fully
+    // The last of the thirteen (1st; another worker's own chip can sit after it)
+    // wraps onto the screen, never clipped: fully
     // in the viewport once scrolled to, and inside the group's own box. Run
     // on both projects; the mobile width is the one that could clip it.
     const last = chip("1st");

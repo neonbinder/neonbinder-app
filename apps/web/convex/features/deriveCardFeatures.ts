@@ -603,8 +603,9 @@ export function bornCardAttributes(args: {
     for (const token of attributesFromNodeDefaults(args.inheritedFeatures)) add(token);
   }
   if (args.teamCard) add("TC");
-  // NEO-743 — only a card-type chip is a claim; anything else a caller sends
-  // is dropped here, whatever the door that sent it checked.
+  // NEO-743 / NEO-915 — only a card-type chip or a tag a name's end can hold is
+  // a claim (`claimedChipTokens`); anything else a caller sends is dropped
+  // here, whatever the door that sent it checked.
   for (const token of claimedChipTokens(args.claimedChips).tokens) add(token);
   return out;
 }

@@ -8,7 +8,7 @@
 import { ConvexError } from "convex/values";
 import { describe, expect, test } from "vitest";
 import { checkPublishedChecklist } from "./selectorOptions";
-import { parsePublishedChecklist } from "../lib/checklists/parse-published-checklist";
+import { parsePublishedChecklist } from "@/lib/testing/checklist-parse-starting-tags";
 
 const row = (number: string) => ({ number, players: ["Mike Trout"], teams: [] as string[] });
 

@@ -1,7 +1,9 @@
 /**
- * NEO-743 — the attributes panel lists every chip in `ATTRIBUTE_TOKENS`, so
- * MGR and the card-type chips (TC, CL, LL, AS, HL, RB, PS, AW, CO, DP, IR, PB, 1st)
- * are toggles beside the ones that were there. FY stays a read-only tag.
+ * NEO-743 / NEO-915 — the attributes panel lists the code table's chips under
+ * "Card attributes" and, under "Subset attributes", MGR and one toggle per chip
+ * the Tags list holds (the thirteen starting chips TC, CL, LL, AS, HL, RB, PS,
+ * AW, CO, DP, IR, PB, 1st first, then any other chip A to Z). FY stays a
+ * read-only tag.
  */
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 // jest-dom is not installed here; this is the engine its matcher wraps
@@ -40,7 +42,7 @@ vi.mock("./PlayerPicker", () => ({ default: () => <div /> }));
 
 import { CardDetailFields, useFieldToast, type CardDetailCard } from "./CardDetailFields";
 import type { Id } from "../../convex/_generated/dataModel";
-import type { AttributeTagMap } from "../../convex/lib/attributeTags";
+import { startingTagMap, type AttributeTagMap } from "../../convex/lib/attributeTags";
 import { CARD_TYPE_CHIP_TOKENS, attributeShownText } from "../../convex/lib/cardAttributes";
 
 const makeCard = (attributes: string[]): CardDetailCard => ({
@@ -55,20 +57,24 @@ const makeCard = (attributes: string[]): CardDetailCard => ({
   features: {},
 });
 
+// The Tags list as a fresh deployment reads it (the starting tags). `loading`
+// is the list not read yet: the prop is undefined.
 function Host({
   attributes,
   card,
-  knownTags,
+  knownTags = startingTagMap(),
+  loading = false,
 }: {
   attributes: string[];
   card?: Partial<CardDetailCard>;
   knownTags?: AttributeTagMap;
+  loading?: boolean;
 }) {
   const status = useFieldToast();
   return (
     <CardDetailFields
       card={{ ...makeCard(attributes), ...card }}
-      knownTags={knownTags}
+      knownTags={loading ? undefined : knownTags}
       ancestorChain={[{ level: "sport", value: "Baseball" }]}
       sections={["attributes"]}
       status={status}
@@ -280,7 +286,7 @@ describe("Card attributes toggles (NEO-743)", () => {
   });
 
   it("FY and any other raw token stay read-only tags", () => {
-    render(<Host attributes={["FY", "ASR"]} />);
+    render(<Host attributes={["FY", "ASR"]} loading />);
     expect(screen.queryByRole("button", { name: "Toggle FY" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Toggle ASR" })).toBeNull();
     const tags = within(group()).getAllByTitle(/not editable here/);
@@ -327,8 +333,8 @@ describe("a read-only tag pill (NEO-743)", () => {
   const SET_WHEN_MADE = "Set when the card was made or matched — not editable here";
   const NO_NAME = "No name yet. Name it in Tidy Up.";
   const vocabulary: AttributeTagMap = [
-    { token: "BKS", meaning: { kind: "named", name: "Black Star" } },
-    { token: "SIGNED", meaning: { kind: "dropped" } },
+    { token: "BKS", meaning: { name: "Black Star" } },
+    { token: "SIGNED", meaning: {} },
   ];
   const pill = (token: string) =>
     within(group())
@@ -353,13 +359,13 @@ describe("a read-only tag pill (NEO-743)", () => {
   });
 
   it("keeps the old hover while the vocabulary is unread, and for a code chip whatever the vocabulary says", () => {
-    const { unmount } = render(<Host attributes={["BKS", "FY"]} />);
+    const { unmount } = render(<Host attributes={["BKS", "FY"]} loading />);
     expect(pill("BKS").getAttribute("title")).toBe(SET_WHEN_MADE);
     unmount();
     render(
       <Host
         attributes={["BKS", "FY"]}
-        knownTags={[{ token: "FY", meaning: { kind: "named", name: "Not a code chip's word" } }]}
+        knownTags={[{ token: "FY", meaning: { name: "Not a code chip's word" } }]}
       />,
     );
     expect(pill("BKS").getAttribute("title")).toBe(NO_NAME);
@@ -367,34 +373,73 @@ describe("a read-only tag pill (NEO-743)", () => {
   });
 });
 
-describe("a tag matched to a chip (NEO-743, Jason: 'Yes, offer chips too')", () => {
-  const matched: AttributeTagMap = [{ token: "HC", meaning: { kind: "chip", chip: "CO" } }];
+describe("a tag with a chip (NEO-915: 'If a tag has a chip then we show it in the attributes under that chip')", () => {
   const toggle = (name: string) => within(subsetGroup()).getByRole("button", { name });
+  // As the server lists them: in token order.
+  const withTags = (...extra: AttributeTagMap): AttributeTagMap =>
+    [...startingTagMap().filter((e) => !extra.some((x) => x.token === e.token)), ...extra].sort((a, b) =>
+      a.token < b.token ? -1 : a.token > b.token ? 1 : 0,
+    );
 
-  it("presses the chip's toggle and shows no pill of its own", () => {
-    render(<Host attributes={["HC"]} knownTags={matched} />);
-    expect(toggle("Toggle CO").getAttribute("aria-pressed")).toBe("true");
-    expect(within(group()).queryByText("HC")).toBeNull();
-    expect(screen.queryByText("HC")).toBeNull();
+  it("HC with no chip is today's read-only pill; give it a chip and it is a toggle", () => {
+    const { rerender } = render(<Host attributes={["HC"]} />);
+    expect(within(group()).getByText(/^HC/).getAttribute("title")).toBe("Dropped from listings");
+    expect(within(subsetGroup()).queryByRole("button", { name: "Toggle HC" })).toBeNull();
+    // An admin gives HC a chip while the drawer is open: the drawer follows.
+    rerender(<Host attributes={["HC"]} knownTags={withTags({ token: "HC", meaning: { chip: "HC", name: "Head Coach" } })} />);
+    expect(toggle("Toggle HC").getAttribute("aria-pressed")).toBe("true");
+    expect(toggle("Toggle HC").getAttribute("title")).toBe("Head Coach");
+    expect(within(group()).queryByText(/^HC/)).toBeNull();
   });
 
-  it("without the vocabulary the same tag is a locked pill and CO is off", () => {
-    render(<Host attributes={["HC"]} />);
-    expect(toggle("Toggle CO").getAttribute("aria-pressed")).toBe("false");
-    expect(within(group()).getByText("HC")).toBeTruthy();
+  it("a name-only tag keeps its name pill, and a tag with neither is the dropped pill", () => {
+    render(
+      <Host
+        attributes={["BKS", "SIGNED"]}
+        knownTags={withTags({ token: "BKS", meaning: { name: "Black Star" } }, { token: "SIGNED", meaning: {} })}
+      />,
+    );
+    expect(within(group()).getByText("BKS · Black Star")).toBeTruthy();
+    const dropped = within(group()).getByText(/^SIGNED/);
+    expect(dropped.className).toContain("line-through");
+    expect(dropped.textContent).toBe("SIGNED (dropped from listings)");
   });
 
-  it("toggling the chip off takes the mapped tag off too, and keeps the others", async () => {
-    render(<Host attributes={["RC", "HC"]} knownTags={matched} />);
-    await act(async () => {
-      fireEvent.click(toggle("Toggle CO"));
-    });
-    expect(mockUpdateCard).toHaveBeenLastCalledWith({ id: "card-1", attributes: ["RC"] });
+  it("lists MGR, the thirteen in today's order, then any other chip A to Z, one toggle per chip text", () => {
+    const tags = withTags(
+      { token: "HC", meaning: { chip: "HC", name: "Head Coach" } },
+      { token: "ZED", meaning: { chip: "ZZ" } },
+      { token: "ALPHA", meaning: { chip: "ab" } },
+      // Two tags, one chip, in two cases: one toggle.
+      { token: "COACH2", meaning: { chip: "co", name: "Second coach" } },
+    );
+    render(<Host attributes={[]} knownTags={tags} />);
+    expect(toggleNames(subsetGroup())).toEqual([
+      "Toggle MGR",
+      "Toggle TC",
+      "Toggle CL",
+      "Toggle LL",
+      "Toggle AS",
+      "Toggle HL",
+      "Toggle RB",
+      "Toggle PS",
+      "Toggle AW",
+      "Toggle CO",
+      "Toggle DP",
+      "Toggle IR",
+      "Toggle PB",
+      "Toggle 1st",
+      "Toggle ab",
+      "Toggle HC",
+      "Toggle ZZ",
+    ]);
   });
 
-  it("RC works the same: ROO matched to RC presses Toggle RC and comes off with it", async () => {
-    const roo: AttributeTagMap = [{ token: "ROO", meaning: { kind: "chip", chip: "RC" } }];
-    render(<Host attributes={["ROO", "AU"]} knownTags={roo} />);
+  it("a chip of RC is the existing RC toggle, never a second one", async () => {
+    const tags = withTags({ token: "ROO", meaning: { chip: "RC" } });
+    render(<Host attributes={["ROO", "AU"]} knownTags={tags} />);
+    expect(toggleNames(subsetGroup()).filter((n) => n === "Toggle RC")).toEqual([]);
+    expect(toggleNames(group()).filter((n) => n === "Toggle RC")).toEqual(["Toggle RC"]);
     const rc = within(group()).getByRole("button", { name: "Toggle RC" });
     expect(rc.getAttribute("aria-pressed")).toBe("true");
     expect(within(group()).queryByText("ROO")).toBeNull();
@@ -404,12 +449,102 @@ describe("a tag matched to a chip (NEO-743, Jason: 'Yes, offer chips too')", () 
     expect(mockUpdateCard).toHaveBeenLastCalledWith({ id: "card-1", attributes: ["AU"] });
   });
 
-  it("toggling the chip on stores the chip, not the tag", async () => {
-    render(<Host attributes={["RC"]} knownTags={matched} />);
+  it("two tags sharing one chip are one toggle; pressed off it takes both off the card", async () => {
+    const tags = withTags(
+      { token: "HC", meaning: { chip: "CO", name: "Head Coach" } },
+      { token: "BC", meaning: { chip: "co" } },
+    );
+    render(<Host attributes={["RC", "HC", "BC", "CO"]} knownTags={tags} />);
+    // The first tag in the list (BC) spells the chip.
+    expect(toggleNames(subsetGroup()).filter((n) => /Toggle co/i.test(n ?? ""))).toEqual(["Toggle co"]);
+    expect(toggle("Toggle co").getAttribute("aria-pressed")).toBe("true");
+    // Names of every tag on hover and in the description, once each.
+    expect(toggle("Toggle co").getAttribute("title")).toBe("Coach, Head Coach");
+    expect(computeAccessibleDescription(toggle("Toggle co"))).toBe("Coach, Head Coach");
+    await act(async () => {
+      fireEvent.click(toggle("Toggle co"));
+    });
+    expect(mockUpdateCard).toHaveBeenLastCalledWith({ id: "card-1", attributes: ["RC"] });
+  });
+
+  it("pressed on adds the tag spelled like the chip, else the first tag using it", async () => {
+    const tags = withTags(
+      // CO the tag no longer has the chip CO; two others do.
+      { token: "CO", meaning: { chip: "XX" } },
+      { token: "ZETA", meaning: { chip: "CO" } },
+      { token: "BETA", meaning: { chip: "CO" } },
+      { token: "LL", meaning: { chip: "LL", name: "League Leaders" } },
+      { token: "LEAD", meaning: { chip: "LL" } },
+    );
+    const { unmount } = render(<Host attributes={["RC"]} knownTags={tags} />);
     await act(async () => {
       fireEvent.click(toggle("Toggle CO"));
     });
-    expect(mockUpdateCard).toHaveBeenLastCalledWith({ id: "card-1", attributes: ["RC", "CO"] });
+    expect(mockUpdateCard).toHaveBeenLastCalledWith({ id: "card-1", attributes: ["RC", "BETA"] });
+    unmount();
+    mockUpdateCard.mockClear();
+    render(<Host attributes={["RC"]} knownTags={tags} />);
+    await act(async () => {
+      fireEvent.click(toggle("Toggle LL"));
+    });
+    expect(mockUpdateCard).toHaveBeenLastCalledWith({ id: "card-1", attributes: ["RC", "LL"] });
+  });
+
+  it("a chip edited while the drawer is open moves the toggle: the old chip's toggle goes, the new one follows", () => {
+    const { rerender } = render(<Host attributes={["TC"]} />);
+    expect(toggle("Toggle TC").getAttribute("aria-pressed")).toBe("true");
+    rerender(
+      <Host
+        attributes={["TC"]}
+        knownTags={withTags({ token: "TC", meaning: { chip: "TM", name: "Team Card" } })}
+      />,
+    );
+    expect(within(subsetGroup()).queryByRole("button", { name: "Toggle TC" })).toBeNull();
+    expect(toggle("Toggle TM").getAttribute("aria-pressed")).toBe("true");
+    // The tag is not left behind as a locked pill.
+    expect(within(group()).queryByText("TC")).toBeNull();
+  });
+
+  it("a tag the list no longer has is a plain read-only pill again", () => {
+    render(<Host attributes={["TC"]} knownTags={startingTagMap().filter((e) => e.token !== "TC")} />);
+    expect(within(subsetGroup()).queryByRole("button", { name: "Toggle TC" })).toBeNull();
+    expect(within(group()).getByText("TC").getAttribute("title")).toBe("No name yet. Name it in Tidy Up.");
+  });
+
+  it("while the list loads the starting chips show held, pressed as stored, and a press does nothing", async () => {
+    const { rerender } = render(<Host attributes={["LL", "HC"]} loading />);
+    expect(toggleNames(subsetGroup())).toEqual([
+      "Toggle MGR",
+      ...CARD_TYPE_CHIP_TOKENS.map((t) => `Toggle ${attributeShownText(t)}`),
+    ]);
+    const ll = toggle("Toggle LL");
+    expect(ll.getAttribute("aria-pressed")).toBe("true");
+    expect(ll.getAttribute("aria-disabled")).toBe("true");
+    expect(ll.getAttribute("title")).toBe("League Leaders");
+    // A starting chip's token is never a pill while it loads.
+    expect(within(group()).queryByText("LL")).toBeNull();
+    await act(async () => {
+      fireEvent.click(ll);
+    });
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+    // The answer arrives: same buttons, now live.
+    rerender(<Host attributes={["LL", "HC"]} />);
+    expect(toggleNames(subsetGroup())).toHaveLength(14);
+    expect(toggle("Toggle LL").getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("a chip with no name has no hover and no description", () => {
+    render(<Host attributes={[]} knownTags={withTags({ token: "QQ", meaning: { chip: "QQ" } })} />);
+    expect(toggle("Toggle QQ").getAttribute("title")).toBeNull();
+    expect(toggle("Toggle QQ").getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("renaming a tag changes the hover and the description, not the toggle's name", () => {
+    render(
+      <Host attributes={[]} knownTags={withTags({ token: "LL", meaning: { chip: "LL", name: "Leaders" } })} />,
+    );
+    expect(toggle("Toggle LL").getAttribute("title")).toBe("Leaders");
+    expect(computeAccessibleDescription(toggle("Toggle LL"))).toBe("Leaders");
   });
 });
 

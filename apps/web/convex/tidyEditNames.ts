@@ -21,7 +21,10 @@
  * - The names are written as waiting names by the one name writer
  *   (`writeNameChange`), which clears the card's player links, brings the index,
  *   cameo, team-fill and title/description rebuild with it, and leaves teams,
- *   cameos, attributes and autograph as they are. Then the walk's own link step
+ *   cameos and autograph as they are. Attributes only ever gain: NEO-915, the
+ *   tags taken off the end of the text ("Brett Kennedy PC": PC) are added to
+ *   the card's attributes before the write (a union, never removing one), so the
+ *   title is rebuilt once with them. Then the walk's own link step
  *   (`linkWaitingPlayerNames`, as `linkOnOpen` runs it) links every name one
  *   player answers to. `skip` is the names the operator has taken back this
  *   sitting; it only narrows the link step, and nothing is stored about it
@@ -37,7 +40,9 @@ import { ConvexError, v } from "convex/values";
 import { mutation } from "./_generated/server";
 import { requireAdmin } from "./auth";
 import { splitMarketplacePlayerNames } from "./adapters/marketplaceNames";
+import { inChipOrder } from "../lib/cards/chip-name-tokens";
 import { takeTrailingStaffCodes } from "../lib/cards/staff-code-tokens";
+import { loadNameTags } from "./lib/attributeTagStore";
 import { CARD_NAME_TOO_LONG, cleanCardNameForWrite } from "./lib/cardNameWrite";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import { createCardYearTeamCache } from "./players";
@@ -84,7 +89,13 @@ export const editCardNames = mutation({
     }
     if (text.length === 0) throw new ConvexError(EDIT_NAMES_EMPTY);
     // NEO-871: a trailing run of staff codes comes off before the names are split.
-    const split = splitMarketplacePlayerNames(takeTrailingStaffCodes(text).name);
+    // NEO-915: the tags a name's end may hold, one read of the Tags list, and the
+    // codes taken are added to the card's attributes below (never dropped). The
+    // card-type letters are tags on that list like any other: a typed "LL" comes
+    // off the name and is stored, and one the admin has forgotten stays on it.
+    const nameTags = await loadNameTags(ctx);
+    const taken = takeTrailingStaffCodes(text, nameTags);
+    const split = splitMarketplacePlayerNames(taken.name);
     if (split.unrepresentable) throw new ConvexError(EDIT_NAMES_TOO_MANY);
     const seen = new Set<string>();
     const names: string[] = [];
@@ -95,18 +106,30 @@ export const editCardNames = mutation({
       names.push(part);
     }
 
+    // The codes join the card's attributes first (a union: none is ever
+    // removed), and the updated card goes to the name write, so the title is
+    // rebuilt once, with them.
+    let written = card;
+    const have = new Set((card.attributes ?? []).map((a) => a.trim().toUpperCase()));
+    const added = inChipOrder(taken.codes).filter((code) => !have.has(code));
+    if (added.length > 0) {
+      const attributes = [...(card.attributes ?? []), ...added];
+      await ctx.db.patch(card._id, { attributes });
+      written = { ...card, attributes };
+    }
+
     const cache = newNameWriteCache(ctx);
     await writeNameChange(
       ctx,
-      card,
+      written,
       { ...nameFieldsOf(card), playerIds: [], playerLinks: [], pendingPlayerNames: names },
       cache,
       userId,
     );
 
-    const written = await ctx.db.get(card._id);
-    if (!written) throw new ConvexError(EDIT_NAMES_CARD_GONE);
-    const linked = await linkWaitingPlayerNames(ctx, written, {
+    const after = await ctx.db.get(card._id);
+    if (!after) throw new ConvexError(EDIT_NAMES_CARD_GONE);
+    const linked = await linkWaitingPlayerNames(ctx, after, {
       userId,
       cache,
       teamCache: createCardYearTeamCache(),

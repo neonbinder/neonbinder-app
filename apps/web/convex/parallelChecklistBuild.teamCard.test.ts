@@ -65,6 +65,20 @@ vi.mock("./adapters/buysportscards", async (importOriginal) => {
   };
 });
 
+// NEO-915 — the build refuses while any source card is pink, and a source whose
+// players are in dispute is pink. The copy's own TC guard is only reached when
+// the dispute lands after that check (the build is an action: the check and the
+// copy pages are separate transactions), so a test of it switches the check off.
+const hold = vi.hoisted(() => ({ off: false }));
+vi.mock("./features/cardAttention", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./features/cardAttention")>();
+  return {
+    ...actual,
+    parallelBuildHold: (row: Parameters<typeof actual.parallelBuildHold>[0]) =>
+      hold.off ? null : actual.parallelBuildHold(row),
+  };
+});
+
 // The `bscTeamPool` component is not mounted under convex-test: every item
 // the build's scheduled enqueue hands the lane lands in `lane` instead
 // (lib/testing/bsc-team-lane.ts), and a test that wants the answer runs it.
@@ -74,6 +88,7 @@ let awaitingAtCopy: string[] = [];
 beforeEach(() => {
   bscState.cards = [];
   bscState.duringFetch = null;
+  hold.off = false;
   awaitingAtCopy = [];
   lane = captureBscTeamLane();
   // Only the lane's own BSC call may reach `fetch`; a test that runs the lane
@@ -295,7 +310,7 @@ describe("parallel build - team cards (NEO-743)", () => {
     expect(got.get("2")!.attributes ?? []).toEqual([]);
   });
 
-  test("the copy keeps its source's chips, TC once, and the title carries none of them", async () => {
+  test("the copy keeps its source's chips, TC once, and the title carries each as its chip (NEO-915)", async () => {
     const t = convexTest(schema, modules);
     const fx = await seed(t);
     await insertCard(t, fx, "1", { teams: [fx.yankees], extra: { ...ANSWERED, attributes: ["TC", "LL"] } });
@@ -305,7 +320,9 @@ describe("parallel build - team cards (NEO-743)", () => {
     const got = await copies(t, fx);
     expect(got.get("1")!.attributes).toEqual(["TC", "LL"]);
     expect(got.get("2")!.attributes).toEqual(["CL", "TC"]);
-    expect(got.get("1")!.listingTitle).not.toMatch(/\b(TC|LL)\b/);
+    // Every chip is in the title, each once, in stored order.
+    expect(got.get("1")!.listingTitle).toMatch(/\bTC LL$/);
+    expect(got.get("2")!.listingTitle).toMatch(/\bCL TC$/);
   });
 
   test("the source card is never given TC by building its copy", async () => {
@@ -321,5 +338,35 @@ describe("parallel build - team cards (NEO-743)", () => {
         .collect(),
     );
     expect(source[0].attributes ?? []).toEqual([]);
+  });
+
+  test("a copy of a source whose players are in dispute is not born TC; a team-only source's copy still is (NEO-915)", async () => {
+    const t = convexTest(schema, modules);
+    const fx = await seed(t);
+    await insertCard(t, fx, "1", {
+      teams: [fx.yankees],
+      extra: {
+        ...ANSWERED,
+        sourceDisagreements: [
+          {
+            field: "players",
+            values: [
+              { value: ["Aaron Judge"], sources: ["bsc"] },
+              { value: ["Juan Soto"], sources: ["sportlots"] },
+            ],
+          },
+        ],
+      },
+    });
+    await insertCard(t, fx, "2", { teams: [fx.yankees], extra: ANSWERED });
+    hold.off = true;
+    await build(t, fx);
+
+    const got = await copies(t, fx);
+    expect(got.get("1")!.attributes ?? []).not.toContain("TC");
+    expect(got.get("1")!.listingTitle).not.toMatch(/\bTC\b/);
+    // The review state is the source card's own and does not travel.
+    expect(got.get("1")!.sourceDisagreements).toBeUndefined();
+    expect(got.get("2")!.attributes).toEqual(["TC"]);
   });
 });

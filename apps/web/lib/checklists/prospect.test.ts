@@ -5,8 +5,8 @@
  * (Jason, 2026-11-19): it lands in `teams` beside `prospect: true`.
  */
 import { describe, expect, it } from "vitest";
-import { parsePublishedChecklist, parsePublishedChecklistCells } from "./parse-published-checklist";
 import { bracketedNotesEnd, isProspectText, matchBrackets, readProspectCell } from "./prospect";
+import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-tags";
 
 describe("readProspectCell", () => {
   it.each([

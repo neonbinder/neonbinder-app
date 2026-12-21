@@ -114,8 +114,9 @@ export type StoredCardReadCache = {
    */
   leagueCollege: Map<string, boolean>;
   /**
-   * NEO-743 — the card-tag vocabulary, read once per cache and only for a card
-   * that carries a chip the code does not name (`tagMapForAttributes`).
+   * NEO-743 / NEO-915 — the card-tag vocabulary, read once per cache and only
+   * for a card that carries a chip the code does not name (`tagMapForAttributes`;
+   * the card-type chips are tags now, so a card with one reads it).
    */
   attributeTags: AttributeTagReadCache;
   /**
@@ -418,7 +419,8 @@ export async function titleForStoredCard(
 /**
  * NEO-693 (Q4: existing text is never rewritten) — every text the builder
  * would have written for `inputs`: today's and the ones it wrote before
- * NEO-693, before NEO-742 and before NEO-743 (`earlierBuildInputs`). A stored title or
+ * NEO-693, before NEO-742, before NEO-743 and, NEO-915, as production read the
+ * chips before a tag had a chip (`earlierBuildInputs`). A stored title or
  * description that equals any is
  * still the builder's own, so the write paths that refresh generated text
  * (a rename, a player link, a cameo, a team removal, a new set name) keep

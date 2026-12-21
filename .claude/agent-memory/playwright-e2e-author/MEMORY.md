@@ -246,7 +246,7 @@
 - [Hand link from a server pair](patterns_hand_link_from_a_server_pair_in_match_cards.md) — Unlink → Keeping, Select, Link; keep server-pair + hand-link coverage both
 - [Section to Insert title](patterns_checklist_section_to_insert_title_case.md) — Reconcile title-cases ALL-CAPS (II->Ii); Numbers cell proves a parse
 - [Settle an on-screen walk card](patterns_settle_an_on_screen_walk_card_from_a_second_tab.md) — NEO-737 step-past: 2nd-tab stint, header-click touch, plants
-- [Card-type chips, feature binder](patterns_card_type_chip_and_feature_binder_specs.md) — NEO-743 team card mint, description not title, MGR toggle, Insert›Base labels; checklist claims; BSC ASR; both-side name strip plant; soft probe
+- [Card-type chips, feature binder](patterns_card_type_chip_and_feature_binder_specs.md) — NEO-743/915 team card mint, chips in title AND description (hand-added team cards end " TC"), MGR toggle, Insert›Base labels; checklist claims; BSC ASR; both-side name strip plant; soft probe; disputed player born TC; PPR-DU twins
 - [NEO-742 card name in titles](patterns_neo742_card_name_title_and_edit_names_players_only.md) — Edit names = players only; prefill proof after save; header names players; RC once; plants
 - [NEO-742 card-name titles](patterns_neo742_card_name_title_specs.md) — people-only test, team split, sport repeat; parallel-only plant
 - [NEO-742 Apply to card name](patterns_neo742_apply_to_card_name_fixture.md) — no-name row + Card name tile fixture; negatives after the field closes; chip/Remove player read-back; plant
@@ -335,3 +335,5 @@
 - [Sets to Build round trip](patterns_sets_to_build_round_trip_needs_a_real_bsc_set.md) — real BSC set only (Tennis Panini Instant); unknown players hold wizard Done; exit half via goto+from on a hand-made set
 - [eBay order injection traps](patterns_injected_ebay_orders_dates_and_repost_line_ids.md) — no backdated title-only orders; re-post needs listingId; NEO-903 parcel handles
 - [Global admin vocabulary specs](patterns_global_admin_vocabulary_specs_and_warm_setup.md) — hub tile h2 = screen h2; token-prefix neighbours for focus; e2e-run setup reds on a warm deployment
+- [Required parser option](patterns_required_parser_option_breaks_checklist_facts.md) — lib/ signature change: e2e typecheck first
+- [Global tag list](patterns_global_code_table_specs.md) — letters-only minting, twin cards, built-in values are never the "unknown" example, plant a reader

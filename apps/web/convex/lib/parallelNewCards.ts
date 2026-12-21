@@ -50,6 +50,7 @@ import {
   type LinkableNbCard,
 } from "./parallelCardLink";
 import { preferCardNumber } from "../../lib/cards/card-number";
+import type { NameTagSet } from "../../lib/cards/staff-code-tokens";
 import type { PlatformSide } from "../platformSlots";
 
 const SIDES: readonly PlatformSide[] = ["bsc", "sportlots"];
@@ -75,6 +76,8 @@ export type NewParallelCardsInput = {
    * `parallel`: the one on the parallel's.
    */
   prefixes: { source?: string; parallel?: string };
+  /** NEO-915 — the tags a name's end may hold, read once per action (see `LinkOptions`). */
+  nameTags: NameTagSet;
 };
 
 /** A new marketplace card that pairs with a source card the parallel lacks. */
@@ -151,8 +154,8 @@ function asLinkable(f: FetchedParallelCard, id: string): LinkableNbCard {
 export function planNewParallelCards(
   input: NewParallelCardsInput,
 ): NewParallelCardsPlan {
-  const { existing, source, fetched, prefixes } = input;
-  const parallelKeys = new Set(existing.map((c) => cardKey(c)));
+  const { existing, source, fetched, prefixes, nameTags } = input;
+  const parallelKeys = new Set(existing.map((c) => cardKey(c, nameTags)));
   const sourceById = new Map(source.map((c) => [c.id, c]));
   const sourceOrder = new Map(source.map((c, i) => [c.id, i]));
 
@@ -198,7 +201,7 @@ export function planNewParallelCards(
     const own = linkCardsToSide(unlinkedExisting, rest, {
       nb: prefixes.parallel,
       fetched: prefixes.parallel,
-    });
+    }, { nameTags });
     const taken = new Set<FetchedParallelCard>();
     for (const [cardId, outcome] of own.outcomes) {
       if (outcome.kind !== "linked") continue;
@@ -218,14 +221,14 @@ export function planNewParallelCards(
     const toSource = linkCardsToSide(source, fresh, {
       nb: prefixes.source,
       fetched: prefixes.parallel,
-    });
+    }, { nameTags });
     const claimed = new Set<FetchedParallelCard>();
     for (const [sourceId, outcome] of toSource.outcomes) {
       if (outcome.kind !== "linked") continue;
       claimed.add(outcome.card);
       const sourceCard = sourceById.get(sourceId);
       if (!sourceCard) continue;
-      if (parallelKeys.has(cardKey(sourceCard))) {
+      if (parallelKeys.has(cardKey(sourceCard, nameTags))) {
         ties[side].add(outcome.card);
         continue;
       }
@@ -257,7 +260,7 @@ export function planNewParallelCards(
     const across = linkCardsToSide(asNb, slLeft, {
       nb: prefixes.parallel,
       fetched: prefixes.parallel,
-    });
+    }, { nameTags });
     const slUnclaimed = new Set(across.unclaimed);
     const slTaken = new Set<FetchedParallelCard>();
     bscLeft.forEach((b, i) => {

@@ -304,4 +304,14 @@ describe("answersFor", () => {
     expect(all.join(" ")).not.toMatch(/drop|createTeam/i);
     expect(answersFor("autograph")[0].note).toMatch(/never a guess/);
   });
+
+  test("an unknown tag is answered with one save: the token, and a chip and/or a name (NEO-915)", () => {
+    expect(answersFor("unknownTag")).toEqual([
+      {
+        kind: "tag",
+        takes: ["token", "chip?", "name?"],
+        note: "chip is 1 to 4 characters; with neither chip nor name the tag is left out of listings",
+      },
+    ]);
+  });
 });

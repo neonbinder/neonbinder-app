@@ -270,7 +270,7 @@ export async function readChecklistFile(
 /** Parse a file or paste for one leaf (the per-leaf checklist dialog). */
 export function parseChecklistInput(
   input: ChecklistInput,
-  options: PublishedChecklistOptions = {},
+  options: PublishedChecklistOptions,
 ): PublishedChecklistParse {
   return input.kind === "text"
     ? parsePublishedChecklist(input.text, options)
@@ -280,7 +280,7 @@ export function parseChecklistInput(
 /** Parse a file or paste for a whole set: its sections, within the set's limits. */
 export function readChecklistSections(
   input: ChecklistInput,
-  options: Omit<PublishedChecklistOptions, "mode"> = {},
+  options: Omit<PublishedChecklistOptions, "mode">,
 ): ChecklistSections {
   return checklistSections(parseChecklistInput(input, { ...options, mode: "set" }));
 }

@@ -15,6 +15,7 @@ import { buildCardRowForInsert } from "../lib/testing/build-card-row";
 import {
   insertCardRow,
   copyFeaturesForParallel,
+  cardTagTokens,
   NO_CARD_SPORT_REFUSAL,
   type NewCardRow,
   type CardRowSetContext,
@@ -83,6 +84,20 @@ describe("buildCardRowForInsert — the sticker caption's words (NEO-856)", () =
 
   test("an empty table says the full names", () => {
     expect(donruss(NO_CAPTION_WORDS)).toBe("Diamond King Gold");
+  });
+});
+
+describe("cardTagTokens — the chips a new card is born with that the vocabulary may speak to (NEO-915)", () => {
+  test("a team card asks for TC", () => {
+    expect(cardTagTokens({ attributes: [], teamCard: true })).toContain("TC");
+  });
+
+  test("a card that is not a team card does not ask for TC", () => {
+    expect(cardTagTokens({ attributes: [] })).not.toContain("TC");
+  });
+
+  test("TC comes after the chips the card arrived with", () => {
+    expect(cardTagTokens({ attributes: ["SP"], teamCard: true })).toEqual(["SP", "TC"]);
   });
 });
 

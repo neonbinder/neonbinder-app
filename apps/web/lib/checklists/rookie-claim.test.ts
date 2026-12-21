@@ -14,15 +14,14 @@ import { pathToFileURL } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { isLanguageLabelLine } from "./bilingual-layout";
 import { checklistSections } from "./checklist-sections";
-import {
+import { 
   LANGUAGE_LABELS,
-  parsePublishedChecklist,
-  parsePublishedChecklistCells,
   rookieClaimOf,
   type ChecklistCellRecord,
-} from "./parse-published-checklist";
-import { parseChecklistInput, readChecklistFile, type ChecklistFile } from "./read-checklist-file";
+ } from "./parse-published-checklist";
+import { readChecklistFile, type ChecklistFile } from "./read-checklist-file";
 import { readPdfLines } from "./read-pdf-lines";
+import { parseChecklistInput, parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-tags";
 
 describe("rookieClaimOf", () => {
   it.each([

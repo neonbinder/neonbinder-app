@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NO_TEAM_AND_A_TEAM } from "./no-team";
-import {
+import { 
   LOOKS_LIKE_A_COUNT,
   NO_NUMBER,
   filterRowsBySubsets,
@@ -9,7 +9,6 @@ import {
   PUBLISHED_CHECKLIST_MAX_ROWS,
   PUBLISHED_CHECKLIST_MAX_TEXT,
   LOOKS_LIKE_A_TITLE,
-  parsePublishedChecklist,
   splitDelimited,
   ABOVE_THE_HEADER,
   NOT_IN_A_SECTION,
@@ -19,11 +18,11 @@ import {
   TOO_MANY_COLUMNS,
   capLeafRows,
   headingText,
-  parsePublishedChecklistCells,
   pastFileLimit,
   pastLimit,
   type ChecklistCellRecord,
-} from "./parse-published-checklist";
+ } from "./parse-published-checklist";
+import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-tags";
 
 describe("parsePublishedChecklist — the published line format", () => {
   it("reads number, player and team, dropping the bracketed note", () => {

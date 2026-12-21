@@ -19,6 +19,7 @@ import { ConfirmDialog } from "../modules/confirm-dialog";
 import { Input } from "../primitives/Input";
 import { Textarea } from "../primitives/Textarea";
 import { useFileDrop } from "@/src/hooks/useFileDrop";
+import { READING_THE_CHECKLIST, useNameTags } from "@/src/hooks/useNameTags";
 import { inertBackground } from "@/lib/dom/inert-background";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import {
@@ -533,19 +534,26 @@ export function SetChecklistPreviewDialog({
 
   const [source, setSource] = useState<Source>(initialSource);
   const [text, setText] = useState("");
-  const [fileNote, setFileNote] = useState<{ tone: "status" | "error"; text: string } | null>(
-    null,
-  );
+  const [fileNote, setFileNote] = useState<{
+    tone: "status" | "error";
+    text: string;
+  } | null>(null);
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
   const [blocked, setBlocked] = useState(false);
 
   const deferredText = useDeferredValue(text);
+  // NEO-915: the tags a name's end may hold. Until they arrive nothing is parsed (the
+  // file or paste is kept as it is) and a save waits like a paste still being read.
+  const nameTags = useNameTags();
   const parsed: ChecklistSections | null = useMemo(() => {
-    if (source.kind === "file") return readChecklistSections(source.input, { setYear });
+    if (nameTags === undefined) return null;
+    if (source.kind === "file") return readChecklistSections(source.input, { setYear, nameTags });
     if (deferredText.trim() === "") return null;
-    return readChecklistSections({ kind: "text", text: deferredText }, { setYear });
-  }, [source, deferredText, setYear]);
-  const stale = source.kind === "paste" && deferredText !== text;
+    return readChecklistSections({ kind: "text", text: deferredText }, { setYear, nameTags });
+  }, [source, deferredText, setYear, nameTags]);
+  /** Something is waiting on the codes. With nothing pasted or picked there is nothing to wait for. */
+  const reading = nameTags === undefined && (source.kind === "file" || text.trim() !== "");
+  const stale = reading || (source.kind === "paste" && deferredText !== text);
   const sections = useMemo(() => parsed?.sections ?? [], [parsed]);
   const batches = useMemo(() => planChecklistBatches(sections), [sections]);
   const canSave = sections.length > 0;
@@ -649,8 +657,9 @@ export function SetChecklistPreviewDialog({
   const skippedSections = parsed?.skippedSections ?? [];
 
   /** The status line: why not, at once; the save's progress; else nothing. */
-  const statusText =
-    blocked && !canSave
+  const statusText = reading
+    ? READING_THE_CHECKLIST
+    : blocked && !canSave
       ? NOTHING_TO_SAVE
       : save.kind === "saving"
         ? savingText(save.saved, save.total)
@@ -735,12 +744,15 @@ export function SetChecklistPreviewDialog({
                 role={fileNote?.tone === "error" ? "alert" : "status"}
                 className={`text-xs ${fileNote?.tone === "error" ? "text-neon-pink-text" : "text-ink-2"}`}
               >
-                {fileNote?.text ?? ""}
+                {/* Not "Read X" until it has been read; the status line alone says it is being read. */}
+                {reading && fileNote?.tone === "status" ? "" : (fileNote?.text ?? "")}
               </p>
 
               {/* What the save gets. Not a live region: the status below speaks. */}
               <div id={summaryId}>
-                {parsed?.tooBig ? (
+                {reading ? (
+                  <p className="text-sm text-ink-2">{READING_THE_CHECKLIST}</p>
+                ) : parsed?.tooBig ? (
                   <p role="alert" className="text-sm text-neon-pink-text">
                     Whoa, that&apos;s a lot to paste. Over 2 MB? Upload the file instead.
                   </p>

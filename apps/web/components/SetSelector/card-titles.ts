@@ -12,6 +12,8 @@ import {
   type TitleAttentionItem,
   type TitleContext,
 } from "../../convex/features/listingInputs";
+// Browser-safe too: the one rule that says a card is born with TC.
+import { isTeamCardShape } from "../../convex/features/deriveCardFeatures";
 import {
   titleDescription,
   type ListingCardInputs,
@@ -467,6 +469,15 @@ function assessAll(
       isProspect: card.isProspect,
       isManager: card.isManager,
       claimedChips: card.claimedChips,
+      // NEO-743 / NEO-915 — a card born with a team and no player is born with
+      // TC, and TC is a tag with a chip now, so it is in the title. The server's
+      // one rule (`isTeamCardShape`) over what the card will carry: its players
+      // (printed, or the set's "Player on every card") and its teams (printed,
+      // or the set's team).
+      teamCard: isTeamCardShape({
+        players: [...(card.players ?? []).map((p) => p.trim()).filter(Boolean), ...names.playerNames],
+        teams: [...printedTeams(card), ...names.teamNames],
+      }),
       isVariation: card.isVariation,
       autographType: card.autographType,
       attributes: card.attributes,

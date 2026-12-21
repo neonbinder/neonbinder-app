@@ -99,7 +99,7 @@ describe("applyPublishedChecklistPairs: card-type chip rows", () => {
     expect(await answerFor({ chips: [] })).not.toHaveProperty("claimedChips");
   });
 
-  test("an unknown chip refuses the link, as the upload does", async () => {
-    await expect(answerFor({ chips: ["SSP"] })).rejects.toThrow(/card-type chip/);
+  test("a token that is not a tag NeonBinder can read refuses the link, as the upload does", async () => {
+    await expect(answerFor({ chips: ["SSP"] })).rejects.toThrow(/claims a tag NeonBinder cannot read/);
   });
 });
