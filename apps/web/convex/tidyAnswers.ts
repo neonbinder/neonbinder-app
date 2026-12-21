@@ -640,10 +640,12 @@ async function createPlayerFlow(
   }
   if (waiting.length === 0) return;
   const head = waiting[0];
+  // The writer matches the card's own stored name by key, so it is handed that spelling (as nameFlow does).
+  const storedName = waitingNameOn(head, "player", key) ?? answer.printed;
   // A refusal here propagates: the new player would otherwise stay behind a card that did not take it.
   const { playerId } = await createPlayerImpl(ctx, st.userId, {
     cardId: head._id,
-    name: answer.printed,
+    name: storedName,
     sportId: answer.sportId,
     ...(answer.oneNamePlayer ? { oneNamePlayer: true as const } : {}),
     ...((answer.excludedCareerTeamNames?.length ?? 0) > 0
@@ -676,6 +678,7 @@ async function createPlayerFlow(
     },
     key,
     waiting.slice(1),
+    nameAndKey(storedName).key,
   );
   const summary = await playerSummary(ctx, playerId);
   if (summary) st.player = summary;

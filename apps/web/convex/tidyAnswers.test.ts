@@ -385,6 +385,27 @@ describe("createPlayer", () => {
     expect(worldA).toEqual(worldB);
   });
 
+  test.each([
+    ["a zero-width space", "Zed\u200b Newname"],
+    ["a line separator", "Zed\u2028Newname"],
+  ])("a stored name with %s is created from its stripped form", async (_label, stored) => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => ({ cards: await pendingCards(ctx, w, [stored]) }));
+    // What the MCP shows an agent is the stripped name; that is what comes back.
+    const echoed = stored.replace(/[\u200b\u2028]/g, "");
+    expect(echoed).not.toBe(stored);
+    const out = await one(t, f.w.set, create(f, { printed: echoed }));
+    expect(out).toMatchObject({ status: "applied", cards: { applied: 3, refused: [] } });
+    const players = await t.run((ctx) => ctx.db.query("players").collect());
+    expect(players).toHaveLength(1);
+    for (const id of f.cards) {
+      const c = (await get(t, id))!;
+      expect(c.playerIds).toEqual([players[0]._id]);
+      expect(c.playerLinks).toEqual([{ playerId: players[0]._id, nameOnCard: stored }]);
+      expect(c.pendingPlayerNames ?? []).toEqual([]);
+    }
+  });
+
   test("a stint given with the answer lands on the new player and is shown in the result", async () => {
     const t = newT();
     const f = await seed(t, setup);
