@@ -74,8 +74,6 @@ export interface SetUpJobView {
   sourceLeafId?: SetId;
   status: "queued" | "building" | "parked" | "failed" | "built" | "skipped";
   failure?: string;
-  /** NEO-917 — a built parallel's source cards the build left off; absent when none. */
-  leftOff?: number;
   candidateBatchId?: string;
   sources?: Array<"bsc" | "sportlots" | "checklist">;
   attempts: number;

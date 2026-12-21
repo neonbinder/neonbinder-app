@@ -882,32 +882,6 @@ describe("report", () => {
     expect(job?.leaseExpiresAt).toBeUndefined();
   });
 
-  test("built with cards left off keeps the count for the ledger line; none keeps nothing (NEO-917)", async () => {
-    const t = convexTest(schema, modules);
-    const { w, jobId, attempt } = await claimed(t);
-    await report(t, jobId, { kind: "built", leftOff: 12 }, attempt);
-    expect((await statusOf(t, jobId))?.leftOff).toBe(12);
-    expect(byName(await jobsOf(t, w.set), "Base")).toMatchObject({ status: "built", leftOff: 12 });
-
-    const other = convexTest(schema, modules);
-    const second = await claimed(other);
-    await report(other, second.jobId, { kind: "built", leftOff: 0 }, second.attempt);
-    expect((await statusOf(other, second.jobId))?.leftOff).toBeUndefined();
-    expect(byName(await jobsOf(other, second.w.set), "Base").leftOff).toBeUndefined();
-  });
-
-  test("a left-off count is whole and capped, and a negative one stores nothing (NEO-917)", async () => {
-    const t = convexTest(schema, modules);
-    const { jobId, attempt } = await claimed(t);
-    await report(t, jobId, { kind: "built", leftOff: 1e9 }, attempt);
-    expect((await statusOf(t, jobId))?.leftOff).toBe(5000);
-
-    const other = convexTest(schema, modules);
-    const second = await claimed(other);
-    await report(other, second.jobId, { kind: "built", leftOff: -4.7 }, second.attempt);
-    expect((await statusOf(other, second.jobId))?.leftOff).toBeUndefined();
-  });
-
   test("parked: keeps the batch and the sources for Match Cards", async () => {
     const t = convexTest(schema, modules);
     const { w, jobId, attempt } = await claimed(t);

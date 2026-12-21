@@ -7134,8 +7134,6 @@ export default defineSchema({
     candidateBatchId: v.optional(v.string()), // parked only
     sources: v.optional(v.array(setUpFetchSourceValidator)), // parked only
     failure: v.optional(v.string()), // failed only, fixed operator sentence ≤300 chars
-    // built parallel only (NEO-917): source cards the build left off, a count the build line says; absent = none
-    leftOff: v.optional(v.number()),
     attempts: v.number(), // bumped per claim; claim generation for report/retry
     updatedAt: v.number(),
   })

@@ -69,28 +69,6 @@ describe("deriveBuildRows", () => {
     ]);
   });
 
-  it("says how many cards a built parallel left off, as a bare count (NEO-917)", () => {
-    const rows = deriveBuildRows(
-      [
-        job({ name: "A", leafId: "a", status: "built", leftOff: 3 }),
-        job({ name: "B", leafId: "b", status: "built", leftOff: 1 }),
-        job({ name: "C", leafId: "c", status: "built", leftOff: 2 }),
-        job({ name: "D", leafId: "d", status: "built" }),
-      ],
-      new Map([
-        ["a", facts(24)],
-        ["b", facts(30, 3)],
-        ["d", facts(5)],
-      ]),
-    );
-    expect(rows.map((r) => [r.state, r.text])).toEqual([
-      ["done", "Built 24 cards · 3 left off"],
-      ["tidy", "Built · 3 cards left · 1 left off"],
-      ["done", "Built · 2 left off"],
-      ["done", "Built 5 cards"],
-    ]);
-  });
-
   it("reads a skipped job as a Skipped row with nothing to do", () => {
     const [row] = deriveBuildRows([job({ name: "A", leafId: "a", status: "skipped", failure: "stale" })], new Map());
     expect(row).toMatchObject({ state: "skipped", text: "Skipped", tidyCount: 0 });

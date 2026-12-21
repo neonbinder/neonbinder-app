@@ -112,24 +112,15 @@ export function deriveBuildRows(
         };
       case "built": {
         const facts = attention.get(job.leafId);
-        // NEO-917: a parallel that left source cards off says how many. Just the
-        // count: a marketplace can list the card under another spelling, so
-        // "not on either marketplace's list" is not always true.
-        const leftOff = job.leftOff && job.leftOff > 0 ? ` · ${job.leftOff} left off` : "";
         if (facts && facts.attention > 0) {
           return {
             job,
             state: "tidy",
-            text: `Built · ${cardsLeftText(facts.attention)}${leftOff}`,
+            text: `Built · ${cardsLeftText(facts.attention)}`,
             tidyCount: facts.attention,
           };
         }
-        return {
-          job,
-          state: "done",
-          text: `${facts ? `Built ${cardsText(facts.total)}` : "Built"}${leftOff}`,
-          tidyCount: 0,
-        };
+        return { job, state: "done", text: facts ? `Built ${cardsText(facts.total)}` : "Built", tidyCount: 0 };
       }
       case "queued": {
         const source = job.kind === "parallel" && job.sourceLeafId ? byLeaf.get(job.sourceLeafId) : undefined;

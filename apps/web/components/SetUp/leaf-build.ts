@@ -85,7 +85,7 @@ type BuildResult = FunctionReturnType<typeof api.parallelChecklistBuild.buildPar
 
 /** What `setUp.report` takes, plus `aborted` (the run was abandoned before it wrote anything). */
 export type JobOutcome =
-  | { kind: "built"; leftOff?: number }
+  | { kind: "built" }
   | { kind: "parked"; batchId: string; sources: FetchSource[] }
   | { kind: "held" }
   | { kind: "failed"; failure: string }
@@ -419,11 +419,7 @@ export async function buildParallelLeaf(
     const result = options.linking
       ? await deps.buildParallel({ parallelId: leafId, waitKey: mintWaitKey(), linkExisting: true })
       : await deps.buildParallel({ parallelId: leafId, waitKey: mintWaitKey() });
-    // NEO-917: a build that left source cards off says how many, so the ledger
-    // line does not read "built" for a short parallel.
-    if (result.status !== "blocked") {
-      return result.notCopied > 0 ? { kind: "built", leftOff: result.notCopied } : { kind: "built" };
-    }
+    if (result.status !== "blocked") return { kind: "built" };
     if (result.blockedReason !== undefined && HELD_REFUSALS.includes(result.blockedReason)) {
       return { kind: "held" };
     }
