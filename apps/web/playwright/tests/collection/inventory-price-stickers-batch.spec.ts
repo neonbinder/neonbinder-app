@@ -4,21 +4,21 @@
 // The seller has a public name (the sticker link needs it). A box holds five cards of a hand-made
 // set: #1 x2 at $3 (with the dealer's own caption, "Sticker caption" on the card panel), #2 at the
 // set's 25¢ common price (no card is boxed without one, NEO-844), #3 at $0.50 (under the default $0.90 minimum),
-// #4-WAVELENGTH-MATERIAL ("#4-W…" below) at $2 whose catalog caption is over 20 characters, and #5 at $1. On the checklist's "In stock" chip, "Print price stickers" says
+// #4-WAVELENGTH-MATERIAL ("#4-W…" below) at $2 whose catalog caption is over 20 characters, and #NNO at $1. On the checklist's "In stock" chip, "Print price stickers" says
 // 3 stickers to print and lists, under "Left out", "Under your $0.90 minimum: #2, #3" and "Caption too long. Shorten it on the card: #4-W…". The print is one page per copy held
-// (#1 twice, #5 once): two copy groups, two stickers, #1's two pages the same link. Each page's
-// caption is what prints: #1's is the dealer's override, #5's the card's own. #5 is numbered to 200
-// and its copy is number 146, so its page says "146/200" where the card's caption says "/200"
-// (NEO-929). The minimum holds
+// (#1 twice, #NNO once): two copy groups, two stickers, #1's two pages the same link. Each page's
+// caption is what prints: #1's is the dealer's override, #NNO's the card's own. #NNO is numbered to 200
+// and its copy is number 146, so its page says "Dart 146/200" where the card's caption says "Dart /200",
+// and neither says NNO (NEO-929). The minimum holds
 // back only a batch: #3 prints from its own panel. A buyer scanning #1's decoded link gets #1 at
-// $3, and #5's gets #5 at $1.
+// $3, and #NNO's gets #NNO at $1.
 //
 // The dealer's caption is held to 20 characters: a 21-character draft says why (the field's
 // description), Enter keeps nothing ("Not saved. ..."), and Escape puts the saved one back (the
 // print then proves the override still stands). The batch's minimum is the seller's own, in
 // Settings -> Price stickers ("Minimum price to print a QR", default 0.90): a negative or a
 // non-amount is refused on Enter, Escape puts the saved one back, Enter saves 3 ("Saved."), a
-// reload keeps it, and the batch then holds #2 to #5 to it: "Under your $3.00 minimum: #2, #3, #4-W…, #5".
+// reload keeps it, and the batch then holds #2 to #NNO to it: "Under your $3.00 minimum: #2, #3, #4-W…, #NNO".
 // "Save minimum" (shown while the draft differs) puts 0.90 back.
 //
 // Scanning is simulated by URL (support/price-stickers.ts): the print is captured
@@ -64,7 +64,7 @@ import { stubPrintDialog } from "../../support/print-capture";
 import { buyerContext, buyerStack, printPriceStickers, rowPrice, scanSticker } from "../../support/price-stickers";
 import { VARIANT_TYPES_SYNC, columnHeading, drillToCustom, selectOrCreate, setBuilderReady } from "../../support/set-builder";
 
-/** #5 is serial numbered: the card's print run, and the number of the copy in the box (NEO-929). */
+/** #NNO is serial numbered: the card's print run, and the number of the copy in the box (NEO-929). */
 const DART_RUN = "200";
 const DART_SERIAL = `146/${DART_RUN}`;
 
@@ -87,7 +87,7 @@ test(
       cove: { n: "3", name: "Cove", copies: 1, price: "0.50" },
       // A 21-character number: no fallback caption can say it, so the caption stays over 20 (NEO-863).
       long: { n: "4-WAVELENGTH-MATERIAL", name: `Captionoverlong${env.ATTEMPT_TOKEN}`, copies: 1, price: "2.00" },
-      dart: { n: "5", name: "Dart", copies: 1, price: "1.00" },
+      dart: { n: "NNO", name: "Dart", copies: 1, price: "1.00" },
     } as const;
 
     expect(cards.long.n, "the number alone is over 20 even without the #").toHaveLength(21);
@@ -113,7 +113,7 @@ test(
     await selectOrCreate(page, "Inserts", "Base", { via: "list" });
     await expect(page.getByRole("button", { name: "Open add card form" })).toBeVisible();
     for (const card of Object.values(cards)) await addCardViaForm(page, { cardNumber: card.n, playerName: card.name });
-    // #5's print run, on its set-builder drawer.
+    // #NNO's print run, on its set-builder drawer.
     {
       await editCardButton(page, cards.dart.n).click();
       const printRun = page.getByRole("spinbutton", { name: "Print run", exact: true });
@@ -220,11 +220,11 @@ test(
       await expectAccessible(page, { within: drawer, label: "Card panel, a catalog sticker caption over 20" });
       await closePanel(drawer);
     }
-    // #5: $1, number 146 of 200, the card's own caption. Back closes the panel (it rides on the URL).
+    // #NNO: $1, number 146 of 200, the card's own caption. Back closes the panel (it rides on the URL).
     {
       const drawer = await openPanel(cards.dart.n);
       await priceLine(drawer, cards.dart.n, cards.dart.price, DART_SERIAL);
-      await expect(captionBox(drawer), "#5's own caption says its print run").toHaveValue(new RegExp(` /${DART_RUN}$`));
+      await expect(captionBox(drawer), "#NNO's own caption says its print run").toHaveValue(`${cards.dart.name} /${DART_RUN}`);
       await page.goBack();
       await expect(drawer).toBeHidden();
       await expect(checklist.getByRole("button", { name: `Details for #${cards.dart.n}`, exact: true })).toBeVisible();
@@ -253,7 +253,7 @@ test(
     await expect(inStock).toBeChecked();
     await checklist.getByRole("button", { name: "Print price stickers", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Print price stickers", exact: true });
-    // #1's two copies and #5's one; #2, #3 and #4-W… are left out, each in its line.
+    // #1's two copies and #NNO's one; #2, #3 and #4-W… are left out, each in its line.
     await expect(dialog.getByRole("status")).toHaveText("3 stickers to print");
     await expect(dialog.getByRole("checkbox", { name: "Print the price" })).toBeChecked();
     const leftOut = dialog.getByRole("region", { name: "Left out" });
@@ -267,15 +267,15 @@ test(
     const run = await printPriceStickers(page, browser, origin, () => print.click());
 
     // One page per copy held; one sticker per priced copy group.
-    expect(run.pages, "one page per copy held: #1 twice, #5 once").toHaveLength(3);
+    expect(run.pages, "one page per copy held: #1 twice, #NNO once").toHaveLength(3);
     expect(new Set(run.tokens).size, "two priced copy groups, two stickers").toBe(2);
-    const pagesWhere = (matches: (caption: string) => boolean) => run.captions.flatMap((c, i) => (c !== null && matches(c) ? [run.tokens[i]] : []));
-    // The printed caption is the dealer's override for #1, the card's own with the copy's serial number for #5.
-    const aceTokens = pagesWhere((c) => c === OVERRIDE);
+    const pagesOf = (caption: string) => run.captions.flatMap((c, i) => (c === caption ? [run.tokens[i]] : []));
+    // The printed caption is the dealer's override for #1, the card's own with the copy's serial number for #NNO.
+    const aceTokens = pagesOf(OVERRIDE);
     expect(aceTokens, `#1's two pages print the dealer's caption (printed: ${JSON.stringify(run.captions)})`).toHaveLength(2);
     expect(new Set(aceTokens).size, "#1's two copies share one sticker").toBe(1);
-    const dartTokens = pagesWhere((c) => c.endsWith(` ${DART_SERIAL}`));
-    expect(dartTokens, `#5's page prints its copy's serial number (printed: ${JSON.stringify(run.captions)})`).toHaveLength(1);
+    const dartTokens = pagesOf(`${cards.dart.name} ${DART_SERIAL}`);
+    expect(dartTokens, `#NNO's page prints its copy's serial number (printed: ${JSON.stringify(run.captions)})`).toHaveLength(1);
     expect(dartTokens[0]).not.toBe(aceTokens[0]);
     expect(run.tokens, "the under-minimum card's sticker is not in the batch").not.toContain(coveToken);
 
@@ -330,7 +330,7 @@ test(
     await page.reload();
     await expect(minimum).toHaveValue("3.00", { timeout: LAUNCH_GATE });
 
-    // Back on the checklist (Back steps through the URL), the batch now leaves #5 ($1) out too, and
+    // Back on the checklist (Back steps through the URL), the batch now leaves #NNO ($1) out too, and
     // #4-W… ($2) goes under the minimum's line (one reason per card; the minimum is asked first).
     // The "Show" chip is the page's own state: picked again.
     await page.goBack();

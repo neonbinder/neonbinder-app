@@ -575,6 +575,18 @@ describe("saleStickers.mint: the caption each sticker prints", () => {
       expect(minted(await mint(s, [await serial(s, "147/200")])).caption).toBe("Junior");
     });
 
+    test("a caption stored before NNO was skipped keeps its text, with the serial number filled in", async () => {
+      const s = await setup();
+      await s.t.run((ctx) => ctx.db.patch(s.cardA, { cardNumber: "NNO", printRun: 200, stickerCaption: "#NNO Trout /200" }));
+      expect(minted(await mint(s, [await serial(s, "146/200")])).caption).toBe("#NNO Trout 146/200");
+    });
+
+    test("prints a full serial number on a card with no print run of its own", async () => {
+      const s = await setup();
+      expect(minted(await mint(s, [await serial(s, "146/200")])).caption).toMatch(/ 146\/200$/);
+      expect(minted(await mint(s, [await serial(s, "146")])).caption).not.toContain("146");
+    });
+
     test("leaves the caption alone when it would pass 20, and never refuses the sticker", async () => {
       const s = await setup();
       await numbered(s, { printRun: 200, stickerCaption: "Junior Griffey /200" });

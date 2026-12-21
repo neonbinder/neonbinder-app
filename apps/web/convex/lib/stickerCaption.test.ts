@@ -228,9 +228,15 @@ describe("the pieces are the title's", () => {
     expect(generateListingTitle(card)).toContain("#NNO");
   });
 
-  test("an NNO card captions exactly as a card with no number, over 20 too", () => {
-    const long: ListingCardInputs = { insertName: "Dugout Collection", playerNames: ["Ken Griffey Jr."] };
-    expect(stickerCaptionResult({ ...long, cardNumber: "NNO" })).toEqual(stickerCaptionResult({ ...long, cardNumber: "" }));
+  test("an NNO card over 20 still falls back, without the number", () => {
+    const long: ListingCardInputs = { cardNumber: "NNO", insertName: "Dugout Collection", playerNames: ["Ken Griffey Jr."] };
+    expect(stickerCaptionResult(long)).toEqual({ caption: "Griffey", level: "check" });
+    expect(
+      stickerCaptionResult({ ...long, insertName: "Rookie Patch Autographs", playerNames: ["Pete Crow-Armstrong"], printRun: 10 }),
+    ).toEqual({ caption: "Crow-Armstrong /10", level: "check" });
+    // Nothing but the number would fit: the dropped caption stays, pink, and never a bare "/10".
+    const two: ListingCardInputs = { cardNumber: "NNO", playerNames: ["Vladimir Guerrero", "Pete Crow-Armstrong"], printRun: 10 };
+    expect(stickerCaptionResult(two)).toEqual({ caption: "Guerrero & Crow-Armstrong /10", level: "fix" });
   });
 });
 

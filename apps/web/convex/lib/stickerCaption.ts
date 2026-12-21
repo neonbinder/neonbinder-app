@@ -65,8 +65,9 @@
  * does not fit in fails (Jason, 2026-12-16: "Serial Number should always stay
  * ... I would rather "#PTP-26 /10" over "Black #PTP-26""). An unnumbered "PR N"
  * is not on the card, so the fallbacks leave it out.
- * From step 2 on the "#" goes only to reach 20. A card with no number has none
- * of these. The names or levels left out make the caption blue.
+ * From step 2 on the "#" goes only to reach 20. A card whose number is NNO has
+ * the same steps without the number in them, and no step 11 (NEO-929). A card
+ * with a blank number has none of these. The names or levels left out make the caption blue.
  *
  * Pure and browser-safe: no Convex imports.
  */
@@ -381,7 +382,7 @@ function shortNamePiece(inputs: ListingCardInputs, name: Piece | undefined, word
 
 /**
  * The first fallback that comes to 20 or less, in the order the file header lists
- * them, or undefined when none does (or the card has no number).
+ * them, or undefined when none does (or the card's number is blank).
  */
 function fallbackCaption(
   inputs: ListingCardInputs,
@@ -389,8 +390,9 @@ function fallbackCaption(
   words: CaptionWords,
   copySerial: string | undefined,
 ): string | undefined {
-  const number = all.find(({ kind }) => kind === "number");
-  if (!number) return undefined;
+  // An NNO card has no number piece: the steps run without it.
+  if (!inputs.cardNumber?.trim()) return undefined;
+  const number = all.filter(({ kind }) => kind === "number");
   const name = all.find(({ kind }) => kind === "name");
   const levels = all.filter(({ kind }) => kind === "level");
   const lastLevel = levels.slice(-1);
@@ -402,7 +404,7 @@ function fallbackCaption(
     const left = pieces.map((piece) => withoutDroppable(piece, words.droppable)).filter((piece): piece is Piece => piece !== undefined);
     return left.length === pieces.length ? left : [];
   };
-  const withNumber = (pieces: readonly Piece[]) => (pieces.length ? within20([...pieces, number, ...serial]) : undefined);
+  const withNumber = (pieces: readonly Piece[]) => (pieces.length ? within20([...pieces, ...number, ...serial]) : undefined);
   // A person's last name closes up; a card-name subject (`titleSurnames` returns it whole) never does.
   const closedName =
     name && !titleSubjectParts(inputs).subject
@@ -412,24 +414,24 @@ function fallbackCaption(
   // name. None with one, or a card name as subject: no step.
   const shortName = shortNamePiece(inputs, name, words);
   const withShort = (pieces: readonly Piece[]) =>
-    shortName && pieces.length ? within20([...pieces, number, shortName, ...serial]) : undefined;
+    shortName && pieces.length ? within20([...pieces, ...number, shortName, ...serial]) : undefined;
   // Two signers: the card's own players, not cameos and not `titleSurnames` (one subject when the card has its own name).
   const dual =
     isAutographed(inputs) && inputs.playerNames?.length === 2
-      ? within20([number, { kind: "name", text: "Dual AU" }, ...serial])
+      ? within20([...number, { kind: "name", text: "Dual AU" }, ...serial])
       : undefined;
   const candidates: (string | undefined)[] = [
-    name && (fitted([number, name, ...serial], STICKER_CAPTION_FIT) ?? within20([number, name, ...serial])),
-    closedName && within20([number, closedName, ...serial]),
+    name && (fitted([...number, name, ...serial], STICKER_CAPTION_FIT) ?? within20([...number, name, ...serial])),
+    closedName && within20([...number, closedName, ...serial]),
     withShort(levels),
     withShort(lastLevel),
-    shortName && within20([number, shortName, ...serial]),
+    shortName && within20([...number, shortName, ...serial]),
     dual,
     withNumber(levels),
     withNumber(lastLevel),
     withNumber(trimmed(levels)),
     withNumber(trimmed(lastLevel)),
-    within20([number, ...serial]),
+    number.length ? within20([...number, ...serial]) : undefined,
   ];
   return candidates.find((text) => text !== undefined);
 }
