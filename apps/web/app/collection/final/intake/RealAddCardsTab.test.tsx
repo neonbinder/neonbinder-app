@@ -5414,7 +5414,7 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
     const view = render(<Tab runId={runId} />);
     return { runId, ...view, rerender: () => view.rerender(<Tab runId={runId} />) };
   };
-  const fileButton = (n: number, binder: string) => screen.findByRole("button", { name: `File ${label(n)} in ${binder}` });
+  const fileButton = (n: number, binder: string) => screen.findByRole("button", { name: `Fits: ${binder}, file ${label(n)} here` });
 
   beforeEach(() => {
     mocks.data.containers = [smart("b1", "Rookies"), smart("b2", "Dolphins"), { id: "home1", kind: "binder", name: "Binder", count: null }];
@@ -5431,7 +5431,7 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
     expect(mocks.oneOff).toHaveBeenCalledTimes(1);
     expect(mocks.oneOff).toHaveBeenCalledWith(FITS_READ, { cardIds: ["card1", "card2"], exceptHomeId: "home1" });
     // A card that fits nothing shows nothing.
-    expect(screen.queryByRole("button", { name: new RegExp(`^File ${label(2)} in `) })).toBeNull();
+    expect(screen.queryByRole("button", { name: new RegExp(`^Fits: .*, file ${label(2)} here$`) })).toBeNull();
   });
 
   it("asks nothing when the shelf has no smart binder but the run's home, or while signed out", async () => {
@@ -5514,19 +5514,24 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
     expect(document.getElementById(described)?.textContent).toContain("a cameo card");
   });
 
-  it("a saved copy drops the card's answer: a second copy still waiting is asked again", async () => {
-    let answer = [{ id: "b1", name: "Rookies" }];
-    mocks.oneOff.mockImplementation(() => Promise.resolve(fitsAnswer({ card1: answer })));
+  it("a saved copy asks again: a second copy still waiting keeps its buttons until the new answer lands", async () => {
+    let release = () => {};
+    mocks.oneOff
+      .mockImplementationOnce(() => Promise.resolve(fitsAnswer({ card1: [{ id: "b1", name: "Rookies" }] })))
+      .mockImplementationOnce(() => new Promise((resolve) => (release = () => resolve(fitsAnswer({ card1: [] })))));
     const { runId } = show([1, 2], (n) => rowOf(n, { cardId: "card1", card: card(1), ...(n === 2 ? { repeatOfPairId: "pair1", repeatIsSecondCopy: true } : {}) }));
-    const buttons = await screen.findAllByRole("button", { name: `File ${label(1)} in Rookies` });
+    const name = `Fits: Rookies, file ${label(1)} here`;
+    const buttons = await screen.findAllByRole("button", { name });
     expect(buttons).toHaveLength(2);
-    answer = [];
     await act(async () => {
       fireEvent.click(buttons[0]);
     });
     expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 1, homeId: "b1" });
     await waitFor(() => expect(mocks.oneOff).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.queryAllByRole("button", { name: `File ${label(1)} in Rookies` })).toHaveLength(0));
+    // Mid-read the buttons stay mounted (never unmount under focus); the mock's rows never save.
+    expect(screen.getAllByRole("button", { name })).toHaveLength(2);
+    await act(async () => release());
+    await waitFor(() => expect(screen.queryAllByRole("button", { name })).toHaveLength(0));
   });
 
   it("a refused save keeps the answer and asks nothing again", async () => {
@@ -5538,7 +5543,7 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
       fireEvent.click(button);
     });
     expect(notify).toHaveBeenCalledWith("That binder isn't in your collection.");
-    expect(screen.getByRole("button", { name: `File ${label(1)} in Rookies` })).toBeTruthy();
+    expect(screen.getByRole("button", { name: `Fits: Rookies, file ${label(1)} here` })).toBeTruthy();
     expect(mocks.oneOff).toHaveBeenCalledTimes(1);
   });
 
@@ -5548,7 +5553,7 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
     await fileButton(1, "Rookies");
     fireEvent.click(screen.getByRole("button", { name: `Review ${label(1)}` }));
     const dialog = screen.getByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: `File ${label(1)} in Rookies` }));
+    fireEvent.click(within(dialog).getByRole("button", { name: `Fits: Rookies, file ${label(1)} here` }));
     await waitFor(() => expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 1, homeId: "b1" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });

@@ -1,7 +1,8 @@
 /**
  * NEO-925 — when the Add cards screen asks which smart binders a card fits:
  * each card once, in batches the server takes, kept by card until a copy of
- * it is saved or the shelf changes. (`.test.tsx`: under app/ only those are
+ * it is saved (asked again, the last answer shown meanwhile) or the shelf
+ * changes. (`.test.tsx`: under app/ only those are
  * collected.)
  */
 
@@ -14,16 +15,22 @@ import { batchesOf, cardsToAsk, fitsScope, useBinderFits, type FitsAnswer, type 
 const id = (n: number) => `card${n}` as Id<"cardChecklist">;
 const ids = (ns: number[]) => ns.map(id);
 const ROOKIES = { id: "b1" as Id<"collectionContainers">, name: "Rookies" };
+const DOLPHINS = { id: "b2" as Id<"collectionContainers">, name: "Dolphins" };
 
 /** A reader that answers every card with `binders`, and a promise per call to hold or release. */
 function reader(binders = [ROOKIES]) {
-  const calls: { cardIds: Id<"cardChecklist">[]; resolve: () => void; reject: () => void }[] = [];
+  const calls: {
+    cardIds: Id<"cardChecklist">[];
+    /** Answers every card with `binders` (or this call's own). */
+    resolve: (own?: typeof binders) => void;
+    reject: () => void;
+  }[] = [];
   const read = vi.fn<FitsReader>(
     (cardIds) =>
       new Promise<FitsAnswer>((resolve, reject) => {
         calls.push({
           cardIds,
-          resolve: () => resolve(cardIds.map((cardId) => ({ cardId, binders }))),
+          resolve: (own = binders) => resolve(cardIds.map((cardId) => ({ cardId, binders: own }))),
           reject: () => reject(new Error("offline")),
         });
       }),
@@ -105,20 +112,49 @@ describe("useBinderFits", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
-  it("forget drops the card's answer and asks again; an answer already on its way for it is dropped", async () => {
+  it("forget asks again, showing the last answer until the new one lands; an answer already on its way is dropped", async () => {
     const { read, calls } = reader();
     const { result } = renderHook(() => useBinderFits({ cardIds: ids([1]), read, scope: "s" }));
     await act(async () => calls[0].resolve());
     expect(result.current.fitsOf(id(1))).toEqual([ROOKIES]);
     act(() => result.current.forget(id(1)));
     expect(calls).toHaveLength(2);
+    // Never undefined mid-read, so the card's Fits buttons stay mounted.
+    expect(result.current.fitsOf(id(1))).toEqual([ROOKIES]);
     // Forgotten again while the second read is out: its answer no longer counts.
     act(() => result.current.forget(id(1)));
     expect(calls).toHaveLength(3);
-    await act(async () => calls[1].resolve());
-    expect(result.current.fitsOf(id(1))).toBeUndefined();
-    await act(async () => calls[2].resolve());
+    await act(async () => calls[1].resolve([DOLPHINS]));
     expect(result.current.fitsOf(id(1))).toEqual([ROOKIES]);
+    await act(async () => calls[2].resolve([]));
+    expect(result.current.fitsOf(id(1))).toEqual([]);
+  });
+
+  it("forget while the first read is out asks again; the card has no answer until it lands", async () => {
+    const { read, calls } = reader();
+    const { result } = renderHook(() => useBinderFits({ cardIds: ids([1]), read, scope: "s" }));
+    act(() => result.current.forget(id(1)));
+    expect(calls.map((c) => c.cardIds)).toEqual([ids([1]), ids([1])]);
+    await act(async () => calls[0].resolve());
+    expect(result.current.fitsOf(id(1))).toBeUndefined();
+    await act(async () => calls[1].resolve([DOLPHINS]));
+    expect(result.current.fitsOf(id(1))).toEqual([DOLPHINS]);
+  });
+
+  it("a failed re-read keeps the last answer shown, and asks again with the next change", async () => {
+    const { read, calls } = reader();
+    const { result, rerender } = renderHook(({ cardIds }) => useBinderFits({ cardIds, read, scope: "s" }), {
+      initialProps: { cardIds: ids([1]) },
+    });
+    await act(async () => calls[0].resolve());
+    act(() => result.current.forget(id(1)));
+    await act(async () => calls[1].reject());
+    expect(result.current.fitsOf(id(1))).toEqual([ROOKIES]);
+    expect(calls).toHaveLength(2);
+    rerender({ cardIds: ids([1, 2]) });
+    expect(calls.map((c) => c.cardIds)).toEqual([ids([1]), ids([1]), ids([1, 2])]);
+    await act(async () => calls[2].resolve([DOLPHINS]));
+    expect(result.current.fitsOf(id(1))).toEqual([DOLPHINS]);
   });
 
   it("a failed read keeps nothing and is asked again with the next change", async () => {

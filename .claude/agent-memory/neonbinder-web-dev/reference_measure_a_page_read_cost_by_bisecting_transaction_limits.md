@@ -34,4 +34,10 @@ Each `ctx.db.get` is one index range: a walk that already read card rows
 A one-variant cap fixture never reaches a `MAX_CANDIDATES`-style cap when the
 walk takes `MAX_VARIANT_CARDS` (2,000) per variant: spread cards over 3+.
 
+Quickest of all for a public query that needs an identity: a temporary
+`console.log(JSON.stringify(await (ctx as any).meta.getTransactionMetrics()))`
+at the end of the handler, run through `s.me.query(...)` with
+`npx vitest run <file> -t <name> --silent=false` (the suite hides console
+output otherwise); delete the line and grep for it before handing back.
+
 Related: [[reference_convex_test_transaction_limits_pin_the_read_set]].

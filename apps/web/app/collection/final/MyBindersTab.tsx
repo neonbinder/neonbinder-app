@@ -1513,9 +1513,17 @@ export default function MyBindersTab({
             ? patch.emptySlots
               ? `${c.name} shows its empty slots.`
               : `${c.name} hides its empty slots.`
-            : patch.publicEmptySlots
-              ? `Your public page shows ${c.name}'s empty slots.`
-              : `Saved ${c.name}.`,
+            : patch.allParallels !== undefined
+              ? patch.allParallels
+                ? `${c.name} shows every parallel.`
+                : `${c.name} shows only the parallels you've started.`
+              : patch.extraCopies !== undefined
+                ? patch.extraCopies
+                  ? `${c.name} takes more than one copy.`
+                  : `${c.name} takes one copy of each card.`
+                : patch.publicEmptySlots
+                  ? `Your public page shows ${c.name}'s empty slots.`
+                  : `Saved ${c.name}.`,
     );
     if (patch.sort) setStepState({ view: viewId, at: 0 });
   };

@@ -327,10 +327,14 @@ type VariantFilter = (variantId: Id<"selectorOptions">, setId: Id<"selectorOptio
  * until it fits again, so each card keeps its walk position (the empty slots
  * are drawn in that order). It also keeps, for a set walk, each card's set
  * and the card row it already read, so the planner never reads one twice.
+ * A `soft` deferred card (one the collector owns of a parallel the binder
+ * holds no card of, kept while `allParallels` is off) is a bonus: leaving it
+ * out never makes the list incomplete.
  */
 class Candidates {
   readonly cardIds: Array<Id<"cardChecklist">> = [];
   readonly deferred = new Set<string>();
+  readonly soft = new Set<string>();
   readonly setOf = new Map<string, Id<"selectorOptions">>();
   readonly docs = new Map<string, CardRow>();
   complete = true;
@@ -345,12 +349,15 @@ class Candidates {
   }
 
   /** False stops the walk: the cap is reached. */
-  add(id: Id<"cardChecklist">, from?: { setId?: Id<"selectorOptions">; doc?: CardRow; deferred?: boolean }): boolean {
+  add(
+    id: Id<"cardChecklist">,
+    from?: { setId?: Id<"selectorOptions">; doc?: CardRow; deferred?: boolean; soft?: boolean },
+  ): boolean {
     const key = id as string;
     if (this.seen.has(key)) return true;
     if (from?.deferred) {
       if (!this.hasRoom()) {
-        this.complete = false;
+        if (!from.soft) this.complete = false;
         return true;
       }
     } else {
@@ -364,18 +371,19 @@ class Candidates {
     this.seen.add(key);
     this.cardIds.push(id);
     if (from?.deferred) this.deferred.add(key);
+    if (from?.deferred && from.soft) this.soft.add(key);
     if (from?.setId) this.setOf.set(key, from.setId);
     if (from?.doc) this.docs.set(key, from.doc);
     return true;
   }
 
-  /** Deferred cards off the tail while over the cap. */
+  /** Deferred cards off the tail while over the cap; only dropping a non-soft one leaves the list incomplete. */
   finish(): void {
     let over = this.cardIds.length - MAX_CANDIDATES;
-    if (over <= 0) return;
-    this.complete = false;
     for (let i = this.cardIds.length - 1; i >= 0 && over > 0; i -= 1) {
-      if (!this.deferred.has(this.cardIds[i] as string)) continue;
+      const key = this.cardIds[i] as string;
+      if (!this.deferred.has(key)) continue;
+      if (!this.soft.has(key)) this.complete = false;
       this.cardIds.splice(i, 1);
       over -= 1;
     }
@@ -393,7 +401,7 @@ async function cardsUnderSet(
     const how: VariantTake = filter ? await filter(row._id, setId) : { take: "all" };
     if (how.take === "none") return true;
     if (how.take === "some") {
-      for (const id of how.cardIds) if (!list.add(id, { setId, deferred: true })) return (going = false);
+      for (const id of how.cardIds) if (!list.add(id, { setId, deferred: true, soft: true })) return (going = false);
       return true;
     }
     if (how.deferred && !list.hasRoom()) {
@@ -467,7 +475,8 @@ async function leafCards(
  * when the rule has no such way in (only years, a sport, features, a print
  * run, Hall of Fame or "played for"): the catalog is too big to test card by
  * card, so those rules show no empty slots. `complete: false` when the walk
- * stopped at `MAX_CANDIDATES` (or, NEO-925, left deferred cards out).
+ * stopped at `MAX_CANDIDATES` (or, NEO-925, left out a deferred card that is
+ * not soft: a parallel's cards with `allParallels` on).
  */
 async function catalogCandidates(
   ctx: Ctx,
@@ -1388,6 +1397,38 @@ export const suggestedBinderValidator = v.object({
   secondary: v.optional(v.literal(true)),
 });
 
+/**
+ * NEO-925 — declines `smartBindersFor` reads in one go: the caller's whole
+ * list across every binder (one index range, at most this many documents).
+ * A binder holds at most `MAX_DECLINES`, so most collectors fit in one read.
+ */
+const SUGGEST_DECLINES_READ = MAX_DECLINES;
+
+/**
+ * NEO-925 — "is this card declined for this binder", for one
+ * `smartBindersFor` read. The caller's declines are read once, on the first
+ * question, so the cost no longer grows cards × binders. Only past
+ * `SUGGEST_DECLINES_READ` declines does it ask pair by pair, as before.
+ */
+function declineReader(ctx: Ctx, ownerId: string) {
+  let all: Set<string> | null | undefined;
+  return async (binderId: Id<"collectionContainers">, cardId: Id<"cardChecklist">): Promise<boolean> => {
+    if (all === undefined) {
+      const rows = await ctx.db
+        .query("collectionBinderDeclines")
+        .withIndex("by_owner_binder_card", (q) => q.eq("ownerId", ownerId))
+        .take(SUGGEST_DECLINES_READ + 1);
+      all = rows.length > SUGGEST_DECLINES_READ ? null : new Set(rows.map((r) => `${r.binderId}|${r.cardId}`));
+    }
+    if (all) return all.has(`${binderId}|${cardId}`);
+    const declined = await ctx.db
+      .query("collectionBinderDeclines")
+      .withIndex("by_owner_binder_card", (q) => q.eq("ownerId", ownerId).eq("binderId", binderId).eq("cardId", cardId))
+      .first();
+    return declined !== null;
+  };
+}
+
 export const smartBindersForValidator = v.array(
   v.object({ cardId: v.id("cardChecklist"), binders: v.array(suggestedBinderValidator) }),
 );
@@ -1421,6 +1462,7 @@ export const smartBindersFor = query({
       if (card) cards.push(card);
     }
     const fits = await fitsAcrossBinders(ctx, binders, cards);
+    const isDeclined = declineReader(ctx, ownerId);
     const out: Array<{ cardId: Id<"cardChecklist">; binders: Array<typeof suggestedBinderValidator.type> }> = [];
     for (const cardId of ids) {
       const fitting = fits.get(cardId as string) ?? [];
@@ -1437,13 +1479,7 @@ export const smartBindersFor = query({
           }
           if (filedIn.has(binder._id as string)) continue;
         }
-        const declined = await ctx.db
-          .query("collectionBinderDeclines")
-          .withIndex("by_owner_binder_card", (q) =>
-            q.eq("ownerId", ownerId).eq("binderId", binder._id).eq("cardId", cardId),
-          )
-          .first();
-        if (declined) continue;
+        if (await isDeclined(binder._id, cardId)) continue;
         listed.push({ id: binder._id, name: binder.name, ...(fit === "secondary" ? { secondary: true as const } : {}) });
       }
       out.push({ cardId, binders: listed });
@@ -1510,16 +1546,20 @@ export const pickOwnedFits = internalQuery({
 
 /**
  * NEO-925 — the write half of `fitOwnedCards`: one fits row, at the end of
- * the binder's order, with its marks. Point reads only (the card's row, the
- * state, the last row), so it never contends with a save. Stamped with the
- * newest generation stored or claimed, so a recompute already running keeps
- * it; the nightly pass puts it back in catalog order. Nothing when the row
- * exists or the binder's fits are gone or unsupported.
+ * the binder's order, with its marks. Point reads only (the binder, the
+ * card's row, the state, the last row), so it never contends with a save.
+ * Stamped with the newest generation stored or claimed, so a recompute
+ * already running keeps it; the nightly pass puts it back in catalog order.
+ * Nothing when the binder is not the owner's smart binder, the row exists,
+ * or the binder's fits are gone or unsupported.
  */
 export const insertOwnedFit = internalMutation({
   args: { ownerId: v.string(), ...ownedFitValidator.fields },
   returns: v.null(),
   handler: async (ctx, args) => {
+    // Only the owner's own smart binder takes a row (the pick read it, but trust nothing passed in).
+    const binder = await ctx.db.get(args.binderId);
+    if (binder?.ownerId !== args.ownerId || binder.kind !== "binder" || !binder.rule) return null;
     const existing = await ctx.db
       .query("collectionBinderFits")
       .withIndex("by_binder_card", (q) => q.eq("binderId", args.binderId).eq("cardId", args.cardId))

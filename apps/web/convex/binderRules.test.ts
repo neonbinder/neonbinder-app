@@ -1405,6 +1405,87 @@ describe("NEO-925 smartBindersFor (Add cards' Fits)", () => {
   });
 });
 
+describe("NEO-925 insertOwnedFit", () => {
+  test("writes only into the owner's own smart binder", async () => {
+    const s = await setup();
+    const theirs = (await s.them.mutation(api.collectionContainers.create, { kind: "binder", name: "Doc", rule: goodenRule(s) }))
+      .containerId;
+    const mine = await smartBinder(s);
+    const plain = (await s.me.mutation(api.collectionContainers.create, { kind: "binder", name: "Plain" })).containerId;
+    await settle(s);
+    expect((await fitsStateOf(s, theirs))?.supported).toBe(true);
+    const pair = { cardId: s.fx.gold1, variantId: s.fx.goldId };
+    const stored = async (binderId: Id<"collectionContainers">) =>
+      (await fitsOf(s, binderId)).filter((row) => row.cardId === s.fx.gold1);
+
+    // Another collector's binder, named with my owner id: nothing written.
+    await s.t.mutation(internal.binderRules.insertOwnedFit, { ownerId: ME.subject, binderId: theirs, ...pair });
+    expect(await stored(theirs)).toEqual([]);
+    // A binder with no rule takes no fits row.
+    await s.t.mutation(internal.binderRules.insertOwnedFit, { ownerId: ME.subject, binderId: plain, ...pair });
+    expect(await stored(plain)).toEqual([]);
+    // My own smart binder does.
+    await s.t.mutation(internal.binderRules.insertOwnedFit, { ownerId: ME.subject, binderId: mine, ...pair });
+    expect((await stored(mine)).map((row) => row.ownerId)).toEqual([ME.subject]);
+  });
+});
+
+describe("NEO-925 smartBindersFor at scale", () => {
+  /**
+   * The worst read `smartBindersFor` serves: `MAX_SUGGEST_CARDS` cards, each
+   * fitting all `MAX_CONTAINERS` of the caller's smart binders, under
+   * Convex's real per-transaction limits (`transactionLimits: true`: 4,096
+   * index ranges, 32,000 documents). Asking about declines pair by pair (as
+   * the first build did) is 10,000 index ranges here and trips the limit;
+   * the caller's declines are read once instead. Measured on this fixture
+   * (2026-12-21, `getTransactionMetrics`): 108 index ranges and 558
+   * documents, with 301 declines on the shelf.
+   */
+  test("50 cards against 200 smart binders stays inside Convex's limits, declines and copies still left out", async () => {
+    const t = convexTest({ schema, modules, transactionLimits: true });
+    const fx = await seedCollectionCatalog(t);
+    await priceEveryVariant(t, ME.subject);
+    const me = t.withIdentity(ME);
+    const rule = { version: 1 as const, match: "all" as const, terms: [{ test: { kind: "set" as const, setIds: [fx.setId] } }] };
+    const { binders, cards } = await t.run(async (ctx) => {
+      const binders: Array<Id<"collectionContainers">> = [];
+      for (let i = 0; i < 200; i += 1) {
+        binders.push(await ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name: `B${i}`, rule, lastUpdated: 0 }));
+      }
+      const cards: Array<Id<"cardChecklist">> = [];
+      for (let i = 0; i < MAX_SUGGEST_CARDS; i += 1) {
+        cards.push(
+          await ctx.db.insert("cardChecklist", {
+            selectorOptionId: fx.baseId,
+            cardNumber: `S${i}`,
+            cardName: `Scan ${i}`,
+            listingTitle: `Scan ${i}`,
+            platformData: {},
+            sportId: fx.sportId,
+            isCustom: false,
+            sortOrder: 100 + i,
+            playerIds: [fx.goodenId],
+            lastUpdated: 0,
+          } as never),
+        );
+      }
+      // A few hundred declines elsewhere, and the one that counts.
+      for (let i = 0; i < 300; i += 1) {
+        await ctx.db.insert("collectionBinderDeclines", { ownerId: ME.subject, binderId: binders[i % 200], cardId: fx.gooden1, declinedAt: i });
+      }
+      await ctx.db.insert("collectionBinderDeclines", { ownerId: ME.subject, binderId: binders[0], cardId: cards[0], declinedAt: 1 });
+      return { binders, cards };
+    });
+    await me.mutation(api.collection.addLineItem, { cardId: cards[1], details: { homeId: binders[1], quantity: 1 } });
+
+    const answer = await me.query(api.binderRules.smartBindersFor, { cardIds: cards });
+    expect(answer).toHaveLength(MAX_SUGGEST_CARDS);
+    expect(answer[0].binders.map((b) => b.id)).toEqual(binders.slice(1));
+    expect(answer[1].binders.map((b) => b.id)).toEqual([binders[0], ...binders.slice(2)]);
+    expect(answer[2].binders).toHaveLength(200);
+  });
+});
+
 describe("NEO-925 planFits at the cap", () => {
   /**
    * A brand rule at `MAX_CANDIDATES` scale: 3,998 regular cards in three
@@ -1487,6 +1568,57 @@ describe("NEO-925 planFits at the cap", () => {
     expect(gold).toHaveLength(2);
     expect(all.wanted.length).toBe(regular + 2);
     expect(all.wanted.slice(-2).map((w) => w.variantId)).toEqual([fx.goldId, fx.goldId]);
+  });
+
+  test("with every parallel off, owned parallel cards past the cap are dropped without cutting the binder short", async () => {
+    const t = convexTest({ schema, modules, transactionLimits: true });
+    const fx = await seedCollectionCatalog(t);
+    await priceEveryVariant(t, ME.subject);
+    const me = t.withIdentity(ME);
+    const golds = await t.run(async (ctx) => {
+      const insertCard = (variantId: Id<"selectorOptions">, i: number) =>
+        ctx.db.insert("cardChecklist", {
+          selectorOptionId: variantId,
+          cardNumber: `C${i}`,
+          cardName: `Card ${i}`,
+          listingTitle: `Card ${i}`,
+          platformData: {},
+          sportId: fx.sportId,
+          isCustom: false,
+          sortOrder: 10 + i,
+          lastUpdated: 0,
+        } as never);
+      const rookies = await ctx.db.insert("selectorOptions", {
+        level: "insert",
+        value: "Rookies",
+        platformData: {},
+        isCustom: false,
+        children: [],
+        parentId: fx.insertsTypeId,
+        lastUpdated: 0,
+      } as never);
+      // With the fixture's four: 1,993 base, 1,991 Future Stars, 14 Rookies; room for two Golds.
+      for (let i = 0; i < 3994; i += 1) await insertCard(i < 1990 ? fx.baseId : i < 3980 ? fx.futureStarsId : rookies, i);
+      const extra = [];
+      for (let i = 0; i < 4; i += 1) extra.push(await insertCard(fx.goldId, 5000 + i));
+      return [fx.gold1, ...extra];
+    });
+    const boxId = (await me.mutation(api.collectionContainers.create, { kind: "box", name: "Box" })).containerId;
+    for (const cardId of golds) {
+      await me.mutation(api.collection.addLineItem, { cardId, details: { homeId: boxId, quantity: 1 } });
+    }
+    const binderId = (
+      await me.mutation(api.collectionContainers.create, {
+        kind: "binder",
+        name: "Topps",
+        rule: { version: 1, match: "all", terms: [{ test: { kind: "brand", brandIds: [fx.toppsId] } }] },
+      })
+    ).containerId;
+    const plan = (await t.query(internal.binderRules.planFits, { binderId }))!;
+    // Every card the binder shows is in; the owned Golds are a bonus, so the plan is whole.
+    expect(plan.complete).toBe(true);
+    expect(plan.wanted.filter((w) => w.variantId === fx.goldId)).toHaveLength(2);
+    expect(plan.wanted.length).toBe(3998 - 1 + 2);
   });
 
   test("a regular card past the cap still stops the walk; the owned parallel behind it is never reached", async () => {

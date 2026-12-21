@@ -15,9 +15,10 @@
  * - Kept: by card, for as long as the scope holds. A new scope (the run's
  *   home, or the shelf's smart binders and their settings, changed) starts
  *   over.
- * - Dropped: a card's answer once a copy of it is saved (`forget`), so the
- *   copies setting can leave a binder out the next time it is asked.
- * - A failed read keeps nothing, and is asked again with the next change.
+ * - Asked again: a card once a copy of it is saved (`forget`), so the copies
+ *   setting can leave a binder out. Its last answer stays shown until the new
+ *   one lands, so its Fits buttons never vanish mid-read (focus stays put).
+ * - A failed read keeps nothing new, and is asked again with the next change.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -77,6 +78,8 @@ export function fitsScope(
 interface Cache {
   scope: string;
   byCard: ReadonlyMap<string, SuggestedBinder[]>;
+  /** Cards forgotten since their answer: still shown, but asked again. */
+  stale: ReadonlySet<string>;
   /** Bumped by `forget`, so a card forgotten while its read was out is asked again. */
   round: number;
 }
@@ -84,7 +87,7 @@ interface Cache {
 export interface BinderFits {
   /** The binders a card fits; undefined while it is being asked (or not asked). */
   fitsOf: (cardId: Id<"cardChecklist"> | null | undefined) => SuggestedBinder[] | undefined;
-  /** A copy of the card was saved: its answer goes, and it is asked again if it is still on a tile. */
+  /** A copy of the card was saved: it is asked again if it is still on a tile, its last answer shown meanwhile. */
   forget: (cardId: Id<"cardChecklist">) => void;
 }
 
@@ -102,19 +105,21 @@ export function useBinderFits({
   read: FitsReader | null;
   scope: string | null;
 }): BinderFits {
-  const [cache, setCache] = useState<Cache>({ scope: scope ?? "", byCard: new Map(), round: 0 });
+  const [cache, setCache] = useState<Cache>({ scope: scope ?? "", byCard: new Map(), stale: new Set(), round: 0 });
   // A new scope starts over (set while rendering, so no render shows the old answers).
   const current = scope ?? "";
-  if (cache.scope !== current) setCache({ scope: current, byCard: new Map(), round: 0 });
+  if (cache.scope !== current) setCache({ scope: current, byCard: new Map(), stale: new Set(), round: 0 });
   const byCard = cache.scope === current ? cache.byCard : null;
+  const stale = cache.scope === current ? cache.stale : null;
 
   /** `scope|cardId` → the read that is asking for it now. A newer read, or a forget, supersedes it. */
   const asking = useRef(new Map<string, number>());
   const nextRead = useRef(0);
 
   const missingKey = useMemo(
-    () => (read && scope !== null && byCard ? cardIds.filter((id) => !byCard.has(id)).join(",") : ""),
-    [cardIds, byCard, read, scope],
+    () =>
+      read && scope !== null && byCard && stale ? cardIds.filter((id) => !byCard.has(id) || stale.has(id)).join(",") : "",
+    [cardIds, byCard, stale, read, scope],
   );
 
   useEffect(() => {
@@ -138,11 +143,15 @@ export function useBinderFits({
           setCache((prev) => {
             if (prev.scope !== scope) return prev;
             const next = new Map(prev.byCard);
-            for (const id of mine) next.set(id, got.get(id) ?? []);
-            return { ...prev, byCard: next };
+            const nextStale = new Set(prev.stale);
+            for (const id of mine) {
+              next.set(id, got.get(id) ?? []);
+              nextStale.delete(id);
+            }
+            return { ...prev, byCard: next, stale: nextStale };
           });
         },
-        // Keep nothing: the cards are asked again with the next change.
+        // Keep nothing new (a forgotten card keeps showing its last answer): asked again with the next change.
         () => void stillMine(),
       );
     }
@@ -152,11 +161,7 @@ export function useBinderFits({
     fitsOf: (cardId) => (cardId && byCard ? byCard.get(cardId) : undefined),
     forget: (cardId) => {
       if (scope !== null) asking.current.delete(`${scope}|${cardId}`);
-      setCache((prev) => {
-        const next = new Map(prev.byCard);
-        next.delete(cardId);
-        return { ...prev, byCard: next, round: prev.round + 1 };
-      });
+      setCache((prev) => ({ ...prev, stale: new Set(prev.stale).add(cardId), round: prev.round + 1 }));
     },
   };
 }

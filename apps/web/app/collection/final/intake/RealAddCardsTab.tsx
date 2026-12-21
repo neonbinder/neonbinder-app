@@ -1990,6 +1990,7 @@ function RunWorkspace({
     save(args)
       .then(
         // NEO-925: a copy of the card was saved, so its Fits answer may have changed (the copies setting).
+        // It is asked again; the last answer stays shown until the new one lands.
         () => {
           if (cardId) fits.forget(cardId);
         },
@@ -3584,6 +3585,7 @@ function FitsRow({
   reasonId,
   onFile,
   className = "mt-2",
+  buttonClassName,
 }: {
   label: string;
   fits: SuggestedBinder[] | undefined;
@@ -3592,12 +3594,22 @@ function FitsRow({
   reasonId?: string;
   onFile: (binder: SuggestedBinder) => void;
   className?: string;
+  /** Extra size classes for each button (the drawer's phone touch target). */
+  buttonClassName?: string;
 }) {
   if (!fits || fits.length === 0) return null;
   return (
     <div className={`flex flex-wrap items-center gap-1.5 ${className}`}>
       {fits.map((binder) => (
-        <FitsButton key={binder.id} label={label} binder={binder} canSave={canSave} reasonId={reasonId} onFile={onFile} />
+        <FitsButton
+          key={binder.id}
+          label={label}
+          binder={binder}
+          canSave={canSave}
+          reasonId={reasonId}
+          onFile={onFile}
+          className={buttonClassName}
+        />
       ))}
     </div>
   );
@@ -3609,12 +3621,14 @@ function FitsButton({
   canSave,
   reasonId,
   onFile,
+  className,
 }: {
   label: string;
   binder: SuggestedBinder;
   canSave: boolean;
   reasonId?: string;
   onFile: (binder: SuggestedBinder) => void;
+  className?: string;
 }) {
   const cameoId = useId();
   const describedBy = [binder.secondary ? cameoId : null, reasonId ?? null].filter(Boolean).join(" ");
@@ -3625,8 +3639,8 @@ function FitsButton({
       outline
       aria-disabled={!canSave}
       aria-describedby={describedBy || undefined}
-      aria-label={`File ${label} in ${binder.name}`}
-      className="h-auto min-h-6 max-w-full py-1 text-left wrap-anywhere"
+      aria-label={`Fits: ${binder.name}, file ${label} here`}
+      className={`h-auto min-h-6 max-w-full py-1 text-left wrap-anywhere${className ? ` ${className}` : ""}`}
       onClick={(e) => {
         e.stopPropagation();
         onFile(binder);
@@ -3988,6 +4002,7 @@ function Drawer({
         fits={actions.fitsOf(row)}
         canSave={canSave}
         className="-mt-1"
+        buttonClassName="max-sm:min-h-11"
         onFile={(binder) => {
           if (!canSave) return void actions.fileIn(row, binder);
           if (actions.fileIn(row, binder)) onMoveOn(() => {});
