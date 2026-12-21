@@ -360,7 +360,9 @@ export function sanitizeRefusalBody(raw: string): string {
     .trim();
   const cut = text.search(/sensitive client information/i);
   if (cut >= 0) text = text.slice(0, cut).trim();
-  const errorLine = /\bError:.*/i.exec(text);
+  // Wikimedia's own shape, case-sensitive: "Error: <3-digit status>, ...". A
+  // lower-case or status-less "error:" elsewhere in a body is not its line.
+  const errorLine = /\bError: \d{3}\b.*/.exec(text);
   if (!errorLine) return "";
   text = errorLine[0]
     .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "[ip]")
@@ -488,6 +490,15 @@ async function sparqlAttempt(url: string): Promise<SparqlAttemptOutcome> {
     return { ok: false, retryable: true, reason: isTimeout ? "timeout" : "network" };
   }
   if (!response.ok) {
+    // A status whose body is never read (not 403/429) still holds the
+    // connection: release it. Test doubles may have no body or cancel.
+    if (!isRefusalStatus(response.status)) {
+      try {
+        void response.body?.cancel().catch(() => {});
+      } catch {
+        // Nothing left to release.
+      }
+    }
     // Taken BEFORE the refusal body is read: a slow body must not turn a fast
     // refusal into a "slow failure" the loop will not retry.
     const arrivedAt = Date.now();

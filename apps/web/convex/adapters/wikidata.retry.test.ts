@@ -629,6 +629,44 @@ describe("the refusal log line (NEO-926)", () => {
     expect(refusalLogLines(warn)).toEqual(["[wikidata] SPARQL 500", "[wikidata] SPARQL 500"]);
   });
 
+  test("a 500's body stream is cancelled, though never read", async () => {
+    const cancel = vi.fn();
+    const make = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            controller.enqueue(new TextEncoder().encode("Error: 500 internal"));
+          },
+          cancel,
+        }),
+        { status: 500 },
+      );
+    scriptedFetch([make(), make()]);
+
+    await runWithBackoff(QUERY);
+
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(refusalLogLines(warn)).toEqual(["[wikidata] SPARQL 500", "[wikidata] SPARQL 500"]);
+  });
+
+  test("a 500 test double with no body or cancel does not throw", async () => {
+    const double = new Response("unused", { status: 500 });
+    Object.defineProperty(double, "body", { value: { cancel: 1 } });
+    scriptedFetch([double, refusal(500)]);
+
+    await expect(runWithBackoff(QUERY)).resolves.toBeDefined();
+  });
+
+  test("a 403 whose text has only a lower-case 'error:' and no Wikimedia line logs no detail and no name", async () => {
+    const body = "<p>error: Vladislav Tretiak</p><p>Error: Vladislav Tretiak</p>";
+    scriptedFetch([refusal(403, {}, body), refusal(403, {}, body)]);
+
+    await runWithBackoff(QUERY);
+
+    expect(refusalLogLines(warn)).toEqual(["[wikidata] SPARQL 403", "[wikidata] SPARQL 403"]);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("Tretiak");
+  });
+
   test("a 403 with no Error: line logs no detail, so a query echoed back never reaches the log", async () => {
     const echo =
       "<html><body><pre>SPARQL-QUERY: queryStr=SELECT ?p WHERE { ?p rdfs:label \"Vladislav Tretiak\"@en } " +
@@ -657,7 +695,7 @@ describe("sanitizeRefusalBody (NEO-926)", () => {
   const ERR = "Error: 429, Too many requests (620f469) at Mon, 21 Dec 2026 10:00:00 GMT";
 
   test.each([
-    ["caps the detail at 200 characters", "Error: " + "x".repeat(5_000), "Error: " + "x".repeat(193)],
+    ["caps the detail at 200 characters", "Error: 429 " + "x".repeat(5_000), "Error: 429 " + "x".repeat(189)],
     [
       "drops everything from the client block",
       `<p>${ERR}</p> Sensitive client information IP address: 198.51.100.7`,
@@ -668,11 +706,11 @@ describe("sanitizeRefusalBody (NEO-926)", () => {
       `<p>${ERR}</p> SENSITIVE CLIENT INFORMATION IP address: 198.51.100.7`,
       ERR,
     ],
-    ["masks an IPv4 address and a :: IPv6 address", "Error: denied for 198.51.100.7 and 2001:db8::1", "Error: denied for [ip] and [ip]"],
+    ["masks an IPv4 address and a :: IPv6 address", "Error: 403 denied for 198.51.100.7 and 2001:db8::1", "Error: 403 denied for [ip] and [ip]"],
     [
       "masks an eight-group IPv6 address",
-      "Error: denied for 2001:0db8:85a3:0000:0000:8a2e:0370:7334 today",
-      "Error: denied for [ip] today",
+      "Error: 403 denied for 2001:0db8:85a3:0000:0000:8a2e:0370:7334 today",
+      "Error: 403 denied for [ip] today",
     ],
     ["keeps a 10:00:00 clock time", ERR, ERR],
     ["a body that is only style and script gives nothing", "<style>a { b: c }</style><script>var x = 1</script>", ""],
@@ -683,14 +721,14 @@ describe("sanitizeRefusalBody (NEO-926)", () => {
   });
 
   test("control and format characters (ESC, NUL, U+202E, U+0085) are removed", () => {
-    const out = sanitizeRefusalBody("Error:\u001b[31m 429\u0000 too\u202e many\u0085 requests");
-    expect(out).toBe("Error: [31m 429 too many requests");
+    const out = sanitizeRefusalBody("Error: 429\u001b[31m,\u0000 too\u202e many\u0085 requests");
+    expect(out).toBe("Error: 429 [31m, too many requests");
     expect(out).not.toMatch(/[\p{Cc}\p{Cf}]/u);
   });
 
   test("the 200-character cap never splits a surrogate pair", () => {
-    // "Error: " is 7 characters; 193 emoji follow, then more that are cut.
-    const out = sanitizeRefusalBody("Error: " + "\u{1F600}".repeat(300));
+    // "Error: 429 " is 11 characters; 189 emoji follow, then more that are cut.
+    const out = sanitizeRefusalBody("Error: 429 " + "\u{1F600}".repeat(300));
     expect(Array.from(out)).toHaveLength(200);
     expect(out).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
   });
@@ -698,7 +736,7 @@ describe("sanitizeRefusalBody (NEO-926)", () => {
   test.each([
     ["100 KB of '<'", "<".repeat(100_000)],
     ["112 KB of unclosed <style> openers", "<style>".repeat(16_000)],
-    ["112 KB of unclosed <script> openers then an Error line", "<script>".repeat(14_000) + "Error: x"],
+    ["112 KB of unclosed <script> openers then an Error line", "<script>".repeat(14_000) + "Error: 429 x"],
   ])("%s is sanitised in well under 50 ms", (_label, input) => {
     const t0 = performance.now();
     sanitizeRefusalBody(input);
@@ -706,7 +744,7 @@ describe("sanitizeRefusalBody (NEO-926)", () => {
   });
 
   test("only the first 8 KB is read: an Error line past it is not found", () => {
-    expect(sanitizeRefusalBody(" ".repeat(9_000) + "Error: late")).toBe("");
+    expect(sanitizeRefusalBody(" ".repeat(9_000) + "Error: 429 late")).toBe("");
   });
 });
 
