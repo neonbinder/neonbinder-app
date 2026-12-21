@@ -335,4 +335,4 @@
 - [Sets to Build round trip](patterns_sets_to_build_round_trip_needs_a_real_bsc_set.md) — real BSC set only (Tennis Panini Instant); unknown players hold wizard Done; exit half via goto+from on a hand-made set
 - [eBay order injection traps](patterns_injected_ebay_orders_dates_and_repost_line_ids.md) — no backdated title-only orders; re-post needs listingId; NEO-903 parcel handles
 - [Global admin vocabulary specs](patterns_global_admin_vocabulary_specs_and_warm_setup.md) — hub tile h2 = screen h2; token-prefix neighbours for focus; e2e-run setup reds on a warm deployment
-- [Parallel added cards](patterns_parallel_added_cards_neo917.md) — NEO-917: copied + added counts, team-lane build failures, "Waiting on Base" 6 min, wizard "left off"
+- [Parallel added cards](patterns_parallel_added_cards_neo917.md) — NEO-917: copied + added counts, team-lane build failures, "Waiting on Base" 6 min

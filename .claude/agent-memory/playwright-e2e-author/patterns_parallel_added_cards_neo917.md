@@ -1,6 +1,6 @@
 ---
 name: patterns-parallel-added-cards-neo917
-description: NEO-917 — specs where a parallel build adds the marketplace's own cards ("N added that X doesn't have"), their counts, why a build can lose to the team lane, and how to get a wizard ledger saying "left off"
+description: NEO-917 — specs where a parallel build adds the marketplace's own cards ("N added that X doesn't have"), their counts, why a build can lose to the team lane
 metadata:
   type: patterns
 ---
@@ -16,9 +16,7 @@ metadata:
   hang. Against unrecorded cards the lane retries after 1 minute, then 5, then hands them over, so
   the hold lasts 6+ minutes after another spec floods the lane. Use a fresh seed, or a checklist
   that names every team.
-- **Wizard ledger with "· N left off" cheaply:** 2026 Bowman football, paste the Base checklist
-  fixture, keep only Chrome in Reconcile Parallels, "Build it", tidy Base: Chrome reads "2 left off".
-  Tidied from the ledger, the walk can close with no "Done (Esc)" screen, so don't expect it there.
+- Tidied from the wizard ledger, the walk can close with no "Done (Esc)" screen, so don't expect it there.
 - `e2e-run --project both` stops after a red desktop pass: run `--project mobile` separately.
 
 Related: [[patterns-foil-colour-checklist-spec-shape]].
