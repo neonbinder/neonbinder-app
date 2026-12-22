@@ -1354,15 +1354,32 @@ describe("NEO-925 smartBindersFor (Add cards' Fits)", () => {
     terms: [{ test: { kind: "set" as const, setIds: [s.fx.setId] } }],
   });
 
-  test("lists every smart binder a card fits, in the order they were made, a variation included", async () => {
+  test("lists every smart binder a card fits, by name, a variation included", async () => {
     const s = await setup();
     const doc = await named(s, "Doc", goodenRule(s));
     const chrome = await named(s, "Chrome", setRule(s));
     await named(s, "Darryl", { version: 1, match: "all", terms: [{ test: { kind: "player", playerIds: [s.fx.strawberryId] } }] });
     await s.me.mutation(api.collectionContainers.create, { kind: "binder", name: "Plain" });
     expect(await ask(s, [s.fx.gooden1, s.fx.gooden1Sliding, s.fx.gooden1])).toEqual([
-      { cardId: s.fx.gooden1, binders: [{ id: doc, name: "Doc" }, { id: chrome, name: "Chrome" }] },
-      { cardId: s.fx.gooden1Sliding, binders: [{ id: doc, name: "Doc" }, { id: chrome, name: "Chrome" }] },
+      { cardId: s.fx.gooden1, binders: [{ id: chrome, name: "Chrome" }, { id: doc, name: "Doc" }] },
+      { cardId: s.fx.gooden1Sliding, binders: [{ id: chrome, name: "Chrome" }, { id: doc, name: "Doc" }] },
+    ]);
+  });
+
+  test("sorts a card's binders by name, case-insensitive, whatever order they were made", async () => {
+    const s = await setup();
+    const yankees = await named(s, "Yankees PC", setRule(s));
+    const set2024 = await named(s, "2024 Set", setRule(s));
+    const bronx = await named(s, "bronx", setRule(s));
+    expect(await ask(s, [s.fx.gooden1])).toEqual([
+      {
+        cardId: s.fx.gooden1,
+        binders: [
+          { id: set2024, name: "2024 Set" },
+          { id: bronx, name: "bronx" },
+          { id: yankees, name: "Yankees PC" },
+        ],
+      },
     ]);
   });
 
@@ -1378,7 +1395,7 @@ describe("NEO-925 smartBindersFor (Add cards' Fits)", () => {
     expect((await ask(s, [s.fx.gooden1]))[0].binders.map((b) => b.id)).toEqual([chrome]);
 
     await s.me.mutation(api.collectionContainers.setSettings, { containerId: doc, extraCopies: true });
-    expect((await ask(s, [s.fx.gooden1]))[0].binders.map((b) => b.id)).toEqual([doc, chrome]);
+    expect((await ask(s, [s.fx.gooden1]))[0].binders.map((b) => b.id)).toEqual([chrome, doc]);
   });
 
   test("marks a cameo fit; never lists another collector's binders; refuses too many cards", async () => {
@@ -1450,7 +1467,7 @@ describe("NEO-925 smartBindersFor at scale", () => {
     const { binders, cards } = await t.run(async (ctx) => {
       const binders: Array<Id<"collectionContainers">> = [];
       for (let i = 0; i < 200; i += 1) {
-        binders.push(await ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name: `B${i}`, rule, lastUpdated: 0 }));
+        binders.push(await ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name: `B${String(i).padStart(3, "0")}`, rule, lastUpdated: 0 }));
       }
       const cards: Array<Id<"cardChecklist">> = [];
       for (let i = 0; i < MAX_SUGGEST_CARDS; i += 1) {
@@ -1504,7 +1521,7 @@ describe("NEO-925 smartBindersFor past MAX_DECLINES", () => {
     const { binders, cards } = await t.run(async (ctx) => {
       const binders: Array<Id<"collectionContainers">> = [];
       for (let i = 0; i < 200; i += 1) {
-        binders.push(await ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name: `B${i}`, rule, lastUpdated: 0 }));
+        binders.push(await ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name: `B${String(i).padStart(3, "0")}`, rule, lastUpdated: 0 }));
       }
       const cards: Array<Id<"cardChecklist">> = [];
       for (let i = 0; i < MAX_SUGGEST_CARDS; i += 1) {

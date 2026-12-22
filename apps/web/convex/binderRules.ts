@@ -1444,8 +1444,8 @@ export const smartBindersForValidator = v.array(
 /**
  * NEO-925 — the Add cards "Fits" suggestions: for each card asked (repeats
  * dropped, in the order asked), every smart binder of the caller's whose rule
- * takes it in, in the binder desk's order (Jason, 2026-12-21: show them
- * all). Left out: `exceptHomeId` (the run's own home), a binder the card is
+ * takes it in (Jason, 2026-12-21: show them all), sorted by binder name,
+ * case-insensitive, ties by id (Jason, 2026-12-21: "Alphabetical"). Left out: `exceptHomeId` (the run's own home), a binder the card is
  * declined for, and, unless the binder's `extraCopies` setting is on, a
  * binder that already holds a copy of it. Read once per card by the screen,
  * never subscribed. At most `MAX_SUGGEST_CARDS` ids; only the caller's own
@@ -1490,6 +1490,11 @@ export const smartBindersFor = query({
         if (await isDeclined(binder._id, cardId)) continue;
         listed.push({ id: binder._id, name: binder.name, ...(fit === "secondary" ? { secondary: true as const } : {}) });
       }
+      listed.sort(
+        (a, b) =>
+          a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) ||
+          (a.id as string).localeCompare(b.id as string),
+      );
       out.push({ cardId, binders: listed });
     }
     return out;

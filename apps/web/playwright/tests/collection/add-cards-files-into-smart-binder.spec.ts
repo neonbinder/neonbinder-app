@@ -217,7 +217,7 @@ test(
       await expect(firstBowe.getByText(/^Matched \d+%$/)).toBeVisible();
       await expect(rescan).toHaveCount(1);
 
-      // --- Every tile offers both binders, words on the button, desk order --------------------
+      // --- Every tile offers both binders, words on the button, by name --------------------
       for (const [t, card] of [
         [mcfadden, MCFADDEN],
         [firstBowe, BOWE],
