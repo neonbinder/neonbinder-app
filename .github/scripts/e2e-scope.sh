@@ -8,6 +8,7 @@
 #   .claude/**                     agent config, skills, agent memory (except paths an
 #                                  area filter covers, e.g. agents, which
 #                                  e2e-inert-final.sh sends to full E2E)
+#   .agents/**                     Codex's links to skills under .claude/skills
 #   docs/**                        runbooks and design notes
 #   *.md at the repository root    CLAUDE.md, DESIGN.md, PRODUCT.md (root only)
 #   services/fake-bsc/recorder/**  the recorder CLI: runs on a person's
@@ -84,7 +85,7 @@ emit() {
 
 inert_path() {
   case "$1" in
-    .claude/*|docs/*|services/fake-bsc/recorder/*|services/fake-bsc/tests/*|services/fake-bsc/README.md) return 0 ;;
+    .claude/*|.agents/*|docs/*|services/fake-bsc/recorder/*|services/fake-bsc/tests/*|services/fake-bsc/README.md) return 0 ;;
     */*) return 1 ;;
     ?*.md) return 0 ;;
     *) return 1 ;;
@@ -174,4 +175,4 @@ if [ "$outside" -gt 0 ]; then
   emit false "${outside} of ${#names[@]} changed paths are outside the inert paths (first: $(sanitise "$first" 120))"
 fi
 
-emit true "all ${#names[@]} changed paths are inert (.claude, docs, root *.md, fake-bsc recorder/tests/README)"
+emit true "all ${#names[@]} changed paths are inert (.claude, .agents, docs, root *.md, fake-bsc recorder/tests/README)"

@@ -12,7 +12,7 @@
  *    the `LookupTrace` marker (which the fixture capture reads as "do not
  *    record this") is NOT tripped;
  *  - two failures → `null`, trace tripped, exactly two fetches, never a third;
- *  - a 4xx other than 429 is a bad query, not a bad day: ONE fetch, no retry;
+ *  - a 4xx other than 429 and 403 is a bad query, not a bad day: ONE fetch, no retry;
  *  - a 200 is never retried, including one whose body will not parse;
  *  - the retry log line is structured and carries a reason, never the query.
  *
@@ -22,7 +22,7 @@
  *    timeout, and a slow 5xx — is NOT retried in-call; it is left to the
  *    pool's retry ladder (convex/wikidataPool.ts);
  *  - `trace.unavailable` trips only for the retryable set (timeout, network,
- *    5xx, 429) on the last attempt; a 400, a 404 or an unreadable 200 trips
+ *    5xx, 429, 403) on the last attempt; a 400, a 404 or an unreadable 200 trips
  *    `transportFailed` (the capture must not record it) but NOT `unavailable`
  *    (asking again later would get the same answer, so nothing retries it);
  *  - the per-attempt timeout is pinned against the measured latency.
@@ -43,6 +43,7 @@ import {
   runSparql,
   WIKIDATA_FAST_FAILURE_MS,
   WIKIDATA_FETCH_TIMEOUT_MS,
+  sanitizeRefusalBody,
   type SportEnrichmentContext,
 } from "./wikidata";
 
@@ -404,5 +405,399 @@ describe("WIKIDATA_FETCH_TIMEOUT_MS", () => {
       WIKIDATA_FAST_FAILURE_MS + BACKOFF_MS + WIKIDATA_FETCH_TIMEOUT_MS,
     );
     expect(worstPerCall).toBe(36_500);
+  });
+});
+
+/**
+ * NEO-926 — a 403 is Wikimedia's per-address limiter answering from one of the
+ * many shared addresses Convex sends from, so it is "not right now" like a 429:
+ * retried in-call, then handed to the pool's ladder as `unavailable`. And the
+ * refusal's reason is logged, minus the caller's address.
+ */
+const WIKIMEDIA_REFUSAL_HTML =
+  "<!DOCTYPE html><html><head><title>Wikimedia Error</title>" +
+  "<style>body { color: #333; } .x { margin: 0 }</style>" +
+  "<script>var ip = '203.0.113.9';</script></head><body>" +
+  "<p>Our servers are currently under maintenance or experiencing a technical issue.</p>" +
+  "<p>Error: 429, Too many requests (620f469) at Mon, 21 Dec 2026 10:00:00 GMT</p>" +
+  "<p>Sensitive client information IP address: 203.0.113.9</p></body></html>";
+
+const refusal = (status: number, headers: Record<string, string> = {}, body = WIKIMEDIA_REFUSAL_HTML) =>
+  new Response(body, { status, headers: { "Content-Type": "text/html", ...headers } });
+
+function refusalLogLines(warn: ReturnType<typeof vi.spyOn>): string[] {
+  return warn.mock.calls
+    .map((call) => call[0])
+    .filter((first): first is string => typeof first === "string" && first.startsWith("[wikidata] SPARQL "));
+}
+
+describe("runSparql — a 403 is retried like a 429 (NEO-926)", () => {
+  test("403 then 200 → the result via the in-call retry, trace NOT tripped", async () => {
+    const stub = scriptedFetch([refusal(403), jsonResponse(HIT)]);
+    const trace = newLookupTrace();
+
+    const result = await runWithBackoff(QUERY, trace);
+
+    expect(result).toEqual(HIT);
+    expect(stub.calls()).toBe(2);
+    expect(trace.transportFailed).toBe(false);
+    expect(trace.unavailable).toBe(false);
+    expect(retryLines(warn)).toEqual([{ msg: "wikidata_sparql_retry", reason: "http_403" }]);
+    expect(refusalLogLines(warn)[0]).toMatch(/^\[wikidata\] SPARQL 403/);
+  });
+
+  test("a 403 that persists → null, EXACTLY two fetches, trace unavailable (the pool retries later)", async () => {
+    const stub = scriptedFetch([refusal(403), refusal(403)]);
+    const trace = newLookupTrace();
+
+    const result = await runWithBackoff(QUERY, trace);
+
+    expect(result).toBeNull();
+    expect(stub.calls()).toBe(2);
+    expect(trace.transportFailed).toBe(true);
+    expect(trace.unavailable).toBe(true);
+    expect(trace.unavailableReason).toBe("http_403");
+  });
+
+  test("a SLOW 403 is left to the pool's ladder, as a slow 429 is", async () => {
+    const stub = scriptedFetch([slow(WIKIDATA_FAST_FAILURE_MS, refusal(403))]);
+    const trace = newLookupTrace();
+
+    const pending = runSparql(QUERY, trace);
+    await vi.advanceTimersByTimeAsync(BACKOFF_MS * 3);
+
+    await expect(pending).resolves.toBeNull();
+    expect(stub.calls()).toBe(1);
+    expect(trace.unavailable).toBe(true);
+  });
+
+  test("a 400 is still not retryable: one fetch, trace transportFailed but not unavailable", async () => {
+    const stub = scriptedFetch([refusal(400)]);
+    const trace = newLookupTrace();
+
+    const pending = runSparql(QUERY, trace);
+    await vi.advanceTimersByTimeAsync(BACKOFF_MS * 3);
+
+    await expect(pending).resolves.toBeNull();
+    expect(stub.calls()).toBe(1);
+    expect(trace.transportFailed).toBe(true);
+    expect(trace.unavailable).toBe(false);
+    expect(retryLines(warn)).toEqual([]);
+  });
+
+  test("a player search refused with 403 twice trips unavailable, so the work item throws for the pool", async () => {
+    scriptedFetch([refusal(403), refusal(403)]);
+    const trace = newLookupTrace();
+
+    const pending = lookupPlayerEnrichmentLive("Some Player", SPORT, trace);
+    await vi.advanceTimersByTimeAsync(BACKOFF_MS);
+    await pending;
+
+    expect(trace.unavailable).toBe(true);
+  });
+});
+
+describe("the refusal log line (NEO-926)", () => {
+  test("carries the status, Retry-After and Wikimedia's error line, and never the address", async () => {
+    // A Retry-After of two minutes hands the work to the pool: one fetch, one line.
+    scriptedFetch([refusal(429, { "Retry-After": "120" })]);
+
+    await runWithBackoff(QUERY);
+
+    const lines = refusalLogLines(warn);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toBe(
+      "[wikidata] SPARQL 429 retry-after=120 :: Error: 429, Too many requests (620f469) at Mon, 21 Dec 2026 10:00:00 GMT",
+    );
+    for (const line of lines) {
+      expect(line).not.toContain("203.0.113.9");
+      expect(line).not.toMatch(/sensitive client information/i);
+      expect(line).not.toMatch(/<|body \{|var ip/);
+    }
+  });
+
+  test("no Retry-After header and no body → just the status", async () => {
+    scriptedFetch([new Response("", { status: 403 }), jsonResponse(HIT)]);
+
+    await runWithBackoff(QUERY);
+
+    expect(refusalLogLines(warn)).toEqual(["[wikidata] SPARQL 403"]);
+  });
+
+  test("a body that will not read still logs the status and retries", async () => {
+    const broken = new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.error(new Error("stream reset"));
+        },
+      }),
+      { status: 403 },
+    );
+    scriptedFetch([broken, jsonResponse(HIT)]);
+
+    await expect(runWithBackoff(QUERY)).resolves.toEqual(HIT);
+    expect(refusalLogLines(warn)).toEqual(["[wikidata] SPARQL 403"]);
+  });
+
+  test("a body that never finishes does not hang the attempt, and its stream is cancelled", async () => {
+    const cancel = vi.fn();
+    const hung = new Response(
+      new ReadableStream<Uint8Array>({ pull: () => new Promise<void>(() => {}), cancel }),
+      { status: 403 },
+    );
+    const stub = scriptedFetch([hung, jsonResponse(HIT)]);
+
+    const pending = runSparql(QUERY);
+    await vi.advanceTimersByTimeAsync(2_000 + BACKOFF_MS);
+
+    await expect(pending).resolves.toEqual(HIT);
+    expect(stub.calls()).toBe(2);
+    expect(refusalLogLines(warn)).toEqual(["[wikidata] SPARQL 403"]);
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  test("a response with no readable body stream falls back to text(), still capped", async () => {
+    const double = new Response("unused", { status: 403 });
+    Object.defineProperty(double, "body", { value: null });
+    Object.defineProperty(double, "text", {
+      value: async () => "Error: 403, Forbidden " + "x".repeat(50_000),
+    });
+    scriptedFetch([double, jsonResponse(HIT)]);
+
+    await runWithBackoff(QUERY);
+
+    const [line] = refusalLogLines(warn);
+    expect(line).toMatch(/^\[wikidata\] SPARQL 403 :: Error: 403, Forbidden x+$/);
+    expect(line.length).toBeLessThan(260);
+  });
+
+  test("the body read stops at the byte cap and cancels the stream", async () => {
+    const cancel = vi.fn();
+    let pulls = 0;
+    const chunk = new TextEncoder().encode("Error: 429, Too many requests " + "y".repeat(1_000));
+    const big = new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls += 1;
+          controller.enqueue(chunk);
+        },
+        cancel,
+      }),
+      { status: 429 },
+    );
+    scriptedFetch([big, jsonResponse(HIT)]);
+
+    await runWithBackoff(QUERY);
+
+    expect(cancel).toHaveBeenCalled();
+    // 8 KB at ~1 KB a chunk, plus the stream's own read-ahead; never unbounded.
+    expect(pulls).toBeLessThan(20);
+    expect(refusalLogLines(warn)[0]).toMatch(/^\[wikidata\] SPARQL 429 :: Error: 429, Too many requests y+$/);
+  });
+
+  test("a fast 403 whose body takes ~2 s to read is still retried in-call", async () => {
+    const delayed = new ReadableStream<Uint8Array>({
+      start(controller) {
+        setTimeout(() => {
+          controller.enqueue(new TextEncoder().encode("<p>Error: 429, Too many requests</p>"));
+          controller.close();
+        }, 1_900);
+      },
+    });
+    // The response arrives at 4 s (fast), the body ends ~1.9 s later: 5.9 s in all.
+    const stub = scriptedFetch([
+      slow(4_000, new Response(delayed, { status: 403 })),
+      jsonResponse(HIT),
+    ]);
+    const trace = newLookupTrace();
+
+    const pending = runSparql(QUERY, trace);
+    await vi.advanceTimersByTimeAsync(1_900 + BACKOFF_MS);
+
+    await expect(pending).resolves.toEqual(HIT);
+    expect(stub.calls()).toBe(2);
+    expect(trace.transportFailed).toBe(false);
+    expect(refusalLogLines(warn)[0]).toBe("[wikidata] SPARQL 403 :: Error: 429, Too many requests");
+  });
+
+  test("a 500 with a body logs only the status: its body is not read", async () => {
+    const stub = scriptedFetch([refusal(500), refusal(500)]);
+
+    await runWithBackoff(QUERY);
+
+    expect(stub.calls()).toBe(2);
+    expect(refusalLogLines(warn)).toEqual(["[wikidata] SPARQL 500", "[wikidata] SPARQL 500"]);
+  });
+
+  test("a 500's body stream is cancelled, though never read", async () => {
+    const cancel = vi.fn();
+    const make = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            controller.enqueue(new TextEncoder().encode("Error: 500 internal"));
+          },
+          cancel,
+        }),
+        { status: 500 },
+      );
+    scriptedFetch([make(), make()]);
+
+    await runWithBackoff(QUERY);
+
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(refusalLogLines(warn)).toEqual(["[wikidata] SPARQL 500", "[wikidata] SPARQL 500"]);
+  });
+
+  test("a 500 test double with no body or cancel does not throw", async () => {
+    const double = new Response("unused", { status: 500 });
+    Object.defineProperty(double, "body", { value: { cancel: 1 } });
+    scriptedFetch([double, refusal(500)]);
+
+    await expect(runWithBackoff(QUERY)).resolves.toBeDefined();
+  });
+
+  test("a 403 whose text has only a lower-case 'error:' and no Wikimedia line logs no detail and no name", async () => {
+    const body = "<p>error: Vladislav Tretiak</p><p>Error: Vladislav Tretiak</p>";
+    scriptedFetch([refusal(403, {}, body), refusal(403, {}, body)]);
+
+    await runWithBackoff(QUERY);
+
+    expect(refusalLogLines(warn)).toEqual(["[wikidata] SPARQL 403", "[wikidata] SPARQL 403"]);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("Tretiak");
+  });
+
+  test("a 403 with no Error: line logs no detail, so a query echoed back never reaches the log", async () => {
+    const echo =
+      "<html><body><pre>SPARQL-QUERY: queryStr=SELECT ?p WHERE { ?p rdfs:label \"Vladislav Tretiak\"@en } " +
+      "java.util.concurrent.TimeoutException</pre></body></html>";
+    scriptedFetch([refusal(403, {}, echo), refusal(403, {}, echo)]);
+
+    await runWithBackoff(QUERY);
+
+    const lines = refusalLogLines(warn);
+    expect(lines).toEqual(["[wikidata] SPARQL 403", "[wikidata] SPARQL 403"]);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("Tretiak");
+  });
+
+  test("a Retry-After over 40 characters is truncated in the line", async () => {
+    scriptedFetch([refusal(403, { "Retry-After": "1".repeat(60) })]);
+
+    const pending = runSparql(QUERY);
+    await vi.advanceTimersByTimeAsync(BACKOFF_MS * 3);
+    await pending;
+
+    expect(refusalLogLines(warn)[0]).toMatch(/^\[wikidata\] SPARQL 403 retry-after=1{40} ::/);
+  });
+});
+
+describe("sanitizeRefusalBody (NEO-926)", () => {
+  const ERR = "Error: 429, Too many requests (620f469) at Mon, 21 Dec 2026 10:00:00 GMT";
+
+  test.each([
+    ["caps the detail at 200 characters", "Error: 429 " + "x".repeat(5_000), "Error: 429 " + "x".repeat(189)],
+    [
+      "drops everything from the client block",
+      `<p>${ERR}</p> Sensitive client information IP address: 198.51.100.7`,
+      ERR,
+    ],
+    [
+      "drops the client block whatever its case",
+      `<p>${ERR}</p> SENSITIVE CLIENT INFORMATION IP address: 198.51.100.7`,
+      ERR,
+    ],
+    ["masks an IPv4 address and a :: IPv6 address", "Error: 403 denied for 198.51.100.7 and 2001:db8::1", "Error: 403 denied for [ip] and [ip]"],
+    [
+      "masks an eight-group IPv6 address",
+      "Error: 403 denied for 2001:0db8:85a3:0000:0000:8a2e:0370:7334 today",
+      "Error: 403 denied for [ip] today",
+    ],
+    ["keeps a 10:00:00 clock time", ERR, ERR],
+    ["a body that is only style and script gives nothing", "<style>a { b: c }</style><script>var x = 1</script>", ""],
+    ["a body with no Error: line gives nothing", "<p>Blocked</p> some other text", ""],
+    ["a query echoed back gives nothing", "SPARQL-QUERY: queryStr=SELECT ?p WHERE { ?p rdfs:label \"Vladislav Tretiak\" }", ""],
+  ])("%s", (_label, input, expected) => {
+    expect(sanitizeRefusalBody(input)).toBe(expected);
+  });
+
+  test("control and format characters (ESC, NUL, U+202E, U+0085) are removed", () => {
+    const out = sanitizeRefusalBody("Error: 429\u001b[31m,\u0000 too\u202e many\u0085 requests");
+    expect(out).toBe("Error: 429 [31m, too many requests");
+    expect(out).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+  });
+
+  test("the 200-character cap never splits a surrogate pair", () => {
+    // "Error: 429 " is 11 characters; 189 emoji follow, then more that are cut.
+    const out = sanitizeRefusalBody("Error: 429 " + "\u{1F600}".repeat(300));
+    expect(Array.from(out)).toHaveLength(200);
+    expect(out).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
+  });
+
+  test.each([
+    ["100 KB of '<'", "<".repeat(100_000)],
+    ["112 KB of unclosed <style> openers", "<style>".repeat(16_000)],
+    ["112 KB of unclosed <script> openers then an Error line", "<script>".repeat(14_000) + "Error: 429 x"],
+  ])("%s is sanitised in well under 50 ms", (_label, input) => {
+    const t0 = performance.now();
+    sanitizeRefusalBody(input);
+    expect(performance.now() - t0).toBeLessThan(50);
+  });
+
+  test("only the first 8 KB is read: an Error line past it is not found", () => {
+    expect(sanitizeRefusalBody(" ".repeat(9_000) + "Error: 429 late")).toBe("");
+  });
+});
+
+describe("a 403 or 429 that says when to come back is not asked again in-call (NEO-926)", () => {
+  test.each([403, 429])("a %i with Retry-After: 120 → exactly one fetch, trace unavailable", async (status) => {
+    const stub = scriptedFetch([refusal(status, { "Retry-After": "120" })]);
+    const trace = newLookupTrace();
+
+    const pending = runSparql(QUERY, trace);
+    await vi.advanceTimersByTimeAsync(BACKOFF_MS * 3);
+
+    await expect(pending).resolves.toBeNull();
+    expect(stub.calls()).toBe(1);
+    expect(trace.transportFailed).toBe(true);
+    expect(trace.unavailable).toBe(true);
+    expect(trace.unavailableReason).toBe(`http_${status}`);
+    expect(retryLines(warn)).toEqual([]);
+  });
+
+  test("an HTTP-date in the future counts as longer", async () => {
+    const stub = scriptedFetch([
+      refusal(429, { "Retry-After": new Date(Date.now() + 120_000).toUTCString() }),
+    ]);
+    const trace = newLookupTrace();
+
+    const pending = runSparql(QUERY, trace);
+    await vi.advanceTimersByTimeAsync(BACKOFF_MS * 3);
+
+    await expect(pending).resolves.toBeNull();
+    expect(stub.calls()).toBe(1);
+    expect(trace.unavailable).toBe(true);
+  });
+
+  test.each([
+    ["a short delta (1 s)", "1"],
+    ["a date already past", "Wed, 21 Oct 2015 07:28:00 GMT"],
+    ["something unparseable", "soon"],
+    ["an empty value", ""],
+  ])("%s → the in-call retry still happens", async (_label, retryAfter) => {
+    const stub = scriptedFetch([refusal(403, { "Retry-After": retryAfter }), jsonResponse(HIT)]);
+    const trace = newLookupTrace();
+
+    const result = await runWithBackoff(QUERY, trace);
+
+    expect(result).toEqual(HIT);
+    expect(stub.calls()).toBe(2);
+    expect(trace.unavailable).toBe(false);
+  });
+
+  test("a 500 with Retry-After: 120 is unchanged: still retried in-call", async () => {
+    const stub = scriptedFetch([refusal(500, { "Retry-After": "120" }), jsonResponse(HIT)]);
+
+    await expect(runWithBackoff(QUERY)).resolves.toEqual(HIT);
+    expect(stub.calls()).toBe(2);
   });
 });

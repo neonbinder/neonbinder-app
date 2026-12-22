@@ -148,6 +148,13 @@ export type TitleContext = ListingSetContext & {
    */
   teamSplits?: ListingTeamSplit[];
   /**
+   * NEO-923 — the names (name, location, aliases) of the same teams, so the
+   * pre-save title earns the chips the insert will (`autoCardChips` reads a
+   * team's aliases, which the splits above do not carry). Optional: an older
+   * server sends none.
+   */
+  teamForms?: Array<{ name: string; location?: string; aliases?: string[] }>;
+  /**
    * NEO-528 round 3 — the NB name of the player a new card with no player of
    * its own is born with ("Player on every card"), or empty. Optional: an
    * older server sends none.
@@ -191,6 +198,8 @@ export type ListingCardFacts = {
   /** NEO-743 — the checklist's card-type chips and the team-card shape, folded into chips the same way. */
   claimedChips?: ReadonlyArray<string>;
   teamCard?: boolean;
+  /** NEO-923 — the chips the card gets by itself from its name (`autoCardChips`), folded into chips the same way. */
+  autoChips?: ReadonlyArray<string>;
   /** Observed only: folded into `features.autographed`. */
   autographType?: string;
   cardVariation?: string;
@@ -331,6 +340,7 @@ export function listingInputsForCard(
     isVariation: card.isVariation,
     claimedChips: card.claimedChips,
     teamCard: card.teamCard,
+    autoChips: card.autoChips,
   });
   const traits = cardTraits({
     attributes: chips,
@@ -655,6 +665,7 @@ export function assessNewCardListing(
       isVariation: card.isVariation,
       claimedChips: card.claimedChips,
       teamCard: card.teamCard,
+      autoChips: card.autoChips,
       inheritedFeatures: card.baseFeatures ?? set.inheritedFeatures,
       copy: card.baseFeatures !== undefined,
     }),

@@ -15,7 +15,9 @@
  * a graded copy with no cert gets no sticker (D7), and a seller with no public
  * profile gets none at all (the link and the sale page both need the username).
  * The caption each sticker prints is the dealer's own override, else the
- * card's (`convex/stickerCaptions.ts`).
+ * card's (`convex/stickerCaptions.ts`), with the copy's own serial number in it
+ * when the copy has one (NEO-929), so two copies of one group can share a token
+ * and print different captions.
  */
 
 import { v } from "convex/values";
@@ -26,7 +28,7 @@ import { stickerGraderValidator } from "./schema";
 import { newStickerToken } from "./shipmentTracking";
 import { resolveStickerGroup, stickerByToken } from "./lib/saleStickerResolve";
 import { captionLevel } from "./lib/stickerCaption";
-import { stickerCaptionOf } from "./stickerCaptions";
+import { copyStickerCaption, stickerCaptionOf, type CardStickerCaption } from "./stickerCaptions";
 import { newStoredCardReadCache, type StoredCardReadCache } from "./storedCardTitle";
 import { DEFAULT_MIN_STICKER_PRICE_CENTS } from "./lib/stickerMinimum";
 
@@ -49,7 +51,7 @@ const mintedValidator = v.object({
   token: v.string(),
   /** The sticker's whole-dollar price right now. */
   dollars: v.number(),
-  /** The line under the code: the dealer's override, else the card's caption (never over 20 characters). */
+  /** The line under the code: the dealer's override, else the card's caption with this copy's serial number (never over 20 characters). */
   caption: v.string(),
   /** Copies held right now across the sticker's group. */
   quantity: v.number(),
@@ -79,6 +81,8 @@ type Minted = {
   quantity: number;
   label: "raw" | { grader: NonNullable<Doc<"saleStickers">["grader"]>; cert: string };
 };
+/** What a sticker group's copies share. The caption is finished per copy (`copyStickerCaption`). */
+type Decided = Omit<Minted, "copyId" | "caption"> & { card: Doc<"cardChecklist">; shown: CardStickerCaption };
 type Refused = { copyId: Id<"collectionCopies">; refusal: Refusal };
 
 export const mint = mutation({
@@ -122,7 +126,7 @@ export const mint = mutation({
     }
 
     // One decision per sticker group (owner, card, grader, cert), so two copies of one group share a token.
-    const groups = new Map<string, Omit<Minted, "copyId"> | Refusal>();
+    const groups = new Map<string, Decided | Refusal>();
     const homes = new Map<string, boolean>();
     const stickers: (Minted | Refused)[] = [];
     // One reading of the caption word table for the whole batch.
@@ -164,7 +168,13 @@ export const mint = mutation({
         decided = await decide(ctx, { ownerId, cardId, grader, cert }, minimumCents, captionCache);
         groups.set(key, decided);
       }
-      stickers.push(typeof decided === "string" ? { copyId, refusal: decided } : { copyId, ...decided });
+      if (typeof decided === "string") {
+        stickers.push({ copyId, refusal: decided });
+        continue;
+      }
+      const { card, shown, ...sticker } = decided;
+      const caption = await copyStickerCaption(ctx, card, copy.serialNumber, shown, captionCache);
+      stickers.push({ copyId, ...sticker, caption });
     }
 
     return { username: profile.username, ...(minimumCents !== undefined ? { minimumCents } : {}), stickers };
@@ -177,7 +187,7 @@ async function decide(
   key: { ownerId: string; cardId: Id<"cardChecklist">; grader: Doc<"saleStickers">["grader"]; cert: string | undefined },
   minimumCents: number | undefined,
   captionCache: StoredCardReadCache,
-): Promise<Omit<Minted, "copyId"> | Refusal> {
+): Promise<Decided | Refusal> {
   const group = await resolveStickerGroup(ctx, key);
   // The copy that asked is in a box, so a group is never empty here; the guard keeps a miss a refusal.
   if (group === null) return "not_found";
@@ -185,8 +195,8 @@ async function decide(
   // The live floor before it is rounded to dollars, which never rounds below a dollar.
   if (minimumCents !== undefined && group.floorCents !== null && group.floorCents < minimumCents) return "under_minimum";
   // The dealer's override is never over 20; a card's own caption can still be (it is fixed in Tidy Up or overridden).
-  const { caption } = await stickerCaptionOf(ctx, key.ownerId, group.card, captionCache);
-  if (captionLevel(caption) === "fix") return "caption_too_long";
+  const shown = await stickerCaptionOf(ctx, key.ownerId, group.card, captionCache);
+  if (captionLevel(shown.caption) === "fix") return "caption_too_long";
 
   // Idempotent on all four fields (`undefined` for a raw sticker): the same sticker ever after.
   const existing = await ctx.db
@@ -213,7 +223,8 @@ async function decide(
   return {
     token,
     dollars: group.priceCents / 100,
-    caption,
+    card: group.card,
+    shown,
     quantity: group.quantity,
     label: key.grader !== undefined && key.cert !== undefined ? { grader: key.grader, cert: key.cert } : "raw",
   };

@@ -1,0 +1,8123 @@
+[
+ {
+  "name": "Kumamon",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Mar-Kun / Rine-Chan / Zu-Chan MAS",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Doala / Shaolon / Paolon MAS",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Fu-san / Kofu-san / Harry Hawk / Honey Hawk / Hinamaru MAS",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Slyly",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Polly Polaris / Frep the Fox MAS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Hokkaido",
+    "name": "Nippon-Ham Fighters",
+    "aliases": [
+     "Nippon Ham Fighters"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Buffalo Bell / Buffalo Bull MAS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Orix",
+    "name": "Buffaloes",
+    "aliases": [
+     "Orix BlueWave",
+     "ORIX Blue Wave"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Leo / Lina MAS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Saitama",
+    "name": "Seibu Lions",
+    "aliases": [
+     "Seibu Lions"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Clutch / Clutchena / Switch MAS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tohoku",
+    "name": "Rakuten Golden Eagles"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Tsubami",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tokyo",
+    "name": "Yakult Swallows",
+    "aliases": [
+     "Yakult Swallows"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "DB.Kirara / DB.StarMan MAS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Yokohama",
+    "name": "DeNA BayStars"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Orbit",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Albuquerque",
+    "name": "Isotopes"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Duke City Games SPON",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Albuquerque",
+    "name": "Isotopes"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Amarillo Sod Poodles CL",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Amarillo",
+    "name": "Sod Poodles"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Auggie",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Augusta",
+    "name": "GreenJackets"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Title Card CL / HDR",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Bowling Green",
+    "name": "Hot Rods"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Marty",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Bradenton",
+    "name": "Marauders"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Buster Bison",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Buffalo",
+    "name": "Bisons"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Kob Squad",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Cedar Rapids",
+    "name": "Kernels",
+    "aliases": [
+     "Cedar Rapids Kernals"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Charlie T. Riverdog",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Charleston",
+    "name": "RiverDogs"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Title Card",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Charleston",
+    "name": "RiverDogs"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Homer the Dragon",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Charlotte",
+    "name": "Knights"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Caroline",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Charlotte",
+    "name": "Knights"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Royalty Racers MAS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Charlotte",
+    "name": "Knights"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Phinley",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Clearwater",
+    "name": "Threshers"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Fuzzy",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Columbus",
+    "name": "Clingstones"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Krash",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Louseal",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Title Card",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Corpus Christi",
+    "name": "Hooks"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Title Card",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Dayton",
+    "name": "Dragons"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Champ",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Durham",
+    "name": "Bulls"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Wool E. Bull",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Durham",
+    "name": "Bulls"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Hooker's Sports Cards SPON",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Eugene",
+    "name": "Emeralds"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Sluggo",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Eugene",
+    "name": "Emeralds"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Bunker",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Fayetteville",
+    "name": "Woodpeckers"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Title Card",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Fayetteville",
+    "name": "Woodpeckers"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Bo",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Johnny Tincap",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Fort Wayne",
+    "name": "TinCaps"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Brooks",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Frisco",
+    "name": "RoughRiders"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Deuce",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Frisco",
+    "name": "RoughRiders"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Daisy",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Frisco",
+    "name": "RoughRiders"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Bull Moose",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Frisco",
+    "name": "RoughRiders"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Ted E. Bear",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Frisco",
+    "name": "RoughRiders"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Title Card",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Greensboro",
+    "name": "Grasshoppers"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Title Card",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Hartford",
+    "name": "Yard Goats"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Chuck",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Chip",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Hub City",
+    "name": "Spartanburgers"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Sparkle",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Hub City",
+    "name": "Spartanburgers"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Rowdie",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Indianapolis",
+    "name": "Indians"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Boomer",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Knox",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Knoxville",
+    "name": "Smokies"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Jackson",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Knoxville",
+    "name": "Smokies"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Smokie Joe",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Knoxville",
+    "name": "Smokies"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Title Card",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Knoxville",
+    "name": "Smokies"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Mokoro",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Lake County",
+    "name": "Captains"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Coco",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Peter Colada",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Buddy Bat",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Louisville",
+    "name": "Bats"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Title Card",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Midland",
+    "name": "RockHounds"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Title Card",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Nashua",
+    "name": "Silver Knights",
+    "aliases": [
+     "Nashua"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Booster",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Nashville",
+    "name": "Sounds"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Title Card",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "New Hampshire",
+    "name": "Fisher Cats"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Gully / Gully Jr. MAS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Newport",
+    "name": "Gulls",
+    "aliases": [
+     "Newport"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Rip Tide",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Norfolk",
+    "name": "Tides"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Triton",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Norfolk",
+    "name": "Tides"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Stormy",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Omaha",
+    "name": "Storm Chasers"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Pharty",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Diamond & Kazoo MAS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Pensacola",
+    "name": "Blue Wahoos"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Tremor / Aftershock / Crazy J MAS / OFH",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Rancho Cucamonga",
+    "name": "Quakes"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Archie",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Reno",
+    "name": "Aces"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Lambo the Bat Dog",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Reno",
+    "name": "Aces"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Truckee",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Reno",
+    "name": "Aces"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Nutzy",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Richmond",
+    "name": "Flying Squirrels"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Nutasha",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Richmond",
+    "name": "Flying Squirrels"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Mittsy",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Rochester",
+    "name": "Red Wings"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Spikes",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Rochester",
+    "name": "Red Wings"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Bruce the Bat Dog",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Rochester",
+    "name": "Red Wings"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Julius",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Sacramento River Cats",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Sacramento",
+    "name": "River Cats"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Mac The Yak",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Salem",
+    "name": "RidgeYaks"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Split",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Savannah",
+    "name": "Bananas"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Champ",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Title Card",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "South Bend",
+    "name": "Cubs"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Pinch",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Southern Maryland",
+    "name": "Blue Crabs"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Luis Arenado",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Louie",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Springfield",
+    "name": "Cardinals"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Orion",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Sugar Land",
+    "name": "Space Cowboys"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Muffin",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Sugar Land",
+    "name": "Space Cowboys"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Sugar Land Space Cowboys CL",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Sugar Land",
+    "name": "Space Cowboys"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Scooch",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Syracuse",
+    "name": "Mets"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Grub the Gator",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Tailgaters"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Muddy",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Toledo",
+    "name": "Mud Hens"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Muddonna",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Toledo",
+    "name": "Mud Hens"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Southpaw",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tri-City",
+    "name": "ValleyCats"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Tipper T. Bull MAS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Visalia",
+    "name": "Rawhide"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Team Checklist Visalia Rawhide CL",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Visalia",
+    "name": "Rawhide"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Windy",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Wichita",
+    "name": "Wind Surge"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Wilt the Warbird",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Wilson",
+    "name": "Warbirds"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Header Card CL",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Wilson",
+    "name": "Warbirds"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Cover Card CL",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Wisconsin",
+    "name": "Timber Rattlers"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Spike",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Cleburne",
+    "name": "Railroaders"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Doala",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Nolan Arenado",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Kansas City Royals",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Kansas City",
+    "name": "Royals"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Arizona Diamondbacks",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Arizona",
+    "name": "Diamondbacks"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "It Takes Two CPC",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "New York",
+    "name": "Mets"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Houston Astros",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Houston",
+    "name": "Astros"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Milwaukee Brewers",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Milwaukee",
+    "name": "Brewers"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Toronto Blue Jays",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Toronto",
+    "name": "Blue Jays"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Hopping to It CPC",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Atlanta",
+    "name": "Braves"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "New-Age Athletics CPC",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "",
+    "name": "Athletics",
+    "aliases": [
+     "Oakland Athletics"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Baseball BFFs CPC",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Chicago",
+    "name": "Cubs"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "You 'Sea' That? CPC",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Seattle",
+    "name": "Mariners"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Cool Crushers CPC",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Philadelphia",
+    "name": "Phillies"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Boston Red Sox",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Boston",
+    "name": "Red Sox"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Royals Muscle CPC",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Kansas City",
+    "name": "Royals"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Los Angeles Dodgers",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Los Angeles",
+    "name": "Dodgers",
+    "aliases": [
+     "Los Angeles"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Texas Rangers",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Rangers"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Style & Smiles CPC",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Boston",
+    "name": "Red Sox"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Detroit Tigers",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Detroit",
+    "name": "Tigers"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Dodgers Duo CPC",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Los Angeles",
+    "name": "Dodgers",
+    "aliases": [
+     "Los Angeles"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Washington Nationals",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Washington",
+    "name": "Nationals"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "New York Mets",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "New York",
+    "name": "Mets"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "San Diego Padres",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "San Diego",
+    "name": "Padres"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Philadelphia Phillies",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Philadelphia",
+    "name": "Phillies"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Bronx Buddies CPC",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "New York",
+    "name": "Yankees"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Athletics",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "",
+    "name": "Athletics",
+    "aliases": [
+     "Oakland Athletics"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Chicago Cubs",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Chicago",
+    "name": "Cubs"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "St. Louis Cardinals",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "St. Louis",
+    "name": "Cardinals"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Belting Bros CPC (Randy Arozarena / Julio Rodriguez)",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Tampa Bay Rays",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tampa Bay",
+    "name": "Rays"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Randy Arozarena",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Pittsburgh Pirates",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Pittsburgh",
+    "name": "Pirates"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Angels",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Los Angeles",
+    "name": "Angels",
+    "aliases": [
+     "Angels"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Cincinnati Reds",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Cincinnati",
+    "name": "Reds"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Minnesota Twins",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Minnesota",
+    "name": "Twins",
+    "aliases": [
+     "Buford High School"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Cleveland Guardians",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Cleveland",
+    "name": "Guardians"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "San Francisco Giants",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "San Francisco",
+    "name": "Giants",
+    "aliases": [
+     "San Francisco"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Colorado Rockies",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Colorado",
+    "name": "Rockies"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Miami Marlins",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Miami",
+    "name": "Marlins"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Seattle Mariners",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Seattle",
+    "name": "Mariners"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Alejandro Carrillo",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "New York",
+    "name": "Mets"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Cleveland Takes Flight CPC",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Cleveland",
+    "name": "Guardians"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "New York Yankees",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "New York",
+    "name": "Yankees"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Atlanta Braves",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Atlanta",
+    "name": "Braves"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Baltimore Orioles",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Baltimore",
+    "name": "Orioles"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Chicago White Sox",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Chicago",
+    "name": "White Sox"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Joe Jackson",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Kansas State",
+    "name": "Wildcats",
+    "aliases": [
+     "Kansas State Wildcats football",
+     "Kansas State University",
+     "Kansas State College",
+     "Kansas State Agricultural College",
+     "Kansas State",
+     "Kansas Agricultural College",
+     "K-State",
+     "Kansas State University Wildcats"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "DB.Starman",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Yokohama",
+    "name": "DeNA BayStars"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Eli Manning",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "New York",
+    "name": "Giants"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Lawrence Taylor",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "New York",
+    "name": "Giants"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Phil Simms",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "New York",
+    "name": "Giants"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Maxx Yehl",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Cris Carter",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Mississippi State",
+    "name": "Bulldogs baseball",
+    "aliases": [
+     "Mississippi State Bulldogs",
+     "Mississippi State University",
+     "The Mississippi State University of Agriculture and Applied Science",
+     "The Agricultural and Mechanical College of the State of Mississippi",
+     "Mississippi State University of Agriculture and Applied Science",
+     "Mississippi State U",
+     "Mississippi State College",
+     "Mississippi Agricultural and Mechanical College",
+     "Mississippi Agricultural & Mechanical College",
+     "Mississippi A&M",
+     "Miss. State",
+     "Agricultural and Mechanical College of the State of Mississippi",
+     "Mississippi State",
+     "Mississippi State Bulldogs baseball team",
+     "Mississippi State University Bulldogs"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Eddie George",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Mississippi State",
+    "name": "Bulldogs baseball",
+    "aliases": [
+     "Mississippi State Bulldogs",
+     "Mississippi State University",
+     "The Mississippi State University of Agriculture and Applied Science",
+     "The Agricultural and Mechanical College of the State of Mississippi",
+     "Mississippi State University of Agriculture and Applied Science",
+     "Mississippi State U",
+     "Mississippi State College",
+     "Mississippi Agricultural and Mechanical College",
+     "Mississippi Agricultural & Mechanical College",
+     "Mississippi A&M",
+     "Miss. State",
+     "Agricultural and Mechanical College of the State of Mississippi",
+     "Mississippi State",
+     "Mississippi State Bulldogs baseball team",
+     "Mississippi State University Bulldogs"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "George Kittle",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Mississippi State",
+    "name": "Bulldogs baseball",
+    "aliases": [
+     "Mississippi State Bulldogs",
+     "Mississippi State University",
+     "The Mississippi State University of Agriculture and Applied Science",
+     "The Agricultural and Mechanical College of the State of Mississippi",
+     "Mississippi State University of Agriculture and Applied Science",
+     "Mississippi State U",
+     "Mississippi State College",
+     "Mississippi Agricultural and Mechanical College",
+     "Mississippi Agricultural & Mechanical College",
+     "Mississippi A&M",
+     "Miss. State",
+     "Agricultural and Mechanical College of the State of Mississippi",
+     "Mississippi State",
+     "Mississippi State Bulldogs baseball team",
+     "Mississippi State University Bulldogs"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Justin Herbert",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Mississippi State",
+    "name": "Bulldogs baseball",
+    "aliases": [
+     "Mississippi State Bulldogs",
+     "Mississippi State University",
+     "The Mississippi State University of Agriculture and Applied Science",
+     "The Agricultural and Mechanical College of the State of Mississippi",
+     "Mississippi State University of Agriculture and Applied Science",
+     "Mississippi State U",
+     "Mississippi State College",
+     "Mississippi Agricultural and Mechanical College",
+     "Mississippi Agricultural & Mechanical College",
+     "Mississippi A&M",
+     "Miss. State",
+     "Agricultural and Mechanical College of the State of Mississippi",
+     "Mississippi State",
+     "Mississippi State Bulldogs baseball team",
+     "Mississippi State University Bulldogs"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Justin Jefferson",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Mississippi State",
+    "name": "Bulldogs baseball",
+    "aliases": [
+     "Mississippi State Bulldogs",
+     "Mississippi State University",
+     "The Mississippi State University of Agriculture and Applied Science",
+     "The Agricultural and Mechanical College of the State of Mississippi",
+     "Mississippi State University of Agriculture and Applied Science",
+     "Mississippi State U",
+     "Mississippi State College",
+     "Mississippi Agricultural and Mechanical College",
+     "Mississippi Agricultural & Mechanical College",
+     "Mississippi A&M",
+     "Miss. State",
+     "Agricultural and Mechanical College of the State of Mississippi",
+     "Mississippi State",
+     "Mississippi State Bulldogs baseball team",
+     "Mississippi State University Bulldogs"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Jordan Love",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Mississippi State",
+    "name": "Bulldogs baseball",
+    "aliases": [
+     "Mississippi State Bulldogs",
+     "Mississippi State University",
+     "The Mississippi State University of Agriculture and Applied Science",
+     "The Agricultural and Mechanical College of the State of Mississippi",
+     "Mississippi State University of Agriculture and Applied Science",
+     "Mississippi State U",
+     "Mississippi State College",
+     "Mississippi Agricultural and Mechanical College",
+     "Mississippi Agricultural & Mechanical College",
+     "Mississippi A&M",
+     "Miss. State",
+     "Agricultural and Mechanical College of the State of Mississippi",
+     "Mississippi State",
+     "Mississippi State Bulldogs baseball team",
+     "Mississippi State University Bulldogs"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Jonathan Taylor",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Mississippi State",
+    "name": "Bulldogs baseball",
+    "aliases": [
+     "Mississippi State Bulldogs",
+     "Mississippi State University",
+     "The Mississippi State University of Agriculture and Applied Science",
+     "The Agricultural and Mechanical College of the State of Mississippi",
+     "Mississippi State University of Agriculture and Applied Science",
+     "Mississippi State U",
+     "Mississippi State College",
+     "Mississippi Agricultural and Mechanical College",
+     "Mississippi Agricultural & Mechanical College",
+     "Mississippi A&M",
+     "Miss. State",
+     "Agricultural and Mechanical College of the State of Mississippi",
+     "Mississippi State",
+     "Mississippi State Bulldogs baseball team",
+     "Mississippi State University Bulldogs"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Terrell Owens",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Mississippi State",
+    "name": "Bulldogs baseball",
+    "aliases": [
+     "Mississippi State Bulldogs",
+     "Mississippi State University",
+     "The Mississippi State University of Agriculture and Applied Science",
+     "The Agricultural and Mechanical College of the State of Mississippi",
+     "Mississippi State University of Agriculture and Applied Science",
+     "Mississippi State U",
+     "Mississippi State College",
+     "Mississippi Agricultural and Mechanical College",
+     "Mississippi Agricultural & Mechanical College",
+     "Mississippi A&M",
+     "Miss. State",
+     "Agricultural and Mechanical College of the State of Mississippi",
+     "Mississippi State",
+     "Mississippi State Bulldogs baseball team",
+     "Mississippi State University Bulldogs"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Adrian Peterson",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Ahmad Rashad",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Adam Vinatieri",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Brett Favre",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Bernie Kosar",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Cleveland",
+    "name": "Browns"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Barry Sanders",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Cornelius Bennett",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Charles Haley",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Drew Brees",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Doug Flutie",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Dan Marino",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Eric Dickerson",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Eddie George",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Frank Gore",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Fran Tarkenton",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "John Lynch",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Joe Namath",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Julius Peppers",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Roger Staubach",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Reggie Wayne",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Torry Holt",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Ty Law",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Troy Polamalu",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas",
+    "name": "Longhorns",
+    "aliases": [
+     "Texas Longhorns baseball",
+     "University of Texas at Austin Longhorns",
+     "University of Texas Longhorns",
+     "University of Texas at Austin",
+     "UT-Austin",
+     "UT Austin",
+     "University of Texas, Austin",
+     "University of Texas",
+     "Univ. of Texas, Austin",
+     "TTexas Longhorns swimming and diving",
+     "UTA",
+     "The University of Texas at Austin"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Aaron Rodgers",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas Tech",
+    "name": "Red Raiders",
+    "aliases": [
+     "Texas Tech Red Raiders baseball",
+     "Texas Tech Matadors",
+     "Texas Tech University",
+     "Texas Technological College",
+     "Texas Tech",
+     "Tech",
+     "Texas Tech University Red Raiders"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Boomer Esiason",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas Tech",
+    "name": "Red Raiders",
+    "aliases": [
+     "Texas Tech Red Raiders baseball",
+     "Texas Tech Matadors",
+     "Texas Tech University",
+     "Texas Technological College",
+     "Texas Tech",
+     "Tech",
+     "Texas Tech University Red Raiders"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Barry Sanders",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas Tech",
+    "name": "Red Raiders",
+    "aliases": [
+     "Texas Tech Red Raiders baseball",
+     "Texas Tech Matadors",
+     "Texas Tech University",
+     "Texas Technological College",
+     "Texas Tech",
+     "Tech",
+     "Texas Tech University Red Raiders"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Bruce Smith",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas Tech",
+    "name": "Red Raiders",
+    "aliases": [
+     "Texas Tech Red Raiders baseball",
+     "Texas Tech Matadors",
+     "Texas Tech University",
+     "Texas Technological College",
+     "Texas Tech",
+     "Tech",
+     "Texas Tech University Red Raiders"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Drew Brees",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas Tech",
+    "name": "Red Raiders",
+    "aliases": [
+     "Texas Tech Red Raiders baseball",
+     "Texas Tech Matadors",
+     "Texas Tech University",
+     "Texas Technological College",
+     "Texas Tech",
+     "Tech",
+     "Texas Tech University Red Raiders"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Fran Tarkenton",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas Tech",
+    "name": "Red Raiders",
+    "aliases": [
+     "Texas Tech Red Raiders baseball",
+     "Texas Tech Matadors",
+     "Texas Tech University",
+     "Texas Technological College",
+     "Texas Tech",
+     "Tech",
+     "Texas Tech University Red Raiders"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "John Elway",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas Tech",
+    "name": "Red Raiders",
+    "aliases": [
+     "Texas Tech Red Raiders baseball",
+     "Texas Tech Matadors",
+     "Texas Tech University",
+     "Texas Technological College",
+     "Texas Tech",
+     "Tech",
+     "Texas Tech University Red Raiders"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Kurt Warner",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas Tech",
+    "name": "Red Raiders",
+    "aliases": [
+     "Texas Tech Red Raiders baseball",
+     "Texas Tech Matadors",
+     "Texas Tech University",
+     "Texas Technological College",
+     "Texas Tech",
+     "Tech",
+     "Texas Tech University Red Raiders"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Luke Kuechly",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas Tech",
+    "name": "Red Raiders",
+    "aliases": [
+     "Texas Tech Red Raiders baseball",
+     "Texas Tech Matadors",
+     "Texas Tech University",
+     "Texas Technological College",
+     "Texas Tech",
+     "Tech",
+     "Texas Tech University Red Raiders"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Peyton Manning",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas Tech",
+    "name": "Red Raiders",
+    "aliases": [
+     "Texas Tech Red Raiders baseball",
+     "Texas Tech Matadors",
+     "Texas Tech University",
+     "Texas Technological College",
+     "Texas Tech",
+     "Tech",
+     "Texas Tech University Red Raiders"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Roger Staubach",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas Tech",
+    "name": "Red Raiders",
+    "aliases": [
+     "Texas Tech Red Raiders baseball",
+     "Texas Tech Matadors",
+     "Texas Tech University",
+     "Texas Technological College",
+     "Texas Tech",
+     "Tech",
+     "Texas Tech University Red Raiders"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Shaun Alexander",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas Tech",
+    "name": "Red Raiders",
+    "aliases": [
+     "Texas Tech Red Raiders baseball",
+     "Texas Tech Matadors",
+     "Texas Tech University",
+     "Texas Technological College",
+     "Texas Tech",
+     "Tech",
+     "Texas Tech University Red Raiders"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Steve Young",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Texas Tech",
+    "name": "Red Raiders",
+    "aliases": [
+     "Texas Tech Red Raiders baseball",
+     "Texas Tech Matadors",
+     "Texas Tech University",
+     "Texas Technological College",
+     "Texas Tech",
+     "Tech",
+     "Texas Tech University Red Raiders"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Aidan O'Connell",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Anthony Richardson",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Bijan Robinson",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "De'Von Achane",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Jaren Hall",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Jalen Carter",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Josh Downs",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Jahmyr Gibbs",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Jonathan Mingo",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Puka Nacua",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Quentin Johnston",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Rashee Rice",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Sam LaPorta",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Tyson Bagent",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Tommy DeVito",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "New York",
+    "name": "Giants"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Zach Charbonnet",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Zay Flowers",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "A.J. Brown",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Barry Sanders",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Chad Johnson",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Davante Adams",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Drew Brees",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Darrelle Revis",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Deebo Samuel",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "DeMarcus Ware",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Eric Dickerson",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Ed Reed",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Jaire Alexander",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Jessie Bates III",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Justin Fields",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Kurt Warner",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Luke Kuechly",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Nick Chubb",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Cleveland",
+    "name": "Browns"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Neil Smith",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Peyton Manning",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Randy Moss",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Rhamondre Stevenson",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Rachaad White",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Russell Wilson",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Shaun Alexander",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Saquon Barkley",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "New York",
+    "name": "Giants"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Stefon Diggs",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Trevor Lawrence",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Terry McLaurin",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Troy Polamalu",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Tua Tagovailoa",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Vince Young",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "West Virginia",
+    "name": "Mountaineers baseball",
+    "aliases": [
+     "West Virginia Mountaineers",
+     "WVU",
+     "WVU Mountaineers",
+     "West Virginia University",
+     "University of West Virginia",
+     "West Virginia University, WVU",
+     "West Virginia",
+     "Agricultural College of West Virginia",
+     "West Virginia University Mountaineers"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Estadio Alfredo Harp Helú STAD",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Mexico City",
+    "name": "Diablos Rojos",
+    "aliases": [
+     "México Diablos Rojos",
+     "Diablos Rojos del México",
+     "Mexico City Red Devils",
+     "Diablos Rojos Femenil"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Mexican National Team Champions Juego de Estrellas 2025",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "México",
+    "name": "National Team"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Diablos Rojos del Mexico Champions Serie del Rey 2025",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Mexico City",
+    "name": "Diablos Rojos",
+    "aliases": [
+     "México Diablos Rojos",
+     "Diablos Rojos del México",
+     "Mexico City Red Devils",
+     "Diablos Rojos Femenil"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Ing. Mazon Rubio",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "",
+    "name": "Salón de la Fama del Béisbol Mexicano",
+    "aliases": [
+     "Mexican Hall of Fame"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Algodoneros de Union Laguna Softbol LOGO",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Torreón",
+    "name": "Algodoneros",
+    "aliases": [
+     "Algodoneros de Unión Laguna Sóftbol"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Pía MAS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Torreón",
+    "name": "Algodoneros",
+    "aliases": [
+     "Algodoneros de Unión Laguna Sóftbol"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Bravos de Leon LOGO",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "León",
+    "name": "Bravos",
+    "aliases": [
+     "Bravos de León",
+     "Bravos de León Femenil"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Lina La Felina",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Charros de Jalisco Femenil LOGO",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Jalisco",
+    "name": "Charros",
+    "aliases": [
+     "Charros de Jalisco Femenil"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Tequiliano",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Diablos Rojos Femenil LOGO",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Mexico City",
+    "name": "Diablos Rojos",
+    "aliases": [
+     "México Diablos Rojos",
+     "Diablos Rojos del México",
+     "Mexico City Red Devils",
+     "Diablos Rojos Femenil"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "El Aguila de Veracruz Softbol LOGO",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Veracruz",
+    "name": "El Águila",
+    "aliases": [
+     "El Águila de Veracruz",
+     "El Águila de Veracruz Sóftbol"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Gloria",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Naranjeros de Hermosillo Softbol LOGO",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Hermosillo",
+    "name": "Naranjeros",
+    "aliases": [
+     "Naranjeros de Hermosillo",
+     "Naranjeros de Hermosillo Sóftbol"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Beto Coyote",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Olmecas de Tabasco Femenil LOGO",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tabasco",
+    "name": "Olmecas",
+    "aliases": [
+     "Olmecas de Tabasco",
+     "Olmecas de Tabasco Femenil"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "La Chiqui",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Sultanes de Monterrey Femenil",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Monterrey",
+    "name": "Sultanes",
+    "aliases": [
+     "Sultanes de Monterrey",
+     "Sultanes de Monterrey Femenil"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Perro Sultan",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "La Furia",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Kickapoo Lucky Eagle Stadium",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Monclova",
+    "name": "Acereros",
+    "aliases": [
+     "Acereros del Norte",
+     "Acereros de Monclova",
+     "Norte Acereros"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "El Pollo Algodonero",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Estadio de la Revolucion",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Unión Laguna",
+    "name": "Algodoneros",
+    "aliases": [
+     "Algodoneros de Unión Laguna",
+     "Algodoneros del Unión Laguna"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Lonche de Adobada",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Unión Laguna",
+    "name": "Algodoneros",
+    "aliases": [
+     "Algodoneros de Unión Laguna",
+     "Algodoneros del Unión Laguna"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Estadio Francisco Villa",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Durango",
+    "name": "Caliente",
+    "aliases": [
+     "Caliente de Durango"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Hype Fries",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Durango",
+    "name": "Caliente",
+    "aliases": [
+     "Caliente de Durango"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Cornelio",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Estadio Alberto Romo Chavez",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Aguascalientes",
+    "name": "Rieleros",
+    "aliases": [
+     "Rieleros de Aguascalientes"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Kike Conejo",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Estadio Francisco I. Madero",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Saltillo",
+    "name": "Saraperos",
+    "aliases": [
+     "Saraperos de Saltillo"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Walmart Park",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Monterrey",
+    "name": "Sultanes",
+    "aliases": [
+     "Sultanes de Monterrey",
+     "Sultanes de Monterrey Femenil"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Tico el Teco",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Parque La Junta",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Dos Laredos",
+    "name": "Tecolotes",
+    "aliases": [
+     "Tecolotes de los Dos Laredos",
+     "Tecos de los Dos Laredos",
+     "Tecos",
+     "Dos Laredos Tecos"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Uni-Trade Stadium",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Dos Laredos",
+    "name": "Tecolotes",
+    "aliases": [
+     "Tecolotes de los Dos Laredos",
+     "Tecos de los Dos Laredos",
+     "Tecos",
+     "Dos Laredos Tecos"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Carne Asada",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Dos Laredos",
+    "name": "Tecolotes",
+    "aliases": [
+     "Tecolotes de los Dos Laredos",
+     "Tecos de los Dos Laredos",
+     "Tecos",
+     "Dos Laredos Tecos"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Toro Torin",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Mobil Park",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tijuana",
+    "name": "Toros",
+    "aliases": [
+     "Toros de Tijuana"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "CharroGallo",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Estadio Panamericano",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Jalisco",
+    "name": "Charros",
+    "aliases": [
+     "Charros de Jalisco"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Lonche de El Pesebre",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Jalisco",
+    "name": "Charros",
+    "aliases": [
+     "Charros de Jalisco"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Pepe Ponches",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Estadio Monumental Hector Espino",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Chihuahua",
+    "name": "Dorados",
+    "aliases": [
+     "Dorados de Chihuahua"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Montado de Chihuahua",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Chihuahua",
+    "name": "Dorados",
+    "aliases": [
+     "Dorados de Chihuahua"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "BravoLeon",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Estadio Domingo Santana",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "León",
+    "name": "Bravos",
+    "aliases": [
+     "Bravos de León",
+     "Bravos de León Femenil"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Rocco",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Tacos de Cochina",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Mexico City",
+    "name": "Diablos Rojos",
+    "aliases": [
+     "México Diablos Rojos",
+     "Diablos Rojos del México",
+     "Mexico City Red Devils",
+     "Diablos Rojos Femenil"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Pachi",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Estadio Universitario Beto Avila",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Veracruz",
+    "name": "El Águila",
+    "aliases": [
+     "El Águila de Veracruz",
+     "El Águila de Veracruz Sóftbol"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Volovan",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Veracruz",
+    "name": "El Águila",
+    "aliases": [
+     "El Águila de Veracruz",
+     "El Águila de Veracruz Sóftbol"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Tato",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Estadio Yu'va",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Oaxaca",
+    "name": "Guerreros",
+    "aliases": [
+     "Guerreros de Oaxaca"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Tlayadas",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Oaxaca",
+    "name": "Guerreros",
+    "aliases": [
+     "Guerreros de Oaxaca"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Leonel y Yuna",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Parque de Beisbol Kukulcan",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Yucatán",
+    "name": "Leones",
+    "aliases": [
+     "Leones de Yucatán"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Marquesitas",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Yucatán",
+    "name": "Leones",
+    "aliases": [
+     "Leones de Yucatán"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Pochi",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Estadio Centenario 27 de Febrero",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tabasco",
+    "name": "Olmecas",
+    "aliases": [
+     "Olmecas de Tabasco",
+     "Olmecas de Tabasco Femenil"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Butigarra",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tabasco",
+    "name": "Olmecas",
+    "aliases": [
+     "Olmecas de Tabasco",
+     "Olmecas de Tabasco Femenil"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Pepe Perico",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Estadio Hermanos Serdan",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Puebla",
+    "name": "Pericos",
+    "aliases": [
+     "Pericos de Puebla"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Cemitas",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Puebla",
+    "name": "Pericos",
+    "aliases": [
+     "Pericos de Puebla"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Lorencillo",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Estadio Cruz Azul Nelson Barrera Romellon",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Campeche",
+    "name": "Piratas",
+    "aliases": [
+     "Piratas de Campeche"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Pan de Cazon",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Campeche",
+    "name": "Piratas",
+    "aliases": [
+     "Piratas de Campeche"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Chacho",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Estadio Sherwin-Williams Beto Avila",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Choripan",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Quintana Roo",
+    "name": "Tigres",
+    "aliases": [
+     "Tigres de Quintana Roo"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Nacho",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Estadio Finsus",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Querétaro",
+    "name": "Conspiradores",
+    "aliases": [
+     "Conspiradores de Querétaro"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Salon de la Fama del Beisbol Mexicano LOGO",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "",
+    "name": "Salón de la Fama del Béisbol Mexicano",
+    "aliases": [
+     "Mexican Hall of Fame"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Acereros de Monclova",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Monclova",
+    "name": "Acereros",
+    "aliases": [
+     "Acereros del Norte",
+     "Acereros de Monclova",
+     "Norte Acereros"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Algodoneros de Union Laguna",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Unión Laguna",
+    "name": "Algodoneros",
+    "aliases": [
+     "Algodoneros de Unión Laguna",
+     "Algodoneros del Unión Laguna"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Caliente de Durango",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Durango",
+    "name": "Caliente",
+    "aliases": [
+     "Caliente de Durango"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Rieleros de Aguascalientes",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Aguascalientes",
+    "name": "Rieleros",
+    "aliases": [
+     "Rieleros de Aguascalientes"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Saraperos de Saltillo",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Saltillo",
+    "name": "Saraperos",
+    "aliases": [
+     "Saraperos de Saltillo"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Sultanes de Monterrey",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Monterrey",
+    "name": "Sultanes",
+    "aliases": [
+     "Sultanes de Monterrey",
+     "Sultanes de Monterrey Femenil"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Tecolotes de los Dos Laredos",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Dos Laredos",
+    "name": "Tecolotes",
+    "aliases": [
+     "Tecolotes de los Dos Laredos",
+     "Tecos de los Dos Laredos",
+     "Tecos",
+     "Dos Laredos Tecos"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Toros de Tijuana",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tijuana",
+    "name": "Toros",
+    "aliases": [
+     "Toros de Tijuana"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Charros de Jalisco",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Jalisco",
+    "name": "Charros",
+    "aliases": [
+     "Charros de Jalisco"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Dorados de Chihuahua",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Chihuahua",
+    "name": "Dorados",
+    "aliases": [
+     "Dorados de Chihuahua"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Bravos de Leon",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "León",
+    "name": "Bravos",
+    "aliases": [
+     "Bravos de León",
+     "Bravos de León Femenil"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Diablos Rojos del Mexico",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Mexico City",
+    "name": "Diablos Rojos",
+    "aliases": [
+     "México Diablos Rojos",
+     "Diablos Rojos del México",
+     "Mexico City Red Devils",
+     "Diablos Rojos Femenil"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "El Aguila de Veracruz",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Veracruz",
+    "name": "El Águila",
+    "aliases": [
+     "El Águila de Veracruz",
+     "El Águila de Veracruz Sóftbol"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Guerreros de Oaxaca",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Oaxaca",
+    "name": "Guerreros",
+    "aliases": [
+     "Guerreros de Oaxaca"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Leones de Yucatan",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Yucatán",
+    "name": "Leones",
+    "aliases": [
+     "Leones de Yucatán"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Olmecas de Tabasco",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tabasco",
+    "name": "Olmecas",
+    "aliases": [
+     "Olmecas de Tabasco",
+     "Olmecas de Tabasco Femenil"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Pericos de Puebla",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Puebla",
+    "name": "Pericos",
+    "aliases": [
+     "Pericos de Puebla"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Piratas de Campeche",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Campeche",
+    "name": "Piratas",
+    "aliases": [
+     "Piratas de Campeche"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Tigres de Quintana Roo",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Quintana Roo",
+    "name": "Tigres",
+    "aliases": [
+     "Tigres de Quintana Roo"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Conspiradores de Queretaro",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Querétaro",
+    "name": "Conspiradores",
+    "aliases": [
+     "Conspiradores de Querétaro"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Staff Photo",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Gateway",
+    "name": "Grizzlies"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Team Photo",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Gateway",
+    "name": "Grizzlies"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Izzy The Grizzlie",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Gateway",
+    "name": "Grizzlies"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Vladimir Guerrero",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Montreal",
+    "name": "Expos",
+    "aliases": [
+     "Expos"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Vladimir Guerrero",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Toronto",
+    "name": "Blue Jays"
+   },
+   {
+    "location": "Montreal",
+    "name": "Expos",
+    "aliases": [
+     "Expos"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "AL Champions ALC",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Toronto",
+    "name": "Blue Jays"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "NL Champions NLC",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Los Angeles",
+    "name": "Dodgers",
+    "aliases": [
+     "Los Angeles"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "World Series Highlights WSHL",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Los Angeles",
+    "name": "Dodgers",
+    "aliases": [
+     "Los Angeles"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Keith Hernandez / Nolan Arenado",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Angels Team / Norm Sherry TC / MGR / TCL",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "California",
+    "name": "Angels"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Brewers Team / Alex Grammas TC / MGR / TCL",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "1976 A.L. Championship LCS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "New York",
+    "name": "Yankees"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "1976 N.L. Championship LCS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Cincinnati",
+    "name": "Reds"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "1976 World Series WS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Cincinnati",
+    "name": "Reds"
+   },
+   {
+    "location": "New York",
+    "name": "Yankees"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Mariners Team TC, MGR, TCL (Darrell Johnson / Don Bryant / Jim Busby / Vada Pinson / Wes Stock)",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Albert Pujols / Nolan Arenado",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "San Francisco Giants / New York Yankees",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "San Francisco",
+    "name": "Giants",
+    "aliases": [
+     "San Francisco"
+    ]
+   },
+   {
+    "location": "New York",
+    "name": "Yankees"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Athletics / Milwaukee Brewers",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "",
+    "name": "Athletics",
+    "aliases": [
+     "Oakland Athletics"
+    ]
+   },
+   {
+    "location": "Milwaukee",
+    "name": "Brewers"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Tampa Bay Rays ALDS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tampa Bay",
+    "name": "Rays"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Cleveland Guardians ALDS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Cleveland",
+    "name": "Guardians"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Los Angeles Dodgers NLDS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Los Angeles",
+    "name": "Dodgers",
+    "aliases": [
+     "Los Angeles"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Milwaukee Brewers NLDS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Milwaukee",
+    "name": "Brewers"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Milwaukee Brewers NLCS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Milwaukee",
+    "name": "Brewers"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Tampa Bay Rays ALCS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tampa Bay",
+    "name": "Rays"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Tampa Bay Rays / Milwaukee Brewers WS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tampa Bay",
+    "name": "Rays"
+   },
+   {
+    "location": "Milwaukee",
+    "name": "Brewers"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Milwaukee Brewers WS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Milwaukee",
+    "name": "Brewers"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Tampa Bay Rays WS",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tampa Bay",
+    "name": "Rays"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Bryce Bradford",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "St. Louis",
+    "name": "Cardinals"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Chan Ho Park",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Team Italy",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "",
+    "name": "Italy"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Team Canada",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "",
+    "name": "Canada"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Team Dominican Republic",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Dominican Republic",
+    "name": "National Baseball Team",
+    "aliases": [
+     "Dominican Republic"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Team Venezuela",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "",
+    "name": "Venezuela"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "2025 NFC Championship Game CCG",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Seattle",
+    "name": "Seahawks"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "2025 AFC Championship Game CCG",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "New England",
+    "name": "Patriots"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Super Bowl LX SBLX",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Seattle",
+    "name": "Seahawks"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Arizona Cardinals",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Arizona",
+    "name": "Cardinals"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Atlanta Falcons",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Atlanta",
+    "name": "Falcons"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Baltimore Ravens",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Baltimore",
+    "name": "Ravens"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Buffalo Bills",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Buffalo",
+    "name": "Bills"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Carolina Panthers",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Carolina",
+    "name": "Panthers"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Chicago Bears",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Chicago",
+    "name": "Bears"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Cincinnati Bengals",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Cincinnati",
+    "name": "Bengals"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Cleveland Browns",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Cleveland",
+    "name": "Browns"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Dallas Cowboys",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Dallas",
+    "name": "Cowboys"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Denver Broncos",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Denver",
+    "name": "Broncos"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Detroit Lions",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Detroit",
+    "name": "Lions"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Green Bay Packers",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Green Bay",
+    "name": "Packers"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Houston Texans",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Houston",
+    "name": "Texans"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Indianapolis Colts",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Indianapolis",
+    "name": "Colts"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Jacksonville Jaguars",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Jacksonville",
+    "name": "Jaguars"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Kansas City Chiefs",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Kansas City",
+    "name": "Chiefs"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Las Vegas Raiders",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Las Vegas",
+    "name": "Raiders"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Los Angeles Chargers",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Los Angeles",
+    "name": "Chargers"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Los Angeles Rams",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Los Angeles",
+    "name": "Rams"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Miami Dolphins",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Miami",
+    "name": "Dolphins"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Minnesota Vikings",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Minnesota",
+    "name": "Vikings"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "New England Patriots",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "New England",
+    "name": "Patriots"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "New Orleans Saints",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "New Orleans",
+    "name": "Saints"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "New York Giants",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "New York",
+    "name": "Giants"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "New York Jets",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "New York",
+    "name": "Jets"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Philadelphia Eagles",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Philadelphia",
+    "name": "Eagles"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Pittsburgh Steelers",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Pittsburgh",
+    "name": "Steelers"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "San Francisco 49ers",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "San Francisco",
+    "name": "49ers"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Seattle Seahawks",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Seattle",
+    "name": "Seahawks"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Tampa Bay Buccaneers",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tampa Bay",
+    "name": "Buccaneers"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Tennessee Titans",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tennessee",
+    "name": "Titans"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Washington Commanders",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Washington",
+    "name": "Commanders",
+    "aliases": [
+     "Washington Commanders Rookie"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Harry Hawk",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Mar-Kun",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "To Lucky",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Tsubami",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Giabbit",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "DB. Starman",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Buffalo Bull",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Leo",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Frep the Fox",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Clutch",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Chris Olave",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Arizona State",
+    "name": "Sun Devils baseball",
+    "aliases": [
+     "Arizona State Sun Devils",
+     "ASU Sun Devils",
+     "Arizona State University",
+     "Territorial Normal School",
+     "Tempe State Teachers College",
+     "Tempe Normal School",
+     "Normal School of Arizona",
+     "ASU Tempe",
+     "Arizona Territorial Normal School",
+     "Arizona State Teachers College",
+     "Arizona State College",
+     "Arizona State",
+     "Arizona Normal School",
+     "Arizona State University Sun Devils"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Garrett Wilson",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Arizona State",
+    "name": "Sun Devils baseball",
+    "aliases": [
+     "Arizona State Sun Devils",
+     "ASU Sun Devils",
+     "Arizona State University",
+     "Territorial Normal School",
+     "Tempe State Teachers College",
+     "Tempe Normal School",
+     "Normal School of Arizona",
+     "ASU Tempe",
+     "Arizona Territorial Normal School",
+     "Arizona State Teachers College",
+     "Arizona State College",
+     "Arizona State",
+     "Arizona Normal School",
+     "Arizona State University Sun Devils"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Malik Willis",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Arizona State",
+    "name": "Sun Devils baseball",
+    "aliases": [
+     "Arizona State Sun Devils",
+     "ASU Sun Devils",
+     "Arizona State University",
+     "Territorial Normal School",
+     "Tempe State Teachers College",
+     "Tempe Normal School",
+     "Normal School of Arizona",
+     "ASU Tempe",
+     "Arizona Territorial Normal School",
+     "Arizona State Teachers College",
+     "Arizona State College",
+     "Arizona State",
+     "Arizona Normal School",
+     "Arizona State University Sun Devils"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Tyler Allgeier",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Arizona State",
+    "name": "Sun Devils baseball",
+    "aliases": [
+     "Arizona State Sun Devils",
+     "ASU Sun Devils",
+     "Arizona State University",
+     "Territorial Normal School",
+     "Tempe State Teachers College",
+     "Tempe Normal School",
+     "Normal School of Arizona",
+     "ASU Tempe",
+     "Arizona Territorial Normal School",
+     "Arizona State Teachers College",
+     "Arizona State College",
+     "Arizona State",
+     "Arizona Normal School",
+     "Arizona State University Sun Devils"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Treylon Burks",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Arizona State",
+    "name": "Sun Devils baseball",
+    "aliases": [
+     "Arizona State Sun Devils",
+     "ASU Sun Devils",
+     "Arizona State University",
+     "Territorial Normal School",
+     "Tempe State Teachers College",
+     "Tempe Normal School",
+     "Normal School of Arizona",
+     "ASU Tempe",
+     "Arizona Territorial Normal School",
+     "Arizona State Teachers College",
+     "Arizona State College",
+     "Arizona State",
+     "Arizona Normal School",
+     "Arizona State University Sun Devils"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Chris Olave",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Auburn",
+    "name": "Tigers baseball",
+    "aliases": [
+     "Auburn Tigers",
+     "Auburn University",
+     "Auburn College",
+     "Alabama Polytechnic Institute",
+     "AUM",
+     "Auburn University Tigers",
+     "Auburn"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Garrett Wilson",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Auburn",
+    "name": "Tigers baseball",
+    "aliases": [
+     "Auburn Tigers",
+     "Auburn University",
+     "Auburn College",
+     "Alabama Polytechnic Institute",
+     "AUM",
+     "Auburn University Tigers",
+     "Auburn"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Malik Willis",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Auburn",
+    "name": "Tigers baseball",
+    "aliases": [
+     "Auburn Tigers",
+     "Auburn University",
+     "Auburn College",
+     "Alabama Polytechnic Institute",
+     "AUM",
+     "Auburn University Tigers",
+     "Auburn"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Treylon Burks",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Auburn",
+    "name": "Tigers baseball",
+    "aliases": [
+     "Auburn Tigers",
+     "Auburn University",
+     "Auburn College",
+     "Alabama Polytechnic Institute",
+     "AUM",
+     "Auburn University Tigers",
+     "Auburn"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Travon Walker",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Auburn",
+    "name": "Tigers baseball",
+    "aliases": [
+     "Auburn Tigers",
+     "Auburn University",
+     "Auburn College",
+     "Alabama Polytechnic Institute",
+     "AUM",
+     "Auburn University Tigers",
+     "Auburn"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Big Swing Rochester",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Rochester",
+    "name": "Red Wings"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Marshall Field",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Rocky",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Mr. Celery",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Title Card / HDR",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Louisville",
+    "name": "Bats"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Buddy Bat",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Stomper",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Checklist",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Lake Erie",
+    "name": "Crushers"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Ben's Card World",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Pensacola",
+    "name": "Blue Wahoos"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Title Card / HDR",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Oklahoma City",
+    "name": "Comets"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Parker T. Bear",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Title Card / HDR",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Hub City",
+    "name": "Spartanburgers"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Rusty the RailCat",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Underground Case Breaks SPON",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Gary SouthShore",
+    "name": "RailCats"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Stryker",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Skipper",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Title Card / HDR",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Hagerstown",
+    "name": "Flying Boxcars"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Mason",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Fly Guys",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Columbia",
+    "name": "Fireflies"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Shelly",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Shelldon",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Looie the Lookout",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Rhubarb",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Checklist",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tacoma",
+    "name": "Rainiers"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Homer",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Split",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Grub the Gator",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Team Photo",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Rochester",
+    "name": "Red Wings"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Spikes / Mittsy MAS",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Trevor Burmeister",
+  "linkedPlayers": 0,
+  "pending": [
+   "Trevor Burmeister"
+  ],
+  "teams": [
+   {
+    "location": "Portland",
+    "name": "Sea Dogs"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Kyle Sasala",
+  "linkedPlayers": 0,
+  "pending": [
+   "Kyle Sasala"
+  ],
+  "teams": [
+   {
+    "location": "Portland",
+    "name": "Sea Dogs"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Jonah Mondloch",
+  "linkedPlayers": 0,
+  "pending": [
+   "Jonah Mondloch"
+  ],
+  "teams": [
+   {
+    "location": "Portland",
+    "name": "Sea Dogs"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Kelsey Branstetter",
+  "linkedPlayers": 0,
+  "pending": [
+   "Kelsey Branstetter"
+  ],
+  "teams": [
+   {
+    "location": "Portland",
+    "name": "Sea Dogs"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Slugger",
+  "linkedPlayers": 0,
+  "pending": [
+   "Slugger"
+  ],
+  "teams": [
+   {
+    "location": "Portland",
+    "name": "Sea Dogs"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Elijah Boyer",
+  "linkedPlayers": 0,
+  "pending": [
+   "Elijah Boyer"
+  ],
+  "teams": [
+   {
+    "location": "Portland",
+    "name": "Sea Dogs"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Isaiah Paige",
+  "linkedPlayers": 0,
+  "pending": [
+   "Isaiah Paige"
+  ],
+  "teams": [
+   {
+    "location": "Portland",
+    "name": "Sea Dogs"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Shelby Perry",
+  "linkedPlayers": 0,
+  "pending": [
+   "Shelby Perry"
+  ],
+  "teams": [
+   {
+    "location": "Portland",
+    "name": "Sea Dogs"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Rowan Amann",
+  "linkedPlayers": 0,
+  "pending": [
+   "Rowan Amann"
+  ],
+  "teams": [
+   {
+    "location": "Portland",
+    "name": "Sea Dogs"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Lou E. Loon",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Bucky",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Capi",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Ozzie",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Annie MAS",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Kahler Key",
+  "linkedPlayers": 0,
+  "pending": [
+   "Kahler Key"
+  ],
+  "teams": [
+   {
+    "location": "Fargo-Moorhead",
+    "name": "Redhawks"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Robbie Lopez",
+  "linkedPlayers": 0,
+  "pending": [
+   "Robbie Lopez"
+  ],
+  "teams": [
+   {
+    "location": "Fargo-Moorhead",
+    "name": "Redhawks"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Matt Walker",
+  "linkedPlayers": 0,
+  "pending": [
+   "Matt Walker"
+  ],
+  "teams": [
+   {
+    "location": "Fargo-Moorhead",
+    "name": "Redhawks"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Cover Card HDR",
+  "linkedPlayers": 0,
+  "pending": [
+   "Cover Card HDR"
+  ],
+  "teams": [
+   {
+    "location": "Fargo-Moorhead",
+    "name": "Redhawks"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Hawkeye",
+  "linkedPlayers": 0,
+  "pending": [
+   "Hawkeye"
+  ],
+  "teams": [
+   {
+    "location": "Fargo-Moorhead",
+    "name": "Redhawks"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Rowdy",
+  "linkedPlayers": 0,
+  "pending": [
+   "Rowdy"
+  ],
+  "teams": [
+   {
+    "location": "Fargo-Moorhead",
+    "name": "Redhawks"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Superfan",
+  "linkedPlayers": 0,
+  "pending": [
+   "Superfan"
+  ],
+  "teams": [
+   {
+    "location": "Fargo-Moorhead",
+    "name": "Redhawks"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Atlanta Black Crackers",
+  "linkedPlayers": 0,
+  "pending": [
+   "Atlanta Black Crackers"
+  ],
+  "teams": [
+   {
+    "location": "Atlanta",
+    "name": "Black Crackers"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Baltimore Black Sox",
+  "linkedPlayers": 0,
+  "pending": [
+   "Baltimore Black Sox"
+  ],
+  "teams": [
+   {
+    "location": "Baltimore",
+    "name": "Black Sox"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Baltimore Elite Giants",
+  "linkedPlayers": 0,
+  "pending": [
+   "Baltimore Elite Giants"
+  ],
+  "teams": [
+   {
+    "location": "Baltimore",
+    "name": "Elite Giants"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Birmingham Black Barons",
+  "linkedPlayers": 0,
+  "pending": [
+   "Birmingham Black Barons"
+  ],
+  "teams": [
+   {
+    "location": "Birmingham",
+    "name": "Black Barons"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Brooklyn Royal Giants",
+  "linkedPlayers": 0,
+  "pending": [
+   "Brooklyn Royal Giants"
+  ],
+  "teams": [
+   {
+    "location": "Brooklyn",
+    "name": "Royal Giants"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Chicago American Giants",
+  "linkedPlayers": 0,
+  "pending": [
+   "Chicago American Giants"
+  ],
+  "teams": [
+   {
+    "location": "Chicago",
+    "name": "American Giants"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Homestead Grays",
+  "linkedPlayers": 0,
+  "pending": [
+   "Homestead Grays"
+  ],
+  "teams": [
+   {
+    "location": "Homestead",
+    "name": "Grays"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Indianapolis Clowns",
+  "linkedPlayers": 0,
+  "pending": [
+   "Indianapolis Clowns"
+  ],
+  "teams": [
+   {
+    "location": "Indianapolis",
+    "name": "Clowns"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Kansas City Monarchs",
+  "linkedPlayers": 0,
+  "pending": [
+   "Kansas City Monarchs"
+  ],
+  "teams": [
+   {
+    "location": "Kansas City",
+    "name": "Monarchs"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Memphis Red Sox",
+  "linkedPlayers": 0,
+  "pending": [
+   "Memphis Red Sox"
+  ],
+  "teams": [
+   {
+    "location": "Memphis",
+    "name": "Red Sox"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "New York Black Yankees",
+  "linkedPlayers": 0,
+  "pending": [
+   "New York Black Yankees"
+  ],
+  "teams": [
+   {
+    "location": "New York",
+    "name": "Black Yankees"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "New York Cubans",
+  "linkedPlayers": 0,
+  "pending": [
+   "New York Cubans"
+  ],
+  "teams": [
+   {
+    "location": "New York",
+    "name": "Cubans"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Newark Eagles",
+  "linkedPlayers": 0,
+  "pending": [
+   "Newark Eagles"
+  ],
+  "teams": [
+   {
+    "location": "Newark",
+    "name": "Eagles"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Philadelphia Stars",
+  "linkedPlayers": 0,
+  "pending": [
+   "Philadelphia Stars"
+  ],
+  "teams": [
+   {
+    "location": "Philadelphia",
+    "name": "Stars"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Pittsburgh Crawfords",
+  "linkedPlayers": 0,
+  "pending": [
+   "Pittsburgh Crawfords"
+  ],
+  "teams": [
+   {
+    "location": "Pittsburgh",
+    "name": "Crawfords"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Sawyer Black",
+  "linkedPlayers": 0,
+  "pending": [
+   "Sawyer Black"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Folger Boaz",
+  "linkedPlayers": 0,
+  "pending": [
+   "Folger Boaz"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Jake Cackovic",
+  "linkedPlayers": 0,
+  "pending": [
+   "Jake Cackovic"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Tom Chmielewski",
+  "linkedPlayers": 0,
+  "pending": [
+   "Tom Chmielewski"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Boston Flannery",
+  "linkedPlayers": 0,
+  "pending": [
+   "Boston Flannery"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Carter French",
+  "linkedPlayers": 0,
+  "pending": [
+   "Carter French"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Caden Glauber",
+  "linkedPlayers": 0,
+  "pending": [
+   "Caden Glauber"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Perry Hargett",
+  "linkedPlayers": 0,
+  "pending": [
+   "Perry Hargett"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Talan Holiday",
+  "linkedPlayers": 0,
+  "pending": [
+   "Talan Holiday"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Tyler Howe",
+  "linkedPlayers": 0,
+  "pending": [
+   "Tyler Howe"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Olin Johnson",
+  "linkedPlayers": 0,
+  "pending": [
+   "Olin Johnson"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Rom Kellis",
+  "linkedPlayers": 0,
+  "pending": [
+   "Rom Kellis"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Riley Leatherman",
+  "linkedPlayers": 0,
+  "pending": [
+   "Riley Leatherman"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Tim Lawson",
+  "linkedPlayers": 0,
+  "pending": [
+   "Tim Lawson"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Justin Mabe",
+  "linkedPlayers": 0,
+  "pending": [
+   "Justin Mabe"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Michael Maginnis",
+  "linkedPlayers": 0,
+  "pending": [
+   "Michael Maginnis"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Walker McDuffie",
+  "linkedPlayers": 0,
+  "pending": [
+   "Walker McDuffie"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Matt McKnight",
+  "linkedPlayers": 0,
+  "pending": [
+   "Matt McKnight"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Cooper Nicholson",
+  "linkedPlayers": 0,
+  "pending": [
+   "Cooper Nicholson"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Jadyn Nunez",
+  "linkedPlayers": 0,
+  "pending": [
+   "Jadyn Nunez"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Cameron Padgett",
+  "linkedPlayers": 0,
+  "pending": [
+   "Cameron Padgett"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Erik Paulsen",
+  "linkedPlayers": 0,
+  "pending": [
+   "Erik Paulsen"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Kyle Percival",
+  "linkedPlayers": 0,
+  "pending": [
+   "Kyle Percival"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Amos Rich",
+  "linkedPlayers": 0,
+  "pending": [
+   "Amos Rich"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Camron Seagraves",
+  "linkedPlayers": 0,
+  "pending": [
+   "Camron Seagraves"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Lee Sowers",
+  "linkedPlayers": 0,
+  "pending": [
+   "Lee Sowers"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "AJ Terry",
+  "linkedPlayers": 0,
+  "pending": [
+   "AJ Terry"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Andrew Wallen",
+  "linkedPlayers": 0,
+  "pending": [
+   "Andrew Wallen"
+  ],
+  "teams": [
+   {
+    "location": "North Carolina",
+    "name": "Tar Heels",
+    "aliases": [
+     "North Carolina Tar Heels baseball",
+     "UNC Tar Heels",
+     "University of North Carolina at Chapel Hill Tar Heels",
+     "University of North Carolina Tar Heels",
+     "University of North Carolina at Chapel Hill",
+     "University of North Carolina–Chapel Hill",
+     "UNCCH",
+     "UNC-Chapel Hill",
+     "UNC-CH",
+     "UNC Chapel Hill",
+     "UNC baseball",
+     "North Carolina"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Baxter",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Wally the Green Monster",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Southpaw",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Dinger",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Bernie Brewer",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Rosie Red",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Mr. Red",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Mariner Moose",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Sluggerrr",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "T.C. Bear",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Mr. Met",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Rangers Captain",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Screech",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Mrs. Met",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Paws",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Pirate Parrot",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Clark",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Phillie Phanatic",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Orbit",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Fredbird",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Raymond",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Blooper",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Oriole Bird",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Slider",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Tessie",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Barrelman",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "ACE",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Swinging Friar",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Billy the Marlin",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Peanuts",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Bo the Beaver",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Gapper",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Mr. Redlegs",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Quackerjack",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Clubhouse Staff CM",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Long Island",
+    "name": "Ducks"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Hawks Field STAD",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Nebraska",
+    "name": "Cornhuskers",
+    "aliases": [
+     "Nebraska Cornhuskers baseball",
+     "'Huskers",
+     "University of Nebraska–Lincoln",
+     "University of Nebraska-Lincoln",
+     "University of Nebraska at Lincoln",
+     "U of N Lincoln",
+     "Nebraska-Lincoln",
+     "University of Nebraska",
+     "UNL",
+     "Nebraska",
+     "University of Nebraska–Lincoln Cornhuskers"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Herbie Husker",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Lil' Red",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Haymarket Park",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Lincoln",
+    "name": "Saltdogs"
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Team Logo HDR",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Vermont",
+    "name": "Mountaineers"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Skip",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Central Park",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Fenway Park opens",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Centennial Olympic Park Bombing",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Estadio Alfredo Harp Helu",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Mexico City",
+    "name": "Diablos Rojos",
+    "aliases": [
+     "México Diablos Rojos",
+     "Diablos Rojos del México",
+     "Mexico City Red Devils",
+     "Diablos Rojos Femenil"
+    ]
+   }
+  ],
+  "expect": [
+   "STAD"
+  ]
+ },
+ {
+  "name": "Algodoneros de Union Laguna Softbol LOGO",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Unión Laguna",
+    "name": "Algodoneros",
+    "aliases": [
+     "Algodoneros de Unión Laguna",
+     "Algodoneros del Unión Laguna"
+    ]
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Pia",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Hyeseong Kim / Chan Ho Park",
+  "linkedPlayers": 1,
+  "expect": []
+ },
+ {
+  "name": "Ulysses S. Young",
+  "linkedPlayers": 0,
+  "pending": [
+   "Ulysses S. Young"
+  ],
+  "teams": [
+   {
+    "location": "Indianapolis",
+    "name": "Clowns"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Willie Smith",
+  "linkedPlayers": 0,
+  "pending": [
+   "Willie Smith"
+  ],
+  "teams": [
+   {
+    "location": "Birmingham",
+    "name": "Black Barons"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Bobby Sanders",
+  "linkedPlayers": 0,
+  "pending": [
+   "Bobby Sanders"
+  ],
+  "teams": [
+   {
+    "location": "Birmingham",
+    "name": "Black Barons"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Josh Johnson",
+  "linkedPlayers": 0,
+  "pending": [
+   "Josh Johnson"
+  ],
+  "teams": [
+   {
+    "location": "Homestead",
+    "name": "Grays"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Joe Taylor",
+  "linkedPlayers": 0,
+  "pending": [
+   "Joe Taylor"
+  ],
+  "teams": [
+   {
+    "location": "Chicago",
+    "name": "American Giants"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Earl Johnson",
+  "linkedPlayers": 0,
+  "pending": [
+   "Earl Johnson"
+  ],
+  "teams": [
+   {
+    "location": "Boston",
+    "name": "Red Sox"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Al Smith",
+  "linkedPlayers": 0,
+  "pending": [
+   "Al Smith"
+  ],
+  "teams": [
+   {
+    "location": "Cleveland",
+    "name": "Indians"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Jack Wilson",
+  "linkedPlayers": 0,
+  "pending": [
+   "Jack Wilson"
+  ],
+  "teams": [
+   {
+    "location": "Boston",
+    "name": "Red Sox"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Hawks",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Fukuoka",
+    "name": "SoftBank Hawks",
+    "aliases": [
+     "Fukuoka Daiei Hawks"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Fighters",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Hokkaido",
+    "name": "Nippon-Ham Fighters",
+    "aliases": [
+     "Nippon Ham Fighters"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Buffaloes",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Orix",
+    "name": "Buffaloes",
+    "aliases": [
+     "Orix BlueWave",
+     "ORIX Blue Wave"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Rakuten Eagles",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tohoku",
+    "name": "Rakuten Golden Eagles"
+   }
+  ],
+  "expect": []
+ },
+ {
+  "name": "Lions",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Saitama",
+    "name": "Seibu Lions",
+    "aliases": [
+     "Seibu Lions"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Marines",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Chiba",
+    "name": "Lotte Marines"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Hanshin Tigers",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Hanshin",
+    "name": "Tigers"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "DeNA Baystars",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Yokohama",
+    "name": "DeNA BayStars"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Giants",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "",
+    "name": "Yomiuri Giants"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Dragons",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "",
+    "name": "Chunichi Dragons"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Carp",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Hiroshima",
+    "name": "Toyo Carp"
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "Swallows",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Tokyo",
+    "name": "Yakult Swallows",
+    "aliases": [
+     "Yakult Swallows"
+    ]
+   }
+  ],
+  "expect": [
+   "TC"
+  ]
+ },
+ {
+  "name": "World Series Champions",
+  "linkedPlayers": 0,
+  "teams": [
+   {
+    "location": "Los Angeles",
+    "name": "Dodgers",
+    "aliases": [
+     "Los Angeles"
+    ]
+   }
+  ],
+  "expect": []
+ }
+]
