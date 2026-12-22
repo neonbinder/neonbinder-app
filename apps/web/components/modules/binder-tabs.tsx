@@ -4,6 +4,7 @@ import {
   HomeIcon,
   RectangleStackIcon,
   ArchiveBoxIcon,
+  CameraIcon,
   ChatBubbleLeftRightIcon,
   PrinterIcon,
   UserIcon,
@@ -111,6 +112,13 @@ export const NAV_ITEMS: NavItem[] = [
     path: "/inventory",
     icon: ArchiveBoxIcon,
     hueClass: "tab-hue-yellow",
+  },
+  {
+    // NEO-931 — Add cards from photos, into any binder or box.
+    label: "Add Cards",
+    path: "/add-cards",
+    icon: CameraIcon,
+    hueClass: "tab-hue-pink",
   },
   {
     // NEO-720 — collectors' requests to the crew, with the crew's replies.

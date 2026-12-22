@@ -80,3 +80,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Combined entry links resolve by any member id](combined-entry-links-resolve-by-any-member-id.md) — a folded list entry answers ?id= lookups by every member, gathers every member's card ids
 - [Free-text combobox: Enter keeps typed](reference_free_text_combobox_enter_keeps_typed.md) — Autocomplete enterKeepsTyped; host skips defaultPrevented Enter; hold a write without disabling
 - [Binder setting touches four places](reference_binder_setting_touches_four_places.md) — settings key lists in convexStore (x2), store.ts demoOps, MyBindersTab words; ShelfBinder lives in shelf-model.ts
+- [Side view outside the side pages](pattern_reuse_a_side_screen_outside_the_side_pages.md) — providers + PageHost; ParamLink ?tab= redirect; side follows an in-view pick (NEO-931)

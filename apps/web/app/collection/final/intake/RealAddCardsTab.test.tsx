@@ -60,6 +60,12 @@ const mocks = vi.hoisted(() => {
       listing: undefined as object | undefined,
       side: "collection" as "collection" | "inventory",
       homes: [] as { id: string; name: string; kind: "binder" | "box" }[],
+      /** NEO-931 — `homesOnSide` answers each side's own of `homes`, as the real one does (the Add Cards page). */
+      sided: false,
+      /** NEO-931 — the listing gate per home, over `gate`. */
+      gateByHome: {} as Record<string, ListingGateView>,
+      /** What `listMyIntakeRuns` answers. */
+      recent: [] as unknown[],
       /** What `useContainers` answers; undefined = the shelf is still loading (NEO-416). */
       containers: [] as unknown[] | undefined,
       /** The signed-in user (`useAuth`); the held photos are keyed by it. */
@@ -116,7 +122,7 @@ vi.mock("convex/react", () => ({
       case "intakeRuns.getIntakeRun":
         return mocks.data.run;
       case "intakeRuns.listMyIntakeRuns":
-        return [];
+        return mocks.data.recent;
       case "placeholderPipeline.getPlaceholderJob":
         return mocks.data.job;
       case "placeholderPipeline.listPlaceholderImages":
@@ -134,12 +140,18 @@ vi.mock("convex/react", () => ({
   useMutation: (ref: string) => mocks.mutation(ref),
   useAction: (ref: string) => mocks.mutation(ref),
 }));
-vi.mock("../data/store", () => ({
-  useSide: () => mocks.data.side,
+vi.mock("../data/store", async () => {
+  const { createContext, createElement, useContext } = await import("react");
+  const SideOver = createContext<string | null>(null);
+  return {
+  SideProvider: ({ value, children }: { value: string; children: ReactNode }) =>
+    createElement(SideOver.Provider, { value }, children),
+  useSide: () => useContext(SideOver) ?? mocks.data.side,
   useContainers: () => mocks.data.containers,
-  homesOnSide: () => mocks.data.homes,
+  homesOnSide: (_containers: unknown, side: string) =>
+    mocks.data.sided ? mocks.data.homes.filter((h) => (h.kind === "box") === (side === "inventory")) : mocks.data.homes,
   useDefaultCondition: () => mocks.data.usualCondition,
-  useListingGate: () => mocks.data.gate,
+  useListingGate: (homeId: string | null) => mocks.data.gateByHome[homeId ?? ""] ?? mocks.data.gate,
   useListing: () => mocks.data.listing,
   useCommonPrices: () => mocks.data.common,
   useCopyPhotos: () => mocks.data.copyPhotos,
@@ -147,7 +159,8 @@ vi.mock("../data/store", () => ({
   writeErrorMessage: (e: unknown) => (e instanceof Error ? e.message : "Something went wrong."),
   isCommonPriceRefusal: (e: unknown) => (e as { data?: { code?: string } } | null)?.data?.code === "COMMON_PRICE_NEEDED",
   useCard: (id: string | null) => (id ? (mocks.data.cards[id] ?? null) : null),
-}));
+  };
+});
 // The picked set's checklist is the Checklists tab's own component and has its
 // own test (AddCardsChecklist.test.tsx); here it is a stand-in that shows what it was handed.
 vi.mock("./AddCardsChecklist", () => ({
@@ -393,6 +406,9 @@ beforeEach(() => {
   mocks.data.listing = undefined;
   mocks.data.side = "collection";
   mocks.data.homes = [];
+  mocks.data.sided = false;
+  mocks.data.gateByHome = {};
+  mocks.data.recent = [];
   mocks.data.containers = [];
   mocks.data.userId = "u1";
   mocks.data.usualCondition = "Near Mint";
@@ -5628,5 +5644,233 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
     const { container, rerender } = show([1, 2], (n) => rowOf(n, n === 2 ? { repeatOfPairId: "pair0" } : {}));
     await fileButton(2, "Rookies");
     await expectAccessibleInBothModes(container, { label: "Intake, Fits buttons", rerender });
+  });
+});
+
+describe("RealAddCardsTab on the Add Cards page (NEO-931)", () => {
+  const onSide = vi.fn();
+  const SHELF = [
+    { id: "main", name: "Main", kind: "binder" as const },
+    { id: "rainbow", name: "Rainbows", kind: "binder" as const },
+    { id: "unsorted", name: "Unsorted", kind: "box" as const },
+    { id: "show", name: "Show box", kind: "box" as const },
+  ];
+  const PICK_LINE = "Pick a binder or box first: the cards need somewhere to go.";
+
+  function Page({ initial = "/add-cards" }: { initial?: string }) {
+    return (
+      <MemoryRouter initialEntries={[initial]}>
+        <PageApiContext.Provider value={pageApi}>
+          <RealAddCardsTab anyHome onSide={onSide} selectedCardId={null} />
+          <Address />
+        </PageApiContext.Provider>
+      </MemoryRouter>
+    );
+  }
+  const picker = () => screen.getByRole("combobox", { name: "Put them in" }) as HTMLSelectElement;
+  const pickHome = async (id: string) => {
+    await act(async () => {
+      fireEvent.change(picker(), { target: { value: id } });
+    });
+    await frames();
+  };
+  const optionsIn = (group: string) =>
+    Array.from(within(picker()).getByRole("group", { name: group }).querySelectorAll("option")).map((o) => o.textContent);
+  const checklist = () => screen.queryByRole("region", { name: "Checklist stand-in" });
+
+  beforeEach(() => {
+    onSide.mockClear();
+    mocks.realZone.current = true;
+    mocks.data.sided = true;
+    mocks.data.run = null;
+    mocks.data.job = null;
+    mocks.data.homes = [...SHELF];
+    mocks.data.gate = BINDER;
+    mocks.data.gateByHome = { show: HELD, unsorted: PRICED };
+    armSend();
+  });
+
+  it("starts with nothing picked: Main and Unsorted are offered, grouped, and no price or checklist shows", async () => {
+    render(<Page />);
+    expect(picker().value).toBe("");
+    expect(picker().selectedOptions[0].textContent).toBe("Pick a binder or box");
+    expect(picker().selectedOptions[0].disabled).toBe(true);
+    expect(optionsIn("Binders")).toEqual(["Main", "Rainbows"]);
+    expect(optionsIn("Boxes")).toEqual(["Unsorted", "Show box"]);
+    await pickSet();
+    expect(picker().value).toBe("");
+    expect(checklist()).toBeNull();
+    fireEvent.click(defaultsButton());
+    expect(noMinPrice()).toBeNull();
+  });
+
+  it("refuses a drop with no home, and holds the scanner code", async () => {
+    render(<Page />);
+    await pickSet();
+    await dropOnZone([photoOf("a.jpg")]);
+    await act(async () => {});
+    expect(screen.getByRole("status", { name: "Add cards status" }).textContent).toBe(PICK_LINE);
+    expect(readHeld(heldIntakeKey("u1", "any")).files).toEqual([]);
+    expect(screen.queryByText(/waiting/)).toBeNull();
+    const scanner = screen.getByRole("button", { name: "Use a scanner" });
+    expect(scanner.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("Pick a binder or box first, then get a code.")).toBeTruthy();
+    expect(startStream()).not.toHaveBeenCalled();
+    expect(createRun()).not.toHaveBeenCalled();
+    // The pick answers the line.
+    await pickHome("main");
+    expect(screen.getByRole("status", { name: "Add cards status" }).textContent).toBe("");
+  });
+
+  it("refuses a drop while the shelf is still loading, when nothing is picked", async () => {
+    mocks.data.containers = undefined;
+    mocks.data.homes = [];
+    render(<Page />);
+    await dropOnZone([photoOf("a.jpg")]);
+    expect(readHeld(heldIntakeKey("u1", "any")).files).toEqual([]);
+    expect(screen.getByRole("status", { name: "Add cards status" }).textContent).toBe(PICK_LINE);
+  });
+
+  it("switching binder to box keeps the held photos, the set and the screen; only the box asks for a price", async () => {
+    render(<Page />);
+    await pickHome("main");
+    await dropOnZone([photoOf("a.jpg")]);
+    // No set yet: the photos wait.
+    expect(screen.getByText("1 photo waiting. Pick a set and they're off.")).toBeTruthy();
+    const input = zone();
+    await pickHome("show");
+    expect(zone()).toBe(input);
+    expect(readHeld(heldIntakeKey("u1", "any")).files).toHaveLength(1);
+    await pickSet();
+    expect(screen.getByText("1 photo waiting on a price.")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Price tag first" })).toBeTruthy();
+    expect(defaultsButton()).toBeTruthy();
+    expect(checklist()?.getAttribute("data-home")).toBe("show");
+    expect(onSide).toHaveBeenLastCalledWith("inventory");
+    expect(createRun()).not.toHaveBeenCalled();
+
+    // Back to a binder: the set is still picked, no price is asked, and the pile goes.
+    await pickHome("rainbow");
+    expect(screen.queryByRole("group", { name: "Price tag first" })).toBeNull();
+    expect(onSide).toHaveBeenLastCalledWith("collection");
+    expect(createRun()).toHaveBeenCalledTimes(1);
+    expect(createRun().mock.calls[0][0]).toMatchObject({ homeId: "rainbow", variantId: "v1" });
+  });
+
+  it("a box's Min price never reaches a run into a binder, at its start or once it loads", async () => {
+    const view = render(<Page />);
+    await pickHome("show");
+    await pickSet();
+    fireEvent.click(defaultsButton());
+    fireEvent.change(minPrice(), { target: { value: "1.50" } });
+    await act(async () => {
+      fireEvent.blur(minPrice());
+    });
+    await pickHome("main");
+    expect(noMinPrice()).toBeNull();
+    await dropOnZone([photoOf("a.jpg")]);
+    await act(async () => {});
+    expect(createRun()).toHaveBeenCalledTimes(1);
+    const sent = createRun().mock.calls[0][0].defaults;
+    expect(sent.minPriceCents).toBeUndefined();
+    // The run loads with what it was sent: the setup's leftover is not written across.
+    setRun(RUN_ID, { homeKind: "binder" });
+    Object.assign(mocks.data.run as object, { homeId: "main", defaults: sent });
+    view.rerender(<Page />);
+    await act(async () => {});
+    expect(mocks.mutation("intakeRuns.setIntakeRunDefaults")).not.toHaveBeenCalled();
+  });
+
+  it("a box's Min price rides on a run into a box", async () => {
+    render(<Page />);
+    await pickHome("unsorted");
+    await pickSet();
+    fireEvent.click(defaultsButton());
+    fireEvent.change(minPrice(), { target: { value: "1.50" } });
+    await act(async () => {
+      fireEvent.blur(minPrice());
+    });
+    await dropOnZone([photoOf("a.jpg")]);
+    await act(async () => {});
+    expect(createRun().mock.calls[0][0].defaults.minPriceCents).toBe(150);
+  });
+
+  it("a picked home that is deleted reads as unpicked, and tray photos wait for the next pick", async () => {
+    const view = render(<Page />);
+    await pickHome("main");
+    await dropOnZone([photoOf("a.jpg")]);
+    mocks.data.homes = SHELF.filter((h) => h.id !== "main");
+    view.rerender(<Page />);
+    await act(async () => {});
+    expect(picker().value).toBe("");
+    expect(screen.getByText("1 photo waiting. Pick a binder or box and they're off.")).toBeTruthy();
+    expect(checklist()).toBeNull();
+    expect(createRun()).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["binder", ["Binders"], "collection"],
+    ["box", ["Boxes"], "inventory"],
+  ] as const)("an open %s run lists only its own kind and sets the side", async (homeKind, groups, side) => {
+    setRun(RUN_ID, { homeKind });
+    Object.assign(mocks.data.run as object, { homeId: homeKind === "box" ? "show" : "rainbow" });
+    render(<Page initial={`/add-cards?run=${RUN_ID}`} />);
+    await act(async () => {});
+    expect(Array.from(picker().querySelectorAll("optgroup")).map((g) => g.label)).toEqual(groups);
+    expect(picker().value).toBe(homeKind === "box" ? "show" : "rainbow");
+    expect(checklist()?.getAttribute("data-home")).toBe(picker().value);
+    expect(onSide).toHaveBeenLastCalledWith(side);
+  });
+
+  it("New run off a linked run leaves the picker empty", async () => {
+    setRun(RUN_ID, { homeKind: "box" });
+    Object.assign(mocks.data.run as object, { homeId: "show" });
+    const view = render(<Page initial={`/add-cards?run=${RUN_ID}`} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "New run" }));
+    mocks.data.run = null;
+    mocks.data.job = null;
+    view.rerender(<Page initial={`/add-cards?run=${RUN_ID}`} />);
+    await act(async () => {});
+    expect(addressNow()).toBe("");
+    expect(picker().value).toBe("");
+    expect(optionsIn("Binders")).toEqual(["Main", "Rainbows"]);
+  });
+
+  it("recent runs list both kinds", () => {
+    const recent = (n: number, homeKind: "binder" | "box", homeName: string) => ({
+      _id: `intakerun000000000009${n}`,
+      homeKind,
+      homeName,
+      lastActivityAt: 0,
+    });
+    mocks.data.recent = [recent(1, "binder", "Rainbows"), recent(2, "box", "Show box")];
+    render(<Page />);
+    const section = screen.getByRole("region", { name: "Recent runs" });
+    expect(within(section).getAllByRole("button").map((b) => b.textContent?.split(",")[0])).toEqual([
+      "Into Rainbows",
+      "Into Show box",
+    ]);
+  });
+
+  it("a side's own tab still preselects its first home", () => {
+    mocks.data.side = "inventory";
+    render(
+      <MemoryRouter initialEntries={["/inventory?tab=add"]}>
+        <PageApiContext.Provider value={pageApi}>
+          <RealAddCardsTab selectedCardId={null} />
+        </PageApiContext.Provider>
+      </MemoryRouter>,
+    );
+    const select = screen.getByRole("combobox", { name: "Put them in this box" }) as HTMLSelectElement;
+    expect(select.value).toBe("unsorted");
+    expect(select.querySelector("optgroup")).toBeNull();
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["Unsorted", "Show box"]);
+  });
+
+  it("passes axe in light and dark with nothing picked and a drop refused", async () => {
+    const { container, rerender } = render(<Page />);
+    await dropOnZone([photoOf("a.jpg")]);
+    await expectAccessibleInBothModes(container, { label: "Add Cards, nothing picked", rerender: () => rerender(<Page />) });
   });
 });

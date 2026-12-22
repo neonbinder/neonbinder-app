@@ -972,13 +972,25 @@ export function HomeSelect({
   homes,
   onChange,
   label = "Put them in",
+  placeholder,
+  groups,
 }: {
   value: string;
   homes: HomeOption[];
   onChange: (homeId: string) => void;
   label?: string;
+  /** What shows while `value` is "" (nothing picked); it can't be picked back. */
+  placeholder?: string;
+  /** NEO-931: the homes under their headings (binders, boxes) in place of the flat `homes` list; an empty one is left out. */
+  groups?: { label: string; homes: HomeOption[] }[];
 }) {
   const id = useId();
+  const options = (list: HomeOption[]) =>
+    list.map((h) => (
+      <option key={h.id} value={h.id}>
+        {h.name}
+      </option>
+    ));
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-xs font-semibold text-ink-2">
@@ -990,11 +1002,20 @@ export function HomeSelect({
         onChange={(e) => onChange(e.target.value)}
         className={`min-h-10 rounded-md border border-field-rule bg-field px-2 py-1.5 text-sm text-ink ${RING}`}
       >
-        {homes.map((h) => (
-          <option key={h.id} value={h.id}>
-            {h.name}
+        {placeholder && (
+          <option value="" disabled>
+            {placeholder}
           </option>
-        ))}
+        )}
+        {groups
+          ? groups
+              .filter((g) => g.homes.length > 0)
+              .map((g) => (
+                <optgroup key={g.label} label={g.label}>
+                  {options(g.homes)}
+                </optgroup>
+              ))
+          : options(homes)}
       </select>
     </div>
   );
