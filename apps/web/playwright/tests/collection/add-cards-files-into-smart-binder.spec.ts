@@ -10,8 +10,9 @@
 // Bowe's Fits A files him into A (his tile, in Saved, says "Saved +1 to A"); the
 // re-scan, asked again, no longer offers A (a binder takes one copy unless its
 // "more than one copy" setting is on, off by default, Jason 2026-12-21) and
-// still offers B. McFadden's review drawer offers both; Fits B there files him
-// into B and closes the drawer. The re-scan, answered as a second copy, saves
+// still offers B. The run is then opened on the Add Cards tab (NEO-931), whose
+// tiles offer the same binders. McFadden's review drawer there offers both; Fits
+// B files him into B and closes the drawer. The re-scan, answered as a second copy, saves
 // into the box as usual: no "to <binder>" on its Saved line. The shelf then has one card in
 // each binder, Bowe in A.
 //
@@ -273,7 +274,17 @@ test(
       await expect(fitsButton(mcfadden, binderA, MCFADDEN)).toBeVisible();
       await expect(fitsButton(mcfadden, binderB, MCFADDEN)).toBeVisible();
 
-      // --- McFadden's drawer: the same buttons, and Fits B files him and closes it ------------
+      // --- The same run on the Add Cards tab (NEO-931): its tiles offer the same binders ---------
+      const runId = new URL(page.url()).searchParams.get("run");
+      if (!runId) throw new Error("The run's address lost its ?run=.");
+      await page.goto(`/add-cards?run=${runId}`);
+      await expect(page.getByRole("heading", { level: 1, name: "Add Cards", exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
+      await expect(waiting).toHaveAccessibleName("Needs you, 2");
+      await expect(fitsButton(mcfadden, binderA, MCFADDEN)).toBeVisible();
+      await expect(fitsButton(rescan, binderB, BOWE)).toBeVisible();
+      await expect(fitsButton(rescan, binderA, BOWE)).toHaveCount(0);
+
+      // --- McFadden's drawer there: the same buttons, and Fits B files him and closes it --------
       await mcfadden.getByRole("button", { name: `Review ${MCFADDEN}`, exact: true }).click();
       const drawer = page.getByRole("dialog", { name: MCFADDEN });
       await expect(drawer.getByRole("button", { name: "Save this card", exact: true })).toBeVisible();

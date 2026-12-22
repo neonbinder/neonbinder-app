@@ -520,8 +520,8 @@ function Message({ reader, message: m }: { reader: ThreadSide; message: ThreadMe
       {m.body && (
         <li
           className={`space-y-1 rounded-md border border-rule-strong px-3 py-2 ${
-            // The other side's words (relative to the reader) carry a rule in the Requests tab's amber, on a raised ground.
-            m.from !== reader ? "border-l-[3px] border-l-pick-amber-rule bg-raised" : ""
+            // The other side's words (relative to the reader) carry a rule in the Requests tab's magenta, on a raised ground.
+            m.from !== reader ? "border-l-[3px] border-l-neon-magenta bg-raised" : ""
           }`}
         >
           <p className="text-xs text-ink-3">

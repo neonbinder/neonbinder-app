@@ -839,7 +839,7 @@ function PublicProfileForm({ existingProfile }: { existingProfile: PublicProfile
             ref={saveMessageRef}
             className={`mt-8 p-3 rounded-md text-sm ${
               saveMessageType === "success"
-                ? "bg-neon-purple/10 text-neon-purple-text border border-neon-purple/40"
+                ? "bg-neon-electric/10 text-neon-electric-text border border-neon-electric/40"
                 : "bg-notice-danger-bg text-notice-danger-ink border border-notice-danger-rule"
             }`}
           >

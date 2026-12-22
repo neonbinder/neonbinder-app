@@ -50,6 +50,8 @@ const mocks = vi.hoisted(() => {
     },
     data: {
       run: null as unknown,
+      /** Answer `run` whatever id is asked for: one test swaps the run under a fixed address. */
+      runForAnyId: false,
       job: null as unknown,
       images: [] as unknown[],
       pairs: [] as unknown[],
@@ -60,8 +62,16 @@ const mocks = vi.hoisted(() => {
       listing: undefined as object | undefined,
       side: "collection" as "collection" | "inventory",
       homes: [] as { id: string; name: string; kind: "binder" | "box" }[],
+      /** NEO-931 — `homesOnSide` answers each side's own of `homes`, as the real one does (the Add Cards page). */
+      sided: false,
+      /** NEO-931 — the listing gate per home, over `gate`. */
+      gateByHome: {} as Record<string, ListingGateView>,
+      /** What `listMyIntakeRuns` answers. */
+      recent: [] as unknown[],
       /** What `useContainers` answers; undefined = the shelf is still loading (NEO-416). */
       containers: [] as unknown[] | undefined,
+      /** NEO-931 — every error `writeErrorMessage` has worded, in order. */
+      worded: [] as string[],
       /** The signed-in user (`useAuth`); the held photos are keyed by it. */
       userId: "u1" as string | null,
       /** The caller's common prices in dollars by variant; undefined = loading. */
@@ -113,10 +123,13 @@ vi.mock("convex/react", () => ({
   useQuery: (ref: string, args: unknown) => {
     if (args === "skip") return undefined;
     switch (ref) {
-      case "intakeRuns.getIntakeRun":
-        return mocks.data.run;
+      case "intakeRuns.getIntakeRun": {
+        // Only for its own id, as the server does: any other run is still loading. null = gone.
+        const run = mocks.data.run as { _id?: string } | null | undefined;
+        return run && !mocks.data.runForAnyId && run._id !== (args as { runId: string }).runId ? undefined : run;
+      }
       case "intakeRuns.listMyIntakeRuns":
-        return [];
+        return mocks.data.recent;
       case "placeholderPipeline.getPlaceholderJob":
         return mocks.data.job;
       case "placeholderPipeline.listPlaceholderImages":
@@ -134,20 +147,31 @@ vi.mock("convex/react", () => ({
   useMutation: (ref: string) => mocks.mutation(ref),
   useAction: (ref: string) => mocks.mutation(ref),
 }));
-vi.mock("../data/store", () => ({
-  useSide: () => mocks.data.side,
+vi.mock("../data/store", async () => {
+  const { createContext, createElement, useContext } = await import("react");
+  const SideOver = createContext<string | null>(null);
+  return {
+  SideProvider: ({ value, children }: { value: string; children: ReactNode }) =>
+    createElement(SideOver.Provider, { value }, children),
+  useSide: () => useContext(SideOver) ?? mocks.data.side,
   useContainers: () => mocks.data.containers,
-  homesOnSide: () => mocks.data.homes,
+  homesOnSide: (_containers: unknown, side: string) =>
+    mocks.data.sided ? mocks.data.homes.filter((h) => (h.kind === "box") === (side === "inventory")) : mocks.data.homes,
   useDefaultCondition: () => mocks.data.usualCondition,
-  useListingGate: () => mocks.data.gate,
+  useListingGate: (homeId: string | null) => mocks.data.gateByHome[homeId ?? ""] ?? mocks.data.gate,
   useListing: () => mocks.data.listing,
   useCommonPrices: () => mocks.data.common,
   useCopyPhotos: () => mocks.data.copyPhotos,
   useCollectionActions: () => ({ setCommonPrice: mocks.setCommon }),
-  writeErrorMessage: (e: unknown) => (e instanceof Error ? e.message : "Something went wrong."),
+  writeErrorMessage: (e: unknown) => {
+    const words = e instanceof Error ? e.message : "Something went wrong.";
+    mocks.data.worded.push(words);
+    return words;
+  },
   isCommonPriceRefusal: (e: unknown) => (e as { data?: { code?: string } } | null)?.data?.code === "COMMON_PRICE_NEEDED",
   useCard: (id: string | null) => (id ? (mocks.data.cards[id] ?? null) : null),
-}));
+  };
+});
 // The picked set's checklist is the Checklists tab's own component and has its
 // own test (AddCardsChecklist.test.tsx); here it is a stand-in that shows what it was handed.
 vi.mock("./AddCardsChecklist", () => ({
@@ -393,7 +417,12 @@ beforeEach(() => {
   mocks.data.listing = undefined;
   mocks.data.side = "collection";
   mocks.data.homes = [];
+  mocks.data.sided = false;
+  mocks.data.runForAnyId = false;
+  mocks.data.gateByHome = {};
+  mocks.data.recent = [];
   mocks.data.containers = [];
+  mocks.data.worded = [];
   mocks.data.userId = "u1";
   mocks.data.usualCondition = "Near Mint";
   mocks.data.common = {};
@@ -1959,6 +1988,7 @@ describe("RealAddCardsTab holds dropped photos until the run is ready (NEO-452)"
         // A closes (1 of 2 in, b kept). B opens and closes on the kept photo.
         // Back to A, whose job row has not caught up: the effect sees a ready run
         // and sends, and only the closed-job memory stands between b.jpg and A.
+        mocks.data.runForAnyId = true;
         mocks.upload.mockResolvedValueOnce(closedOutcome(JOB, 1));
         const view = openRun();
         await dropOnZone([photoOf("a.jpg"), photoOf("b.jpg")]);
@@ -5628,5 +5658,1249 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
     const { container, rerender } = show([1, 2], (n) => rowOf(n, n === 2 ? { repeatOfPairId: "pair0" } : {}));
     await fileButton(2, "Rookies");
     await expectAccessibleInBothModes(container, { label: "Intake, Fits buttons", rerender });
+  });
+});
+
+describe("RealAddCardsTab on the Add Cards page (NEO-931)", () => {
+  const onSide = vi.fn();
+  const SHELF = [
+    { id: "main", name: "Main", kind: "binder" as const },
+    { id: "rainbow", name: "Rainbows", kind: "binder" as const },
+    { id: "unsorted", name: "Unsorted", kind: "box" as const },
+    { id: "show", name: "Show box", kind: "box" as const },
+  ];
+  const PICK_LINE = "Pick a binder or box first: the cards need somewhere to go.";
+
+  const nav: { back: () => void; go: (to: string) => void } = { back: () => {}, go: () => {} };
+  function Nav() {
+    const navigate = useNavigate();
+    useEffect(() => {
+      nav.back = () => void navigate(-1);
+      nav.go = (to) => void navigate(to);
+    }, [navigate]);
+    return null;
+  }
+  function Page({ initial = "/add-cards" }: { initial?: string }) {
+    return (
+      <MemoryRouter initialEntries={[initial]}>
+        <PageApiContext.Provider value={pageApi}>
+          <Nav />
+          <RealAddCardsTab anyHome onSide={onSide} selectedCardId={null} />
+          <Address />
+        </PageApiContext.Provider>
+      </MemoryRouter>
+    );
+  }
+  const picker = () => screen.getByRole("combobox", { name: "Put them in" }) as HTMLSelectElement;
+  const pickHome = async (id: string) => {
+    await act(async () => {
+      fireEvent.change(picker(), { target: { value: id } });
+    });
+    await frames();
+  };
+  const optionsIn = (group: string) =>
+    Array.from(within(picker()).getByRole("group", { name: group }).querySelectorAll("option")).map((o) => o.textContent);
+  const checklist = () => screen.queryByRole("region", { name: "Checklist stand-in" });
+  const statusLine = () => screen.getByRole("status", { name: "Add cards status" }).textContent;
+
+  beforeEach(() => {
+    onSide.mockClear();
+    mocks.realZone.current = true;
+    mocks.data.sided = true;
+    mocks.data.run = null;
+    mocks.data.job = null;
+    mocks.data.homes = [...SHELF];
+    mocks.data.gate = BINDER;
+    mocks.data.gateByHome = { show: HELD, unsorted: PRICED };
+    armSend();
+  });
+
+  it("starts with nothing picked: Main and Unsorted are offered, grouped, and no price or checklist shows", async () => {
+    render(<Page />);
+    expect(picker().value).toBe("");
+    expect(picker().selectedOptions[0].textContent).toBe("Pick a binder or box");
+    expect(picker().selectedOptions[0].disabled).toBe(true);
+    expect(optionsIn("Binders")).toEqual(["Main (binder)", "Rainbows (binder)"]);
+    expect(optionsIn("Boxes")).toEqual(["Unsorted (box)", "Show box (box)"]);
+    await pickSet();
+    expect(picker().value).toBe("");
+    expect(checklist()).toBeNull();
+    fireEvent.click(defaultsButton());
+    expect(noMinPrice()).toBeNull();
+  });
+
+  it("a box run on this page offers the smart binders a card fits, and a tap files it there with no price (NEO-925)", async () => {
+    const runId = freshRunId();
+    setRun(runId, { images: [photo(2), photo(3)], homeKind: "box" });
+    mocks.data.pairs = [{ frontIndex: 2, backIndex: 3 }];
+    mocks.data.matches = [
+      {
+        _id: "match1",
+        pairId: "pair1",
+        frontIndex: 2,
+        backIndex: 3,
+        cardId: "card1",
+        card: { _id: "card1", cardNumber: "1", cardName: "Player 1" },
+        candidates: [],
+        variations: [],
+        band: "matched",
+        reason: "numberAndPlayer",
+        confidence: 97,
+        haveHere: 0,
+      },
+    ];
+    mocks.data.common = { v1: 0.25 };
+    mocks.data.containers = [
+      { id: "rookies", kind: "binder", name: "Rookies", smartRule: { combine: "all", terms: [] }, count: null },
+      { id: "home1", kind: "box", name: "For sale", count: null },
+    ];
+    mocks.oneOff.mockResolvedValue([{ cardId: "card1", binders: [{ id: "rookies", name: "Rookies" }] }]);
+    render(<Page initial={`/add-cards?run=${runId}`} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Fits: Rookies, file #1 Player 1 here" }));
+    await act(async () => {});
+    expect(mocks.oneOff).toHaveBeenCalledWith("binderRules.smartBindersFor", { cardIds: ["card1"], exceptHomeId: "home1" });
+    const save = mocks.mutation("intakeRuns.saveIntakeMatch");
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 1, homeId: "rookies" });
+  });
+
+  it("refuses a drop with no home, and holds the scanner code", async () => {
+    render(<Page />);
+    await pickSet();
+    await dropOnZone([photoOf("a.jpg")]);
+    await frames();
+    expect(statusLine()).toBe(PICK_LINE);
+    expect(readHeld(heldIntakeKey("u1", "any")).files).toEqual([]);
+    expect(screen.queryByText(/waiting/)).toBeNull();
+    const scanner = screen.getByRole("button", { name: "Use a scanner" });
+    expect(scanner.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("Pick a binder or box first, then get a code.")).toBeTruthy();
+    expect(startStream()).not.toHaveBeenCalled();
+    expect(createRun()).not.toHaveBeenCalled();
+    // The pick answers the line.
+    await pickHome("main");
+    expect(statusLine()).toBe("");
+  });
+
+  it("refuses a drop while the shelf is still loading, when nothing is picked", async () => {
+    mocks.data.containers = undefined;
+    mocks.data.homes = [];
+    render(<Page />);
+    await dropOnZone([photoOf("a.jpg")]);
+    expect(readHeld(heldIntakeKey("u1", "any")).files).toEqual([]);
+    await frames();
+    expect(statusLine()).toBe(PICK_LINE);
+  });
+
+  it("switching binder to box keeps the held photos, the set and the screen; only the box asks for a price", async () => {
+    render(<Page />);
+    await pickHome("main");
+    await dropOnZone([photoOf("a.jpg")]);
+    // No set yet: the photos wait.
+    expect(screen.getByText("1 photo waiting. Pick a set and they're off.")).toBeTruthy();
+    const input = zone();
+    await pickHome("show");
+    expect(zone()).toBe(input);
+    expect(readHeld(heldIntakeKey("u1", "any")).files).toHaveLength(1);
+    await pickSet();
+    expect(screen.getByText("1 photo waiting on a price.")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Price tag first" })).toBeTruthy();
+    expect(defaultsButton()).toBeTruthy();
+    expect(checklist()?.getAttribute("data-home")).toBe("show");
+    expect(onSide).toHaveBeenLastCalledWith("inventory");
+    expect(createRun()).not.toHaveBeenCalled();
+
+    // Back to a binder: the set is still picked, no price is asked, and the pile goes.
+    await pickHome("rainbow");
+    expect(screen.queryByRole("group", { name: "Price tag first" })).toBeNull();
+    expect(onSide).toHaveBeenLastCalledWith("collection");
+    expect(createRun()).toHaveBeenCalledTimes(1);
+    expect(createRun().mock.calls[0][0]).toMatchObject({ homeId: "rainbow", variantId: "v1" });
+  });
+
+  it("a box's Min price never reaches a run into a binder, at its start or once it loads", async () => {
+    const view = render(<Page />);
+    await pickHome("show");
+    await pickSet();
+    fireEvent.click(defaultsButton());
+    fireEvent.change(minPrice(), { target: { value: "1.50" } });
+    await act(async () => {
+      fireEvent.blur(minPrice());
+    });
+    await pickHome("main");
+    expect(noMinPrice()).toBeNull();
+    await dropOnZone([photoOf("a.jpg")]);
+    await act(async () => {});
+    expect(createRun()).toHaveBeenCalledTimes(1);
+    const sent = createRun().mock.calls[0][0].defaults;
+    expect(sent.minPriceCents).toBeUndefined();
+    // The run loads with what it was sent: the setup's leftover is not written across.
+    setRun(RUN_ID, { homeKind: "binder" });
+    Object.assign(mocks.data.run as object, { homeId: "main", defaults: sent });
+    view.rerender(<Page />);
+    await act(async () => {});
+    expect(mocks.mutation("intakeRuns.setIntakeRunDefaults")).not.toHaveBeenCalled();
+  });
+
+  it("a box's Min price rides on a run into a box", async () => {
+    render(<Page />);
+    await pickHome("unsorted");
+    await pickSet();
+    fireEvent.click(defaultsButton());
+    fireEvent.change(minPrice(), { target: { value: "1.50" } });
+    await act(async () => {
+      fireEvent.blur(minPrice());
+    });
+    await dropOnZone([photoOf("a.jpg")]);
+    await act(async () => {});
+    expect(createRun().mock.calls[0][0].defaults.minPriceCents).toBe(150);
+  });
+
+  it("a picked home that is deleted reads as unpicked, and tray photos wait for the next pick", async () => {
+    const view = render(<Page />);
+    await pickHome("main");
+    await dropOnZone([photoOf("a.jpg")]);
+    mocks.data.homes = SHELF.filter((h) => h.id !== "main");
+    view.rerender(<Page />);
+    await act(async () => {});
+    expect(picker().value).toBe("");
+    expect(screen.getByText("1 photo waiting. Pick a binder or box and they're off.")).toBeTruthy();
+    expect(checklist()).toBeNull();
+    expect(createRun()).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["binder", ["Binders"], "collection"],
+    ["box", ["Boxes"], "inventory"],
+  ] as const)("an open %s run lists only its own kind and sets the side", async (homeKind, groups, side) => {
+    setRun(RUN_ID, { homeKind });
+    Object.assign(mocks.data.run as object, { homeId: homeKind === "box" ? "show" : "rainbow" });
+    render(<Page initial={`/add-cards?run=${RUN_ID}`} />);
+    await act(async () => {});
+    expect(Array.from(picker().querySelectorAll("optgroup")).map((g) => g.label)).toEqual(groups);
+    expect(picker().value).toBe(homeKind === "box" ? "show" : "rainbow");
+    expect(checklist()?.getAttribute("data-home")).toBe(picker().value);
+    expect(onSide).toHaveBeenLastCalledWith(side);
+  });
+
+  it("New run off a linked run leaves the picker empty", async () => {
+    setRun(RUN_ID, { homeKind: "box" });
+    Object.assign(mocks.data.run as object, { homeId: "show" });
+    const view = render(<Page initial={`/add-cards?run=${RUN_ID}`} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "New run" }));
+    mocks.data.run = null;
+    mocks.data.job = null;
+    view.rerender(<Page initial={`/add-cards?run=${RUN_ID}`} />);
+    await act(async () => {});
+    expect(addressNow()).toBe("");
+    expect(picker().value).toBe("");
+    expect(optionsIn("Binders")).toEqual(["Main (binder)", "Rainbows (binder)"]);
+  });
+
+  it("recent runs list both kinds", () => {
+    const recent = (n: number, homeKind: "binder" | "box", homeName: string) => ({
+      _id: `intakerun000000000009${n}`,
+      homeKind,
+      homeName,
+      lastActivityAt: 0,
+    });
+    mocks.data.recent = [recent(1, "binder", "Rainbows"), recent(2, "box", "Show box")];
+    render(<Page />);
+    const section = screen.getByRole("region", { name: "Recent runs" });
+    expect(within(section).getAllByRole("button").map((b) => b.textContent?.split(",")[0])).toEqual([
+      "Into Rainbows (binder)",
+      "Into Show box (box)",
+    ]);
+  });
+
+  it("a binder and a box of one name are told apart, before and after one is picked", async () => {
+    mocks.data.homes = [
+      { id: "b1", name: "Padres", kind: "binder" },
+      { id: "x1", name: "Padres", kind: "box" },
+    ];
+    render(<Page />);
+    // Not `selectedOptions`, which happy-dom caches on its first read.
+    const pickedName = () => Array.from(picker().options).find((o) => o.selected)?.textContent;
+    await pickHome("x1");
+    expect(pickedName()).toBe("Padres (box)");
+    await pickHome("b1");
+    expect(pickedName()).toBe("Padres (binder)");
+  });
+
+  it("a side's own tab still preselects its first home", () => {
+    mocks.data.side = "inventory";
+    render(
+      <MemoryRouter initialEntries={["/inventory?tab=add"]}>
+        <PageApiContext.Provider value={pageApi}>
+          <RealAddCardsTab selectedCardId={null} />
+        </PageApiContext.Provider>
+      </MemoryRouter>,
+    );
+    const select = screen.getByRole("combobox", { name: "Put them in this box" }) as HTMLSelectElement;
+    expect(select.value).toBe("unsorted");
+    expect(select.querySelector("optgroup")).toBeNull();
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["Unsorted", "Show box"]);
+  });
+
+  it("passes axe in light and dark with nothing picked and a drop refused", async () => {
+    const { container, rerender } = render(<Page />);
+    await dropOnZone([photoOf("a.jpg")]);
+    await frames();
+    await expectAccessibleInBothModes(container, { label: "Add Cards, nothing picked", rerender: () => rerender(<Page />) });
+  });
+
+  it("says a second refused drop again: the line is cleared, then said on the next frame", async () => {
+    render(<Page />);
+    await dropOnZone([photoOf("a.jpg")]);
+    await frames();
+    const region = screen.getByRole("status", { name: "Add cards status" });
+    const heard: string[] = [];
+    const watch = new MutationObserver(() => heard.push(region.textContent ?? ""));
+    watch.observe(region, { childList: true, subtree: true, characterData: true });
+    await dropOnZone([photoOf("b.jpg")]);
+    await frames();
+    watch.disconnect();
+    expect(heard).toContain("");
+    expect(heard.at(-1)).toBe(PICK_LINE);
+    expect(heard.filter((line) => line === PICK_LINE)).toHaveLength(1);
+  });
+
+  /** What the drop zone shows of `line`, for the eye only; the status line says it, out of sight. */
+  const inZone = (line: string) => {
+    const label = zone().closest("label")!;
+    return within(label).queryAllByText(line).filter((el) => el.getAttribute("aria-hidden") === "true");
+  };
+  const expectRefusedInZone = (line: string) => {
+    expect(inZone(line)).toHaveLength(1);
+    expect(inZone(line)[0].className).toContain("text-notice-warn-ink");
+    const region = screen.getByRole("status", { name: "Add cards status" });
+    expect(region.textContent).toBe(line);
+    expect(within(region).getByText(line).className).toBe("sr-only");
+    expect(statusTexts().filter((text) => text === line)).toHaveLength(1);
+  };
+  const zoneDescription = () => describedByIds(zone()).map((id) => document.getElementById(id)?.textContent);
+
+  it("a refused drop shows in the zone in place of the hint, is said once, and goes on a pick", async () => {
+    render(<Page />);
+    const before = zoneDescription();
+    await dropOnZone([photoOf("a.jpg")]);
+    await frames();
+    expectRefusedInZone(PICK_LINE);
+    // What focus coming back to the zone reads has not changed, so the refusal isn't read a second time.
+    expect(zoneDescription()).toEqual(before);
+    expect(screen.getByText("Pick a binder or box up top, then add your photos.").className).toBe("sr-only");
+    await pickHome("main");
+    expect(screen.queryByText(PICK_LINE)).toBeNull();
+    expect(statusLine()).toBe("");
+  });
+
+  it("a pick made before the refusal's frame leaves no line behind", async () => {
+    render(<Page />);
+    await act(async () => {
+      fireEvent.drop(zone().closest("label")!, { dataTransfer: { files: [photoOf("a.jpg")] } });
+      fireEvent.change(picker(), { target: { value: "main" } });
+    });
+    await frames();
+    expect(statusLine()).toBe("");
+  });
+
+  it("the drop zone says to pick first until a home is picked", async () => {
+    const HINT = "Pick a binder or box up top, then add your photos.";
+    render(<Page />);
+    expect(screen.getByText(HINT)).toBeTruthy();
+    expect(screen.queryByText(/Uploading starts as soon as you choose/)).toBeNull();
+    await pickHome("main");
+    expect(screen.queryByText(HINT)).toBeNull();
+    // Picked, no set yet: the screen's own waiting words.
+    expect(screen.getByText(/They wait here until the run is set up/)).toBeTruthy();
+  });
+
+  it("a home deleted while the run is starting gives the pick line, not a server error", async () => {
+    let answer!: (value: unknown) => void;
+    startStream().mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    const view = render(<Page />);
+    await pickHome("main");
+    await pickSet();
+    await dropOnZone([photoOf("a.jpg")]);
+    expect(startStream()).toHaveBeenCalledTimes(1);
+    mocks.data.homes = SHELF.filter((h) => h.id !== "main");
+    view.rerender(<Page />);
+    await act(async () => {
+      answer({ started: true, jobId: "j1" });
+    });
+    expect(createRun()).not.toHaveBeenCalled();
+    expect(mocks.mutation("placeholderStream.closePlaceholderStream")).toHaveBeenCalledWith({ jobId: "j1" });
+    expect(statusLine()).toBe(PICK_LINE);
+    expect(readHeld(heldIntakeKey("u1", "any")).files).toHaveLength(1);
+  });
+
+  /** The run `createRun` answered, arriving: into `homeId`, of `homeKind`. */
+  const arrive = (homeKind: "binder" | "box", homeId: string, homeName: string) => {
+    setRun(RUN_ID, { homeKind });
+    Object.assign(mocks.data.run as object, { homeId, homeName });
+  };
+  const elsewhereLine = (into: string, late: string) => `This run is going into ${into}. Press New run to use ${late}.`;
+
+  describe.each(["a drop", "the scanner button"] as const)("a pick that lands after %s asked for the run", (via) => {
+    const ask = async () => {
+      if (via === "a drop") {
+        await dropOnZone([photoOf("a.jpg")]);
+      } else {
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name: "Use a scanner" }));
+        });
+      }
+      await act(async () => {});
+      expect(createRun()).toHaveBeenCalledTimes(1);
+    };
+    /** Picked and set, the run asked for, and still loading. */
+    const start = async (home: string) => {
+      mocks.data.run = undefined;
+      const view = render(<Page />);
+      await pickHome(home);
+      await pickSet();
+      await ask();
+      expect(addressNow()).toBe(`?run=${RUN_ID}`);
+      return view;
+    };
+
+    it.each([
+      ["main", "binder", "Main", "show", "Show box"],
+      ["unsorted", "box", "Unsorted", "rainbow", "Rainbows"],
+    ] as const)("of the other kind (%s): both homes are named, and New run offers the late one", async (home, homeKind, name, late, lateName) => {
+      const view = await start(home);
+      await pickHome(late);
+      expect(notify).not.toHaveBeenCalled();
+      arrive(homeKind, home, name);
+      view.rerender(<Page />);
+      await act(async () => {});
+      expect(notify).toHaveBeenCalledTimes(1);
+      const [into, other] = homeKind === "box" ? ["box", "binder"] : ["binder", "box"];
+      expect(notify).toHaveBeenCalledWith(elsewhereLine(`${name} (${into})`, `${lateName} (${other})`));
+      expect(mocks.mutation("intakeRuns.setIntakeRunHome")).not.toHaveBeenCalled();
+      expect(picker().value).toBe(home);
+      fireEvent.click(screen.getByRole("button", { name: "New run" }));
+      mocks.data.run = null;
+      mocks.data.job = null;
+      view.rerender(<Page />);
+      await act(async () => {});
+      expect(picker().value).toBe(late);
+    });
+
+    it("that was switched back says nothing", async () => {
+      const view = await start("main");
+      await pickHome("show");
+      await pickHome("main");
+      arrive("binder", "main", "Main");
+      view.rerender(<Page />);
+      await act(async () => {});
+      expect(notify).not.toHaveBeenCalled();
+    });
+  });
+
+  it("a pick of the same kind that lands before the run does moves the run, with no line", async () => {
+    mocks.data.run = undefined;
+    const view = render(<Page />);
+    await pickHome("main");
+    await pickSet();
+    await dropOnZone([photoOf("a.jpg")]);
+    await act(async () => {});
+    await pickHome("rainbow");
+    arrive("binder", "main", "Main");
+    view.rerender(<Page />);
+    await act(async () => {});
+    expect(mocks.mutation("intakeRuns.setIntakeRunHome")).toHaveBeenCalledWith({ runId: RUN_ID, homeId: "rainbow" });
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a binder", "main", undefined],
+    ["a box", "unsorted", 150],
+  ] as const)("a run the scanner button starts into %s: the Min price it is sent", async (_name, home, sent) => {
+    mocks.mutation("intakeScanner.scannerCodeForIntakeRun").mockResolvedValue("ABC123");
+    render(<Page />);
+    // Typed with a box picked, so a binder run has a leftover to leave off.
+    await pickHome("show");
+    await pickSet();
+    fireEvent.click(defaultsButton());
+    fireEvent.change(minPrice(), { target: { value: "1.50" } });
+    await act(async () => {
+      fireEvent.blur(minPrice());
+    });
+    await pickHome(home);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Use a scanner" }));
+    });
+    await act(async () => {});
+    expect(startStream()).toHaveBeenCalledWith({ source: "scanner" });
+    expect(createRun()).toHaveBeenCalledTimes(1);
+    expect(createRun().mock.calls[0][0].homeId).toBe(home);
+    expect(createRun().mock.calls[0][0].defaults.minPriceCents).toBe(sent);
+  });
+
+  it("a drop on ?run= while the run is still loading is held, then goes into that run", async () => {
+    mocks.data.run = undefined;
+    const view = render(<Page initial={`/add-cards?run=${RUN_ID}`} />);
+    const files = [photoOf("a.jpg")];
+    await dropOnZone(files);
+    await frames();
+    expect(statusLine()).toBe("");
+    expect(readHeld(heldIntakeKey("u1", "any")).files).toHaveLength(1);
+    expect(mocks.upload).not.toHaveBeenCalled();
+    arrive("binder", "rainbow", "Rainbows");
+    view.rerender(<Page initial={`/add-cards?run=${RUN_ID}`} />);
+    await act(async () => {});
+    expect(mocks.upload).toHaveBeenCalledWith(files, { source: "web", jobId: `job-${RUN_ID}` });
+    expect(startStream()).not.toHaveBeenCalled();
+    expect(createRun()).not.toHaveBeenCalled();
+  });
+
+  it("an open box run moved to Unsorted is moved by its id", async () => {
+    arrive("box", "show", "Show box");
+    render(<Page initial={`/add-cards?run=${RUN_ID}`} />);
+    await act(async () => {});
+    await pickHome("unsorted");
+    expect(mocks.mutation("intakeRuns.setIntakeRunHome")).toHaveBeenCalledWith({ runId: RUN_ID, homeId: "unsorted" });
+  });
+
+  it("photos held bring the pick back on a remount; with none held the picker is empty", async () => {
+    const first = render(<Page />);
+    await pickHome("rainbow");
+    first.unmount();
+    const second = render(<Page />);
+    expect(picker().value).toBe("");
+    await pickHome("rainbow");
+    // No set yet, so they wait.
+    await dropOnZone([photoOf("a.jpg")]);
+    second.unmount();
+    render(<Page />);
+    expect(picker().value).toBe("rainbow");
+    expect(screen.getByText("1 photo waiting. Pick a set and they're off.")).toBeTruthy();
+  });
+
+  it.each([
+    ["collection", "/collection?tab=add", "Into Rainbows"],
+    ["inventory", "/inventory?tab=add", "Into Show box"],
+  ] as const)("the %s tab lists only its own kind of recent runs", (side, path, only) => {
+    mocks.data.side = side;
+    mocks.data.recent = [
+      { _id: "intakerun0000000000091", homeKind: "binder", homeName: "Rainbows", lastActivityAt: 0 },
+      { _id: "intakerun0000000000092", homeKind: "box", homeName: "Show box", lastActivityAt: 0 },
+    ];
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <PageApiContext.Provider value={pageApi}>
+          <RealAddCardsTab selectedCardId={null} />
+        </PageApiContext.Provider>
+      </MemoryRouter>,
+    );
+    const section = screen.getByRole("region", { name: "Recent runs" });
+    expect(within(section).getAllByRole("button").map((b) => b.textContent?.split(",")[0])).toEqual([only]);
+  });
+
+  /* A send under way while another run is opened from Recent runs. */
+  const OTHER_RUN = "intakerun0000000000002";
+  const HOMES = {
+    main: { kind: "binder", name: "Main" },
+    rainbow: { kind: "binder", name: "Rainbows" },
+    unsorted: { kind: "box", name: "Unsorted" },
+    show: { kind: "box", name: "Show box" },
+  } as const;
+  const anyKey = heldIntakeKey("u1", "any");
+  const tryAgain = () => screen.queryByRole("button", { name: "Try again: send the waiting photos" });
+  const cancelBatch = () => mocks.mutation("placeholderPipeline.cancelPlaceholderBatch");
+
+  /** A later promise, to hold an upload or a session open while the screen moves. */
+  function deferred() {
+    let answer!: (value: unknown) => void;
+    const promise = new Promise((resolve) => (answer = resolve));
+    return { promise, answer: async (value: unknown) => act(async () => answer(value)) };
+  }
+  const list = (home: keyof typeof HOMES) => {
+    mocks.data.recent = [{ _id: OTHER_RUN, homeKind: HOMES[home].kind, homeName: HOMES[home].name, lastActivityAt: 0 }];
+  };
+  /** Press the Recent runs line for the run into `home`. */
+  const openRecent = async (home: keyof typeof HOMES) => {
+    setRun(OTHER_RUN, { homeKind: HOMES[home].kind });
+    Object.assign(mocks.data.run as object, { homeId: home, homeName: HOMES[home].name });
+    await act(async () => {
+      fireEvent.click(
+        within(screen.getByRole("region", { name: "Recent runs" })).getByRole("button", {
+          name: new RegExp(`^Into ${HOMES[home].name}`),
+        }),
+      );
+    });
+    await act(async () => {});
+    expect(addressNow()).toBe(`?run=${OTHER_RUN}`);
+  };
+  /** A Min price typed with the Show box picked, then `home` picked and a set. */
+  const setUp = async (home: keyof typeof HOMES, gate: ListingGateView = PRICED) => {
+    mocks.data.gateByHome = { show: gate, unsorted: PRICED };
+    const view = render(<Page />);
+    await pickHome("show");
+    await pickSet();
+    fireEvent.click(defaultsButton());
+    fireEvent.change(minPrice(), { target: { value: "1.50" } });
+    await act(async () => {
+      fireEvent.blur(minPrice());
+    });
+    await pickHome(home);
+    return view;
+  };
+  const MIRRORS = [
+    ["a box pick with a binder run opened", "show", "rainbow", 150],
+    ["a binder pick with a box run opened", "main", "unsorted", undefined],
+  ] as const;
+
+  describe.each(MIRRORS)("%s while the photos are going up", (_name, home, other, price) => {
+    beforeEach(() => list(other));
+    const expectStartedAtHome = () => {
+      expect(createRun()).toHaveBeenCalledTimes(1);
+      expect(createRun().mock.calls[0][0].homeId).toBe(home);
+      expect(createRun().mock.calls[0][0].defaults.minPriceCents).toBe(price);
+      expect(addressNow()).toBe(`?run=${RUN_ID}`);
+      expect(statusLine()).not.toBe(PICK_LINE);
+      expect(readHeld(anyKey).files).toEqual([]);
+    };
+
+    it("a zip: the run starts in the pick and the screen moves to it", async () => {
+      const upload = deferred();
+      mocks.upload.mockImplementationOnce(() => upload.promise);
+      await setUp(home);
+      await dropOnZone([zipOf()]);
+      expect(mocks.upload).toHaveBeenCalledTimes(1);
+      await openRecent(other);
+      mocks.data.run = undefined;
+      await upload.answer({ ok: true, kind: "zip", jobId: "jz", uploaded: 1, failed: 0, total: 1 });
+      await act(async () => {});
+      expectStartedAtHome();
+      expect(cancelBatch()).not.toHaveBeenCalled();
+    });
+
+    it("loose photos: the run starts in the pick and they go into its session", async () => {
+      const session = deferred();
+      startStream().mockImplementationOnce(() => session.promise);
+      await setUp(home);
+      const files = [photoOf("a.jpg")];
+      await dropOnZone(files);
+      await openRecent(other);
+      mocks.data.run = undefined;
+      await session.answer({ started: true, jobId: "j1" });
+      await act(async () => {});
+      expectStartedAtHome();
+      expect(mocks.upload).toHaveBeenCalledTimes(1);
+      expect(mocks.upload).toHaveBeenCalledWith(files, { source: "web", jobId: "j1" });
+      expect(mocks.mutation("placeholderStream.closePlaceholderStream")).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a zip", () => zipOf(), "1 zip waiting. Press New run to send it."],
+      ["a loose photo", () => photoOf("a.jpg"), "1 photo waiting. Press New run to send it."],
+    ] as const)("%s whose send then fails waits: no Try again into that run, and New run sends it", async (_kind, file, line) => {
+      const start = deferred();
+      // A zip starts with its upload; loose photos with their session.
+      if (file().type === "application/zip") mocks.upload.mockImplementationOnce(() => start.promise);
+      else startStream().mockImplementationOnce(() => start.promise);
+      await setUp(home);
+      await dropOnZone([file()]);
+      await openRecent(other);
+      createRun().mockRejectedValueOnce(new Error("Nope"));
+      await start.answer(
+        file().type === "application/zip"
+          ? { ok: true, kind: "zip", jobId: "jz", uploaded: 1, failed: 0, total: 1 }
+          : { started: true, jobId: "j1" },
+      );
+      await act(async () => {});
+      await frames();
+      expect(statusLine()).toBe("Nope");
+      expect(screen.getByText(line)).toBeTruthy();
+      expect(tryAgain()).toBeNull();
+      const uploads = mocks.upload.mock.calls.length;
+      expect(createRun().mock.calls[0][0].defaults.minPriceCents).toBe(price);
+      // Nothing has gone into the run on screen, and nothing will by itself.
+      expect(mocks.upload.mock.calls.some(([, opts]) => opts.jobId === `job-${OTHER_RUN}`)).toBe(false);
+      expect(createRun()).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "New run" }));
+      });
+      await act(async () => {});
+      expect(createRun()).toHaveBeenCalledTimes(2);
+      expect(createRun().mock.calls[1][0].homeId).toBe(home);
+      expect(createRun().mock.calls[1][0].defaults.minPriceCents).toBe(price);
+      expect(mocks.upload.mock.calls.length).toBeGreaterThan(uploads);
+      expect(mocks.upload.mock.calls.some(([, opts]) => opts.jobId === `job-${OTHER_RUN}`)).toBe(false);
+      expect(readHeld(anyKey).files).toEqual([]);
+    });
+
+    it("a send that failed before the run was opened doesn't go into it either", async () => {
+      createRun().mockRejectedValueOnce(new Error("Nope"));
+      await setUp(home);
+      await dropOnZone([photoOf("a.jpg")]);
+      await act(async () => {});
+      expect(tryAgain()).not.toBeNull();
+      const uploads = mocks.upload.mock.calls.length;
+      await openRecent(other);
+      await frames();
+      expect(mocks.upload.mock.calls.length).toBe(uploads);
+      expect(tryAgain()).toBeNull();
+      expect(readHeld(anyKey).files).toHaveLength(1);
+      expect(screen.getByText("1 photo waiting. Press New run to send it.")).toBeTruthy();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "New run" }));
+      });
+      await act(async () => {});
+      expect(createRun()).toHaveBeenCalledTimes(2);
+      expect(createRun().mock.calls[1][0].homeId).toBe(home);
+      expect(createRun().mock.calls[1][0].defaults.minPriceCents).toBe(price);
+      expect(readHeld(anyKey).files).toEqual([]);
+    });
+  });
+
+  it("a zip going up for Main, a box with no price picked, the run refused: the box stays picked, its Min price kept", async () => {
+    const upload = deferred();
+    mocks.upload.mockImplementationOnce(() => upload.promise);
+    createRun().mockRejectedValueOnce(new Error("Set a common price first."));
+    await setUp("main", HELD);
+    await dropOnZone([zipOf()]);
+    expect(mocks.upload).toHaveBeenCalledTimes(1);
+    await pickHome("show");
+    await upload.answer({ ok: true, kind: "zip", jobId: "jz", uploaded: 1, failed: 0, total: 1 });
+    await act(async () => {});
+    await frames();
+    expect(createRun()).toHaveBeenCalledTimes(1);
+    expect(createRun().mock.calls[0][0].homeId).toBe("show");
+    expect(cancelBatch()).toHaveBeenCalledWith({ jobId: "jz" });
+    expect(picker().value).toBe("show");
+    expect(minPrice().value).toBe("1.50");
+    expect(screen.getByRole("group", { name: "Price tag first" })).toBeTruthy();
+    expect(screen.getByText("1 zip waiting on a price.")).toBeTruthy();
+    expect(readHeld(anyKey).homeKind).toBe("box");
+  });
+
+  it("the run opens on a pick made while the send started, then the upload throws: Try again sends them there", async () => {
+    const session = deferred();
+    const upload = deferred();
+    startStream().mockImplementationOnce(() => session.promise);
+    mocks.upload.mockImplementationOnce(() => upload.promise.then(() => Promise.reject(new Error("Offline"))));
+    const view = await setUp("main");
+    await dropOnZone([photoOf("a.jpg")]);
+    await pickHome("show");
+    mocks.data.run = undefined;
+    await session.answer({ started: true, jobId: "j1" });
+    await act(async () => {});
+    expect(createRun().mock.calls[0][0].homeId).toBe("show");
+    setRun(RUN_ID, { homeKind: "box" });
+    Object.assign(mocks.data.run as object, { homeId: "show", homeName: "Show box" });
+    view.rerender(<Page />);
+    await act(async () => {});
+    await upload.answer(null);
+    await frames();
+    expect(statusLine()).toBe("Offline");
+    expect(waitingFiles()).toEqual(["a.jpg"]);
+    expect(screen.queryByText(/^Your waiting photo is for a /)).toBeNull();
+    expect(tryAgain()).not.toBeNull();
+    await act(async () => {
+      fireEvent.click(tryAgain()!);
+    });
+    await act(async () => {});
+    expect(uploadedTo()).toEqual(["j1", `job-${RUN_ID}`]);
+    expect(waitingFiles()).toEqual([]);
+  });
+
+  it("photos still waiting on a box's price don't go into a binder run opened over them", async () => {
+    list("rainbow");
+    await setUp("show", HELD);
+    await dropOnZone([photoOf("a.jpg")]);
+    await openRecent("rainbow");
+    await frames();
+    expect(mocks.upload).not.toHaveBeenCalled();
+    expect(screen.getByText("1 photo waiting. Press New run to send it.")).toBeTruthy();
+  });
+
+  it("photos still waiting go into a run of the same kind opened over them, as on the side tabs", async () => {
+    list("unsorted");
+    await setUp("show", HELD);
+    const files = [photoOf("a.jpg")];
+    await dropOnZone(files);
+    await openRecent("unsorted");
+    expect(mocks.upload).toHaveBeenCalledWith(files, { source: "web", jobId: `job-${OTHER_RUN}` });
+  });
+
+  it.each([
+    ["repicked from a box to a binder, they go into a binder run", "show", "main", true],
+    ["repicked from a binder to a box, they stay out of a binder run", "main", "show", false],
+  ] as const)("waiting photos follow the picker: %s", async (_name, first, then, goes) => {
+    list("rainbow");
+    render(<Page />);
+    await pickHome(first);
+    // No set yet, so they wait through the repick.
+    const files = [photoOf("a.jpg")];
+    await dropOnZone(files);
+    await pickHome(then);
+    await openRecent("rainbow");
+    await frames();
+    expect(mocks.upload).toHaveBeenCalledTimes(goes ? 1 : 0);
+    expect(readHeld(anyKey).files).toHaveLength(goes ? 0 : 1);
+  });
+
+  it("photos dropped onto an open run go into it, whatever kind the picker was left on", async () => {
+    list("rainbow");
+    await setUp("show");
+    await openRecent("rainbow");
+    const files = [photoOf("a.jpg")];
+    await dropOnZone(files);
+    await act(async () => {});
+    expect(mocks.upload).toHaveBeenCalledWith(files, { source: "web", jobId: `job-${OTHER_RUN}` });
+    expect(createRun()).not.toHaveBeenCalled();
+  });
+
+  it("a home deleted while the scanner's run is starting gives the pick line, not a server error", async () => {
+    const session = deferred();
+    startStream().mockImplementationOnce(() => session.promise);
+    createRun().mockRejectedValue(new Error("Binder or box not found"));
+    const view = render(<Page />);
+    await pickHome("main");
+    await pickSet();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Use a scanner" }));
+    });
+    mocks.data.homes = SHELF.filter((h) => h.id !== "main");
+    view.rerender(<Page />);
+    await session.answer({ started: true, jobId: "j1" });
+    await act(async () => {});
+    expect(createRun()).not.toHaveBeenCalled();
+    expect(mocks.mutation("placeholderStream.closePlaceholderStream")).toHaveBeenCalledWith({ jobId: "j1" });
+    expect(screen.getByRole("alert").textContent).toBe(PICK_LINE);
+  });
+
+  it("a side tab whose box is deleted mid-start asks the server, as it did before the Add Cards page", async () => {
+    mocks.data.side = "inventory";
+    mocks.data.homes = [{ id: "show", name: "Show box", kind: "box" }];
+    mocks.data.gateByHome = { show: PRICED };
+    const session = deferred();
+    startStream().mockImplementationOnce(() => session.promise);
+    createRun().mockRejectedValueOnce(new Error("Binder or box not found"));
+    const tab = () => (
+      <MemoryRouter initialEntries={["/inventory?tab=add"]}>
+        <PageApiContext.Provider value={pageApi}>
+          <RealAddCardsTab selectedCardId={null} />
+        </PageApiContext.Provider>
+      </MemoryRouter>
+    );
+    const view = render(tab());
+    await pickSet();
+    fireEvent.click(defaultsButton());
+    fireEvent.change(minPrice(), { target: { value: "1.50" } });
+    await act(async () => {
+      fireEvent.blur(minPrice());
+    });
+    await dropOnZone([photoOf("a.jpg")]);
+    expect(startStream()).toHaveBeenCalledTimes(1);
+    mocks.data.homes = [];
+    view.rerender(tab());
+    await session.answer({ started: true, jobId: "j1" });
+    await act(async () => {});
+    expect(createRun()).toHaveBeenCalledTimes(1);
+    expect(createRun().mock.calls[0][0]).toMatchObject({ homeId: "", jobId: "j1", defaults: { minPriceCents: 150 } });
+    expect(mocks.data.worded).toEqual(["Binder or box not found"]);
+  });
+
+  it("a side tab with no home says so on the drop itself", async () => {
+    mocks.data.side = "inventory";
+    mocks.data.homes = [];
+    render(
+      <MemoryRouter initialEntries={["/inventory?tab=add"]}>
+        <PageApiContext.Provider value={pageApi}>
+          <RealAddCardsTab selectedCardId={null} />
+        </PageApiContext.Provider>
+      </MemoryRouter>,
+    );
+    await dropOnZone([photoOf("a.jpg")]);
+    const line = "Make a box first: the cards need somewhere to go.";
+    expect(statusLine()).toBe(line);
+    // In the status line as before, not in the zone: only the Add Cards page moves it.
+    expect(screen.getAllByText(line)).toEqual([screen.getByRole("status", { name: "Add cards status" })]);
+  });
+
+  /* Photos meant for one kind of home never reach the other unless the collector picks it. */
+  const waitingFiles = () => readHeld(anyKey).files.map((f) => f.name);
+  const newRun = async () => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "New run" }));
+    });
+    await act(async () => {});
+    await frames();
+  };
+  const goBack = async () => {
+    await act(async () => nav.back());
+    await act(async () => {});
+    await frames();
+  };
+  const uploadedTo = () => mocks.upload.mock.calls.map(([, opts]) => (opts as { jobId?: string }).jobId);
+  const openRecentLoading = async (home: keyof typeof HOMES) => {
+    mocks.data.run = undefined;
+    await act(async () => {
+      fireEvent.click(
+        within(screen.getByRole("region", { name: "Recent runs" })).getByRole("button", {
+          name: new RegExp(`^Into ${HOMES[home].name}`),
+        }),
+      );
+    });
+  };
+  /** The opened run's answer lands. */
+  const load = async (view: ReturnType<typeof render>, home: keyof typeof HOMES, open = true) => {
+    setRun(OTHER_RUN, { homeKind: HOMES[home].kind, open });
+    Object.assign(mocks.data.run as object, { homeId: home, homeName: HOMES[home].name });
+    view.rerender(<Page />);
+    await act(async () => {});
+    await frames();
+  };
+  const PICK_AGAIN = "waiting. Pick a binder or box and they're off.";
+
+  describe.each([
+    ["a binder run's photos, a box in the setup", "show", "rainbow", "main"],
+    ["a box run's photos, a binder in the setup", "main", "unsorted", "show"],
+  ] as const)("held photos and the other kind of home: %s", (_name, setupHome, opened, sameKind) => {
+    const kind = HOMES[opened].kind;
+    beforeEach(() => list(opened));
+
+    /** Nothing went anywhere and the collector is asked; then `pick` takes them, with no leftover Min price. */
+    const expectAsked = async (words: string, sent: number) => {
+      expect(createRun()).not.toHaveBeenCalled();
+      expect(mocks.upload).toHaveBeenCalledTimes(sent);
+      expect(picker().value).toBe("");
+      expect(screen.getByText(`${words} ${PICK_AGAIN}`)).toBeTruthy();
+      expect(readHeld(anyKey).homeKind).toBe(kind);
+    };
+
+    const REFUSED = {
+      "a zip it can't take": {
+        files: () => [zipOf()],
+        words: "1 zip",
+        arm: () =>
+          mocks.upload.mockImplementationOnce(() =>
+            Promise.resolve({ ok: false, reason: "a zip starts its own run, so drop it on a new run" }),
+          ),
+      },
+      "photos whose send failed": {
+        files: () => [photoOf("a.jpg")],
+        words: "1 photo",
+        arm: () => mocks.upload.mockImplementationOnce(() => Promise.reject(new Error("Offline"))),
+      },
+    };
+
+    it.each(
+      (["New run", "Back"] as const).flatMap((leave) =>
+        (Object.keys(REFUSED) as (keyof typeof REFUSED)[]).map((what) => [what, leave] as const),
+      ),
+    )("%s, left by %s: the pick is asked for again, and only a new pick sends them", async (what, leave) => {
+      const { files, words, arm } = REFUSED[what];
+      await setUp(setupHome);
+      await openRecent(opened);
+      arm();
+      await dropOnZone(files());
+      await act(async () => {});
+      expect(uploadedTo()).toEqual([`job-${OTHER_RUN}`]);
+      await (leave === "New run" ? newRun() : goBack());
+      await expectAsked(words, 1);
+
+      // Choosing the very home the setup had is a pick now, and it goes without a leftover price.
+      await pickHome(setupHome);
+      await act(async () => {});
+      expect(createRun()).toHaveBeenCalledTimes(1);
+      expect(createRun().mock.calls[0][0].homeId).toBe(setupHome);
+      expect(createRun().mock.calls[0][0].defaults.minPriceCents).toBeUndefined();
+      expect(waitingFiles()).toEqual([]);
+    });
+
+    it.each(["New run", "Back"] as const)("photos kept because the run closed, left by %s", async (leave) => {
+      await setUp(setupHome);
+      await openRecent(opened);
+      mocks.upload.mockImplementationOnce((files: File[]) =>
+        Promise.resolve({ ok: true, kind: "images", uploaded: 0, failed: 0, total: files.length, batchClosed: true, closedAt: 0 }),
+      );
+      await dropOnZone([photoOf("a.jpg")]);
+      await act(async () => {});
+      if (leave === "Back") {
+        await goBack();
+        expect(createRun()).not.toHaveBeenCalled();
+        expect(picker().value).toBe("");
+        expect(screen.getByText("1 photo waiting. Press New run to send it.")).toBeTruthy();
+      }
+      await newRun();
+      await expectAsked("1 photo", 1);
+      await pickHome(sameKind);
+      await act(async () => {});
+      expect(createRun()).toHaveBeenCalledTimes(1);
+      expect(createRun().mock.calls[0][0].homeId).toBe(sameKind);
+    });
+
+    it("New run pressed during the send, which then fails", async () => {
+      const upload = deferred();
+      await setUp(setupHome);
+      await openRecent(opened);
+      mocks.upload.mockImplementationOnce(() => upload.promise);
+      await dropOnZone([photoOf("a.jpg")]);
+      await newRun();
+      await upload.answer({ ok: false, reason: "the network went away" });
+      await frames();
+      await expectAsked("1 photo", 1);
+      // "They're off" holds even though the failure was on this very setup.
+      await pickHome(setupHome);
+      await act(async () => {});
+      expect(createRun()).toHaveBeenCalledTimes(1);
+      expect(createRun().mock.calls[0][0].homeId).toBe(setupHome);
+    });
+
+    it("New run pressed during the send, which then lands: the setup keeps its pick", async () => {
+      const upload = deferred();
+      await setUp(setupHome);
+      await openRecent(opened);
+      mocks.upload.mockImplementationOnce(() => upload.promise);
+      await dropOnZone([photoOf("a.jpg")]);
+      await newRun();
+      await upload.answer({ ok: true, kind: "images", uploaded: 1, failed: 0, total: 1 });
+      await frames();
+      expect(waitingFiles()).toEqual([]);
+      expect(createRun()).not.toHaveBeenCalled();
+      expect(picker().value).toBe(setupHome);
+    });
+
+    it("a home picked while they were still going up is not a pick for them", async () => {
+      const upload = deferred();
+      await setUp(sameKind);
+      await openRecent(opened);
+      mocks.upload.mockImplementationOnce(() => upload.promise);
+      await dropOnZone([photoOf("a.jpg")]);
+      await newRun();
+      await pickHome(setupHome);
+      await upload.answer({ ok: false, reason: "the network went away" });
+      await frames();
+      await expectAsked("1 photo", 1);
+    });
+
+    it("off to another page and back: still asked, and a set or price landing late sends nothing", async () => {
+      const first = await setUp(setupHome);
+      await openRecent(opened);
+      mocks.upload.mockImplementationOnce(() => Promise.reject(new Error("Offline")));
+      await dropOnZone([photoOf("a.jpg")]);
+      await act(async () => {});
+      first.unmount();
+      mocks.data.containers = undefined;
+      const homes = mocks.data.homes;
+      mocks.data.homes = [];
+      const view = render(<Page />);
+      await act(async () => {});
+      mocks.data.containers = [];
+      mocks.data.homes = homes;
+      view.rerender(<Page />);
+      await act(async () => {});
+      await expectAsked("1 photo", 1);
+      mocks.data.gateByHome = { show: { ...PRICED }, unsorted: { ...PRICED } };
+      await pickSet();
+      await expectAsked("1 photo", 1);
+      await pickHome("show");
+      await act(async () => {});
+      expect(createRun().mock.calls[0][0].defaults.minPriceCents).toBeUndefined();
+    });
+
+    it("dropped before the run loads: they are for that run once it has", async () => {
+      const view = await setUp(setupHome);
+      await openRecentLoading(opened);
+      await dropOnZone([photoOf("a.jpg")]);
+      expect(waitingFiles()).toEqual(["a.jpg"]);
+      await load(view, opened, false);
+      expect(readHeld(anyKey).homeKind).toBe(kind);
+      expect(screen.getByText("1 photo waiting. This run's all in, so start a new run.")).toBeTruthy();
+      await newRun();
+      await expectAsked("1 photo", 0);
+    });
+
+    it.each(["left by Back before it loads", "gone when it answers"] as const)(
+      "dropped before the run loads, and the run is %s: asked, never guessed",
+      async (how) => {
+        const view = await setUp(setupHome);
+        await openRecentLoading(opened);
+        await dropOnZone([photoOf("a.jpg")]);
+        if (how === "left by Back before it loads") await goBack();
+        else {
+          mocks.data.run = null;
+          view.rerender(<Page />);
+          await act(async () => {});
+          await frames();
+        }
+        expect(createRun()).not.toHaveBeenCalled();
+        expect(picker().value).toBe("");
+        expect(screen.getByText(`1 photo ${PICK_AGAIN}`)).toBeTruthy();
+      },
+    );
+
+    it("a drop onto the run while photos wait for the other kind is refused", async () => {
+      mocks.data.gateByHome = { show: PRICED, unsorted: PRICED };
+      render(<Page />);
+      await pickHome(setupHome);
+      await dropOnZone([photoOf("a.jpg")]);
+      await openRecent(opened);
+      const home = HOMES[setupHome].kind;
+      expect(
+        screen.getByText(`Your waiting photo is for a ${home}. Press New run to send it, or remove it, then drop more.`),
+      ).toBeTruthy();
+      expect(screen.queryByText(/They wait here until the run is set up/)).toBeNull();
+      await dropOnZone([photoOf("b.jpg"), photoOf("c.jpg")]);
+      await frames();
+      expectRefusedInZone(`Your waiting photo is for a ${home}. Press New run to send it, or remove it, then drop these.`);
+      expect(waitingFiles()).toEqual(["a.jpg"]);
+      expect(mocks.upload).not.toHaveBeenCalled();
+
+      // Removed, as the line offers, the same drop goes into the run.
+      fireEvent.click(screen.getByRole("button", { name: "Remove photos" }));
+      const files = [photoOf("b.jpg"), photoOf("c.jpg")];
+      await dropOnZone(files);
+      await act(async () => {});
+      expect(mocks.upload).toHaveBeenCalledWith(files, { source: "web", jobId: `job-${OTHER_RUN}` });
+    });
+
+    it("a home picked while the run loads is not a pick for photos already waiting", async () => {
+      const view = render(<Page />);
+      await pickHome(setupHome);
+      await dropOnZone([photoOf("a.jpg")]);
+      await openRecentLoading(opened);
+      await pickHome(sameKind);
+      await load(view, opened);
+      expect(mocks.upload).not.toHaveBeenCalled();
+      expect(screen.getByText("1 photo waiting. Press New run to send it.")).toBeTruthy();
+      await newRun();
+      expect(picker().value).toBe("");
+      await pickSet();
+      expect(createRun()).not.toHaveBeenCalled();
+      expect(screen.getByText(`1 photo ${PICK_AGAIN}`)).toBeTruthy();
+    });
+
+    it("a drop while the run loads never joins photos waiting for a home", async () => {
+      const view = render(<Page />);
+      await pickHome(setupHome);
+      await dropOnZone([photoOf("a.jpg"), photoOf("b.jpg")]);
+      await openRecentLoading(opened);
+      await dropOnZone([photoOf("c.jpg")]);
+      await frames();
+      expect(waitingFiles()).toEqual(["a.jpg", "b.jpg"]);
+      const LOADING = "Still loading this run. Drop more in a moment.";
+      expectRefusedInZone(LOADING);
+      // Once the run has loaded it is no longer true, so the zone stops showing it.
+      await load(view, opened);
+      expect(inZone(LOADING)).toHaveLength(0);
+    });
+  });
+
+  it("dropped on a linked run that never loads, then another run opened: they don't go into it", async () => {
+    list("rainbow");
+    mocks.data.run = undefined;
+    render(<Page initial={`/add-cards?run=${RUN_ID}`} />);
+    await dropOnZone([photoOf("a.jpg")]);
+    await dropOnZone([photoOf("b.jpg")]);
+    expect(waitingFiles()).toEqual(["a.jpg", "b.jpg"]);
+    await act(async () => nav.go("/add-cards"));
+    expect(screen.getByText(`2 photos ${PICK_AGAIN}`)).toBeTruthy();
+    await openRecent("rainbow");
+    await frames();
+    expect(mocks.upload).not.toHaveBeenCalled();
+    expect(screen.getByText("2 photos waiting. Press New run to send them.")).toBeTruthy();
+    await dropOnZone([photoOf("c.jpg")]);
+    await frames();
+    expect(statusLine()).toBe(
+      "Your waiting photos are for another run. Press New run to send them, or remove them, then drop these.",
+    );
+    expect(waitingFiles()).toEqual(["a.jpg", "b.jpg"]);
+  });
+
+  it("a second drop on a run still loading joins the first, and both go into it", async () => {
+    mocks.data.run = undefined;
+    const view = render(<Page initial={`/add-cards?run=${OTHER_RUN}`} />);
+    const [a, b] = [photoOf("a.jpg"), photoOf("b.jpg")];
+    await dropOnZone([a]);
+    await dropOnZone([b]);
+    await load(view, "unsorted");
+    expect(mocks.upload).toHaveBeenCalledTimes(1);
+    expect(mocks.upload).toHaveBeenCalledWith([a, b], { source: "web", jobId: `job-${OTHER_RUN}` });
+  });
+
+  it("the refused drop's words fit several photos, and a zip", async () => {
+    list("rainbow");
+    for (const [files, line] of [
+      [
+        [photoOf("a.jpg"), photoOf("b.jpg")],
+        "Your waiting photos are for a box. Press New run to send them, or remove them, then drop these.",
+      ],
+      [[zipOf()], "Your waiting zip is for a box. Press New run to send it, or remove it, then drop these."],
+    ] as const) {
+      render(<Page />);
+      await pickHome("show");
+      await dropOnZone([...files]);
+      await openRecent("rainbow");
+      await dropOnZone([photoOf("z.jpg")]);
+      await frames();
+      expect(statusLine()).toBe(line);
+      clearAllHeld();
+      cleanup();
+    }
+  });
+
+  it("box photos waiting under a binder run keep the Min price typed for them; the reverse leaves none behind", async () => {
+    list("rainbow");
+    const view = await setUp("show", HELD);
+    await dropOnZone([photoOf("a.jpg")]);
+    await openRecent("rainbow");
+    await newRun();
+    expect(picker().value).toBe("show");
+    expect(screen.getByText("1 photo waiting on a price.")).toBeTruthy();
+    expect(createRun()).not.toHaveBeenCalled();
+    mocks.data.gateByHome = { show: PRICED };
+    view.rerender(<Page />);
+    await act(async () => {});
+    expect(createRun().mock.calls[0][0]).toMatchObject({ homeId: "show", defaults: { minPriceCents: 150 } });
+  });
+
+  it("binder photos waiting under a box run drop a leftover Min price, so a box picked for them later has none", async () => {
+    list("unsorted");
+    mocks.data.gateByHome = { show: PRICED, unsorted: PRICED };
+    render(<Page />);
+    // Typed for a box, then a binder picked; no set yet, so the photos wait.
+    await pickHome("show");
+    fireEvent.click(defaultsButton());
+    fireEvent.change(minPrice(), { target: { value: "1.50" } });
+    await act(async () => {
+      fireEvent.blur(minPrice());
+    });
+    await pickHome("main");
+    await dropOnZone([photoOf("a.jpg")]);
+    await openRecent("unsorted");
+    await newRun();
+    expect(picker().value).toBe("main");
+    await pickHome("show");
+    await pickSet();
+    await act(async () => {});
+    expect(createRun().mock.calls[0][0].homeId).toBe("show");
+    expect(createRun().mock.calls[0][0].defaults.minPriceCents).toBeUndefined();
+  });
+
+  it("the scanner's pick line goes once a home is picked", async () => {
+    const session = deferred();
+    startStream().mockImplementationOnce(() => session.promise);
+    const view = render(<Page />);
+    await pickHome("main");
+    await pickSet();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Use a scanner" }));
+    });
+    mocks.data.homes = SHELF.filter((h) => h.id !== "main");
+    view.rerender(<Page />);
+    await session.answer({ started: true, jobId: "j1" });
+    await act(async () => {});
+    expect(screen.getByRole("alert").textContent).toBe(PICK_LINE);
+    await pickHome("rainbow");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

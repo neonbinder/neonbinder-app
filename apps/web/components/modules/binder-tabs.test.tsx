@@ -78,6 +78,25 @@ describe("BinderTabs", () => {
     );
   });
 
+  it("offers Add Cards right after Inventory, to every collector (NEO-931)", () => {
+    role = undefined;
+    const links = Array.from(renderTabs());
+    const names = links.map((a) => a.textContent);
+    expect(names.indexOf("Add Cards")).toBe(names.indexOf("Inventory") + 1);
+    const add = screen.getByRole("link", { name: "Add Cards" });
+    expect(add.getAttribute("href")).toBe("/add-cards");
+    expect(add.className).toContain("tab-hue-purple");
+  });
+
+  it("tightens the staircase on a short window, keeping every tab 44px tall (NEO-931)", () => {
+    const tabs = Array.from(renderTabs());
+    expect(screen.getByRole("navigation", { name: "Main" }).className).toContain("[@media(max-height:680px)]:gap-1");
+    for (const tab of tabs) {
+      // 10px above and below the 24px icon and line: 44px.
+      expect(tab.className).toContain("[@media(max-height:680px)]:py-2.5");
+    }
+  });
+
   it("offers Admin to an admin", () => {
     // The nav layer of the admin gate. The route guard
     // (src/layouts/AdminLayout.tsx) and `requireAdmin` on the queries are the
@@ -108,16 +127,17 @@ describe("BinderTabs", () => {
     expect(hrefs).not.toContain("/qr-code");
   });
 
-  it("puts Requests between Inventory and Admin, in its own amber hue (NEO-720)", () => {
+  it("puts Requests between Inventory and Admin, in its own magenta hue (NEO-720, NEO-931)", () => {
     const labels = NAV_ITEMS.map((item) => item.label);
     expect(labels.slice(labels.indexOf("Inventory"), labels.indexOf("Admin") + 1)).toEqual([
       "Inventory",
+      "Add Cards",
       "Requests",
       "Admin",
     ]);
     const requests = NAV_ITEMS.find((item) => item.label === "Requests");
     expect(requests?.path).toBe("/requests");
-    expect(requests?.hueClass).toBe("tab-hue-amber");
+    expect(requests?.hueClass).toBe("tab-hue-magenta");
     role = undefined;
     renderTabs();
     expect(screen.getByRole("link", { name: "Requests" }).getAttribute("href")).toBe("/requests");

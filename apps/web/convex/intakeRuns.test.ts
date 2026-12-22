@@ -2066,6 +2066,37 @@ describe("NEO-481 — a box run tile's own price", () => {
     expect((await copyOf(w, w.fx.gooden1))?.minPriceCents).toBeUndefined();
   });
 
+  test("a binder run's copy carries no price: not the run's stored Min price, nor one passed with the save (NEO-931)", async () => {
+    const w = await world([
+      { number: "1", players: ["Doc Gooden"] },
+      { number: "2", players: ["Darryl Strawberry"] },
+    ]);
+    const binder = await w.t.run((ctx) =>
+      ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name: "Keepers", lastUpdated: 0 }),
+    );
+    const runId = await w.me.mutation(api.intakeRuns.createIntakeRun, {
+      jobId: JOB,
+      homeId: binder,
+      variantId: w.fx.baseId,
+      defaults: { condition: "Near Mint", minPriceCents: 150 },
+    });
+    await drainScheduled(w.t);
+    // The default is kept on the run; it is the save that leaves it off.
+    expect((await w.t.run((ctx) => ctx.db.get(runId)))?.defaults?.minPriceCents).toBe(150);
+    await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 1 });
+    await w.me.mutation(api.intakeRuns.saveIntakeMatch, {
+      runId,
+      pairId: w.pairIds[1],
+      quantity: 1,
+      details: { minPriceCents: 650 },
+    });
+    for (const cardId of [w.fx.gooden1, w.fx.strawberry2]) {
+      const copy = await copyOf(w, cardId);
+      expect(copy).toMatchObject({ homeId: binder, condition: "Near Mint" });
+      expect(copy?.minPriceCents).toBeUndefined();
+    }
+  });
+
   test("a binder run's tile price can still be cleared", async () => {
     const w = await world([{ number: "1", players: ["Doc Gooden"] }]);
     const runId = await startRun(w, w.fx.baseId);

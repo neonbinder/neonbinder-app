@@ -419,7 +419,7 @@ function ConnectionBody({
         <div className="space-y-4">
           <p className="text-lg text-ink">
             Rockin&apos; on {EBAY_NAME} as{" "}
-            <span className="font-semibold text-neon-purple-text">{connection.ebayUsername ?? "your seller account"}</span>
+            <span className="font-semibold text-neon-electric-text">{connection.ebayUsername ?? "your seller account"}</span>
             {connection.since ? ` since ${listingDay(connection.since)}` : ""}.
           </p>
           <p className="text-sm text-ink-2">
