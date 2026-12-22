@@ -10,6 +10,7 @@ Typecheck, lint, worktree, node/shell and macOS tooling gotchas that make gates 
 - [Convex typecheck excludes test files](reference_convex_typecheck_excludes_test_files.md) — convex/tsconfig excludes *.test.ts, so a changed args/returns shape is green at the gate while every test call site is stale
 - [Never stash in a shared ticket worktree](reference_never_stash_in_a_shared_ticket_worktree.md) — stashing reverts siblings' edits; `git checkout --` throws away your own
 - [Agent Bash node ignores .nvmrc](reference_agent_bash_node_ignores_nvmrc.md) — agent shells skip load-nvmrc; export PATH to ~/.nvm/versions/node/v$(cat apps/web/.nvmrc)/bin per gate call
+- [A red job in a called workflow reds the caller](reference_red_job_in_a_called_workflow_reds_the_caller.md) — export the gate job result; actionlint false-flags jobs.<id>.result
 - [No prettier config in apps/web](reference_no_prettier_config_in_apps_web.md) — prettier --write reformats whole hand-formatted files; never run it, eslint is the gate
 - [Agent Bash skips load-nvmrc](reference_agent_bash_skips_load_nvmrc.md) — the agent's Bash tool does not run the load-nvmrc function; prepend the pinned node version's bin to PATH for every gate
 - [Parallel builders share the scratchpad](reference_parallel_builders_share_the_scratchpad.md) — per-agent subdir for scripts/shots; own Vite port; check root for stray folders
@@ -39,4 +40,3 @@ Typecheck, lint, worktree, node/shell and macOS tooling gotchas that make gates 
 - [Client pin forbids source slot names](reference_client_pin_forbids_source_slot_names.md) — mlbam/gsisId/espnAthleteId/nflverseCoach in any client file (tests too) fails the pin; slots stay opaque, tests destructure PLAYER_SOURCE_SLOTS
 - [Tracked api.d.ts needs a hand-added module line](reference_generated_api_dts_is_tracked_add_new_module.md) — new convex module: add import + entry to _generated/api.d.ts or root tsc fails on `api.x`
 - [Root tsc OOMs: scratch tsconfig of touched files](reference_root_tsc_ooms_use_a_scratch_tsconfig_of_touched_files.md) — extends tsconfig.json, lists only your files, bigger heap, delete after
-- [A red job in a called workflow reds the caller](reference_red_job_in_a_called_workflow_reds_the_caller.md) — export the gate job result; actionlint false-flags jobs.<id>.result
