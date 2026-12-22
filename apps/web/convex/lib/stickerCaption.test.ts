@@ -4,6 +4,7 @@ import {
   captionLevel,
   captionSingular,
   captionWordKey,
+  copySerialText,
   normalizeStickerCaption,
   NO_CAPTION_WORDS,
   STICKER_CAPTION_FIT,
@@ -28,7 +29,9 @@ const stickerCaptionResult = (inputs: ListingCardInputs, words: CaptionWords = T
  * "[Year] [Set] [Insert] [Parallel] [card number] [Last Name] [Print Run]",
  * dropped in the order year, set, number, last name, insert, parallel, print
  * run to fit 15, never fewer than 2 pieces, "Gold /50" and "#38 Griffey" as the
- * floor's examples, the "#" dropped silently when it does not fit.
+ * floor's examples, the "#" dropped silently when it does not fit. Since NEO-929
+ * the last name is held to 20 (Jason, 2026-12-21: "we should drop name but at 20
+ * not 15 character limits"), so that first example is now "Gold Griffey /50".
  */
 
 const griffey: ListingCardInputs = {
@@ -45,7 +48,7 @@ describe("Jason's examples", () => {
     expect(stickerCaptionFor(griffey)).toBe("#38 Griffey");
   });
 
-  test("a numbered parallel keeps its name and print run: Gold /50", () => {
+  test("a numbered parallel keeps its variant, last name and print run up to 20: Gold Griffey /50", () => {
     expect(
       stickerCaptionFor({
         ...griffey,
@@ -54,7 +57,7 @@ describe("Jason's examples", () => {
         parallelIsRole: true,
         printRun: 50,
       }),
-    ).toBe("Gold /50");
+    ).toBe("Gold Griffey /50");
   });
 
   test("the # drops silently when it will not fit", () => {
@@ -103,6 +106,78 @@ describe("the full form and the drop order", () => {
     expect(stickerCaptionFor(card)).toBe("1989 38 Griffey");
     // One character more in the number and the # cannot save it: the year goes.
     expect(stickerCaptionFor({ ...card, cardNumber: "438" })).toBe("#438 Griffey");
+  });
+});
+
+describe("a copy's own serial number (NEO-929)", () => {
+  const withSerial = (inputs: ListingCardInputs, serial: string) =>
+    captionResult(inputs, TABLE, copySerialText(serial, inputs.printRun));
+
+  test("Jason's example: card 146 of 200 says Name 146/200", () => {
+    const card = { ...griffey, printRun: 200 };
+    expect(stickerCaptionFor(card)).toBe("38 Griffey /200");
+    expect(withSerial(card, "146/200")).toEqual({ caption: "Griffey 146/200", level: "clean" });
+  });
+
+  test("reads the ways a seller types it; anything else is no serial number", () => {
+    expect(copySerialText("146/200", 200)).toBe("146/200");
+    expect(copySerialText(" 146 / 200 ", 200)).toBe("146/200");
+    expect(copySerialText("#146", 200)).toBe("146/200");
+    expect(copySerialText("146 of 200", undefined)).toBe("146/200");
+    expect(copySerialText("07/25", 25)).toBe("07/25");
+    expect(copySerialText("200/200", 200)).toBe("200/200");
+    expect(copySerialText("146", undefined)).toBeUndefined();
+    // Not a number this card can carry: out of another run, over the run, or 0.
+    expect(copySerialText("146/200", 250)).toBeUndefined();
+    expect(copySerialText("300/200", 200)).toBeUndefined();
+    expect(copySerialText("300", 200)).toBeUndefined();
+    expect(copySerialText("0", 200)).toBeUndefined();
+    expect(copySerialText("0/0", undefined)).toBeUndefined();
+    expect(copySerialText("on back", 200)).toBeUndefined();
+    expect(copySerialText("", 200)).toBeUndefined();
+    expect(copySerialText(undefined, 200)).toBeUndefined();
+  });
+
+  test("the fallbacks keep it last too", () => {
+    const card: ListingCardInputs = {
+      cardNumber: "7",
+      playerNames: ["Ken Griffey Jr."],
+      insertName: "Dugout Collection",
+      printRun: 25,
+    };
+    expect(withSerial(card, "12/25")).toEqual({ caption: "7 Griffey 12/25", level: "check" });
+  });
+});
+
+describe("the last name is held to 20, not 15 (NEO-929)", () => {
+  const card: ListingCardInputs = {
+    cardNumber: "5",
+    playerNames: ["Juan Soto"],
+    year: "2024",
+    setName: "Chrome",
+    titleLevels: [{ name: "Gold" }],
+    printRun: 250,
+  };
+
+  test("with the serial number, parallel and name: Gold Soto 146/250, blue", () => {
+    expect(stickerCaptionResult(card)).toEqual({ caption: "Gold Soto /250", level: "clean" });
+    expect(captionResult(card, TABLE, "146/250")).toEqual({ caption: "Gold Soto 146/250", level: "check" });
+  });
+
+  test("exactly 20 keeps the name; at 21 it drops", () => {
+    const named = (name: string) => stickerCaptionResult({ ...card, playerNames: [name], printRun: 50 });
+    expect(named("Hank Abcdefghijk")).toEqual({ caption: "Gold Abcdefghijk /50", level: "check" });
+    expect(named("Hank Abcdefghijkl")).toEqual({ caption: "Gold /50", level: "clean" });
+  });
+
+  test("the year, set and number still drop at 15, before the name is weighed", () => {
+    // "Gold 5 Griffey /50" is 18 and would fit 20; the number still goes.
+    expect(stickerCaptionFor({ ...card, playerNames: ["Ken Griffey Jr."], printRun: 50 })).toBe("Gold Griffey /50");
+  });
+
+  test("once the name is gone the levels drop to fit 15 as before", () => {
+    const two = { ...card, titleLevels: [{ name: "Anime" }, { name: "Gold Patch" }] };
+    expect(stickerCaptionFor(two)).toBe("Gold Patch /250");
   });
 });
 
@@ -184,8 +259,51 @@ describe("the pieces are the title's", () => {
     expect(stickerCaptionFor({ cardNumber: "4", printRun: 99, unnumberedPrintRun: 25812 })).toBe("#4 /99 PR 25812");
   });
 
-  test("NNO is the title's number token", () => {
-    expect(stickerCaptionFor({ cardNumber: "NNO", playerNames: ["Mike Trout"] })).toBe("#NNO Trout");
+  test("an NNO number is skipped, however it is written; the title keeps it", () => {
+    for (const cardNumber of ["NNO", "nno", "#NNO", "NNO."]) {
+      expect(stickerCaptionFor({ cardNumber, playerNames: ["Mike Trout"] })).toBe("Trout");
+    }
+    const card: ListingCardInputs = { cardNumber: "NNO", playerNames: ["Mike Trout"], year: "2011" };
+    expect(stickerCaptionFor(card)).toBe("2011 Trout");
+    expect(stickerCaptionFor({ ...card, printRun: 10 })).toBe("2011 Trout /10");
+    expect(generateListingTitle(card)).toContain("#NNO");
+  });
+
+  test("an NNO card over 20 still falls back, without the number", () => {
+    const long: ListingCardInputs = { cardNumber: "NNO", insertName: "Dugout Collection", playerNames: ["Ken Griffey Jr."] };
+    expect(stickerCaptionResult(long)).toEqual({ caption: "Griffey", level: "check" });
+    expect(
+      stickerCaptionResult({ ...long, insertName: "Rookie Patch Autographs", playerNames: ["Pete Crow-Armstrong"], printRun: 10 }),
+    ).toEqual({ caption: "Crow-Armstrong /10", level: "check" });
+    // A name too long for any step: the last variant level and the serial number, still no number.
+    expect(
+      stickerCaptionResult({
+        cardNumber: "NNO",
+        titleLevels: [{ name: "Members Only Edition" }, { name: "Gold" }],
+        playerNames: ["Hank Schlegelsteinhausenberg"],
+        printRun: 10,
+      }).caption,
+    ).toBe("Gold /10");
+    const signed: ListingCardInputs = {
+      cardNumber: "NNO",
+      titleLevels: [{ name: "Members Only Special Edition" }],
+      playerNames: ["Ashton Jeanty", "Hank Schlegelsteinhausen"],
+      isAutograph: true,
+      printRun: 10,
+    };
+    expect(stickerCaptionResult(signed)).toEqual({ caption: "Dual AU /10", level: "check" });
+    const shortName: CaptionWords = { ...TABLE, playerShortNames: new Map([["Pete Crow-Armstrong", "PCA"]]) };
+    expect(
+      stickerCaptionResult(
+        { cardNumber: "NNO", titleLevels: [{ name: "Members Only Special" }], playerNames: ["Pete Crow-Armstrong"], printRun: 10000 },
+        shortName,
+      ),
+    ).toEqual({ caption: "PCA /10000", level: "check" });
+    // Nothing but the number fits: "#NNO", so the sticker still prints, and never a bare "/10".
+    const two: ListingCardInputs = { cardNumber: "NNO", playerNames: ["Vladimir Guerrero", "Pete Crow-Armstrong"], printRun: 10 };
+    expect(stickerCaptionResult(two)).toEqual({ caption: "#NNO /10", level: "check" });
+    // A copy's own serial number does not bring it back: over 20, the sticker keeps the card's caption.
+    expect(captionResult(two, TABLE, "4/10").level).toBe("fix");
   });
 });
 

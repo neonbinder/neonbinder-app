@@ -13,15 +13,25 @@
  *    said. A level says the leading words it shares with the one above it
  *    once, as the title does (`parallelAfterInsert`), and every plural word is
  *    singular (`captionSingular`; caption only, never the set).
- *  - Number: "#" + the card number, the title's number token.
+ *  - Number: "#" + the card number, the title's number token. A card whose
+ *    number is NNO has no number piece (NEO-929; Jason, 2026-12-21: "if the
+ *    number is NNO skip it"); the title still says it.
  *  - Last Name: `titleSurnames` joined with the title's " & ".
- *  - Print Run: the title's tokens, "/N" and/or "PR N".
+ *  - Print Run: the title's tokens, "/N" and/or "PR N". On a sticker for a copy
+ *    whose serial number is known, "146/200" stands in for the "/200"
+ *    (NEO-929; Jason, 2026-12-21: "if the card in hand is number 146 and the
+ *    print run is 200 we should print "Name 146/200""). See `copySerialText`.
  *
  * Fit to 15 (Jason): while the caption is over 15 characters a piece drops, in
  * this order: year, set, card number, last name, the variant levels from the
  * top one down, print run. It never drops below 2 pieces. Before each drop the
  * "#" goes on its own when that brings the caption to 15 or less, and at the
  * 2-piece floor a caption still over 15 loses its "#".
+ * The last name is the exception: it is held to 20, not 15 (NEO-929; Jason,
+ * 2026-12-21: "we should drop name but at 20 not 15 character limits"). With
+ * the year, set and number gone, a caption of 16 to 20 stands with its name,
+ * blue ("Gold Soto 146/250"); only one over 20 loses the name, and the levels
+ * and print run then go on dropping to fit 15.
  *
  * Abbreviations first (NEO-856; Jason: "build a table in the admin section that
  * holds these accepted abbreviations for captions and only use those"; chosen
@@ -60,8 +70,10 @@
  * does not fit in fails (Jason, 2026-12-16: "Serial Number should always stay
  * ... I would rather "#PTP-26 /10" over "Black #PTP-26""). An unnumbered "PR N"
  * is not on the card, so the fallbacks leave it out.
- * From step 2 on the "#" goes only to reach 20. A card with no number has none
- * of these. The names or levels left out make the caption blue.
+ * From step 2 on the "#" goes only to reach 20. A card whose number is NNO has
+ * the same steps without the number in them, and says "#NNO" in step 11 only,
+ * when nothing else fits, so its sticker still prints (NEO-929). A card
+ * with a blank number has none of these. The names or levels left out make the caption blue.
  *
  * Pure and browser-safe: no Convex imports.
  */
@@ -77,6 +89,7 @@ import {
   type ListingCardInputs,
 } from "../features/generateListing";
 import { parallelAfterInsert } from "../listingShortName";
+import { isNoNumber } from "../../lib/cards/card-number";
 
 /** The longest caption a save may keep: Tidy Up and the dealer override refuse more (Jason: "do not allow any saves over 20"). */
 export const STICKER_CAPTION_MAX = 20;
@@ -119,7 +132,7 @@ type PieceKind = "year" | "set" | "level" | "number" | "name" | "run";
 /** One piece of the caption. A card has one "level" piece per variant level it names. */
 type Piece = { kind: PieceKind; text: string };
 
-/** The order pieces are given up while the caption is over 15; levels go top one first. */
+/** The order pieces are given up while the caption is over 15 (the name: over 20); levels go top one first. */
 const DROP_ORDER: readonly PieceKind[] = ["year", "set", "number", "name", "level", "run"];
 
 /** A caption's level, read live from its text. */
@@ -228,8 +241,28 @@ function abbreviated(text: string, abbreviations: CaptionWords["abbreviations"])
   return text.replace(matcher.pattern, (hit) => matcher.shorts.get(captionWordKey(hit)) ?? hit);
 }
 
+/**
+ * A copy's serial number as its sticker says it: "146/200". The number alone
+ * takes the card's print run. Undefined when there is none, when the text is not
+ * a serial number (the field is free text), or when it can't be this card's (0,
+ * over the run, or out of a run that is not the card's): the caption says "/200".
+ */
+export function copySerialText(raw: string | undefined, printRun: number | undefined): string | undefined {
+  const match = /^#?\s*(\d+)(?:\s*(?:\/|of)\s*(\d+))?$/i.exec(raw?.trim() ?? "");
+  if (!match) return undefined;
+  const run = match[2] ?? printRun;
+  if (!run || (printRun && Number(run) !== printRun)) return undefined;
+  const copy = Number(match[1]);
+  return copy > 0 && copy <= Number(run) ? `${match[1]}/${run}` : undefined;
+}
+
+/** The serial piece: the copy's own number when it is known, else the card's "/N". */
+function serialRun(inputs: ListingCardInputs, copySerial: string | undefined): string | undefined {
+  return copySerial ?? (inputs.printRun ? `/${inputs.printRun}` : undefined);
+}
+
 /** Every piece the card has, as the title says it, in reading order. */
-function piecesOf(inputs: ListingCardInputs): Piece[] {
+function piecesOf(inputs: ListingCardInputs, copySerial?: string): Piece[] {
   const pieces: Piece[] = [];
   const add = (kind: PieceKind, text: string | undefined) => {
     if (text) pieces.push({ kind, text });
@@ -246,10 +279,11 @@ function piecesOf(inputs: ListingCardInputs): Piece[] {
     add("level", captionSingular(parallelAfterInsert(level.name, above)));
     above = level.name;
   }
-  add("number", inputs.cardNumber?.trim());
+  add("number", isNoNumber(inputs.cardNumber ?? "") ? undefined : inputs.cardNumber?.trim());
   add("name", titleSurnames(inputs).filter(Boolean).join(" & "));
   const run: string[] = [];
-  if (inputs.printRun) run.push(`/${inputs.printRun}`);
+  const serial = serialRun(inputs, copySerial);
+  if (serial) run.push(serial);
   if (inputs.unnumberedPrintRun) run.push(unnumberedPrintRunText(inputs.unnumberedPrintRun));
   add("run", run.join(" "));
   return pieces;
@@ -283,15 +317,21 @@ function withAbbreviations(pieces: readonly Piece[], words: CaptionWords): reado
 /**
  * The caption a card prints under its code, and its level. When the full
  * caption is over 15 the table's abbreviations are said first (`words`), then
- * pieces drop until it fits 15 or 2 are left. Those 2 stand at 16 to 20
+ * pieces drop until it fits 15 or 2 are left, the name only when what is left
+ * with it is over 20. Those 2 stand at 16 to 20
  * (blue). Over 20, the fallbacks listed in the file header are tried in order
  * (`fallbackCaption`) and the first that fits 20 stands, always graded blue
  * (`check`) so the operator is told the rest was left out; a card none of them
  * fits keeps the dropped caption, pink. Empty only when the card has no piece
  * at all. The level is derived here every time; no flag is stored.
+ * `copySerial` (`copySerialText`) is one copy's own serial number, for its sticker.
  */
-export function stickerCaptionResult(inputs: ListingCardInputs, words: CaptionWords): StickerCaptionResult {
-  const full = piecesOf(inputs);
+export function stickerCaptionResult(
+  inputs: ListingCardInputs,
+  words: CaptionWords,
+  copySerial?: string,
+): StickerCaptionResult {
+  const full = piecesOf(inputs, copySerial);
   const fits = fitted(full, STICKER_CAPTION_FIT);
   if (fits !== undefined) return { caption: fits, level: captionLevel(fits) };
   const all = withAbbreviations(full, words);
@@ -302,13 +342,18 @@ export function stickerCaptionResult(inputs: ListingCardInputs, words: CaptionWo
     if (kept.length <= STICKER_CAPTION_MIN_PIECES) break;
     const held = kept;
     const next = DROP_ORDER.find((kind) => held.some((piece) => piece.kind === kind));
+    if (next === "name") {
+      // The name is given up only past 20, not 15.
+      const named = fitted(held, STICKER_CAPTION_MAX);
+      if (named !== undefined) return { caption: named, level: captionLevel(named) };
+    }
     const at = held.findIndex((piece) => piece.kind === next);
     kept = held.filter((_, index) => index !== at);
   }
   // At the floor, a caption still over 15 loses its "#", silently.
   const floor = render(kept, false);
   if (floor.length > STICKER_CAPTION_MAX) {
-    const fallback = fallbackCaption(inputs, all, words);
+    const fallback = fallbackCaption(inputs, all, words, copySerial);
     if (fallback !== undefined) return { caption: fallback, level: "check" };
   }
   return { caption: floor, level: captionLevel(floor) };
@@ -352,26 +397,29 @@ function shortNamePiece(inputs: ListingCardInputs, name: Piece | undefined, word
 
 /**
  * The first fallback that comes to 20 or less, in the order the file header lists
- * them, or undefined when none does (or the card has no number).
+ * them, or undefined when none does (or the card's number is blank).
  */
 function fallbackCaption(
   inputs: ListingCardInputs,
   all: readonly Piece[],
   words: CaptionWords,
+  copySerial: string | undefined,
 ): string | undefined {
-  const number = all.find(({ kind }) => kind === "number");
-  if (!number) return undefined;
+  // An NNO card has no number piece: the steps run without it.
+  if (!inputs.cardNumber?.trim()) return undefined;
+  const number = all.filter(({ kind }) => kind === "number");
   const name = all.find(({ kind }) => kind === "name");
   const levels = all.filter(({ kind }) => kind === "level");
   const lastLevel = levels.slice(-1);
   // The serial number ("/10") always stays; "PR N" is not printed on the card, so it is left out here.
-  const serial: Piece[] = inputs.printRun ? [{ kind: "run", text: `/${inputs.printRun}` }] : [];
+  const serialText = serialRun(inputs, copySerial);
+  const serial: Piece[] = serialText ? [{ kind: "run", text: serialText }] : [];
   // Only the level pieces lose droppable words; a level with nothing left skips the step.
   const trimmed = (pieces: readonly Piece[]) => {
     const left = pieces.map((piece) => withoutDroppable(piece, words.droppable)).filter((piece): piece is Piece => piece !== undefined);
     return left.length === pieces.length ? left : [];
   };
-  const withNumber = (pieces: readonly Piece[]) => (pieces.length ? within20([...pieces, number, ...serial]) : undefined);
+  const withNumber = (pieces: readonly Piece[]) => (pieces.length ? within20([...pieces, ...number, ...serial]) : undefined);
   // A person's last name closes up; a card-name subject (`titleSurnames` returns it whole) never does.
   const closedName =
     name && !titleSubjectParts(inputs).subject
@@ -381,24 +429,26 @@ function fallbackCaption(
   // name. None with one, or a card name as subject: no step.
   const shortName = shortNamePiece(inputs, name, words);
   const withShort = (pieces: readonly Piece[]) =>
-    shortName && pieces.length ? within20([...pieces, number, shortName, ...serial]) : undefined;
+    shortName && pieces.length ? within20([...pieces, ...number, shortName, ...serial]) : undefined;
   // Two signers: the card's own players, not cameos and not `titleSurnames` (one subject when the card has its own name).
   const dual =
     isAutographed(inputs) && inputs.playerNames?.length === 2
-      ? within20([number, { kind: "name", text: "Dual AU" }, ...serial])
+      ? within20([...number, { kind: "name", text: "Dual AU" }, ...serial])
       : undefined;
   const candidates: (string | undefined)[] = [
-    name && (fitted([number, name, ...serial], STICKER_CAPTION_FIT) ?? within20([number, name, ...serial])),
-    closedName && within20([number, closedName, ...serial]),
+    name && (fitted([...number, name, ...serial], STICKER_CAPTION_FIT) ?? within20([...number, name, ...serial])),
+    closedName && within20([...number, closedName, ...serial]),
     withShort(levels),
     withShort(lastLevel),
-    shortName && within20([number, shortName, ...serial]),
+    shortName && within20([...number, shortName, ...serial]),
     dual,
     withNumber(levels),
     withNumber(lastLevel),
     withNumber(trimmed(levels)),
     withNumber(trimmed(lastLevel)),
-    within20([number, ...serial]),
+    number.length ? within20([...number, ...serial]) : undefined,
+    // "#NNO" only where the card could not print at all; a copy's own serial number then gives way to the card's caption.
+    !number.length && !copySerial ? within20([{ kind: "number", text: "NNO" }, ...serial]) : undefined,
   ];
   return candidates.find((text) => text !== undefined);
 }

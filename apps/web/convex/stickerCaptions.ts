@@ -15,6 +15,7 @@ import { mutation, query, type QueryCtx } from "./_generated/server";
 import { requireSignedIn } from "./auth";
 import {
   captionLevel,
+  copySerialText,
   normalizeStickerCaption,
   stickerCaptionFor,
   stickerCaptionResult,
@@ -52,6 +53,42 @@ export async function stickerCaptionOf(
   if (card.stickerCaption !== undefined) return { caption: card.stickerCaption, override: false };
   const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
   return { caption: stickerCaptionFor(inputs, await captionWordsForStoredCard(ctx, card, cache)), override: false };
+}
+
+/**
+ * NEO-929 — the caption for one copy whose serial number is known: "146/200"
+ * where the card's says "/200". `shown` is what `stickerCaptionOf` answered.
+ * A caption the generator makes is made again with the serial number, so it is
+ * fitted the same way (so is one made before the card had its print run: a
+ * print run set in the card drawer does not rebuild the stored caption); a
+ * hand-edited one only has its "/200" filled in. The
+ * dealer's own caption is printed as typed. When the one made again is over 20
+ * the shown caption's "/200" is filled in instead ("#NNO 4/10"), and when that
+ * does not fit 20 either the caption stays as it was: a sticker is never
+ * refused for it.
+ */
+export async function copyStickerCaption(
+  ctx: Pick<QueryCtx, "db">,
+  card: Doc<"cardChecklist">,
+  serialNumber: string | undefined,
+  shown: CardStickerCaption,
+  cache: StoredCardReadCache,
+): Promise<string> {
+  if (shown.override || !serialNumber) return shown.caption;
+  const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
+  const serial = copySerialText(serialNumber, inputs.printRun);
+  if (serial === undefined) return shown.caption;
+  const words = await captionWordsForStoredCard(ctx, card, cache);
+  const generated =
+    stickerCaptionFor(inputs, words) === shown.caption ||
+    stickerCaptionFor({ ...inputs, printRun: undefined }, words) === shown.caption;
+  // The shown caption with its "/200" filled in.
+  const filled = shown.caption
+    .split(" ")
+    .map((word) => (inputs.printRun && word === `/${inputs.printRun}` ? serial : word))
+    .join(" ");
+  const candidates = generated ? [stickerCaptionResult(inputs, words, serial).caption, filled] : [filled];
+  return candidates.find((caption) => captionLevel(caption) !== "fix") ?? shown.caption;
 }
 
 /**
