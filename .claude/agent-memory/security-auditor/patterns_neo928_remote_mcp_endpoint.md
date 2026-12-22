@@ -158,3 +158,58 @@ destructive tools `destructiveHint`. See also [[patterns-neo172-machine-auth]].
   pre-verify Clerk spend per request is identical on all three methods.
 - The challenge `scope="..."` is built from the constant MCP_SCOPES; any future
   caller-influenced value in WWW-Authenticate needs quote escaping.
+
+## Clerk reporting round (`@clerk/mcp-tools` wrapper): what held, what to re-check
+
+- Our `verifyCaller` stays the judge: the wrapper only pre-parses the header
+  (`Bearer <one token>`, else 401 without calling us), so the accepted set is
+  the intersection of both parsers, never wider. Re-check the handler throws
+  unless OUR verdict is ok (a wrapper path that reaches the handler without
+  calling verifyToken, e.g. `publicAccess`, must fail closed).
+- Report bodies: identity fields go out only for auth info marked by
+  `toClerkAuthInfo` (WeakSet) and only `user_\w{27}` ids, public token/client
+  ids. `token` in the auth info must be the public credential id. Thrown errors
+  report class name only. Tool args/results never enter events.
+- Trap: the refusal reporter's `drainAuthFailures` gathers 1000 ms and is
+  "one drain per reporter at a time", so on a runtime that serves requests
+  serially per isolate EVERY refused request owns a drain and holds ~1 s,
+  even after the 100/min event cap drops its event (the drain fn is returned
+  regardless). A tokenless POST goes from ~0 ms to ~1 s: concurrency and
+  duration amplification for an unauthenticated caller.
+- Trap: refusal events carry `method` and `tool_name` parsed from the
+  UNAUTHENTICATED body (pattern-checked only), so anyone can write arbitrary
+  names into the vendor dashboard. `reporting.tools` allowlist filters
+  tool_name; method cannot be filtered.
+- A recording `reporting.fetch` that always answers 200 defeats the library's
+  own 403/404 five-minute pause: an instance without analytics gets one
+  scheduled send per request forever. Needs its own off switch.
+- Module-level outbox mixing across requests is harmless when each event
+  carries its own identity and the only sink is our own vendor instance.
+- Vendor tool schemas built with a nested zod 4 copy ARE validated by MCP SDK
+  1.32 (`_zod` duck-typing): bounds enforced, unknown keys stripped. Prove it
+  with `normalizeObjectSchema` + `safeParseAsync`, not by reading.
+- Registry regex allowlists like `internal\.(?!a\.b)` also admit `a.bXyz`;
+  anchor with `\b`.
+
+## Fix round for the wrapper: what held, what to re-check
+
+- Convex rebuilds module state per HTTP request, so a module-level "one at a
+  time" gate is a no-op there. Cross-request gates need a store; a global
+  `@convex-dev/rate-limiter` token bucket (capacity 1) works. A refused
+  `limit()` writes nothing (updates only on ok), so the cost is one read-only
+  mutation per gated request and at most one write per interval; no OCC hot spot.
+- A global wait token is attacker-holdable (one request per interval) so the
+  vendor dashboard's refusal feed is suppressible; our own `logReject` lines
+  stay the audit trail. Acceptable only while the console log is complete.
+- No-header refusals skip both the wait and the limiter; any header (even
+  whitespace or a non-Bearer scheme) takes the limiter path. Re-check that a
+  flag-off deployment never reaches the limiter.
+- The wrapper's `parseAuthorization` (split on whitespace, exactly 2 parts,
+  scheme case-folded) is narrower than our `/^Bearer\s+(.+)$/i`, so a header it
+  rejects can only be judged ok by us if it contains inner whitespace, which no
+  real key does: falling back to our verifier fails closed (wrapper 401 stands).
+- `reporting.tools` IS applied to auth-failure `tool_name` (`isReportedTool`);
+  `method` is only shape-checked (`[A-Za-z0-9_./-]{1,64}`).
+- A flag-gated tool also needs its name gated in the scope pre-check
+  (`scopeForTool(name, offered)`), and the instructions text varies by the flag
+  for any verified caller, including a non-admin whose tools/list is empty.
