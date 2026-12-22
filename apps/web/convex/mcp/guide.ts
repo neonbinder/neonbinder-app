@@ -4,9 +4,10 @@
  * again by the `guide` tool, so a client that ignores instructions can still
  * read it.
  *
- * `feedbackOffered` is true exactly when this caller's tools/list carries
- * `submit_feedback` (reporting is on and the credential can read sets): the
- * guide names that tool only then, so it never points at one that is not there.
+ * `feedbackOffered` is true when reporting is on and the credential can read
+ * sets: the guide names `submit_feedback` only then. A signed-in non-admin may
+ * therefore read that line in the instructions while their tools/list is empty;
+ * accepted, because the guide text is public.
  *
  * It lives in the repo so it changes by pull request: edit the text below. It
  * holds instructions only, never an answer, a name or a decision about a set

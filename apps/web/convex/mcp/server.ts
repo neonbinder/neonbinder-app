@@ -266,7 +266,9 @@ export async function handleMcpPost(
   }
 
   // Authentication runs inside Clerk's wrapper (`clerkInstrumentHandler`) so that
-  // Clerk sees every refusal and every tool call (reporting.ts). The verdict is
+  // Clerk is told of every tool call and of a sample of credentialed refusals
+  // (reporting.ts; our own mcp_auth_failed log line records every refusal and is
+  // the audit trail). The verdict is
   // still ours: `verifyCaller` is the wrapper's `verifyToken`, and a request the
   // wrapper refuses is answered with OUR response for that verdict (below), never
   // with the wrapper's own body or challenge.
@@ -297,10 +299,21 @@ export async function handleMcpPost(
     },
   );
   let response = await authed(request, { CLERK_SECRET_KEY: config.secretKey }, flight.ctx);
-  // No Authorization header at all (an OAuth client's first discovery request):
-  // answered at once, never waiting for a report.
-  const noCredential = !reachedHandler && verdict === undefined && !request.headers.has("authorization");
-  if (!reachedHandler) response = (await refusalFor(verdict, request, config)) ?? response;
+  if (!reachedHandler) {
+    // The wrapper refused before asking us, on a header it did not like: our own
+    // verifier decides (and logs), as it always did.
+    if (verdict === undefined && request.headers.has("authorization")) {
+      verdict = await verifyCaller(request, config);
+    }
+    response = (await refusalFor(verdict, request, config)) ?? response;
+  }
+  // No Authorization header at all (an OAuth client's first discovery request),
+  // or a refusal made before any call to Clerk (a non-Bearer scheme, a token over
+  // the length cap): answered at once, never waiting for a report, never asking
+  // the limiter, since nothing worth waiting for was gathered.
+  const noCredential =
+    !reachedHandler &&
+    (verdict === undefined || (!verdict.ok && verdict.noClerkCall === true));
 
   // Read the answer through (a Convex HTTP action must not stream past its own
   // return), so Clerk's reports, which are sent once the response is over, can
@@ -344,14 +357,10 @@ async function refusalFor(
   config: McpConfig,
 ): Promise<Response | undefined> {
   if (verdict === undefined) {
-    // The wrapper refused before asking us. With no Authorization header there
-    // is nothing to check; with one the wrapper did not like, our own verifier
-    // decides (and logs), as it always did.
-    if (!request.headers.has("authorization")) {
-      console.warn(JSON.stringify({ msg: "mcp_auth_failed", stage: "missing_token" }));
-      return unauthorized(config);
-    }
-    verdict = await verifyCaller(request, config);
+    // The wrapper refused before asking us, and there is no Authorization header:
+    // nothing to check.
+    console.warn(JSON.stringify({ msg: "mcp_auth_failed", stage: "missing_token" }));
+    return unauthorized(config);
   }
   if (verdict.ok) return undefined;
   if (verdict.reason === "upstream") return json(502, { error: "auth upstream unavailable" });
@@ -452,8 +461,11 @@ async function handleVerified(
     session && !session.ok && session.retryAfterSeconds !== undefined
       ? session.retryAfterSeconds
       : undefined;
-  // `submit_feedback` is on this caller's tools/list exactly when this is true
-  // (and the list is not emptied for a non-admin); the guide names it only then.
+  // `submit_feedback` is on this caller's tools/list when this is true and the
+  // caller is an admin (a signed-in non-admin's tools/list is empty), so a
+  // non-admin may read the line in the instructions while the tool is not listed
+  // for them. Accepted: the guide text is public. The guide names the tool only
+  // when it is offered at all.
   const feedbackOffered =
     deps.reportToClerk !== undefined &&
     caller.scopes.includes(FEEDBACK_SCOPE) &&

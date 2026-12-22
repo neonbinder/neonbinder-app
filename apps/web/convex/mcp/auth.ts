@@ -90,7 +90,16 @@ export type McpCaller = {
 
 export type CallerResult =
   | { ok: true; caller: McpCaller }
-  | { ok: false; reason: "unauthorized" | "upstream" | "unconfigured" };
+  | {
+      ok: false;
+      reason: "unauthorized" | "upstream" | "unconfigured";
+      /**
+       * True when the refusal came before any call to Clerk (no token, a scheme
+       * that is not Bearer, a token over the length cap): there is nothing for
+       * the caller to wait for.
+       */
+      noClerkCall?: true;
+    };
 
 /** The deployment's MCP configuration, or null when it is not usable. */
 export type McpConfig = {
@@ -178,7 +187,7 @@ export async function verifyCaller(
   const token = bearerToken(request);
   if (!token) {
     logReject("missing_token");
-    return { ok: false, reason: "unauthorized" };
+    return { ok: false, reason: "unauthorized", noClerkCall: true };
   }
 
   if (JWT_SHAPE_RE.test(token)) {
@@ -204,7 +213,7 @@ async function verifyKey(token: string, config: McpConfig): Promise<CallerResult
   // secret key (outbound amplification; see MAX_PRESENTED_KEY_CHARS).
   if (token.length > MAX_PRESENTED_KEY_CHARS) {
     logReject("key_too_long");
-    return { ok: false, reason: "unauthorized" };
+    return { ok: false, reason: "unauthorized", noClerkCall: true };
   }
   const verified = await verifyApiKey(config.secretKey, token);
   if (!verified.ok) {
@@ -236,7 +245,7 @@ async function verifyOAuth(
 ): Promise<CallerResult> {
   if (token.length > maxChars) {
     logReject("oauth_too_long");
-    return { ok: false, reason: "unauthorized" };
+    return { ok: false, reason: "unauthorized", noClerkCall: true };
   }
 
   let result: Awaited<ReturnType<typeof verifyMachineAuthToken>>;

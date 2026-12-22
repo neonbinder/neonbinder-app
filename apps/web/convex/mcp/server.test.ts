@@ -13,6 +13,7 @@ import { convexTest } from "convex-test";
 import { getFunctionName } from "convex/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import schema from "../schema";
+import { MAX_PRESENTED_KEY_CHARS } from "../lib/clerkMachine";
 import { mcpGuide } from "./guide";
 import { Protocol } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import { handleMcpPost, productionDeps, type McpDeps, type McpUsageEvent } from "./server";
@@ -1607,6 +1608,37 @@ describe("a refusal is reported to Clerk and answered as before", () => {
     await call(rpc("tools/list"), { token: null }, deps);
     expect(Date.now() - t0).toBeLessThan(100);
     expect(deps.refusalWaitAsked).toBe(0);
+    await queuedEvents(0);
+  });
+
+  test("a refusal made before any call to Clerk never asks the limiter and answers at once", async () => {
+    const calls = stubClerk({ verify: { status: 401, body: {} } });
+    const { deps } = reportingDeps(fakeDeps(undefined, { refusalWait: "once" }));
+    const tooLong = `ak_live_${"x".repeat(MAX_PRESENTED_KEY_CHARS)}`;
+    const headers: Array<Record<string, string>> = [
+      { authorization: "Basic dXNlcjpwYXNz" }, // not the Bearer scheme
+      { authorization: "Bearer " }, // no token
+      { authorization: `Bearer ${tooLong}` }, // over the length cap
+    ];
+    for (const h of headers) {
+      const started = Date.now();
+      const { res, json } = await call(rpc("tools/list"), { headers: h, token: null }, deps);
+      expect(Date.now() - started).toBeLessThan(50);
+      expect(res.status).toBe(401);
+      expect(res.headers.get("www-authenticate")).toBe(CHALLENGE);
+      expect(json).toEqual({ error: "invalid credentials" });
+    }
+    expect(deps.refusalWaitAsked).toBe(0);
+    expect(calls.some((c) => c.includes("/api_keys/verify"))).toBe(false);
+    await queuedEvents(0);
+  });
+
+  test("a bad but well-formed key still asks the limiter", async () => {
+    stubClerk({ verify: { status: 401, body: {} } });
+    const { deps } = reportingDeps(fakeDeps(undefined, { refusalWait: "denied" }));
+    const { res } = await call(rpc("tools/list"), { token: "ak_live_not_a_real_key" }, deps);
+    expect(res.status).toBe(401);
+    expect(deps.refusalWaitAsked).toBe(1);
     await queuedEvents(0);
   });
 

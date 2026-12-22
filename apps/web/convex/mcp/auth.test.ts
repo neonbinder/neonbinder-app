@@ -225,6 +225,7 @@ describe("key branch", () => {
     await expect(verifyCaller(req("a".repeat(513)))).resolves.toEqual({
       ok: false,
       reason: "unauthorized",
+      noClerkCall: true,
     });
     expect(calls).toHaveLength(0);
   });
