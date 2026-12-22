@@ -2535,3 +2535,38 @@ describe("buildParallelChecklist — number endings and the marketplace's own ca
     expect(ok.bornLabels).toHaveLength(1);
   });
 });
+
+describe("the running count over a real build (NEO-933)", () => {
+  const { getParallelCountStart, countParallelCardsSince } = api.parallelChecklistBuild;
+
+  test("a rebuild counts only the cards it saves: never the ones it replaces", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN);
+    const { insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert, { platformData: {}, platformFacets: undefined });
+    for (const n of ["1", "2", "3"]) {
+      await insertCard(t, insert, { cardNumber: n, cardName: `Player ${n}` });
+    }
+    for (const n of ["1", "2", "8", "9"]) {
+      await insertCard(t, parallelId, { cardNumber: n, cardName: `Player ${n}` });
+    }
+
+    const { after } = await asAdmin.query(getParallelCountStart, { parallelId });
+    // Until the build saves its first card the four old ones count for nothing.
+    expect(await asAdmin.query(countParallelCardsSince, { parallelId, after })).toEqual({
+      count: 0,
+      next: null,
+    });
+
+    const result = await asAdmin.action(api.parallelChecklistBuild.buildParallelChecklist, {
+      parallelId,
+    });
+
+    expect(result.rebuilt).toBe(true);
+    expect(await asAdmin.query(countParallelCardsSince, { parallelId, after })).toEqual({
+      count: result.copied,
+      next: null,
+    });
+    expect(result.copied).toBe(3);
+  });
+});

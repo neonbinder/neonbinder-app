@@ -1538,6 +1538,68 @@ export const getParallelBuildMode = query({
   },
 });
 
+/**
+ * NEO-933 — the most cards one read of `countParallelCardsSince` looks at. The
+ * query re-runs on every page the build saves, so the client counts a parallel
+ * in windows this size and only ever subscribes to the last one: a card is
+ * read ~3 times when the build saves 10 at a time (`BORN_CARDS_PER_PAGE`) and
+ * once when it saves 150, whatever the parallel's size.
+ */
+export const PARALLEL_COUNT_WINDOW = 50;
+
+/**
+ * NEO-933 — where a build's running count starts: the `_creationTime` of the
+ * parallel's newest card before the build, or 0 when it holds none. Counting
+ * only what comes after it leaves out the cards a rebuild is about to replace
+ * and the ones an add-only build leaves alone. Read once per build, one card.
+ */
+export const getParallelCountStart = query({
+  args: { parallelId: v.id("selectorOptions") },
+  returns: v.object({ after: v.number() }),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const newest = await ctx.db
+      .query("cardChecklist")
+      .withIndex("by_selector_option", (q) =>
+        q.eq("selectorOptionId", args.parallelId),
+      )
+      .order("desc")
+      .first();
+    return { after: newest?._creationTime ?? 0 };
+  },
+});
+
+/**
+ * NEO-933 — how many cards the parallel gained after `after`, read off the
+ * cards themselves and at most `PARALLEL_COUNT_WINDOW` of them. A full window
+ * says where the next one starts (`next`); the caller adds it up and asks
+ * again from there. `.take`, not `.paginate`: a subscribed page grows past its
+ * size as rows arrive, and this one must not.
+ */
+export const countParallelCardsSince = query({
+  args: { parallelId: v.id("selectorOptions"), after: v.number() },
+  returns: v.object({
+    count: v.number(),
+    next: v.union(v.number(), v.null()),
+  }),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const cards = await ctx.db
+      .query("cardChecklist")
+      .withIndex("by_selector_option", (q) =>
+        q.eq("selectorOptionId", args.parallelId).gt("_creationTime", args.after),
+      )
+      .take(PARALLEL_COUNT_WINDOW);
+    return {
+      count: cards.length,
+      next:
+        cards.length === PARALLEL_COUNT_WINDOW
+          ? cards[cards.length - 1]._creationTime
+          : null,
+    };
+  },
+});
+
 // ---------------------------------------------------------------------------
 // Internal reads for the action
 // ---------------------------------------------------------------------------

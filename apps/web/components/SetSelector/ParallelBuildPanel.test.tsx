@@ -26,6 +26,8 @@ vi.mock("../../convex/_generated/api", () => ({
       getParallelsForBuild: "getParallelsForBuild",
       buildParallelChecklist: "buildParallelChecklist",
       getParallelBuildMode: "getParallelBuildMode",
+      getParallelCountStart: "getParallelCountStart",
+      countParallelCardsSince: "countParallelCardsSince",
     },
   },
 }));
@@ -35,9 +37,29 @@ const mockActionFn = vi.fn();
 const mockUseAction = vi.fn(() => mockActionFn);
 /** NEO-752 — what `getParallelBuildMode` answers; undefined = not answered yet. */
 let buildMode: { addOnly: boolean } | undefined;
-const mockUseQuery = vi.fn((ref: unknown, args: unknown) =>
-  ref === "getParallelBuildMode" && args !== "skip" ? buildMode : undefined,
-);
+/**
+ * NEO-933 — the cards saved on each parallel, by `_creationTime`; the count
+ * query is answered from them as the server answers it, window and all.
+ */
+const COUNT_WINDOW = 50;
+let savedCards: Record<string, number[]> = {};
+function countAnswer({ parallelId, after }: { parallelId: string; after: number }) {
+  const cards = savedCards[parallelId];
+  if (!cards) return undefined;
+  const window = cards.filter((at) => at > after).slice(0, COUNT_WINDOW);
+  return {
+    count: window.length,
+    next: window.length === COUNT_WINDOW ? window[window.length - 1] : null,
+  };
+}
+const mockUseQuery = vi.fn((ref: unknown, args: unknown) => {
+  if (args === "skip") return undefined;
+  if (ref === "getParallelBuildMode") return buildMode;
+  if (ref === "countParallelCardsSince") {
+    return countAnswer(args as { parallelId: string; after: number });
+  }
+  return undefined;
+});
 
 vi.mock("convex/react", () => ({
   useConvex: () => ({ query: mockQuery, action: mockActionFn }),
@@ -133,6 +155,7 @@ beforeEach(() => {
   // Answered as a rebuild, as the server says for a parallel nobody collects;
   // a test of the unanswered state sets undefined itself.
   buildMode = { addOnly: false };
+  savedCards = {};
 });
 
 describe("useParallelBuildRun — the runner's order", () => {
@@ -1170,5 +1193,166 @@ describe("ParallelBuildPanel — focus parks never scroll the page (NEO-321)", (
     } finally {
       focusSpy.mockRestore();
     }
+  });
+});
+
+describe("ParallelBuildPanel — the running count beside the heading (NEO-933)", () => {
+  const at = (from: number, n: number) => Array.from({ length: n }, (_, i) => from + i);
+  const COUNT = /cards? so far/;
+  const buildingRun = (over: Partial<ParallelRun> = {}, countAfter: number | undefined = 0) =>
+    baseRun({
+      phase: "running",
+      atIndex: 1,
+      announcement: "Building 4 parallels of Anime",
+      entries: [
+        { id: A, value: "Anime Gold", line: { kind: "built", result: builtResult() } },
+        { id: B_BLOCKED, value: "Anime Silver", line: { kind: "building", countAfter } },
+        { id: C_NO_IDS, value: "Anime Bronze", line: { kind: "waiting" } },
+        { id: D, value: "Anime Platinum", line: { kind: "waiting" } },
+      ],
+      ...over,
+    });
+  const panel = (run: ParallelRun) => <ParallelBuildPanel run={run} onStop={() => {}} />;
+  const heading = () => document.getElementById("parallel-build-heading")!;
+
+  test("0 cards says nothing, 1 is singular, and it moves as cards are saved", () => {
+    savedCards = { [B_BLOCKED]: [] };
+    const { rerender } = render(panel(buildingRun()));
+    expect(screen.queryByText(COUNT)).toBeNull();
+    savedCards = { [B_BLOCKED]: at(1, 1) };
+    rerender(panel(buildingRun()));
+    expect(screen.getByText("1 card so far")).toBeTruthy();
+    savedCards = { [B_BLOCKED]: at(1, 40) };
+    rerender(panel(buildingRun()));
+    expect(screen.getByText("40 cards so far")).toBeTruthy();
+  });
+
+  test("past a full window it adds up, and only ever asks for the cards after it", () => {
+    savedCards = { [B_BLOCKED]: at(1, 50) };
+    const { rerender } = render(panel(buildingRun()));
+    // The full window is already counted while the next one is being read.
+    expect(screen.getByText("50 cards so far")).toBeTruthy();
+    savedCards = { [B_BLOCKED]: at(1, 185) };
+    mockUseQuery.mockClear();
+    rerender(panel(buildingRun()));
+    expect(screen.getByText("185 cards so far")).toBeTruthy();
+    const asked = mockUseQuery.mock.calls.map(([, args]) => (args as { after: number }).after);
+    expect(Math.min(...asked)).toBe(50);
+    expect(asked.at(-1)).toBe(150);
+  });
+
+  test("cards the parallel already held are left out", () => {
+    savedCards = { [B_BLOCKED]: [...at(1, 48), ...at(1000, 10)] };
+    render(panel(buildingRun({}, 48)));
+    expect(screen.getByText("10 cards so far")).toBeTruthy();
+  });
+
+  test("the heading and the live line keep their text at every count, and the count is in neither", () => {
+    savedCards = { [B_BLOCKED]: at(1, 10) };
+    const { rerender } = render(panel(buildingRun()));
+    const live = screen.getByRole("status");
+    const read = () => [heading().textContent, live.textContent];
+    const before = read();
+    expect(before).toEqual([
+      "Building parallels of Anime — 2 of 4",
+      "Building 4 parallels of Anime",
+    ]);
+    expect(
+      screen.getByRole("heading", { name: /^Building parallels of Anime — 2 of 4$/ }),
+    ).toBe(heading());
+    expect(screen.getByRole("region", { name: "Building parallels of Anime — 2 of 4" })).toBeTruthy();
+
+    savedCards = { [B_BLOCKED]: at(1, 20) };
+    rerender(panel(buildingRun()));
+    const count = screen.getByText("20 cards so far");
+    expect(read()).toEqual(before);
+    expect(count.closest("[aria-live], [role='status'], [role='alert'], h3")).toBeNull();
+  });
+
+  test("shown while Stop waits for the parallel in flight; gone when it lands, and when the run ends, stops or is left", () => {
+    savedCards = { [A]: at(1, 9), [B_BLOCKED]: at(1, 10), [D]: at(1, 9) };
+    const { rerender } = render(panel(buildingRun({ phase: "stopping" })));
+    expect(screen.getByText("10 cards so far")).toBeTruthy();
+
+    const landed = buildingRun();
+    landed.entries[1] = { ...landed.entries[1], line: { kind: "built", result: builtResult() } };
+    rerender(panel(landed));
+    expect(screen.queryByText(COUNT)).toBeNull();
+
+    for (const phase of ["finished", "stopped", "left"] as const) {
+      rerender(panel(buildingRun({ phase })));
+      expect(screen.queryByText(COUNT)).toBeNull();
+    }
+  });
+
+  test("nothing shows until the start of the count is known", () => {
+    savedCards = { [B_BLOCKED]: at(1, 10) };
+    const run = buildingRun();
+    run.entries[1] = { ...run.entries[1], line: { kind: "building" } };
+    render(panel(run));
+    expect(screen.queryByText(COUNT)).toBeNull();
+  });
+
+  test("the next parallel counts from nothing", () => {
+    savedCards = { [B_BLOCKED]: at(1, 60) };
+    const { rerender } = render(panel(buildingRun()));
+    expect(screen.getByText("60 cards so far")).toBeTruthy();
+    const next = buildingRun({ atIndex: 2 });
+    next.entries[1] = { ...next.entries[1], line: { kind: "built", result: builtResult() } };
+    next.entries[2] = { ...next.entries[2], line: { kind: "building", countAfter: 0 } };
+    savedCards = { ...savedCards, [C_NO_IDS]: [] };
+    rerender(panel(next));
+    expect(screen.queryByText(COUNT)).toBeNull();
+    savedCards = { ...savedCards, [C_NO_IDS]: at(1, 3) };
+    rerender(panel({ ...next }));
+    expect(screen.getByText("3 cards so far")).toBeTruthy();
+  });
+
+  test("the runner asks where each count starts just ahead of its build, and never waits for it", async () => {
+    const order: string[] = [];
+    const starts = new Map<unknown, ReturnType<typeof deferred<{ after: number }>>>();
+    const builds = new Map<unknown, ReturnType<typeof deferred<ParallelBuildResult>>>();
+    mockQuery.mockImplementation((ref: unknown, args: { parallelId?: unknown }) => {
+      if (ref !== "getParallelCountStart") return Promise.resolve(plan());
+      order.push(`start ${String(args.parallelId)}`);
+      const d = deferred<{ after: number }>();
+      starts.set(args.parallelId, d);
+      return d.promise;
+    });
+    mockActionFn.mockImplementation((_ref: unknown, args: { parallelId: unknown }) => {
+      order.push(`build ${String(args.parallelId)}`);
+      const d = deferred<ParallelBuildResult>();
+      builds.set(args.parallelId, d);
+      return d.promise;
+    });
+    const { result } = renderHook(() => useParallelBuildRun());
+    let done!: Promise<string | null>;
+    act(() => {
+      done = result.current.start({ id: INSERT_ID, value: "Anime" });
+    });
+    const lineOf = (id: unknown) => result.current.run?.entries.find((e) => e.id === id)?.line;
+
+    await waitFor(() => expect(order).toEqual([`start ${A}`, `build ${A}`]));
+    expect(lineOf(A)).toEqual({ kind: "building" });
+    await act(async () => starts.get(A)!.resolve({ after: 7 }));
+    expect(lineOf(A)).toEqual({ kind: "building", countAfter: 7 });
+
+    // The second build ends before its start is known: the late answer changes nothing.
+    await act(async () => builds.get(A)!.resolve(builtResult()));
+    await waitFor(() => expect(builds.has(C_NO_IDS)).toBe(true));
+    await act(async () => builds.get(C_NO_IDS)!.resolve(builtResult()));
+    await act(async () => starts.get(C_NO_IDS)!.resolve({ after: 7 }));
+    expect(lineOf(C_NO_IDS)?.kind).toBe("built");
+
+    // The third start fails: no count, and the build is untouched.
+    await waitFor(() => expect(builds.has(D)).toBe(true));
+    await act(async () => starts.get(D)!.reject(new Error("offline")));
+    expect(lineOf(D)).toEqual({ kind: "building" });
+    await act(async () => builds.get(D)!.resolve(builtResult()));
+    await act(async () => {
+      await done;
+    });
+    expect(lineOf(D)?.kind).toBe("built");
+    expect(result.current.run?.phase).toBe("finished");
   });
 });

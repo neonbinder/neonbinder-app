@@ -254,7 +254,12 @@ export type ParallelBuildRole =
 /** One parallel's line in the panel. */
 export type ParallelLine =
   | { kind: "waiting" }
-  | { kind: "building" }
+  /**
+   * `countAfter` — NEO-933, where this build's running count starts
+   * (`getParallelCountStart`); absent until that is known, and then no count
+   * shows.
+   */
+  | { kind: "building"; countAfter?: number }
   | { kind: "built"; result: ParallelBuildResult }
   | { kind: "blocked"; reason?: string; deleted?: number }
   | { kind: "stopped" }
@@ -638,6 +643,14 @@ export function panelHeading(run: ParallelRun): string {
     .filter(([n]) => (n as number) > 0)
     .map(([n, word]) => `${n} ${word}`);
   return `${source} parallels — ${parts.join(", ")}`;
+}
+
+/**
+ * NEO-933 — how many cards the parallel being built has gained: "60 cards so
+ * far". Beside the heading, never in it, so the heading keeps its own name.
+ */
+export function cardsSoFarText(count: number): string {
+  return `${plural(count, "card", "cards")} so far`;
 }
 
 /** Said once as a run starts: "Building 5 parallels of Anime". */
@@ -1097,6 +1110,26 @@ function useRunnerCore(defaultClient: BuildClient | null): ParallelBuildRunner {
           // from the checklist just saved.
           const pending = inFlightRef.current.get(parallelId);
           if (pending) await pending.catch(() => undefined);
+          // NEO-933 — where this build's count starts, asked for just ahead of
+          // the build and never waited on: the build reads its source, its old
+          // cards and its marketplaces before it writes a card. No answer, no
+          // count; it is never the build's problem.
+          void (async () => {
+            try {
+              const { after } = await convex.query(
+                api.parallelChecklistBuild.getParallelCountStart,
+                { parallelId },
+              );
+              if (!current() || entries[i].line.kind !== "building") return;
+              entries[i] = {
+                ...entries[i],
+                line: { kind: "building", countAfter: after },
+              };
+              publish({});
+            } catch {
+              // The run goes on without a count.
+            }
+          })();
           const result: ParallelBuildResult = await track(parallelId, () =>
             convex.action(api.parallelChecklistBuild.buildParallelChecklist, {
               parallelId,
@@ -1196,6 +1229,46 @@ function useRunnerCore(defaultClient: BuildClient | null): ParallelBuildRunner {
  */
 const SCROLL_AFTER = 100;
 
+/**
+ * NEO-933 (Jason) — "Building parallels of Base — 2 of 4 · 60 cards so far":
+ * the cards this build has saved on the parallel so far, read live off the
+ * cards. Nothing at 0. Plain text, not a live region: it moves every
+ * second or less, and the live line already says how each parallel ends.
+ *
+ * Counted a window at a time (`countParallelCardsSince`): a full window's
+ * cards are added up and the subscription moves past them, so a big parallel
+ * is never re-read from its first card on every save. Mounted per build
+ * (keyed by the parallel and its start), so each one counts from nothing.
+ */
+function CardsSoFar({
+  parallelId,
+  after,
+}: {
+  parallelId: Id<"selectorOptions">;
+  after: number;
+}) {
+  const [counted, setCounted] = useState({ cards: 0, after });
+  const answer = useQuery(api.parallelChecklistBuild.countParallelCardsSince, {
+    parallelId,
+    after: counted.after,
+  });
+  const count = counted.cards + (answer?.count ?? 0);
+  // Set while rendering, not in an effect: the full window's cards are already
+  // in `count`, and the next render asks for the window after them.
+  if (answer && answer.next !== null) {
+    setCounted({ cards: count, after: answer.next });
+  }
+  if (count === 0) return null;
+  return (
+    <>
+      <span aria-hidden="true" className="absolute left-0">
+        ·
+      </span>
+      <span>{cardsSoFarText(count)}</span>
+    </>
+  );
+}
+
 export default function ParallelBuildPanel({
   run: storedRun,
   onStop,
@@ -1207,8 +1280,9 @@ export default function ParallelBuildPanel({
   /**
    * NEO-487 — the host's "Waiting on BuySportsCards…" line for this run
    * (`WaitingOnMarketplaceRun` keyed on `run.waitKey`), shown under the
-   * ledger. A slot rather than a subscription here, so the panel stays free
-   * of `useQuery` and every host decides how it reads the wait.
+   * ledger. A slot rather than a subscription here, so every host decides how
+   * it reads the wait. (The one query the panel makes itself is the running
+   * count, `CardsSoFar`, mounted only while a parallel is being built.)
    */
   waitingSlot?: ReactNode;
   /**
@@ -1232,6 +1306,9 @@ export default function ParallelBuildPanel({
   const live = storedRun.phase === "running" || storedRun.phase === "stopping";
   const stopping = storedRun.phase === "stopping";
   const scrolls = storedRun.entries.length > SCROLL_AFTER;
+  // NEO-933 — the one parallel being built, while the run is live.
+  const beingBuilt =
+    live && storedRun.atIndex !== null ? storedRun.entries[storedRun.atIndex] : undefined;
   // NEO-535 — once the run has ended, the parallels whose copies' titles need
   // a fix get the Card titles button. It opens on its own once when the run
   // ends while the operator is here (keyed by the run, so a remount or a
@@ -1457,12 +1534,32 @@ export default function ParallelBuildPanel({
       className="p-3 mb-3 bg-notice-info-bg border border-notice-info-rule shadow-offset rounded-md text-notice-info-ink text-sm focus-outline"
     >
       <div className="flex items-center justify-between gap-3">
-        <Heading
-          id={PARALLEL_BUILD_HEADING_ID}
-          className="font-semibold tabular-nums"
-        >
-          {panelHeading(run)}
-        </Heading>
+        {/* NEO-933 — the running count sits beside the heading, outside it, so
+            the heading's text and the section's name never tick. Its box is
+            there, empty, for the whole run and as wide as the biggest count, so
+            the line wraps (or not) once, when the run starts, and the panel
+            never moves as the count comes and goes. When it does wrap, the dot
+            falls outside the row's left edge and is clipped with it. */}
+        <div className="flex min-w-0 flex-wrap items-start gap-x-5 overflow-x-clip">
+          <Heading
+            id={PARALLEL_BUILD_HEADING_ID}
+            className="min-w-0 break-words font-semibold tabular-nums"
+          >
+            {panelHeading(run)}
+          </Heading>
+          {live && (
+            <span className="relative -ml-3 block min-h-5 min-w-40 pl-3 tabular-nums">
+              {beingBuilt?.line.kind === "building" &&
+                beingBuilt.line.countAfter !== undefined && (
+                  <CardsSoFar
+                    key={`${beingBuilt.id}:${beingBuilt.line.countAfter}`}
+                    parallelId={beingBuilt.id}
+                    after={beingBuilt.line.countAfter}
+                  />
+                )}
+            </span>
+          )}
+        </div>
         {live && (
           // The in-banner button shape the solo fetch's Cancel and the
           // post-commit call-to-action already use, with the same 32px hit
