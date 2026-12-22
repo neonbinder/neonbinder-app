@@ -201,9 +201,16 @@ destructive tools `destructiveHint`. See also [[patterns-neo172-machine-auth]].
 - A global wait token is attacker-holdable (one request per interval) so the
   vendor dashboard's refusal feed is suppressible; our own `logReject` lines
   stay the audit trail. Acceptable only while the console log is complete.
-- No-header refusals skip both the wait and the limiter; any header (even
-  whitespace or a non-Bearer scheme) takes the limiter path. Re-check that a
-  flag-off deployment never reaches the limiter.
+- Refusals that made no Clerk call (no header, non-Bearer, empty Bearer,
+  over-length key/token) skip both the wait and the limiter, keyed on a
+  `noClerkCall` flag only our verifier sets; anything that reached Clerk asks
+  the limiter. A verdict-precision flag like this is safe when it only drops a
+  wait (response bytes/status unchanged) and the flagged paths queue no vendor
+  report (pin with an outbox-empty assertion). Re-check that a flag-off
+  deployment never reaches the limiter.
+- Calling our verifier after the wrapper refused (header present, verdict
+  unset) is fail-closed only because `reachedHandler` stays false: an ok
+  verdict there leaves the wrapper's 401 standing. Keep it that way.
 - The wrapper's `parseAuthorization` (split on whitespace, exactly 2 parts,
   scheme case-folded) is narrower than our `/^Bearer\s+(.+)$/i`, so a header it
   rejects can only be judged ok by us if it contains inner whitespace, which no
