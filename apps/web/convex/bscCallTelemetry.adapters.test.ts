@@ -236,7 +236,12 @@ describe("fetchBscChecklist — the checklist doFetch", () => {
 
   test("ok and http across a two-request fan-out: one row; the result is the same refusal", async () => {
     const t = convexTest(schema, modules);
-    stubSteps([{ json: [card(1)] }, { status: 500, body: "Internal error" }]);
+    // NEO-936: the 500 is sent once more, and both sends are recorded.
+    stubSteps([
+      { json: [card(1)] },
+      { status: 500, body: "Internal error" },
+      { status: 500, body: "Internal error" },
+    ]);
     const r = await call(t, ["s-2", "s-1"]);
     expect(r).toMatchObject({
       success: false,
@@ -247,12 +252,13 @@ describe("fetchBscChecklist — the checklist doFetch", () => {
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({
       op: "fetchBscChecklist",
-      calls: 2,
+      calls: 3,
       ok: 1,
-      byKind: { http: 1 },
-      byStatus: { "200": 1, "500": 1 },
+      byKind: { http: 2 },
+      byStatus: { "200": 1, "500": 2 },
     });
     expect(failures()[0]).toMatchObject({ kind: "http", pathTemplate: "search/bulk-upload/results", timeoutMs: 30_000 });
+    expect(failures().map((f) => f.attempt)).toEqual([1, 2]);
   });
 
   test("timeout and network: recorded, and the failure the caller sees is unchanged", async () => {

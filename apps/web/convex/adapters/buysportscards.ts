@@ -1798,15 +1798,17 @@ async function bscChecklistWithSession(
   limits: {
     /**
      * Epoch ms. A wall-clock bound shared by every request of the caller's
-     * call: no request (first send or post-re-auth retry) and no re-auth
-     * starts at or after it, and each request's abort timer is cut to what
-     * is left. A request it stops fails `timeout` with nothing sent.
+     * call: no request (first send, post-re-auth retry or NEO-936
+     * server-error retry) and no re-auth starts at or after it, and each
+     * request's abort timer is cut to what is left. A request it stops fails
+     * `timeout` with nothing sent; a server-error retry it stops leaves the
+     * 5xx answer as the failure.
      * `fetchBscChecklist` passes none; the probe batch passes its budget.
      */
     deadlineAt?: number;
     /**
-     * NEO-475 — the caller's call recorder; each request (first send and the
-     * post-re-auth retry) is recorded on it. The caller flushes it.
+     * NEO-475 — the caller's call recorder; each request (first send and
+     * every retry) is recorded on it. The caller flushes it.
      */
     recorder?: BscRecorder;
     /**
@@ -2083,8 +2085,33 @@ async function bscChecklistWithSession(
     let response: Response;
     let reauthAttempted = false;
     let sentAt = Date.now();
+    // NEO-936 — a 5xx answer is sent ONCE more, the same request, and the
+    // second answer stands. One such retry per request, whether the 5xx came
+    // before or after a re-auth, so no request is sent more than three times
+    // (first, post-401, server-error retry). A timeout, a network throw, a
+    // 4xx and our own gate's refusal are not retried.
+    let serverRetried = false;
+    const send = async (token: string): Promise<Response> => {
+      for (;;) {
+        sentAt = Date.now();
+        const res = await doFetch(token);
+        if (res.status < 500 || isBscBreakerRefusal(res)) return res;
+        // Drain the body to free the socket. Status and headers, all the
+        // failure below reads, stay readable.
+        const errText = await res.text().catch(() => "");
+        console.error(
+          `[fetchBscChecklist] BSC API ${res.status} (attempt ${serverRetried ? 2 : 1}/2): ${errText.slice(0, 300)}`,
+        );
+        const pauseMs = BSC_FETCH_BACKOFF_MS[0] ?? 0;
+        // No time for the pause and the retry: this answer is the result.
+        if (serverRetried || !(remainingMs() > pauseMs)) return res;
+        await sleep(pauseMs);
+        if (!(remainingMs() > 0)) return res;
+        serverRetried = true;
+      }
+    };
     try {
-      response = await doFetch(session.token);
+      response = await send(session.token);
     } catch (err) {
       return threw(err, sentAt, false);
     }
@@ -2195,9 +2222,8 @@ async function bscChecklistWithSession(
       // The re-auth itself is not bounded by the deadline (it is the shared
       // credential path); the retry is.
       if (!(remainingMs() > 0)) return outOfTime(true);
-      sentAt = Date.now();
       try {
-        response = await doFetch(session.token);
+        response = await send(session.token);
       } catch (err) {
         return threw(err, sentAt, true);
       }
