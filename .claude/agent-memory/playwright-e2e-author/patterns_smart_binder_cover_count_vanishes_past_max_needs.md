@@ -1,9 +1,14 @@
 ---
 name: patterns-smart-binder-cover-count-vanishes-past-max-needs
-description: A smart binder's "N have, M need" cover count disappears (no note) once its empty slots pass MAX_NEEDS (900); Show every parallel on a shared real set crosses it as soon as any spec builds a parallel there
+description: FIXED in NEO-925 (the cover now counts past MAX_NEEDS 900; pages still stop at 900). History of the vanishing "N need" line, and how to tell a cap from timing
 metadata:
   type: feedback
 ---
+
+**Fixed (NEO-925, Jason "Cover shows stored count"):** `binderRules:needs` returns
+`total`/`secondaryTotal` when capped and `emptySlotTally` shows it, so the line stays past
+900. The page draw cap stays (Jason: "Leave the cap for now"). Spec shape for both states:
+[[patterns-capped-list-count-and-step-timings]]. Below is the pre-fix behaviour.
 
 The binder cover's "1 have, N need" (MyBindersTab tally, sorted + empty slots) is set
 only while `binderNeeds` is NOT truncated. `MAX_NEEDS` is 900: past it the line is

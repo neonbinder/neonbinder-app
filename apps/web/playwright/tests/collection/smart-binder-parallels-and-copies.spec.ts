@@ -22,6 +22,11 @@
 //   Wave's empty slots appear. (Gold Wave, a seeded parallel nobody owns, is
 //   the one with hundreds of slots to page through; Wave's three may fall past
 //   the binder's slot cap, so no page of Wave's is asserted.)
+// - The binder draws only its first 900 empty slots (`MAX_NEEDS`), but the
+//   cover counts them all: once another spec has built a Topps Chrome
+//   parallel (base-parallels-build-from-section builds one per seed), the
+//   need passes 900 and the cover still reads "1 have, N need". The spec
+//   passes either way and records which it saw (annotation `needs-cap`).
 // - Find cards, copies off, offers X and G but not Y's second copy; with
 //   Take more than one copy ticked it offers Y too.
 //
@@ -300,7 +305,8 @@ test(
       // above the page, so found on the page (as smart-binder-secondary-player).
       const tally = page.getByText(/^1 have, \d+ need$/);
       await expect(tally).toBeVisible();
-      const needOf = async () => Number(/(\d+) need$/.exec((await tally.textContent()) ?? "")?.[1]);
+      // NaN while the line is not on screen: read without waiting, so a poll never hangs on it.
+      const needOf = async () => Number(/(\d+) need$/.exec((await tally.allTextContents())[0] ?? "")?.[1]);
       const needBefore = await needOf();
       expect(Number.isInteger(needBefore), "the cover reads 1 have, N need").toBe(true);
 
@@ -345,36 +351,70 @@ test(
       await expect(said(`${name} shows every parallel.`).first()).toBeVisible();
       // The fits are worked out again (the binder's existing pending state): the owned G shows
       // at once, the rest once the recompute lands. Then every Gold Wave and Wave card the rule
-      // takes in is a need. OPEN (NEO-925): this holds only while the slots stay under the
-      // binder's cap (`MAX_NEEDS`, 900). Another Topps Chrome parallel with cards (the one
-      // base-parallels-build-from-section builds each seed) takes them past it, and the cover
-      // then shows no "N need" at all, so this step reds once that build has run.
+      // takes in is a need, and so is every card of any other Topps Chrome parallel another spec
+      // has built (base-parallels-build-from-section builds one per seed): "at least". The cover
+      // counts every slot, past the 900 the binder draws too. Until the new count lands it shows
+      // the previous one, so the final value is waited for, never the first change.
       const needAfter = needBefore + goldCards + waveCards;
+
       // Within 7 s the collector is told the binder is finding cards, or the count has landed.
-      await expect
-        .poll(async () => (await finding.count()) > 0 || (await needOf()) >= needAfter, {
-          message: "\"Finding cards for this rule…\" is up, or the need has grown",
-        })
-        .toBe(true);
+      // Each wait is a step, so the report carries its measured time.
+      await test.step("the recount is shown: Finding cards is up, or the count has landed", async () => {
+        await expect
+          .poll(async () => (await finding.count()) > 0 || (await needOf()) >= needAfter, {
+            message: "\"Finding cards for this rule…\" is up, or the need has grown",
+          })
+          .toBe(true);
+      });
+
       // R5: then the line goes and the count is read, each at 7 s. Jason (2026-12-22) allows
       // longer only while the user is told they are waiting ("you can add an additional time if
-      // there is something that gets updated for the user"); none is needed: measured locally
-      // (NEO-925, fits written four pages at a time) the line was up 1.8 s (desktop) and 2.3 s
-      // (mobile), and the count had landed when it went.
-      await expect(finding).toHaveCount(0);
-      await expect
-        .poll(needOf, { message: "the need grows by Gold Wave's and Wave's cards" })
-        .toBeGreaterThanOrEqual(needAfter);
-      let turned = 0;
-      for (; turned < 120 && (await goldPages.count()) === 0; ) {
-        await expect(next).not.toHaveAttribute("aria-disabled", "true");
-        await next.click();
-        turned += 1;
-        await expect(pageAt(turned)).toBeVisible();
+      // there is something that gets updated for the user"); none is needed. Measured locally
+      // (NEO-925, fits written four pages at a time), from Done to the count: under the cap
+      // (622 need) 3.2 s desktop, 3.7 s mobile; past it (922 need) 3.7 s on both. The count had
+      // landed each time the line went.
+      await test.step("Finding cards goes", () => expect(finding).toHaveCount(0));
+
+      await test.step("the count lands", () =>
+        expect
+          .poll(needOf, { message: "the need grows by Gold Wave's and Wave's cards" })
+          .toBeGreaterThanOrEqual(needAfter),
+      );
+
+      const need = await needOf();
+      // The binder draws its first 900 empty slots (`MAX_NEEDS`) and no more; the cover counts
+      // them all (NEO-925). Both states pass; the annotation records which one this run saw.
+      const DRAWN_SLOTS = 900;
+      await expect(page.getByText(`1 have, ${need} need`, { exact: true })).toBeVisible();
+      test.info().annotations.push({
+        type: "needs-cap",
+        description: `${need > DRAWN_SLOTS ? "past" : "under"} the ${DRAWN_SLOTS} drawn: 1 have, ${need} need (before ${needBefore}, Gold Wave ${goldCards}, Wave ${waveCards})`,
+      });
+      // Gold Wave's pages. The slots run in checklist order: the set's Base and Insert slots
+      // (the `needBefore` ones) first, then its parallels by name, then this attempt's set. Ahead
+      // of Gold Wave's first slot there are at most the cards of every other parallel counted
+      // (`others`), so it is drawn for sure while `needBefore + others` is under the 900: with
+      // no other parallel built, or the one a seed's base-parallels-build-from-section builds
+      // (a few hundred cards). With more built ahead of it, its first slot may be past what is
+      // drawn: its pages are then not asserted, and the annotation says so.
+      const others = need - needAfter;
+      if (needBefore + others < DRAWN_SLOTS) {
+        let turned = 0;
+        for (; turned < 120 && (await goldPages.count()) === 0; ) {
+          await expect(next).not.toHaveAttribute("aria-disabled", "true");
+          await next.click();
+          turned += 1;
+          await expect(pageAt(turned)).toBeVisible();
+        }
+        await expect(goldPages.first()).toBeVisible();
+        await expect(goldPages.first().getByRole("button", { name: /, need\. Add it$/ }).first()).toBeVisible();
+        await expectAccessible(page, { label: "Smart binder showing every parallel, Gold Wave's empty slots" });
+      } else {
+        test.info().annotations.push({
+          type: "needs-cap",
+          description: `Gold Wave's pages not asserted: ${others} other parallel cards may sort ahead of it, past the ${DRAWN_SLOTS} drawn`,
+        });
       }
-      await expect(goldPages.first()).toBeVisible();
-      await expect(goldPages.first().getByRole("button", { name: /, need\. Add it$/ }).first()).toBeVisible();
-      await expectAccessible(page, { label: "Smart binder showing every parallel, Gold Wave's empty slots" });
 
       // --- Copies: Find cards leaves out a second copy of a card filed here, until asked -------
       await page.getByRole("button", { name: "Binder settings", exact: true }).click();
