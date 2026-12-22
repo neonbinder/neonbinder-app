@@ -309,10 +309,14 @@ export function needsYouPill(page: Page): Locator {
  * The line and the walk are NOT one render's work (NEO-656). The commit sets
  * the line and arms the walk together, but the walk opens only once the
  * checklist's live career-gap query (`useLeafCareerGaps`, its own
- * subscription) has answered for the saved cards, tens to hundreds of ms
- * after the line. Until then a card whose only item is a career gap shows no
- * pill either. Nothing on the checklist says that query has answered, so a
- * shut walk is never a settled answer, only an absence at the time of the read.
+ * subscription) has answered for the saved cards. That query is not asked
+ * while the save runs (NEO-626), so on a first save a walk opened by career
+ * gaps alone opens about a second after the line, and a read at the line does
+ * not see it: a card whose only item is a career gap shows no pill until then
+ * either. Pass `opens: true` whenever a card may need only a career check. (A
+ * re-save shows the gaps already held at once.) Nothing on the checklist says
+ * that query has answered, so a shut walk is never a settled answer, only an
+ * absence at the time of the read.
  *
  * - `opens: true` (the caller's cards need a person; prefer it whenever the
  *   spec knows): waits for the walk web-first (`expectTidyWalkOpen`), so a

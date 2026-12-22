@@ -89,7 +89,7 @@ import {
   savedLine,
   openMatchedCards,
 } from "../../support/published-checklist";
-import { settleWalkAfterCommit } from "../../support/tidy-walk";
+import { needsYouPill, settleWalkAfterCommit, tidyWalk } from "../../support/tidy-walk";
 import { buildToppsPdf } from "../../fixtures/checklists/build-fixtures.mjs";
 
 const SET = "Topps Chrome";
@@ -307,6 +307,8 @@ test(
       await expect(matchCardsDialog(page)).toHaveCount(0);
       // NEO-645: the cards are saved before the walk would open, and none needs a person (each
       // name and team is the catalogue's), so the walk stays shut and no "N need you" pill shows.
+      // This reads at the line, too early for a walk a Career gap alone would open (NEO-626); the
+      // clean-up below reads again.
       expect(await settleWalkAfterCommit(page, saved), "no card of the token set needs a person").toBe(false);
 
       for (const number of ["1", "2", "NNO"]) await expect(editCardButton(page, number)).toBeVisible();
@@ -322,6 +324,10 @@ test(
       // Proved: clean the token set up now, its cards and then its row (a delete rewrites the
       // address in place, so the drill is the Insert type with its column open again).
       for (const number of ["1", "2", "NNO"]) {
+        // NEO-626: still no walk and no pill, read while the set holds a card: once the saved cards'
+        // names, teams and links are on screen, then after each delete's own write has come back.
+        await expect(tidyWalk(page), `before #${number}'s delete: no Career gap opened a walk after the save`).toHaveCount(0);
+        await expect(needsYouPill(page), `before #${number}'s delete: no card of the token set needs a person`).toHaveCount(0);
         await deleteCardButton(page, number).click();
         await confirmDeleteCardButton(page, number).click();
         await expect(editCardButton(page, number)).toHaveCount(0);

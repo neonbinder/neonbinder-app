@@ -120,6 +120,11 @@ test(
     await expect(empty).toBeVisible();
 
     // ── FIXTURE: the Base prints Ann on BASE_TEAM (in her career, so no stop) ──
+    // NEO-626: this `false` and the other insert's are read at the saved line, where only a stop other
+    // than a Career gap can show (a gap's walk opens about a second later, and the next drill's
+    // navigation would discard it). That neither card has a gap is proved further down, on the insert
+    // under test: #1 holds Ann's same player, team and year, and the walk, which opens only once the
+    // career gaps are read, ends after #2 alone; #2's tile offers INSERT_TEAM from Bob's own career.
     await usePastedChecklist(page, `number,player,team\n1,${ANN},${BASE_TEAM}\n`, 1);
     await syncChecklistButton(page).click();
     expect(
@@ -167,6 +172,7 @@ test(
     await expect(mustFixLine(page)).toBeVisible();
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toHaveCount(0);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, a team only another insert prints, nothing filled" });
+    // One Skip ends the walk: #1 is no stop, not even for a Career gap (Ann on BASE_TEAM in 2025).
     await skipCard(page);
     await expectTidyEndScreen(page, { fixed: 0, skipped: 1 });
     await finishTidyWalk(page);

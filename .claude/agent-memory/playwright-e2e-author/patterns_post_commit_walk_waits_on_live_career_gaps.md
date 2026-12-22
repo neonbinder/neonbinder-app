@@ -1,6 +1,6 @@
 ---
 name: patterns-post-commit-walk-waits-on-live-career-gaps
-description: NEO-656 - after "Saved N cards." the walk opens only once the live career-gap query answers (tens-hundreds of ms later); no perceivable "answered, nothing to check" signal; use settleWalkAfterCommit { opens: true } when the spec knows
+description: NEO-656 - after "Saved N cards." the walk opens only once the live career-gap query answers (about a second later on a first save, NEO-626); no perceivable "answered, nothing to check" signal; use settleWalkAfterCommit { opens: true } when the spec knows
 metadata:
   type: feedback
 ---

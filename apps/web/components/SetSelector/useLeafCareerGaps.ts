@@ -46,11 +46,22 @@ const NO_ANSWER: ReadonlyArray<CareerGapPair> = [];
  * The last answer is held while the next loads (a team change re-keys the
  * query), so a badge never blinks off for the round trip. `ready` is not held:
  * it is true only when the answer in hand was asked for the current pairs.
+ *
+ * NEO-626 — `paused` is a save in flight. Every committed page of cards re-keys
+ * the query, and the save waits behind each re-run, so nothing is asked while
+ * paused: the last answer stays on screen, `ready` is false, and the cards'
+ * pairs are asked once the pause lifts.
  */
-export function useLeafCareerGaps(cards: readonly CareerGapCard[] | undefined): LeafCareerGaps {
+export function useLeafCareerGaps(
+  cards: readonly CareerGapCard[] | undefined,
+  { paused = false }: { paused?: boolean } = {},
+): LeafCareerGaps {
   const pairs = useMemo(() => careerGapPairs(cards), [cards]);
 
-  const answer = useQuery(api.careerCoverage.careerGaps, pairs.length > 0 ? { pairs } : "skip");
+  const answer = useQuery(
+    api.careerCoverage.careerGaps,
+    !paused && pairs.length > 0 ? { pairs } : "skip",
+  );
   const held = useStaleWhileLoading(pairs.length > 0 ? answer : NO_ANSWER, "career-gaps");
 
   const gapsByCard = useMemo(() => {
@@ -61,5 +72,8 @@ export function useLeafCareerGaps(cards: readonly CareerGapCard[] | undefined): 
   // `answer` is `undefined` from the moment the pairs change until the query
   // answers THEM, so it (not the held copy, which is the previous question's)
   // says the gaps match the cards in hand.
-  return { gapsByCard, ready: cards !== undefined && (pairs.length === 0 || answer !== undefined) };
+  return {
+    gapsByCard,
+    ready: !paused && cards !== undefined && (pairs.length === 0 || answer !== undefined),
+  };
 }

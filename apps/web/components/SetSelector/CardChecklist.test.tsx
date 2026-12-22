@@ -357,10 +357,18 @@ const state: {
 };
 
 const pickerArgs: unknown[] = [];
+// NEO-626: what each render asked `careerCoverage.careerGaps` ("skip" while a save is in flight),
+// and what it answers (`undefined`: not answered yet).
+const careerArgs: unknown[] = [];
+let careerAnswer: unknown[] | undefined;
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string, args: unknown) => {
     if (ref === "teams.pickerCandidates") pickerArgs.push(args);
+    if (ref === "careerCoverage.careerGaps") {
+      careerArgs.push(args);
+      return args === "skip" ? undefined : careerAnswer;
+    }
     if (ref === "getCardChecklist") return state.cards;
     if (ref === "attributeTags.list") return state.tagRows;
     if (ref === "getSelectorOptionById") return state.variantRow;
@@ -3568,6 +3576,325 @@ describe("CardChecklist — NEO-102 attention count and walker (NEO-335: one 'N 
       });
       await waitFor(() => expect(mockSettleLeaf).toHaveBeenCalledTimes(1));
       expect(mockSettleLeaf).toHaveBeenCalledWith({ leafId: VARIANT_ID });
+    });
+  });
+
+  describe("NEO-626: the career gaps are not asked while a save is in flight", () => {
+    const paired = () =>
+      settledCard({ playerIds: ["player-1"], teamOnCardIds: ["team-1"] });
+    const asked = {
+      pairs: [{ selectorOptionId: VARIANT_ID, playerId: "player-1", teamId: "team-1" }],
+    };
+
+    beforeEach(() => {
+      careerAnswer = undefined;
+    });
+
+    const tree = (variantId: Id<"selectorOptions"> = VARIANT_ID) => (
+      <MemoryRouter>
+        <CardChecklist
+          variantId={variantId}
+          sourceChips={{}}
+          sourceLabelMaps={{ bsc: {}, sportlots: {} }}
+        />
+      </MemoryRouter>
+    );
+
+    async function startSave(cards: unknown[] = [paired()]) {
+      state.cards = cards;
+      state.liveCandidates = { ready: 0, total: 0, cards: [] };
+      mockResolveEntities.mockResolvedValue({ unknownPlayers: [], unknownTeams: [], batchId: undefined });
+      mockDiscardCandidates.mockResolvedValue(undefined);
+      let resolveFetch!: (value: unknown) => void;
+      mockFetchChecklist.mockImplementation(() => new Promise((resolve) => (resolveFetch = resolve)));
+
+      const rendered = renderChecklist();
+      expect(careerArgs.at(-1)).toEqual(asked);
+      fireEvent.click(screen.getByRole("button", { name: SYNC_BUTTON }));
+      const landFetch = () =>
+        act(async () => {
+          resolveFetch({
+            success: true,
+            message: NOTHING_TO_FETCH_MESSAGE,
+            candidateCount: 0,
+            attachedSides: ["bsc", "sportlots"],
+          });
+        });
+      await landFetch();
+      return rendered;
+    }
+
+    /** A save whose commit is held until `finish` lands it. */
+    async function startHeldSave(cards: unknown[]) {
+      let resolveCommit!: (value: unknown) => void;
+      mockCommitChecklist.mockImplementation(() => new Promise((resolve) => (resolveCommit = resolve)));
+      const rendered = await startSave(cards);
+      await waitFor(() => expect(mockCommitChecklist).toHaveBeenCalled());
+      const finish = async () => {
+        await act(async () => {
+          resolveCommit({ count: 2, unreviewedNameCount: 0 });
+        });
+        await waitFor(() => expect(mockDiscardCandidates).toHaveBeenCalled());
+      };
+      return { ...rendered, finish };
+    }
+
+    /** One card for the pill, one whose team the career check asks about. */
+    const flagged = () => [attentionCard(), paired()];
+    const elsewhere = () => [
+      attentionCard({ _id: "card-z", selectorOptionId: OTHER_VARIANT_ID }),
+      settledCard({
+        _id: "card-y",
+        selectorOptionId: OTHER_VARIANT_ID,
+        playerIds: ["player-9"],
+        teamOnCardIds: ["team-9"],
+      }),
+    ];
+    const askedElsewhere = {
+      pairs: [{ selectorOptionId: OTHER_VARIANT_ID, playerId: "player-9", teamId: "team-9" }],
+    };
+    const pill = () => screen.getByRole("button", { name: /^\d+ needs? you(, \d+ to fix)?$/ });
+    const closeWalk = () =>
+      act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Close the walk" }));
+      });
+
+    /** Re-renders the checklist, so the mocked queries are read again. */
+    async function show(
+      rerender: (ui: React.ReactElement) => void,
+      variantId?: Id<"selectorOptions">,
+    ) {
+      await act(async () => {
+        rerender(tree(variantId));
+      });
+    }
+
+    it("moving to another checklist mid-save asks its career gaps; coming back pauses again", async () => {
+      const { rerender } = await startHeldSave([paired()]);
+      expect(careerArgs.at(-1)).toBe("skip");
+
+      state.cards = elsewhere();
+      await show(rerender, OTHER_VARIANT_ID);
+      expect(careerArgs.at(-1)).toEqual(askedElsewhere);
+
+      state.cards = [paired()];
+      await show(rerender);
+      expect(careerArgs.at(-1)).toBe("skip");
+    });
+
+    // The last column: the save opens the walk although the operator has closed their own (a
+    // press during the save does not stop it, as on main).
+    it.each([
+      ["mid-save", "left open", false],
+      ["mid-save", "closed again", true],
+      ["after Saved, before the gaps answer", "left open", false],
+      ["after Saved, before the gaps answer", "closed again", false],
+    ])("the pill pressed %s and %s: one walk at a time", async (when, then, opensOnLanding) => {
+      const midSave = when === "mid-save";
+      const { rerender, finish } = await startHeldSave(flagged());
+      if (!midSave) {
+        await finish();
+        expect(screen.getByText(/Saved 2 cards\./)).toBeTruthy();
+      }
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      await act(async () => {
+        fireEvent.click(pill());
+      });
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      if (then === "closed again") await closeWalk();
+
+      if (midSave) await finish();
+      careerAnswer = [];
+      await show(rerender);
+
+      if (then === "left open") await closeWalk();
+      if (opensOnLanding) {
+        expect(screen.getByRole("dialog")).toBeTruthy();
+        await closeWalk();
+      }
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("a career gap alone opens the walk once the gaps answer after Saved", async () => {
+      const { rerender, finish } = await startHeldSave([paired()]);
+      await finish();
+      expect(screen.getByText(/Saved 2 cards\./)).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("button", { name: /needs? you/ })).toBeNull();
+
+      careerAnswer = [...asked.pairs];
+      await show(rerender);
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    });
+
+    it("a save that fails opens no walk, although flagged cards are on screen", async () => {
+      careerAnswer = [];
+      mockCommitChecklist.mockRejectedValue(new Error("no luck"));
+      await startSave(flagged());
+      await waitFor(() => expect(screen.getByText(/Commit failed: no luck/)).toBeTruthy());
+      // The gaps are asked again and answered, so only the failure holds the walk back.
+      expect(careerArgs.at(-1)).toEqual(asked);
+      expect(pill()).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("a walk already open when the save starts gets no second history entry", async () => {
+      careerAnswer = [];
+      state.cards = flagged();
+      state.liveCandidates = { ready: 0, total: 0, cards: [] };
+      mockResolveEntities.mockResolvedValue({ unknownPlayers: [], unknownTeams: [], batchId: undefined });
+      mockDiscardCandidates.mockResolvedValue(undefined);
+      mockCommitChecklist.mockResolvedValue({ count: 2, unreviewedNameCount: 0 });
+      let resolveFetch!: (value: unknown) => void;
+      mockFetchChecklist.mockImplementation(() => new Promise((resolve) => (resolveFetch = resolve)));
+      renderChecklist();
+      fireEvent.click(screen.getByRole("button", { name: SYNC_BUTTON }));
+      await act(async () => {
+        fireEvent.click(pill());
+      });
+      await act(async () => {
+        resolveFetch({
+          success: true,
+          message: NOTHING_TO_FETCH_MESSAGE,
+          candidateCount: 0,
+          attachedSides: ["bsc", "sportlots"],
+        });
+      });
+      await waitFor(() => expect(screen.getByText(/Saved 2 cards\./)).toBeTruthy());
+
+      await closeWalk();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("a hand open and close before the save does not stop the save opening the walk", async () => {
+      careerAnswer = [];
+      state.cards = flagged();
+      state.liveCandidates = { ready: 0, total: 0, cards: [] };
+      mockResolveEntities.mockResolvedValue({ unknownPlayers: [], unknownTeams: [], batchId: undefined });
+      mockDiscardCandidates.mockResolvedValue(undefined);
+      mockCommitChecklist.mockResolvedValue({ count: 2, unreviewedNameCount: 0 });
+      mockFetchChecklist.mockResolvedValue({
+        success: true,
+        message: NOTHING_TO_FETCH_MESSAGE,
+        candidateCount: 0,
+        attachedSides: ["bsc", "sportlots"],
+      });
+      renderChecklist();
+      await act(async () => {
+        fireEvent.click(pill());
+      });
+      await closeWalk();
+      fireEvent.click(screen.getByRole("button", { name: SYNC_BUTTON }));
+      expect(await screen.findByRole("dialog")).toBeTruthy();
+    });
+
+    it("moving to another checklist after Saved drops the walk: neither checklist opens one", async () => {
+      const { rerender, finish } = await startHeldSave(flagged());
+      await finish();
+      expect(screen.getByText(/Saved 2 cards\./)).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      careerAnswer = [];
+      state.cards = elsewhere();
+      await show(rerender, OTHER_VARIANT_ID);
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      state.cards = flagged();
+      await show(rerender);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("moving on drops the walk even before the next checklist's cards load", async () => {
+      const { rerender, finish } = await startHeldSave(flagged());
+      await finish();
+
+      state.cards = undefined as never;
+      await show(rerender, OTHER_VARIANT_ID);
+      careerAnswer = [];
+      state.cards = flagged();
+      await show(rerender);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("a save that lands after the operator moved on opens nothing there", async () => {
+      careerAnswer = [];
+      const { rerender, finish } = await startHeldSave(flagged());
+      state.cards = elsewhere();
+      await show(rerender, OTHER_VARIANT_ID);
+      await finish();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("moving away and back before the save lands still opens the saved checklist's walk", async () => {
+      careerAnswer = [];
+      const { rerender, finish } = await startHeldSave(flagged());
+      state.cards = elsewhere();
+      await show(rerender, OTHER_VARIANT_ID);
+      state.cards = flagged();
+      await show(rerender);
+      await finish();
+      expect(await screen.findByRole("dialog")).toBeTruthy();
+    });
+
+    it.each([
+      ["lands", () => ({ count: 2, unreviewedNameCount: 0 }), "Saved 2 cards."],
+      [
+        "fails",
+        () => {
+          throw new Error("no luck");
+        },
+        "Commit failed: no luck",
+      ],
+    ])("asks nothing until the commit %s, then asks again", async (_how, outcome, said) => {
+      let finish!: () => void;
+      mockCommitChecklist.mockImplementation(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = () => {
+              try {
+                resolve(outcome());
+              } catch (error) {
+                reject(error);
+              }
+            };
+          }),
+      );
+      await startSave();
+      await waitFor(() => expect(mockCommitChecklist).toHaveBeenCalled());
+      expect(careerArgs.at(-1)).toBe("skip");
+
+      await act(async () => {
+        finish();
+      });
+      await waitFor(() => expect(careerArgs.at(-1)).toEqual(asked));
+      expect(screen.getAllByText(new RegExp(said)).length).toBeGreaterThan(0);
+    });
+
+    it("asks again when the save fails before the commit (the resolve step)", async () => {
+      let failResolve!: () => void;
+      await (async () => {
+        state.cards = [paired()];
+        state.liveCandidates = { ready: 0, total: 0, cards: [] };
+        mockResolveEntities.mockImplementation(
+          () => new Promise((_resolve, reject) => (failResolve = () => reject(new Error("gate down")))),
+        );
+        mockDiscardCandidates.mockResolvedValue(undefined);
+        mockFetchChecklist.mockResolvedValue({
+          success: true,
+          message: NOTHING_TO_FETCH_MESSAGE,
+          candidateCount: 0,
+          attachedSides: ["bsc", "sportlots"],
+        });
+        renderChecklist();
+        fireEvent.click(screen.getByRole("button", { name: SYNC_BUTTON }));
+      })();
+      await waitFor(() => expect(mockResolveEntities).toHaveBeenCalled());
+      expect(careerArgs.at(-1)).toBe("skip");
+      await act(async () => {
+        failResolve();
+      });
+      await waitFor(() => expect(careerArgs.at(-1)).toEqual(asked));
     });
   });
 

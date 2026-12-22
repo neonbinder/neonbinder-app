@@ -1676,6 +1676,26 @@ describe("focus", () => {
   // control of the first pink tile, and Save & next when nothing is pink.
   const playerControlButton = () => screen.getByRole("button", { name: "Player control" });
 
+  it("NEO-626: opened while it waits for its first card, the dialog holds focus and Esc is Save for later", async () => {
+    const { onClose } = mount([blue("a", "1")], { careerGapsReady: false });
+    await nextFrame();
+    expect(screen.getByText("Finding the next card.")).toBeTruthy();
+    const focused = document.activeElement as HTMLElement;
+    expect(screen.getByRole("dialog").contains(focused)).toBe(true);
+    expect(focused.getAttribute("tabindex")).toBe("-1");
+    fireEvent.keyDown(focused, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("NEO-626: when the awaited card arrives, focus moves on by the same rule", async () => {
+    const view = mount([blue("a", "1")], { careerGapsReady: false });
+    await nextFrame();
+    view.rerenderWith({ careerGapsReady: true });
+    await screen.findByTestId("tile-team");
+    await nextFrame();
+    expect(document.activeElement).toBe(button("Save & next (Enter)"));
+  });
+
   it("on opening, lands on Save & next when nothing on the card is pink", async () => {
     mount([blue("a", "1")]);
     await screen.findByTestId("tile-team");
