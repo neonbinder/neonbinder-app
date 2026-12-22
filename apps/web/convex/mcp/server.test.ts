@@ -114,6 +114,8 @@ type FakeDeps = McpDeps & {
   ran: Array<[string, Record<string, unknown>]>;
   usage: Array<{ subject: string; event: McpUsageEvent }>;
   taken: Array<{ who: { subject: string; credentialId: string }; budget: "calls" | "writes" }>;
+  /** The subject of every new-session token asked for. */
+  sessionsTaken: string[];
 };
 
 /**
@@ -122,12 +124,18 @@ type FakeDeps = McpDeps & {
  */
 function fakeDeps(
   impl: (name: string, args: Record<string, unknown>) => Promise<unknown> = async () => SETS_RESULT,
-  opts: { isAdmin?: boolean | "throws"; withinLimits?: boolean | "calls-only" } = {},
+  opts: {
+    isAdmin?: boolean | "throws";
+    withinLimits?: boolean | "calls-only";
+    /** How many new Clerk sessions the fake budget allows; absent = unlimited. */
+    sessionBudget?: number;
+  } = {},
 ): FakeDeps {
   const clients: string[] = [];
   const ran: FakeDeps["ran"] = [];
   const usage: FakeDeps["usage"] = [];
   const taken: FakeDeps["taken"] = [];
+  const sessionsTaken: string[] = [];
   const run = async (ref: unknown, args: Record<string, unknown> = {}) => {
     const name = getFunctionName(ref as never);
     if (name === "mcpAccess:whoami") {
@@ -146,14 +154,21 @@ function fakeDeps(
     ran,
     usage,
     taken,
+    sessionsTaken,
     makeConvexClient: (jwt: string) => {
       clients.push(jwt);
       return { query, action } as unknown as ReturnType<McpDeps["makeConvexClient"]>;
     },
     takeCall: async (who, budget) => {
       taken.push({ who, budget });
-      if (opts.withinLimits === "calls-only") return budget === "calls";
-      return opts.withinLimits ?? true;
+      const ok = opts.withinLimits === "calls-only" ? budget === "calls" : (opts.withinLimits ?? true);
+      return ok ? { ok: true } : { ok: false, retryAfterSeconds: 42 };
+    },
+    takeSession: async (subject) => {
+      sessionsTaken.push(subject);
+      return opts.sessionBudget === undefined || sessionsTaken.length <= opts.sessionBudget
+        ? { ok: true }
+        : { ok: false, retryAfterSeconds: 17 };
     },
     recordUsage: async (subject, event) => {
       usage.push({ subject, event });
@@ -207,6 +222,8 @@ beforeEach(() => {
   process.env.CLERK_SECRET_KEY = SECRET_KEY;
   process.env.CLERK_FRONTEND_API_URL = FAPI_URL;
   process.env.MCP_RESOURCE_URL = RESOURCE;
+  // The fallback is tested on its own; Convex sets this on a real deployment.
+  delete process.env.CONVEX_SITE_URL;
   process.env.CLERK_JWT_KEY = "-----BEGIN PUBLIC KEY-----\nexample\n-----END PUBLIC KEY-----";
 });
 
@@ -976,7 +993,8 @@ describe("call limits", () => {
       const deps = fakeDeps(async () => SETS_RESULT, { withinLimits: false });
       const { res, json } = await call(body, {}, deps);
       expect(res.status).toBe(429);
-      expect(res.headers.get("retry-after")).toBe("60");
+      // The limiter's own wait, not a fixed minute.
+      expect(res.headers.get("retry-after")).toBe("42");
       expect(json?.error.message).toMatch(/slow down/i);
       // No counts, no limiter text, nothing upstream.
       expect(json?.error.message).not.toMatch(/\d/);
@@ -1042,6 +1060,69 @@ describe("call limits", () => {
     ]);
   });
 
+  test("a client that never echoes the session id: the 7th new session in a minute is refused with no Clerk call", async () => {
+    const calls = stubClerk();
+    const deps = fakeDeps(async () => SETS_RESULT, { sessionBudget: 6 });
+    for (let i = 0; i < 6; i += 1) {
+      const { res } = await callTool("sets_to_build", {}, deps);
+      expect(res.status).toBe(200);
+    }
+    calls.length = 0;
+    const { res, json } = await callTool("sets_to_build", {}, deps);
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("17");
+    expect(json?.error.message).toMatch(/slow down/i);
+    expect(json?.error.message).not.toMatch(/\d/);
+    expect(res.headers.get("mcp-session-id")).toBeNull();
+    // Only the key was verified: no ticket, no sign-in, no session, no JWT.
+    expect(calls).toEqual(["POST https://api.clerk.com/v1/api_keys/verify"]);
+    expect(deps.clients).toHaveLength(6);
+    expect(deps.sessionsTaken).toHaveLength(7);
+  });
+
+  test("the session budget refuses initialize and tools/list the same way, with no Clerk call", async () => {
+    for (const body of [rpc("initialize", INIT), rpc("tools/list")]) {
+      const calls = stubClerk();
+      const deps = fakeDeps(async () => SETS_RESULT, { sessionBudget: 0 });
+      const { res } = await call(body, {}, deps);
+      expect(res.status).toBe(429);
+      expect(res.headers.get("retry-after")).toBe("17");
+      expect(calls).toEqual(["POST https://api.clerk.com/v1/api_keys/verify"]);
+      expect(deps.clients).toHaveLength(0);
+    }
+  });
+
+  test("reusing an echoed session never takes a session token, and a tool that needs none takes none", async () => {
+    stubClerk({ sessions: { [OWN_SESSION]: { user_id: SUBJECT, status: "active" } } });
+    const deps = fakeDeps(async () => SETS_RESULT, { sessionBudget: 0 });
+    const { res } = await callTool("sets_to_build", {}, deps, { headers: { "mcp-session-id": OWN_SESSION } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("mcp-session-id")).toBe(OWN_SESSION);
+    await callTool("guide", {}, deps);
+    await call(rpc("ping"), {}, deps);
+    expect(deps.sessionsTaken).toEqual([]);
+  });
+
+  test("an echoed session someone else owns is a create, so it takes a session token", async () => {
+    stubClerk({ sessions: { [OTHER_SESSION]: { user_id: OTHER_SUBJECT, status: "active" } } });
+    const deps = fakeDeps();
+    await callTool("sets_to_build", {}, deps, { headers: { "mcp-session-id": OTHER_SESSION } });
+    expect(deps.sessionsTaken).toEqual([SUBJECT]);
+  });
+
+  test("a session limiter that fails makes no session and leaks nothing", async () => {
+    const calls = stubClerk();
+    const deps = fakeDeps();
+    deps.takeSession = async () => {
+      throw new Error("component unavailable: do-not-echo");
+    };
+    const { res, text } = await callTool("sets_to_build", {}, deps);
+    expect(text).not.toContain("do-not-echo");
+    expect(res.status).toBe(200);
+    expect(deps.clients).toHaveLength(0);
+    expect(calls).toEqual(["POST https://api.clerk.com/v1/api_keys/verify"]);
+  });
+
   test("a limiter that fails closes the request: nothing runs and nothing leaks", async () => {
     const calls = stubClerk();
     const deps = fakeDeps();
@@ -1060,7 +1141,7 @@ describe("call limits", () => {
     const deps = fakeDeps();
     deps.takeCall = async (_who, budget) => {
       if (budget === "writes") throw new Error("component unavailable: do-not-echo");
-      return true;
+      return { ok: true };
     };
     const { json } = await callTool(
       "set_answer",

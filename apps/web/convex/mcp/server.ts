@@ -58,7 +58,7 @@ import {
   type McpConfig,
 } from "./auth";
 import { MCP_GUIDE } from "./guide";
-import { takeMcpCall } from "./limits";
+import { takeMcpCall, takeMcpSession, type Take } from "./limits";
 import {
   toolByName,
   toolsForScopes,
@@ -98,13 +98,18 @@ export type McpDeps = {
   makeConvexClient: (jwt: string) => Pick<ConvexHttpClient, "query" | "action">;
   /**
    * Takes one token of a budget for this caller (`calls`: every request;
-   * `writes`: a tool call that writes, on top of its `calls` token); false =
-   * over the limit. Absent = unlimited (tests).
+   * `writes`: a tool call that writes, on top of its `calls` token); `ok:
+   * false` = over the limit. Absent = unlimited (tests).
    */
   takeCall?: (
     who: { subject: string; credentialId: string },
     budget: "calls" | "writes",
-  ) => Promise<boolean>;
+  ) => Promise<Take>;
+  /**
+   * Takes one token of the per-user budget for opening a NEW Clerk session
+   * (never taken on reuse). Absent = unlimited (tests).
+   */
+  takeSession?: (subject: string) => Promise<Take>;
   /** Reports one finished call (PostHog). Never awaited for its result, never throws. Absent = none. */
   recordUsage?: (subject: string, event: McpUsageEvent) => Promise<void>;
 };
@@ -122,6 +127,7 @@ export function productionDeps(ctx: ActionCtx): McpDeps {
   return {
     makeConvexClient: loopbackClient,
     takeCall: (who, budget) => takeMcpCall(ctx, who, budget),
+    takeSession: (subject) => takeMcpSession(ctx, subject),
     recordUsage: async (subject, event) => {
       if (!process.env.POSTHOG_API_KEY || !shouldCaptureAdapterEvents()) return;
       const deployment = deploymentName();
@@ -153,6 +159,11 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
 
 function rpcError(status: number, code: number, message: string, headers = {}) {
   return json(status, { jsonrpc: "2.0", error: { code, message }, id: null }, headers);
+}
+
+/** The one 429 every MCP slow-down is: constant text, the limiter's own wait. */
+function slowDown(retryAfterSeconds: number): Response {
+  return rpcError(429, -32000, RATE_LIMITED_TEXT, { "retry-after": String(retryAfterSeconds) });
 }
 
 function challenge(metadataUrl: string, extra = ""): string {
@@ -218,7 +229,7 @@ export async function handleMcpPost(
   // token for a writing tool is taken in the tool handler.
   try {
     const within = await deps.takeCall?.(caller, "calls");
-    if (within === false) {
+    if (within && !within.ok) {
       console.warn(
         JSON.stringify({
           msg: "mcp_rate_limited",
@@ -227,7 +238,7 @@ export async function handleMcpPost(
           credentialId: caller.credentialId,
         }),
       );
-      return rpcError(429, -32000, RATE_LIMITED_TEXT, { "retry-after": "60" });
+      return slowDown(within.retryAfterSeconds);
     }
   } catch {
     // The limiter is the guard: if it cannot answer, the request does not run.
@@ -268,10 +279,23 @@ export async function handleMcpPost(
     echoed && echoed.length <= MAX_SESSION_HEADER_CHARS ? echoed : undefined;
   let session: McpSession | undefined;
   let client: Pick<ConvexHttpClient, "query" | "action"> | undefined;
+  const open = () =>
+    openSession(
+      config,
+      caller.subject,
+      validEchoed,
+      deps.takeSession ? () => deps.takeSession!(caller.subject) : undefined,
+    );
+  // Set when the per-user new-session budget refused this request: it is
+  // answered as the same 429 slow-down, whatever a tool made of the failure.
+  const sessionRefused = () =>
+    session && !session.ok && session.retryAfterSeconds !== undefined
+      ? session.retryAfterSeconds
+      : undefined;
   const ctx: ToolContext = {
     convex: async () => {
       if (!client) {
-        session ??= await openSession(config, caller.subject, validEchoed);
+        session ??= await open();
         if (!session.ok) throw new Error("no session");
         client = deps.makeConvexClient(session.jwt);
       }
@@ -284,13 +308,19 @@ export async function handleMcpPost(
   // three-call create. A Clerk failure here does not fail initialize: the
   // client just gets no header and the first tool call opens one.
   if (body && body.method === "initialize") {
-    session = await openSession(config, caller.subject, validEchoed);
+    session = await open();
+    const wait = sessionRefused();
+    if (wait !== undefined) return slowDown(wait);
   }
 
   const reusedSession = () =>
     session?.ok === true && validEchoed !== undefined && session.sessionId === validEchoed;
   let tools = toolsForScopes(caller.scopes);
-  if (body && body.method === "tools/list") tools = await onlyForAdmins(tools, ctx);
+  if (body && body.method === "tools/list") {
+    tools = await onlyForAdmins(tools, ctx);
+    const wait = sessionRefused();
+    if (wait !== undefined) return slowDown(wait);
+  }
   const server = buildServer(tools, ctx, caller, reusedSession, deps);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
@@ -309,6 +339,8 @@ export async function handleMcpPost(
     body: text,
   });
   const response = await transport.handleRequest(forwarded, { parsedBody: parsed });
+  const wait = sessionRefused();
+  if (wait !== undefined) return slowDown(wait);
 
   const headers = new Headers(response.headers);
   headers.set("cache-control", "no-store");
@@ -404,8 +436,8 @@ function buildServer(
         try {
           // The request's `calls` token was taken in handleMcpPost; a writing
           // tool takes the `writes` one as well.
-          const within = tool.writes ? await deps.takeCall?.(caller, "writes") : true;
-          if (within === false) {
+          const within = tool.writes ? await deps.takeCall?.(caller, "writes") : undefined;
+          if (within && !within.ok) {
             // Logged, but no usage event: a refused call never ran.
             console.warn(toolCallLine(tool.name, caller, false, reusedSession(), "rate_limited"));
             return {

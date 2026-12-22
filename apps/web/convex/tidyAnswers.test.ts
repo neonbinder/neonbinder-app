@@ -406,6 +406,28 @@ describe("createPlayer", () => {
     }
   });
 
+  test("the new player is named as the question printed it, when the card stores the same name under another spelling", async () => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => ({ cards: await pendingCards(ctx, w, ["Jose Ramirez"]) }));
+    const out = await one(t, f.w.set, create(f, { printed: "José Ramírez" }));
+    expect(out).toMatchObject({ status: "applied", cards: { applied: 3, refused: [] }, player: { name: "José Ramírez" } });
+    const players = await t.run((ctx) => ctx.db.query("players").collect());
+    expect(players.map((p) => p.name)).toEqual(["José Ramírez"]);
+    for (const id of f.cards) {
+      expect((await get(t, id))!.playerLinks).toEqual([{ playerId: players[0]._id, nameOnCard: "Jose Ramirez" }]);
+    }
+  });
+
+  test("an echo that carries an invisible character the stored name lacks is read stripped, only once as printed matches nothing", async () => {
+    const t = newT();
+    const f = await seed(t, setup);
+    const out = await one(t, f.w.set, create(f, { printed: "Zed\u200b Newname" }));
+    expect(out).toMatchObject({ status: "applied", cards: { applied: 3, refused: [] } });
+    const players = await t.run((ctx) => ctx.db.query("players").collect());
+    expect(players).toHaveLength(1);
+    for (const id of f.cards) expect((await get(t, id))!.playerLinks).toEqual([{ playerId: players[0]._id, nameOnCard: NEW }]);
+  });
+
   test("a stint given with the answer lands on the new player and is shown in the result", async () => {
     const t = newT();
     const f = await seed(t, setup);

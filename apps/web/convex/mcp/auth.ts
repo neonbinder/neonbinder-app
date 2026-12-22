@@ -43,6 +43,9 @@
  *
  *  - `MCP_RESOURCE_URL`        — the exact public URL of the MCP endpoint
  *                                (`https://…/mcp`); also the required `aud`.
+ *                                Unset: `${CONVEX_SITE_URL}/mcp` (Convex sets
+ *                                it on every deployment), so a preview works
+ *                                with no setup; a custom domain sets this.
  *  - `CLERK_FRONTEND_API_URL`  — the Clerk Frontend API host (already set: it is
  *                                the JWT issuer in auth.config.ts); the first
  *                                authorization server in the resource metadata.
@@ -109,7 +112,12 @@ export function metadataUrlFor(resourceUrl: string): string | null {
 export function readMcpConfig(): McpConfig | null {
   const secretKey = process.env.CLERK_SECRET_KEY;
   const fapiRaw = process.env.CLERK_FRONTEND_API_URL;
-  const resourceUrl = process.env.MCP_RESOURCE_URL?.trim();
+  // Unset: this deployment's own site URL (Convex sets CONVEX_SITE_URL itself),
+  // so a preview deployment serves the MCP with no setup. A production domain
+  // sets MCP_RESOURCE_URL explicitly. Neither: not configured.
+  const siteUrl = process.env.CONVEX_SITE_URL?.trim().replace(/\/+$/, "");
+  const resourceUrl =
+    process.env.MCP_RESOURCE_URL?.trim() || (siteUrl ? `${siteUrl}/mcp` : undefined);
   if (!secretKey || !fapiRaw || !resourceUrl) return null;
   const fapiOrigin = frontendApiOrigin(fapiRaw);
   const metadataUrl = metadataUrlFor(resourceUrl);

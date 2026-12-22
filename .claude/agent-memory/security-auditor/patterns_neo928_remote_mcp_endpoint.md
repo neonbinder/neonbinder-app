@@ -100,3 +100,22 @@ destructive tools `destructiveHint`. See also [[patterns-neo172-machine-auth]].
 - Signed-in-only public reads exposed as tools are not a widening (the web
   client can call them with the same session); hiding them in tools/list is
   cosmetic.
+
+## Delta round (meter + stripped answer keys): what held, what to re-check
+
+- Meter placement held: verify -> scope-any check -> `calls` token -> body ->
+  initialize/openSession, tools/list whoami, tool run. Pre-verify Clerk calls
+  (key / opaque-token verify) cannot be metered by subject; that stays the
+  JWT-networkless + length-cap story above. Limiter throw = 503, fail closed.
+- Clerk's sign-in rate limit is per INSTANCE, so a per-user request budget
+  (120/min) is far above what session creation can spend safely: a client that
+  never echoes `Mcp-Session-Id` opens a session per call. A separate, much
+  smaller per-user session-creation budget is the design fix.
+- Stripping invisibles BEFORE `normalizeEntityName` changes tokenisation: the
+  normaliser turns a non-key char into a separator, the strip joins the
+  neighbours ("Ana<ZWSP>Test": key "ana test" unstripped, "anatest" stripped).
+  So a stripped matcher is NOT the canonical key: the writer must be handed the
+  card's stored spelling and the unstripped key of it (CAS then skips cards
+  holding a different spelling, fail-closed). Check any new caller of a
+  stripped matcher for the same split, and that the agent's echo is only a
+  selector, never the written string.

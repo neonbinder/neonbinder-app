@@ -7,7 +7,13 @@ import { convexTest } from "convex-test";
 import rateLimiterTest from "@convex-dev/rate-limiter/test";
 import { describe, expect, test } from "vitest";
 import schema from "../schema";
-import { MCP_CALLS_PER_MINUTE, MCP_WRITES_PER_MINUTE, takeMcpCall } from "./limits";
+import {
+  MCP_CALLS_PER_MINUTE,
+  MCP_SESSIONS_PER_MINUTE,
+  MCP_WRITES_PER_MINUTE,
+  takeMcpCall,
+  takeMcpSession,
+} from "./limits";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -23,7 +29,16 @@ const take = (
   t: ReturnType<typeof newT>,
   who: { subject: string; credentialId: string },
   budget: "calls" | "writes",
+) => t.run(async (ctx) => (await takeMcpCall(ctx as never, who, budget)).ok);
+
+const takeFull = (
+  t: ReturnType<typeof newT>,
+  who: { subject: string; credentialId: string },
+  budget: "calls" | "writes",
 ) => t.run(async (ctx) => takeMcpCall(ctx as never, who, budget));
+
+const takeSession = (t: ReturnType<typeof newT>, subject: string) =>
+  t.run(async (ctx) => takeMcpSession(ctx as never, subject));
 
 const ME = { subject: "user_a", credentialId: "ak_a" };
 
@@ -64,5 +79,42 @@ describe("takeMcpCall", () => {
       expect(await take(t, ME, "writes")).toBe(true);
     }
     expect(await take(t, { subject: "user_other", credentialId: "ak_a" }, "writes")).toBe(false);
+  });
+});
+
+describe("takeMcpCall refusals", () => {
+  test("a refusal carries the limiter's own wait, in whole seconds, at least 1", async () => {
+    const t = newT();
+    for (let i = 0; i < MCP_CALLS_PER_MINUTE; i += 1) await take(t, ME, "calls");
+    const refused = await takeFull(t, ME, "calls");
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) {
+      expect(Number.isInteger(refused.retryAfterSeconds)).toBe(true);
+      expect(refused.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+      expect(refused.retryAfterSeconds).toBeLessThanOrEqual(60);
+    }
+  });
+});
+
+describe("takeMcpSession", () => {
+  test("6 new sessions a minute per user: the 7th is refused, another user is not", async () => {
+    const t = newT();
+    expect(MCP_SESSIONS_PER_MINUTE).toBe(6);
+    for (let i = 0; i < MCP_SESSIONS_PER_MINUTE; i += 1) {
+      expect((await takeSession(t, "user_a")).ok).toBe(true);
+    }
+    const refused = await takeSession(t, "user_a");
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) {
+      expect(refused.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+      expect(refused.retryAfterSeconds).toBeLessThanOrEqual(60);
+    }
+    expect((await takeSession(t, "user_b")).ok).toBe(true);
+  });
+
+  test("the session budget is separate from the call budgets", async () => {
+    const t = newT();
+    for (let i = 0; i < MCP_SESSIONS_PER_MINUTE; i += 1) await takeSession(t, "user_a");
+    expect(await take(t, { subject: "user_a", credentialId: "ak_a" }, "calls")).toBe(true);
   });
 });

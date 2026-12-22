@@ -23,7 +23,8 @@
  *
  * Creating a session is the expensive path (three upstream calls), which is why a
  * client that echoes the id matters; a client that never does still works, at
- * that cost per tool call.
+ * that cost per tool call, up to a per-user budget of new sessions (limits.ts):
+ * past it the call is refused before Clerk is asked.
  *
  * ## The JWT
  *
@@ -38,10 +39,12 @@ import {
   mintConvexJwt,
 } from "../lib/clerkMachine";
 import type { McpConfig } from "./auth";
+import type { Take } from "./limits";
 
 export type McpSession =
   | { ok: true; jwt: string; sessionId: string }
-  | { ok: false };
+  /** `retryAfterSeconds`: refused by the session budget, with no Clerk call made to create one. */
+  | { ok: false; retryAfterSeconds?: number };
 
 function logFailure(stage: string, status?: number): void {
   console.warn(
@@ -62,6 +65,8 @@ export async function openSession(
   config: McpConfig,
   subject: string,
   echoedSessionId: string | undefined,
+  /** Takes one token of the per-user new-session budget. Absent = unlimited (tests). */
+  takeSession?: () => Promise<Take>,
 ): Promise<McpSession> {
   const owned = await lookupOwnedSession(config.secretKey, echoedSessionId, subject);
   if (owned.kind === "upstream") {
@@ -72,6 +77,18 @@ export async function openSession(
   let sessionId: string | null =
     owned.kind === "reuse" && echoedSessionId ? echoedSessionId : null;
   if (!sessionId) {
+    // Only a session that must be CREATED costs a token; a reused one never does.
+    if (takeSession) {
+      let take: Take;
+      try {
+        take = await takeSession();
+      } catch {
+        // The limiter is the guard: if it cannot answer, no session is made.
+        logFailure("session_limiter");
+        return { ok: false };
+      }
+      if (!take.ok) return { ok: false, retryAfterSeconds: take.retryAfterSeconds };
+    }
     sessionId = await createSessionViaSignInToken(
       config.secretKey,
       config.fapiOrigin,

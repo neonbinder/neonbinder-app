@@ -434,16 +434,51 @@ type NameSpec = {
 };
 
 /**
- * An answer's `printed` may reach us from the MCP, whose results show names with
- * invisible characters stripped (`stripInvisible`), so the stored spelling can
- * carry characters the echo lacks. Both sides are stripped before they are
- * compared. The web sends the stored string itself: identical behaviour.
+ * The key is the production one: `nameAndKey(printed).key`, with the characters
+ * the name key reads as separators left in (so "Ana\u2028Test" is two words, as
+ * on the tile). A stored name matches when it carries that key as it is or once
+ * its invisible characters are stripped (`stripInvisible`): the MCP's results
+ * show names stripped, so an echo may lack characters the stored spelling has.
+ * The web sends the stored string itself: identical behaviour.
  */
 const keyMatches = (key: string) => (name: string) =>
-  normalizeEntityName(stripInvisible(name)) === key;
+  normalizeEntityName(name) === key || normalizeEntityName(stripInvisible(name)) === key;
 
-/** The key of an answer's printed name, read the way `keyMatches` reads a stored one. */
-const printedKey = (printed: string): string => nameAndKey(stripInvisible(printed)).key;
+/** Whether a card holds a name of this kind under the key. */
+function cardHasName(card: Card, kind: "player" | "team", key: string): boolean {
+  const matches = keyMatches(key);
+  if (kind === "team") return (card.pendingTeamNames ?? []).some(matches);
+  return (card.pendingPlayerNames ?? []).some(matches) || (card.playerLinks ?? []).some((l) => matches(l.nameOnCard));
+}
+
+/**
+ * The key of an answer's printed name. The key as printed is used; only when it
+ * matches nothing on the cards is the key of the name with its invisible
+ * characters stripped tried (an agent may echo a name that carries them where
+ * the stored one does not).
+ */
+function answerKey(printed: string, cards: Card[], kind: "player" | "team"): string {
+  const key = nameAndKey(printed).key;
+  if (cards.some((c) => cardHasName(c, kind, key))) return key;
+  const stripped = stripInvisible(printed);
+  if (stripped === printed) return key;
+  let strippedKey: string;
+  try {
+    strippedKey = nameAndKey(stripped).key;
+  } catch {
+    return key;
+  }
+  return cards.some((c) => cardHasName(c, kind, strippedKey)) ? strippedKey : key;
+}
+
+/**
+ * The name handed to the writer: the answer's own spelling when it has the
+ * stored name's key (as the tile does), else the card's stored spelling, which
+ * the writer matches by key.
+ */
+function nameForWriter(printed: string, stored: string | undefined): string {
+  return stored === undefined || nameAndKey(printed).key === nameAndKey(stored).key ? printed : stored;
+}
 
 /** The spelling a card holds for the answered name while it waits, for the writers that match by stored key. */
 function waitingNameOn(card: Card, kind: "player" | "team", key: string): string | undefined {
@@ -514,7 +549,7 @@ async function nameFlow(st: PageState, spec: NameSpec): Promise<void> {
   const { ctx } = st;
   let key: string;
   try {
-    key = printedKey(spec.printed);
+    key = answerKey(spec.printed, st.live, spec.kind);
   } catch (error) {
     const reason = reasonOf(error);
     if (reason === null) throw error;
@@ -529,7 +564,7 @@ async function nameFlow(st: PageState, spec: NameSpec): Promise<void> {
   }
   if (waiting.length === 0) return;
   const head = waiting[0];
-  const storedName = waitingNameOn(head, spec.kind, key) ?? spec.printed;
+  const storedName = nameForWriter(spec.printed, waitingNameOn(head, spec.kind, key));
   // A refusal here propagates, as the tile's own answer would throw: the page rolls back (an alias or a sport
   // written before the throw included) and the action reports the reason for the page's cards.
   await applyAnswer(ctx, st.userId, {
@@ -617,7 +652,7 @@ async function createPlayerFlow(
   }
   let key: string;
   try {
-    key = printedKey(answer.printed);
+    key = answerKey(answer.printed, st.live, "player");
   } catch (error) {
     const reason = reasonOf(error);
     if (reason === null) throw error;
@@ -641,7 +676,7 @@ async function createPlayerFlow(
   if (waiting.length === 0) return;
   const head = waiting[0];
   // The writer matches the card's own stored name by key, so it is handed that spelling (as nameFlow does).
-  const storedName = waitingNameOn(head, "player", key) ?? answer.printed;
+  const storedName = nameForWriter(answer.printed, waitingNameOn(head, "player", key));
   // A refusal here propagates: the new player would otherwise stay behind a card that did not take it.
   const { playerId } = await createPlayerImpl(ctx, st.userId, {
     cardId: head._id,

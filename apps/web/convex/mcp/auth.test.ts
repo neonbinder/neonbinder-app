@@ -77,6 +77,8 @@ beforeEach(() => {
   process.env.CLERK_SECRET_KEY = SECRET_KEY;
   process.env.CLERK_FRONTEND_API_URL = FAPI_URL;
   process.env.MCP_RESOURCE_URL = RESOURCE;
+  // The fallback is tested on its own; Convex sets this on a real deployment.
+  delete process.env.CONVEX_SITE_URL;
   process.env.CLERK_JWT_KEY = JWT_KEY;
   verifyMachineAuthToken.mockReset();
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -117,6 +119,25 @@ describe("config", () => {
     }
     process.env.CLERK_FRONTEND_API_URL = "http://clerk.neonbinder.test";
     expect(readMcpConfig()).toBeNull();
+  });
+
+  test("MCP_RESOURCE_URL unset falls back to this deployment's site URL, and neither set is not configured", () => {
+    delete process.env.MCP_RESOURCE_URL;
+    process.env.CONVEX_SITE_URL = "https://calm-otter-123.convex.site/";
+    try {
+      expect(readMcpConfig()).toMatchObject({
+        resourceUrl: "https://calm-otter-123.convex.site/mcp",
+        metadataUrl: "https://calm-otter-123.convex.site/.well-known/oauth-protected-resource/mcp",
+      });
+      // An explicit MCP_RESOURCE_URL always wins.
+      process.env.MCP_RESOURCE_URL = RESOURCE;
+      expect(readMcpConfig()).toMatchObject({ resourceUrl: RESOURCE });
+      delete process.env.MCP_RESOURCE_URL;
+      delete process.env.CONVEX_SITE_URL;
+      expect(readMcpConfig()).toBeNull();
+    } finally {
+      delete process.env.CONVEX_SITE_URL;
+    }
   });
 
   test("an unconfigured deployment is its own answer, and calls nothing", async () => {
