@@ -103,3 +103,5 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [MCP SDK web transport runs in Convex default runtime](reference_mcp_sdk_web_transport_runs_in_convex_default_runtime.md) — per-request server+transport, zod peer, Clerk verifyMachineAuthToken for OAuth; no "use node"
 - [Rate limiter component runs in convex-test](reference_rate_limiter_component_registers_in_convex_test.md) — `/test` register() runs it for real; `convex codegen` regenerates api.d.ts + components
 - [Clerk mcp-tools reporting in a Convex HTTP action](reference_clerk_mcp_tools_reporting_in_a_convex_http_action.md) — wrap + our verifyToken, substitute our refusals, recording fetch + scheduled action, 1 s refusal gather
+- [Paused query answers after the save line](reference_paused_query_answers_after_the_save_line.md) — skip-during-save speeds the save; ready needs !paused; gated UI lands one query later (NEO-626)
+- [One-off lane latency is the Clerk token wait](reference_one_off_lane_latency_is_clerk_token_wait.md) — on load getToken waits on Clerk's skip_cache refresh (0.4-1.6 s); measure with logs --success --jsonl + headless probe

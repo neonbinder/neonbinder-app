@@ -41,3 +41,4 @@
 - [Capped shared list, crowded branch](capped-shared-list-crowded-branch.md) — crowded skip must pin shown===cap; first read crowded = whole run unproven
 - [Silent no-op walk helper](silent-noop-walk-helper-new-tile.md) — new tile answered by a helper that skips when not pink proves nothing; settings/modal/drop-path gaps
 - [Recognition fix at one caller](recognition-fix-tested-at-one-caller.md) — older-text helper tested via one caller; rewritten test file silently drops describes
+- [Setting/button plan misses twin surface](setting-plan-misses-second-surface-and-derived-count.md) — drawer twin, derived counts, per-side walk list skipped by E2E plans

@@ -27,6 +27,7 @@
 - [Prove a theme](patterns_prove_a_theme_by_painted_colour.md) — toHaveCSS on banner and heading
 - [Checklist total, drawer](patterns_collection_checklist_total_and_drawer.md) — NEO-358 totals
 - [Optimistic writes](patterns_collection_optimistic_writes_wait_for_the_notice.md) — confirm the last write by its notice
+- [Box delete is optimistic](patterns_box_delete_is_optimistic_wait_for_off_the_shelf.md) — a green spec can leave its box; wait for "is off the shelf."
 - [Listing spec shape](patterns_marketplace_listing_spec_shape.md) — "N listed" proof, fake eBay faults
 - [MySlabs refusal reason](patterns_myslabs_refusal_reason_and_pending_poll_history.md) — card-targeted myslabsRefusal (id from drawer URL detail=), Reason: assert; pending sale missed after 2+ local sales: --fresh
 - [Open eBay settings link](patterns_neo762_ebay_settings_link_and_refusal_spec_rerun.md) — NEO-762 tab + dashboard handles, plants, rejectedShipping seed (both projects); rerun needs --fresh
@@ -76,6 +77,7 @@
 - [Checklist = Match Cards source](patterns_checklist_is_a_match_cards_source.md) — NEO-496 paused open, name fallback
 - [Blocked parallel](patterns_blocked_parallel_via_a_collector_copy.md) — NEO-496 Have one built-parallel card
 - [Split list vs page scroll](patterns_split_list_scroll_from_page_scroll_in_a_viewport_red.md) — read which scroll failed
+- [Picker vs bare key press](patterns_filechooser_bare_key_race_and_local_trace_masks_it.md) — arm filechooser, then focus + toBeFocused, then press; local trace masks CI races
 - [Local backend, Vite](patterns_local_run_backend_and_vite.md) — one Vite per worktree, CI resets
 - [BSC budget rules](patterns_bsc_budget_rules_and_sportlots_helper.md) — rules 1-3, TSV mis-match trap
 - [Planted break, convex/](reference_planted_break_on_convex_code.md) — linked-worktree copy; frozen wrapper
@@ -339,6 +341,10 @@
 - [Required parser option](patterns_required_parser_option_breaks_checklist_facts.md) — lib/ signature change: e2e typecheck first
 - [Global tag list](patterns_global_code_table_specs.md) — letters-only minting, twin cards, built-in values are never the "unknown" example, plant a reader
 - [MCP endpoint spec](patterns_mcp_endpoint_spec_over_the_request_api.md) — NEO-928 JSON-RPC via request API; no session id = Clerk 429; revoked key works ~40 s; never poll initialize
+- [Smart binder Fits on Add cards](patterns_smart_binder_fits_on_add_cards.md) — NEO-925: one re-scan run proves held/filed/re-ask; Sets option `<year> <set>`; pocket names
+- [Smart binder pages walk, Could fit](patterns_smart_binder_pages_walk_and_could_fit.md) — NEO-925: title-order link names, reload for Could fit, page walk gate, two-hop need count
 - [Checklist commit chips, plant collision](patterns_checklist_commit_chips_and_plant_restore_collision.md) — no wizard Card titles step; stadium row = person; plant exit 4 by sibling edit
 - [One-in-league legend fixture](reference_one_in_league_legend_fixture_neo922.md) — NEO-922: Jackie Robinson (MLB + Negro American League); no minors/college stints in the seed; old-rule plant
 - [Auto chip re-check spec](patterns_auto_chip_recheck_spec_shape.md) — NEO-923 Remove player -> TC; STAD pill on empty Tags; title has no player
+- [Cover count past MAX_NEEDS](patterns_smart_binder_cover_count_vanishes_past_max_needs.md) — fixed NEO-925 (cover counts past 900; pages capped); convex logs tell cap from timing
+- [Capped count, step timings](patterns_capped_list_count_and_step_timings.md) — NEO-925 force under/past a 900 cap: pasted per-attempt set, rule set order = drawn slots; test.step durations

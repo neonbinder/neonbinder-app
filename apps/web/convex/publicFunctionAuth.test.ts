@@ -2721,6 +2721,10 @@ describe("NEO-358: the collection and its catalog reads require a signed-in call
     ["intakeRuns.ts", "recordIntakePhotoSide", "internalMutation"],
     ["intakePhotos.ts", "attachIntakePhotos", "internalAction"],
     ["intakePhotos.ts", "reattachIntakeRunPhotos", "internalAction"],
+    // NEO-925 — the owned-parallel upkeep takes an ownerId argument.
+    ["binderRules.ts", "fitOwnedCards", "internalAction"],
+    ["binderRules.ts", "pickOwnedFits", "internalQuery"],
+    ["binderRules.ts", "insertOwnedFit", "internalMutation"],
     // NEO-481 — hand photo edits: every row function takes a userId/ownerId
     // argument, and the renders take keys' parts, so none may ever be public.
     ["photoEditRows.ts", "scanSourceFacts", "internalQuery"],
@@ -4322,6 +4326,14 @@ describe("NEO-528: the also-pictured surface is admin-gated; ruleFits is signed-
     await expect(
       t.withIdentity(SIGNED_IN).query(api.binderRules.ruleFits, { containerId: "not-an-id", cardIds: [] }),
     ).resolves.toEqual([]);
+  });
+
+  // NEO-925 — Add cards' "Fits" suggestions: signed-in only, and only ever
+  // the caller's own binders (`binderRules.test.ts` pins another collector's).
+  test("binderRules.smartBindersFor rejects an anonymous caller and answers a signed-in non-admin", async () => {
+    const t = convexTest(schema, modules);
+    await expect(t.query(api.binderRules.smartBindersFor, { cardIds: [] })).rejects.toThrow(/Not authenticated/);
+    await expect(t.withIdentity(SIGNED_IN).query(api.binderRules.smartBindersFor, { cardIds: [] })).resolves.toEqual([]);
   });
 });
 

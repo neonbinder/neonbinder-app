@@ -374,6 +374,15 @@ describe("NEO-528 cameos: who else is pictured, and the cards a binder takes in 
     expect(result.current?.cards.map((c) => c.id)).toEqual(["n1", "n2"]);
     expect([...(result.current?.secondary ?? [])]).toEqual(["n2"]);
   });
+
+  it("a binder's needs carry the whole count past the slot cap", () => {
+    loaded.set("binderRules:needs", { needs: [], supported: true, truncated: true, total: 940, secondaryTotal: 7 });
+    const { result } = renderHook(() => useBinderNeeds("b1"), { wrapper });
+    expect(result.current).toMatchObject({ truncated: true, total: 940, secondaryTotal: 7 });
+    loaded.set("binderRules:needs", { needs: [], supported: true, truncated: true });
+    const again = renderHook(() => useBinderNeeds("b1"), { wrapper });
+    expect(again.result.current?.total).toBeUndefined();
+  });
 });
 
 describe("the drill", () => {
@@ -3057,6 +3066,43 @@ describe("NEO-765: setBoxSort", () => {
     local.failures.set("collectionContainers:setBoxSort", "no");
     await expect(actions().setBoxSort(BOX_C, true)).rejects.toThrow("no");
     expect(local.get("collectionContainers:list", {})).toEqual([BOX_ROW]);
+  });
+});
+
+describe("NEO-925: a smart binder's parallels and copies settings", () => {
+  const writes = () => calls.list.filter((c) => c.name !== "collectionContainers:ensureSystem");
+  const actions = () => renderHook(() => useCollectionActions(), { wrapper }).result.current;
+  const ROW = { _id: "b1", kind: "binder", name: "Wall", count: { copies: 1, lines: 1 }, settings: { sort: "player" } };
+  const BINDER = { id: "b1", kind: "binder" as const, name: "Wall", count: null };
+
+  it("sends each setting, and its undo puts every setting back as it was, the new two included", async () => {
+    calls.answers.set("collectionContainers:setSettings", { previous: { sort: "player", extraCopies: true } });
+    const result = await actions().setBinderSettings(BINDER, { allParallels: true });
+    expect(writes()[0]).toEqual({ name: "collectionContainers:setSettings", args: { containerId: "b1", allParallels: true } });
+    await act(result.undo);
+    expect(writes()[1]).toEqual({
+      name: "collectionContainers:setSettings",
+      args: {
+        containerId: "b1",
+        show: null,
+        sort: "player",
+        emptySlots: null,
+        publicEmptySlots: null,
+        allParallels: null,
+        extraCopies: true,
+      },
+    });
+  });
+
+  it("draws them at once: true sets the field, null drops it, the rest stay", async () => {
+    local.set("collectionContainers:list", {}, [ROW]);
+    calls.answers.set("collectionContainers:setSettings", { previous: {} });
+    await actions().setBinderSettings(BINDER, { allParallels: true, extraCopies: true });
+    expect(local.get("collectionContainers:list", {})).toEqual([
+      { ...ROW, settings: { sort: "player", allParallels: true, extraCopies: true } },
+    ]);
+    await actions().setBinderSettings(BINDER, { allParallels: null, extraCopies: null });
+    expect(local.get("collectionContainers:list", {})).toEqual([ROW]);
   });
 });
 

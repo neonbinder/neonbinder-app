@@ -462,7 +462,11 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   it: `tidyWalk`, `tidyUpName`, `expectTidyWalkOpen`, `expectCardSettled`,
   `expectWalkProgress`, `needsYouPill`, `openTidyWalk`, `settleWalkAfterCommit`
   (after "Saved N cards.": did the walk open? `opens: true` awaits it when the
-  spec knows; the live career gaps answer after the line, NEO-656), `tidyTile`, `pinkTile`,
+  spec knows; the live career gaps answer after the line, NEO-656. They are not
+  asked while the save runs (NEO-626), so on a first save a walk opened by
+  career gaps alone opens about a second after the line and a read at the line
+  does not see it: pass `opens: true` whenever a card may need only a career
+  check), `tidyTile`, `pinkTile`,
   `mustFixLine`, `tidyCardHeader`, `EDIT` (an answered row's `Edit <name>`
   button name, cameo rows excluded; scope it to the row's group). Move:
   `saveAndNext`, `skipCard`,

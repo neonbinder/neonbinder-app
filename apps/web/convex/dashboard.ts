@@ -32,8 +32,9 @@
  * - `markVisit` (mutation): reads the last visit, then stamps this one (and,
  *   once, `dashboardStampsFrom`: the line between unstamped and stamped rows).
  * - `couldFit` (read once, one smart binder per call): the cards the
- *   collector holds in another binder that the binder's rule takes in, at
- *   most `COULD_FIT_CARDS`, from its stored fits' `held` mark.
+ *   collector keeps in another home (a binder or, NEO-925, a box) that the
+ *   binder's rule takes in, at most `COULD_FIT_CARDS`, from its stored fits'
+ *   `owned` mark (`held` on a row from before it).
  * - `intake` (read once): the collector's recent runs with scans still open,
  *   counted from their match rows, each with the side its home is on (a
  *   binder's run finishes on Collection, a box's on Inventory), and how many
@@ -362,7 +363,8 @@ export function ruleNamesChecklist(rule: Pick<StoredRule, "match" | "terms">): b
 /**
  * A smart binder's checklist, counted the way its empty slots are drawn
  * (`binderRules.binderNeeds`): every fit, except a parallel's while the
- * binder holds no card of that parallel. `have` is the fits filed in it.
+ * binder holds no card of that parallel, unless (NEO-925) the binder's
+ * `allParallels` setting shows every parallel. `have` is the fits filed in it.
  *
  * NEO-528 — counted twice: `have`/`total` over the cards that fit on their
  * own players, `secondary` over the ones that fit only as a cameo. Which
@@ -373,6 +375,7 @@ export function smartChecklistCount(
   fits: ReadonlyArray<{ cardId: string; variantId: string; secondary?: boolean }>,
   here: ReadonlySet<string>,
   parallels: ReadonlySet<string>,
+  allParallels = false,
 ): { have: number; total: number; secondary: { have: number; total: number } } {
   const holds = new Set<string>();
   for (const fit of fits) if (here.has(fit.cardId)) holds.add(fit.variantId);
@@ -383,7 +386,7 @@ export function smartChecklistCount(
     if (here.has(fit.cardId)) {
       side.have += 1;
       side.total += 1;
-    } else if (holds.has(fit.variantId) || !parallels.has(fit.variantId)) {
+    } else if (allParallels || holds.has(fit.variantId) || !parallels.has(fit.variantId)) {
       side.total += 1;
     }
   }
@@ -776,15 +779,18 @@ export const smartChecklist = query({
       .withIndex("by_binder_order", (q) => q.eq("binderId", binder._id))
       .take(MAX_CANDIDATES + 1);
     if (fits.length > MAX_CANDIDATES || fits.length === 0) return null;
+    // NEO-925: with `allParallels` on every parallel counts, so none is read.
+    const allParallels = binder.settings?.allParallels === true;
     const isParallel = parallelReader(ctx);
     const parallels = new Set<string>();
-    for (const variantId of new Set(fits.map((f) => f.variantId))) {
+    for (const variantId of allParallels ? [] : new Set(fits.map((f) => f.variantId))) {
       if (await isParallel(variantId)) parallels.add(variantId);
     }
     const counted = smartChecklistCount(
       fits.map((f) => ({ cardId: f.cardId as string, variantId: f.variantId as string, secondary: f.secondary === true })),
       new Set(lines.map((l) => l.cardId as string)),
       parallels,
+      allParallels,
     );
     const cameos = binder.rule.secondaryPlayers === true;
     if (counted.total + (cameos ? counted.secondary.total : 0) === 0) return null;
@@ -979,22 +985,38 @@ export const newListings = query({
 });
 
 /**
- * The cards that could fit a smart binder: the collector holds a copy in
- * another binder (the fits row's `held` mark, kept by every copy write), the
- * rule takes it in, it is not filed here, and the collector never declined
- * it for this binder. In the fits' order, at most `COULD_FIT_CARDS`. Read
- * once on mount, one binder per call.
+ * The cards that could fit a smart binder: the collector keeps a copy in
+ * another home (NEO-925: the fits row's `owned` mark, a box included, Jason
+ * 2026-12-21: "the fluid movement between Inventory & Collection"; a row
+ * stored before it reads its `held` mark), the rule takes it in, it is not
+ * filed here (unless the binder's `extraCopies` setting is on), and the
+ * collector never declined it for this binder. In the fits' order, at most
+ * `COULD_FIT_CARDS`. `boxed`: the ones whose copies outside this binder are
+ * all in boxes (owned, not held), so the dashboard opens them on the
+ * Inventory side, each with the name of the first box holding a copy (its
+ * oldest copy line in a box; absent when no box line is found, a fits row
+ * a step behind a move). Read once on mount, one binder per call.
  *
  * Bounded: the first `COULD_FIT_SCAN` fits rows, and at most
- * `COULD_FIT_CHECKS` held ones checked (each one indexed read of its lines
- * and one of its decline). `more`: the scan or the checks stopped before
- * the end, or more cards fit than are returned. Null when there is no
- * honest answer: not the caller's smart binder, or its fits not computed,
- * being recomputed, failed or unsupported.
+ * `COULD_FIT_CHECKS` owned ones checked (each one indexed read of its lines
+ * and one of its decline). An owned parallel card stored between passes
+ * (`binderRules.fitOwnedCards`) sits at the end of the order until the
+ * nightly pass puts it in place, so on a big binder it may be past the scan
+ * for a day; accepted. `more`: the scan or the checks stopped before the
+ * end, or more cards fit than are returned. Null when there is no honest
+ * answer: not the caller's smart binder, or its fits not computed, being
+ * recomputed, failed or unsupported.
  */
 export const couldFit = query({
   args: { containerId: v.string() },
-  returns: v.union(v.object({ cardIds: v.array(v.id("cardChecklist")), more: v.boolean() }), v.null()),
+  returns: v.union(
+    v.object({
+      cardIds: v.array(v.id("cardChecklist")),
+      more: v.boolean(),
+      boxed: v.array(v.object({ cardId: v.id("cardChecklist"), boxName: v.optional(v.string()) })),
+    }),
+    v.null(),
+  ),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
     const id = ctx.db.normalizeId("collectionContainers", args.containerId);
@@ -1010,20 +1032,35 @@ export const couldFit = query({
       .withIndex("by_binder_order", (q) => q.eq("binderId", binder._id))
       .take(COULD_FIT_SCAN + 1);
     let more = fits.length > COULD_FIT_SCAN || !state.complete;
+    const extraCopies = binder.settings?.extraCopies === true;
     const cardIds: Array<Id<"cardChecklist">> = [];
+    const boxed: Array<{ cardId: Id<"cardChecklist">; boxName?: string }> = [];
+    /** A home's name when it is one of the caller's boxes, else null; each home read once. */
+    const boxNames = new Map<string, string | null>();
+    const boxNameOf = async (homeId: Id<"collectionContainers">): Promise<string | null> => {
+      if (!boxNames.has(homeId)) {
+        const home = await ctx.db.get(homeId);
+        boxNames.set(homeId, home && home.ownerId === ownerId && home.kind === "box" ? home.name : null);
+      }
+      return boxNames.get(homeId) ?? null;
+    };
     let checks = 0;
     for (const fit of fits.slice(0, COULD_FIT_SCAN)) {
-      if (fit.held !== true) continue;
+      if ((fit.owned ?? fit.held) !== true) continue;
       if (cardIds.length >= COULD_FIT_CARDS || checks >= COULD_FIT_CHECKS) {
         more = true;
         break;
       }
       checks += 1;
-      const lines = await ctx.db
-        .query("collectionCopies")
-        .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", fit.cardId))
-        .take(LINES_PER_CARD);
-      if (lines.some((l) => l.homeId === binder._id && l.quantity > 0)) continue;
+      let lines: Array<Doc<"collectionCopies">> | null = null;
+      const linesOf = async () =>
+        (lines ??= await ctx.db
+          .query("collectionCopies")
+          .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", fit.cardId))
+          .take(LINES_PER_CARD));
+      if (!extraCopies) {
+        if ((await linesOf()).some((l) => l.homeId === binder._id && l.quantity > 0)) continue;
+      }
       const declined = await ctx.db
         .query("collectionBinderDeclines")
         .withIndex("by_owner_binder_card", (q) =>
@@ -1032,8 +1069,17 @@ export const couldFit = query({
         .first();
       if (declined) continue;
       cardIds.push(fit.cardId);
+      if (fit.held !== true) {
+        let boxName: string | null = null;
+        for (const line of await linesOf()) {
+          if (line.quantity < 1 || line.homeId === binder._id) continue;
+          boxName = await boxNameOf(line.homeId);
+          if (boxName !== null) break;
+        }
+        boxed.push({ cardId: fit.cardId, ...(boxName !== null ? { boxName } : {}) });
+      }
     }
-    return { cardIds, more };
+    return { cardIds, more, boxed };
   },
 });
 

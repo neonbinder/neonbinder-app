@@ -570,6 +570,17 @@ export interface BinderSettings {
   sort?: BinderSort;
   emptySlots?: boolean;
   publicEmptySlots?: true;
+  /**
+   * NEO-925 — a smart binder shows an empty slot for every parallel its rule
+   * takes in, not only the ones it holds a card of. Display only. Absent = off.
+   */
+  allParallels?: true;
+  /**
+   * NEO-925 — a smart binder takes more than one copy of a card: Find cards,
+   * Add cards and Could fit keep suggesting a card already filed here.
+   * Absent = off (one of each). Never gates a save.
+   */
+  extraCopies?: true;
 }
 
 /** A change to `BinderSettings`: `null` puts a field back to its default. */
@@ -1562,6 +1573,13 @@ export interface BinderNeeds {
   supported: boolean;
   /** True when there are more than `cards` lists. */
   truncated: boolean;
+  /**
+   * NEO-925 — when `truncated` is the `MAX_NEEDS` cap on a smart binder: how
+   * many empty slots there are in all (`cards` lists the first ones), and how
+   * many of them are cameos. Absent when the count is unknown.
+   */
+  total?: number;
+  secondaryTotal?: number;
   /**
    * NEO-401 — a smart binder whose slots are being recomputed (its rule was
    * just saved): `cards` is what was known before, and refreshes on its own.

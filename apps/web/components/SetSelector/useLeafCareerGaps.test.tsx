@@ -171,4 +171,52 @@ describe("useLeafCareerGaps", () => {
     renderHook(() => useLeafCareerGaps(cards));
     expect((lastArgs() as { pairs: unknown[] }).pairs).toHaveLength(CAREER_GAPS_MAX_PAIRS);
   });
+
+  describe("NEO-626: paused while a save is in flight", () => {
+    const gap = { selectorOptionId: "leaf", playerId: "p1", teamId: "t1" };
+
+    it("asks nothing and is not ready, then asks the cards' pairs when the pause lifts", () => {
+      answer = [gap];
+      let cards = [card("a")];
+      const { result, rerender } = renderHook(({ paused }) => useLeafCareerGaps(cards, { paused }), {
+        initialProps: { paused: false },
+      });
+      expect(result.current.ready).toBe(true);
+      // The save starts, and its pages change the cards.
+      rerender({ paused: true });
+      expect(lastArgs()).toBe("skip");
+      expect(result.current.ready).toBe(false);
+      cards = [card("a"), card("b", { teamOnCardIds: ["t2"] as never })];
+      rerender({ paused: true });
+      expect(lastArgs()).toBe("skip");
+      expect(result.current.ready).toBe(false);
+      // The last answer stays on screen, so a badge does not blink off.
+      expect(result.current.gapsByCard.get("a")).toHaveLength(1);
+      // It ends: the pairs the cards name now are asked, and the old answer is not "ready".
+      answer = undefined;
+      rerender({ paused: false });
+      expect((lastArgs() as { pairs: unknown[] }).pairs).toHaveLength(2);
+      expect(result.current.ready).toBe(false);
+      answer = [];
+      rerender({ paused: false });
+      expect(result.current.ready).toBe(true);
+      expect(result.current.gapsByCard.size).toBe(0);
+    });
+
+    it("is not ready even when the cards name no pair (a first save starts on an empty list)", () => {
+      const { result, rerender } = renderHook(({ paused }) => useLeafCareerGaps([], { paused }), {
+        initialProps: { paused: true },
+      });
+      expect(result.current.ready).toBe(false);
+      rerender({ paused: false });
+      expect(result.current.ready).toBe(true);
+    });
+
+    it("is not paused unless asked", () => {
+      answer = [gap];
+      const { result } = renderHook(() => useLeafCareerGaps([card("a")], {}));
+      expect(lastArgs()).toEqual({ pairs: [gap] });
+      expect(result.current.ready).toBe(true);
+    });
+  });
 });

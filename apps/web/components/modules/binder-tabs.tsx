@@ -4,6 +4,7 @@ import {
   HomeIcon,
   RectangleStackIcon,
   ArchiveBoxIcon,
+  CameraIcon,
   ChatBubbleLeftRightIcon,
   PrinterIcon,
   UserIcon,
@@ -113,13 +114,18 @@ export const NAV_ITEMS: NavItem[] = [
     hueClass: "tab-hue-yellow",
   },
   {
+    // NEO-931 — Add cards from photos, into any binder or box.
+    label: "Add Cards",
+    path: "/add-cards",
+    icon: CameraIcon,
+    hueClass: "tab-hue-purple",
+  },
+  {
     // NEO-720 — collectors' requests to the crew, with the crew's replies.
-    // Amber is built from the amber pick roles (app/theme.css), since orange
-    // is Admin's.
     label: "Requests",
     path: "/requests",
     icon: ChatBubbleLeftRightIcon,
-    hueClass: "tab-hue-amber",
+    hueClass: "tab-hue-magenta",
     badge: "requests",
   },
   {
@@ -150,7 +156,7 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Profile",
     path: "/profile",
     icon: UserIcon,
-    hueClass: "tab-hue-purple",
+    hueClass: "tab-hue-electric",
   },
 ];
 
@@ -182,6 +188,9 @@ const STAGGER_STEP_PX = 6;
 // animating `width` (a layout property, re-laid out every frame). Hover pulls
 // a resting tab 6px out. Under reduced motion only the colours ease.
 //
+// NEO-931: on a short window (680px and under) the tabs tighten, so the whole
+// staircase stays on screen and off the header; each is still 44px tall.
+//
 // Colours come from `.binder-tab` in app/theme.css, keyed on the hue class and
 // on the `aria-current` NavLink sets: dark lights the current tab with its
 // glow; light gives every tab a 4px edge in its hue (6px when current).
@@ -195,7 +204,10 @@ export default function BinderTabs({ items: given, counts }: { items?: NavItem[]
   const visible = useVisibleNavItems();
   const items = given ?? visible;
   return (
-    <nav aria-label="Main" className="fixed right-0 top-1/2 -translate-y-1/2 z-30 hidden lg:flex flex-col gap-2">
+    <nav
+      aria-label="Main"
+      className="fixed right-0 top-1/2 -translate-y-1/2 z-30 hidden lg:flex flex-col gap-2 [@media(max-height:680px)]:gap-1"
+    >
       {items.map((item, index) => (
         <Tab key={item.path} item={item} index={index} counts={counts} />
       ))}
@@ -214,7 +226,7 @@ function Tab({ item, index, counts }: { item: NavItem; index: number; counts: Na
         `binder-tab ${item.hueClass} flex items-center gap-3 rounded-l-xl cursor-pointer
         transition-[transform,background-color,color,box-shadow] duration-200 ease-out
         motion-reduce:transition-colors focus-outline
-        py-4 pl-4 pr-5 w-[170px]
+        py-4 pl-4 pr-5 w-[170px] [@media(max-height:680px)]:py-2.5
         ${isActive ? "translate-x-0" : "translate-x-[10px] hover:translate-x-[4px]"}`
       }
       style={{ marginRight: `-${index * STAGGER_STEP_PX}px` }}

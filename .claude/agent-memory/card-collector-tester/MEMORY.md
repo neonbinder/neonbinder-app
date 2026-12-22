@@ -48,3 +48,4 @@
 - [Local workers collapse to one account](local-test-workers-collapse-to-one-account.md) — worker=N without TEST_EMAIL_N = E2E's user; check ps for a live run first
 - [Show-table buyer cart checks](show-table-buyer-cart-checks.md) — Back after pay re-offers Pay; oversell only after Confirm; receipt needs order code; seller copy on buyer sheet
 - [Tidy count vs walk](tidy-count-vs-walk-checks.md) — row "cards left" = pink only; walk = pink+blue, blue re-shows; count drops on answer; fast fixture
+- [Smart-binder Fits on intake](smart-binder-fits-intake-checks.md) — 1/3/many data recipe on Topps Chrome; late Fits, order, phone size, 8-binder Could fit cap, unsupported rules

@@ -35,6 +35,7 @@ import {
   loadCollection,
   loadDashboard,
   loadInventory,
+  loadAddCards,
   loadPrintHub,
   loadProfilePublic,
 } from "@/src/routes/lazy-routes";
@@ -119,6 +120,7 @@ const PrintShipping = lazy(() => import("@/app/print/shipping/page"));
 const PrintBlackoutLabel = lazy(() => import("@/app/print/shipping/blackout/page"));
 const PrintSpineLabel = lazy(() => import("@/app/print/spine-label/page"));
 const Inventory = lazy(loadInventory);
+const AddCards = lazy(loadAddCards);
 // NEO-720 — the collector's requests to the crew and the crew's replies.
 const Requests = lazy(() => import("@/app/requests/page"));
 
@@ -314,6 +316,8 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
               <Route path="/collection/4" element={<Deferred><CollectionPrototype4 /></Deferred>} />
               <Route path="/collection/5" element={<Deferred><CollectionPrototype5 /></Deferred>} />
               <Route path="/inventory" element={<Deferred><Inventory /></Deferred>} />
+              {/* NEO-931 — Add cards from photos, into any binder or box. */}
+              <Route path="/add-cards" element={<Deferred><AddCards /></Deferred>} />
               {/* NEO-720 — its own binder tab; ?request=<id> opens one thread. */}
               <Route path="/requests" element={<Deferred><Requests /></Deferred>} />
               {/* /placeholders was the NEO-170 stopgap intake. NEO-152 replaced

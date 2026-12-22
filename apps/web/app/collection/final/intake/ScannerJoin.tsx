@@ -107,6 +107,8 @@ export function ScannerJoin({
   kind,
   loading,
   heldReason,
+  pickedHome,
+  homeRefusal,
   onRunStarted,
 }: {
   runId: Id<"intakeRuns"> | null;
@@ -117,6 +119,10 @@ export function ScannerJoin({
   loading: boolean;
   /** What the run needs before it can start; the button holds and says so. */
   heldReason?: string;
+  /** NEO-931: the picker's home; a new one answers `homeRefusal`'s line. */
+  pickedHome?: string;
+  /** NEO-931: why `newRun`'s home can't take the run after all, asked just before it is made. */
+  homeRefusal?: (homeId: string) => string | undefined;
   onRunStarted: (runId: Id<"intakeRuns">) => void;
 }) {
   const startStream = useMutation(api.placeholderStream.startPlaceholderStream);
@@ -126,6 +132,16 @@ export function ScannerJoin({
   const [code, setCode] = useState<{ runId: Id<"intakeRuns">; code: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  /** NEO-931: `problem` is `homeRefusal`'s. */
+  const [homeRefused, setHomeRefused] = useState(false);
+  const [shownHome, setShownHome] = useState(pickedHome);
+  if (shownHome !== pickedHome) {
+    setShownHome(pickedHome);
+    if (homeRefused) {
+      setHomeRefused(false);
+      setProblem("");
+    }
+  }
   /** The clipboard's answer for a code, and the code whose line may now be said. */
   const [clip, setClip] = useState<{ code: string; copied: boolean } | null>(null);
   const [speakFor, setSpeakFor] = useState<string | null>(null);
@@ -159,6 +175,11 @@ export function ScannerJoin({
       const session = await startStream({ source: "scanner" });
       if (!session.started || !session.jobId) throw new Error(startRefusal(session.reason));
       try {
+        const refusal = homeRefusal?.(newRun.homeId);
+        if (refusal) {
+          setHomeRefused(true);
+          throw new Error(refusal);
+        }
         id = await createRun({ ...newRun, jobId: session.jobId });
       } catch (error) {
         // A session with no run would hold an active-batch slot until the idle sweep.
@@ -174,6 +195,7 @@ export function ScannerJoin({
     if (busy || loading || heldReason) return;
     setBusy(true);
     setProblem("");
+    setHomeRefused(false);
     setClip(null);
     iconPressed.current = false;
     // No await before the copy starts: it has to be inside the click (`copyWhenReady`).

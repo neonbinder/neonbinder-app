@@ -65,6 +65,9 @@ export const TITLE_CONTEXT_PLAYER_PAGE = 200;
 /** `playerNamesByIds` pages asked at once by `buildTitleContext`. */
 const TITLE_CONTEXT_PAGE_CONCURRENCY = 4;
 
+/** NEO-626 — `coverageForPairs` slices asked at once by `buildCareerContext`. */
+const CAREER_COVERAGE_CONCURRENCY = 8;
+
 /** Depth cap on the ancestor walk, as the prelude's sibling walks have. */
 const MAX_ANCESTOR_DEPTH = 16;
 
@@ -474,6 +477,8 @@ export type CareerContext = {
  * creates every card. The wizard intersects it with its own pairs. Coverage is
  * read through `careerCoverage.coverageForPairs` in slices of
  * `COVERAGE_PAIRS_PER_INTERNAL_READ`, so no transaction reads the whole set.
+ * NEO-626: the slices are independent reads, asked together, at most
+ * `CAREER_COVERAGE_CONCURRENCY` at a time.
  * With no set year there is nothing to compare against: no gaps.
  */
 export async function buildCareerContext(
@@ -573,14 +578,26 @@ export async function buildCareerContext(
     ...pairsFor(managerIndexes.size > 0 ? managerIndexes : undefined).flatMap(toArgs(undefined)),
     ...(managerIndexes.size > 0 ? pairsFor(otherIndexes).flatMap(toArgs("manager")) : []),
   ];
-  const uncoveredByTeam = new Map<string, Array<Id<"players">>>();
+  const slices: Array<typeof pairArgs> = [];
   for (let i = 0; i < pairArgs.length; i += COVERAGE_PAIRS_PER_INTERNAL_READ) {
-    const results: Array<{ playerId: Id<"players">; teamId?: Id<"teams">; covered: boolean }> =
-      await ctx.runQuery(internal.careerCoverage.coverageForPairs, {
+    slices.push(pairArgs.slice(i, i + COVERAGE_PAIRS_PER_INTERNAL_READ));
+  }
+  const setYear = resolved.setYear;
+  // `mapBounded` answers in slice order, so the gap lists build in pair order.
+  const answered = await mapBounded(
+    slices,
+    (
+      pairs,
+    ): Promise<Array<{ playerId: Id<"players">; teamId?: Id<"teams">; covered: boolean }>> =>
+      ctx.runQuery(internal.careerCoverage.coverageForPairs, {
         sportId: args.sportId,
-        setYear: resolved.setYear,
-        pairs: pairArgs.slice(i, i + COVERAGE_PAIRS_PER_INTERNAL_READ),
-      });
+        setYear,
+        pairs,
+      }),
+    CAREER_COVERAGE_CONCURRENCY,
+  );
+  const uncoveredByTeam = new Map<string, Array<Id<"players">>>();
+  for (const results of answered) {
     for (const r of results) {
       if (r.covered || !r.teamId) continue;
       const list = uncoveredByTeam.get(r.teamId as string) ?? [];

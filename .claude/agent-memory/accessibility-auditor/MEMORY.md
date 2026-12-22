@@ -64,3 +64,5 @@
 - [Modal viewer keys leak to host NEO-381](modal-viewer-keys-leak-to-host-neo381.md) — viewer under Tidy walk/CardDetailPanel: Enter saves walk, arrows move drawer; wrap with stopPropagation
 - [Inline confirm name echo NEO-381](inline-confirm-group-name-echo.md) — group label = describedby read twice; empty:hidden alert ok; plain animate-spin is house
 - [Settings section moves with state NEO-749](settings-section-moves-with-state-neo749.md) — RESOLVED: stable slots beat lifted drafts; Switch is a native checkbox
+- [Tidy walk waiting focus and deferred auto-open NEO-626](tidy-walk-waiting-state-and-deferred-autoopen-neo626.md) — no initial focus while waiting; pill + auto-open double push
+- [Suggestion chip label-in-name NEO-925](suggestion-chip-label-in-name-neo925.md) — "Fits: X" button named "File card in X" fails 2.5.3; reference shape for held/described chips

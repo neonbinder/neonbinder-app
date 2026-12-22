@@ -4,6 +4,7 @@ import { Suspense, useEffect, type ReactNode } from "react";
 export const loadDashboard = () => import("@/app/dashboard/page");
 export const loadCollection = () => import("@/app/collection/page");
 export const loadInventory = () => import("@/app/inventory/page");
+export const loadAddCards = () => import("@/app/add-cards/page");
 export const loadAdminHub = () => import("@/app/admin/page");
 export const loadPrintHub = () => import("@/app/print/page");
 export const loadProfilePublic = () => import("@/app/profile/public/page");
@@ -12,6 +13,7 @@ export const BINDER_TAB_LOADERS: ReadonlyArray<() => Promise<unknown>> = [
   loadDashboard,
   loadCollection,
   loadInventory,
+  loadAddCards,
   loadAdminHub,
   loadPrintHub,
   loadProfilePublic,

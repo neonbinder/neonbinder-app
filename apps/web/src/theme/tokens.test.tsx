@@ -85,6 +85,8 @@ describe("light palette contrast (NEO-356 spec)", () => {
     "neon-orange-text",
     "neon-teal-text",
     "neon-purple-text",
+    "neon-electric-text",
+    "neon-magenta-text",
   ];
 
   it("text roles reach 4.5:1 on the page, a sheet and a hovered row", () => {
@@ -118,7 +120,7 @@ describe("light palette contrast (NEO-356 spec)", () => {
   });
 
   it("black ink reads on every neon fill", () => {
-    for (const fill of ["neon-green", "neon-pink", "neon-blue", "neon-yellow", "neon-orange", "neon-teal", "neon-purple"] as TokenRole[]) {
+    for (const fill of ["neon-green", "neon-pink", "neon-blue", "neon-yellow", "neon-orange", "neon-teal", "neon-purple", "neon-electric", "neon-magenta"] as TokenRole[]) {
       expect({ fill, ok: contrastRatio("#000000", tokenHex(fill, "light")) >= 4.5 }).toEqual({ fill, ok: true });
     }
   });
@@ -591,4 +593,84 @@ describe("the pink and blue 'N need you' pills read on the checklist card", () =
       });
     }
   }
+});
+
+/**
+ * NEO-931 — the Profile (electric blue) and Requests (magenta) tab hues
+ * (Jason, 2026-12-22: "we have too many of the same colors in our tab"). The
+ * tab's lit text, its light-mode edge and the count pill's black ink, held in
+ * both modes; and each hue stays apart from the ones it sits nearest.
+ */
+describe("the electric blue and magenta section hues (NEO-931)", () => {
+  /** Hue (degrees) of a `#rrggbb` colour in OKLCH. */
+  const oklchHue = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const x = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+    });
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+    const bb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+    return ((Math.atan2(bb, a) * 180) / Math.PI + 360) % 360;
+  };
+  const apart = (x: string, y: string, mode: "dark" | "light") => {
+    const d = Math.abs(oklchHue(tokenHex(x as TokenRole, mode)) - oklchHue(tokenHex(y as TokenRole, mode)));
+    return Math.min(d, 360 - d);
+  };
+
+  for (const [mode, css] of [
+    ["dark", dark],
+    ["light", light],
+  ] as const) {
+    for (const hue of ["electric", "magenta"] as const) {
+      const fill = tokenHex(`neon-${hue}`, mode);
+
+      it(`${mode} ${hue}: black ink reads 4.5:1 on the fill (the count pill) and under the pointer`, () => {
+        expect(css[`on-neon-${hue}`]).toBe("#000000");
+        expect(contrastRatio("#000000", fill)).toBeGreaterThanOrEqual(4.5);
+        // Dark magenta's hover is the fill at 85% over the page, like the other faded hovers.
+        const hover = css[`neon-${hue}-hover`];
+        const faded = /^color-mix\(in oklab, (#[0-9a-f]{6}) 85%, transparent\)$/.exec(hover);
+        const under = tokenHex("surface", mode);
+        const ground = faded
+          ? `#${[1, 3, 5]
+              .map((i) => Math.round(0.85 * parseInt(faded[1].slice(i, i + 2), 16) + 0.15 * parseInt(under.slice(i, i + 2), 16)))
+              .map((c) => c.toString(16).padStart(2, "0"))
+              .join("")}`
+          : cssColorToHex(hover);
+        expect(contrastRatio("#000000", ground)).toBeGreaterThanOrEqual(4.5);
+      });
+
+      it(`${mode} ${hue}: the lit text reads 4.5:1 on the page, the lit tab and a lit menu row`, () => {
+        for (const bg of ["surface", "raised-deep", "raised", "hover"] as SurfaceRole[]) {
+          const ratio = contrastRatio(tokenHex(`neon-${hue}-text`, mode), tokenHex(bg, mode));
+          expect({ bg, ok: ratio >= 4.5 }).toEqual({ bg, ok: true });
+        }
+      });
+
+      it(`${mode} ${hue}: the tab's hue class is wired to the fill and its text`, () => {
+        const rule = themeCss.slice(themeCss.indexOf(`.tab-hue-${hue} {`)).split("\n")[0];
+        expect(rule).toContain(`--tab-hue: var(--neon-${hue});`);
+        expect(rule).toContain(`--tab-ink: var(--neon-${hue}-text);`);
+      });
+    }
+
+    it(`${mode}: magenta does not read as the negative pink, nor electric blue as violet or cyan`, () => {
+      expect(apart("neon-magenta", "neon-pink", mode)).toBeGreaterThanOrEqual(20);
+      expect(apart("neon-magenta-text", "neon-pink-text", mode)).toBeGreaterThanOrEqual(20);
+      expect(apart("neon-electric-text", "neon-purple-text", mode)).toBeGreaterThanOrEqual(20);
+      expect(apart("neon-electric-text", "neon-blue-text", mode)).toBeGreaterThanOrEqual(20);
+    });
+  }
+
+  it("light: each tab edge reaches 3:1 on the page and on the tab", () => {
+    for (const hue of ["electric", "magenta"] as const) {
+      for (const bg of ["surface", "raised"] as TokenRole[]) {
+        const ratio = contrastRatio(tokenHex(`neon-${hue}`, "light"), tokenHex(bg, "light"));
+        expect({ hue, bg, ok: ratio >= 3 }).toEqual({ hue, bg, ok: true });
+      }
+    }
+  });
 });

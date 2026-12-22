@@ -160,9 +160,11 @@ test(
     await expect(saved).toBeVisible();
     await expect(page.getByText(`Cards (${cards})`)).toBeVisible();
     // The walk opens after the save only when a card needs a person for something else (the
-    // set's autograph format, a player's career): settled by the "N need you" pill that renders
-    // with the saved line. Whichever card it opens on asks nothing about its team: its Team tile
-    // is not pink and says what the card holds, the set's No Team or the checklist's team.
+    // set's autograph format, a player's career). The "N need you" pill that renders with the
+    // saved line settles it for every stop but a Career gap: the career is read after the save
+    // (NEO-626), so a walk opened by a gap alone comes later and this read does not see it.
+    // Whichever card it opens on asks nothing about its team: its Team tile is not pink and says
+    // what the card holds, the set's No Team or the checklist's team.
     if (await settleWalkAfterCommit(page, saved)) {
       const walk = tidyWalk(page);
       await expect(walk).toHaveAccessibleName(tidyUpName({ year: TARGET.year, set: TARGET.set, variant: PROOF }));

@@ -632,9 +632,6 @@ export default function CardChecklist({
   const cards = useQuery(api.selectorOptions.getCardChecklist, {
     selectorOptionId: variantId,
   });
-  // NEO-656: the blue "team missing from the career" item is read from the
-  // data, never stored on the card. One subscribed query for the leaf.
-  const careerGaps = useLeafCareerGaps(cards);
   // NEO-743: the card-tag vocabulary, read ONCE here and handed to every attention
   // read below (the pill, the badge, the walk, the search word) and to the
   // walk and the drawer, so they cannot disagree about which tags are unknown.
@@ -876,7 +873,14 @@ export default function CardChecklist({
     : {};
 
   const [syncing, setSyncing] = useState(false);
-  const [committing, setCommitting] = useState(false);
+  // NEO-626: the checklist a save is running on. This component is reused when
+  // the operator moves to another one, so `committing` alone cannot say which.
+  const [savingLeafId, setSavingLeafId] = useState<Id<"selectorOptions"> | null>(null);
+  const committing = savingLeafId !== null;
+  // NEO-656: the blue "team missing from the career" item is read from the
+  // data, never stored on the card. One subscribed query for the leaf.
+  // NEO-626: not asked while the open checklist is the one being saved.
+  const careerGaps = useLeafCareerGaps(cards, { paused: savingLeafId === variantId });
   /**
    * a11y: mirrors the `role`/`aria-live` status-vs-alert pattern documented
    * for `apps/web/app/print/placeholders/intake.tsx`'s upload notice — same
@@ -1332,8 +1336,14 @@ export default function CardChecklist({
   // linked to the team or player that now answers to them once when the row is first read and once
   // more each time its walk closes, never while it is open.
   useSettleLeafOnRead(variantId, cards, tidyOpen, committing);
-  /** A commit landed: open the walk once the live rows say a card needs a person. */
-  const openTidyAfterCommitRef = useRef(false);
+  /**
+   * The walk a save owes: once its commit has `landed`, it opens when the live
+   * rows say a card needs a person. NEO-626: it belongs to the checklist that
+   * was saved (`leafId`). Once landed, moving on drops it, and so does opening
+   * the walk by hand. Opening it during the save does not: the save still opens
+   * it when it lands, unless the operator's walk is still open.
+   */
+  const owedTidyRef = useRef<{ leafId: Id<"selectorOptions">; landed: boolean } | null>(null);
   /** J3, NEO-661: an insert's parallels wait until no card is pink or awaiting its team lookup (`blocksParallelBuild`). */
   const heldParallelBuildRef = useRef<{
     id: Id<"selectorOptions">;
@@ -2087,7 +2097,8 @@ export default function CardChecklist({
     const sportId = ancestorSportId;
     // The pairing decisions travel in `result`; the dialog is done.
     setPairingPhase("closed");
-    setCommitting(true);
+    setSavingLeafId(variantId);
+    owedTidyRef.current = { leafId: variantId, landed: false };
     try {
       // Nothing incoming means nothing to diff, and — critically — it must NOT
       // be read as "upstream removed every card": the custom-subtree path
@@ -2135,7 +2146,7 @@ export default function CardChecklist({
       // session was reviewing.
       abandonPairingSession();
     } finally {
-      setCommitting(false);
+      setSavingLeafId(null);
     }
   };
 
@@ -2188,7 +2199,8 @@ export default function CardChecklist({
     if (!pendingReview) return;
     const { sportId, cards } = pendingReview;
     setPendingReview(null);
-    setCommitting(true);
+    setSavingLeafId(variantId);
+    owedTidyRef.current = { leafId: variantId, landed: false };
     try {
       await resolveAndCommit(sportId, cards, review);
     } catch (error) {
@@ -2200,7 +2212,7 @@ export default function CardChecklist({
       // bin the candidates the session was reviewing.
       abandonPairingSession();
     } finally {
-      setCommitting(false);
+      setSavingLeafId(null);
     }
   };
 
@@ -2211,7 +2223,7 @@ export default function CardChecklist({
    * lets the caller tell the two outcomes apart.
    */
   const runCommit = async (preview: FetchPreview): Promise<boolean> => {
-    setCommitting(true);
+    setSavingLeafId(variantId);
     try {
       const result = await commitChecklist({
         selectorOptionId: variantId,
@@ -2373,7 +2385,7 @@ export default function CardChecklist({
       // them needs a person, the walk opens (see the effect below, which reads
       // the live rows rather than this closure's). The discard above has
       // resolved, so the subscription already holds the new rows.
-      openTidyAfterCommitRef.current = true;
+      if (owedTidyRef.current) owedTidyRef.current.landed = true;
       setPostCommitTick((n) => n + 1);
       // NEO-335: no attention count is decided here either — what still needs
       // the operator after the save is read live from the checklist by the
@@ -2397,7 +2409,7 @@ export default function CardChecklist({
       setSyncMessage(`Commit failed: ${message}`, "error");
       return false;
     } finally {
-      setCommitting(false);
+      setSavingLeafId(null);
     }
   };
 
@@ -2730,6 +2742,9 @@ export default function CardChecklist({
   const openAttentionWalker = useCallback(() => {
     // NEO-312: the walk edits cards a build is about to replace.
     if (editsHeld) return;
+    // NEO-626: opened by hand after the save landed (the career gaps not in yet), so it no longer
+    // opens itself. A press during the save leaves the walk owed, as on main.
+    if (owedTidyRef.current?.landed) owedTidyRef.current = null;
     openTidyWalk();
   }, [editsHeld, openTidyWalk]);
 
@@ -2740,14 +2755,21 @@ export default function CardChecklist({
   // operator's own save), and start a held parallel build once nothing is
   // pink. Reads refs set by `runCommit`; no state is set here.
   useEffect(() => {
+    // NEO-626: a landed save's walk is for the checklist that was saved. Moving
+    // on drops it, before the next checklist's cards have even loaded.
+    if (owedTidyRef.current?.landed && owedTidyRef.current.leafId !== variantId) {
+      owedTidyRef.current = null;
+    }
     if (!cards) return;
     // NEO-656: wait for the career gaps, so a card whose only blue item is a
     // gap still opens the walk. The ref stays set until they have arrived.
     // NEO-743: also wait for the card-tag vocabulary, so a card whose only blue item is
     // an unknown tag still opens the walk (the ref stays set until it has arrived).
-    if (openTidyAfterCommitRef.current && careerGaps.ready && knownTags !== undefined) {
-      openTidyAfterCommitRef.current = false;
+    if (owedTidyRef.current?.landed && careerGaps.ready && knownTags !== undefined) {
+      owedTidyRef.current = null;
+      // NEO-626: a walk already open is not opened again (that pushes a second entry).
       if (
+        !tidyOpen &&
         cards.some((c) =>
           needsTidyUp(c, liveAttentionFor(c, variantId, careerGaps.gapsByCard.get(c._id), leafPrintRun, leafTitleDrops, knownTags)),
         )

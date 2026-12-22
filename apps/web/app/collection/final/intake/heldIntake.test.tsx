@@ -13,6 +13,7 @@ import {
   removeHeld,
   retryHeld,
   sayHeld,
+  setHeldHomeKind,
   updateHeldSetup,
   useHeldIntake,
   type HeldSetup,
@@ -389,14 +390,59 @@ describe("useHeldIntake", () => {
   });
 });
 
+describe("homeKind: what kind of home the held photos are for (NEO-931)", () => {
+  const kindOf = () => readHeld(A).homeKind;
+
+  it("a pile keeps the kind it was first held for, until the setup picks another", () => {
+    holdFiles(A, [photo("a.jpg")], setup(), "box");
+    holdFiles(A, [photo("b.jpg")], setup(), "binder");
+    expect(kindOf()).toBe("box");
+    setHeldHomeKind(A, "binder");
+    expect(kindOf()).toBe("binder");
+  });
+
+  it("is absent until someone says, and a later drop can say", () => {
+    holdFiles(A, [photo("a.jpg")], setup());
+    expect("homeKind" in readHeld(A)).toBe(false);
+    holdFiles(A, [photo("b.jpg")], setup(), "binder");
+    expect(kindOf()).toBe("binder");
+  });
+
+  it("goes with the pile: removed, or sent in full", () => {
+    holdFiles(A, [photo("a.jpg")], setup(), "box");
+    removeHeld(A);
+    expect(kindOf()).toBeUndefined();
+    holdFiles(A, [photo("a.jpg")], setup(), "box");
+    finishSend(A, beginSend(A)!, null);
+    expect(kindOf()).toBeUndefined();
+  });
+
+  it("stays with what a send leaves behind, and with a failed send", () => {
+    holdFiles(A, [photo("a.jpg"), photo("b.jpg")], setup(), "box");
+    const [first] = beginSend(A)!;
+    finishSend(A, [first], null);
+    expect(kindOf()).toBe("box");
+    beginSend(A);
+    finishSend(A, [], "config");
+    expect(kindOf()).toBe("box");
+  });
+
+  it("says nothing for a side with no photos held", () => {
+    setHeldHomeKind(A, "box");
+    expect(kindOf()).toBeUndefined();
+  });
+});
+
 describe("keepHeldFor: whoever is signed in is the only one with a pile", () => {
   it("forgets every other user's piles on both sides, keeps the signed-in user's, and drops the prompt with them", () => {
     holdFiles(OTHER, [photo("o.jpg")], setup());
     holdFiles(heldIntakeKey("u2", "collection"), [photo("o2.jpg")], setup());
+    holdFiles(heldIntakeKey("u2", "any"), [photo("o3.jpg")], setup());
     holdFiles(A, [photo("a.jpg")], setup());
     keepHeldFor("u1");
     expect(names(OTHER)).toEqual([]);
     expect(names(heldIntakeKey("u2", "collection"))).toEqual([]);
+    expect(names(heldIntakeKey("u2", "any"))).toEqual([]);
     expect(names(A)).toEqual(["a.jpg"]);
     expect(unloadPrompts()).toBe(true);
     keepHeldFor("u2");

@@ -2066,6 +2066,37 @@ describe("NEO-481 — a box run tile's own price", () => {
     expect((await copyOf(w, w.fx.gooden1))?.minPriceCents).toBeUndefined();
   });
 
+  test("a binder run's copy carries no price: not the run's stored Min price, nor one passed with the save (NEO-931)", async () => {
+    const w = await world([
+      { number: "1", players: ["Doc Gooden"] },
+      { number: "2", players: ["Darryl Strawberry"] },
+    ]);
+    const binder = await w.t.run((ctx) =>
+      ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name: "Keepers", lastUpdated: 0 }),
+    );
+    const runId = await w.me.mutation(api.intakeRuns.createIntakeRun, {
+      jobId: JOB,
+      homeId: binder,
+      variantId: w.fx.baseId,
+      defaults: { condition: "Near Mint", minPriceCents: 150 },
+    });
+    await drainScheduled(w.t);
+    // The default is kept on the run; it is the save that leaves it off.
+    expect((await w.t.run((ctx) => ctx.db.get(runId)))?.defaults?.minPriceCents).toBe(150);
+    await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 1 });
+    await w.me.mutation(api.intakeRuns.saveIntakeMatch, {
+      runId,
+      pairId: w.pairIds[1],
+      quantity: 1,
+      details: { minPriceCents: 650 },
+    });
+    for (const cardId of [w.fx.gooden1, w.fx.strawberry2]) {
+      const copy = await copyOf(w, cardId);
+      expect(copy).toMatchObject({ homeId: binder, condition: "Near Mint" });
+      expect(copy?.minPriceCents).toBeUndefined();
+    }
+  });
+
   test("a binder run's tile price can still be cleared", async () => {
     const w = await world([{ number: "1", players: ["Doc Gooden"] }]);
     const runId = await startRun(w, w.fx.baseId);
@@ -2296,5 +2327,83 @@ describe("NEO-795 — changing the set asks before it re-matches matched cards",
     await expect(
       w.them.mutation(api.intakeRuns.setIntakeRunVariant, { runId, variantId: w.fx.baseId, pinned: true }),
     ).rejects.toThrow(/not found/);
+  });
+});
+
+describe("NEO-925: saving into a smart binder (a Fits tap)", () => {
+  const binderOf = (w: Awaited<ReturnType<typeof world>>, ownerId: string, name: string, extra: Record<string, unknown> = {}) =>
+    w.t.run((ctx) =>
+      ctx.db.insert("collectionContainers", { ownerId, kind: "binder", name, lastUpdated: 0, ...extra } as never),
+    );
+  const linesOf = (w: Awaited<ReturnType<typeof world>>) =>
+    w.t.run(async (ctx) =>
+      ctx.db
+        .query("collectionCopies")
+        .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ME.subject).eq("cardId", w.fx.gooden1))
+        .collect(),
+    );
+
+  test("files the card in the binder with no price, the box's common-price lock aside, and says where", async () => {
+    const w = await world([{ number: "1", players: ["Doc Gooden"] }]);
+    const runId = await startRun(w, w.fx.baseId);
+    const doc = await binderOf(w, ME.subject, "Doc");
+    await w.t.run((ctx) => ctx.db.patch(runId, { defaults: { condition: "Near Mint", minPriceCents: 500 } }));
+    await w.me.mutation(api.intakeRuns.setIntakeMatchPrice, { runId, pairId: w.pairIds[0], priceCents: 300 });
+    // No common price: a save into the box would be refused. Into a binder it is not.
+    await unpriced(w);
+    const saved = await w.me.mutation(api.intakeRuns.saveIntakeMatch, {
+      runId,
+      pairId: w.pairIds[0],
+      quantity: 1,
+      details: { minPriceCents: 700 },
+      homeId: doc,
+    });
+    expect(saved.alreadySaved).toBe(false);
+    const copy = await w.t.run((ctx) => ctx.db.get(saved.copyId));
+    expect(copy).toMatchObject({ homeId: doc, quantity: 1, condition: "Near Mint" });
+    expect(copy?.minPriceCents).toBeUndefined();
+    const row = (await byPair(w, runId)).get(w.pairIds[0])!;
+    expect(row).toMatchObject({ savedCopyId: saved.copyId, savedHomeId: doc, savedHomeName: "Doc" });
+
+    // Idempotent: a second tap returns the first save and adds nothing.
+    const again = await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 1, homeId: doc });
+    expect(again).toEqual({ copyId: saved.copyId, alreadySaved: true });
+    expect(await linesOf(w)).toHaveLength(1);
+
+    // The binder deleted: the row still says it went elsewhere, with no name.
+    await w.t.run((ctx) => ctx.db.delete(doc));
+    const gone = (await byPair(w, runId)).get(w.pairIds[0])!;
+    expect(gone.savedHomeId).toBe(doc);
+    expect(gone.savedHomeName).toBeUndefined();
+  });
+
+  test("the run's own home is a plain save; a box, the Want List and another collector's binder are refused", async () => {
+    const w = await world([
+      { number: "1", players: ["Doc Gooden"] },
+      { number: "2", players: ["Darryl Strawberry"] },
+    ]);
+    const runId = await startRun(w, w.fx.baseId);
+    const otherBox = await w.t.run((ctx) =>
+      ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "box", name: "Other", lastUpdated: 0 }),
+    );
+    const want = await binderOf(w, ME.subject, "Want List", { system: "want" });
+    const theirs = await binderOf(w, THEM.subject, "Theirs");
+    const save = (homeId: Id<"collectionContainers">) =>
+      w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 1, homeId });
+    await expect(save(otherBox)).rejects.toThrow(/only be filed straight into one of your binders/);
+    await expect(save(want)).rejects.toThrow(/only be filed straight into one of your binders/);
+    await expect(save(theirs)).rejects.toThrow(/isn't in your collection/);
+    expect(await linesOf(w)).toHaveLength(0);
+
+    const plain = await w.me.mutation(api.intakeRuns.saveIntakeMatch, {
+      runId,
+      pairId: w.pairIds[0],
+      quantity: 1,
+      homeId: w.boxId,
+    });
+    expect(await w.t.run((ctx) => ctx.db.get(plain.copyId))).toMatchObject({ homeId: w.boxId });
+    const row = (await byPair(w, runId)).get(w.pairIds[0])!;
+    expect(row.savedHomeId).toBeUndefined();
+    expect(row.savedHomeName).toBeUndefined();
   });
 });

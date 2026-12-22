@@ -221,4 +221,6 @@
 - [Neo906 LLM-facing set runners](patterns_neo906_llm_facing_set_runners.md) — root setId level unchecked; poison-leaf cursor; v.any() public returns
 - [Neo924 batched answer action](patterns_neo924_batched_answer_action.md) — carried cardId/leafId vs live set cards; proof hint bound to its leaf; inner caps
 - [Neo928 remote MCP endpoint](patterns_neo928_remote_mcp_endpoint.md) — scope narrowing; JWKS refetch; session budget; GET/DELETE challenge; Clerk wrapper: refusal hold via global limiter token; tool filter
+- [Neo925 save-door home redirect](patterns_neo925_save_door_home_redirect.md) — optional target home on a save door: owner vs run identity, shelves, strip price; cards x binders cost
 - [Logging remote error bodies](patterns_logging_remote_error_bodies.md) — cap raw before tag-strip regex (quadratic); strip Cc/Cf; upstream echoes query; 403 retry vs Retry-After
+- [Neo925 capped count + page pool](patterns_neo925_capped_count_and_page_pool.md) — count past cap on shared owner/public validator; concurrent deduped page writes

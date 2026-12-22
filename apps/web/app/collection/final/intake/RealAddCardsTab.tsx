@@ -26,6 +26,7 @@ import { ENTRY_TOO_MANY_PIXELS } from "@/convex/lib/extractRejections";
 import { classifyIntake } from "@/lib/placeholders/intake-kind";
 import { usePlaceholderUpload } from "@/src/hooks/usePlaceholderUpload";
 import { useWarmPreprocess } from "@/src/hooks/useWarmPreprocess";
+import { useOneOffQuery } from "@/src/hooks/useOneOffQuery";
 import { useLeaveGuard } from "@/src/hooks/useLeaveGuard";
 import { Dropzone } from "@/app/print/placeholders/dropzone";
 import { ScanImage } from "@/app/print/placeholders/scan-image";
@@ -51,12 +52,14 @@ import {
   useContainers,
   useCopyPhotos,
   useDefaultCondition,
+  SideProvider,
   useListingGate,
   useSide,
   writeErrorMessage,
 } from "../data/store";
 import { setLabel, variantLabel } from "../data/labels";
-import type { CopyPhotos } from "../data/types";
+import { CameoTag } from "../CameoTag";
+import type { CopyPhotos, Side } from "../data/types";
 import CommonPrice from "../inventory/CommonPrice";
 import { gateNoteLabel, intakeGateLine, ListingGateNote, SyncStatusLink, useIntakeRunLock } from "../inventory/listing/ListingGate";
 import PrintPriceStickers from "../stickers/PrintPriceStickers";
@@ -130,13 +133,17 @@ import {
   removeHeld,
   retryHeld,
   sayHeld,
+  setHeldHomeKind,
   updateHeldSetup,
   useHeldIntake,
   type Condition,
   type Grader,
+  type HeldIntake,
+  type HomeKind,
   type RunDefaults,
   type VariantPick,
 } from "./heldIntake";
+import { cardsToAsk, fitsScope, useBinderFits, type FitsReader, type SuggestedBinder } from "./binderFits";
 import "./intake.css";
 
 /**
@@ -216,6 +223,12 @@ const LocalPhotos = createContext<ReadonlyMap<string, string>>(new Map());
  * a common price. It is optional: a save never waits on it. A card matched
  * outside the run's set can need that checklist's common price: its save is
  * refused (`COMMON_PRICE_NEEDED`) and the same choices appear for it.
+ *
+ * NEO-931: the same screen is the top-level Add Cards page (`/add-cards`,
+ * `anyHome`). Its one picker offers the binders and the boxes with nothing
+ * picked; until a home is picked a drop is refused, no scanner code is minted
+ * and no checklist shows. The screen's side (and everything side-dependent in
+ * it) then follows the open run's home, else the picked one.
  *
  * Not yet: finding the set from the photos (the public demo's "Set: from the
  * photos" stays a demo).
@@ -344,14 +357,47 @@ const KEY_HELP: { keys: string; does: string }[] = [
 export interface RealAddCardsTabProps {
   /** The card whose drawer is open, ringed in the checklist's rows. */
   selectedCardId: string | null;
+  /** NEO-931: the top-level Add Cards page: binders and boxes in one picker, none of them preselected. */
+  anyHome?: boolean;
+  /** Told the screen's side whenever it changes, so the page's card drawer follows it (NEO-931). */
+  onSide?: (side: Side) => void;
 }
 
-export default function RealAddCardsTab({ selectedCardId }: RealAddCardsTabProps) {
+/** NEO-931: what a drop says on Add Cards before a home is picked. */
+const PICK_A_HOME_LINE = "Pick a binder or box first: the cards need somewhere to go.";
+/** NEO-931: the drop zone's hint until a home is picked. */
+const PICK_A_HOME_HINT = "Pick a binder or box up top, then add your photos.";
+
+/** NEO-931: a home as Add Cards names it. The page mixes binders and boxes, and one of each may share a name. */
+function homeLabel(name: string, kind: string): string {
+  return `${name} (${kind === "box" ? "box" : "binder"})`;
+}
+
+/** NEO-931: a drop on a run still loading, with photos waiting that may not be for its kind of home. */
+const RUN_LOADING_LINE = "Still loading this run. Drop more in a moment.";
+/** NEO-931: why a run takes no more photos while others wait for the other kind of home. */
+function otherKindLine(held: HeldIntake, then: string): string {
+  const one = held.files.length === 1;
+  const what = classifyIntake([...held.files]).kind === "zip" ? "zip is" : one ? "photo is" : "photos are";
+  const them = one ? "it" : "them";
+  const home = held.homeKind ? `a ${held.homeKind}` : "another run";
+  return `Your waiting ${what} for ${home}. Press New run to send ${them}, or remove ${them}, then ${then}.`;
+}
+
+/** A run into a binder takes no Min price: the field is a box's, and a box's leftover must not ride along (NEO-931). */
+function withoutMinPrice(defaults: RunDefaults): RunDefaults {
+  const next = { ...defaults };
+  delete next.minPriceCents;
+  return next;
+}
+
+export default function RealAddCardsTab(props: RealAddCardsTabProps) {
   const side = useSide();
   const { userId } = useAuth();
-  const heldKey = heldIntakeKey(userId, side);
+  // NEO-931: one pile for the Add Cards page, whichever side its pick is on, so a new pick keeps the photos.
+  const heldKey = heldIntakeKey(userId, props.anyHome ? "any" : side);
   // Keyed: the setup below is seeded once from the photos held for this key.
-  return <AddCardsScreen key={heldKey} heldKey={heldKey} selectedCardId={selectedCardId} />;
+  return <AddCardsScreen key={heldKey} heldKey={heldKey} {...props} />;
 }
 
 /** What `createIntakeRun` was sent, to compare with the setup once the run has loaded. */
@@ -367,12 +413,12 @@ interface Handover {
 function AddCardsScreen({
   heldKey,
   selectedCardId,
+  anyHome = false,
+  onSide,
 }: { heldKey: string } & RealAddCardsTabProps) {
   useWarmPreprocess();
-  const side = useSide();
-  const kind = side === "inventory" ? "box" : "binder";
+  const pageSide = useSide();
   const containers = useContainers();
-  const homes = homesOnSide(containers, side);
   const { notify } = usePageApi();
   const [params, setParams] = useSearchParams();
   const runParam = params.get(RUN_PARAM);
@@ -385,7 +431,16 @@ function AddCardsScreen({
   // NEO-416 — loading is not "nothing there": until the homes and the `?run=`
   // run load, a drop or "Use a scanner" would read as no home ("Make a binder
   // first") or no run (a second run, and the URL moved off this one).
-  const loading = containers === undefined || (runId !== null && run === undefined);
+  const runLoading = runId !== null && run === undefined;
+  const loading = containers === undefined || runLoading;
+  // NEO-931: the Add Cards page offers both sides' homes until a run is open;
+  // an open run moves only among homes of its own kind (`setIntakeRunHome`).
+  const everyHome = () => [...homesOnSide(containers, "collection"), ...homesOnSide(containers, "inventory")];
+  const homes = !anyHome
+    ? homesOnSide(containers, pageSide)
+    : run
+      ? homesOnSide(containers, run.homeKind === "box" ? "inventory" : "collection")
+      : everyHome();
 
   // Setup before the run exists. Once it does, the run's own fields rule.
   // Photos already held bring back the setup they were waiting on.
@@ -407,14 +462,49 @@ function AddCardsScreen({
   const variantBeforeChoice = useRef<VariantPick | null | undefined>(undefined);
   /** Counts live picks and returns to the run's own set: only the latest pick's answer may raise the question. */
   const pickSeq = useRef(0);
-  const pickedHome = homes.some((h) => h.id === homeId) ? homeId : (homes[0]?.id ?? "");
+  // NEO-931: the Add Cards page never falls back to a home the collector did not pick.
+  const pickedHome = homes.some((h) => h.id === homeId) ? homeId : anyHome ? "" : (homes[0]?.id ?? "");
+  const pickedKind = homes.find((h) => h.id === pickedHome)?.kind === "box" ? "box" : "binder";
+  const kind = !anyHome ? (pageSide === "inventory" ? "box" : "binder") : run ? run.homeKind : pickedKind;
+  const side: Side = !anyHome ? pageSide : kind === "box" ? "inventory" : "collection";
+  useLayoutEffect(() => onSide?.(side), [side, onSide]);
+  const held = useHeldIntake(heldKey);
+  // NEO-931: the setup's own home, whatever run is on screen: where a send starts
+  // its run. `homes` narrows to an open run's kind, so this looks at them all.
+  const allHomes = anyHome ? everyHome() : homes;
+  const setupHome = allHomes.find((h) => h.id === (anyHome ? homeId : pickedHome));
+  const setupHomeKind: HomeKind | undefined = setupHome && (setupHome.kind === "box" ? "box" : "binder");
   // Leaving a run (New run, Back) leaves its Min price behind: carried over, it
   // would lift the hold and send the next drop into a listing box with no press.
   // During render, so no commit ever pairs the bare URL with the old Min.
-  const [shownParam, setShownParam] = useState(runParam);
-  if (shownParam !== runParam) {
-    setShownParam(runParam);
-    if (!runParam) setDefaults((setup) => ({ ...setup, minPriceCents: undefined }));
+  // NEO-931: box photos that waited out a binder run keep it: it was typed for them.
+  const dropMinPrice = () => setDefaults((setup) => ({ ...setup, minPriceCents: undefined }));
+  const openKind = anyHome ? run?.homeKind : undefined;
+  const [shown, setShown] = useState({ param: runParam, kind: openKind });
+  if (shown.param !== runParam) {
+    setShown({ param: runParam, kind: openKind });
+    if (!runParam && !(held.homeKind === "box" && shown.kind === "binder")) dropMinPrice();
+  } else if (openKind && shown.kind !== openKind) {
+    setShown({ param: runParam, kind: openKind });
+  }
+  // NEO-931: the one rule that keeps held photos out of the other kind of home. With no
+  // run open, a setup home that is not of the kind they are for stops being picked, so
+  // the tray asks and the collector's next pick (which says what they are for now) sends
+  // them. Unknown (dropped on a run that never loaded) asks too. During render, so no
+  // commit is ever ready to send them there. Not while they are going up: if they get in,
+  // the setup keeps its pick.
+  if (
+    anyHome &&
+    !run &&
+    !runLoading &&
+    held.files.length > 0 &&
+    !held.sending &&
+    setupHomeKind &&
+    setupHomeKind !== held.homeKind
+  ) {
+    setHomeId("");
+    // Typed for that home, not for these.
+    dropMinPrice();
   }
 
   const startStream = useMutation(api.placeholderStream.startPlaceholderStream);
@@ -426,9 +516,10 @@ function AddCardsScreen({
   const setRunHome = useMutation(api.intakeRuns.setIntakeRunHome);
   const usualCondition = useDefaultCondition();
   const { upload } = usePlaceholderUpload();
-  const held = useHeldIntake(heldKey);
   /** A pile `classifyIntake` refused, for the zone to explain. */
   const [refusedPile, setRefusedPile] = useState<File[]>([]);
+  /** NEO-931: the line the last drop on Add Cards was refused with; the zone shows it, the status line says it. */
+  const [refusedLine, setRefusedLine] = useState("");
   const [localPhotos, setLocalPhotos] = useState<ReadonlyMap<string, string>>(new Map());
   const localUrls = useRef<string[]>([]);
   useEffect(() => () => localUrls.current.forEach((u) => URL.revokeObjectURL(u)), []);
@@ -511,6 +602,30 @@ function AddCardsScreen({
   });
   const gateLine = lock.locked ? intakeGateLine(homeName, targetTitle, lock, { collecting }) : "";
   const noHome = !loading && !run && !pickedHome;
+  // NEO-931: on the Add Cards page "nothing picked" is known before the shelf loads.
+  const refuseDrop = noHome || (anyHome && !runId && !homeId);
+  const noHomeLine = anyHome ? PICK_A_HOME_LINE : `Make a ${kind} first: the cards need somewhere to go.`;
+  // NEO-931: the run photos were dropped on while it loaded: its kind is theirs once it has.
+  const [droppedOn, setDroppedOn] = useState<Id<"intakeRuns"> | null>(null);
+  const heldForThisRun = held.homeKind === undefined && droppedOn === runId;
+  // NEO-931: photos held for one kind of home never go into a run of the other.
+  const heldForOtherKind =
+    anyHome && !!run && held.files.length > 0 && held.homeKind !== run.homeKind && !heldForThisRun;
+  // NEO-931: nor do more photos join them there, since a pile goes to one home.
+  const joinRefusal = (then: string) =>
+    held.sending
+      ? undefined
+      : heldForOtherKind
+        ? otherKindLine(held, then)
+        : anyHome && runLoading && held.files.length > 0 && !heldForThisRun
+          ? RUN_LOADING_LINE
+          : undefined;
+  /** Why a drop right now is turned away. */
+  const dropRefusal = refuseDrop ? noHomeLine : joinRefusal("drop these");
+  // NEO-931: a refused drop's line is seen in the drop zone and heard from the status line. In the
+  // zone only while it is still true: a run that has loaded is no longer loading.
+  const refusalSaid = refusedLine !== "" && held.note === refusedLine;
+  const zoneRefusal = refusalSaid && dropRefusal === refusedLine ? refusedLine : undefined;
   /**
    * May the photos go up by themselves? `lock.loaded` is not redundant with
    * `lock.ready`: this is the guard that keeps a set pick from auto-sending with
@@ -527,7 +642,7 @@ function AddCardsScreen({
     // New run (`held.waitForNewRun`, kept in the store so a remount can't send
     // them). A fast refusal can even arrive before the closed run's `?run=` lands,
     // and "no run" must not read as "start one" then either.
-    (run ? job?.status === "collecting" && run.jobId !== closedJobId : !held.waitForNewRun);
+    (run ? job?.status === "collecting" && run.jobId !== closedJobId && !heldForOtherKind : !held.waitForNewRun);
   /**
    * What can change the server's answer to a send; a failure isn't retried until
    * this moves. Only those fields: every refused start spends the shared hourly job
@@ -562,12 +677,27 @@ function AddCardsScreen({
       return next;
     });
 
+  // What a new run is sent: no Min price unless it goes into a box.
+  const outgoing = kind === "box" ? defaults : withoutMinPrice(defaults);
+  // The same for the run a send starts, which goes by the setup's home, not the screen's.
+  const setupDefaults = (anyHome ? setupHomeKind : kind) === "box" ? defaults : withoutMinPrice(defaults);
+
   // Read by what lands after an await or a frame: the closure that started it
   // may be several renders old by then. Declared first, so the effects below
   // read this render's values.
-  const latest = useRef({ run, shownDefaults, homeId: pickedHome, variant, defaults, config, gateLine });
+  const current = {
+    run,
+    shownDefaults,
+    homeId: setupHome?.id ?? "",
+    allHomes,
+    variant,
+    defaults: setupDefaults,
+    config,
+    gateLine,
+  };
+  const latest = useRef(current);
   useEffect(() => {
-    latest.current = { run, shownDefaults, homeId: pickedHome, variant, defaults, config, gateLine };
+    latest.current = current;
   });
   const mounted = useRef(false);
   useEffect(() => {
@@ -579,6 +709,10 @@ function AddCardsScreen({
   useEffect(() => {
     updateHeldSetup(heldKey, { homeId, variant, defaults });
   }, [heldKey, homeId, variant, defaults]);
+  // NEO-931: photos dropped while a run loaded are for that run.
+  useEffect(() => {
+    if (openKind && heldForThisRun) setHeldHomeKind(heldKey, openKind);
+  }, [openKind, heldForThisRun, held.files.length, heldKey]);
 
   /** Into the run if there is one, else into the setup. */
   const writeDefaults = async (next: RunDefaults) => {
@@ -592,6 +726,8 @@ function AddCardsScreen({
   const handover = useRef<Handover | null>(null);
   /** The last run this setup became. */
   const lastStarted = useRef<Id<"intakeRuns"> | null>(null);
+  /** NEO-931: a run the scanner button started, and the home it was asked for, until the run loads. */
+  const scannerStart = useRef<{ runId: Id<"intakeRuns">; homeId: string } | null>(null);
 
   // Leaving a run takes the button that asked for it off the screen, so focus
   // lands on the drop zone, which is the next thing to do, once it is drawn. The
@@ -611,9 +747,16 @@ function AddCardsScreen({
     [watchFocus],
   );
   const focusDropzone = useRef<null | "leaving" | "arrived">(null);
+  /** NEO-931: the frame a refused drop's line is said on. */
+  const refusalFrame = useRef(0);
+  const cancelRefusal = () => cancelAnimationFrame(refusalFrame.current);
+  useEffect(() => () => cancelAnimationFrame(refusalFrame.current), []);
+
   const startNewRun = () => {
     say("");
     releaseForNewRun(heldKey);
+    // NEO-931: the tray said New run sends them, so a failure before the other run was opened goes too.
+    if (heldForOtherKind) retryHeld(heldKey);
     focusDropzone.current = "leaving";
     openRun(null);
   };
@@ -638,25 +781,44 @@ function AddCardsScreen({
   const onFiles = (chosen: File[]) => {
     if (chosen.length === 0 || held.sending) return;
     setRefusedPile([]);
-    if (noHome) {
-      say(`Make a ${kind} first: the cards need somewhere to go.`);
+    setRefusedLine("");
+    cancelRefusal();
+    if (dropRefusal) {
+      if (!anyHome) return say(dropRefusal);
+      // NEO-931: cleared, then said on the next frame, so a second refusal is announced too.
+      say("");
+      setRefusedLine(dropRefusal);
+      refusalFrame.current = requestAnimationFrame(() => say(dropRefusal));
       return;
     }
-    const refused = holdFiles(heldKey, chosen, { homeId, variant, defaults });
+    // NEO-931: dropped onto a run, they are for it (not known while it loads); else for the setup's home.
+    const forKind = run ? run.homeKind : runLoading ? undefined : setupHomeKind;
+    const refused = holdFiles(heldKey, chosen, { homeId, variant, defaults }, anyHome ? forKind : undefined);
     if (refused) setRefusedPile(refused);
+    else if (runLoading) setDroppedOn(runId);
   };
 
   // A drop while the shelf loaded, onto a shelf that loaded empty.
+  // NEO-931: not on the Add Cards page, which refuses that drop outright
+  // (`refuseDrop`). Photos in its tray were taken with a home; if the pick goes
+  // (a deleted home, New run off a linked run) they wait for the next one.
   useEffect(() => {
-    if (!noHome || held.files.length === 0 || held.sending) return;
+    if (anyHome || !noHome || held.files.length === 0 || held.sending) return;
     removeHeld(heldKey);
-    sayHeld(heldKey, `Make a ${kind} first: the cards need somewhere to go.`);
-  }, [noHome, held.files.length, held.sending, heldKey, kind]);
+    sayHeld(heldKey, noHomeLine);
+  }, [anyHome, noHome, held.files.length, held.sending, heldKey, noHomeLine]);
 
   /** Start the run over this job, from the setup as it stands now. */
   const startRun = async (jobId: string) => {
     const setup = latest.current;
     if (!setup.variant) throw new Error("Pick a set first: cards are matched in it.");
+    // NEO-931: the picked home was deleted while the send was starting.
+    if (anyHome && !setup.homeId) throw new Error(noHomeLine);
+    // NEO-931: the pick can have moved while they went up. They are for where the run starts, so
+    // a send that fails from here keeps that pick and its Min price.
+    if (anyHome) {
+      setHeldHomeKind(heldKey, setup.allHomes.find((h) => h.id === setup.homeId)?.kind === "box" ? "box" : "binder");
+    }
     const sent = { homeId: setup.homeId, variantId: setup.variant.variantId, defaults: setup.defaults };
     const id = await createRun({
       jobId,
@@ -841,10 +1003,31 @@ function AddCardsScreen({
       return "refused";
     }
   };
+  /**
+   * NEO-931: the Add Cards page offers both kinds until the run loads, so the
+   * pick can move to the other kind after the run was asked for. The run can't
+   * move there (`setIntakeRunHome`), so say where it is going. The pick stays in
+   * `homeId`, and New run offers it.
+   */
+  const tellIfPickedOtherKind = (sentHomeId: string) => {
+    if (!anyHome || !run || homeId === sentHomeId) return;
+    const late = everyHome().find((h) => h.id === homeId);
+    if (late && (late.kind === "box") !== (run.homeKind === "box")) {
+      notify(
+        `This run is going into ${homeLabel(run.homeName, run.homeKind)}. Press New run to use ${homeLabel(late.name, late.kind)}.`,
+      );
+    }
+  };
   const reconcileHandover = useEffectEvent((id: Id<"intakeRuns">) => {
+    const scanned = scannerStart.current;
+    if (scanned?.runId === id) {
+      scannerStart.current = null;
+      tellIfPickedOtherKind(scanned.homeId);
+    }
     const sent = handover.current;
     if (!sent || sent.runId !== id) return;
     handover.current = null;
+    tellIfPickedOtherKind(sent.homeId);
     const refused = (e: unknown) => notify(writeErrorMessage(e));
     if (pickedHome && pickedHome !== sent.homeId) {
       setRunHome({ runId: id, homeId: pickedHome as Id<"collectionContainers"> }).catch(refused);
@@ -856,8 +1039,8 @@ function AddCardsScreen({
         if (result === "applied" || result === "refused") variantBeforeChoice.current = undefined;
       });
     }
-    if (JSON.stringify(defaults) !== JSON.stringify(sent.defaults)) {
-      setRunDefaults({ runId: id, defaults }).catch(refused);
+    if (JSON.stringify(outgoing) !== JSON.stringify(sent.defaults)) {
+      setRunDefaults({ runId: id, defaults: outgoing }).catch(refused);
     }
   });
   const loadedRunId = run?._id;
@@ -873,6 +1056,7 @@ function AddCardsScreen({
     if (noteParam.current === runParam) return;
     const from = noteParam.current;
     noteParam.current = runParam;
+    if (scannerStart.current?.runId !== runParam) scannerStart.current = null;
     if (handover.current?.runId === runParam) return;
     handover.current = null;
     // NEO-529 — first arrival at the run this screen just started is not leaving
@@ -1045,10 +1229,31 @@ function AddCardsScreen({
         <HomeSelect
           value={run ? run.homeId : pickedHome}
           homes={homes}
-          label={kind === "box" ? "Put them in this box" : "Put them in this binder"}
+          label={anyHome ? "Put them in" : kind === "box" ? "Put them in this box" : "Put them in this binder"}
+          placeholder={anyHome ? "Pick a binder or box" : undefined}
+          groups={
+            anyHome
+              ? [
+                  { label: "Binders", homes: homes.filter((h) => h.kind !== "box") },
+                  { label: "Boxes", homes: homes.filter((h) => h.kind === "box") },
+                ].map((g) => ({ ...g, homes: g.homes.map((h) => ({ ...h, name: homeLabel(h.name, h.kind) })) }))
+              : undefined
+          }
           onChange={(id) => {
             expectOpen({ via: "home", homeId: id });
-            if (!run) return setHomeId(id);
+            // NEO-931: the pick answers a refused drop's line, said or about to be.
+            cancelRefusal();
+            if (held.note === PICK_A_HOME_LINE) say("");
+            if (!run) {
+              // NEO-931: a pick made while photos wait says what they are for now. Not one
+              // made as they go up, or as another run loads: that pick is for what comes next.
+              if (anyHome && !runLoading && !held.sending && held.files.length > 0) {
+                // The tray said a pick sends them, so an earlier failure doesn't hold them.
+                if (!pickedHome) retryHeld(heldKey);
+                setHeldHomeKind(heldKey, homes.find((h) => h.id === id)?.kind === "box" ? "box" : "binder");
+              }
+              return setHomeId(id);
+            }
             const name = homes.find((h) => h.id === id)?.name ?? `the ${kind}`;
             setRunHome({ runId: run._id, homeId: id as Id<"collectionContainers"> })
               .then(() => say(`The next cards you save go into ${name}.`))
@@ -1144,17 +1349,19 @@ function AddCardsScreen({
       ? ""
       : jobClosed
         ? `${pileWords(waiting)} waiting. This run's all in, so start a new run.`
-        : !run && held.waitForNewRun
+        : heldForOtherKind || (!run && held.waitForNewRun)
           ? `${pileWords(waiting)} waiting. Press New run to send ${waiting.length === 1 ? "it" : "them"}.`
-          : !loading && lock.needsSet
-          ? `${pileWords(waiting)} waiting. Pick a set and they're off.`
-          : lock.setHasNoCards
-            ? "That set has no cards to match against yet. Pick another one."
-            : lock.needsPrice
-              ? `${pileWords(waiting)} waiting on a price.`
-              : lock.needsCondition
-                ? `${pileWords(waiting)} waiting on a condition.`
-                : `${pileWords(waiting)} waiting.`;
+          : anyHome && noHome
+            ? `${pileWords(waiting)} waiting. Pick a binder or box and they're off.`
+            : !loading && lock.needsSet
+              ? `${pileWords(waiting)} waiting. Pick a set and they're off.`
+              : lock.setHasNoCards
+                ? "That set has no cards to match against yet. Pick another one."
+                : lock.needsPrice
+                  ? `${pileWords(waiting)} waiting on a price.`
+                  : lock.needsCondition
+                    ? `${pileWords(waiting)} waiting on a condition.`
+                    : `${pileWords(waiting)} waiting.`;
   const tray = (
     <HeldTray
       id={trayId}
@@ -1184,131 +1391,155 @@ function AddCardsScreen({
   );
   // An open run can still mint its code, set or no set.
   const scannerHold =
-    run || !pickedHome
-      ? undefined
-      : lock.needsSet
-        ? "Pick a set first, then get a code."
-        : lock.setHasNoCards
-          ? "That set has no cards to match against yet. Pick another one, then get a code."
-          : lock.needsPrice
-            ? "Set a common price first, then get a code."
-            : lock.needsCondition
-              ? "Pick a condition first, then get a code."
-              : undefined;
+    anyHome && noHome
+      ? "Pick a binder or box first, then get a code."
+      : run || !pickedHome
+        ? undefined
+        : lock.needsSet
+          ? "Pick a set first, then get a code."
+          : lock.setHasNoCards
+            ? "That set has no cards to match against yet. Pick another one, then get a code."
+            : lock.needsPrice
+              ? "Set a common price first, then get a code."
+              : lock.needsCondition
+                ? "Pick a condition first, then get a code."
+                : undefined;
 
   return (
-    <div data-motion="high" className="space-y-4">
-      {setupBar}
-      {setChoice && panel !== "set" && (
-        <SetChangeDialog
-          count={setChoice.count}
-          fromTitle={setChoice.fromTitle}
-          toTitle={setChoice.pick.title}
-          onKeep={() => answerSetChoice("keep")}
-          onAgain={() => answerSetChoice("again")}
-          onCancel={() => cancelSetChoice()}
-        />
-      )}
-      {runParam && (!runId || run === null) && (
-        <p className="m-0 rounded-md border border-rule p-3 text-sm text-ink-2">
-          That run isn&apos;t yours or is gone.{" "}
-          <button type="button" className={`text-neon-blue-text underline ${RING}`} onClick={startNewRun}>
-            Start a new one
-          </button>
-        </p>
-      )}
-      {collecting && (
-        <div ref={dropAreaRef} tabIndex={-1} className="space-y-4 outline-none">
-          <Dropzone
-            quiet
-            files={refusedPile}
-            disabled={held.sending}
-            onFilesWhileDisabled={() => say("Still sending. Drop the rest in a moment.")}
-            inputRef={dropInput}
-            hint={ready || noHome ? undefined : WAITING_HINT}
-            describedBy={[lock.locked ? gateNoteId : null, trayLine ? trayId : null].filter(Boolean).join(" ") || undefined}
-            tray={tray}
-            trayFilled={trayLine !== ""}
-            onFiles={onFiles}
+    <SideProvider value={side}>
+      <div data-motion="high" className="space-y-4">
+        {setupBar}
+        {setChoice && panel !== "set" && (
+          <SetChangeDialog
+            count={setChoice.count}
+            fromTitle={setChoice.fromTitle}
+            toTitle={setChoice.pick.title}
+            onKeep={() => answerSetChoice("keep")}
+            onAgain={() => answerSetChoice("again")}
+            onCancel={() => cancelSetChoice()}
           />
-          <ScannerJoin
-            runId={run?._id ?? null}
-            newRun={
-              pickedHome && variant
-                ? { homeId: pickedHome as Id<"collectionContainers">, variantId: variant.variantId, defaults }
-                : null
-            }
-            kind={kind}
-            loading={loading || (!run && !lock.loaded)}
-            heldReason={scannerHold}
-            onRunStarted={openRun}
-          />
-        </div>
-      )}
-      <div>
-        {/* The run's line (NEO-446). The live region is always mounted, so a line landing in it
-            is announced; the button stays outside it, so it isn't read out as part of the line. */}
-        <div
-          className={
-            notice
-              ? `mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border p-3 text-sm ${
-                  notice.problem ? "border-notice-warn-rule bg-notice-warn-bg text-notice-warn-ink" : "border-rule text-ink-2"
-                }`
-              : undefined
-          }
-        >
-          <p role="status" aria-live="polite" className="m-0 min-w-0 flex-1 basis-64 [overflow-wrap:anywhere]">
-            {notice?.parts.map((part, i) => (i % 2 === 1 ? <bdi key={i}>{part}</bdi> : part))}
+        )}
+        {runParam && (!runId || run === null) && (
+          <p className="m-0 rounded-md border border-rule p-3 text-sm text-ink-2">
+            That run isn&apos;t yours or is gone.{" "}
+            <button type="button" className={`text-neon-blue-text underline ${RING}`} onClick={startNewRun}>
+              Start a new one
+            </button>
           </p>
-          {notice?.problem && (
-            // Outlined when the run has photos: cards may be waiting on the collector here.
-            <NeonButton size="1" variant="primary" outline={!!job?.totalImages} className="max-sm:min-h-11" onClick={startNewRun}>
-              Start a new run
-            </NeonButton>
-          )}
-        </div>
-        {/* Photos still held when the run closed: no zone to sit in, so the tray stands alone. */}
-        {!collecting && trayLine && <div className="mb-2">{tray}</div>}
-        <p
-          ref={statusLine}
-          tabIndex={-1}
-          role="status"
-          aria-live="polite"
-          aria-label="Add cards status"
-          className={`m-0 min-h-5 rounded-sm text-sm text-ink-2 ${RING}`}
-        >
-          {held.note}
-          {lock.locked && gateNews && <span className="sr-only"> {gateNews}</span>}
-        </p>
-      </div>
-      {run ? (
-        !notice?.hideWorkspace && (
-          <LocalPhotos.Provider value={localPhotos}>
-            {/* Keyed so one run's Done, close line and open/closed memory can't carry to another on Back or Forward. */}
-            <RunWorkspace
-              key={run._id}
-              run={run}
-              jobOpen={job?.status === "collecting"}
-              sendingPhotos={held.sending}
-              closedByUser={closedByUser}
-              doneRef={watchFocus}
-              focusParked={focusParked}
+        )}
+        {collecting && (
+          <div ref={dropAreaRef} tabIndex={-1} className="space-y-4 outline-none">
+            <Dropzone
+              quiet
+              files={refusedPile}
+              disabled={held.sending}
+              onFilesWhileDisabled={() => say("Still sending. Drop the rest in a moment.")}
+              inputRef={dropInput}
+              hint={
+                anyHome && refuseDrop
+                  ? PICK_A_HOME_HINT
+                  : (joinRefusal("drop more") ?? (ready || noHome || heldForOtherKind ? undefined : WAITING_HINT))
+              }
+              refusal={zoneRefusal}
+              describedBy={[lock.locked ? gateNoteId : null, trayLine ? trayId : null].filter(Boolean).join(" ") || undefined}
+              tray={tray}
+              trayFilled={trayLine !== ""}
+              onFiles={onFiles}
             />
-          </LocalPhotos.Provider>
-        )
-      ) : (
-        !runParam && <RecentRuns runs={(recent ?? []).filter((r) => r.homeKind === kind)} onOpen={openRun} />
-      )}
-      {/* NEO-750 — the picked set's checklist, the Checklists tab's own, below the lanes; it works on the run's home. */}
-      {targetVariantId && (
-        <AddCardsChecklist
-          variantId={targetVariantId}
-          title={targetTitle}
-          homeId={homeKind === kind ? targetHome : null}
-          selectedCardId={selectedCardId}
-        />
-      )}
-    </div>
+            <ScannerJoin
+              runId={run?._id ?? null}
+              newRun={
+                pickedHome && variant
+                  ? { homeId: pickedHome as Id<"collectionContainers">, variantId: variant.variantId, defaults: outgoing }
+                  : null
+              }
+              kind={kind}
+              loading={loading || (!run && !lock.loaded)}
+              pickedHome={pickedHome}
+              // NEO-931: the click's home, deleted while the code was coming.
+              homeRefusal={
+                anyHome
+                  ? (id) => (latest.current.allHomes.some((h) => h.id === id) ? undefined : PICK_A_HOME_LINE)
+                  : undefined
+              }
+              heldReason={scannerHold}
+              // The click's own render hands this over, so `pickedHome` is the home `newRun` named.
+              onRunStarted={(id) => {
+                scannerStart.current = { runId: id, homeId: pickedHome };
+                openRun(id);
+              }}
+            />
+          </div>
+        )}
+        <div>
+          {/* The run's line (NEO-446). The live region is always mounted, so a line landing in it
+              is announced; the button stays outside it, so it isn't read out as part of the line. */}
+          <div
+            className={
+              notice
+                ? `mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border p-3 text-sm ${
+                    notice.problem ? "border-notice-warn-rule bg-notice-warn-bg text-notice-warn-ink" : "border-rule text-ink-2"
+                  }`
+                : undefined
+            }
+          >
+            <p role="status" aria-live="polite" className="m-0 min-w-0 flex-1 basis-64 [overflow-wrap:anywhere]">
+              {notice?.parts.map((part, i) => (i % 2 === 1 ? <bdi key={i}>{part}</bdi> : part))}
+            </p>
+            {notice?.problem && (
+              // Outlined when the run has photos: cards may be waiting on the collector here.
+              <NeonButton size="1" variant="primary" outline={!!job?.totalImages} className="max-sm:min-h-11" onClick={startNewRun}>
+                Start a new run
+              </NeonButton>
+            )}
+          </div>
+          {/* Photos still held when the run closed: no zone to sit in, so the tray stands alone. */}
+          {!collecting && trayLine && <div className="mb-2">{tray}</div>}
+          <p
+            ref={statusLine}
+            tabIndex={-1}
+            role="status"
+            aria-live="polite"
+            aria-label="Add cards status"
+            className={`m-0 min-h-5 rounded-sm text-sm text-ink-2 ${RING}`}
+          >
+            {/* Heard here, seen in the drop zone: never in view twice. */}
+            {refusalSaid ? <span className="sr-only">{held.note}</span> : held.note}
+            {lock.locked && gateNews && <span className="sr-only"> {gateNews}</span>}
+          </p>
+        </div>
+        {run ? (
+          !notice?.hideWorkspace && (
+            <LocalPhotos.Provider value={localPhotos}>
+              {/* Keyed so one run's Done, close line and open/closed memory can't carry to another on Back or Forward. */}
+              <RunWorkspace
+                key={run._id}
+                run={run}
+                jobOpen={job?.status === "collecting"}
+                sendingPhotos={held.sending}
+                closedByUser={closedByUser}
+                doneRef={watchFocus}
+                focusParked={focusParked}
+              />
+            </LocalPhotos.Provider>
+          )
+        ) : (
+          !runParam && (
+            <RecentRuns runs={(recent ?? []).filter((r) => anyHome || r.homeKind === kind)} withKind={anyHome} onOpen={openRun} />
+          )
+        )}
+        {/* NEO-750 — the picked set's checklist, the Checklists tab's own, below the lanes; it works on the run's home. */}
+        {/* NEO-931: its rows differ by side, so the Add Cards page waits for a home. */}
+        {targetVariantId && (!anyHome || targetHome) && (
+          <AddCardsChecklist
+            variantId={targetVariantId}
+            title={targetTitle}
+            homeId={homeKind === kind ? targetHome : null}
+            selectedCardId={selectedCardId}
+          />
+        )}
+      </div>
+    </SideProvider>
   );
 }
 
@@ -1726,7 +1957,16 @@ function useRunSummaryType() {
   return useQuery(api.intakeRuns.getIntakeRun, "skip");
 }
 
-function RecentRuns({ runs, onOpen }: { runs: RunSummary[]; onOpen: (id: Id<"intakeRuns">) => void }) {
+function RecentRuns({
+  runs,
+  withKind,
+  onOpen,
+}: {
+  runs: RunSummary[];
+  /** NEO-931: both kinds are listed, so each says which it went into. */
+  withKind: boolean;
+  onOpen: (id: Id<"intakeRuns">) => void;
+}) {
   if (runs.length === 0) return null;
   return (
     <section aria-labelledby="intake-recent" className="space-y-2">
@@ -1736,8 +1976,8 @@ function RecentRuns({ runs, onOpen }: { runs: RunSummary[]; onOpen: (id: Id<"int
       <ul className="m-0 list-none space-y-1 p-0">
         {runs.map((r) => (
           <li key={r._id}>
-            <button type="button" onClick={() => onOpen(r._id)} className={`text-sm text-neon-blue-text underline ${RING}`}>
-              Into {r.homeName}
+            <button type="button" onClick={() => onOpen(r._id)} className={`text-sm text-neon-blue-text underline [overflow-wrap:anywhere] ${RING}`}>
+              Into {withKind ? homeLabel(r.homeName, r.homeKind) : r.homeName}
               {r.variantName ? `, ${r.variantName}` : ""}, {new Date(r.lastActivityAt).toLocaleString()}
             </button>
           </li>
@@ -1941,38 +2181,71 @@ function RunWorkspace({
   };
   const photoLiveLine = usePhotoNews(matches);
   const canSave = (row: IntakeMatchRow) => !!row.cardId && !(row.repeatOfPairId && !row.repeatIsSecondCopy);
-  const actions: RowActions = {
-    save: (row, total, priceCents) => {
-      if (!canSave(row)) {
-        notify(whyNotSave(row));
-        return true;
-      }
-      if (saving.current.has(row.pairId)) return true;
-      const quantity = (total ?? counts[row.pairId] ?? proposedCount(row)) - row.haveHere;
-      if (quantity < 1) {
-        notify("The count must go up by at least one to save.");
-        return true;
-      }
-      saving.current.add(row.pairId);
-      // NEO-481: a price typed on the tile wins at the save (the server's own
-      // order: this, then the row's kept price, then the run's Min price). It is
-      // the card's own price only: the common price is what lets it into a box.
-      save({
-        runId: run._id,
-        pairId: row.pairId,
-        quantity,
-        ...(priceCents !== undefined ? { details: { minPriceCents: priceCents } } : {}),
-      })
-        .catch((e: unknown) => {
-          if (isCommonPriceRefusal(e) && row.cardId) {
-            const cardId = row.cardId;
+
+  /**
+   * NEO-925 — the smart binders each open card fits ("Fits: <binder>"), read
+   * once per card on the one-off lane (never subscribed: this screen saves all
+   * the time), and only when the shelf has a smart binder besides the run's home.
+   */
+  const shelf = useContainers();
+  const oneOff = useOneOffQuery();
+  const scope = fitsScope(shelf, run.homeId);
+  const oneOffQuery = oneOff.query;
+  const runHomeId = run.homeId;
+  const readFits = useCallback<FitsReader>(
+    (cardIds) => oneOffQuery(api.binderRules.smartBindersFor, { cardIds, exceptHomeId: runHomeId }),
+    [oneOffQuery, runHomeId],
+  );
+  const fitCardIds = useMemo(() => cardsToAsk(lanes.review), [lanes.review]);
+  const fits = useBinderFits({ cardIds: fitCardIds, read: oneOff.ready && scope !== null ? readFits : null, scope });
+
+  /**
+   * The one save door. `into`: a smart binder the card fits (a "Fits" tap),
+   * filed there instead of the run's home, at the count Save would use and
+   * with no price (a binder holds nothing for sale, so the box's common price
+   * never holds it back).
+   */
+  const saveRow = (row: IntakeMatchRow, total?: number, priceCents?: number, into?: SuggestedBinder): boolean => {
+    if (!canSave(row)) {
+      notify(whyNotSave(row));
+      return true;
+    }
+    if (saving.current.has(row.pairId)) return true;
+    const quantity = (total ?? counts[row.pairId] ?? proposedCount(row)) - row.haveHere;
+    if (quantity < 1) {
+      notify("The count must go up by at least one to save.");
+      return true;
+    }
+    saving.current.add(row.pairId);
+    const cardId = row.cardId;
+    // NEO-481: a price typed on the tile wins at the save (the server's own
+    // order: this, then the row's kept price, then the run's Min price). It is
+    // the card's own price only: the common price is what lets it into a box.
+    const args: Parameters<typeof save>[0] = { runId: run._id, pairId: row.pairId, quantity };
+    if (into) args.homeId = into.id;
+    else if (priceCents !== undefined) args.details = { minPriceCents: priceCents };
+    save(args)
+      .then(
+        // NEO-925: a copy of the card was saved, so its Fits answer may have changed (the copies setting).
+        // It is asked again; the last answer stays shown until the new one lands.
+        () => {
+          if (cardId) fits.forget(cardId);
+        },
+        (e: unknown) => {
+          if (!into && isCommonPriceRefusal(e) && cardId) {
             setPriceAsk((now) => now ?? { pairId: row.pairId, cardId, label: cardLabel(row.card), focus: true });
           }
           fail(e);
-        })
-        .finally(() => saving.current.delete(row.pairId));
-      return true;
-    },
+        },
+      )
+      .finally(() => saving.current.delete(row.pairId));
+    return true;
+  };
+  const actions: RowActions = {
+    save: (row, total, priceCents) => saveRow(row, total, priceCents),
+    fileIn: (row, binder) => saveRow(row, undefined, undefined, binder),
+    fitsOf: (row) => fits.fitsOf(row.cardId),
+    fitsPending: (row) => fits.pendingOf(row.cardId),
     setCount: (row, total) => setCounts((c) => ({ ...c, [row.pairId]: total })),
     count: (row) => counts[row.pairId] ?? proposedCount(row),
     pick: (row, cardId) => void pick({ runId: run._id, pairId: row.pairId, cardId }).catch(fail),
@@ -2433,7 +2706,10 @@ function RunWorkspace({
                 />
                 <span className={TILE_WORDS}>
                   <span className="block truncate font-medium text-ink-2">{cardLabel(row.card)}</span>
-                  <span className="block text-neon-green-text">Saved +{row.savedQuantity ?? 1}</span>
+                  {/* NEO-925: filed into a smart binder it fits, not the run's home. */}
+                  <span className="block wrap-anywhere text-neon-green-text">
+                    {`Saved +${row.savedQuantity ?? 1}${row.savedHomeName ? ` to ${row.savedHomeName}` : ""}`}
+                  </span>
                   <PhotoLine row={row} />
                   <LineEditLine photos={row.savedCopyId ? linePhotos.get(row.savedCopyId) : undefined} />
                 </span>
@@ -2753,6 +3029,12 @@ interface RowActions {
    * False when the card waits for a price: focus went to its Price field, so the caller leaves it there.
    */
   save: (row: IntakeMatchRow, total?: number, priceCents?: number) => boolean;
+  /** NEO-925 — save the card into a smart binder it fits instead of the run's home (a "Fits" tap). */
+  fileIn: (row: IntakeMatchRow, binder: SuggestedBinder) => boolean;
+  /** NEO-925 — the smart binders the card fits; undefined while asked, or with nothing to ask. */
+  fitsOf: (row: IntakeMatchRow) => SuggestedBinder[] | undefined;
+  /** NEO-925 — the card's Fits answer is on its way (the tile says it is checking). */
+  fitsPending: (row: IntakeMatchRow) => boolean;
   setCount: (row: IntakeMatchRow, total: number) => void;
   count: (row: IntakeMatchRow) => number;
   pick: (row: IntakeMatchRow, cardId: Id<"cardChecklist"> | null) => void;
@@ -3501,7 +3783,22 @@ function ReviewTile({
           Review
         </NeonButton>
         <CountField row={row} actions={actions} disabled={!canSave} onEnter={onSaved} describedBy={titleId} />
-        {price && (
+      </div>
+      {/* Under Save, so the top card's Save stays put when the answer lands. */}
+      <FitsRow
+        label={label}
+        fits={actions.fitsOf(row)}
+        pending={actions.fitsPending(row)}
+        canSave={canSave}
+        reasonId={!canSave ? reasonId : undefined}
+        buttonClassName="max-sm:min-h-11"
+        onFile={(binder) => {
+          if (actions.fileIn(row, binder) && canSave) onSaved();
+        }}
+      />
+      {/* A box run's own price, under the Fits row: a Fits save files to a binder, where no price applies. */}
+      {price && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
           <PriceInput
             owner={row.pairId}
             cardLabel={label}
@@ -3513,9 +3810,104 @@ function ReviewTile({
               if (price.enter(row, text)) onSaved();
             }}
           />
-        )}
-      </div>
+        </div>
+      )}
     </article>
+  );
+}
+
+/** NEO-925 — the Fits row while its answer is on its way. */
+export const FITS_CHECKING_LINE = "Checking your binders…";
+
+/**
+ * NEO-925 — one button per smart binder the card fits: "Fits: <binder>",
+ * a tap files the card there instead of the run's home. Every binder is
+ * shown (Jason, 2026-12-21: "show them all"), wrapping, never clipped. A
+ * card that fits a binder only as a cameo wears the Cameo tag; a screen
+ * reader hears it as the button's description. They follow Save: held
+ * (aria-disabled, its reason heard) while the card can't be saved.
+ */
+function FitsRow({
+  label,
+  fits,
+  pending,
+  canSave,
+  reasonId,
+  onFile,
+  className = "mt-2",
+  buttonClassName,
+}: {
+  label: string;
+  fits: SuggestedBinder[] | undefined;
+  /** The answer is on its way: a quiet line holds the row's place until it lands. */
+  pending: boolean;
+  canSave: boolean;
+  /** Why the card can't be saved yet, when it can't. */
+  reasonId?: string;
+  onFile: (binder: SuggestedBinder) => void;
+  className?: string;
+  /** Extra size classes for each button (the phone touch target). */
+  buttonClassName?: string;
+}) {
+  // Not a live region: with many tiles it would be read out once per card.
+  // It is plain text in the tile, so a screen reader meets it in place.
+  if (!fits && pending) return <p className={`mx-0 mb-0 min-h-6 text-xs text-ink-3 max-sm:min-h-11 ${className}`}>{FITS_CHECKING_LINE}</p>;
+  if (!fits || fits.length === 0) return null;
+  return (
+    <div className={`flex flex-wrap items-center gap-1.5 ${className}`}>
+      {fits.map((binder) => (
+        <FitsButton
+          key={binder.id}
+          label={label}
+          binder={binder}
+          canSave={canSave}
+          reasonId={reasonId}
+          onFile={onFile}
+          className={buttonClassName}
+        />
+      ))}
+    </div>
+  );
+}
+
+function FitsButton({
+  label,
+  binder,
+  canSave,
+  reasonId,
+  onFile,
+  className,
+}: {
+  label: string;
+  binder: SuggestedBinder;
+  canSave: boolean;
+  reasonId?: string;
+  onFile: (binder: SuggestedBinder) => void;
+  className?: string;
+}) {
+  const cameoId = useId();
+  const describedBy = [binder.secondary ? cameoId : null, reasonId ?? null].filter(Boolean).join(" ");
+  return (
+    <NeonButton
+      size="1"
+      variant="tertiary"
+      outline
+      aria-disabled={!canSave}
+      aria-describedby={describedBy || undefined}
+      aria-label={`Fits: ${binder.name}, file ${label} here`}
+      className={`h-auto min-h-6 max-w-full py-1 text-left wrap-anywhere${className ? ` ${className}` : ""}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        onFile(binder);
+      }}
+    >
+      Fits: {binder.name}
+      {binder.secondary && (
+        <span id={cameoId} className="inline-flex">
+          <CameoTag names={[]} />
+        </span>
+      )}
+    </NeonButton>
   );
 }
 
@@ -3860,6 +4252,18 @@ function Drawer({
           Save this card
         </NeonButton>
       </div>
+      <FitsRow
+        label={cardLabel(row.card)}
+        fits={actions.fitsOf(row)}
+        pending={actions.fitsPending(row)}
+        canSave={canSave}
+        className="-mt-1"
+        buttonClassName="max-sm:min-h-11"
+        onFile={(binder) => {
+          if (!canSave) return void actions.fileIn(row, binder);
+          if (actions.fileIn(row, binder)) onMoveOn(() => {});
+        }}
+      />
       {ask}
     </div>
   );

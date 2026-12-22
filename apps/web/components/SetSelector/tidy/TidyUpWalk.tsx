@@ -983,6 +983,10 @@ function WalkDialog({
   useEffect(() => {
     const opener = restoreFocusRef?.current ?? (document.activeElement as HTMLElement | null);
     const release = dialogRef.current ? inertBackground(dialogRef.current) : () => {};
+    // NEO-626: the walk can open before its first card (it waits for the career
+    // gaps), so the panel holds focus until the rules below move it on.
+    const panel = panelRef.current;
+    if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
     return () => {
       release();
       requestAnimationFrame(() => {
