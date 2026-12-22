@@ -401,7 +401,7 @@ run is then green although its shard jobs stay red. After every full E2E run,
 green or red, list its artifacts:
 
 ```bash
-gh api "repos/neonbinder/neonbinder-app/actions/runs/<run id>/artifacts?per_page=100" \
+gh api --paginate "repos/neonbinder/neonbinder-app/actions/runs/<run id>/artifacts?per_page=100" \
   --jq '.artifacts[].name | select(startswith("pw-rescue-"))'
 ```
 

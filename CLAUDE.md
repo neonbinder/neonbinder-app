@@ -253,13 +253,22 @@ run off-queue.
    in (an agent-memory `MEMORY.md` index conflict keeps both sides' lines),
    re-run the fast gates for what the merge brought in, push, and start the
    command again; auto-merge stays on.
-   **`MERGED`** is MERGED. **`LEFT THE QUEUE`** means it left the queue: if the
-   latest `merge_group` run for it (`gh run list --event merge_group --limit 20
-   --json headBranch,conclusion,url`, head branch
-   `gh-readonly-queue/main/pr-<PR>-*`) failed, it is **EJECTED**; anything else
-   (a person, a closed PR) is **REMOVED**: stop and tell Jason, never
-   re-enqueue. A green PR run alone is never "green". Discord is a backup for
-   when no session is alive, not the signal.
+   **`MERGED`** is MERGED. **`LEFT THE QUEUE`** means it left the queue. Find
+   the latest `merge_group` run for it (`gh run list --workflow pr-pipeline.yml
+   --event merge_group --limit 20 --json databaseId,headBranch,conclusion,url`,
+   head branch `gh-readonly-queue/main/pr-<PR>-*`) and read its `CI Gate` job,
+   not the run's conclusion: a rescued run (below) concludes `failure` with
+   `CI Gate` green.
+
+   ```bash
+   gh run view <databaseId> --json conclusion,jobs \
+     --jq '"run=\(.conclusion) gate=\([.jobs[]|select(.name=="CI Gate").conclusion]|join(","))"'
+   ```
+
+   It is **EJECTED** when that says `gate=failure` and the run is not
+   `cancelled`; anything else (a person, a closed PR) is **REMOVED**: stop and
+   tell Jason, never re-enqueue. A green PR run alone is never "green". Discord
+   is a backup for when no session is alive, not the signal.
 7. **`MERGED`:** `pr-close` does the production check, smoke test, Linear and
    cleanup. **`EJECTED`:** triage it like a Claude-run red (step 7 of the
    Claude-run list): save
