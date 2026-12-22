@@ -13,7 +13,9 @@
 //      nothing (the question is still asked, the drawer still names no player); `set_answer`
 //      applies it and the question is gone.
 //   5. The card's drawer now holds the player's chip: the card is linked.
-//   6. The key is revoked through Profile; the next call to /mcp is a 401.
+//   6. The key is revoked through Profile, so no key is left behind. Nothing is asserted about /mcp
+//      after it: Clerk keeps accepting a revoked key for about 40 s (its own lag, measured), so a
+//      live "revoked key -> 401" check was dropped (Jason, 2026-12-21: "Drop the live check").
 //
 // R2: the drawer is read before the preview, after it and after the answer, so a no-op answer
 // leaves the last read red; each absence sits beside the drawer's own positive. Every JSON-RPC
@@ -232,13 +234,11 @@ test(
       // ══ 5. THE CARD: linked to the player the answer made ══
       await expectDrawer(true, "the answer linked the player to #1");
 
-      // ══ 6. REVOKED: the key opens nothing any more ══
+      // ══ 6. CLEANUP: the key is revoked, so none is left behind (no /mcp check after it; header) ══
       await page.goto("/profile/api-keys");
       await expect(page.getByRole("button", { name: "Add new key" })).toBeVisible();
       await revokeApiKey(page, keyName);
       keyLive = false;
-      sessionId = undefined;
-      await unauthorized(key, "a revoked key is refused");
     } finally {
       await api?.dispose();
       if (keyLive) {
