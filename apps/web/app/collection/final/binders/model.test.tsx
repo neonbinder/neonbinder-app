@@ -19,6 +19,7 @@ import {
   filterSets,
   firstPocketVariant,
   followedChecklist,
+  emptySlotTally,
   followedTally,
   guardPocket,
   havePocketLabel,
@@ -592,5 +593,43 @@ describe("Browse a set's filters", () => {
   it("lists each sport once, in shelf order", () => {
     const sports = sportsOf(all);
     expect(new Set(sports.map((s) => s.id)).size).toBe(sports.length);
+  });
+});
+
+describe("emptySlotTally (NEO-925)", () => {
+  const card = (id: string) => ({ id }) as unknown as Card;
+  const held = new Set(["h1", "h2", "c1"]);
+  const read = { cards: [card("n1"), card("n2"), card("n3")], secondary: new Set(["n3"]), truncated: false };
+  const input = { held, needs: read, copiesTruncated: false, cameos: undefined } as const;
+
+  it("counts what the read lists when nothing was cut", () => {
+    expect(emptySlotTally(input)).toEqual({ have: 3, need: 3 });
+  });
+
+  it("past the slot cap, need is the whole count from the read", () => {
+    const cut = { ...read, truncated: true, total: 940, secondaryTotal: 0 };
+    expect(emptySlotTally({ ...input, needs: cut })).toEqual({ have: 3, need: 940 });
+  });
+
+  it("a cut read with no count says nothing", () => {
+    expect(emptySlotTally({ ...input, needs: { ...read, truncated: true } })).toBeNull();
+  });
+
+  it("copies cut short say nothing, count or not", () => {
+    const cut = { ...read, truncated: true, total: 940, secondaryTotal: 0 };
+    expect(emptySlotTally({ ...input, needs: cut, copiesTruncated: true })).toBeNull();
+  });
+
+  it("cameos split the whole count, held and needed apart", () => {
+    const cut = { ...read, truncated: true, total: 940, secondaryTotal: 12 };
+    expect(emptySlotTally({ ...input, needs: cut, cameos: new Set(["c1"]) })).toEqual({
+      have: 2,
+      need: 928,
+      cameos: { have: 1, need: 12 },
+    });
+  });
+
+  it("cameos still loading say nothing", () => {
+    expect(emptySlotTally({ ...input, cameos: null })).toBeNull();
   });
 });

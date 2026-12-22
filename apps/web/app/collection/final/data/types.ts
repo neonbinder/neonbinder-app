@@ -1574,6 +1574,13 @@ export interface BinderNeeds {
   /** True when there are more than `cards` lists. */
   truncated: boolean;
   /**
+   * NEO-925 — when `truncated` is the `MAX_NEEDS` cap on a smart binder: how
+   * many empty slots there are in all (`cards` lists the first ones), and how
+   * many of them are cameos. Absent when the count is unknown.
+   */
+  total?: number;
+  secondaryTotal?: number;
+  /**
    * NEO-401 — a smart binder whose slots are being recomputed (its rule was
    * just saved): `cards` is what was known before, and refreshes on its own.
    */

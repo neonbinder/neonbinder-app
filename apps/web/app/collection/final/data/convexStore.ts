@@ -1267,6 +1267,7 @@ export const CONVEX_DATA: CollectionData = {
         secondary,
         supported: raw.supported,
         truncated: raw.truncated,
+        ...(raw.total !== undefined ? { total: raw.total, secondaryTotal: raw.secondaryTotal ?? 0 } : {}),
         pending: raw.pending === true,
         failed: raw.failed === true,
       };

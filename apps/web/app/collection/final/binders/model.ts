@@ -571,6 +571,39 @@ function withPockets(copies: readonly Copy[]): Copy[] {
   return placed;
 }
 
+/**
+ * Have / need on the cover of a binder sorted with empty slots (NEO-925: the
+ * count survives the `MAX_NEEDS` cap). `held` is every card the binder holds;
+ * `needs` the empty slots read (the first `MAX_NEEDS`), with `total` and
+ * `secondaryTotal` giving the whole count when the read was cut by the cap.
+ * Null when the numbers are unknown: the copies were cut short, or the slots
+ * were with no count to stand in. `cameos`: undefined when the binder takes
+ * no cameos, null while the rule's matches are still loading, else the held
+ * cards that fit only as a cameo (NEO-528: two counts).
+ */
+export function emptySlotTally(input: {
+  held: ReadonlySet<CardId>;
+  needs: {
+    cards: readonly Card[];
+    secondary: ReadonlySet<CardId>;
+    truncated: boolean;
+    total?: number;
+    secondaryTotal?: number;
+  };
+  copiesTruncated: boolean;
+  cameos: ReadonlySet<CardId> | null | undefined;
+}): { have: number; need: number; cameos?: { have: number; need: number } } | null {
+  const { held, needs, copiesTruncated, cameos } = input;
+  if (copiesTruncated) return null;
+  if (needs.truncated && needs.total === undefined) return null;
+  const need = needs.total ?? needs.cards.length;
+  if (cameos === undefined) return { have: held.size, need };
+  if (cameos === null) return null;
+  const cameoHave = [...held].filter((id) => cameos.has(id)).length;
+  const cameoNeed = needs.total !== undefined ? (needs.secondaryTotal ?? 0) : needs.cards.filter((c) => needs.secondary.has(c.id)).length;
+  return { have: held.size - cameoHave, need: need - cameoNeed, cameos: { have: cameoHave, need: cameoNeed } };
+}
+
 /** Have / need on a followed checklist, for the cover. */
 export function followedTally(
   copies: readonly Copy[],

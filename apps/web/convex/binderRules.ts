@@ -601,6 +601,15 @@ export const needsResultValidator = v.object({
   /** True when there are more than were returned (`MAX_NEEDS`, or a walk cut short). */
   truncated: v.boolean(),
   /**
+   * NEO-925 — a smart binder whose empty slots passed `MAX_NEEDS`: how many
+   * there are in all (`needs` lists only the first `MAX_NEEDS`), counted off
+   * the stored fits rows the same way `needs` is, and `secondaryTotal` of
+   * them cameos. Absent when nothing was cut by the cap, and when the stored
+   * walk itself stopped short (then the true count is unknown).
+   */
+  total: v.optional(v.number()),
+  secondaryTotal: v.optional(v.number()),
+  /**
    * NEO-401 — a smart binder whose stored fits are being (re)computed: the
    * rule was just saved. `needs` is what was stored before (nothing, for a
    * new rule) and refreshes on its own when the recompute lands.
@@ -679,6 +688,10 @@ export async function binderNeeds(
       .query("collectionBinderFits")
       .withIndex("by_binder_order", (q) => q.eq("binderId", binder._id))
       .take(MAX_CANDIDATES);
+    // NEO-925 — the slots past `MAX_NEEDS` are still counted (off the rows
+    // already read, no card read), so the cover keeps its "N need" line.
+    let over = 0;
+    let overSecondary = 0;
     for (const fit of fits) {
       if (here.has(fit.cardId as string)) continue;
       // A set's parallels repeat its base card for card: an empty slot for
@@ -687,7 +700,9 @@ export async function binderNeeds(
       if (!allParallels && !holds.has(fit.variantId as string) && (await parallel(fit.variantId))) continue;
       if (needs.length >= MAX_NEEDS) {
         truncated = true;
-        break;
+        over++;
+        if (fit.secondary) overSecondary++;
+        continue;
       }
       // The card itself is read live: a fits row stores which card fits,
       // never how it looks, so a card renamed or deleted in Set Builder shows
@@ -701,7 +716,19 @@ export async function binderNeeds(
         ...(fit.secondary ? { secondary: true as const } : {}),
       });
     }
-    return { needs, supported: true, truncated, pending, failed };
+    // The count is exact only when every stored row was read and the stored
+    // walk itself was whole (`complete`).
+    const counted = over > 0 && state.complete && fits.length < MAX_CANDIDATES;
+    return {
+      needs,
+      supported: true,
+      truncated,
+      ...(counted
+        ? { total: needs.length + over, secondaryTotal: needs.filter((n) => n.secondary).length + overSecondary }
+        : {}),
+      pending,
+      failed,
+    };
   }
   if (variants.length > MAX_NEED_CHECKLISTS) truncated = true;
   outer: for (const variantId of variants.slice(0, MAX_NEED_CHECKLISTS)) {

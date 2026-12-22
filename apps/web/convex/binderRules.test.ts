@@ -1271,6 +1271,35 @@ describe("NEO-925 parallels: a display rule and a binder setting", () => {
     expect((await fitsOf(s, id)).map((f) => f.cardId)).not.toContain(twin);
   });
 
+  test("past the slot cap the read still says how many slots there are", async () => {
+    const s = await setup();
+    const id = await smartBinder(s);
+    await settle(s);
+    const before = await s.me.query(api.binderRules.needs, { containerId: id });
+    expect(before.truncated).toBe(false);
+    expect(before.total).toBeUndefined();
+    const base = before.needs.length;
+    // 905 more cards of the rule's player: past the 900-slot cap.
+    await s.t.run(async (ctx) => {
+      const { _id, _creationTime, ...rest } = (await ctx.db.get(s.fx.gooden1))!;
+      for (let i = 0; i < 905; i += 1) {
+        const card = await ctx.db.insert("cardChecklist", { ...rest, cardNumber: `X${i}` });
+        await ctx.db.insert("cardPlayerLinks", { cardChecklistId: card, playerId: s.fx.goodenId, sportId: s.fx.sportId });
+      }
+    });
+    await s.t.action(internal.binderRules.recomputeFits, { binderId: id });
+    await settle(s);
+    const cut = await s.me.query(api.binderRules.needs, { containerId: id });
+    expect(cut.truncated).toBe(true);
+    expect(cut.needs).toHaveLength(900);
+    expect(cut.total).toBe(base + 905);
+    expect(cut.secondaryTotal).toBe(0);
+    // A card filed here is no longer a slot: the count follows.
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gooden1, details: { homeId: id, quantity: 1 } });
+    const filed = await s.me.query(api.binderRules.needs, { containerId: id });
+    expect(filed.total).toBe(base + 905 - 1);
+  });
+
   test("an owned parallel card in a box is stored (owned, not held) but never drawn as a slot; unowned ones are not stored", async () => {
     const s = await setup();
     const twin = await goldTwin(s);

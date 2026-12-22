@@ -374,6 +374,15 @@ describe("NEO-528 cameos: who else is pictured, and the cards a binder takes in 
     expect(result.current?.cards.map((c) => c.id)).toEqual(["n1", "n2"]);
     expect([...(result.current?.secondary ?? [])]).toEqual(["n2"]);
   });
+
+  it("a binder's needs carry the whole count past the slot cap", () => {
+    loaded.set("binderRules:needs", { needs: [], supported: true, truncated: true, total: 940, secondaryTotal: 7 });
+    const { result } = renderHook(() => useBinderNeeds("b1"), { wrapper });
+    expect(result.current).toMatchObject({ truncated: true, total: 940, secondaryTotal: 7 });
+    loaded.set("binderRules:needs", { needs: [], supported: true, truncated: true });
+    const again = renderHook(() => useBinderNeeds("b1"), { wrapper });
+    expect(again.result.current?.total).toBeUndefined();
+  });
 });
 
 describe("the drill", () => {
