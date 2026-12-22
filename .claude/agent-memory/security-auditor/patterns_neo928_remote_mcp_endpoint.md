@@ -25,9 +25,12 @@ requireAdmin decides. Clerk helpers shared with `/machine/token` in
   owner + active checked before any mint, so echoing someone else's id only
   costs a fresh session. Reusing a session opened by a broader credential of
   the same subject widens nothing (scopes come from the credential per call).
-- Endpoint was dark (503 before any Clerk call) until MCP_RESOURCE_URL was set;
-  the session-budget round added a `${CONVEX_SITE_URL}/mcp` fallback, so it is
-  LIVE on every deployment (prod included) once merged. Re-check for a kill switch.
+- Off switch: `${CONVEX_SITE_URL}/mcp` fallback applies only where
+  `isProductionDeployment()` is false (TESTING_RESET_SECRET present); prod is
+  dark (503, no Clerk call) until MCP_RESOURCE_URL is set, and unsetting it is
+  the kill switch. Leaning on that presence signal is acceptable: that secret
+  on prod would already arm every `testing.ts` reset/seed endpoint, a far worse
+  failure, and the helper fails closed (unset = production).
 - Body is read only after verify; unauthenticated callers cost Clerk calls only.
 
 ## Traps found
@@ -145,3 +148,13 @@ destructive tools `destructiveHint`. See also [[patterns-neo172-machine-auth]].
   quality, not exposure.
 - `normalizeEntityName` deletes Cf (ZWSP) but turns Cc into a separator;
   `stripInvisible` deletes both. Only Cc/Zl/Zp-bearing names split the keys.
+
+## GET/DELETE challenge round
+
+- GET/DELETE /mcp now run `verifyCaller`: invalid = same constant 401 as POST,
+  verified = 405. 401-vs-405 is a key-validity oracle only to the same degree
+  POST already is (401 vs anything else), so not new. Verified GET is not
+  metered, but POST's meter also runs after the Clerk verify call, so the
+  pre-verify Clerk spend per request is identical on all three methods.
+- The challenge `scope="..."` is built from the constant MCP_SCOPES; any future
+  caller-influenced value in WWW-Authenticate needs quote escaping.
