@@ -1339,8 +1339,9 @@ export default function CardChecklist({
   /**
    * The walk a save owes: once its commit has `landed`, it opens when the live
    * rows say a card needs a person. NEO-626: it belongs to the checklist that
-   * was saved (`leafId`) and is armed when the save starts, so that an operator
-   * who opens the walk themselves, or moves on once it has landed, drops it.
+   * was saved (`leafId`). Once landed, moving on drops it, and so does opening
+   * the walk by hand. Opening it during the save does not: the save still opens
+   * it when it lands, unless the operator's walk is still open.
    */
   const owedTidyRef = useRef<{ leafId: Id<"selectorOptions">; landed: boolean } | null>(null);
   /** J3, NEO-661: an insert's parallels wait until no card is pink or awaiting its team lookup (`blocksParallelBuild`). */
@@ -2741,8 +2742,9 @@ export default function CardChecklist({
   const openAttentionWalker = useCallback(() => {
     // NEO-312: the walk edits cards a build is about to replace.
     if (editsHeld) return;
-    // NEO-626: opened by hand, so a save in progress no longer opens it itself.
-    owedTidyRef.current = null;
+    // NEO-626: opened by hand after the save landed (the career gaps not in yet), so it no longer
+    // opens itself. A press during the save leaves the walk owed, as on main.
+    if (owedTidyRef.current?.landed) owedTidyRef.current = null;
     openTidyWalk();
   }, [editsHeld, openTidyWalk]);
 

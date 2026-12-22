@@ -3682,12 +3682,14 @@ describe("CardChecklist — NEO-102 attention count and walker (NEO-335: one 'N 
       expect(careerArgs.at(-1)).toBe("skip");
     });
 
+    // The last column: the save opens the walk although the operator has closed their own (a
+    // press during the save does not stop it, as on main).
     it.each([
-      ["mid-save", "left open"],
-      ["mid-save", "closed again"],
-      ["after Saved, before the gaps answer", "left open"],
-      ["after Saved, before the gaps answer", "closed again"],
-    ])("the pill pressed %s and %s: one walk, and it never reopens by itself", async (when, then) => {
+      ["mid-save", "left open", false],
+      ["mid-save", "closed again", true],
+      ["after Saved, before the gaps answer", "left open", false],
+      ["after Saved, before the gaps answer", "closed again", false],
+    ])("the pill pressed %s and %s: one walk at a time", async (when, then, opensOnLanding) => {
       const midSave = when === "mid-save";
       const { rerender, finish } = await startHeldSave(flagged());
       if (!midSave) {
@@ -3707,6 +3709,21 @@ describe("CardChecklist — NEO-102 attention count and walker (NEO-335: one 'N 
       await show(rerender);
 
       if (then === "left open") await closeWalk();
+      if (opensOnLanding) {
+        expect(screen.getByRole("dialog")).toBeTruthy();
+        await closeWalk();
+      }
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("a save that fails opens no walk, although flagged cards are on screen", async () => {
+      careerAnswer = [];
+      mockCommitChecklist.mockRejectedValue(new Error("no luck"));
+      await startSave(flagged());
+      await waitFor(() => expect(screen.getByText(/Commit failed: no luck/)).toBeTruthy());
+      // The gaps are asked again and answered, so only the failure holds the walk back.
+      expect(careerArgs.at(-1)).toEqual(asked);
+      expect(pill()).toBeTruthy();
       expect(screen.queryByRole("dialog")).toBeNull();
     });
 
