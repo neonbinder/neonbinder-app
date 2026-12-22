@@ -97,7 +97,7 @@ export function mergeMints(answers: readonly MintResult[]): MintResult {
   };
 }
 
-/** One sticker, once per copy it prints for. */
+/** One sticker, once per copy it prints for. Copies with their own serial numbers share a token but not a caption, so each caption is its own. */
 export interface PlannedSticker {
   token: string;
   dollars: number;
@@ -148,7 +148,7 @@ export function refusalLine(reason: Refusal, minimumCents: number | null): strin
 /** The copies and the server's answers, as pages to print and what was left out. */
 export function planStickers(copies: readonly StickerCopy[], minted: MintResult): StickerPlan {
   const answers = new Map(minted.stickers.map((s) => [s.copyId as string, s]));
-  const byToken = new Map<string, PlannedSticker>();
+  const byPrint = new Map<string, PlannedSticker>();
   const refused = new Map<Refusal, Set<string>>();
 
   for (const copy of copies) {
@@ -160,12 +160,13 @@ export function planStickers(copies: readonly StickerCopy[], minted: MintResult)
       refused.set(reason, names);
       continue;
     }
-    const made = byToken.get(answer.token);
+    const print = JSON.stringify([answer.token, answer.caption]);
+    const made = byPrint.get(print);
     if (made) made.count += stickersFor(copy);
-    else byToken.set(answer.token, { token: answer.token, dollars: answer.dollars, caption: answer.caption, count: stickersFor(copy) });
+    else byPrint.set(print, { token: answer.token, dollars: answer.dollars, caption: answer.caption, count: stickersFor(copy) });
   }
 
-  const stickers = [...byToken.values()];
+  const stickers = [...byPrint.values()];
   return {
     username: minted.username,
     minimumCents: minted.minimumCents ?? null,
