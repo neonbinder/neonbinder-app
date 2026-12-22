@@ -629,6 +629,14 @@ describe("emptySlotTally (NEO-925)", () => {
     });
   });
 
+  it("uncut with no total, cameos are counted from the listed cards' flags", () => {
+    expect(emptySlotTally({ ...input, cameos: new Set(["c1"]) })).toEqual({
+      have: 2,
+      need: 2,
+      cameos: { have: 1, need: 1 },
+    });
+  });
+
   it("cameos still loading say nothing", () => {
     expect(emptySlotTally({ ...input, cameos: null })).toBeNull();
   });
