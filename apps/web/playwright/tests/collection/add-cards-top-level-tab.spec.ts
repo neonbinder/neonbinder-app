@@ -22,9 +22,9 @@
 //     and the two photos still waiting on its price; Remove photos empties the tray.
 //   - Recent runs lists the runs of both kinds; opening each picks its own home.
 //
-// On this page every home says its kind, since one binder and one box may share a name:
-// "Main (binder)", "Unsorted (box)", in the picker and in Recent runs. The checklist and
-// its status lines keep the bare name.
+// The picker's headings say each home's kind, so its options are bare names ("Main",
+// "Unsorted"; NEO-938). Recent runs has no headings, so it says "Main (binder)". The
+// checklist and its status lines keep the bare name.
 //
 // Owned elsewhere (R3): what each side's checklist does in full, Remove photos and the
 // Min price kept by a run are `add-cards-holds-photos-until-set`'s; saving cards from a
@@ -87,8 +87,8 @@ test(
   { tag: ["@collection"] },
   async ({ page, signIn, env, isMobile }) => {
     const boxName = `Tab${env.ATTEMPT_TOKEN}`;
-    const boxOption = `${boxName} (box)`;
-    const mainOption = "Main (binder)";
+    const boxOption = boxName;
+    const mainOption = "Main";
     const baseTitle = baseChecklistTitle(TOPPS_CHROME_2024);
     // A quantity field is left with Tab on a desktop; a phone's number pad has Enter ("Next").
     const advance = isMobile ? "Enter" : "Tab";
@@ -104,9 +104,9 @@ test(
     const newRunButton = page.getByRole("button", { name: "New run", exact: true });
     const runClosedNote = page.getByText("This run's photos are all in. To add more, start a new run.");
     const recentRuns = page.getByRole("region", { name: "Recent runs", exact: true });
-    const boxRun = recentRuns.getByRole("button", { name: new RegExp(`^Into ${escapeRe(boxOption)}, `) });
+    const boxRun = recentRuns.getByRole("button", { name: new RegExp(`^Into ${escapeRe(`${boxName} (box)`)}, `) });
     // The latest run into Main; earlier specs on this worker leave older ones below it.
-    const latestMainRun = recentRuns.getByRole("button", { name: new RegExp(`^Into ${escapeRe(mainOption)}, `) }).first();
+    const latestMainRun = recentRuns.getByRole("button", { name: new RegExp(`^Into ${escapeRe("Main (binder)")}, `) }).first();
     const pickFirst = "Pick a binder or box first: the cards need somewhere to go.";
     const waitingForSet = said("2 photos waiting. Pick a set and they're off.");
     const anyWaiting = said(/\bphotos? waiting\b/);
@@ -200,7 +200,7 @@ test(
       // --- Nothing is picked for the collector ---------------------------------------------
       const groups = await expectHomeGroups(putThemIn, ["Binders", "Boxes"]);
       await expect(groups.first().getByRole("option").first()).toHaveText(mainOption);
-      await expect(groups.last().getByRole("option").first()).toHaveText("Unsorted (box)");
+      await expect(groups.last().getByRole("option").first()).toHaveText("Unsorted");
       await expect(groups.last().getByRole("option", { name: boxOption, exact: true })).toHaveCount(1);
       await expect(putThemIn).toHaveValue("");
       await expect(picked).toHaveText("Pick a binder or box");
