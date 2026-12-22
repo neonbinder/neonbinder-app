@@ -338,3 +338,4 @@
 - [Parallel added cards](patterns_parallel_added_cards_neo917.md) — NEO-917: copied + added counts, team-lane build failures, "Waiting on Base" 6 min
 - [Required parser option](patterns_required_parser_option_breaks_checklist_facts.md) — lib/ signature change: e2e typecheck first
 - [Global tag list](patterns_global_code_table_specs.md) — letters-only minting, twin cards, built-in values are never the "unknown" example, plant a reader
+- [MCP endpoint spec](patterns_mcp_endpoint_spec_over_the_request_api.md) — NEO-928 JSON-RPC via request API; no session id = Clerk 429; revoked key works ~40 s; never poll initialize

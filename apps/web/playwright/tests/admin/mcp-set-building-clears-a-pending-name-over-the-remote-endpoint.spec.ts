@@ -100,6 +100,9 @@ test(
       await page.goBack();
       await expect(tidyWalk(page)).toBeHidden();
       await expect(needsYouPill(page)).toBeVisible();
+      // The set's page, walk closed, as its address names it: the API Keys steps leave it, and the
+      // drawer reads after them come back here first.
+      const setPage = page.url();
       /** Card #1's drawer: the player's chip (`linked`) or none at all. */
       const expectDrawer = async (linked: boolean, why: string) => {
         const drawer = await openCardDrawer(page, "1");
@@ -214,6 +217,10 @@ test(
       expect(preview.results![0]).toMatchObject({ key: question.key, status: "applied", cards: { applied: 1 } });
       // The preview saved nothing: the server still asks, and the card still names no player.
       expect(await questionsNow(), "a preview leaves the question asked").toHaveLength(1);
+      // Back to the set from Profile: the checklist is listed and the name still needs the operator.
+      await page.goto(setPage);
+      await expect(page.getByRole("searchbox", { name: "Search cards" })).toBeVisible();
+      await expect(needsYouPill(page), "a preview leaves the name pending").toBeVisible();
       await expectDrawer(false, "a preview links nothing");
 
       const applied = (await call("set_answer", { setId, answers: [answer] })) as { dryRun?: boolean; results?: AnswerResult[] };
