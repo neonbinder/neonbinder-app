@@ -339,3 +339,4 @@
 - [Required parser option](patterns_required_parser_option_breaks_checklist_facts.md) — lib/ signature change: e2e typecheck first
 - [Global tag list](patterns_global_code_table_specs.md) — letters-only minting, twin cards, built-in values are never the "unknown" example, plant a reader
 - [Smart binder Fits on Add cards](patterns_smart_binder_fits_on_add_cards.md) — NEO-925: one re-scan run proves held/filed/re-ask; Sets option `<year> <set>`; pocket names
+- [Smart binder pages walk, Could fit](patterns_smart_binder_pages_walk_and_could_fit.md) — NEO-925: title-order link names, reload for Could fit, page walk gate, two-hop need count
