@@ -1159,8 +1159,32 @@ jobs:
       # it plan from different numbers than the others. Downloaded outside the
       # tree and copied by name, so the artifact can only ever replace
       # timings.json.
+      # NEO-934: three attempts, so one dropped connection to GitHub does not
+      # red the shard. Only the last may fail the job.
       - name: Download this run's shard timings
+        id: timings_dl_1
         if: needs.timings.outputs.fresh == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shard-timings
+          path: ${{ runner.temp }}/shard-timings
+      - name: Pause before shard timings download attempt 2
+        if: steps.timings_dl_1.outcome == 'failure'
+        run: sleep 10
+      - name: Download this run's shard timings (attempt 2 of 3)
+        id: timings_dl_2
+        if: steps.timings_dl_1.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shard-timings
+          path: ${{ runner.temp }}/shard-timings
+      - name: Pause before shard timings download attempt 3
+        if: steps.timings_dl_2.outcome == 'failure'
+        run: sleep 10
+      - name: Download this run's shard timings (attempt 3 of 3)
+        if: steps.timings_dl_2.outcome == 'failure'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: shard-timings
@@ -1874,8 +1898,32 @@ jobs:
       # it plan from different numbers than the others. Downloaded outside the
       # tree and copied by name, so the artifact can only ever replace
       # timings.json.
+      # NEO-934: three attempts, so one dropped connection to GitHub does not
+      # red the shard. Only the last may fail the job.
       - name: Download this run's shard timings
+        id: timings_dl_1
         if: needs.timings.outputs.fresh == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shard-timings
+          path: ${{ runner.temp }}/shard-timings
+      - name: Pause before shard timings download attempt 2
+        if: steps.timings_dl_1.outcome == 'failure'
+        run: sleep 10
+      - name: Download this run's shard timings (attempt 2 of 3)
+        id: timings_dl_2
+        if: steps.timings_dl_1.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shard-timings
+          path: ${{ runner.temp }}/shard-timings
+      - name: Pause before shard timings download attempt 3
+        if: steps.timings_dl_2.outcome == 'failure'
+        run: sleep 10
+      - name: Download this run's shard timings (attempt 3 of 3)
+        if: steps.timings_dl_2.outcome == 'failure'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: shard-timings
@@ -2115,7 +2163,34 @@ jobs:
       run:
         working-directory: apps/web
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # NEO-934: three attempts, so one dropped connection to GitHub does not
+      # red a run whose shards all passed. Only the last may fail the job. The
+      # pauses run from the workspace root: apps/web does not exist until a
+      # checkout succeeds, and a failed pause would stop the retries.
+      - name: Checkout the verdict scripts
+        id: verdict_checkout_1
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pause before verdict checkout attempt 2
+        if: steps.verdict_checkout_1.outcome == 'failure'
+        working-directory: ${{ github.workspace }}
+        run: sleep 10
+      - name: Checkout the verdict scripts (attempt 2 of 3)
+        id: verdict_checkout_2
+        if: steps.verdict_checkout_1.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pause before verdict checkout attempt 3
+        if: steps.verdict_checkout_2.outcome == 'failure'
+        working-directory: ${{ github.workspace }}
+        run: sleep 10
+      - name: Checkout the verdict scripts (attempt 3 of 3)
+        if: steps.verdict_checkout_2.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -2143,7 +2218,33 @@ jobs:
         with:
           browser: "false"
 
+      # NEO-934: three attempts, so one dropped connection to GitHub does not
+      # turn a green run red. A retry unpacks over whatever the last attempt
+      # left. Only the last may fail the job, and then "Merge reports" and
+      # "Verify results" do not run.
       - name: Download all reports
+        id: reports_dl_1
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pw-report-*
+          path: apps/web/pw-all
+      - name: Pause before report download attempt 2
+        if: steps.reports_dl_1.outcome == 'failure'
+        run: sleep 10
+      - name: Download all reports (attempt 2 of 3)
+        id: reports_dl_2
+        if: steps.reports_dl_1.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pw-report-*
+          path: apps/web/pw-all
+      - name: Pause before report download attempt 3
+        if: steps.reports_dl_2.outcome == 'failure'
+        run: sleep 10
+      - name: Download all reports (attempt 3 of 3)
+        if: steps.reports_dl_2.outcome == 'failure'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: pw-report-*
