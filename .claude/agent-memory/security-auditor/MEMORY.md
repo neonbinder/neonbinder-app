@@ -222,3 +222,4 @@
 - [Neo924 batched answer action](patterns_neo924_batched_answer_action.md) — carried cardId/leafId vs live set cards; proof hint bound to its leaf; inner caps
 - [Neo925 save-door home redirect](patterns_neo925_save_door_home_redirect.md) — optional target home on a save door: owner vs run identity, shelves, strip price; cards x binders cost
 - [Logging remote error bodies](patterns_logging_remote_error_bodies.md) — cap raw before tag-strip regex (quadratic); strip Cc/Cf; upstream echoes query; 403 retry vs Retry-After
+- [Neo925 capped count + page pool](patterns_neo925_capped_count_and_page_pool.md) — count past cap on shared owner/public validator; concurrent deduped page writes
