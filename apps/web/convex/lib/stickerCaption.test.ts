@@ -125,7 +125,14 @@ describe("a copy's own serial number (NEO-929)", () => {
     expect(copySerialText("#146", 200)).toBe("146/200");
     expect(copySerialText("146 of 200", undefined)).toBe("146/200");
     expect(copySerialText("07/25", 25)).toBe("07/25");
+    expect(copySerialText("200/200", 200)).toBe("200/200");
     expect(copySerialText("146", undefined)).toBeUndefined();
+    // Not a number this card can carry: out of another run, over the run, or 0.
+    expect(copySerialText("146/200", 250)).toBeUndefined();
+    expect(copySerialText("300/200", 200)).toBeUndefined();
+    expect(copySerialText("300", 200)).toBeUndefined();
+    expect(copySerialText("0", 200)).toBeUndefined();
+    expect(copySerialText("0/0", undefined)).toBeUndefined();
     expect(copySerialText("on back", 200)).toBeUndefined();
     expect(copySerialText("", 200)).toBeUndefined();
     expect(copySerialText(undefined, 200)).toBeUndefined();
@@ -268,9 +275,35 @@ describe("the pieces are the title's", () => {
     expect(
       stickerCaptionResult({ ...long, insertName: "Rookie Patch Autographs", playerNames: ["Pete Crow-Armstrong"], printRun: 10 }),
     ).toEqual({ caption: "Crow-Armstrong /10", level: "check" });
-    // Nothing but the number would fit: the dropped caption stays, pink, and never a bare "/10".
+    // A name too long for any step: the last variant level and the serial number, still no number.
+    expect(
+      stickerCaptionResult({
+        cardNumber: "NNO",
+        titleLevels: [{ name: "Members Only Edition" }, { name: "Gold" }],
+        playerNames: ["Hank Schlegelsteinhausenberg"],
+        printRun: 10,
+      }).caption,
+    ).toBe("Gold /10");
+    const signed: ListingCardInputs = {
+      cardNumber: "NNO",
+      titleLevels: [{ name: "Members Only Special Edition" }],
+      playerNames: ["Ashton Jeanty", "Hank Schlegelsteinhausen"],
+      isAutograph: true,
+      printRun: 10,
+    };
+    expect(stickerCaptionResult(signed)).toEqual({ caption: "Dual AU /10", level: "check" });
+    const shortName: CaptionWords = { ...TABLE, playerShortNames: new Map([["Pete Crow-Armstrong", "PCA"]]) };
+    expect(
+      stickerCaptionResult(
+        { cardNumber: "NNO", titleLevels: [{ name: "Members Only Special" }], playerNames: ["Pete Crow-Armstrong"], printRun: 10000 },
+        shortName,
+      ),
+    ).toEqual({ caption: "PCA /10000", level: "check" });
+    // Nothing but the number fits: "#NNO", so the sticker still prints, and never a bare "/10".
     const two: ListingCardInputs = { cardNumber: "NNO", playerNames: ["Vladimir Guerrero", "Pete Crow-Armstrong"], printRun: 10 };
-    expect(stickerCaptionResult(two)).toEqual({ caption: "Guerrero & Crow-Armstrong /10", level: "fix" });
+    expect(stickerCaptionResult(two)).toEqual({ caption: "#NNO /10", level: "check" });
+    // A copy's own serial number does not bring it back: over 20, the sticker keeps the card's caption.
+    expect(captionResult(two, TABLE, "4/10").level).toBe("fix");
   });
 });
 

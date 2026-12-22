@@ -71,7 +71,8 @@
  * ... I would rather "#PTP-26 /10" over "Black #PTP-26""). An unnumbered "PR N"
  * is not on the card, so the fallbacks leave it out.
  * From step 2 on the "#" goes only to reach 20. A card whose number is NNO has
- * the same steps without the number in them, and no step 11 (NEO-929). A card
+ * the same steps without the number in them, and says "#NNO" in step 11 only,
+ * when nothing else fits, so its sticker still prints (NEO-929). A card
  * with a blank number has none of these. The names or levels left out make the caption blue.
  *
  * Pure and browser-safe: no Convex imports.
@@ -242,14 +243,17 @@ function abbreviated(text: string, abbreviations: CaptionWords["abbreviations"])
 
 /**
  * A copy's serial number as its sticker says it: "146/200". The number alone
- * takes the card's print run. Undefined when there is none, or when the text is
- * not a serial number (the field is free text), and the caption says "/200".
+ * takes the card's print run. Undefined when there is none, when the text is not
+ * a serial number (the field is free text), or when it can't be this card's (0,
+ * over the run, or out of a run that is not the card's): the caption says "/200".
  */
 export function copySerialText(raw: string | undefined, printRun: number | undefined): string | undefined {
   const match = /^#?\s*(\d+)(?:\s*(?:\/|of)\s*(\d+))?$/i.exec(raw?.trim() ?? "");
   if (!match) return undefined;
   const run = match[2] ?? printRun;
-  return run ? `${match[1]}/${run}` : undefined;
+  if (!run || (printRun && Number(run) !== printRun)) return undefined;
+  const copy = Number(match[1]);
+  return copy > 0 && copy <= Number(run) ? `${match[1]}/${run}` : undefined;
 }
 
 /** The serial piece: the copy's own number when it is known, else the card's "/N". */
@@ -443,6 +447,8 @@ function fallbackCaption(
     withNumber(trimmed(levels)),
     withNumber(trimmed(lastLevel)),
     number.length ? within20([...number, ...serial]) : undefined,
+    // "#NNO" only where the card could not print at all; a copy's own serial number then gives way to the card's caption.
+    !number.length && !copySerial ? within20([{ kind: "number", text: "NNO" }, ...serial]) : undefined,
   ];
   return candidates.find((text) => text !== undefined);
 }

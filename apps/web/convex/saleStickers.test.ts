@@ -366,6 +366,7 @@ describe("saleStickers.mint: refusals", () => {
         homeId: s.otherBox,
         quantity: 1,
         minPriceCents: 300,
+        serialNumber: "146/200",
         lastUpdated: NOW,
       } as never),
     );
@@ -377,6 +378,7 @@ describe("saleStickers.mint: refusals", () => {
       { copyId: theirs, refusal: "not_found" },
       { copyId: gone, refusal: "not_found" },
     ]);
+    expect(JSON.stringify(out), "another seller's serial number is never said").not.toContain("146");
     expect(await stickers(s.t)).toHaveLength(0);
   });
 
