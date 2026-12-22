@@ -50,6 +50,7 @@ import {
   cardsOnPages,
   firstPocketVariant,
   followedChecklist,
+  emptySlotTally,
   followedTally,
   guardPocket,
   movableCopies,
@@ -616,21 +617,18 @@ export default function MyBindersTab({
   } else if (container) {
     tally.cards = container.count?.copies ?? null;
     if (layout?.sort && layout.emptySlots && needs && listCopies) {
-      // Sorted with empty slots: the sleeves still to fill.
-      if (!needs.truncated && !listPage?.truncated) {
-        const held = new Set(listCopies.map((c) => c.cardId));
-        if (!cameoOf) {
-          tally.have = held.size;
-          tally.need = needs.cards.length;
-        } else if (matches) {
-          // NEO-528 — two counts: the cards it takes in on their own players,
-          // and the cameos, each "have, need" on its own.
-          const cameoHave = [...held].filter((id) => matches.secondary.has(id)).length;
-          const cameoNeed = needs.cards.filter((c) => needs.secondary.has(c.id)).length;
-          tally.have = held.size - cameoHave;
-          tally.need = needs.cards.length - cameoNeed;
-          tally.cameos = { have: cameoHave, need: cameoNeed };
-        }
+      // Sorted with empty slots: the sleeves still to fill. Past the slot
+      // cap the read carries the whole count (NEO-925).
+      const t = emptySlotTally({
+        held: new Set(listCopies.map((c) => c.cardId)),
+        needs,
+        copiesTruncated: !!listPage?.truncated,
+        cameos: !cameoOf ? undefined : (matches?.secondary ?? null),
+      });
+      if (t) {
+        tally.have = t.have;
+        tally.need = t.need;
+        if (t.cameos) tally.cameos = t.cameos;
       }
     } else if (followed && listCopies && followedCopies) {
       const t = followedTally(listCopies, followed, ownedAnywhere);
@@ -1513,9 +1511,17 @@ export default function MyBindersTab({
             ? patch.emptySlots
               ? `${c.name} shows its empty slots.`
               : `${c.name} hides its empty slots.`
-            : patch.publicEmptySlots
-              ? `Your public page shows ${c.name}'s empty slots.`
-              : `Saved ${c.name}.`,
+            : patch.allParallels !== undefined
+              ? patch.allParallels
+                ? `${c.name} shows every parallel.`
+                : `${c.name} shows only the parallels you've started.`
+              : patch.extraCopies !== undefined
+                ? patch.extraCopies
+                  ? `${c.name} takes more than one copy.`
+                  : `${c.name} takes one copy of each card.`
+                : patch.publicEmptySlots
+                  ? `Your public page shows ${c.name}'s empty slots.`
+                  : `Saved ${c.name}.`,
     );
     if (patch.sort) setStepState({ view: viewId, at: 0 });
   };

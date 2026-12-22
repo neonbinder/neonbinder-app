@@ -97,6 +97,10 @@ const mocks = vi.hoisted(() => {
       onFiles: (files: File[]) => void;
     }[],
     guardOptions: [] as { onStay?: () => boolean }[],
+    /** NEO-925 — the one-off lane's reads (`useOneOffQuery`): `(ref, args)`, ref the "module.fn" string. */
+    oneOff: vi.fn(),
+    /** NEO-925 — whether the one-off lane is ready (Clerk loaded, signed in). */
+    oneOffReady: { current: true },
   };
 });
 
@@ -154,6 +158,10 @@ vi.mock("./AddCardsChecklist", () => ({
   ),
 }));
 vi.mock("@/src/hooks/useWarmPreprocess", () => ({ useWarmPreprocess: () => undefined }));
+// NEO-925 — the Fits suggestions are read on the one-off lane (plain HTTP); here a spy answers.
+vi.mock("@/src/hooks/useOneOffQuery", () => ({
+  useOneOffQuery: () => ({ query: mocks.oneOff, ready: mocks.oneOffReady.current }),
+}));
 vi.mock("@/src/hooks/usePlaceholderUpload", () => ({
   usePlaceholderUpload: () => ({ uploading: mocks.uploading, upload: mocks.upload }),
 }));
@@ -401,6 +409,8 @@ beforeEach(() => {
   mocks.setCommon.mockReset().mockResolvedValue({ undo: mocks.undoCommon });
   mocks.undoCommon.mockReset().mockResolvedValue(undefined);
   notify.mockClear();
+  mocks.oneOff.mockReset().mockResolvedValue([]);
+  mocks.oneOffReady.current = true;
 });
 afterEach(() => {
   cleanup();
@@ -4356,7 +4366,10 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
         mocks.data.cards = { card1: OTHER };
         mocks.data.common = {};
         const { runId, container, rerender } = boxWithMin(150);
-        save().mockRejectedValueOnce(refusal());
+        // The refusal comes back from the server after the click's landing
+        // frame (focus to the lane heading), as it does for a collector; an
+        // instant one would race that frame.
+        save().mockImplementationOnce(() => new Promise((_resolve, reject) => setTimeout(() => reject(refusal()), 50)));
         fireEvent.click(yes());
         await waitFor(() => expect(notify).toHaveBeenCalledWith(COMMON_LINE));
         const line = "Price tag first! #47 Le'Veon Bell is in 1989 Topps Base, which has no common price yet. Set one, then save it again.";
@@ -5359,5 +5372,261 @@ describe("RealAddCardsTab asks before a set change re-matches matched scans (NEO
       expect(screen.getByRole("dialog", { name: "Switch to 1990 Topps Base?" })).toBeTruthy();
       expect(screen.getByText("3 cards matched in 1988 Topps Base aren't saved yet.")).toBeTruthy();
     });
+  });
+});
+
+describe("NEO-925: a card names the smart binders it fits, and files there in one tap", () => {
+  const FITS_READ = "binderRules.smartBindersFor";
+  const save = () => mocks.mutation("intakeRuns.saveIntakeMatch");
+  const card = (n: number) => ({ _id: `card${n}`, cardNumber: String(n), cardName: `Player ${n}` });
+  const label = (n: number) => `#${n} Player ${n}`;
+  const rowOf = (n: number, extra: Record<string, unknown> = {}) => ({
+    _id: `match${n}`,
+    pairId: `pair${n}`,
+    frontIndex: n * 2,
+    backIndex: n * 2 + 1,
+    cardId: `card${n}`,
+    card: card(n),
+    candidates: [],
+    variations: [],
+    band: "matched",
+    reason: "numberAndPlayer",
+    confidence: 97,
+    haveHere: 0,
+    ...extra,
+  });
+  const smart = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    kind: "binder",
+    name,
+    smartRule: { combine: "all", terms: [] },
+    count: null,
+    ...extra,
+  });
+  const fitsAnswer = (byCard: Record<string, { id: string; name: string; secondary?: true }[]>) =>
+    Object.entries(byCard).map(([cardId, binders]) => ({ cardId, binders }));
+  /** A run with cards `ns` waiting, and the shelf's smart binders. */
+  const show = (ns: number[], rows: (n: number) => Record<string, unknown> = (n) => rowOf(n), homeKind: "binder" | "box" = "binder") => {
+    const runId = freshRunId();
+    setRun(runId, { images: ns.flatMap((n) => [photo(n * 2), photo(n * 2 + 1)]), homeKind });
+    mocks.data.pairs = ns.map((n) => ({ frontIndex: n * 2, backIndex: n * 2 + 1 }));
+    mocks.data.matches = ns.map(rows);
+    const view = render(<Tab runId={runId} />);
+    return { runId, ...view, rerender: () => view.rerender(<Tab runId={runId} />) };
+  };
+  const fileButton = (n: number, binder: string) => screen.findByRole("button", { name: `Fits: ${binder}, file ${label(n)} here` });
+
+  beforeEach(() => {
+    mocks.data.containers = [smart("b1", "Rookies"), smart("b2", "Dolphins"), { id: "home1", kind: "binder", name: "Binder", count: null }];
+  });
+
+  it("asks once for every open card, naming the run's home to leave out, and shows one button per binder", async () => {
+    mocks.oneOff.mockResolvedValue(
+      fitsAnswer({ card1: [{ id: "b1", name: "Rookies" }, { id: "b2", name: "Dolphins" }], card2: [] }),
+    );
+    show([1, 2]);
+    const rookies = await fileButton(1, "Rookies");
+    expect(rookies.textContent).toBe("Fits: Rookies");
+    expect((await fileButton(1, "Dolphins")).textContent).toBe("Fits: Dolphins");
+    expect(mocks.oneOff).toHaveBeenCalledTimes(1);
+    expect(mocks.oneOff).toHaveBeenCalledWith(FITS_READ, { cardIds: ["card1", "card2"], exceptHomeId: "home1" });
+    // A card that fits nothing shows nothing.
+    expect(screen.queryByRole("button", { name: new RegExp(`^Fits: .*, file ${label(2)} here$`) })).toBeNull();
+  });
+
+  it("asks nothing when the shelf has no smart binder but the run's home, or while signed out", async () => {
+    mocks.data.containers = [{ id: "home1", kind: "binder", name: "Binder", count: null, smartRule: { combine: "all", terms: [] } }];
+    show([1]);
+    await act(async () => {});
+    expect(mocks.oneOff).not.toHaveBeenCalled();
+    cleanup();
+    mocks.data.containers = [smart("b1", "Rookies")];
+    mocks.oneOffReady.current = false;
+    show([1]);
+    await act(async () => {});
+    expect(mocks.oneOff).not.toHaveBeenCalled();
+  });
+
+  it("never asks about a card with nothing picked, a saved card or one set aside", async () => {
+    show([1, 2, 3, 4], (n) =>
+      n === 1
+        ? rowOf(1, { cardId: undefined, card: undefined, band: "none", reason: "noMatch", confidence: 0 })
+        : n === 2
+          ? rowOf(2, { savedAt: 5, savedCopyId: "copy2", savedQuantity: 1 })
+          : n === 3
+            ? rowOf(3, { setAside: true })
+            : rowOf(4),
+    );
+    await waitFor(() => expect(mocks.oneOff).toHaveBeenCalledWith(FITS_READ, { cardIds: ["card4"], exceptHomeId: "home1" }));
+    expect(mocks.oneOff).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks a new card when it arrives, and never again for one already answered", async () => {
+    mocks.oneOff.mockImplementation((_ref: string, args: { cardIds: string[] }) =>
+      Promise.resolve(args.cardIds.map((cardId) => ({ cardId, binders: [{ id: "b1", name: "Rookies" }] }))),
+    );
+    const view = show([1]);
+    await fileButton(1, "Rookies");
+    mocks.data.images = [photo(2), photo(3), photo(4), photo(5)];
+    mocks.data.pairs = [1, 2].map((n) => ({ frontIndex: n * 2, backIndex: n * 2 + 1 }));
+    mocks.data.matches = [rowOf(1), rowOf(2)];
+    view.rerender();
+    await fileButton(2, "Rookies");
+    expect(mocks.oneOff.mock.calls.map((c) => (c[1] as { cardIds: string[] }).cardIds)).toEqual([["card1"], ["card2"]]);
+  });
+
+  it("a tap files the card in that binder at Save's count, with no price, even on a box run with a price typed", async () => {
+    mocks.oneOff.mockResolvedValue(fitsAnswer({ card1: [{ id: "b1", name: "Rookies" }] }));
+    mocks.data.common = { v1: 0.25 };
+    const { runId } = show([1], (n) => rowOf(n, { haveHere: 2, minPriceCents: 300 }), "box");
+    fireEvent.click(await fileButton(1, "Rookies"));
+    await waitFor(() => expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 1, homeId: "b1" }));
+  });
+
+  it("a typed count rides along, as it does on Save", async () => {
+    mocks.oneOff.mockResolvedValue(fitsAnswer({ card1: [{ id: "b1", name: "Rookies" }] }));
+    const { runId } = show([1]);
+    const qty = document.querySelector<HTMLInputElement>('[data-intake-qty="pair1"]')!;
+    fireEvent.change(qty, { target: { value: "3" } });
+    fireEvent.blur(qty);
+    fireEvent.click(await fileButton(1, "Rookies"));
+    await waitFor(() => expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 3, homeId: "b1" }));
+  });
+
+  it("follows Save: held while the card can't be saved, saying why", async () => {
+    mocks.oneOff.mockResolvedValue(fitsAnswer({ card1: [{ id: "b1", name: "Rookies" }] }));
+    show([1], (n) => rowOf(n, { repeatOfPairId: "pair0" }));
+    const button = await fileButton(1, "Rookies");
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    const why = document.getElementById(button.getAttribute("aria-describedby")!.split(" ")[0]);
+    expect(why?.textContent).toBe("Say whether this is a second copy first.");
+    fireEvent.click(button);
+    expect(notify).toHaveBeenCalledWith("Say whether this is a second copy first.");
+    expect(save()).not.toHaveBeenCalled();
+  });
+
+  it("a cameo fit wears the Cameo tag, heard as the button's description", async () => {
+    mocks.oneOff.mockResolvedValue(fitsAnswer({ card1: [{ id: "b2", name: "Dolphins", secondary: true }] }));
+    show([1]);
+    const button = await fileButton(1, "Dolphins");
+    expect(within(button).getByText("Cameo")).toBeTruthy();
+    const described = button.getAttribute("aria-describedby")!;
+    expect(document.getElementById(described)?.textContent).toContain("a cameo card");
+  });
+
+  it("a saved copy asks again: a second copy still waiting keeps its buttons until the new answer lands", async () => {
+    let release = () => {};
+    mocks.oneOff
+      .mockImplementationOnce(() => Promise.resolve(fitsAnswer({ card1: [{ id: "b1", name: "Rookies" }] })))
+      .mockImplementationOnce(() => new Promise((resolve) => (release = () => resolve(fitsAnswer({ card1: [] })))));
+    const { runId } = show([1, 2], (n) => rowOf(n, { cardId: "card1", card: card(1), ...(n === 2 ? { repeatOfPairId: "pair1", repeatIsSecondCopy: true } : {}) }));
+    const name = `Fits: Rookies, file ${label(1)} here`;
+    const buttons = await screen.findAllByRole("button", { name });
+    expect(buttons).toHaveLength(2);
+    await act(async () => {
+      fireEvent.click(buttons[0]);
+    });
+    expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 1, homeId: "b1" });
+    await waitFor(() => expect(mocks.oneOff).toHaveBeenCalledTimes(2));
+    // Mid-read the buttons stay mounted (never unmount under focus); the mock's rows never save.
+    expect(screen.getAllByRole("button", { name })).toHaveLength(2);
+    await act(async () => release());
+    await waitFor(() => expect(screen.queryAllByRole("button", { name })).toHaveLength(0));
+  });
+
+  it("a refused save keeps the answer and asks nothing again", async () => {
+    mocks.oneOff.mockResolvedValue(fitsAnswer({ card1: [{ id: "b1", name: "Rookies" }] }));
+    save().mockRejectedValueOnce(new Error("That binder isn't in your collection."));
+    show([1]);
+    const button = await fileButton(1, "Rookies");
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(notify).toHaveBeenCalledWith("That binder isn't in your collection.");
+    expect(screen.getByRole("button", { name: `Fits: Rookies, file ${label(1)} here` })).toBeTruthy();
+    expect(mocks.oneOff).toHaveBeenCalledTimes(1);
+  });
+
+  it("the drawer offers the same buttons; a tap saves there and closes it", async () => {
+    mocks.oneOff.mockResolvedValue(fitsAnswer({ card1: [{ id: "b1", name: "Rookies" }] }));
+    const { runId } = show([1]);
+    await fileButton(1, "Rookies");
+    fireEvent.click(screen.getByRole("button", { name: `Review ${label(1)}` }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: `Fits: Rookies, file ${label(1)} here` }));
+    await waitFor(() => expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 1, homeId: "b1" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("a card filed elsewhere says where on its one Saved line; one saved into the run's home says nothing more", async () => {
+    show([1, 2], (n) =>
+      rowOf(n, { savedAt: n, savedCopyId: `copy${n}`, savedQuantity: 1, ...(n === 1 ? { savedHomeId: "b1", savedHomeName: "Rookies" } : {}) }),
+    );
+    expect(screen.getByText("Saved +1 to Rookies")).toBeTruthy();
+    expect(screen.getAllByText(/^Saved \+\d+ to /)).toHaveLength(1);
+    expect(screen.getAllByText("Saved +1", { exact: true })).toHaveLength(1);
+    expect(screen.queryByText(/^Saved to /)).toBeNull();
+  });
+
+  it("says it is checking while the answer is out, and nothing once an empty answer lands", async () => {
+    let release = (_a: unknown) => {};
+    mocks.oneOff.mockImplementation(() => new Promise((resolve) => (release = resolve)));
+    show([1]);
+    const tile = screen.getByRole("article", { name: label(1) });
+    await waitFor(() => expect(within(tile).getByText("Checking your binders…")).toBeTruthy());
+    // Plain text in place, never a live region read out once per card.
+    expect(within(tile).getByText("Checking your binders…").closest("[aria-live],[role=status]")).toBeNull();
+    await act(async () => release(fitsAnswer({ card1: [] })));
+    expect(within(tile).queryByText("Checking your binders…")).toBeNull();
+    expect(within(tile).queryByRole("button", { name: /^Fits: / })).toBeNull();
+  });
+
+  it("the checking line gives way to the buttons, and says nothing when the shelf has no other smart binder", async () => {
+    let release = (_a: unknown) => {};
+    mocks.oneOff.mockImplementation(() => new Promise((resolve) => (release = resolve)));
+    show([1]);
+    await screen.findByText("Checking your binders…");
+    await act(async () => release(fitsAnswer({ card1: [{ id: "b1", name: "Rookies" }] })));
+    expect(await fileButton(1, "Rookies")).toBeTruthy();
+    expect(screen.queryByText("Checking your binders…")).toBeNull();
+    cleanup();
+    mocks.data.containers = [{ id: "home1", kind: "binder", name: "Binder", count: null }];
+    show([1]);
+    await act(async () => {});
+    expect(screen.queryByText("Checking your binders…")).toBeNull();
+  });
+
+  it("a failed read stops saying it is checking", async () => {
+    mocks.oneOff.mockRejectedValue(new Error("offline"));
+    show([1]);
+    await waitFor(() => expect(mocks.oneOff).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText("Checking your binders…")).toBeNull());
+  });
+
+  it("on a box run the Fits row sits under Save, above the card's Price", async () => {
+    mocks.oneOff.mockResolvedValue(fitsAnswer({ card1: [{ id: "b1", name: "Rookies" }] }));
+    mocks.data.common = { v1: 0.25 };
+    show([1], (n) => rowOf(n), "box");
+    const fits = await fileButton(1, "Rookies");
+    const tile = screen.getByRole("article", { name: label(1) });
+    const saveButton = within(tile).getByRole("button", { name: `Save ${label(1)}` });
+    const price = within(tile).getByRole("textbox", { name: `Price, ${label(1)}` });
+    const follows = (a: Node, b: Node) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(follows(saveButton, fits)).toBe(true);
+    expect(follows(fits, price)).toBe(true);
+    // Its own row, not the Save row.
+    expect(price.closest("div.flex")).not.toBe(saveButton.closest("div.flex"));
+  });
+
+  it("passes axe in light and dark with several binders, a cameo and a held card", async () => {
+    mocks.oneOff.mockResolvedValue(
+      fitsAnswer({
+        card1: [{ id: "b1", name: "Rookies" }, { id: "b2", name: "Dolphins", secondary: true }],
+        card2: [{ id: "b1", name: "Rookies" }],
+      }),
+    );
+    const { container, rerender } = show([1, 2], (n) => rowOf(n, n === 2 ? { repeatOfPairId: "pair0" } : {}));
+    await fileButton(2, "Rookies");
+    await expectAccessibleInBothModes(container, { label: "Intake, Fits buttons", rerender });
   });
 });

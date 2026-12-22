@@ -22,6 +22,11 @@ import RuleBuilder, { blankRule, describeSmartRule } from "./RuleBuilder";
  * - **The public page** shows the empty slots too, only when asked.
  * - **A smart rule** (not on Main): what cards belong, and "Find cards" to
  *   pull in the ones the collector already has.
+ * - **NEO-925, smart binders only:** "Show every parallel" (under Empty
+ *   slots: a slot for every parallel the rule takes in, not only the ones
+ *   the binder holds a card of) and "Take more than one copy" (under Smart
+ *   rule: suggestions keep offering a card already filed here). Both off by
+ *   default (Jason, 2026-12-21: "default to off").
  * - **Label and name**: Edit label, Print label, and (not on Main) Rename or
  *   delete, which used to sit on the binder's inside cover.
  *
@@ -200,6 +205,21 @@ export default function BinderSettingsDialog({
                 </span>
               </span>
             </label>
+            {rules && rule && (
+              <label className={CHOICE}>
+                <Checkbox
+                  className="mt-0.5"
+                  checked={!!container.settings?.allParallels}
+                  onChange={(e) => onSettings({ allParallels: e.target.checked ? true : null })}
+                />
+                <span>
+                  <span className="block font-medium">Show every parallel</span>
+                  <span className="block text-ink-3">
+                    Empty slots for every parallel the rule takes in, not just the ones you&apos;ve started.
+                  </span>
+                </span>
+              </label>
+            )}
           </div>
         </fieldset>
 
@@ -242,6 +262,21 @@ export default function BinderSettingsDialog({
                     </NeonButton>
                   )}
                 </div>
+                {rule && (
+                  <label className={`${CHOICE} mt-3`}>
+                    <Checkbox
+                      className="mt-0.5"
+                      checked={!!container.settings?.extraCopies}
+                      onChange={(e) => onSettings({ extraCopies: e.target.checked ? true : null })}
+                    />
+                    <span>
+                      <span className="block font-medium">Take more than one copy</span>
+                      <span className="block text-ink-3">
+                        Building a wall of the same card? Suggestions keep coming after one&apos;s filed here.
+                      </span>
+                    </span>
+                  </label>
+                )}
               </>
             ) : (
               <div className="mt-2 space-y-3">

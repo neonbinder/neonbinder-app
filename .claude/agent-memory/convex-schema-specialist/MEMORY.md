@@ -56,3 +56,4 @@
 - [Subscribe to sums on the parent doc](subscribe-to-sums-on-the-parent-doc.md) — per-group sums + version on the doc the writer patches; list on demand, paged; two-phase push for branch rows
 - [Index-size verdict counts the writer](index-size-verdict-counts-the-writer.md) — size a table for the 100k index check from its insert sites; token index on optional field
 - [Index key from the merged value](index-projection-from-merged-value.md) — derived index key: compute from fresh ?? stored on every upsert or the catch-up never fills it
+- [Incremental insert beside a generation sweep](incremental-insert-beside-a-generation-sweep.md) — stamp max(gen, nextGen); plan in query; trigger on new lines; deferred candidates keep walk order

@@ -334,6 +334,57 @@ describe("↑ ↓ step through the run of cards the panel was opened from", () =
     // heavy by nature, so a scoped 30 s rather than the 5 s default on a loaded runner.
   }, 30_000);
 
+  it("NEO-925 Could fit: a boxed card's panel walks only the strip's other boxed cards, a filed card's only the filed ones", async () => {
+    const base = getDashboard();
+    const smart = base.binders!.find((b) => b.kind === "smart")!;
+    const [a, b, c] = base.additions[0].cards;
+    const binders = base.binders!.map((x) =>
+      x.id === smart.id
+        ? { ...x, couldFit: [a, b, c], couldFitTotal: undefined, couldFitBoxed: [a.id, c.id] }
+        : { ...x, couldFit: [] },
+    );
+    renderDashboard("/demo", { ...base, binders });
+    const strip = within(screen.getByRole("region", { name: "Could fit your smart binders" })).getByRole("list", {
+      name: `Cards that could fit ${smart.name}`,
+    });
+    const linkTo = (card: typeof a) => within(strip).getByRole("link", { name: new RegExp(`^${escape(card.title)}`) });
+    const panel = async () => {
+      const dialog = await screen.findByRole("dialog");
+      await settle();
+      return dialog;
+    };
+    const step = (name: "Next card" | "Previous card") => within(screen.getByRole("dialog")).getByRole("button", { name });
+    const detail = (card: typeof a, side = "") => `/demo?detail=${encodeURIComponent(card.id)}${side}`;
+
+    // The first boxed card: Next is the other boxed card, never the filed one between them.
+    fireEvent.click(linkTo(a));
+    await panel();
+    expect(pageUrl()).toBe(detail(a, "&side=inventory"));
+    fireEvent.click(step("Next card"));
+    await waitFor(() => expect(pageUrl()).toBe(detail(c, "&side=inventory")));
+    await settle();
+    expect(step("Next card").getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(step("Previous card"));
+    await waitFor(() => expect(pageUrl()).toBe(detail(a, "&side=inventory")));
+    fireEvent.click(screen.getByRole("button", { name: "Browser Back", hidden: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // The last boxed card: Previous is the first boxed card.
+    fireEvent.click(linkTo(c));
+    await panel();
+    fireEvent.click(step("Previous card"));
+    await waitFor(() => expect(pageUrl()).toBe(detail(a, "&side=inventory")));
+    fireEvent.click(screen.getByRole("button", { name: "Browser Back", hidden: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // The filed card walks the filed list, which is only itself: no step to a boxed card either way.
+    fireEvent.click(linkTo(b));
+    await panel();
+    expect(pageUrl()).toBe(detail(b));
+    expect(step("Next card").getAttribute("aria-disabled")).toBe("true");
+    expect(step("Previous card").getAttribute("aria-disabled")).toBe("true");
+  }, 30_000);
+
   it("a shared link carries no list: the panel holds just its card", async () => {
     const data = renderDashboard("/demo");
     cleanup();
