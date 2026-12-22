@@ -2,7 +2,8 @@
  * NEO-936: a BSC checklist request that answers with a server error is sent
  * ONE more time, and the second answer stands. Nothing else is retried: no
  * timeout, network throw, 4xx, 429 or refusal by our own call gate. With the
- * 401 re-auth in either order, one request is sent at most three times.
+ * 401 re-auth in either order, one request is sent at most three times. The
+ * Base match probe shares the request code and is not retried.
  *
  * `fetch` is stubbed, so the adapter's own request path runs. Lives at the
  * convex/ root for the import.meta.glob reason in `sportlots.test.ts`.
@@ -14,7 +15,6 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { BSC_BREAKER_HEADER } from "./lib/bscHttp";
-import { BSC_PROBE_DEADLINE_MS } from "./lib/baseMatchProbe";
 import { bscGateWindowRow } from "../lib/testing/bsc-gate-stub";
 
 const modules = (import.meta as unknown as {
@@ -330,7 +330,7 @@ describe("with the 401 re-auth, one request is sent at most three times", () => 
   });
 });
 
-describe("the probe batch's deadline bounds the retry", () => {
+describe("the Base match probe asks for no retry", () => {
   /** sport > year > setName > a parallel variant type with every BSC slot. */
   async function seedParallel(t: T): Promise<Id<"selectorOptions">> {
     return t.run(async (ctx) => {
@@ -360,34 +360,20 @@ describe("the probe batch's deadline bounds the retry", () => {
     });
   }
 
-  /** One probed id whose first answer is a 500 arriving `leftMs` before the deadline. */
-  async function probeWithTimeLeft(leftMs: number) {
+  test("a 5xx id is sent once, its failure stands, and the next id is still asked", async () => {
     const t = convexTest(schema, modules);
     const variantTypeId = await seedParallel(t);
-    const sent = stubSteps([
-      () => {
-        clock.skew = BSC_PROBE_DEADLINE_MS - leftMs;
-        return new Response("boom", { status: 500 });
-      },
-      "ok",
-    ]);
+    const sent = stubSteps([500, "ok"]);
+
     const out = await t
       .withIdentity(ADMIN)
-      .action(api.baseMatchProbe.probeBscSets, { variantTypeId, variantNameIds: ["a"] });
-    return { out, sent };
-  }
+      .action(api.baseMatchProbe.probeBscSets, { variantTypeId, variantNameIds: ["a", "b"] });
 
-  test("no time for the pause and the retry: not sent, the 500 is the failure", async () => {
-    const { out, sent } = await probeWithTimeLeft(300);
-
-    expect(sent).toHaveLength(1);
-    expect(out).toEqual([{ id: "a", status: "failed", kind: "http_error" }]);
-  });
-
-  test("time enough: the retry is sent", async () => {
-    const { out, sent } = await probeWithTimeLeft(20_000);
-
-    expect(sent).toHaveLength(2);
-    expect(out).toMatchObject([{ id: "a", status: "ok" }]);
+    expect(sent.map((s) => JSON.parse(s.body).filters.variantName)).toEqual([["a"], ["b"]]);
+    expect(out).toMatchObject([
+      { id: "a", status: "failed", kind: "http_error" },
+      { id: "b", status: "ok" },
+    ]);
+    expect(console.error).not.toHaveBeenCalled();
   });
 });
