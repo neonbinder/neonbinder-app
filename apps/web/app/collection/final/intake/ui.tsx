@@ -1000,6 +1000,8 @@ export function HomeSelect({
         id={id}
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        // NEO-931: a picker that starts on a placeholder has to be answered.
+        aria-required={placeholder ? true : undefined}
         className={`min-h-10 rounded-md border border-field-rule bg-field px-2 py-1.5 text-sm text-ink ${RING}`}
       >
         {placeholder && (

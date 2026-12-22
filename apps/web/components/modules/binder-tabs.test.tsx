@@ -88,6 +88,15 @@ describe("BinderTabs", () => {
     expect(add.className).toContain("tab-hue-pink");
   });
 
+  it("tightens the staircase on a short window, keeping every tab 44px tall (NEO-931)", () => {
+    const tabs = Array.from(renderTabs());
+    expect(screen.getByRole("navigation", { name: "Main" }).className).toContain("[@media(max-height:660px)]:gap-1");
+    for (const tab of tabs) {
+      // 10px above and below the 24px icon and line: 44px.
+      expect(tab.className).toContain("[@media(max-height:660px)]:py-2.5");
+    }
+  });
+
   it("offers Admin to an admin", () => {
     // The nav layer of the admin gate. The route guard
     // (src/layouts/AdminLayout.tsx) and `requireAdmin` on the queries are the

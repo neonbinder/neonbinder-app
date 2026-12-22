@@ -362,6 +362,8 @@ export interface RealAddCardsTabProps {
 
 /** NEO-931: what a drop says on Add Cards before a home is picked. */
 const PICK_A_HOME_LINE = "Pick a binder or box first: the cards need somewhere to go.";
+/** NEO-931: the drop zone's hint until a home is picked. */
+const PICK_A_HOME_HINT = "Pick a binder or box up top, then add your photos.";
 
 /** A run into a binder takes no Min price: the field is a box's, and a box's leftover must not ride along (NEO-931). */
 function withoutMinPrice(defaults: RunDefaults): RunDefaults {
@@ -413,11 +415,12 @@ function AddCardsScreen({
   const loading = containers === undefined || (runId !== null && run === undefined);
   // NEO-931: the Add Cards page offers both sides' homes until a run is open;
   // an open run moves only among homes of its own kind (`setIntakeRunHome`).
+  const everyHome = () => [...homesOnSide(containers, "collection"), ...homesOnSide(containers, "inventory")];
   const homes = !anyHome
     ? homesOnSide(containers, pageSide)
     : run
       ? homesOnSide(containers, run.homeKind === "box" ? "inventory" : "collection")
-      : [...homesOnSide(containers, "collection"), ...homesOnSide(containers, "inventory")];
+      : everyHome();
 
   // Setup before the run exists. Once it does, the run's own fields rule.
   // Photos already held bring back the setup they were waiting on.
@@ -635,6 +638,8 @@ function AddCardsScreen({
   const handover = useRef<Handover | null>(null);
   /** The last run this setup became. */
   const lastStarted = useRef<Id<"intakeRuns"> | null>(null);
+  /** NEO-931: a run the scanner button started, and the home it was asked for, until the run loads. */
+  const scannerStart = useRef<{ runId: Id<"intakeRuns">; homeId: string } | null>(null);
 
   // Leaving a run takes the button that asked for it off the screen, so focus
   // lands on the drop zone, which is the next thing to do, once it is drawn. The
@@ -654,6 +659,11 @@ function AddCardsScreen({
     [watchFocus],
   );
   const focusDropzone = useRef<null | "leaving" | "arrived">(null);
+  /** NEO-931: the frame a refused drop's line is said on. */
+  const refusalFrame = useRef(0);
+  const cancelRefusal = () => cancelAnimationFrame(refusalFrame.current);
+  useEffect(() => () => cancelAnimationFrame(refusalFrame.current), []);
+
   const startNewRun = () => {
     say("");
     releaseForNewRun(heldKey);
@@ -681,8 +691,11 @@ function AddCardsScreen({
   const onFiles = (chosen: File[]) => {
     if (chosen.length === 0 || held.sending) return;
     setRefusedPile([]);
+    cancelRefusal();
     if (refuseDrop) {
-      say(noHomeLine);
+      // NEO-931: cleared, then said on the next frame, so a second refusal is announced too.
+      say("");
+      refusalFrame.current = requestAnimationFrame(() => say(noHomeLine));
       return;
     }
     const refused = holdFiles(heldKey, chosen, { homeId, variant, defaults });
@@ -703,6 +716,8 @@ function AddCardsScreen({
   const startRun = async (jobId: string) => {
     const setup = latest.current;
     if (!setup.variant) throw new Error("Pick a set first: cards are matched in it.");
+    // NEO-931: the picked home was deleted while the send was starting.
+    if (!setup.homeId) throw new Error(PICK_A_HOME_LINE);
     const sent = { homeId: setup.homeId, variantId: setup.variant.variantId, defaults: setup.defaults };
     const id = await createRun({
       jobId,
@@ -887,10 +902,29 @@ function AddCardsScreen({
       return "refused";
     }
   };
+  /**
+   * NEO-931: the Add Cards page offers both kinds until the run loads, so the
+   * pick can move to the other kind after the run was asked for. The run can't
+   * move there (`setIntakeRunHome`), so say where it is going. The pick stays in
+   * `homeId`, and New run offers it.
+   */
+  const tellIfPickedOtherKind = (sentHomeId: string) => {
+    if (!anyHome || !run || homeId === sentHomeId) return;
+    const late = everyHome().find((h) => h.id === homeId);
+    if (late && (late.kind === "box") !== (run.homeKind === "box")) {
+      notify(`This run is going into ${run.homeName}. Press New run to use ${late.name}.`);
+    }
+  };
   const reconcileHandover = useEffectEvent((id: Id<"intakeRuns">) => {
+    const scanned = scannerStart.current;
+    if (scanned?.runId === id) {
+      scannerStart.current = null;
+      tellIfPickedOtherKind(scanned.homeId);
+    }
     const sent = handover.current;
     if (!sent || sent.runId !== id) return;
     handover.current = null;
+    tellIfPickedOtherKind(sent.homeId);
     const refused = (e: unknown) => notify(writeErrorMessage(e));
     if (pickedHome && pickedHome !== sent.homeId) {
       setRunHome({ runId: id, homeId: pickedHome as Id<"collectionContainers"> }).catch(refused);
@@ -919,6 +953,7 @@ function AddCardsScreen({
     if (noteParam.current === runParam) return;
     const from = noteParam.current;
     noteParam.current = runParam;
+    if (scannerStart.current?.runId !== runParam) scannerStart.current = null;
     if (handover.current?.runId === runParam) return;
     handover.current = null;
     // NEO-529 — first arrival at the run this screen just started is not leaving
@@ -1103,7 +1138,8 @@ function AddCardsScreen({
           }
           onChange={(id) => {
             expectOpen({ via: "home", homeId: id });
-            // NEO-931: the pick answers a refused drop's line.
+            // NEO-931: the pick answers a refused drop's line, said or about to be.
+            cancelRefusal();
             if (held.note === PICK_A_HOME_LINE) say("");
             if (!run) return setHomeId(id);
             const name = homes.find((h) => h.id === id)?.name ?? `the ${kind}`;
@@ -1287,7 +1323,7 @@ function AddCardsScreen({
               disabled={held.sending}
               onFilesWhileDisabled={() => say("Still sending. Drop the rest in a moment.")}
               inputRef={dropInput}
-              hint={ready || noHome ? undefined : WAITING_HINT}
+              hint={anyHome && refuseDrop ? PICK_A_HOME_HINT : ready || noHome ? undefined : WAITING_HINT}
               describedBy={[lock.locked ? gateNoteId : null, trayLine ? trayId : null].filter(Boolean).join(" ") || undefined}
               tray={tray}
               trayFilled={trayLine !== ""}
@@ -1303,7 +1339,11 @@ function AddCardsScreen({
               kind={kind}
               loading={loading || (!run && !lock.loaded)}
               heldReason={scannerHold}
-              onRunStarted={openRun}
+              // The click's own render hands this over, so `pickedHome` is the home `newRun` named.
+              onRunStarted={(id) => {
+                scannerStart.current = { runId: id, homeId: pickedHome };
+                openRun(id);
+              }}
             />
           </div>
         )}

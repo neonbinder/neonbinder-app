@@ -7,7 +7,7 @@
 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useEffect, type ReactNode } from "react";
-import { MemoryRouter, useLocation, useNavigate } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useSide } from "@/app/collection/final/data/store";
 import { useCollectionMode } from "@/app/collection/final/mode";
@@ -27,28 +27,29 @@ vi.mock("@/app/collection/final/ScopedRows", () => ({
   ScopedRows: ({ children }: { children: (actions: object) => ReactNode }) => <>{children({})}</>,
 }));
 // The screen: it reports its side, and offers the ways a view inside it leaves the page.
-vi.mock("@/app/collection/final/intake/RealAddCardsTab", () => ({
-  default: function Screen({ anyHome, onSide }: { anyHome?: boolean; onSide?: (side: Side) => void }) {
-    const side = useSide();
-    const { surface } = useCollectionMode();
-    const api = usePageApi();
-    const navigate = useNavigate();
-    return (
-      <div data-any-home={String(anyHome)}>
-        <output aria-label="Page side">{`${side} ${surface}`}</output>
-        <button type="button" onClick={() => onSide?.("inventory")}>
-          Pick a box
-        </button>
-        <button type="button" onClick={() => api.goToChecklists({ setId: "s1" })}>
-          To its checklist
-        </button>
-        <button type="button" onClick={() => navigate({ search: "?tab=sync" })}>
-          See what&apos;s syncing
-        </button>
-      </div>
-    );
-  },
-}));
+// Its Sync status link is the real one, so where that link lands is the page's own doing.
+vi.mock("@/app/collection/final/intake/RealAddCardsTab", async () => {
+  const { SyncStatusLink } = await import("@/app/collection/final/inventory/listing/ListingGate");
+  return {
+    default: function Screen({ anyHome, onSide }: { anyHome?: boolean; onSide?: (side: Side) => void }) {
+      const side = useSide();
+      const { surface } = useCollectionMode();
+      const api = usePageApi();
+      return (
+        <div data-any-home={String(anyHome)}>
+          <output aria-label="Page side">{`${side} ${surface}`}</output>
+          <button type="button" onClick={() => onSide?.("inventory")}>
+            Pick a box
+          </button>
+          <button type="button" onClick={() => api.goToChecklists({ setId: "s1" })}>
+            To its checklist
+          </button>
+          <SyncStatusLink />
+        </div>
+      );
+    },
+  };
+});
 
 const at = { current: "" };
 function Where() {
@@ -104,7 +105,9 @@ describe("Add Cards page (NEO-931)", () => {
 
   it("sends its Sync status link to Inventory", async () => {
     show();
-    await press("See what's syncing");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("link", { name: "See what's syncing" }));
+    });
     expect(at.current).toBe("/inventory?tab=sync");
   });
 });

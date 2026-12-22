@@ -4,11 +4,12 @@
  * card to turn and crop; the tiles draw the same edit over the drawn face.
  */
 
-import { describe, expect, it } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 import { cards } from "../../prototypes/_shared/catalog";
 import { getTeam, leadPlayer, playerInitials } from "../../prototypes/_shared/data";
 import type { Item } from "./sim";
-import { demoScanUrl } from "./ui";
+import { demoScanUrl, HomeSelect } from "./ui";
 
 const svgOf = (url: string | undefined) => {
   expect(url?.startsWith("data:image/svg+xml;charset=utf-8,")).toBe(true);
@@ -49,5 +50,18 @@ describe("demoScanUrl", () => {
   it("an unknown card's front is drawn as a back with no number, as the tile draws it", () => {
     const svg = svgOf(demoScanUrl(item({ truth: null }), "front"));
     expect(svg).toContain(">#?</text>");
+  });
+});
+
+describe("HomeSelect", () => {
+  afterEach(cleanup);
+  const homes = [{ id: "main", name: "Main", kind: "binder" as const }];
+  const picker = () => screen.getByRole("combobox", { name: "Put them in" });
+
+  it("is required when it starts on a placeholder, and not otherwise (NEO-931)", () => {
+    const { rerender } = render(<HomeSelect value="" homes={homes} onChange={() => {}} placeholder="Pick a binder or box" />);
+    expect(picker().getAttribute("aria-required")).toBe("true");
+    rerender(<HomeSelect value="main" homes={homes} onChange={() => {}} />);
+    expect(picker().hasAttribute("aria-required")).toBe(false);
   });
 });

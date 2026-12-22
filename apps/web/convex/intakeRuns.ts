@@ -796,7 +796,8 @@ async function requireRunRow(
  * "Fits" tap on a smart binder) instead of the run's home: never a box, the
  * Want List or Up for Trade. A binder holds no cards for sale, so no price
  * goes on the copy (no tile price, no run Min price) and the common-price
- * gate never applies. The row remembers where the card went
+ * gate never applies. NEO-931: the same holds for the run's own binder: only a
+ * save into a box carries a price, whatever the run's defaults or `details` say. The row remembers where the card went
  * (`savedHomeId`). The same `homeId` as the run's home is a plain save.
  */
 export const saveIntakeMatch = mutation({
@@ -848,8 +849,8 @@ export const saveIntakeMatch = mutation({
     const inBox = home?.kind === "box" && !elsewhere;
     const rowPrice = row.minPriceCents !== undefined && inBox ? { minPriceCents: row.minPriceCents } : {};
     const d = cleanDefaults({ ...run.defaults, ...rowPrice, ...overrides }) ?? {};
-    // NEO-925: filed into another binder, no price applies at all.
-    if (elsewhere) delete d.minPriceCents;
+    // NEO-925, NEO-931: into a binder (the run's own or another), no price applies at all.
+    if (!inBox) delete d.minPriceCents;
     // NEO-844: the run's price goes on the copy (NEO-378's `minPriceCents`),
     // but it no longer stands in for the common price (it superseded NEO-481's
     // allowance, which let a card in with a price of its own): `addOne` refuses
