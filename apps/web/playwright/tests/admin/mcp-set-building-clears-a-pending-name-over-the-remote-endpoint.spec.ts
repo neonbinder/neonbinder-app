@@ -164,8 +164,11 @@ test(
       const unauthorized = async (bearer: string | undefined, why: string) => {
         const res = await post({ jsonrpc: "2.0", id: nextId++, method: "initialize", params: initParams }, bearer);
         expect(res.status(), why).toBe(401);
-        expect(res.headers()["www-authenticate"]).toMatch(
-          /^Bearer resource_metadata="https:\/\/[^"]+\/\.well-known\/oauth-protected-resource[^"]*"$/,
+        const challenge = res.headers()["www-authenticate"];
+        expect(challenge).toMatch(/^Bearer /);
+        expect(challenge).toMatch(/\bscope="sets:read sets:build"/);
+        expect(challenge).toMatch(
+          /\bresource_metadata="https:\/\/[^"]+\/\.well-known\/oauth-protected-resource[^"]*"/,
         );
       };
       const initParams = {
