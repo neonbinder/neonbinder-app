@@ -351,26 +351,17 @@ test("e2e.yml seed-mobile waits for exactly as many shard-desktop jobs as the ma
 // NEO-628: the jobs this work touched check out with the token NOT written to
 // .git/config, so a later step (or a spec's subprocess) cannot push with it.
 // A job with no checkout fails too: a rename must not empty the loop.
-const checkoutSteps = (jobText) => {
-  const lines = jobText.split("\n");
-  const steps = [];
-  lines.forEach((l, i) => {
-    if (!/^ {6}- uses: actions\/checkout@/.test(l)) return;
-    let end = lines.length;
-    for (let j = i + 1; j < lines.length; j++) {
-      if (/^ {6}- /.test(lines[j])) {
-        end = j;
-        break;
-      }
-    }
-    steps.push(lines.slice(i, end).join("\n"));
-  });
-  return steps;
-};
+// Named or not: NEO-934 gave some checkouts a `name:`, so `uses:` may be a
+// step's first line or one of its keys.
+const checkoutSteps = (jobText) =>
+  jobText
+    .split(/\n(?= {6}- )/)
+    .slice(1)
+    .filter((step) => /^(?: {6}- | {8})uses: actions\/checkout@/m.test(step));
 
 for (const [file, jobs] of [
   ["e2e.yml", ["seed", "shard-desktop", "seed-mobile", "shard-mobile", "e2e"]],
-  ["pr-pipeline.yml", ["web-lint", "web-typecheck", "web-unit-shard", "web-unit"]],
+  ["pr-pipeline.yml", ["web-lint", "web-typecheck", "web-unit-shard", "web-unit", "ci-gate"]],
 ]) {
   test(`${file}: every actions/checkout in ${jobs.join(", ")} sets persist-credentials: false`, () => {
     const lines = read(file);

@@ -1315,7 +1315,33 @@ jobs:
       - uses: ./.github/actions/web-deps
         with:
           browser: "false"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      # NEO-934: three attempts; only the last may fail the job.
+      - name: Download the blob reports
+        id: blobs_dl_1
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: vitest-blob-*-a${{ github.run_attempt }}
+          merge-multiple: true
+          path: apps/web/.vitest/blob
+      - name: Pause before blob download attempt 2
+        if: steps.blobs_dl_1.outcome == 'failure'
+        run: sleep 10
+      - name: Download the blob reports (attempt 2 of 3)
+        id: blobs_dl_2
+        if: steps.blobs_dl_1.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: vitest-blob-*-a${{ github.run_attempt }}
+          merge-multiple: true
+          path: apps/web/.vitest/blob
+      - name: Pause before blob download attempt 3
+        if: steps.blobs_dl_2.outcome == 'failure'
+        run: sleep 10
+      - name: Download the blob reports (attempt 3 of 3)
+        if: steps.blobs_dl_2.outcome == 'failure'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: vitest-blob-*-a${{ github.run_attempt }}
           merge-multiple: true
@@ -1998,14 +2024,44 @@ jobs:
     needs: [changes, web-preview, web-lint, web-typecheck, web-unit-shard, web-unit, browser-test, preprocess-test, fake-bsc-test, scripts-test, scanner-test, scanner-build, preprocess-crop-matrix, preprocess-mask-parity, wire-browser-url, wire-preprocess-url, wire-preprocess-capacity, e2e, repo-hygiene, capacity-parity]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    # NEO-910: room for all three checkout attempts and their pauses.
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:
       # NEO-546: the verdict lives in a tested script. A skipped heavy job is
       # acceptable only on a pull_request run that ci-mode.sh declared cheap
       # (merge queue verifiably live); a merge_group run accepts no skip.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # NEO-910: three attempts, because a sparse checkout fetches its blobs
+      # during `git checkout`, which actions/checkout does not retry. Only the
+      # last may fail the job, and then the verdict step does not run. The
+      # first two stop at a minute, so a hung fetch moves on to the next one.
+      - name: Checkout the gate scripts
+        id: gate_checkout_1
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Pause before checkout attempt 2
+        if: steps.gate_checkout_1.outcome == 'failure'
+        run: sleep 10
+      - name: Checkout the gate scripts (attempt 2 of 3)
+        id: gate_checkout_2
+        if: steps.gate_checkout_1.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Pause before checkout attempt 3
+        if: steps.gate_checkout_2.outcome == 'failure'
+        run: sleep 10
+      - name: Checkout the gate scripts (attempt 3 of 3)
+        if: steps.gate_checkout_2.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
