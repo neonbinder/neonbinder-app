@@ -37,6 +37,15 @@
  *    credential (one constant answer, like /machine/token), pointing the client
  *    at the protected-resource metadata so it can start an OAuth sign-in.
  *  - 502 Clerk did not answer; 503 not configured.
+ *
+ * ## Reporting to Clerk
+ *
+ *  Authentication runs inside Clerk's `clerkInstrumentHandler` with our own
+ *  verifier, and every server is passed to `clerkInstrumentServer`, so Clerk's
+ *  Dashboard shows the tool calls, refusals and agents of this endpoint (the
+ *  name, outcome and timing of each call, never its arguments or results).
+ *  reporting.ts explains how that fits a Convex HTTP action. Clerk's own
+ *  `submit_feedback` tool is registered like a read tool (`sets:read`, admins).
  *  - The Clerk session id is returned as `Mcp-Session-Id` on the `initialize`
  *    response (the session is opened there) and on any later call that opens or
  *    reuses one, so the next call can echo it (session.ts). Every call
@@ -44,8 +53,10 @@
  *    caller; a call without the header opens a fresh session.
  */
 
+import { clerkInstrumentHandler, clerkInstrumentServer } from "@clerk/mcp-tools/fetch";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { ConvexHttpClient } from "convex/browser";
 import { api, internal } from "../_generated/api";
@@ -56,11 +67,24 @@ import {
   metadataUrlFor,
   readMcpConfig,
   verifyCaller,
+  type CallerResult,
   type McpCaller,
   type McpConfig,
+  type McpScope,
 } from "./auth";
 import { MCP_GUIDE } from "./guide";
 import { takeMcpCall, takeMcpSession, type Take } from "./limits";
+import {
+  FEEDBACK_SCOPE,
+  FEEDBACK_TOOL_NAME,
+  beginReportFlight,
+  clerkAuthInfoFor,
+  feedbackRegistration,
+  rejectedCredential,
+  reportingFetch,
+  undecidedCredential,
+  type ClerkReportBatch,
+} from "./reporting";
 import {
   toolByName,
   toolsForScopes,
@@ -114,6 +138,11 @@ export type McpDeps = {
   takeSession?: (subject: string) => Promise<Take>;
   /** Reports one finished call (PostHog). Never awaited for its result, never throws. Absent = none. */
   recordUsage?: (subject: string, event: McpUsageEvent) => Promise<void>;
+  /**
+   * Hands one batch of MCP activity reports to Clerk (reporting.ts). Absent =
+   * nothing is reported to Clerk (tests). A failure here never reaches the caller.
+   */
+  reportToClerk?: (batch: ClerkReportBatch) => Promise<void>;
 };
 
 const loopbackClient = (jwt: string) => {
@@ -138,6 +167,9 @@ export function productionDeps(ctx: ActionCtx): McpDeps {
         event: "mcp_tool_call",
         properties: { ...event, ...(deployment ? { deployment } : {}) },
       });
+    },
+    reportToClerk: async (batch) => {
+      await ctx.scheduler.runAfter(0, internal.mcpReport.send, batch);
     },
   };
 }
@@ -208,19 +240,89 @@ export async function handleMcpPost(
     console.warn(JSON.stringify({ msg: "mcp_auth_failed", stage: "unconfigured" }));
     return json(503, { error: "mcp is not configured" });
   }
-  const result = await verifyCaller(request, config);
-  if (!result.ok) {
-    if (result.reason === "upstream") {
-      return json(502, { error: "auth upstream unavailable" });
-    }
-    if (result.reason === "unconfigured") {
-      // e.g. an OAuth JWT with no CLERK_JWT_KEY: fails closed, never verified remotely.
-      return json(503, { error: "mcp is not configured" });
-    }
+
+  // Authentication runs inside Clerk's wrapper (`clerkInstrumentHandler`) so that
+  // Clerk sees every refusal and every tool call (reporting.ts). The verdict is
+  // still ours: `verifyCaller` is the wrapper's `verifyToken`, and a request the
+  // wrapper refuses is answered with OUR response for that verdict (below), never
+  // with the wrapper's own body or challenge.
+  let verdict: CallerResult | undefined;
+  let reachedHandler = false;
+  const flight = beginReportFlight(deps.reportToClerk);
+  const authed = clerkInstrumentHandler(
+    async (verified, { authInfo }) => {
+      reachedHandler = true;
+      if (!verdict?.ok) throw new Error("handler reached without a verified caller");
+      return handleVerified(verified, verdict.caller, authInfo, config, deps);
+    },
+    {
+      // No public methods: a request without a credential is always refused.
+      discoverable: false,
+      verifyToken: async () => {
+        verdict = await verifyCaller(request, config);
+        if (verdict.ok) return clerkAuthInfoFor(verdict.caller);
+        throw verdict.reason === "unauthorized"
+          ? rejectedCredential()
+          : undecidedCredential(verdict.reason);
+      },
+      reporting: deps.reportToClerk ? { fetch: reportingFetch } : false,
+    },
+  );
+  let response = await authed(request, { CLERK_SECRET_KEY: config.secretKey }, flight.ctx);
+  if (!reachedHandler) response = refusalFor(verdict, request, config) ?? response;
+
+  // Read the answer through (a Convex HTTP action must not stream past its own
+  // return), so Clerk's reports, which are sent once the response is over, can
+  // finish; then hand them off. Neither can change the response.
+  const bytes = await response.arrayBuffer();
+  await flight.settle();
+  return new Response(bytes.byteLength > 0 ? bytes : null, {
+    status: response.status,
+    headers: response.headers,
+  });
+}
+
+/**
+ * The response for a request Clerk's wrapper refused: the same ones this
+ * endpoint always gave, whatever the wrapper's own body and challenge say.
+ * `undefined` when there is nothing of ours to say (the wrapper's answer stands).
+ */
+function refusalFor(
+  verdict: CallerResult | undefined,
+  request: Request,
+  config: McpConfig,
+): Response | undefined {
+  if (verdict === undefined) {
+    // The wrapper refused before asking us: no usable bearer credential.
+    console.warn(
+      JSON.stringify({
+        msg: "mcp_auth_failed",
+        stage: request.headers.has("authorization") ? "malformed_token" : "missing_token",
+      }),
+    );
     return unauthorized(config);
   }
-  const { caller } = result;
+  if (verdict.ok) return undefined;
+  if (verdict.reason === "upstream") return json(502, { error: "auth upstream unavailable" });
+  if (verdict.reason === "unconfigured") {
+    // e.g. an OAuth JWT with no CLERK_JWT_KEY: fails closed, never verified remotely.
+    return json(503, { error: "mcp is not configured" });
+  }
+  return unauthorized(config);
+}
 
+/** The scope a named tool needs, or undefined for a name this server does not know. */
+function scopeForTool(name: string): McpScope | undefined {
+  return toolByName(name)?.scope ?? (name === FEEDBACK_TOOL_NAME ? FEEDBACK_SCOPE : undefined);
+}
+
+async function handleVerified(
+  request: Request,
+  caller: McpCaller,
+  authInfo: AuthInfo | undefined,
+  config: McpConfig,
+  deps: McpDeps,
+): Promise<Response> {
   // A credential that carries none of this server's scopes can do nothing here.
   if (!caller.scopes.some((s) => (MCP_SCOPES as readonly string[]).includes(s))) {
     return insufficientScope(config, MCP_SCOPES[0]);
@@ -271,9 +373,9 @@ export async function handleMcpPost(
   // ---- scope check for a named tool ---------------------------------------
   const body = parsed as { method?: unknown; params?: { name?: unknown } };
   if (body && body.method === "tools/call" && typeof body.params?.name === "string") {
-    const tool = toolByName(body.params.name);
-    if (tool && !caller.scopes.includes(tool.scope)) {
-      return insufficientScope(config, tool.scope);
+    const scope = scopeForTool(body.params.name);
+    if (scope && !caller.scopes.includes(scope)) {
+      return insufficientScope(config, scope);
     }
   }
 
@@ -325,7 +427,7 @@ export async function handleMcpPost(
     const wait = sessionRefused();
     if (wait !== undefined) return slowDown(wait);
   }
-  const server = buildServer(tools, ctx, caller, reusedSession, deps);
+  const server = buildServer(tools, ctx, caller, reusedSession, deps, config);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -342,7 +444,7 @@ export async function handleMcpPost(
     headers: forwardedHeaders,
     body: text,
   });
-  const response = await transport.handleRequest(forwarded, { parsedBody: parsed });
+  const response = await transport.handleRequest(forwarded, { parsedBody: parsed, authInfo });
   const wait = sessionRefused();
   if (wait !== undefined) return slowDown(wait);
 
@@ -393,14 +495,47 @@ async function onlyForAdmins(
   }
 }
 
+/**
+ * One finished call as the usage event sees it. Fire and forget: usage never
+ * delays or fails the call it describes.
+ */
+function reportUsage(
+  deps: McpDeps,
+  caller: McpCaller,
+  tool: { name: string; dryRun?: true },
+  started: number,
+  ok: boolean,
+): void {
+  try {
+    void deps
+      .recordUsage?.(caller.subject, {
+        tool: tool.name,
+        via: caller.via,
+        credentialId: caller.credentialId,
+        ok,
+        ms: Date.now() - started,
+        dryRun: tool.dryRun === true,
+      })
+      ?.catch(() => {});
+  } catch {
+    // telemetry never fails a call
+  }
+}
+
 function buildServer(
   tools: readonly McpToolRow[],
   ctx: ToolContext,
   caller: McpCaller,
   reusedSession: () => boolean,
   deps: McpDeps,
+  config: McpConfig,
 ): McpServer {
   const server = new McpServer(SERVER_INFO, { instructions: MCP_GUIDE });
+  // Before any tool is registered, so every tool call, initialize and list
+  // request is reported to Clerk (reporting.ts) and each tool's own time is
+  // measured. Clerk's own `submit_feedback` is registered by us below, so it
+  // goes through the same scope, session and usage rules as every other tool.
+  clerkInstrumentServer(server, { tools: false });
   if (tools.length === 0) {
     // The SDK wires tools/list only once a tool is registered. A credential
     // whose scopes cover no tool still gets an honest empty list, not
@@ -420,23 +555,7 @@ function buildServer(
       },
       async (args: Record<string, unknown>) => {
         const started = Date.now();
-        // Fire and forget: usage never delays or fails the call it describes.
-        const report = (ok: boolean) => {
-          try {
-            void deps
-              .recordUsage?.(caller.subject, {
-                tool: tool.name,
-                via: caller.via,
-                credentialId: caller.credentialId,
-                ok,
-                ms: Date.now() - started,
-                dryRun: tool.dryRun === true,
-              })
-              ?.catch(() => {});
-          } catch {
-            // telemetry never fails a call
-          }
-        };
+        const report = (ok: boolean) => reportUsage(deps, caller, tool, started, ok);
         try {
           // The request's `calls` token was taken in handleMcpPost; a writing
           // tool takes the `writes` one as well.
@@ -466,6 +585,41 @@ function buildServer(
           };
         }
       },
+    );
+  }
+  // `submit_feedback` is a read tool: listed where the other tools are (so never
+  // for a signed-in non-admin's tools/list), needing `sets:read`, taking only the
+  // request's own `calls` token, and counted in usage like the rest. Only an
+  // admin may use it, decided the way every tool's is: through the caller's own
+  // session, by the public Convex function the web app uses.
+  if (tools.length > 0 && caller.scopes.includes(FEEDBACK_SCOPE)) {
+    const feedback = feedbackRegistration(config.secretKey, SERVER_INFO);
+    server.registerTool(
+      feedback.name,
+      feedback.config as never,
+      (async (input: unknown, extra: unknown) => {
+        const started = Date.now();
+        const usage = { name: feedback.name };
+        try {
+          const convex = await ctx.convex();
+          const { isAdmin } = await convex.query(api.mcpAccess.whoami, {});
+          if (!isAdmin) throw new Error("not an admin");
+          const result = await feedback.callback(input, extra);
+          const ok = result.isError !== true;
+          const line = toolCallLine(feedback.name, caller, ok, reusedSession());
+          if (ok) console.log(line);
+          else console.warn(line);
+          reportUsage(deps, caller, usage, started, ok);
+          return result;
+        } catch {
+          console.warn(toolCallLine(feedback.name, caller, false, reusedSession()));
+          reportUsage(deps, caller, usage, started, false);
+          return {
+            isError: true,
+            content: [{ type: "text" as const, text: TOOL_FAILED_TEXT }],
+          };
+        }
+      }) as never,
     );
   }
   return server;

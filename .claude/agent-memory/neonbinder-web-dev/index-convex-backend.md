@@ -102,3 +102,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Scheduled function names: live vs test](convex-scheduled-function-names-differ-live-vs-test.md) — `module.js:name` live, `module:name` in convex-test; normalise before matching
 - [MCP SDK web transport runs in Convex default runtime](reference_mcp_sdk_web_transport_runs_in_convex_default_runtime.md) — per-request server+transport, zod peer, Clerk verifyMachineAuthToken for OAuth; no "use node"
 - [Rate limiter component runs in convex-test](reference_rate_limiter_component_registers_in_convex_test.md) — `/test` register() runs it for real; `convex codegen` regenerates api.d.ts + components
+- [Clerk mcp-tools reporting in a Convex HTTP action](reference_clerk_mcp_tools_reporting_in_a_convex_http_action.md) — wrap + our verifyToken, substitute our refusals, recording fetch + scheduled action, 1 s refusal gather

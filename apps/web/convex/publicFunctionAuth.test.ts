@@ -6414,9 +6414,18 @@ describe("NEO-928: mcpAccess.whoami answers only the caller's own role", () => {
  */
 describe("NEO-928: the MCP layer calls only public functions", () => {
   test("no file under convex/mcp/ reaches an internal or *As function", () => {
-    for (const file of ["registry.ts", "server.ts", "session.ts", "auth.ts", "limits.ts"]) {
+    for (const file of [
+      "registry.ts",
+      "server.ts",
+      "session.ts",
+      "auth.ts",
+      "limits.ts",
+      "reporting.ts",
+    ]) {
       const src = readFileSync(join(__dirname, "mcp", file), "utf8");
-      expect(src, file).not.toMatch(/internal\.(?!posthog\.captureEvent)/);
+      // The two internal hand-offs the MCP schedules: usage (PostHog) and the
+      // activity reports to Clerk (no caller data, no secret in their arguments).
+      expect(src, file).not.toMatch(/internal\.(?!posthog\.captureEvent|mcpReport\.send)/);
       expect(src, file).not.toMatch(/\b\w+As\b\s*[,)]/);
     }
   });

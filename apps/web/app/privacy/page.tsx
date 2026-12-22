@@ -355,7 +355,9 @@ export default function PrivacyPage() {
               NeonBinder admins can connect an AI assistant to NeonBinder with their own sign-in. The
               assistant can look up players and teams and help finish building the card sets we
               keep for everyone. Its tools do set building only: none of them read your collection,
-              your boxes or your sales.
+              your boxes or your sales. Clerk, our sign-in provider, receives the name, outcome and
+              timing of each tool an assistant runs, which assistant it is, and any feedback the
+              assistant sends, never what it read or wrote.
             </P>
           </Section>
 

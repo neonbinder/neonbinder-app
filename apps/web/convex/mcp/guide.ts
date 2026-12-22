@@ -23,6 +23,7 @@ How the work goes
 4. set_answer_preview shows what an answer would do and writes nothing.
    set_answer applies it.
 5. player_search, team_search and league_list find the ids an answer needs.
+6. submit_feedback tells NeonBinder's developers about a gap in these tools.
 
 Rules
 - Always answer a name. Answer a name question with the player or team it is,

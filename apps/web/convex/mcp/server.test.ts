@@ -16,6 +16,7 @@ import schema from "../schema";
 import { MCP_GUIDE } from "./guide";
 import { Protocol } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import { handleMcpPost, productionDeps, type McpDeps, type McpUsageEvent } from "./server";
+import { REPORT_WAIT_CAP_MS, type ClerkReportBatch } from "./reporting";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -55,6 +56,9 @@ const ALL_TOOLS = [
   "league_list",
 ];
 
+/** Clerk's own feedback tool, which the server lists beside the registry's tools. */
+const FEEDBACK_TOOL = "submit_feedback";
+
 const SETS_RESULT = {
   sets: [{ setId: "k1", label: "2026 Topps Series 1", sportLabel: "Baseball" }],
   total: 1,
@@ -63,7 +67,12 @@ const SETS_RESULT = {
   sports: [{ sportId: "s1", label: "Baseball" }],
 };
 
+/** Every body posted to Clerk's feedback endpoint, in order. */
+const feedbackPosts: string[] = [];
+
 type ClerkOpts = {
+  /** The answer to Clerk's feedback endpoint (default: stored). */
+  feedback?: { status: number; body?: unknown };
   verify?: { status: number; body?: unknown };
   sessions?: Record<string, { user_id: string; status: string }>;
   mint?: { status: number; body?: unknown };
@@ -77,6 +86,12 @@ function stubClerk(opts: ClerkOpts = {}) {
     calls.push(`${method} ${url}`);
     const reply = (status: number, body: unknown) =>
       new Response(JSON.stringify(body), { status });
+    if (url.endsWith("/v1/feedback")) {
+      feedbackPosts.push(String(init?.body ?? ""));
+      return opts.feedback
+        ? reply(opts.feedback.status, opts.feedback.body ?? {})
+        : reply(200, { id: "fb_1", created_at: "2026-12-22T00:00:00Z" });
+    }
     if (url.includes("/api_keys/verify")) {
       return opts.verify
         ? reply(opts.verify.status, opts.verify.body ?? {})
@@ -229,6 +244,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  feedbackPosts.length = 0;
   delete process.env.CLERK_JWT_KEY;
   delete process.env.CLERK_SECRET_KEY;
   delete process.env.CLERK_FRONTEND_API_URL;
@@ -385,11 +401,12 @@ describe("tools/list is the registry filtered by scope", () => {
     stubClerk();
     const { json } = await call(rpc("tools/list"));
     const tools = json?.result.tools as Array<Record<string, any>>;
-    expect(tools.map((t) => t.name).sort()).toEqual([...ALL_TOOLS].sort());
+    expect(tools.map((t) => t.name).sort()).toEqual([...ALL_TOOLS, FEEDBACK_TOOL].sort());
     for (const tool of tools) {
       expect(tool.inputSchema.type).toBe("object");
       // A write carries no readOnlyHint; every read carries it (ChatGPT runs those without asking).
       if (WRITE_TOOLS.includes(tool.name)) expect(tool.annotations.readOnlyHint).toBeUndefined();
+      else if (tool.name === FEEDBACK_TOOL) expect(tool.annotations.readOnlyHint).toBe(false);
       else expect(tool.annotations.readOnlyHint).toBe(true);
     }
     expect(tools.find((t) => t.name === "sets_to_build")?.outputSchema).toBeDefined();
@@ -401,7 +418,9 @@ describe("tools/list is the registry filtered by scope", () => {
     });
     const { json } = await call(rpc("tools/list"));
     const names = (json?.result.tools as Array<{ name: string }>).map((t) => t.name).sort();
-    expect(names).toEqual(ALL_TOOLS.filter((n) => !WRITE_TOOLS.includes(n)).sort());
+    expect(names).toEqual(
+      [...ALL_TOOLS.filter((n) => !WRITE_TOOLS.includes(n)), FEEDBACK_TOOL].sort(),
+    );
   });
 
   test("a sets:build-only key lists the writes and none of the reads", async () => {
@@ -996,7 +1015,7 @@ describe("a caller who is not an admin", () => {
     stubClerk();
     const deps = fakeDeps(undefined, { isAdmin: "throws" });
     const { json } = await call(rpc("tools/list"), {}, deps);
-    expect(json?.result.tools).toHaveLength(ALL_TOOLS.length);
+    expect(json?.result.tools).toHaveLength(ALL_TOOLS.length + 1);
   });
 
   test("the probe runs only for tools/list", async () => {
@@ -1363,5 +1382,263 @@ describe("tool inputs are capped", () => {
     const { json } = await callTool(tool as string, args as Record<string, unknown>, deps);
     expect(json?.result?.isError ?? json?.error).toBeTruthy();
     expect(deps.ran).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-928: what the MCP tells Clerk about itself (reporting.ts)
+// ---------------------------------------------------------------------------
+
+function reportingDeps(deps: FakeDeps = fakeDeps()) {
+  const reports: ClerkReportBatch[] = [];
+  deps.reportToClerk = async (batch) => {
+    reports.push(batch);
+  };
+  return { deps, reports };
+}
+
+const eventsOf = (reports: ClerkReportBatch[]) =>
+  reports.flatMap((r) => (JSON.parse(r.batch) as { events: Array<Record<string, any>> }).events);
+
+describe("tool calls are reported to Clerk, without what they carried", () => {
+  test("one report per tool call: name, outcome, timing and ids, never an argument or a result", async () => {
+    stubClerk();
+    const { deps, reports } = reportingDeps(
+      fakeDeps(async () => [{ name: "SENTINEL_RESULT_NAME", note: "SENTINEL_RESULT_NOTE" }]),
+    );
+    const { res, json } = await callTool("player_search", { query: "SENTINEL_ARGUMENT" }, deps);
+    expect(res.status).toBe(200);
+    expect(json?.result.isError).toBeUndefined();
+    const events = eventsOf(reports);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: "tool_call",
+      tool_name: "player_search",
+      status: "success",
+      server_name: "neonbinder",
+      user_id: SUBJECT,
+      client_id: KEY_ID,
+      oauth_access_token_id: KEY_ID,
+    });
+    expect(typeof events[0].duration_ms).toBe("number");
+    const wire = reports.map((r) => r.batch).join("\n");
+    for (const secret of [
+      "SENTINEL_ARGUMENT",
+      "SENTINEL_RESULT_NAME",
+      "SENTINEL_RESULT_NOTE",
+      KEY,
+      SECRET_KEY,
+      JWT,
+      TICKET,
+    ]) {
+      expect(wire).not.toContain(secret);
+    }
+  });
+
+  test("a call that failed is reported as an error, with no word of why", async () => {
+    stubClerk();
+    const { deps, reports } = reportingDeps(
+      fakeDeps(async () => {
+        throw new Error("SENTINEL_UPSTREAM_TEXT");
+      }),
+    );
+    const { json } = await callTool("player_search", { query: "x" }, deps);
+    expect(json?.result.isError).toBe(true);
+    const events = eventsOf(reports);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ type: "tool_call", tool_name: "player_search", status: "error" });
+    expect(reports.map((r) => r.batch).join("")).not.toContain("SENTINEL_UPSTREAM_TEXT");
+  });
+
+  test("initialize and tools/list are reported too, and neither is a tool call", async () => {
+    stubClerk();
+    const { deps, reports } = reportingDeps();
+    await call(rpc("initialize", INIT), {}, deps);
+    await call(rpc("tools/list"), {}, deps);
+    const types = eventsOf(reports).map((e) => e.type);
+    expect(types).toContain("client_initialized");
+    expect(types).toContain("list_request");
+    expect(types).not.toContain("tool_call");
+  });
+
+  test("with no reporting configured nothing is sent and the answer is the same", async () => {
+    stubClerk();
+    const plain = await call(rpc("tools/list"), {}, fakeDeps());
+    const { deps, reports } = reportingDeps();
+    const reported = await call(rpc("tools/list"), {}, deps);
+    expect(reported.res.status).toBe(plain.res.status);
+    expect(reported.json).toEqual(plain.json);
+    expect(reports.length).toBeGreaterThan(0);
+  });
+});
+
+describe("a refusal is reported to Clerk and answered as before", () => {
+  test("a bad key: the same 401 challenge, and one auth-failure report with no credential in it", async () => {
+    stubClerk({ verify: { status: 401, body: {} } });
+    const { deps, reports } = reportingDeps();
+    const started = Date.now();
+    const { res } = await call(rpc("tools/list"), { token: "ak_live_not_a_real_key" }, deps);
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toBe(CHALLENGE);
+    const events = eventsOf(reports);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: "auth_failure",
+      reason: "invalid_token",
+      http_status: 401,
+      method: "tools/list",
+    });
+    expect(reports.map((r) => r.batch).join("")).not.toContain("ak_live_not_a_real_key");
+    // Clerk gathers a burst of refusals for a second before it sends them; the
+    // answer waits that long at most, never longer than the cap.
+    expect(Date.now() - started).toBeLessThan(REPORT_WAIT_CAP_MS + 500);
+  });
+
+  test("no credential at all: the same 401 and a report that names the method", async () => {
+    stubClerk();
+    const { deps, reports } = reportingDeps();
+    const { res, json } = await call(rpc("tools/call", { name: "set_answer", arguments: {} }), { token: null }, deps);
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toBe(CHALLENGE);
+    expect(json).toEqual({ error: "invalid credentials" });
+    const events = eventsOf(reports);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: "auth_failure",
+      reason: "missing_token",
+      http_status: 401,
+      method: "tools/call",
+      tool_name: "set_answer",
+    });
+  });
+
+  test("Clerk being down is still a 502 and is not reported as an auth failure", async () => {
+    stubClerk({ verify: { status: 503, body: {} } });
+    const { deps, reports } = reportingDeps();
+    const { res, json } = await call(rpc("tools/list"), {}, deps);
+    expect(res.status).toBe(502);
+    expect(json).toEqual({ error: "auth upstream unavailable" });
+    expect(eventsOf(reports)).toEqual([]);
+  });
+});
+
+describe("a report that goes wrong never changes the response", () => {
+  test("a hand-off that rejects: the same answer, no error", async () => {
+    stubClerk();
+    const plain = await call(rpc("tools/list"), {}, fakeDeps());
+    const deps = fakeDeps();
+    deps.reportToClerk = async () => {
+      throw new Error("scheduler down");
+    };
+    const { res, json } = await call(rpc("tools/list"), {}, deps);
+    expect(res.status).toBe(200);
+    expect(json).toEqual(plain.json);
+  });
+
+  test("a hand-off that never answers: the response is held for the cap and no longer", async () => {
+    stubClerk();
+    const deps = fakeDeps();
+    deps.reportToClerk = () => new Promise<void>(() => {});
+    const started = Date.now();
+    const { res } = await call(rpc("tools/list"), {}, deps);
+    const waited = Date.now() - started;
+    expect(res.status).toBe(200);
+    expect(waited).toBeGreaterThanOrEqual(REPORT_WAIT_CAP_MS - 50);
+    expect(waited).toBeLessThan(REPORT_WAIT_CAP_MS + 750);
+  });
+
+  test("production wiring schedules the hand-off and carries no secret in its arguments", async () => {
+    stubClerk();
+    const scheduled: Array<{ delay: number; ref: unknown; args: unknown }> = [];
+    const ctx = {
+      scheduler: {
+        runAfter: async (delay: number, ref: unknown, args: unknown) => {
+          scheduled.push({ delay, ref, args });
+        },
+      },
+    };
+    const wired = productionDeps(ctx as never);
+    expect(wired.reportToClerk).toBeTypeOf("function");
+    await wired.reportToClerk?.({ batch: '{"events":[]}' });
+    expect(scheduled).toHaveLength(1);
+    expect(scheduled[0].delay).toBe(0);
+    expect(getFunctionName(scheduled[0].ref as never)).toBe("mcpReport:send");
+    expect(scheduled[0].args).toEqual({ batch: '{"events":[]}' });
+  });
+});
+
+describe("submit_feedback: a read tool like the others", () => {
+  const FEEDBACK = {
+    kind: "missing",
+    task: "Answer a team question",
+    description: "SENTINEL_FEEDBACK_TEXT: no tool lists a team's alias.",
+  };
+
+  test("an admin sees it in tools/list; a signed-in non-admin sees nothing", async () => {
+    stubClerk();
+    const admin = await call(rpc("tools/list"), {}, fakeDeps());
+    expect((admin.json?.result.tools as Array<{ name: string }>).map((t) => t.name)).toContain(FEEDBACK_TOOL);
+    const other = await call(rpc("tools/list"), {}, fakeDeps(undefined, { isAdmin: false }));
+    expect(other.json?.result.tools).toEqual([]);
+  });
+
+  test("it needs sets:read: a sets:build-only key is a 403 asking for it, before any session", async () => {
+    keyWith(["sets:build"]);
+    const deps = fakeDeps();
+    const { res } = await callTool(FEEDBACK_TOOL, FEEDBACK, deps);
+    expect(res.status).toBe(403);
+    expect(res.headers.get("www-authenticate")).toContain('error="insufficient_scope", scope="sets:read"');
+    expect(deps.clients).toHaveLength(0);
+    expect(feedbackPosts).toEqual([]);
+  });
+
+  test("an admin's feedback is stored with Clerk; it takes the request's calls token only, and usage counts it", async () => {
+    stubClerk();
+    const deps = fakeDeps();
+    const { res, json } = await callTool(FEEDBACK_TOOL, FEEDBACK, deps);
+    expect(res.status).toBe(200);
+    expect(json?.result.isError).toBeUndefined();
+    expect(json?.result.structuredContent).toEqual({ feedback_id: "fb_1", received: true });
+    expect(feedbackPosts).toHaveLength(1);
+    expect(JSON.parse(feedbackPosts[0])).toMatchObject({ kind: "missing", user_id: SUBJECT });
+    expect(deps.taken.map((t) => t.budget)).toEqual(["calls"]);
+    expect(deps.usage).toEqual([
+      {
+        subject: SUBJECT,
+        event: expect.objectContaining({ tool: FEEDBACK_TOOL, ok: true, dryRun: false, credentialId: KEY_ID }),
+      },
+    ]);
+  });
+
+  test("a non-admin who calls it anyway gets the constant refusal and nothing reaches Clerk", async () => {
+    stubClerk();
+    const deps = fakeDeps(undefined, { isAdmin: false });
+    const { json } = await callTool(FEEDBACK_TOOL, FEEDBACK, deps);
+    expect(json?.result.isError).toBe(true);
+    expect(json?.result.content[0].text).toMatch(/could not run this tool/);
+    expect(feedbackPosts).toEqual([]);
+    expect(deps.usage[0]?.event).toMatchObject({ tool: FEEDBACK_TOOL, ok: false });
+  });
+
+  test("Clerk refusing the feedback is a failed call, with Clerk's own words", async () => {
+    stubClerk({ feedback: { status: 429, body: {} } });
+    const deps = fakeDeps();
+    const { json } = await callTool(FEEDBACK_TOOL, FEEDBACK, deps);
+    expect(json?.result.isError).toBe(true);
+    expect(deps.usage[0]?.event).toMatchObject({ tool: FEEDBACK_TOOL, ok: false });
+  });
+
+  test("the feedback call is reported to Clerk like any tool call, without its text", async () => {
+    stubClerk();
+    const { deps, reports } = reportingDeps();
+    await callTool(FEEDBACK_TOOL, FEEDBACK, deps);
+    const events = eventsOf(reports);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ type: "tool_call", tool_name: FEEDBACK_TOOL, status: "success" });
+    expect(reports.map((r) => r.batch).join("")).not.toContain("SENTINEL_FEEDBACK_TEXT");
+  });
+
+  test("the guide names it in one line", () => {
+    expect(MCP_GUIDE).toContain("submit_feedback tells NeonBinder's developers about a gap in these tools");
   });
 });

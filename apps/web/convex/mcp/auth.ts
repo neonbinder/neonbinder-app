@@ -80,6 +80,8 @@ export type McpCaller = {
   /** The key's public `ak_…` id, or the OAuth token's id. Safe to log. */
   credentialId: string;
   via: "key" | "oauth";
+  /** The OAuth client the token was issued to (an OAuth token only). Reported to Clerk. */
+  clientId?: string;
 };
 
 export type CallerResult =
@@ -266,6 +268,7 @@ async function verifyOAuth(
     subject?: unknown;
     scopes?: unknown;
     aud?: unknown;
+    clientId?: unknown;
     revoked?: unknown;
     expired?: unknown;
   };
@@ -295,6 +298,9 @@ async function verifyOAuth(
       scopes,
       credentialId: typeof claims.id === "string" ? claims.id : "unknown",
       via: "oauth",
+      ...(typeof claims.clientId === "string" && claims.clientId
+        ? { clientId: claims.clientId }
+        : {}),
     },
   };
 }
