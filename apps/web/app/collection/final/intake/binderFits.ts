@@ -19,6 +19,9 @@
  *   setting can leave a binder out. Its last answer stays shown until the new
  *   one lands, so its Fits buttons never vanish mid-read (focus stays put).
  * - A failed read keeps nothing new, and is asked again with the next change.
+ * - Pending (`pendingOf`): a card on a tile that is being asked and has no
+ *   answer yet, so the tile can say it is checking. A forgotten card keeps
+ *   its last answer, so it is not pending; nor is one whose read failed.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -75,6 +78,10 @@ export function fitsScope(
   return JSON.stringify([homeId, smart.map((c) => [c.id, c.name, c.smartRule, c.settings ?? null])]);
 }
 
+function emptyCache(scope: string): Cache {
+  return { scope, byCard: new Map(), stale: new Set(), round: 0, failed: new Set() };
+}
+
 interface Cache {
   scope: string;
   byCard: ReadonlyMap<string, SuggestedBinder[]>;
@@ -82,11 +89,15 @@ interface Cache {
   stale: ReadonlySet<string>;
   /** Bumped by `forget`, so a card forgotten while its read was out is asked again. */
   round: number;
+  /** Cards whose last read failed with no answer kept: not shown as pending. */
+  failed: ReadonlySet<string>;
 }
 
 export interface BinderFits {
   /** The binders a card fits; undefined while it is being asked (or not asked). */
   fitsOf: (cardId: Id<"cardChecklist"> | null | undefined) => SuggestedBinder[] | undefined;
+  /** The card is on a tile and its first answer has not landed yet (and its read has not failed). */
+  pendingOf: (cardId: Id<"cardChecklist"> | null | undefined) => boolean;
   /** A copy of the card was saved: it is asked again if it is still on a tile, its last answer shown meanwhile. */
   forget: (cardId: Id<"cardChecklist">) => void;
 }
@@ -105,12 +116,13 @@ export function useBinderFits({
   read: FitsReader | null;
   scope: string | null;
 }): BinderFits {
-  const [cache, setCache] = useState<Cache>({ scope: scope ?? "", byCard: new Map(), stale: new Set(), round: 0 });
+  const [cache, setCache] = useState<Cache>(() => emptyCache(scope ?? ""));
   // A new scope starts over (set while rendering, so no render shows the old answers).
   const current = scope ?? "";
-  if (cache.scope !== current) setCache({ scope: current, byCard: new Map(), stale: new Set(), round: 0 });
+  if (cache.scope !== current) setCache(emptyCache(current));
   const byCard = cache.scope === current ? cache.byCard : null;
   const stale = cache.scope === current ? cache.stale : null;
+  const failed = cache.scope === current ? cache.failed : null;
 
   /** `scope|cardId` → the read that is asking for it now. A newer read, or a forget, supersedes it. */
   const asking = useRef(new Map<string, number>());
@@ -144,21 +156,36 @@ export function useBinderFits({
             if (prev.scope !== scope) return prev;
             const next = new Map(prev.byCard);
             const nextStale = new Set(prev.stale);
+            const nextFailed = new Set(prev.failed);
             for (const id of mine) {
               next.set(id, got.get(id) ?? []);
               nextStale.delete(id);
+              nextFailed.delete(id);
             }
-            return { ...prev, byCard: next, stale: nextStale };
+            return { ...prev, byCard: next, stale: nextStale, failed: nextFailed };
           });
         },
         // Keep nothing new (a forgotten card keeps showing its last answer): asked again with the next change.
-        () => void stillMine(),
+        // A card with no answer stops reading as pending, so its tile does not say "checking" for good.
+        () => {
+          const mine = stillMine();
+          if (mine.length === 0) return;
+          setCache((prev) => (prev.scope !== scope ? prev : { ...prev, failed: new Set([...prev.failed, ...mine]) }));
+        },
       );
     }
   }, [missingKey, read, scope, cache.round]);
 
   return {
     fitsOf: (cardId) => (cardId && byCard ? byCard.get(cardId) : undefined),
+    pendingOf: (cardId) =>
+      !!cardId &&
+      read !== null &&
+      scope !== null &&
+      !!byCard &&
+      !byCard.has(cardId) &&
+      !failed?.has(cardId) &&
+      cardIds.includes(cardId),
     forget: (cardId) => {
       if (scope !== null) asking.current.delete(`${scope}|${cardId}`);
       setCache((prev) => ({ ...prev, stale: new Set(prev.stale).add(cardId), round: prev.round + 1 }));

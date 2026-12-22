@@ -2008,6 +2008,7 @@ function RunWorkspace({
     save: (row, total, priceCents) => saveRow(row, total, priceCents),
     fileIn: (row, binder) => saveRow(row, undefined, undefined, binder),
     fitsOf: (row) => fits.fitsOf(row.cardId),
+    fitsPending: (row) => fits.pendingOf(row.cardId),
     setCount: (row, total) => setCounts((c) => ({ ...c, [row.pairId]: total })),
     count: (row) => counts[row.pairId] ?? proposedCount(row),
     pick: (row, cardId) => void pick({ runId: run._id, pairId: row.pairId, cardId }).catch(fail),
@@ -2794,6 +2795,8 @@ interface RowActions {
   fileIn: (row: IntakeMatchRow, binder: SuggestedBinder) => boolean;
   /** NEO-925 — the smart binders the card fits; undefined while asked, or with nothing to ask. */
   fitsOf: (row: IntakeMatchRow) => SuggestedBinder[] | undefined;
+  /** NEO-925 — the card's Fits answer is on its way (the tile says it is checking). */
+  fitsPending: (row: IntakeMatchRow) => boolean;
   setCount: (row: IntakeMatchRow, total: number) => void;
   count: (row: IntakeMatchRow) => number;
   pick: (row: IntakeMatchRow, cardId: Id<"cardChecklist"> | null) => void;
@@ -3542,7 +3545,22 @@ function ReviewTile({
           Review
         </NeonButton>
         <CountField row={row} actions={actions} disabled={!canSave} onEnter={onSaved} describedBy={titleId} />
-        {price && (
+      </div>
+      {/* Under Save, so the top card's Save stays put when the answer lands. */}
+      <FitsRow
+        label={label}
+        fits={actions.fitsOf(row)}
+        pending={actions.fitsPending(row)}
+        canSave={canSave}
+        reasonId={!canSave ? reasonId : undefined}
+        buttonClassName="max-sm:min-h-11"
+        onFile={(binder) => {
+          if (actions.fileIn(row, binder) && canSave) onSaved();
+        }}
+      />
+      {/* A box run's own price, under the Fits row: a Fits save files to a binder, where no price applies. */}
+      {price && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
           <PriceInput
             owner={row.pairId}
             cardLabel={label}
@@ -3554,21 +3572,14 @@ function ReviewTile({
               if (price.enter(row, text)) onSaved();
             }}
           />
-        )}
-      </div>
-      {/* Under Save, so the top card's Save stays put when the answer lands. */}
-      <FitsRow
-        label={label}
-        fits={actions.fitsOf(row)}
-        canSave={canSave}
-        reasonId={!canSave ? reasonId : undefined}
-        onFile={(binder) => {
-          if (actions.fileIn(row, binder) && canSave) onSaved();
-        }}
-      />
+        </div>
+      )}
     </article>
   );
 }
+
+/** NEO-925 — the Fits row while its answer is on its way. */
+export const FITS_CHECKING_LINE = "Checking your binders…";
 
 /**
  * NEO-925 — one button per smart binder the card fits: "Fits: <binder>",
@@ -3581,6 +3592,7 @@ function ReviewTile({
 function FitsRow({
   label,
   fits,
+  pending,
   canSave,
   reasonId,
   onFile,
@@ -3589,14 +3601,19 @@ function FitsRow({
 }: {
   label: string;
   fits: SuggestedBinder[] | undefined;
+  /** The answer is on its way: a quiet line holds the row's place until it lands. */
+  pending: boolean;
   canSave: boolean;
   /** Why the card can't be saved yet, when it can't. */
   reasonId?: string;
   onFile: (binder: SuggestedBinder) => void;
   className?: string;
-  /** Extra size classes for each button (the drawer's phone touch target). */
+  /** Extra size classes for each button (the phone touch target). */
   buttonClassName?: string;
 }) {
+  // Not a live region: with many tiles it would be read out once per card.
+  // It is plain text in the tile, so a screen reader meets it in place.
+  if (!fits && pending) return <p className={`m-0 text-xs text-ink-3 ${className}`}>{FITS_CHECKING_LINE}</p>;
   if (!fits || fits.length === 0) return null;
   return (
     <div className={`flex flex-wrap items-center gap-1.5 ${className}`}>
@@ -4000,6 +4017,7 @@ function Drawer({
       <FitsRow
         label={cardLabel(row.card)}
         fits={actions.fitsOf(row)}
+        pending={actions.fitsPending(row)}
         canSave={canSave}
         className="-mt-1"
         buttonClassName="max-sm:min-h-11"

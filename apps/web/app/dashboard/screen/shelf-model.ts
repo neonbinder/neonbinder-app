@@ -43,6 +43,8 @@ export interface ShelfBinder {
    * links open on the Inventory side. Absent: none.
    */
   couldFitBoxed?: readonly string[];
+  /** NEO-925 — the box each boxed could-fit card is in (its first), by card id. A card missing here reads "In a box". */
+  couldFitBoxNames?: Readonly<Record<string, string>>;
   /** Only when a smart binder's rule names a checklist. */
   checklist: { have: number; total: number; percent: number } | null;
   /**

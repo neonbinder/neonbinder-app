@@ -993,7 +993,9 @@ export const newListings = query({
  * collector never declined it for this binder. In the fits' order, at most
  * `COULD_FIT_CARDS`. `boxed`: the ones whose copies outside this binder are
  * all in boxes (owned, not held), so the dashboard opens them on the
- * Inventory side. Read once on mount, one binder per call.
+ * Inventory side, each with the name of the first box holding a copy (its
+ * oldest copy line in a box; absent when no box line is found, a fits row
+ * a step behind a move). Read once on mount, one binder per call.
  *
  * Bounded: the first `COULD_FIT_SCAN` fits rows, and at most
  * `COULD_FIT_CHECKS` owned ones checked (each one indexed read of its lines
@@ -1011,7 +1013,7 @@ export const couldFit = query({
     v.object({
       cardIds: v.array(v.id("cardChecklist")),
       more: v.boolean(),
-      boxed: v.array(v.id("cardChecklist")),
+      boxed: v.array(v.object({ cardId: v.id("cardChecklist"), boxName: v.optional(v.string()) })),
     }),
     v.null(),
   ),
@@ -1032,7 +1034,16 @@ export const couldFit = query({
     let more = fits.length > COULD_FIT_SCAN || !state.complete;
     const extraCopies = binder.settings?.extraCopies === true;
     const cardIds: Array<Id<"cardChecklist">> = [];
-    const boxed: Array<Id<"cardChecklist">> = [];
+    const boxed: Array<{ cardId: Id<"cardChecklist">; boxName?: string }> = [];
+    /** A home's name when it is one of the caller's boxes, else null; each home read once. */
+    const boxNames = new Map<string, string | null>();
+    const boxNameOf = async (homeId: Id<"collectionContainers">): Promise<string | null> => {
+      if (!boxNames.has(homeId)) {
+        const home = await ctx.db.get(homeId);
+        boxNames.set(homeId, home && home.ownerId === ownerId && home.kind === "box" ? home.name : null);
+      }
+      return boxNames.get(homeId) ?? null;
+    };
     let checks = 0;
     for (const fit of fits.slice(0, COULD_FIT_SCAN)) {
       if ((fit.owned ?? fit.held) !== true) continue;
@@ -1041,12 +1052,14 @@ export const couldFit = query({
         break;
       }
       checks += 1;
-      if (!extraCopies) {
-        const lines = await ctx.db
+      let lines: Array<Doc<"collectionCopies">> | null = null;
+      const linesOf = async () =>
+        (lines ??= await ctx.db
           .query("collectionCopies")
           .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", fit.cardId))
-          .take(LINES_PER_CARD);
-        if (lines.some((l) => l.homeId === binder._id && l.quantity > 0)) continue;
+          .take(LINES_PER_CARD));
+      if (!extraCopies) {
+        if ((await linesOf()).some((l) => l.homeId === binder._id && l.quantity > 0)) continue;
       }
       const declined = await ctx.db
         .query("collectionBinderDeclines")
@@ -1056,7 +1069,15 @@ export const couldFit = query({
         .first();
       if (declined) continue;
       cardIds.push(fit.cardId);
-      if (fit.held !== true) boxed.push(fit.cardId);
+      if (fit.held !== true) {
+        let boxName: string | null = null;
+        for (const line of await linesOf()) {
+          if (line.quantity < 1 || line.homeId === binder._id) continue;
+          boxName = await boxNameOf(line.homeId);
+          if (boxName !== null) break;
+        }
+        boxed.push({ cardId: fit.cardId, ...(boxName !== null ? { boxName } : {}) });
+      }
     }
     return { cardIds, more, boxed };
   },

@@ -169,6 +169,42 @@ describe("useBinderFits", () => {
     expect(calls.map((c) => c.cardIds)).toEqual([ids([1]), ids([1, 2])]);
   });
 
+  it("pending: a card on a tile with its read out and no answer yet; never a card not asked or a forgotten one", async () => {
+    const { read, calls } = reader();
+    const { result, rerender } = renderHook(({ r }) => useBinderFits({ cardIds: ids([1]), read: r, scope: "s" }), {
+      initialProps: { r: read as FitsReader | null },
+    });
+    expect(result.current.pendingOf(id(1))).toBe(true);
+    expect(result.current.pendingOf(id(2))).toBe(false);
+    expect(result.current.pendingOf(null)).toBe(false);
+    await act(async () => calls[0].resolve([]));
+    // An empty answer is an answer: nothing pending, nothing shown.
+    expect(result.current.pendingOf(id(1))).toBe(false);
+    expect(result.current.fitsOf(id(1))).toEqual([]);
+    // Forgotten: its last answer stays shown while it is asked again, so it is not pending.
+    act(() => result.current.forget(id(1)));
+    expect(calls).toHaveLength(2);
+    expect(result.current.pendingOf(id(1))).toBe(false);
+    // Nothing to ask with (signed out, no smart binder): never pending.
+    rerender({ r: null });
+    expect(result.current.pendingOf(id(1))).toBe(false);
+  });
+
+  it("pending ends when a read fails, and starts over with the answer to the next ask", async () => {
+    const { read, calls } = reader();
+    const { result, rerender } = renderHook(({ cardIds }) => useBinderFits({ cardIds, read, scope: "s" }), {
+      initialProps: { cardIds: ids([1]) },
+    });
+    expect(result.current.pendingOf(id(1))).toBe(true);
+    await act(async () => calls[0].reject());
+    expect(result.current.pendingOf(id(1))).toBe(false);
+    rerender({ cardIds: ids([1, 2]) });
+    expect(result.current.pendingOf(id(2))).toBe(true);
+    await act(async () => calls[1].resolve());
+    expect(result.current.pendingOf(id(1))).toBe(false);
+    expect(result.current.fitsOf(id(1))).toEqual([ROOKIES]);
+  });
+
   it("a new scope starts over, and an answer for the old scope is dropped", async () => {
     const { read, calls } = reader();
     const { result, rerender } = renderHook(({ scope }) => useBinderFits({ cardIds: ids([1]), read, scope }), {

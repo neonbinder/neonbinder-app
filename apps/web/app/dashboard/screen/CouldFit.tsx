@@ -11,8 +11,8 @@ import type { ShelfBinder } from "./shelf-model";
  *
  * The heading is a placeholder for Jason to pick.
  *
- * NEO-925 — a card whose spare copies are all in boxes says "In a box" and
- * opens on the Inventory side; its ↑ ↓ walk the strip's other boxed cards,
+ * NEO-925 — a card whose spare copies are all in boxes names its box ("In
+ * Dime Box", the first box holding a copy) and opens on the Inventory side; its ↑ ↓ walk the strip's other boxed cards,
  * so each list stays on its own side (Jason, 2026-12-21: "the fluid
  * movement between Inventory & Collection").
  */
@@ -39,6 +39,11 @@ export default function CouldFit({ binders, wanted }: { binders: ShelfBinder[]; 
       </ul>
     </section>
   );
+}
+
+/** Where a boxed card's spare copy is: its box by name, or "In a box" when the server could not name one. */
+function inBoxLine(boxName: string | undefined): string {
+  return boxName ? `In ${boxName}` : "In a box";
 }
 
 function Strip({ binder, wanted }: { binder: ShelfBinder; wanted: Set<string> }) {
@@ -74,7 +79,7 @@ function Strip({ binder, wanted }: { binder: ShelfBinder; wanted: Set<string> })
             <li key={c.id}>
               {boxed.has(c.id) ? (
                 <CardLine card={c} thumb="w-9" wanted={wanted.has(c.id)} link={{ side: "inventory", list: boxedList }}>
-                  <span className="mt-0.5 block font-semibold text-ink-2">In a box</span>
+                  <span className="mt-0.5 block font-semibold text-ink-2">{inBoxLine(binder.couldFitBoxNames?.[c.id])}</span>
                 </CardLine>
               ) : (
                 <CardLine card={c} thumb="w-9" wanted={wanted.has(c.id)} link={{ side: "collection", list: filedList }} />

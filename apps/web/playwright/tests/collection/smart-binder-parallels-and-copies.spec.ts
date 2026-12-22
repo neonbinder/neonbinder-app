@@ -11,7 +11,7 @@
 // there. One Gold Wave Refractors card, G, goes into Unsorted (a box) from the
 // Inventory checklist, and a second copy of Y into Main.
 // - The dashboard's "Could fit your smart binders" lists X (a Collection
-//   link) and G ("In a box", an Inventory link: its panel opens on that
+//   link) and G ("In Unsorted", its box by name, an Inventory link: its panel opens on that
 //   side), and leaves Y out: it is filed in the binder and the binder takes
 //   one copy.
 // - The binder, sorted with empty slots, has no Gold Wave page while Show
@@ -186,7 +186,7 @@ test(
       checklist = await baseInMain(page);
       await haveInMain(page, checklist, y);
 
-      // --- The dashboard: X on Collection, G "In a box" on Inventory, Y left out --------------
+      // --- The dashboard: X on Collection, G "In Unsorted" on Inventory, Y left out -----------
       await page.goto("/dashboard");
       await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
       const strip = page
@@ -196,7 +196,7 @@ test(
       const titled = (checklistName: string, card: Short) =>
         `^2024 Topps Chrome ${checklistName} ${escapeRe(card.player)} #${escapeRe(card.number)}\\b`;
       const xLink = strip.getByRole("link", { name: new RegExp(titled("Base", x)) });
-      const gLink = strip.getByRole("link", { name: new RegExp(`${titled("Gold Wave Refractors", g)}.*In a box$`) });
+      const gLink = strip.getByRole("link", { name: new RegExp(`${titled("Gold Wave Refractors", g)}.*In Unsorted$`) });
       await expect(xLink).toBeVisible();
       // G's fits row is written by a background job after the box write (binderRules.fitOwnedCards),
       // and Could fit is read once per load: a page that loaded before it landed is reloaded, a
@@ -209,7 +209,7 @@ test(
       await expect(gLink).toBeVisible();
       await expect(gLink).toHaveAttribute("href", /^\/dashboard\?detail=[^&]+&side=inventory$/);
       await expect(xLink).toHaveAttribute("href", /^\/dashboard\?detail=[^&=]+$/);
-      await expect(strip.getByRole("link").filter({ hasText: "In a box" })).toHaveCount(1);
+      await expect(strip.getByRole("link").filter({ hasText: "In Unsorted" })).toHaveCount(1);
       // Y is filed in the binder, which takes one copy: its second copy in Main is no could-fit.
       await expect(strip.getByRole("link", { name: new RegExp(titled("Base", y)) })).toHaveCount(0);
       await expectAccessible(page, {

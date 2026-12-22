@@ -1425,7 +1425,28 @@ describe("couldFit", () => {
     expect(await s.me.query(api.dashboard.couldFit, { containerId: binderId })).toEqual({
       cardIds: [s.fx.gooden1, s.fx.strawberry2],
       more: false,
-      boxed: [s.fx.gooden1],
+      // No copy line in a box found (the fits row a step ahead of the lines): boxed, with no box to name.
+      boxed: [{ cardId: s.fx.gooden1 }],
+    });
+  });
+
+  test("NEO-925: a boxed card names the first box holding a copy; a line in a binder, an empty line or this binder never names one", async () => {
+    const s = await setup();
+    const binderId = await fitted(s, [[s.fx.gooden1, false, true]], { extraCopies: true });
+    const dime = await s.t.run((ctx) =>
+      ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "box", name: "Dime Box", lastUpdated: 0 }),
+    );
+    // Oldest first: a line in this binder, an empty one in a box, one in a plain binder, then the two boxes.
+    await line(s, s.fx.gooden1, s.fx.baseId, { homeId: binderId, lastUpdated: NOW });
+    const empty = await line(s, s.fx.gooden1, s.fx.baseId, { homeId: s.homes.box, lastUpdated: NOW });
+    await s.t.run((ctx) => ctx.db.patch(empty, { quantity: 0 }));
+    await line(s, s.fx.gooden1, s.fx.baseId, { homeId: s.homes.main, lastUpdated: NOW });
+    await line(s, s.fx.gooden1, s.fx.baseId, { homeId: dime, lastUpdated: NOW });
+    await line(s, s.fx.gooden1, s.fx.baseId, { homeId: s.homes.box, lastUpdated: NOW });
+    expect(await s.me.query(api.dashboard.couldFit, { containerId: binderId })).toEqual({
+      cardIds: [s.fx.gooden1],
+      more: false,
+      boxed: [{ cardId: s.fx.gooden1, boxName: "Dime Box" }],
     });
   });
 
@@ -1435,7 +1456,7 @@ describe("couldFit", () => {
     expect(await s.me.query(api.dashboard.couldFit, { containerId: binderId })).toEqual({
       cardIds: [s.fx.gold1],
       more: false,
-      boxed: [s.fx.gold1],
+      boxed: [{ cardId: s.fx.gold1 }],
     });
   });
 

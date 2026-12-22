@@ -5566,6 +5566,56 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
     expect(screen.getAllByText(/^Saved to /)).toHaveLength(1);
   });
 
+  it("says it is checking while the answer is out, and nothing once an empty answer lands", async () => {
+    let release = (_a: unknown) => {};
+    mocks.oneOff.mockImplementation(() => new Promise((resolve) => (release = resolve)));
+    show([1]);
+    const tile = screen.getByRole("article", { name: label(1) });
+    await waitFor(() => expect(within(tile).getByText("Checking your binders…")).toBeTruthy());
+    // Plain text in place, never a live region read out once per card.
+    expect(within(tile).getByText("Checking your binders…").closest("[aria-live],[role=status]")).toBeNull();
+    await act(async () => release(fitsAnswer({ card1: [] })));
+    expect(within(tile).queryByText("Checking your binders…")).toBeNull();
+    expect(within(tile).queryByRole("button", { name: /^Fits: / })).toBeNull();
+  });
+
+  it("the checking line gives way to the buttons, and says nothing when the shelf has no other smart binder", async () => {
+    let release = (_a: unknown) => {};
+    mocks.oneOff.mockImplementation(() => new Promise((resolve) => (release = resolve)));
+    show([1]);
+    await screen.findByText("Checking your binders…");
+    await act(async () => release(fitsAnswer({ card1: [{ id: "b1", name: "Rookies" }] })));
+    expect(await fileButton(1, "Rookies")).toBeTruthy();
+    expect(screen.queryByText("Checking your binders…")).toBeNull();
+    cleanup();
+    mocks.data.containers = [{ id: "home1", kind: "binder", name: "Binder", count: null }];
+    show([1]);
+    await act(async () => {});
+    expect(screen.queryByText("Checking your binders…")).toBeNull();
+  });
+
+  it("a failed read stops saying it is checking", async () => {
+    mocks.oneOff.mockRejectedValue(new Error("offline"));
+    show([1]);
+    await waitFor(() => expect(mocks.oneOff).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText("Checking your binders…")).toBeNull());
+  });
+
+  it("on a box run the Fits row sits under Save, above the card's Price", async () => {
+    mocks.oneOff.mockResolvedValue(fitsAnswer({ card1: [{ id: "b1", name: "Rookies" }] }));
+    mocks.data.common = { v1: 0.25 };
+    show([1], (n) => rowOf(n), "box");
+    const fits = await fileButton(1, "Rookies");
+    const tile = screen.getByRole("article", { name: label(1) });
+    const saveButton = within(tile).getByRole("button", { name: `Save ${label(1)}` });
+    const price = within(tile).getByRole("textbox", { name: `Price, ${label(1)}` });
+    const follows = (a: Node, b: Node) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(follows(saveButton, fits)).toBe(true);
+    expect(follows(fits, price)).toBe(true);
+    // Its own row, not the Save row.
+    expect(price.closest("div.flex")).not.toBe(saveButton.closest("div.flex"));
+  });
+
   it("passes axe in light and dark with several binders, a cameo and a held card", async () => {
     mocks.oneOff.mockResolvedValue(
       fitsAnswer({

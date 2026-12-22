@@ -1325,24 +1325,36 @@ describe("could fit: couldFitByBinder", () => {
 
   it("NEO-925: carries the server's boxed cards among the shown ones, onto a smart spine only", () => {
     const raw = new Map<string, CouldFitRaw | null>([
-      ["smart", { cardIds: [cardB.id, cardA.id, "fourth", "fifth"] as never, more: false, boxed: [cardA.id, "fifth"] as never }],
+      [
+        "smart",
+        {
+          cardIds: [cardB.id, cardA.id, "fourth", "fifth"] as never,
+          more: false,
+          boxed: [
+            { cardId: cardA.id, boxName: "Dime Box" },
+            { cardId: "fifth", boxName: "Show Box" },
+          ] as never,
+        },
+      ],
     ]);
     const out = couldFitByBinder(raw, cardsAB());
-    // "fifth" is past the preview: only the shown ones are carried.
+    // "fifth" is past the preview: only the shown ones are carried, with their box.
     expect(out.get("smart")?.boxed).toEqual([cardA.id]);
+    expect(out.get("smart")?.boxNames).toEqual({ [cardA.id]: "Dime Box" });
     const rule = { version: 1 as const, match: "all" as const, terms: [{ test: { kind: "player" as const, playerIds: ["p1"] } }] };
     const smart = shelfBinderOf(container({ id: "smart", smartRule: rule }), [], { couldFit: out.get("smart") });
     expect(smart.couldFitBoxed).toEqual([cardA.id]);
+    expect(smart.couldFitBoxNames).toEqual({ [cardA.id]: "Dime Box" });
     const plain = shelfBinderOf(container({ id: "plain" }), [], { couldFit: out.get("smart") });
     expect(plain.couldFitBoxed).toBeUndefined();
     const none = shelfBinderOf(container({ id: "smart", smartRule: rule }), [], {
-      couldFit: { cards: [toDash(cardA)], count: 1, more: false, boxed: [] },
+      couldFit: { cards: [toDash(cardA)], count: 1, more: false, boxed: [], boxNames: {} },
     });
     expect(none.couldFitBoxed).toBeUndefined();
   });
 
   it("only a smart spine carries could-fit cards", () => {
-    const fit = { cards: [toDash(cardA)], count: 7, more: false, boxed: [] };
+    const fit = { cards: [toDash(cardA)], count: 7, more: false, boxed: [], boxNames: {} };
     const plain = shelfBinderOf(container({ id: "plain" }), [], { couldFit: fit });
     expect(plain.couldFit).toEqual([]);
     expect(plain.couldFitTotal).toBeUndefined();
@@ -1406,10 +1418,12 @@ describe("useRealDashboard: sales to ship, the hopper and what could fit", () =>
     expect(screen.getByText("+2")).toBeTruthy();
   });
 
-  it("NEO-925: a boxed could-fit card says it is in a box and opens on the Inventory side; the rest open on Collection", () => {
+  it("NEO-925: a boxed could-fit card names its box and opens on the Inventory side; the rest open on Collection", () => {
     store.containers = smartShelf();
     store.summary = SUMMARY;
-    server.couldFit = new Map([["smart", { cardIds: [cardA.id, cardB.id] as never, more: false, boxed: [cardB.id] as never }]]);
+    server.couldFit = new Map([
+      ["smart", { cardIds: [cardA.id, cardB.id] as never, more: false, boxed: [{ cardId: cardB.id, boxName: "Dime Box" }] as never }],
+    ]);
     const { result } = renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
     render(<DashboardScreen data={result.current!} />, { wrapper: wrapper("/dashboard") });
     const strip = screen.getByRole("list", { name: "Cards that could fit Contenders, every card" });
@@ -1417,9 +1431,19 @@ describe("useRealDashboard: sales to ship, the hopper and what could fit", () =>
     expect(links).toHaveLength(2);
     const [filed, boxed] = links;
     expect(filed.getAttribute("href")).toBe(`/dashboard?detail=${encodeURIComponent(cardA.id)}`);
-    expect(filed.textContent).not.toContain("In a box");
+    expect(filed.textContent).not.toMatch(/\bIn /);
     expect(boxed.getAttribute("href")).toBe(`/dashboard?detail=${encodeURIComponent(cardB.id)}&side=inventory`);
-    expect(within(boxed).getByText("In a box")).toBeTruthy();
+    expect(within(boxed).getByText("In Dime Box")).toBeTruthy();
+  });
+
+  it("NEO-925: a boxed card the server could not name a box for says it is in a box", () => {
+    store.containers = smartShelf();
+    store.summary = SUMMARY;
+    server.couldFit = new Map([["smart", { cardIds: [cardB.id] as never, more: false, boxed: [{ cardId: cardB.id }] as never }]]);
+    const { result } = renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
+    render(<DashboardScreen data={result.current!} />, { wrapper: wrapper("/dashboard") });
+    const strip = screen.getByRole("list", { name: "Cards that could fit Contenders, every card" });
+    expect(within(strip).getByText("In a box")).toBeTruthy();
   });
 
   it("fills the hopper from the intake read, and draws it", () => {
