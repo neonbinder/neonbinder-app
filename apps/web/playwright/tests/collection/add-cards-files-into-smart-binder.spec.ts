@@ -7,12 +7,12 @@
 // the same Bowe card. Every tile offers both binders. The re-scan is held until
 // they say whether it is a second copy: its Fits buttons are aria-disabled with
 // Save's reason, and pressing one says why in the page notice and saves nothing.
-// Bowe's Fits A files him into A (his tile, in Saved, says "Saved to A"); the
+// Bowe's Fits A files him into A (his tile, in Saved, says "Saved +1 to A"); the
 // re-scan, asked again, no longer offers A (a binder takes one copy unless its
 // "more than one copy" setting is on, off by default, Jason 2026-12-21) and
 // still offers B. McFadden's review drawer offers both; Fits B there files him
 // into B and closes the drawer. The re-scan, answered as a second copy, saves
-// into the box as usual: no "Saved to" line. The shelf then has one card in
+// into the box as usual: no "to <binder>" on its Saved line. The shelf then has one card in
 // each binder, Bowe in A.
 //
 // The plan's second half (a binder run into a plain binder, scanning the card
@@ -257,7 +257,7 @@ test(
       await expect(saved).toHaveAccessibleName("Saved, 1");
       await expect(waiting).toHaveAccessibleName("Needs you, 2");
       const savedTiles = saved.getByRole("listitem").filter({ hasText: /Saved \+1/ });
-      const inA = savedTiles.filter({ hasText: `Saved to ${binderA}` });
+      const inA = savedTiles.filter({ hasText: `Saved +1 to ${binderA}` });
       await expect(inA).toHaveCount(1);
       await expect(inA.getByText(BOWE, { exact: true })).toBeVisible();
       // NEO-760: a card leaving the lane takes focus to the first card left, on its Count: McFadden.
@@ -285,7 +285,7 @@ test(
       await expect(drawer).toBeHidden();
       await expect(saved).toHaveAccessibleName("Saved, 2");
       await expect(waiting).toHaveAccessibleName("Needs you, 1");
-      const inB = savedTiles.filter({ hasText: `Saved to ${binderB}` });
+      const inB = savedTiles.filter({ hasText: `Saved +1 to ${binderB}` });
       await expect(inB).toHaveCount(1);
       await expect(inB.getByText(MCFADDEN, { exact: true })).toBeVisible();
 
@@ -302,8 +302,8 @@ test(
       await expect(waiting).toHaveAccessibleName("Needs you, 0");
       // The box save names no home: only the two filed cards say where they went.
       await expect(savedTiles).toHaveCount(3);
-      await expect(saved.getByText(/^Saved to /)).toHaveCount(2);
-      await expect(savedTiles.filter({ hasText: BOWE }).filter({ hasNotText: /Saved to / })).toHaveCount(1);
+      await expect(saved.getByText(/^Saved \+\d+ to /)).toHaveCount(2);
+      await expect(savedTiles.filter({ hasText: BOWE }).filter({ hasNotText: /Saved \+\d+ to / })).toHaveCount(1);
 
       await doneButton.click();
       doneClicked = true;

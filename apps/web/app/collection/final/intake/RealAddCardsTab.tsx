@@ -2469,9 +2469,10 @@ function RunWorkspace({
                 />
                 <span className={TILE_WORDS}>
                   <span className="block truncate font-medium text-ink-2">{cardLabel(row.card)}</span>
-                  <span className="block text-neon-green-text">Saved +{row.savedQuantity ?? 1}</span>
                   {/* NEO-925: filed into a smart binder it fits, not the run's home. */}
-                  {row.savedHomeName && <span className="block wrap-anywhere text-ink-2">Saved to {row.savedHomeName}</span>}
+                  <span className="block wrap-anywhere text-neon-green-text">
+                    {`Saved +${row.savedQuantity ?? 1}${row.savedHomeName ? ` to ${row.savedHomeName}` : ""}`}
+                  </span>
                   <PhotoLine row={row} />
                   <LineEditLine photos={row.savedCopyId ? linePhotos.get(row.savedCopyId) : undefined} />
                 </span>
@@ -3613,7 +3614,7 @@ function FitsRow({
 }) {
   // Not a live region: with many tiles it would be read out once per card.
   // It is plain text in the tile, so a screen reader meets it in place.
-  if (!fits && pending) return <p className={`m-0 text-xs text-ink-3 ${className}`}>{FITS_CHECKING_LINE}</p>;
+  if (!fits && pending) return <p className={`mx-0 mb-0 min-h-6 text-xs text-ink-3 max-sm:min-h-11 ${className}`}>{FITS_CHECKING_LINE}</p>;
   if (!fits || fits.length === 0) return null;
   return (
     <div className={`flex flex-wrap items-center gap-1.5 ${className}`}>

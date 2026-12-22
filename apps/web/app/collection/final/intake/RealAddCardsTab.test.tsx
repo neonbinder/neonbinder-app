@@ -5558,12 +5558,14 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("a card filed elsewhere says where on its Saved tile; one saved into the run's home says nothing more", async () => {
+  it("a card filed elsewhere says where on its one Saved line; one saved into the run's home says nothing more", async () => {
     show([1, 2], (n) =>
       rowOf(n, { savedAt: n, savedCopyId: `copy${n}`, savedQuantity: 1, ...(n === 1 ? { savedHomeId: "b1", savedHomeName: "Rookies" } : {}) }),
     );
-    expect(screen.getByText("Saved to Rookies")).toBeTruthy();
-    expect(screen.getAllByText(/^Saved to /)).toHaveLength(1);
+    expect(screen.getByText("Saved +1 to Rookies")).toBeTruthy();
+    expect(screen.getAllByText(/^Saved \+\d+ to /)).toHaveLength(1);
+    expect(screen.getAllByText("Saved +1", { exact: true })).toHaveLength(1);
+    expect(screen.queryByText(/^Saved to /)).toBeNull();
   });
 
   it("says it is checking while the answer is out, and nothing once an empty answer lands", async () => {
