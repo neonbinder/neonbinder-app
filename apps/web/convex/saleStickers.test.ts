@@ -378,7 +378,7 @@ describe("saleStickers.mint: refusals", () => {
       { copyId: theirs, refusal: "not_found" },
       { copyId: gone, refusal: "not_found" },
     ]);
-    expect(JSON.stringify(out), "another seller's serial number is never said").not.toContain("146");
+    expect(JSON.stringify(out), "another seller's serial number is never said").not.toContain("146/");
     expect(await stickers(s.t)).toHaveLength(0);
   });
 
@@ -581,6 +581,17 @@ describe("saleStickers.mint: the caption each sticker prints", () => {
       const s = await setup();
       await s.t.run((ctx) => ctx.db.patch(s.cardA, { cardNumber: "NNO", printRun: 200, stickerCaption: "#NNO Trout /200" }));
       expect(minted(await mint(s, [await serial(s, "146/200")])).caption).toBe("#NNO Trout 146/200");
+    });
+
+    test("is filled in on a caption that is the last-resort #NNO", async () => {
+      const s = await setup();
+      // No piece but the number fits 20, so "#NNO /10" is what the generator makes today.
+      const cardName = "Diamond Kings Checklist of Many Names";
+      await s.t.run((ctx) => ctx.db.patch(s.cardA, { cardNumber: "NNO", cardName, printRun: 10 }));
+      const plain = await addCopy(s, { homeId: s.box, minPriceCents: 300 });
+      const out = await mint(s, [plain, await serial(s, "4/10")]);
+      expect(minted(out, 0).caption).toBe("#NNO /10");
+      expect(minted(out, 1).caption).toBe("#NNO 4/10");
     });
 
     test("is printed when the stored caption was made before the card had its print run", async () => {

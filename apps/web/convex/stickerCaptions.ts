@@ -62,8 +62,10 @@ export async function stickerCaptionOf(
  * fitted the same way (so is one made before the card had its print run: a
  * print run set in the card drawer does not rebuild the stored caption); a
  * hand-edited one only has its "/200" filled in. The
- * dealer's own caption is printed as typed. When the serial number does not
- * fit 20 the caption stays as it was: a sticker is never refused for it.
+ * dealer's own caption is printed as typed. When the one made again is over 20
+ * the shown caption's "/200" is filled in instead ("#NNO 4/10"), and when that
+ * does not fit 20 either the caption stays as it was: a sticker is never
+ * refused for it.
  */
 export async function copyStickerCaption(
   ctx: Pick<QueryCtx, "db">,
@@ -80,14 +82,13 @@ export async function copyStickerCaption(
   const generated =
     stickerCaptionFor(inputs, words) === shown.caption ||
     stickerCaptionFor({ ...inputs, printRun: undefined }, words) === shown.caption;
-  const caption =
-    generated
-      ? stickerCaptionResult(inputs, words, serial).caption
-      : shown.caption
-          .split(" ")
-          .map((word) => (inputs.printRun && word === `/${inputs.printRun}` ? serial : word))
-          .join(" ");
-  return captionLevel(caption) === "fix" ? shown.caption : caption;
+  // The shown caption with its "/200" filled in.
+  const filled = shown.caption
+    .split(" ")
+    .map((word) => (inputs.printRun && word === `/${inputs.printRun}` ? serial : word))
+    .join(" ");
+  const candidates = generated ? [stickerCaptionResult(inputs, words, serial).caption, filled] : [filled];
+  return candidates.find((caption) => captionLevel(caption) !== "fix") ?? shown.caption;
 }
 
 /**
