@@ -357,13 +357,18 @@ const state: {
 };
 
 const pickerArgs: unknown[] = [];
-// NEO-626: what each render asked `careerCoverage.careerGaps` ("skip" while a save is in flight).
+// NEO-626: what each render asked `careerCoverage.careerGaps` ("skip" while a save is in flight),
+// and what it answers (`undefined`: not answered yet).
 const careerArgs: unknown[] = [];
+let careerAnswer: unknown[] | undefined;
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string, args: unknown) => {
     if (ref === "teams.pickerCandidates") pickerArgs.push(args);
-    if (ref === "careerCoverage.careerGaps") careerArgs.push(args);
+    if (ref === "careerCoverage.careerGaps") {
+      careerArgs.push(args);
+      return args === "skip" ? undefined : careerAnswer;
+    }
     if (ref === "getCardChecklist") return state.cards;
     if (ref === "attributeTags.list") return state.tagRows;
     if (ref === "getSelectorOptionById") return state.variantRow;
@@ -3581,17 +3586,144 @@ describe("CardChecklist — NEO-102 attention count and walker (NEO-335: one 'N 
       pairs: [{ selectorOptionId: VARIANT_ID, playerId: "player-1", teamId: "team-1" }],
     };
 
-    async function startSave() {
-      state.cards = [paired()];
+    beforeEach(() => {
+      careerAnswer = undefined;
+    });
+
+    const tree = (variantId: Id<"selectorOptions"> = VARIANT_ID) => (
+      <MemoryRouter>
+        <CardChecklist
+          variantId={variantId}
+          sourceChips={{}}
+          sourceLabelMaps={{ bsc: {}, sportlots: {} }}
+        />
+      </MemoryRouter>
+    );
+
+    async function startSave(cards: unknown[] = [paired()]) {
+      state.cards = cards;
       state.liveCandidates = { ready: 0, total: 0, cards: [] };
       mockResolveEntities.mockResolvedValue({ unknownPlayers: [], unknownTeams: [], batchId: undefined });
       mockDiscardCandidates.mockResolvedValue(undefined);
       let resolveFetch!: (value: unknown) => void;
       mockFetchChecklist.mockImplementation(() => new Promise((resolve) => (resolveFetch = resolve)));
 
-      renderChecklist();
+      const rendered = renderChecklist();
       expect(careerArgs.at(-1)).toEqual(asked);
       fireEvent.click(screen.getByRole("button", { name: SYNC_BUTTON }));
+      const landFetch = () =>
+        act(async () => {
+          resolveFetch({
+            success: true,
+            message: NOTHING_TO_FETCH_MESSAGE,
+            candidateCount: 0,
+            attachedSides: ["bsc", "sportlots"],
+          });
+        });
+      await landFetch();
+      return rendered;
+    }
+
+    /** A save whose commit is held until `finish` lands it. */
+    async function startHeldSave(cards: unknown[]) {
+      let resolveCommit!: (value: unknown) => void;
+      mockCommitChecklist.mockImplementation(() => new Promise((resolve) => (resolveCommit = resolve)));
+      const rendered = await startSave(cards);
+      await waitFor(() => expect(mockCommitChecklist).toHaveBeenCalled());
+      const finish = async () => {
+        await act(async () => {
+          resolveCommit({ count: 2, unreviewedNameCount: 0 });
+        });
+        await waitFor(() => expect(mockDiscardCandidates).toHaveBeenCalled());
+      };
+      return { ...rendered, finish };
+    }
+
+    /** One card for the pill, one whose team the career check asks about. */
+    const flagged = () => [attentionCard(), paired()];
+    const elsewhere = () => [
+      attentionCard({ _id: "card-z", selectorOptionId: OTHER_VARIANT_ID }),
+      settledCard({
+        _id: "card-y",
+        selectorOptionId: OTHER_VARIANT_ID,
+        playerIds: ["player-9"],
+        teamOnCardIds: ["team-9"],
+      }),
+    ];
+    const askedElsewhere = {
+      pairs: [{ selectorOptionId: OTHER_VARIANT_ID, playerId: "player-9", teamId: "team-9" }],
+    };
+    const pill = () => screen.getByRole("button", { name: /^\d+ needs? you(, \d+ to fix)?$/ });
+    const closeWalk = () =>
+      act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Close the walk" }));
+      });
+
+    /** Re-renders the checklist, so the mocked queries are read again. */
+    async function show(
+      rerender: (ui: React.ReactElement) => void,
+      variantId?: Id<"selectorOptions">,
+    ) {
+      await act(async () => {
+        rerender(tree(variantId));
+      });
+    }
+
+    it("moving to another checklist mid-save asks its career gaps; coming back pauses again", async () => {
+      const { rerender } = await startHeldSave([paired()]);
+      expect(careerArgs.at(-1)).toBe("skip");
+
+      state.cards = elsewhere();
+      await show(rerender, OTHER_VARIANT_ID);
+      expect(careerArgs.at(-1)).toEqual(askedElsewhere);
+
+      state.cards = [paired()];
+      await show(rerender);
+      expect(careerArgs.at(-1)).toBe("skip");
+    });
+
+    it.each([
+      ["mid-save", "left open"],
+      ["mid-save", "closed again"],
+      ["after Saved, before the gaps answer", "left open"],
+      ["after Saved, before the gaps answer", "closed again"],
+    ])("the pill pressed %s and %s: one walk, and it never reopens by itself", async (when, then) => {
+      const midSave = when === "mid-save";
+      const { rerender, finish } = await startHeldSave(flagged());
+      if (!midSave) {
+        await finish();
+        expect(screen.getByText(/Saved 2 cards\./)).toBeTruthy();
+      }
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      await act(async () => {
+        fireEvent.click(pill());
+      });
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      if (then === "closed again") await closeWalk();
+
+      if (midSave) await finish();
+      careerAnswer = [];
+      await show(rerender);
+
+      if (then === "left open") await closeWalk();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("a walk already open when the save starts gets no second history entry", async () => {
+      careerAnswer = [];
+      state.cards = flagged();
+      state.liveCandidates = { ready: 0, total: 0, cards: [] };
+      mockResolveEntities.mockResolvedValue({ unknownPlayers: [], unknownTeams: [], batchId: undefined });
+      mockDiscardCandidates.mockResolvedValue(undefined);
+      mockCommitChecklist.mockResolvedValue({ count: 2, unreviewedNameCount: 0 });
+      let resolveFetch!: (value: unknown) => void;
+      mockFetchChecklist.mockImplementation(() => new Promise((resolve) => (resolveFetch = resolve)));
+      renderChecklist();
+      fireEvent.click(screen.getByRole("button", { name: SYNC_BUTTON }));
+      await act(async () => {
+        fireEvent.click(pill());
+      });
       await act(async () => {
         resolveFetch({
           success: true,
@@ -3600,7 +3732,81 @@ describe("CardChecklist — NEO-102 attention count and walker (NEO-335: one 'N 
           attachedSides: ["bsc", "sportlots"],
         });
       });
-    }
+      await waitFor(() => expect(screen.getByText(/Saved 2 cards\./)).toBeTruthy());
+
+      await closeWalk();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("a hand open and close before the save does not stop the save opening the walk", async () => {
+      careerAnswer = [];
+      state.cards = flagged();
+      state.liveCandidates = { ready: 0, total: 0, cards: [] };
+      mockResolveEntities.mockResolvedValue({ unknownPlayers: [], unknownTeams: [], batchId: undefined });
+      mockDiscardCandidates.mockResolvedValue(undefined);
+      mockCommitChecklist.mockResolvedValue({ count: 2, unreviewedNameCount: 0 });
+      mockFetchChecklist.mockResolvedValue({
+        success: true,
+        message: NOTHING_TO_FETCH_MESSAGE,
+        candidateCount: 0,
+        attachedSides: ["bsc", "sportlots"],
+      });
+      renderChecklist();
+      await act(async () => {
+        fireEvent.click(pill());
+      });
+      await closeWalk();
+      fireEvent.click(screen.getByRole("button", { name: SYNC_BUTTON }));
+      expect(await screen.findByRole("dialog")).toBeTruthy();
+    });
+
+    it("moving to another checklist after Saved drops the walk: neither checklist opens one", async () => {
+      const { rerender, finish } = await startHeldSave(flagged());
+      await finish();
+      expect(screen.getByText(/Saved 2 cards\./)).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      careerAnswer = [];
+      state.cards = elsewhere();
+      await show(rerender, OTHER_VARIANT_ID);
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      state.cards = flagged();
+      await show(rerender);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("moving on drops the walk even before the next checklist's cards load", async () => {
+      const { rerender, finish } = await startHeldSave(flagged());
+      await finish();
+
+      state.cards = undefined as never;
+      await show(rerender, OTHER_VARIANT_ID);
+      careerAnswer = [];
+      state.cards = flagged();
+      await show(rerender);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("a save that lands after the operator moved on opens nothing there", async () => {
+      careerAnswer = [];
+      const { rerender, finish } = await startHeldSave(flagged());
+      state.cards = elsewhere();
+      await show(rerender, OTHER_VARIANT_ID);
+      await finish();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("moving away and back before the save lands still opens the saved checklist's walk", async () => {
+      careerAnswer = [];
+      const { rerender, finish } = await startHeldSave(flagged());
+      state.cards = elsewhere();
+      await show(rerender, OTHER_VARIANT_ID);
+      state.cards = flagged();
+      await show(rerender);
+      await finish();
+      expect(await screen.findByRole("dialog")).toBeTruthy();
+    });
 
     it.each([
       ["lands", () => ({ count: 2, unreviewedNameCount: 0 }), "Saved 2 cards."],
