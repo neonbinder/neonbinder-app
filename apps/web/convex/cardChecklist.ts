@@ -52,6 +52,7 @@ import { recentCardIdsForPlayer } from "./cardPlayerLinks";
 import { syncCardTeamLinks } from "./cardTeamLinks";
 import { newCardLeagueCache } from "./cardLeague";
 import { refreshedListingDescription } from "./cardDescriptionRefresh";
+import { autoChipsForPatch, newTeamFormsCache } from "./cardAutoChips";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import {
   suggestTeamsForPlayer,
@@ -904,16 +905,27 @@ export const applyBscTeamResolution = internalMutation({
  * unedited description rebuilt to name its teams (`cardDescriptionRefresh`),
  * as a patch fragment, or nothing. Read FRESH, not from the row the mutation
  * started with: the attribute fill above may already have written the card.
+ *
+ * NEO-923 — and the chips the card's name earns with that team (a card named
+ * after its team gets TC), in the same fragment, before the description reads
+ * them. Add-only; the stored title is not rebuilt.
  */
 async function descriptionForTeams(
   ctx: MutationCtx,
   cardId: Id<"cardChecklist">,
   teamOnCardIds: Array<Id<"teams">>,
-): Promise<{ listingDescription?: string }> {
+): Promise<{ listingDescription?: string; attributes?: string[] }> {
   const card = await ctx.db.get(cardId);
   if (!card) return {};
-  const listingDescription = await refreshedListingDescription(ctx, card, { teamOnCardIds });
-  return listingDescription !== undefined ? { listingDescription } : {};
+  const attributes = await autoChipsForPatch(ctx, card, { teamOnCardIds }, newTeamFormsCache());
+  const listingDescription = await refreshedListingDescription(ctx, card, {
+    teamOnCardIds,
+    ...(attributes ? { attributes } : {}),
+  });
+  return {
+    ...(attributes ? { attributes } : {}),
+    ...(listingDescription !== undefined ? { listingDescription } : {}),
+  };
 }
 
 /** NEO-345 — the token a live re-ask must carry. */

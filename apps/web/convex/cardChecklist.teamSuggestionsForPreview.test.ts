@@ -636,9 +636,13 @@ describe("teamSuggestionsForPreview — league preference (C2b)", () => {
         players: [{ playerId: journeyman }],
       })
     ).players;
-    expect(result.answer).toBeNull();
+    // NEO-922: the one team in the set's league pre-fills; the rest of the
+    // career stays offered, same league first, then same level, then other.
+    expect(result.answer).toEqual({
+      tier: "oneTeamCareerInLeague",
+      teams: [{ teamId: s.rays, name: "Tampa Bay Rays", rank: 0 }],
+    });
     expect(result.candidates.map((c) => [c.teamId, c.rank])).toEqual([
-      [s.rays, 0],
       [s.fighters, 1],
       [s.bulls, 2],
     ]);
@@ -736,7 +740,7 @@ describe("teamSuggestionsForPreview — league preference (C2b)", () => {
   });
 });
 
-describe("teamSuggestionsForPreview — legends: a one-team career in the set's league", () => {
+describe("teamSuggestionsForPreview — legends: one career team in the set's league", () => {
   const benchCareer = (s: { rays: Id<"teams"> }) => [{ teamId: s.rays, fromYear: 1960, toYear: 1975 }];
 
   test("a one-team legend whose team is in the set's league (MLB) is pre-filled", async () => {
@@ -785,7 +789,7 @@ describe("teamSuggestionsForPreview — legends: a one-team career in the set's 
     expect(result.answer).toBeNull();
   });
 
-  test("a multi-team legend stays unselected", async () => {
+  test("a multi-team legend with one team in the set's league pre-fills it, the rest stay choices (NEO-922)", async () => {
     const t = convexTest(schema, modules);
     const s = await seedLeagues(t);
     const legend = await player(t, s.sportId, "Journeyman Legend", [
@@ -798,8 +802,9 @@ describe("teamSuggestionsForPreview — legends: a one-team career in the set's 
         players: [{ playerId: legend }],
       })
     ).players;
-    expect(result.answer).toBeNull();
-    expect(result.candidates.map((c) => c.teamId)).toEqual([s.rays, s.bulls]);
+    expect(result.answer?.tier).toBe("oneTeamCareerInLeague");
+    expect(result.answer?.teams.map((c) => c.teamId)).toEqual([s.rays]);
+    expect(result.candidates.map((c) => c.teamId)).toEqual([s.bulls]);
   });
 
   test("an other-sport stint does not stop a one-team legend counting as one team", async () => {

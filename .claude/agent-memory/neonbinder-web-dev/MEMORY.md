@@ -307,3 +307,4 @@ New memories: add the line to the matching `index-*.md`, never here.
 - [Unlayered CSS beats Tailwind utilities](reference_unlayered_css_beats_tailwind_utilities.md) — feature stylesheets are unlayered and outrank @ut...
 - [Set Up tests mock setUpApi whole](setup-wizard-tests-mock-setupapi-whole.md) — new non-hook exports from setUpApi break step tests; inline or place elsewhere
 - [Extend an engine, prove byte identity](extend-an-engine-by-optional-param-and-prove-byte-identity.md) — optional defaulted params + exports; old-vs-new throwaway test; centerText draws its own $; embed Lexend via a string arg
+- [Chip hooks fold into the writer's patch](reference_chip_hooks_fold_into_the_writers_patch.md) — pure rule + add-only helper, folded before each writer's description step; dedupe inside the new list; hold.off for parallel tests

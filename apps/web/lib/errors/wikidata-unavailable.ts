@@ -2,7 +2,7 @@
  * NEO-301 — "Wikidata could not be asked" is not "Wikidata has no answer".
  *
  * query.wikidata.org is intermittently slow or erroring on our lookup's query
- * shape, and until this module the adapter answered a timed-out, 5xx, 429 or
+ * shape, and until this module the adapter answered a timed-out, 5xx, 429, 403 or
  * thrown request with the same `null` it answers a genuine no-match with. A
  * player created during a bad minute was left bare for good, and a review row
  * read "No Wikidata match found" for a name Wikidata knows.
@@ -33,7 +33,7 @@ const KINDS: ReadonlySet<string> = new Set<WikidataLookupKind>(["player", "team"
 
 /**
  * Thrown by a `wikidataPool` work item when its lookup could not reach an
- * answer: a timeout, a network error, a 5xx or a 429 on the LAST attempt of any
+ * answer: a timeout, a network error, a 5xx, a 429 or a 403 on the LAST attempt of any
  * SPARQL call the lookup made. A plain `Error`, so the workpool treats it as
  * retryable (only `NonRetryableError` opts out).
  *

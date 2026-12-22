@@ -258,6 +258,13 @@ const GOLDEN_TITLE_CONTEXT = {
     { location: "St. Louis", name: "Browns" },
   ],
   titleLevels: [{ name: "Insert" }],
+  // NEO-923 — the same teams' names and aliases (the chip rule reads them),
+  // from the same reads: the hop count is unchanged.
+  teamForms: [
+    { aliases: ["Bosox"], location: "Boston", name: "Red Sox" },
+    { location: "Winnipeg", name: "Jets" },
+    { location: "St. Louis", name: "Browns" },
+  ],
   teams: [
     { name: "Boston Red Sox", printed: "Boston Red Sox" },
     { name: "Boston Red Sox", printed: "Bosox" },

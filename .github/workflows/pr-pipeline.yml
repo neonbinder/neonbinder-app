@@ -1904,6 +1904,24 @@ jobs:
             exit 1
           fi
           echo "OK — the repo root .claude/ is the only one."
+      # NEO-921: .agents/ only points Codex at the skills in .claude/skills, and
+      # e2e-scope.sh treats it as inert. A real file or a link elsewhere would
+      # be a second copy, or content that skips E2E, so neither is allowed.
+      - name: .agents holds only links to .claude/skills
+        run: |
+          set -euo pipefail
+          bad=0
+          # The git index, not the disk: a submodule entry checks out as an
+          # empty directory. 120000 is git's mode for a symlink.
+          while IFS= read -r -d '' e; do
+            p="${e#*$'\t'}"; name="${p#.agents/skills/}"
+            if [ "${e%% *}" != 120000 ] || [ "$p" != ".agents/skills/$name" ] || [ "$(readlink "$p")" != "../../.claude/skills/$name" ] || [ ! -f "$p/SKILL.md" ]; then
+              printf '::error::Not a link to its skill in .claude/skills: %q\n' "$p"
+              bad=1
+            fi
+          done < <(git ls-files -s -z -- .agents)
+          [ "$bad" -eq 0 ] || exit 1
+          echo "OK — .agents holds only links to .claude/skills."
 
   # NEO-299: cheap, always-runs, no path filter (like repo-hygiene above) —
   # the three numbers that describe preprocess capacity
