@@ -1,4 +1,5 @@
 import { defineApp } from "convex/server";
+import rateLimiter from "@convex-dev/rate-limiter/convex.config";
 import workpool from "@convex-dev/workpool/convex.config";
 
 /**
@@ -51,6 +52,10 @@ import workpool from "@convex-dev/workpool/convex.config";
  * an IP for minutes after a 429 and every deployment shares egress IPs, so the
  * lane is deliberately one wide; see convex/bscTeamPool.ts.
  *
+ * `rateLimiter` (NEO-928) is the component behind the MCP server's per-user and
+ * per-credential call limits (convex/mcp/limits.ts). It keeps its own tables;
+ * nothing of ours stores a counter.
+ *
  * NOTE: adding another pool means adding another `app.use(workpool, {...})`
  * here with a distinct `name`. Constructing a second `Workpool` class instance
  * against the SAME component does not give you a second pool — the component
@@ -64,5 +69,6 @@ app.use(workpool, { name: "heavyPreprocessPool" });
 app.use(workpool, { name: "wikidataPool" });
 app.use(workpool, { name: "intakePhotoPool" });
 app.use(workpool, { name: "bscTeamPool" });
+app.use(rateLimiter);
 
 export default app;
