@@ -632,9 +632,6 @@ export default function CardChecklist({
   const cards = useQuery(api.selectorOptions.getCardChecklist, {
     selectorOptionId: variantId,
   });
-  // NEO-656: the blue "team missing from the career" item is read from the
-  // data, never stored on the card. One subscribed query for the leaf.
-  const careerGaps = useLeafCareerGaps(cards);
   // NEO-743: the card-tag vocabulary, read ONCE here and handed to every attention
   // read below (the pill, the badge, the walk, the search word) and to the
   // walk and the drawer, so they cannot disagree about which tags are unknown.
@@ -877,6 +874,10 @@ export default function CardChecklist({
 
   const [syncing, setSyncing] = useState(false);
   const [committing, setCommitting] = useState(false);
+  // NEO-656: the blue "team missing from the career" item is read from the
+  // data, never stored on the card. One subscribed query for the leaf.
+  // NEO-626: not asked while a save is in flight (`committing`).
+  const careerGaps = useLeafCareerGaps(cards, { paused: committing });
   /**
    * a11y: mirrors the `role`/`aria-live` status-vs-alert pattern documented
    * for `apps/web/app/print/placeholders/intake.tsx`'s upload notice — same

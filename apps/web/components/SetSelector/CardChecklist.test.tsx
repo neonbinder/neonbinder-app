@@ -357,10 +357,13 @@ const state: {
 };
 
 const pickerArgs: unknown[] = [];
+// NEO-626: what each render asked `careerCoverage.careerGaps` ("skip" while a save is in flight).
+const careerArgs: unknown[] = [];
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string, args: unknown) => {
     if (ref === "teams.pickerCandidates") pickerArgs.push(args);
+    if (ref === "careerCoverage.careerGaps") careerArgs.push(args);
     if (ref === "getCardChecklist") return state.cards;
     if (ref === "attributeTags.list") return state.tagRows;
     if (ref === "getSelectorOptionById") return state.variantRow;
@@ -3568,6 +3571,95 @@ describe("CardChecklist — NEO-102 attention count and walker (NEO-335: one 'N 
       });
       await waitFor(() => expect(mockSettleLeaf).toHaveBeenCalledTimes(1));
       expect(mockSettleLeaf).toHaveBeenCalledWith({ leafId: VARIANT_ID });
+    });
+  });
+
+  describe("NEO-626: the career gaps are not asked while a save is in flight", () => {
+    const paired = () =>
+      settledCard({ playerIds: ["player-1"], teamOnCardIds: ["team-1"] });
+    const asked = {
+      pairs: [{ selectorOptionId: VARIANT_ID, playerId: "player-1", teamId: "team-1" }],
+    };
+
+    async function startSave() {
+      state.cards = [paired()];
+      state.liveCandidates = { ready: 0, total: 0, cards: [] };
+      mockResolveEntities.mockResolvedValue({ unknownPlayers: [], unknownTeams: [], batchId: undefined });
+      mockDiscardCandidates.mockResolvedValue(undefined);
+      let resolveFetch!: (value: unknown) => void;
+      mockFetchChecklist.mockImplementation(() => new Promise((resolve) => (resolveFetch = resolve)));
+
+      renderChecklist();
+      expect(careerArgs.at(-1)).toEqual(asked);
+      fireEvent.click(screen.getByRole("button", { name: SYNC_BUTTON }));
+      await act(async () => {
+        resolveFetch({
+          success: true,
+          message: NOTHING_TO_FETCH_MESSAGE,
+          candidateCount: 0,
+          attachedSides: ["bsc", "sportlots"],
+        });
+      });
+    }
+
+    it.each([
+      ["lands", () => ({ count: 2, unreviewedNameCount: 0 }), "Saved 2 cards."],
+      [
+        "fails",
+        () => {
+          throw new Error("no luck");
+        },
+        "Commit failed: no luck",
+      ],
+    ])("asks nothing until the commit %s, then asks again", async (_how, outcome, said) => {
+      let finish!: () => void;
+      mockCommitChecklist.mockImplementation(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = () => {
+              try {
+                resolve(outcome());
+              } catch (error) {
+                reject(error);
+              }
+            };
+          }),
+      );
+      await startSave();
+      await waitFor(() => expect(mockCommitChecklist).toHaveBeenCalled());
+      expect(careerArgs.at(-1)).toBe("skip");
+
+      await act(async () => {
+        finish();
+      });
+      await waitFor(() => expect(careerArgs.at(-1)).toEqual(asked));
+      expect(screen.getAllByText(new RegExp(said)).length).toBeGreaterThan(0);
+    });
+
+    it("asks again when the save fails before the commit (the resolve step)", async () => {
+      let failResolve!: () => void;
+      await (async () => {
+        state.cards = [paired()];
+        state.liveCandidates = { ready: 0, total: 0, cards: [] };
+        mockResolveEntities.mockImplementation(
+          () => new Promise((_resolve, reject) => (failResolve = () => reject(new Error("gate down")))),
+        );
+        mockDiscardCandidates.mockResolvedValue(undefined);
+        mockFetchChecklist.mockResolvedValue({
+          success: true,
+          message: NOTHING_TO_FETCH_MESSAGE,
+          candidateCount: 0,
+          attachedSides: ["bsc", "sportlots"],
+        });
+        renderChecklist();
+        fireEvent.click(screen.getByRole("button", { name: SYNC_BUTTON }));
+      })();
+      await waitFor(() => expect(mockResolveEntities).toHaveBeenCalled());
+      expect(careerArgs.at(-1)).toBe("skip");
+      await act(async () => {
+        failResolve();
+      });
+      await waitFor(() => expect(careerArgs.at(-1)).toEqual(asked));
     });
   });
 
