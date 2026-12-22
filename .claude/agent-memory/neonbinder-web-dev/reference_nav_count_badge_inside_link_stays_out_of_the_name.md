@@ -1,6 +1,6 @@
 ---
 name: nav-count-badge-inside-link-stays-out-of-the-name
-description: A count pill inside a NavLink must be aria-hidden with the link aria-describedby it, or the link's name becomes "Requests 3"; amber pick-rule fails black ink
+description: A count pill inside a NavLink must be aria-hidden with the link aria-describedby it, or the link's name becomes "Requests 3"; a pick-*-rule fill fails black ink
 metadata:
   type: reference
 ---
@@ -13,9 +13,8 @@ at its id; a directly-referenced aria-hidden node still describes ("3 unread",
 with an sr-only " unread" child). Test it with the id lookup, since the repo
 has no jest-dom (`toHaveAccessibleDescription` is not a chai property here).
 
-Colour: `--pick-amber-rule` (the section hue for edge and glow) is ~3.9:1 under
-black text, so an amber count fills with `--pick-amber-ink` and takes
-`--surface` as its text; the neon hues keep the black ink every neon fill has.
+Colour: the pill fills with the tab's hue (a neon, so black ink reads). A
+`pick-*-rule` role is ~3.9:1 under black text, so never fill a pill with one.
 
 Tab geometry: on a 170px tab, a 99+ pill beside "Requests" spills into the
 right padding; the static-markup check (see [[static-markup-visual-check]])

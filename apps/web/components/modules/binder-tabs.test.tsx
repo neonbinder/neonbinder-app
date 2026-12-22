@@ -85,7 +85,7 @@ describe("BinderTabs", () => {
     expect(names.indexOf("Add Cards")).toBe(names.indexOf("Inventory") + 1);
     const add = screen.getByRole("link", { name: "Add Cards" });
     expect(add.getAttribute("href")).toBe("/add-cards");
-    expect(add.className).toContain("tab-hue-pink");
+    expect(add.className).toContain("tab-hue-electric");
   });
 
   it("tightens the staircase on a short window, keeping every tab 44px tall (NEO-931)", () => {
@@ -127,7 +127,7 @@ describe("BinderTabs", () => {
     expect(hrefs).not.toContain("/qr-code");
   });
 
-  it("puts Requests between Inventory and Admin, in its own amber hue (NEO-720)", () => {
+  it("puts Requests between Inventory and Admin, in its own magenta hue (NEO-720, NEO-931)", () => {
     const labels = NAV_ITEMS.map((item) => item.label);
     expect(labels.slice(labels.indexOf("Inventory"), labels.indexOf("Admin") + 1)).toEqual([
       "Inventory",
@@ -137,7 +137,7 @@ describe("BinderTabs", () => {
     ]);
     const requests = NAV_ITEMS.find((item) => item.label === "Requests");
     expect(requests?.path).toBe("/requests");
-    expect(requests?.hueClass).toBe("tab-hue-amber");
+    expect(requests?.hueClass).toBe("tab-hue-magenta");
     role = undefined;
     renderTabs();
     expect(screen.getByRole("link", { name: "Requests" }).getAttribute("href")).toBe("/requests");

@@ -9,6 +9,8 @@ colors:
   neon-orange: "#FF9E00"
   neon-teal: "#00E5C0"
   neon-purple: "#A44AFF"
+  neon-electric: "#5B7CFF"
+  neon-magenta: "#EE3AEE"
   ink-on-neon: "#000000"
   dark-surface: "#0A0A0A"
   dark-raised: "#1E2939"
@@ -26,6 +28,8 @@ colors:
   dark-selection: "#00C2FF"
   dark-neon-purple-text: "#B56BFF"
   dark-neon-pink-text: "#FF40A3"
+  dark-neon-electric-text: "#7B96FF"
+  dark-neon-magenta-text: "#FF4DFF"
   dark-notice-danger-rule: "#DF1C8A"
   light-surface: "#F7F8FC"
   light-raised: "#FFFFFF"
@@ -49,6 +53,8 @@ colors:
   light-neon-orange-text: "#9A4D00"
   light-neon-teal-text: "#007060"
   light-neon-purple-text: "#7A2BD9"
+  light-neon-electric-text: "#3A4FE0"
+  light-neon-magenta-text: "#A21CAF"
   paper: "#FFFFFF"
 typography:
   display:
@@ -161,15 +167,16 @@ The ESLint rule `theme/no-raw-palette` bans, in `app/`, `components/`, `src/` an
 
 ### Neon (the same fills in both modes)
 - **Binder Green** (`neon-green`): the brand and the forward action. Primary buttons, the Dashboard tab, success, the Radix accent (`accentColor="green"`; the green scale's step 9 is this value on sRGB screens, and wide-gamut screens get its Display P3 equivalent).
-- **Show-Sign Pink** (`neon-pink`): negative. Backing out (Cancel, Close, Stop, Sign out), taking something away (Delete, Remove, Discard, Abort, Clear, an irreversible confirm, a destructive menu item or × on a chip), and an error (an invalid field's note, counter and box: see Components, Error; every inline error message and error banner is the pink `notice-danger-*` family, see Notices). Never a decorative accent; the one use outside this list is the Add Cards tab's section hue (`tab-hue-pink`, NEO-931). (A Tilt Red for destructive was tried in NEO-356 and dropped: Jason, 2026-10-23, "the red has really lost the Neon vibe".)
+- **Show-Sign Pink** (`neon-pink`): negative. Backing out (Cancel, Close, Stop, Sign out), taking something away (Delete, Remove, Discard, Abort, Clear, an irreversible confirm, a destructive menu item or × on a chip), and an error (an invalid field's note, counter and box: see Components, Error; every inline error message and error banner is the pink `notice-danger-*` family, see Notices). Never a decorative accent. (A Tilt Red for destructive was tried in NEO-356 and dropped: Jason, 2026-10-23, "the red has really lost the Neon vibe".)
 - **Marquee Cyan** (`neon-blue`): secondary buttons, the Collection tab, the light mode's offset shadow.
 - **Hazard Yellow** (`neon-yellow`): Inventory; also warnings.
 - **Admin Orange** (`neon-orange`): Admin and other gated features.
-- **Requests Amber** (`pick-amber`, no neon fill of its own): the Requests tab, `tab-hue-amber`, built from the amber pick roles (`pick-amber-rule` for the edge and glow, `pick-amber-ink` for the lit ink), so it reads in both modes without a new palette entry. Only the Requests tab and its mobile row wear it.
 - **Label Teal** (`neon-teal`): Print Shop, shipping and labels.
 - **Profile Violet** (`neon-purple`): Profile, and the tertiary button.
+- **Electric Blue** (`neon-electric`, NEO-931): the Add Cards tab, `tab-hue-electric`.
+- **Requests Magenta** (`neon-magenta`, NEO-931): the Requests tab, `tab-hue-magenta`, its count pill, the "New reply" / "New message" tag and the rule on the other side's words in a thread. Not the negative pink: it never marks a cancel, a delete or an error.
 
-Each hue plays three roles: the fill (`bg-neon-X`, borders, rings), the hue as text on the page (`text-neon-X-text`), and the ink on the fill (`text-on-neon-X`, black in both modes). In dark the text is the fill itself, except two hues lifted a touch so they reach 4.5:1 on a graphite card: violet #B56BFF (the fill is under 4.5:1) and pink #FF40A3 (the fill is 4.27:1). In light every hue is deepened to 4.5:1 on white (green #007A3B, pink #C40068, cyan #006DA6, yellow #7A6400, orange #9A4D00, teal #007060, violet #7A2BD9). A neon fill under the pointer is `bg-neon-X-hover`.
+Each hue plays three roles: the fill (`bg-neon-X`, borders, rings), the hue as text on the page (`text-neon-X-text`), and the ink on the fill (`text-on-neon-X`, black in both modes). In dark the text is the fill itself, except four hues lifted a touch so they reach 4.5:1 on a graphite card: violet #B56BFF (the fill is under 4.5:1), pink #FF40A3 (the fill is 4.27:1), electric blue #7B96FF (the fill is 4.03:1) and magenta #FF4DFF (the fill is 4.52:1). In light every hue is deepened to 4.5:1 on white (green #007A3B, pink #C40068, cyan #006DA6, yellow #7A6400, orange #9A4D00, teal #007060, violet #7A2BD9, electric blue #3A4FE0, magenta #A21CAF). A neon fill under the pointer is `bg-neon-X-hover`.
 
 ### Surfaces, lines and ink
 
@@ -206,7 +213,7 @@ Each hue plays three roles: the fill (`bg-neon-X`, borders, rings), the hue as t
 
 `bg-hover` equals `bg-raised` in dark, so never use it for a hover that sits on a raised surface; that is what `hover-raised` is for.
 
-In dark these tiles are light greys, and `ink-3`, the pink and violet `-text` hues and the error ink (the pink) miss 4.5:1 on all of them (green, cyan and amber miss on the -600 step); in light the one-step-up grey (`chip-strong`, `button-neutral-hover`) misses for green, pink, cyan and yellow text. Quiet text there is `ink-2`, and a destructive hover is a pink fill with black ink. `TEXT_NEVER_ON` in `src/theme/tokens.ts` lists every pair; `tokens.test.tsx` holds it to the palette and scans the class strings. A pressed toggle chip (`ChoiceChip`, `ChoiceRadioGroup`) is `bg-pick-blue text-pick-blue-ink` with a `neon-blue-text` edge: an opaque fill, so it reads the same on a row, on `row-hover` and on the page (a translucent wash with `neon-blue-text` was 3.2:1 under the pointer in dark; the pick pair is 5.7:1 dark, 7.3:1 light).
+In dark these tiles are light greys, and `ink-3`, the pink, violet, electric blue and magenta `-text` hues and the error ink (the pink) miss 4.5:1 on all of them (green, cyan and amber miss on the -600 step); in light the one-step-up grey (`chip-strong`, `button-neutral-hover`) misses for green, pink, cyan and yellow text. Quiet text there is `ink-2`, and a destructive hover is a pink fill with black ink. `TEXT_NEVER_ON` in `src/theme/tokens.ts` lists every pair; `tokens.test.tsx` holds it to the palette and scans the class strings. A pressed toggle chip (`ChoiceChip`, `ChoiceRadioGroup`) is `bg-pick-blue text-pick-blue-ink` with a `neon-blue-text` edge: an opaque fill, so it reads the same on a row, on `row-hover` and on the page (a translucent wash with `neon-blue-text` was 3.2:1 under the pointer in dark; the pick pair is 5.7:1 dark, 7.3:1 light).
 
 ### Panels and washes
 
@@ -247,11 +254,11 @@ A notice ink also stands alone as text on a dialog's `raised-deep` ground, with 
 ### Named Rules
 **The Signage Rule.** Neon marks identity and action: the wordmark, the lit tab, the primary button, a status. Working surfaces stay on the neutral roles. If a screen reads as "neon everywhere", something is decorating instead of signalling.
 
-**The Black Ink Rule.** Text on a neon fill is always black, in both modes. White on neon pink is 3.44:1 and on cyan 2.07:1; black is 6.1:1 or better on every hue. One ink keeps the buttons reading as one family.
+**The Black Ink Rule.** Text on a neon fill is always black, in both modes. White on neon pink is 3.44:1 and on cyan 2.07:1; black is 5:1 or better on every hue. One ink keeps the buttons reading as one family.
 
-**The Text Is Not The Fill Rule.** Neon used as text is `text-neon-X-text`, never `text-neon-X`. In dark they match (violet aside); in light the fill is under 2:1 on white.
+**The Text Is Not The Fill Rule.** Neon used as text is `text-neon-X-text`, never `text-neon-X`. In dark they match (violet, pink, electric blue and magenta aside); in light the fill is not legible enough as text.
 
-**The One Hue Per Section Rule.** A section's colour is fixed by its tab (Dashboard green, Collection cyan, Inventory yellow, Add Cards pink, Requests amber, Admin orange, Print Shop teal, Profile violet). It governs the section's identity: its tab, its headings, its emphasis. Don't borrow another section's hue for that.
+**The One Hue Per Section Rule.** A section's colour is fixed by its tab (Dashboard green, Collection cyan, Inventory yellow, Add Cards electric blue, Requests magenta, Admin orange, Print Shop teal, Profile violet). It governs the section's identity: its tab, its headings, its emphasis. Don't borrow another section's hue for that.
 
 **The Own Hue Per Tool Rule.** Inside a section, a set of sibling tools shown side by side (the Print Shop index, the landing page's feature cards) gives each tool's icon, and its hover edge, its own neon hue, no two alike where the set allows. That is the one place a section shows hues other than its own, because there the colour tells the tools apart rather than saying where you are. Pink (negative: cancel and destructive) is never an icon hue. Where a tool appears in two such sets it takes the same hue in both where it can: Spine Labels are orange on the Print Shop index and on the landing page.
 
@@ -369,7 +376,7 @@ A row's button is named "Row N, X cards" and a divider's by its own text, `aria-
 Every card in a box is drawn whole, in a row, on the table strip and on a visitor's share page alike (Jason, 2026-12-14: "show whole cards in unsorted boxes too"): the face is a divider card's size, 72px by 72*7/5 (100.8px), not a 66px card top, and it lifts 6px as a whole (art, ring and quantity badge together) when pointed at or focused. Every row's list and the not-sorted strip leave 14px of headroom above the cards for that lift and its ring, an owner's row picker stays under its card, and a pile's seam texture (`--face-h`) is a whole card tall. A tile off screen holds 101px of height (133px with an owner's picker, 149px on a phone) until it is drawn. The Up for Trade pile keeps its 66px card tops until NEO-826 redraws it. Dig deeper is gone from every box desk.
 
 ### Navigation: Binder Index Tabs (signature)
-The right-edge vertical tab stack is the binder metaphor made literal. Each tab is an icon plus a `text-base` label in `ink-3` at rest. Every tab is 170px wide; a resting tab sits 10px past the right edge and the active one slides fully out (hover pulls a resting tab out 6px), so the movement is a transform, never a width change. The active tab takes its section hue for text; in dark it sits on `raised-deep` and glows, in light every tab carries a 4px edge in its hue and the lit one 6px with a soft drop. A tab can carry an unread count (`tab-count`, NEO-720): text beside the label in a small pill, the tab's hue as the fill with black ink (Requests' amber is too dark for black, so its pill is the lit-ink amber with the page ground as text). The link's name stays its label, and the count is its `aria-describedby` ("3 unread", "99+ unread"); only Requests (the collector's count) and Admin (the crew's, admins only) carry one. The Admin section's own nav adds one more (NEO-916): Collector Requests carries the number of open requests in `tab-count tab-count-pink` (neon pink with `on-neon-pink` ink, the one count that asks an admin to act), described as "3 open". On a phone the same count sits on the menu row, and the menu toggle gets a dot while either count is above zero. Below 1024px the same destinations live in a slide-in panel from the right (0.24s, expo ease-out; a 0.15s fade under reduced motion).
+The right-edge vertical tab stack is the binder metaphor made literal. Each tab is an icon plus a `text-base` label in `ink-3` at rest. Every tab is 170px wide; a resting tab sits 10px past the right edge and the active one slides fully out (hover pulls a resting tab out 6px), so the movement is a transform, never a width change. The active tab takes its section hue for text; in dark it sits on `raised-deep` and glows, in light every tab carries a 4px edge in its hue and the lit one 6px with a soft drop. A tab can carry an unread count (`tab-count`, NEO-720): text beside the label in a small pill, the tab's hue as the fill with black ink. The link's name stays its label, and the count is its `aria-describedby` ("3 unread", "99+ unread"); only Requests (the collector's count) and Admin (the crew's, admins only) carry one. The Admin section's own nav adds one more (NEO-916): Collector Requests carries the number of open requests in `tab-count tab-count-pink` (neon pink with `on-neon-pink` ink, the one count that asks an admin to act), described as "3 open". On a phone the same count sits on the menu row, and the menu toggle gets a dot while either count is above zero. Below 1024px the same destinations live in a slide-in panel from the right (0.24s, expo ease-out; a 0.15s fade under reduced motion).
 
 ### Header and Wordmark
 The sticky header carries the brand mark and Neon wordmark at left and account actions at right, with sign-out as a Show-Sign Pink button (leaving, not destroying). The pulling logo appears on the public hero only, where it switches on once like a neon sign (dark, two flickers, lit, then it holds). It never loops, and under reduced motion it is simply lit.
@@ -411,7 +418,7 @@ Spinners keep turning under reduced motion, at 2.4s a turn, because they are the
 - **Don't** set headings in gradient text; a heading takes its section's one hue (One Hue Per Section).
 - **Don't** hand-mix a near-neon hex. `#00B7FF` and `#FF2EB3` crept into 80 files before the 2026-10 audit folded them back into Marquee Cyan `#00C2FF` and Show-Sign Pink `#FF2E9A`.
 - **Don't** put a glow on a resting element.
-- **Don't** use neon pink for anything but the negative: cancel, destructive, and errors (an invalid field, an error message, an error banner). The one exception is the Add Cards tab's section hue (`tab-hue-pink`).
+- **Don't** use neon pink for anything but the negative: cancel, destructive, and errors (an invalid field, an error message, an error banner).
 - **Don't** paint an error red or salmon. Errors are neon pink (`notice-danger-*`); the only reds left are a sport's and a team's own colours and the SP attribute badge (`pick-red`).
 - **Don't** reach for a hued palette step (`bg-red-600`). Every hue has a role; the lint rule refuses the step.
 - **Don't** draw a divider with `border-rule` inside a `bg-raised` card. In dark mode `rule` (#1D293D) matches the card's fill (#1E2939) and the line vanishes; use `border-rule-strong`.

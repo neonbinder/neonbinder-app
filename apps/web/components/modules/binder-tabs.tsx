@@ -118,16 +118,14 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Add Cards",
     path: "/add-cards",
     icon: CameraIcon,
-    hueClass: "tab-hue-pink",
+    hueClass: "tab-hue-electric",
   },
   {
     // NEO-720 — collectors' requests to the crew, with the crew's replies.
-    // Amber is built from the amber pick roles (app/theme.css), since orange
-    // is Admin's.
     label: "Requests",
     path: "/requests",
     icon: ChatBubbleLeftRightIcon,
-    hueClass: "tab-hue-amber",
+    hueClass: "tab-hue-magenta",
     badge: "requests",
   },
   {

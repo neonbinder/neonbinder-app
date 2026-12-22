@@ -65,8 +65,9 @@
 
   /* Neon. One hue plays three roles: the fill (`bg-neon-X`, borders, rings),
    * the hue as text on the page (`text-neon-X-text`), and the ink on the fill
-   * (`text-on-neon-X`). In dark the text is the fill itself, except violet,
-   * whose fill is under 4.5:1 on graphite. */
+   * (`text-on-neon-X`). In dark the text is the fill itself, except where it
+   * is lifted to reach 4.5:1 on graphite: violet, pink, electric blue and
+   * magenta. */
   --neon-green: #00d558;
   --neon-pink: #ff2e9a;
   --neon-blue: #00c2ff;
@@ -74,6 +75,9 @@
   --neon-orange: #ff9e00;
   --neon-teal: #00e5c0;
   --neon-purple: #a44aff;
+  /* NEO-931: the Add Cards and Requests section hues. */
+  --neon-electric: #5b7cff;
+  --neon-magenta: #ee3aee;
 
   --neon-green-text: #00d558;
   /* Pink as text is a touch lighter than the fill so it reaches 4.5:1 on a
@@ -84,6 +88,8 @@
   --neon-orange-text: #ff9e00;
   --neon-teal-text: #00e5c0;
   --neon-purple-text: #bf80ff;
+  --neon-electric-text: #7b96ff;
+  --neon-magenta-text: #ff4dff;
 
   --on-neon-green: #000000;
   --on-neon-pink: #000000;
@@ -92,6 +98,8 @@
   --on-neon-orange: #000000;
   --on-neon-teal: #000000;
   --on-neon-purple: #000000;
+  --on-neon-electric: #000000;
+  --on-neon-magenta: #000000;
 
   /* A neon fill under the pointer: 85% of the fill over what is behind it. */
   --neon-green-hover: color-mix(in oklab, #00d558 85%, transparent);
@@ -104,6 +112,9 @@
    * black ink under 4.5:1 (about 3.9:1). It is NeonButton's tertiary fill, so
    * under the pointer it lightens instead, as every fill does in light. */
   --neon-purple-hover: #b66eff;
+  /* Electric blue fades under 4.5:1 the same way (4.45:1), so it lightens too. */
+  --neon-electric-hover: #7b96ff;
+  --neon-magenta-hover: color-mix(in oklab, #ee3aee 85%, transparent);
 
   /* Notices: a tinted ground, readable ink, a rule. Dark is the family the
    * app's notices already used most (blue/amber/red/green 900 ground, 200-300
@@ -149,9 +160,9 @@
   /* Neutral chips (a tag, a source pill, a filter chip at rest) and the
    * step up from them (a chip on a row tile, a chip under the pointer).
    * These, the row tiles above and the neutral buttons below are the dark
-   * mode's light greys: ink-3 and the pink and violet -text hues miss 4.5:1
-   * on all of them, and green, cyan and amber miss on the -600 step. Quiet
-   * text there is ink-2; a destructive hover is a pink fill. The full list is
+   * mode's light greys: ink-3 and the pink, violet, electric blue and
+   * magenta -text hues miss 4.5:1 on all of them, and green, cyan and amber
+   * miss on the -600 step. Quiet text there is ink-2; a destructive hover is a pink fill. The full list is
    * TEXT_NEVER_ON in src/theme/tokens.ts. */
   --chip: oklch(37.3% 0.034 259.733);
   --chip-strong: oklch(44.6% 0.03 256.802);
@@ -321,6 +332,8 @@
   --neon-orange-text: #9a4d00;
   --neon-teal-text: #007060;
   --neon-purple-text: #7a2bd9;
+  --neon-electric-text: #3a4fe0;
+  --neon-magenta-text: #a21caf;
 
   --neon-green-hover: #33e07c;
   --neon-pink-hover: #ff5cb0;
@@ -329,6 +342,8 @@
   --neon-orange-hover: #ffb133;
   --neon-teal-hover: #33eacd;
   --neon-purple-hover: #b66eff;
+  --neon-electric-hover: #7b96ff;
+  --neon-magenta-hover: #f566f5;
 
   --notice-info-bg: #eaf5fc;
   --notice-info-ink: #005f8f;
@@ -547,19 +562,11 @@
   .tab-hue-green { --tab-hue: var(--neon-green); --tab-ink: var(--neon-green-text); --tab-glow: 0 0 12px 2px rgba(0, 213, 88, 0.4), inset 0 0 8px rgba(0, 213, 88, 0.1); }
   .tab-hue-blue { --tab-hue: var(--neon-blue); --tab-ink: var(--neon-blue-text); --tab-glow: 0 0 12px 2px rgba(0, 194, 255, 0.4), inset 0 0 8px rgba(0, 194, 255, 0.1); }
   .tab-hue-yellow { --tab-hue: var(--neon-yellow); --tab-ink: var(--neon-yellow-text); --tab-glow: 0 0 12px 2px rgba(255, 230, 0, 0.4), inset 0 0 8px rgba(255, 230, 0, 0.1); }
-  .tab-hue-pink { --tab-hue: var(--neon-pink); --tab-ink: var(--neon-pink-text); --tab-glow: 0 0 12px 2px rgba(255, 46, 154, 0.4), inset 0 0 8px rgba(255, 46, 154, 0.1); }
   .tab-hue-purple { --tab-hue: var(--neon-purple); --tab-ink: var(--neon-purple-text); --tab-glow: 0 0 12px 2px rgba(164, 74, 255, 0.4), inset 0 0 8px rgba(164, 74, 255, 0.1); }
   .tab-hue-orange { --tab-hue: var(--neon-orange); --tab-ink: var(--neon-orange-text); --tab-glow: 0 0 12px 2px rgba(255, 158, 0, 0.4), inset 0 0 8px rgba(255, 158, 0, 0.1); }
   .tab-hue-teal { --tab-hue: var(--neon-teal); --tab-ink: var(--neon-teal-text); --tab-glow: 0 0 12px 2px rgba(0, 229, 192, 0.4), inset 0 0 8px rgba(0, 229, 192, 0.1); }
-  /* Requests: built from the amber pick roles, no neon of its own. The edge
-   * (light) is the rule hue. Dark lights in an amber of its own: the lit text
-   * sits near hue 75 (the pick ink's 91 reads as Inventory's yellow) and the
-   * glow is oklch(72% .17 60) at the strength the other tabs' glows use. Light
-   * keeps the pick's own ink, deep amber. The count's fill is the pick ink in
-   * both modes (the rule hue is too dark for black text), with the page ground
-   * as its text: 4.5:1 or better in both. */
-  .tab-hue-amber { --tab-hue: var(--pick-amber-rule); --tab-ink: oklch(87.9% 0.169 75); --tab-badge: var(--pick-amber-ink); --tab-badge-ink: var(--surface); --tab-glow: 0 0 12px 2px color-mix(in oklab, oklch(72% 0.17 60) 40%, transparent), inset 0 0 8px color-mix(in oklab, oklch(72% 0.17 60) 10%, transparent); }
-  [data-theme="light"] .tab-hue-amber { --tab-ink: var(--pick-amber-ink); }
+  .tab-hue-electric { --tab-hue: var(--neon-electric); --tab-ink: var(--neon-electric-text); --tab-glow: 0 0 12px 2px rgba(91, 124, 255, 0.4), inset 0 0 8px rgba(91, 124, 255, 0.1); }
+  .tab-hue-magenta { --tab-hue: var(--neon-magenta); --tab-ink: var(--neon-magenta-text); --tab-glow: 0 0 12px 2px rgba(238, 58, 238, 0.4), inset 0 0 8px rgba(238, 58, 238, 0.1); }
 
   /* The right-edge tab. The lit tab is the one NavLink marks aria-current.
    * Dark: the lit tab glows in its hue. Light: every tab wears a 4px edge in
@@ -665,6 +672,8 @@
   --color-neon-orange: var(--neon-orange);
   --color-neon-teal: var(--neon-teal);
   --color-neon-purple: var(--neon-purple);
+  --color-neon-electric: var(--neon-electric);
+  --color-neon-magenta: var(--neon-magenta);
 
   --color-neon-green-text: var(--neon-green-text);
   --color-neon-pink-text: var(--neon-pink-text);
@@ -673,6 +682,8 @@
   --color-neon-orange-text: var(--neon-orange-text);
   --color-neon-teal-text: var(--neon-teal-text);
   --color-neon-purple-text: var(--neon-purple-text);
+  --color-neon-electric-text: var(--neon-electric-text);
+  --color-neon-magenta-text: var(--neon-magenta-text);
 
   --color-on-neon-green: var(--on-neon-green);
   --color-on-neon-pink: var(--on-neon-pink);
@@ -681,6 +692,8 @@
   --color-on-neon-orange: var(--on-neon-orange);
   --color-on-neon-teal: var(--on-neon-teal);
   --color-on-neon-purple: var(--on-neon-purple);
+  --color-on-neon-electric: var(--on-neon-electric);
+  --color-on-neon-magenta: var(--on-neon-magenta);
 
   --color-neon-green-hover: var(--neon-green-hover);
   --color-neon-pink-hover: var(--neon-pink-hover);
@@ -689,6 +702,8 @@
   --color-neon-orange-hover: var(--neon-orange-hover);
   --color-neon-teal-hover: var(--neon-teal-hover);
   --color-neon-purple-hover: var(--neon-purple-hover);
+  --color-neon-electric-hover: var(--neon-electric-hover);
+  --color-neon-magenta-hover: var(--neon-magenta-hover);
 
   --color-notice-info-bg: var(--notice-info-bg);
   --color-notice-info-ink: var(--notice-info-ink);

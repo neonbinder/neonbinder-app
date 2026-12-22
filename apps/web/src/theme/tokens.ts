@@ -36,6 +36,8 @@ export type TokenRole =
   | "neon-orange"
   | "neon-teal"
   | "neon-purple"
+  | "neon-electric"
+  | "neon-magenta"
   | "neon-green-text"
   | "neon-pink-text"
   | "neon-blue-text"
@@ -43,6 +45,8 @@ export type TokenRole =
   | "neon-orange-text"
   | "neon-teal-text"
   | "neon-purple-text"
+  | "neon-electric-text"
+  | "neon-magenta-text"
   | "notice-info-ink"
   | "notice-warn-ink"
   | "notice-danger-ink"
@@ -170,6 +174,8 @@ export type TextRole =
   | "neon-orange-text"
   | "neon-teal-text"
   | "neon-purple-text"
+  | "neon-electric-text"
+  | "neon-magenta-text"
   | "notice-info-ink"
   | "notice-warn-ink"
   | "notice-danger-ink"
@@ -202,6 +208,8 @@ export const TEXT_NEVER_ON: Record<ThemeMode, Partial<Record<TextRole, readonly 
     "neon-blue-text": ["row-hover", "chip-strong", "button-neutral-hover"],
     "neon-orange-text": ["row-hover", "chip-strong", "button-neutral-hover"],
     "neon-purple-text": ["row", "row-hover", "hover-raised", "chip", "chip-strong", "button-neutral", "button-neutral-hover"],
+    "neon-electric-text": ["row", "row-hover", "hover-raised", "chip", "chip-strong", "button-neutral", "button-neutral-hover"],
+    "neon-magenta-text": ["row", "row-hover", "hover-raised", "chip", "chip-strong", "button-neutral", "button-neutral-hover"],
   },
   light: {
     "neon-green-text": ["chip-strong", "button-neutral-hover"],
@@ -220,6 +228,8 @@ const NEON_FILLS = {
   "neon-orange": "#ff9e00",
   "neon-teal": "#00e5c0",
   "neon-purple": "#a44aff",
+  "neon-electric": "#5b7cff",
+  "neon-magenta": "#ee3aee",
 } as const;
 
 /** The CSS value of every role, per mode, exactly as app/theme.css writes it. */
@@ -249,6 +259,8 @@ export const TOKENS: Record<ThemeMode, Record<TokenRole, string>> = {
     "neon-orange-text": "#ff9e00",
     "neon-teal-text": "#00e5c0",
     "neon-purple-text": "#bf80ff",
+    "neon-electric-text": "#7b96ff",
+    "neon-magenta-text": "#ff4dff",
     "notice-info-ink": "oklch(88.2% 0.059 254.128)",
     "notice-warn-ink": "oklch(87.9% 0.169 91.605)",
     "notice-danger-ink": "var(--neon-pink-text)",
@@ -354,6 +366,8 @@ export const TOKENS: Record<ThemeMode, Record<TokenRole, string>> = {
     "neon-orange-text": "#9a4d00",
     "neon-teal-text": "#007060",
     "neon-purple-text": "#7a2bd9",
+    "neon-electric-text": "#3a4fe0",
+    "neon-magenta-text": "#a21caf",
     "notice-info-ink": "#005f8f",
     "notice-warn-ink": "#6b4e00",
     "notice-danger-ink": "var(--neon-pink-text)",
