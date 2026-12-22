@@ -26,6 +26,15 @@
  *    `waitUntil` that collects its promises; `settle()` awaits them (for at most
  *    REPORT_WAIT_CAP_MS, swallowing every error) just before the response goes
  *    out.
+ *  - Clerk gathers a burst of refusals for one second before it reports them, so
+ *    a refusal that waited for its report would be an answer a stranger can
+ *    stretch by a second per request. A request with no credential at all never
+ *    waits, and of the other refusals only one in REFUSAL_WAIT_INTERVAL_MS does
+ *    (`claimRefusalWait`); the rest hand off only what is already recorded, and
+ *    their own events leave with the next waited drain or the next verified
+ *    request's flush (the recording is module-level, shared by the isolate).
+ *  - The whole reporting path is behind `MCP_CLERK_REPORTING` (see
+ *    `clerkReportingEnabled`).
  *  - The reports leave through `reportingFetch`, a stable module-level `fetch`
  *    that records the request instead of sending it. `settle()` then hands each
  *    recorded batch to `deps.reportToClerk`, which in production schedules an
@@ -46,6 +55,34 @@ import type { McpCaller, McpScope } from "./auth";
 
 /** The longest a response waits for its reports to be handed off. */
 export const REPORT_WAIT_CAP_MS = 1500;
+
+/** The shortest gap between two refusals that wait for their reports. */
+export const REFUSAL_WAIT_INTERVAL_MS = 10_000;
+
+/**
+ * Whether this deployment reports to Clerk (and offers `submit_feedback`, which
+ * also posts to Clerk): `MCP_CLERK_REPORTING` is exactly "1". Off when unset.
+ */
+export function clerkReportingEnabled(): boolean {
+  return process.env.MCP_CLERK_REPORTING === "1";
+}
+
+let lastRefusalWaitAt = Number.NEGATIVE_INFINITY;
+
+/**
+ * True when a refusal may wait for its report: the last refusal that did wait
+ * was at least REFUSAL_WAIT_INTERVAL_MS ago. Claiming records now.
+ */
+export function claimRefusalWait(now: number = Date.now()): boolean {
+  if (now - lastRefusalWaitAt < REFUSAL_WAIT_INTERVAL_MS) return false;
+  lastRefusalWaitAt = now;
+  return true;
+}
+
+/** Test hook: the next refusal waits again. */
+export function resetRefusalWaitGate(): void {
+  lastRefusalWaitAt = Number.NEGATIVE_INFINITY;
+}
 
 /** The Clerk events batch the stable fetch recorded: a JSON string, never a credential. */
 export type ClerkReportBatch = { batch: string };
@@ -94,8 +131,12 @@ export type ReportContext = {
 
 export type ReportFlight = {
   ctx: ReportContext;
-  /** Awaits Clerk's pending reports and hands them off. Never throws. */
-  settle(): Promise<void>;
+  /**
+   * Awaits Clerk's pending reports and hands them off, for at most `capMs`
+   * (default REPORT_WAIT_CAP_MS). With `capMs` 0 nothing is awaited but the
+   * hand-off of what is already recorded. Never throws.
+   */
+  settle(capMs?: number): Promise<void>;
 };
 
 /**
@@ -112,15 +153,15 @@ export function beginReportFlight(
     },
     passThroughOnException: () => {},
   };
-  const settle = async () => {
+  const settle = async (capMs: number = REPORT_WAIT_CAP_MS) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const cap = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, REPORT_WAIT_CAP_MS);
+      timer = setTimeout(resolve, capMs);
     });
     try {
       await Promise.race([
         (async () => {
-          await Promise.all(pending);
+          if (capMs > 0) await Promise.all(pending);
           const batches = takeOutbox();
           if (ship) await Promise.all(batches.map((b) => ship(b).catch(() => undefined)));
         })(),

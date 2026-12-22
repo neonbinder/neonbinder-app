@@ -132,9 +132,9 @@ describe("PrivacyPage", () => {
     renderPrivacy();
     screen.getByText(/NeonBinder admins can connect an AI assistant to NeonBinder with their own sign-in/);
     screen.getByText(/none of them read your collection,\s+your boxes or your sales/);
-    // Clerk is told that a tool ran, never what it carried.
+    // Clerk is told that a tool ran, never its inputs or results; feedback is free text.
     screen.getByText(
-      /Clerk, our sign-in provider, receives the name, outcome and\s+timing of each tool an assistant runs, which assistant it is, and any feedback the\s+assistant sends, never what it read or wrote/,
+      /Clerk, our sign-in provider, receives the name, outcome and\s+timing of each tool an assistant runs, which assistant it is, and any feedback the\s+assistant writes, which may describe what it was doing/,
     );
   });
 });

@@ -51,6 +51,10 @@
  *                                so a preview works with no setup. Production
  *                                has no fallback: unset, the endpoint is dark
  *                                (503) until this is set.
+ *  - `MCP_CLERK_REPORTING`     — "1" reports this endpoint's tool calls and
+ *                                refusals to Clerk's Dashboard and offers the
+ *                                `submit_feedback` tool (server.ts, reporting.ts).
+ *                                Anything else, unset included: off.
  *  - `CLERK_FRONTEND_API_URL`  — the Clerk Frontend API host (already set: it is
  *                                the JWT issuer in auth.config.ts); the first
  *                                authorization server in the resource metadata.

@@ -16,7 +16,14 @@ import schema from "../schema";
 import { MCP_GUIDE } from "./guide";
 import { Protocol } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import { handleMcpPost, productionDeps, type McpDeps, type McpUsageEvent } from "./server";
-import { REPORT_WAIT_CAP_MS, type ClerkReportBatch } from "./reporting";
+import {
+  REFUSAL_WAIT_INTERVAL_MS,
+  REPORT_WAIT_CAP_MS,
+  claimRefusalWait,
+  resetRefusalWaitGate,
+  takeOutbox,
+  type ClerkReportBatch,
+} from "./reporting";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -145,6 +152,8 @@ function fakeDeps(
     withinLimits?: boolean | "calls-only";
     /** How many new Clerk sessions the fake budget allows; absent = unlimited. */
     sessionBudget?: number;
+    /** Clerk reporting on (the MCP_CLERK_REPORTING flag): a no-op hand-off, and submit_feedback offered. */
+    reporting?: boolean;
   } = {},
 ): FakeDeps {
   const clients: string[] = [];
@@ -189,6 +198,7 @@ function fakeDeps(
     recordUsage: async (subject, event) => {
       usage.push({ subject, event });
     },
+    ...(opts.reporting ? { reportToClerk: async () => {} } : {}),
   };
 }
 
@@ -235,6 +245,8 @@ function captureLogs() {
 }
 
 beforeEach(() => {
+  resetRefusalWaitGate();
+  takeOutbox();
   process.env.CLERK_SECRET_KEY = SECRET_KEY;
   process.env.CLERK_FRONTEND_API_URL = FAPI_URL;
   process.env.MCP_RESOURCE_URL = RESOURCE;
@@ -244,6 +256,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  delete process.env.MCP_CLERK_REPORTING;
   feedbackPosts.length = 0;
   delete process.env.CLERK_JWT_KEY;
   delete process.env.CLERK_SECRET_KEY;
@@ -399,7 +412,7 @@ describe("JSON-RPC over POST /mcp", () => {
 describe("tools/list is the registry filtered by scope", () => {
   test("an unscoped key lists every tool, with hints and schemas", async () => {
     stubClerk();
-    const { json } = await call(rpc("tools/list"));
+    const { json } = await call(rpc("tools/list"), {}, fakeDeps(undefined, { reporting: true }));
     const tools = json?.result.tools as Array<Record<string, any>>;
     expect(tools.map((t) => t.name).sort()).toEqual([...ALL_TOOLS, FEEDBACK_TOOL].sort());
     for (const tool of tools) {
@@ -416,7 +429,7 @@ describe("tools/list is the registry filtered by scope", () => {
     stubClerk({
       verify: { status: 200, body: { id: KEY_ID, subject: SUBJECT, revoked: false, expired: false, scopes: ["sets:read"] } },
     });
-    const { json } = await call(rpc("tools/list"));
+    const { json } = await call(rpc("tools/list"), {}, fakeDeps(undefined, { reporting: true }));
     const names = (json?.result.tools as Array<{ name: string }>).map((t) => t.name).sort();
     expect(names).toEqual(
       [...ALL_TOOLS.filter((n) => !WRITE_TOOLS.includes(n)), FEEDBACK_TOOL].sort(),
@@ -1013,7 +1026,7 @@ describe("a caller who is not an admin", () => {
 
   test("the admin probe failing lists the tools as before: it is cosmetic, never a gate", async () => {
     stubClerk();
-    const deps = fakeDeps(undefined, { isAdmin: "throws" });
+    const deps = fakeDeps(undefined, { isAdmin: "throws", reporting: true });
     const { json } = await call(rpc("tools/list"), {}, deps);
     expect(json?.result.tools).toHaveLength(ALL_TOOLS.length + 1);
   });
@@ -1461,16 +1474,46 @@ describe("tool calls are reported to Clerk, without what they carried", () => {
     expect(types).not.toContain("tool_call");
   });
 
-  test("with no reporting configured nothing is sent and the answer is the same", async () => {
+  test("with no reporting configured nothing is sent and the answer is the same bar submit_feedback", async () => {
     stubClerk();
     const plain = await call(rpc("tools/list"), {}, fakeDeps());
     const { deps, reports } = reportingDeps();
     const reported = await call(rpc("tools/list"), {}, deps);
     expect(reported.res.status).toBe(plain.res.status);
-    expect(reported.json).toEqual(plain.json);
+    const names = (j: typeof plain.json) =>
+      (j?.result.tools as Array<{ name: string }>).map((t) => t.name).filter((n) => n !== FEEDBACK_TOOL);
+    expect(names(reported.json)).toEqual(names(plain.json));
     expect(reports.length).toBeGreaterThan(0);
+    expect(takeOutbox()).toEqual([]);
+  });
+
+  test("a tool name this server does not have is never reported", async () => {
+    stubClerk();
+    const { deps, reports } = reportingDeps();
+    await callTool("SENTINEL_MADE_UP_TOOL", {}, deps);
+    await callTool("player_search", { query: "x" }, deps);
+    const events = eventsOf(reports);
+    expect(events.map((e) => e.tool_name)).toEqual(["player_search"]);
+    expect(reports.map((r) => r.batch).join("")).not.toContain("SENTINEL_MADE_UP_TOOL");
   });
 });
+
+/**
+ * Clerk gathers an auth failure for a second before it reports it, after the
+ * answer has gone. Waits that out and returns what was recorded (parsed), so no
+ * report leaks into the next test.
+ */
+async function queuedEvents(expected: number): Promise<Array<Record<string, any>>> {
+  const events: Array<Record<string, any>> = [];
+  const deadline = Date.now() + 3000;
+  do {
+    await new Promise((r) => setTimeout(r, 100));
+    events.push(...eventsOf(takeOutbox()));
+  } while (events.length < expected && Date.now() < deadline);
+  await new Promise((r) => setTimeout(r, 1100));
+  events.push(...eventsOf(takeOutbox()));
+  return events;
+}
 
 describe("a refusal is reported to Clerk and answered as before", () => {
   test("a bad key: the same 401 challenge, and one auth-failure report with no credential in it", async () => {
@@ -1494,15 +1537,22 @@ describe("a refusal is reported to Clerk and answered as before", () => {
     expect(Date.now() - started).toBeLessThan(REPORT_WAIT_CAP_MS + 500);
   });
 
-  test("no credential at all: the same 401 and a report that names the method", async () => {
+  test("no credential at all: the same 401, at once, and a report that names the method and a real tool", async () => {
     stubClerk();
     const { deps, reports } = reportingDeps();
+    deps.reportToClerk = () => new Promise<void>(() => {}); // a hand-off that never answers
+    const started = Date.now();
     const { res, json } = await call(rpc("tools/call", { name: "set_answer", arguments: {} }), { token: null }, deps);
+    expect(Date.now() - started).toBeLessThan(50);
     expect(res.status).toBe(401);
     expect(res.headers.get("www-authenticate")).toBe(CHALLENGE);
     expect(json).toEqual({ error: "invalid credentials" });
-    const events = eventsOf(reports);
-    expect(events).toHaveLength(1);
+    expect(reports).toEqual([]);
+    // The report is still gathered by Clerk after the answer has gone; it names
+    // the method and the tool, and a made-up tool name is left out.
+    await call(rpc("tools/call", { name: "SENTINEL_MADE_UP_TOOL", arguments: {} }), { token: null }, deps);
+    const events = await queuedEvents(2);
+    expect(events).toHaveLength(2);
     expect(events[0]).toMatchObject({
       type: "auth_failure",
       reason: "missing_token",
@@ -1510,6 +1560,75 @@ describe("a refusal is reported to Clerk and answered as before", () => {
       method: "tools/call",
       tool_name: "set_answer",
     });
+    expect(events[1]).toMatchObject({ type: "auth_failure", method: "tools/call" });
+    expect(events[1]).not.toHaveProperty("tool_name");
+    expect(JSON.stringify(events)).not.toContain("SENTINEL_MADE_UP_TOOL");
+  });
+
+  test("a request with no credential never waits and does not use up the refusal wait", async () => {
+    stubClerk({ verify: { status: 401, body: {} } });
+    const { deps } = reportingDeps();
+    const t0 = Date.now();
+    await call(rpc("tools/list"), { token: null }, deps);
+    await call(rpc("tools/list"), { token: null }, deps);
+    expect(Date.now() - t0).toBeLessThan(100);
+    // They did not use up the once-per-interval wait that a refusal with a credential gets.
+    expect(claimRefusalWait()).toBe(true);
+    await queuedEvents(0);
+  });
+
+  test("refusals back to back: only the first waits for its report, and every report still goes out", async () => {
+    stubClerk({ verify: { status: 401, body: {} } });
+    const { deps, reports } = reportingDeps();
+    const first = Date.now();
+    const a = await call(rpc("tools/list"), { token: "ak_live_not_a_real_key" }, deps);
+    const firstMs = Date.now() - first;
+    const second = Date.now();
+    const b = await call(rpc("tools/list"), { token: "ak_live_another_bad_key" }, deps);
+    const secondMs = Date.now() - second;
+    expect([a.res.status, b.res.status]).toEqual([401, 401]);
+    expect(a.res.headers.get("www-authenticate")).toBe(CHALLENGE);
+    expect(b.res.headers.get("www-authenticate")).toBe(CHALLENGE);
+    expect(firstMs).toBeGreaterThanOrEqual(800);
+    expect(secondMs).toBeLessThan(50);
+    expect(eventsOf(reports)).toHaveLength(1);
+    // The second refusal's report is gathered after its answer; the next verified
+    // request's flush hands it off.
+    await new Promise((r) => setTimeout(r, 1200));
+    keyWith(["sets:read", "sets:build"]);
+    await call(rpc("tools/list"), {}, deps);
+    const events = eventsOf(reports);
+    expect(events.filter((e) => e.type === "auth_failure")).toHaveLength(2);
+    expect(reports.map((r) => r.batch).join("")).not.toContain("ak_live_another_bad_key");
+  });
+
+  test("a refusal waits again once the interval has passed", () => {
+    expect(claimRefusalWait(1000)).toBe(true);
+    expect(claimRefusalWait(1000 + REFUSAL_WAIT_INTERVAL_MS - 1)).toBe(false);
+    expect(claimRefusalWait(1000 + REFUSAL_WAIT_INTERVAL_MS)).toBe(true);
+    expect(claimRefusalWait(1000 + REFUSAL_WAIT_INTERVAL_MS + 5)).toBe(false);
+  });
+
+  test("a header the wrapper rejects is judged by our own verifier: the same log and status as before", async () => {
+    const logs = captureLogs();
+    try {
+      const calls = stubClerk({ verify: { status: 503, body: {} } });
+      const { deps } = reportingDeps();
+      // "Bearer a b" is a header Clerk's wrapper refuses; our verifier reads it as a key.
+      const outage = await call(rpc("tools/list"), { headers: { authorization: "Bearer a b" }, token: null }, deps);
+      expect(outage.res.status).toBe(502);
+      expect(outage.json).toEqual({ error: "auth upstream unavailable" });
+      expect(calls.some((c) => c.includes("/api_keys/verify"))).toBe(true);
+      const empty = await call(rpc("tools/list"), { headers: { authorization: "Bearer " }, token: null }, deps);
+      expect(empty.res.status).toBe(401);
+      expect(empty.res.headers.get("www-authenticate")).toBe(CHALLENGE);
+      const stages = logs.lines.map((l) => (JSON.parse(l) as { stage?: string }).stage);
+      expect(stages).toContain("missing_token");
+      expect(stages).not.toContain("malformed_token");
+    } finally {
+      logs.restore();
+    }
+    await queuedEvents(0);
   });
 
   test("Clerk being down is still a 502 and is not reported as an auth failure", async () => {
@@ -1525,7 +1644,7 @@ describe("a refusal is reported to Clerk and answered as before", () => {
 describe("a report that goes wrong never changes the response", () => {
   test("a hand-off that rejects: the same answer, no error", async () => {
     stubClerk();
-    const plain = await call(rpc("tools/list"), {}, fakeDeps());
+    const plain = await call(rpc("tools/list"), {}, fakeDeps(undefined, { reporting: true }));
     const deps = fakeDeps();
     deps.reportToClerk = async () => {
       throw new Error("scheduler down");
@@ -1549,6 +1668,7 @@ describe("a report that goes wrong never changes the response", () => {
 
   test("production wiring schedules the hand-off and carries no secret in its arguments", async () => {
     stubClerk();
+    process.env.MCP_CLERK_REPORTING = "1";
     const scheduled: Array<{ delay: number; ref: unknown; args: unknown }> = [];
     const ctx = {
       scheduler: {
@@ -1565,6 +1685,48 @@ describe("a report that goes wrong never changes the response", () => {
     expect(getFunctionName(scheduled[0].ref as never)).toBe("mcpReport:send");
     expect(scheduled[0].args).toEqual({ batch: '{"events":[]}' });
   });
+
+  test.each([undefined, "", "0", "true", "yes", " 1"])(
+    "MCP_CLERK_REPORTING %j leaves reporting off in production",
+    (value) => {
+      if (value === undefined) delete process.env.MCP_CLERK_REPORTING;
+      else process.env.MCP_CLERK_REPORTING = value;
+      expect(productionDeps({ scheduler: {} } as never).reportToClerk).toBeUndefined();
+    },
+  );
+});
+
+describe("with the MCP_CLERK_REPORTING flag off the endpoint is as it was before reporting", () => {
+  const off = () => fakeDeps(); // no reportToClerk: what productionDeps gives when the flag is not "1"
+
+  test("nothing is reported, for a call or a refusal, and no submit_feedback is offered", async () => {
+    stubClerk({ verify: { status: 401, body: {} } });
+    const refused = await call(rpc("tools/list"), { token: "ak_live_not_a_real_key" }, off());
+    expect(refused.res.status).toBe(401);
+    expect(refused.res.headers.get("www-authenticate")).toBe(CHALLENGE);
+    keyWith(["sets:read", "sets:build"]);
+    const listed = await call(rpc("tools/list"), {}, off());
+    expect((listed.json?.result.tools as Array<{ name: string }>).map((t) => t.name).sort()).toEqual(
+      [...ALL_TOOLS].sort(),
+    );
+    await callTool("player_search", { query: "x" }, off());
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(takeOutbox()).toEqual([]);
+  });
+
+  test("submit_feedback is an unknown tool: no scope challenge, nothing reaches Clerk", async () => {
+    keyWith(["sets:build"]);
+    const { res } = await callTool(FEEDBACK_TOOL, { kind: "missing", task: "t", description: "d" }, off());
+    expect(res.status).not.toBe(403);
+    expect(feedbackPosts).toEqual([]);
+  });
+
+  test("a refusal does not wait for any report", async () => {
+    stubClerk({ verify: { status: 401, body: {} } });
+    const started = Date.now();
+    await call(rpc("tools/list"), { token: "ak_live_not_a_real_key" }, off());
+    expect(Date.now() - started).toBeLessThan(100);
+  });
 });
 
 describe("submit_feedback: a read tool like the others", () => {
@@ -1576,15 +1738,15 @@ describe("submit_feedback: a read tool like the others", () => {
 
   test("an admin sees it in tools/list; a signed-in non-admin sees nothing", async () => {
     stubClerk();
-    const admin = await call(rpc("tools/list"), {}, fakeDeps());
+    const admin = await call(rpc("tools/list"), {}, fakeDeps(undefined, { reporting: true }));
     expect((admin.json?.result.tools as Array<{ name: string }>).map((t) => t.name)).toContain(FEEDBACK_TOOL);
-    const other = await call(rpc("tools/list"), {}, fakeDeps(undefined, { isAdmin: false }));
+    const other = await call(rpc("tools/list"), {}, fakeDeps(undefined, { isAdmin: false, reporting: true }));
     expect(other.json?.result.tools).toEqual([]);
   });
 
   test("it needs sets:read: a sets:build-only key is a 403 asking for it, before any session", async () => {
     keyWith(["sets:build"]);
-    const deps = fakeDeps();
+    const deps = fakeDeps(undefined, { reporting: true });
     const { res } = await callTool(FEEDBACK_TOOL, FEEDBACK, deps);
     expect(res.status).toBe(403);
     expect(res.headers.get("www-authenticate")).toContain('error="insufficient_scope", scope="sets:read"');
@@ -1594,7 +1756,7 @@ describe("submit_feedback: a read tool like the others", () => {
 
   test("an admin's feedback is stored with Clerk; it takes the request's calls token only, and usage counts it", async () => {
     stubClerk();
-    const deps = fakeDeps();
+    const deps = fakeDeps(undefined, { reporting: true });
     const { res, json } = await callTool(FEEDBACK_TOOL, FEEDBACK, deps);
     expect(res.status).toBe(200);
     expect(json?.result.isError).toBeUndefined();
@@ -1612,7 +1774,7 @@ describe("submit_feedback: a read tool like the others", () => {
 
   test("a non-admin who calls it anyway gets the constant refusal and nothing reaches Clerk", async () => {
     stubClerk();
-    const deps = fakeDeps(undefined, { isAdmin: false });
+    const deps = fakeDeps(undefined, { isAdmin: false, reporting: true });
     const { json } = await callTool(FEEDBACK_TOOL, FEEDBACK, deps);
     expect(json?.result.isError).toBe(true);
     expect(json?.result.content[0].text).toMatch(/could not run this tool/);
@@ -1622,7 +1784,7 @@ describe("submit_feedback: a read tool like the others", () => {
 
   test("Clerk refusing the feedback is a failed call, with Clerk's own words", async () => {
     stubClerk({ feedback: { status: 429, body: {} } });
-    const deps = fakeDeps();
+    const deps = fakeDeps(undefined, { reporting: true });
     const { json } = await callTool(FEEDBACK_TOOL, FEEDBACK, deps);
     expect(json?.result.isError).toBe(true);
     expect(deps.usage[0]?.event).toMatchObject({ tool: FEEDBACK_TOOL, ok: false });

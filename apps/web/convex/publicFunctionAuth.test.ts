@@ -6425,7 +6425,7 @@ describe("NEO-928: the MCP layer calls only public functions", () => {
       const src = readFileSync(join(__dirname, "mcp", file), "utf8");
       // The two internal hand-offs the MCP schedules: usage (PostHog) and the
       // activity reports to Clerk (no caller data, no secret in their arguments).
-      expect(src, file).not.toMatch(/internal\.(?!posthog\.captureEvent|mcpReport\.send)/);
+      expect(src, file).not.toMatch(/internal\.(?!(?:posthog\.captureEvent|mcpReport\.send)\b)/);
       expect(src, file).not.toMatch(/\b\w+As\b\s*[,)]/);
     }
   });

@@ -32,3 +32,15 @@ metadata:
   `submitFeedbackTool` yourself, so the tool follows your scope/admin/usage rules.
 - The reporting outbox is module state: a unit test that calls the recording
   fetch must `takeOutbox()` or the next test sees its batch.
+
+## Module state does not survive between Convex HTTP requests (NEO-928 fix round)
+
+A module-level variable (a gate, an outbox) is re-created for every HTTP action
+request in the default runtime: a probe counter read 1 on every call. So a
+"once per 10 s" module-level gate never closes and events left in a module-level
+outbox for "the next request" are lost. A cross-request bound needs the
+rate-limiter component (mcp/limits.ts) or a table. Prove it live with a one-line
+counter log before relying on isolate reuse. Also: the wrapper's refusal drain
+coalesces (`drainAuthFailures` returns undefined while another is running), so a
+test that follows a refusal test sees a 1 ms settle unless the earlier tail was
+awaited; `reporting.tools` takes `(name) => boolean` and also filters tool_call events.

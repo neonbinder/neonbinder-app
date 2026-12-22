@@ -46,6 +46,11 @@
  *  name, outcome and timing of each call, never its arguments or results).
  *  reporting.ts explains how that fits a Convex HTTP action. Clerk's own
  *  `submit_feedback` tool is registered like a read tool (`sets:read`, admins).
+ *
+ *  All of it is behind the `MCP_CLERK_REPORTING` environment variable: only the
+ *  exact value "1" turns it on (reports to Clerk AND `submit_feedback`, which
+ *  also posts to Clerk). Unset, the endpoint behaves as it did before NEO-928
+ *  reported anything. Set it per deployment, like `MCP_RESOURCE_URL` (auth.ts).
  *  - The Clerk session id is returned as `Mcp-Session-Id` on the `initialize`
  *    response (the session is opened there) and on any later call that opens or
  *    reuses one, so the next call can echo it (session.ts). Every call
@@ -78,7 +83,9 @@ import {
   FEEDBACK_SCOPE,
   FEEDBACK_TOOL_NAME,
   beginReportFlight,
+  claimRefusalWait,
   clerkAuthInfoFor,
+  clerkReportingEnabled,
   feedbackRegistration,
   rejectedCredential,
   reportingFetch,
@@ -140,7 +147,8 @@ export type McpDeps = {
   recordUsage?: (subject: string, event: McpUsageEvent) => Promise<void>;
   /**
    * Hands one batch of MCP activity reports to Clerk (reporting.ts). Absent =
-   * nothing is reported to Clerk (tests). A failure here never reaches the caller.
+   * nothing is reported to Clerk and `submit_feedback` is not offered (the
+   * `MCP_CLERK_REPORTING` flag is off; tests). A failure here never reaches the caller.
    */
   reportToClerk?: (batch: ClerkReportBatch) => Promise<void>;
 };
@@ -168,9 +176,14 @@ export function productionDeps(ctx: ActionCtx): McpDeps {
         properties: { ...event, ...(deployment ? { deployment } : {}) },
       });
     },
-    reportToClerk: async (batch) => {
-      await ctx.scheduler.runAfter(0, internal.mcpReport.send, batch);
-    },
+    // Off unless MCP_CLERK_REPORTING is "1": no reports and no submit_feedback.
+    ...(clerkReportingEnabled()
+      ? {
+          reportToClerk: async (batch: ClerkReportBatch) => {
+            await ctx.scheduler.runAfter(0, internal.mcpReport.send, batch);
+          },
+        }
+      : {}),
   };
 }
 
@@ -265,17 +278,27 @@ export async function handleMcpPost(
           ? rejectedCredential()
           : undecidedCredential(verdict.reason);
       },
-      reporting: deps.reportToClerk ? { fetch: reportingFetch } : false,
+      // Only this server's own tool names are ever reported, so a stranger's
+      // made-up name in a tokenless tools/call never reaches Clerk.
+      reporting: deps.reportToClerk
+        ? { fetch: reportingFetch, tools: (name) => scopeForTool(name, true) !== undefined }
+        : false,
     },
   );
   let response = await authed(request, { CLERK_SECRET_KEY: config.secretKey }, flight.ctx);
-  if (!reachedHandler) response = refusalFor(verdict, request, config) ?? response;
+  // No Authorization header at all (an OAuth client's first discovery request):
+  // answered at once, never waiting for a report.
+  const noCredential = !reachedHandler && verdict === undefined && !request.headers.has("authorization");
+  if (!reachedHandler) response = (await refusalFor(verdict, request, config)) ?? response;
 
   // Read the answer through (a Convex HTTP action must not stream past its own
   // return), so Clerk's reports, which are sent once the response is over, can
-  // finish; then hand them off. Neither can change the response.
+  // finish; then hand them off. Neither can change the response. A refusal
+  // waits for its report only once per REFUSAL_WAIT_INTERVAL_MS (reporting.ts).
   const bytes = await response.arrayBuffer();
-  await flight.settle();
+  if (!noCredential) {
+    await flight.settle(!reachedHandler && !claimRefusalWait() ? 0 : undefined);
+  }
   return new Response(bytes.byteLength > 0 ? bytes : null, {
     status: response.status,
     headers: response.headers,
@@ -287,20 +310,20 @@ export async function handleMcpPost(
  * endpoint always gave, whatever the wrapper's own body and challenge say.
  * `undefined` when there is nothing of ours to say (the wrapper's answer stands).
  */
-function refusalFor(
+async function refusalFor(
   verdict: CallerResult | undefined,
   request: Request,
   config: McpConfig,
-): Response | undefined {
+): Promise<Response | undefined> {
   if (verdict === undefined) {
-    // The wrapper refused before asking us: no usable bearer credential.
-    console.warn(
-      JSON.stringify({
-        msg: "mcp_auth_failed",
-        stage: request.headers.has("authorization") ? "malformed_token" : "missing_token",
-      }),
-    );
-    return unauthorized(config);
+    // The wrapper refused before asking us. With no Authorization header there
+    // is nothing to check; with one the wrapper did not like, our own verifier
+    // decides (and logs), as it always did.
+    if (!request.headers.has("authorization")) {
+      console.warn(JSON.stringify({ msg: "mcp_auth_failed", stage: "missing_token" }));
+      return unauthorized(config);
+    }
+    verdict = await verifyCaller(request, config);
   }
   if (verdict.ok) return undefined;
   if (verdict.reason === "upstream") return json(502, { error: "auth upstream unavailable" });
@@ -312,8 +335,11 @@ function refusalFor(
 }
 
 /** The scope a named tool needs, or undefined for a name this server does not know. */
-function scopeForTool(name: string): McpScope | undefined {
-  return toolByName(name)?.scope ?? (name === FEEDBACK_TOOL_NAME ? FEEDBACK_SCOPE : undefined);
+function scopeForTool(name: string, feedbackOffered: boolean): McpScope | undefined {
+  return (
+    toolByName(name)?.scope ??
+    (feedbackOffered && name === FEEDBACK_TOOL_NAME ? FEEDBACK_SCOPE : undefined)
+  );
 }
 
 async function handleVerified(
@@ -373,7 +399,7 @@ async function handleVerified(
   // ---- scope check for a named tool ---------------------------------------
   const body = parsed as { method?: unknown; params?: { name?: unknown } };
   if (body && body.method === "tools/call" && typeof body.params?.name === "string") {
-    const scope = scopeForTool(body.params.name);
+    const scope = scopeForTool(body.params.name, deps.reportToClerk !== undefined);
     if (scope && !caller.scopes.includes(scope)) {
       return insufficientScope(config, scope);
     }
@@ -535,7 +561,7 @@ function buildServer(
   // request is reported to Clerk (reporting.ts) and each tool's own time is
   // measured. Clerk's own `submit_feedback` is registered by us below, so it
   // goes through the same scope, session and usage rules as every other tool.
-  clerkInstrumentServer(server, { tools: false });
+  if (deps.reportToClerk) clerkInstrumentServer(server, { tools: false });
   if (tools.length === 0) {
     // The SDK wires tools/list only once a tool is registered. A credential
     // whose scopes cover no tool still gets an honest empty list, not
@@ -592,7 +618,7 @@ function buildServer(
   // request's own `calls` token, and counted in usage like the rest. Only an
   // admin may use it, decided the way every tool's is: through the caller's own
   // session, by the public Convex function the web app uses.
-  if (tools.length > 0 && caller.scopes.includes(FEEDBACK_SCOPE)) {
+  if (deps.reportToClerk && tools.length > 0 && caller.scopes.includes(FEEDBACK_SCOPE)) {
     const feedback = feedbackRegistration(config.secretKey, SERVER_INFO);
     server.registerTool(
       feedback.name,

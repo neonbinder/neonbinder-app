@@ -357,7 +357,7 @@ export default function PrivacyPage() {
               keep for everyone. Its tools do set building only: none of them read your collection,
               your boxes or your sales. Clerk, our sign-in provider, receives the name, outcome and
               timing of each tool an assistant runs, which assistant it is, and any feedback the
-              assistant sends, never what it read or wrote.
+              assistant writes, which may describe what it was doing.
             </P>
           </Section>
 
