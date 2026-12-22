@@ -76,6 +76,7 @@
 - [Checklist = Match Cards source](patterns_checklist_is_a_match_cards_source.md) — NEO-496 paused open, name fallback
 - [Blocked parallel](patterns_blocked_parallel_via_a_collector_copy.md) — NEO-496 Have one built-parallel card
 - [Split list vs page scroll](patterns_split_list_scroll_from_page_scroll_in_a_viewport_red.md) — read which scroll failed
+- [Picker vs bare key press](patterns_filechooser_bare_key_race_and_local_trace_masks_it.md) — arm filechooser, then focus + toBeFocused, then press; local trace masks CI races
 - [Local backend, Vite](patterns_local_run_backend_and_vite.md) — one Vite per worktree, CI resets
 - [BSC budget rules](patterns_bsc_budget_rules_and_sportlots_helper.md) — rules 1-3, TSV mis-match trap
 - [Planted break, convex/](reference_planted_break_on_convex_code.md) — linked-worktree copy; frozen wrapper

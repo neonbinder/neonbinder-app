@@ -300,8 +300,15 @@ test(
     const cardLines = await tidyCardIdentity(page).allTextContents();
     expect(cardLines, "the open card's header").toContain(`#${number}`);
     const onCard = page.url();
-    await face.focus();
+    // The answer hands focus to Save & next a frame after the tile clears
+    // (TidyUpWalk `placeFocus`): wait for that move, or it can take the face's focus back.
+    await expect(tidyFooterButton(page, "saveAndNext"), "the answer hands focus to Save & next").toBeFocused();
+    // The picker is armed BEFORE the focus and its check (NEO-870). Playwright turns the
+    // browser's picker event on in the background, and a bare key press does not wait for it:
+    // on a busy page the key can land first and the picker opens unseen. The two reads below do.
     const enterPicker = page.waitForEvent("filechooser", { timeout: 7_000 });
+    await face.focus();
+    await expect(face, "the card face has the keyboard").toBeFocused();
     await page.keyboard.press("Enter");
     await enterPicker;
     await expect(tidyCardIdentity(page)).toHaveText(cardLines);

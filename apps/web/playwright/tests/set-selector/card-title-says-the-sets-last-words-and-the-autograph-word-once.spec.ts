@@ -65,22 +65,31 @@ test(
     await expect(description).toHaveValue(new RegExp(`^${opening.replace(/\./g, "\\.")}\\n`));
     await expect(description).toHaveValue(new RegExp(`^Insert: ${insert}\\.$`, "m"));
 
-    // AU on.
-    await expect(au).toHaveAttribute("aria-pressed", "false");
-    await au.click();
-    await expect(au).toHaveAttribute("aria-pressed", "true");
-    const status = drawer.getByRole("status");
-    await expect(status.getByText("Saved Attributes. Autograph format choices added", { exact: true })).toBeVisible();
-
     // The right title is the one already stored, so a Regenerate over it would
     // change nothing on screen. Type over it first: what comes back is built now.
+    // Typed BEFORE the AU press (NEO-927): the drawer has one save line, and it
+    // must not already read "Saved Card title" when Regenerate is pressed.
+    const status = drawer.getByRole("status");
     await title.fill("Typed over");
     await title.press("Enter");
     await expect(status.getByText("Saved Card title", { exact: true })).toBeVisible();
+
+    // AU on. A typed title is the operator's: the press leaves it alone.
+    await expect(au).toHaveAttribute("aria-pressed", "false");
+    await au.click();
+    await expect(au).toHaveAttribute("aria-pressed", "true");
+    await expect(status.getByText("Saved Attributes. Autograph format choices added", { exact: true })).toBeVisible();
+    await expect(title).toHaveValue("Typed over");
+
     await drawer.getByRole("button", { name: "Regenerate card title", exact: true, disabled: false }).click();
     await expect(title).toHaveValue(expectedTitle);
-    // The same press rebuilt the description, which does say the card is
-    // signed: the builder saw AU and left AUTO out of the title.
+    // The field shows the built title before it is saved, and turns read-only
+    // only a few ms later, so neither the value nor `toBeEditable` proves the
+    // save. The line turns from the AU save to this once the server has the
+    // title, so the reload below cannot outrun the write.
+    await expect(status.getByText("Saved Card title", { exact: true })).toBeVisible();
+    // The description does say the card is signed: the builder saw AU and left
+    // AUTO out of the title.
     await expect(description).toHaveValue(/^Autographed \(AUTO\)\.$/m);
     await expect(title).toBeEditable();
 
