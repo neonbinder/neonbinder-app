@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "convex": "^1.44.0",
+    "convex": "^1.51.2",
     "jpeg-js": "^0.4.4"
   },
   "devDependencies": {
