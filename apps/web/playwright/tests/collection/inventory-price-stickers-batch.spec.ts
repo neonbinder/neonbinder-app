@@ -8,8 +8,8 @@
 // 3 stickers to print and lists, under "Left out", "Under your $0.90 minimum: #2, #3" and "Caption too long. Shorten it on the card: #4-W…". The print is one page per copy held
 // (#1 twice, #NNO once): two copy groups, two stickers, #1's two pages the same link. Each page's
 // caption is what prints: #1's is the dealer's override, #NNO's the card's own. #NNO is numbered to 200
-// and its copy is number 146, so its page says "Base 146/200" where the card's caption says "Base Dart"
-// (the name drops to fit 15; a print run set in the drawer does not rebuild the stored caption),
+// and its copy is number 146, so its page says "Base Dart 146/200" where the card's caption says "Base Dart"
+// (17 characters: the name is kept up to 20; a print run set in the drawer does not rebuild the stored caption),
 // and neither says NNO (NEO-929). The minimum holds
 // back only a batch: #3 prints from its own panel. A buyer scanning #1's decoded link gets #1 at
 // $3, and #NNO's gets #NNO at $1.
@@ -275,7 +275,7 @@ test(
     const aceTokens = pagesOf(OVERRIDE);
     expect(aceTokens, `#1's two pages print the dealer's caption (printed: ${JSON.stringify(run.captions)})`).toHaveLength(2);
     expect(new Set(aceTokens).size, "#1's two copies share one sticker").toBe(1);
-    const dartTokens = pagesOf(`Base ${DART_SERIAL}`);
+    const dartTokens = pagesOf(`Base ${cards.dart.name} ${DART_SERIAL}`);
     expect(dartTokens, `#NNO's page prints its copy's serial number (printed: ${JSON.stringify(run.captions)})`).toHaveLength(1);
     expect(dartTokens[0]).not.toBe(aceTokens[0]);
     expect(run.tokens, "the under-minimum card's sticker is not in the batch").not.toContain(coveToken);

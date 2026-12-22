@@ -29,7 +29,9 @@ const stickerCaptionResult = (inputs: ListingCardInputs, words: CaptionWords = T
  * "[Year] [Set] [Insert] [Parallel] [card number] [Last Name] [Print Run]",
  * dropped in the order year, set, number, last name, insert, parallel, print
  * run to fit 15, never fewer than 2 pieces, "Gold /50" and "#38 Griffey" as the
- * floor's examples, the "#" dropped silently when it does not fit.
+ * floor's examples, the "#" dropped silently when it does not fit. Since NEO-929
+ * the last name is held to 20 (Jason, 2026-12-21: "we should drop name but at 20
+ * not 15 character limits"), so that first example is now "Gold Griffey /50".
  */
 
 const griffey: ListingCardInputs = {
@@ -46,7 +48,7 @@ describe("Jason's examples", () => {
     expect(stickerCaptionFor(griffey)).toBe("#38 Griffey");
   });
 
-  test("a numbered parallel keeps its name and print run: Gold /50", () => {
+  test("a numbered parallel keeps its variant, last name and print run up to 20: Gold Griffey /50", () => {
     expect(
       stickerCaptionFor({
         ...griffey,
@@ -55,7 +57,7 @@ describe("Jason's examples", () => {
         parallelIsRole: true,
         printRun: 50,
       }),
-    ).toBe("Gold /50");
+    ).toBe("Gold Griffey /50");
   });
 
   test("the # drops silently when it will not fit", () => {
@@ -137,6 +139,38 @@ describe("a copy's own serial number (NEO-929)", () => {
       printRun: 25,
     };
     expect(withSerial(card, "12/25")).toEqual({ caption: "7 Griffey 12/25", level: "check" });
+  });
+});
+
+describe("the last name is held to 20, not 15 (NEO-929)", () => {
+  const card: ListingCardInputs = {
+    cardNumber: "5",
+    playerNames: ["Juan Soto"],
+    year: "2024",
+    setName: "Chrome",
+    titleLevels: [{ name: "Gold" }],
+    printRun: 250,
+  };
+
+  test("with the serial number, parallel and name: Gold Soto 146/250, blue", () => {
+    expect(stickerCaptionResult(card)).toEqual({ caption: "Gold Soto /250", level: "clean" });
+    expect(captionResult(card, TABLE, "146/250")).toEqual({ caption: "Gold Soto 146/250", level: "check" });
+  });
+
+  test("exactly 20 keeps the name; at 21 it drops", () => {
+    const named = (name: string) => stickerCaptionResult({ ...card, playerNames: [name], printRun: 50 });
+    expect(named("Hank Abcdefghijk")).toEqual({ caption: "Gold Abcdefghijk /50", level: "check" });
+    expect(named("Hank Abcdefghijkl")).toEqual({ caption: "Gold /50", level: "clean" });
+  });
+
+  test("the year, set and number still drop at 15, before the name is weighed", () => {
+    // "Gold 5 Griffey /50" is 18 and would fit 20; the number still goes.
+    expect(stickerCaptionFor({ ...card, playerNames: ["Ken Griffey Jr."], printRun: 50 })).toBe("Gold Griffey /50");
+  });
+
+  test("once the name is gone the levels drop to fit 15 as before", () => {
+    const two = { ...card, titleLevels: [{ name: "Anime" }, { name: "Gold Patch" }] };
+    expect(stickerCaptionFor(two)).toBe("Gold Patch /250");
   });
 });
 

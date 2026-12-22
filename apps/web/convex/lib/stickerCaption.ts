@@ -27,6 +27,11 @@
  * top one down, print run. It never drops below 2 pieces. Before each drop the
  * "#" goes on its own when that brings the caption to 15 or less, and at the
  * 2-piece floor a caption still over 15 loses its "#".
+ * The last name is the exception: it is held to 20, not 15 (NEO-929; Jason,
+ * 2026-12-21: "we should drop name but at 20 not 15 character limits"). With
+ * the year, set and number gone, a caption of 16 to 20 stands with its name,
+ * blue ("Gold Soto 146/250"); only one over 20 loses the name, and the levels
+ * and print run then go on dropping to fit 15.
  *
  * Abbreviations first (NEO-856; Jason: "build a table in the admin section that
  * holds these accepted abbreviations for captions and only use those"; chosen
@@ -126,7 +131,7 @@ type PieceKind = "year" | "set" | "level" | "number" | "name" | "run";
 /** One piece of the caption. A card has one "level" piece per variant level it names. */
 type Piece = { kind: PieceKind; text: string };
 
-/** The order pieces are given up while the caption is over 15; levels go top one first. */
+/** The order pieces are given up while the caption is over 15 (the name: over 20); levels go top one first. */
 const DROP_ORDER: readonly PieceKind[] = ["year", "set", "number", "name", "level", "run"];
 
 /** A caption's level, read live from its text. */
@@ -308,7 +313,8 @@ function withAbbreviations(pieces: readonly Piece[], words: CaptionWords): reado
 /**
  * The caption a card prints under its code, and its level. When the full
  * caption is over 15 the table's abbreviations are said first (`words`), then
- * pieces drop until it fits 15 or 2 are left. Those 2 stand at 16 to 20
+ * pieces drop until it fits 15 or 2 are left, the name only when what is left
+ * with it is over 20. Those 2 stand at 16 to 20
  * (blue). Over 20, the fallbacks listed in the file header are tried in order
  * (`fallbackCaption`) and the first that fits 20 stands, always graded blue
  * (`check`) so the operator is told the rest was left out; a card none of them
@@ -332,6 +338,11 @@ export function stickerCaptionResult(
     if (kept.length <= STICKER_CAPTION_MIN_PIECES) break;
     const held = kept;
     const next = DROP_ORDER.find((kind) => held.some((piece) => piece.kind === kind));
+    if (next === "name") {
+      // The name is given up only past 20, not 15.
+      const named = fitted(held, STICKER_CAPTION_MAX);
+      if (named !== undefined) return { caption: named, level: captionLevel(named) };
+    }
     const at = held.findIndex((piece) => piece.kind === next);
     kept = held.filter((_, index) => index !== at);
   }
