@@ -1020,10 +1020,18 @@ export async function applyCopyChanges(
   await moveSections(ctx, ownerId, changes);
   await moveBuildingCards(ctx, ownerId, setCards, sides);
   // NEO-401: a parallel arriving in a smart binder for the first time.
+  // NEO-925: and a new copy of a parallel card, anywhere.
   await noteArrivals(
     ctx,
     ownerId,
-    changes.map((c) => ({ cardId: c.cardId, homeId: c.after?.homeId ?? null, fromId: c.before?.homeId ?? null })),
+    changes.map((c) => ({
+      cardId: c.cardId,
+      homeId: c.after?.homeId ?? null,
+      fromId: c.before?.homeId ?? null,
+      setId: c.after?.setId,
+      variantId: c.after?.variantId,
+      inserted: c.before === null,
+    })),
   );
   // NEO-370: a box copy is for sale, so a write whose row lived in a box
   // before or after may change what the collector lists. Queue those cards

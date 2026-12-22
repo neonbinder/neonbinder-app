@@ -13,7 +13,14 @@ import schema, { collectionRuleValidator } from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { priceEveryVariant } from "../lib/testing/common-prices";
 import type { Id } from "./_generated/dataModel";
-import { FactReader, MAX_MATCH_CARDS, binderNeeds } from "./binderRules";
+import {
+  FITS_WRITE_CONCURRENCY,
+  FITS_WRITE_PAGE,
+  FactReader,
+  MAX_CANDIDATES,
+  MAX_MATCH_CARDS, MAX_SUGGEST_CARDS,
+  binderNeeds,
+} from "./binderRules";
 import { CatalogReader } from "./lib/catalogView";
 import { setCardSecondaryPlayers } from "./cardSecondaryPlayers";
 
@@ -243,6 +250,10 @@ describe("Find cards", () => {
     // Add one of the three: the rest stay where they were.
     const stack = first.page.find((c) => c.cardId === s.fx.gooden1)!;
     await s.me.mutation(api.collection.moveCopy, { copyId: stack._id, toHomeId: id, quantity: 1 });
+    // NEO-925: the binder wants one copy by default, so the other two are no
+    // longer offered; with more than one copy on, they are.
+    expect((await findAll(s, id)).page.map((c) => c.cardId)).not.toContain(s.fx.gooden1);
+    await s.me.mutation(api.collectionContainers.setSettings, { containerId: id, extraCopies: true });
     const after = await findAll(s, id);
     expect(after.page.find((c) => c.cardId === s.fx.gooden1)?.quantity).toBe(2);
 
@@ -821,6 +832,152 @@ describe("a recompute that fails (NEO-410)", () => {
     expect((await slots(s, id)).failed).toBeUndefined();
   });
 
+  /** NEO-925 — 130 more cards in the fixture's set: three pages of `FITS_WRITE_PAGE`. */
+  const setRule = (s: S) => ({
+    version: 1 as const,
+    match: "all" as const,
+    terms: [{ test: { kind: "set" as const, setIds: [s.fx.setId] } }],
+  });
+  const manyCards = async (s: S, count = 130) => {
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < count; i += 1) {
+        await ctx.db.insert("cardChecklist", {
+          selectorOptionId: s.fx.baseId,
+          cardNumber: `M${i}`,
+          cardName: `Many ${i}`,
+          listingTitle: `Many ${i}`,
+          platformData: {},
+          sportId: s.fx.sportId,
+          isCustom: false,
+          sortOrder: 1000 + i,
+          lastUpdated: 0,
+        } as never);
+      }
+    });
+  };
+
+  test("a recompute over several pages stores every row once, in catalogue order (NEO-925)", async () => {
+    const s = await setup();
+    await manyCards(s);
+    const id = await smartBinder(s, setRule(s));
+    const writes = await failWrites(0);
+    await settle(s);
+    const plan = (await s.t.query(internal.binderRules.planFits, { binderId: id }))!;
+    expect(plan.wanted.length).toBeGreaterThan(2 * FITS_WRITE_PAGE);
+    expect(writes).toHaveBeenCalledTimes(Math.ceil(plan.wanted.length / FITS_WRITE_PAGE));
+    const rows = await fitsOf(s, id);
+    expect(rows.map((r) => r.cardId)).toEqual(plan.wanted.map((w) => w.cardId));
+    expect(rows.map((r) => r.order)).toEqual(plan.wanted.map((_, i) => i));
+    expect(new Set(rows.map((r) => r.cardId as string)).size).toBe(rows.length);
+    const state = await fitsStateOf(s, id);
+    expect(state).toMatchObject({ count: plan.wanted.length });
+    expect(state?.pending).toBeUndefined();
+    expect(state?.failed).toBeUndefined();
+  });
+
+  test("a later page that fails is retried: every row stored once, nothing pending (NEO-925)", async () => {
+    const s = await setup();
+    await manyCards(s);
+    const mod = await import("./binderRules");
+    const write = mod.writeFitsPage as unknown as {
+      _handler: (ctx: unknown, args: { startOrder: number }) => Promise<unknown>;
+    };
+    const original = write._handler;
+    let failedOnce = false;
+    const spy = vi.spyOn(write, "_handler").mockImplementation(async (ctx, args) => {
+      if (args.startOrder === 2 * FITS_WRITE_PAGE && !failedOnce) {
+        failedOnce = true;
+        throw new Error(TIMEOUT);
+      }
+      return original(ctx, args);
+    });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const id = await smartBinder(s, setRule(s));
+    await settle(s);
+    expect(failedOnce).toBe(true);
+    expect(errors).toHaveBeenCalledTimes(1);
+    const plan = (await s.t.query(internal.binderRules.planFits, { binderId: id }))!;
+    const pages = Math.ceil(plan.wanted.length / FITS_WRITE_PAGE);
+    expect(spy.mock.calls.length).toBeGreaterThan(pages); // the whole run went again
+    const rows = await fitsOf(s, id);
+    expect(rows.map((r) => r.cardId)).toEqual(plan.wanted.map((w) => w.cardId));
+    expect(new Set(rows.map((r) => r.cardId as string)).size).toBe(rows.length);
+    expect(new Set(rows.map((r) => r.generation)).size).toBe(1);
+    const state = await fitsStateOf(s, id);
+    expect(state).toMatchObject({ count: plan.wanted.length });
+    expect(state?.pending).toBeUndefined();
+    expect(state?.failed).toBeUndefined();
+    expect((await slots(s, id)).pending).toBe(false);
+  });
+
+  test("pages are written in parallel, never more than FITS_WRITE_CONCURRENCY at once (NEO-925)", async () => {
+    const s = await setup();
+    await manyCards(s, 400);
+    const mod = await import("./binderRules");
+    // convex-test runs top-level mutations one after another, so overlap shows
+    // only at the call: count the page mutations the action has asked for and
+    // not yet had back, through the ctx it is handed.
+    const recompute = mod.recomputeFits as unknown as {
+      _handler: (ctx: { runMutation: (ref: unknown, args: unknown) => Promise<unknown> }, args: unknown) => Promise<unknown>;
+    };
+    const original = recompute._handler;
+    let inFlight = 0;
+    let peak = 0;
+    vi.spyOn(recompute, "_handler").mockImplementation((ctx, args) =>
+      original(
+        {
+          ...ctx,
+          runMutation: async (ref: unknown, mutationArgs: unknown) => {
+            const page = (mutationArgs as { rows?: unknown }).rows !== undefined;
+            if (page) {
+              inFlight += 1;
+              peak = Math.max(peak, inFlight);
+            }
+            try {
+              return await ctx.runMutation(ref, mutationArgs);
+            } finally {
+              if (page) inFlight -= 1;
+            }
+          },
+        },
+        args,
+      ),
+    );
+    const id = await smartBinder(s, setRule(s));
+    await settle(s);
+    const plan = (await s.t.query(internal.binderRules.planFits, { binderId: id }))!;
+    expect(Math.ceil(plan.wanted.length / FITS_WRITE_PAGE)).toBeGreaterThan(FITS_WRITE_CONCURRENCY);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(FITS_WRITE_CONCURRENCY);
+    expect(await fitsOf(s, id)).toHaveLength(plan.wanted.length);
+  });
+
+  test("after a page fails no page past those already in flight starts (NEO-925)", async () => {
+    const s = await setup();
+    await manyCards(s, 400);
+    const mod = await import("./binderRules");
+    const write = mod.writeFitsPage as unknown as {
+      _handler: (ctx: unknown, args: { startOrder: number }) => Promise<unknown>;
+    };
+    const original = write._handler;
+    const started: number[] = [];
+    vi.spyOn(write, "_handler").mockImplementation(async (ctx, args) => {
+      started.push(args.startOrder);
+      // The first page fails on every attempt; the others are writing already.
+      if (args.startOrder === 0) throw new Error(TIMEOUT);
+      return original(ctx, args);
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const id = await smartBinder(s, setRule(s));
+    await settle(s);
+    const plan = (await s.t.query(internal.binderRules.planFits, { binderId: id }))!;
+    expect(Math.ceil(plan.wanted.length / FITS_WRITE_PAGE)).toBeGreaterThan(FITS_WRITE_CONCURRENCY);
+    expect(started.length).toBeGreaterThan(0);
+    // Only the pages of the first lanes ever began: 0, one page, two pages, ...
+    expect(Math.max(...started)).toBeLessThan(FITS_WRITE_CONCURRENCY * FITS_WRITE_PAGE);
+    expect((await fitsStateOf(s, id))?.failed).toBe(true);
+  });
+
   test("Try again is the owner's alone", async () => {
     const s = await setup();
     const id = await smartBinder(s);
@@ -1148,5 +1305,689 @@ describe("NEO-528: cameos (also-pictured players) in a smart binder", () => {
     const on = await read(true);
     expect(on.secondary).toEqual([s.fx.goodenId]);
     expect(on.gets).toContain(s.fx.goodenId);
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-925 — show every parallel, more than one copy, owned cards, Add cards
+// ───────────────────────────────────────────────────────────────────────────
+
+describe("NEO-925 parallels: a display rule and a binder setting", () => {
+  /** A second Gold Refractor of Gooden, which the collector does not own. */
+  const goldTwin = (s: S) =>
+    s.t.run(async (ctx) => {
+      const { _id, _creationTime, ...rest } = (await ctx.db.get(s.fx.gold1))!;
+      const id = await ctx.db.insert("cardChecklist", { ...rest, cardNumber: "99" });
+      await ctx.db.insert("cardPlayerLinks", { cardChecklistId: id, playerId: s.fx.goodenId, sportId: s.fx.sportId });
+      return id;
+    });
+  const box = async (s: S) =>
+    (await s.me.mutation(api.collectionContainers.create, { kind: "box", name: "Box" })).containerId;
+  const slots = async (s: S, id: Id<"collectionContainers">) =>
+    (await s.me.query(api.binderRules.needs, { containerId: id })).needs.map((n) => n.card._id);
+
+  test("with show every parallel on, a parallel the binder holds none of shows its gaps; off, they hide again", async () => {
+    const s = await setup();
+    const twin = await goldTwin(s);
+    const id = await smartBinder(s);
+    await settle(s);
+    expect(await slots(s, id)).not.toContain(s.fx.gold1);
+
+    await s.me.mutation(api.collectionContainers.setSettings, { containerId: id, allParallels: true });
+    // The stored set changes, so the slots say they are refreshing.
+    expect(await s.me.query(api.binderRules.needs, { containerId: id })).toMatchObject({ pending: true });
+    await settle(s);
+    expect(await slots(s, id)).toEqual(expect.arrayContaining([s.fx.gold1, twin]));
+    expect((await fitsOf(s, id)).map((f) => f.cardId)).toEqual(expect.arrayContaining([s.fx.gold1, twin]));
+
+    await s.me.mutation(api.collectionContainers.setSettings, { containerId: id, allParallels: null });
+    await settle(s);
+    expect(await slots(s, id)).not.toContain(s.fx.gold1);
+    expect((await fitsOf(s, id)).map((f) => f.cardId)).not.toContain(twin);
+  });
+
+  /** 905 more cards of the rule's player, stored: past the 900-slot cap. */
+  const overCap = async (s: S, id: Id<"collectionContainers">) => {
+    await s.t.run(async (ctx) => {
+      const { _id, _creationTime, ...rest } = (await ctx.db.get(s.fx.gooden1))!;
+      for (let i = 0; i < 905; i += 1) {
+        const card = await ctx.db.insert("cardChecklist", { ...rest, cardNumber: `X${i}` });
+        await ctx.db.insert("cardPlayerLinks", { cardChecklistId: card, playerId: s.fx.goodenId, sportId: s.fx.sportId });
+      }
+    });
+    await s.t.action(internal.binderRules.recomputeFits, { binderId: id });
+    await settle(s);
+  };
+
+  test("past the slot cap the read still says how many slots there are", async () => {
+    const s = await setup();
+    const id = await smartBinder(s);
+    await settle(s);
+    const before = await s.me.query(api.binderRules.needs, { containerId: id });
+    expect(before.truncated).toBe(false);
+    expect(before.total).toBeUndefined();
+    const base = before.needs.length;
+    // 905 more cards of the rule's player: past the 900-slot cap.
+    await s.t.run(async (ctx) => {
+      const { _id, _creationTime, ...rest } = (await ctx.db.get(s.fx.gooden1))!;
+      for (let i = 0; i < 905; i += 1) {
+        const card = await ctx.db.insert("cardChecklist", { ...rest, cardNumber: `X${i}` });
+        await ctx.db.insert("cardPlayerLinks", { cardChecklistId: card, playerId: s.fx.goodenId, sportId: s.fx.sportId });
+      }
+    });
+    await s.t.action(internal.binderRules.recomputeFits, { binderId: id });
+    await settle(s);
+    const cut = await s.me.query(api.binderRules.needs, { containerId: id });
+    expect(cut.truncated).toBe(true);
+    expect(cut.needs).toHaveLength(900);
+    expect(cut.total).toBe(base + 905);
+    expect(cut.secondaryTotal).toBe(0);
+    // A card filed here is no longer a slot: the count follows.
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gooden1, details: { homeId: id, quantity: 1 } });
+    const filed = await s.me.query(api.binderRules.needs, { containerId: id });
+    expect(filed.total).toBe(base + 905 - 1);
+  });
+
+  test("past the cap with the stored walk incomplete, the read is cut and gives no total", async () => {
+    const s = await setup();
+    const id = await smartBinder(s);
+    await settle(s);
+    await overCap(s, id);
+    await s.t.run(async (ctx) => {
+      const state = await ctx.db
+        .query("collectionBinderFitsState")
+        .withIndex("by_binder", (q) => q.eq("binderId", id))
+        .unique();
+      await ctx.db.patch(state!._id, { complete: false });
+    });
+    const cut = await s.me.query(api.binderRules.needs, { containerId: id });
+    expect(cut.truncated).toBe(true);
+    expect(cut.needs).toHaveLength(900);
+    expect(cut.total).toBeUndefined();
+    expect(cut.secondaryTotal).toBeUndefined();
+  });
+
+  test("with MAX_CANDIDATES stored rows (the read stopped short), the read gives no total", async () => {
+    const s = await setup();
+    const id = await smartBinder(s);
+    await settle(s);
+    await overCap(s, id);
+    await s.t.run(async (ctx) => {
+      const rows = await ctx.db
+        .query("collectionBinderFits")
+        .withIndex("by_binder_order", (q) => q.eq("binderId", id))
+        .collect();
+      const { _id, _creationTime, ...last } = rows.at(-1)!;
+      for (let i = rows.length; i < MAX_CANDIDATES; i += 1) await ctx.db.insert("collectionBinderFits", { ...last, order: i });
+    });
+    const cut = await s.me.query(api.binderRules.needs, { containerId: id });
+    expect(cut.truncated).toBe(true);
+    expect(cut.total).toBeUndefined();
+    expect(cut.secondaryTotal).toBeUndefined();
+  });
+
+  test("an owned parallel card in a box is stored (owned, not held) but never drawn as a slot; unowned ones are not stored", async () => {
+    const s = await setup();
+    const twin = await goldTwin(s);
+    const boxId = await box(s);
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gold1, details: { homeId: boxId, quantity: 1 } });
+    const id = await smartBinder(s);
+    await settle(s);
+    const fits = await fitsOf(s, id);
+    const gold = fits.find((f) => f.cardId === s.fx.gold1);
+    expect(gold).toMatchObject({ held: false, owned: true });
+    expect(fits.map((f) => f.cardId)).not.toContain(twin);
+    // The base cards still come first: the parallel keeps its walk place.
+    expect(fits.at(-1)?.cardId).toBe(s.fx.gold1);
+    expect(fits.map((f) => f.order)).toEqual(fits.map((_, i) => i));
+    expect(await slots(s, id)).not.toContain(s.fx.gold1);
+  });
+
+  test("a new copy of a parallel card is stored at once in each smart binder it fits, without a recompute", async () => {
+    const s = await setup();
+    const gooden = await smartBinder(s);
+    const straw = await smartBinder(s, {
+      version: 1,
+      match: "all",
+      terms: [{ test: { kind: "player", playerIds: [s.fx.strawberryId] } }],
+    });
+    const every = await smartBinder(s);
+    await s.me.mutation(api.collectionContainers.setSettings, { containerId: every, allParallels: true });
+    await settle(s);
+    const stored = (await fitsOf(s, every)).find((f) => f.cardId === s.fx.gold1)!;
+    const computed = (await fitsStateOf(s, gooden))!.computedAt;
+    const lastOrder = Math.max(...(await fitsOf(s, gooden)).map((f) => f.order));
+    vi.advanceTimersByTime(1000);
+
+    const boxId = await box(s);
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gold1, details: { homeId: boxId, quantity: 1 } });
+    await settle(s);
+
+    const row = (await fitsOf(s, gooden)).find((f) => f.cardId === s.fx.gold1);
+    expect(row).toMatchObject({ held: false, owned: true, order: lastOrder + 1 });
+    expect((await fitsStateOf(s, gooden))!.computedAt).toBe(computed);
+    // Not Strawberry's: his rule doesn't take it in.
+    expect((await fitsOf(s, straw)).map((f) => f.cardId)).not.toContain(s.fx.gold1);
+    // The binder that stores every parallel already had it: same row, no twin.
+    const again = (await fitsOf(s, every)).filter((f) => f.cardId === s.fx.gold1);
+    expect(again.map((f) => f._id)).toEqual([stored._id]);
+    expect(again[0]).toMatchObject({ owned: true });
+  });
+
+  test("fitOwnedCards stores nothing for a variation, a binder never computed or one whose rule has no way in", async () => {
+    const s = await setup();
+    const unsupported = await smartBinder(s, { version: 1, match: "all", terms: [{ test: { kind: "hallOfFame" } }] });
+    const id = await smartBinder(s);
+    await settle(s);
+    await s.t.run((ctx) => ctx.db.patch(s.fx.gooden1Sliding, { selectorOptionId: s.fx.goldId }));
+    const pairs = await s.t.query(internal.binderRules.pickOwnedFits, {
+      ownerId: ME.subject,
+      cardIds: [s.fx.gooden1Sliding, s.fx.gold1],
+    });
+    expect(pairs).toEqual([{ binderId: id, cardId: s.fx.gold1, variantId: s.fx.goldId }]);
+    expect(pairs.map((p) => p.binderId)).not.toContain(unsupported);
+  });
+
+  test("an owned-only parallel row does not count as held: the first copy filed in the binder still recomputes", async () => {
+    const s = await setup();
+    const twin = await goldTwin(s);
+    const boxId = await box(s);
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gold1, details: { homeId: boxId, quantity: 1 } });
+    const id = await smartBinder(s);
+    await settle(s);
+    expect((await fitsOf(s, id)).map((f) => f.cardId)).toContain(s.fx.gold1);
+    const before = (await fitsStateOf(s, id))!.computedAt;
+    vi.advanceTimersByTime(1000);
+
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gold1, details: { homeId: id, quantity: 1, condition: "Mint" } });
+    await settle(s);
+    expect((await fitsStateOf(s, id))!.computedAt).toBeGreaterThan(before);
+    expect(await slots(s, id)).toContain(twin);
+  });
+
+  test("with show every parallel on, a parallel's first card never recomputes: it is all stored already", async () => {
+    const s = await setup();
+    const id = await smartBinder(s);
+    await s.me.mutation(api.collectionContainers.setSettings, { containerId: id, allParallels: true });
+    await settle(s);
+    const before = (await fitsStateOf(s, id))!.computedAt;
+    vi.advanceTimersByTime(1000);
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gold1, details: { homeId: id, quantity: 1 } });
+    await settle(s);
+    expect((await fitsStateOf(s, id))!.computedAt).toBe(before);
+  });
+
+  test("homeMarks: a box copy is owned but not held, a binder copy both, a copy Up for Trade counts, this binder's own neither", async () => {
+    const s = await setup();
+    const id = await smartBinder(s);
+    const boxId = await box(s);
+    const keepers = (await s.me.mutation(api.collectionContainers.create, { kind: "binder", name: "Keepers" })).containerId;
+    const marks = (cardId: Id<"cardChecklist">) =>
+      s.t.run(async (ctx) => (await import("./binderFits")).homeMarks(ctx, ME.subject)(cardId, id));
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gooden1, details: { homeId: boxId, quantity: 1 } });
+    expect(await marks(s.fx.gooden1)).toEqual({ held: false, owned: true });
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.strawberry2, details: { homeId: keepers, quantity: 1 } });
+    expect(await marks(s.fx.strawberry2)).toEqual({ held: true, owned: true });
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.futureStar, details: { homeId: id, quantity: 1 } });
+    expect(await marks(s.fx.futureStar)).toEqual({ held: false, owned: false });
+    await s.me.mutation(api.collection.addLineItem, {
+      cardId: s.fx.gold1,
+      details: { homeId: boxId, quantity: 1, upForTrade: true },
+    });
+    expect(await marks(s.fx.gold1)).toEqual({ held: false, owned: true });
+  });
+
+  test("setSettings recomputes a smart binder's fits only when show every parallel changes", async () => {
+    const s = await setup();
+    const id = await smartBinder(s);
+    await settle(s);
+    await s.me.mutation(api.collectionContainers.setSettings, { containerId: id, extraCopies: true });
+    expect((await fitsStateOf(s, id))?.pending).toBeUndefined();
+    await s.me.mutation(api.collectionContainers.setSettings, { containerId: id, allParallels: true });
+    expect((await fitsStateOf(s, id))?.pending).toBe(true);
+    await settle(s);
+    // Saying it again changes nothing.
+    await s.me.mutation(api.collectionContainers.setSettings, { containerId: id, allParallels: true });
+    expect((await fitsStateOf(s, id))?.pending).toBeUndefined();
+    // A plain binder takes both settings and has no fits to recompute.
+    const plain = (await s.me.mutation(api.collectionContainers.create, { kind: "binder", name: "Plain" })).containerId;
+    const { previous } = await s.me.mutation(api.collectionContainers.setSettings, {
+      containerId: plain,
+      allParallels: true,
+      extraCopies: true,
+    });
+    expect(previous).toEqual({});
+    expect(await fitsStateOf(s, plain)).toBeNull();
+    const listed = (await s.me.query(api.collectionContainers.list, {})).find((c) => c._id === plain)!;
+    expect(listed.settings).toEqual({ allParallels: true, extraCopies: true });
+  });
+});
+
+describe("NEO-925 Find cards and the more-than-one-copy setting", () => {
+  test("off (the default) leaves out every copy of a card already filed here; on offers them", async () => {
+    const s = await setup();
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gooden1, details: { quantity: 2 } });
+    await s.me.mutation(api.collection.addHave, { cardId: s.fx.futureStar });
+    const id = await smartBinder(s);
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gooden1, details: { homeId: id, quantity: 1, condition: "Mint" } });
+    expect((await findAll(s, id)).page.map((c) => c.cardId)).toEqual([s.fx.futureStar]);
+    await s.me.mutation(api.collectionContainers.setSettings, { containerId: id, extraCopies: true });
+    expect((await findAll(s, id)).page.map((c) => c.cardId).sort()).toEqual([s.fx.gooden1, s.fx.futureStar].sort());
+  });
+});
+
+describe("NEO-925 smartBindersFor (Add cards' Fits)", () => {
+  const ask = (s: S, cardIds: Array<Id<"cardChecklist">>, exceptHomeId?: Id<"collectionContainers">) =>
+    s.me.query(api.binderRules.smartBindersFor, { cardIds, ...(exceptHomeId ? { exceptHomeId } : {}) });
+  const named = async (s: S, name: string, rule: typeof collectionRuleValidator.type) =>
+    (await s.me.mutation(api.collectionContainers.create, { kind: "binder", name, rule })).containerId;
+  const setRule = (s: S) => ({
+    version: 1 as const,
+    match: "all" as const,
+    terms: [{ test: { kind: "set" as const, setIds: [s.fx.setId] } }],
+  });
+
+  test("lists every smart binder a card fits, by name, a variation included", async () => {
+    const s = await setup();
+    const doc = await named(s, "Doc", goodenRule(s));
+    const chrome = await named(s, "Chrome", setRule(s));
+    await named(s, "Darryl", { version: 1, match: "all", terms: [{ test: { kind: "player", playerIds: [s.fx.strawberryId] } }] });
+    await s.me.mutation(api.collectionContainers.create, { kind: "binder", name: "Plain" });
+    expect(await ask(s, [s.fx.gooden1, s.fx.gooden1Sliding, s.fx.gooden1])).toEqual([
+      { cardId: s.fx.gooden1, binders: [{ id: chrome, name: "Chrome" }, { id: doc, name: "Doc" }] },
+      { cardId: s.fx.gooden1Sliding, binders: [{ id: chrome, name: "Chrome" }, { id: doc, name: "Doc" }] },
+    ]);
+  });
+
+  test("sorts a card's binders by name, case-insensitive, whatever order they were made", async () => {
+    const s = await setup();
+    const yankees = await named(s, "Yankees PC", setRule(s));
+    const set2024 = await named(s, "2024 Set", setRule(s));
+    const bronx = await named(s, "bronx", setRule(s));
+    expect(await ask(s, [s.fx.gooden1])).toEqual([
+      {
+        cardId: s.fx.gooden1,
+        binders: [
+          { id: set2024, name: "2024 Set" },
+          { id: bronx, name: "bronx" },
+          { id: yankees, name: "Yankees PC" },
+        ],
+      },
+    ]);
+  });
+
+  test("leaves out the run's home, a declined card, and a binder holding a copy unless it takes more than one", async () => {
+    const s = await setup();
+    const doc = await named(s, "Doc", goodenRule(s));
+    const chrome = await named(s, "Chrome", setRule(s));
+    const third = await named(s, "Third", setRule(s));
+    expect((await ask(s, [s.fx.gooden1], chrome))[0].binders.map((b) => b.id)).toEqual([doc, third]);
+
+    await s.me.mutation(api.binderRules.decline, { containerId: third, cardId: s.fx.gooden1 });
+    await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gooden1, details: { homeId: doc, quantity: 1 } });
+    expect((await ask(s, [s.fx.gooden1]))[0].binders.map((b) => b.id)).toEqual([chrome]);
+
+    await s.me.mutation(api.collectionContainers.setSettings, { containerId: doc, extraCopies: true });
+    expect((await ask(s, [s.fx.gooden1]))[0].binders.map((b) => b.id)).toEqual([chrome, doc]);
+  });
+
+  test("marks a cameo fit; never lists another collector's binders; refuses too many cards", async () => {
+    const s = await setup();
+    await s.t.run(async (ctx) => {
+      const card = (await ctx.db.get(s.fx.strawberry2))!;
+      await setCardSecondaryPlayers(ctx, card, [s.fx.goodenId]);
+    });
+    const cameo = await named(s, "Doc", { ...goodenRule(s), secondaryPlayers: true });
+    expect(await ask(s, [s.fx.strawberry2])).toEqual([
+      { cardId: s.fx.strawberry2, binders: [{ id: cameo, name: "Doc", secondary: true }] },
+    ]);
+    expect(await s.them.query(api.binderRules.smartBindersFor, { cardIds: [s.fx.strawberry2] })).toEqual([
+      { cardId: s.fx.strawberry2, binders: [] },
+    ]);
+    await expect(ask(s, Array.from({ length: MAX_SUGGEST_CARDS + 1 }, () => s.fx.gooden1))).rejects.toThrow(
+      `At most ${MAX_SUGGEST_CARDS} cards per call.`,
+    );
+  });
+
+  test("a signed-out caller is refused", async () => {
+    const s = await setup();
+    await expect(s.t.query(api.binderRules.smartBindersFor, { cardIds: [s.fx.gooden1] })).rejects.toThrow();
+  });
+});
+
+describe("NEO-925 insertOwnedFit", () => {
+  test("writes only into the owner's own smart binder", async () => {
+    const s = await setup();
+    const theirs = (await s.them.mutation(api.collectionContainers.create, { kind: "binder", name: "Doc", rule: goodenRule(s) }))
+      .containerId;
+    const mine = await smartBinder(s);
+    const plain = (await s.me.mutation(api.collectionContainers.create, { kind: "binder", name: "Plain" })).containerId;
+    await settle(s);
+    expect((await fitsStateOf(s, theirs))?.supported).toBe(true);
+    const pair = { cardId: s.fx.gold1, variantId: s.fx.goldId };
+    const stored = async (binderId: Id<"collectionContainers">) =>
+      (await fitsOf(s, binderId)).filter((row) => row.cardId === s.fx.gold1);
+
+    // Another collector's binder, named with my owner id: nothing written.
+    await s.t.mutation(internal.binderRules.insertOwnedFit, { ownerId: ME.subject, binderId: theirs, ...pair });
+    expect(await stored(theirs)).toEqual([]);
+    // A binder with no rule takes no fits row.
+    await s.t.mutation(internal.binderRules.insertOwnedFit, { ownerId: ME.subject, binderId: plain, ...pair });
+    expect(await stored(plain)).toEqual([]);
+    // My own smart binder does.
+    await s.t.mutation(internal.binderRules.insertOwnedFit, { ownerId: ME.subject, binderId: mine, ...pair });
+    expect((await stored(mine)).map((row) => row.ownerId)).toEqual([ME.subject]);
+  });
+});
+
+describe("NEO-925 smartBindersFor at scale", () => {
+  /**
+   * The worst read `smartBindersFor` serves: `MAX_SUGGEST_CARDS` cards, each
+   * fitting all `MAX_CONTAINERS` of the caller's smart binders, under
+   * Convex's real per-transaction limits (`transactionLimits: true`: 4,096
+   * index ranges, 32,000 documents). Asking about declines pair by pair (as
+   * the first build did) is 10,000 index ranges here and trips the limit;
+   * the caller's declines are read once instead. Measured on this fixture
+   * (2026-12-21, `getTransactionMetrics`): 108 index ranges and 558
+   * documents, with 301 declines on the shelf.
+   */
+  test("50 cards against 200 smart binders stays inside Convex's limits, declines and copies still left out", async () => {
+    const t = convexTest({ schema, modules, transactionLimits: true });
+    const fx = await seedCollectionCatalog(t);
+    await priceEveryVariant(t, ME.subject);
+    const me = t.withIdentity(ME);
+    const rule = { version: 1 as const, match: "all" as const, terms: [{ test: { kind: "set" as const, setIds: [fx.setId] } }] };
+    const { binders, cards } = await t.run(async (ctx) => {
+      const binders: Array<Id<"collectionContainers">> = [];
+      for (let i = 0; i < 200; i += 1) {
+        binders.push(await ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name: `B${String(i).padStart(3, "0")}`, rule, lastUpdated: 0 }));
+      }
+      const cards: Array<Id<"cardChecklist">> = [];
+      for (let i = 0; i < MAX_SUGGEST_CARDS; i += 1) {
+        cards.push(
+          await ctx.db.insert("cardChecklist", {
+            selectorOptionId: fx.baseId,
+            cardNumber: `S${i}`,
+            cardName: `Scan ${i}`,
+            listingTitle: `Scan ${i}`,
+            platformData: {},
+            sportId: fx.sportId,
+            isCustom: false,
+            sortOrder: 100 + i,
+            playerIds: [fx.goodenId],
+            lastUpdated: 0,
+          } as never),
+        );
+      }
+      // A few hundred declines elsewhere, and the one that counts.
+      for (let i = 0; i < 300; i += 1) {
+        await ctx.db.insert("collectionBinderDeclines", { ownerId: ME.subject, binderId: binders[i % 200], cardId: fx.gooden1, declinedAt: i });
+      }
+      await ctx.db.insert("collectionBinderDeclines", { ownerId: ME.subject, binderId: binders[0], cardId: cards[0], declinedAt: 1 });
+      return { binders, cards };
+    });
+    await me.mutation(api.collection.addLineItem, { cardId: cards[1], details: { homeId: binders[1], quantity: 1 } });
+
+    const answer = await me.query(api.binderRules.smartBindersFor, { cardIds: cards });
+    expect(answer).toHaveLength(MAX_SUGGEST_CARDS);
+    expect(answer[0].binders.map((b) => b.id)).toEqual(binders.slice(1));
+    expect(answer[1].binders.map((b) => b.id)).toEqual([binders[0], ...binders.slice(2)]);
+    expect(answer[2].binders).toHaveLength(200);
+  });
+});
+
+describe("NEO-925 smartBindersFor past MAX_DECLINES", () => {
+  /**
+   * Past `MAX_DECLINES` declines the one-shot read gives up and the reader
+   * asks per card. Pair by pair that is 50 cards x 200 binders = 10,000
+   * index ranges (over Convex's 4,096); one `by_owner_card` range per card
+   * keeps it to the card count. Run under the real per-transaction limits
+   * (`transactionLimits: true`). Measured on this fixture (2026-12-21,
+   * `getTransactionMetrics`): 158 index ranges and 4,459 documents.
+   */
+  test("50 cards against 200 smart binders with 2,201 declines still answers right inside Convex's limits", async () => {
+    const t = convexTest({ schema, modules, transactionLimits: true });
+    const fx = await seedCollectionCatalog(t);
+    await priceEveryVariant(t, ME.subject);
+    const me = t.withIdentity(ME);
+    const rule = { version: 1 as const, match: "all" as const, terms: [{ test: { kind: "set" as const, setIds: [fx.setId] } }] };
+    const { binders, cards } = await t.run(async (ctx) => {
+      const binders: Array<Id<"collectionContainers">> = [];
+      for (let i = 0; i < 200; i += 1) {
+        binders.push(await ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name: `B${String(i).padStart(3, "0")}`, rule, lastUpdated: 0 }));
+      }
+      const cards: Array<Id<"cardChecklist">> = [];
+      for (let i = 0; i < MAX_SUGGEST_CARDS; i += 1) {
+        cards.push(
+          await ctx.db.insert("cardChecklist", {
+            selectorOptionId: fx.baseId,
+            cardNumber: `S${i}`,
+            cardName: `Scan ${i}`,
+            listingTitle: `Scan ${i}`,
+            platformData: {},
+            sportId: fx.sportId,
+            isCustom: false,
+            sortOrder: 100 + i,
+            playerIds: [fx.goodenId],
+            lastUpdated: 0,
+          } as never),
+        );
+      }
+      // The first eleven cards declined in every binder (2,200), one more
+      // declined in a single binder: 2,201, one past the one-shot read.
+      for (let c = 0; c < 11; c += 1) {
+        for (let b = 0; b < 200; b += 1) {
+          await ctx.db.insert("collectionBinderDeclines", { ownerId: ME.subject, binderId: binders[b], cardId: cards[c], declinedAt: b });
+        }
+      }
+      await ctx.db.insert("collectionBinderDeclines", { ownerId: ME.subject, binderId: binders[5], cardId: cards[12], declinedAt: 1 });
+      // Another collector's decline never reaches the answer.
+      await ctx.db.insert("collectionBinderDeclines", { ownerId: THEM.subject, binderId: binders[6], cardId: cards[13], declinedAt: 1 });
+      return { binders, cards };
+    });
+    await me.mutation(api.collection.addLineItem, { cardId: cards[11], details: { homeId: binders[1], quantity: 1 } });
+
+    const answer = await me.query(api.binderRules.smartBindersFor, { cardIds: cards });
+    expect(answer).toHaveLength(MAX_SUGGEST_CARDS);
+    for (let c = 0; c < 11; c += 1) expect(answer[c].binders).toEqual([]);
+    expect(answer[11].binders.map((b) => b.id)).toEqual([binders[0], ...binders.slice(2)]);
+    expect(answer[12].binders.map((b) => b.id)).toEqual(binders.filter((_, i) => i !== 5));
+    expect(answer[13].binders.map((b) => b.id)).toEqual(binders);
+    expect(answer[14].binders).toHaveLength(200);
+  });
+});
+
+describe("NEO-925 planFits at the cap", () => {
+  /**
+   * A brand rule at `MAX_CANDIDATES` scale: 3,998 regular cards in three
+   * variants (one variant reads at most `MAX_VARIANT_CARDS`, 2,000) across
+   * 1,000 players, and a Gold Refractor parallel of five cards, one of them
+   * owned in a box. Run under Convex's real per-transaction limits
+   * (`transactionLimits: true`: 4,096 index ranges, 32,000 documents).
+   * Measured on this fixture (2026-12-21, `getTransactionMetrics`): about
+   * 1,040 index ranges and 5,030 documents either way, the 1,000 player
+   * reads most of the ranges. The set walk's card rows are reused, so the
+   * plan reads no card twice; re-reading each candidate (as before NEO-925)
+   * adds ~4,000 ranges and trips the 4,096 limit here.
+   */
+  test("deferred parallels keep their place but go first at the cap, and the plan stays inside Convex's limits", async () => {
+    const t = convexTest({ schema, modules, transactionLimits: true });
+    const fx = await seedCollectionCatalog(t);
+    await priceEveryVariant(t, ME.subject);
+    const me = t.withIdentity(ME);
+    const golds = await t.run(async (ctx) => {
+      const players: Array<Id<"players">> = [];
+      for (let i = 0; i < 1000; i += 1) {
+        players.push(
+          await ctx.db.insert("players", { name: `P${i}`, nameNormalized: `p${i}`, sportId: fx.sportId, lastUpdated: 0 }),
+        );
+      }
+      const rookies = await ctx.db.insert("selectorOptions", {
+        level: "insert",
+        value: "Rookies",
+        platformData: {},
+        isCustom: false,
+        children: [],
+        parentId: fx.insertsTypeId,
+        lastUpdated: 0,
+      } as never);
+      const insertCard = (variantId: Id<"selectorOptions">, i: number) =>
+        ctx.db.insert("cardChecklist", {
+          selectorOptionId: variantId,
+          cardNumber: `C${i}`,
+          cardName: `Card ${i}`,
+          listingTitle: `Card ${i}`,
+          platformData: {},
+          sportId: fx.sportId,
+          isCustom: false,
+          sortOrder: 10 + i,
+          playerIds: [players[i % players.length]],
+          lastUpdated: 0,
+        } as never);
+      // With the fixture's four: 1,993 base, 1,991 Future Stars, 14 Rookies.
+      for (let i = 0; i < 3994; i += 1) {
+        await insertCard(i < 1990 ? fx.baseId : i < 3980 ? fx.futureStarsId : rookies, i);
+      }
+      const extra = [];
+      for (let i = 0; i < 4; i += 1) extra.push(await insertCard(fx.goldId, 5000 + i));
+      return [fx.gold1, ...extra];
+    });
+    const boxId = (await me.mutation(api.collectionContainers.create, { kind: "box", name: "Box" })).containerId;
+    await me.mutation(api.collection.addLineItem, { cardId: fx.gold1, details: { homeId: boxId, quantity: 1 } });
+    const binderId = (
+      await me.mutation(api.collectionContainers.create, {
+        kind: "binder",
+        name: "Topps",
+        rule: { version: 1, match: "all", terms: [{ test: { kind: "brand", brandIds: [fx.toppsId] } }] },
+      })
+    ).containerId;
+    const regular = 3998 - 1; // every regular card but the fixture's variation
+
+    // Room for the one owned Gold: it is stored, after every regular card.
+    const owned = (await t.query(internal.binderRules.planFits, { binderId }))!;
+    expect(owned.complete).toBe(true);
+    expect(owned.wanted.map((w) => w.cardId)).toEqual(expect.arrayContaining([fx.gold1]));
+    expect(owned.wanted.map((w) => w.cardId)).not.toContain(golds[1]);
+    expect(owned.wanted.at(-1)?.cardId).toBe(fx.gold1);
+
+    // Show every parallel: five Golds, room for two. The last three go, the
+    // regular cards all stay, and the plan says it is cut short.
+    await t.run((ctx) => ctx.db.patch(binderId, { settings: { allParallels: true } }));
+    const all = (await t.query(internal.binderRules.planFits, { binderId }))!;
+    expect(all.complete).toBe(false);
+    const gold = all.wanted.filter((w) => w.variantId === fx.goldId).map((w) => w.cardId);
+    expect(gold).toHaveLength(2);
+    expect(all.wanted.length).toBe(regular + 2);
+    expect(all.wanted.slice(-2).map((w) => w.variantId)).toEqual([fx.goldId, fx.goldId]);
+  });
+
+  test("with every parallel off, owned parallel cards past the cap are dropped without cutting the binder short", async () => {
+    const t = convexTest({ schema, modules, transactionLimits: true });
+    const fx = await seedCollectionCatalog(t);
+    await priceEveryVariant(t, ME.subject);
+    const me = t.withIdentity(ME);
+    const golds = await t.run(async (ctx) => {
+      const insertCard = (variantId: Id<"selectorOptions">, i: number) =>
+        ctx.db.insert("cardChecklist", {
+          selectorOptionId: variantId,
+          cardNumber: `C${i}`,
+          cardName: `Card ${i}`,
+          listingTitle: `Card ${i}`,
+          platformData: {},
+          sportId: fx.sportId,
+          isCustom: false,
+          sortOrder: 10 + i,
+          lastUpdated: 0,
+        } as never);
+      const rookies = await ctx.db.insert("selectorOptions", {
+        level: "insert",
+        value: "Rookies",
+        platformData: {},
+        isCustom: false,
+        children: [],
+        parentId: fx.insertsTypeId,
+        lastUpdated: 0,
+      } as never);
+      // With the fixture's four: 1,993 base, 1,991 Future Stars, 14 Rookies; room for two Golds.
+      for (let i = 0; i < 3994; i += 1) await insertCard(i < 1990 ? fx.baseId : i < 3980 ? fx.futureStarsId : rookies, i);
+      const extra = [];
+      for (let i = 0; i < 4; i += 1) extra.push(await insertCard(fx.goldId, 5000 + i));
+      return [fx.gold1, ...extra];
+    });
+    const boxId = (await me.mutation(api.collectionContainers.create, { kind: "box", name: "Box" })).containerId;
+    for (const cardId of golds) {
+      await me.mutation(api.collection.addLineItem, { cardId, details: { homeId: boxId, quantity: 1 } });
+    }
+    const binderId = (
+      await me.mutation(api.collectionContainers.create, {
+        kind: "binder",
+        name: "Topps",
+        rule: { version: 1, match: "all", terms: [{ test: { kind: "brand", brandIds: [fx.toppsId] } }] },
+      })
+    ).containerId;
+    const plan = (await t.query(internal.binderRules.planFits, { binderId }))!;
+    // Every card the binder shows is in; the owned Golds are a bonus, so the plan is whole.
+    expect(plan.complete).toBe(true);
+    expect(plan.wanted.filter((w) => w.variantId === fx.goldId)).toHaveLength(2);
+    expect(plan.wanted.length).toBe(3998 - 1 + 2);
+  });
+
+  test("a regular card past the cap still stops the walk; the owned parallel behind it is never reached", async () => {
+    const t = convexTest({ schema, modules, transactionLimits: true });
+    const fx = await seedCollectionCatalog(t);
+    await priceEveryVariant(t, ME.subject);
+    const me = t.withIdentity(ME);
+    await t.run(async (ctx) => {
+      const rookies = await ctx.db.insert("selectorOptions", {
+        level: "insert",
+        value: "Rookies",
+        platformData: {},
+        isCustom: false,
+        children: [],
+        parentId: fx.insertsTypeId,
+        lastUpdated: 0,
+      } as never);
+      for (let i = 0; i < 4100; i += 1) {
+        await ctx.db.insert("cardChecklist", {
+          selectorOptionId: i < 1990 ? fx.baseId : i < 3980 ? fx.futureStarsId : rookies,
+          cardNumber: `C${i}`,
+          cardName: `Card ${i}`,
+          listingTitle: `Card ${i}`,
+          platformData: {},
+          sportId: fx.sportId,
+          isCustom: false,
+          sortOrder: 10 + i,
+          lastUpdated: 0,
+        } as never);
+      }
+    });
+    // 1,993 base, 1,991 Future Stars, 120 Rookies: the cap stops the walk in Rookies.
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 100; i += 1) {
+        await ctx.db.insert("cardChecklist", {
+          selectorOptionId: fx.goldId,
+          cardNumber: `G${i}`,
+          cardName: `Gold ${i}`,
+          listingTitle: `Gold ${i}`,
+          platformData: {},
+          sportId: fx.sportId,
+          isCustom: false,
+          sortOrder: 9000 + i,
+          lastUpdated: 0,
+        } as never);
+      }
+    });
+    const boxId = (await me.mutation(api.collectionContainers.create, { kind: "box", name: "Box" })).containerId;
+    await me.mutation(api.collection.addLineItem, { cardId: fx.gold1, details: { homeId: boxId, quantity: 1 } });
+    const binderId = (
+      await me.mutation(api.collectionContainers.create, {
+        kind: "binder",
+        name: "Topps",
+        rule: { version: 1, match: "all", terms: [{ test: { kind: "brand", brandIds: [fx.toppsId] } }] },
+      })
+    ).containerId;
+    const plan = (await t.query(internal.binderRules.planFits, { binderId }))!;
+    expect(plan.complete).toBe(false);
+    expect(plan.wanted.map((w) => w.cardId)).not.toContain(fx.gold1);
   });
 });

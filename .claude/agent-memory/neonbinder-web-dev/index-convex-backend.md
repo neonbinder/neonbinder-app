@@ -101,3 +101,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Capture main's generator output via esbuild bundle](reference_capture_main_generator_output_with_esbuild_bundle.md) — pin production text in a JSON fixture; mutate to prove the test bites
 - [Scheduled function names: live vs test](convex-scheduled-function-names-differ-live-vs-test.md) — `module.js:name` live, `module:name` in convex-test; normalise before matching
 - [Paused query answers after the save line](reference_paused_query_answers_after_the_save_line.md) — skip-during-save speeds the save; ready needs !paused; gated UI lands one query later (NEO-626)
+- [One-off lane latency is the Clerk token wait](reference_one_off_lane_latency_is_clerk_token_wait.md) — on load getToken waits on Clerk's skip_cache refresh (0.4-1.6 s); measure with logs --success --jsonl + headless probe

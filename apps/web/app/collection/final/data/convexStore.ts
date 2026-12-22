@@ -1267,6 +1267,7 @@ export const CONVEX_DATA: CollectionData = {
         secondary,
         supported: raw.supported,
         truncated: raw.truncated,
+        ...(raw.total !== undefined ? { total: raw.total, secondaryTotal: raw.secondaryTotal ?? 0 } : {}),
         pending: raw.pending === true,
         failed: raw.failed === true,
       };
@@ -2501,7 +2502,7 @@ function useConvexActions(): CollectionActions {
           shelf.map((c) => {
             if (c._id !== args.containerId) return c;
             const next: BinderSettings = { ...(c.settings ?? {}) };
-            for (const key of ["show", "sort", "emptySlots", "publicEmptySlots"] as const) {
+            for (const key of ["show", "sort", "emptySlots", "publicEmptySlots", "allParallels", "extraCopies"] as const) {
               const value = args[key];
               if (value === undefined) continue;
               if (value === null) delete next[key];
@@ -2945,6 +2946,8 @@ function useConvexActions(): CollectionActions {
           sort: previous.sort ?? null,
           emptySlots: previous.emptySlots ?? null,
           publicEmptySlots: previous.publicEmptySlots ?? null,
+          allParallels: previous.allParallels ?? null,
+          extraCopies: previous.extraCopies ?? null,
         };
         return {
           undo: async () => {

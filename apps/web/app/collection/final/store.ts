@@ -1023,7 +1023,7 @@ export const demoOps = {
     const before = target.settings ?? {};
     const back: BinderSettingsPatch = {};
     const next: BinderSettings = { ...before };
-    for (const key of ["show", "sort", "emptySlots", "publicEmptySlots"] as const) {
+    for (const key of ["show", "sort", "emptySlots", "publicEmptySlots", "allParallels", "extraCopies"] as const) {
       if (!(key in patch)) continue;
       back[key] = (before[key] ?? null) as never;
       const value = patch[key];

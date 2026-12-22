@@ -1353,6 +1353,22 @@ export const collectionBinderSettingsValidator = v.object({
   sort: v.optional(v.union(v.literal("checklist"), v.literal("player"), v.literal("team"))),
   emptySlots: v.optional(v.boolean()),
   publicEmptySlots: v.optional(v.literal(true)),
+  /**
+   * NEO-925 — a smart binder shows an empty slot for every parallel its rule
+   * takes in, not only the parallels it holds a card of (Jason, 2026-12-21:
+   * "That should be a display only rule, not a 'could fit' rule. We should
+   * include that in the binder's settings."). Absent = off, today's rule.
+   * Only `true` is stored.
+   */
+  allParallels: v.optional(v.literal(true)),
+  /**
+   * NEO-925 — the binder may hold more than one copy of a card (Jason: "some
+   * collectors wall of the cards some only want one copy"; "default to
+   * off"). Off (absent): Add cards and Find cards never suggest a card the
+   * binder already holds, and "Could fit" skips one filed here. Only `true`
+   * is stored. It never gates a save.
+   */
+  extraCopies: v.optional(v.literal(true)),
 });
 
 /**
@@ -5122,6 +5138,10 @@ export default defineSchema({
     savedCopyId: v.optional(v.id("collectionCopies")),
     savedQuantity: v.optional(v.number()),
     savedAt: v.optional(v.number()),
+    // NEO-925 — the binder the card was filed in when that is not the run's
+    // home (a "Fits" tap on a smart binder). Where it went, like
+    // `savedCopyId`; absent = the run's home.
+    savedHomeId: v.optional(v.id("collectionContainers")),
     // NEO-427 — the pair's scans going onto the saved line
     // (`intakePhotos.attachIntakePhotos`). "pending" from the save until the
     // attach reports, and it holds the run's listing kick; a row saved before
@@ -5748,7 +5768,10 @@ export default defineSchema({
   })
     // The decline check (all three, `.first()`), the Declined view and the
     // binder delete (prefix ownerId + binderId).
-    .index("by_owner_binder_card", ["ownerId", "binderId", "cardId"]),
+    .index("by_owner_binder_card", ["ownerId", "binderId", "cardId"])
+    // NEO-925: every binder one card is declined for (prefix ownerId + cardId),
+    // so `smartBindersFor` past `MAX_DECLINES` reads one range per card.
+    .index("by_owner_card", ["ownerId", "cardId"]),
 
   /**
    * ── NEO-401: the catalog cards a smart binder's rule matches, stored ──────
@@ -5760,6 +5783,10 @@ export default defineSchema({
    * are these rows minus what the binder holds, read live and indexed; the
    * catalog walk and rule test never run inside a subscribed query again
    * (NEO-392: they re-ran on every write and held every save in the tab).
+   * NEO-925: a parallel the binder holds no card of is stored only for the
+   * cards the collector owns (for "Could fit"), or whole when the binder's
+   * `allParallels` setting is on; `binderFits.noteArrivals` adds a newly
+   * owned parallel card between passes (`binderRules.fitOwnedCards`).
    * Derived from NB data only; deleted with the rule and with the binder.
    */
   collectionBinderFits: defineTable({
@@ -5783,6 +5810,15 @@ export default defineSchema({
      * by every recompute.
      */
     held: v.optional(v.boolean()),
+    /**
+     * NEO-925 — the collector has a copy of it in any home other than this
+     * binder: a box counts, so "Could fit" can bring a boxed card across from
+     * Inventory. Written with `held` by the same read
+     * (`binderFits.homeMarks`), always as a boolean. Absent only on a row
+     * stored before NEO-925, which reads `held` instead until the nightly
+     * pass rewrites it.
+     */
+    owned: v.optional(v.boolean()),
     /**
      * NEO-528 — the card fits only because the binder's cameo option let a
      * positive player or Hall of Fame line read the card's
