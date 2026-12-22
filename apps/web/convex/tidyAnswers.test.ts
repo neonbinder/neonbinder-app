@@ -222,6 +222,23 @@ describe("linkPlayer", () => {
     expect(await one(t, f.w.set, { ...link(f), printed: echoed })).toMatchObject({ status: "alreadySo" });
   });
 
+  test("an answer that matches a card as printed never reads the stripped spelling: a stored name that only matches once stripped stays refused", async () => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => {
+      const ana = await addPlayer(ctx, w, ANA);
+      const cards = await pendingCards(ctx, w, ["AnaTest"]);
+      // The name key reads the line separator as a space, so this is "ana test"; stripped it is "anatest".
+      const hidden = await printCard(ctx, w, { number: "7", pendingPlayerNames: ["Ana\u2028Test"] });
+      return { w, ana, cards, hidden };
+    });
+    const before = await get(t, f.hidden);
+    const out = await one(t, f.w.set, { ...link(f), printed: "AnaTest", cardIds: [...f.cards, f.hidden] });
+    expect(out.status).toBe("partial");
+    expect(out.cards.applied).toBe(3);
+    expect(out.cards.refused).toEqual([{ cardId: f.hidden, reason: "That name isn't on this card." }]);
+    expect(await get(t, f.hidden)).toEqual(before);
+  });
+
   test("a repeat is alreadySo on every card and writes nothing", async () => {
     const t = newT();
     const f = await seed(t, setup);

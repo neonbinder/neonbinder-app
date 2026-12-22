@@ -121,9 +121,10 @@ describe("config", () => {
     expect(readMcpConfig()).toBeNull();
   });
 
-  test("MCP_RESOURCE_URL unset falls back to this deployment's site URL, and neither set is not configured", () => {
+  test("MCP_RESOURCE_URL unset falls back to this deployment's site URL on a non-production deployment, and neither set is not configured", () => {
     delete process.env.MCP_RESOURCE_URL;
     process.env.CONVEX_SITE_URL = "https://calm-otter-123.convex.site/";
+    process.env.TESTING_RESET_SECRET = "preview-or-dev";
     try {
       expect(readMcpConfig()).toMatchObject({
         resourceUrl: "https://calm-otter-123.convex.site/mcp",
@@ -135,6 +136,23 @@ describe("config", () => {
       delete process.env.MCP_RESOURCE_URL;
       delete process.env.CONVEX_SITE_URL;
       expect(readMcpConfig()).toBeNull();
+    } finally {
+      delete process.env.CONVEX_SITE_URL;
+      delete process.env.TESTING_RESET_SECRET;
+    }
+  });
+
+  test("production (no TESTING_RESET_SECRET) never falls back: unset MCP_RESOURCE_URL stays dark, an explicit one still works", async () => {
+    const calls = stubVerify({ status: 200, body: apiKey() });
+    delete process.env.MCP_RESOURCE_URL;
+    delete process.env.TESTING_RESET_SECRET;
+    process.env.CONVEX_SITE_URL = "https://calm-otter-123.convex.site";
+    try {
+      expect(readMcpConfig()).toBeNull();
+      await expect(verifyCaller(req(KEY))).resolves.toEqual({ ok: false, reason: "unconfigured" });
+      expect(calls).toHaveLength(0);
+      process.env.MCP_RESOURCE_URL = RESOURCE;
+      expect(readMcpConfig()).toMatchObject({ resourceUrl: RESOURCE });
     } finally {
       delete process.env.CONVEX_SITE_URL;
     }

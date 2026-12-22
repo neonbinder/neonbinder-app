@@ -220,4 +220,4 @@
 - [Neo873 namesake window](patterns_neo873_namesake_window_and_fresh_admission.md) — reads===0 is not first-of-page; per-rule caps multiply; widened window voids calibration
 - [Neo906 LLM-facing set runners](patterns_neo906_llm_facing_set_runners.md) — root setId level unchecked; poison-leaf cursor; v.any() public returns
 - [Neo924 batched answer action](patterns_neo924_batched_answer_action.md) — carried cardId/leafId vs live set cards; proof hint bound to its leaf; inner caps
-- [Neo928 remote MCP endpoint](patterns_neo928_remote_mcp_endpoint.md) — scope narrowing needs per-scope registration + /machine/token scoped refusal; JWKS refetch; bearer in requestInfo
+- [Neo928 remote MCP endpoint](patterns_neo928_remote_mcp_endpoint.md) — scope narrowing; JWKS refetch; session budget inside openSession; site-URL fallback = live everywhere

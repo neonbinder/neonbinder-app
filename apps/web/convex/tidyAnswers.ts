@@ -436,39 +436,48 @@ type NameSpec = {
 /**
  * The key is the production one: `nameAndKey(printed).key`, with the characters
  * the name key reads as separators left in (so "Ana\u2028Test" is two words, as
- * on the tile). A stored name matches when it carries that key as it is or once
- * its invisible characters are stripped (`stripInvisible`): the MCP's results
- * show names stripped, so an echo may lack characters the stored spelling has.
- * The web sends the stored string itself: identical behaviour.
+ * on the tile). A stored name matches when it carries that key as it is. Only on
+ * the fallback (`loose`, chosen by `answerKey` when no card carries the key as
+ * it is) does a stored name also match once its invisible characters are
+ * stripped (`stripInvisible`): the MCP's results show names stripped, so an echo
+ * may lack characters the stored spelling has. The web sends the stored string
+ * itself: identical behaviour.
  */
-const keyMatches = (key: string) => (name: string) =>
-  normalizeEntityName(name) === key || normalizeEntityName(stripInvisible(name)) === key;
+type AnswerKey = { key: string; loose: boolean };
+
+const keyMatches = ({ key, loose }: AnswerKey) => (name: string) =>
+  normalizeEntityName(name) === key || (loose && normalizeEntityName(stripInvisible(name)) === key);
 
 /** Whether a card holds a name of this kind under the key. */
-function cardHasName(card: Card, kind: "player" | "team", key: string): boolean {
+function cardHasName(card: Card, kind: "player" | "team", key: AnswerKey): boolean {
   const matches = keyMatches(key);
   if (kind === "team") return (card.pendingTeamNames ?? []).some(matches);
   return (card.pendingPlayerNames ?? []).some(matches) || (card.playerLinks ?? []).some((l) => matches(l.nameOnCard));
 }
 
 /**
- * The key of an answer's printed name. The key as printed is used; only when it
- * matches nothing on the cards is the key of the name with its invisible
- * characters stripped tried (an agent may echo a name that carries them where
- * the stored one does not).
+ * The key of an answer's printed name. The key as printed is used, exactly, when
+ * a card carries it as it is. Only when none does is the looser reading tried
+ * (`loose`): stored names with their invisible characters stripped, and the key
+ * of the printed name with its own invisible characters stripped (an agent may
+ * echo a name that carries them where the stored one does not).
  */
-function answerKey(printed: string, cards: Card[], kind: "player" | "team"): string {
+function answerKey(printed: string, cards: Card[], kind: "player" | "team"): AnswerKey {
   const key = nameAndKey(printed).key;
-  if (cards.some((c) => cardHasName(c, kind, key))) return key;
+  const exact: AnswerKey = { key, loose: false };
+  if (cards.some((c) => cardHasName(c, kind, exact))) return exact;
+  const loose: AnswerKey = { key, loose: true };
+  if (cards.some((c) => cardHasName(c, kind, loose))) return loose;
   const stripped = stripInvisible(printed);
-  if (stripped === printed) return key;
+  if (stripped === printed) return loose;
   let strippedKey: string;
   try {
     strippedKey = nameAndKey(stripped).key;
   } catch {
-    return key;
+    return loose;
   }
-  return cards.some((c) => cardHasName(c, kind, strippedKey)) ? strippedKey : key;
+  const strippedAnswer: AnswerKey = { key: strippedKey, loose: true };
+  return cards.some((c) => cardHasName(c, kind, strippedAnswer)) ? strippedAnswer : loose;
 }
 
 /**
@@ -481,7 +490,7 @@ function nameForWriter(printed: string, stored: string | undefined): string {
 }
 
 /** The spelling a card holds for the answered name while it waits, for the writers that match by stored key. */
-function waitingNameOn(card: Card, kind: "player" | "team", key: string): string | undefined {
+function waitingNameOn(card: Card, kind: "player" | "team", key: AnswerKey): string | undefined {
   const names = kind === "team" ? card.pendingTeamNames : card.pendingPlayerNames;
   return (names ?? []).find(keyMatches(key));
 }
@@ -491,7 +500,7 @@ async function classifyName(
   ctx: MutationCtx,
   card: Card,
   spec: NameSpec,
-  key: string,
+  key: AnswerKey,
 ): Promise<CardOutcome | "waiting"> {
   const id = card._id as string;
   if (spec.kind === "team") {
@@ -520,7 +529,7 @@ async function classifyName(
 }
 
 /** Whether a card now reads as the answer's end state. */
-function nameEndState(card: Card, spec: NameSpec, key: string): boolean {
+function nameEndState(card: Card, spec: NameSpec, key: AnswerKey): boolean {
   if (spec.kind === "team") {
     const teamId = spec.apply.kind === "linkTeam" ? spec.apply.teamId : undefined;
     return (
@@ -547,7 +556,7 @@ function nameEndState(card: Card, spec: NameSpec, key: string): boolean {
  */
 async function nameFlow(st: PageState, spec: NameSpec): Promise<void> {
   const { ctx } = st;
-  let key: string;
+  let key: AnswerKey;
   try {
     key = answerKey(spec.printed, st.live, spec.kind);
   } catch (error) {
@@ -586,10 +595,10 @@ async function nameFlow(st: PageState, spec: NameSpec): Promise<void> {
 async function rest(
   st: PageState,
   spec: NameSpec,
-  key: string,
+  key: AnswerKey,
   cards: Card[],
   /** The key the cards store the name under, when it differs from the answer's (invisible characters). */
-  writeKey: string = key,
+  writeKey: string = key.key,
 ): Promise<void> {
   if (cards.length === 0) return;
   await applyNameToCardsImpl(st.ctx, {
@@ -650,7 +659,7 @@ async function createPlayerFlow(
     });
     return;
   }
-  let key: string;
+  let key: AnswerKey;
   try {
     key = answerKey(answer.printed, st.live, "player");
   } catch (error) {

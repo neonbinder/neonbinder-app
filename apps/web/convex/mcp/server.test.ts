@@ -25,6 +25,7 @@ const SECRET_KEY = "sk_test_deployment_secret_do_not_log";
 const FAPI_URL = "https://clerk.neonbinder.test";
 const RESOURCE = "https://mcp.neonbinder.test/mcp";
 const METADATA = "https://mcp.neonbinder.test/.well-known/oauth-protected-resource/mcp";
+const CHALLENGE = `Bearer scope="sets:read sets:build", resource_metadata="${METADATA}"`;
 const SUBJECT = "user_2xhFjEI5X2qWRvtV13BzSj8H6Dk";
 const OTHER_SUBJECT = "user_9zzZZZI5X2qWRvtV13BzSj8H6Dk";
 const KEY = "ak_live_5d41402abc4b2a76b9719d911017c592";
@@ -448,7 +449,7 @@ describe("authentication answers", () => {
     for (const out of [bad, missing]) {
       expect(out.res.status).toBe(401);
       expect(out.res.headers.get("www-authenticate")).toBe(
-        `Bearer resource_metadata="${METADATA}"`,
+        CHALLENGE,
       );
     }
     expect(bad.text).toBe(missing.text);
@@ -666,13 +667,39 @@ describe("the minted JWT never leaves the process", () => {
 });
 
 describe("the route table", () => {
-  test("GET and DELETE answer 405, with Allow: POST", async () => {
+  test("GET and DELETE answer 405, with Allow: POST, to a verified caller", async () => {
+    stubClerk();
     const t = convexTest(schema, modules);
     for (const method of ["GET", "DELETE"]) {
-      const res = await t.fetch("/mcp", { method });
+      const res = await t.fetch("/mcp", { method, headers: { authorization: `Bearer ${KEY}` } });
       expect(res.status).toBe(405);
       expect(res.headers.get("allow")).toBe("POST");
     }
+  });
+
+  test("GET and DELETE with no credential or a bad one get POST's 401 challenge, scopes included", async () => {
+    const calls = stubClerk({ verify: { status: 404, body: {} } });
+    const t = convexTest(schema, modules);
+    for (const method of ["GET", "DELETE"]) {
+      const before = calls.length;
+      const none = await t.fetch("/mcp", { method });
+      expect(none.status).toBe(401);
+      expect(none.headers.get("www-authenticate")).toBe(CHALLENGE);
+      expect(calls).toHaveLength(before);
+      const bad = await t.fetch("/mcp", { method, headers: { authorization: `Bearer ${KEY}` } });
+      expect(bad.status).toBe(401);
+      expect(bad.headers.get("www-authenticate")).toBe(CHALLENGE);
+      expect(await bad.text()).toBe(await none.text());
+    }
+  });
+
+  test("GET /mcp on an unconfigured deployment is 503, before any Clerk call", async () => {
+    const calls = stubClerk();
+    delete process.env.MCP_RESOURCE_URL;
+    const t = convexTest(schema, modules);
+    const res = await t.fetch("/mcp", { method: "GET", headers: { authorization: `Bearer ${KEY}` } });
+    expect(res.status).toBe(503);
+    expect(calls).toHaveLength(0);
   });
 
   test("POST /mcp is wired: no token is the 401 challenge", async () => {
@@ -683,7 +710,7 @@ describe("the route table", () => {
       body: JSON.stringify(rpc("ping")),
     });
     expect(res.status).toBe(401);
-    expect(res.headers.get("www-authenticate")).toBe(`Bearer resource_metadata="${METADATA}"`);
+    expect(res.headers.get("www-authenticate")).toBe(CHALLENGE);
   });
 
   test("both well-known routes serve the resource metadata, Clerk first", async () => {

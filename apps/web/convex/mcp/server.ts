@@ -10,8 +10,9 @@
  *
  *  - POST /mcp carries one JSON-RPC message. JSON responses only, no SSE, so a
  *    request is one request and a client never holds a stream open.
- *  - GET and DELETE answer 405: there is no server-initiated stream and no
- *    server-held session to end.
+ *  - GET and DELETE answer 405 to a verified caller: there is no
+ *    server-initiated stream and no server-held session to end. Without a valid
+ *    credential they get the same 401 challenge as POST.
  *  - A JSON array (a batch) is refused: the 2025-06-18 revision dropped batching.
  *  - Notifications and client responses are accepted with 202 and no body.
  *  - No CORS. These clients call from a server or a desktop app, never a page.
@@ -31,7 +32,8 @@
  *
  * ## Responses
  *
- *  - 401 + `WWW-Authenticate: Bearer resource_metadata="<url>"` for any bad
+ *  - 401 + `WWW-Authenticate: Bearer scope="sets:read sets:build",
+ *    resource_metadata="<url>"` for any bad
  *    credential (one constant answer, like /machine/token), pointing the client
  *    at the protected-resource metadata so it can start an OAuth sign-in.
  *  - 502 Clerk did not answer; 503 not configured.
@@ -174,7 +176,9 @@ function unauthorized(config: McpConfig): Response {
   return json(
     401,
     { error: "invalid credentials" },
-    { "www-authenticate": challenge(config.metadataUrl) },
+    {
+      "www-authenticate": challenge(config.metadataUrl, `scope="${MCP_SCOPES.join(" ")}", `),
+    },
   );
 }
 
@@ -471,7 +475,23 @@ function buildServer(
 // GET / DELETE /mcp and the resource metadata
 // ---------------------------------------------------------------------------
 
-export function handleMcpMethodNotAllowed(): Response {
+/**
+ * GET and DELETE: a client that probes with either before it holds a token gets
+ * the same challenge POST gives, so discovery can start from any method. A
+ * verified caller gets the 405.
+ */
+export async function handleMcpMethodNotAllowed(request: Request): Promise<Response> {
+  const config = readMcpConfig();
+  if (!config) {
+    console.warn(JSON.stringify({ msg: "mcp_auth_failed", stage: "unconfigured" }));
+    return json(503, { error: "mcp is not configured" });
+  }
+  const result = await verifyCaller(request, config);
+  if (!result.ok) {
+    if (result.reason === "upstream") return json(502, { error: "auth upstream unavailable" });
+    if (result.reason === "unconfigured") return json(503, { error: "mcp is not configured" });
+    return unauthorized(config);
+  }
   return rpcError(405, -32000, "Method not allowed", { allow: "POST" });
 }
 
@@ -496,5 +516,7 @@ export function handleResourceMetadata(): Response {
 export const mcpPost = httpAction(async (ctx, request) =>
   handleMcpPost(request, productionDeps(ctx)),
 );
-export const mcpMethodNotAllowed = httpAction(async () => handleMcpMethodNotAllowed());
+export const mcpMethodNotAllowed = httpAction(async (_ctx, request) =>
+  handleMcpMethodNotAllowed(request),
+);
 export const mcpResourceMetadata = httpAction(async () => handleResourceMetadata());

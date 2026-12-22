@@ -39,13 +39,18 @@
  * follows. Clerk being unreachable or busy is 502 (retry), an unconfigured
  * deployment is 503. The caller (server.ts) owns turning these into responses.
  *
+ * Runbook: Clerk keeps accepting a revoked API key for about 40 seconds after
+ * it is revoked, so a revoked key is not refused at once.
+ *
  * ## Config (env, never hard-coded)
  *
  *  - `MCP_RESOURCE_URL`        — the exact public URL of the MCP endpoint
  *                                (`https://…/mcp`); also the required `aud`.
- *                                Unset: `${CONVEX_SITE_URL}/mcp` (Convex sets
- *                                it on every deployment), so a preview works
- *                                with no setup; a custom domain sets this.
+ *                                Unset: on a non-production deployment (one
+ *                                with TESTING_RESET_SECRET) `${CONVEX_SITE_URL}/mcp`,
+ *                                so a preview works with no setup. Production
+ *                                has no fallback: unset, the endpoint is dark
+ *                                (503) until this is set.
  *  - `CLERK_FRONTEND_API_URL`  — the Clerk Frontend API host (already set: it is
  *                                the JWT issuer in auth.config.ts); the first
  *                                authorization server in the resource metadata.
@@ -56,6 +61,7 @@
  */
 
 import { verifyMachineAuthToken } from "@clerk/backend/internal";
+import { isProductionDeployment } from "../mlbHistory";
 import {
   MAX_PRESENTED_KEY_CHARS,
   frontendApiOrigin,
@@ -113,9 +119,12 @@ export function readMcpConfig(): McpConfig | null {
   const secretKey = process.env.CLERK_SECRET_KEY;
   const fapiRaw = process.env.CLERK_FRONTEND_API_URL;
   // Unset: this deployment's own site URL (Convex sets CONVEX_SITE_URL itself),
-  // so a preview deployment serves the MCP with no setup. A production domain
-  // sets MCP_RESOURCE_URL explicitly. Neither: not configured.
-  const siteUrl = process.env.CONVEX_SITE_URL?.trim().replace(/\/+$/, "");
+  // so a preview or dev deployment serves the MCP with no setup. Production
+  // never falls back (this repo's idiom: no TESTING_RESET_SECRET): it stays
+  // dark until MCP_RESOURCE_URL is set explicitly. Neither: not configured.
+  const siteUrl = isProductionDeployment()
+    ? undefined
+    : process.env.CONVEX_SITE_URL?.trim().replace(/\/+$/, "");
   const resourceUrl =
     process.env.MCP_RESOURCE_URL?.trim() || (siteUrl ? `${siteUrl}/mcp` : undefined);
   if (!secretKey || !fapiRaw || !resourceUrl) return null;

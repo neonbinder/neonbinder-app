@@ -25,7 +25,9 @@ requireAdmin decides. Clerk helpers shared with `/machine/token` in
   owner + active checked before any mint, so echoing someone else's id only
   costs a fresh session. Reusing a session opened by a broader credential of
   the same subject widens nothing (scopes come from the credential per call).
-- Endpoint is dark (503 before any Clerk call) until MCP_RESOURCE_URL is set.
+- Endpoint was dark (503 before any Clerk call) until MCP_RESOURCE_URL was set;
+  the session-budget round added a `${CONVEX_SITE_URL}/mcp` fallback, so it is
+  LIVE on every deployment (prod included) once merged. Re-check for a kill switch.
 - Body is read only after verify; unauthenticated callers cost Clerk calls only.
 
 ## Traps found
@@ -119,3 +121,27 @@ destructive tools `destructiveHint`. See also [[patterns-neo172-machine-auth]].
   holding a different spelling, fail-closed). Check any new caller of a
   stripped matcher for the same split, and that the agent's echo is only a
   selector, never the written string.
+
+## Session-budget round: what held, what to re-check
+
+- Per-user new-session bucket is taken INSIDE `openSession`, after the
+  owner/active lookup and before `createSessionViaSignInToken`; every path
+  (initialize, tools/list whoami, tool `ctx.convex()`) goes through one `open()`
+  closure, and a refused session is cached (`session ??=`) so later
+  `convex()` calls in the request throw without retrying. Re-check any new
+  caller of `openSession` passes the taker (absent = unlimited).
+- Not metered by the session bucket: the owner lookup GET and the JWT mint on
+  reuse (2 BAPI calls per request, bounded only by the 120/min calls bucket).
+- A writing tool takes its `writes` token before `convex()`, so a session
+  refusal also burns a write token (harmless, but order matters if caps shrink).
+- Limiter throw inside openSession = `{ok:false}` with no retry-after: initialize
+  answers 200 without a session header, tools fail; fails closed, no Clerk create.
+- Answer-name keys: the cleansing boundary for an agent-typed name is
+  `createPlayerImpl` (`cleanseExternalName` strips Cf, Cc->space, \s collapses
+  Zl/Zp; then length cap; fragment guard). `applyAnswer` writes the CARD's stored
+  spelling via `printedRefOf`, never the echo, and aliases use that ref too. So
+  "printed when keys match" reaches only the new player's name. Key equality
+  folds case/accents, so the agent picks the display casing/accents: data
+  quality, not exposure.
+- `normalizeEntityName` deletes Cf (ZWSP) but turns Cc into a separator;
+  `stripInvisible` deletes both. Only Cc/Zl/Zp-bearing names split the keys.
