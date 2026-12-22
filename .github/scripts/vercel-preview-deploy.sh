@@ -39,7 +39,7 @@ convex_500() {
   [ -n "$url" ] || return 1
 
   local bound=()
-  command -v timeout >/dev/null 2>&1 && bound=(timeout 120)
+  command -v timeout >/dev/null 2>&1 && bound=(timeout -k 10 120)
   # inspect exits 1 for a failed deployment, so only the content counts. It
   # writes the log to stderr.
   ${bound[@]+"${bound[@]}"} vercel inspect "$url" --logs \
