@@ -16,13 +16,21 @@
 //     asks for one and shows its Min price; Main picked instead, no price is left
 //     anywhere, Have files into Main, the drawer adds to the collection, and two photos
 //     go up at once. That run moves only among binders.
+//   - That run left open, photos wait on the box's price again. Main's run, opened from
+//     Recent runs, takes none of them, and a drop on it is refused in the drop zone and in
+//     the status line, both naming the box and New run. New run has the box still picked
+//     and the two photos still waiting on its price; Remove photos empties the tray.
 //   - Recent runs lists the runs of both kinds; opening each picks its own home.
+//
+// On this page every home says its kind, since one binder and one box may share a name:
+// "Main (binder)", "Unsorted (box)", in the picker and in Recent runs. The checklist and
+// its status lines keep the bare name.
 //
 // Owned elsewhere (R3): what each side's checklist does in full, Remove photos and the
 // Min price kept by a run are `add-cards-holds-photos-until-set`'s; saving cards from a
 // box run is `add-cards-box-run-per-card-price`'s; the scanner code itself is
-// `add-cards-scanner-code`'s. Photos held for one kind of home while a run of the other
-// opens, and a home deleted mid-send, are unit-tested.
+// `add-cards-scanner-code`'s. A home deleted mid-send, the other way round (a binder's
+// photos and a box run) and a zip are unit-tested.
 //
 // R7/R7a: writes only the signed-in user's own rows against the seed's 2024 Topps
 // Chrome Base (read-only, SET-REGISTRY.md): a minted box that lists nowhere (deleted at
@@ -79,6 +87,8 @@ test(
   { tag: ["@collection"] },
   async ({ page, signIn, env, isMobile }) => {
     const boxName = `Tab${env.ATTEMPT_TOKEN}`;
+    const boxOption = `${boxName} (box)`;
+    const mainOption = "Main (binder)";
     const baseTitle = baseChecklistTitle(TOPPS_CHROME_2024);
     // A quantity field is left with Tab on a desktop; a phone's number pad has Enter ("Next").
     const advance = isMobile ? "Enter" : "Tab";
@@ -94,7 +104,9 @@ test(
     const newRunButton = page.getByRole("button", { name: "New run", exact: true });
     const runClosedNote = page.getByText("This run's photos are all in. To add more, start a new run.");
     const recentRuns = page.getByRole("region", { name: "Recent runs", exact: true });
-    const boxRun = recentRuns.getByRole("button", { name: new RegExp(`^Into ${boxName}, `) });
+    const boxRun = recentRuns.getByRole("button", { name: new RegExp(`^Into ${escapeRe(boxOption)}, `) });
+    // The latest run into Main; earlier specs on this worker leave older ones below it.
+    const latestMainRun = recentRuns.getByRole("button", { name: new RegExp(`^Into ${escapeRe(mainOption)}, `) }).first();
     const pickFirst = "Pick a binder or box first: the cards need somewhere to go.";
     const waitingForSet = said("2 photos waiting. Pick a set and they're off.");
     const anyWaiting = said(/\bphotos? waiting\b/);
@@ -116,10 +128,36 @@ test(
       await expect(anyWaiting).toHaveCount(0);
       return new URL(openRun).searchParams.get("run")!;
     };
+    /**
+     * A refused drop's line is on the page twice: in the drop zone for the eye, which hides
+     * it from a screen reader, and in the status line for the ear. The zone's copy has no
+     * role to find it by, so it is read by where it is: laid out inside the zone, between
+     * its headline and the scanner button under it.
+     */
+    const expectDropRefused = async (line: string) => {
+      await expect(page.getByRole("status", { name: "Add cards status", exact: true })).toHaveText(line);
+      const copies = page.getByText(line, { exact: true });
+      await expect(copies).toHaveCount(2);
+      const seen = await copies.first().boundingBox();
+      const headline = await page.getByText("Drag your card photos here", { exact: true }).boundingBox();
+      const under = await scannerButton.boundingBox();
+      expect(seen && headline && under, "the zone and the scanner button are laid out").toBeTruthy();
+      expect(seen!.width, "the refusal is wide enough to read").toBeGreaterThan(100);
+      expect(seen!.y, "the refusal sits under the zone's headline").toBeGreaterThanOrEqual(headline!.y + headline!.height);
+      expect(seen!.y + seen!.height, "the refusal sits above the scanner button").toBeLessThan(under!.y);
+      const heard = await copies.last().boundingBox();
+      expect(heard && heard.width <= 1 && heard.height <= 1, "the status line's copy is for the ear only").toBe(true);
+    };
     const closeRun = async () => {
       await doneButton.click();
       await expect(runClosedNote).toBeVisible();
       openRun = "";
+    };
+
+    /** The shelf drops the box before the server has answered; this line is the answer, so the delete has landed. */
+    const deleteBox = async () => {
+      await deleteBoxNamed(page, boxName);
+      await expect(said(`${boxName} is off the shelf.`)).toBeVisible();
     };
 
     try {
@@ -161,9 +199,9 @@ test(
 
       // --- Nothing is picked for the collector ---------------------------------------------
       const groups = await expectHomeGroups(putThemIn, ["Binders", "Boxes"]);
-      await expect(groups.first().getByRole("option").first()).toHaveText("Main");
-      await expect(groups.last().getByRole("option").first()).toHaveText("Unsorted");
-      await expect(groups.last().getByRole("option", { name: boxName, exact: true })).toHaveCount(1);
+      await expect(groups.first().getByRole("option").first()).toHaveText(mainOption);
+      await expect(groups.last().getByRole("option").first()).toHaveText("Unsorted (box)");
+      await expect(groups.last().getByRole("option", { name: boxOption, exact: true })).toHaveCount(1);
       await expect(putThemIn).toHaveValue("");
       await expect(picked).toHaveText("Pick a binder or box");
       // The placeholder can't be picked back.
@@ -177,26 +215,26 @@ test(
 
       // --- Photos dropped now are turned away, not held ------------------------------------
       await dropzone.setInputFiles(PHOTOS);
-      await expect(said(pickFirst)).toBeVisible();
+      await expectDropRefused(pickFirst);
       await expect(anyWaiting).toHaveCount(0);
       await expect(page).toHaveURL(/\/add-cards$/);
       await expect(putThemIn).toHaveValue("");
       await expectAccessible(page, { label: "Add Cards, photos turned away with no binder or box picked" });
 
       // --- A box picked: the photos wait for a set, whichever home is picked -----------------
-      await putThemIn.selectOption({ label: boxName });
-      await expect(picked).toHaveText(boxName);
-      await expect(said(pickFirst)).toHaveCount(0);
+      await putThemIn.selectOption({ label: boxOption });
+      await expect(picked).toHaveText(boxOption);
+      await expect(page.getByText(pickFirst, { exact: true })).toHaveCount(0);
       // The refused photos were never kept.
       await expect(anyWaiting).toHaveCount(0);
       await expect(scannerButton).toHaveAccessibleDescription("Pick a set first, then get a code.");
       await dropzone.setInputFiles(PHOTOS);
       await expect(waitingForSet).toBeVisible();
-      await putThemIn.selectOption({ label: "Main" });
-      await expect(picked).toHaveText("Main");
+      await putThemIn.selectOption({ label: mainOption });
+      await expect(picked).toHaveText(mainOption);
       await expect(waitingForSet).toBeVisible();
-      await putThemIn.selectOption({ label: boxName });
-      await expect(picked).toHaveText(boxName);
+      await putThemIn.selectOption({ label: boxOption });
+      await expect(picked).toHaveText(boxOption);
       await expect(waitingForSet).toBeVisible();
       await expect(page).toHaveURL(/\/add-cards$/);
 
@@ -219,7 +257,7 @@ test(
       priced = true;
       await ensureCommonPrice(page, priceNote, title);
       const boxRunId = await expectSent();
-      await expect(picked).toHaveText(boxName);
+      await expect(picked).toHaveText(boxOption);
       await expectHomeGroups(putThemIn, ["Boxes"]);
 
       // --- The checklist and the card drawer are the inventory's ----------------------------
@@ -253,7 +291,7 @@ test(
       // --- A reload keeps the box; New run after it starts on nothing again ------------------
       await page.reload();
       await expect(heading).toBeVisible({ timeout: LAUNCH_GATE });
-      await expect(picked).toHaveText(boxName);
+      await expect(picked).toHaveText(boxOption);
       await expectHomeGroups(putThemIn, ["Boxes"]);
       await expect(page).toHaveURL(openRun);
       await closeRun();
@@ -266,7 +304,7 @@ test(
       await expectAccessible(page, { label: "Add Cards, nothing picked, with recent runs" });
 
       // --- A box asks for a price; Main in its place asks for none --------------------------
-      await putThemIn.selectOption({ label: boxName });
+      await putThemIn.selectOption({ label: boxOption });
       await pickIntakeSet(page, TOPPS_CHROME_2024);
       await clearCommonPriceIfSet(page, checklist, title);
       priced = false;
@@ -276,7 +314,7 @@ test(
       await minPrice.press("Enter");
       await expect(defaults).toHaveAccessibleName(/^Defaults: .*, \$1\.25$/);
 
-      await putThemIn.selectOption({ label: "Main" });
+      await putThemIn.selectOption({ label: mainOption });
       const progress = checklist.getByText(/^In Main: Have \d+ of \d+/);
       await expect(progress).toBeVisible();
       await expect(defaults).toHaveAttribute("aria-expanded", "true");
@@ -310,25 +348,63 @@ test(
       await dropzone.setInputFiles(PHOTOS);
       const mainRunId = await expectSent();
       expect(mainRunId, "a run of its own").not.toBe(boxRunId);
-      await expect(picked).toHaveText("Main");
+      await expect(picked).toHaveText(mainOption);
       await expectHomeGroups(putThemIn, ["Binders"]);
-      await closeRun();
+
+      // --- Photos waiting for a box never go into a binder's run ------------------------------
+      // Main's run stays open, so it could take them.
       await newRunButton.click();
+      await expect(page).toHaveURL(/\/add-cards$/);
+      await putThemIn.selectOption({ label: boxOption });
+      await expect(priceNote).toBeVisible();
+      await dropzone.setInputFiles(PHOTOS);
+      const waitingForPrice = said("2 photos waiting on a price.");
+      await expect(waitingForPrice).toBeVisible();
+      await latestMainRun.click();
+      await expect(page).toHaveURL(new RegExp(`/add-cards\\?run=${mainRunId}$`));
+      await expect(picked).toHaveText(mainOption);
+      const waitingForNewRun = said("2 photos waiting. Press New run to send them.");
+      const tryAgain = page.getByRole("button", { name: /^Try again/ });
+      await expect(waitingForNewRun).toBeVisible();
+      await expect(tryAgain).toHaveCount(0);
+      // One more dropped here doesn't join them, and doesn't go into the run either.
+      await dropzone.setInputFiles(PHOTOS.slice(0, 1));
+      const wrongKind = "Your waiting photos are for a box. Press New run to send them, or remove them, then drop these.";
+      await expectDropRefused(wrongKind);
+      await expect(waitingForNewRun).toBeVisible();
+      await expect(tryAgain).toHaveCount(0);
+      await expect(doneButton).toBeVisible();
+      // Axe on the narrowed list again: Main holds none of the set.
+      await show.getByRole("radio", { name: "Haves", exact: true }).click();
+      await expect(details).toHaveCount(0);
+      await expectAccessible(page, { label: "Add Cards, a drop refused on a binder run while photos wait for a box" });
+
+      // New run: the box is still picked, and the two photos are still its, waiting on the price.
+      await newRunButton.click();
+      await expect(page).toHaveURL(/\/add-cards$/);
+      await expect(picked).toHaveText(boxOption);
+      await expectHomeGroups(putThemIn, ["Binders", "Boxes"]);
+      await expect(page.getByText(wrongKind, { exact: true })).toHaveCount(0);
+      await expect(waitingForPrice).toBeVisible();
+      await expect(priceNote).toBeVisible();
+      await page.getByRole("button", { name: "Remove photos", exact: true }).click();
+      await expect(said("Photos removed.")).toBeVisible();
+      await expect(anyWaiting).toHaveCount(0);
       await expect(page).toHaveURL(/\/add-cards$/);
 
       // --- Recent runs: both kinds, each opening on its own home -----------------------------
       await expect(boxRun).toHaveCount(1);
-      // The latest run into Main; earlier specs on this worker leave older ones below it.
-      await recentRuns.getByRole("button", { name: /^Into Main, / }).first().click();
+      await latestMainRun.click();
       await expect(page).toHaveURL(new RegExp(`/add-cards\\?run=${mainRunId}$`));
-      await expect(picked).toHaveText("Main");
+      await expect(picked).toHaveText(mainOption);
       await expectHomeGroups(putThemIn, ["Binders"]);
+      await closeRun();
       await page.goBack();
       await expect(page).toHaveURL(/\/add-cards$/);
       await boxRun.click();
       await expect(page).toHaveURL(new RegExp(`/add-cards\\?run=${boxRunId}$`));
       await expect(runClosedNote).toBeVisible();
-      await expect(picked).toHaveText(boxName);
+      await expect(picked).toHaveText(boxOption);
       await expectHomeGroups(putThemIn, ["Boxes"]);
       await expect(checklist.getByText(`Adding to ${boxName}`, { exact: true })).toBeVisible();
       // The list narrowed again, as above.
@@ -337,7 +413,7 @@ test(
       await expectAccessible(page, { label: "Add Cards, a box run opened from Recent runs" });
 
       // --- Clean up (R7) ----------------------------------------------------------------------
-      await deleteBoxNamed(page, boxName);
+      await deleteBox();
       tidyBox = false;
       bodyPassed = true;
     } finally {
@@ -379,7 +455,7 @@ test(
           await clearCommonPriceIfSet(page, list, baseTitle);
         });
       }
-      if (tidyBox) await tidy(() => deleteBoxNamed(page, boxName));
+      if (tidyBox) await tidy(deleteBox);
       if (left.length > 0) {
         if (bodyPassed) throw left[0];
         test.info().annotations.push({ type: "cleanup-failed", description: String(left[0]) });

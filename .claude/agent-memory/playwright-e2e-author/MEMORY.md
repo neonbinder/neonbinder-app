@@ -27,6 +27,7 @@
 - [Prove a theme](patterns_prove_a_theme_by_painted_colour.md) — toHaveCSS on banner and heading
 - [Checklist total, drawer](patterns_collection_checklist_total_and_drawer.md) — NEO-358 totals
 - [Optimistic writes](patterns_collection_optimistic_writes_wait_for_the_notice.md) — confirm the last write by its notice
+- [Box delete is optimistic](patterns_box_delete_is_optimistic_wait_for_off_the_shelf.md) — a green spec can leave its box; wait for "is off the shelf."
 - [Listing spec shape](patterns_marketplace_listing_spec_shape.md) — "N listed" proof, fake eBay faults
 - [MySlabs refusal reason](patterns_myslabs_refusal_reason_and_pending_poll_history.md) — card-targeted myslabsRefusal (id from drawer URL detail=), Reason: assert; pending sale missed after 2+ local sales: --fresh
 - [Open eBay settings link](patterns_neo762_ebay_settings_link_and_refusal_spec_rerun.md) — NEO-762 tab + dashboard handles, plants, rejectedShipping seed (both projects); rerun needs --fresh
