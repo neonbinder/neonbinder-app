@@ -6,37 +6,46 @@
 // only in a box, and opens it on the Inventory side ("the fluid movement
 // between Inventory & Collection").
 //
-// On the seed's 2024 Topps Chrome: the collector has two Base cards in Main,
-// X and Y, and makes a smart binder whose rule is the set; Find cards files Y
-// there. One Gold Wave Refractors card, G, goes into Unsorted (a box) from the
+// The spec first makes a set of its own, `sbp<token>` under Baseball › 2024 ›
+// Topps, with one parallel, `Parallel` › `Wave<token>`, of three hand-added
+// cards. On the seed's 2024 Topps Chrome the collector has two Base cards in
+// Main, X and Y, and makes a smart binder whose rule is both sets; Find cards
+// files Y there. One Wave card, G, goes into Unsorted (a box) from the
 // Inventory checklist, and a second copy of Y into Main.
 // - The dashboard's "Could fit your smart binders" lists X (a Collection
 //   link) and G ("In Unsorted", its box by name, an Inventory link: its panel opens on that
 //   side), and leaves Y out: it is filed in the binder and the binder takes
 //   one copy.
 // - The binder, sorted with empty slots, has no Gold Wave page while Show
-//   every parallel is off (G, owned, fits the rule, but the binder holds no
-//   Gold Wave card); ticked, the need count grows by at least Gold Wave's
-//   cards and Gold Wave's empty slots appear.
+//   every parallel is off (the binder holds no Gold Wave card); ticked, the
+//   need count grows by at least Gold Wave's cards and Wave's, and Gold
+//   Wave's empty slots appear. (Gold Wave, a seeded parallel nobody owns, is
+//   the one with hundreds of slots to page through; Wave's three may fall past
+//   the binder's slot cap, so no page of Wave's is asserted.)
 // - Find cards, copies off, offers X and G but not Y's second copy; with
 //   Take more than one copy ticked it offers Y too.
 //
-// R7/R7a: writes only the signed-in user's own rows (`collectionContainers`,
-// `collectionCopies`, the binder's settings and fits, the user's common price
-// for Gold Wave, left set like the Base specs leave theirs) on three cards of
-// the seed's 2024 Topps Chrome (SET-REGISTRY.md, read-only consumers); never
-// the set, its cards, players or teams. Self-cleaning on any path (the
-// finally): the binder is deleted (Y's copy goes back to Main), every copy of
-// X and Y is removed through the card drawer, and G is typed back to 0.
+// R7/R7a: writes a hand-made, per-attempt set (`sbp<token>`, SET-REGISTRY.md)
+// with no marketplace id beneath it, and the signed-in user's own rows
+// (`collectionContainers`, `collectionCopies`, the binder's settings and fits,
+// the user's common price for Wave, left set with the set) on two Base cards
+// of the seed's 2024 Topps Chrome and one Wave card. Topps Chrome is only read:
+// no copy of any of its parallels is put in a collection (a collector's copy
+// of one changes what base-parallels-build-from-section reads). Self-cleaning
+// on any path (the finally): the binder is deleted (Y's copy goes back to
+// Main), every copy of X and Y is removed through the card drawer, and G is
+// typed back to 0; the set and its three cards stand (per attempt).
 //
-// R3: the cascade through `support/collection.ts`, the binder's deletion
-// through `deleteBinder`, the dashboard's load through `expectDashboardLoaded`.
+// R3: the set through `drillToCustom` / `addCardViaForm`, the cascade through
+// `support/collection.ts`, the binder's deletion through `deleteBinder`, the
+// dashboard's load through `expectDashboardLoaded`.
 // R5: every step at 7 s; no exception taken.
 import type { Locator, Page } from "@playwright/test";
 import { deleteBinder } from "../../support/cameo-binder";
-import { escapeRe } from "../../support/cards";
+import { addCardViaForm, escapeRe } from "../../support/cards";
 import {
   TOPPS_CHROME_2024,
+  checklistTitle,
   confirmRemoved,
   drillToCollectorBase,
   drillToCollectorChecklist,
@@ -50,9 +59,12 @@ import {
 } from "../../support/collection";
 import { expectDashboardLoaded } from "../../support/dashboard";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { drillToCustom, setBuilderReady } from "../../support/set-builder";
 
+/** Read only: its card count, and its pages in the binder. */
 const GOLD_WAVE: CollectorSet = { ...TOPPS_CHROME_2024, checklist: { type: "Parallel", name: "Gold Wave Refractors" } };
-const GOLD_TITLE = "2024 Topps Chrome Gold Wave Refractors";
+/** The hand-added cards of this attempt's own parallel (card names `<First> Sbp<token>`). */
+const WAVE_FIRSTS = ["Ann", "Bob", "Cal"] as const;
 type Short = Awaited<ReturnType<typeof shortNameOf>>;
 
 /** The Collection's Checklists tab, on the seed's Base, looking through Main. */
@@ -102,16 +114,20 @@ test(
   { tag: ["@collection"] },
   async ({ page, signIn, env, isMobile }) => {
     const name = `Wall${env.ATTEMPT_TOKEN}`;
+    const setName = `sbp${env.ATTEMPT_TOKEN}`;
+    const waveName = `Wave${env.ATTEMPT_TOKEN}`;
+    const WAVE: CollectorSet = { ...TOPPS_CHROME_2024, set: setName, checklist: { type: "Parallel", name: waveName } };
+    const waveTitle = checklistTitle(WAVE);
     const said = (text: string | RegExp) => page.getByRole("status").filter({ hasText: text });
-    const tidy = { binder: false, copies: [] as Short[], gold: null as Short | null };
+    const tidy = { binder: false, copies: [] as Short[], boxed: null as Short | null };
     let bodyPassed = false;
 
-    // The Gold Wave copy in Unsorted, typed back to 0 from the Inventory checklist.
-    const unboxGold = async (g: Short) => {
+    // The Wave copy in Unsorted, typed back to 0 from the Inventory checklist.
+    const unboxG = async (g: Short) => {
       await page.goto("/inventory?tab=checklists");
       await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
       await expect(page.getByRole("combobox", { name: "Adding to" }).getByRole("option", { selected: true })).toHaveText("Unsorted");
-      const checklist = await drillToCollectorChecklist(page, GOLD_WAVE);
+      const checklist = await drillToCollectorChecklist(page, WAVE);
       const field = quantityField(quantityList(checklist), g.short);
       await expect(field).toBeVisible();
       // A run that failed before the add has nothing to take out.
@@ -123,9 +139,16 @@ test(
     };
 
     try {
+      // --- A set of our own: one parallel, three cards ------------------------------------------
+      await signIn("/set-selector");
+      await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
+      // R9: drillToCustom makes the set, its `Parallel` type and the `Wave<token>` row.
+      await drillToCustom(page, { sport: "Baseball", year: "2024", manufacturer: "Topps", set: setName, variantType: "Parallel", variant: waveName });
+      for (const [i, first] of WAVE_FIRSTS.entries()) {
+        await addCardViaForm(page, { cardNumber: String(i + 1), playerName: `${first} Sbp${env.ATTEMPT_TOKEN}` });
+      }
+
       // --- X and Y into Main ---------------------------------------------------------------
-      await signIn("/collection");
-      await expect(page.getByRole("heading", { level: 1, name: "Collection" })).toBeVisible({ timeout: LAUNCH_GATE });
       let checklist = await baseInMain(page);
       const rows = ordinaryBaseRows(checklist);
       await expect(rows.nth(1)).toBeVisible(); // "any two": the first two ordinary rows
@@ -145,9 +168,14 @@ test(
       await newDialog.getByRole("textbox", { name: "Binder name" }).fill(name);
       await newDialog.getByRole("radio", { name: /^Smart: a rule helps fill it/ }).check();
       await newDialog.getByRole("combobox", { name: "Line 1" }).selectOption({ label: "Set" });
-      await newDialog.getByRole("combobox", { name: "Sets" }).fill("2024 Topps Chrome");
+      // One line, two sets: the seed's Topps Chrome and this attempt's own.
+      const sets = newDialog.getByRole("combobox", { name: "Sets" });
+      await sets.fill("2024 Topps Chrome");
       await newDialog.getByRole("option", { name: "2024 Topps Chrome", exact: true }).click();
       await expect(newDialog.getByRole("button", { name: "Remove 2024 Topps Chrome" })).toBeVisible();
+      await sets.fill(setName);
+      await newDialog.getByRole("option", { name: `2024 ${setName}`, exact: true }).click();
+      await expect(newDialog.getByRole("button", { name: `Remove 2024 ${setName}` })).toBeVisible();
       tidy.binder = true;
       await newDialog.getByRole("button", { name: "Put it on the shelf" }).click();
       await expect(newDialog).toBeHidden();
@@ -160,27 +188,37 @@ test(
       await expect(find).toBeHidden();
       await expect(page.getByRole("heading", { level: 2, name, exact: true })).toBeVisible();
 
-      // --- G, a Gold Wave card, into a box (Unsorted), with a common price -------------------
+      // --- How many cards Gold Wave has, as its checklist says it (read only) -----------------
+      const cardCount = async (checklist: Locator, what: string) => {
+        const line = checklist.getByRole("status").filter({ hasText: /^\d[\d,]* cards?$/ });
+        await expect(line).toBeVisible();
+        const n = Number(((await line.textContent()) ?? "").replace(/[^\d]/g, ""));
+        expect(n, `${what}'s checklist counts its cards`).toBeGreaterThan(0);
+        return n;
+      };
+      await page.goto("/inventory?tab=checklists");
+      await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+      const goldCards = await cardCount(await drillToCollectorChecklist(page, GOLD_WAVE), "Gold Wave");
+
+      // --- G, a Wave card, into a box (Unsorted), with a common price ------------------------
       await page.goto("/inventory?tab=checklists");
       await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
       await expect(page.getByRole("combobox", { name: "Adding to" }).getByRole("option", { selected: true })).toHaveText("Unsorted");
-      const gold = await drillToCollectorChecklist(page, GOLD_WAVE);
+      const wave = await drillToCollectorChecklist(page, WAVE);
       // NEO-844: no card goes in a box until its checklist has a common price.
-      await ensureCommonPrice(page, gold, GOLD_TITLE);
-      const goldRow = ordinaryBaseRows(gold).first();
-      await expect(goldRow).toBeVisible();
-      const g = await shortNameOf(goldRow);
-      // How many cards Gold Wave has, as its checklist says it.
-      const goldCountLine = gold.getByRole("status").filter({ hasText: /^\d[\d,]* cards?$/ });
-      await expect(goldCountLine).toBeVisible();
-      const goldCards = Number(((await goldCountLine.textContent()) ?? "").replace(/[^\d]/g, ""));
-      expect(goldCards, "Gold Wave's checklist counts its cards").toBeGreaterThan(0);
-      const goldField = quantityField(quantityList(gold), g.short);
-      await expect(goldField).toHaveValue("0");
-      tidy.gold = g;
-      await gold.getByRole("button", { name: `Add one ${g.short} to Unsorted`, exact: true }).click();
+      await ensureCommonPrice(page, wave, waveTitle);
+      const waveCards = await cardCount(wave, "Wave");
+      expect(waveCards, "the three cards this spec added").toBe(WAVE_FIRSTS.length);
+      // G is card #1, `Ann Sbp<token>`. A card with no player linked is "#1" on its own
+      // controls (its name is the row's text), so G is named here rather than read.
+      const g: Short = { short: "#1", number: "1", player: `${WAVE_FIRSTS[0]} Sbp${env.ATTEMPT_TOKEN}` };
+      await expect(quantityList(wave).getByRole("listitem").filter({ hasText: `${g.short} ${g.player}` })).toBeVisible();
+      const gField = quantityField(quantityList(wave), g.short);
+      await expect(gField).toHaveValue("0");
+      tidy.boxed = g;
+      await wave.getByRole("button", { name: `Add one ${g.short} to Unsorted`, exact: true }).click();
       await expect(said(`Boxed 1 more of ${g.short}. 1 in Unsorted.`)).toBeVisible();
-      await expect(goldField).toHaveValue("1");
+      await expect(gField).toHaveValue("1");
 
       // --- A second copy of Y, in Main -------------------------------------------------------
       checklist = await baseInMain(page);
@@ -192,11 +230,13 @@ test(
       const strip = page
         .getByRole("region", { name: "Could fit your smart binders" })
         .getByRole("list", { name: `Cards that could fit ${name}`, exact: true });
-      // A could-fit link is named by the card's listing title: "2024 Topps Chrome Base <player> #<n> ...".
-      const titled = (checklistName: string, card: Short) =>
-        `^2024 Topps Chrome ${checklistName} ${escapeRe(card.player)} #${escapeRe(card.number)}\\b`;
-      const xLink = strip.getByRole("link", { name: new RegExp(titled("Base", x)) });
-      const gLink = strip.getByRole("link", { name: new RegExp(`${titled("Gold Wave Refractors", g)}.*In Unsorted$`) });
+      // A could-fit link is named by the card's listing title: "2024 <set> <checklist> <player> #<n> ...".
+      const titled = (card: Short) => `^2024 Topps Chrome Base ${escapeRe(card.player)} #${escapeRe(card.number)}\\b`;
+      const xLink = strip.getByRole("link", { name: new RegExp(titled(x)) });
+      // G's is the hand-made card's own title: "2024 Topps <set> <parallel> Parallel #1 Baseball".
+      const gLink = strip.getByRole("link", {
+        name: new RegExp(`^2024 Topps ${setName} ${waveName} .*#${escapeRe(g.number)}\\b.*In Unsorted$`),
+      });
       await expect(xLink).toBeVisible();
       // G's fits row is written by a background job after the box write (binderRules.fitOwnedCards),
       // and Could fit is read once per load: a page that loaded before it landed is reloaded, a
@@ -211,7 +251,7 @@ test(
       await expect(xLink).toHaveAttribute("href", /^\/dashboard\?detail=[^&=]+$/);
       await expect(strip.getByRole("link").filter({ hasText: "In Unsorted" })).toHaveCount(1);
       // Y is filed in the binder, which takes one copy: its second copy in Main is no could-fit.
-      await expect(strip.getByRole("link", { name: new RegExp(titled("Base", y)) })).toHaveCount(0);
+      await expect(strip.getByRole("link", { name: new RegExp(titled(y)) })).toHaveCount(0);
       await expectAccessible(page, {
         within: page.getByRole("region", { name: "Could fit your smart binders" }),
         label: "Dashboard, Could fit with a card in a box",
@@ -291,6 +331,9 @@ test(
       expect(steps, "the binder has pages to turn").toBeGreaterThan(0);
 
       // --- Show every parallel: Gold Wave's empty slots appear ---------------------------------
+      // The recompute's status line (SmartFitsStatus): up once the fits have been worked out
+      // again for a second, gone when they land.
+      const finding = page.getByRole("status").filter({ hasText: "Finding cards for this rule…" });
       await page.reload(); // back to the inside cover (the open binder rides on the URL)
       await expect(page.getByRole("heading", { level: 2, name, exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
       await expect(page.getByText(`1 have, ${needBefore} need`, { exact: true })).toBeVisible();
@@ -301,12 +344,27 @@ test(
       await expect(settings).toBeHidden();
       await expect(said(`${name} shows every parallel.`).first()).toBeVisible();
       // The fits are worked out again (the binder's existing pending state): the owned G shows
-      // at once, the rest of Gold Wave once the recompute lands. Then every Gold Wave card the
-      // rule takes in is a need (another parallel a spec has built on the shared set, e.g.
-      // base-parallels-build-from-section's, counts too, hence "at least").
+      // at once, the rest once the recompute lands. Then every Gold Wave and Wave card the rule
+      // takes in is a need. OPEN (NEO-925): this holds only while the slots stay under the
+      // binder's cap (`MAX_NEEDS`, 900). Another Topps Chrome parallel with cards (the one
+      // base-parallels-build-from-section builds each seed) takes them past it, and the cover
+      // then shows no "N need" at all, so this step reds once that build has run.
+      const needAfter = needBefore + goldCards + waveCards;
+      // Within 7 s the collector is told the binder is finding cards, or the count has landed.
       await expect
-        .poll(needOf, { message: "the need grows by Gold Wave's cards" })
-        .toBeGreaterThanOrEqual(needBefore + goldCards);
+        .poll(async () => (await finding.count()) > 0 || (await needOf()) >= needAfter, {
+          message: "\"Finding cards for this rule…\" is up, or the need has grown",
+        })
+        .toBe(true);
+      // R5: then the line goes and the count is read, each at 7 s. Jason (2026-12-22) allows
+      // longer only while the user is told they are waiting ("you can add an additional time if
+      // there is something that gets updated for the user"); none is needed: measured locally
+      // (NEO-925, fits written four pages at a time) the line was up 1.8 s (desktop) and 2.3 s
+      // (mobile), and the count had landed when it went.
+      await expect(finding).toHaveCount(0);
+      await expect
+        .poll(needOf, { message: "the need grows by Gold Wave's and Wave's cards" })
+        .toBeGreaterThanOrEqual(needAfter);
       let turned = 0;
       for (; turned < 120 && (await goldPages.count()) === 0; ) {
         await expect(next).not.toHaveAttribute("aria-disabled", "true");
@@ -322,7 +380,7 @@ test(
       await page.getByRole("button", { name: "Binder settings", exact: true }).click();
       await settings.getByRole("button", { name: "Find cards", exact: true }).click();
       await expect(addFromMain(x)).toBeVisible();
-      await expect(find.getByRole("button", { name: new RegExp(`^Add 2024 Topps Chrome #${escapeRe(g.number)} ${escapeRe(g.player)}\\b.*Gold Wave.* from Unsorted$`) })).toBeVisible();
+      await expect(find.getByRole("button", { name: new RegExp(`^Add 2024 ${setName} #${escapeRe(g.number)}\\b.* from Unsorted$`) })).toBeVisible();
       await expect(addFromMain(y)).toHaveCount(0);
       await find.getByRole("button", { name: "Done" }).click();
       await expect(find).toBeHidden();
@@ -350,8 +408,8 @@ test(
         await removeEveryCopy(page, card);
         tidy.copies.splice(tidy.copies.indexOf(card), 1);
       }
-      await unboxGold(g);
-      tidy.gold = null;
+      await unboxG(g);
+      tidy.boxed = null;
       bodyPassed = true;
     } finally {
       // Self-cleaning on any path: one step failing never skips the rest; a failure is thrown
@@ -366,8 +424,8 @@ test(
       };
       if (tidy.binder) await step(() => deleteBinder(page, name));
       for (const card of tidy.copies) await step(() => removeEveryCopy(page, card));
-      const gold = tidy.gold;
-      if (gold) await step(() => unboxGold(gold));
+      const boxed = tidy.boxed;
+      if (boxed) await step(() => unboxG(boxed));
       if (left.length > 0) {
         if (bodyPassed) throw left[0];
         test.info().annotations.push({ type: "cleanup-failed", description: String(left[0]) });

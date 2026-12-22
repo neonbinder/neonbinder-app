@@ -343,3 +343,4 @@
 - [Checklist commit chips, plant collision](patterns_checklist_commit_chips_and_plant_restore_collision.md) — no wizard Card titles step; stadium row = person; plant exit 4 by sibling edit
 - [One-in-league legend fixture](reference_one_in_league_legend_fixture_neo922.md) — NEO-922: Jackie Robinson (MLB + Negro American League); no minors/college stints in the seed; old-rule plant
 - [Auto chip re-check spec](patterns_auto_chip_recheck_spec_shape.md) — NEO-923 Remove player -> TC; STAD pill on empty Tags; title has no player
+- [Cover count past MAX_NEEDS](patterns_smart_binder_cover_count_vanishes_past_max_needs.md) — "N need" vanishes over 900 slots; every-parallel on a shared set; convex logs to tell cap from timing
