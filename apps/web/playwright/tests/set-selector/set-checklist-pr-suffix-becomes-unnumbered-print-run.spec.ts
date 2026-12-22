@@ -132,6 +132,9 @@ test(
     for (const card of CARDS) {
       const drawer = await openCardDrawer(page, card.number);
       await expect(playerChip(drawer, card.player), `#${card.number} links ${card.player}`).toBeVisible();
+      // NEO-626: a walk a Career gap alone opens comes after the saved line, so the reads above can
+      // miss it. Read again once this drawer has loaded, and (with the pill) once it is closed.
+      await expect(tidyWalk(page), `#${card.number}'s drawer is open: no Career gap opened a walk after the save`).toHaveCount(0);
       await expect(drawer.getByRole("textbox", { name: "Card name", exact: true })).toHaveValue(card.player);
       await expect(drawer.getByRole("spinbutton", { name: "Print run (not numbered)", exact: true })).toHaveValue(String(card.run));
       // Never a serial run: the /N field stays empty.
@@ -155,6 +158,8 @@ test(
         await expectAccessible(page, { within: drawer, label: "Card drawer, a card born with a print run not numbered" });
       }
       await closeCardDrawer(drawer);
+      await expect(tidyWalk(page), `after #${card.number}'s drawer: no Career gap opened a walk after the save`).toHaveCount(0);
+      await expect(needsYouPill(page), `after #${card.number}'s drawer: no card needs a person`).toHaveCount(0);
     }
 
     // ══ EDIT: card #1's run changed in the drawer; the description follows, the title on Regenerate ══

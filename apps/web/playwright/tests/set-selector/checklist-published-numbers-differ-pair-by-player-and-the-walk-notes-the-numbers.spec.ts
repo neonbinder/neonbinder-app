@@ -734,10 +734,12 @@ test(
       await matchCards.getByRole("button", { name: "Confirm card matches" }).click();
       await expect(matchCards).toBeHidden();
       // NEO-645: Confirm SAVES the 20 paired cards and the 2 kept rows (22); neither football card is
-      // among them. A card that needs a person opens the walk; Save for later closes it writing
-      // nothing, so no player or team is minted.
+      // among them. The walk always opens: #12 and #20 print "Oakland A's", which no club on file
+      // answers to (BSC names no team here, and THE WALK above linked it with the remember-box off, so
+      // no alias was saved). Save for later closes it writing nothing, so no player or team is minted.
       const savedUnleashed = page.getByText(new RegExp(`Saved ${UNLEASHED_ROWS} cards\\.`)).first();
-      if (await settleWalkAfterCommit(page, savedUnleashed)) await saveForLater(page);
+      await settleWalkAfterCommit(page, savedUnleashed, { opens: true });
+      await saveForLater(page);
       await expect(editCardButton(page, "1")).toBeVisible();
       await expect(page.getByRole("button", { name: /^Edit card SG-(CO|TB)(, .*)?$/ })).toHaveCount(0);
       // The two kept rows are cards of their own, found by number the way a collector would.
