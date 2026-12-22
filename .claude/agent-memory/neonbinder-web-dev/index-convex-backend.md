@@ -100,3 +100,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Stored union gains a member: normalise at the one reader](reference_stored_union_gains_a_member_normalise_at_the_one_reader.md) — keep old members, write only new, wire validator on the normalised shape, job args keep the union
 - [Capture main's generator output via esbuild bundle](reference_capture_main_generator_output_with_esbuild_bundle.md) — pin production text in a JSON fixture; mutate to prove the test bites
 - [Scheduled function names: live vs test](convex-scheduled-function-names-differ-live-vs-test.md) — `module.js:name` live, `module:name` in convex-test; normalise before matching
+- [Born-card pages conflict with the team lane](reference_born_card_pages_conflict_with_the_team_lane.md) — NEO-933: 25 a page nearly exhausts Convex OCC retries; read retryCount, not just replay count
