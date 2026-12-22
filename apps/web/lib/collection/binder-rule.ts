@@ -120,6 +120,12 @@ export const MAX_RULE_PRINT_RUN = 100_000;
  * once): it is drawn in order every time it opens, so all of it is read.
  */
 export const MAX_SORTED_LINES = 2000;
+/**
+ * NEO-925 — cards one "which smart binders does this fit" read takes
+ * (`binderRules.smartBindersFor`). The Add cards screen asks in batches of
+ * this many, so it imports the number rather than copying it.
+ */
+export const MAX_SUGGEST_CARDS = 50;
 
 /**
  * What a rule needs to know about one card. Every id is NB's. A card's set,

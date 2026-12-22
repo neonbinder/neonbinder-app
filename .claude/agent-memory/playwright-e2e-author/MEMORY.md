@@ -339,6 +339,10 @@
 - [Parallel added cards](patterns_parallel_added_cards_neo917.md) — NEO-917: copied + added counts, team-lane build failures, "Waiting on Base" 6 min
 - [Required parser option](patterns_required_parser_option_breaks_checklist_facts.md) — lib/ signature change: e2e typecheck first
 - [Global tag list](patterns_global_code_table_specs.md) — letters-only minting, twin cards, built-in values are never the "unknown" example, plant a reader
+- [Smart binder Fits on Add cards](patterns_smart_binder_fits_on_add_cards.md) — NEO-925: one re-scan run proves held/filed/re-ask; Sets option `<year> <set>`; pocket names
+- [Smart binder pages walk, Could fit](patterns_smart_binder_pages_walk_and_could_fit.md) — NEO-925: title-order link names, reload for Could fit, page walk gate, two-hop need count
 - [Checklist commit chips, plant collision](patterns_checklist_commit_chips_and_plant_restore_collision.md) — no wizard Card titles step; stadium row = person; plant exit 4 by sibling edit
 - [One-in-league legend fixture](reference_one_in_league_legend_fixture_neo922.md) — NEO-922: Jackie Robinson (MLB + Negro American League); no minors/college stints in the seed; old-rule plant
 - [Auto chip re-check spec](patterns_auto_chip_recheck_spec_shape.md) — NEO-923 Remove player -> TC; STAD pill on empty Tags; title has no player
+- [Cover count past MAX_NEEDS](patterns_smart_binder_cover_count_vanishes_past_max_needs.md) — fixed NEO-925 (cover counts past 900; pages capped); convex logs tell cap from timing
+- [Capped count, step timings](patterns_capped_list_count_and_step_timings.md) — NEO-925 force under/past a 900 cap: pasted per-attempt set, rule set order = drawn slots; test.step durations

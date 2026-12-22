@@ -225,6 +225,18 @@ describe("smartChecklistCount", () => {
     expect(smartChecklistCount(fits, new Set(["b1", "g2"]), parallels)).toEqual({ have: 2, total: 4, secondary: none });
   });
 
+  test("NEO-925: with show every parallel on, every parallel counts whether or not one is filed", () => {
+    const fits = [
+      { cardId: "b1", variantId: "base" },
+      { cardId: "g1", variantId: "gold" },
+      { cardId: "r1", variantId: "red" },
+    ];
+    const parallels = new Set(["gold", "red"]);
+    const none = { have: 0, total: 0 };
+    expect(smartChecklistCount(fits, new Set(["b1"]), parallels, true)).toEqual({ have: 1, total: 3, secondary: none });
+    expect(smartChecklistCount(fits, new Set(["b1"]), parallels, false)).toEqual({ have: 1, total: 1, secondary: none });
+  });
+
   test("NEO-528: cameo fits count on their own side, and a filed cameo opens its parallel for both sides", () => {
     const fits = [
       { cardId: "b1", variantId: "base" },
@@ -585,6 +597,14 @@ describe("smartChecklist", () => {
     expect(await s.me.query(api.dashboard.smartChecklist, { containerId: binderId })).toEqual({ have: 1, total: 2 });
     await line(s, s.fx.gold1, s.fx.goldId, { homeId: binderId, lastUpdated: NOW });
     expect(await s.me.query(api.dashboard.smartChecklist, { containerId: binderId })).toEqual({ have: 2, total: 3 });
+  });
+
+  test("NEO-925: show every parallel counts the Gold parallel before any of it is filed", async () => {
+    const s = await setup();
+    const binderId = await smartBinder(s, setRule(s.fx.setId));
+    await s.t.run((ctx) => ctx.db.patch(binderId, { settings: { allParallels: true } }));
+    await line(s, s.fx.gooden1, s.fx.baseId, { homeId: binderId, lastUpdated: NOW });
+    expect(await s.me.query(api.dashboard.smartChecklist, { containerId: binderId })).toEqual({ have: 1, total: 3 });
   });
 
   test("NEO-528: a binder with its cameo option on counts cameo fits apart; off, the shape is unchanged", async () => {
@@ -1330,25 +1350,34 @@ describe("markVisit", () => {
 // ───────────────────────────────────────────────────────────────────────────
 
 describe("couldFit", () => {
-  /** A smart binder whose stored fits are `cards`, each with its `held` mark. */
-  async function fitted(s: S, cards: Array<[Id<"cardChecklist">, boolean]>, state: { pending?: boolean } = {}) {
+  /**
+   * A smart binder whose stored fits are `cards`, each with its `held` mark
+   * and (NEO-925) its `owned` mark when one is given.
+   */
+  async function fitted(
+    s: S,
+    cards: Array<[Id<"cardChecklist">, boolean] | [Id<"cardChecklist">, boolean, boolean]>,
+    state: { pending?: boolean; extraCopies?: boolean } = {},
+  ) {
     return s.t.run(async (ctx) => {
       const binderId = await ctx.db.insert("collectionContainers", {
         ownerId: ME.subject,
         kind: "binder",
         name: "Mets",
         rule: { version: 1, match: "all", terms: [{ test: { kind: "set", setIds: [s.fx.setId] } }] } as never,
+        ...(state.extraCopies ? { settings: { extraCopies: true as const } } : {}),
         lastUpdated: 0,
       });
-      for (const [i, [cardId, held]] of cards.entries()) {
+      for (const [i, [cardId, held, owned]] of cards.entries()) {
         await ctx.db.insert("collectionBinderFits", {
           ownerId: ME.subject,
           binderId,
           cardId,
-          variantId: s.fx.baseId,
+          variantId: cardId === s.fx.gold1 ? s.fx.goldId : s.fx.baseId,
           order: i,
           generation: 1,
           held,
+          ...(owned !== undefined ? { owned } : {}),
         });
       }
       await ctx.db.insert("collectionBinderFitsState", {
@@ -1382,6 +1411,75 @@ describe("couldFit", () => {
     expect(await s.me.query(api.dashboard.couldFit, { containerId: binderId })).toEqual({
       cardIds: [s.fx.gooden1],
       more: false,
+      boxed: [],
+    });
+  });
+
+  test("NEO-925: a card kept only in a box could fit too, marked boxed; one held in a binder is not boxed", async () => {
+    const s = await setup();
+    const binderId = await fitted(s, [
+      [s.fx.gooden1, false, true],
+      [s.fx.strawberry2, true, true],
+      [s.fx.futureStar, false, false],
+    ]);
+    expect(await s.me.query(api.dashboard.couldFit, { containerId: binderId })).toEqual({
+      cardIds: [s.fx.gooden1, s.fx.strawberry2],
+      more: false,
+      // No copy line in a box found (the fits row a step ahead of the lines): boxed, with no box to name.
+      boxed: [{ cardId: s.fx.gooden1 }],
+    });
+  });
+
+  test("NEO-925: a boxed card names the first box holding a copy; a line in a binder, an empty line or this binder never names one", async () => {
+    const s = await setup();
+    const binderId = await fitted(s, [[s.fx.gooden1, false, true]], { extraCopies: true });
+    const dime = await s.t.run((ctx) =>
+      ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "box", name: "Dime Box", lastUpdated: 0 }),
+    );
+    // Oldest first: a line in this binder, an empty one in a box, one in a plain binder, then the two boxes.
+    await line(s, s.fx.gooden1, s.fx.baseId, { homeId: binderId, lastUpdated: NOW });
+    const empty = await line(s, s.fx.gooden1, s.fx.baseId, { homeId: s.homes.box, lastUpdated: NOW });
+    await s.t.run((ctx) => ctx.db.patch(empty, { quantity: 0 }));
+    await line(s, s.fx.gooden1, s.fx.baseId, { homeId: s.homes.main, lastUpdated: NOW });
+    await line(s, s.fx.gooden1, s.fx.baseId, { homeId: dime, lastUpdated: NOW });
+    await line(s, s.fx.gooden1, s.fx.baseId, { homeId: s.homes.box, lastUpdated: NOW });
+    expect(await s.me.query(api.dashboard.couldFit, { containerId: binderId })).toEqual({
+      cardIds: [s.fx.gooden1],
+      more: false,
+      boxed: [{ cardId: s.fx.gooden1, boxName: "Dime Box" }],
+    });
+  });
+
+  test("NEO-925: an owned parallel card the binder holds none of could fit", async () => {
+    const s = await setup();
+    const binderId = await fitted(s, [[s.fx.gold1, false, true]]);
+    expect(await s.me.query(api.dashboard.couldFit, { containerId: binderId })).toEqual({
+      cardIds: [s.fx.gold1],
+      more: false,
+      boxed: [{ cardId: s.fx.gold1 }],
+    });
+  });
+
+  test("NEO-925: with more than one copy on, a card already filed here could fit again", async () => {
+    const s = await setup();
+    const off = await fitted(s, [[s.fx.gooden1, true, true]]);
+    const on = await fitted(s, [[s.fx.gooden1, true, true]], { extraCopies: true });
+    await line(s, s.fx.gooden1, s.fx.baseId, { homeId: off, lastUpdated: NOW });
+    await line(s, s.fx.gooden1, s.fx.baseId, { homeId: on, lastUpdated: NOW });
+    expect((await s.me.query(api.dashboard.couldFit, { containerId: off }))?.cardIds).toEqual([]);
+    expect((await s.me.query(api.dashboard.couldFit, { containerId: on }))?.cardIds).toEqual([s.fx.gooden1]);
+  });
+
+  test("NEO-925: a row stored before the owned mark reads its held mark", async () => {
+    const s = await setup();
+    const binderId = await fitted(s, [
+      [s.fx.gooden1, true],
+      [s.fx.strawberry2, false],
+    ]);
+    expect(await s.me.query(api.dashboard.couldFit, { containerId: binderId })).toEqual({
+      cardIds: [s.fx.gooden1],
+      more: false,
+      boxed: [],
     });
   });
 

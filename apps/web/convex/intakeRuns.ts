@@ -583,6 +583,13 @@ const matchRowValidator = v.object({
   haveHere: v.number(),
   /** NEO-481 — this tile's own price (box runs), cents; absent = the run's default. */
   minPriceCents: v.optional(v.number()),
+  /**
+   * NEO-925 — saved into a binder other than the run's home (a "Fits" tap):
+   * that binder's id and name. Absent for a save into the run's home, and
+   * the name absent too once that binder is deleted.
+   */
+  savedHomeId: v.optional(v.id("collectionContainers")),
+  savedHomeName: v.optional(v.string()),
 });
 
 /**
@@ -642,6 +649,11 @@ export const listIntakeMatches = query({
       }
       return out;
     };
+    const homeNames = new Map<string, string | null>();
+    const savedHomeName = async (id: Id<"collectionContainers">) => {
+      if (!homeNames.has(id)) homeNames.set(id, (await ctx.db.get(id))?.name ?? null);
+      return homeNames.get(id) ?? undefined;
+    };
     const haveCache = new Map<string, number>();
     const haveHere = async (cardId: Id<"cardChecklist">) => {
       const hit = haveCache.get(cardId);
@@ -681,6 +693,9 @@ export const listIntakeMatches = query({
         ...(await photoStateOf(ctx, row)),
         haveHere: row.cardId ? await haveHere(row.cardId) : 0,
         minPriceCents: row.minPriceCents,
+        ...(row.savedHomeId
+          ? { savedHomeId: row.savedHomeId, savedHomeName: await savedHomeName(row.savedHomeId) }
+          : {}),
       });
     }
     return out;
@@ -776,6 +791,13 @@ async function requireRunRow(
  * written; the run's Min price or a tile's own price does not stand in. This
  * is the one save door: Yes, Enter, y, "Save this card" and "Save N matched"
  * all come here, one card per call.
+ *
+ * NEO-925 — `homeId` files the card in another of the caller's binders (a
+ * "Fits" tap on a smart binder) instead of the run's home: never a box, the
+ * Want List or Up for Trade. A binder holds no cards for sale, so no price
+ * goes on the copy (no tile price, no run Min price) and the common-price
+ * gate never applies. The row remembers where the card went
+ * (`savedHomeId`). The same `homeId` as the run's home is a plain save.
  */
 export const saveIntakeMatch = mutation({
   args: {
@@ -783,6 +805,7 @@ export const saveIntakeMatch = mutation({
     pairId: v.id("placeholderPairs"),
     quantity: v.number(),
     details: v.optional(intakeDefaultsValidator),
+    homeId: v.optional(v.id("collectionContainers")),
   },
   returns: v.object({ copyId: v.id("collectionCopies"), alreadySaved: v.boolean() }),
   handler: async (ctx, args) => {
@@ -798,6 +821,20 @@ export const saveIntakeMatch = mutation({
       throw new Error(`Add between 1 and ${MAX_COPY_QUANTITY} copies`);
     }
 
+    // NEO-925: another of the caller's own binders, checked before anything is written.
+    let targetId = run.homeId;
+    if (args.homeId !== undefined && args.homeId !== run.homeId) {
+      const target = await ctx.db.get(args.homeId);
+      if (!target || target.ownerId !== run.userId) {
+        refuse(COLLECTION_ERRORS.notFound, "That binder isn't in your collection.");
+      }
+      if (target.kind !== "binder" || target.system === "want" || target.system === "trade") {
+        refuse(COLLECTION_ERRORS.invalid, "A card can only be filed straight into one of your binders from here.");
+      }
+      targetId = target._id;
+    }
+    const elsewhere = targetId !== run.homeId;
+
     // A per-card field overrides the run's; one the card leaves out keeps it.
     // NEO-481: the price is, in order, the one passed in `details`, the
     // tile's own (`setIntakeMatchPrice`), then the run's Min price.
@@ -808,9 +845,11 @@ export const saveIntakeMatch = mutation({
     // so a row price left on a binder run's tile (one moved, or written before
     // the run moved) is never applied.
     const home = await ctx.db.get(run.homeId);
-    const inBox = home?.kind === "box";
+    const inBox = home?.kind === "box" && !elsewhere;
     const rowPrice = row.minPriceCents !== undefined && inBox ? { minPriceCents: row.minPriceCents } : {};
     const d = cleanDefaults({ ...run.defaults, ...rowPrice, ...overrides }) ?? {};
+    // NEO-925: filed into another binder, no price applies at all.
+    if (elsewhere) delete d.minPriceCents;
     // NEO-844: the run's price goes on the copy (NEO-378's `minPriceCents`),
     // but it no longer stands in for the common price (it superseded NEO-481's
     // allowance, which let a card in with a price of its own): `addOne` refuses
@@ -829,7 +868,7 @@ export const saveIntakeMatch = mutation({
         location: d.location,
         notes: d.notes,
         ...(d.minPriceCents !== undefined ? { minPriceCents: d.minPriceCents } : {}),
-        homeId: run.homeId,
+        homeId: targetId,
       },
       await defaultConditionOf(ctx, run.userId),
       new ListingGate(ctx, run.userId),
@@ -843,6 +882,7 @@ export const saveIntakeMatch = mutation({
       savedCopyId: result.copyId,
       savedQuantity: args.quantity,
       savedAt: now,
+      ...(elsewhere ? { savedHomeId: targetId } : {}),
       photos: "pending",
       photoAttempt: 1,
     });

@@ -26,6 +26,7 @@ import { ENTRY_TOO_MANY_PIXELS } from "@/convex/lib/extractRejections";
 import { classifyIntake } from "@/lib/placeholders/intake-kind";
 import { usePlaceholderUpload } from "@/src/hooks/usePlaceholderUpload";
 import { useWarmPreprocess } from "@/src/hooks/useWarmPreprocess";
+import { useOneOffQuery } from "@/src/hooks/useOneOffQuery";
 import { useLeaveGuard } from "@/src/hooks/useLeaveGuard";
 import { Dropzone } from "@/app/print/placeholders/dropzone";
 import { ScanImage } from "@/app/print/placeholders/scan-image";
@@ -56,6 +57,7 @@ import {
   writeErrorMessage,
 } from "../data/store";
 import { setLabel, variantLabel } from "../data/labels";
+import { CameoTag } from "../CameoTag";
 import type { CopyPhotos } from "../data/types";
 import CommonPrice from "../inventory/CommonPrice";
 import { gateNoteLabel, intakeGateLine, ListingGateNote, SyncStatusLink, useIntakeRunLock } from "../inventory/listing/ListingGate";
@@ -137,6 +139,7 @@ import {
   type RunDefaults,
   type VariantPick,
 } from "./heldIntake";
+import { cardsToAsk, fitsScope, useBinderFits, type FitsReader, type SuggestedBinder } from "./binderFits";
 import "./intake.css";
 
 /**
@@ -1941,38 +1944,71 @@ function RunWorkspace({
   };
   const photoLiveLine = usePhotoNews(matches);
   const canSave = (row: IntakeMatchRow) => !!row.cardId && !(row.repeatOfPairId && !row.repeatIsSecondCopy);
-  const actions: RowActions = {
-    save: (row, total, priceCents) => {
-      if (!canSave(row)) {
-        notify(whyNotSave(row));
-        return true;
-      }
-      if (saving.current.has(row.pairId)) return true;
-      const quantity = (total ?? counts[row.pairId] ?? proposedCount(row)) - row.haveHere;
-      if (quantity < 1) {
-        notify("The count must go up by at least one to save.");
-        return true;
-      }
-      saving.current.add(row.pairId);
-      // NEO-481: a price typed on the tile wins at the save (the server's own
-      // order: this, then the row's kept price, then the run's Min price). It is
-      // the card's own price only: the common price is what lets it into a box.
-      save({
-        runId: run._id,
-        pairId: row.pairId,
-        quantity,
-        ...(priceCents !== undefined ? { details: { minPriceCents: priceCents } } : {}),
-      })
-        .catch((e: unknown) => {
-          if (isCommonPriceRefusal(e) && row.cardId) {
-            const cardId = row.cardId;
+
+  /**
+   * NEO-925 — the smart binders each open card fits ("Fits: <binder>"), read
+   * once per card on the one-off lane (never subscribed: this screen saves all
+   * the time), and only when the shelf has a smart binder besides the run's home.
+   */
+  const shelf = useContainers();
+  const oneOff = useOneOffQuery();
+  const scope = fitsScope(shelf, run.homeId);
+  const oneOffQuery = oneOff.query;
+  const runHomeId = run.homeId;
+  const readFits = useCallback<FitsReader>(
+    (cardIds) => oneOffQuery(api.binderRules.smartBindersFor, { cardIds, exceptHomeId: runHomeId }),
+    [oneOffQuery, runHomeId],
+  );
+  const fitCardIds = useMemo(() => cardsToAsk(lanes.review), [lanes.review]);
+  const fits = useBinderFits({ cardIds: fitCardIds, read: oneOff.ready && scope !== null ? readFits : null, scope });
+
+  /**
+   * The one save door. `into`: a smart binder the card fits (a "Fits" tap),
+   * filed there instead of the run's home, at the count Save would use and
+   * with no price (a binder holds nothing for sale, so the box's common price
+   * never holds it back).
+   */
+  const saveRow = (row: IntakeMatchRow, total?: number, priceCents?: number, into?: SuggestedBinder): boolean => {
+    if (!canSave(row)) {
+      notify(whyNotSave(row));
+      return true;
+    }
+    if (saving.current.has(row.pairId)) return true;
+    const quantity = (total ?? counts[row.pairId] ?? proposedCount(row)) - row.haveHere;
+    if (quantity < 1) {
+      notify("The count must go up by at least one to save.");
+      return true;
+    }
+    saving.current.add(row.pairId);
+    const cardId = row.cardId;
+    // NEO-481: a price typed on the tile wins at the save (the server's own
+    // order: this, then the row's kept price, then the run's Min price). It is
+    // the card's own price only: the common price is what lets it into a box.
+    const args: Parameters<typeof save>[0] = { runId: run._id, pairId: row.pairId, quantity };
+    if (into) args.homeId = into.id;
+    else if (priceCents !== undefined) args.details = { minPriceCents: priceCents };
+    save(args)
+      .then(
+        // NEO-925: a copy of the card was saved, so its Fits answer may have changed (the copies setting).
+        // It is asked again; the last answer stays shown until the new one lands.
+        () => {
+          if (cardId) fits.forget(cardId);
+        },
+        (e: unknown) => {
+          if (!into && isCommonPriceRefusal(e) && cardId) {
             setPriceAsk((now) => now ?? { pairId: row.pairId, cardId, label: cardLabel(row.card), focus: true });
           }
           fail(e);
-        })
-        .finally(() => saving.current.delete(row.pairId));
-      return true;
-    },
+        },
+      )
+      .finally(() => saving.current.delete(row.pairId));
+    return true;
+  };
+  const actions: RowActions = {
+    save: (row, total, priceCents) => saveRow(row, total, priceCents),
+    fileIn: (row, binder) => saveRow(row, undefined, undefined, binder),
+    fitsOf: (row) => fits.fitsOf(row.cardId),
+    fitsPending: (row) => fits.pendingOf(row.cardId),
     setCount: (row, total) => setCounts((c) => ({ ...c, [row.pairId]: total })),
     count: (row) => counts[row.pairId] ?? proposedCount(row),
     pick: (row, cardId) => void pick({ runId: run._id, pairId: row.pairId, cardId }).catch(fail),
@@ -2433,7 +2469,10 @@ function RunWorkspace({
                 />
                 <span className={TILE_WORDS}>
                   <span className="block truncate font-medium text-ink-2">{cardLabel(row.card)}</span>
-                  <span className="block text-neon-green-text">Saved +{row.savedQuantity ?? 1}</span>
+                  {/* NEO-925: filed into a smart binder it fits, not the run's home. */}
+                  <span className="block wrap-anywhere text-neon-green-text">
+                    {`Saved +${row.savedQuantity ?? 1}${row.savedHomeName ? ` to ${row.savedHomeName}` : ""}`}
+                  </span>
                   <PhotoLine row={row} />
                   <LineEditLine photos={row.savedCopyId ? linePhotos.get(row.savedCopyId) : undefined} />
                 </span>
@@ -2753,6 +2792,12 @@ interface RowActions {
    * False when the card waits for a price: focus went to its Price field, so the caller leaves it there.
    */
   save: (row: IntakeMatchRow, total?: number, priceCents?: number) => boolean;
+  /** NEO-925 — save the card into a smart binder it fits instead of the run's home (a "Fits" tap). */
+  fileIn: (row: IntakeMatchRow, binder: SuggestedBinder) => boolean;
+  /** NEO-925 — the smart binders the card fits; undefined while asked, or with nothing to ask. */
+  fitsOf: (row: IntakeMatchRow) => SuggestedBinder[] | undefined;
+  /** NEO-925 — the card's Fits answer is on its way (the tile says it is checking). */
+  fitsPending: (row: IntakeMatchRow) => boolean;
   setCount: (row: IntakeMatchRow, total: number) => void;
   count: (row: IntakeMatchRow) => number;
   pick: (row: IntakeMatchRow, cardId: Id<"cardChecklist"> | null) => void;
@@ -3501,7 +3546,22 @@ function ReviewTile({
           Review
         </NeonButton>
         <CountField row={row} actions={actions} disabled={!canSave} onEnter={onSaved} describedBy={titleId} />
-        {price && (
+      </div>
+      {/* Under Save, so the top card's Save stays put when the answer lands. */}
+      <FitsRow
+        label={label}
+        fits={actions.fitsOf(row)}
+        pending={actions.fitsPending(row)}
+        canSave={canSave}
+        reasonId={!canSave ? reasonId : undefined}
+        buttonClassName="max-sm:min-h-11"
+        onFile={(binder) => {
+          if (actions.fileIn(row, binder) && canSave) onSaved();
+        }}
+      />
+      {/* A box run's own price, under the Fits row: a Fits save files to a binder, where no price applies. */}
+      {price && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
           <PriceInput
             owner={row.pairId}
             cardLabel={label}
@@ -3513,9 +3573,104 @@ function ReviewTile({
               if (price.enter(row, text)) onSaved();
             }}
           />
-        )}
-      </div>
+        </div>
+      )}
     </article>
+  );
+}
+
+/** NEO-925 — the Fits row while its answer is on its way. */
+export const FITS_CHECKING_LINE = "Checking your binders…";
+
+/**
+ * NEO-925 — one button per smart binder the card fits: "Fits: <binder>",
+ * a tap files the card there instead of the run's home. Every binder is
+ * shown (Jason, 2026-12-21: "show them all"), wrapping, never clipped. A
+ * card that fits a binder only as a cameo wears the Cameo tag; a screen
+ * reader hears it as the button's description. They follow Save: held
+ * (aria-disabled, its reason heard) while the card can't be saved.
+ */
+function FitsRow({
+  label,
+  fits,
+  pending,
+  canSave,
+  reasonId,
+  onFile,
+  className = "mt-2",
+  buttonClassName,
+}: {
+  label: string;
+  fits: SuggestedBinder[] | undefined;
+  /** The answer is on its way: a quiet line holds the row's place until it lands. */
+  pending: boolean;
+  canSave: boolean;
+  /** Why the card can't be saved yet, when it can't. */
+  reasonId?: string;
+  onFile: (binder: SuggestedBinder) => void;
+  className?: string;
+  /** Extra size classes for each button (the phone touch target). */
+  buttonClassName?: string;
+}) {
+  // Not a live region: with many tiles it would be read out once per card.
+  // It is plain text in the tile, so a screen reader meets it in place.
+  if (!fits && pending) return <p className={`mx-0 mb-0 min-h-6 text-xs text-ink-3 max-sm:min-h-11 ${className}`}>{FITS_CHECKING_LINE}</p>;
+  if (!fits || fits.length === 0) return null;
+  return (
+    <div className={`flex flex-wrap items-center gap-1.5 ${className}`}>
+      {fits.map((binder) => (
+        <FitsButton
+          key={binder.id}
+          label={label}
+          binder={binder}
+          canSave={canSave}
+          reasonId={reasonId}
+          onFile={onFile}
+          className={buttonClassName}
+        />
+      ))}
+    </div>
+  );
+}
+
+function FitsButton({
+  label,
+  binder,
+  canSave,
+  reasonId,
+  onFile,
+  className,
+}: {
+  label: string;
+  binder: SuggestedBinder;
+  canSave: boolean;
+  reasonId?: string;
+  onFile: (binder: SuggestedBinder) => void;
+  className?: string;
+}) {
+  const cameoId = useId();
+  const describedBy = [binder.secondary ? cameoId : null, reasonId ?? null].filter(Boolean).join(" ");
+  return (
+    <NeonButton
+      size="1"
+      variant="tertiary"
+      outline
+      aria-disabled={!canSave}
+      aria-describedby={describedBy || undefined}
+      aria-label={`Fits: ${binder.name}, file ${label} here`}
+      className={`h-auto min-h-6 max-w-full py-1 text-left wrap-anywhere${className ? ` ${className}` : ""}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        onFile(binder);
+      }}
+    >
+      Fits: {binder.name}
+      {binder.secondary && (
+        <span id={cameoId} className="inline-flex">
+          <CameoTag names={[]} />
+        </span>
+      )}
+    </NeonButton>
   );
 }
 
@@ -3860,6 +4015,18 @@ function Drawer({
           Save this card
         </NeonButton>
       </div>
+      <FitsRow
+        label={cardLabel(row.card)}
+        fits={actions.fitsOf(row)}
+        pending={actions.fitsPending(row)}
+        canSave={canSave}
+        className="-mt-1"
+        buttonClassName="max-sm:min-h-11"
+        onFile={(binder) => {
+          if (!canSave) return void actions.fileIn(row, binder);
+          if (actions.fileIn(row, binder)) onMoveOn(() => {});
+        }}
+      />
       {ask}
     </div>
   );
