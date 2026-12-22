@@ -70,7 +70,7 @@ function CardBack({ number, width }: { number: string; width: string }) {
   );
 }
 
-const SIZE_WIDTH = { sm: "4.5rem", md: "7.5rem", lg: "13rem" } as const;
+const SIZE_WIDTH = { sm: "5.5rem", md: "7.5rem", lg: "13rem" } as const;
 
 /**
  * One side of a scan as the pipeline sees it. While the side is still being
@@ -192,8 +192,7 @@ export function StageCounters({ sim, compact = false }: { sim: IntakeSim; compac
   const c = sim.counts;
   const cells: { label: string; value: number; tone: string }[] = [
     { label: "Reading", value: c.by.uploading + c.by.reading, tone: "text-neon-blue-text" },
-    { label: "Pairing", value: c.by.pairing + c.loose, tone: "text-neon-purple-text" },
-    { label: "Matching", value: c.by.matching, tone: "text-neon-teal-text" },
+    { label: "Pairing & matching", value: c.by.pairing + c.loose + c.by.matching, tone: "text-neon-purple-text" },
     { label: "Needs you", value: c.by.review, tone: "text-notice-warn-ink" },
     { label: "Saved", value: c.by.saved, tone: "text-neon-green-text" },
   ];

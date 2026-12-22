@@ -165,7 +165,7 @@ const LocalPhotos = createContext<ReadonlyMap<string, string>>(new Map());
  * it while its session is open.
  *
  * Every photo travels the lanes left to right (`./realLanes`): reading,
- * pairing, matching, then "Needs you". Automation is "correct but fixable"
+ * pairing and matching (one column), then "Needs you". Automation is "correct but fixable"
  * (Jason, 2026-10-27): the matcher proposes and explains, and nothing saves
  * until the collector says yes (Save, Enter in the count, or "Save all
  * matched"). Each save is idempotent per pair, so a double click never
@@ -206,7 +206,7 @@ const LocalPhotos = createContext<ReadonlyMap<string, string>>(new Map());
  * wrong offers "Start a new run"; one where nothing reached the lanes hides them.
  *
  * Every photo on the screen opens the card photo viewer (NEO-481): a loose
- * photo, a pair in Matching or Needs you, the review drawer's, and a Saved
+ * photo, a pair in Pairing & matching or Needs you, the review drawer's, and a Saved
  * tile's, failed and unread photos too ("Crop by hand"), where auto crop most
  * often misses. There the collector turns a photo a quarter turn or crops it
  * by hand, and saving makes a new image file (the viewer is a dialog, so it
@@ -260,7 +260,7 @@ function liveOpener(key: string): HTMLElement | null {
 
 /**
  * A stable place for focus that lost its own: "Done adding photos" when it is
- * drawn, else the Pairing column's heading. Used after a Back the user answered
+ * drawn, else the Pairing & matching column's heading. Used after a Back the user answered
  * "Stay" (`useLeaveGuard`), and when a close takes away the control that held
  * focus (NEO-459). False while neither is drawn yet (the page is still loading),
  * so the leave guard tries again.
@@ -305,7 +305,7 @@ interface ReturningPhoto {
 /**
  * NEO-446: where focus goes after Bring back, called each time the lanes change.
  * Its button stays mounted until the photo repaints, so this waits on the lanes
- * rather than a timer. Then the photo's tile takes focus, or the Pairing heading
+ * rather than a timer. Then the photo's tile takes focus, or the Pairing & matching heading
  * if it came back as something else. A done photo can re-pair a moment after
  * that and take the tile with it, which also falls to the heading. Focus the
  * collector has moved elsewhere is left alone. Answers what to keep watching.
@@ -2001,8 +2001,7 @@ const doneRuns = new Set<string>();
 
 const LANE_LABEL = {
   reading: "Cropping & reading",
-  pairing: "Pairing",
-  matching: "Matching",
+  pairing: "Pairing & matching",
   review: "Needs you",
   saved: "Saved",
 } as const;
@@ -2022,7 +2021,7 @@ function RunWorkspace({
   /** The job says the collector closed it, on this screen or anywhere else (NEO-459). */
   closedByUser: boolean;
   doneRef: Ref<HTMLButtonElement>;
-  /** This commit's close just moved focus to the Pairing heading (NEO-459). */
+  /** This commit's close just moved focus to the Pairing & matching heading (NEO-459). */
   focusParked: RefObject<boolean>;
 }) {
   const { notify, inform } = usePageApi();
@@ -2453,7 +2452,7 @@ function RunWorkspace({
     if (done && clear) doneRuns.delete(run._id);
   }, [done, clear, run._id]);
   // A Back answered "Stay" leaves focus nowhere (the page may have remounted):
-  // park it on "Done adding photos" when it is drawn, else the first column's heading.
+  // park it on "Done adding photos" when it is drawn, else the Pairing & matching heading.
   useLeaveGuard(done && !loading && !clear, LEAVE_INTAKE_LINE, { onStay: parkFocus });
 
   // NEO-760: cards arriving on an empty lane take focus to the first card's Count, from the
@@ -2483,8 +2482,7 @@ function RunWorkspace({
           {(
             [
               ["Reading", lanes.reading.length, "text-neon-blue-text"],
-              ["Pairing", lanes.loose.length, "text-neon-purple-text"],
-              ["Matching", lanes.matching.length, "text-neon-teal-text"],
+              ["Pairing & matching", lanes.loose.length + lanes.matching.length, "text-neon-purple-text"],
               ["Needs you", review.length, "text-notice-warn-ink"],
               ["Saved", lanes.saved.length, "text-neon-green-text"],
             ] as const
@@ -2558,7 +2556,7 @@ function RunWorkspace({
       {/* While the drawer is open for the same card, the note sits in the drawer instead. */}
       {priceAsk && !(open && open.pairId === priceAsk.pairId) && priceAskNode}
 
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-[repeat(3,minmax(0,0.8fr))_minmax(0,1.5fr)_minmax(0,0.9fr)]">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-[repeat(2,minmax(0,0.8fr))_minmax(0,1.5fr)_minmax(0,0.9fr)]">
         <Lane label={LANE_LABEL.reading} count={lanes.reading.length}>
           {lanes.reading.map((i) => (
             <li key={i.entryIndex} className="intake-arrive">
@@ -2572,7 +2570,8 @@ function RunWorkspace({
             </li>
           ))}
         </Lane>
-        <Lane label={LANE_LABEL.pairing} count={lanes.loose.length} headingId={PAIRING_HEADING_ID}>
+        {/* Loose photos and their pair button first (they may need the collector), then the pairs being matched. */}
+        <Lane label={LANE_LABEL.pairing} count={lanes.loose.length + lanes.matching.length} headingId={PAIRING_HEADING_ID}>
           <LoosePile
             jobId={run.jobId}
             loose={lanes.loose}
@@ -2608,8 +2607,6 @@ function RunWorkspace({
                 : undefined
             }
           />
-        </Lane>
-        <Lane label={LANE_LABEL.matching} count={lanes.matching.length}>
           {lanes.matching.map((p) => {
             const name = labels.get(p.frontIndex) ?? "scan";
             return (
@@ -2621,7 +2618,7 @@ function RunWorkspace({
                     image={byIndex.get(p.frontIndex)}
                     name={`Open front of ${name}`}
                     alt={`Front of ${name}`}
-                    className="h-14 w-auto rounded"
+                    className="h-[4.5rem] w-auto rounded"
                     onOpen={(opener) => openPhoto(pairTarget(p, name, "front"), opener, p.frontIndex)}
                   />
                   <span className={TILE_WORDS}>
@@ -2905,7 +2902,7 @@ const PHOTO_TONES: Record<RunLineKind, string> = {
 const PHOTO_ACTION = `-my-1.5 block py-1.5 max-sm:relative max-sm:-mb-2 max-sm:-mt-5 max-sm:min-w-11 max-sm:pb-2 max-sm:pt-5 text-neon-blue-text underline aria-disabled:cursor-not-allowed aria-disabled:opacity-60 ${RING}`;
 
 /**
- * A lane tile: picture, then words. A lane can be ~120px wide at 1024px, so the
+ * A lane tile: picture, then words. A lane can be ~135px wide at 768px, so the
  * words drop under the picture rather than push the tile past its column (a
  * column that overflows is a scroll container a keyboard can't reach).
  */
@@ -3260,7 +3257,7 @@ function SavedPhoto({
         <CardPhoto
           src={shown.thumbUrl}
           alt={`${side === "front" ? "Front" : "Back"} of ${card}`}
-          className="h-14 w-auto rounded"
+          className="h-[4.5rem] w-auto rounded"
           pending={shown.pending}
           previewKey={copyPreviewKey(target.copyId, side)}
           chip={false}
@@ -3275,7 +3272,7 @@ function SavedPhoto({
       image={image}
       name={name}
       alt={`Front of ${card}`}
-      className="h-14 w-auto rounded"
+      className="h-[4.5rem] w-auto rounded"
       onOpen={(opener) => onOpen(target, opener)}
     />
   );
@@ -3410,7 +3407,7 @@ function EditLine({
 
 /**
  * Past this many tiles a lane stops growing and scrolls. About what fills its
- * 34rem; below it the list is plain flow content, with no scroller and no Tab stop.
+ * 36rem; below it the list is plain flow content, with no scroller and no Tab stop.
  */
 const LANE_SCROLL_AFTER = 6;
 
@@ -3442,7 +3439,7 @@ function Lane({
       aria-label={`${label}, ${count}`}
       className={`flex min-h-[16rem] flex-col rounded-lg border p-2 ${review ? "border-notice-warn-rule bg-notice-warn-bg/40" : "border-rule bg-raised"}`}
     >
-      <header className="mb-2 flex items-center justify-between px-1">
+      <header className="mb-2 flex items-center justify-between gap-2 px-1">
         <h2
           id={review ? REVIEW_HEADING_ID : headingId}
           // Focusable in every lane: a photo's viewer falls back to its lane's heading.
@@ -3466,7 +3463,7 @@ function Lane({
             // Blur bubbles from every tile; only leaving the lane counts.
             if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false);
           }}
-          className="max-h-[34rem] overflow-y-auto rounded-sm focus-outline"
+          className="max-h-[36rem] overflow-y-auto rounded-sm focus-outline"
         >
           {list}
         </div>
@@ -3501,7 +3498,7 @@ function PhotoTile({
           onClick={(e) => onOpen(local, e.currentTarget)}
           className={`block shrink-0 cursor-zoom-in rounded ${RING}`}
         >
-          <img src={local} alt="" className="h-14 w-10 rounded object-cover" />
+          <img src={local} alt="" className="h-[4.5rem] w-[3.25rem] rounded object-cover" />
         </button>
       )}
       <span className={TILE_WORDS}>
@@ -3562,7 +3559,7 @@ function LoosePile({
                 image={i}
                 name={`Open photo ${labels.get(i.entryIndex) ?? i.originalName}`}
                 alt={labels.get(i.entryIndex) ?? i.originalName}
-                className="h-14 w-auto rounded"
+                className="h-[4.5rem] w-auto rounded"
                 onOpen={(opener) => onOpen(i, opener)}
               />
             )}
@@ -3723,14 +3720,15 @@ function ReviewTile({
   return (
     <article aria-label={label} className={`@container rounded-md border-2 bg-surface p-2 ${edge(row, selected)}`}>
       <div className="flex flex-wrap gap-2">
-        <div className="flex shrink-0 gap-1">
+        {/* Two sideways cards can be wider than the lane; the back then goes under the front. */}
+        <div className="flex max-w-full shrink-0 flex-wrap gap-1">
           <ScanThumb
             jobId={jobId}
             entryIndex={row.frontIndex}
             image={images[0]}
             name={`Open front of ${label}`}
             alt={`Front of ${label}`}
-            className="h-24 w-auto rounded"
+            className="h-[7.5rem] w-auto rounded"
             onOpen={(opener) => onOpenPhoto("front", opener)}
           />
           <ScanThumb
@@ -3739,11 +3737,11 @@ function ReviewTile({
             image={images[1]}
             name={`Open back of ${label}`}
             alt={`Back of ${label}`}
-            className="h-24 w-auto rounded"
+            className="h-[7.5rem] w-auto rounded"
             onOpen={(opener) => onOpenPhoto("back", opener)}
           />
         </div>
-        {/* Under the scans when the lane is too narrow for both (768 to about 900px). */}
+        {/* Under the scans when the lane is too narrow for both (tablets and small laptops). */}
         <div className="min-w-0 flex-1 basis-[7rem] space-y-1">
           <p id={titleId} className="m-0 truncate text-sm font-semibold text-ink">
             {cardLabel(row.card)}
