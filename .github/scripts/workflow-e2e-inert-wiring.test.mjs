@@ -156,7 +156,19 @@ test("seed-mobile starts early (needs only setup + seed), waits for the desktop 
   has(cond, /needs\.seed\.result\s*==\s*'success'/);
   has(cond, /!cancelled\(\)/);
   const text = jobLines(e2e, "seed-mobile").join("\n");
-  has(text, /desktop_green:\s*\$\{\{\s*steps\.wait\.outputs\.all_success\s*\}\}/);
+  // NEO-935: green now means "shards green, or the desktop rescue passed",
+  // decided by the tested script from the two waits' results.
+  has(text, /desktop_green:\s*\$\{\{\s*steps\.desktop\.outputs\.green\s*\}\}/);
+  const rescueWait = stepText(e2e, "seed-mobile", "Wait for the desktop rescue");
+  has(rescueWait, /id:\s*rescue_wait/);
+  has(rescueWait, /if:\s*steps\.wait\.outputs\.all_success\s*!=\s*'true'\n/);
+  const green = stepText(e2e, "seed-mobile", "Desktop pass result");
+  has(green, /id:\s*desktop\n/);
+  has(green, /R_SHARDS_GREEN:\s*\$\{\{\s*steps\.wait\.outputs\.all_success\s*\}\}/);
+  has(green, /R_RESCUE_GREEN:\s*\$\{\{\s*steps\.rescue_wait\.outputs\.all_success\s*\}\}/);
+  has(green, /bash "\$GITHUB_WORKSPACE\/\.github\/scripts\/e2e-desktop-green\.sh" >> "\$GITHUB_OUTPUT"/);
+  assert.doesNotMatch(text, /if:\s*steps\.wait\.outputs\.all_success\s*==/, "no step may skip the rescue wait");
+  assert.ok(text.indexOf("id: rescue_wait") < text.indexOf("id: desktop\n"), "the rescue wait precedes the verdict");
   const wait = stepText(e2e, "seed-mobile", "Wait for the desktop pass to finish");
   has(wait, /id:\s*wait/);
   has(wait, /--pattern '\^shard-desktop \\\(' --count 8/);
@@ -167,7 +179,7 @@ test("seed-mobile starts early (needs only setup + seed), waits for the desktop 
     "Start Convex latency probe (mobile seed)",
     "Scripted reset + reference catalogue for the mobile pass",
     "Seed global baseline for the mobile pass",
-  ]) has(stepText(e2e, "seed-mobile", name), /if:\s*steps\.wait\.outputs\.all_success\s*==\s*'true'/, name);
+  ]) has(stepText(e2e, "seed-mobile", name), /if:\s*steps\.desktop\.outputs\.green\s*==\s*'true'/, name);
 });
 
 test("no breaker job or reference remains in e2e.yml", () => {
@@ -204,12 +216,15 @@ test("report needs seed (the desktop coverage read uses its output) and reads it
 test("the gate runs the tested upstream script into GITHUB_ENV, and fails on FAIL_FAST", () => {
   const upstream = stepText(e2e, "e2e", "Upstream jobs");
   has(upstream, /bash \.github\/scripts\/e2e-upstream-verdict\.sh >> "\$GITHUB_ENV"/);
-  for (const v of ["R_SETUP", "R_SEED", "R_SEED_MOBILE", "R_DESKTOP_GREEN", "R_SHARD_DESKTOP"]) has(upstream, new RegExp(`^\\s+${v}:`, "m"), v);
+  for (const v of ["R_SETUP", "R_SEED", "R_SEED_MOBILE", "R_DESKTOP_GREEN", "R_SHARD_DESKTOP", "R_RESCUE_DESKTOP"]) has(upstream, new RegExp(`^\\s+${v}:`, "m"), v);
   const text = readText(".github/workflows/e2e.yml");
   assert.ok(text.indexOf("uses: actions/checkout", text.indexOf("\n  e2e:")) < text.indexOf("name: Upstream jobs"), "checkout must precede the script");
-  const shard = stepText(e2e, "e2e", "name: Shard jobs");
-  assert.match(shard, /if \[ "\$\{FAIL_FAST:-0\}" = "1" \]; then[\s\S]*?exit 1\s*\n\s*fi/);
-  assert.ok(shard.indexOf("FAIL_FAST") < shard.indexOf("a shard job did not succeed"), "fail-fast branch comes before the generic shard check");
+  // NEO-935: the decision moved to a tested script; the same order holds there.
+  has(stepText(e2e, "e2e", "name: Shard jobs"), /run: bash \.github\/scripts\/e2e-shard-jobs-verdict\.sh\s*$/m);
+  const shard = readText(".github/scripts/e2e-shard-jobs-verdict.sh");
+  assert.match(shard, /fail\(\) \{\n[^\n]*\n\s*exit 1\n\}/, "fail exits 1");
+  assert.match(shard, /if \[ "\$\{FAIL_FAST:-0\}" = "1" \]; then\n(\s*#[^\n]*\n)*\s*fail "Fail fast:[^\n]*\n\s*fi/);
+  assert.ok(shard.indexOf("FAIL_FAST:-0") < shard.indexOf("a shard job did not succeed"), "fail-fast branch comes before the generic shard check");
 });
 
 test("desktop shard artifact uploads still run on a red shard", () => {
@@ -223,14 +238,13 @@ test("desktop shard artifact uploads still run on a red shard", () => {
 
 // --- the gate's Verify results Python, with FAIL_FAST ------------------------------
 
+// NEO-935 moved it from a heredoc to a script; the step must still run it.
 function verifyPython() {
-  const text = e2e.join("\n");
-  const i = text.indexOf("python3 - pw-merged/results.json projects.txt <<'PY'");
-  assert.notEqual(i, -1, "Verify results python not found");
-  const from = text.indexOf("\n", i) + 1;
-  const to = text.indexOf("\n          PY\n", i);
-  assert.notEqual(to, -1);
-  return text.slice(from, to).split("\n").map((l) => l.replace(/^ {10}/, "")).join("\n");
+  has(
+    stepText(e2e, "e2e", "name: Verify results"),
+    /python3 "\$GITHUB_WORKSPACE\/\.github\/scripts\/e2e-verify-results\.py" \\\n\s+pw-merged\/results\.json projects\.txt pw-merged\/rescued\.json/,
+  );
+  return readText(".github/scripts/e2e-verify-results.py");
 }
 
 const HAVE_PY = spawnSync("python3", ["--version"]).status === 0;

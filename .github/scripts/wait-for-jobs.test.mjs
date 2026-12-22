@@ -45,14 +45,16 @@ cat "$f"
   return dir;
 }
 
-function run(responses, extra = [], { attempt = "2" } = {}) {
+const DEFAULT_PATTERNS = ["--pattern", "^shard-desktop \\(", "--count", "8",
+  "--pattern", "^Extra job \\(desktop\\)$", "--count", "1"];
+
+function run(responses, extra = [], { attempt = "2", patterns = DEFAULT_PATTERNS } = {}) {
   const dir = makeGh(responses);
   const out = join(dir, "github_output");
   const r = spawnSync(
     "bash",
     [SCRIPT, "--repo", "o/r", "--run-id", "99", "--attempt", attempt, "--interval", "0.05",
-      "--pattern", "^shard-desktop \\(", "--count", "8",
-      "--pattern", "^Extra job \\(desktop\\)$", "--count", "1", ...extra],
+      ...patterns, ...extra],
     { env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out }, encoding: "utf8" },
   );
   const output = existsSync(out) ? readFileSync(out, "utf8").trim() : "";
@@ -215,4 +217,66 @@ test("a completed entry plus an in_progress duplicate is not collapsed and refus
   assert.equal(r.status, 1);
   assert.doesNotMatch(r.stdout, /collapsed duplicate job entries/);
   assert.match(r.stdout + r.stderr, /matched 9 jobs.*expected exactly 8/);
+});
+
+test("--jobs-out writes only the matched, de-duplicated jobs, with their steps (NEO-935)", () => {
+  const steps = [{ name: "Run desktop shard 6/8", status: "completed", conclusion: "success" }];
+  const phantom = { ...shard(6, "queued", null), id: 9001 };
+  const real = { ...shard(6, "completed", "success"), id: 9002, steps };
+  const jobs = [...eight(8).filter((j) => !j.name.includes("(6, 5)")), phantom, real,
+    extra("completed", "success"), { name: "E2E / setup", status: "completed", conclusion: "success" }];
+  const dir = mkdtempSync(join(tmpdir(), "nb-jobs-out-"));
+  const file = join(dir, "jobs.json");
+  const r = run({ 2: [jobs] }, ["--timeout-min", "1", "--jobs-out", file]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const written = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(written.length, 9, "8 shards and the extra job, no unmatched job, no phantom");
+  assert.ok(!written.some((j) => j.name === "E2E / setup"));
+  assert.deepEqual(written.find((j) => j.name === "E2E / shard-desktop (6, 5)").steps, steps);
+});
+
+test("--jobs-out leaves no file when the wait fails, not even an older one (NEO-935)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "nb-jobs-out-"));
+  const file = join(dir, "jobs.json");
+  writeFileSync(file, "[]");
+  const r = run({ 2: [eight(7)] }, ["--timeout-min", "0.02", "--jobs-out", file]);
+  assert.equal(r.status, 1);
+  assert.equal(existsSync(file), false);
+  assert.equal(spawnSync("bash", [SCRIPT, "--jobs-out", ""], { encoding: "utf8" }).status, 2);
+});
+
+// NEO-935: seed-mobile's own wait for the desktop rescue, with the pattern,
+// count and ceiling read out of e2e.yml so the workflow's strings are what run.
+const workflow = (name) => readFileSync(join(REPO_ROOT, ".github/workflows", name), "utf8");
+function rescueWait() {
+  const e2e = workflow("e2e.yml");
+  const from = e2e.indexOf("      - name: Wait for the desktop rescue\n");
+  assert.notEqual(from, -1, "step not found");
+  const step = e2e.slice(from, e2e.indexOf("      - name: Desktop pass result\n", from));
+  const m = step.match(/--timeout-min (\d+) \\\n\s+--pattern '([^']+)' --count (\d+)\n/);
+  assert.ok(m, "wait-for-jobs arguments not found");
+  return { timeoutMin: Number(m[1]), patterns: ["--pattern", m[2], "--count", m[3]] };
+}
+
+test("the desktop rescue wait is green only on a rescue job that concluded success (NEO-935)", () => {
+  const { patterns } = rescueWait();
+  const wait = (name, conclusion) =>
+    run({ 2: [[{ name, status: "completed", conclusion }]] }, ["--timeout-min", "1"], { patterns });
+  for (const [name, conclusion, green] of [
+    ["E2E / rescue-desktop / rescue", "success", "true"],
+    ["rescue-desktop / rescue", "success", "true"],
+    ["E2E / rescue-desktop / rescue", "failure", "false"],
+    ["E2E / rescue-desktop / rescue", "cancelled", "false"],
+    ["E2E / rescue-desktop", "skipped", "false"],
+  ]) {
+    const r = wait(name, conclusion);
+    assert.equal(r.status, 0, `${name}: ${r.stdout}${r.stderr}`);
+    assert.equal(r.output, `all_success=${green}`, `${name} ${conclusion}`);
+  }
+});
+
+test("the desktop rescue wait outlasts the rescue job's own ceiling (NEO-935)", () => {
+  const ceiling = Number(workflow("e2e-rescue.yml").match(/^ {4}timeout-minutes: (\d+)$/m)?.[1]);
+  assert.ok(ceiling > 0);
+  assert.ok(rescueWait().timeoutMin > ceiling);
 });

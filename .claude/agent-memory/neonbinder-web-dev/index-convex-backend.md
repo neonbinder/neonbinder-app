@@ -22,6 +22,7 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Convex mutation resolves after queries reflect it](reference_convex_mutation_resolves_after_queries_reflect_it.md) — after `await apply()` useQuery holds the writes but no render yet; an ACTION's do not — fence on a server-read count
 - [Placeholder module cycle TDZ](reference_placeholder_module_cycle_tdz.md) — pipeline ↔ pool/heavyPool import each other; a shared const is TDZ at load; shared validators go in pure lib/
 - [selectorOptions import cycle](reference_selectoroptions_import_cycle.md) — a module players.ts imports must not reach selectorOptions.ts statically; validators load undefined (asOptional TypeError)
+- [Born-card pages conflict with the team lane](reference_born_card_pages_conflict_with_the_team_lane.md) — NEO-933: 25 a page nearly exhausts Convex OCC retries; read retryCount, not just replay count
 - [Key join rules need a typeahead reading](reference_key_join_rules_need_a_typeahead_reading.md) — joined initials break prefix AND substring typeahead one keystroke; entityNameQueryReadings; player-in-sport = home + playerSports legs
 - [Action blind insert is invisible to OCC](reference_action_blind_insert_is_invisible_to_occ.md) — re-check status + read the range inside the write; repro the interleave by driving the action steps by hand
 - [Convex snapshot import keeps table numbers](reference_convex_snapshot_import_keeps_table_numbers.md) — ids encode table numbers (prod vs preview collide); bare ints import as int64, write floats as N.0

@@ -78,3 +78,4 @@
 - [RealAddCardsTab mocks Overlay](rtl-realaddcardstab-overlay-mocked.md) — Escape/focus trap untestable there; settle promises after fake-timer advance
 - [NEO-852 title short names tests](reference_neo852_title_short_names_tests.md) — fixtures where a list moves a stored title, latent order proof, equivalent mutants
 - [NEO-862 set pick tests](reference_neo862_set_pick_test_patterns.md) — run helper, _handler swap for page failure, hook macrotask wait, null action = failure
+- [NEO-935 workflow break checks](reference_neo935_workflow_break_checks.md) — plant in a scratch copy; `$'` replacement trap; pin whole lines
