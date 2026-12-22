@@ -95,7 +95,7 @@ const SCOPE = {
   variantName: ["anime"],
 };
 
-type Sent = { token: string; body: string };
+type Sent = { token: string; body: string; at: number };
 type Step = number | "ok" | "timeout" | "network" | (() => Response);
 
 /** Each checklist request takes the next step; one past the list fails the test. */
@@ -106,6 +106,7 @@ function stubSteps(steps: Step[]): Sent[] {
     sent.push({
       token: (headers.authorization ?? "").replace(/^Bearer /, ""),
       body: String(init.body),
+      at: Date.now(),
     });
     const step = steps.shift();
     if (step === undefined) throw new Error("unexpected request");
@@ -123,6 +124,18 @@ function stubSteps(steps: Step[]): Sent[] {
     return new Response("boom", { status: step });
   }) as unknown as typeof fetch);
   return sent;
+}
+
+/** The clock stands still but for timers: each fires at once and moves it by exactly its own delay. */
+function onlyTimersMoveTheClock() {
+  const start = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => start + clock.skew);
+  const realSetTimeout = globalThis.setTimeout;
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms = 0) =>
+    realSetTimeout(() => {
+      clock.skew += ms;
+      run();
+    }, 0)) as unknown as typeof setTimeout);
 }
 
 const fetchChecklist = (t: T, facetFilters: Record<string, string[]> = SCOPE) =>
@@ -146,7 +159,8 @@ const failedWith = (status: number, extra: Record<string, unknown> = {}) => ({
 });
 
 describe("a server error is sent once more", () => {
-  test.each([500, 502, 503, 504])("%i then 200: success, the same request twice", async (status) => {
+  test.each([500, 502, 503, 504])("%i then 200: success, the same request twice, 500 ms or more apart", async (status) => {
+    onlyTimersMoveTheClock();
     const t = convexTest(schema, modules);
     const sent = stubSteps([status, "ok"]);
 
@@ -155,7 +169,9 @@ describe("a server error is sent once more", () => {
     expect(out.success).toBe(true);
     expect(out.cards).toHaveLength(1);
     expect(sent).toHaveLength(2);
-    expect(sent[1]).toEqual(sent[0]);
+    const [first, second] = sent;
+    expect(second).toEqual({ ...first, at: second.at });
+    expect(second.at - first.at).toBeGreaterThanOrEqual(500);
     expect(st.authCalls).toBe(0);
   });
 
