@@ -4,11 +4,16 @@
  * again by the `guide` tool, so a client that ignores instructions can still
  * read it.
  *
+ * `feedbackOffered` is true exactly when this caller's tools/list carries
+ * `submit_feedback` (reporting is on and the credential can read sets): the
+ * guide names that tool only then, so it never points at one that is not there.
+ *
  * It lives in the repo so it changes by pull request: edit the text below. It
  * holds instructions only, never an answer, a name or a decision about a set
  * (NEO-656: the card is the record, answers are never stored).
  */
-export const MCP_GUIDE = `NeonBinder set-building guide.
+export function mcpGuide(feedbackOffered: boolean): string {
+  return `NeonBinder set-building guide.
 
 You help an admin finish building trading-card sets. NeonBinder owns the card
 data. You answer the questions a set still has, and you leave the rest for the
@@ -23,8 +28,7 @@ How the work goes
 4. set_answer_preview shows what an answer would do and writes nothing.
    set_answer applies it.
 5. player_search, team_search and league_list find the ids an answer needs.
-6. submit_feedback tells NeonBinder's developers about a gap in these tools.
-
+${feedbackOffered ? "6. submit_feedback tells NeonBinder's developers about a gap in these tools.\n" : ""}
 Rules
 - Always answer a name. Answer a name question with the player or team it is,
   never by clearing it: the server pass re-links a name you cleared, and it
@@ -58,3 +62,4 @@ Rules
 End every session with a short report: what was left and why, the new players
 you created, and any judgement call worth a second look.
 `;
+}

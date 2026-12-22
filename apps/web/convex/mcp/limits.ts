@@ -15,6 +15,10 @@
  * and burn the Clerk instance's sign-in limit. Reusing an echoed session takes
  * no token.
  *
+ * and one global gate (NEO-928, S1): at most one refusal in REFUSAL_WAIT_INTERVAL_MS
+ * may wait for Clerk's report gather (about a second). Convex rebuilds module state
+ * for every HTTP request, so the gate has to live here, with the other counters.
+ *
  * The counters live in the `@convex-dev/rate-limiter` component's own tables;
  * nothing of ours stores them. Not configurable at runtime (Jason: no knob).
  */
@@ -25,6 +29,9 @@ import { components } from "../_generated/api";
 export const MCP_CALLS_PER_MINUTE = 120;
 export const MCP_WRITES_PER_MINUTE = 30;
 export const MCP_SESSIONS_PER_MINUTE = 6;
+
+/** The shortest gap between two refusals that wait for their Clerk report. */
+export const REFUSAL_WAIT_INTERVAL_MS = 10_000;
 
 const limiter = new RateLimiter(components.rateLimiter, {
   mcpCalls: {
@@ -44,6 +51,13 @@ const limiter = new RateLimiter(components.rateLimiter, {
     rate: MCP_SESSIONS_PER_MINUTE,
     period: MINUTE,
     capacity: MCP_SESSIONS_PER_MINUTE,
+  },
+  // One token, one global key: whichever refusal takes it waits for its report.
+  mcpRefusalReportWait: {
+    kind: "token bucket",
+    rate: 1,
+    period: REFUSAL_WAIT_INTERVAL_MS,
+    capacity: 1,
   },
 });
 
@@ -83,4 +97,18 @@ export async function takeMcpCall(
 export async function takeMcpSession(ctx: LimitCtx, subject: string): Promise<Take> {
   const result = await limiter.limit(ctx, "mcpSessions", { key: `user:${subject}` });
   return result.ok ? { ok: true } : refusal(result.retryAfter);
+}
+
+/**
+ * Whether this refusal may wait for Clerk's report gather: true when it took the
+ * one token the bucket refills every REFUSAL_WAIT_INTERVAL_MS. A limiter error
+ * counts as not granted, so the answer is never delayed or changed by it.
+ */
+export async function takeMcpRefusalReportWait(ctx: LimitCtx): Promise<boolean> {
+  try {
+    const result = await limiter.limit(ctx, "mcpRefusalReportWait");
+    return result.ok;
+  } catch {
+    return false;
+  }
 }

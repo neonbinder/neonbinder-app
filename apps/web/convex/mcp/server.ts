@@ -77,13 +77,17 @@ import {
   type McpConfig,
   type McpScope,
 } from "./auth";
-import { MCP_GUIDE } from "./guide";
-import { takeMcpCall, takeMcpSession, type Take } from "./limits";
+import { mcpGuide } from "./guide";
+import {
+  takeMcpCall,
+  takeMcpRefusalReportWait,
+  takeMcpSession,
+  type Take,
+} from "./limits";
 import {
   FEEDBACK_SCOPE,
   FEEDBACK_TOOL_NAME,
   beginReportFlight,
-  claimRefusalWait,
   clerkAuthInfoFor,
   clerkReportingEnabled,
   feedbackRegistration,
@@ -143,6 +147,12 @@ export type McpDeps = {
    * (never taken on reuse). Absent = unlimited (tests).
    */
   takeSession?: (subject: string) => Promise<Take>;
+  /**
+   * Takes the one global token that lets a refusal wait for its Clerk report
+   * (limits.ts, S1): `true` = this refusal waits, `false` = it answers at once.
+   * Never throws; an error is `false`. Absent = every refusal may wait (tests).
+   */
+  takeRefusalReportWait?: () => Promise<boolean>;
   /** Reports one finished call (PostHog). Never awaited for its result, never throws. Absent = none. */
   recordUsage?: (subject: string, event: McpUsageEvent) => Promise<void>;
   /**
@@ -167,6 +177,7 @@ export function productionDeps(ctx: ActionCtx): McpDeps {
     makeConvexClient: loopbackClient,
     takeCall: (who, budget) => takeMcpCall(ctx, who, budget),
     takeSession: (subject) => takeMcpSession(ctx, subject),
+    takeRefusalReportWait: () => takeMcpRefusalReportWait(ctx),
     recordUsage: async (subject, event) => {
       if (!process.env.POSTHOG_API_KEY || !shouldCaptureAdapterEvents()) return;
       const deployment = deploymentName();
@@ -294,15 +305,32 @@ export async function handleMcpPost(
   // Read the answer through (a Convex HTTP action must not stream past its own
   // return), so Clerk's reports, which are sent once the response is over, can
   // finish; then hand them off. Neither can change the response. A refusal
-  // waits for its report only once per REFUSAL_WAIT_INTERVAL_MS (reporting.ts).
+  // waits for its report only once per REFUSAL_WAIT_INTERVAL_MS, decided by the
+  // rate limiter (limits.ts): Convex keeps no module state between requests.
   const bytes = await response.arrayBuffer();
   if (!noCredential) {
-    await flight.settle(!reachedHandler && !claimRefusalWait() ? 0 : undefined);
+    await flight.settle(
+      !reachedHandler && !(await mayWaitForReport(deps)) ? 0 : undefined,
+    );
   }
   return new Response(bytes.byteLength > 0 ? bytes : null, {
     status: response.status,
     headers: response.headers,
   });
+}
+
+/**
+ * Whether this refusal may wait for Clerk's report gather. With reporting off
+ * there is nothing to wait for and the limiter is not touched. A limiter that
+ * throws means no (the answer never depends on it).
+ */
+async function mayWaitForReport(deps: McpDeps): Promise<boolean> {
+  if (!deps.reportToClerk || !deps.takeRefusalReportWait) return true;
+  try {
+    return await deps.takeRefusalReportWait();
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -424,7 +452,14 @@ async function handleVerified(
     session && !session.ok && session.retryAfterSeconds !== undefined
       ? session.retryAfterSeconds
       : undefined;
+  // `submit_feedback` is on this caller's tools/list exactly when this is true
+  // (and the list is not emptied for a non-admin); the guide names it only then.
+  const feedbackOffered =
+    deps.reportToClerk !== undefined &&
+    caller.scopes.includes(FEEDBACK_SCOPE) &&
+    toolsForScopes(caller.scopes).length > 0;
   const ctx: ToolContext = {
+    feedbackOffered,
     convex: async () => {
       if (!client) {
         session ??= await open();
@@ -556,7 +591,7 @@ function buildServer(
   deps: McpDeps,
   config: McpConfig,
 ): McpServer {
-  const server = new McpServer(SERVER_INFO, { instructions: MCP_GUIDE });
+  const server = new McpServer(SERVER_INFO, { instructions: mcpGuide(ctx.feedbackOffered) });
   // Before any tool is registered, so every tool call, initialize and list
   // request is reported to Clerk (reporting.ts) and each tool's own time is
   // measured. Clerk's own `submit_feedback` is registered by us below, so it
@@ -618,7 +653,7 @@ function buildServer(
   // request's own `calls` token, and counted in usage like the rest. Only an
   // admin may use it, decided the way every tool's is: through the caller's own
   // session, by the public Convex function the web app uses.
-  if (deps.reportToClerk && tools.length > 0 && caller.scopes.includes(FEEDBACK_SCOPE)) {
+  if (ctx.feedbackOffered && tools.length > 0) {
     const feedback = feedbackRegistration(config.secretKey, SERVER_INFO);
     server.registerTool(
       feedback.name,

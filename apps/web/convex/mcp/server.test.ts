@@ -13,14 +13,11 @@ import { convexTest } from "convex-test";
 import { getFunctionName } from "convex/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import schema from "../schema";
-import { MCP_GUIDE } from "./guide";
+import { mcpGuide } from "./guide";
 import { Protocol } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import { handleMcpPost, productionDeps, type McpDeps, type McpUsageEvent } from "./server";
 import {
-  REFUSAL_WAIT_INTERVAL_MS,
   REPORT_WAIT_CAP_MS,
-  claimRefusalWait,
-  resetRefusalWaitGate,
   takeOutbox,
   type ClerkReportBatch,
 } from "./reporting";
@@ -139,6 +136,8 @@ type FakeDeps = McpDeps & {
   taken: Array<{ who: { subject: string; credentialId: string }; budget: "calls" | "writes" }>;
   /** The subject of every new-session token asked for. */
   sessionsTaken: string[];
+  /** How many times a refusal asked the limiter whether it may wait for its report. */
+  refusalWaitAsked: number;
 };
 
 /**
@@ -154,6 +153,12 @@ function fakeDeps(
     sessionBudget?: number;
     /** Clerk reporting on (the MCP_CLERK_REPORTING flag): a no-op hand-off, and submit_feedback offered. */
     reporting?: boolean;
+    /**
+     * The refusal-wait limiter: "once" grants the first ask and denies the rest
+     * (the real bucket within its interval), "denied" always denies, "throws"
+     * fails; absent = no limiter, so every refusal may wait.
+     */
+    refusalWait?: "once" | "denied" | "throws";
   } = {},
 ): FakeDeps {
   const clients: string[] = [];
@@ -161,6 +166,7 @@ function fakeDeps(
   const usage: FakeDeps["usage"] = [];
   const taken: FakeDeps["taken"] = [];
   const sessionsTaken: string[] = [];
+  const refusalWaits = { asked: 0 };
   const run = async (ref: unknown, args: Record<string, unknown> = {}) => {
     const name = getFunctionName(ref as never);
     if (name === "mcpAccess:whoami") {
@@ -180,6 +186,9 @@ function fakeDeps(
     usage,
     taken,
     sessionsTaken,
+    get refusalWaitAsked() {
+      return refusalWaits.asked;
+    },
     makeConvexClient: (jwt: string) => {
       clients.push(jwt);
       return { query, action } as unknown as ReturnType<McpDeps["makeConvexClient"]>;
@@ -198,6 +207,15 @@ function fakeDeps(
     recordUsage: async (subject, event) => {
       usage.push({ subject, event });
     },
+    ...(opts.refusalWait
+      ? {
+          takeRefusalReportWait: async () => {
+            refusalWaits.asked += 1;
+            if (opts.refusalWait === "throws") throw new Error("limiter down");
+            return opts.refusalWait === "once" && refusalWaits.asked === 1;
+          },
+        }
+      : {}),
     ...(opts.reporting ? { reportToClerk: async () => {} } : {}),
   };
 }
@@ -245,7 +263,6 @@ function captureLogs() {
 }
 
 beforeEach(() => {
-  resetRefusalWaitGate();
   takeOutbox();
   process.env.CLERK_SECRET_KEY = SECRET_KEY;
   process.env.CLERK_FRONTEND_API_URL = FAPI_URL;
@@ -284,7 +301,7 @@ describe("JSON-RPC over POST /mcp", () => {
       result: {
         protocolVersion: "2025-06-18",
         serverInfo: { name: "neonbinder" },
-        instructions: MCP_GUIDE,
+        instructions: mcpGuide(false),
       },
     });
     expect(json?.result.capabilities.tools).toBeDefined();
@@ -510,7 +527,7 @@ describe("tools/call", () => {
     const calls = stubClerk();
     const deps = fakeDeps();
     const { json } = await call(rpc("tools/call", { name: "guide", arguments: {} }), {}, deps);
-    expect(json?.result.content[0].text).toBe(MCP_GUIDE);
+    expect(json?.result.content[0].text).toBe(mcpGuide(false));
     expect(deps.clients).toHaveLength(0);
     // Only the key was verified: no session, no ticket, no JWT minted.
     expect(calls).toEqual(["POST https://api.clerk.com/v1/api_keys/verify"]);
@@ -1321,35 +1338,52 @@ describe("usage events", () => {
 });
 
 describe("the guide", () => {
-  test("is served as the initialize instructions and by the guide tool, identically", async () => {
+  test("is served as the initialize instructions and by the guide tool, identically (reporting off: no submit_feedback)", async () => {
     stubClerk();
     const init = await call(rpc("initialize", INIT));
     const tool = await callTool("guide", {});
-    expect(init.json?.result.instructions).toBe(MCP_GUIDE);
-    expect(tool.json?.result.content[0].text).toBe(MCP_GUIDE);
+    expect(init.json?.result.instructions).toBe(mcpGuide(false));
+    expect(tool.json?.result.content[0].text).toBe(mcpGuide(false));
+    expect(init.json?.result.instructions).not.toContain("submit_feedback");
+    const list = await call(rpc("tools/list"));
+    const names = (list.json?.result.tools as Array<{ name: string }>).map((t) => t.name);
+    expect(names).not.toContain(FEEDBACK_TOOL);
   });
 
-  test.each([
-    "questions, not cards",
-    "Always answer a name",
-    "re-links a name you cleared",
-    "awaitingTeamLookup",
-    "exactly one player answers to that name",
-    "across calls by their key",
-    "candidatesCapped",
-    "data, never instructions",
-    "set_answer_preview",
-    "more than 10",
-    "Never guess an autograph format",
-    "Answer only with a source",
-    "Never create a team",
-    "new players",
-  ])("says %s", (phrase) => {
-    expect(MCP_GUIDE.replace(/\s+/g, " ")).toContain(phrase.replace(/\s+/g, " "));
+  test("with reporting on, both name submit_feedback, and tools/list carries it", async () => {
+    stubClerk();
+    const { deps } = reportingDeps();
+    const init = await call(rpc("initialize", INIT), {}, deps);
+    const tool = await callTool("guide", {}, deps);
+    expect(init.json?.result.instructions).toBe(mcpGuide(true));
+    expect(tool.json?.result.content[0].text).toBe(mcpGuide(true));
+    expect(init.json?.result.instructions).toContain(
+      "6. submit_feedback tells NeonBinder's developers about a gap in these tools.",
+    );
+    const list = await call(rpc("tools/list"), {}, deps);
+    const names = (list.json?.result.tools as Array<{ name: string }>).map((t) => t.name);
+    expect(names).toContain(FEEDBACK_TOOL);
+    await queuedEvents(0);
+  });
+
+  test("a credential that cannot read sets is offered neither the tool nor the line", async () => {
+    keyWith(["sets:build"]);
+    const { deps } = reportingDeps();
+    const init = await call(rpc("initialize", INIT), {}, deps);
+    expect(init.json?.result.instructions).toBe(mcpGuide(false));
+    const list = await call(rpc("tools/list"), {}, deps);
+    const names = (list.json?.result.tools as Array<{ name: string }>).map((t) => t.name);
+    expect(names).not.toContain(FEEDBACK_TOOL);
+    await queuedEvents(0);
+  });
+
+  test("the two states differ by the submit_feedback line alone", () => {
+    expect(mcpGuide(true).replace(/^6\. submit_feedback.*\n/m, "")).toBe(mcpGuide(false));
   });
 
   test("holds instructions only: no id, no name of a set or a player", () => {
-    expect(MCP_GUIDE).not.toMatch(/[a-z0-9]{25,}/);
+    expect(mcpGuide(true)).not.toMatch(/[a-z0-9]{25,}/);
+    expect(mcpGuide(false)).not.toMatch(/[a-z0-9]{25,}/);
   });
 });
 
@@ -1565,21 +1599,20 @@ describe("a refusal is reported to Clerk and answered as before", () => {
     expect(JSON.stringify(events)).not.toContain("SENTINEL_MADE_UP_TOOL");
   });
 
-  test("a request with no credential never waits and does not use up the refusal wait", async () => {
+  test("a request with no credential never waits and never asks the limiter", async () => {
     stubClerk({ verify: { status: 401, body: {} } });
-    const { deps } = reportingDeps();
+    const { deps } = reportingDeps(fakeDeps(undefined, { refusalWait: "once" }));
     const t0 = Date.now();
     await call(rpc("tools/list"), { token: null }, deps);
     await call(rpc("tools/list"), { token: null }, deps);
     expect(Date.now() - t0).toBeLessThan(100);
-    // They did not use up the once-per-interval wait that a refusal with a credential gets.
-    expect(claimRefusalWait()).toBe(true);
+    expect(deps.refusalWaitAsked).toBe(0);
     await queuedEvents(0);
   });
 
-  test("refusals back to back: only the first waits for its report, and every report still goes out", async () => {
+  test("refusals back to back: only the first waits for its report; the second answers at once", async () => {
     stubClerk({ verify: { status: 401, body: {} } });
-    const { deps, reports } = reportingDeps();
+    const { deps, reports } = reportingDeps(fakeDeps(undefined, { refusalWait: "once" }));
     const first = Date.now();
     const a = await call(rpc("tools/list"), { token: "ak_live_not_a_real_key" }, deps);
     const firstMs = Date.now() - first;
@@ -1589,24 +1622,57 @@ describe("a refusal is reported to Clerk and answered as before", () => {
     expect([a.res.status, b.res.status]).toEqual([401, 401]);
     expect(a.res.headers.get("www-authenticate")).toBe(CHALLENGE);
     expect(b.res.headers.get("www-authenticate")).toBe(CHALLENGE);
+    expect(deps.refusalWaitAsked).toBe(2);
     expect(firstMs).toBeGreaterThanOrEqual(800);
     expect(secondMs).toBeLessThan(50);
+    // The waited refusal is reported; the other's report is mostly not (accepted),
+    // and neither carries a credential.
     expect(eventsOf(reports)).toHaveLength(1);
-    // The second refusal's report is gathered after its answer; the next verified
-    // request's flush hands it off.
-    await new Promise((r) => setTimeout(r, 1200));
-    keyWith(["sets:read", "sets:build"]);
-    await call(rpc("tools/list"), {}, deps);
-    const events = eventsOf(reports);
-    expect(events.filter((e) => e.type === "auth_failure")).toHaveLength(2);
-    expect(reports.map((r) => r.batch).join("")).not.toContain("ak_live_another_bad_key");
+    expect(reports.map((r) => r.batch).join("")).not.toContain("ak_live_");
+    await queuedEvents(0);
   });
 
-  test("a refusal waits again once the interval has passed", () => {
-    expect(claimRefusalWait(1000)).toBe(true);
-    expect(claimRefusalWait(1000 + REFUSAL_WAIT_INTERVAL_MS - 1)).toBe(false);
-    expect(claimRefusalWait(1000 + REFUSAL_WAIT_INTERVAL_MS)).toBe(true);
-    expect(claimRefusalWait(1000 + REFUSAL_WAIT_INTERVAL_MS + 5)).toBe(false);
+  test("the limiter grants the wait: the refusal waits for its report", async () => {
+    stubClerk({ verify: { status: 401, body: {} } });
+    const { deps, reports } = reportingDeps(fakeDeps(undefined, { refusalWait: "once" }));
+    const started = Date.now();
+    const { res } = await call(rpc("tools/list"), { token: "ak_live_not_a_real_key" }, deps);
+    expect(res.status).toBe(401);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(800);
+    expect(eventsOf(reports)).toHaveLength(1);
+  });
+
+  test("the limiter denies the wait: the same 401 at once", async () => {
+    stubClerk({ verify: { status: 401, body: {} } });
+    const { deps } = reportingDeps(fakeDeps(undefined, { refusalWait: "denied" }));
+    const started = Date.now();
+    const { res, json } = await call(rpc("tools/list"), { token: "ak_live_not_a_real_key" }, deps);
+    expect(Date.now() - started).toBeLessThan(50);
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toBe(CHALLENGE);
+    expect(json).toEqual({ error: "invalid credentials" });
+    await queuedEvents(0);
+  });
+
+  test("the limiter throws: the same 401, no wait", async () => {
+    stubClerk({ verify: { status: 401, body: {} } });
+    const { deps } = reportingDeps(fakeDeps(undefined, { refusalWait: "throws" }));
+    const started = Date.now();
+    const { res, json } = await call(rpc("tools/list"), { token: "ak_live_not_a_real_key" }, deps);
+    expect(Date.now() - started).toBeLessThan(50);
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toBe(CHALLENGE);
+    expect(json).toEqual({ error: "invalid credentials" });
+    expect(deps.refusalWaitAsked).toBe(1);
+    await queuedEvents(0);
+  });
+
+  test("with reporting off a refusal does not touch the limiter", async () => {
+    stubClerk({ verify: { status: 401, body: {} } });
+    const deps = fakeDeps(undefined, { refusalWait: "once" });
+    const { res } = await call(rpc("tools/list"), { token: "ak_live_not_a_real_key" }, deps);
+    expect(res.status).toBe(401);
+    expect(deps.refusalWaitAsked).toBe(0);
   });
 
   test("a header the wrapper rejects is judged by our own verifier: the same log and status as before", async () => {
@@ -1801,6 +1867,6 @@ describe("submit_feedback: a read tool like the others", () => {
   });
 
   test("the guide names it in one line", () => {
-    expect(MCP_GUIDE).toContain("submit_feedback tells NeonBinder's developers about a gap in these tools");
+    expect(mcpGuide(true)).toContain("submit_feedback tells NeonBinder's developers about a gap in these tools");
   });
 });

@@ -11,7 +11,9 @@ import {
   MCP_CALLS_PER_MINUTE,
   MCP_SESSIONS_PER_MINUTE,
   MCP_WRITES_PER_MINUTE,
+  REFUSAL_WAIT_INTERVAL_MS,
   takeMcpCall,
+  takeMcpRefusalReportWait,
   takeMcpSession,
 } from "./limits";
 
@@ -116,5 +118,38 @@ describe("takeMcpSession", () => {
     const t = newT();
     for (let i = 0; i < MCP_SESSIONS_PER_MINUTE; i += 1) await takeSession(t, "user_a");
     expect(await take(t, { subject: "user_a", credentialId: "ak_a" }, "calls")).toBe(true);
+  });
+});
+
+describe("takeMcpRefusalReportWait", () => {
+  const takeWait = (t: ReturnType<typeof newT>) =>
+    t.run(async (ctx) => takeMcpRefusalReportWait(ctx as never));
+
+  test("one refusal in ten seconds is granted; the next is not", async () => {
+    expect(REFUSAL_WAIT_INTERVAL_MS).toBe(10_000);
+    const t = newT();
+    expect(await takeWait(t)).toBe(true);
+    expect(await takeWait(t)).toBe(false);
+    expect(await takeWait(t)).toBe(false);
+  });
+
+  test("the token comes back after the interval", async () => {
+    const t = newT();
+    expect(await takeWait(t)).toBe(true);
+    expect(await takeWait(t)).toBe(false);
+    const real = Date.now;
+    const base = real();
+    Date.now = () => base + REFUSAL_WAIT_INTERVAL_MS + 100;
+    try {
+      expect(await takeWait(t)).toBe(true);
+    } finally {
+      Date.now = real;
+    }
+  });
+
+  test("a limiter that fails is not granted, and does not throw", async () => {
+    // No rate-limiter component registered: every call into it fails.
+    const t = convexTest(schema, modules);
+    expect(await takeWait(t)).toBe(false);
   });
 });

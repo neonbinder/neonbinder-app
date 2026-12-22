@@ -32,13 +32,15 @@ import { z } from "zod";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { McpScope } from "./auth";
-import { MCP_GUIDE } from "./guide";
+import { mcpGuide } from "./guide";
 import { sanitizeDeep } from "./sanitize";
 
 /** What a tool may reach: the loopback client for the caller's own session. */
 export type ToolContext = {
   /** A Convex client already authenticated as the caller. Throws if no session. */
   convex: () => Promise<Pick<ConvexHttpClient, "query" | "action">>;
+  /** True when this caller's tools include `submit_feedback` (the guide names it only then). */
+  feedbackOffered: boolean;
 };
 
 export type ToolOutput = {
@@ -254,7 +256,7 @@ const guide = defineTool({
   writes: false,
   annotations: READ_ANNOTATIONS,
   inputSchema: {},
-  run: async () => ({ text: MCP_GUIDE }),
+  run: async (_args, ctx) => ({ text: mcpGuide(ctx.feedbackOffered) }),
 });
 
 const setsToBuild = defineTool({
