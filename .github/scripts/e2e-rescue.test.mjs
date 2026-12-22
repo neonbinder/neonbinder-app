@@ -232,6 +232,19 @@ test("a shard that failed anywhere but in its test run is refused", () => {
   refuses(() => buildPlan(greenButStepRed), /shard 1 is green but a step is not/);
 });
 
+test("a shard with any other step cancelled, unfinished or timed out is refused", () => {
+  for (const conclusion of ["cancelled", null, "timed_out"]) {
+    for (const [i, why] of [
+      [0, /shard 1 is green but a step is not/],
+      [2, /shard 3 failed outside "Run desktop shard 3\/8"/],
+    ]) {
+      const w = world();
+      w.jobs[i].steps.push({ name: "Post Run x", status: "completed", conclusion });
+      refuses(() => buildPlan(w), why, `shard ${i + 1} ${conclusion}`);
+    }
+  }
+});
+
 // ROW: Shard report missing, duplicated, unparseable, from another attempt, or
 // with top-level errors -> red
 test("a shard report that is missing, or has top-level errors or an unexpected shape, is refused", () => {
@@ -404,6 +417,13 @@ test("any test that did not plainly pass or fail twice is refused", () => {
     w.reports.get(i).suites[1].specs[0].tests[0].expectedStatus = "failed";
     refuses(() => buildPlan(w), new RegExp(`shard ${i}: area/spec-${i}\\.spec\\.ts is`));
   }
+});
+
+test("a retried pass of a test expected to fail is refused, not counted green", () => {
+  const w = world({ red: [3] });
+  reshard(w, 5, [bootSuite(), suite(spec(5), [one("e2e", "feature 5", ["failed", "passed"])])]);
+  w.reports.get(5).suites[1].specs[0].tests[0].expectedStatus = "failed";
+  refuses(() => buildPlan(w), /shard 5: area\/spec-5\.spec\.ts is flaky/);
 });
 
 // ROW: Unsafe or unplanned spec path -> red
@@ -607,6 +627,19 @@ test("plan is not eligible on a missing or unreadable input, and a report cannot
   assert.doesNotMatch(r.stdout, /##\[/);
 });
 
+test("plan's reason is fenced in the step summary, so its text cannot become Markdown", () => {
+  const w = world();
+  w.jobs[0].name = "x [click](https://example.invalid) ```\r\n```\u2028![i](https://example.invalid/i.png)";
+  const d = disk(w);
+  const r = cli(d.planArgs("plan", ["--out", d.at("plan.json")]), { GITHUB_STEP_SUMMARY: d.at("summary.md") });
+  assert.equal(r.status, 0, r.stderr);
+  const lines = readFileSync(d.at("summary.md"), "utf8").split(/\r\n|\r|\n|\u2028|\u2029/);
+  // Blank, fence, one line holding the whole reason, fence: nothing in it can close the fence.
+  assert.equal(lines.length, 5, JSON.stringify(lines));
+  assert.deepEqual([lines[0], lines[1], lines[3], lines[4]], ["", "```", "```", ""]);
+  assert.match(lines[2], /^Rescue \(desktop\): not eligible: unexpected job name: x \[click\]/);
+});
+
 test("judge writes the verdict, prints one E2E-RESCUE line and exits 0 only when rescued", () => {
   const d = rescued();
   const r = judge(d);
@@ -694,6 +727,22 @@ test("confirm fails, and writes no list, when the gate disagrees with the rescue
   const d = rescued();
   judge(d);
   assert.equal(confirm(d, { GITHUB_SHA: "other" }).status, 1);
+});
+
+test("confirm judges the rescue against its own plan, not the rescue's", () => {
+  const w = world();
+  reshard(w, 3, [bootSuite(), suite(spec(3), [one("e2e", "feature 3", ["failed", "failed"]), one("e2e", "sibling")])]);
+  const d = rescued(disk(w));
+  // The rescue's plan and report agree with each other, and leave a test out.
+  const theirs = d.json(`${folder}/plan.json`);
+  const cut = { ...theirs, fileTests: theirs.fileTests.filter((k) => !k.includes("sibling")) };
+  d.put(`${folder}/plan.json`, cut);
+  d.put(`${folder}/report/results.json`, rescueReport(cut));
+  assert.equal(judge(d).status, 0);
+  const r = confirm(d);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /a different set of tests/);
+  assert.equal(existsSync(d.at("rescued.json")), false);
 });
 
 test("a bad command line exits 2", () => {

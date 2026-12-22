@@ -388,7 +388,8 @@ function cliPlan(args, env) {
   process.stdout.write(`eligible=${plan.eligible}\nreason=${plan.reason}\n`);
   const line = `Rescue (${clean(args.pass)}): ${plan.eligible ? "eligible" : "not eligible"}: ${plan.reason}`;
   process.stderr.write(`${line}\n`);
-  summary(env, line);
+  // Fenced: the reason carries report text, and the summary is Markdown.
+  summary(env, `\n\`\`\`\n${line}\n\`\`\``);
   return 0;
 }
 

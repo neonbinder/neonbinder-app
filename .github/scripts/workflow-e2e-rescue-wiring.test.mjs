@@ -45,23 +45,21 @@ const SECRETS = [
   "VERCEL_AUTOMATION_BYPASS_SECRET",
 ];
 
-for (const [pass, project, needs, since] of [
-  ["desktop", "e2e", "[setup, seed, shard-desktop]", "needs.seed.outputs.seed_since_ms"],
-  ["mobile", "e2e-mobile", "[setup, seed-mobile, shard-mobile]", "needs.seed-mobile.outputs.seed_since_ms"],
+for (const [pass, project, needs, since, when] of [
+  [
+    "desktop", "e2e", "[setup, seed, shard-desktop]", "needs.seed.outputs.seed_since_ms",
+    "${{ !cancelled() && needs.setup.result == 'success' && needs.seed.result == 'success' && needs.shard-desktop.result != 'success' }}",
+  ],
+  [
+    "mobile", "e2e-mobile", "[setup, seed-mobile, shard-mobile]", "needs.seed-mobile.outputs.seed_since_ms",
+    "${{ !cancelled() && needs.setup.result == 'success' && needs.seed-mobile.result == 'success' && needs.seed-mobile.outputs.desktop_green == 'true' && needs.shard-mobile.result != 'success' }}",
+  ],
 ]) {
   test(`e2e.yml rescue-${pass} calls the rescue after its shards, only on a pass that is not green`, () => {
     const j = job(e2e, `rescue-${pass}`);
     assert.ok(j.includes(`    needs: ${needs}\n`), "needs");
-    const cond = j.match(/^ {4}if: (.*)$/m)?.[1] ?? "";
-    assert.match(cond, /!cancelled\(\)/);
-    assert.match(cond, new RegExp(`needs\\.shard-${pass}\\.result != 'success'`));
-    assert.match(cond, /needs\.setup\.result == 'success'/);
-    if (pass === "mobile") {
-      assert.match(cond, /needs\.seed-mobile\.result == 'success'/);
-      assert.match(cond, /needs\.seed-mobile\.outputs\.desktop_green == 'true'/);
-    } else {
-      assert.match(cond, /needs\.seed\.result == 'success'/);
-    }
+    // The whole expression: one `||` in place of an `&&` runs it on a green pass.
+    assert.equal(j.match(/^ {4}if: (.*)$/m)?.[1], when);
     assert.ok(j.includes("    uses: ./.github/workflows/e2e-rescue.yml\n"));
     // seed-mobile waits for `rescue-desktop / rescue`: no display name.
     assert.doesNotMatch(j, /^ {4}name:/m);
@@ -111,10 +109,20 @@ test("the gate confirms a rescue itself, before judging, and publishes only afte
   for (const title of ["Confirm the rescue", "Verify results", "Shard jobs", "Publish the verdict"]) {
     assert.doesNotMatch(step(e2e, "e2e", title), /continue-on-error/, title);
   }
-  for (const title of ["Shard jobs", "Publish the verdict"]) {
+  // Each value from its own job: a crossed one passes a pass on the other's result.
+  const SHARDS = ["shard-desktop", "shard-mobile"];
+  const RESCUES = ["rescue-desktop", "rescue-mobile"];
+  for (const [title, jobs] of [
+    ["Upstream jobs", [...SHARDS, ...RESCUES]],
+    ["Confirm the rescue", RESCUES],
+    ["Shard jobs", [...SHARDS, ...RESCUES]],
+    ["Publish the verdict", [...SHARDS, ...RESCUES]],
+  ]) {
     const s = step(e2e, "e2e", title);
-    for (const v of ["R_SHARD_DESKTOP", "R_SHARD_MOBILE", "R_RESCUE_DESKTOP", "R_RESCUE_MOBILE"]) {
-      assert.match(s, new RegExp(`${v}: \\$\\{\\{ needs\\.`), `${title} ${v}`);
+    for (const name of jobs) {
+      const [kind, pass] = name.split("-");
+      const line = `\n          R_${kind.toUpperCase()}_${pass.toUpperCase()}: \${{ needs.${name}.result }}\n`;
+      assert.ok(`${s}\n`.includes(line), `${title}: ${name}`);
     }
   }
   const gate = job(e2e, "e2e");
@@ -179,4 +187,72 @@ test("e2e-rescue.yml touches the preview only for an eligible plan, and runs the
   assert.ok(at(j, "e2e-seed-reset.sh") < at(j, "--project=setup"));
   assert.ok(at(j, "--project=setup") < at(j, "--retries=0"));
   assert.ok(j.includes("name: pw-rescue-${{ inputs.pass }}-a${{ github.run_attempt }}\n"));
+});
+
+// A swallowed exit code turns a red into a green with no verdict ever seeing it.
+test("no step that can find a red swallows its exit code", () => {
+  const reset = step(rescue, "rescue", "Scripted reset + reference catalogue for the rescue (e2e-seed-reset.sh)");
+  assert.match(reset, /\n {10}set -euo pipefail\n/);
+  assert.match(reset, /\n {10}\.\/e2e-seed-reset\.sh\s*$/);
+  const judge = step(rescue, "rescue", "Judge the rescue");
+  assert.doesNotMatch(judge, /\|\||set \+e/);
+  assert.match(judge, /--out pw-rescue-out\/verdict\.json\s*$/);
+  const run = step(rescue, "rescue", "Run the red spec files again (no retry)");
+  assert.match(run, /The plan lists no spec file\."\n {12}exit 1\n {10}fi\n/);
+  const confirm = step(e2e, "e2e", "Confirm the rescue");
+  assert.match(confirm, /--out pw-merged\/rescued\.json\n {10}done\s*$/);
+  assert.doesNotMatch(confirm, /set \+e|\|\| true/);
+  const verify = step(e2e, "e2e", "Verify results");
+  assert.match(verify, /\n {10}set -euo pipefail\n/);
+  assert.match(verify, /pw-merged\/results\.json projects\.txt pw-merged\/rescued\.json\s*$/);
+  assert.doesNotMatch(verify, /set \+e|\|\| true/);
+});
+
+// The job names, step names, artifact names and paths that e2e.yml writes and
+// the rescue reads. A drift fails closed, so the rescue would be dead and green
+// runs would never say so.
+test("the rescue reads what e2e.yml writes", () => {
+  const plan = step(rescue, "rescue", "Decide whether the pass can be rescued");
+  const confirm = step(e2e, "e2e", "Confirm the rescue");
+  const list = step(rescue, "rescue", "List this pass's shard jobs");
+
+  for (const pass of ["desktop", "mobile"]) {
+    const shard = job(e2e, `shard-${pass}`);
+    const n = shard.match(/^ {10}- \{ shard: /gm)?.length ?? 0;
+    assert.ok(n > 1, `shard-${pass} matrix`);
+    // The job is listed as `shard-<pass> (i, worker)`: no display name.
+    assert.doesNotMatch(shard, /^ {4}name:/m);
+    assert.ok(shard.includes(`- name: Run ${pass} shard \${{ matrix.shard }}/${n}\n`), `shard-${pass} run step`);
+    assert.ok(shard.includes(`name: pw-report-${pass}-\${{ matrix.shard }}-a\${{ github.run_attempt }}\n`), "report artifact");
+    for (const s of [plan, confirm]) {
+      assert.ok(s.includes(`--shards ${n} `), `--shards ${n}`);
+    }
+    for (const s of [list, confirm]) {
+      assert.ok(s.includes(`--count ${n} `), `--count ${n}`);
+    }
+  }
+  assert.ok(list.includes('--pattern "^shard-${PASS} \\\\("'));
+  assert.ok(confirm.includes('--pattern "^shard-${pass} \\\\("'));
+
+  // The rescue downloads this pass's reports; the gate downloads those and the
+  // rescue's own (`pw-re*` covers pw-report-* and pw-rescue-*).
+  const downloads = (text, name) => steps(text, name).filter((s) => s.includes("actions/download-artifact@"));
+  const mine = downloads(rescue, "rescue");
+  assert.equal(mine.length, 3);
+  for (const s of mine) {
+    assert.match(s, /\n {10}pattern: pw-report-\$\{\{ inputs\.pass \}\}-\*\n {10}path: apps\/web\/pw-shards(\n|$)/);
+  }
+  const gate = downloads(e2e, "e2e");
+  assert.equal(gate.length, 3);
+  for (const s of gate) assert.match(s, /\n {10}pattern: pw-re\*\n {10}path: apps\/web\/pw-all(\n|$)/);
+
+  // What the rescue writes is what it uploads and what the gate reads.
+  const dirs = [...job(rescue, "rescue").matchAll(/PW_REPORT_DIR: (\S+)/g)].map((m) => m[1]);
+  assert.deepEqual(dirs, ["pw-rescue-out/setup", "pw-rescue-out/report"]);
+  assert.match(step(rescue, "rescue", "Upload the rescue report"), /\n {10}path: apps\/web\/pw-rescue-out\/\n/);
+
+  // Newest report per shard, and the planned list of THIS pass's project.
+  assert.ok(plan.includes('node scripts/pick-report-attempts.mjs pw-shards "$RUN_ATTEMPT"'));
+  assert.ok(plan.includes('node playwright/shard-plan.mjs 1 1 --project "$PROJECT" '));
+  assert.ok(confirm.includes('node playwright/shard-plan.mjs 1 1 --project "$project" '));
 });

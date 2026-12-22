@@ -18,7 +18,7 @@ const result = (projectName, status) => ({
 const suite = (file, title, project, status) => ({ file, specs: [{ title, tests: [result(project, status)] }] });
 
 // `red` lists "project file" pairs that are failed in the merged report.
-function verify({ red = [], rescued, raw, env = {}, extra = [] } = {}) {
+function verify({ red = [], rescued, raw, env = {}, extra = [], planned = "a.spec.ts\nb.spec.ts\n" } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "nb-verify-"));
   const w = (name, content) => writeFileSync(join(dir, name), content);
   const suites = [suite("setup.spec.ts", "seed", "setup", "passed"), suite("setup.spec.ts", "seed again", "setup", "passed")];
@@ -29,7 +29,7 @@ function verify({ red = [], rescued, raw, env = {}, extra = [] } = {}) {
   }
   w("results.json", JSON.stringify({ suites: [...suites, ...extra] }));
   w("projects.txt", "e2e\ne2e-mobile\n");
-  w("planned-e2e.txt", "a.spec.ts\nb.spec.ts\n");
+  w("planned-e2e.txt", planned);
   w("planned-e2e-mobile.txt", "a.spec.ts\nb.spec.ts\n");
   if (rescued) w("rescued.json", JSON.stringify({ tests: rescued }));
   if (raw !== undefined) w("rescued.json", raw);
@@ -93,6 +93,12 @@ test("a skipped test is not excused unless listed, and a listed list cannot hide
   assert.equal(skipped.status, 1);
   const missing = verify({ rescued: [entry("e2e", "c.spec.ts")] });
   assert.equal(missing.status, 1);
+});
+
+test("a rescued entry does not stand in for a planned spec that produced no result", () => {
+  const r = verify({ planned: "a.spec.ts\nb.spec.ts\nc.spec.ts\n", rescued: [entry("e2e", "c.spec.ts")] });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /::error::planned spec produced no result on \[e2e\]: c\.spec\.ts/);
 });
 
 test("an unreadable or malformed rescued list is red", () => {
