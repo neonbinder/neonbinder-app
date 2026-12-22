@@ -118,6 +118,14 @@ Reference specs that show the patterns below:
    runs in an ordinary shard and retries like any other. A fresh-only spec's
    retry after its commit fails by name at its "nothing exists yet"
    precondition; read the first attempt's error (Gotchas, "Fresh-only specs").
+   **Then CI tries once more on a fresh seed (NEO-935).** If a pass is
+   otherwise complete and only 1 or 2 tests are red after their retry, the
+   `rescue-desktop` / `rescue-mobile` job (`e2e-rescue.yml`) resets and seeds
+   the preview again and runs those tests' spec files with `--retries=0`. All
+   of them passing makes the run green. Three or more red tests, a shard that
+   broke anywhere else, or any skip or retry in the rescue stays red. A rescue
+   is a luckier red: it goes on the `ci-fail` ticket like any other. Nothing
+   changes about how a spec is written, and local runs have no rescue.
 6. **Public repo.** No secrets, account ids, internal URLs or deployment
    slugs in any file, comment, log line or artifact. Never `git add -A`,
    never `git stash` in a shared worktree.
@@ -1555,7 +1563,15 @@ PR in two passes, each on a freshly seeded preview:
 
 ```
 setup -> seed -> shard-desktop x8 -> seed-mobile -> shard-mobile x8 -> e2e (gate) -> report
+                        (red only) rescue-desktop ^     (red only) rescue-mobile ^
 ```
+
+A pass with a shard that did not succeed goes to its rescue job first (hard
+rule 5); `seed-mobile` waits for the desktop one before its own reset, and
+"desktop is red" below means red and not rescued. The rescue's reports are the
+`pw-rescue-<pass>-a<attempt>` artifact and are never merged: the merged report
+still shows the rescued test red, and the job summary and PR comment say
+"rescued on a fresh seed".
 
 `seed` is the scripted reset plus the `setup` project (worker 0); the desktop
 shards run `--project=e2e`. `seed-mobile` starts right after `seed` (NEO-628), installs
