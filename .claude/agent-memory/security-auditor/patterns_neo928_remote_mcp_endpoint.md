@@ -220,3 +220,21 @@ destructive tools `destructiveHint`. See also [[patterns-neo172-machine-auth]].
 - A flag-gated tool also needs its name gated in the scope pre-check
   (`scopeForTool(name, offered)`), and the instructions text varies by the flag
   for any verified caller, including a non-admin whose tools/list is empty.
+
+## Skill round (set-builder skill drives Tidy Up through the MCP)
+
+- Seeded deployments share prod `_id`s for the eight reference-seed tables
+  (`convex import --replace` of a snapshot keeps `_id`), sets
+  (`selectorOptions`) included; cards are not seeded. So "the set id from the
+  browser resolves through the connector" and "the set has cards" are NOT proof
+  that connector and browser hit the same deployment. Only a positive check of
+  the connector's server against the environment the operator named is. A
+  skill that detects a mismatch by an empty result also runs `set_autolink`
+  (a write) before the check: order the check before the first MCP call.
+- `submit_feedback` lands in a vendor dashboard, outside NB: skill wording must
+  forbid set/card/player/team names and ids, checklist or marketplace text, and
+  URLs, not just "card data". Untrusted evidence text copied into feedback is
+  an exfiltration path an injected checklist note can steer.
+- "Follow the guide's rules" hands instruction authority to text a deployment
+  serves; a preview runs PR code. State precedence (skill + operator win; the
+  guide narrows, never widens).
