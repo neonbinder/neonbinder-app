@@ -1,32 +1,46 @@
 ---
 name: patterns-capped-list-count-and-step-timings
-description: A count whose page list is capped (smart binder MAX_NEEDS 900) and other specs' writes move it; guard page asserts by an upper bound; measure waits with test.step durations from the JSON report
+description: Force a capped count (smart binder MAX_NEEDS 900) under and past the cap on every run with a big per-attempt pasted set; rule set order decides which slots are drawn; test.step durations for timings
 metadata:
   type: feedback
 ---
 
-**Shared-catalogue counts move under you.** A smart binder on 2024 Topps Chrome with
-"Show every parallel" counts every built parallel; base-parallels-build-from-section builds
-one (300 cards) per seed, which takes the need past the 900 slots the binder draws
-(NEO-925: 622 need fresh, 922 after the build). Assert "at least" (before + the cards you
-know), never an exact delta, and record the state with
-`test.info().annotations.push({ type, description })` so the report says which one ran.
+**Never let another spec's writes decide which side of a cap you test.** A smart binder on
+2024 Topps Chrome with "Show every parallel" counts every built parallel; base-parallels-
+build-from-section builds one (300 cards) per seed, so a spec relying on it is past the 900
+slots only sometimes (coverage audit, NEO-925: a regression past 900 could stay green).
+Force it with per-attempt data instead:
+- A big per-attempt set in seconds: `drillToCustomSet(page, env, { set, variantType: "Insert",
+  variant: "Base" })` (the worker's custom sport: no lookup), `usePastedChecklist` of N rows
+  `i,Big Xyz<token>,No Team` (one minted name), `syncChecklistButton`, then
+  `settleWalkAfterCommit(saved, { opens: true })` + `saveForLater`. 350 cards saved + walk
+  open measured 3.2 s. An Insert counts before the parallels toggle; a Parallel leaf has no
+  "Add the official checklist" (its Sync slot builds from source), so it cannot be pasted.
+- Size it so before < 900 < after on the seed's own numbers (NEO-925: TC Base + Future Stars
+  = 319 needs; +350 = 669 before; +Gold Wave 300 = 972 after; 1,272 with one more parallel).
+  Hard-assert both sides, and record the numbers in an annotation (a record, never a branch).
 
-**Pages past a cap: guard by an upper bound, not by hope.** The binder draws only the
-first 900 empty slots in walk order (Base, Insert, then parallels by name). A page of
-parallel P is certain only while `needBefore + others < 900`, where
-`others = need - (needBefore + P's cards + your own cards)` is every slot that could sort
-ahead of P. Assert P's pages inside that guard; outside, annotate and skip only that part.
+**Which slots are drawn = the rule's set order; which page shows first = checklist order.**
+`binderNeeds` keeps the first 900 fits rows in walk order: a Set line walks its sets in the
+order they were picked in the dialog, each set Base, Insert, then parallels. The pages are
+then sorted client-side by year, set name (`compareCards`). So: pick your own small parallel
+set FIRST in the rule (its slots always drawn) and name it to sort first (`sbp` < `Topps`):
+its empty slots are on page 1, beside the cover's count, on every run, so one
+`expectAccessible` covers cover + first drawn page. Put the big set in a later year so its
+pages file last; a pre-toggle "no parallel page" walk can stop at its first page instead of
+the back cover. A seeded parallel's pages (Gold Wave) are not deterministic past the cap:
+prove them by the count, not by paging.
 
 **Read a count line without waiting:** `Number(re.exec((await loc.allTextContents())[0] ?? "")?.[1])`
-gives NaN while the line is absent, so an `expect.poll` never hangs on `textContent()`
-when the line vanishes mid-recompute.
+gives NaN while the line is absent, so an `expect.poll` never hangs on `textContent()`.
 
-**Measured times without a trace:** wrap each wait in `test.step("name", ...)`; the
-run's `<project>.json` carries `results[].steps[].duration`. A green run keeps no trace,
-so this is the way to report a wait's real length (Jason's rule: >7 s only while the UI
-shows a waiting state). Poll backoff makes a short step read ~1.9 s; treat it as an upper bound.
+**Measured times without a trace:** wrap each wait in `test.step("name", ...)`; the run's
+`<project>.json` carries `results[].steps[].duration`. Poll backoff makes a short step read
+~0.9-1.9 s; treat it as an upper bound. The recount grows with the fits rows: "Finding cards"
+up 3.3 s at 972 rows, 5.9 s at 1,272 locally (budget 7 s; Jason allows longer only while a
+waiting line is up, and the budget is the coordinator's call).
 
-Plant for a "count survives the cap" product fix: make the tally return null when the
-read is truncated; the spec reds at the count poll with `Received NaN`.
-Related: [[patterns-e2e-run-tool-in-practice]].
+Plant for "count survives the cap": in `binderNeeds` make `counted` false with
+`over < 0 &&` (a bare `false &&` fails Convex's typecheck on the narrowed `state`); the spec
+reds at the count poll with `Received NaN`.
+Related: [[patterns-e2e-run-tool-in-practice]], [[patterns-smart-binder-cover-count-vanishes-past-max-needs]].

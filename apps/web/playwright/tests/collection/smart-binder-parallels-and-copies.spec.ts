@@ -6,32 +6,39 @@
 // only in a box, and opens it on the Inventory side ("the fluid movement
 // between Inventory & Collection").
 //
-// The spec first makes a set of its own, `sbp<token>` under Baseball › 2024 ›
-// Topps, with one parallel, `Parallel` › `Wave<token>`, of three hand-added
-// cards. On the seed's 2024 Topps Chrome the collector has two Base cards in
-// Main, X and Y, and makes a smart binder whose rule is both sets; Find cards
-// files Y there. One Wave card, G, goes into Unsorted (a box) from the
-// Inventory checklist, and a second copy of Y into Main.
+// The spec first makes two sets of its own: `sbp<token>` under Baseball › 2024
+// › Topps, with one parallel, `Parallel` › `Wave<token>`, of three hand-added
+// cards; and `sbq<token>` under the worker's custom sport › 2026 › Topps, an
+// `Insert` › `Base` of 350 cards from a pasted checklist (one minted name, so
+// no lookup; the Tidy Up walk that opens is closed with Save for later). On
+// the seed's 2024 Topps Chrome the collector has two Base cards in Main, X and
+// Y, and makes a smart binder whose rule is the three sets, picked in that
+// order: sbp, Topps Chrome, sbq. Find cards files Y there. One Wave card, G,
+// goes into Unsorted (a box) from the Inventory checklist, and a second copy
+// of Y into Main.
 // - The dashboard's "Could fit your smart binders" lists X (a Collection
 //   link) and G ("In Unsorted", its box by name, an Inventory link: its panel opens on that
 //   side), and leaves Y out: it is filed in the binder and the binder takes
 //   one copy.
-// - The binder, sorted with empty slots, has no Gold Wave page while Show
-//   every parallel is off (the binder holds no Gold Wave card); ticked, the
-//   need count grows by at least Gold Wave's cards and Wave's, and Gold
-//   Wave's empty slots appear. (Gold Wave, a seeded parallel nobody owns, is
-//   the one with hundreds of slots to page through; Wave's three may fall past
-//   the binder's slot cap, so no page of Wave's is asserted.)
-// - The binder draws only its first 900 empty slots (`MAX_NEEDS`), but the
-//   cover counts them all: once another spec has built a Topps Chrome
-//   parallel (base-parallels-build-from-section builds one per seed), the
-//   need passes 900 and the cover still reads "1 have, N need". The spec
-//   passes either way and records which it saw (annotation `needs-cap`).
+// - The binder, sorted with empty slots, with Show every parallel off: the
+//   need is under the 900 empty slots it draws (`MAX_NEEDS`): Topps Chrome's
+//   Base and Future Stars plus sbq's 350, every one drawn. No Wave or Gold Wave
+//   page is among them (the binder holds no card of either), up to sbq's first
+//   page, which files after every 2024 page.
+// - Show every parallel ticked: the need grows by at least Gold Wave's cards
+//   and Wave's, and so passes 900 on every run (Topps Chrome's Base and
+//   Future Stars, sbq's 350 and Gold Wave's 300, whatever other spec has
+//   built another Topps Chrome parallel or not). The binder still draws only
+//   its first 900 slots, but the cover counts them all: "1 have, N need" with
+//   N over 900. The slots are drawn in the rule's order, so sbp's come first:
+//   Wave's empty slots are on page 1 (sbp files before Topps Chrome) on every
+//   run. Gold Wave's are counted, not paged to: how many slots sort ahead of
+//   them depends on which other Topps Chrome parallels another spec built.
 // - Find cards, copies off, offers X and G but not Y's second copy; with
 //   Take more than one copy ticked it offers Y too.
 //
-// R7/R7a: writes a hand-made, per-attempt set (`sbp<token>`, SET-REGISTRY.md)
-// with no marketplace id beneath it, and the signed-in user's own rows
+// R7/R7a: writes two hand-made, per-attempt sets (`sbp<token>`, `sbq<token>`,
+// SET-REGISTRY.md) with no marketplace id beneath them, and the signed-in user's own rows
 // (`collectionContainers`, `collectionCopies`, the binder's settings and fits,
 // the user's common price for Wave, left set with the set) on two Base cards
 // of the seed's 2024 Topps Chrome and one Wave card. Topps Chrome is only read:
@@ -39,9 +46,12 @@
 // of one changes what base-parallels-build-from-section reads). Self-cleaning
 // on any path (the finally): the binder is deleted (Y's copy goes back to
 // Main), every copy of X and Y is removed through the card drawer, and G is
-// typed back to 0; the set and its three cards stand (per attempt).
+// typed back to 0; both sets and their cards stand (per attempt), sbq's 350
+// still waiting on Tidy Up for their one name.
 //
-// R3: the set through `drillToCustom` / `addCardViaForm`, the cascade through
+// R3: the sets through `drillToCustom` / `addCardViaForm` and
+// `drillToCustomSet` / `usePastedChecklist` (a checklist-only Sync), the walk
+// through `settleWalkAfterCommit` / `saveForLater`, the cascade through
 // `support/collection.ts`, the binder's deletion through `deleteBinder`, the
 // dashboard's load through `expectDashboardLoaded`.
 // R5: every step at 7 s; no exception taken.
@@ -64,12 +74,23 @@ import {
 } from "../../support/collection";
 import { expectDashboardLoaded } from "../../support/dashboard";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { drillToCustom, setBuilderReady } from "../../support/set-builder";
+import { usePastedChecklist } from "../../support/published-checklist";
+import { drillToCustom, drillToCustomSet, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
+import { saveForLater, settleWalkAfterCommit } from "../../support/tidy-walk";
 
-/** Read only: its card count, and its pages in the binder. */
+/** Read only: its card count, and that no page of it is drawn while parallels are off. */
 const GOLD_WAVE: CollectorSet = { ...TOPPS_CHROME_2024, checklist: { type: "Parallel", name: "Gold Wave Refractors" } };
 /** The hand-added cards of this attempt's own parallel (card names `<First> Sbp<token>`). */
 const WAVE_FIRSTS = ["Ann", "Bob", "Cal"] as const;
+/** The empty slots a binder draws (`MAX_NEEDS`); the cover counts past it. */
+const DRAWN_SLOTS = 900;
+/**
+ * The cards of this attempt's second set, `sbq<token>`. With Topps Chrome's Base and Future
+ * Stars (319 needs on the seed, measured) they keep the need under `DRAWN_SLOTS` while
+ * parallels are off (669), and with Gold Wave's 300 alone they pass it once they are on (972),
+ * each with room to spare.
+ */
+const BIG_ROWS = 350;
 type Short = Awaited<ReturnType<typeof shortNameOf>>;
 
 /** The Collection's Checklists tab, on the seed's Base, looking through Main. */
@@ -120,6 +141,7 @@ test(
   async ({ page, signIn, env, isMobile }) => {
     const name = `Wall${env.ATTEMPT_TOKEN}`;
     const setName = `sbp${env.ATTEMPT_TOKEN}`;
+    const bigSet = `sbq${env.ATTEMPT_TOKEN}`;
     const waveName = `Wave${env.ATTEMPT_TOKEN}`;
     const WAVE: CollectorSet = { ...TOPPS_CHROME_2024, set: setName, checklist: { type: "Parallel", name: waveName } };
     const waveTitle = checklistTitle(WAVE);
@@ -153,6 +175,24 @@ test(
         await addCardViaForm(page, { cardNumber: String(i + 1), playerName: `${first} Sbp${env.ATTEMPT_TOKEN}` });
       }
 
+      // --- A second set of our own: 350 cards, from a pasted checklist --------------------------
+      // The worker's custom sport (no lookup for a name), 2026 (its pages file after every 2024
+      // page). One minted name on every row, `No Team`: a checklist-only Sync saves the cards,
+      // and the walk that opens for the name is closed (nothing in this spec reads a player).
+      await drillToCustomSet(page, env, { set: bigSet, variantType: "Insert", variant: "Base" });
+      await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
+      const bigRows = Array.from({ length: BIG_ROWS }, (_, i) => `${i + 1},Big Sbq${env.ATTEMPT_TOKEN},No Team`);
+      await usePastedChecklist(page, ["number,player,team", ...bigRows, ""].join("\n"), BIG_ROWS);
+      await syncChecklistButton(page).click();
+
+      // A step, so the report carries the save's measured time (our own write: 7 s).
+      await test.step(`sbq's ${BIG_ROWS} cards are saved and the walk opens`, async () => {
+        const saved = page.getByText(new RegExp(`^Saved ${BIG_ROWS} cards\\.`)).first();
+        expect(await settleWalkAfterCommit(page, saved, { opens: true }), "one unanswered name, so the walk opened").toBe(true);
+      });
+
+      await saveForLater(page);
+
       // --- X and Y into Main ---------------------------------------------------------------
       let checklist = await baseInMain(page);
       const rows = ordinaryBaseRows(checklist);
@@ -173,14 +213,14 @@ test(
       await newDialog.getByRole("textbox", { name: "Binder name" }).fill(name);
       await newDialog.getByRole("radio", { name: /^Smart: a rule helps fill it/ }).check();
       await newDialog.getByRole("combobox", { name: "Line 1" }).selectOption({ label: "Set" });
-      // One line, two sets: the seed's Topps Chrome and this attempt's own.
+      // One line, three sets, in the order the slots are worked out: this attempt's sbp (so
+      // Wave's slots come first, inside the 900 drawn), the seed's Topps Chrome, then sbq.
       const sets = newDialog.getByRole("combobox", { name: "Sets" });
-      await sets.fill("2024 Topps Chrome");
-      await newDialog.getByRole("option", { name: "2024 Topps Chrome", exact: true }).click();
-      await expect(newDialog.getByRole("button", { name: "Remove 2024 Topps Chrome" })).toBeVisible();
-      await sets.fill(setName);
-      await newDialog.getByRole("option", { name: `2024 ${setName}`, exact: true }).click();
-      await expect(newDialog.getByRole("button", { name: `Remove 2024 ${setName}` })).toBeVisible();
+      for (const label of [`2024 ${setName}`, "2024 Topps Chrome", `2026 ${bigSet}`]) {
+        await sets.fill(label);
+        await newDialog.getByRole("option", { name: label, exact: true }).click();
+        await expect(newDialog.getByRole("button", { name: `Remove ${label}`, exact: true })).toBeVisible();
+      }
       tidy.binder = true;
       await newDialog.getByRole("button", { name: "Put it on the shelf" }).click();
       await expect(newDialog).toBeHidden();
@@ -309,31 +349,41 @@ test(
       const needOf = async () => Number(/(\d+) need$/.exec((await tally.allTextContents())[0] ?? "")?.[1]);
       const needBefore = await needOf();
       expect(Number.isInteger(needBefore), "the cover reads 1 have, N need").toBe(true);
+      // Under the cap on every run: Topps Chrome's Base and Future Stars, and sbq's 350.
+      expect(needBefore, "sbq's cards are needs").toBeGreaterThan(BIG_ROWS);
+      expect(needBefore, `under the ${DRAWN_SLOTS} empty slots the binder draws`).toBeLessThan(DRAWN_SLOTS);
 
       const desk = page.getByRole("region", { name: `${name}, open`, exact: true });
       const next = page.getByRole("button", { name: isMobile ? "Next page" : "Next pages", exact: true });
       const goldPages = desk.getByRole("group", { name: /^Page \d+, .*Gold Wave/ });
+      const wavePages = desk.getByRole("group", { name: new RegExp(`^Page \\d+, .*\\b${waveName}$`) });
+      const bigPages = desk.getByRole("group", { name: new RegExp(`^Page \\d+, 2026 ${bigSet}\\b`) });
       // The page a turn lands on: one page per step on a phone, two (2s, 2s+1) on a desktop.
       const pageAt = (step: number) =>
         desk.getByRole("group", { name: new RegExp(`^Page ${isMobile ? step + 1 : step * 2}(, |$)`) });
-      // Every page, front to back: none is Gold Wave's (a bounded walk; the set is a few hundred cards).
       let steps = 0;
       // The empty slots are drawn: X, still in Main, is page 1's first slot and says so. (A
       // plant run read Next as off while the cover's count had landed and page 1 had not yet
-      // drawn its slots, so the walk starts only once they are on screen.)
+      // drawn its slots, so the walk starts only once they are on screen.) Page 1 is Topps
+      // Chrome's, so no Wave page (sbp files first) is drawn.
       await expect(
         desk
           .getByRole("group", { name: /^Page 1, 2024 Topps Chrome$/ })
           .getByRole("button", { name: new RegExp(`^${label(x)}\\b.*, in another binder\\. Move it here$`) }),
       ).toBeVisible();
+      await expect(wavePages).toHaveCount(0);
+      await expect(goldPages).toHaveCount(0);
+      // Every page front to back up to sbq's first (2026, after every 2024 page, so after where
+      // Gold Wave's would be): none is Gold Wave's. A bounded walk: ~40 pages of Topps Chrome.
       await expect(next).not.toHaveAttribute("aria-disabled", "true");
-      for (; steps < 120 && (await next.getAttribute("aria-disabled")) !== "true"; ) {
+      for (; steps < 120 && (await bigPages.count()) === 0; ) {
         await next.click();
         steps += 1;
         await expect(pageAt(steps)).toBeVisible();
         await expect(goldPages).toHaveCount(0);
       }
-      expect(steps, "the walk reached the back cover").toBeLessThan(120);
+      // Under the cap, sbq's slots are drawn too.
+      await expect(bigPages.first()).toBeVisible();
       expect(steps, "the binder has pages to turn").toBeGreaterThan(0);
 
       // --- Show every parallel: Gold Wave's empty slots appear ---------------------------------
@@ -352,10 +402,12 @@ test(
       // The fits are worked out again (the binder's existing pending state): the owned G shows
       // at once, the rest once the recompute lands. Then every Gold Wave and Wave card the rule
       // takes in is a need, and so is every card of any other Topps Chrome parallel another spec
-      // has built (base-parallels-build-from-section builds one per seed): "at least". The cover
-      // counts every slot, past the 900 the binder draws too. Until the new count lands it shows
-      // the previous one, so the final value is waited for, never the first change.
+      // has built (base-parallels-build-from-section builds one per seed): "at least". That is
+      // past the 900 the binder draws on every run, and the cover counts every slot. Until the
+      // new count lands it shows the previous one, so the final value is waited for, never the
+      // first change.
       const needAfter = needBefore + goldCards + waveCards;
+      expect(needAfter, `past the ${DRAWN_SLOTS} drawn whatever else is built`).toBeGreaterThan(DRAWN_SLOTS);
 
       // Within 7 s the collector is told the binder is finding cards, or the count has landed.
       // Each wait is a step, so the report carries its measured time.
@@ -369,10 +421,11 @@ test(
 
       // R5: then the line goes and the count is read, each at 7 s. Jason (2026-12-22) allows
       // longer only while the user is told they are waiting ("you can add an additional time if
-      // there is something that gets updated for the user"); none is needed. Measured locally
-      // (NEO-925, fits written four pages at a time), from Done to the count: under the cap
-      // (622 need) 3.2 s desktop, 3.7 s mobile; past it (922 need) 3.7 s on both. The count had
-      // landed each time the line went.
+      // there is something that gets updated for the user"); none is taken. Measured locally
+      // (NEO-925, fits written four pages at a time), from Done to the count, the line's own
+      // wait in brackets: 972 need (no other parallel built) 5.3 s [3.4 s] desktop, 4.2 s
+      // [3.3 s] mobile; 1,272 need (one more Topps Chrome parallel built) 6.8 s [5.9 s] desktop.
+      // The count had landed each time the line went.
       await test.step("Finding cards goes", () => expect(finding).toHaveCount(0));
 
       await test.step("the count lands", () =>
@@ -381,40 +434,22 @@ test(
           .toBeGreaterThanOrEqual(needAfter),
       );
 
+      // Past the cap on every run, and the cover still counts every slot (NEO-925).
       const need = await needOf();
-      // The binder draws its first 900 empty slots (`MAX_NEEDS`) and no more; the cover counts
-      // them all (NEO-925). Both states pass; the annotation records which one this run saw.
-      const DRAWN_SLOTS = 900;
+      expect(need, `past the ${DRAWN_SLOTS} empty slots the binder draws`).toBeGreaterThan(DRAWN_SLOTS);
       await expect(page.getByText(`1 have, ${need} need`, { exact: true })).toBeVisible();
+      // What this run counted (a record for the report, never a branch).
       test.info().annotations.push({
-        type: "needs-cap",
-        description: `${need > DRAWN_SLOTS ? "past" : "under"} the ${DRAWN_SLOTS} drawn: 1 have, ${need} need (before ${needBefore}, Gold Wave ${goldCards}, Wave ${waveCards})`,
+        type: "needs",
+        description: `before ${needBefore}, after ${need} (Gold Wave ${goldCards}, Wave ${waveCards}, other parallels ${need - needAfter})`,
       });
-      // Gold Wave's pages. The slots run in checklist order: the set's Base and Insert slots
-      // (the `needBefore` ones) first, then its parallels by name, then this attempt's set. Ahead
-      // of Gold Wave's first slot there are at most the cards of every other parallel counted
-      // (`others`), so it is drawn for sure while `needBefore + others` is under the 900: with
-      // no other parallel built, or the one a seed's base-parallels-build-from-section builds
-      // (a few hundred cards). With more built ahead of it, its first slot may be past what is
-      // drawn: its pages are then not asserted, and the annotation says so.
-      const others = need - needAfter;
-      if (needBefore + others < DRAWN_SLOTS) {
-        let turned = 0;
-        for (; turned < 120 && (await goldPages.count()) === 0; ) {
-          await expect(next).not.toHaveAttribute("aria-disabled", "true");
-          await next.click();
-          turned += 1;
-          await expect(pageAt(turned)).toBeVisible();
-        }
-        await expect(goldPages.first()).toBeVisible();
-        await expect(goldPages.first().getByRole("button", { name: /, need\. Add it$/ }).first()).toBeVisible();
-        await expectAccessible(page, { label: "Smart binder showing every parallel, Gold Wave's empty slots" });
-      } else {
-        test.info().annotations.push({
-          type: "needs-cap",
-          description: `Gold Wave's pages not asserted: ${others} other parallel cards may sort ahead of it, past the ${DRAWN_SLOTS} drawn`,
-        });
-      }
+      // The first 900 slots are drawn in the rule's order, sbp's first: Wave's empty slots, a
+      // parallel the binder holds no card of, are on page 1 (sbp files before Topps Chrome),
+      // beside the cover on a desktop and under its count on a phone.
+      const wavePage = desk.getByRole("group", { name: new RegExp(`^Page 1, .*\\b${waveName}$`) });
+      await expect(wavePage).toBeVisible();
+      await expect(wavePage.getByRole("button", { name: /, need\. Add it$/ }).first()).toBeVisible();
+      await expectAccessible(page, { label: "Smart binder past the needs cap: the cover's count and page 1, Wave's empty slots" });
 
       // --- Copies: Find cards leaves out a second copy of a card filed here, until asked -------
       await page.getByRole("button", { name: "Binder settings", exact: true }).click();
