@@ -578,6 +578,12 @@ export function bornCardAttributes(args: {
   /** NEO-743 — the card is a team card by shape (`isTeamCardShape`): adds TC. */
   teamCard?: boolean;
   /**
+   * NEO-923 — the chips the card gets by itself from what it is
+   * (`autoCardChips`: TC for a team card by its name, STAD for a stadium). Added
+   * beside `teamCard`: a new card's TC is the shape OR the name rule.
+   */
+  autoChips?: ReadonlyArray<string> | null;
+  /**
    * NEO-743 — chips a source claims for the card (a checklist's "LL", "CL",
    * ...). Each is upper-cased and de-duped against the chips already there.
    */
@@ -603,6 +609,7 @@ export function bornCardAttributes(args: {
     for (const token of attributesFromNodeDefaults(args.inheritedFeatures)) add(token);
   }
   if (args.teamCard) add("TC");
+  for (const token of args.autoChips ?? []) add(token);
   // NEO-743 / NEO-915 — only a card-type chip or a tag a name's end can hold is
   // a claim (`claimedChipTokens`); anything else a caller sends is dropped
   // here, whatever the door that sent it checked.

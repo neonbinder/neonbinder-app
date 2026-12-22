@@ -41,6 +41,7 @@ import {
   type StoredCardReadCache,
 } from "./storedCardTitle";
 import { rebuildListingText } from "./tidyListingText";
+import { autoChipsForPatch, newTeamFormsCache, type TeamFormsCache } from "./cardAutoChips";
 import { dropCameosNowPrimary, withoutPrimaryCameos } from "./cardSecondaryPlayers";
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS } from "./features/cardAttention";
 import { queueRetitledCardNow } from "./listingTitleRequeue";
@@ -277,6 +278,8 @@ export type NameWriteCache = {
   sportNoTeam: ReturnType<typeof createSportNoTeamReader>;
   /** NEO-645 — the career reads the team fill shares across a page's cards. */
   fill: FillReadCache;
+  /** NEO-923 — the teams the name rule reads, once per page. */
+  autoChipTeams: TeamFormsCache;
 };
 
 export function newNameWriteCache(ctx: Pick<MutationCtx, "db">): NameWriteCache {
@@ -285,6 +288,7 @@ export function newNameWriteCache(ctx: Pick<MutationCtx, "db">): NameWriteCache 
     league: newCardLeagueCache(),
     sportNoTeam: createSportNoTeamReader(ctx),
     fill: newFillReadCache(),
+    autoChipTeams: newTeamFormsCache(),
   };
 }
 
@@ -382,6 +386,12 @@ export async function writeNameChange(
       }
     }
   }
+
+  // NEO-923 — a name change may make the card a team card (its player cleared
+  // or its team set): the chips its name now earns join this patch, before the
+  // title and description are rebuilt from it. Add-only.
+  const earnedChips = await autoChipsForPatch(ctx, card, patch, cache.autoChipTeams);
+  if (earnedChips) patch.attributes = earnedChips;
 
   // The listing text follows the names, always (T4). A player who has just
   // become the card's own player is no longer a cameo, so the text is built

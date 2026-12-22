@@ -8,6 +8,12 @@
 // NEO-915: the same for the tags on Admin -> Tags. A run of them closing a player's name ("... HC /
 // TA / MGR") comes off it whole: HC and TA are stored on the card, left out of its listing text, and MGR
 // presses the Manager chip.
+// NEO-923: a row whose name cell is its own team cell ("Cct<token>", team "Cct<token>") is a team
+// card: the name reads as a person nobody has yet (a pending name), so the shape rule (a team and
+// no player) says no, and the name rule (`autoCardChips`) gives the card TC at birth, in its
+// stored title and its description. Jason, 2026-12-21: "yes lets automate what we can there".
+// A stadium row is not here: the checklist parser reads "<word> Stadium" as a person (a pending
+// player name), and STAD is born only with no pending name, so no pasted row can carry it.
 //
 // Jason (NEO-743): a card gets a chip "when the checklist or marketplace data says so (the same
 // way MGR and Prospect are set today)"; "Nothing is guessed from the card's name."
@@ -16,11 +22,11 @@
 // each pressed chip is paired with the other card's chip off, and the team-cell card's AS off is
 // paired with the drawer's own positives (its card name, the AS toggle offered). The description
 // line is anchored (`^League Leaders \(LL\)\.$`, multiline), which the card's name ("Team Leaders")
-// cannot satisfy.
+// cannot satisfy. #5's TC is paired with its STAD pill absent.
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `ccl`): ONE hand-made set per attempt, `ccl<token>`, under
 // the REAL `Baseball` › 2024 › `Topps` (card #3 names a catalogue player), `Insert` › `Base`, no
-// marketplace id anywhere beneath it: a pasted four-row checklist is the one source (no Match
+// marketplace id anywhere beneath it: a pasted five-row checklist is the one source (no Match
 // Cards, no BSC). The rows are synthetic (nothing a publisher made):
 //   1 "Team Leaders LL"     No Team   a card with no player, named by the row; claims LL
 //   2 "Checklist 1-10 CL"   No Team   the same, claims CL
@@ -28,8 +34,10 @@
 //                                     claims nothing
 //   4 "Ana Ccl<token> HC / TA / MGR"  No Team   a name no player has (none is made, so nothing is
 //                                     looked up); claims the tags HC and TA, and MGR
-// The checklist-only Sync COMMITS the four cards; "AS Roma" is no Baseball team, so the Tidy Up
-// walk opens (on #3, and on #4's name) and is left with "Save for later" (writes nothing). All four cards are
+//   5 "Cct<token>"          Cct<token>  a name that is its own team's; no such team or player
+//                                     exists, so both stay pending names (NEO-923: born TC)
+// The checklist-only Sync COMMITS the five cards; "AS Roma" is no Baseball team, so the Tidy Up
+// walk opens (on #3, and on #4's and #5's names) and is left with "Save for later" (writes nothing). All five cards are
 // DELETED at the end; the set and its Base stand (per attempt, read by no other spec).
 // Re-runnable without a re-seed.
 //
@@ -45,28 +53,31 @@ import { cardTagPill, subsetChip as chip } from "../../support/tags";
 import { saveForLater, settleWalkAfterCommit } from "../../support/tidy-walk";
 
 test(
-  "Set checklist — a chip token printed in a checklist row's name cell (LL, CL) is born pressed on the new card, in its title and named in its description; a team cell's AS Roma claims no AS (NEO-743); a name's closing HC / TA / MGR is stored as the tags HC and TA and the Manager chip (NEO-915)",
+  "Set checklist — a chip token printed in a checklist row's name cell (LL, CL) is born pressed on the new card, in its title and named in its description; a team cell's AS Roma claims no AS (NEO-743); a name's closing HC / TA / MGR is stored as the tags HC and TA and the Manager chip (NEO-915); a row named after its own team is born TC (NEO-923)",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
     const SET = `ccl${env.ATTEMPT_TOKEN}`;
     const STAFF = `Ana Ccl${env.ATTEMPT_TOKEN}`;
+    // NEO-923: a row whose name cell is its own team cell.
+    const TEAM = `Cct${env.ATTEMPT_TOKEN}`;
     const ROWS = [
       { number: "1", name: "Team Leaders LL", team: "No Team" },
       { number: "2", name: "Checklist 1-10 CL", team: "No Team" },
       { number: "3", name: "Gunnar Henderson", team: "AS Roma" },
       { number: "4", name: `${STAFF} HC / TA / MGR`, team: "No Team" },
+      { number: "5", name: TEAM, team: TEAM },
     ];
 
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
 
-    // ══ THE SET AND ITS CHECKLIST: a hand-made leaf, four pasted rows, a checklist-only Sync ══
+    // ══ THE SET AND ITS CHECKLIST: a hand-made leaf, five pasted rows, a checklist-only Sync ══
     await drillToCustom(page, { sport: "Baseball", year: "2024", manufacturer: "Topps", set: SET, variantType: "Insert", variant: "Base" });
     await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
     const csv = ["number,player,team", ...ROWS.map((r) => `${r.number},${r.name},${r.team}`)].join("\n");
     await usePastedChecklist(page, `${csv}\n`, ROWS.length);
     await syncChecklistButton(page).click();
-    const saved = page.getByText(/^Saved 4 cards\./).first();
+    const saved = page.getByText(/^Saved 5 cards\./).first();
     // Our own commit, no marketplace: the standard 7 s. The cards are saved before the walk
     // opens (NEO-645); "AS Roma" is no team NB knows, so #3 needs a person and the walk opens.
     expect(await settleWalkAfterCommit(page, saved, { opens: true }), "card #3's team needs a person").toBe(true);
@@ -115,6 +126,21 @@ test(
     // Paired (R2): the description is written and says the one claim that is a chip.
     await expect(cardDescription(drawer)).toHaveValue(/^Attribute: MGR\.$/m);
     await expect(cardDescription(drawer), "and out of the description").not.toHaveValue(/\b(HC|TA)\b/);
+    await closeCardDrawer(drawer);
+
+    // ══ #5: a row whose name is its own team is born TC (NEO-923) ══
+    // The name cell reads as a person nobody has yet (a pending name), so the shape rule
+    // (team, no player) says no; the name rule says the card is its team's.
+    drawer = await openCardDrawer(page, "5");
+    await expect(drawer.getByRole("textbox", { name: "Card name", exact: true })).toHaveValue(TEAM);
+    await expect(chip(drawer, "TC"), "a card named after its team is born TC").toHaveAttribute("aria-pressed", "true");
+    await expect(cardDescription(drawer), "the born description says it is a team card").toHaveValue(/^Team Card \(TC\)\.$/m);
+    // Paired (R2): not a stadium.
+    await expect(cardTagPill(drawer, "STAD")).toHaveCount(0);
+    await expect(cardTitle(drawer), "the stored title, written at birth, closes with TC").toHaveValue(
+      new RegExp(`\\b${TEAM} #5\\b.* TC$`),
+    );
+    await expectAccessible(page, { within: drawer, label: "Card drawer, a team-named card born TC from a checklist row" });
     await closeCardDrawer(drawer);
 
     // ══ TIDY: #3 names a catalogue player, so every card goes (the set and its Base stand) ══

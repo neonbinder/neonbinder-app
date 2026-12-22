@@ -338,4 +338,5 @@
 - [Parallel added cards](patterns_parallel_added_cards_neo917.md) — NEO-917: copied + added counts, team-lane build failures, "Waiting on Base" 6 min
 - [Required parser option](patterns_required_parser_option_breaks_checklist_facts.md) — lib/ signature change: e2e typecheck first
 - [Global tag list](patterns_global_code_table_specs.md) — letters-only minting, twin cards, built-in values are never the "unknown" example, plant a reader
+- [Checklist commit chips, plant collision](patterns_checklist_commit_chips_and_plant_restore_collision.md) — no wizard Card titles step; stadium row = person; plant exit 4 by sibling edit
 - [One-in-league legend fixture](reference_one_in_league_legend_fixture_neo922.md) — NEO-922: Jackie Robinson (MLB + Negro American League); no minors/college stints in the seed; old-rule plant

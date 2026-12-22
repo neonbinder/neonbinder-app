@@ -210,6 +210,7 @@ import {
 export { BLOCKED_SOURCE_LOOKING_UP_TEAMS, BLOCKED_SOURCE_NOT_TIDY };
 import { titleChainFacts } from "./listingShortName";
 import { newCardLeagueCache } from "./cardLeague";
+import { autoChipsOfCard, newTeamFormsCache } from "./cardAutoChips";
 import { newAttributeTagReadCache, tagMapForAttributes } from "./lib/attributeTagStore";
 import { newCaptionWordRowsCache } from "./lib/captionWordStore";
 import {
@@ -2289,6 +2290,8 @@ async function openCopyPage(
     setLeagueIds: undefined as Promise<ReadonlySet<string>> | undefined,
     sportNoTeam: createSportNoTeamReader(ctx),
     careerFill: undefined as ReturnType<typeof createCareerTeamFill> | undefined,
+    // NEO-923 — a born card's own teams, read once per page for the name rule.
+    autoChipTeams: newTeamFormsCache(),
     // NEO-358 — every card adds to the parallel's counts; flushed once, last.
     countLedger: createCardCountLedger(),
     // NEO-556 — cards born owing a BSC team lookup, queued once per page
@@ -2476,6 +2479,21 @@ async function insertOneCopy(
       ? stampNoTeam(parallelNoTeam.setByUserId, Date.now())
       : undefined;
 
+  // NEO-923 — the chips the copy's name earns (TC: named after its team, STAD:
+  // a stadium), read off the copy's own row as for `teamCard` below, with the
+  // same NEO-915 dispute guard.
+  const copyAutoChips = await autoChipsOfCard(
+    ctx,
+    {
+      cardName: source.cardName,
+      linkedPlayerCount: born.playerIds?.length ?? 0,
+      pendingPlayerNames: source.pendingPlayerNames,
+      teamOnCardIds,
+      pendingTeamNames: source.pendingTeamNames,
+      playersInDispute: (source.sourceDisagreements ?? []).some((e) => e.field === "players"),
+    },
+    env.autoChipTeams,
+  );
   // NEO-645 — the review state (`sourceDisagreements`, `sourceNumbers`)
   // does NOT travel: it is the source card's own.
   const card: NewCardRow = {
@@ -2526,6 +2544,7 @@ async function insertOneCopy(
           players: [...(born.playerIds ?? []), ...(source.pendingPlayerNames ?? [])],
           teams: [...(teamOnCardIds ?? []), ...(source.pendingTeamNames ?? [])],
         }),
+      autoChips: copyAutoChips,
     }),
     printRun: copy.printRun,
     // NEO-714 — the copy's own marketplace row's value, never the source's.
@@ -3172,6 +3191,19 @@ async function insertOneBorn(
     return vouchedBy ? stampNoTeam(vouchedBy.setByUserId, Date.now()) : undefined;
   })();
 
+  // NEO-923 — the chips the new card's name earns (TC: named after its team,
+  // STAD: a stadium), read off the row as it is inserted, like `teamCard`.
+  const bornAutoChips = await autoChipsOfCard(
+    ctx,
+    {
+      cardName,
+      linkedPlayerCount: born.playerIds?.length ?? 0,
+      pendingPlayerNames,
+      teamOnCardIds,
+      pendingTeamNames,
+    },
+    env.autoChipTeams,
+  );
   const card: NewCardRow = {
     selectorOptionId: parallelId,
     cardNumber,
@@ -3187,6 +3219,7 @@ async function insertOneBorn(
       players: [...(born.playerIds ?? []), ...pendingPlayerNames],
       teams: [...(teamOnCardIds ?? []), ...pendingTeamNames],
     }),
+    autoChips: bornAutoChips,
     printRun: row.printRun,
     unnumberedPrintRun: row.unnumberedPrintRun,
     cardVariation: row.cardVariation,

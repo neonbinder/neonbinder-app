@@ -1029,3 +1029,85 @@ describe("NEO-915 — a team card's previewed title carries the TC chip the inse
     expect(row.title).not.toMatch(/\bTC\b/);
   });
 });
+
+describe("NEO-923 — the previewed title carries the chips the card's NAME earns, as the insert gives them", () => {
+  const tags = [
+    { token: "TC", meaning: { chip: "TC", name: "Team Card" } },
+    { token: "STAD", meaning: { chip: "STAD", name: "Stadium" } },
+  ];
+  const over = context({
+    setNameValue: OVER_SET,
+    attributeTags: tags,
+    setTeamNames: [],
+    teams: [
+      { printed: "Kansas City Royals", name: "Kansas City Royals" },
+      { printed: "LA Dodgers", name: "Los Angeles Dodgers" },
+    ],
+    teamForms: [
+      { name: "Royals", location: "Kansas City", aliases: ["KC Royals"] },
+      { name: "Dodgers", location: "Los Angeles" },
+    ],
+    players: [{ printed: "Shohei Ohtani", name: "Shohei Ohtani" }],
+  });
+  const boxed = { ...over, listingShortName: "Chrome" };
+  const draft = { listingShortName: "Chrome" };
+  const titleOf = (
+    one: PreviewCardForTitles,
+    options: Parameters<typeof buildTitleGroups>[3] = draft,
+  ) => rowsOf(buildTitleGroups([one], over, undefined, options).titleGroups)[0]?.title;
+  /** The title the insert writes for the same card, given the chips the commit's rule names. */
+  const bornTitle = (
+    cardName: string,
+    autoChips: string[],
+    playerNames: string[] = [],
+    teamNames: string[] = [],
+  ) =>
+    assessNewCardListing({ cardNumber: "1", autoChips }, boxed, { playerNames, cardName, teamNames })
+      .assessment.title;
+
+  test("a stadium card (no player) is titled with STAD", () => {
+    const stadium = card("1", { cardName: "Haymarket Park", players: [] });
+    expect(titleOf(stadium)).toBe(bornTitle("Haymarket Park", ["STAD"]));
+    expect(titleOf(stadium)).toMatch(/\bSTAD\b/);
+  });
+
+  test("a card whose pending player name is its team's name is titled with TC", () => {
+    const named = card("1", {
+      cardName: "Kansas City Royals",
+      players: ["Kansas City Royals"],
+      teams: ["Kansas City Royals"],
+    });
+    const waiting: TitleReviewRow[] = [{ kind: "player", name: "Kansas City Royals", decision: null }];
+    const title = titleOf(named, { ...draft, names: { rows: waiting } });
+    expect(title).toBe(bornTitle("Kansas City Royals", ["TC"], [], ["Kansas City Royals"]));
+    expect(title).toMatch(/\bTC\b/);
+    // A name ruled "not a person" is no player and no pending name: TC as well.
+    const skipped: TitleReviewRow[] = [
+      { kind: "player", name: "Kansas City Royals", decision: { action: "skip" } },
+    ];
+    expect(titleOf(named, { ...draft, names: { rows: skipped } })).toMatch(/\bTC\b/);
+  });
+
+  test("a card named by one of its team's aliases is titled with TC (the server's team rows carry the aliases)", () => {
+    const aliased = card("1", { cardName: "KC Royals", players: [], teams: ["Kansas City Royals"] });
+    expect(titleOf(aliased)).toMatch(/\bTC\b/);
+  });
+
+  test("a real player card gets no chip from its name", () => {
+    const player = card("1", { cardName: "Shohei Ohtani", teams: ["LA Dodgers"] });
+    const title = titleOf(player);
+    expect(title).toBe(bornTitle("Shohei Ohtani", [], ["Shohei Ohtani"], ["Los Angeles Dodgers"]));
+    expect(title).not.toMatch(/\b(TC|STAD)\b/);
+  });
+
+  test("a stadium card whose players the sources still dispute gets no chip from its name", () => {
+    const disputed = card("1", {
+      cardName: "Haymarket Park",
+      players: [],
+      checklistConflict: { players: { marketplace: ["Bo Jackson"], checklist: ["Haymarket Park"] } },
+    });
+    const title = titleOf(disputed);
+    expect(title).toBe(bornTitle("Haymarket Park", []));
+    expect(title).not.toMatch(/\bSTAD\b/);
+  });
+});
