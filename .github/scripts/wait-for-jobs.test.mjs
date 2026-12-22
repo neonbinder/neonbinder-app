@@ -216,3 +216,29 @@ test("a completed entry plus an in_progress duplicate is not collapsed and refus
   assert.doesNotMatch(r.stdout, /collapsed duplicate job entries/);
   assert.match(r.stdout + r.stderr, /matched 9 jobs.*expected exactly 8/);
 });
+
+test("--jobs-out writes only the matched, de-duplicated jobs, with their steps (NEO-935)", () => {
+  const steps = [{ name: "Run desktop shard 6/8", status: "completed", conclusion: "success" }];
+  const phantom = { ...shard(6, "queued", null), id: 9001 };
+  const real = { ...shard(6, "completed", "success"), id: 9002, steps };
+  const jobs = [...eight(8).filter((j) => !j.name.includes("(6, 5)")), phantom, real,
+    extra("completed", "success"), { name: "E2E / setup", status: "completed", conclusion: "success" }];
+  const dir = mkdtempSync(join(tmpdir(), "nb-jobs-out-"));
+  const file = join(dir, "jobs.json");
+  const r = run({ 2: [jobs] }, ["--timeout-min", "1", "--jobs-out", file]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const written = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(written.length, 9, "8 shards and the extra job, no unmatched job, no phantom");
+  assert.ok(!written.some((j) => j.name === "E2E / setup"));
+  assert.deepEqual(written.find((j) => j.name === "E2E / shard-desktop (6, 5)").steps, steps);
+});
+
+test("--jobs-out leaves no file when the wait fails, not even an older one (NEO-935)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "nb-jobs-out-"));
+  const file = join(dir, "jobs.json");
+  writeFileSync(file, "[]");
+  const r = run({ 2: [eight(7)] }, ["--timeout-min", "0.02", "--jobs-out", file]);
+  assert.equal(r.status, 1);
+  assert.equal(existsSync(file), false);
+  assert.equal(spawnSync("bash", [SCRIPT, "--jobs-out", ""], { encoding: "utf8" }).status, 2);
+});
