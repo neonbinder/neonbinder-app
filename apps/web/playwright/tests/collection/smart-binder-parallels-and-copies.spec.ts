@@ -54,7 +54,8 @@
 // through `settleWalkAfterCommit` / `saveForLater`, the cascade through
 // `support/collection.ts`, the binder's deletion through `deleteBinder`, the
 // dashboard's load through `expectDashboardLoaded`.
-// R5: every step at 7 s; no exception taken.
+// R5: every step at 7 s but one: the wait on "Finding cards for this rule…" to go takes
+// FITS_RECOUNT_SHOWN (13 s), signed off by Jason while that line is on screen (see the constant).
 import type { Locator, Page } from "@playwright/test";
 import { deleteBinder } from "../../support/cameo-binder";
 import { addCardViaForm, escapeRe } from "../../support/cards";
@@ -91,6 +92,15 @@ const DRAWN_SLOTS = 900;
  * each with room to spare.
  */
 const BIG_ROWS = 350;
+/**
+ * R5 exception, signed off by Jason (2026-12-22): "you can add an additional time if there is
+ * something that gets updated for the user so the user knows they are waiting for something for
+ * that long". Used ONLY for the wait on "Finding cards for this rule…" to go, and that status line
+ * is on screen for the whole wait. Measured locally past the cap (1,272 need, one more Topps Chrome
+ * parallel built): the line was up 5.9 s; 5.9 s + 7 s = 13 s. Voided if the line stops showing
+ * for the whole recount.
+ */
+const FITS_RECOUNT_SHOWN = 13_000;
 type Short = Awaited<ReturnType<typeof shortNameOf>>;
 
 /** The Collection's Checklists tab, on the seed's Base, looking through Main. */
@@ -419,14 +429,13 @@ test(
           .toBe(true);
       });
 
-      // R5: then the line goes and the count is read, each at 7 s. Jason (2026-12-22) allows
-      // longer only while the user is told they are waiting ("you can add an additional time if
-      // there is something that gets updated for the user"); none is taken. Measured locally
-      // (NEO-925, fits written four pages at a time), from Done to the count, the line's own
-      // wait in brackets: 972 need (no other parallel built) 5.3 s [3.4 s] desktop, 4.2 s
-      // [3.3 s] mobile; 1,272 need (one more Topps Chrome parallel built) 6.8 s [5.9 s] desktop.
-      // The count had landed each time the line went.
-      await test.step("Finding cards goes", () => expect(finding).toHaveCount(0));
+      // Then the line goes, within FITS_RECOUNT_SHOWN (the one wait given more than 7 s: the
+      // "Finding cards for this rule…" status is on screen for all of it, see the constant), and
+      // the count is read at 7 s. Measured locally (NEO-925, fits written four pages at a time),
+      // from Done to the count, the line's own wait in brackets: 972 need (no other parallel
+      // built) 5.3 s [3.4 s] desktop, 4.2 s [3.3 s] mobile; 1,272 need (one more Topps Chrome
+      // parallel built) 6.8 s [5.9 s] desktop. The count had landed each time the line went.
+      await test.step("Finding cards goes", () => expect(finding).toHaveCount(0, { timeout: FITS_RECOUNT_SHOWN }));
 
       await test.step("the count lands", () =>
         expect
