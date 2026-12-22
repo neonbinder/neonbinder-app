@@ -107,6 +107,7 @@ export function ScannerJoin({
   kind,
   loading,
   heldReason,
+  homeRefusal,
   onRunStarted,
 }: {
   runId: Id<"intakeRuns"> | null;
@@ -117,6 +118,8 @@ export function ScannerJoin({
   loading: boolean;
   /** What the run needs before it can start; the button holds and says so. */
   heldReason?: string;
+  /** NEO-931: why `newRun`'s home can't take the run after all, asked just before it is made. */
+  homeRefusal?: (homeId: string) => string | undefined;
   onRunStarted: (runId: Id<"intakeRuns">) => void;
 }) {
   const startStream = useMutation(api.placeholderStream.startPlaceholderStream);
@@ -159,6 +162,8 @@ export function ScannerJoin({
       const session = await startStream({ source: "scanner" });
       if (!session.started || !session.jobId) throw new Error(startRefusal(session.reason));
       try {
+        const refusal = homeRefusal?.(newRun.homeId);
+        if (refusal) throw new Error(refusal);
         id = await createRun({ ...newRun, jobId: session.jobId });
       } catch (error) {
         // A session with no run would hold an active-batch slot until the idle sweep.

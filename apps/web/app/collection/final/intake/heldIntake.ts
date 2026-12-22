@@ -74,7 +74,15 @@ export interface HeldIntake {
    * Absent on any other pile, which goes up as soon as the screen is ready.
    */
   waitForNewRun?: true;
+  /**
+   * NEO-931 — the kind of home these photos are for, so they never go into an
+   * open run of the other kind. Only the Add Cards page says (a side tab lists
+   * one kind of run); absent until it is known.
+   */
+  homeKind?: HomeKind;
 }
+
+export type HomeKind = "binder" | "box";
 
 const NOTHING: HeldIntake = { files: [], setup: null, sending: false, failedConfig: null, note: "" };
 
@@ -85,6 +93,13 @@ function withWait(entry: HeldIntake, wait: boolean): HeldIntake {
   const next = { ...entry };
   delete next.waitForNewRun;
   return wait ? { ...next, waitForNewRun: true } : next;
+}
+
+/** `entry` with `homeKind` set or gone; never present as undefined. */
+function withKind(entry: HeldIntake, homeKind: HomeKind | undefined): HeldIntake {
+  const next = { ...entry };
+  delete next.homeKind;
+  return homeKind ? { ...next, homeKind } : next;
 }
 const listeners = new Set<() => void>();
 /** The key prefix of whoever is signed in, once `keepHeldFor` has said. */
@@ -158,12 +173,31 @@ export function useHeldIntake(key: string): HeldIntake {
  * pile is one nothing can send (`classifyIntake`: a zip with photos, two zips),
  * the first pile stays and this answers the pile that was refused, for the zone
  * to explain. Otherwise null.
+ *
+ * `homeKind` is what this drop is for. A pile already held keeps its own.
  */
-export function holdFiles(key: string, chosen: readonly File[], setup: HeldSetup): File[] | null {
+export function holdFiles(
+  key: string,
+  chosen: readonly File[],
+  setup: HeldSetup,
+  homeKind?: HomeKind,
+): File[] | null {
   const pile = [...readHeld(key).files, ...chosen];
   if (classifyIntake(pile).kind === "invalid") return pile;
-  write(key, (current) => ({ ...current, files: pile, setup, failedConfig: null, note: "" }));
+  write(key, (current) =>
+    withKind(
+      { ...current, files: pile, setup, failedConfig: null, note: "" },
+      (current.files.length > 0 ? current.homeKind : undefined) ?? homeKind,
+    ),
+  );
   return null;
+}
+
+/** NEO-931: the setup picked a home of this kind, so that is what the held photos are for now. */
+export function setHeldHomeKind(key: string, homeKind: HomeKind): void {
+  const current = readHeld(key);
+  if (current.files.length === 0 || current.homeKind === homeKind) return;
+  write(key, (entry) => withKind(entry, homeKind));
 }
 
 /** Keep the setup current while files are held; with none held there is nothing to keep it for. */
@@ -174,7 +208,9 @@ export function updateHeldSetup(key: string, setup: HeldSetup): void {
 
 /** Forget the held files (the tray's Remove photos, or a shelf that loaded empty). */
 export function removeHeld(key: string): void {
-  write(key, (current) => withWait({ ...current, files: [], setup: null, failedConfig: null, note: "" }, false));
+  write(key, (current) =>
+    withKind(withWait({ ...current, files: [], setup: null, failedConfig: null, note: "" }, false), undefined),
+  );
 }
 
 /** Claim the pile for a send. Null when there is nothing to send or a send already has it. */
@@ -202,9 +238,12 @@ export function finishSend(
   write(key, (current) => {
     if (failedConfig !== null) return { ...current, sending: false, failedConfig };
     const files = current.files.filter((file) => !sent.includes(file));
-    return withWait(
-      { ...current, sending: false, files, setup: files.length > 0 ? current.setup : null, failedConfig: null },
-      files.length > 0 && (waitForNewRun || current.waitForNewRun === true),
+    return withKind(
+      withWait(
+        { ...current, sending: false, files, setup: files.length > 0 ? current.setup : null, failedConfig: null },
+        files.length > 0 && (waitForNewRun || current.waitForNewRun === true),
+      ),
+      files.length > 0 ? current.homeKind : undefined,
     );
   });
 }

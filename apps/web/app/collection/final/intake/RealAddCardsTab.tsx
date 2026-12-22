@@ -133,6 +133,7 @@ import {
   removeHeld,
   retryHeld,
   sayHeld,
+  setHeldHomeKind,
   updateHeldSetup,
   useHeldIntake,
   type Condition,
@@ -554,6 +555,13 @@ function AddCardsScreen({
   // NEO-931: on the Add Cards page "nothing picked" is known before the shelf loads.
   const refuseDrop = noHome || (anyHome && !runId && !homeId);
   const noHomeLine = anyHome ? PICK_A_HOME_LINE : `Make a ${kind} first: the cards need somewhere to go.`;
+  // NEO-931: the setup's own home, whatever run is on screen: where a send starts
+  // its run. `homes` narrows to an open run's kind, so this looks at them all.
+  const allHomes = anyHome ? everyHome() : homes;
+  const setupHome = allHomes.find((h) => h.id === (anyHome ? homeId : pickedHome));
+  const setupHomeKind = setupHome?.kind === "box" ? "box" : setupHome ? "binder" : undefined;
+  // NEO-931: photos held for one kind of home never go into a run of the other.
+  const heldForOtherKind = !!run && held.homeKind !== undefined && held.homeKind !== run.homeKind;
   /**
    * May the photos go up by themselves? `lock.loaded` is not redundant with
    * `lock.ready`: this is the guard that keeps a set pick from auto-sending with
@@ -570,7 +578,7 @@ function AddCardsScreen({
     // New run (`held.waitForNewRun`, kept in the store so a remount can't send
     // them). A fast refusal can even arrive before the closed run's `?run=` lands,
     // and "no run" must not read as "start one" then either.
-    (run ? job?.status === "collecting" && run.jobId !== closedJobId : !held.waitForNewRun);
+    (run ? job?.status === "collecting" && run.jobId !== closedJobId && !heldForOtherKind : !held.waitForNewRun);
   /**
    * What can change the server's answer to a send; a failure isn't retried until
    * this moves. Only those fields: every refused start spends the shared hourly job
@@ -607,13 +615,25 @@ function AddCardsScreen({
 
   // What a new run is sent: no Min price unless it goes into a box.
   const outgoing = kind === "box" ? defaults : withoutMinPrice(defaults);
+  // The same for the run a send starts, which goes by the setup's home, not the screen's.
+  const setupDefaults = setupHomeKind === "box" ? defaults : withoutMinPrice(defaults);
 
   // Read by what lands after an await or a frame: the closure that started it
   // may be several renders old by then. Declared first, so the effects below
   // read this render's values.
-  const latest = useRef({ run, shownDefaults, homeId: pickedHome, variant, defaults: outgoing, config, gateLine });
+  const current = {
+    run,
+    shownDefaults,
+    homeId: setupHome?.id ?? "",
+    allHomes,
+    variant,
+    defaults: setupDefaults,
+    config,
+    gateLine,
+  };
+  const latest = useRef(current);
   useEffect(() => {
-    latest.current = { run, shownDefaults, homeId: pickedHome, variant, defaults: outgoing, config, gateLine };
+    latest.current = current;
   });
   const mounted = useRef(false);
   useEffect(() => {
@@ -625,6 +645,10 @@ function AddCardsScreen({
   useEffect(() => {
     updateHeldSetup(heldKey, { homeId, variant, defaults });
   }, [heldKey, homeId, variant, defaults]);
+  // NEO-931: with no run on screen, held photos are for whatever the setup picks.
+  useEffect(() => {
+    if (anyHome && !runParam && setupHomeKind) setHeldHomeKind(heldKey, setupHomeKind);
+  }, [anyHome, runParam, setupHomeKind, heldKey]);
 
   /** Into the run if there is one, else into the setup. */
   const writeDefaults = async (next: RunDefaults) => {
@@ -667,6 +691,8 @@ function AddCardsScreen({
   const startNewRun = () => {
     say("");
     releaseForNewRun(heldKey);
+    // NEO-931: the tray said New run sends them, so a failure before the other run was opened goes too.
+    if (heldForOtherKind) retryHeld(heldKey);
     focusDropzone.current = "leaving";
     openRun(null);
   };
@@ -698,7 +724,9 @@ function AddCardsScreen({
       refusalFrame.current = requestAnimationFrame(() => say(noHomeLine));
       return;
     }
-    const refused = holdFiles(heldKey, chosen, { homeId, variant, defaults });
+    // NEO-931: dropped onto a run, they are for it (not known while it loads); else for the setup's home.
+    const forKind = run ? run.homeKind : runId && run === undefined ? undefined : setupHomeKind;
+    const refused = holdFiles(heldKey, chosen, { homeId, variant, defaults }, anyHome ? forKind : undefined);
     if (refused) setRefusedPile(refused);
   };
 
@@ -717,7 +745,7 @@ function AddCardsScreen({
     const setup = latest.current;
     if (!setup.variant) throw new Error("Pick a set first: cards are matched in it.");
     // NEO-931: the picked home was deleted while the send was starting.
-    if (!setup.homeId) throw new Error(PICK_A_HOME_LINE);
+    if (!setup.homeId) throw new Error(noHomeLine);
     const sent = { homeId: setup.homeId, variantId: setup.variant.variantId, defaults: setup.defaults };
     const id = await createRun({
       jobId,
@@ -1237,7 +1265,7 @@ function AddCardsScreen({
       ? ""
       : jobClosed
         ? `${pileWords(waiting)} waiting. This run's all in, so start a new run.`
-        : !run && held.waitForNewRun
+        : heldForOtherKind || (!run && held.waitForNewRun)
           ? `${pileWords(waiting)} waiting. Press New run to send ${waiting.length === 1 ? "it" : "them"}.`
           : anyHome && noHome
             ? `${pileWords(waiting)} waiting. Pick a binder or box and they're off.`
@@ -1338,6 +1366,12 @@ function AddCardsScreen({
               }
               kind={kind}
               loading={loading || (!run && !lock.loaded)}
+              // NEO-931: the click's home, deleted while the code was coming.
+              homeRefusal={
+                anyHome
+                  ? (id) => (latest.current.allHomes.some((h) => h.id === id) ? undefined : PICK_A_HOME_LINE)
+                  : undefined
+              }
               heldReason={scannerHold}
               // The click's own render hands this over, so `pickedHome` is the home `newRun` named.
               onRunStarted={(id) => {

@@ -23,3 +23,10 @@ Traps:
 - A select's "nothing picked" state breaks code that assumed a first option
   exists: the held-photo removal and the status lines in `RealAddCardsTab` were
   written for "there is no home at all", not "not picked yet".
+- Anything a send reads after an await must come from the setup, not the screen:
+  an open run narrows the home list and `kind` mid-send. And a list that spans
+  both kinds lets a held pile reach a run of the other kind, so the pile records
+  the kind it is for (`heldIntake` `homeKind`). Test by opening a Recent run
+  while an upload promise is still unresolved.
+- An `act`-wrapped test batches a status line that a later effect overwrites;
+  assert on the error that was worded instead.
