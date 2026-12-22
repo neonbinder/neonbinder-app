@@ -252,7 +252,13 @@ test("seed-mobile starts early and waits for the desktop shards by name", () => 
   assert.match(job, /\n {6}actions: read\n/);
   assert.match(job, /wait-for-jobs\.sh/);
   assert.match(job, /--pattern '\^shard-desktop \\\(' --count \d+/);
-  assert.doesNotMatch(job, /--pattern '(?!\^shard-desktop)/, "the shards are the only awaited jobs");
+  // NEO-935: and, after them, the desktop rescue, which resets this preview.
+  assert.deepEqual(
+    [...job.matchAll(/--pattern '([^']*)'/g)].map((m) => m[1]),
+    ["^shard-desktop \\(", "^rescue-desktop( / rescue)?$"],
+    "the shards and the desktop rescue are the only awaited jobs",
+  );
+  assert.ok(job.indexOf("--pattern '^rescue-desktop") < job.indexOf("e2e-seed-reset.sh"), "rescue wait precedes the reset");
   assert.ok(job.indexOf("wait-for-jobs.sh") < job.indexOf("e2e-seed-reset.sh"), "wait precedes the reset");
   assert.ok(job.indexOf("wait-for-jobs.sh") < job.indexOf("Enrichment fixture coverage (desktop shards drained)"), "wait precedes the drained-coverage read");
   assert.doesNotMatch(job, /convex-env-retry\.sh" env (set|remove)/, "no env writes in seed-mobile");
@@ -264,8 +270,10 @@ test("seed-mobile starts early and waits for the desktop shards by name", () => 
 });
 
 test("the e2e gate depends on no seller job", () => {
-  const gate = read("e2e.yml").find((l) => /^ {4}needs: \[setup, seed, shard-desktop, seed-mobile, shard-mobile\]$/.test(l));
-  assert.ok(gate, "the gate needs list is the shard and seed jobs only");
+  const gate = read("e2e.yml").find((l) =>
+    /^ {4}needs: \[setup, seed, shard-desktop, rescue-desktop, seed-mobile, shard-mobile, rescue-mobile\]$/.test(l),
+  );
+  assert.ok(gate, "the gate needs list is the seed, shard and rescue jobs only");
 });
 
 test("the dev and preview browser deploys carry no sandbox eBay config", () => {
@@ -361,6 +369,7 @@ const checkoutSteps = (jobText) =>
 
 for (const [file, jobs] of [
   ["e2e.yml", ["seed", "shard-desktop", "seed-mobile", "shard-mobile", "e2e"]],
+  ["e2e-rescue.yml", ["rescue"]],
   ["pr-pipeline.yml", ["web-lint", "web-typecheck", "web-unit-shard", "web-unit", "ci-gate"]],
 ]) {
   test(`${file}: every actions/checkout in ${jobs.join(", ")} sets persist-credentials: false`, () => {

@@ -2087,6 +2087,8 @@ jobs:
           R_WIRE_CAPACITY: ${{ needs.wire-preprocess-capacity.result }}
           R_WEB_PREVIEW: ${{ needs.web-preview.result }}
           R_E2E: ${{ needs.e2e.result }}
+          R_E2E_GATE: ${{ needs.e2e.outputs.gate_result }}
+          R_E2E_RESCUED: ${{ needs.e2e.outputs.rescued }}
           R_DEPS_ONLY: ${{ needs.changes.outputs.deps_only }}
           R_E2E_INERT: ${{ needs.changes.outputs.e2e_inert }}
           R_CHANGED_WEB: ${{ needs.changes.outputs.web }}

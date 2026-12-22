@@ -29,6 +29,8 @@ const GREEN = {
   R_WIRE_CAPACITY: "skipped",
   R_WEB_PREVIEW: "success",
   R_E2E: "success",
+  R_E2E_GATE: "success",
+  R_E2E_RESCUED: "false",
   R_DEPS_ONLY: "false",
   R_E2E_INERT: "false",
   R_CHANGED_WEB: "false",
@@ -286,4 +288,52 @@ test("a true filter does not disturb a green, non-skipped e2e", () => {
 
 test("the deps_only skip does not depend on the path filters", () => {
   assert.equal(run({ ...GREEN, R_E2E: "skipped", R_DEPS_ONLY: "true", R_CHANGED_WEB: "true" }).status, 0);
+});
+
+// --- NEO-935: a rescued run --------------------------------------------------
+
+const RESCUED = { R_E2E: "failure", R_E2E_GATE: "success", R_E2E_RESCUED: "true" };
+
+// ROW: All shards green -> as today
+test("full: a green e2e needs neither rescue output", () => {
+  assert.equal(run({ R_E2E_GATE: "", R_E2E_RESCUED: "" }).status, 0);
+});
+
+// ROW: `R_E2E=failure`, gate `success`, rescued `true` -> pass
+test("full: a failed e2e whose gate passed on a rescue passes, on pull_request and merge_group", () => {
+  for (const EVENT_NAME of ["pull_request", "merge_group"]) {
+    const r = run({ ...RESCUED, EVENT_NAME });
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /passed once on a fresh seed/);
+  }
+});
+
+// ROW: Same with either value missing or different -> red
+test("full: a failed e2e is red when either rescue value is missing or different", () => {
+  for (const [key, values] of [
+    ["R_E2E_GATE", ["", "failure", "cancelled", "skipped", "Success"]],
+    ["R_E2E_RESCUED", ["", "false", "True", "1", "success"]],
+  ]) {
+    for (const value of values) {
+      const r = run({ ...RESCUED, [key]: value });
+      assert.equal(r.status, 1, `${key}=${value}: ${r.out}`);
+      assert.match(r.out, /::error::e2e=failure/);
+    }
+  }
+});
+
+// ROW: `R_E2E=cancelled` or `skipped`, rescued `true` -> red
+test("full: only a failed e2e can be rescued", () => {
+  for (const R_E2E of ["cancelled", "skipped", ""]) {
+    assert.equal(run({ ...RESCUED, R_E2E }).status, 1, R_E2E);
+  }
+});
+
+test("a rescue excuses nothing else", () => {
+  assert.equal(run({ ...RESCUED, R_WEB_UNIT: "failure" }).status, 1);
+  assert.equal(run({ ...RESCUED, R_WIRE: "failure" }).status, 1);
+});
+
+test("cheap: a failed e2e is red whatever the rescue values say", () => {
+  assert.equal(run({ ...CHEAP, ...RESCUED }).status, 1);
 });
