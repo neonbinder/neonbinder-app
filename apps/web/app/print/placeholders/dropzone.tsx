@@ -48,6 +48,7 @@ export function Dropzone({
   quiet = false,
   describedBy,
   hint,
+  refusal,
   inputRef,
   tray,
   trayFilled = false,
@@ -63,6 +64,12 @@ export function Dropzone({
   describedBy?: string;
   /** Replaces the usual line under the headline. */
   hint?: string;
+  /**
+   * Why the last drop was turned away, shown in the hint's place (NEO-931). For the
+   * eye only: the caller's live region says it, and the input stays described by
+   * the hint, so nothing reads it a second time when focus comes back here.
+   */
+  refusal?: string;
   inputRef?: Ref<HTMLInputElement>;
   /** Drawn inside the zone's frame, under the label. */
   tray?: ReactNode;
@@ -110,10 +117,18 @@ export function Dropzone({
           <span className="text-sm text-ink-3">
             or <span className="text-neon-blue-text underline">browse your files</span>
           </span>
-          <span id={hint ? hintId : undefined} className="text-xs text-ink-3">
+          <span id={hint ? hintId : undefined} className={refusal ? "sr-only" : "text-xs text-ink-3"}>
             {hint ??
               "JPEG, PNG or WebP, or a single zip of them. Uploading starts as soon as you choose — keep them in scan order (front, back, front, back), because that order is what pairs them."}
           </span>
+          {refusal && (
+            <span
+              aria-hidden="true"
+              className="rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 text-sm text-notice-warn-ink"
+            >
+              {refusal}
+            </span>
+          )}
           <input
             ref={inputRef}
             id={inputId}

@@ -992,7 +992,8 @@ export function HomeSelect({
       </option>
     ));
   return (
-    <div className="flex flex-col gap-1">
+    // Never wider than its row: a select is as wide as its longest option, and a home's name can run to 60 characters.
+    <div className="flex min-w-0 max-w-full flex-col gap-1">
       <label htmlFor={id} className="text-xs font-semibold text-ink-2">
         {label}
       </label>
@@ -1002,7 +1003,7 @@ export function HomeSelect({
         onChange={(e) => onChange(e.target.value)}
         // NEO-931: a picker that starts on a placeholder has to be answered.
         aria-required={placeholder ? true : undefined}
-        className={`min-h-10 rounded-md border border-field-rule bg-field px-2 py-1.5 text-sm text-ink ${RING}`}
+        className={`min-h-10 w-full min-w-0 max-sm:min-h-11 rounded-md border border-field-rule bg-field px-2 py-1.5 text-sm text-ink ${RING}`}
       >
         {placeholder && (
           <option value="" disabled>

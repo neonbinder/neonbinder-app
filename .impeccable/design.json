@@ -190,7 +190,7 @@
       "**Don't** set headings in gradient text; a heading takes its section's one hue (One Hue Per Section).",
       "**Don't** hand-mix a near-neon hex. `#00B7FF` and `#FF2EB3` crept into 80 files before the 2026-10 audit folded them back into Marquee Cyan `#00C2FF` and Show-Sign Pink `#FF2E9A`.",
       "**Don't** put a glow on a resting element.",
-      "**Don't** use neon pink for anything but the negative: cancel, destructive, and errors (an invalid field, an error message, an error banner).",
+      "**Don't** use neon pink for anything but the negative: cancel, destructive, and errors (an invalid field, an error message, an error banner). The one exception is the Add Cards tab's section hue (`tab-hue-pink`).",
       "**Don't** paint an error red or salmon. Errors are neon pink (`notice-danger-*`); the only reds left are a sport's and a team's own colours and the SP attribute badge (`pick-red`).",
       "**Don't** reach for a hued palette step (`bg-red-600`). Every hue has a role; the lint rule refuses the step.",
       "**Don't** draw a divider with `border-rule` inside a `bg-raised` card. In dark mode `rule` (#1D293D) matches the card's fill (#1E2939) and the line vanishes; use `border-rule-strong`."

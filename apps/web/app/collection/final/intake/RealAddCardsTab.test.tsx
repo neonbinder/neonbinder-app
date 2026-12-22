@@ -5720,8 +5720,8 @@ describe("RealAddCardsTab on the Add Cards page (NEO-931)", () => {
     expect(picker().value).toBe("");
     expect(picker().selectedOptions[0].textContent).toBe("Pick a binder or box");
     expect(picker().selectedOptions[0].disabled).toBe(true);
-    expect(optionsIn("Binders")).toEqual(["Main", "Rainbows"]);
-    expect(optionsIn("Boxes")).toEqual(["Unsorted", "Show box"]);
+    expect(optionsIn("Binders")).toEqual(["Main (binder)", "Rainbows (binder)"]);
+    expect(optionsIn("Boxes")).toEqual(["Unsorted (box)", "Show box (box)"]);
     await pickSet();
     expect(picker().value).toBe("");
     expect(checklist()).toBeNull();
@@ -5860,7 +5860,7 @@ describe("RealAddCardsTab on the Add Cards page (NEO-931)", () => {
     await act(async () => {});
     expect(addressNow()).toBe("");
     expect(picker().value).toBe("");
-    expect(optionsIn("Binders")).toEqual(["Main", "Rainbows"]);
+    expect(optionsIn("Binders")).toEqual(["Main (binder)", "Rainbows (binder)"]);
   });
 
   it("recent runs list both kinds", () => {
@@ -5874,9 +5874,23 @@ describe("RealAddCardsTab on the Add Cards page (NEO-931)", () => {
     render(<Page />);
     const section = screen.getByRole("region", { name: "Recent runs" });
     expect(within(section).getAllByRole("button").map((b) => b.textContent?.split(",")[0])).toEqual([
-      "Into Rainbows",
-      "Into Show box",
+      "Into Rainbows (binder)",
+      "Into Show box (box)",
     ]);
+  });
+
+  it("a binder and a box of one name are told apart, before and after one is picked", async () => {
+    mocks.data.homes = [
+      { id: "b1", name: "Padres", kind: "binder" },
+      { id: "x1", name: "Padres", kind: "box" },
+    ];
+    render(<Page />);
+    // Not `selectedOptions`, which happy-dom caches on its first read.
+    const pickedName = () => Array.from(picker().options).find((o) => o.selected)?.textContent;
+    await pickHome("x1");
+    expect(pickedName()).toBe("Padres (box)");
+    await pickHome("b1");
+    expect(pickedName()).toBe("Padres (binder)");
   });
 
   it("a side's own tab still preselects its first home", () => {
@@ -5914,6 +5928,36 @@ describe("RealAddCardsTab on the Add Cards page (NEO-931)", () => {
     watch.disconnect();
     expect(heard).toContain("");
     expect(heard.at(-1)).toBe(PICK_LINE);
+    expect(heard.filter((line) => line === PICK_LINE)).toHaveLength(1);
+  });
+
+  /** What the drop zone shows of `line`, for the eye only; the status line says it, out of sight. */
+  const inZone = (line: string) => {
+    const label = zone().closest("label")!;
+    return within(label).queryAllByText(line).filter((el) => el.getAttribute("aria-hidden") === "true");
+  };
+  const expectRefusedInZone = (line: string) => {
+    expect(inZone(line)).toHaveLength(1);
+    expect(inZone(line)[0].className).toContain("text-notice-warn-ink");
+    const region = screen.getByRole("status", { name: "Add cards status" });
+    expect(region.textContent).toBe(line);
+    expect(within(region).getByText(line).className).toBe("sr-only");
+    expect(statusTexts().filter((text) => text === line)).toHaveLength(1);
+  };
+  const zoneDescription = () => describedByIds(zone()).map((id) => document.getElementById(id)?.textContent);
+
+  it("a refused drop shows in the zone in place of the hint, is said once, and goes on a pick", async () => {
+    render(<Page />);
+    const before = zoneDescription();
+    await dropOnZone([photoOf("a.jpg")]);
+    await frames();
+    expectRefusedInZone(PICK_LINE);
+    // What focus coming back to the zone reads has not changed, so the refusal isn't read a second time.
+    expect(zoneDescription()).toEqual(before);
+    expect(screen.getByText("Pick a binder or box up top, then add your photos.").className).toBe("sr-only");
+    await pickHome("main");
+    expect(screen.queryByText(PICK_LINE)).toBeNull();
+    expect(statusLine()).toBe("");
   });
 
   it("a pick made before the refusal's frame leaves no line behind", async () => {
@@ -5997,7 +6041,8 @@ describe("RealAddCardsTab on the Add Cards page (NEO-931)", () => {
       view.rerender(<Page />);
       await act(async () => {});
       expect(notify).toHaveBeenCalledTimes(1);
-      expect(notify).toHaveBeenCalledWith(elsewhereLine(name, lateName));
+      const [into, other] = homeKind === "box" ? ["box", "binder"] : ["binder", "box"];
+      expect(notify).toHaveBeenCalledWith(elsewhereLine(`${name} (${into})`, `${lateName} (${other})`));
       expect(mocks.mutation("intakeRuns.setIntakeRunHome")).not.toHaveBeenCalled();
       expect(picker().value).toBe(home);
       fireEvent.click(screen.getByRole("button", { name: "New run" }));
@@ -6279,6 +6324,57 @@ describe("RealAddCardsTab on the Add Cards page (NEO-931)", () => {
     });
   });
 
+  it("a zip going up for Main, a box with no price picked, the run refused: the box stays picked, its Min price kept", async () => {
+    const upload = deferred();
+    mocks.upload.mockImplementationOnce(() => upload.promise);
+    createRun().mockRejectedValueOnce(new Error("Set a common price first."));
+    await setUp("main", HELD);
+    await dropOnZone([zipOf()]);
+    expect(mocks.upload).toHaveBeenCalledTimes(1);
+    await pickHome("show");
+    await upload.answer({ ok: true, kind: "zip", jobId: "jz", uploaded: 1, failed: 0, total: 1 });
+    await act(async () => {});
+    await frames();
+    expect(createRun()).toHaveBeenCalledTimes(1);
+    expect(createRun().mock.calls[0][0].homeId).toBe("show");
+    expect(cancelBatch()).toHaveBeenCalledWith({ jobId: "jz" });
+    expect(picker().value).toBe("show");
+    expect(minPrice().value).toBe("1.50");
+    expect(screen.getByRole("group", { name: "Price tag first" })).toBeTruthy();
+    expect(screen.getByText("1 zip waiting on a price.")).toBeTruthy();
+    expect(readHeld(anyKey).homeKind).toBe("box");
+  });
+
+  it("the run opens on a pick made while the send started, then the upload throws: Try again sends them there", async () => {
+    const session = deferred();
+    const upload = deferred();
+    startStream().mockImplementationOnce(() => session.promise);
+    mocks.upload.mockImplementationOnce(() => upload.promise.then(() => Promise.reject(new Error("Offline"))));
+    const view = await setUp("main");
+    await dropOnZone([photoOf("a.jpg")]);
+    await pickHome("show");
+    mocks.data.run = undefined;
+    await session.answer({ started: true, jobId: "j1" });
+    await act(async () => {});
+    expect(createRun().mock.calls[0][0].homeId).toBe("show");
+    setRun(RUN_ID, { homeKind: "box" });
+    Object.assign(mocks.data.run as object, { homeId: "show", homeName: "Show box" });
+    view.rerender(<Page />);
+    await act(async () => {});
+    await upload.answer(null);
+    await frames();
+    expect(statusLine()).toBe("Offline");
+    expect(waitingFiles()).toEqual(["a.jpg"]);
+    expect(screen.queryByText(/^Your waiting photo is for a /)).toBeNull();
+    expect(tryAgain()).not.toBeNull();
+    await act(async () => {
+      fireEvent.click(tryAgain()!);
+    });
+    await act(async () => {});
+    expect(uploadedTo()).toEqual(["j1", `job-${RUN_ID}`]);
+    expect(waitingFiles()).toEqual([]);
+  });
+
   it("photos still waiting on a box's price don't go into a binder run opened over them", async () => {
     list("rainbow");
     await setUp("show", HELD);
@@ -6388,7 +6484,10 @@ describe("RealAddCardsTab on the Add Cards page (NEO-931)", () => {
       </MemoryRouter>,
     );
     await dropOnZone([photoOf("a.jpg")]);
-    expect(statusLine()).toBe("Make a box first: the cards need somewhere to go.");
+    const line = "Make a box first: the cards need somewhere to go.";
+    expect(statusLine()).toBe(line);
+    // In the status line as before, not in the zone: only the Add Cards page moves it.
+    expect(screen.getAllByText(line)).toEqual([screen.getByRole("status", { name: "Add cards status" })]);
   });
 
   /* Photos meant for one kind of home never reach the other unless the collector picks it. */
@@ -6617,7 +6716,7 @@ describe("RealAddCardsTab on the Add Cards page (NEO-931)", () => {
       expect(screen.queryByText(/They wait here until the run is set up/)).toBeNull();
       await dropOnZone([photoOf("b.jpg"), photoOf("c.jpg")]);
       await frames();
-      expect(statusLine()).toBe(`Your waiting photo is for a ${home}. Press New run to send it, or remove it, then drop these.`);
+      expectRefusedInZone(`Your waiting photo is for a ${home}. Press New run to send it, or remove it, then drop these.`);
       expect(waitingFiles()).toEqual(["a.jpg"]);
       expect(mocks.upload).not.toHaveBeenCalled();
 
@@ -6646,14 +6745,18 @@ describe("RealAddCardsTab on the Add Cards page (NEO-931)", () => {
     });
 
     it("a drop while the run loads never joins photos waiting for a home", async () => {
-      render(<Page />);
+      const view = render(<Page />);
       await pickHome(setupHome);
       await dropOnZone([photoOf("a.jpg"), photoOf("b.jpg")]);
       await openRecentLoading(opened);
       await dropOnZone([photoOf("c.jpg")]);
       await frames();
       expect(waitingFiles()).toEqual(["a.jpg", "b.jpg"]);
-      expect(statusLine()).toBe("Still loading this run. Drop more in a moment.");
+      const LOADING = "Still loading this run. Drop more in a moment.";
+      expectRefusedInZone(LOADING);
+      // Once the run has loaded it is no longer true, so the zone stops showing it.
+      await load(view, opened);
+      expect(inZone(LOADING)).toHaveLength(0);
     });
   });
 

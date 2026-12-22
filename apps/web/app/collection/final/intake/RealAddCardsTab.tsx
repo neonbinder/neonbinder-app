@@ -368,6 +368,11 @@ const PICK_A_HOME_LINE = "Pick a binder or box first: the cards need somewhere t
 /** NEO-931: the drop zone's hint until a home is picked. */
 const PICK_A_HOME_HINT = "Pick a binder or box up top, then add your photos.";
 
+/** NEO-931: a home as Add Cards names it. The page mixes binders and boxes, and one of each may share a name. */
+function homeLabel(name: string, kind: string): string {
+  return `${name} (${kind === "box" ? "box" : "binder"})`;
+}
+
 /** NEO-931: a drop on a run still loading, with photos waiting that may not be for its kind of home. */
 const RUN_LOADING_LINE = "Still loading this run. Drop more in a moment.";
 /** NEO-931: why a run takes no more photos while others wait for the other kind of home. */
@@ -513,6 +518,8 @@ function AddCardsScreen({
   const { upload } = usePlaceholderUpload();
   /** A pile `classifyIntake` refused, for the zone to explain. */
   const [refusedPile, setRefusedPile] = useState<File[]>([]);
+  /** NEO-931: the line the last drop on Add Cards was refused with; the zone shows it, the status line says it. */
+  const [refusedLine, setRefusedLine] = useState("");
   const [localPhotos, setLocalPhotos] = useState<ReadonlyMap<string, string>>(new Map());
   const localUrls = useRef<string[]>([]);
   useEffect(() => () => localUrls.current.forEach((u) => URL.revokeObjectURL(u)), []);
@@ -613,6 +620,12 @@ function AddCardsScreen({
         : anyHome && runLoading && held.files.length > 0 && !heldForThisRun
           ? RUN_LOADING_LINE
           : undefined;
+  /** Why a drop right now is turned away. */
+  const dropRefusal = refuseDrop ? noHomeLine : joinRefusal("drop these");
+  // NEO-931: a refused drop's line is seen in the drop zone and heard from the status line. In the
+  // zone only while it is still true: a run that has loaded is no longer loading.
+  const refusalSaid = refusedLine !== "" && held.note === refusedLine;
+  const zoneRefusal = refusalSaid && dropRefusal === refusedLine ? refusedLine : undefined;
   /**
    * May the photos go up by themselves? `lock.loaded` is not redundant with
    * `lock.ready`: this is the guard that keeps a set pick from auto-sending with
@@ -768,13 +781,14 @@ function AddCardsScreen({
   const onFiles = (chosen: File[]) => {
     if (chosen.length === 0 || held.sending) return;
     setRefusedPile([]);
+    setRefusedLine("");
     cancelRefusal();
-    const refusal = refuseDrop ? noHomeLine : joinRefusal("drop these");
-    if (refusal) {
-      if (!anyHome) return say(refusal);
+    if (dropRefusal) {
+      if (!anyHome) return say(dropRefusal);
       // NEO-931: cleared, then said on the next frame, so a second refusal is announced too.
       say("");
-      refusalFrame.current = requestAnimationFrame(() => say(refusal));
+      setRefusedLine(dropRefusal);
+      refusalFrame.current = requestAnimationFrame(() => say(dropRefusal));
       return;
     }
     // NEO-931: dropped onto a run, they are for it (not known while it loads); else for the setup's home.
@@ -800,6 +814,11 @@ function AddCardsScreen({
     if (!setup.variant) throw new Error("Pick a set first: cards are matched in it.");
     // NEO-931: the picked home was deleted while the send was starting.
     if (anyHome && !setup.homeId) throw new Error(noHomeLine);
+    // NEO-931: the pick can have moved while they went up. They are for where the run starts, so
+    // a send that fails from here keeps that pick and its Min price.
+    if (anyHome) {
+      setHeldHomeKind(heldKey, setup.allHomes.find((h) => h.id === setup.homeId)?.kind === "box" ? "box" : "binder");
+    }
     const sent = { homeId: setup.homeId, variantId: setup.variant.variantId, defaults: setup.defaults };
     const id = await createRun({
       jobId,
@@ -994,7 +1013,9 @@ function AddCardsScreen({
     if (!anyHome || !run || homeId === sentHomeId) return;
     const late = everyHome().find((h) => h.id === homeId);
     if (late && (late.kind === "box") !== (run.homeKind === "box")) {
-      notify(`This run is going into ${run.homeName}. Press New run to use ${late.name}.`);
+      notify(
+        `This run is going into ${homeLabel(run.homeName, run.homeKind)}. Press New run to use ${homeLabel(late.name, late.kind)}.`,
+      );
     }
   };
   const reconcileHandover = useEffectEvent((id: Id<"intakeRuns">) => {
@@ -1215,7 +1236,7 @@ function AddCardsScreen({
               ? [
                   { label: "Binders", homes: homes.filter((h) => h.kind !== "box") },
                   { label: "Boxes", homes: homes.filter((h) => h.kind === "box") },
-                ]
+                ].map((g) => ({ ...g, homes: g.homes.map((h) => ({ ...h, name: homeLabel(h.name, h.kind) })) }))
               : undefined
           }
           onChange={(id) => {
@@ -1419,6 +1440,7 @@ function AddCardsScreen({
                   ? PICK_A_HOME_HINT
                   : (joinRefusal("drop more") ?? (ready || noHome || heldForOtherKind ? undefined : WAITING_HINT))
               }
+              refusal={zoneRefusal}
               describedBy={[lock.locked ? gateNoteId : null, trayLine ? trayId : null].filter(Boolean).join(" ") || undefined}
               tray={tray}
               trayFilled={trayLine !== ""}
@@ -1481,7 +1503,8 @@ function AddCardsScreen({
             aria-label="Add cards status"
             className={`m-0 min-h-5 rounded-sm text-sm text-ink-2 ${RING}`}
           >
-            {held.note}
+            {/* Heard here, seen in the drop zone: never in view twice. */}
+            {refusalSaid ? <span className="sr-only">{held.note}</span> : held.note}
             {lock.locked && gateNews && <span className="sr-only"> {gateNews}</span>}
           </p>
         </div>
@@ -1502,7 +1525,7 @@ function AddCardsScreen({
           )
         ) : (
           !runParam && (
-            <RecentRuns runs={(recent ?? []).filter((r) => anyHome || r.homeKind === kind)} onOpen={openRun} />
+            <RecentRuns runs={(recent ?? []).filter((r) => anyHome || r.homeKind === kind)} withKind={anyHome} onOpen={openRun} />
           )
         )}
         {/* NEO-750 — the picked set's checklist, the Checklists tab's own, below the lanes; it works on the run's home. */}
@@ -1934,7 +1957,16 @@ function useRunSummaryType() {
   return useQuery(api.intakeRuns.getIntakeRun, "skip");
 }
 
-function RecentRuns({ runs, onOpen }: { runs: RunSummary[]; onOpen: (id: Id<"intakeRuns">) => void }) {
+function RecentRuns({
+  runs,
+  withKind,
+  onOpen,
+}: {
+  runs: RunSummary[];
+  /** NEO-931: both kinds are listed, so each says which it went into. */
+  withKind: boolean;
+  onOpen: (id: Id<"intakeRuns">) => void;
+}) {
   if (runs.length === 0) return null;
   return (
     <section aria-labelledby="intake-recent" className="space-y-2">
@@ -1944,8 +1976,8 @@ function RecentRuns({ runs, onOpen }: { runs: RunSummary[]; onOpen: (id: Id<"int
       <ul className="m-0 list-none space-y-1 p-0">
         {runs.map((r) => (
           <li key={r._id}>
-            <button type="button" onClick={() => onOpen(r._id)} className={`text-sm text-neon-blue-text underline ${RING}`}>
-              Into {r.homeName}
+            <button type="button" onClick={() => onOpen(r._id)} className={`text-sm text-neon-blue-text underline [overflow-wrap:anywhere] ${RING}`}>
+              Into {withKind ? homeLabel(r.homeName, r.homeKind) : r.homeName}
               {r.variantName ? `, ${r.variantName}` : ""}, {new Date(r.lastActivityAt).toLocaleString()}
             </button>
           </li>

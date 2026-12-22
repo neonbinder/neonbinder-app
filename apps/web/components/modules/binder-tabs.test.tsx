@@ -90,10 +90,10 @@ describe("BinderTabs", () => {
 
   it("tightens the staircase on a short window, keeping every tab 44px tall (NEO-931)", () => {
     const tabs = Array.from(renderTabs());
-    expect(screen.getByRole("navigation", { name: "Main" }).className).toContain("[@media(max-height:660px)]:gap-1");
+    expect(screen.getByRole("navigation", { name: "Main" }).className).toContain("[@media(max-height:680px)]:gap-1");
     for (const tab of tabs) {
       // 10px above and below the 24px icon and line: 44px.
-      expect(tab.className).toContain("[@media(max-height:660px)]:py-2.5");
+      expect(tab.className).toContain("[@media(max-height:680px)]:py-2.5");
     }
   });
 

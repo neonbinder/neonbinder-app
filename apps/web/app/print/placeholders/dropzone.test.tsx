@@ -62,6 +62,21 @@ describe("Dropzone, always open (NEO-452)", () => {
     expect(input().getAttribute("aria-disabled")).toBeNull();
   });
 
+  it("a refusal takes the hint's place for the eye only: the input is still described by the hint (NEO-931)", async () => {
+    const REFUSAL = "Pick a binder or box first: the cards need somewhere to go.";
+    const { view } = setup({ hint: "Pick a binder or box up top.", refusal: REFUSAL });
+    const shown = screen.getByText(REFUSAL);
+    expect(shown.getAttribute("aria-hidden")).toBe("true");
+    expect(shown.className).toContain("text-notice-warn-ink");
+    const hint = document.getElementById(input().getAttribute("aria-describedby") ?? "")!;
+    expect(hint.textContent).toBe("Pick a binder or box up top.");
+    expect(hint.className).toBe("sr-only");
+    await expectAccessibleInBothModes(view.container, { label: "Dropzone, a refused drop" });
+    view.rerender(<Dropzone quiet files={[]} disabled={false} onFiles={() => {}} hint="Pick a binder or box up top." />);
+    expect(screen.queryByText(REFUSAL)).toBeNull();
+    expect(screen.getByText("Pick a binder or box up top.").className).not.toContain("sr-only");
+  });
+
   it("a hint does not stop a drop", () => {
     const { onFiles } = setup({ hint: "They wait here." });
     drop(input().closest("label")!);

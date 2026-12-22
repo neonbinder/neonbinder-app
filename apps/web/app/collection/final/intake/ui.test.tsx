@@ -64,4 +64,10 @@ describe("HomeSelect", () => {
     rerender(<HomeSelect value="main" homes={homes} onChange={() => {}} />);
     expect(picker().hasAttribute("aria-required")).toBe(false);
   });
+
+  it("never outgrows its row, and is 44px tall on a phone (NEO-931)", () => {
+    render(<HomeSelect value="main" homes={homes} onChange={() => {}} />);
+    for (const name of ["w-full", "min-w-0", "max-sm:min-h-11"]) expect(picker().classList.contains(name)).toBe(true);
+    for (const name of ["min-w-0", "max-w-full"]) expect(picker().parentElement!.classList.contains(name)).toBe(true);
+  });
 });
