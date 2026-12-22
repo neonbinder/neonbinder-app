@@ -128,3 +128,4 @@
 - [Same-name identity needs ground-truth pairs](same-name-identity-needs-ground-truth-pairs.md) — score fields on known pairs; birth city strong, position and jersey weak; resolve careers before writing (NEO-835)
 - [College basketball stints span two years](college-basketball-stints-span-two-years.md) — season L is {L-1, L}; classify, approve and undo all assume {S,S} (NEO-835)
 - [Smart binder suggestion rules](smart-binder-suggestion-rules.md) — parallels hidden only for display; copies setting default off on every surface; boxed copies could fit
+- [Chip rules: birth vs saved cards](chip-rules-birth-vs-saved-cards.md) — birth-only chip rules need a re-check hook + backfill; isTeamCardShape also keys matching

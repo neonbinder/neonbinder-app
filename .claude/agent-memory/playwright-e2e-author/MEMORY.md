@@ -340,3 +340,5 @@
 - [Global tag list](patterns_global_code_table_specs.md) — letters-only minting, twin cards, built-in values are never the "unknown" example, plant a reader
 - [Smart binder Fits on Add cards](patterns_smart_binder_fits_on_add_cards.md) — NEO-925: one re-scan run proves held/filed/re-ask; Sets option `<year> <set>`; pocket names
 - [Smart binder pages walk, Could fit](patterns_smart_binder_pages_walk_and_could_fit.md) — NEO-925: title-order link names, reload for Could fit, page walk gate, two-hop need count
+- [Checklist commit chips, plant collision](patterns_checklist_commit_chips_and_plant_restore_collision.md) — no wizard Card titles step; stadium row = person; plant exit 4 by sibling edit
+- [One-in-league legend fixture](reference_one_in_league_legend_fixture_neo922.md) — NEO-922: Jackie Robinson (MLB + Negro American League); no minors/college stints in the seed; old-rule plant

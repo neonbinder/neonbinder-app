@@ -60,7 +60,7 @@ export const WIKIDATA_MAX_PARALLELISM = 5;
  *
  * Only a THROW is retried, and the four work items throw a retryable error for
  * one reason: the lookup was UNAVAILABLE — a SPARQL call's last attempt timed
- * out, failed on the network, or got a 5xx or a 429 (`WikidataUnavailableError`,
+ * out, failed on the network, or got a 5xx, a 429 or a 403 (`WikidataUnavailableError`,
  * lib/errors/wikidata-unavailable.ts; `throwIfUnavailable` in
  * adapters/wikidata.ts). A genuine no-match — a 200 with no binding — returns
  * normally and is final, so a name Wikidata has never heard of costs one

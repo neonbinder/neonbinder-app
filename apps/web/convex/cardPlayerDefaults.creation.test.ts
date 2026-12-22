@@ -587,6 +587,50 @@ describe("titleSetFacts — the default player's name and id for the pre-save ti
   });
 });
 
+describe("titleSetFacts — the team forms for the chips a name earns (NEO-923)", () => {
+  test("a set default team and a resolved team give name, location and aliases, each team once", async () => {
+    const t = convexTest(schema, modules);
+    const fx = await seed(t);
+    const { royals, padres } = await t.run(async (ctx) => ({
+      royals: await ctx.db.insert("teams", {
+        name: "Royals",
+        nameNormalized: "kansas city royals",
+        location: "Kansas City",
+        aliases: ["KC Royals"],
+        sportId: fx.sport,
+        lastUpdated: NOW,
+      }),
+      padres: await ctx.db.insert("teams", {
+        name: "Padres",
+        nameNormalized: "san diego padres",
+        sportId: fx.sport,
+        lastUpdated: NOW,
+      }),
+    }));
+    await t.run(async (ctx) => ctx.db.patch(fx.base, { teamIds: [royals] }));
+    const facts = await t.query(internal.listingTitleContext.titleSetFacts, {
+      selectorOptionId: fx.base,
+      sportId: fx.sport,
+      // The royals are named by the set AND resolved: listed once.
+      resolvedTeamIds: [royals, padres, padres],
+    });
+    expect(facts.teamForms).toEqual([
+      { name: "Royals", location: "Kansas City", aliases: ["KC Royals"] },
+      { name: "Padres" },
+    ]);
+  });
+
+  test("no team anywhere leaves teamForms out", async () => {
+    const t = convexTest(schema, modules);
+    const fx = await seed(t);
+    const facts = await t.query(internal.listingTitleContext.titleSetFacts, {
+      selectorOptionId: fx.base,
+      sportId: fx.sport,
+    });
+    expect(facts).not.toHaveProperty("teamForms");
+  });
+});
+
 describe("titleSetFacts — the default cameos for the pre-save titles (NEO-528 + NEO-535)", () => {
   test("lists the effective cameos in stored order, omits the key when there are none, drops a deleted one", async () => {
     const t = convexTest(schema, modules);

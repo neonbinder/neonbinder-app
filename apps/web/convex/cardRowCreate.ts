@@ -145,6 +145,12 @@ export type NewCardRow = {
    */
   teamCard?: boolean;
   /**
+   * NEO-923 — the chips the card gets by itself from its name (`autoCardChips`,
+   * read by the caller off the row it is inserting): TC for a team named after
+   * its team, STAD for a stadium. Born beside `teamCard`.
+   */
+  autoChips?: ReadonlyArray<string>;
+  /**
    * NEO-693 (section 13) — a checklist VARIATION row (NEO-591 `variationName`,
    * which may be empty): born with the VAR chip. The name, when there is one,
    * is `cardVariation`. A BSC "VAR" token already rides in `attributes`.
@@ -638,6 +644,7 @@ export function bornAttributesOfNewCard(
     | "isManager"
     | "isVariation"
     | "teamCard"
+    | "autoChips"
     | "claimedChips"
     | "baseFeatures"
   >,
@@ -653,6 +660,7 @@ export function bornAttributesOfNewCard(
     inheritedFeatures,
     copy: card.baseFeatures !== undefined,
     teamCard: card.teamCard,
+    autoChips: card.autoChips,
     claimedChips: card.claimedChips,
   });
 }
