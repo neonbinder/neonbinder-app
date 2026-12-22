@@ -85,7 +85,7 @@ describe("BinderTabs", () => {
     expect(names.indexOf("Add Cards")).toBe(names.indexOf("Inventory") + 1);
     const add = screen.getByRole("link", { name: "Add Cards" });
     expect(add.getAttribute("href")).toBe("/add-cards");
-    expect(add.className).toContain("tab-hue-electric");
+    expect(add.className).toContain("tab-hue-purple");
   });
 
   it("tightens the staircase on a short window, keeping every tab 44px tall (NEO-931)", () => {

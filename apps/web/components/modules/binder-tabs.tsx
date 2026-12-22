@@ -118,7 +118,7 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Add Cards",
     path: "/add-cards",
     icon: CameraIcon,
-    hueClass: "tab-hue-electric",
+    hueClass: "tab-hue-purple",
   },
   {
     // NEO-720 — collectors' requests to the crew, with the crew's replies.
@@ -156,7 +156,7 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Profile",
     path: "/profile",
     icon: UserIcon,
-    hueClass: "tab-hue-purple",
+    hueClass: "tab-hue-electric",
   },
 ];
 

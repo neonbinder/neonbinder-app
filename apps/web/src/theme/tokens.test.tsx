@@ -596,7 +596,7 @@ describe("the pink and blue 'N need you' pills read on the checklist card", () =
 });
 
 /**
- * NEO-931 — the Add Cards (electric blue) and Requests (magenta) tab hues
+ * NEO-931 — the Profile (electric blue) and Requests (magenta) tab hues
  * (Jason, 2026-12-22: "we have too many of the same colors in our tab"). The
  * tab's lit text, its light-mode edge and the count pill's black ink, held in
  * both modes; and each hue stays apart from the ones it sits nearest.

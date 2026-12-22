@@ -172,8 +172,8 @@ The ESLint rule `theme/no-raw-palette` bans, in `app/`, `components/`, `src/` an
 - **Hazard Yellow** (`neon-yellow`): Inventory; also warnings.
 - **Admin Orange** (`neon-orange`): Admin and other gated features.
 - **Label Teal** (`neon-teal`): Print Shop, shipping and labels.
-- **Profile Violet** (`neon-purple`): Profile, and the tertiary button.
-- **Electric Blue** (`neon-electric`, NEO-931): the Add Cards tab, `tab-hue-electric`.
+- **Add Cards Violet** (`neon-purple`): the Add Cards tab, `tab-hue-purple`, and the tertiary button.
+- **Electric Blue** (`neon-electric`, NEO-931): Profile, `tab-hue-electric`.
 - **Requests Magenta** (`neon-magenta`, NEO-931): the Requests tab, `tab-hue-magenta`, its count pill, the "New reply" / "New message" tag and the rule on the other side's words in a thread. Not the negative pink: it never marks a cancel, a delete or an error.
 
 Each hue plays three roles: the fill (`bg-neon-X`, borders, rings), the hue as text on the page (`text-neon-X-text`), and the ink on the fill (`text-on-neon-X`, black in both modes). In dark the text is the fill itself, except four hues lifted a touch so they reach 4.5:1 on a graphite card: violet #B56BFF (the fill is under 4.5:1), pink #FF40A3 (the fill is 4.27:1), electric blue #7B96FF (the fill is 4.03:1) and magenta #FF4DFF (the fill is 4.52:1). In light every hue is deepened to 4.5:1 on white (green #007A3B, pink #C40068, cyan #006DA6, yellow #7A6400, orange #9A4D00, teal #007060, violet #7A2BD9, electric blue #3A4FE0, magenta #A21CAF). A neon fill under the pointer is `bg-neon-X-hover`.
@@ -258,7 +258,7 @@ A notice ink also stands alone as text on a dialog's `raised-deep` ground, with 
 
 **The Text Is Not The Fill Rule.** Neon used as text is `text-neon-X-text`, never `text-neon-X`. In dark they match (violet, pink, electric blue and magenta aside); in light the fill is not legible enough as text.
 
-**The One Hue Per Section Rule.** A section's colour is fixed by its tab (Dashboard green, Collection cyan, Inventory yellow, Add Cards electric blue, Requests magenta, Admin orange, Print Shop teal, Profile violet). It governs the section's identity: its tab, its headings, its emphasis. Don't borrow another section's hue for that.
+**The One Hue Per Section Rule.** A section's colour is fixed by its tab (Dashboard green, Collection cyan, Inventory yellow, Add Cards violet, Requests magenta, Admin orange, Print Shop teal, Profile electric blue). It governs the section's identity: its tab, its headings, its emphasis. Don't borrow another section's hue for that.
 
 **The Own Hue Per Tool Rule.** Inside a section, a set of sibling tools shown side by side (the Print Shop index, the landing page's feature cards) gives each tool's icon, and its hover edge, its own neon hue, no two alike where the set allows. That is the one place a section shows hues other than its own, because there the colour tells the tools apart rather than saying where you are. Pink (negative: cancel and destructive) is never an icon hue. Where a tool appears in two such sets it takes the same hue in both where it can: Spine Labels are orange on the Print Shop index and on the landing page.
 
@@ -334,7 +334,7 @@ Crisp, solid and few. One neon fill per decision. Every action button is `NeonBu
 - **Shape:** gently rounded (6px). `size` is Radix's 1, 2 (the default) or 3.
 - **`variant="primary"`:** Binder Green fill, black ink. Hover is `neon-green-hover`.
 - **`variant="secondary"`:** Marquee Cyan fill, black ink.
-- **`variant="tertiary"`:** Profile Violet fill, black ink.
+- **`variant="tertiary"`:** Add Cards Violet fill, black ink.
 - **`variant="negative"`:** Show-Sign Pink fill, black ink. Cancel and destructive alike. A quiet destructive link or × is `ink-3` that turns `text-neon-pink-text` under the pointer. In a confirm dialog (`ConfirmDialog`) the pink confirm sits beside a cyan (`secondary`) Cancel, so the two read apart. A confirm that adds or applies rather than takes away passes `confirmVariant="primary"`: a green confirm beside a pink Cancel. Below Tailwind's `sm` (640px) the dialog's two buttons stack full width, so a long label never runs past the dialog's edge on a phone.
 - **`outline`:** any of the four as an outline: the hue's `-text` role as text and a 1px edge on a clear ground, filling with the neon and its black ink under the pointer. A quiet neutral action (Back, Swap sides, Check for new scans) is `secondary outline`.
 - **Neutral:** `button-neutral` fill, `ink` or `ink-2` text, `button-neutral-hover` under the pointer.
