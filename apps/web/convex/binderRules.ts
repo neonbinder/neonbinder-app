@@ -734,6 +734,13 @@ export const FITS_PAGE = 200;
  */
 export const FITS_WRITE_PAGE = 50;
 /**
+ * NEO-925 — fits pages one recompute has in flight at once. Written one at a
+ * time, ~920 rows took 19 round trips of ~0.33 s (6.3 s) before the collector
+ * saw "Show every parallel" land. Pages hold distinct cards and each
+ * transaction stays `FITS_WRITE_PAGE` rows, so they do not conflict.
+ */
+export const FITS_WRITE_CONCURRENCY = 4;
+/**
  * NEO-410 — a failed recompute tries again after each of these delays, then
  * gives up visibly (`markFitsFailed`): the binder is never left pending.
  */
@@ -1085,15 +1092,36 @@ async function recompute(ctx: ActionCtx, binderId: Id<"collectionContainers">): 
     return;
   }
   const generation = await ctx.runMutation(internal.binderRules.claimFitsGeneration, { binderId });
-  for (let start = 0; start < plan.wanted.length; start += FITS_WRITE_PAGE) {
-    await ctx.runMutation(internal.binderRules.writeFitsPage, {
-      binderId,
-      ownerId: plan.ownerId,
-      generation,
-      startOrder: start,
-      rows: plan.wanted.slice(start, start + FITS_WRITE_PAGE),
-    });
-  }
+  // NEO-925: pages go through a bounded pool. A page holds cards no other page
+  // holds (`Candidates.seen` lists each card once), so no page reads what
+  // another writes. After one fails no new page starts; the ones in flight
+  // finish, then the first error is thrown so the retry chain runs unchanged,
+  // and `finishFits` below runs only once every page has landed.
+  const starts: number[] = [];
+  for (let start = 0; start < plan.wanted.length; start += FITS_WRITE_PAGE) starts.push(start);
+  let next = 0;
+  let failed = false;
+  const lane = async () => {
+    while (!failed && next < starts.length) {
+      const start = starts[next++];
+      try {
+        await ctx.runMutation(internal.binderRules.writeFitsPage, {
+          binderId,
+          ownerId: plan.ownerId,
+          generation,
+          startOrder: start,
+          rows: plan.wanted.slice(start, start + FITS_WRITE_PAGE),
+        });
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  };
+  const settled = await Promise.allSettled(
+    Array.from({ length: Math.min(FITS_WRITE_CONCURRENCY, starts.length) }, lane),
+  );
+  for (const result of settled) if (result.status === "rejected") throw result.reason;
   let more = true;
   while (more) {
     ({ more } = await ctx.runMutation(internal.binderRules.finishFits, {

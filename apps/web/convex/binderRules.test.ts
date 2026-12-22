@@ -13,7 +13,7 @@ import schema, { collectionRuleValidator } from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { priceEveryVariant } from "../lib/testing/common-prices";
 import type { Id } from "./_generated/dataModel";
-import { FactReader, MAX_MATCH_CARDS, MAX_SUGGEST_CARDS, binderNeeds } from "./binderRules";
+import { FITS_WRITE_PAGE, FactReader, MAX_MATCH_CARDS, MAX_SUGGEST_CARDS, binderNeeds } from "./binderRules";
 import { CatalogReader } from "./lib/catalogView";
 import { setCardSecondaryPlayers } from "./cardSecondaryPlayers";
 
@@ -823,6 +823,84 @@ describe("a recompute that fails (NEO-410)", () => {
     expect(after?.failed).toBeUndefined();
     expect(after?.pending).toBeUndefined();
     expect((await slots(s, id)).failed).toBeUndefined();
+  });
+
+  /** NEO-925 — 130 more cards in the fixture's set: three pages of `FITS_WRITE_PAGE`. */
+  const setRule = (s: S) => ({
+    version: 1 as const,
+    match: "all" as const,
+    terms: [{ test: { kind: "set" as const, setIds: [s.fx.setId] } }],
+  });
+  const manyCards = async (s: S) => {
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < 130; i += 1) {
+        await ctx.db.insert("cardChecklist", {
+          selectorOptionId: s.fx.baseId,
+          cardNumber: `M${i}`,
+          cardName: `Many ${i}`,
+          listingTitle: `Many ${i}`,
+          platformData: {},
+          sportId: s.fx.sportId,
+          isCustom: false,
+          sortOrder: 1000 + i,
+          lastUpdated: 0,
+        } as never);
+      }
+    });
+  };
+
+  test("a recompute over several pages stores every row once, in catalogue order (NEO-925)", async () => {
+    const s = await setup();
+    await manyCards(s);
+    const id = await smartBinder(s, setRule(s));
+    const writes = await failWrites(0);
+    await settle(s);
+    const plan = (await s.t.query(internal.binderRules.planFits, { binderId: id }))!;
+    expect(plan.wanted.length).toBeGreaterThan(2 * FITS_WRITE_PAGE);
+    expect(writes).toHaveBeenCalledTimes(Math.ceil(plan.wanted.length / FITS_WRITE_PAGE));
+    const rows = await fitsOf(s, id);
+    expect(rows.map((r) => r.cardId)).toEqual(plan.wanted.map((w) => w.cardId));
+    expect(rows.map((r) => r.order)).toEqual(plan.wanted.map((_, i) => i));
+    expect(new Set(rows.map((r) => r.cardId as string)).size).toBe(rows.length);
+    const state = await fitsStateOf(s, id);
+    expect(state).toMatchObject({ count: plan.wanted.length });
+    expect(state?.pending).toBeUndefined();
+    expect(state?.failed).toBeUndefined();
+  });
+
+  test("a later page that fails is retried: every row stored once, nothing pending (NEO-925)", async () => {
+    const s = await setup();
+    await manyCards(s);
+    const mod = await import("./binderRules");
+    const write = mod.writeFitsPage as unknown as {
+      _handler: (ctx: unknown, args: { startOrder: number }) => Promise<unknown>;
+    };
+    const original = write._handler;
+    let failedOnce = false;
+    const spy = vi.spyOn(write, "_handler").mockImplementation(async (ctx, args) => {
+      if (args.startOrder === 2 * FITS_WRITE_PAGE && !failedOnce) {
+        failedOnce = true;
+        throw new Error(TIMEOUT);
+      }
+      return original(ctx, args);
+    });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const id = await smartBinder(s, setRule(s));
+    await settle(s);
+    expect(failedOnce).toBe(true);
+    expect(errors).toHaveBeenCalledTimes(1);
+    const plan = (await s.t.query(internal.binderRules.planFits, { binderId: id }))!;
+    const pages = Math.ceil(plan.wanted.length / FITS_WRITE_PAGE);
+    expect(spy.mock.calls.length).toBeGreaterThan(pages); // the whole run went again
+    const rows = await fitsOf(s, id);
+    expect(rows.map((r) => r.cardId)).toEqual(plan.wanted.map((w) => w.cardId));
+    expect(new Set(rows.map((r) => r.cardId as string)).size).toBe(rows.length);
+    expect(new Set(rows.map((r) => r.generation)).size).toBe(1);
+    const state = await fitsStateOf(s, id);
+    expect(state).toMatchObject({ count: plan.wanted.length });
+    expect(state?.pending).toBeUndefined();
+    expect(state?.failed).toBeUndefined();
+    expect((await slots(s, id)).pending).toBe(false);
   });
 
   test("Try again is the owner's alone", async () => {
