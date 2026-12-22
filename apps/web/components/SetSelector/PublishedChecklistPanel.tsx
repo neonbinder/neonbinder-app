@@ -30,6 +30,7 @@ import {
   type ChecklistFileReaders,
   type ChecklistInput,
 } from "@/lib/checklists/read-checklist-file";
+import { browserChecklistReaders } from "@/lib/checklists/load-pdfjs.browser";
 import type {
   ChecklistSection,
   ChecklistSections,
@@ -291,7 +292,7 @@ export default function PublishedChecklistPanel({
     setReadError(null);
     setReading(file.name);
     onStatus(`Reading ${file.name}…`);
-    const read = await readChecklistFile(file, readers);
+    const read = await readChecklistFile(file, { ...browserChecklistReaders, ...readers });
     setReading(null);
     // The read is over: "Reading …" must not linger under the preview or the
     // refusal. Each says its own outcome (the dialog its title, the refusal
@@ -581,7 +582,7 @@ export function SetChecklistPreviewDialog({
       return;
     }
     setFileNote({ tone: "status", text: `Reading ${file.name}…` });
-    const read = await readChecklistFile(file, readers);
+    const read = await readChecklistFile(file, { ...browserChecklistReaders, ...readers });
     if (!read.ok) {
       setFileNote({ tone: "error", text: read.message });
       return;

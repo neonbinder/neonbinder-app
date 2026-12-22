@@ -37,6 +37,7 @@ import {
   type ChecklistFileReaders,
   type ChecklistInput,
 } from "@/lib/checklists/read-checklist-file";
+import { browserChecklistReaders } from "@/lib/checklists/load-pdfjs.browser";
 
 /**
  * NEO-478 — "Add the official checklist" (NEO-496 renamed it from
@@ -439,7 +440,7 @@ export default function PublishedChecklistDialog({
     // NEO-496 — every format through the one reader: sniffed by its bytes,
     // size-capped per format, and the spreadsheet / PDF reader loaded only
     // now. Never throws; a refusal comes back in words to show as they are.
-    const read = await readChecklistFile(file, readers);
+    const read = await readChecklistFile(file, { ...browserChecklistReaders, ...readers });
     if (!read.ok) {
       setFileNote({ tone: "error", text: read.message });
       return;

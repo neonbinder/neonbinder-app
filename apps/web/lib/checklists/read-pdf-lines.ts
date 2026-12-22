@@ -17,8 +17,9 @@
  * x-gap can. What the cells mean (number, player, team, a heading) is for
  * `parse-published-checklist.ts` to decide.
  *
- * pdf.js is loaded only when a PDF is read (`loadPdfjs`, a dynamic import),
- * so it never weighs on the main bundle. It runs with `disableFontFace:
+ * pdf.js is loaded only when a PDF is read (`loadPdfjs` in
+ * `load-pdfjs.browser.ts`, a dynamic import), so it never weighs on the main
+ * bundle. It runs with `disableFontFace:
  * true` (no font is ever installed in the page) and XFA off, and its worker
  * is served from our own origin. pdf.js 6 has no eval path left at all:
  * the `isEvalSupported` option (the CVE-2024-4367 class) was removed with
@@ -178,32 +179,19 @@ export function groupPageItems(items: readonly PdfTextItem[]): PdfPageLine[] {
   return out;
 }
 
-type PdfjsModule = Pick<typeof Pdfjs, "getDocument">;
-
-/**
- * pdf.js and its worker, imported on first use. The worker's URL comes from
- * Vite (`?url`), so it is emitted beside our own assets and served from our
- * origin.
- */
-export async function loadPdfjs(): Promise<PdfjsModule> {
-  const [pdfjs, worker] = await Promise.all([
-    import("pdfjs-dist"),
-    import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
-  ]);
-  pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-  return pdfjs;
-}
+/** The part of pdf.js the read uses; the caller injects it (browser: `load-pdfjs.browser.ts`). */
+export type PdfjsModule = Pick<typeof Pdfjs, "getDocument">;
 
 /**
  * Read every page's lines. Never throws: a file it cannot read comes back
  * `{ ok: false, reason }`, and a read that runs past `timeoutMs` (default
  * `PDF_READ_TIMEOUT_MS`) is stopped, its task destroyed, and refused as
- * `malformed`. `pdfjs` is injectable so a Node probe can hand in the same
- * module the browser loads.
+ * `malformed`. `pdfjs` is injected: the browser hands in
+ * `load-pdfjs.browser.ts`'s module, a server or a Node probe its own.
  */
 export async function readPdfLines(
   input: Uint8Array | ArrayBuffer,
-  options: { pdfjs?: PdfjsModule; timeoutMs?: number } = {},
+  options: { pdfjs: PdfjsModule; timeoutMs?: number },
 ): Promise<PdfRead> {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   if (bytes.length > PDF_MAX_FILE_BYTES) return { ok: false, reason: "too-big" };
@@ -234,7 +222,7 @@ export async function readPdfLines(
 
   async function readAll(): Promise<PdfRead> {
     try {
-      const pdfjs = options.pdfjs ?? (await loadPdfjs());
+      const pdfjs = options.pdfjs;
       if (stopped) return { ok: false, reason: "malformed" };
       task = pdfjs.getDocument({
         // pdf.js may transfer the buffer to its worker: hand it a copy.
