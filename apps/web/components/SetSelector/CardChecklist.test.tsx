@@ -3716,6 +3716,18 @@ describe("CardChecklist — NEO-102 attention count and walker (NEO-335: one 'N 
       expect(screen.queryByRole("dialog")).toBeNull();
     });
 
+    it("a career gap alone opens the walk once the gaps answer after Saved", async () => {
+      const { rerender, finish } = await startHeldSave([paired()]);
+      await finish();
+      expect(screen.getByText(/Saved 2 cards\./)).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("button", { name: /needs? you/ })).toBeNull();
+
+      careerAnswer = [...asked.pairs];
+      await show(rerender);
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    });
+
     it("a save that fails opens no walk, although flagged cards are on screen", async () => {
       careerAnswer = [];
       mockCommitChecklist.mockRejectedValue(new Error("no luck"));
