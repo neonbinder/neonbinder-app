@@ -5729,6 +5729,41 @@ describe("RealAddCardsTab on the Add Cards page (NEO-931)", () => {
     expect(noMinPrice()).toBeNull();
   });
 
+  it("a box run on this page offers the smart binders a card fits, and a tap files it there with no price (NEO-925)", async () => {
+    const runId = freshRunId();
+    setRun(runId, { images: [photo(2), photo(3)], homeKind: "box" });
+    mocks.data.pairs = [{ frontIndex: 2, backIndex: 3 }];
+    mocks.data.matches = [
+      {
+        _id: "match1",
+        pairId: "pair1",
+        frontIndex: 2,
+        backIndex: 3,
+        cardId: "card1",
+        card: { _id: "card1", cardNumber: "1", cardName: "Player 1" },
+        candidates: [],
+        variations: [],
+        band: "matched",
+        reason: "numberAndPlayer",
+        confidence: 97,
+        haveHere: 0,
+      },
+    ];
+    mocks.data.common = { v1: 0.25 };
+    mocks.data.containers = [
+      { id: "rookies", kind: "binder", name: "Rookies", smartRule: { combine: "all", terms: [] }, count: null },
+      { id: "home1", kind: "box", name: "For sale", count: null },
+    ];
+    mocks.oneOff.mockResolvedValue([{ cardId: "card1", binders: [{ id: "rookies", name: "Rookies" }] }]);
+    render(<Page initial={`/add-cards?run=${runId}`} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Fits: Rookies, file #1 Player 1 here" }));
+    await act(async () => {});
+    expect(mocks.oneOff).toHaveBeenCalledWith("binderRules.smartBindersFor", { cardIds: ["card1"], exceptHomeId: "home1" });
+    const save = mocks.mutation("intakeRuns.saveIntakeMatch");
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 1, homeId: "rookies" });
+  });
+
   it("refuses a drop with no home, and holds the scanner code", async () => {
     render(<Page />);
     await pickSet();
