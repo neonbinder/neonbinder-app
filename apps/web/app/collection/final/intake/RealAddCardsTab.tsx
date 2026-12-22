@@ -138,6 +138,8 @@ import {
   useHeldIntake,
   type Condition,
   type Grader,
+  type HeldIntake,
+  type HomeKind,
   type RunDefaults,
   type VariantPick,
 } from "./heldIntake";
@@ -366,6 +368,17 @@ const PICK_A_HOME_LINE = "Pick a binder or box first: the cards need somewhere t
 /** NEO-931: the drop zone's hint until a home is picked. */
 const PICK_A_HOME_HINT = "Pick a binder or box up top, then add your photos.";
 
+/** NEO-931: a drop on a run still loading, with photos waiting that may not be for its kind of home. */
+const RUN_LOADING_LINE = "Still loading this run. Drop more in a moment.";
+/** NEO-931: why a run takes no more photos while others wait for the other kind of home. */
+function otherKindLine(held: HeldIntake, then: string): string {
+  const one = held.files.length === 1;
+  const what = classifyIntake([...held.files]).kind === "zip" ? "zip is" : one ? "photo is" : "photos are";
+  const them = one ? "it" : "them";
+  const home = held.homeKind ? `a ${held.homeKind}` : "another run";
+  return `Your waiting ${what} for ${home}. Press New run to send ${them}, or remove ${them}, then ${then}.`;
+}
+
 /** A run into a binder takes no Min price: the field is a box's, and a box's leftover must not ride along (NEO-931). */
 function withoutMinPrice(defaults: RunDefaults): RunDefaults {
   const next = { ...defaults };
@@ -413,7 +426,8 @@ function AddCardsScreen({
   // NEO-416 — loading is not "nothing there": until the homes and the `?run=`
   // run load, a drop or "Use a scanner" would read as no home ("Make a binder
   // first") or no run (a second run, and the URL moved off this one).
-  const loading = containers === undefined || (runId !== null && run === undefined);
+  const runLoading = runId !== null && run === undefined;
+  const loading = containers === undefined || runLoading;
   // NEO-931: the Add Cards page offers both sides' homes until a run is open;
   // an open run moves only among homes of its own kind (`setIntakeRunHome`).
   const everyHome = () => [...homesOnSide(containers, "collection"), ...homesOnSide(containers, "inventory")];
@@ -449,13 +463,43 @@ function AddCardsScreen({
   const kind = !anyHome ? (pageSide === "inventory" ? "box" : "binder") : run ? run.homeKind : pickedKind;
   const side: Side = !anyHome ? pageSide : kind === "box" ? "inventory" : "collection";
   useLayoutEffect(() => onSide?.(side), [side, onSide]);
+  const held = useHeldIntake(heldKey);
+  // NEO-931: the setup's own home, whatever run is on screen: where a send starts
+  // its run. `homes` narrows to an open run's kind, so this looks at them all.
+  const allHomes = anyHome ? everyHome() : homes;
+  const setupHome = allHomes.find((h) => h.id === (anyHome ? homeId : pickedHome));
+  const setupHomeKind: HomeKind | undefined = setupHome && (setupHome.kind === "box" ? "box" : "binder");
   // Leaving a run (New run, Back) leaves its Min price behind: carried over, it
   // would lift the hold and send the next drop into a listing box with no press.
   // During render, so no commit ever pairs the bare URL with the old Min.
-  const [shownParam, setShownParam] = useState(runParam);
-  if (shownParam !== runParam) {
-    setShownParam(runParam);
-    if (!runParam) setDefaults((setup) => ({ ...setup, minPriceCents: undefined }));
+  // NEO-931: box photos that waited out a binder run keep it: it was typed for them.
+  const dropMinPrice = () => setDefaults((setup) => ({ ...setup, minPriceCents: undefined }));
+  const openKind = anyHome ? run?.homeKind : undefined;
+  const [shown, setShown] = useState({ param: runParam, kind: openKind });
+  if (shown.param !== runParam) {
+    setShown({ param: runParam, kind: openKind });
+    if (!runParam && !(held.homeKind === "box" && shown.kind === "binder")) dropMinPrice();
+  } else if (openKind && shown.kind !== openKind) {
+    setShown({ param: runParam, kind: openKind });
+  }
+  // NEO-931: the one rule that keeps held photos out of the other kind of home. With no
+  // run open, a setup home that is not of the kind they are for stops being picked, so
+  // the tray asks and the collector's next pick (which says what they are for now) sends
+  // them. Unknown (dropped on a run that never loaded) asks too. During render, so no
+  // commit is ever ready to send them there. Not while they are going up: if they get in,
+  // the setup keeps its pick.
+  if (
+    anyHome &&
+    !run &&
+    !runLoading &&
+    held.files.length > 0 &&
+    !held.sending &&
+    setupHomeKind &&
+    setupHomeKind !== held.homeKind
+  ) {
+    setHomeId("");
+    // Typed for that home, not for these.
+    dropMinPrice();
   }
 
   const startStream = useMutation(api.placeholderStream.startPlaceholderStream);
@@ -467,7 +511,6 @@ function AddCardsScreen({
   const setRunHome = useMutation(api.intakeRuns.setIntakeRunHome);
   const usualCondition = useDefaultCondition();
   const { upload } = usePlaceholderUpload();
-  const held = useHeldIntake(heldKey);
   /** A pile `classifyIntake` refused, for the zone to explain. */
   const [refusedPile, setRefusedPile] = useState<File[]>([]);
   const [localPhotos, setLocalPhotos] = useState<ReadonlyMap<string, string>>(new Map());
@@ -555,13 +598,21 @@ function AddCardsScreen({
   // NEO-931: on the Add Cards page "nothing picked" is known before the shelf loads.
   const refuseDrop = noHome || (anyHome && !runId && !homeId);
   const noHomeLine = anyHome ? PICK_A_HOME_LINE : `Make a ${kind} first: the cards need somewhere to go.`;
-  // NEO-931: the setup's own home, whatever run is on screen: where a send starts
-  // its run. `homes` narrows to an open run's kind, so this looks at them all.
-  const allHomes = anyHome ? everyHome() : homes;
-  const setupHome = allHomes.find((h) => h.id === (anyHome ? homeId : pickedHome));
-  const setupHomeKind = setupHome?.kind === "box" ? "box" : setupHome ? "binder" : undefined;
+  // NEO-931: the run photos were dropped on while it loaded: its kind is theirs once it has.
+  const [droppedOn, setDroppedOn] = useState<Id<"intakeRuns"> | null>(null);
+  const heldForThisRun = held.homeKind === undefined && droppedOn === runId;
   // NEO-931: photos held for one kind of home never go into a run of the other.
-  const heldForOtherKind = !!run && held.homeKind !== undefined && held.homeKind !== run.homeKind;
+  const heldForOtherKind =
+    anyHome && !!run && held.files.length > 0 && held.homeKind !== run.homeKind && !heldForThisRun;
+  // NEO-931: nor do more photos join them there, since a pile goes to one home.
+  const joinRefusal = (then: string) =>
+    held.sending
+      ? undefined
+      : heldForOtherKind
+        ? otherKindLine(held, then)
+        : anyHome && runLoading && held.files.length > 0 && !heldForThisRun
+          ? RUN_LOADING_LINE
+          : undefined;
   /**
    * May the photos go up by themselves? `lock.loaded` is not redundant with
    * `lock.ready`: this is the guard that keeps a set pick from auto-sending with
@@ -616,7 +667,7 @@ function AddCardsScreen({
   // What a new run is sent: no Min price unless it goes into a box.
   const outgoing = kind === "box" ? defaults : withoutMinPrice(defaults);
   // The same for the run a send starts, which goes by the setup's home, not the screen's.
-  const setupDefaults = setupHomeKind === "box" ? defaults : withoutMinPrice(defaults);
+  const setupDefaults = (anyHome ? setupHomeKind : kind) === "box" ? defaults : withoutMinPrice(defaults);
 
   // Read by what lands after an await or a frame: the closure that started it
   // may be several renders old by then. Declared first, so the effects below
@@ -645,10 +696,10 @@ function AddCardsScreen({
   useEffect(() => {
     updateHeldSetup(heldKey, { homeId, variant, defaults });
   }, [heldKey, homeId, variant, defaults]);
-  // NEO-931: with no run on screen, held photos are for whatever the setup picks.
+  // NEO-931: photos dropped while a run loaded are for that run.
   useEffect(() => {
-    if (anyHome && !runParam && setupHomeKind) setHeldHomeKind(heldKey, setupHomeKind);
-  }, [anyHome, runParam, setupHomeKind, heldKey]);
+    if (openKind && heldForThisRun) setHeldHomeKind(heldKey, openKind);
+  }, [openKind, heldForThisRun, held.files.length, heldKey]);
 
   /** Into the run if there is one, else into the setup. */
   const writeDefaults = async (next: RunDefaults) => {
@@ -718,16 +769,19 @@ function AddCardsScreen({
     if (chosen.length === 0 || held.sending) return;
     setRefusedPile([]);
     cancelRefusal();
-    if (refuseDrop) {
+    const refusal = refuseDrop ? noHomeLine : joinRefusal("drop these");
+    if (refusal) {
+      if (!anyHome) return say(refusal);
       // NEO-931: cleared, then said on the next frame, so a second refusal is announced too.
       say("");
-      refusalFrame.current = requestAnimationFrame(() => say(noHomeLine));
+      refusalFrame.current = requestAnimationFrame(() => say(refusal));
       return;
     }
     // NEO-931: dropped onto a run, they are for it (not known while it loads); else for the setup's home.
-    const forKind = run ? run.homeKind : runId && run === undefined ? undefined : setupHomeKind;
+    const forKind = run ? run.homeKind : runLoading ? undefined : setupHomeKind;
     const refused = holdFiles(heldKey, chosen, { homeId, variant, defaults }, anyHome ? forKind : undefined);
     if (refused) setRefusedPile(refused);
+    else if (runLoading) setDroppedOn(runId);
   };
 
   // A drop while the shelf loaded, onto a shelf that loaded empty.
@@ -745,7 +799,7 @@ function AddCardsScreen({
     const setup = latest.current;
     if (!setup.variant) throw new Error("Pick a set first: cards are matched in it.");
     // NEO-931: the picked home was deleted while the send was starting.
-    if (!setup.homeId) throw new Error(noHomeLine);
+    if (anyHome && !setup.homeId) throw new Error(noHomeLine);
     const sent = { homeId: setup.homeId, variantId: setup.variant.variantId, defaults: setup.defaults };
     const id = await createRun({
       jobId,
@@ -1169,7 +1223,16 @@ function AddCardsScreen({
             // NEO-931: the pick answers a refused drop's line, said or about to be.
             cancelRefusal();
             if (held.note === PICK_A_HOME_LINE) say("");
-            if (!run) return setHomeId(id);
+            if (!run) {
+              // NEO-931: a pick made while photos wait says what they are for now. Not one
+              // made as they go up, or as another run loads: that pick is for what comes next.
+              if (anyHome && !runLoading && !held.sending && held.files.length > 0) {
+                // The tray said a pick sends them, so an earlier failure doesn't hold them.
+                if (!pickedHome) retryHeld(heldKey);
+                setHeldHomeKind(heldKey, homes.find((h) => h.id === id)?.kind === "box" ? "box" : "binder");
+              }
+              return setHomeId(id);
+            }
             const name = homes.find((h) => h.id === id)?.name ?? `the ${kind}`;
             setRunHome({ runId: run._id, homeId: id as Id<"collectionContainers"> })
               .then(() => say(`The next cards you save go into ${name}.`))
@@ -1351,7 +1414,11 @@ function AddCardsScreen({
               disabled={held.sending}
               onFilesWhileDisabled={() => say("Still sending. Drop the rest in a moment.")}
               inputRef={dropInput}
-              hint={anyHome && refuseDrop ? PICK_A_HOME_HINT : ready || noHome ? undefined : WAITING_HINT}
+              hint={
+                anyHome && refuseDrop
+                  ? PICK_A_HOME_HINT
+                  : (joinRefusal("drop more") ?? (ready || noHome || heldForOtherKind ? undefined : WAITING_HINT))
+              }
               describedBy={[lock.locked ? gateNoteId : null, trayLine ? trayId : null].filter(Boolean).join(" ") || undefined}
               tray={tray}
               trayFilled={trayLine !== ""}
@@ -1366,6 +1433,7 @@ function AddCardsScreen({
               }
               kind={kind}
               loading={loading || (!run && !lock.loaded)}
+              pickedHome={pickedHome}
               // NEO-931: the click's home, deleted while the code was coming.
               homeRefusal={
                 anyHome

@@ -514,6 +514,40 @@ describe("ScannerJoin", () => {
     expect(calls.close).not.toHaveBeenCalled();
   });
 
+  describe("a refusal of the click's home (NEO-931)", () => {
+    const LINE = "Pick a binder or box first: the cards need somewhere to go.";
+    const join = (pickedHome: string, homeRefusal: () => string | undefined) => (
+      <ScannerJoin
+        runId={null}
+        newRun={NEW_RUN}
+        kind="binder"
+        loading={false}
+        pickedHome={pickedHome}
+        homeRefusal={homeRefusal}
+        onRunStarted={() => {}}
+      />
+    );
+
+    it("goes when another home is picked, and not before", async () => {
+      const view = render(join(HOME, () => LINE));
+      fireEvent.click(screen.getByRole("button", { name: "Use a scanner" }));
+      expect((await screen.findByRole("alert")).textContent).toBe(LINE);
+      view.rerender(join(HOME, () => LINE));
+      expect(screen.getByRole("alert").textContent).toBe(LINE);
+      view.rerender(join("home2", () => undefined));
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("any other refusal stays up through a new pick", async () => {
+      calls.create.mockRejectedValue(new Error("Pick a set first: cards are matched in it."));
+      const view = render(join(HOME, () => undefined));
+      fireEvent.click(screen.getByRole("button", { name: "Use a scanner" }));
+      expect((await screen.findByRole("alert")).textContent).toContain("Pick a set first");
+      view.rerender(join("home2", () => undefined));
+      expect(screen.getByRole("alert").textContent).toContain("Pick a set first");
+    });
+  });
+
   it("shows a failed code request and keeps the button", async () => {
     calls.mint.mockRejectedValue(new Error("Intake run not found"));
     renderJoin({ runId: RUN });

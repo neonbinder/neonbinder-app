@@ -75,9 +75,10 @@ export interface HeldIntake {
    */
   waitForNewRun?: true;
   /**
-   * NEO-931 — the kind of home these photos are for, so they never go into an
-   * open run of the other kind. Only the Add Cards page says (a side tab lists
-   * one kind of run); absent until it is known.
+   * NEO-931 — the kind of home these photos are for, so they never go into a run
+   * or a home of the other kind. Set by the drop, then only by the collector's own
+   * pick while they wait. Only the Add Cards page says (a side tab has one kind);
+   * absent for photos dropped on a run that has not loaded.
    */
   homeKind?: HomeKind;
 }
@@ -193,7 +194,7 @@ export function holdFiles(
   return null;
 }
 
-/** NEO-931: the setup picked a home of this kind, so that is what the held photos are for now. */
+/** NEO-931: what the held photos are for now: the kind the collector picked, or of the run they were dropped on. */
 export function setHeldHomeKind(key: string, homeKind: HomeKind): void {
   const current = readHeld(key);
   if (current.files.length === 0 || current.homeKind === homeKind) return;

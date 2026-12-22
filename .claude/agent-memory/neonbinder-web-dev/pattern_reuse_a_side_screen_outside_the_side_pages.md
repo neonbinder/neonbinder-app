@@ -30,3 +30,10 @@ Traps:
   while an upload promise is still unresolved.
 - An `act`-wrapped test batches a status line that a later effect overwrites;
   assert on the error that was worded instead.
+- Never derive what held photos are for from the setup in an effect: arriving at the
+  setup (New run, Back, a remount) would re-label them with a home nobody picked.
+  The label comes from the drop and the picker's `onChange` only; a mismatch with
+  no run open clears the pick during render. Clearing beats blocking the send: a
+  select re-choosing its selected option fires no change event.
+- A test that swaps the mocked run by hand before a click hides the real order.
+  Make the `getIntakeRun` mock answer only for its own id, and let the click move the URL.
