@@ -5768,7 +5768,10 @@ export default defineSchema({
   })
     // The decline check (all three, `.first()`), the Declined view and the
     // binder delete (prefix ownerId + binderId).
-    .index("by_owner_binder_card", ["ownerId", "binderId", "cardId"]),
+    .index("by_owner_binder_card", ["ownerId", "binderId", "cardId"])
+    // NEO-925: every binder one card is declined for (prefix ownerId + cardId),
+    // so `smartBindersFor` past `MAX_DECLINES` reads one range per card.
+    .index("by_owner_card", ["ownerId", "cardId"]),
 
   /**
    * ── NEO-401: the catalog cards a smart binder's rule matches, stored ──────

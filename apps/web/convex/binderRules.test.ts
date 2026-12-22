@@ -1486,6 +1486,67 @@ describe("NEO-925 smartBindersFor at scale", () => {
   });
 });
 
+describe("NEO-925 smartBindersFor past MAX_DECLINES", () => {
+  /**
+   * Past `MAX_DECLINES` declines the one-shot read gives up and the reader
+   * asks per card. Pair by pair that is 50 cards x 200 binders = 10,000
+   * index ranges (over Convex's 4,096); one `by_owner_card` range per card
+   * keeps it to the card count. Run under the real per-transaction limits
+   * (`transactionLimits: true`). Measured on this fixture (2026-12-21,
+   * `getTransactionMetrics`): 158 index ranges and 4,459 documents.
+   */
+  test("50 cards against 200 smart binders with 2,201 declines still answers right inside Convex's limits", async () => {
+    const t = convexTest({ schema, modules, transactionLimits: true });
+    const fx = await seedCollectionCatalog(t);
+    await priceEveryVariant(t, ME.subject);
+    const me = t.withIdentity(ME);
+    const rule = { version: 1 as const, match: "all" as const, terms: [{ test: { kind: "set" as const, setIds: [fx.setId] } }] };
+    const { binders, cards } = await t.run(async (ctx) => {
+      const binders: Array<Id<"collectionContainers">> = [];
+      for (let i = 0; i < 200; i += 1) {
+        binders.push(await ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name: `B${i}`, rule, lastUpdated: 0 }));
+      }
+      const cards: Array<Id<"cardChecklist">> = [];
+      for (let i = 0; i < MAX_SUGGEST_CARDS; i += 1) {
+        cards.push(
+          await ctx.db.insert("cardChecklist", {
+            selectorOptionId: fx.baseId,
+            cardNumber: `S${i}`,
+            cardName: `Scan ${i}`,
+            listingTitle: `Scan ${i}`,
+            platformData: {},
+            sportId: fx.sportId,
+            isCustom: false,
+            sortOrder: 100 + i,
+            playerIds: [fx.goodenId],
+            lastUpdated: 0,
+          } as never),
+        );
+      }
+      // The first eleven cards declined in every binder (2,200), one more
+      // declined in a single binder: 2,201, one past the one-shot read.
+      for (let c = 0; c < 11; c += 1) {
+        for (let b = 0; b < 200; b += 1) {
+          await ctx.db.insert("collectionBinderDeclines", { ownerId: ME.subject, binderId: binders[b], cardId: cards[c], declinedAt: b });
+        }
+      }
+      await ctx.db.insert("collectionBinderDeclines", { ownerId: ME.subject, binderId: binders[5], cardId: cards[12], declinedAt: 1 });
+      // Another collector's decline never reaches the answer.
+      await ctx.db.insert("collectionBinderDeclines", { ownerId: THEM.subject, binderId: binders[6], cardId: cards[13], declinedAt: 1 });
+      return { binders, cards };
+    });
+    await me.mutation(api.collection.addLineItem, { cardId: cards[11], details: { homeId: binders[1], quantity: 1 } });
+
+    const answer = await me.query(api.binderRules.smartBindersFor, { cardIds: cards });
+    expect(answer).toHaveLength(MAX_SUGGEST_CARDS);
+    for (let c = 0; c < 11; c += 1) expect(answer[c].binders).toEqual([]);
+    expect(answer[11].binders.map((b) => b.id)).toEqual([binders[0], ...binders.slice(2)]);
+    expect(answer[12].binders.map((b) => b.id)).toEqual(binders.filter((_, i) => i !== 5));
+    expect(answer[13].binders.map((b) => b.id)).toEqual(binders);
+    expect(answer[14].binders).toHaveLength(200);
+  });
+});
+
 describe("NEO-925 planFits at the cap", () => {
   /**
    * A brand rule at `MAX_CANDIDATES` scale: 3,998 regular cards in three

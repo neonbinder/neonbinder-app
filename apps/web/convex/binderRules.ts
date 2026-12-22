@@ -1408,10 +1408,13 @@ const SUGGEST_DECLINES_READ = MAX_DECLINES;
  * NEO-925 — "is this card declined for this binder", for one
  * `smartBindersFor` read. The caller's declines are read once, on the first
  * question, so the cost no longer grows cards × binders. Only past
- * `SUGGEST_DECLINES_READ` declines does it ask pair by pair, as before.
+ * `SUGGEST_DECLINES_READ` declines does it read per card instead: one range
+ * on `by_owner_card` (a card has at most one decline per binder, so
+ * `MAX_CONTAINERS` + 1 rows bound it), kept for the rest of the read.
  */
 function declineReader(ctx: Ctx, ownerId: string) {
   let all: Set<string> | null | undefined;
+  const byCard = new Map<string, Set<string>>();
   return async (binderId: Id<"collectionContainers">, cardId: Id<"cardChecklist">): Promise<boolean> => {
     if (all === undefined) {
       const rows = await ctx.db
@@ -1421,11 +1424,16 @@ function declineReader(ctx: Ctx, ownerId: string) {
       all = rows.length > SUGGEST_DECLINES_READ ? null : new Set(rows.map((r) => `${r.binderId}|${r.cardId}`));
     }
     if (all) return all.has(`${binderId}|${cardId}`);
-    const declined = await ctx.db
-      .query("collectionBinderDeclines")
-      .withIndex("by_owner_binder_card", (q) => q.eq("ownerId", ownerId).eq("binderId", binderId).eq("cardId", cardId))
-      .first();
-    return declined !== null;
+    let binderIds = byCard.get(cardId as string);
+    if (!binderIds) {
+      const rows = await ctx.db
+        .query("collectionBinderDeclines")
+        .withIndex("by_owner_card", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
+        .take(MAX_CONTAINERS + 1);
+      binderIds = new Set(rows.map((r) => r.binderId as string));
+      byCard.set(cardId as string, binderIds);
+    }
+    return binderIds.has(binderId as string);
   };
 }
 
