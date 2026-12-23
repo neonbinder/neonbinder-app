@@ -48,7 +48,7 @@ import {
   pickChoices,
   type PickChoice,
   type PickOption,
-} from "../../../components/SetSelector/pick-options";
+} from "./pickOptions";
 import type { PairingCard } from "./pairingTypes";
 import type {
   Action,
