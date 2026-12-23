@@ -58,8 +58,12 @@ export type ActorSessionResult<T> =
   | { kind: "ok"; value: T }
   /** The run is not there: nothing was created or minted. */
   | { kind: "gone" }
-  /** The account may not build (cleared, missing, banned, demoted) or its mint was refused: fail the job. */
-  | { kind: "actorRefused"; stage: string }
+  /**
+   * The account may not build (cleared, missing, banned, demoted) or its mint was refused: fail the job.
+   * `actor` is the actor this refusal was observed for (null: the run had none), so the caller clears
+   * only that actor and never a newer one a Retry stamped since.
+   */
+  | { kind: "actorRefused"; stage: string; actor: string | null }
   /** Clerk, the limiter or the kill switch said wait: the job takes a stranded lap (paused: it does not). */
   | { kind: "transient"; reason: "paused" | "unconfigured" | "limited" | "clerk" | "raced"; stage: string };
 
@@ -121,14 +125,14 @@ export async function withActorSession<T>(
   for (let pass = 0; pass < 2; pass++) {
     const begin = await ctx.runMutation(internal.setUpExecutor.sessionBegin, { runId });
     if (!begin) return { kind: "gone" };
-    if (begin.actor === null) return { kind: "actorRefused", stage: "actor_cleared" };
+    if (begin.actor === null) return { kind: "actorRefused", stage: "actor_cleared", actor: null };
     const actor = begin.actor;
 
     // The account, before anything is reused, created or minted.
     const role = await readClerkUserRole(secretKey, actor);
     if (role.kind === "refused") {
       logExecutorStage(role.stage, role.status);
-      return { kind: "actorRefused", stage: role.stage };
+      return { kind: "actorRefused", stage: role.stage, actor };
     }
     if (role.kind === "upstream") {
       logExecutorStage(role.stage, role.status);
@@ -200,7 +204,7 @@ export async function withActorSession<T>(
       const after = await ctx.runMutation(internal.setUpExecutor.sessionBegin, { runId });
       if (after?.session?.sessionId === sessionId) {
         await ctx.runMutation(internal.setUpExecutor.sessionClear, { runId, sessionId });
-        return { kind: "actorRefused", stage: minted.stage };
+        return { kind: "actorRefused", stage: minted.stage, actor };
       }
       return { kind: "transient", reason: "raced", stage: "mint_stale_session" };
     }
@@ -213,29 +217,43 @@ export async function withActorSession<T>(
  * After a job failed: does Clerk now refuse the run's actor? The same account check `withActorSession`
  * makes before each job (`readClerkUserRole`), asked again because a failure's text cannot be trusted
  * to say so (a production deployment redacts a thrown `Error`'s message to `[Request ID: ...] Server
- * Error`). True only on a plain refusal (the actor is cleared, missing, banned, locked or not an admin);
- * a Clerk that is unconfigured, busy or unreachable, or a run that is gone, is false: the failure stays
- * an ordinary one. Never throws.
+ * Error`). Returns the actor the refusal was observed for (null: the run had none) on a plain refusal
+ * (the actor is cleared, missing, banned, locked or not an admin), so the caller can clear exactly that
+ * actor; null for anything else: a Clerk that is unconfigured, busy or unreachable (logged as a stage
+ * and a status), or a run that is gone, leaves the failure an ordinary one. Never throws.
  */
 export async function actorRefusedByClerk(
   ctx: ActionCtx,
   runId: Id<"setUpRuns">,
   deps: Pick<ActorSessionDeps, "config"> = {},
-): Promise<boolean> {
+): Promise<{ actor: string | null } | null> {
   try {
     const config = deps.config !== undefined ? deps.config : readClerkConfig();
-    if (!config) return false;
-    const begin = await ctx.runMutation(internal.setUpExecutor.sessionBegin, { runId });
-    if (!begin) return false;
-    if (begin.actor === null) return true;
-    const role = await readClerkUserRole(config.secretKey, begin.actor);
+    if (!config) return null;
+    // A read-only query: this is a look at the run, not a worker starting (no activity touch).
+    const seen = await ctx.runQuery(internal.setUpExecutor.runActor, { runId });
+    if (!seen) return null;
+    if (seen.actor === null) return { actor: null };
+    const role = await readClerkUserRole(config.secretKey, seen.actor);
     if (role.kind === "refused") {
       logExecutorStage(role.stage, role.status);
-      return true;
+      return { actor: seen.actor };
     }
-    return false;
+    // Clerk could not answer (busy, unreachable): the refusal is unproven and the failure stays an
+    // ordinary one, but the outage leaves a trace.
+    if (role.kind === "upstream") logExecutorStage(role.stage, role.status);
+    return null;
   } catch {
-    return false;
+    return null;
+  }
+}
+
+/** The run's effective actor right now, read without touching the run; null when the run is gone or has none. Never throws. */
+export async function observeRunActor(ctx: ActionCtx, runId: Id<"setUpRuns">): Promise<string | null> {
+  try {
+    return (await ctx.runQuery(internal.setUpExecutor.runActor, { runId }))?.actor ?? null;
+  } catch {
+    return null;
   }
 }
 

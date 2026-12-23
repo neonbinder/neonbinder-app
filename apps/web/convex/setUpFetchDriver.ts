@@ -35,7 +35,7 @@ import type { Doc } from "./_generated/dataModel";
 import { internalAction, internalMutation } from "./_generated/server";
 import { MAX_STATUS_LINES } from "./marketplaceFetchCache";
 import { isActorRefusalText } from "./setUpExecutor";
-import { actorRefusedByClerk, releaseSessionIfIdle, withActorSession } from "./lib/serverActor";
+import { actorRefusedByClerk, observeRunActor, releaseSessionIfIdle, withActorSession } from "./lib/serverActor";
 import { runFetchLap, type DriverBookkeeping, type LapEnd } from "./lib/setUp/fetchDriverLoop";
 import {
   FETCH_LEASE_MS,
@@ -201,14 +201,23 @@ export const strand = internalMutation({
 
 /** The driver is finished with the run without a lap to follow: its lease is let go (and the actor, if refused). */
 export const end = internalMutation({
-  args: { runId: v.id("setUpRuns"), gen: v.number(), refused: v.boolean() },
+  args: {
+    runId: v.id("setUpRuns"),
+    gen: v.number(),
+    /**
+     * Set when the account check refused the actor: the actor it was observed for (null: the run had
+     * none). Cleared only if it is still the effective actor, so a Retry that stamped a new one since
+     * keeps it. Sent by `ctx.runMutation` only, never to the scheduler.
+     */
+    refusedActor: v.optional(v.union(v.string(), v.null())),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
     const run = await ctx.db.get(args.runId);
     if (!run || run.fetchDriverGen !== args.gen) return null;
     await ctx.db.patch(run._id, { fetchDriverLeaseUntil: undefined });
     // B2: an actor the account check refused is cleared (tombstoned); the next `start` stamps whoever opens the wizard.
-    if (args.refused) await clearActor(ctx, run);
+    if (args.refusedActor !== undefined && effectiveActorOf(run) === args.refusedActor) await clearActor(ctx, run);
     return null;
   },
 });
@@ -247,16 +256,25 @@ export const drive = internalAction({
 
     // Did the actor's account stop being allowed to build? The error's text, or (a production deployment
     // redacts it) Clerk, asked the way it is before each job; once per lap, however many calls failed.
-    let clerkSaysRefused: Promise<boolean> | null = null;
-    const isRefusal = async (error: unknown): Promise<boolean> =>
-      isActorRefusalText(error instanceof Error ? error.message : String(error)) ||
-      (await (clerkSaysRefused ??= actorRefusedByClerk(ctx, runId)));
+    // The actor a refusal was observed for rides to `end`, which clears only that actor.
+    let clerkSaysRefused: ReturnType<typeof actorRefusedByClerk> | null = null;
+    let refusedActor: string | null = null;
+    const isRefusal = async (error: unknown): Promise<boolean> => {
+      if (isActorRefusalText(error instanceof Error ? error.message : String(error))) {
+        refusedActor = await observeRunActor(ctx, runId);
+        return true;
+      }
+      const seen = await (clerkSaysRefused ??= actorRefusedByClerk(ctx, runId));
+      if (!seen) return false;
+      refusedActor = seen.actor;
+      return true;
+    };
 
     // The lease is renewed (and the generation checked) before the session is read.
     const begin = await bk.tick();
     if (!begin.ok) {
       if (begin.reason === "paused" || begin.reason === "noActor") {
-        await ctx.runMutation(internal.setUpFetchDriver.end, { runId, gen, refused: false });
+        await ctx.runMutation(internal.setUpFetchDriver.end, { runId, gen });
         await release();
       }
       return null;
@@ -280,11 +298,12 @@ export const drive = internalAction({
         case "gone":
           return null;
         case "actorRefused":
+          refusedActor = result.actor;
           lap = "refused-session";
           break;
         case "transient":
           if (result.reason === "paused") {
-            await ctx.runMutation(internal.setUpFetchDriver.end, { runId, gen, refused: false });
+            await ctx.runMutation(internal.setUpFetchDriver.end, { runId, gen });
             await release();
             return null;
           }
@@ -307,12 +326,12 @@ export const drive = internalAction({
       case "superseded":
         return null;
       case "stopped":
-        await ctx.runMutation(internal.setUpFetchDriver.end, { runId, gen, refused: false });
+        await ctx.runMutation(internal.setUpFetchDriver.end, { runId, gen });
         await release();
         return null;
       case "refused":
       case "refused-session":
-        await ctx.runMutation(internal.setUpFetchDriver.end, { runId, gen, refused: true });
+        await ctx.runMutation(internal.setUpFetchDriver.end, { runId, gen, refusedActor });
         await release();
         return null;
       case "stranded": {

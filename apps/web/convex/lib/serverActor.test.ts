@@ -278,7 +278,7 @@ describe("withActorSession", () => {
     const t = convexTest(schema, modules);
     const clerk = stubClerk();
     const runId = await seedRun(t, { actorUserId: undefined, actorCleared: true });
-    expect(await withActorSession(ctxOf(t), runId, async () => 1, deps())).toEqual({ kind: "actorRefused", stage: "actor_cleared" });
+    expect(await withActorSession(ctxOf(t), runId, async () => 1, deps())).toEqual({ kind: "actorRefused", stage: "actor_cleared", actor: null });
     await t.run(async (ctx) => ctx.db.delete(runId));
     expect(await withActorSession(ctxOf(t), runId, async () => 1, deps())).toEqual({ kind: "gone" });
     expect(clerk.calls).toHaveLength(0);

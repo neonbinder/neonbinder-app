@@ -209,7 +209,7 @@ describe("work: a failure the actor's refusal may have caused (the text can be r
     const { jobId, runId } = await claimedBase(t);
     arrange();
     await work(t, jobId);
-    expect(settleArgs).toEqual([{ jobId, attempt: 1, outcome: { kind: "actorRefused" } }]);
+    expect(settleArgs).toEqual([{ jobId, attempt: 1, outcome: { kind: "actorRefused", observedActor: ACTOR } }]);
     expect(await jobDoc(t, jobId)).toMatchObject({ status: "failed", failure: ACTOR_REFUSED_FAILURE });
     const run = (await actorOf(t, runId))!;
     expect(run.actorUserId).toBeUndefined();
@@ -250,6 +250,22 @@ describe("work: a failure the actor's refusal may have caused (the text can be r
     expect((await actorOf(t, runId))!.actorUserId).toBe(ACTOR);
   });
 
+  test("a Clerk that cannot answer leaves a trace: a fixed stage and the status, nothing else", async () => {
+    stubClerk(refusedThen(() => new Response("{}", { status: 503 })));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const t = newT();
+      const { jobId } = await claimedBase(t);
+      buildMock.mockRejectedValue(new Error(REDACTED));
+      await work(t, jobId);
+      const lines = warn.mock.calls.map((c) => String(c[0]));
+      expect(lines).toContain(JSON.stringify({ msg: "set_up_executor", stage: "role_lookup", status: 503 }));
+      for (const line of lines) expect(line).not.toContain(ACTOR);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   test("Clerk unreachable after the failure is an ordinary failure", async () => {
     stubClerk(
       refusedThen(() => {
@@ -269,6 +285,7 @@ describe("work: a failure the actor's refusal may have caused (the text can be r
     const { jobId } = await claimedBase(t);
     buildMock.mockResolvedValue({ kind: "failed", failure: "Commit failed: Admin access required" });
     await work(t, jobId);
+    expect(settleArgs).toEqual([{ jobId, attempt: 1, outcome: { kind: "actorRefused", observedActor: ACTOR } }]);
     expect(await jobDoc(t, jobId)).toMatchObject({ status: "failed", failure: ACTOR_REFUSED_FAILURE });
   });
 

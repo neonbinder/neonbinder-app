@@ -166,6 +166,21 @@ describe("B1: no argument names an actor, a session or a token", () => {
     }
   });
 
+  test("an observed actor travels by runMutation only: settle and the driver's end are never a scheduler or workpool target", () => {
+    // `settle` takes `observedActor` and `end` takes `refusedActor` (compare-and-clear against the run's
+    // effective actor). Neither name is in the FORBIDDEN list above, so this pin is what keeps them out
+    // of every scheduled arg.
+    for (const { file, text } of SOURCES) {
+      expect(text, file).not.toMatch(/(runAfter|runAt|enqueue\w*)\([^)]*setUpExecutor\.settle/s);
+      expect(text, file).not.toMatch(/(runAfter|runAt|enqueue\w*)\([^)]*setUpFetchDriver\.end/s);
+      expect(text, file).not.toMatch(/(runAfter|runAt|enqueue\w*)\([^)]*setUpExecutor\.runActor/s);
+    }
+    const carrying = SOURCES.flatMap(({ file, text }) =>
+      [...text.matchAll(/\b(observedActor|refusedActor)\b\s*:/g)].map(() => file),
+    );
+    expect([...new Set(carrying)].sort()).toEqual(["setUpExecutor.ts", "setUpFetchDriver.ts"]);
+  });
+
   test("the scheduler is handed only {jobId, attempt}, {runId} or {runId, lap} for the executor", () => {
     const seen: string[] = [];
     for (const { text } of SOURCES) {

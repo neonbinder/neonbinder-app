@@ -52,7 +52,7 @@ import {
 } from "./setUp";
 import { touchRunActivity } from "./marketplaceFetchCache";
 import { IDLE_PURGE_MS } from "./lib/fetchCacheKey";
-import { actorRefusedByClerk, releaseSessionIfIdle, withActorSession } from "./lib/serverActor";
+import { actorRefusedByClerk, observeRunActor, releaseSessionIfIdle, withActorSession } from "./lib/serverActor";
 import { httpLeafBuildDeps } from "./lib/setUp/httpDeps";
 import {
   buildChecklistLeaf,
@@ -89,8 +89,12 @@ export const settleOutcomeValidator = v.union(
   ...reportOutcomeValidator.members,
   /** The run was abandoned before it wrote anything (production: reported as `held`). */
   v.object({ kind: v.literal("aborted") }),
-  /** The actor may no longer build (B2): the job fails with a fixed sentence, the actor is cleared. */
-  v.object({ kind: v.literal("actorRefused") }),
+  /**
+   * The actor may no longer build (B2): the job fails with a fixed sentence and the actor is cleared, but
+   * only if it is still `observedActor`, the one the refusal was read for (a Retry may have stamped a new
+   * one since). Sent by `ctx.runMutation` only, never to the scheduler or the workpool.
+   */
+  v.object({ kind: v.literal("actorRefused"), observedActor: v.union(v.string(), v.null()) }),
   /** The lap never reached the build (Clerk 5xx, limiter, a dead worker): counted, the third fails the job. */
   v.object({ kind: v.literal("stranded") }),
 );
@@ -314,35 +318,39 @@ async function runAsActor(
       case "gone":
         return null;
       case "actorRefused":
-        return { kind: "actorRefused" };
+        return { kind: "actorRefused", observedActor: result.actor };
       case "transient":
         // The kill switch is a pause, not a failure: the job goes back to the queue, uncounted.
         return result.reason === "paused" ? { kind: "aborted" } : { kind: "stranded" };
       case "ok": {
         const value: JobOutcome = result.value;
-        if (value.kind === "failed" && (await actorRefusedFailure(ctx, begin.runId, value.failure))) {
-          return { kind: "actorRefused" };
+        if (value.kind === "failed") {
+          const refused = await actorRefusedFailure(ctx, begin.runId, value.failure);
+          if (refused) return { kind: "actorRefused", observedActor: refused.actor };
         }
         return value;
       }
     }
   } catch (error) {
     const failure = `Error: ${error instanceof Error ? error.message : "Unknown error"}`;
-    return (await actorRefusedFailure(ctx, begin.runId, failure)) ? { kind: "actorRefused" } : { kind: "failed", failure };
+    const refused = await actorRefusedFailure(ctx, begin.runId, failure);
+    return refused ? { kind: "actorRefused", observedActor: refused.actor } : { kind: "failed", failure };
   }
 }
 
 /**
  * Did this failed job fail because its actor can no longer build? The text says so (fast path), or the
  * text says nothing (a production deployment redacts it) and Clerk, asked the way it is before each
- * job, refuses the account. A Clerk that cannot answer leaves the failure an ordinary one.
+ * job, refuses the account. A Clerk that cannot answer leaves the failure an ordinary one. A refusal
+ * carries the actor it was observed for.
  */
 async function actorRefusedFailure(
   ctx: Parameters<typeof withActorSession>[0],
   runId: Id<"setUpRuns">,
   failure: string,
-): Promise<boolean> {
-  return isActorRefusalText(failure) || (await actorRefusedByClerk(ctx, runId));
+): Promise<{ actor: string | null } | null> {
+  if (isActorRefusalText(failure)) return { actor: await observeRunActor(ctx, runId) };
+  return await actorRefusedByClerk(ctx, runId);
 }
 
 // ---------------------------------------------------------------------------
@@ -371,7 +379,8 @@ export const settle = internalMutation({
         const res = await reportJob(ctx, job, args.attempt, { kind: "failed", failure: ACTOR_REFUSED_FAILURE }, { pump: false });
         if (res.ok && job) {
           const run = await ctx.db.get(job.runId);
-          if (run) await clearActor(ctx, run);
+          // Compare-and-clear: a Retry that stamped a new actor since the refusal was read keeps it.
+          if (run && effectiveActorOf(run) === outcome.observedActor) await clearActor(ctx, run);
         }
         return res;
       }
@@ -426,6 +435,19 @@ export const sessionBegin = internalMutation({
     if (!run) return null;
     await touchRunActivity(ctx, run, Date.now());
     return { actor: effectiveActorOf(run), session: run.executorSession ?? null };
+  },
+});
+
+/**
+ * Who the run acts as right now, read-only (the failure paths' look at the actor; it touches nothing,
+ * unlike `sessionBegin`). Null: the run is gone.
+ */
+export const runActor = internalQuery({
+  args: { runId: v.id("setUpRuns") },
+  returns: v.union(v.null(), v.object({ actor: v.union(v.string(), v.null()) })),
+  handler: async (ctx, args) => {
+    const run = await ctx.db.get(args.runId);
+    return run ? { actor: effectiveActorOf(run) } : null;
   },
 });
 

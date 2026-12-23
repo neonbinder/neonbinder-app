@@ -298,7 +298,7 @@ describe("the driver's lease and generation", () => {
     expect((await runOf(t, set)).fetchListsState).toBe("running");
     expect(await t.mutation(internal.setUpFetchDriver.finish, { runId: run._id, gen: 9 })).toEqual({ done: true });
     await t.mutation(internal.setUpFetchDriver.reschedule, { runId: run._id, gen: 9, lap: 0 });
-    await t.mutation(internal.setUpFetchDriver.end, { runId: run._id, gen: 9, refused: true });
+    await t.mutation(internal.setUpFetchDriver.end, { runId: run._id, gen: 9, refusedActor: ADMIN.subject });
     const after = await runOf(t, set);
     expect(after.fetchDriverLeaseUntil).toBe(lease);
     expect(after.actorUserId).toBe(ADMIN.subject);
@@ -389,12 +389,24 @@ describe("the driver's lease and generation", () => {
   test("a refused actor is cleared; a driver that merely ends keeps it", async () => {
     const t = convexTest(schema, modules);
     const { set, run } = await opened(t);
-    await t.mutation(internal.setUpFetchDriver.end, { runId: run._id, gen: 1, refused: false });
+    await t.mutation(internal.setUpFetchDriver.end, { runId: run._id, gen: 1 });
     expect(await runOf(t, set)).toMatchObject({ actorUserId: ADMIN.subject });
-    await t.mutation(internal.setUpFetchDriver.end, { runId: run._id, gen: 1, refused: true });
+    await t.mutation(internal.setUpFetchDriver.end, { runId: run._id, gen: 1, refusedActor: ADMIN.subject });
     const after = await runOf(t, set);
     expect(after.actorUserId).toBeUndefined();
     expect(after.actorCleared).toBe(true);
+    expect(after.fetchDriverLeaseUntil).toBeUndefined();
+  });
+
+  test("a refusal read for one actor never clears the actor a later start stamped (compare-and-clear)", async () => {
+    const t = convexTest(schema, modules);
+    const { set, run } = await opened(t);
+    await patchRun(t, run._id, { actorUserId: "user_2neo940newer" });
+    await t.mutation(internal.setUpFetchDriver.end, { runId: run._id, gen: 1, refusedActor: ADMIN.subject });
+    const after = await runOf(t, set);
+    expect(after.actorUserId).toBe("user_2neo940newer");
+    expect(after.actorCleared).toBeUndefined();
+    // The lease is still let go.
     expect(after.fetchDriverLeaseUntil).toBeUndefined();
   });
 
@@ -487,7 +499,7 @@ describe("drive: one lap, as the run's actor", () => {
   test("an actor the account check refused ends the driver and clears the actor", async () => {
     const t = convexTest(schema, modules);
     const { set, run } = await opened(t);
-    session.next = { kind: "answer", result: { kind: "actorRefused", stage: "role" } };
+    session.next = { kind: "answer", result: { kind: "actorRefused", stage: "role", actor: ADMIN.subject } };
     await drive(t, { runId: run._id, gen: 1, lap: 0 });
     const after = await runOf(t, set);
     expect(after.actorUserId).toBeUndefined();

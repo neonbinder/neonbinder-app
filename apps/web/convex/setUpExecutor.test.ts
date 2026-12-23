@@ -486,7 +486,7 @@ describe("settle", () => {
         if (j.state.kind === "pending") await ctx.scheduler.cancel(j._id);
       }
     });
-    expect(await settle(t, jobId, 1, { kind: "actorRefused" })).toEqual({ ok: true });
+    expect(await settle(t, jobId, 1, { kind: "actorRefused", observedActor: ADMIN.subject })).toEqual({ ok: true });
     const job = (await jobDoc(t, jobId))!;
     expect(job.status).toBe("failed");
     expect(job.failure).toBe(ACTOR_REFUSED_FAILURE);
@@ -499,6 +499,27 @@ describe("settle", () => {
     // The pump does nothing for a run with no actor; Retry (a human) stamps one again.
     await pump(t, run._id);
     expect(await scheduledNamed(t, "setUpExecutor:work")).toHaveLength(1); // only the first claim's
+  });
+
+  test("a Retry that stamped another actor between the refusal and settle keeps that actor (compare-and-clear)", async () => {
+    const t = convexTest(schema, modules);
+    const { w, jobId } = await claimedBase(t);
+    // The refusal was read for ADMIN; before settle ran, another admin pressed Retry and became the actor.
+    await patchRun(t, (await runOf(t, w))._id, { actorUserId: OTHER_ADMIN.subject });
+    expect(await settle(t, jobId, 1, { kind: "actorRefused", observedActor: ADMIN.subject })).toEqual({ ok: true });
+    // The job still fails with the fixed sentence ...
+    expect(await jobDoc(t, jobId)).toMatchObject({ status: "failed", failure: ACTOR_REFUSED_FAILURE });
+    // ... but the new actor is neither cleared nor tombstoned.
+    const after = await runOf(t, w);
+    expect(after.actorUserId).toBe(OTHER_ADMIN.subject);
+    expect(after.actorCleared).toBeUndefined();
+  });
+
+  test("an observed actor of null (the run had none) clears nothing a Retry stamped since", async () => {
+    const t = convexTest(schema, modules);
+    const { w, jobId } = await claimedBase(t);
+    await settle(t, jobId, 1, { kind: "actorRefused", observedActor: null });
+    expect((await runOf(t, w)).actorUserId).toBe(ADMIN.subject);
   });
 
   test("stranded: laps 1 and 2 put the row back (pump asked later), the third fails it; a report resets the count", async () => {
@@ -530,7 +551,7 @@ describe("settle", () => {
     expect(await settle(t, jobId, 9, { kind: "built" })).toEqual({ ok: false, reason: "stale" });
     expect(await settle(t, jobId, 9, { kind: "stranded" })).toEqual({ ok: false, reason: "stale" });
     await t.run(async (ctx) => ctx.db.delete(jobId));
-    expect(await settle(t, jobId, 1, { kind: "actorRefused" })).toEqual({ ok: false, reason: "gone" });
+    expect(await settle(t, jobId, 1, { kind: "actorRefused", observedActor: ADMIN.subject })).toEqual({ ok: false, reason: "gone" });
   });
 
   test("a renew never stamps the window", async () => {
