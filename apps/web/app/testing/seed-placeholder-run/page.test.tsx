@@ -137,6 +137,15 @@ describe("TestingSeedPlaceholderRunPage", () => {
     renderPage("/testing/seed-placeholder-run?loosePhotos=1");
     await waitFor(() => expect(screen.getByText("add cards screen")).not.toBeNull());
     expect(mocks.calls).toEqual(["reset", "seedLoose"]);
+    expect(mocks.seedLoose).toHaveBeenCalledWith({});
+    expect(mocks.seed).not.toHaveBeenCalled();
+  });
+
+  it("NEO-943: with matchingPair=1 as well, asks the same seed for a pair still being matched", async () => {
+    renderPage("/testing/seed-placeholder-run?loosePhotos=1&matchingPair=1");
+    await waitFor(() => expect(screen.getByText("add cards screen")).not.toBeNull());
+    expect(mocks.calls).toEqual(["reset", "seedLoose"]);
+    expect(mocks.seedLoose).toHaveBeenCalledWith({ matchingPair: true });
     expect(mocks.seed).not.toHaveBeenCalled();
   });
 

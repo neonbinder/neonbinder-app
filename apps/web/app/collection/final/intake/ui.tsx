@@ -70,7 +70,7 @@ function CardBack({ number, width }: { number: string; width: string }) {
   );
 }
 
-const SIZE_WIDTH = { sm: "4.5rem", md: "7.5rem", lg: "13rem" } as const;
+const SIZE_WIDTH = { sm: "5.5rem", md: "7.5rem", lg: "13rem" } as const;
 
 /**
  * One side of a scan as the pipeline sees it. While the side is still being
@@ -88,11 +88,14 @@ export function ScanImage({
   size = "md",
   stage,
   edit,
+  hideFileName = false,
 }: {
   item: Item;
   side: "front" | "back";
   size?: keyof typeof SIZE_WIDTH;
   stage?: Stage;
+  /** NEO-943 — Pairing & matching shows the picture alone; the file name stays for a screen reader. */
+  hideFileName?: boolean;
   /** NEO-481 — the collector's turn and crop from the viewer, drawn over the scan (demo only). */
   edit?: PhotoEdit;
 }) {
@@ -115,7 +118,7 @@ export function ScanImage({
     side === "front" && card ? <CardFace card={card} size="fill" /> : <CardBack number={card?.cardNumber ?? "?"} width="100%" />;
   const edited = !raw && edit ? demoScanUrl(item, side) : undefined;
   return (
-    <figure className="m-0 flex flex-col items-center gap-1">
+    <figure className="relative m-0 flex flex-col items-center gap-1">
       <div
         role="img"
         aria-label={label}
@@ -137,7 +140,7 @@ export function ScanImage({
         )}
         {raw && <span aria-hidden="true" className="intake-sweep pointer-events-none absolute inset-0" />}
       </div>
-      <figcaption className="max-w-full truncate text-xs text-ink-3" title={scan.file}>
+      <figcaption className={hideFileName ? "sr-only" : "max-w-full truncate text-xs text-ink-3"} title={scan.file}>
         {scan.file}
       </figcaption>
     </figure>
@@ -192,8 +195,7 @@ export function StageCounters({ sim, compact = false }: { sim: IntakeSim; compac
   const c = sim.counts;
   const cells: { label: string; value: number; tone: string }[] = [
     { label: "Reading", value: c.by.uploading + c.by.reading, tone: "text-neon-blue-text" },
-    { label: "Pairing", value: c.by.pairing + c.loose, tone: "text-neon-purple-text" },
-    { label: "Matching", value: c.by.matching, tone: "text-neon-teal-text" },
+    { label: "Pairing & matching", value: c.by.pairing + c.loose + c.by.matching, tone: "text-neon-purple-text" },
     { label: "Needs you", value: c.by.review, tone: "text-notice-warn-ink" },
     { label: "Saved", value: c.by.saved, tone: "text-neon-green-text" },
   ];

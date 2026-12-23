@@ -66,7 +66,8 @@ import "./intake.css";
  * in the demo store, so they show up in the binder or box straight away.
  *
  * One screen, the full width. The run's setup is a control bar that stays
- * editable the whole run; below it one lane per stage, and every card
+ * editable the whole run; below it one lane per stage (pairing and matching
+ * share one, "Pairing & matching"), and every card
  * travels left to right as the (scripted) pipeline works on it.
  *
  * Built for speed:
@@ -88,12 +89,11 @@ import "./intake.css";
 
 const LANES: { stages: Stage[]; label: string }[] = [
   { stages: ["uploading", "reading"], label: STAGE_LABEL.reading },
-  { stages: ["pairing"], label: STAGE_LABEL.pairing },
-  { stages: ["matching"], label: STAGE_LABEL.matching },
+  { stages: ["pairing", "matching"], label: "Pairing & matching" },
   { stages: ["review"], label: STAGE_LABEL.review },
   { stages: ["saved"], label: STAGE_LABEL.saved },
 ];
-const REVIEW_LANE = 3;
+const REVIEW_LANE = 2;
 
 /** A lane's tile, for focus and scrolling. */
 const TILE_ATTR = "data-intake-tile";
@@ -484,22 +484,25 @@ export default function AddCardsTab() {
         </dl>
       </details>
 
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-[repeat(3,minmax(0,0.8fr))_minmax(0,1.5fr)_minmax(0,0.9fr)]">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-[repeat(2,minmax(0,0.8fr))_minmax(0,1.5fr)_minmax(0,0.9fr)]">
         {LANES.map((lane, n) => {
           const items = lanes[n];
           const isReview = n === REVIEW_LANE;
+          // Loose scans sit in this lane, above the pairs, and count towards it.
+          const pile = lane.stages.includes("pairing");
+          const count = items.length + (pile ? sim.loose.length : 0);
           return (
             <section
               key={lane.label}
-              aria-label={`${lane.label}, ${items.length}`}
+              aria-label={`${lane.label}, ${count}`}
               className={`flex min-h-[16rem] flex-col rounded-lg border p-2 ${isReview ? "border-notice-warn-rule bg-notice-warn-bg/40" : "border-rule bg-raised"}`}
             >
-              <header className="mb-2 flex items-center justify-between px-1">
+              <header className="mb-2 flex items-center justify-between gap-2 px-1">
                 {/* Takes programmatic focus: a photo's viewer falls back to its lane's heading. */}
                 <h2 tabIndex={-1} className={`m-0 text-sm font-semibold text-ink ${RING}`}>
                   {lane.label}
                 </h2>
-                <span className="text-sm font-bold tabular-nums text-ink-2">{items.length}</span>
+                <span className="text-sm font-bold tabular-nums text-ink-2">{count}</span>
               </header>
               {isReview && (
                 // Always there, so the cards below it never shift when it would appear.
@@ -513,7 +516,12 @@ export default function AddCardsTab() {
                   Save {sim.counts.matched} matched
                 </NeonButton>
               )}
-              <ul className={`m-0 list-none space-y-2 overflow-auto p-0 ${isReview ? "" : "max-h-[34rem]"}`}>
+              {pile && (
+                <div className="mb-2 empty:hidden">
+                  <LoosePile sim={intake} dense />
+                </div>
+              )}
+              <ul className={`m-0 list-none space-y-2 overflow-auto p-0 ${isReview ? "" : "max-h-[36rem]"}`}>
                 {items.map((i) => (
                   <li
                     key={`${i.id}-${i.stage}`}
@@ -562,11 +570,6 @@ export default function AddCardsTab() {
                   </li>
                 ))}
               </ul>
-              {lane.stages.includes("pairing") && (
-                <div className="mt-2">
-                  <LoosePile sim={intake} dense />
-                </div>
-              )}
             </section>
           );
         })}
@@ -655,10 +658,12 @@ function PhotoButton({
   size,
   edit,
   onOpen,
+  hideFileName,
 }: {
   item: Item;
   side: "front" | "back";
   size: "sm" | "md" | "lg";
+  hideFileName?: boolean;
   edit: PhotoEdit | undefined;
   onOpen: (opener: HTMLElement) => void;
 }) {
@@ -671,7 +676,7 @@ function PhotoButton({
       onClick={(e) => onOpen(e.currentTarget)}
       className={`block shrink-0 cursor-zoom-in rounded-md ${RING}`}
     >
-      <ScanImage item={item} side={side} size={size} edit={edit} />
+      <ScanImage item={item} side={side} size={size} edit={edit} hideFileName={hideFileName} />
     </button>
   );
 }
@@ -696,6 +701,8 @@ function MiniTile({
   onOpenPhoto: (opener: HTMLElement) => void;
 }) {
   const title = item.stage === "saved" ? cardTitle(item.match.cardId) : (item.read.player ?? "Reading…");
+  // NEO-943: in Pairing & matching the file name is for a screen reader only.
+  const inPairing = item.stage === "pairing" || item.stage === "matching";
   // The scan opens the viewer; the words beside it select the card. A narrow
   // lane (three or more columns at desktop) has no room for both on a row, so
   // the words wrap under the scan at full width rather than squeezing to a
@@ -704,11 +711,11 @@ function MiniTile({
     <div
       className={`flex w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-md border-2 bg-surface p-1.5 ${edge(item, selected)}`}
     >
-      <PhotoButton item={item} side="front" size="sm" edit={edit} onOpen={onOpenPhoto} />
+      <PhotoButton item={item} side="front" size="sm" edit={edit} onOpen={onOpenPhoto} hideFileName={inPairing} />
       <button
         type="button"
         aria-pressed={selected}
-        className={`min-h-6 min-w-24 flex-1 self-stretch rounded-sm px-1 text-left text-xs ${RING}`}
+        className={`relative min-h-6 min-w-24 flex-1 self-stretch rounded-sm px-1 text-left text-xs ${RING}`}
       >
         <span className="block truncate font-medium text-ink-2">{title}</span>
         <span className="block truncate text-ink-3">
@@ -716,8 +723,9 @@ function MiniTile({
             ? `qty ${item.qty}`
             : item.read.number
               ? `#${item.read.number}`
-              : item.front.file}
+              : !inPairing && item.front.file}
         </span>
+        {inPairing && <span className="sr-only">, {item.front.file}</span>}
       </button>
     </div>
   );
@@ -725,9 +733,10 @@ function MiniTile({
 
 /**
  * A card waiting for you. Clicking it (anywhere but a control) puts the
- * caret in its quantity. Its first line is the scans beside the title, a
- * fixed height; its second line starts with Yes. So the top card's Yes is
- * always in the same spot, and the next card slides up under the pointer.
+ * caret in its quantity. Its first line is the scans beside the title (the
+ * words go under the scans where the lane is too narrow for both, so that
+ * line's height then follows its words); its second line starts with Yes.
+ * The next card slides up into the top card's spot.
  */
 function ReviewTile({
   item,
@@ -755,12 +764,13 @@ function ReviewTile({
 }) {
   return (
     <div className={`rounded-md border-2 bg-surface p-2 ${edge(item, selected)}`}>
-      <div className="flex gap-2">
-        <div className="flex shrink-0 gap-1">
+      <div className="flex flex-wrap gap-2">
+        <div className="flex max-w-full shrink-0 flex-wrap gap-1">
           <PhotoButton item={item} side="front" size="sm" edit={editOf(item.id, "front")} onOpen={(o) => onOpenPhoto("front", o)} />
           <PhotoButton item={item} side="back" size="sm" edit={editOf(item.id, "back")} onOpen={(o) => onOpenPhoto("back", o)} />
         </div>
-        <div className="min-w-0 flex-1 space-y-1">
+        {/* Under the scans when the lane is too narrow for both, as on the signed-in screen. */}
+        <div className="min-w-0 flex-1 basis-[7rem] space-y-1">
           <p className="m-0 truncate text-sm font-semibold text-ink">{cardTitle(item.match.cardId)}</p>
           <BandBadge item={item} />
           {item.match.reason && <p className="m-0 line-clamp-3 text-xs text-ink-3">{item.match.reason}</p>}

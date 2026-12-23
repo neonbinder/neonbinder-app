@@ -43,7 +43,11 @@ import { api } from "@/convex/_generated/api";
 //
 // NEO-441: `?loosePhotos=1` seeds a run holding four read photos that no pair
 // claims (`seedMyTestLoosePhotosRun`: loose-1.jpg to loose-4.jpg), so the
-// Pairing column's pair-by-hand button can be driven, and lands on that run.
+// Pairing & matching column's pair-by-hand button can be driven, and lands on
+// that run.
+//
+// NEO-943: `&matchingPair=1` adds one pair the matcher never answers to that
+// run, so the column's "Matching…" tile holds still beside the loose photos.
 //
 // NEO-464: `?hopperScan=1` seeds a run holding one open scan nothing identified
 // (`seedMyTestHopperRun`), the state the signed-in dashboard's In the Hopper
@@ -78,6 +82,7 @@ function TestingSeedPlaceholderRunContent() {
   const redirect = searchParams.get("redirect") || "/pipeline-runs";
   const failedPhoto = searchParams.get("failedPhoto") === "1";
   const loosePhotos = searchParams.get("loosePhotos") === "1";
+  const matchingPair = searchParams.get("matchingPair") === "1";
   const hopperScan = searchParams.get("hopperScan") === "1";
   const clearHopperScans = searchParams.get("clearHopper") === "1";
   const placeholdersView = searchParams.get("view") === "placeholders";
@@ -138,7 +143,7 @@ function TestingSeedPlaceholderRunContent() {
           return;
         }
         if (loosePhotos) {
-          const seeded = await seedLoosePhotos();
+          const seeded = await seedLoosePhotos(matchingPair ? { matchingPair: true } : {});
           setStatus("Seeded loose photos — redirecting...");
           navigate(`/collection?tab=add&run=${encodeURIComponent(seeded.runId)}`);
           return;
@@ -165,6 +170,7 @@ function TestingSeedPlaceholderRunContent() {
     isAuthenticated,
     isLoading,
     loosePhotos,
+    matchingPair,
     navigate,
     placeholdersView,
     redirect,
