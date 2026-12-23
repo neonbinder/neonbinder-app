@@ -188,6 +188,22 @@ async function seed(t: T): Promise<Fixture> {
       lastUpdated: NOW,
     });
 
+    // ── NEO-939 match keys: one on a subtree card (wiped with it), one on a
+    //    base card (kept) ──────────────────────────────────────────────────
+    const matchKey = (cardId: Id<"cardChecklist">, checklistId: SO) =>
+      ctx.db.insert("cardMatchKeys", {
+        cardId,
+        playerId: player,
+        numberKey: "1",
+        numberTail: "1",
+        numberPrefix: "",
+        checklistId,
+        setId: set,
+        sportId: sport,
+      });
+    const keyA1 = await matchKey(cards.a1, insA);
+    await matchKey(cards.base1, baseVt);
+
     // ── staged candidates ──────────────────────────────────────────────────
     const candidate = (selectorOptionId: SO, cardNumber: string) =>
       ctx.db.insert("checklistCandidates", {
@@ -271,6 +287,7 @@ async function seed(t: T): Promise<Fixture> {
         cardCrossListings: [xOut, xIn, xInternal],
         // NEO-313 — the fixture's cards are inserted directly, so no index rows.
         cardPlayerLinks: [],
+        cardMatchKeys: [keyA1],
         checklistCandidates: [cand],
         selectorSyncStatus: [statusIn, statusVt],
         publishedChecklistLinks: [linkInsA, linkParA2],

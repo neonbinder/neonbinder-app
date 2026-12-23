@@ -403,9 +403,10 @@ describe("one full commit chunk with defaults set stays inside the transaction b
     // default player), never once per card.
     expect(some.reads - none.reads).toBeLessThan(20);
     expect(full.reads - none.reads).toBeLessThan(20 + MAX_CARD_PLAYERS);
-    // Writes: per card, one player index row and one row per cameo.
-    expect(some.writes - none.writes).toBe(CARDS_PER_COMMIT_CHUNK * (1 + 2));
-    expect(full.writes - none.writes).toBe(CARDS_PER_COMMIT_CHUNK * (1 + MAX_CARD_PLAYERS));
+    // Writes: per card, the player's index row, (NEO-939) the player's
+    // match-key row and one row per cameo.
+    expect(some.writes - none.writes).toBe(CARDS_PER_COMMIT_CHUNK * (2 + 2));
+    expect(full.writes - none.writes).toBe(CARDS_PER_COMMIT_CHUNK * (2 + MAX_CARD_PLAYERS));
     console.log(JSON.stringify({ none, some, full }));
   });
 });

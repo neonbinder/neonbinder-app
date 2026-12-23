@@ -454,7 +454,7 @@ async function moveCardPlayer(
     (card.playerIds ?? []).includes(mergeId) || (card.playerLinks ?? []).some((l) => l.playerId === mergeId);
   if (!holds) {
     // A stale index row: the sync below removes it.
-    await syncCardPlayerLinks(ctx, card._id, card.playerIds, card.sportId, { repair: true });
+    await syncCardPlayerLinks(ctx, card._id, card.playerIds, card.sportId, { repair: true, card });
     return false;
   }
   const ids = card.playerIds ? swapId(card.playerIds, mergeId, keepId) : undefined;
@@ -479,7 +479,10 @@ async function moveCardPlayer(
     lastUpdated: Date.now(),
     ...(description !== undefined ? { listingDescription: description } : {}),
   });
-  await syncCardPlayerLinks(ctx, card._id, ids, card.sportId);
+  // NEO-939 — the card as just patched, so it is not read again.
+  await syncCardPlayerLinks(ctx, card._id, ids, card.sportId, {
+    card: { ...card, playerIds: ids },
+  });
   await dropCameosNowPrimary(ctx, { ...card, playerIds: ids, playerLinks: links }, share.cache);
   await rewriteChainDefaults(ctx, card, keepId, mergeId, userId, share);
   return true;

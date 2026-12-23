@@ -237,7 +237,8 @@ describe("linkOnOpenCards", () => {
     });
     expect(out.linked).toHaveLength(50);
     expect(out.unvisited).toEqual([]);
-    // Measured 672 operations (572 reads of 322 documents, 100 writes): inside the ~900 band.
+    // Measured 825 operations (675 reads of 424 documents, 150 writes, 50 of them
+    // NEO-939's match-key rows): inside the ~900 band.
     expect(tally.ops).toBeLessThan(900);
   });
 });

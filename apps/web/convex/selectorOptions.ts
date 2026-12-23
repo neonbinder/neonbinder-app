@@ -354,6 +354,7 @@ import {
 // writer and every card delete in this file goes through these two; see
 // convex/cardPlayerLinks.ts and `cardPlayerLinks.pin.test.ts`.
 import { syncCardPlayerLinks } from "./cardPlayerLinks";
+import { syncCardMatchKeysById } from "./cardMatchKeys";
 import { CARD_NOTES_MAX, normalizeCardNotes } from "./cardNotes";
 // NEO-358 — the team → cards index (every `teamOnCardIds` writer syncs it),
 // the one card delete (`removeCardRow`, with its collector guard), the
@@ -7830,7 +7831,17 @@ export const addCustomCard = mutation({
 
     // NEO-313 — the player → cards index, for the card just born linked.
     if (hasLinkedPlayers) {
-      await syncCardPlayerLinks(ctx, id, playerIds, cardSportId, { fresh: true });
+      await syncCardPlayerLinks(ctx, id, playerIds, cardSportId, {
+        fresh: true,
+        // NEO-939 — the card as written above, so its match keys need no re-read.
+        card: {
+          _id: id,
+          playerIds,
+          cardNumber: args.cardNumber,
+          selectorOptionId: args.selectorOptionId,
+          sportId: insertSportId,
+        },
+      });
     }
     // NEO-358 — and the team → cards index.
     if (hasLinkedTeams) {
@@ -8652,6 +8663,10 @@ export async function updateCardImpl(
       const after = await ctx.db.get(id);
       if (after) await dropCameosNowPrimary(ctx, after);
     }
+  } else if ("cardNumber" in filtered) {
+    // NEO-939 — the one write of a stored card's number. A player write above
+    // already re-keys the card from what is now stored.
+    await syncCardMatchKeysById(ctx, id);
   }
   // NEO-358 — the team → cards index follows a written `teamOnCardIds`
   // (validated and deduped above), emptied lists included.
@@ -21467,7 +21482,9 @@ export const CARDS_PER_COMMIT_CHUNK = 150;
  * `CARDS_PER_COMMIT_CHUNK` calibration (~6 per card) plus room for two
  * index-row inserts per card. A card born with "Player on every card"
  * defaults costs one more insert for the player's index row and one per
- * cameo, so a leaf with only a default player (or one cameo) still commits
+ * cameo (NEO-939: and one match-key row for every player a new card links,
+ * taken from the same headroom, chunk sizes unchanged), so a leaf with only a
+ * default player (or one cameo) still commits
  * 150 cards per chunk, and one with a long cameo list commits fewer
  * (`commitChunkSize`). At the cap (a player and `MAX_CARD_PLAYERS` cameos)
  * that is 44 cards, about 1,200 operations, where 150 would be ~4,000.
@@ -25659,6 +25676,9 @@ export const commitCardChecklistChunk = internalMutation({
             existing._id,
             card.playerIds,
             await cardSport(),
+            // NEO-939 — the card as this patch left it: a re-sync never
+            // writes the number or the row.
+            { card: { ...existing, playerIds: card.playerIds } },
           );
         }
         // NEO-358 — and the team → cards index, only when teams were actually

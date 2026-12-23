@@ -61,6 +61,7 @@ import { compareCardNumbers } from "../lib/cards/card-number";
 // copies (their denormalised `variantId` / `setId`).
 import { createCardCountLedger } from "./cardCounts";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
+import { syncMovedCardMatchKeys } from "./cardMatchKeys";
 import { changeOf, counted, forgetBuildingCards, HomeSides, type CountChange } from "./collection";
 import { moveSections } from "./collectionBoxSections";
 import { refreshedListingDescription } from "./cardDescriptionRefresh";
@@ -756,6 +757,14 @@ export async function moveCards(
   await sections.flush(ctx);
   await forgetBuildingCards(ctx, movedSets);
   await listing.schedule(ctx);
+  // NEO-939 — the player-and-number index names the card's row and set, so a
+  // moved card's rows follow (inline for a small move, scheduled past it).
+  await syncMovedCardMatchKeys(
+    ctx,
+    ordered
+      .filter(({ card }) => card.selectorOptionId !== destId)
+      .map(({ card }) => ({ ...card, selectorOptionId: destId })),
+  );
   // NEO-535 — a card's description names its set, insert and parallel, so a
   // card that changed rows has its unedited description rebuilt. Scheduled,
   // not inline: a move carries up to MAX_CARDS_PER_MOVE cards, and the rebuild

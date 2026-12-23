@@ -107,3 +107,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Paused query answers after the save line](reference_paused_query_answers_after_the_save_line.md) — skip-during-save speeds the save; ready needs !paused; gated UI lands one query later (NEO-626)
 - [One-off lane latency is the Clerk token wait](reference_one_off_lane_latency_is_clerk_token_wait.md) — on load getToken waits on Clerk's skip_cache refresh (0.4-1.6 s); measure with logs --success --jsonl + headless probe
 - [Live count over a growing range](reference_live_count_over_a_growing_range.md) — count in windows by _creationTime from a start mark; ~3 reads per row; reserved box so the line never jumps
+- [Derived card index moves budget tests](reference_derived_card_index_moves_per_card_budget_tests.md) — per-card op bands in other modules go red; typed write-site census pin; NEO-939

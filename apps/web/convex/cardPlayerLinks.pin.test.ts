@@ -159,7 +159,7 @@ describe("NEO-313: every playerIds writer and every card delete reaches the help
     const fn = src.slice(src.indexOf("async function putPlayerOnCard"), src.indexOf("export async function runBulkPage"));
     const patch = fn.indexOf("await ctx.db.patch(card._id, {\n    playerIds:");
     expect(patch).toBeGreaterThan(0);
-    expect(fn.slice(patch)).toMatch(/syncCardPlayerLinks\(ctx, card\._id, \[player\._id\], card\.sportId\)/);
+    expect(fn.slice(patch)).toMatch(/syncCardPlayerLinks\(ctx, card\._id, \[player\._id\], card\.sportId, \{ card: next \}\)/);
   });
 
   test("the re-sync's accepted playerIds write syncs the index", () => {
@@ -175,7 +175,7 @@ describe("NEO-313: every playerIds writer and every card delete reaches the help
     // transaction.
     const helper = read("cardRowDelete.ts");
     const fn = helper.slice(helper.indexOf("export async function removeCardRow"));
-    const indexDelete = fn.indexOf("deleteCardPlayerLinks(ctx, card._id)");
+    const indexDelete = fn.indexOf("deleteCardPlayerLinks(ctx, card._id, matchKeyIds)");
     const cardDelete = fn.indexOf("ctx.db.delete(card._id)");
     expect(indexDelete).toBeGreaterThan(0);
     expect(cardDelete).toBeGreaterThan(indexDelete);

@@ -745,6 +745,8 @@ export async function insertCardRow(
   if ((card.playerIds ?? []).length > 0) {
     await syncCardPlayerLinks(ctx, id, card.playerIds, sportId, {
       fresh: true,
+      // NEO-939 — the row just written, so its match keys need no re-read.
+      card: { ...row, _id: id },
     });
   }
   if ((card.teamOnCardIds ?? []).length > 0) {

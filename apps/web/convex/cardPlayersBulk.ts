@@ -937,7 +937,8 @@ async function putPlayerOnCard(
     lastUpdated: Date.now(),
     ...text,
   });
-  await syncCardPlayerLinks(ctx, card._id, [player._id], card.sportId);
+  // NEO-939 — `next` is the card as just patched, so it is not read again.
+  await syncCardPlayerLinks(ctx, card._id, [player._id], card.sportId, { card: next });
   if (promote) {
     await setCardSecondaryPlayers(ctx, { ...next, secondaryPlayerIds: cameos }, nextCameos, {
       dropMissing: true,

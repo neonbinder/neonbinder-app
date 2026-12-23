@@ -89,10 +89,11 @@ export { MAX_TIDY_NAME_LENGTH };
  * every subscribed `getCardChecklist` more often.
  *
  * What one card costs is MEASURED by `tidyNames.applyToAll.test.ts` (a counting
- * Proxy over `ctx.db`): about 5 database calls a card (3 documents read, 2
- * written), so a page of 50 is about 500 operations (a team link adds the
- * league settle, about 650), inside the ~900-operation band with room for the
- * per-leaf cache fills.
+ * Proxy over `ctx.db`): about 8.5 database calls a card (3 documents read, 3
+ * written: the card, its player link and, NEO-939, its match-key row), so a
+ * page of 50 is about 430 calls, about 750 operations counting every document
+ * read and written, inside the ~900-operation band with room for the per-leaf
+ * cache fills.
  */
 export const APPLY_TO_ALL_PAGE_SIZE = 50;
 /**
