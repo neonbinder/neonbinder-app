@@ -109,3 +109,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Convex push exits silently on an unbundleable module](reference_convex_push_exits_silently_on_unbundleable_module.md) — no error text; ?url and modern pdfjs-dist stop it; pdf.js in an action = legacy build + fake worker + structuredClone shim
 - [Clerk revoked session tokens stay valid](reference_clerk_revoked_session_tokens_stay_valid.md) — 3600 s convex JWT, Convex checks signature+exp only; revoke stops new mints only
 - [Convex module names have no hyphens](reference_convex_module_names_have_no_hyphens.md) — port kebab-case helper into convex/lib: rename camelCase, leave `export *` stub; esbuild bundle-check
+- [Lib value typed from api cycles generated types](reference_lib_value_typed_from_api_cycles_generated_types.md) — export no const typed from `api` in convex/lib; hand-edit api.d.ts for a new module
