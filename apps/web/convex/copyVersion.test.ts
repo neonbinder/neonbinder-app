@@ -205,6 +205,60 @@ describe("changeVersion moves both sides' numbers", () => {
   });
 });
 
+describe("changeVersion refreshes listing photos", () => {
+  /** A seller whose two cards carry a BSC id, with nothing queued yet. */
+  const listed = async (from: "box" | "binder", photos: boolean) => {
+    const s = await setup();
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("marketplaceListingStates", {
+        ownerId: ME.subject,
+        platform: "bsc",
+        listingStartedAt: 1,
+        lastUpdated: 0,
+      });
+      for (const cardId of [s.fx.gooden1, s.fx.gold1]) {
+        const card = (await ctx.db.get(cardId))!;
+        await ctx.db.patch(cardId, {
+          platformData: { ...card.platformData, bsc: { ref: `ref-${cardId}` } },
+        } as never);
+      }
+    });
+    const { copyId } = await add(s, s.fx.gooden1, { homeId: s[from] });
+    if (photos) await addPhotos(s, copyId);
+    await s.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("listingOutbox").collect()) await ctx.db.delete(row._id);
+    });
+    await move(s, copyId, s.fx.gold1);
+    const queued = await s.t.run((ctx) => ctx.db.query("listingOutbox").collect());
+    return { s, queued: queued.map((r) => [r.cardId, r.refreshPhotos]).sort() };
+  };
+
+  test("a photographed copy in a listed box flags both cards", async () => {
+    const { s, queued } = await listed("box", true);
+    expect(queued).toEqual(
+      [
+        [s.fx.gooden1, true],
+        [s.fx.gold1, true],
+      ].sort(),
+    );
+  });
+
+  test("a copy without photos flags neither", async () => {
+    const { s, queued } = await listed("box", false);
+    expect(queued).toEqual(
+      [
+        [s.fx.gooden1, undefined],
+        [s.fx.gold1, undefined],
+      ].sort(),
+    );
+  });
+
+  test("a home that doesn't list queues nothing", async () => {
+    const { queued } = await listed("binder", true);
+    expect(queued).toEqual([]);
+  });
+});
+
 describe("changeVersion and the common price", () => {
   test("a box copy needs the target checklist's common price, and nothing changes without it", async () => {
     const s = await setup({ priced: false });
@@ -247,6 +301,18 @@ describe("changeVersion folds as production does", () => {
     expect(await move(s, copyId, s.fx.gold1)).toEqual({ copyId: twin.copyId, merged: true });
     const next = await add(s, s.fx.strawberry2, { homeId: s.binder });
     expect((await rowOf(s, next.copyId))?.slot).toBe(0);
+  });
+
+  test("the merged line keeps the newer addedAt and listedAt", async () => {
+    const s = await setup();
+    const twin = await add(s, s.fx.gold1, { homeId: s.box, slot: 0 });
+    const { copyId } = await add(s, s.fx.gooden1, { homeId: s.box, slot: 0 });
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(twin.copyId, { addedAt: 500, listedAt: 100 });
+      await ctx.db.patch(copyId, { addedAt: 400, listedAt: 900 });
+    });
+    await move(s, copyId, s.fx.gold1);
+    expect(await rowOf(s, twin.copyId)).toMatchObject({ quantity: 2, addedAt: 500, listedAt: 900 });
   });
 
   const stays = async (
@@ -506,5 +572,24 @@ describe("the picker", () => {
     const got = await s.me.query(api.copyVersion.searchCards, { copyId, variantId: s.fx.goldId, q: "" });
     expect(got?.cards).toHaveLength(MAX_VERSION_SEARCH_HITS);
     expect(got?.truncated).toBe(true);
+  });
+
+  test("a blank search is the first page in order, truncated only past the limit", async () => {
+    const s = await setup();
+    const ids = [s.fx.gold1];
+    for (let i = 1; i < MAX_VERSION_SEARCH_HITS; i++) ids.push(await goldCard(s, `${100 + i}`, "Filler", i + 1));
+    const { copyId } = await add(s, s.fx.gooden1);
+    const blank = async (q: string) => {
+      const got = await s.me.query(api.copyVersion.searchCards, { copyId, variantId: s.fx.goldId, q });
+      return { ids: got?.cards.map((c) => c._id), truncated: got?.truncated };
+    };
+    // Exactly the limit: the whole checklist, nothing left out.
+    expect(await blank("")).toEqual({ ids, truncated: false });
+
+    for (let i = 0; i < 3; i++) await goldCard(s, `${500 + i}`, "Past the page", 1000 + i);
+    expect(await blank("")).toEqual({ ids, truncated: true });
+    expect(await blank("   ")).toEqual({ ids, truncated: true });
+    // A typed search still reads past the first page.
+    expect((await blank("past the page")).ids).toHaveLength(3);
   });
 });

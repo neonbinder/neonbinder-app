@@ -207,7 +207,7 @@ export async function ownerPhotoUrlsByCopyId(
  * plans skip every other copy, so a photo on a binder or in-person box copy
  * can't reach a listing and must not show as queued on the Sync status tab.
  */
-async function queueIfHomeLists(
+export async function queueIfHomeLists(
   ctx: MutationCtx,
   ownerId: string,
   copy: Pick<CopyRow, "cardId" | "homeId">,

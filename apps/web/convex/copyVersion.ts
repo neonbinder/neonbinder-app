@@ -19,7 +19,9 @@
  *  - a line in a box needs the common price for the target's checklist
  *    (`requireCommonPriceForBoxed`, as `fileAs`);
  *  - both cards go through `applyCopyChanges`: tallies, box sections, smart
- *    binders and the listing queue.
+ *    binders and the listing queue;
+ *  - a line's photos change cards with it, so both cards are also queued for a
+ *    photo refresh (`queueIfHomeLists`, as any photo change).
  */
 
 import { v } from "convex/values";
@@ -45,6 +47,7 @@ import {
   repointCopyLine,
   requireCommonPriceForBoxed,
 } from "./collectionRequests";
+import { queueIfHomeLists } from "./copyPhotos";
 import { MAX_SEARCH_SCAN, searchChecklistCards } from "./intakeRuns";
 import {
   CatalogReader,
@@ -220,10 +223,12 @@ export const searchCards = query({
     if (!found) return null;
     const variantId = await variantInSet(ctx, found.setId, args.variantId);
     if (!variantId) return null;
+    // A blank search is the checklist's first page: one card more than is
+    // shown says there is more.
     const rows = await ctx.db
       .query("cardChecklist")
       .withIndex("by_selector_option_and_sort", (q) => q.eq("selectorOptionId", variantId))
-      .take(MAX_SEARCH_SCAN + 1);
+      .take((args.q.trim() ? MAX_SEARCH_SCAN : MAX_VERSION_SEARCH_HITS) + 1);
     const hits = searchChecklistCards(rows.slice(0, MAX_SEARCH_SCAN), args.q);
     const reader = new CatalogReader(ctx);
     const cards = [];
@@ -274,6 +279,13 @@ export const changeVersion = mutation({
     // Folded away: its pocket is free again.
     if (twinId) await pocketEmptied(ctx, row.homeId, row.slot);
     await applyCopyChanges(ctx, ownerId, changes);
+    // Photos left one card and arrived on the other. A line with photos never
+    // folds, so `row`'s home is the line's home.
+    if (row.hasPhotos) {
+      for (const cardId of [fromCardId, args.cardId]) {
+        await queueIfHomeLists(ctx, ownerId, { cardId, homeId: row.homeId });
+      }
+    }
     return { copyId: twinId ?? row._id, merged: twinId !== null };
   },
 });

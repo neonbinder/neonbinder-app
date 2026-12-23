@@ -66,6 +66,8 @@ import {
   refuse,
   foldShape,
   type FoldShape,
+  newerAdded,
+  newerListed,
 } from "./collection";
 import { dropPhotos } from "./copyPhotos";
 import { queueCardRequestPhotos } from "./catalogPhotos";
@@ -486,9 +488,11 @@ export async function repointCopyLine(
       );
   if (twin) {
     const quantity = twin.quantity + row.quantity;
-    await ctx.db.patch(twin._id, { quantity, lastUpdated: now });
+    // NEO-464: a merge keeps the newer `addedAt` and `listedAt` (`moveCopyCore`).
+    const stamps = { ...newerAdded(twin, row), ...newerListed(twin, row) };
+    await ctx.db.patch(twin._id, { quantity, lastUpdated: now, ...stamps });
     changes.push(changeOf(twin, counted(twin), counted({ ...twin, quantity })));
-    twin.quantity = quantity;
+    Object.assign(twin, { quantity, ...stamps });
     await ctx.db.delete(row._id);
     changes.push(changeOf(row, counted(row), null));
     return twin._id;
