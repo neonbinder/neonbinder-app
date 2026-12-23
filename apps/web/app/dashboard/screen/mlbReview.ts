@@ -3,7 +3,7 @@ import type { MlbReviewCount } from "@/lib/mlb-sync/review-count";
 
 /**
  * NEO-677 — the admin's MLB sync review counts, as the dashboard draws them
- * ("Needs review" on Admin → Players and Admin → Teams). Only the signed-in
+ * ("Needs review" on Catalog → Players and Catalog → Teams). Only the signed-in
  * page supplies them (`../real/useMlbReviewCounts`, through
  * `MlbReviewProvider`); the logged-out demo has none, so it never loads
  * Convex and draws nothing here.
@@ -29,5 +29,5 @@ export function useMlbReviewCounts(): MlbReviewCounts | null {
 }
 
 /** Where each screen opens with "Needs review" on. */
-export const MLB_REVIEW_PLAYERS_HREF = "/admin/players?review=1";
-export const MLB_REVIEW_TEAMS_HREF = "/admin/teams?review=1";
+export const MLB_REVIEW_PLAYERS_HREF = "/catalog/players?review=1";
+export const MLB_REVIEW_TEAMS_HREF = "/catalog/teams?review=1";

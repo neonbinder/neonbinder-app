@@ -1,7 +1,7 @@
 import CaptionWordManagement from "@/components/admin/CaptionWordManagement";
 
 /**
- * /admin/caption-words — Caption Words (NEO-856).
+ * /catalog/caption-words — Caption Words (NEO-856).
  *
  * The words the sticker caption generator reads: abbreviations for inserts and
  * parallels, and words it may drop. A player's short name is on the player.

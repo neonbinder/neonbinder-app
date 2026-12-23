@@ -1,5 +1,5 @@
 /**
- * NEO-743 / NEO-915 — `/admin/tags`, the card-tag vocabulary screen.
+ * NEO-743 / NEO-915 — `/catalog/tags`, the card-tag vocabulary screen.
  *
  * What is asserted is what is invisible when it breaks:
  *

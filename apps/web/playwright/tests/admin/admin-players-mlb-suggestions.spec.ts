@@ -392,14 +392,14 @@ test(
     // At least this spec's own suggestions are pending (other workers' share the count), so only its words are matched.
     const playersTile = mlbTiles.getByRole("link", { name: /^MLB players [\d,]+\+? to review$/ });
     await expect(playersTile).toBeVisible();
-    await expect(playersTile).toHaveAttribute("href", "/admin/players?review=1");
+    await expect(playersTile).toHaveAttribute("href", "/catalog/players?review=1");
     if (isMobile) {
       // On the phone the tile fits the screen: no part of it runs off the right edge.
       await expect.poll(() => insideViewport(page, playersTile)).toBe(true);
     }
     await expectAccessible(page, { within: mlbTiles, label: "Dashboard, admin to-do tiles" });
     await playersTile.click();
-    await expect(page).toHaveURL(/\/admin\/players\?review=1/);
+    await expect(page).toHaveURL(/\/catalog\/players\?review=1/);
     // "Needs review" arrives on, and the list is the pending players.
     const toggle = reviewToggle(page);
     await expect(toggle).toHaveAttribute("aria-pressed", "true");

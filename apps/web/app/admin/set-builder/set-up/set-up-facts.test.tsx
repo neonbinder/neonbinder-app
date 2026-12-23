@@ -52,15 +52,15 @@ describe("setBuilderPath", () => {
   ];
 
   it("is the Set Builder's own drill path for the set: sport, year, brand, set", () => {
-    expect(setBuilderPath(chain)).toBe("/admin/set-builder?sport=sp1&year=yr1&brand=mf1&set=set1");
+    expect(setBuilderPath(chain)).toBe("/catalog/set-builder?sport=sp1&year=yr1&brand=mf1&set=set1");
   });
 
   it("stops at the first level the chain lacks", () => {
-    expect(setBuilderPath([chain[0], chain[1], chain[3]])).toBe("/admin/set-builder?sport=sp1&year=yr1");
+    expect(setBuilderPath([chain[0], chain[1], chain[3]])).toBe("/catalog/set-builder?sport=sp1&year=yr1");
   });
 
   it("is the bare Set Builder until the chain answers", () => {
-    expect(setBuilderPath(undefined)).toBe("/admin/set-builder");
-    expect(setBuilderPath([])).toBe("/admin/set-builder");
+    expect(setBuilderPath(undefined)).toBe("/catalog/set-builder");
+    expect(setBuilderPath([])).toBe("/catalog/set-builder");
   });
 });

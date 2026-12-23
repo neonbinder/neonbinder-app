@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cards } from "../../prototypes/_shared/catalog";
 import { getTeam, leadPlayer, playerInitials } from "../../prototypes/_shared/data";
 import type { Item } from "./sim";
-import { demoScanUrl, HomeSelect } from "./ui";
+import { demoScanUrl, HomeSelect, StageBadge } from "./ui";
 
 const svgOf = (url: string | undefined) => {
   expect(url?.startsWith("data:image/svg+xml;charset=utf-8,")).toBe(true);
@@ -69,5 +69,21 @@ describe("HomeSelect", () => {
     render(<HomeSelect value="main" homes={homes} onChange={() => {}} />);
     for (const name of ["w-full", "min-w-0", "max-sm:min-h-11"]) expect(picker().classList.contains(name)).toBe(true);
     for (const name of ["min-w-0", "max-w-full"]) expect(picker().parentElement!.classList.contains(name)).toBe(true);
+  });
+});
+
+describe("StageBadge (NEO-943)", () => {
+  afterEach(cleanup);
+
+  it("says the card's own step, though pairing and matching share a column", () => {
+    render(
+      <>
+        <StageBadge stage="pairing" />
+        <StageBadge stage="matching" />
+      </>,
+    );
+    expect(screen.getByText("Pairing")).toBeTruthy();
+    expect(screen.getByText("Matching")).toBeTruthy();
+    expect(screen.queryByText("Pairing & matching")).toBeNull();
   });
 });

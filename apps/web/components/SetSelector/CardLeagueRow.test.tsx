@@ -115,7 +115,7 @@ describe("CardLeagueRow — pure helpers", () => {
     );
     expect(cardLeagueBlankCopy("noTeam")).toBe("No team, so no league. Pick one. It can't list until it has one.");
     expect(cardLeagueBlankCopy("teamWithoutLeague")).toBe(
-      "One of its teams has no league. Pick one, or give that team its league in Admin → Teams. It can't list until it has one.",
+      "One of its teams has no league. Pick one, or give that team its league in Catalog → Teams. It can't list until it has one.",
     );
     expect(cardLeagueBlankCopy(null)).toBe("No league yet. Pick one. It can't list until it has one.");
   });

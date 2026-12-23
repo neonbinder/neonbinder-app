@@ -1553,10 +1553,10 @@ describe("the /set-selector redirect (main.tsx LegacySetSelector)", () => {
     const component = main.slice(main.indexOf("function LegacySetSelector"));
     const body = component.slice(0, component.indexOf("\n}\n"));
     expect(body).toContain("useLocation()");
-    expect(body).toContain("`/admin/set-builder${search}`");
+    expect(body).toContain("`/catalog/set-builder${search}`");
   });
 
   it("no longer redirects with a bare, query-dropping Navigate", () => {
-    expect(main).not.toContain('<Navigate to="/admin/set-builder" replace />');
+    expect(main).not.toContain('<Navigate to="/catalog/set-builder" replace />');
   });
 });
