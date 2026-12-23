@@ -6443,3 +6443,67 @@ describe("NEO-924: tidyAnswers.answer is admin-gated", () => {
     );
   });
 });
+
+/**
+ * NEO-928 — `mcpAccess.whoami`, the one public query the MCP server calls on
+ * `tools/list` to hide its tools from a signed-in non-admin. It decides nothing:
+ * it reads no table, answers only the caller's own role, and every tool still
+ * calls `requireAdmin` in the function it runs. Open to anyone, so a signed-out
+ * or non-admin call answers `false` rather than throwing.
+ */
+describe("NEO-928: mcpAccess.whoami answers only the caller's own role", () => {
+  test("it reads no table and calls no other function", () => {
+    const src = readFileSync(join(__dirname, "mcpAccess.ts"), "utf8");
+    expect(src).toContain("export const whoami = query({");
+    const body = src.slice(src.indexOf("export const whoami = query("));
+    expect(body).not.toContain("ctx.db");
+    expect(body).not.toContain("ctx.run");
+  });
+
+  test("signed out and signed in without a role are not admins; an admin is", async () => {
+    const t = convexTest(schema, modules);
+    expect(await t.query(api.mcpAccess.whoami, {})).toEqual({ isAdmin: false });
+    expect(await t.withIdentity(SIGNED_IN).query(api.mcpAccess.whoami, {})).toEqual({ isAdmin: false });
+    expect(await t.withIdentity(ADMIN).query(api.mcpAccess.whoami, {})).toEqual({ isAdmin: true });
+    expect(
+      await t.withIdentity({ subject: "root", role: "superadmin" }).query(api.mcpAccess.whoami, {}),
+    ).toEqual({ isAdmin: true });
+  });
+});
+
+/**
+ * NEO-928 — the MCP's six set-building tools call these public functions as the
+ * signed-in admin; the gate is theirs, not the MCP layer's. `search`, `list` and
+ * `leagues.list` are signed-in reads (empty when signed out); the three actions
+ * are `requireAdmin` (pinned in the NEO-906 and NEO-924 blocks above). Nothing in
+ * `convex/mcp/` may call a `*As` internal function.
+ */
+describe("NEO-928: the MCP layer calls only public functions", () => {
+  test("no file under convex/mcp/ reaches an internal or *As function", () => {
+    for (const file of [
+      "registry.ts",
+      "server.ts",
+      "session.ts",
+      "auth.ts",
+      "limits.ts",
+      "reporting.ts",
+    ]) {
+      const src = readFileSync(join(__dirname, "mcp", file), "utf8");
+      // The two internal hand-offs the MCP schedules: usage (PostHog) and the
+      // activity reports to Clerk (no caller data, no secret in their arguments).
+      expect(src, file).not.toMatch(/internal\.(?!(?:posthog\.captureEvent|mcpReport\.send)\b)/);
+      expect(src, file).not.toMatch(/\b\w+As\b\s*[,)]/);
+    }
+  });
+
+  test("the tools' own public functions keep their gates", () => {
+    const gate = (file: string, decl: string, check: string) => {
+      const src = readFileSync(join(__dirname, file), "utf8");
+      const body = src.slice(src.indexOf(decl));
+      expect(body.indexOf(check), `${file} ${decl}`).toBeGreaterThan(-1);
+    };
+    gate("players.ts", "export const search = query(", "getCurrentUserId(ctx)");
+    gate("teams.ts", "export const search = query(", "getCurrentUserId(ctx)");
+    gate("leagues.ts", "export const list = query(", "getCurrentUserId(ctx)");
+  });
+});
