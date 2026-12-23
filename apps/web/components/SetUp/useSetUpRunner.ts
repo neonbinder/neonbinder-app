@@ -51,12 +51,21 @@ type SetId = Id<"selectorOptions">;
 // Match Cards on a parked row (D8)
 // ---------------------------------------------------------------------------
 
+/** Thrown inside Confirm's commit when the row's lease is no longer this tab's: the commit stops and aborts. */
+class LeaseLostError extends Error {
+  constructor() {
+    super("The row's confirm lease was lost.");
+  }
+}
+
 /** What Confirm answered: the job's outcome, or a refusal to take the row (nothing was committed). */
 export type ConfirmOutcome = JobOutcome | { kind: "refused"; reason: string };
 
 /** What the Build step says when the row's confirm lease is not free (`matchCards.claimBrowserConfirm`). */
 export const CONFIRM_REFUSED_TEXT = {
   confirming: "An agent is confirming this row. It updates here when that finishes.",
+  confirmingBrowser: "Match Cards is saving this row in another tab. It updates here when that finishes.",
+  anotherAdmin: "Only the admin who fetched this row can save its Match Cards.",
   notParked: "This row isn't waiting on Match Cards anymore.",
   stale: "This row changed since Match Cards opened. Open it again.",
 } as const;
@@ -73,9 +82,11 @@ export interface MatchCardsSession {
   sources: FetchSource[] | undefined;
   resolveChecklistPairs: ReturnType<typeof resolveChecklistPairs>;
   /**
-   * Match Cards' Confirm: takes the row's confirm lease (the one an agent's confirm takes), commits, then
-   * the job's report (built or failed), then lets the lease go. A lease that is not free (an agent is
-   * confirming, the row moved on) commits nothing and answers `refused` with the sentence to show.
+   * Match Cards' Confirm: takes the row's confirm lease (the one an agent's confirm takes), commits (renewing
+   * the lease before each write), then the job's report (built or failed, bound to the lease), then lets the
+   * lease go. A lease that is not free (an agent is confirming, the row moved on) commits nothing and answers
+   * `refused` with the sentence to show; a lease that is lost mid-commit writes nothing more, reports nothing,
+   * and answers `aborted`.
    */
   confirm: (result: PairingResult) => Promise<ConfirmOutcome>;
   /** The batch is gone: runs the fetch again (served from the cache) and parks, commits or fails like a first run. */
@@ -122,9 +133,16 @@ export function useMatchCardsSession(job: SetUpJobView | null): MatchCardsSessio
   );
 
   const settle = useCallback(
-    async (outcome: JobOutcome) => {
+    async (outcome: JobOutcome, lease?: number) => {
       if (!job || outcome.kind === "aborted" || outcome.kind === "held") return;
-      await convex.mutation(api.setUp.report, { jobId: job.jobId, outcome });
+      // Bound to the claim this tab read (`attempts`) and, for Confirm, to the lease it holds: a late report
+      // after the lease lapsed and another confirm took the row settles nothing and clears nothing.
+      await convex.mutation(api.setUp.report, {
+        jobId: job.jobId,
+        attempt: job.attempts,
+        outcome,
+        ...(lease !== undefined ? { lease } : {}),
+      });
     },
     [convex, job],
   );
@@ -134,6 +152,7 @@ export function useMatchCardsSession(job: SetUpJobView | null): MatchCardsSessio
       if (!job) return { kind: "aborted" } as const;
       setBusy(true);
       let held: { lease: number } | null = null;
+      let lost = false;
       try {
         // The same claim an agent's confirm takes: while either holds the row, the other is refused and
         // nothing is committed twice.
@@ -149,21 +168,64 @@ export function useMatchCardsSession(job: SetUpJobView | null): MatchCardsSessio
             reason:
               claim.reason === "confirming"
                 ? CONFIRM_REFUSED_TEXT.confirming
-                : claim.reason === "notParked"
-                  ? CONFIRM_REFUSED_TEXT.notParked
-                  : CONFIRM_REFUSED_TEXT.stale,
+                : claim.reason === "confirmingBrowser"
+                  ? CONFIRM_REFUSED_TEXT.confirmingBrowser
+                  : claim.reason === "anotherAdmin"
+                    ? CONFIRM_REFUSED_TEXT.anotherAdmin
+                    : claim.reason === "notParked"
+                      ? CONFIRM_REFUSED_TEXT.notParked
+                      : CONFIRM_REFUSED_TEXT.stale,
           };
         }
-        held = claim;
-        const outcome = await commitConfirmedCards(deps, job.leafId, result);
-        await settle(outcome);
+        const mine = { lease: claim.lease };
+        held = mine;
+        // The commit can outrun its lease: push it out before each write (`renewBrowserConfirm`, which
+        // answers the lease to hold from then on). A refusal means another confirm has the row: stop.
+        const renew = async () => {
+          if (lost) throw new LeaseLostError();
+          const renewed = await convex.mutation(api.matchCards.renewBrowserConfirm, {
+            jobId: job.jobId,
+            lease: mine.lease,
+          });
+          if (!renewed.ok) {
+            lost = true;
+            throw new LeaseLostError();
+          }
+          mine.lease = renewed.lease;
+        };
+        const outcome = await commitConfirmedCards(
+          {
+            ...deps,
+            resolveEntities: async (args) => {
+              await renew();
+              return await deps.resolveEntities(args);
+            },
+            commit: async (args) => {
+              await renew();
+              return await deps.commit(args);
+            },
+            // Nothing is written on a lease that is gone, the clean-up included.
+            discard: async (leafId) => {
+              if (lost) return undefined;
+              return await deps.discard(leafId);
+            },
+          },
+          job.leafId,
+          result,
+        );
+        // A lost lease aborts: nothing more is written and nothing is settled.
+        if (lost) return { kind: "aborted" } as const;
+        await settle(outcome, mine.lease);
         return outcome;
       } finally {
-        if (held) {
+        if (held && !lost) {
           // After the report (which clears the lease with the row's other fields): a no-op then. On any
           // other way out it frees the row for the next confirm.
           try {
-            await convex.mutation(api.matchCards.releaseBrowserConfirm, { jobId: job.jobId, lease: held.lease });
+            await convex.mutation(api.matchCards.releaseBrowserConfirm, {
+              jobId: job.jobId,
+              lease: held.lease,
+            });
           } catch {
             // A release that never lands leaves the lease to expire on its own.
           }

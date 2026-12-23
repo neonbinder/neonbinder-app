@@ -65,6 +65,7 @@ import {
 import { checklistPairAnswers, checklistPairsArgs } from "./lib/matchCards/checklistPairs";
 import {
   CONFIRM_ACTION_LIMIT_MS,
+  CONFIRM_TAIL_MARGIN_MS,
   replayToResult,
   serverActionValidator,
   type ServerAction,
@@ -524,7 +525,7 @@ export const runActor = internalQuery({
  * commit has no lock of its own). So `matchCards.claimConfirm` stamps `confirmingUntil` on the row, a number
  * and nothing that names anyone, before it schedules this tail, and refuses a second confirm while it is
  * live. The tail commits only while the row still carries the lease value it was handed and that lease has
- * at least an action's limit (10 minutes) left (a tail started late commits nothing), and lets go of it
+ * at least an action's limit (10 minutes) plus a minute's margin left (a tail started late commits nothing), and lets go of it
  * (`releaseConfirm`, compare-and-clear) on every way out; a settle clears it with the rest of the row's
  * fields. A tail that died leaves a lease that expires on its own, after which the row is confirmable again.
  */
@@ -568,7 +569,7 @@ async function runConfirmTail(
   // A tail the scheduler started late (the lease was stamped at claim time) could outlive its lease while a
   // re-confirm takes a new one, and both would commit. Too little lease left to finish: commit nothing, and
   // the caller lets go of the lease.
-  if (args.lease - Date.now() < CONFIRM_ACTION_LIMIT_MS) return null;
+  if (args.lease - Date.now() < CONFIRM_ACTION_LIMIT_MS + CONFIRM_TAIL_MARGIN_MS) return null;
 
   let outcome: WorkOutcome | null;
   try {

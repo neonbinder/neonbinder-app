@@ -21,6 +21,7 @@ import {
   BATCH_GONE,
   BUILDS_PAUSED,
   CONFIRM_ACTION_LIMIT_MS,
+  CONFIRM_TAIL_MARGIN_MS,
   CONFIRMING,
   FETCHED_BY_ANOTHER_ADMIN,
   NOT_PARKED,
@@ -559,8 +560,8 @@ describe("the browser's Match Cards Confirm takes the same lease", () => {
     expect(await scheduledTails(t)).toHaveLength(0);
     expect(await asActor(t).action(api.matchCards.confirm, confirmArgs(w))).toEqual({ ok: false, reason: CONFIRMING });
     expect(await scheduledTails(t)).toHaveLength(0);
-    // A second browser claim finds the lease too.
-    expect(await claim(t, w)).toEqual({ ok: false, reason: "confirming" });
+    // A second browser claim finds the lease too (and says it is a browser's).
+    expect(await claim(t, w)).toEqual({ ok: false, reason: "confirmingBrowser" });
   });
 
   test("after the browser lets go, an agent's confirm goes through; a newer lease is never released by an older one", async () => {
@@ -601,13 +602,171 @@ describe("the browser's Match Cards Confirm takes the same lease", () => {
     expect(await claim(t, w)).toMatchObject({ ok: true });
   });
 
+  test("the lease records who holds it: a literal, `browser` for the browser's claim and `tail` for an agent's confirm", async () => {
+    const t = newT();
+    const browser = await parkedWorld(t);
+    await claim(t, browser);
+    expect((await t.run(async (ctx) => ctx.db.get(browser.job)))!.confirmingBy).toBe("browser");
+    const agent = await parkedWorld(t);
+    await asActor(t).action(api.matchCards.confirm, confirmArgs(agent));
+    expect((await t.run(async (ctx) => ctx.db.get(agent.job)))!.confirmingBy).toBe("tail");
+    // The browser's refusal tells whose lease it ran into, so the Build step never says "an agent" for its own tab.
+    expect(await claim(t, agent)).toEqual({ ok: false, reason: "confirming" });
+    expect(await claim(t, browser)).toEqual({ ok: false, reason: "confirmingBrowser" });
+  });
+
+  describe("another admin's calls", () => {
+    const asOther = (t: T) => t.withIdentity(OTHER_ADMIN);
+
+    test("claim is refused and takes no lease; the owner's claim after it still goes through", async () => {
+      const t = newT();
+      const w = await parkedWorld(t);
+      expect(
+        await asOther(t).mutation(api.matchCards.claimBrowserConfirm, { jobId: w.job, attempt: 2, batchId: BATCH }),
+      ).toEqual({ ok: false, reason: "anotherAdmin" });
+      expect((await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil).toBeUndefined();
+      expect(await claim(t, w)).toMatchObject({ ok: true });
+    });
+
+    test("renew and release change nothing on a lease that is not theirs", async () => {
+      const t = newT();
+      const w = await parkedWorld(t);
+      const taken = await claim(t, w);
+      if (!taken.ok) throw new Error("claim refused");
+      vi.setSystemTime(Date.now() + 1_000);
+      expect(await asOther(t).mutation(api.matchCards.renewBrowserConfirm, { jobId: w.job, lease: taken.lease })).toEqual({
+        ok: false,
+        reason: "anotherAdmin",
+      });
+      await asOther(t).mutation(api.matchCards.releaseBrowserConfirm, { jobId: w.job, lease: taken.lease });
+      expect(await t.run(async (ctx) => ctx.db.get(w.job))).toMatchObject({ confirmingUntil: taken.lease, confirmingBy: "browser" });
+    });
+  });
+
+  describe("renew", () => {
+    const renew = (t: T, w: World, lease: number) => asActor(t).mutation(api.matchCards.renewBrowserConfirm, { jobId: w.job, lease });
+
+    test("pushes the expiry out by the lease length and answers the new lease to hold", async () => {
+      const t = newT();
+      const w = await parkedWorld(t);
+      const taken = await claim(t, w);
+      if (!taken.ok) throw new Error("claim refused");
+      vi.setSystemTime(Date.now() + 5 * 60 * 1000);
+      const renewed = await renew(t, w, taken.lease);
+      expect(renewed).toEqual({ ok: true, lease: Date.now() + CONFIRM_LEASE_MS });
+      expect(await t.run(async (ctx) => ctx.db.get(w.job))).toMatchObject({
+        confirmingUntil: Date.now() + CONFIRM_LEASE_MS,
+        confirmingBy: "browser",
+      });
+      // The old value is no longer the row's: renewing with it is refused.
+      expect(await renew(t, w, taken.lease)).toEqual({ ok: false, reason: "lost" });
+    });
+
+    test("is refused once the lease has changed: lapsed and taken by an agent, lapsed alone, released, or not a browser's", async () => {
+      const t = newT();
+      const w = await parkedWorld(t);
+      const taken = await claim(t, w);
+      if (!taken.ok) throw new Error("claim refused");
+      // The lease lapses; an agent's confirm takes the row.
+      vi.setSystemTime(taken.lease);
+      await asActor(t).action(api.matchCards.confirm, confirmArgs(w));
+      const agentLease = (await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil;
+      expect(await renew(t, w, taken.lease)).toEqual({ ok: false, reason: "lost" });
+      // Even handed the agent's own value, a tail's lease is not the browser's to extend.
+      expect(await renew(t, w, agentLease!)).toEqual({ ok: false, reason: "lost" });
+      expect((await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil).toBe(agentLease);
+
+      // A lease that ran out with nobody else on the row is gone too: nothing more is written on it.
+      const lapsed = await parkedWorld(t);
+      const own = await claim(t, lapsed);
+      if (!own.ok) throw new Error("claim refused");
+      vi.setSystemTime(own.lease);
+      expect(await renew(t, lapsed, own.lease)).toEqual({ ok: false, reason: "lost" });
+
+      // A released lease, and a row that moved on, are refused as well.
+      const released = await parkedWorld(t);
+      const mine = await claim(t, released);
+      if (!mine.ok) throw new Error("claim refused");
+      await asActor(t).mutation(api.matchCards.releaseBrowserConfirm, { jobId: released.job, lease: mine.lease });
+      expect(await renew(t, released, mine.lease)).toEqual({ ok: false, reason: "lost" });
+      const moved = await parkedWorld(t);
+      const held = await claim(t, moved);
+      if (!held.ok) throw new Error("claim refused");
+      await t.run(async (ctx) => ctx.db.patch(moved.job, { status: "failed" }));
+      expect(await renew(t, moved, held.lease)).toEqual({ ok: false, reason: "lost" });
+    });
+
+    test("the browser's release never frees a tail's lease, even given its value", async () => {
+      const t = newT();
+      const w = await parkedWorld(t);
+      await asActor(t).action(api.matchCards.confirm, confirmArgs(w));
+      const lease = (await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil!;
+      await asActor(t).mutation(api.matchCards.releaseBrowserConfirm, { jobId: w.job, lease });
+      expect((await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil).toBe(lease);
+    });
+  });
+
+  describe("the browser's report is bound to its lease (setUp.report)", () => {
+    const report = (t: T, w: World, over: Record<string, unknown>) =>
+      asActor(t).mutation(api.setUp.report, { jobId: w.job, attempt: 2, outcome: { kind: "built" }, ...over } as never);
+
+    test("a late report after the lease lapsed and an agent took the row neither settles it nor clears the agent's lease", async () => {
+      const t = newT();
+      const w = await parkedWorld(t);
+      const taken = await claim(t, w);
+      if (!taken.ok) throw new Error("claim refused");
+      vi.setSystemTime(taken.lease);
+      await asActor(t).action(api.matchCards.confirm, confirmArgs(w));
+      const agentLease = (await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil;
+      expect(await report(t, w, { lease: taken.lease })).toEqual({ ok: false, reason: "stale" });
+      expect(await report(t, w, { lease: taken.lease, outcome: { kind: "failed", failure: "x" } })).toEqual({
+        ok: false,
+        reason: "stale",
+      });
+      expect(await t.run(async (ctx) => ctx.db.get(w.job))).toMatchObject({
+        status: "parked",
+        confirmingUntil: agentLease,
+        confirmingBy: "tail",
+      });
+    });
+
+    test("a report that carries the row's own lease settles it and clears the lease and who held it", async () => {
+      const t = newT();
+      const w = await parkedWorld(t);
+      const taken = await claim(t, w);
+      if (!taken.ok) throw new Error("claim refused");
+      expect(await report(t, w, { lease: taken.lease })).toEqual({ ok: true });
+      const job = await t.run(async (ctx) => ctx.db.get(w.job));
+      expect(job).toMatchObject({ status: "built" });
+      expect(job!.confirmingUntil).toBeUndefined();
+      expect(job!.confirmingBy).toBeUndefined();
+    });
+
+    test("a lease on a row nobody holds is refused; a report with no lease behaves as before", async () => {
+      const t = newT();
+      const w = await parkedWorld(t);
+      expect(await report(t, w, { lease: 12345 })).toEqual({ ok: false, reason: "stale" });
+      expect(await report(t, w, {})).toEqual({ ok: true });
+    });
+
+    test("a stale attempt is refused", async () => {
+      const t = newT();
+      const w = await parkedWorld(t);
+      expect(await report(t, w, { attempt: 1 })).toEqual({ ok: false, reason: "stale" });
+    });
+  });
+
   test("the web row (setUp.jobs) says a parked row is confirming while a lease is live, and not once it has lapsed", async () => {
     const t = newT();
     const w = await parkedWorld(t);
     const row = async () => (await asActor(t).query(api.setUp.jobs, { setId: w.set })).find((j) => j.jobId === w.job)!;
     expect(await row()).not.toHaveProperty("confirming");
     await claim(t, w);
-    expect(await row()).toMatchObject({ status: "parked", confirming: true });
+    // The admin's own browser holds it: the row says so (and never "an agent").
+    expect(await row()).toMatchObject({ status: "parked", confirming: "browser" });
+    // An agent's tail holds it.
+    await t.run(async (ctx) => ctx.db.patch(w.job, { confirmingBy: "tail" }));
+    expect(await row()).toMatchObject({ status: "parked", confirming: "agent" });
     await t.run(async (ctx) => ctx.db.patch(w.job, { confirmingUntil: 1 }));
     expect(await row()).not.toHaveProperty("confirming");
     // A lease on a row that is not parked is not shown.
@@ -795,24 +954,24 @@ describe("setUpExecutor.confirmTail", () => {
     expect(await leaseOf(t, w)).toBe(LEASE + 5);
   });
 
-  test("a tail the scheduler starts late (less than an action's limit of lease left) commits nothing and lets go; one on time commits", async () => {
+  test("a tail the scheduler starts late (less than an action's limit plus a minute of lease left) commits nothing and lets go; one on time commits", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       const t = newT();
       const late = await parkedWorld(t);
       actAsAdmin(t);
       commitMock.mockResolvedValue({ kind: "built" });
-      // One millisecond short of an action's limit left: it could outlive its lease while a re-confirm
-      // takes a new one, so it commits nothing, the row stays parked and the lease is let go.
-      vi.setSystemTime(LEASE - CONFIRM_ACTION_LIMIT_MS + 1);
+      // One millisecond short of an action's limit plus its margin left: it could outlive its lease while a
+      // re-confirm takes a new one, so it commits nothing, the row stays parked and the lease is let go.
+      vi.setSystemTime(LEASE - CONFIRM_ACTION_LIMIT_MS - CONFIRM_TAIL_MARGIN_MS + 1);
       await tail(t, late);
       expect(commitMock).not.toHaveBeenCalled();
       expect(await t.run(async (ctx) => ctx.db.get(late.job))).toMatchObject({ status: "parked" });
       expect(await leaseOf(t, late)).toBeUndefined();
 
-      // Exactly an action's limit left is enough: the tail commits and settles the row.
+      // Exactly the limit plus the margin left is enough: the tail commits and settles the row.
       const onTime = await parkedWorld(t);
-      vi.setSystemTime(LEASE - CONFIRM_ACTION_LIMIT_MS);
+      vi.setSystemTime(LEASE - CONFIRM_ACTION_LIMIT_MS - CONFIRM_TAIL_MARGIN_MS);
       await tail(t, onTime);
       expect(commitMock).toHaveBeenCalledTimes(1);
       expect(await t.run(async (ctx) => ctx.db.get(onTime.job))).toMatchObject({ status: "built" });

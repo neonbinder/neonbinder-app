@@ -7,8 +7,10 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import BuildLedger, {
+  CONFIRMING_ROW_BROWSER_TEXT,
   CONFIRMING_ROW_TEXT,
   deriveBuildRows,
+  reasonId,
   skipKey,
   summarizeBuild,
   type BuildLedgerRow,
@@ -163,7 +165,7 @@ describe("BuildLedger", () => {
     { key: "4", name: "Stars", indented: false, state: "failed", text: "Didn't finish", action: { label: "Try again", ariaLabel: "Try again for Stars", onPress: press } },
   ];
 
-  it("disables an action that carries a reason and says the reason under its row", () => {
+  it("holds an action that carries a reason (aria-disabled, focusable, described by it) and says the reason under its row", () => {
     const held: BuildLedgerRow[] = [
       {
         key: "2",
@@ -177,11 +179,29 @@ describe("BuildLedger", () => {
     press.mockClear();
     render(<BuildLedger rows={held} />);
     const button = screen.getByRole("button", { name: "Match Cards for Rookies" }) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.disabled).toBe(false);
+    // Reachable: it takes focus, and the reason is what describes it.
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    const reason = screen.getByText("An agent is confirming this row.");
+    expect(reason.id).toBe(reasonId("2"));
+    expect(button.getAttribute("aria-describedby")).toBe(reason.id);
+    // Pressing it (click, or Enter and Space, which click) does nothing.
     fireEvent.click(button);
     expect(press).not.toHaveBeenCalled();
-    expect(screen.getByText("An agent is confirming this row.")).toBeTruthy();
     expect(CONFIRMING_ROW_TEXT).toBe("An agent is confirming this row.");
+    expect(CONFIRMING_ROW_BROWSER_TEXT).toBe("Match Cards is saving this row in another tab.");
+  });
+
+  it("an action with no reason is a plain button: no aria-disabled, no description, and it presses", () => {
+    press.mockClear();
+    render(<BuildLedger rows={rows} />);
+    const button = screen.getByRole("button", { name: "Match Cards for Rookies" });
+    expect(button.hasAttribute("aria-disabled")).toBe(false);
+    expect(button.hasAttribute("aria-describedby")).toBe(false);
+    fireEvent.click(button);
+    expect(press).toHaveBeenCalledTimes(1);
   });
 
   it("draws one line per row with its text, and an action only where the row has one", () => {

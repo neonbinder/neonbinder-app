@@ -329,20 +329,42 @@ describe("Build step", () => {
     expect(hoisted.retry).not.toHaveBeenCalled();
   });
 
-  it("disables Match Cards on a parked row an agent is confirming, and says why under the row", () => {
-    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "parked", candidateBatchId: "b1", confirming: true })];
+  it("holds Match Cards on a parked row an agent is confirming (aria-disabled, still focusable), described by its reason", () => {
+    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "parked", candidateBatchId: "b1", confirming: "agent" })];
     renderStep();
     const button = screen.getByRole("button", { name: "Match Cards for Rookies" });
-    expect((button as HTMLButtonElement).disabled).toBe(true);
+    // aria-disabled, never native `disabled`: a disabled button drops focus, and a refused Confirm hands focus back to it.
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect((button as HTMLButtonElement).disabled).toBe(false);
     const list = screen.getByRole("list", { name: "Build results" });
     expect(list.textContent).toContain("Rookies: Needs matching");
-    expect(within(list).getByText("An agent is confirming this row.")).toBeTruthy();
+    const reason = within(list).getByText("An agent is confirming this row.");
+    expect(button.getAttribute("aria-describedby")).toBe(reason.id);
+    expect(reason.id).toBe("job-i1-reason");
     fireEvent.click(button);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("names the admin's own other tab, never an agent, when that tab holds the row", () => {
+    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "parked", candidateBatchId: "b1", confirming: "browser" })];
+    renderStep();
+    const list = screen.getByRole("list", { name: "Build results" });
+    expect(within(list).getByText("Match Cards is saving this row in another tab.")).toBeTruthy();
+    expect(list.textContent).not.toContain("An agent");
+    expect(screen.getByRole("button", { name: "Match Cards for Rookies" }).getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("the \"N need you\" shortcut focuses the held Match Cards button, whose reason it is described by", () => {
+    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "parked", candidateBatchId: "b1", confirming: "agent" })];
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "1 need you" }));
+    const button = screen.getByRole("button", { name: "Match Cards for Rookies" });
+    expect(document.activeElement).toBe(button);
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe("An agent is confirming this row.");
+  });
+
   it("offers Match Cards again once the confirm lets go of the row", () => {
-    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "parked", candidateBatchId: "b1", confirming: true })];
+    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "parked", candidateBatchId: "b1", confirming: "agent" })];
     const view = renderStep();
     hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "parked", candidateBatchId: "b1" })];
     view.rerender(
@@ -350,18 +372,55 @@ describe("Build step", () => {
         <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
       </MemoryRouter>,
     );
-    expect((screen.getByRole("button", { name: "Match Cards for Rookies" }) as HTMLButtonElement).disabled).toBe(false);
+    const button = screen.getByRole("button", { name: "Match Cards for Rookies" });
+    expect(button.hasAttribute("aria-disabled")).toBe(false);
+    expect(button.hasAttribute("aria-describedby")).toBe(false);
     expect(screen.queryByText("An agent is confirming this row.")).toBeNull();
   });
 
-  it("says why a refused Match Cards Confirm committed nothing, until the next try", () => {
+  it("says which row a refused Match Cards Confirm did not save, and why, until the next try", () => {
     hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "parked", candidateBatchId: "b1" })];
     renderStep();
     fireEvent.click(screen.getByRole("button", { name: "Match Cards for Rookies" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm refused" }));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByRole("alert").textContent).toBe("An agent is confirming this row. It updates here when that finishes.");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Match Cards for Rookies wasn't saved. An agent is confirming this row. It updates here when that finishes.",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Match Cards for Rookies" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    // The same refusal again is announced again: a fresh alert, not the old one.
+    fireEvent.click(screen.getByRole("button", { name: "Confirm refused" }));
+    expect(screen.getByRole("alert").textContent).toContain("Match Cards for Rookies wasn't saved.");
+  });
+
+  it("clears the refusal when that row's confirm lets go, or the row leaves Match Cards", () => {
+    const rerenderWith = (view: ReturnType<typeof renderStep>, ...rows: Parameters<typeof job>[0][]) => {
+      hoisted.jobs = rows.map((r) => job(r));
+      view.rerender(
+        <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1&step=build"]}>
+          <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
+        </MemoryRouter>,
+      );
+    };
+    const parked = { name: "Rookies", leafId: "i1", status: "parked" as const, candidateBatchId: "b1" };
+    hoisted.jobs = [job(parked)];
+    const view = renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Match Cards for Rookies" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm refused" }));
+    expect(screen.getByRole("alert")).toBeTruthy();
+    // The hold shows on the row: the alert stays while it holds.
+    rerenderWith(view, { ...parked, confirming: "agent" });
+    expect(screen.getByRole("alert")).toBeTruthy();
+    // It lets go: the alert goes with it.
+    rerenderWith(view, parked);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // A refusal for a row that then leaves Match Cards (built) goes too.
+    fireEvent.click(screen.getByRole("button", { name: "Match Cards for Rookies" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm refused" }));
+    expect(screen.getByRole("alert")).toBeTruthy();
+    rerenderWith(view, { name: "Rookies", leafId: "i1", status: "built" });
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

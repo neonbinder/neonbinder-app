@@ -95,6 +95,8 @@ export const CONFIRMING =
  * with less than this left on its lease could outlive the lease, so it commits nothing.
  */
 export const CONFIRM_ACTION_LIMIT_MS = 10 * 60 * 1000;
+/** Headroom above the action limit a tail needs on its lease before it commits (clock skew, a slow start). */
+export const CONFIRM_TAIL_MARGIN_MS = 60 * 1000;
 /** The executor's kill switch is on (`SET_UP_EXECUTOR_PAUSED`): builds do not run. */
 export const BUILDS_PAUSED = "Builds are paused right now. Nothing was confirmed: try again later.";
 export const NOT_PARKED = "This row is not waiting on Match Cards (anymore).";

@@ -268,7 +268,7 @@ describe("B1: no argument names an actor, a session or a token", () => {
     // The one compare-and-set that stamps the lease is shared with the browser's own claim.
     expect(public_).toMatch(/lease = now \+ CONFIRM_LEASE_MS/);
     const claim = public_.slice(public_.indexOf("export const claimConfirm"), public_.indexOf("export const releaseConfirm"));
-    expect(claim).toMatch(/takeConfirmLease\(ctx, args\)/);
+    expect(claim).toMatch(/takeConfirmLease\(ctx, args, "tail"\)/);
     const releaseAt = public_.indexOf("export const releaseConfirm");
     const release = public_.slice(releaseAt, public_.indexOf("export const", releaseAt + 10));
     expect(release.slice(0, release.indexOf("returns:"))).toMatch(/lease: v\.number\(\)/);

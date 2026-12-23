@@ -7283,6 +7283,9 @@ export default defineSchema({
     // identity). Set by `matchCards.claimConfirm`, cleared by the tail (compare-and-clear on the value),
     // by every report, and by expiry (a dead tail). Absent or past = confirmable.
     confirmingUntil: v.optional(v.number()),
+    // NEO-942: who holds that lease: the admin's own browser (Match Cards' Confirm) or the server's
+    // scheduled tail (an agent's confirm). A literal, never an identity. Cleared with `confirmingUntil`.
+    confirmingBy: v.optional(v.union(v.literal("browser"), v.literal("tail"))),
     failure: v.optional(v.string()), // failed only, fixed operator sentence ≤300 chars
     attempts: v.number(), // bumped per claim; claim generation for report/retry
     // NEO-940: laps that ended with no settle (lease expired, Clerk 5xx, limiter refusal). The third

@@ -340,15 +340,20 @@ export const CONFIRM_LEASE_MS = 15 * 60 * 1000;
 /** Why a lease was not taken (`takeConfirmLease`). The MCP and the browser each say it in their own words. */
 type LeaseRefusal = "notParked" | "staleAttempt" | "staleBatch" | "confirming";
 
+/** Who holds a confirm lease: the server's scheduled tail (an agent's confirm) or the admin's own browser. A literal, never an identity. */
+type LeaseHolder = "tail" | "browser";
+
 /**
  * The compare-and-set at the heart of a confirm: the row must still be parked, at `attempt`, on `batchId`,
  * with no live lease; then it takes the lease (a number, never an identity) in the caller's transaction.
  * One function for both ways a confirm commits (the MCP's scheduled tail, the browser's own commit), so a
- * lease held by either refuses the other.
+ * lease held by either refuses the other. `by` is stamped beside it (`confirmingBy`) so the browser's renew
+ * and release act only on a browser's lease.
  */
 async function takeConfirmLease(
   ctx: MutationCtx,
   args: { jobId: Id<"setUpJobs">; attempt: number; batchId: string },
+  by: LeaseHolder,
 ): Promise<{ ok: true; lease: number } | { ok: false; refusal: LeaseRefusal }> {
   const job = await ctx.db.get(args.jobId);
   if (!job || job.status !== "parked" || job.candidateBatchId === undefined) {
@@ -361,16 +366,37 @@ async function takeConfirmLease(
     return { ok: false, refusal: "confirming" };
   }
   const lease = now + CONFIRM_LEASE_MS;
-  await ctx.db.patch(job._id, { confirmingUntil: lease });
+  await ctx.db.patch(job._id, { confirmingUntil: lease, confirmingBy: by });
   return { ok: true, lease };
 }
 
-/** Lets go of a lease, compare-and-clear: a newer lease (another confirm) is left alone. */
-async function dropConfirmLease(ctx: MutationCtx, jobId: Id<"setUpJobs">, lease: number): Promise<void> {
+/**
+ * Lets go of a lease, compare-and-clear: a newer lease (another confirm) is left alone. With `by`, only a
+ * lease held that way is let go (the browser's release never frees a tail's lease).
+ */
+async function dropConfirmLease(
+  ctx: MutationCtx,
+  jobId: Id<"setUpJobs">,
+  lease: number,
+  by?: LeaseHolder,
+): Promise<void> {
   const job = await ctx.db.get(jobId);
-  if (job && job.confirmingUntil === lease) {
-    await ctx.db.patch(job._id, { confirmingUntil: undefined });
-  }
+  if (!job || job.confirmingUntil !== lease) return;
+  if (by !== undefined && job.confirmingBy !== by) return;
+  await ctx.db.patch(job._id, { confirmingUntil: undefined, confirmingBy: undefined });
+}
+
+/**
+ * Whether `userId` is the row's run actor: the admin whose session the commit runs as. The browser's lease
+ * mutations answer only to that admin, as `gateFor` does for the MCP, so another admin cannot take, extend
+ * or free a lease on a row fetched as someone else. A row that is gone answers `true`, so the caller's own
+ * compare-and-set says why it cannot proceed; an admin is never told anything about a row that is not theirs.
+ */
+async function isRunActor(ctx: MutationCtx, jobId: Id<"setUpJobs">, userId: string): Promise<boolean> {
+  const job = await ctx.db.get(jobId);
+  if (!job) return true;
+  const run = await ctx.db.get(job.runId);
+  return run !== null && effectiveActorOf(run) === userId;
 }
 
 const MCP_REFUSALS: Record<LeaseRefusal, string> = {
@@ -395,7 +421,7 @@ export const claimConfirm = internalMutation({
   },
   returns: v.union(v.object({ ok: v.literal(true) }), v.object({ ok: v.literal(false), reason: v.string() })),
   handler: async (ctx, args) => {
-    const taken = await takeConfirmLease(ctx, args);
+    const taken = await takeConfirmLease(ctx, args, "tail");
     if (!taken.ok) return { ok: false as const, reason: MCP_REFUSALS[taken.refusal] };
     await ctx.scheduler.runAfter(0, internal.setUpExecutor.confirmTail, {
       jobId: args.jobId,
@@ -424,6 +450,10 @@ const BROWSER_CONFIRM_REFUSALS = v.union(
   v.literal("staleAttempt"),
   v.literal("staleBatch"),
   v.literal("confirming"),
+  /** `confirming`, and the lease is the admin's own browser's (another tab), not an agent's. */
+  v.literal("confirmingBrowser"),
+  /** The row was fetched as another admin: its lease is theirs to take. */
+  v.literal("anotherAdmin"),
 );
 
 /**
@@ -431,7 +461,7 @@ const BROWSER_CONFIRM_REFUSALS = v.union(
  * parked, same attempt and batch, no live lease) before it commits, so the two never commit one row twice.
  * It schedules no tail: the browser commits in the admin's own session and reports through `setUp.report`
  * (which clears the lease with the rest of the row's fields). The lease is a number; the args carry no
- * identity. Admin-gated.
+ * identity. Admin-gated, and only the admin whose run it is (the row's actor) may take it.
  */
 export const claimBrowserConfirm = mutation({
   args: { jobId: v.id("setUpJobs"), attempt: v.number(), batchId: v.string() },
@@ -440,20 +470,63 @@ export const claimBrowserConfirm = mutation({
     v.object({ ok: v.literal(false), reason: BROWSER_CONFIRM_REFUSALS }),
   ),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
-    const taken = await takeConfirmLease(ctx, args);
-    if (!taken.ok) return { ok: false as const, reason: taken.refusal };
+    const userId = await requireAdmin(ctx);
+    if (!(await isRunActor(ctx, args.jobId, userId))) return { ok: false as const, reason: "anotherAdmin" as const };
+    const taken = await takeConfirmLease(ctx, args, "browser");
+    if (!taken.ok) {
+      if (taken.refusal === "confirming" && (await ctx.db.get(args.jobId))?.confirmingBy === "browser") {
+        return { ok: false as const, reason: "confirmingBrowser" as const };
+      }
+      return { ok: false as const, reason: taken.refusal };
+    }
     return { ok: true as const, lease: taken.lease };
   },
 });
 
-/** Lets go of the lease `claimBrowserConfirm` took, compare-and-clear: a newer lease is left alone. Admin-gated. */
+/**
+ * Pushes the browser's lease out by the lease length (`CONFIRM_LEASE_MS`), compare-and-set: the row must be
+ * parked and hold exactly this lease, held by a browser, and the lease must still be live. The browser calls
+ * it before each write of its commit, so a commit slower than one lease never writes on a lapsed one; on a
+ * refusal it stops and writes nothing more. Answers the new lease (the value to hold from now on). Admin-gated,
+ * and only the row's actor may renew.
+ */
+export const renewBrowserConfirm = mutation({
+  args: { jobId: v.id("setUpJobs"), lease: v.number() },
+  returns: v.union(
+    v.object({ ok: v.literal(true), lease: v.number() }),
+    v.object({ ok: v.literal(false), reason: v.union(v.literal("anotherAdmin"), v.literal("lost")) }),
+  ),
+  handler: async (ctx, args) => {
+    const userId = await requireAdmin(ctx);
+    if (!(await isRunActor(ctx, args.jobId, userId))) return { ok: false as const, reason: "anotherAdmin" as const };
+    const job = await ctx.db.get(args.jobId);
+    const now = Date.now();
+    if (
+      !job ||
+      job.status !== "parked" ||
+      job.confirmingBy !== "browser" ||
+      job.confirmingUntil !== args.lease ||
+      args.lease <= now
+    ) {
+      return { ok: false as const, reason: "lost" as const };
+    }
+    const lease = now + CONFIRM_LEASE_MS;
+    await ctx.db.patch(job._id, { confirmingUntil: lease });
+    return { ok: true as const, lease };
+  },
+});
+
+/**
+ * Lets go of the lease `claimBrowserConfirm` took, compare-and-clear: a newer lease, and a lease a tail holds,
+ * are left alone. Admin-gated; another admin's call frees nothing.
+ */
 export const releaseBrowserConfirm = mutation({
   args: { jobId: v.id("setUpJobs"), lease: v.number() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
-    await dropConfirmLease(ctx, args.jobId, args.lease);
+    const userId = await requireAdmin(ctx);
+    if (!(await isRunActor(ctx, args.jobId, userId))) return null;
+    await dropConfirmLease(ctx, args.jobId, args.lease, "browser");
     return null;
   },
 });

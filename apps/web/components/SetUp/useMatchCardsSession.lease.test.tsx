@@ -1,9 +1,11 @@
 /**
  * NEO-942 — the browser's Match Cards Confirm takes the row's confirm lease (the one an agent's confirm
- * takes) before it commits, and lets it go after: a lease that is not free commits nothing and says why.
+ * takes) before it commits, renews it before each write, reports bound to it, and lets it go after: a lease
+ * that is not free commits nothing and says why, and one that is lost mid-commit writes and settles nothing.
  */
 
 import { act, renderHook } from "@testing-library/react";
+import { getFunctionName } from "convex/server";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { SetUpJobView } from "./setUpApi";
@@ -23,25 +25,40 @@ const parked: SetUpJobView = {
 };
 const result = { cards: [{ cardNumber: "1", cardName: "P1", platformData: {} }], conflictsByIndex: {} } as unknown as PairingResult;
 
-type Call = { kind: "claim" | "release" | "report" | "commit"; args: Record<string, unknown> };
+type Kind = "claim" | "renew" | "release" | "report";
+type Call = { kind: Kind; args: Record<string, unknown> };
 let calls: Call[];
+/** Every call in order: the lease calls, the report and the commit's two writes. */
+let order: string[];
 let claimAnswer: unknown;
+/** Each renew's answer, in order; the last one repeats. */
+let renewAnswers: unknown[];
+let renewCount: number;
 let commits: number;
 
-const kindOf = (args: Record<string, unknown>): Call["kind"] =>
-  "outcome" in args ? "report" : "lease" in args ? "release" : "attempt" in args ? "claim" : "commit";
+const KIND_OF: Record<string, Kind> = {
+  "matchCards:claimBrowserConfirm": "claim",
+  "matchCards:renewBrowserConfirm": "renew",
+  "matchCards:releaseBrowserConfirm": "release",
+  "setUp:report": "report",
+};
 
 const convexStub = {
   watchQuery: vi.fn(() => ({ onUpdate: () => () => undefined, localQueryResult: () => undefined })),
-  mutation: vi.fn(async (_ref: unknown, args: Record<string, unknown>) => {
-    const kind = kindOf(args);
+  mutation: vi.fn(async (ref: never, args: Record<string, unknown>) => {
+    const kind = KIND_OF[getFunctionName(ref)];
+    if (!kind) return null; // the commit's own discard
     calls.push({ kind, args });
-    return kind === "claim" ? claimAnswer : kind === "release" ? null : { ok: true };
+    order.push(kind);
+    if (kind === "claim") return claimAnswer;
+    if (kind === "renew") return renewAnswers[Math.min(renewCount++, renewAnswers.length - 1)];
+    return kind === "release" ? null : { ok: true };
   }),
   query: vi.fn(async () => [{ _id: "sport1", level: "sport", value: "baseball", platformData: {} }]),
   action: vi.fn(async (_ref: unknown, args: Record<string, unknown>) => {
     if ("pairs" in args) return [];
     commits += 1;
+    order.push("write");
     return { batchId: "gate", gateLinks: [], unknownTeams: [] };
   }),
 };
@@ -51,14 +68,20 @@ vi.mock("./setUpApi", () => ({ useSetUpJobStatuses: () => [] }));
 
 beforeEach(() => {
   calls = [];
+  order = [];
   commits = 0;
+  renewCount = 0;
   claimAnswer = { ok: true, lease: 12345 };
+  renewAnswers = [
+    { ok: true, lease: 22222 },
+    { ok: true, lease: 33333 },
+  ];
   convexStub.mutation.mockClear();
   convexStub.action.mockClear();
 });
 
-/** The lease calls and the report, in order (the commit's own writes are not what this pins). */
-const leaseCalls = () => calls.filter((c) => c.kind !== "commit");
+/** The lease calls and the report, in order. */
+const leaseCalls = () => calls;
 
 async function confirmOnce(job: SetUpJobView) {
   const { useMatchCardsSession } = await import("./useSetUpRunner");
@@ -71,12 +94,33 @@ async function confirmOnce(job: SetUpJobView) {
 }
 
 describe("Match Cards' Confirm and the row's confirm lease", () => {
-  test("claims the row at its attempt and batch, commits, reports, then lets the lease go (in that order)", async () => {
+  test("claims the row at its attempt and batch, renews before each write, reports bound to the renewed lease, then lets go", async () => {
     const outcome = await confirmOnce(parked);
     expect(outcome).toEqual({ kind: "built" });
-    expect(leaseCalls().map((c) => c.kind)).toEqual(["claim", "report", "release"]);
-    expect(leaseCalls()[0].args).toEqual({ jobId: "job1", attempt: 3, batchId: "b1" });
-    expect(leaseCalls()[2].args).toEqual({ jobId: "job1", lease: 12345 });
+    expect(order).toEqual(["claim", "renew", "write", "renew", "write", "report", "release"]);
+    expect(calls[0].args).toEqual({ jobId: "job1", attempt: 3, batchId: "b1" });
+    // Each renew carries the lease the last one answered.
+    expect(calls[1].args).toEqual({ jobId: "job1", lease: 12345 });
+    expect(calls[2].args).toEqual({ jobId: "job1", lease: 22222 });
+    // The report is bound to the claim it read (attempt) and the lease it holds now.
+    expect(calls[3].args).toEqual({ jobId: "job1", attempt: 3, outcome: { kind: "built" }, lease: 33333 });
+    expect(calls[4].args).toEqual({ jobId: "job1", lease: 33333 });
+  });
+
+  test("a lease lost before a write aborts: nothing more is written, nothing is reported, no release is sent", async () => {
+    renewAnswers = [{ ok: true, lease: 22222 }, { ok: false, reason: "lost" }];
+    const outcome = await confirmOnce(parked);
+    expect(outcome).toEqual({ kind: "aborted" });
+    // The first write landed under a live lease; the second never ran.
+    expect(order).toEqual(["claim", "renew", "write", "renew"]);
+    expect(commits).toBe(1);
+  });
+
+  test("a lease lost before the first write writes nothing at all", async () => {
+    renewAnswers = [{ ok: false, reason: "lost" }];
+    expect(await confirmOnce(parked)).toEqual({ kind: "aborted" });
+    expect(order).toEqual(["claim", "renew"]);
+    expect(commits).toBe(0);
   });
 
   test("a row an agent is confirming is refused: nothing is committed or reported, and it says why", async () => {
@@ -84,11 +128,12 @@ describe("Match Cards' Confirm and the row's confirm lease", () => {
     const outcome = await confirmOnce(parked);
     expect(outcome).toEqual({ kind: "refused", reason: CONFIRM_REFUSED_TEXT.confirming });
     expect(commits).toBe(0);
-    expect(calls.filter((c) => c.kind === "commit")).toHaveLength(0);
     expect(leaseCalls().map((c) => c.kind)).toEqual(["claim"]);
   });
 
   test.each([
+    ["confirmingBrowser", CONFIRM_REFUSED_TEXT.confirmingBrowser],
+    ["anotherAdmin", CONFIRM_REFUSED_TEXT.anotherAdmin],
     ["notParked", CONFIRM_REFUSED_TEXT.notParked],
     ["staleAttempt", CONFIRM_REFUSED_TEXT.stale],
     ["staleBatch", CONFIRM_REFUSED_TEXT.stale],
@@ -99,12 +144,12 @@ describe("Match Cards' Confirm and the row's confirm lease", () => {
     expect(leaseCalls().map((c) => c.kind)).toEqual(["claim"]);
   });
 
-  test("a commit that fails still lets the lease go", async () => {
+  test("a commit that fails still reports, and lets the lease go", async () => {
     convexStub.action.mockImplementationOnce(async () => {
       throw new Error("prelude: boom");
     });
     await confirmOnce(parked);
-    expect(leaseCalls().map((c) => c.kind)).toEqual(["claim", "report", "release"]);
-    expect(leaseCalls()[1].args).toMatchObject({ outcome: { kind: "failed" } });
+    expect(leaseCalls().map((c) => c.kind)).toEqual(["claim", "renew", "report", "release"]);
+    expect(calls[2].args).toMatchObject({ outcome: { kind: "failed" }, attempt: 3, lease: 22222 });
   });
 });

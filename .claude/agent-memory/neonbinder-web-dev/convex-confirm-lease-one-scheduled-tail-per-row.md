@@ -40,3 +40,18 @@ Follow-ups (NEO-942 audit round):
 - Expose the live lease on the client row as a derived boolean (`confirming`), never the number.
 - Source-slice tests (`setUpRunState.test.ts`) pin where `lease = now + ...` and the scheduler args live;
   moving them into a helper needs those regexes updated in the same change.
+
+Follow-ups (NEO-942 fix round 3):
+
+- A holder kind rides beside the lease (`confirmingBy: "browser" | "tail"`, a literal): a second committer's
+  renew/release act only on its own kind, and the client row says who holds it (`"agent" | "browser"`) so the
+  copy never blames an agent for the admin's own other tab. Clear it wherever `confirmingUntil` is cleared.
+- The lease value IS the expiry, so a renew answers a NEW value the holder must carry into the next renew,
+  the report and the release. Wrap the commit's write deps (`resolveEntities`, `commit`; `discard` becomes a
+  no-op once lost) and abort (no settle) on a refusal, since the commit helper swallows thrown errors as "failed".
+- Bind the late report to the claim: optional `lease` arg on the report; a parked row refuses a report whose
+  lease differs from `confirmingUntil` BEFORE any patch, so it neither settles nor clears the other holder's.
+- Owner check on every browser lease mutation (run actor === requireAdmin userId) before the compare-and-set;
+  a missing row passes it so the compare-and-set answers "not parked" and nothing leaks.
+- A control that a refused action hands focus back to must be `aria-disabled` (+ click guard), never native
+  `disabled`; describe it with the reason line's id.

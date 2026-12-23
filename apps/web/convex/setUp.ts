@@ -220,8 +220,11 @@ const jobRowValidator = v.object({
   failure: v.optional(v.string()),
   candidateBatchId: v.optional(v.string()),
   sources: v.optional(v.array(setUpFetchSourceValidator)),
-  /** A parked row whose confirm lease is live (an agent's or another tab's confirm is committing it): Match Cards waits. */
-  confirming: v.optional(v.literal(true)),
+  /**
+   * A parked row whose confirm lease is live: Match Cards waits. `agent`: an agent's confirm is committing it;
+   * `browser`: the admin's own Match Cards (another tab) is.
+   */
+  confirming: v.optional(v.union(v.literal("agent"), v.literal("browser"))),
   attempts: v.number(),
 });
 
@@ -1022,7 +1025,7 @@ export async function reportJob(
   job: Doc<"setUpJobs"> | null,
   attempt: number | undefined,
   outcome: typeof reportOutcomeValidator.type,
-  options: { pump?: boolean; batchId?: string } = {},
+  options: { pump?: boolean; batchId?: string; lease?: number } = {},
 ): Promise<{ ok: true } | { ok: false; reason: "gone" | "stale" | "notBuilding" }> {
   // A validator cannot cap a string or an array, so the cap is here, before
   // anything is read or stored.
@@ -1052,6 +1055,12 @@ export async function reportJob(
     if (options.batchId !== undefined && options.batchId !== job.candidateBatchId) {
       return { ok: false as const, reason: "stale" as const };
     }
+    // NEO-942: a report that carries a confirm lease (the browser's Match Cards Confirm) lands only while that
+    // exact lease is still the row's. A lease that lapsed and was taken by another confirm differs, and the
+    // report neither settles the row nor clears the other holder's lease (the refusal returns before any patch).
+    if (options.lease !== undefined && options.lease !== job.confirmingUntil) {
+      return { ok: false as const, reason: "stale" as const };
+    }
   } else {
     return { ok: false as const, reason: "notBuilding" as const };
   }
@@ -1076,6 +1085,7 @@ export async function reportJob(
     candidateBatchId: undefined,
     sources: undefined,
     confirmingUntil: undefined,
+    confirmingBy: undefined,
     failure: undefined,
     strandedLaps: undefined,
     clerkWait: undefined,
@@ -1124,6 +1134,11 @@ export const report = mutation({
     /** The `attempt` `claim` returned. Absent: any current `building` claim. */
     attempt: v.optional(v.number()),
     outcome: reportOutcomeValidator,
+    /**
+     * NEO-942: the confirm lease the browser's Match Cards Confirm holds (`matchCards.claimBrowserConfirm`).
+     * A parked row's report that carries one lands only while the row still holds exactly that lease.
+     */
+    lease: v.optional(v.number()),
   },
   returns: v.union(
     v.object({ ok: v.literal(true) }),
@@ -1131,7 +1146,13 @@ export const report = mutation({
   ),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    return await reportJob(ctx, await ctx.db.get(args.jobId), args.attempt, args.outcome);
+    return await reportJob(
+      ctx,
+      await ctx.db.get(args.jobId),
+      args.attempt,
+      args.outcome,
+      args.lease !== undefined ? { lease: args.lease } : {},
+    );
   },
 });
 
@@ -1342,7 +1363,7 @@ export async function orderedJobsOf(
         ...(job.candidateBatchId !== undefined ? { candidateBatchId: job.candidateBatchId } : {}),
         ...(job.sources !== undefined ? { sources: job.sources } : {}),
         ...(job.status === "parked" && job.confirmingUntil !== undefined && job.confirmingUntil > now
-          ? { confirming: true as const }
+          ? { confirming: job.confirmingBy === "browser" ? ("browser" as const) : ("agent" as const) }
           : {}),
         attempts: job.attempts,
       },
