@@ -125,6 +125,44 @@ describe("setUpStatus.forSet", () => {
     });
   });
 
+  test("checklistSourceKind: absent with no checklist, `upload` for an unstamped header, and the stamp otherwise (NEO-941)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    const header = (sourceKind?: "upload" | "link" | "agentText") =>
+      t.run(async (ctx) =>
+        ctx.db.insert("publishedChecklists", {
+          setId: w.set,
+          status: "ready",
+          fileName: "checklist.csv",
+          format: "csv",
+          ...(sourceKind ? { sourceKind } : {}),
+          createdByUserId: ADMIN.subject,
+          startedAt: NOW,
+          lastActivityAt: NOW,
+          finishedAt: NOW,
+          sectionCount: 0,
+          rowCount: 0,
+          byteSize: 1,
+        }),
+      );
+    const none = await forSet(t, w.set);
+    expect(none!.checklistStored).toBe(false);
+    expect(none).not.toHaveProperty("checklistSourceKind");
+
+    const first = await header();
+    expect((await forSet(t, w.set))!).toMatchObject({ checklistStored: true, checklistSourceKind: "upload" });
+
+    // Newest ready header wins, as `readyChecklistForSet` reads it.
+    await t.run(async (ctx) => ctx.db.delete(first));
+    await header("agentText");
+    expect((await forSet(t, w.set))!.checklistSourceKind).toBe("agentText");
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query("publishedChecklists").first();
+      await ctx.db.patch(row!._id, { sourceKind: "link" });
+    });
+    expect((await forSet(t, w.set))!.checklistSourceKind).toBe("link");
+  });
+
   test("counts by status and the rows that need someone, failed first", async () => {
     const t = convexTest(schema, modules);
     const w = await seed(t, { jobs: true });

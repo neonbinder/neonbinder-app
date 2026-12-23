@@ -16,6 +16,12 @@
  *                                        one is owed, the parallels it can be (NB id and name, in the
  *                                        picker's order; `parallelSourcePickOf`);
  *   - `checklistStored`                  a ready published checklist exists;
+ *   - `checklistSourceKind`              where that checklist came from (NEO-941): `upload` (a file the
+ *                                        admin picked), `link` (the server read it from a link) or
+ *                                        `agentText` (an agent pasted its text). Absent when no checklist
+ *                                        is stored; a header with no stamp (made before the field) is an
+ *                                        `upload`. Read-only status for the agent (J3: it "must be aware of
+ *                                        the status" of a checklist when it conflicts with BSC/SportLots);
  *   - `fetch`                            the fetch driver's state (`fetchDriverStateOf`) and the fetch
  *                                        ledger's lines (side, kind, status, label, counts);
  *   - `jobs`                             counts by status (an expired lease reads as queued) and the
@@ -44,6 +50,7 @@ import {
   fetchCacheKindValidator,
   fetchCacheSideValidator,
   fetchCacheStatusValidator,
+  publishedChecklistSourceKindValidator,
   setUpFetchSourceValidator,
   setUpJobKindValidator,
   setUpJobStatusValidator,
@@ -137,6 +144,7 @@ export const forSet = query({
         }),
       ),
       checklistStored: v.boolean(),
+      checklistSourceKind: v.optional(publishedChecklistSourceKindValidator),
       fetch: v.object({
         driver: driverStateValidator,
         lines: v.array(fetchLineValidator),
@@ -183,7 +191,8 @@ export const forSet = query({
           }
         : null;
 
-    const checklistStored = (await readyChecklistForSet(ctx.db, args.setId)) !== null;
+    const readyChecklist = await readyChecklistForSet(ctx.db, args.setId);
+    const checklistStored = readyChecklist !== null;
 
     const headers = await ctx.db
       .query("marketplaceFetchCache")
@@ -249,6 +258,7 @@ export const forSet = query({
       facts,
       parallelSource,
       checklistStored,
+      ...(readyChecklist ? { checklistSourceKind: readyChecklist.sourceKind ?? ("upload" as const) } : {}),
       fetch: {
         driver: fetchDriverStateOf(run ?? {}),
         lines,
