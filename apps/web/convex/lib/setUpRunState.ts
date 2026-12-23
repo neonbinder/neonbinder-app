@@ -59,11 +59,18 @@ export const RENEW_MS = 3 * 60 * 1000;
 /** Wait before a lap that never reached the build (Clerk down, limiter refusal) is tried again. */
 export const STRANDED_RETRY_MS = 30_000;
 
-/** A Clerk session lives 7 days (`expire_at`); an executor session older than this is dead already. */
-export const EXECUTOR_SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+/**
+ * How long one actor's executor session is used before it is rotated (a new one created, the old one
+ * revoked): 24 hours. Clerk's own session life is 7 days (`expire_at`); this keeps the stored session
+ * well inside it.
+ */
+export const EXECUTOR_SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-/** How often the hourly session sweep runs, and how soon a purge that skipped a session-holding run asks again. */
-export const EXECUTOR_SESSION_RECHECK_MS = 60 * 60 * 1000;
+/**
+ * How long a creator holds an actor's creation claim (`executorActorSessions.creatingUntil`): longer than
+ * a sign-in takes, short enough that a creator that died is taken over within the minute.
+ */
+export const EXECUTOR_SESSION_CLAIM_MS = 60 * 1000;
 
 /**
  * The executor's kill switch (S1): on, the pump schedules nothing and no session is created, so jobs
@@ -103,15 +110,6 @@ export async function clearActor(
   run: Pick<Doc<"setUpRuns">, "_id">,
 ): Promise<void> {
   await ctx.db.patch(run._id, { actorUserId: undefined, actorCleared: true });
-}
-
-/**
- * Does the run keep a Clerk session of the executor's? The two delete doors (`purgeSet`'s run delete,
- * `sweepSetUpStateForDeletedRow`) leave such a run for the session sweep, which revokes the session
- * before the run goes, so no session is orphaned for its full 7 days.
- */
-export function runHoldsExecutorSession(run: Pick<Doc<"setUpRuns">, "executorSession">): boolean {
-  return run.executorSession !== undefined;
 }
 
 /** The fetch driver's state on the run, with the defaults an absent field means. */

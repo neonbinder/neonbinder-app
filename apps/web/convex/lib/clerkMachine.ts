@@ -29,6 +29,7 @@
  */
 
 import { isAdminRole } from "../../lib/auth/roles";
+import { parseRetryAfterMs } from "./clerkWait";
 
 /** Clerk Backend API root. Every call below is `${CLERK_API_BASE}${path}`. */
 export const CLERK_API_BASE = "https://api.clerk.com/v1";
@@ -381,19 +382,77 @@ export async function lookupOwnedSession(
 // 3. Create a session (sign-in ticket -> Frontend API)
 // ---------------------------------------------------------------------------
 
+/** What a Clerk 429 said, safe to log: its error code (a short snake_case tag) and `Retry-After`. */
+export type ClerkFailureDetail = { errorCode?: string; retryAfterMs?: number };
+
+/** `Retry-After` of a response, as milliseconds. */
+export function retryAfterOf(response: Response): number | undefined {
+  return parseRetryAfterMs(response.headers?.get?.("retry-after"));
+}
+
+/** The first error's `code` from a Clerk error body, only when it is a short tag (never free text). */
+function errorCodeOf(body: Record<string, unknown> | null): string | undefined {
+  if (!body || !Array.isArray(body.errors)) return undefined;
+  const first = body.errors[0];
+  if (!first || typeof first !== "object") return undefined;
+  const code = (first as Record<string, unknown>).code;
+  return typeof code === "string" && /^[a-z0-9_]{1,64}$/.test(code) ? code : undefined;
+}
+
 /**
- * Create a session for `subject` and return its id, or null on any failure.
- * Three calls, not `POST /sessions` (testing-only on production instances). Each
- * failure reports its own stage through `onFailure` first; nothing secret
- * crosses this function's boundary (the ticket is created, redeemed and
- * discarded inside it).
+ * Is this a development instance? Clerk's own convention: a development secret key starts `sk_test_`,
+ * a production one `sk_live_`. Used only to decide whether to ask for the dev-browser token first.
+ */
+export function isDevelopmentInstance(secretKey: string): boolean {
+  return secretKey.startsWith("sk_test_");
+}
+
+export type CreateSessionResult =
+  | { ok: true; sessionId: string }
+  | {
+      ok: false;
+      stage: string;
+      status?: number;
+      /** Set on a Clerk 429: when Clerk said to try again (undefined: it did not say). */
+      retryAfterMs?: number;
+    };
+
+/**
+ * Create a session for `subject` and return its id, or the failing stage. Three calls, not
+ * `POST /sessions` (testing-only on production instances). Each failure reports its own stage through
+ * `onFailure` first; nothing secret crosses this function's boundary (the ticket is created, redeemed
+ * and discarded inside it).
+ *
+ * `devBrowserFirst` (NEO-940, a development instance): the dev-browser token is obtained BEFORE the
+ * sign-in, so one create is one Create SignIn call instead of two (the first one is refused with "dev
+ * browser required", and Clerk counts it). If that call fails the sign-in is made without it and the
+ * error-gated retry below still applies, so nothing that worked before stops working.
+ *
+ * A 429 from the Frontend API's sign-in comes back with `status: 429` and Clerk's `Retry-After` as
+ * `retryAfterMs`: the caller waits, it does not fail.
  */
 export async function createSessionViaSignInToken(
   secretKey: string,
   fapiOrigin: string,
   subject: string,
-  onFailure: (stage: string, status?: number) => void,
-): Promise<string | null> {
+  onFailure: (stage: string, status?: number, detail?: ClerkFailureDetail) => void,
+  options: { devBrowserFirst?: boolean } = {},
+): Promise<CreateSessionResult> {
+  const fail = (
+    stage: string,
+    status?: number,
+    detail: ClerkFailureDetail = {},
+  ): CreateSessionResult => {
+    if (status === 429) onFailure(stage, status, detail);
+    else onFailure(stage, status);
+    return {
+      ok: false,
+      stage,
+      ...(status !== undefined ? { status } : {}),
+      ...(status === 429 && detail.retryAfterMs !== undefined ? { retryAfterMs: detail.retryAfterMs } : {}),
+    };
+  };
+
   // ---- 1. Mint a one-time sign-in ticket (Backend API) --------------------
   let ticketResponse: Response;
   try {
@@ -402,82 +461,94 @@ export async function createSessionViaSignInToken(
       body: { user_id: subject, expires_in_seconds: SIGN_IN_TOKEN_TTL_SECONDS },
     });
   } catch {
-    onFailure("sign_in_token_unreachable");
-    return null;
+    return fail("sign_in_token_unreachable");
   }
   if (ticketResponse.status !== 200) {
-    onFailure("sign_in_token", ticketResponse.status);
-    return null;
+    return fail("sign_in_token", ticketResponse.status, {
+      retryAfterMs: retryAfterOf(ticketResponse),
+      errorCode: errorCodeOf(await readJson(ticketResponse)),
+    });
   }
   const ticketBody = await readJson(ticketResponse);
   const ticket = ticketBody ? stringField(ticketBody, "token") : undefined;
   if (!ticket) {
-    onFailure("sign_in_token_unparseable", ticketResponse.status);
-    return null;
+    return fail("sign_in_token_unparseable", ticketResponse.status);
   }
 
   // ---- 2. Redeem it as a ticket (Frontend API) ----------------------------
   const signInForm = { strategy: "ticket", ticket };
+
+  // A development instance wants a dev-browser token on the sign-in. Asked for up front (one Create
+  // SignIn call per session); a failed ask falls back to the sign-in without it.
+  let devBrowserToken: string | undefined;
+  if (options.devBrowserFirst) {
+    try {
+      const early = await fapiPost(fapiOrigin, "/v1/dev_browser");
+      if (early.status >= 200 && early.status < 300) {
+        devBrowserToken = envelopeField(await readJson(early), "token");
+      }
+    } catch {
+      // Falls back to the sign-in without it.
+    }
+  }
+
   let signInResponse: Response;
   try {
     signInResponse = await fapiPost(fapiOrigin, "/v1/client/sign_ins", {
-      query: { _is_native: "1" },
+      query: { _is_native: "1", ...(devBrowserToken ? { __clerk_db_jwt: devBrowserToken } : {}) },
       form: signInForm,
     });
   } catch {
-    onFailure("fapi_sign_in_unreachable");
-    return null;
+    return fail("fapi_sign_in_unreachable");
   }
   let signInBody = await readJson(signInResponse);
 
   // The dev-browser retry, gated on the error's own wording so a production
   // instance never reaches `/v1/dev_browser` (a route that does not exist there).
-  if (signInResponse.status >= 400 && indicatesDevBrowserRequired(signInBody)) {
+  if (
+    !devBrowserToken &&
+    signInResponse.status >= 400 &&
+    indicatesDevBrowserRequired(signInBody)
+  ) {
     let devBrowserResponse: Response;
     try {
       devBrowserResponse = await fapiPost(fapiOrigin, "/v1/dev_browser");
     } catch {
-      onFailure("dev_browser_unreachable");
-      return null;
+      return fail("dev_browser_unreachable");
     }
     if (devBrowserResponse.status < 200 || devBrowserResponse.status >= 300) {
-      onFailure("dev_browser", devBrowserResponse.status);
-      return null;
+      return fail("dev_browser", devBrowserResponse.status);
     }
-    const devBrowserToken = envelopeField(
-      await readJson(devBrowserResponse),
-      "token",
-    );
-    if (!devBrowserToken) {
-      onFailure("dev_browser_unparseable", devBrowserResponse.status);
-      return null;
+    const lateToken = envelopeField(await readJson(devBrowserResponse), "token");
+    if (!lateToken) {
+      return fail("dev_browser_unparseable", devBrowserResponse.status);
     }
 
     try {
       signInResponse = await fapiPost(fapiOrigin, "/v1/client/sign_ins", {
-        query: { _is_native: "1", __clerk_db_jwt: devBrowserToken },
+        query: { _is_native: "1", __clerk_db_jwt: lateToken },
         form: signInForm,
       });
     } catch {
-      onFailure("fapi_sign_in_unreachable");
-      return null;
+      return fail("fapi_sign_in_unreachable");
     }
     signInBody = await readJson(signInResponse);
   }
 
   if (signInResponse.status < 200 || signInResponse.status >= 300) {
-    onFailure("fapi_sign_in", signInResponse.status);
-    return null;
+    return fail("fapi_sign_in", signInResponse.status, {
+      retryAfterMs: retryAfterOf(signInResponse),
+      errorCode: errorCodeOf(signInBody),
+    });
   }
 
   const createdSessionId = envelopeField(signInBody, "created_session_id");
   // Shape-checked before it is returned: the caller interpolates it into the
   // mint URL's PATH, and no unvalidated string becomes a path segment.
   if (!createdSessionId || !SESSION_ID_RE.test(createdSessionId)) {
-    onFailure("fapi_sign_in_unparseable", signInResponse.status);
-    return null;
+    return fail("fapi_sign_in_unparseable", signInResponse.status);
   }
-  return createdSessionId;
+  return { ok: true, sessionId: createdSessionId };
 }
 
 // ---------------------------------------------------------------------------
@@ -492,7 +563,7 @@ export async function createSessionViaSignInToken(
 export async function mintConvexJwt(
   secretKey: string,
   sessionId: string,
-): Promise<{ ok: true; jwt: string } | { ok: false; stage: string; status?: number }> {
+): Promise<{ ok: true; jwt: string } | { ok: false; stage: string; status?: number; retryAfterMs?: number }> {
   let response: Response;
   try {
     response = await clerkFetch(
@@ -504,7 +575,12 @@ export async function mintConvexJwt(
     return { ok: false, stage: "mint_unreachable" };
   }
   if (response.status !== 200) {
-    return { ok: false, stage: "mint", status: response.status };
+    return {
+      ok: false,
+      stage: "mint",
+      status: response.status,
+      ...(response.status === 429 ? { retryAfterMs: retryAfterOf(response) } : {}),
+    };
   }
   const minted = await readJson(response);
   const jwt = minted ? stringField(minted, "jwt") : undefined;
@@ -535,7 +611,7 @@ export async function mintConvexJwt(
 export type ClerkRoleRead =
   | { kind: "admin" }
   | { kind: "refused"; stage: string; status?: number }
-  | { kind: "upstream"; stage: string; status?: number };
+  | { kind: "upstream"; stage: string; status?: number; retryAfterMs?: number };
 
 export async function readClerkUserRole(
   secretKey: string,
@@ -550,7 +626,12 @@ export async function readClerkUserRole(
   }
   if (response.status === 404) return { kind: "refused", stage: "role_missing", status: 404 };
   if (response.status !== 200) {
-    return { kind: "upstream", stage: "role_lookup", status: response.status };
+    return {
+      kind: "upstream",
+      stage: "role_lookup",
+      status: response.status,
+      ...(response.status === 429 ? { retryAfterMs: retryAfterOf(response) } : {}),
+    };
   }
   const user = await readJson(response);
   if (!user) return { kind: "upstream", stage: "role_unparseable", status: response.status };
@@ -583,7 +664,11 @@ export async function readOwnedSession(
   subject: string,
   /** The log stage's prefix: the caller's own (`session_lookup` for a reuse), `revoke_lookup` by default. */
   stagePrefix = "revoke_lookup",
-): Promise<{ kind: "owned" } | { kind: "gone" } | { kind: "upstream"; stage: string; status?: number }> {
+): Promise<
+  | { kind: "owned" }
+  | { kind: "gone" }
+  | { kind: "upstream"; stage: string; status?: number; retryAfterMs?: number }
+> {
   if (!SESSION_ID_RE.test(sessionId)) return { kind: "gone" };
   let lookup: Response;
   try {
@@ -593,7 +678,12 @@ export async function readOwnedSession(
   }
   if (lookup.status === 404) return { kind: "gone" };
   if (lookup.status !== 200) {
-    return { kind: "upstream", stage: stagePrefix, status: lookup.status };
+    return {
+      kind: "upstream",
+      stage: stagePrefix,
+      status: lookup.status,
+      ...(lookup.status === 429 ? { retryAfterMs: retryAfterOf(lookup) } : {}),
+    };
   }
   const found = await readJson(lookup);
   if (!found) return { kind: "upstream", stage: `${stagePrefix}_unparseable` };
@@ -621,7 +711,11 @@ export async function revokeSession(
   secretKey: string,
   sessionId: string,
   subject: string,
-): Promise<{ kind: "revoked" } | { kind: "gone" } | { kind: "upstream"; stage: string; status?: number }> {
+): Promise<
+  | { kind: "revoked" }
+  | { kind: "gone" }
+  | { kind: "upstream"; stage: string; status?: number; retryAfterMs?: number }
+> {
   const owned = await readOwnedSession(secretKey, sessionId, subject);
   if (owned.kind !== "owned") return owned;
   let response: Response;
@@ -635,7 +729,12 @@ export async function revokeSession(
   }
   if (response.status === 404) return { kind: "gone" };
   if (response.status !== 200) {
-    return { kind: "upstream", stage: "revoke", status: response.status };
+    return {
+      kind: "upstream",
+      stage: "revoke",
+      status: response.status,
+      ...(response.status === 429 ? { retryAfterMs: retryAfterOf(response) } : {}),
+    };
   }
   return { kind: "revoked" };
 }

@@ -23,7 +23,7 @@
  *                                        failure sentence.
  *
  * What it never returns, by construction (each field is named, nothing is spread): a marketplace id
- * (a fetch line's `platformValue`, a job's candidate batch), the run's actor, its Clerk session or
+ * (a fetch line's `platformValue`, a job's candidate batch), the run's actor, the actor's Clerk session or
  * `startedByUserId`. Every public function gates on `requireAdmin`.
  */
 

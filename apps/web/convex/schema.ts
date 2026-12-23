@@ -7216,12 +7216,6 @@ export default defineSchema({
     // "neither" is a row written before this deployed and falls back to startedByUserId).
     actorUserId: v.optional(v.string()),
     actorCleared: v.optional(v.literal(true)),
-    // The ONE Clerk session this run's workers share, with its owner and birth time (an owner-
-    // checked revoke needs the owner beside the id). Internal only: never in a public return, never
-    // in a scheduler arg. Written by compare-and-set (setUpExecutor.sessionStore / sessionDetach).
-    executorSession: v.optional(
-      v.object({ sessionId: v.string(), userId: v.string(), createdAt: v.number() }),
-    ),
     // The pending (or last) scheduled pump, so a second ask reuses or pulls it earlier
     // (`schedulePump`, patterned on purgeCheckId / armIdleCheck).
     pumpId: v.optional(v.id("_scheduled_functions")),
@@ -7244,11 +7238,28 @@ export default defineSchema({
     fetchAskAgain: v.optional(v.boolean()),
     // Retry all is under way.
     fetchRetrying: v.optional(v.boolean()),
+  }).index("by_set", ["setId"]),
+
+  /**
+   * NEO-940: the ONE Clerk session the server executor (set-up builds and the fetch driver) acts
+   * through for an actor (an admin), reused across runs, fetches, laps and retries. Clerk's Create SignIn
+   * limit is per IP and shared by every Convex action, so a session per phase per run starved it.
+   * `userId` is the Clerk user id and the owner an owner-checked revoke needs. Internal only: never in
+   * a public return, never in a scheduler arg (written by `executorSessions.ts` only). Small: one row
+   * per admin who has built or fetched; not a hot table.
+   *
+   * `sessionId` is absent only while a creator holds the row's claim (`creatingUntil`): the
+   * single-flight that makes N workers starting at once make ONE session. Rotated after 24 h.
+   */
+  executorActorSessions: defineTable({
+    userId: v.string(),
+    sessionId: v.optional(v.string()),
+    createdAt: v.number(),
+    lastUsedAt: v.number(),
+    creatingUntil: v.optional(v.number()),
   })
-    .index("by_set", ["setId"])
-    // The session sweep: runs holding an executor session (absent fields sort first, so
-    // `gt(path, "")` reads exactly the runs that hold one).
-    .index("by_executor_session", ["executorSession.sessionId"]),
+    .index("by_user", ["userId"])
+    .index("by_createdAt", ["createdAt"]),
 
   setUpJobs: defineTable({
     runId: v.id("setUpRuns"),
@@ -7264,6 +7275,10 @@ export default defineSchema({
     // NEO-940: laps that ended with no settle (lease expired, Clerk 5xx, limiter refusal). The third
     // fails the job. Reset by report, retry and a re-arm. Absent = 0.
     strandedLaps: v.optional(v.number()),
+    // NEO-940: Clerk (a 429, its sign-in bucket, another worker creating the session) said wait. Waits
+    // are not stranded laps, inside a 10-minute budget from the first (`since`); `until` is the earliest
+    // the pump claims the job again, `count` sizes the next back-off. Cleared with strandedLaps.
+    clerkWait: v.optional(v.object({ since: v.number(), count: v.number(), until: v.number() })),
     updatedAt: v.number(),
   })
     .index("by_run_and_status", ["runId", "status"])

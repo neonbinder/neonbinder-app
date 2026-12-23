@@ -30,11 +30,13 @@ export const MCP_CALLS_PER_MINUTE = 120;
 export const MCP_WRITES_PER_MINUTE = 30;
 export const MCP_SESSIONS_PER_MINUTE = 6;
 /**
- * NEO-940: new Clerk sessions the Set Up server executor may open, deployment-wide (one per run, so a
- * burst means many runs starting at once). Shares the Clerk instance's sign-in limit with the MCP, so
- * it is a budget of its own; Jason's one limit on builds is the BSC call gate, not this.
+ * NEO-940: Clerk's Create SignIn limit is 5 per 10 seconds, effectively per IP, so every Convex action
+ * shares one bucket. This is ONE deployment-wide budget a little under it (4 per 10 s) that every
+ * caller of a Clerk sign-in takes from: the Set Up executor, the fetch driver and the MCP's
+ * `openSession`. A taker the bucket refuses waits (`retryAfter`); it never fails on that alone.
  */
-export const EXECUTOR_SESSIONS_PER_MINUTE = 20;
+export const CLERK_SIGN_INS_PER_WINDOW = 4;
+export const CLERK_SIGN_IN_WINDOW_MS = 10_000;
 
 /** The shortest gap between two refusals that wait for their Clerk report. */
 export const REFUSAL_WAIT_INTERVAL_MS = 10_000;
@@ -58,11 +60,11 @@ const limiter = new RateLimiter(components.rateLimiter, {
     period: MINUTE,
     capacity: MCP_SESSIONS_PER_MINUTE,
   },
-  executorSessions: {
+  clerkSignIn: {
     kind: "token bucket",
-    rate: EXECUTOR_SESSIONS_PER_MINUTE,
-    period: MINUTE,
-    capacity: EXECUTOR_SESSIONS_PER_MINUTE,
+    rate: CLERK_SIGN_INS_PER_WINDOW,
+    period: CLERK_SIGN_IN_WINDOW_MS,
+    capacity: CLERK_SIGN_INS_PER_WINDOW,
   },
   // One token, one global key: whichever refusal takes it waits for its report.
   mcpRefusalReportWait: {
@@ -73,12 +75,16 @@ const limiter = new RateLimiter(components.rateLimiter, {
   },
 });
 
-/** A token taken, or the whole seconds (rounded up, at least 1) until one is. */
-export type Take = { ok: true } | { ok: false; retryAfterSeconds: number };
+/**
+ * A token taken, or the whole seconds (rounded up, at least 1) until one is. `retryAfterMs` is the
+ * limiter's own answer unrounded, for a caller that reschedules rather than answers.
+ */
+export type Take = { ok: true } | { ok: false; retryAfterSeconds: number; retryAfterMs?: number };
 
 const refusal = (retryAfterMs: number): Take => ({
   ok: false,
   retryAfterSeconds: Math.max(1, Math.ceil(retryAfterMs / 1000)),
+  retryAfterMs,
 });
 
 type LimitCtx = Parameters<typeof limiter.limit>[0];
@@ -103,20 +109,23 @@ export async function takeMcpCall(
 }
 
 /**
- * Takes one token to open a NEW Clerk session for `subject`. Taken only on the
- * create path, never when an echoed session is reused.
+ * Takes one token to open a NEW Clerk session for `subject`: the user's own budget first, then the
+ * deployment-wide Clerk sign-in bucket every caller shares (NEO-940). Taken only on the create path,
+ * never when an echoed session is reused.
  */
 export async function takeMcpSession(ctx: LimitCtx, subject: string): Promise<Take> {
   const result = await limiter.limit(ctx, "mcpSessions", { key: `user:${subject}` });
-  return result.ok ? { ok: true } : refusal(result.retryAfter);
+  if (!result.ok) return refusal(result.retryAfter);
+  return await takeClerkSignIn(ctx);
 }
 
 /**
- * Takes one token to open a NEW Clerk session for a Set Up run's executor (one global key). Taken only
- * on the create path, never when the run's stored session is reused.
+ * Takes one token of the deployment-wide Clerk sign-in bucket (4 per 10 s, one global key): the Set Up
+ * executor and fetch driver before a session is created, and the MCP's `openSession` through
+ * `takeMcpSession`. `ok: false` carries the limiter's own wait.
  */
-export async function takeExecutorSession(ctx: LimitCtx): Promise<Take> {
-  const result = await limiter.limit(ctx, "executorSessions", { key: "global" });
+export async function takeClerkSignIn(ctx: LimitCtx): Promise<Take> {
+  const result = await limiter.limit(ctx, "clerkSignIn", { key: "global" });
   return result.ok ? { ok: true } : refusal(result.retryAfter);
 }
 

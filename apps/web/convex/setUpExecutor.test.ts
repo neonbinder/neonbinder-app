@@ -16,7 +16,7 @@ import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { teamRowFields } from "./lib/teamRow";
-import { LEASE_MS, runHasOpenWork } from "./setUp";
+import { LEASE_MS } from "./setUp";
 import { isActorRefusalText } from "./setUpExecutor";
 import {
   ACTOR_REFUSED_FAILURE,
@@ -26,7 +26,6 @@ import {
   STRANDED_FAILURE,
   effectiveActorOf,
 } from "./lib/setUpRunState";
-import { IDLE_PURGE_MS } from "./lib/fetchCacheKey";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -545,6 +544,57 @@ describe("settle", () => {
     expect(run).toBeDefined();
   });
 
+  test("waiting (Clerk said wait): the row goes back uncounted at Retry-After or later, and the pump will not claim it sooner", async () => {
+    const t = convexTest(schema, modules);
+    const { run, jobId } = await claimedBase(t);
+    await dropPending(t);
+    const at = Date.now();
+    expect(await settle(t, jobId, 1, { kind: "waiting", retryAfterMs: 20_000 })).toEqual({ ok: true });
+    const job = (await jobDoc(t, jobId))!;
+    expect(job).toMatchObject({ status: "queued", clerkWait: { count: 1 } });
+    expect(job.strandedLaps).toBeUndefined();
+    expect(job.clerkWait!.until - at).toBeGreaterThanOrEqual(20_000);
+    const pending = (await scheduledNamed(t, "setUpExecutor:pump")).filter((p) => p.state === "pending");
+    expect(Math.min(...pending.map((p) => p.scheduledTime)) - at).toBeGreaterThanOrEqual(19_000);
+
+    // A pump before its time leaves it queued (no claim, no attempt bump), and keeps a wake for it.
+    await pump(t, run._id);
+    expect(await jobDoc(t, jobId)).toMatchObject({ status: "queued", attempts: 1 });
+    // At its time it is claimed again (the others the first pump claimed are put back, off the throttle).
+    for (const other of (await t.run(async (ctx) => ctx.db.query("setUpJobs").collect())).filter((j) => j._id !== jobId)) {
+      await patchJob(t, other._id, { status: "queued", leaseExpiresAt: undefined });
+    }
+    await patchJob(t, jobId, { clerkWait: { since: at, count: 1, until: Date.now() - 1 } });
+    await pump(t, run._id);
+    expect(await jobDoc(t, jobId)).toMatchObject({ status: "building", attempts: 2 });
+  });
+
+  test("waits do not count toward the third lap inside the 10-minute budget; past it the existing give-up applies", async () => {
+    const t = convexTest(schema, modules);
+    const { jobId } = await claimedBase(t);
+    for (let attempt = 1; attempt <= 6; attempt++) {
+      await patchJob(t, jobId, { status: "building", leaseExpiresAt: Date.now() + LEASE_MS, attempts: attempt });
+      await settle(t, jobId, attempt, { kind: "waiting", retryAfterMs: 0 });
+      expect(await jobDoc(t, jobId)).toMatchObject({ status: "queued", clerkWait: { count: attempt } });
+      expect((await jobDoc(t, jobId))!.strandedLaps).toBeUndefined();
+    }
+    // Ten minutes after the first wait: a wait now counts as a stranded lap, and the third fails the row.
+    const aged = (await jobDoc(t, jobId))!.clerkWait!;
+    for (let lap = 1; lap <= 3; lap++) {
+      await patchJob(t, jobId, {
+        status: "building",
+        leaseExpiresAt: Date.now() + LEASE_MS,
+        attempts: 10 + lap,
+        clerkWait: { ...aged, since: Date.now() - 10 * 60 * 1000 - 1 },
+      });
+      await settle(t, jobId, 10 + lap, { kind: "waiting", retryAfterMs: 0 });
+      if (lap < 3) expect(await jobDoc(t, jobId)).toMatchObject({ status: "queued", strandedLaps: lap });
+    }
+    expect(await jobDoc(t, jobId)).toMatchObject({ status: "failed", failure: STRANDED_FAILURE });
+    // A report clears the wait with the count.
+    expect((await jobDoc(t, jobId))!.clerkWait).toBeUndefined();
+  });
+
   test("a stale or missing claim changes nothing", async () => {
     const t = convexTest(schema, modules);
     const { jobId } = await claimedBase(t);
@@ -565,170 +615,157 @@ describe("settle", () => {
   });
 });
 
-describe("the run's session: store, clear, detach, open work", () => {
-  const store = (t: T, runId: Id<"setUpRuns">, s = SESSION) =>
-    t.mutation(internal.setUpExecutor.sessionStore, { runId, ...s });
+describe("the actor's session (executorSessions.ts): one row per admin, single-flight creation", () => {
+  const claim = (t: T, runId: Id<"setUpRuns">, userId = ADMIN.subject) =>
+    t.mutation(internal.executorSessions.claim, { runId, userId });
+  const store = (t: T, runId: Id<"setUpRuns">, over: Record<string, unknown> = {}) =>
+    t.mutation(internal.executorSessions.store, { runId, ...SESSION, replacing: null, ...over } as never);
+  const rows = (t: T) => t.run(async (ctx) => ctx.db.query("executorActorSessions").collect());
 
-  test("store-if-absent: the first stores, a second is refused as present", async () => {
+  test("the first claim creates and holds the claim; a second waits; store keeps it; then it is `have`", async () => {
     const t = convexTest(schema, modules);
     const { run } = await started(t);
-    expect(await store(t, run._id)).toEqual({ stored: true });
-    expect(await store(t, run._id, { ...SESSION, sessionId: "sess_loser" })).toEqual({ stored: false, reason: "present" });
-    expect((await t.run(async (ctx) => ctx.db.get(run._id)))!.executorSession).toEqual(SESSION);
+    expect(await claim(t, run._id)).toEqual({ kind: "create", replacing: null });
+    expect(await claim(t, run._id)).toMatchObject({ kind: "wait" });
+    expect(await store(t, run._id)).toEqual({ stored: true, replaced: null });
+    expect(await claim(t, run._id)).toEqual({ kind: "have", sessionId: SESSION.sessionId, createdAt: SESSION.createdAt });
+    // One row, with the session and no claim left on it.
+    expect(await rows(t)).toEqual([
+      expect.objectContaining({ userId: ADMIN.subject, sessionId: SESSION.sessionId }),
+    ]);
+    expect((await rows(t))[0].creatingUntil).toBeUndefined();
   });
 
-  test("store refuses a run that is gone and a session whose owner is not the effective actor", async () => {
+  test("the claim is the actor's: a run whose effective actor is someone else, or gone, gets nothing", async () => {
     const t = convexTest(schema, modules);
     const { run } = await started(t);
-    expect(await store(t, run._id, { ...SESSION, userId: OTHER_ADMIN.subject })).toEqual({ stored: false, reason: "actor" });
-    await patchRun(t, run._id, { actorUserId: undefined, actorCleared: true });
-    expect(await store(t, run._id)).toEqual({ stored: false, reason: "actor" });
+    expect(await claim(t, run._id, OTHER_ADMIN.subject)).toEqual({ kind: "actor" });
+    await t.run(async (ctx) => ctx.db.delete(run._id));
+    expect(await claim(t, run._id)).toEqual({ kind: "gone" });
+    expect(await rows(t)).toEqual([]);
+  });
+
+  test("store-if-absent: a second store is refused as present, and a store for a run that moved on is refused", async () => {
+    const t = convexTest(schema, modules);
+    const { run } = await started(t);
+    await claim(t, run._id);
+    expect(await store(t, run._id)).toEqual({ stored: true, replaced: null });
+    expect(await store(t, run._id, { sessionId: "sess_loser" })).toEqual({ stored: false, reason: "present" });
+    expect(await store(t, run._id, { userId: OTHER_ADMIN.subject })).toEqual({ stored: false, reason: "actor" });
     await t.run(async (ctx) => ctx.db.delete(run._id));
     expect(await store(t, run._id)).toEqual({ stored: false, reason: "gone" });
+    expect((await rows(t))[0].sessionId).toBe(SESSION.sessionId);
   });
 
-  test("clear-if-equal: only the session it names", async () => {
+  test("a creator that died (its claim ran out) is taken over; a live claim is waited for", async () => {
     const t = convexTest(schema, modules);
     const { run } = await started(t);
-    await store(t, run._id);
-    expect(await t.mutation(internal.setUpExecutor.sessionClear, { runId: run._id, sessionId: "sess_other" })).toBe(false);
-    expect((await t.run(async (ctx) => ctx.db.get(run._id)))!.executorSession).toBeDefined();
-    expect(await t.mutation(internal.setUpExecutor.sessionClear, { runId: run._id, sessionId: SESSION.sessionId })).toBe(true);
-    expect((await t.run(async (ctx) => ctx.db.get(run._id)))!.executorSession).toBeUndefined();
-  });
-
-  test("sessionBegin answers the effective actor and the stored session, and null for a missing run", async () => {
-    const t = convexTest(schema, modules);
-    const { run } = await started(t);
-    await store(t, run._id);
-    expect(await t.mutation(internal.setUpExecutor.sessionBegin, { runId: run._id })).toEqual({
-      actor: ADMIN.subject,
-      session: SESSION,
+    await claim(t, run._id);
+    await t.run(async (ctx) => {
+      const row = (await ctx.db.query("executorActorSessions").first())!;
+      await ctx.db.patch(row._id, { creatingUntil: Date.now() - 1 });
     });
+    expect(await claim(t, run._id)).toEqual({ kind: "create", replacing: null });
+    expect(await rows(t)).toHaveLength(1);
+  });
+
+  test("release gives a claim back: a sessionless row goes, a session row keeps its session", async () => {
+    const t = convexTest(schema, modules);
+    const { run } = await started(t);
+    await claim(t, run._id);
+    await t.mutation(internal.executorSessions.release, { userId: ADMIN.subject, replacing: null });
+    expect(await rows(t)).toEqual([]);
+    await claim(t, run._id);
+    await store(t, run._id);
+    await t.run(async (ctx) => {
+      const row = (await ctx.db.query("executorActorSessions").first())!;
+      await ctx.db.patch(row._id, { createdAt: Date.now() - EXECUTOR_SESSION_MAX_AGE_MS - 1 });
+    });
+    expect(await claim(t, run._id)).toEqual({ kind: "create", replacing: SESSION.sessionId });
+    await t.mutation(internal.executorSessions.release, { userId: ADMIN.subject, replacing: SESSION.sessionId });
+    expect(await rows(t)).toEqual([expect.objectContaining({ sessionId: SESSION.sessionId })]);
+    expect((await rows(t))[0].creatingUntil).toBeUndefined();
+  });
+
+  test("after 24 hours the next claim rotates: it replaces the old session and hands it back to be revoked; others wait meanwhile", async () => {
+    const t = convexTest(schema, modules);
+    const { run } = await started(t);
+    await claim(t, run._id);
+    await store(t, run._id);
+    await t.run(async (ctx) => {
+      const row = (await ctx.db.query("executorActorSessions").first())!;
+      await ctx.db.patch(row._id, { createdAt: Date.now() - EXECUTOR_SESSION_MAX_AGE_MS - 1 });
+    });
+    expect(await claim(t, run._id)).toEqual({ kind: "create", replacing: SESSION.sessionId });
+    expect(await claim(t, run._id)).toMatchObject({ kind: "wait" });
+    // A loser that stored against the wrong session is refused; the rotator's store goes through.
+    expect(await store(t, run._id, { sessionId: "sess_loser", replacing: null })).toEqual({ stored: false, reason: "present" });
+    expect(await store(t, run._id, { sessionId: "sess_rotated", replacing: SESSION.sessionId })).toEqual({
+      stored: true,
+      replaced: SESSION.sessionId,
+    });
+    expect(await claim(t, run._id)).toMatchObject({ kind: "have", sessionId: "sess_rotated" });
+  });
+
+  test("one session per actor across runs: a second run of the same admin uses the stored one; another admin has his own", async () => {
+    const t = convexTest(schema, modules);
+    const first = await started(t);
+    const second = await started(t);
+    await claim(t, first.run._id);
+    await store(t, first.run._id);
+    expect(await claim(t, second.run._id)).toMatchObject({ kind: "have", sessionId: SESSION.sessionId });
+    await patchRun(t, second.run._id, { actorUserId: OTHER_ADMIN.subject });
+    expect(await claim(t, second.run._id, OTHER_ADMIN.subject)).toEqual({ kind: "create", replacing: null });
+    expect(await rows(t)).toHaveLength(2);
+  });
+
+  test("detach is compare-and-delete when it names a session, and restore puts one back only if none is stored", async () => {
+    const t = convexTest(schema, modules);
+    const { run } = await started(t);
+    await claim(t, run._id);
+    await store(t, run._id);
+    expect(await t.mutation(internal.executorSessions.detach, { userId: ADMIN.subject, sessionId: "sess_other" })).toEqual({
+      session: null,
+    });
+    expect(await rows(t)).toHaveLength(1);
+    expect(await t.mutation(internal.executorSessions.detach, { userId: ADMIN.subject, sessionId: SESSION.sessionId })).toEqual({
+      session: { sessionId: SESSION.sessionId, createdAt: SESSION.createdAt },
+    });
+    expect(await rows(t)).toEqual([]);
+    const back = { userId: ADMIN.subject, sessionId: SESSION.sessionId, createdAt: SESSION.createdAt };
+    expect(await t.mutation(internal.executorSessions.restore, back)).toBe(true);
+    expect(await t.mutation(internal.executorSessions.restore, { ...back, sessionId: "sess_late" })).toBe(false);
+    expect((await rows(t))[0].sessionId).toBe(SESSION.sessionId);
+  });
+
+  test("sessionBegin answers the effective actor, and null for a missing run", async () => {
+    const t = convexTest(schema, modules);
+    const { run } = await started(t);
+    expect(await t.mutation(internal.setUpExecutor.sessionBegin, { runId: run._id })).toEqual({ actor: ADMIN.subject });
     await t.run(async (ctx) => ctx.db.delete(run._id));
     expect(await t.mutation(internal.setUpExecutor.sessionBegin, { runId: run._id })).toBeNull();
   });
-
-  describe("runHasOpenWork", () => {
-    const openWork = (t: T, runId: Id<"setUpRuns">) =>
-      t.run(async (ctx) => runHasOpenWork(ctx, (await ctx.db.get(runId))!, Date.now()));
-
-    test("a building job with a live lease is open work; an expired one is not once the window is over", async () => {
-      const t = convexTest(schema, modules);
-      const { w, run } = await started(t);
-      const jobs = await nameToJob(t, w);
-      await patchRun(t, run._id, { lastMovedAt: Date.now() - HELD_WINDOW_MS - 1 });
-      expect(await openWork(t, run._id)).toBe(false);
-      await patchJob(t, jobs.Base, { status: "building", leaseExpiresAt: Date.now() + 1_000 });
-      expect(await openWork(t, run._id)).toBe(true);
-      await patchJob(t, jobs.Base, { status: "building", leaseExpiresAt: Date.now() - 1 });
-      expect(await openWork(t, run._id)).toBe(false);
-    });
-
-    test("a queued job is open work inside the 10-minute window and idle past it", async () => {
-      const t = convexTest(schema, modules);
-      const { run } = await started(t);
-      await patchRun(t, run._id, { lastMovedAt: Date.now() });
-      expect(await openWork(t, run._id)).toBe(true);
-      await patchRun(t, run._id, { lastMovedAt: Date.now() - HELD_WINDOW_MS - 1 });
-      expect(await openWork(t, run._id)).toBe(false);
-    });
-
-    test("a live fetch driver lease is open work", async () => {
-      const t = convexTest(schema, modules);
-      const { run } = await started(t);
-      await patchRun(t, run._id, { lastMovedAt: 0, fetchDriverLeaseUntil: Date.now() + 5_000 });
-      expect(await openWork(t, run._id)).toBe(true);
-      await patchRun(t, run._id, { fetchDriverLeaseUntil: Date.now() - 1 });
-      expect(await openWork(t, run._id)).toBe(false);
-    });
-  });
-
-  describe("detach", () => {
-    const detach = (t: T, runId: Id<"setUpRuns">) =>
-      t.mutation(internal.setUpExecutor.sessionDetachIfIdle, { runId });
-
-    test("with open work nothing is detached; idle, it is cleared and handed back to be revoked", async () => {
-      const t = convexTest(schema, modules);
-      const { run } = await started(t);
-      await store(t, run._id);
-      expect(await detach(t, run._id)).toEqual({ session: null });
-      expect((await t.run(async (ctx) => ctx.db.get(run._id)))!.executorSession).toEqual(SESSION);
-      await patchRun(t, run._id, { lastMovedAt: Date.now() - HELD_WINDOW_MS - 1 });
-      expect(await detach(t, run._id)).toEqual({ session: SESSION });
-      expect((await t.run(async (ctx) => ctx.db.get(run._id)))!.executorSession).toBeUndefined();
-      // Detaching again finds nothing to hand back.
-      expect(await detach(t, run._id)).toEqual({ session: null });
-    });
-
-    test("a worker that resumes after the detach finds none stored and may store its own", async () => {
-      const t = convexTest(schema, modules);
-      const { run } = await started(t);
-      await store(t, run._id);
-      await patchRun(t, run._id, { lastMovedAt: 0 });
-      await detach(t, run._id);
-      expect((await t.mutation(internal.setUpExecutor.sessionBegin, { runId: run._id }))!.session).toBeNull();
-      expect(await store(t, run._id, { ...SESSION, sessionId: "sess_resumed" })).toEqual({ stored: true });
-    });
-
-    test("a session older than Clerk's own 7 days is dropped outright, with nothing to revoke", async () => {
-      const t = convexTest(schema, modules);
-      const { run } = await started(t);
-      await store(t, run._id, { ...SESSION, createdAt: Date.now() - EXECUTOR_SESSION_MAX_AGE_MS - 1 });
-      // Open work does not keep a dead session.
-      expect(await detach(t, run._id)).toEqual({ session: null });
-      expect((await t.run(async (ctx) => ctx.db.get(run._id)))!.executorSession).toBeUndefined();
-    });
-  });
 });
 
-describe("the two delete doors keep a run that holds a session", () => {
-  test("purgeSet (the idle purge's door) keeps the run and its jobs, asks again in an hour, and deletes once the session is gone", async () => {
+describe("the delete doors no longer wait on a session: the session is the admin's, not the run's", () => {
+  test("a deleted set's sweep deletes the jobs and the run, and purgeSet deletes both", async () => {
     const t = convexTest(schema, modules);
     const { w, run } = await started(t);
-    await t.mutation(internal.setUpExecutor.sessionStore, { runId: run._id, ...SESSION });
-
-    await t.mutation(internal.marketplaceFetchCache.purgeSet, { setId: w.set });
-    expect(await t.run(async (ctx) => ctx.db.get(run._id))).not.toBeNull();
-    expect((await t.run(async (ctx) => ctx.db.query("setUpJobs").collect())).length).toBeGreaterThan(0);
-    const again = (await scheduledNamed(t, "marketplaceFetchCache:purgeSet")).filter((p) => p.state === "pending");
-    expect(again.length).toBeGreaterThanOrEqual(1);
-
-    await t.mutation(internal.setUpExecutor.sessionClear, { runId: run._id, sessionId: SESSION.sessionId });
-    await t.mutation(internal.marketplaceFetchCache.purgeSet, { setId: w.set });
-    expect(await t.run(async (ctx) => ctx.db.get(run._id))).toBeNull();
-  });
-
-  test("the idle check reaches that door: an idle run holding a session survives it", async () => {
-    const t = convexTest(schema, modules);
-    const { w, run } = await started(t);
-    await t.mutation(internal.setUpExecutor.sessionStore, { runId: run._id, ...SESSION });
-    await patchRun(t, run._id, { lastActivityAt: Date.now() - IDLE_PURGE_MS - 1 });
-    await t.mutation(internal.marketplaceFetchCache.idleCheck, { runId: run._id });
-    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(1_000));
-    expect(await t.run(async (ctx) => ctx.db.get(run._id))).not.toBeNull();
-    expect(w).toBeDefined();
-  });
-
-  test("a deleted set's sweep (sweepSetUpStateForDeletedRow) deletes the jobs and keeps a session-holding run", async () => {
-    const t = convexTest(schema, modules);
-    const { w, run } = await started(t);
-    await t.mutation(internal.setUpExecutor.sessionStore, { runId: run._id, ...SESSION });
+    await t.mutation(internal.executorSessions.claim, { runId: run._id, userId: ADMIN.subject });
+    await t.mutation(internal.executorSessions.store, { runId: run._id, ...SESSION, replacing: null });
     const { sweepSetUpStateForDeletedRow } = await import("./setUp");
     await t.run(async (ctx) => {
       const set = (await ctx.db.get(w.set))!;
       await sweepSetUpStateForDeletedRow(ctx, set, 5_000);
     });
     expect((await t.run(async (ctx) => ctx.db.query("setUpJobs").collect())).length).toBe(0);
-    expect(await t.run(async (ctx) => ctx.db.get(run._id))).not.toBeNull();
+    expect(await t.run(async (ctx) => ctx.db.get(run._id))).toBeNull();
+    // The admin's session is not the run's: it stays for the admin's next run.
+    expect(await t.run(async (ctx) => ctx.db.query("executorActorSessions").collect())).toHaveLength(1);
 
-    // Without a session the same sweep deletes the run, as before.
     const t2 = convexTest(schema, modules);
     const second = await started(t2);
-    await t2.run(async (ctx) => {
-      const set = (await ctx.db.get(second.w.set))!;
-      await sweepSetUpStateForDeletedRow(ctx, set, 5_000);
-    });
+    await t2.mutation(internal.marketplaceFetchCache.purgeSet, { setId: second.w.set });
     expect(await t2.run(async (ctx) => ctx.db.get(second.run._id))).toBeNull();
   });
 });
@@ -767,8 +804,9 @@ describe("isActorRefusalText: requireAdmin's own texts, anchored (N-2)", () => {
   });
 });
 
-describe("sweepSessions: every end state", () => {
+describe("sweepSessions: aged sessions and sessions of users who are no longer admins", () => {
   type Call = { method: string; url: string };
+  const USER = "user_2neo940sweep";
   function clerk(handler: (c: Call) => Response) {
     const calls: Call[] = [];
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
@@ -779,10 +817,26 @@ describe("sweepSessions: every end state", () => {
     return calls;
   }
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
-  const active = (userId = ADMIN.subject) => json(200, { id: SESSION.sessionId, user_id: userId, status: "active" });
-  const sweep = (t: T) => t.action(internal.setUpExecutor.sweepSessions, {});
-  const stored = (t: T, runId: Id<"setUpRuns">) =>
-    t.run(async (ctx) => (await ctx.db.get(runId))?.executorSession ?? null);
+  const adminUser = () => json(200, { id: USER, public_metadata: { role: "admin" } });
+  const plainUser = () => json(200, { id: USER, public_metadata: { role: "user" } });
+  const active = (userId = USER) => json(200, { id: "sess_x", user_id: userId, status: "active" });
+  /** A Clerk that answers the user read, the session read and the revoke. */
+  const happy = (user: () => Response = adminUser) => (c: Call) =>
+    /\/users\//.test(c.url) ? user() : c.method === "GET" ? active() : json(200, {});
+  const sweep = (t: T) => t.action(internal.executorSessions.sweepSessions, {});
+  const insertRow = (t: T, over: Record<string, unknown> = {}) =>
+    t.run(async (ctx) =>
+      ctx.db.insert("executorActorSessions", {
+        userId: USER,
+        sessionId: "sess_sweep1",
+        createdAt: Date.now(),
+        lastUsedAt: Date.now(),
+        ...over,
+      } as never),
+    );
+  const rows = (t: T) => t.run(async (ctx) => ctx.db.query("executorActorSessions").collect());
+  const revokes = (calls: Call[]) =>
+    calls.filter((c) => /revoke$/.test(c.url)).map((c) => c.url.replace(/^https:\/\/[^/]+/, ""));
 
   beforeEach(() => {
     process.env.CLERK_SECRET_KEY = "sk_test_sweep_not_a_secret";
@@ -794,148 +848,88 @@ describe("sweepSessions: every end state", () => {
     delete process.env.CLERK_FRONTEND_API_URL;
   });
 
-  /** An idle run (past the window, nothing building) that holds SESSION. */
-  async function idleHolding(t: T, patch: Partial<Doc<"setUpRuns">> = {}) {
-    const { w, run } = await started(t);
-    await t.mutation(internal.setUpExecutor.sessionStore, { runId: run._id, ...SESSION });
-    await patchRun(t, run._id, { lastMovedAt: Date.now() - HELD_WINDOW_MS - 1, ...patch });
-    return { w, run };
-  }
-  const purges = async (t: T) =>
-    (await scheduledNamed(t, "marketplaceFetchCache:purgeSet")).filter((p) => p.state === "pending");
-
-  test("revoked: the session is detached first, revoked by its exact id, and a live set's run stays", async () => {
+  test("a session past 24 hours is detached first, then revoked by its exact id", async () => {
     const t = convexTest(schema, modules);
-    const { run } = await idleHolding(t);
-    const calls = clerk((c) => (c.method === "GET" ? active() : json(200, {})));
+    await insertRow(t, { createdAt: Date.now() - EXECUTOR_SESSION_MAX_AGE_MS - 1 });
+    const calls = clerk(happy());
     await sweep(t);
-    expect(calls.filter((c) => /revoke$/.test(c.url)).map((c) => c.url.replace(/^https:\/\/[^/]+/, ""))).toEqual([
-      `/v1/sessions/${SESSION.sessionId}/revoke`,
-    ]);
-    expect(await stored(t, run._id)).toBeNull();
-    expect(await t.run(async (ctx) => ctx.db.get(run._id))).not.toBeNull();
-    expect(await purges(t)).toHaveLength(0);
+    expect(revokes(calls)).toEqual(["/v1/sessions/sess_sweep1/revoke"]);
+    expect(await rows(t)).toEqual([]);
   });
 
-  test("Clerk 404 and someone-else's-session: forgotten, never revoked", async () => {
+  test("a fresh session of a user who is no longer an admin is revoked and deleted; an admin's is left alone, with no revoke", async () => {
+    const t = convexTest(schema, modules);
+    await insertRow(t);
+    const calls = clerk(happy(plainUser));
+    await sweep(t);
+    expect(revokes(calls)).toEqual(["/v1/sessions/sess_sweep1/revoke"]);
+    expect(await rows(t)).toEqual([]);
+
+    const t2 = convexTest(schema, modules);
+    await insertRow(t2);
+    const kept = clerk(happy(adminUser));
+    await sweep(t2);
+    expect(revokes(kept)).toEqual([]);
+    expect(await rows(t2)).toHaveLength(1);
+  });
+
+  test("a Clerk that cannot answer the user read leaves the session; a missing user (404) is no longer an admin", async () => {
+    const t = convexTest(schema, modules);
+    await insertRow(t);
+    clerk((c) => (/\/users\//.test(c.url) ? json(503, {}) : json(200, {})));
+    await sweep(t);
+    expect(await rows(t)).toHaveLength(1);
+    clerk((c) => (/\/users\//.test(c.url) ? json(404, {}) : c.method === "GET" ? active() : json(200, {})));
+    await sweep(t);
+    expect(await rows(t)).toEqual([]);
+  });
+
+  test("Clerk 404 or someone else's session: forgotten, never revoked", async () => {
     for (const answer of [() => json(404, {}), () => active("user_2someoneelse")]) {
       const t = convexTest(schema, modules);
-      const { run } = await idleHolding(t);
-      const calls = clerk(answer);
+      await insertRow(t, { createdAt: Date.now() - EXECUTOR_SESSION_MAX_AGE_MS - 1 });
+      const calls = clerk((c) => (/\/users\//.test(c.url) ? adminUser() : answer()));
       await sweep(t);
-      expect(calls.some((c) => /revoke$/.test(c.url))).toBe(false);
-      expect(await stored(t, run._id)).toBeNull();
+      expect(revokes(calls)).toEqual([]);
+      expect(await rows(t)).toEqual([]);
     }
   });
 
-  test("Clerk 5xx: the session is put back, so the next hour tries again", async () => {
+  test("Clerk 5xx on the revoke: the session is put back, so the next hour tries again", async () => {
     const t = convexTest(schema, modules);
-    const { run } = await idleHolding(t);
-    clerk((c) => (c.method === "GET" ? active() : json(503, {})));
+    await insertRow(t, { createdAt: Date.now() - EXECUTOR_SESSION_MAX_AGE_MS - 1 });
+    clerk((c) => (/\/users\//.test(c.url) ? adminUser() : c.method === "GET" ? active() : json(503, {})));
     await sweep(t);
-    expect(await stored(t, run._id)).toMatchObject({ sessionId: SESSION.sessionId });
-    // The retry succeeds once Clerk answers.
-    clerk((c) => (c.method === "GET" ? active() : json(200, {})));
+    expect(await rows(t)).toEqual([expect.objectContaining({ sessionId: "sess_sweep1" })]);
+    clerk(happy());
     await sweep(t);
-    expect(await stored(t, run._id)).toBeNull();
+    expect(await rows(t)).toEqual([]);
   });
 
-  test("a session past Clerk's own 7 days is dropped with no Clerk call", async () => {
+  test("a row with no session whose creator died is dropped; one whose claim is live is left", async () => {
     const t = convexTest(schema, modules);
-    const { run } = await started(t);
-    await t.mutation(internal.setUpExecutor.sessionStore, {
-      runId: run._id,
-      ...SESSION,
-      createdAt: Date.now() - EXECUTOR_SESSION_MAX_AGE_MS - 1,
-    });
-    const calls = clerk(() => json(500, {}));
+    await insertRow(t, { sessionId: undefined, creatingUntil: Date.now() - 1 });
+    clerk(() => json(500, {}));
     await sweep(t);
-    expect(calls).toHaveLength(0);
-    expect(await stored(t, run._id)).toBeNull();
-  });
-
-  test("a run with open work keeps its session and Clerk is never asked", async () => {
-    const t = convexTest(schema, modules);
-    const { run } = await started(t);
-    await t.mutation(internal.setUpExecutor.sessionStore, { runId: run._id, ...SESSION });
-    const calls = clerk(() => json(500, {}));
+    expect(await rows(t)).toEqual([]);
+    await insertRow(t, { sessionId: undefined, creatingUntil: Date.now() + 30_000 });
     await sweep(t);
-    expect(calls).toHaveLength(0);
-    expect(await stored(t, run._id)).not.toBeNull();
+    expect(await rows(t)).toHaveLength(1);
   });
 
-  test("a deleted set's run is handed to purgeSet once its session is gone, and deleted by it", async () => {
+  test("one row's failure does not stop the rest", async () => {
     const t = convexTest(schema, modules);
-    const { w, run } = await idleHolding(t);
-    // The set row is deleted; the delete door kept the run because it holds a session.
-    await t.run(async (ctx) => ctx.db.delete(w.set));
-    clerk((c) => (c.method === "GET" ? active() : json(200, {})));
-    await sweep(t);
-    expect(await purges(t)).toEqual([expect.objectContaining({ args: [{ setId: w.set }] })]);
-    await t.mutation(internal.marketplaceFetchCache.purgeSet, { setId: w.set });
-    expect(await t.run(async (ctx) => ctx.db.get(run._id))).toBeNull();
-  });
-
-  test("a long-idle set's run is handed to purgeSet after the session is gone; a fresh one is not", async () => {
-    const t = convexTest(schema, modules);
-    await idleHolding(t, { lastActivityAt: Date.now() - IDLE_PURGE_MS - 1 });
-    clerk((c) => (c.method === "GET" ? active() : json(200, {})));
-    await sweep(t);
-    expect(await purges(t)).toHaveLength(1);
-  });
-
-  test("the sweep's index finds exactly the runs that hold a session", async () => {
-    const t = convexTest(schema, modules);
-    const a = await idleHolding(t);
-    const b = await started(t); // a second set's run, no session: another world
-    const page = await t.query(internal.setUpExecutor.runsHoldingSessions, {});
-    expect(page).toEqual({ runIds: [a.run._id], next: null });
-    expect(page.runIds).not.toContain(b.run._id);
-  });
-
-  test("the sweep pages across every run holding a session, not the first page only (N-1)", async () => {
-    const t = convexTest(schema, modules);
-    // Three runs, each its own set and its own session id; a page of one never reaches the 2nd and 3rd.
-    const runs = [];
-    for (let i = 0; i < 3; i++) {
-      const { run } = await started(t);
-      await t.mutation(internal.setUpExecutor.sessionStore, {
-        runId: run._id,
-        sessionId: `sess_page${i}`,
-        userId: ADMIN.subject,
-        createdAt: Date.now(),
-      });
-      await patchRun(t, run._id, { lastMovedAt: Date.now() - HELD_WINDOW_MS - 1 });
-      runs.push(run);
-    }
-    // The query walks the index in session order, one page at a time.
-    const seen: string[] = [];
-    let after: string | undefined;
-    for (let guard = 0; guard < 5; guard++) {
-      const page = await t.query(internal.setUpExecutor.runsHoldingSessions, { limit: 1, ...(after ? { after } : {}) });
-      seen.push(...page.runIds);
-      if (page.next === null) break;
-      after = page.next;
-    }
-    expect(seen.sort()).toEqual(runs.map((r) => r._id).sort());
-    // And the action releases all three with a page size of one.
-    clerk((c) => (c.method === "GET" ? json(200, { id: "x", user_id: ADMIN.subject, status: "active" }) : json(200, {})));
-    await t.action(internal.setUpExecutor.sweepSessions, { pageSize: 1 });
-    for (const run of runs) expect(await stored(t, run._id)).toBeNull();
-  });
-
-  test("one run's failure does not stop the rest", async () => {
-    const t = convexTest(schema, modules);
-    const first = await idleHolding(t);
-    const second = await idleHolding(t);
+    const old = Date.now() - EXECUTOR_SESSION_MAX_AGE_MS - 1;
+    await insertRow(t, { userId: "user_2firstfirst", sessionId: "sess_first1", createdAt: old });
+    await insertRow(t, { userId: "user_2secondsecond", sessionId: "sess_second1", createdAt: old + 1 });
     let n = 0;
     clerk((c) => {
       if (c.method === "GET" && n++ === 0) throw new Error("boom");
-      return c.method === "GET" ? active() : json(200, {});
+      return c.method === "GET" ? json(200, { id: "x", user_id: "user_2secondsecond", status: "active" }) : json(200, {});
     });
     await sweep(t);
-    const left = [await stored(t, first.run._id), await stored(t, second.run._id)];
-    expect(left.filter((x) => x === null).length).toBeGreaterThanOrEqual(1);
+    const left = await rows(t);
+    expect(left.length).toBeLessThanOrEqual(1);
   });
 });
 
@@ -1058,10 +1052,11 @@ describe("the browser runner's remaining picks and reports, on the server (NEO-9
 });
 
 describe("no executor session leaves the server", () => {
-  test("no public return carries executorSession, actorUserId or a session id", async () => {
+  test("no public return carries a session id, the actor or the session table", async () => {
     const t = convexTest(schema, modules);
     const { w, run } = await started(t);
-    await t.mutation(internal.setUpExecutor.sessionStore, { runId: run._id, ...SESSION });
+    await t.mutation(internal.executorSessions.claim, { runId: run._id, userId: ADMIN.subject });
+    await t.mutation(internal.executorSessions.store, { runId: run._id, ...SESSION, replacing: null });
     const seen = JSON.stringify([
       await asAdmin(t).query(api.setUp.jobs, { setId: w.set }),
       await asAdmin(t).query(api.setUp.eligibility, { setId: w.set }),
@@ -1069,7 +1064,7 @@ describe("no executor session leaves the server", () => {
       await asAdmin(t).mutation(api.setUp.go, { setId: w.set }),
     ]);
     expect(seen).not.toContain(SESSION.sessionId);
-    expect(seen).not.toContain("executorSession");
+    expect(seen).not.toContain("executorActorSessions");
     expect(seen).not.toContain("actorUserId");
   });
 });

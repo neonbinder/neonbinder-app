@@ -20,36 +20,44 @@
  * account, so "`requireAdmin` re-decides on every call" is true only within one token's life. What
  * stops a demoted, banned or deleted admin's NEXT job is the Clerk read made here, before a session is
  * reused or created and before a token is minted: `readClerkUserRole`. A running job finishes on its
- * token, bounded by the 10-minute action limit.
+ * token, bounded by the 10-minute action limit. A refusal also ends the actor's session.
  *
- * ## One session per run (S1)
+ * ## One session per actor (S1)
  *
- * The run keeps one Clerk session (`setUpRuns.executorSession`, with its owner and birth time). It is
- * reused only after `readOwnedSession` (strict read; owner = actor, active); replaced, the old one revoked by its
- * own owner, when the actor changed; and created through a store-if-absent mutation, so two racing
- * workers end with one stored and the loser revoking its own. Creating costs a token of the global
- * `executorSessions` bucket and is never done while the kill switch (`SET_UP_EXECUTOR_PAUSED`) is on.
- * Sign-in goes through the ticket path on every instance (never `POST /sessions`).
+ * Clerk's Create SignIn limit is per IP and shared by every Convex action, so a session per phase per
+ * run starved it (hundreds of 429s on a busy CI). The actor (an admin) has ONE session
+ * (`executorActorSessions`, `executorSessions.ts`), reused across runs, fetches, laps and retries,
+ * rotated after 24 hours. It is reused only after `readOwnedSession` (strict read; owner = actor,
+ * active) and created through a get-or-create mutation that lets ONE worker create while the rest wait,
+ * then a store-if-absent, so racing workers end with one stored and the loser revoking its own. Creating
+ * takes a token of the deployment-wide `clerkSignIn` bucket and is never done while the kill switch
+ * (`SET_UP_EXECUTOR_PAUSED`) is on. Sign-in goes through the ticket path on every instance (never
+ * `POST /sessions`); a development instance asks for its dev-browser token first so a create is one
+ * Create SignIn call.
  *
  * ## What it returns
  *
  * Typed kinds, never a thrown Clerk error: `actorRefused` (the account may not build, or the mint was
  * refused for the session that is still the stored one), `transient` (Clerk, the limiter or the kill
- * switch said wait: the job takes a stranded lap), `gone` (the run is not there). Logs carry a stage tag
- * and a status, nothing else.
+ * switch said wait), `gone` (the run is not there). A transient with `retryAfterMs` is a WAIT (a Clerk
+ * 429, the sign-in bucket, another worker creating): the caller reschedules at that time or later and
+ * does not count a stranded lap; one without is a lap that never reached the build. Logs carry a stage
+ * tag, a status and a 429's error code and Retry-After, nothing else.
  */
 
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
-import { takeExecutorSession, type Take } from "../mcp/limits";
+import { takeClerkSignIn, type Take } from "../mcp/limits";
 import {
   createSessionViaSignInToken,
   frontendApiOrigin,
+  isDevelopmentInstance,
   mintConvexJwt,
   readOwnedSession,
   readClerkUserRole,
   revokeSession,
+  type ClerkFailureDetail,
 } from "./clerkMachine";
 import { makeExecutorClient, type ExecutorClient } from "./executorClient";
 import { executorPaused } from "./setUpRunState";
@@ -64,8 +72,17 @@ export type ActorSessionResult<T> =
    * only that actor and never a newer one a Retry stamped since.
    */
   | { kind: "actorRefused"; stage: string; actor: string | null }
-  /** Clerk, the limiter or the kill switch said wait: the job takes a stranded lap (paused: it does not). */
-  | { kind: "transient"; reason: "paused" | "unconfigured" | "limited" | "clerk" | "raced"; stage: string };
+  /**
+   * Clerk, the limiter or the kill switch said wait (paused: the job does not take a lap). With
+   * `retryAfterMs` it is a WAIT: try again at that time or later, uncounted inside the wait budget
+   * (`lib/clerkWait.ts`). Without, the lap never reached the build and counts.
+   */
+  | {
+      kind: "transient";
+      reason: "paused" | "unconfigured" | "limited" | "clerk" | "raced";
+      stage: string;
+      retryAfterMs?: number;
+    };
 
 /** What the executor needs of the Clerk instance: our secret key and the Frontend API origin. */
 export type ClerkConfig = { secretKey: string; fapiOrigin: string };
@@ -76,6 +93,7 @@ export type ActorSessionDeps = {
   makeClient?: (jwt: string) => ExecutorClient;
   takeSession?: () => Promise<Take>;
   now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
 };
 
 export function readClerkConfig(): ClerkConfig | null {
@@ -86,18 +104,91 @@ export function readClerkConfig(): ClerkConfig | null {
   return fapiOrigin ? { secretKey, fapiOrigin } : null;
 }
 
-/** Stage tags and a status, nothing else: never a user id, a session id, a token or an error message. */
-export function logExecutorStage(stage: string, status?: number): void {
+/**
+ * Stage tags and a status, nothing else: never a user id, a session id, a token or an error message.
+ * A Clerk 429 adds its error code (a short tag) and its Retry-After.
+ */
+export function logExecutorStage(stage: string, status?: number, detail?: ClerkFailureDetail): void {
   console.warn(
-    JSON.stringify({ msg: "set_up_executor", stage, ...(status !== undefined ? { status } : {}) }),
+    JSON.stringify({
+      msg: "set_up_executor",
+      stage,
+      ...(status !== undefined ? { status } : {}),
+      ...(detail?.errorCode !== undefined ? { errorCode: detail.errorCode } : {}),
+      ...(detail?.retryAfterMs !== undefined ? { retryAfterMs: detail.retryAfterMs } : {}),
+    }),
   );
 }
-
-type StoredSession = { sessionId: string; userId: string; createdAt: number };
 
 /** A 4xx that says the credential is refused, not that Clerk is busy (408 and 429 are "ask later"). */
 function isRefusalStatus(status: number | undefined): boolean {
   return status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+/** How long a worker waits for another worker that is creating the actor's session before it waits the long way. */
+const CLAIM_WAIT_MS = 15_000;
+
+/** The wait handed back when that creator is still going after `CLAIM_WAIT_MS`. */
+const CREATING_RETRY_MS = 5_000;
+
+/** The wait of a Clerk 429 that carried no `Retry-After`: none of its own, so the back-off alone decides. */
+const NO_RETRY_AFTER_MS = 0;
+
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * A transient that is a wait. A Clerk upstream answer with status 429 is one; any other status is a
+ * counted lap. `retryAfterMs` is Clerk's `Retry-After` (absent: the back-off alone decides).
+ */
+function clerkTransient<T>(
+  stage: string,
+  upstream: { status?: number; retryAfterMs?: number },
+): ActorSessionResult<T> {
+  return upstream.status === 429
+    ? { kind: "transient", reason: "clerk", stage, retryAfterMs: upstream.retryAfterMs ?? NO_RETRY_AFTER_MS }
+    : { kind: "transient", reason: "clerk", stage };
+}
+
+/**
+ * Removes the actor's session row and revokes the removed session by its exact id, owner-checked. A
+ * revoke Clerk could not answer puts the row back (so the next sweep tries again). Never throws. `only`
+ * names one session (compare-and-delete); without it whatever is stored goes.
+ */
+export async function endActorSession(
+  ctx: Pick<ActionCtx, "runMutation">,
+  config: ClerkConfig,
+  userId: string,
+  only?: string,
+): Promise<"revoked" | "gone" | "restored" | "none"> {
+  try {
+    const removed = await ctx.runMutation(internal.executorSessions.detach, {
+      userId,
+      ...(only !== undefined ? { sessionId: only } : {}),
+    });
+    const session = removed.session;
+    if (!session) return "none";
+    const outcome = await revokeSession(config.secretKey, session.sessionId, userId);
+    if (outcome.kind !== "upstream") return outcome.kind === "revoked" ? "revoked" : "gone";
+    logExecutorStage(outcome.stage, outcome.status);
+    await ctx.runMutation(internal.executorSessions.restore, {
+      userId,
+      sessionId: session.sessionId,
+      createdAt: session.createdAt,
+    });
+    return "restored";
+  } catch {
+    return "none";
+  }
+}
+
+/** Revokes a session this worker made and could not keep (a racing worker stored its own). Never throws. */
+async function revokeOwn(config: ClerkConfig, sessionId: string, userId: string): Promise<void> {
+  try {
+    const outcome = await revokeSession(config.secretKey, sessionId, userId);
+    if (outcome.kind === "upstream") logExecutorStage(outcome.stage, outcome.status);
+  } catch {
+    // Clerk's own 7-day expiry ends it.
+  }
 }
 
 /**
@@ -119,10 +210,12 @@ export async function withActorSession<T>(
   const { secretKey, fapiOrigin } = config;
   const now = deps.now ?? Date.now;
   const makeClient = deps.makeClient ?? makeExecutorClient;
-  const takeSession = deps.takeSession ?? (() => takeExecutorSession(ctx));
+  const takeSession = deps.takeSession ?? (() => takeClerkSignIn(ctx));
+  const sleep = deps.sleep ?? defaultSleep;
 
-  // Two passes: a racing worker that stored its session first is used on the second.
-  for (let pass = 0; pass < 2; pass++) {
+  // A few passes: a racing worker that stored its session first is used on the next.
+  let waited = 0;
+  for (let pass = 0; pass < 3; pass++) {
     const begin = await ctx.runMutation(internal.setUpExecutor.sessionBegin, { runId });
     if (!begin) return { kind: "gone" };
     if (begin.actor === null) return { kind: "actorRefused", stage: "actor_cleared", actor: null };
@@ -132,78 +225,111 @@ export async function withActorSession<T>(
     const role = await readClerkUserRole(secretKey, actor);
     if (role.kind === "refused") {
       logExecutorStage(role.stage, role.status);
+      await endActorSession(ctx, config, actor);
       return { kind: "actorRefused", stage: role.stage, actor };
     }
     if (role.kind === "upstream") {
-      logExecutorStage(role.stage, role.status);
-      return { kind: "transient", reason: "clerk", stage: role.stage };
+      logExecutorStage(role.stage, role.status, role);
+      return clerkTransient(role.stage, role);
     }
 
-    // The run's session: reuse it, replace it, or make one.
+    // The actor's session: use the stored one, or be the one worker that makes it.
     let sessionId: string | null = null;
-    const stored: StoredSession | null = begin.session;
-    if (stored) {
-      if (stored.userId === actor) {
+    for (let step = 0; ; step++) {
+      // Each step makes progress (a wait is at most 15 one-second looks); this only bounds a pathological interleaving.
+      if (step >= 40) return { kind: "transient", reason: "raced", stage: "session_raced" };
+      const claim = await ctx.runMutation(internal.executorSessions.claim, { runId, userId: actor });
+      if (claim.kind === "gone") return { kind: "gone" };
+      if (claim.kind === "actor") break; // the actor moved on under us: start again from the run's row
+      if (claim.kind === "wait") {
+        // Another worker is making the session: look again shortly, not for ever.
+        if (waited >= CLAIM_WAIT_MS) {
+          return { kind: "transient", reason: "raced", stage: "session_creating", retryAfterMs: CREATING_RETRY_MS };
+        }
+        await sleep(claim.retryAfterMs);
+        waited += claim.retryAfterMs;
+        continue;
+      }
+      if (claim.kind === "have") {
         // The STRICT read: a busy or refusing Clerk (429, 408, 401, 403, unreachable) is "try again" and
         // keeps the stored session; only a plain "not there / not the actor's / ended" forgets it.
-        const owned = await readOwnedSession(secretKey, stored.sessionId, actor, "session_lookup");
+        const owned = await readOwnedSession(secretKey, claim.sessionId, actor, "session_lookup");
         if (owned.kind === "upstream") {
-          logExecutorStage(owned.stage, owned.status);
-          return { kind: "transient", reason: "clerk", stage: owned.stage };
+          logExecutorStage(owned.stage, owned.status, owned);
+          return clerkTransient(owned.stage, owned);
         }
-        if (owned.kind === "owned") sessionId = stored.sessionId;
-        // Ended or not the actor's: forget it. Never revoked (it is not ours to revoke).
-        else await ctx.runMutation(internal.setUpExecutor.sessionClear, { runId, sessionId: stored.sessionId });
-      } else {
-        // The actor changed: end the old actor's session by its OWN owner, owner-checked.
-        const ended = await revokeSession(secretKey, stored.sessionId, stored.userId);
-        if (ended.kind === "upstream") {
-          logExecutorStage(ended.stage, ended.status);
-          return { kind: "transient", reason: "clerk", stage: ended.stage };
+        if (owned.kind === "owned") {
+          sessionId = claim.sessionId;
+          break;
         }
-        await ctx.runMutation(internal.setUpExecutor.sessionClear, { runId, sessionId: stored.sessionId });
+        // Ended or not the actor's: forget it (never revoked: it is not ours to revoke), then make one.
+        await ctx.runMutation(internal.executorSessions.detach, { userId: actor, sessionId: claim.sessionId });
+        continue;
       }
-    }
-    if (!sessionId) {
+
+      // claim.kind === "create": this worker holds the creation claim.
       let take: Take;
       try {
         take = await takeSession();
       } catch {
         // The limiter is the guard: if it cannot answer, no session is made.
+        await ctx.runMutation(internal.executorSessions.release, { userId: actor, replacing: claim.replacing });
         logExecutorStage("session_limiter");
         return { kind: "transient", reason: "limited", stage: "session_limiter" };
       }
-      if (!take.ok) return { kind: "transient", reason: "limited", stage: "session_limited" };
-      const created = await createSessionViaSignInToken(secretKey, fapiOrigin, actor, logExecutorStage);
-      if (!created) return { kind: "transient", reason: "clerk", stage: "session_create" };
-      const kept = await ctx.runMutation(internal.setUpExecutor.sessionStore, {
+      if (!take.ok) {
+        await ctx.runMutation(internal.executorSessions.release, { userId: actor, replacing: claim.replacing });
+        return {
+          kind: "transient",
+          reason: "limited",
+          stage: "session_limited",
+          retryAfterMs: take.retryAfterMs ?? take.retryAfterSeconds * 1000,
+        };
+      }
+      const created = await createSessionViaSignInToken(secretKey, fapiOrigin, actor, logExecutorStage, {
+        devBrowserFirst: isDevelopmentInstance(secretKey),
+      });
+      if (!created.ok) {
+        await ctx.runMutation(internal.executorSessions.release, { userId: actor, replacing: claim.replacing });
+        return clerkTransient("session_create", {
+          status: created.status,
+          retryAfterMs: created.retryAfterMs,
+        });
+      }
+      const kept = await ctx.runMutation(internal.executorSessions.store, {
         runId,
-        sessionId: created,
         userId: actor,
+        sessionId: created.sessionId,
         createdAt: now(),
+        replacing: claim.replacing,
       });
       if (!kept.stored) {
-        // Someone else's session is stored (a racing worker), or the run or the actor moved on: ours
-        // is unused, so end it, then look again.
-        const ended = await revokeSession(secretKey, created, actor);
-        if (ended.kind === "upstream") logExecutorStage(ended.stage, ended.status);
+        // Someone else's session is stored (a racing worker), or the run or the actor moved on: ours is
+        // unused, so end it, then look again.
+        await revokeOwn(config, created.sessionId, actor);
         if (kept.reason === "gone") return { kind: "gone" };
+        if (kept.reason === "actor") {
+          await ctx.runMutation(internal.executorSessions.release, { userId: actor, replacing: claim.replacing });
+          break;
+        }
         continue;
       }
-      sessionId = created;
+      // A rotation: the 24-hour-old session it replaced is ended by its own owner.
+      if (kept.replaced) await revokeOwn(config, kept.replaced, actor);
+      sessionId = created.sessionId;
+      break;
     }
+    if (!sessionId) continue;
 
     const minted = await mintConvexJwt(secretKey, sessionId);
     if (!minted.ok) {
-      logExecutorStage(minted.stage, minted.status);
-      if (!isRefusalStatus(minted.status)) {
-        return { kind: "transient", reason: "clerk", stage: minted.stage };
-      }
+      logExecutorStage(minted.stage, minted.status, minted);
+      if (!isRefusalStatus(minted.status)) return clerkTransient(minted.stage, minted);
       // A refusal means the actor is refused ONLY for the session that is still the stored one; a
       // session that was replaced under us is a stranded lap on a fresh one.
-      const after = await ctx.runMutation(internal.setUpExecutor.sessionBegin, { runId });
-      if (after?.session?.sessionId === sessionId) {
-        await ctx.runMutation(internal.setUpExecutor.sessionClear, { runId, sessionId });
+      const removed = await ctx.runMutation(internal.executorSessions.detach, { userId: actor, sessionId });
+      if (removed.session) {
+        await revokeOwn(config, sessionId, actor);
         return { kind: "actorRefused", stage: minted.stage, actor };
       }
       return { kind: "transient", reason: "raced", stage: "mint_stale_session" };
@@ -218,9 +344,10 @@ export async function withActorSession<T>(
  * makes before each job (`readClerkUserRole`), asked again because a failure's text cannot be trusted
  * to say so (a production deployment redacts a thrown `Error`'s message to `[Request ID: ...] Server
  * Error`). Returns the actor the refusal was observed for (null: the run had none) on a plain refusal
- * (the actor is cleared, missing, banned, locked or not an admin), so the caller can clear exactly that
- * actor; null for anything else: a Clerk that is unconfigured, busy or unreachable (logged as a stage
- * and a status), or a run that is gone, leaves the failure an ordinary one. Never throws.
+ * (the actor is cleared, missing, banned, locked or not an admin; its session is ended), so the caller
+ * can clear exactly that actor; null for anything else: a Clerk that is unconfigured, busy or
+ * unreachable (logged as a stage and a status), or a run that is gone, leaves the failure an ordinary
+ * one. Never throws.
  */
 export async function actorRefusedByClerk(
   ctx: ActionCtx,
@@ -237,6 +364,7 @@ export async function actorRefusedByClerk(
     const role = await readClerkUserRole(config.secretKey, seen.actor);
     if (role.kind === "refused") {
       logExecutorStage(role.stage, role.status);
+      await endActorSession(ctx, config, seen.actor);
       return { actor: seen.actor };
     }
     // Clerk could not answer (busy, unreachable): the refusal is unproven and the failure stays an
@@ -255,37 +383,4 @@ export async function observeRunActor(ctx: ActionCtx, runId: Id<"setUpRuns">): P
   } catch {
     return null;
   }
-}
-
-/**
- * Ends the run's executor session when the run has no open work (the worker's `finally`, and the
- * sweep): the DETACH comes first, in one mutation that evaluates the same "open work" predicate the
- * claim wrote against (`runHasOpenWork`) and clears the stored session if there is none; only then is
- * that session revoked. A worker that resumes in between finds none stored and makes its own. A
- * revoke Clerk could not answer puts the session back (store-if-absent) so the next sweep tries again;
- * if the run has moved on, it is left to Clerk's own 7-day expiry.
- */
-export async function releaseSessionIfIdle(
-  ctx: ActionCtx,
-  runId: Id<"setUpRuns">,
-  deps: Pick<ActorSessionDeps, "config"> = {},
-): Promise<"kept" | "revoked" | "gone" | "restored" | "orphaned"> {
-  const detached = await ctx.runMutation(internal.setUpExecutor.sessionDetachIfIdle, { runId });
-  const session = detached.session;
-  if (!session) return "kept";
-  const config = deps.config !== undefined ? deps.config : readClerkConfig();
-  let outcome: Awaited<ReturnType<typeof revokeSession>> = {
-    kind: "upstream",
-    stage: "unconfigured",
-  };
-  if (config) outcome = await revokeSession(config.secretKey, session.sessionId, session.userId);
-  if (outcome.kind !== "upstream") return outcome.kind === "revoked" ? "revoked" : "gone";
-  logExecutorStage(outcome.stage, outcome.status);
-  const back = await ctx.runMutation(internal.setUpExecutor.sessionStore, {
-    runId,
-    sessionId: session.sessionId,
-    userId: session.userId,
-    createdAt: session.createdAt,
-  });
-  return back.stored ? "restored" : "orphaned";
 }

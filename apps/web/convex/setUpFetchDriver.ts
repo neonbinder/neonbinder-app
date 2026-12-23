@@ -11,21 +11,21 @@
  * ## The lease and the generation
  *
  * A driver holds the run through `fetchDriverLeaseUntil`, written by `start` and renewed on every tick
- * of the loop; the session sweep counts a live lease as open work, so the run's Clerk session is kept
- * while it holds (the lease is written before `withActorSession` reads the session, in the same row, so
- * a detach racing it conflicts). `fetchDriverGen` names the driver: every mutation here that changes
+ * of the loop. `fetchDriverGen` names the driver: every mutation here that changes
  * the run on a driver's behalf (tick, lists settled, retry done, finish, reschedule, end) checks it, so
  * a driver that was replaced (its lease lapsed and a `start` scheduled another) can no longer renew,
- * settle or reschedule. Scheduler args are `{runId, gen, lap, stranded?}`: numbers and an id, never a
+ * settle or reschedule. Scheduler args are `{runId, gen, lap, stranded?, waitSince?, waits?}`: numbers and an id, never a
  * user, a session or a token.
  *
  * ## Laps
  *
  * One lap stops starting requests after 7 minutes, waits for what is out, and reschedules `lap + 1`
  * (a new action, so the actor's role is read again and a fresh token minted). A lap that never reached
- * the fetch (Clerk down, the session limiter) is tried again after 30 s, and the third such lap in a row
- * gives up the way a job's third does: the lists read as failed and the waiting lines as not answered, so
- * the ledger offers Retry all. The kill switch (`SET_UP_EXECUTOR_PAUSED`) ends the driver and leaves the
+ * the fetch (Clerk down) is tried again after 30 s, and the third such lap in a row gives up the way a
+ * job's third does: the lists read as failed and the waiting lines as not answered, so the ledger offers
+ * Retry all. A lap Clerk told to WAIT (a 429, the sign-in bucket, another worker making the actor's
+ * session) is not one of those: it is tried again at Retry-After or the back-off, whichever is later,
+ * and does not count toward the third, inside a 10-minute budget from the first (`lib/clerkWait.ts`). The kill switch (`SET_UP_EXECUTOR_PAUSED`) ends the driver and leaves the
  * lines as they are.
  */
 
@@ -35,7 +35,8 @@ import type { Doc } from "./_generated/dataModel";
 import { internalAction, internalMutation } from "./_generated/server";
 import { MAX_STATUS_LINES } from "./marketplaceFetchCache";
 import { isActorRefusalText } from "./setUpExecutor";
-import { actorRefusedByClerk, observeRunActor, releaseSessionIfIdle, withActorSession } from "./lib/serverActor";
+import { clerkWaitDelayMs, recordClerkWait } from "./lib/clerkWait";
+import { actorRefusedByClerk, observeRunActor, withActorSession } from "./lib/serverActor";
 import { runFetchLap, type DriverBookkeeping, type LapEnd } from "./lib/setUp/fetchDriverLoop";
 import {
   FETCH_LEASE_MS,
@@ -163,21 +164,53 @@ export const reschedule = internalMutation({
 /**
  * A lap that never reached the fetch: try again in 30 s, and on the third in a row give up (the lists
  * read as failed, the waiting lines as not answered) so the ledger offers Retry all instead of waiting.
+ *
+ * A lap Clerk said wait for (`retryAfterMs`: a 429's Retry-After, 0 when it gave none) is not counted:
+ * the next try is at max(Retry-After, a full-jitter exponential back-off, base 5 s, cap 60 s), inside a
+ * 10-minute budget from the first wait (`waitSince`); past it the lap counts as any other.
  */
 export const strand = internalMutation({
-  args: { runId: v.id("setUpRuns"), gen: v.number(), lap: v.number(), stranded: v.number() },
+  args: {
+    runId: v.id("setUpRuns"),
+    gen: v.number(),
+    lap: v.number(),
+    stranded: v.number(),
+    retryAfterMs: v.optional(v.number()),
+    waitSince: v.optional(v.number()),
+    waits: v.optional(v.number()),
+  },
   returns: v.object({ gaveUp: v.boolean() }),
   handler: async (ctx, args) => {
     const run = await ctx.db.get(args.runId);
     if (!run || run.fetchDriverGen !== args.gen) return { gaveUp: false };
+    const now = Date.now();
+    let wait: { waitSince: number; waits: number } | undefined;
+    if (args.retryAfterMs !== undefined) {
+      const prev = args.waitSince !== undefined ? { since: args.waitSince, count: args.waits ?? 0 } : undefined;
+      const { state, within, delayCount } = recordClerkWait(prev, now);
+      wait = { waitSince: state.since, waits: state.count };
+      if (within) {
+        const delay = clerkWaitDelayMs(args.retryAfterMs, delayCount);
+        await ctx.db.patch(run._id, { fetchDriverLeaseUntil: now + FETCH_LEASE_MS + delay });
+        await ctx.scheduler.runAfter(delay, internal.setUpFetchDriver.drive, {
+          runId: run._id,
+          gen: args.gen,
+          lap: args.lap,
+          ...(args.stranded > 0 ? { stranded: args.stranded } : {}),
+          ...wait,
+        });
+        return { gaveUp: false };
+      }
+    }
     const laps = args.stranded + 1;
     if (laps < FETCH_STRANDED_LAPS) {
-      await ctx.db.patch(run._id, { fetchDriverLeaseUntil: Date.now() + FETCH_LEASE_MS + FETCH_STRANDED_RETRY_MS });
+      await ctx.db.patch(run._id, { fetchDriverLeaseUntil: now + FETCH_LEASE_MS + FETCH_STRANDED_RETRY_MS });
       await ctx.scheduler.runAfter(FETCH_STRANDED_RETRY_MS, internal.setUpFetchDriver.drive, {
         runId: run._id,
         gen: args.gen,
         lap: args.lap,
         stranded: laps,
+        ...(wait ?? (args.waitSince !== undefined ? { waitSince: args.waitSince, waits: args.waits ?? 0 } : {})),
       });
       return { gaveUp: false };
     }
@@ -229,6 +262,9 @@ export const drive = internalAction({
     gen: v.number(),
     lap: v.number(),
     stranded: v.optional(v.number()),
+    // A Clerk wait in progress (first wait's time, waits so far): the 10-minute budget's state.
+    waitSince: v.optional(v.number()),
+    waits: v.optional(v.number()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -246,14 +282,6 @@ export const drive = internalAction({
       },
       finish: () => ctx.runMutation(internal.setUpFetchDriver.finish, { runId, gen }),
     };
-    const release = async () => {
-      try {
-        await releaseSessionIfIdle(ctx, runId);
-      } catch {
-        // The sweep ends it within the hour.
-      }
-    };
-
     // Did the actor's account stop being allowed to build? The error's text, or (a production deployment
     // redacts it) Clerk, asked the way it is before each job; once per lap, however many calls failed.
     // The actor a refusal was observed for rides to `end`, which clears only that actor.
@@ -275,12 +303,13 @@ export const drive = internalAction({
     if (!begin.ok) {
       if (begin.reason === "paused" || begin.reason === "noActor") {
         await ctx.runMutation(internal.setUpFetchDriver.end, { runId, gen });
-        await release();
       }
       return null;
     }
 
     let lap: LapEnd | "stranded" | "refused-session";
+    // Set when Clerk said wait: the lap is rescheduled at Retry-After or later and is not counted.
+    let waitMs: number | undefined;
     try {
       const result = await withActorSession(ctx, runId, (client) =>
         runFetchLap({
@@ -304,9 +333,9 @@ export const drive = internalAction({
         case "transient":
           if (result.reason === "paused") {
             await ctx.runMutation(internal.setUpFetchDriver.end, { runId, gen });
-            await release();
             return null;
           }
+          waitMs = result.retryAfterMs;
           lap = "stranded";
           break;
       }
@@ -318,7 +347,6 @@ export const drive = internalAction({
 
     switch (lap) {
       case "done":
-        await release();
         return null;
       case "lap":
         await ctx.runMutation(internal.setUpFetchDriver.reschedule, { runId, gen, lap: args.lap });
@@ -327,21 +355,20 @@ export const drive = internalAction({
         return null;
       case "stopped":
         await ctx.runMutation(internal.setUpFetchDriver.end, { runId, gen });
-        await release();
         return null;
       case "refused":
       case "refused-session":
         await ctx.runMutation(internal.setUpFetchDriver.end, { runId, gen, refusedActor });
-        await release();
         return null;
       case "stranded": {
-        const out = await ctx.runMutation(internal.setUpFetchDriver.strand, {
+        await ctx.runMutation(internal.setUpFetchDriver.strand, {
           runId,
           gen,
           lap: args.lap,
           stranded: args.stranded ?? 0,
+          ...(waitMs !== undefined ? { retryAfterMs: waitMs } : {}),
+          ...(args.waitSince !== undefined ? { waitSince: args.waitSince, waits: args.waits ?? 0 } : {}),
         });
-        if (out.gaveUp) await release();
         return null;
       }
     }

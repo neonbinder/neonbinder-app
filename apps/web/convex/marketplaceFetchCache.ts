@@ -62,7 +62,6 @@ import {
   MAX_ENTRY_CHUNKS,
 } from "./lib/fetchCacheKey";
 import { fetchFailureKindValidator, fetchLineFailureKindValidator } from "./lib/marketplaceFetchFailure";
-import { EXECUTOR_SESSION_RECHECK_MS, runHoldsExecutorSession } from "./lib/setUpRunState";
 import {
   fetchCacheKindValidator,
   fetchCacheSideValidator,
@@ -822,16 +821,7 @@ export const purgeSet = internalMutation({
         .query("setUpRuns")
         .withIndex("by_set", (q) => q.eq("setId", args.setId))
         .first();
-      if (run && runHoldsExecutorSession(run)) {
-        // NEO-940 (F2): the run keeps a Clerk session of the executor's. The session sweep revokes it
-        // by id and clears it; until then the run (and its jobs) stay, and this asks again hourly. A
-        // purge that deleted the run first would orphan the session for its full 7 days.
-        await ctx.scheduler.runAfter(
-          EXECUTOR_SESSION_RECHECK_MS,
-          internal.marketplaceFetchCache.purgeSet,
-          { setId: args.setId },
-        );
-      } else if (run) {
+      if (run) {
         const jobs = await ctx.db
           .query("setUpJobs")
           .withIndex("by_run_and_status", (q) => q.eq("runId", run._id))

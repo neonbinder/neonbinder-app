@@ -15,7 +15,6 @@ import {
   effectiveActorOf,
   executorPaused,
   fetchDriverStateOf,
-  runHoldsExecutorSession,
 } from "./setUpRunState";
 
 const CONVEX_DIR = join(__dirname, "..");
@@ -65,11 +64,6 @@ describe("small pure pieces", () => {
     });
   });
 
-  test("a run holds a session iff executorSession is set", () => {
-    expect(runHoldsExecutorSession({})).toBe(false);
-    expect(runHoldsExecutorSession({ executorSession: { sessionId: "s", userId: "u", createdAt: 1 } })).toBe(true);
-  });
-
   test("the kill switch reads 1 and true, any case, and nothing else", () => {
     expect(executorPaused()).toBe(false);
     for (const [value, paused] of [["1", true], ["true", true], [" TRUE ", true], ["0", false], ["", false], ["yes", false]] as const) {
@@ -78,10 +72,15 @@ describe("small pure pieces", () => {
     }
   });
 
-  test("production's numbers: the held re-check is 10 s, the window 10 minutes, Clerk's session life 7 days", () => {
+  test("production's numbers: the held re-check is 10 s, the window 10 minutes; an actor's session is rotated after 24 hours", () => {
     expect(HELD_RETRY_MS).toBe(10_000);
     expect(HELD_WINDOW_MS).toBe(600_000);
-    expect(EXECUTOR_SESSION_MAX_AGE_MS).toBe(7 * 24 * 3600 * 1000);
+    expect(EXECUTOR_SESSION_MAX_AGE_MS).toBe(24 * 3600 * 1000);
+  });
+
+  test("the run row no longer holds a session: no executorSession field or index anywhere in the source", () => {
+    const hits = SOURCES.filter(({ text }) => /\bexecutorSession\b|by_executor_session/.test(text)).map((s) => s.file);
+    expect(hits).toEqual([]);
   });
 });
 
@@ -130,9 +129,11 @@ describe("B1: no argument names an actor, a session or a token", () => {
   const FORBIDDEN = /\b(actorUserId|actorId|sessionId|userId|jwt|token|executorSession)\b\s*:/;
   /** file:export -> why it may carry one. Anything else carrying one fails. */
   const ALLOWED: Record<string, string> = {
-    // `sessionStore`/`sessionClear` are internal mutations (never public, never scheduled): the store
-    // is CAS'd against the run's effective actor, the clear against the stored id.
-    "setUpExecutor.ts": "sessionStore, sessionClear, and the settle outcome shape",
+    // The actor's session table's own internal mutations (never public, never scheduled): claim, store,
+    // release, detach and restore, each against the run's effective actor or the stored id.
+    "executorSessions.ts": "claim, store, release, detach, restore and the sweep's read",
+    // The settle outcome shape (`observedActor`).
+    "setUpExecutor.ts": "the settle outcome shape",
   };
 
   test("only the allow-listed internal session mutations carry a session or user in args", () => {
@@ -150,20 +151,33 @@ describe("B1: no argument names an actor, a session or a token", () => {
     expect([...new Set(offenders)]).toEqual([]);
   });
 
-  test("inside setUpExecutor.ts exactly sessionStore and sessionClear carry a session, actor or token name in args, both internal", () => {
-    const src = SOURCES.find((s) => s.file === "setUpExecutor.ts")!.text;
-    const carrying = [...src.matchAll(/export const (\w+) = (\w+)\(\{\s*args:\s*\{([^}]*)\}/g)]
-      .filter((m) => /\b(?:sessionId|actorUserId|actorId|jwt|executorSession)\b/.test(m[3]))
-      .map((m) => `${m[1]}:${m[2]}`)
-      .sort();
-    expect(carrying).toEqual(["sessionClear:internalMutation", "sessionStore:internalMutation"]);
+  test("inside executorSessions.ts exactly store, detach and restore carry a session name in args, all internal; no setUpExecutor function does", () => {
+    const named = (file: string) => {
+      const src = SOURCES.find((s) => s.file === file)!.text;
+      return [...src.matchAll(/export const (\w+) = (\w+)\(\{\s*args:\s*\{([^}]*)\}/g)]
+        .filter((m) => /\b(?:sessionId|actorUserId|actorId|jwt|executorSession)\b/.test(m[3]))
+        .map((m) => `${m[1]}:${m[2]}`)
+        .sort();
+    };
+    expect(named("executorSessions.ts")).toEqual(["detach:internalMutation", "restore:internalMutation", "store:internalMutation"]);
+    expect(named("setUpExecutor.ts")).toEqual([]);
   });
 
-  test("neither is ever a scheduler or workpool target, and no public function is named for them", () => {
+  test("no actor session function is ever a scheduler or workpool target, and none is public", () => {
     for (const { file, text } of SOURCES) {
-      expect(text, file).not.toMatch(/(runAfter|runAt|enqueue\w*)\([^)]*setUpExecutor\.session(Store|Clear)/s);
+      expect(text, file).not.toMatch(/(runAfter|runAt|enqueue\w*)\([^)]*executorSessions\./s);
+      expect(text, file).not.toMatch(/api\.executorSessions\./);
       expect(text, file).not.toMatch(/api\.setUpExecutor\./);
     }
+    const src = SOURCES.find((s) => s.file === "executorSessions.ts")!.text;
+    // Every exported function is internal: nothing public in the module at all.
+    expect(src).not.toMatch(/=\s*(query|mutation|action)\(/);
+  });
+
+  test("a wait's state travels in numbers only: a fetch driver's drive/strand args carry no actor, session or token", () => {
+    const src = SOURCES.find((s) => s.file === "setUpFetchDriver.ts")!.text;
+    for (const block of argsBlocks(src)) expect(block).not.toMatch(FORBIDDEN);
+    expect(src).toMatch(/waitSince: v\.optional\(v\.number\(\)\)/);
   });
 
   test("an observed actor travels by runMutation only: settle and the driver's end are never a scheduler or workpool target", () => {

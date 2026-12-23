@@ -40,7 +40,7 @@ const SENTINEL = 1_700_000_000_000;
 
 type T = ReturnType<typeof convexTest>;
 
-/** The real rate-limiter component: opening a Clerk session takes a token of the global `executorSessions` bucket. */
+/** The real rate-limiter component: opening a Clerk session takes a token of the deployment-wide `clerkSignIn` bucket. */
 function newT(): T {
   const t = convexTest(schema, modules);
   rateLimiterTest.register(t, "rateLimiter");
@@ -67,6 +67,7 @@ function stubClerk(standing: (n: number) => Response = ADMIN_STANDING) {
       return standing(++userReads);
     }
     if (url.endsWith("/v1/sign_in_tokens")) return json(200, { token: `ticket_${++seq}_secret` });
+    if (url.endsWith("/v1/dev_browser")) return json(200, { token: "dvb_work" });
     if (url.includes("/v1/client/sign_ins")) return json(200, { response: { created_session_id: "sess_work1" } });
     if (/\/tokens\/convex$/.test(url)) return json(200, { jwt: "jwt.minted" });
     if (/\/v1\/sessions\/sess_\w+$/.test(url) && method === "GET") {

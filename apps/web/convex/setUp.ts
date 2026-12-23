@@ -106,7 +106,6 @@ import {
   HELD_WINDOW_MS,
   effectiveActorOf,
   executorPaused,
-  runHoldsExecutorSession,
   stampActor,
 } from "./lib/setUpRunState";
 
@@ -416,38 +415,6 @@ async function runIsFinished(ctx: QueryCtx, run: Doc<"setUpRuns">): Promise<bool
   return true;
 }
 
-/**
- * Does the run still have work that needs its executor session? The one predicate the worker's
- * `finally`, the hourly sweep and the detach mutation share (all pass the `now` of the mutation that
- * decides, so the answer and the write are one transaction):
- *
- *   - a `building` job whose lease is live (a worker, or a Match Cards commit tail, holds it);
- *   - a job that reads `queued` while the run is inside its re-check window (`lastMovedAt`, 10
- *     minutes): the pump may still claim it. A queued job held past the window is idle: resuming it
- *     costs one new sign-in;
- *   - a fetch driver whose lease is live (`fetchDriverLeaseUntil`).
- */
-export async function runHasOpenWork(
-  ctx: Pick<QueryCtx, "db">,
-  run: Doc<"setUpRuns">,
-  now: number,
-): Promise<boolean> {
-  if ((run.fetchDriverLeaseUntil ?? 0) > now) return true;
-  const building = await ctx.db
-    .query("setUpJobs")
-    .withIndex("by_run_and_status", (q) => q.eq("runId", run._id).eq("status", "building"))
-    .take(MAX_JOBS_PER_RUN);
-  if (building.some((job) => (job.leaseExpiresAt ?? 0) > now)) return true;
-  if (!heldWindowLive(run, now)) return false;
-  // Queued, or `building` with a lease that ran out (reads as queued everywhere).
-  if (building.some((job) => (job.leaseExpiresAt ?? 0) <= now)) return true;
-  const queued = await ctx.db
-    .query("setUpJobs")
-    .withIndex("by_run_and_status", (q) => q.eq("runId", run._id).eq("status", "queued"))
-    .first();
-  return queued !== null;
-}
-
 /** NEO-787: `set_built` once a run has no job left to do. Counts jobs only; never a name. */
 async function recordSetBuilt(ctx: MutationCtx, run: Doc<"setUpRuns">): Promise<void> {
   const jobs = await ctx.db
@@ -754,6 +721,7 @@ async function requeueFinishedJobs(
         sources: undefined,
         failure: undefined,
         strandedLaps: undefined,
+        clerkWait: undefined,
         updatedAt: now,
       });
       requeued++;
@@ -1102,6 +1070,7 @@ export async function reportJob(
     sources: undefined,
     failure: undefined,
     strandedLaps: undefined,
+    clerkWait: undefined,
     updatedAt: now,
   };
   switch (outcome.kind) {
@@ -1178,6 +1147,7 @@ export const retry = mutation({
       status: "queued",
       failure: undefined,
       strandedLaps: undefined,
+      clerkWait: undefined,
       updatedAt: now,
     });
     const run = await ctx.db.get(job.runId);
@@ -1226,6 +1196,7 @@ export const skip = mutation({
       failure: undefined,
       leaseExpiresAt: undefined,
       strandedLaps: undefined,
+      clerkWait: undefined,
       updatedAt: now,
     };
     await ctx.db.patch(job._id, settle);
@@ -1458,10 +1429,7 @@ export async function sweepSetUpStateForDeletedRow(
     .withIndex("by_run_and_status", (q) => q.eq("runId", run._id))
     .take(cap + 1);
   for (const job of left.slice(0, cap)) await ctx.db.delete(job._id);
-  // NEO-940 (F2): a run that still holds an executor session stays (its jobs are gone), so the
-  // session sweep can revoke the Clerk session by id before the run goes: `purgeSet`, scheduled
-  // below, keeps such a run too and asks again every hour until the session is cleared.
-  if (left.length <= cap && !runHoldsExecutorSession(run)) {
+  if (left.length <= cap) {
     if (run.purgeCheckId) await ctx.scheduler.cancel(run.purgeCheckId);
     await ctx.db.delete(run._id);
   }

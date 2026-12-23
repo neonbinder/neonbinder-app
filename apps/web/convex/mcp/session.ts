@@ -23,8 +23,10 @@
  *
  * Creating a session is the expensive path (three upstream calls), which is why a
  * client that echoes the id matters; a client that never does still works, at
- * that cost per tool call, up to a per-user budget of new sessions (limits.ts):
- * past it the call is refused before Clerk is asked.
+ * that cost per tool call, up to a per-user budget of new sessions and the
+ * deployment-wide Clerk sign-in bucket every caller shares (limits.ts, NEO-940):
+ * past either the call is refused, with the wait, before Clerk is asked. A Clerk
+ * 429 on the sign-in comes back the same way, with Clerk's own Retry-After.
  *
  * ## The JWT
  *
@@ -35,6 +37,7 @@
 
 import {
   createSessionViaSignInToken,
+  isDevelopmentInstance,
   lookupOwnedSession,
   mintConvexJwt,
 } from "../lib/clerkMachine";
@@ -46,12 +49,14 @@ export type McpSession =
   /** `retryAfterSeconds`: refused by the session budget, with no Clerk call made to create one. */
   | { ok: false; retryAfterSeconds?: number };
 
-function logFailure(stage: string, status?: number): void {
+function logFailure(stage: string, status?: number, detail?: { errorCode?: string; retryAfterMs?: number }): void {
   console.warn(
     JSON.stringify({
       msg: "mcp_session_failed",
       stage,
       ...(status !== undefined ? { status } : {}),
+      ...(detail?.errorCode !== undefined ? { errorCode: detail.errorCode } : {}),
+      ...(detail?.retryAfterMs !== undefined ? { retryAfterMs: detail.retryAfterMs } : {}),
     }),
   );
 }
@@ -65,7 +70,7 @@ export async function openSession(
   config: McpConfig,
   subject: string,
   echoedSessionId: string | undefined,
-  /** Takes one token of the per-user new-session budget. Absent = unlimited (tests). */
+  /** Takes one token of the per-user new-session budget and the shared Clerk sign-in bucket. Absent = unlimited (tests). */
   takeSession?: () => Promise<Take>,
 ): Promise<McpSession> {
   const owned = await lookupOwnedSession(config.secretKey, echoedSessionId, subject);
@@ -89,13 +94,20 @@ export async function openSession(
       }
       if (!take.ok) return { ok: false, retryAfterSeconds: take.retryAfterSeconds };
     }
-    sessionId = await createSessionViaSignInToken(
+    const created = await createSessionViaSignInToken(
       config.secretKey,
       config.fapiOrigin,
       subject,
       logFailure,
+      { devBrowserFirst: isDevelopmentInstance(config.secretKey) },
     );
-    if (!sessionId) return { ok: false };
+    if (!created.ok) {
+      // Clerk said wait (429): the client is told when, as it is for the budgets above.
+      return created.status === 429
+        ? { ok: false, retryAfterSeconds: Math.max(1, Math.ceil((created.retryAfterMs ?? 0) / 1000)) }
+        : { ok: false };
+    }
+    sessionId = created.sessionId;
   }
 
   const minted = await mintConvexJwt(config.secretKey, sessionId);

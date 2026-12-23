@@ -115,3 +115,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [A shared door must not reset one caller's state](reference_a_door_shared_by_callers_must_not_reset_one_callers_state.md) — ensureRunState's re-arm reset wiped fetch counters; reset in `go` only, key on the door's rearm flag
 - [Worker poll idle](reference_worker_poll_idle_is_a_fixed_delay_plus_read_latency.md) — kick the watch from the write that readies data; tick from read START; measure with a loopback-client Proxy + convex logs
 - [Live count over a growing range](reference_live_count_over_a_growing_range.md) — count in windows by _creationTime from a start mark; ~3 reads per row; reserved box so the line never jumps
+- [Single-flight create through a claim on the row](pattern_single_flight_create_through_a_claim_on_the_row.md) — one Clerk session per actor: claim field on the row, get-or-create in one mutation, waiters poll, 429 = typed wait

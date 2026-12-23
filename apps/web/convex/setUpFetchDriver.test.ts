@@ -386,6 +386,80 @@ describe("the driver's lease and generation", () => {
     expect((await runOf(t, set)).fetchDriverLeaseUntil).toBeUndefined();
   });
 
+  test("a lap Clerk said wait for is rescheduled at Retry-After or later, uncounted, and never gives up inside the 10-minute budget", async () => {
+    const t = convexTest(schema, modules);
+    const { set, run } = await opened(t);
+    const waiting = await addLine(t, set, "w", "waiting");
+    const wait = (args: { stranded?: number; waitSince?: number; waits?: number } = {}) =>
+      t.mutation(internal.setUpFetchDriver.strand, {
+        runId: run._id,
+        gen: 1,
+        lap: 2,
+        stranded: args.stranded ?? 0,
+        retryAfterMs: 20_000,
+        ...(args.waitSince !== undefined ? { waitSince: args.waitSince, waits: args.waits ?? 0 } : {}),
+      });
+    const at = Date.now();
+    expect(await wait()).toEqual({ gaveUp: false });
+    const first = (await scheduledNamed(t, "setUpFetchDriver:drive")).find(
+      (d) => (d.args as { waits?: number }).waits === 1,
+    )!;
+    expect(first.args).toMatchObject({ runId: run._id, gen: 1, lap: 2, waits: 1 });
+    expect((first.args as { stranded?: number }).stranded).toBeUndefined();
+    expect(first.scheduledTime - at).toBeGreaterThanOrEqual(19_000);
+    // The lease outlives the wait, so the run still reads as held by its driver.
+    expect((await runOf(t, set)).fetchDriverLeaseUntil! - at).toBeGreaterThan(20_000);
+
+    // Many waits in a row: no lap is counted, no line is failed, no give-up.
+    const since = (first.args as { waitSince: number }).waitSince;
+    for (let n = 1; n <= 8; n++) expect(await wait({ waitSince: since, waits: n })).toEqual({ gaveUp: false });
+    expect(await lineOf(t, waiting)).toMatchObject({ status: "waiting" });
+    expect(await runOf(t, set)).toMatchObject({ fetchListsState: "running" });
+    expect((await scheduledNamed(t, "setUpFetchDriver:drive")).every((d) => (d.args as { stranded?: number }).stranded === undefined)).toBe(true);
+  });
+
+  test("a wait is at least the back-off: with no Retry-After it still waits", async () => {
+    const t = convexTest(schema, modules);
+    const { run } = await opened(t);
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const at = Date.now();
+    await t.mutation(internal.setUpFetchDriver.strand, { runId: run._id, gen: 1, lap: 0, stranded: 0, retryAfterMs: 0 });
+    const next = (await scheduledNamed(t, "setUpFetchDriver:drive")).find((d) => (d.args as { waits?: number }).waits === 1)!;
+    // First wait: full jitter over 0..5 s; the second over 0..10 s, at half = 2.5 s then 5 s.
+    expect(next.scheduledTime - at).toBeGreaterThanOrEqual(2_400);
+    expect(next.scheduledTime - at).toBeLessThanOrEqual(2_600);
+    vi.restoreAllMocks();
+  });
+
+  test("past the 10-minute budget a wait counts as a stranded lap, and the third gives up as it always did", async () => {
+    const t = convexTest(schema, modules);
+    const { set, run } = await opened(t);
+    const waiting = await addLine(t, set, "w", "waiting");
+    const old = Date.now() - 10 * 60 * 1000 - 1;
+    const wait = (stranded: number) =>
+      t.mutation(internal.setUpFetchDriver.strand, {
+        runId: run._id,
+        gen: 1,
+        lap: 0,
+        stranded,
+        retryAfterMs: 1_000,
+        waitSince: old,
+        waits: 40,
+      });
+    expect(await wait(0)).toEqual({ gaveUp: false });
+    expect((await scheduledNamed(t, "setUpFetchDriver:drive")).map((d) => d.args)).toContainEqual({
+      runId: run._id,
+      gen: 1,
+      lap: 0,
+      stranded: 1,
+      waitSince: old,
+      waits: 41,
+    });
+    expect(await wait(1)).toEqual({ gaveUp: false });
+    expect(await wait(2)).toEqual({ gaveUp: true });
+    expect(await lineOf(t, waiting)).toMatchObject({ status: "failed", failureKind: "unanswered" });
+  });
+
   test("a refused actor is cleared; a driver that merely ends keeps it", async () => {
     const t = convexTest(schema, modules);
     const { set, run } = await opened(t);
@@ -424,7 +498,10 @@ describe("the driver's lease and generation", () => {
 });
 
 describe("drive: one lap, as the run's actor", () => {
-  const drive = (t: T, args: { runId: Id<"setUpRuns">; gen: number; lap: number; stranded?: number }) =>
+  const drive = (
+    t: T,
+    args: { runId: Id<"setUpRuns">; gen: number; lap: number; stranded?: number; waitSince?: number; waits?: number },
+  ) =>
     t.action(internal.setUpFetchDriver.drive, args);
 
   /** A loopback client over the test deployment: the lists declare `declare` lines, a line answers at once. */
@@ -583,6 +660,30 @@ describe("drive: one lap, as the run's actor", () => {
     await drive(t, { runId: run._id, gen: 1, lap: 0 });
     expect((await runOf(t, set)).fetchDriverLeaseUntil).toBeUndefined();
     expect(await scheduledNamed(t, "setUpFetchDriver:drive")).toHaveLength(2);
+  });
+
+  test("a Clerk wait (429, the sign-in bucket) reschedules the lap at Retry-After or later; no line fails on it alone", async () => {
+    const t = convexTest(schema, modules);
+    const { set, run } = await opened(t);
+    const waiting = await addLine(t, set, "w", "waiting");
+    session.next = {
+      kind: "answer",
+      result: { kind: "transient", reason: "clerk", stage: "session_create", retryAfterMs: 30_000 },
+    };
+    const at = Date.now();
+    await drive(t, { runId: run._id, gen: 1, lap: 0 });
+    const again = (await scheduledNamed(t, "setUpFetchDriver:drive")).find((d) => (d.args as { waits?: number }).waits === 1)!;
+    expect(again.scheduledTime - at).toBeGreaterThanOrEqual(29_000);
+    expect(again.args).toMatchObject({ runId: run._id, gen: 1, lap: 0 });
+    // A wait's state is two numbers beside the run, the generation and the lap: never an actor, a session or a token.
+    expect(Object.keys(again.args as object).sort()).toEqual(["gen", "lap", "runId", "waitSince", "waits"]);
+    expect(await lineOf(t, waiting)).toMatchObject({ status: "waiting" });
+    // The next lap carries the budget's state; a further wait keeps the first wait's time.
+    const { waitSince } = again.args as { waitSince: number };
+    await drive(t, { runId: run._id, gen: 1, lap: 0, waitSince, waits: 1 });
+    expect((await scheduledNamed(t, "setUpFetchDriver:drive")).map((d) => d.args)).toContainEqual(
+      expect.objectContaining({ waitSince, waits: 2 }),
+    );
   });
 
   test("three stranded laps in a row leave the waiting lines as not answered, so the ledger offers Retry all", async () => {

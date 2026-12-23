@@ -62,7 +62,13 @@ async function seed(t: T, opts: { jobs?: boolean } = {}) {
       startedAt: 1,
       lastActivityAt: 1,
       actorUserId: ACTOR_SENTINEL,
-      executorSession: { sessionId: SESSION_SENTINEL, userId: ACTOR_SENTINEL, createdAt: NOW },
+    });
+    // The actor's session row (one per admin): nothing a public function returns may carry it.
+    await ctx.db.insert("executorActorSessions", {
+      userId: ACTOR_SENTINEL,
+      sessionId: SESSION_SENTINEL,
+      createdAt: NOW,
+      lastUsedAt: NOW,
     });
     const job = (
       leafId: SO,
@@ -163,7 +169,7 @@ describe("setUpStatus.forSet", () => {
     for (const sentinel of [ACTOR_SENTINEL, SESSION_SENTINEL, STARTER_SENTINEL, PLATFORM_SENTINEL, BATCH_SENTINEL]) {
       expect(text).not.toContain(sentinel);
     }
-    for (const key of ["actorUserId", "executorSession", "startedByUserId", "platformValue", "candidateBatchId", "platformData"]) {
+    for (const key of ["actorUserId", "executorActorSessions", "executorSession", "startedByUserId", "platformValue", "candidateBatchId", "platformData"]) {
       expect(text).not.toContain(key);
     }
   });

@@ -63,7 +63,13 @@ async function seed(t: T) {
       startedAt: 1,
       lastActivityAt: 1,
       actorUserId: ACTOR_SENTINEL,
-      executorSession: { sessionId: SESSION_SENTINEL, userId: ACTOR_SENTINEL, createdAt: NOW },
+    });
+    // The actor's session row (one per admin): nothing a public function returns may carry it.
+    await ctx.db.insert("executorActorSessions", {
+      userId: ACTOR_SENTINEL,
+      sessionId: SESSION_SENTINEL,
+      createdAt: NOW,
+      lastUsedAt: NOW,
     });
     const job = (leafId: SO, status: Doc<"setUpJobs">["status"], extra: Partial<Doc<"setUpJobs">> = {}) =>
       ctx.db.insert("setUpJobs", {
@@ -137,7 +143,7 @@ describe("what the Set Up tools hand an agent", () => {
 
     const wire = seen.join("\n");
     for (const sentinel of [...SENTINELS, ADMIN.subject]) expect(wire, sentinel).not.toContain(sentinel);
-    expect(wire).not.toMatch(/executorSession|actorUserId|startedByUserId|platformValue|candidateBatchId/);
+    expect(wire).not.toMatch(/executorSession|executorActorSessions|actorUserId|startedByUserId|platformValue|candidateBatchId/);
   });
 
   test("set_setup lists the parallels a set with no Base can pick from, by id and name, and set_build takes one", async () => {
@@ -171,7 +177,13 @@ describe("what the Set Up tools hand an agent", () => {
         startedAt: 1,
         lastActivityAt: 1,
         actorUserId: ACTOR_SENTINEL,
-        executorSession: { sessionId: SESSION_SENTINEL, userId: ACTOR_SENTINEL, createdAt: NOW },
+      });
+      // The actor's session row (one per admin): nothing a public function returns may carry it.
+      await ctx.db.insert("executorActorSessions", {
+        userId: ACTOR_SENTINEL,
+        sessionId: SESSION_SENTINEL,
+        createdAt: NOW,
+        lastUsedAt: NOW,
       });
       return { set, type, silver, gold };
     });

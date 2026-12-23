@@ -86,6 +86,8 @@ type ClerkOpts = {
   verify?: { status: number; body?: unknown };
   sessions?: Record<string, { user_id: string; status: string }>;
   mint?: { status: number; body?: unknown };
+  /** The Frontend API's answer to Create SignIn (default: a created session). */
+  signIn?: { status: number; body?: unknown; headers?: Record<string, string> };
 };
 
 function stubClerk(opts: ClerkOpts = {}) {
@@ -114,7 +116,15 @@ function stubClerk(opts: ClerkOpts = {}) {
           });
     }
     if (url.includes("/sign_in_tokens")) return reply(200, { token: TICKET });
+    // A development instance (the test key is `sk_test_`): the dev-browser token is asked for first.
+    if (url.endsWith("/v1/dev_browser")) return reply(200, { token: "dvb_not_a_secret" });
     if (url.includes("/client/sign_ins")) {
+      if (opts.signIn) {
+        return new Response(JSON.stringify(opts.signIn.body ?? {}), {
+          status: opts.signIn.status,
+          headers: opts.signIn.headers ?? {},
+        });
+      }
       return reply(200, { response: { created_session_id: CREATED_SESSION } });
     }
     if (url.includes("/tokens/")) {
@@ -559,7 +569,8 @@ describe("tools/call", () => {
       [
         "POST /v1/api_keys/verify",
         "POST /v1/sign_in_tokens",
-        "POST /v1/client/sign_ins?_is_native=1",
+        "POST /v1/dev_browser",
+        "POST /v1/client/sign_ins?_is_native=1&__clerk_db_jwt=dvb_not_a_secret",
         `POST /v1/sessions/${CREATED_SESSION}/tokens/convex`,
       ].sort(),
     );
@@ -1415,6 +1426,30 @@ describe("call limits", () => {
     expect(calls).toEqual(["POST https://api.clerk.com/v1/api_keys/verify"]);
     expect(deps.clients).toHaveLength(6);
     expect(deps.sessionsTaken).toHaveLength(7);
+  });
+
+  test("Clerk's own 429 on the sign-in is answered the same way, with Clerk's Retry-After, and nothing is stored or minted", async () => {
+    const calls = stubClerk({
+      signIn: {
+        status: 429,
+        body: { errors: [{ code: "too_many_requests", message: "slow down" }] },
+        headers: { "retry-after": "8" },
+      },
+    });
+    const deps = fakeDeps(async () => SETS_RESULT);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { res, json } = await callTool("sets_to_build", {}, deps);
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("8");
+    expect(json?.error.message).toMatch(/slow down/i);
+    expect(res.headers.get("mcp-session-id")).toBeNull();
+    expect(deps.clients).toHaveLength(0);
+    // One sign-in call (the dev-browser token came first), no mint.
+    expect(calls.filter((c) => c.includes("/client/sign_ins"))).toHaveLength(1);
+    expect(calls.some((c) => c.includes("/tokens/"))).toBe(false);
+    const line = warn.mock.calls.map((c) => String(c[0])).find((l) => l.includes("fapi_sign_in"))!;
+    expect(JSON.parse(line)).toMatchObject({ stage: "fapi_sign_in", status: 429, errorCode: "too_many_requests", retryAfterMs: 8000 });
+    warn.mockRestore();
   });
 
   test("the session budget refuses initialize and tools/list the same way, with no Clerk call", async () => {

@@ -23,7 +23,7 @@ export const FETCH_LINES_IN_FLIGHT = 3;
 /**
  * The driver's lease on the run (`fetchDriverLeaseUntil`): written when `start` schedules a driver and
  * renewed on every tick of the loop (a tick is at most `FETCH_POLL_MS` apart while anything is out).
- * The session sweep counts a live lease as open work, so the run's Clerk session is kept while it holds.
+ * Nothing else reads it: the actor's Clerk session is the admin's, not the run's (`executorSessions.ts`).
  */
 export const FETCH_LEASE_MS = 2 * 60 * 1000;
 
@@ -40,7 +40,7 @@ export const FETCH_REREAD_MS = 10_000;
 export const FETCH_LAP_MS = 7 * 60 * 1000;
 export const FETCH_DRAIN_MS = 60 * 1000;
 
-/** Laps in a row that never reached the fetch (Clerk down, limiter): the third gives up, as a job's third does. */
+/** Laps in a row that never reached the fetch (Clerk down): the third gives up, as a job's third does. */
 export const FETCH_STRANDED_LAPS = 3;
 
 /** Wait before a lap that never reached the fetch is tried again. */

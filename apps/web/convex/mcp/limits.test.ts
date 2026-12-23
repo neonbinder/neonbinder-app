@@ -8,10 +8,13 @@ import rateLimiterTest from "@convex-dev/rate-limiter/test";
 import { describe, expect, test } from "vitest";
 import schema from "../schema";
 import {
+  CLERK_SIGN_INS_PER_WINDOW,
+  CLERK_SIGN_IN_WINDOW_MS,
   MCP_CALLS_PER_MINUTE,
   MCP_SESSIONS_PER_MINUTE,
   MCP_WRITES_PER_MINUTE,
   REFUSAL_WAIT_INTERVAL_MS,
+  takeClerkSignIn,
   takeMcpCall,
   takeMcpRefusalReportWait,
   takeMcpSession,
@@ -98,26 +101,85 @@ describe("takeMcpCall refusals", () => {
   });
 });
 
+/** Moves the clock `ms` on for one block (the limiter reads `Date.now`). */
+async function later<T>(ms: number, body: () => Promise<T>): Promise<T> {
+  const real = Date.now;
+  const base = real();
+  Date.now = () => base + ms;
+  try {
+    return await body();
+  } finally {
+    Date.now = real;
+  }
+}
+
 describe("takeMcpSession", () => {
-  test("6 new sessions a minute per user: the 7th is refused, another user is not", async () => {
+  test("6 new sessions a minute per user (one token back every 10 s): the next is refused, another user is not", async () => {
     const t = newT();
     expect(MCP_SESSIONS_PER_MINUTE).toBe(6);
-    for (let i = 0; i < MCP_SESSIONS_PER_MINUTE; i += 1) {
-      expect((await takeSession(t, "user_a")).ok).toBe(true);
-    }
-    const refused = await takeSession(t, "user_a");
-    expect(refused.ok).toBe(false);
-    if (!refused.ok) {
-      expect(refused.retryAfterSeconds).toBeGreaterThanOrEqual(1);
-      expect(refused.retryAfterSeconds).toBeLessThanOrEqual(60);
-    }
-    expect((await takeSession(t, "user_b")).ok).toBe(true);
+    // The shared bucket is 4 per 10 s, so the first four take one window; the user's own budget refills
+    // one token in that time, so seven in all are allowed before the eighth is refused.
+    for (let i = 0; i < 4; i += 1) expect((await takeSession(t, "user_a")).ok).toBe(true);
+    await later(CLERK_SIGN_IN_WINDOW_MS + 100, async () => {
+      for (let i = 4; i < MCP_SESSIONS_PER_MINUTE + 1; i += 1) expect((await takeSession(t, "user_a")).ok).toBe(true);
+      const refused = await takeSession(t, "user_a");
+      expect(refused.ok).toBe(false);
+      if (!refused.ok) {
+        expect(refused.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+        expect(refused.retryAfterSeconds).toBeLessThanOrEqual(60);
+      }
+      expect((await takeSession(t, "user_b")).ok).toBe(true);
+    });
   });
 
   test("the session budget is separate from the call budgets", async () => {
     const t = newT();
-    for (let i = 0; i < MCP_SESSIONS_PER_MINUTE; i += 1) await takeSession(t, "user_a");
+    for (let i = 0; i < 4; i += 1) await takeSession(t, "user_a");
     expect(await take(t, { subject: "user_a", credentialId: "ak_a" }, "calls")).toBe(true);
+  });
+
+  test("openSession waits on the SHARED Clerk bucket: 4 per 10 s across every user, refused with the wait, refilled after", async () => {
+    const t = newT();
+    expect(CLERK_SIGN_INS_PER_WINDOW).toBe(4);
+    expect(CLERK_SIGN_IN_WINDOW_MS).toBe(10_000);
+    // Four users, one each: the bucket is the deployment's, not the user's.
+    for (const user of ["user_a", "user_b", "user_c", "user_d"]) expect((await takeSession(t, user)).ok).toBe(true);
+    const refused = await takeSession(t, "user_e");
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) {
+      expect(refused.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+      expect(refused.retryAfterSeconds).toBeLessThanOrEqual(10);
+      expect(refused.retryAfterMs).toBeGreaterThan(0);
+    }
+    await later(CLERK_SIGN_IN_WINDOW_MS + 100, async () => {
+      expect((await takeSession(t, "user_e")).ok).toBe(true);
+    });
+  });
+
+  test("the executor and the MCP take from the same bucket", async () => {
+    const t = newT();
+    const exec = () => t.run(async (ctx) => takeClerkSignIn(ctx as never));
+    expect((await exec()).ok).toBe(true);
+    expect((await exec()).ok).toBe(true);
+    expect((await takeSession(t, "user_a")).ok).toBe(true);
+    expect((await takeSession(t, "user_b")).ok).toBe(true);
+    // Four taken between them: the next of either kind waits.
+    expect((await exec()).ok).toBe(false);
+    expect((await takeSession(t, "user_c")).ok).toBe(false);
+  });
+
+  test("a user the per-user budget refuses spends nothing of the shared bucket", async () => {
+    const t = newT();
+    const exec = () => t.run(async (ctx) => takeClerkSignIn(ctx as never));
+    // user_a spends his own budget over two windows (seven, as above), then is refused by it.
+    for (let i = 0; i < 4; i += 1) await takeSession(t, "user_a");
+    await later(CLERK_SIGN_IN_WINDOW_MS + 100, async () => {
+      for (let i = 4; i < 7; i += 1) await takeSession(t, "user_a");
+      expect((await takeSession(t, "user_a")).ok).toBe(false);
+      // Three of the four shared tokens of this window are gone; the refused one took none.
+      expect((await exec()).ok).toBe(true);
+      expect((await exec()).ok).toBe(false);
+    });
   });
 });
 
