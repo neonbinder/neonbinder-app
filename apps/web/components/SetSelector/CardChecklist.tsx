@@ -3,6 +3,7 @@ import { useQuery, useAction, useMutation, useConvex } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { userFacingMessage } from "../../lib/errors/user-facing-message";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
+import { Link } from "react-router";
 import { api } from "../../convex/_generated/api";
 import type { GenericId } from "convex/values";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -3335,14 +3336,27 @@ export default function CardChecklist({
     <div className="w-full flex flex-col gap-4">
       <div className="bg-raised p-6 rounded-lg shadow">
         <div className="flex items-center justify-between mb-4 gap-2 flex-wrap">
-          <h2 className="text-xl font-semibold">
-            Cards{" "}
+          {/* Stacked, not side by side: the link must not push the buttons
+              beside it onto a second line. */}
+          <div className="flex flex-col items-start">
+            <h2 className="text-xl font-semibold">
+              Cards{" "}
+              {cards.length > 0 && (
+                <span className="text-sm font-normal text-ink-3">
+                  ({cards.length})
+                </span>
+              )}
+            </h2>
+            {/* NEO-939 — the scans NB matches this checklist against. */}
             {cards.length > 0 && (
-              <span className="text-sm font-normal text-ink-3">
-                ({cards.length})
-              </span>
+              <Link
+                to={`/catalog/reference-scans?checklist=${variantId}`}
+                className="rounded py-0.5 text-sm text-neon-blue-text underline underline-offset-4 focus-outline"
+              >
+                See matching scans
+              </Link>
             )}
-          </h2>
+          </div>
           {!showAddForm && (
             // NEO-341: `flex-wrap` — Add Card, Add Cross-Release Cards and
             // Refresh measure ~400px together, wider than a phone's card

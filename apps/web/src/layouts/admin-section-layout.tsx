@@ -60,6 +60,10 @@ export const CATALOG_SECTIONS = [
   // NEO-856. The words sticker captions are shortened with; vocabulary about
   // cards like Tags, so it sits right beside it.
   { label: "Caption Words", path: "/catalog/caption-words" },
+  // NEO-939. The card scans NB matches a checklist against; a view over one
+  // checklist rather than a vocabulary, so it comes last. One short word: nine
+  // tabs have to fit one line.
+  { label: "Scans", path: "/catalog/reference-scans" },
 ];
 
 /** The tab that carries the open-request count. */
@@ -132,8 +136,9 @@ function SectionShell({
       <nav aria-label={`${title} sections`} className="border-b border-rule">
         {/* Wraps rather than scrolls horizontally: a scrolling strip would hide
             tools off-screen, and you cannot use what you cannot see. One line
-            on desktop (NEO-944); a phone may wrap it. */}
-        <ul className="flex flex-wrap gap-x-4 sm:gap-x-6 gap-y-2">
+            on desktop (NEO-944); a phone may wrap it. The gap is 16px so
+            Catalog's nine still fit at 1024px (NEO-939). */}
+        <ul className="flex flex-wrap gap-x-4 gap-y-2">
           {tools.map((tool) => (
             <li key={tool.path}>
               <SectionLink tool={tool} lit={lit} count={tool.path === count?.path ? count.text : null} />
