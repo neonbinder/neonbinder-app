@@ -37,7 +37,7 @@ import type { TidyRow, TidyTileProps } from "../tile-types";
  * the data (`unknownTag` item of `deriveCardAttention`, fed by the one
  * `api.attributeTags.list` subscription), never stored: the tile, and the card's
  * place in the walk, go the moment the vocabulary has a row for the token,
- * wherever it was written (this tile or Admin → Tags).
+ * wherever it was written (this tile or Catalog → Tags).
  *
  * One block per unknown tag on the card: the token, the cards of this
  * checklist that carry it, what the answer covers (every card in NeonBinder,

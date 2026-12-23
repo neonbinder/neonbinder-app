@@ -67,7 +67,7 @@ const job = (leafId: string, status: string = "built"): SetUpJobView =>
 
 const PINK = { total: 10, attention: 3, blocking: false };
 const CLEAN = { total: 10, attention: 0, blocking: false };
-const BASE_URL = "/admin/set-builder?sport=s1&set=set1";
+const BASE_URL = "/catalog/set-builder?sport=s1&set=set1";
 
 function Where() {
   const location = useLocation();

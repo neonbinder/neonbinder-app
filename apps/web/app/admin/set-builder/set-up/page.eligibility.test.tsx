@@ -53,7 +53,7 @@ vi.mock("./set-up-facts", () => ({
     insertType: undefined,
     parallelType: undefined,
     baseMapped: false,
-    builderPath: "/admin/set-builder?set=set1",
+    builderPath: "/catalog/set-builder?set=set1",
   }),
 }));
 vi.mock("./ChecklistStep", () => ({
@@ -74,7 +74,7 @@ const NOTHING_TO_SET_UP = "Nothing to set up here: this set's cards are already 
 
 function renderWizard() {
   return render(
-    <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1"]}>
+    <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1"]}>
       <SetUpPage />
     </MemoryRouter>,
   );
@@ -102,7 +102,7 @@ describe("Set Up page, brand new sets only", () => {
     state.eligibility = { eligible: false, hasRun: false };
     renderWizard();
     expect(screen.getByText(NOTHING_TO_SET_UP)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Back to the Set Builder" }).getAttribute("href")).toBe("/admin/set-builder");
+    expect(screen.getByRole("link", { name: "Back to the Set Builder" }).getAttribute("href")).toBe("/catalog/set-builder");
     expect(screen.queryByRole("navigation", { name: "Set up steps" })).toBeNull();
   });
 
@@ -159,7 +159,7 @@ describe("Set Up page, the marketplace fetch starts when the wizard opens (NEO-6
     expect(screen.getByRole("heading", { name: "Checklist step" })).toBeTruthy();
     expect(state.start).toHaveBeenCalledTimes(1);
     rerender(
-      <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1"]}>
+      <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1"]}>
         <SetUpPage />
       </MemoryRouter>,
     );
@@ -193,8 +193,8 @@ describe("Set Up page, the marketplace fetch starts when the wizard opens (NEO-6
 });
 
 describe("Set Up page, Build after a finished run (NEO-779)", () => {
-  const BUILD = "/admin/set-builder/set-up?set=set1&step=build";
-  const FETCH = "/admin/set-builder/set-up?set=set1&step=fetch";
+  const BUILD = "/catalog/set-builder/set-up?set=set1&step=build";
+  const FETCH = "/catalog/set-builder/set-up?set=set1&step=fetch";
   function Forward() {
     const navigate = useNavigate();
     return <button onClick={() => void navigate(1)}>Go to Build</button>;

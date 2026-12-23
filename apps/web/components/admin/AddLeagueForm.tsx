@@ -23,16 +23,16 @@ import { userFacingMessage } from "@/lib/errors/user-facing-message";
  * when the league would come into existence.
  *
  * So there is now one form and two ways to reach it: this component, in the
- * detail column on `/admin/leagues` and in a modal on `/admin/teams`. That
+ * detail column on `/catalog/leagues` and in a modal on `/catalog/teams`. That
  * matters beyond tidiness. The inline version had no duplicate guard at all —
  * an operator could type "Amer. League" into a team and create the exact second
- * row that `/admin/leagues` exists to fold back together. Sharing the form
+ * row that `/catalog/leagues` exists to fold back together. Sharing the form
  * means sharing `nearMatches`, and the guard arrives on the screen that most
  * needed it.
  *
  * ## What the two surfaces differ on, and nothing else
- * - **The sport.** On `/admin/leagues` it is a choice (`sports` + a select).
- *   On `/admin/teams` the team already fixes it, so `lockSport` renders it as
+ * - **The sport.** On `/catalog/leagues` it is a choice (`sports` + a select).
+ *   On `/catalog/teams` the team already fixes it, so `lockSport` renders it as
  *   read-only text — the same recessed, non-`disabled` field treatment
  *   `LeagueDetail` uses for its own unchangeable sport, for the same reason:
  *   `disabled`'s opacity takes the text under the 4.5:1 floor.
@@ -282,8 +282,8 @@ export interface AddLeagueFormProps {
   /** Choices for the sport select. Not read at all when `lockSport`. */
   sports: SportRow[];
   /**
-   * Pre-selected sport — the list's sport filter on `/admin/leagues`, the
-   * team's own sport on `/admin/teams`. Required in practice when `lockSport`,
+   * Pre-selected sport — the list's sport filter on `/catalog/leagues`, the
+   * team's own sport on `/catalog/teams`. Required in practice when `lockSport`,
    * since there is then no way to pick one.
    */
   sportId: Id<"selectorOptions"> | null;
@@ -300,7 +300,7 @@ export interface AddLeagueFormProps {
   /**
    * Where focus goes on mount.
    *
-   * `heading` (the default) is for `/admin/leagues`, where the form REPLACES
+   * `heading` (the default) is for `/catalog/leagues`, where the form REPLACES
    * the detail column: the control that opened it is still mounted but the
    * column under it changed wholesale, and for a screen-reader or keyboard user
    * nothing says so. The heading announces "Add a league, heading level 3" and

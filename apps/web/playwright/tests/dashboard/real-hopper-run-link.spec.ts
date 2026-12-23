@@ -51,8 +51,8 @@ test(
     const run = block.getByRole("link", { name: "Finish this run into Main on Collection", exact: true });
     await run.click();
     await expect(page).toHaveURL(new RegExp(`/collection\\?tab=add&run=${runId}$`));
-    // The run screen shows: its workspace carries a Pairing column, which the tab shows only for an open run.
-    await expect(page.getByRole("region", { name: /^Pairing, \d+$/ })).toBeVisible();
+    // The run screen shows: its workspace carries a Pairing & matching column, which the tab shows only for an open run.
+    await expect(page.getByRole("region", { name: /^Pairing & matching, \d+$/ })).toBeVisible();
 
     // Back comes home, to the dashboard with its hopper.
     await page.goBack();

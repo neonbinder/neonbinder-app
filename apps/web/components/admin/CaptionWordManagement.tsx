@@ -8,14 +8,14 @@ import NeonButton from "@/components/modules/NeonButton";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 
 /**
- * NEO-856 — Admin → Caption Words: the two lists the sticker caption
+ * NEO-856 — Catalog → Caption Words: the two lists the sticker caption
  * generator reads.
  *
  * Jason: "I would suggest we build a table in the admin section that holds
  * these accepted abbreviations for captions and only use those", and "we will
  * need a list of 'droppable' words, Dual would be on that list... We can add to
  * that list over time." A player's short name (Pete Crow-Armstrong to PCA) is kept
- * on the player record, in Admin → Players, not here (Jason, 2026-12-18). The
+ * on the player record, in Catalog → Players, not here (Jason, 2026-12-18). The
  * rules live in `convex/lib/stickerCaption.ts`; this screen only keeps the words. A saved caption is never rewritten when a word changes.
  *
  * Modelled on Tags (`TagManagement`): same row shell, same live region, same

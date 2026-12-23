@@ -17,8 +17,8 @@ export type SetsToBuildDoor = "setUp" | "sync";
  * The wizard link carries where it came from (NEO-872), and the Sport filter when one is set, so Done returns here.
  */
 export function setsToBuildHref(setId: string, door: SetsToBuildDoor, sportId?: string): string {
-  if (door === "sync") return `/admin/set-builder?set=${encodeURIComponent(setId)}`;
-  const base = `/admin/set-builder/set-up?set=${encodeURIComponent(setId)}&${FROM_PARAM}=${FROM_SETS_TO_BUILD}`;
+  if (door === "sync") return `/catalog/set-builder?set=${encodeURIComponent(setId)}`;
+  const base = `/catalog/set-builder/set-up?set=${encodeURIComponent(setId)}&${FROM_PARAM}=${FROM_SETS_TO_BUILD}`;
   return sportId ? `${base}&${SPORT_PARAM}=${encodeURIComponent(sportId)}` : base;
 }
 
@@ -139,7 +139,7 @@ export default function SetsToBuild() {
           Sets to Build
           {count && <span className="sr-only">,</span>}
         </span>
-        {count && <span className="text-base font-bold text-neon-orange-text">{count}</span>}
+        {count && <span className="text-base font-bold text-neon-lime-text">{count}</span>}
       </h2>
       {sports && (
         <label htmlFor={selectId} className="block w-full min-w-0 sm:w-64">

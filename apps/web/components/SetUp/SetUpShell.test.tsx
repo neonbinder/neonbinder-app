@@ -147,7 +147,7 @@ describe("Set Up shell structure", () => {
   });
 
   it("puts the link line above the card, apart from the step list", () => {
-    renderShell(<h2>Now</h2>, <a href="/admin/set-builder">Back to the Set Builder</a>);
+    renderShell(<h2>Now</h2>, <a href="/catalog/set-builder">Back to the Set Builder</a>);
     expect(screen.getByRole("link", { name: "Back to the Set Builder" })).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Set up steps" })).toBeTruthy();
   });
@@ -219,7 +219,7 @@ describe("Set Up shell: what sticks to the bottom of the screen (NEO-716)", () =
   });
 
   it("leaves the same gap under the card as above it, and floats the footer that far off the screen's bottom, page colour beneath (NEO-724)", () => {
-    const { container } = renderShell(<h2>Now</h2>, <a href="/admin/set-builder">Back to the Set Builder</a>);
+    const { container } = renderShell(<h2>Now</h2>, <a href="/catalog/set-builder">Back to the Set Builder</a>);
     const wrapper = screen.getByRole("link", { name: "Back to the Set Builder" }).closest(".space-y-3");
     // `space-y-3` is the gap above the card (0.75rem); the bottom padding is the same step.
     expect(wrapper?.className).toContain("pb-3");

@@ -37,9 +37,9 @@ describe("the admin tiles", () => {
     const links = within(section).getAllByRole("link");
     expect(links.map((l) => l.getAttribute("href"))).toEqual([MLB_REVIEW_PLAYERS_HREF, MLB_REVIEW_TEAMS_HREF, SETS_TO_BUILD_HREF]);
     expect(links.map((l) => l.textContent)).toEqual(["MLB players 12 to review", "MLB teams 3 to review", "648 sets to build Open Sets to Build"]);
-    expect(links[0].getAttribute("href")).toBe("/admin/players?review=1");
-    expect(links[1].getAttribute("href")).toBe("/admin/teams?review=1");
-    expect(links[2].getAttribute("href")).toBe("/admin/sets-to-build");
+    expect(links[0].getAttribute("href")).toBe("/catalog/players?review=1");
+    expect(links[1].getAttribute("href")).toBe("/catalog/teams?review=1");
+    expect(links[2].getAttribute("href")).toBe("/catalog/sets-to-build");
     // One section, one heading, one list: the tiles are not scattered across the page.
     expect(screen.getAllByRole("heading")).toHaveLength(1);
     expect(screen.getAllByRole("list")).toHaveLength(1);

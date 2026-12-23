@@ -16,7 +16,8 @@ import type { CopyPhotos, PhotoUrls } from "../data/types";
  * live reads it subscribes to: the placeholder job's images and pairs, and the
  * run's matches. Pure, so the stage rules are tested without Convex.
  *
- * Every photo is in exactly one lane, left to right as the pipeline works:
+ * Every photo is in exactly one lane, left to right as the pipeline works
+ * (the screen draws Pairing and Matching as one column, "Pairing & matching"):
  *
  *   Reading:  uploaded, not cropped and read yet;
  *   Pairing:  read (or failed) and not in a pair: the loose pile;

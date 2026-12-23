@@ -85,7 +85,7 @@ test(
       const runStatus = page.getByRole("status").filter({ hasText: /^(Working on your photos\.|Everything is read\..*|Done reading\..*|\d+ saved\..*)$/ });
       await expect(runStatus).toHaveText("Everything is read. 1 waiting for you, 0 saved.", { timeout: PIPELINE });
       const waiting = page.getByRole("region", { name: /^Needs you, \d+$/ });
-      const pairing = page.getByRole("region", { name: /^Pairing, \d+$/ });
+      const pairing = page.getByRole("region", { name: /^Pairing & matching, \d+$/ });
       const tile = waiting.getByRole("article", { name: label, exact: true });
       await expect(tile.getByText(/^Matched \d+%$/)).toBeVisible();
 
@@ -103,7 +103,7 @@ test(
       // Its pair is gone: the card left Needs you, the back waits loose.
       await expect(waiting).toHaveAccessibleName("Needs you, 0");
       await expect(tile).toHaveCount(0);
-      await expect(pairing).toHaveAccessibleName("Pairing, 2");
+      await expect(pairing).toHaveAccessibleName("Pairing & matching, 2");
       await expectAccessible(page, { label: "Add cards, a photo that couldn't be read, with Crop by hand" });
 
       // --- Crop by hand: the scan's original, no auto crop to start from ---------------------------
@@ -141,7 +141,7 @@ test(
       await expect(pairing.getByText("Couldn't read it", { exact: true })).toHaveCount(0);
       // It pairs with its back again and the card is matched, on the new read.
       await expect(runStatus).toHaveText("Everything is read. 1 waiting for you, 0 saved.", { timeout: EDIT_LANDS });
-      await expect(pairing).toHaveAccessibleName("Pairing, 0");
+      await expect(pairing).toHaveAccessibleName("Pairing & matching, 0");
       await expect(waiting).toHaveAccessibleName("Needs you, 1");
       await expect(tile.getByText(/^Read: #160 · .*mcfadden/i)).toBeVisible();
       await expect(tile.getByText(/^Matched \d+%$/)).toBeVisible();

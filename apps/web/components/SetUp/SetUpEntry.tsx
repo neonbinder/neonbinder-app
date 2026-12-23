@@ -40,7 +40,7 @@ export default function SetUpEntry({
       <NeonButton asChild>
         <Link
           to={{
-            pathname: "/admin/set-builder/set-up",
+            pathname: "/catalog/set-builder/set-up",
             search: eligibility.linking ? `?set=${setId}&step=fetch` : `?set=${setId}`,
           }}
         >

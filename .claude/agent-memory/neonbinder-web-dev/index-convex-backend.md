@@ -114,3 +114,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Status read never spreads a doc; sentinel test proves it](reference_status_read_never_spreads_a_doc_and_a_sentinel_test_proves_it.md) — plant sentinels in private fields, stringify the answer, bisect documentsRead
 - [A shared door must not reset one caller's state](reference_a_door_shared_by_callers_must_not_reset_one_callers_state.md) — ensureRunState's re-arm reset wiped fetch counters; reset in `go` only, key on the door's rearm flag
 - [Worker poll idle](reference_worker_poll_idle_is_a_fixed_delay_plus_read_latency.md) — kick the watch from the write that readies data; tick from read START; measure with a loopback-client Proxy + convex logs
+- [Live count over a growing range](reference_live_count_over_a_growing_range.md) — count in windows by _creationTime from a start mark; ~3 reads per row; reserved box so the line never jumps

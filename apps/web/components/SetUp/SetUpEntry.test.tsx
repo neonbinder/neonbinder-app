@@ -62,7 +62,7 @@ describe("SetUpEntry", () => {
     hoisted.eligibility = { eligible: true, hasRun: false };
     renderEntry();
     const link = screen.getByRole("link", { name: "Set up this set" });
-    expect(link.getAttribute("href")).toBe("/admin/set-builder/set-up?set=set1");
+    expect(link.getAttribute("href")).toBe("/catalog/set-builder/set-up?set=set1");
     expect(hoisted.jobsArg).toBeUndefined();
   });
 
@@ -118,7 +118,7 @@ describe("SetUpEntry", () => {
       hoisted.eligibility = { eligible: true, hasRun: false, linking: true };
       renderEntry();
       expect(screen.getByRole("link", { name: "Set up this set" }).getAttribute("href")).toBe(
-        "/admin/set-builder/set-up?set=set1&step=fetch",
+        "/catalog/set-builder/set-up?set=set1&step=fetch",
       );
       expect(hoisted.jobsArg).toBeUndefined();
     });
@@ -127,7 +127,7 @@ describe("SetUpEntry", () => {
       hoisted.eligibility = { eligible: true, hasRun: false, linking: false };
       renderEntry();
       expect(screen.getByRole("link", { name: "Set up this set" }).getAttribute("href")).toBe(
-        "/admin/set-builder/set-up?set=set1",
+        "/catalog/set-builder/set-up?set=set1",
       );
     });
 
@@ -136,7 +136,7 @@ describe("SetUpEntry", () => {
       hoisted.jobs = [{ status: "built" }, { status: "skipped" }];
       renderEntry();
       expect(screen.getByRole("link", { name: "Link remaining cards" }).getAttribute("href")).toBe(
-        "/admin/set-builder/set-up?set=set1&step=fetch",
+        "/catalog/set-builder/set-up?set=set1&step=fetch",
       );
       expect(screen.queryByRole("link", { name: "Continue set up" })).toBeNull();
       expect(screen.queryByRole("link", { name: "Set up this set" })).toBeNull();

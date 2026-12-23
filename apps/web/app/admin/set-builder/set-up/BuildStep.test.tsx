@@ -178,7 +178,7 @@ vi.mock("@/components/SetUp/footer-host", () => ({
   ),
 }));
 
-const BUILDER_PATH = "/admin/set-builder?sport=s1&year=y1&brand=b1&set=set1";
+const BUILDER_PATH = "/catalog/set-builder?sport=s1&year=y1&brand=b1&set=set1";
 const props = {
   setId: "set1" as Id<"selectorOptions">,
   facts: {
@@ -196,7 +196,7 @@ function Where() {
   return <output aria-label="where">{location.pathname + location.search}</output>;
 }
 
-function renderStep(url: string | { pathname: string; search: string; state?: unknown } = "/admin/set-builder/set-up?set=set1&step=build") {
+function renderStep(url: string | { pathname: string; search: string; state?: unknown } = "/catalog/set-builder/set-up?set=set1&step=build") {
   return render(
     <MemoryRouter initialEntries={[url]}>
       <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
@@ -264,7 +264,7 @@ describe("Build step", () => {
   it("asks again the moment a held parallel's source stops holding it back (production's watchHold)", () => {
     hoisted.attention = { i1: { total: 20, attention: 4, blocking: true } };
     const stepElement = () => (
-      <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
+      <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1&step=build"]}>
         <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
         <Where />
       </MemoryRouter>
@@ -319,7 +319,7 @@ describe("Build step", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
     hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "built" })];
     view.rerender(
-      <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
+      <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1&step=build"]}>
         <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
       </MemoryRouter>,
     );
@@ -352,7 +352,7 @@ describe("Build step", () => {
   });
 
   it("ignores a pasted row that is not one of this run's built rows", () => {
-    renderStep("/admin/set-builder/set-up?set=set1&step=build&tidy=first&row=nonsense");
+    renderStep("/catalog/set-builder/set-up?set=set1&step=build&tidy=first&row=nonsense");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -404,7 +404,7 @@ describe("Build step", () => {
     fireEvent.click(screen.getByRole("button", { name: "Skip Rookies" }));
     hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "skipped" }), failed("Stars", "i2")];
     view.rerender(
-      <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
+      <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1&step=build"]}>
         <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
       </MemoryRouter>,
     );
@@ -413,7 +413,7 @@ describe("Build step", () => {
     fireEvent.click(screen.getByRole("button", { name: "Skip Stars" }));
     hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "skipped" }), job({ name: "Stars", leafId: "i2", status: "skipped" })];
     view.rerender(
-      <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
+      <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1&step=build"]}>
         <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
       </MemoryRouter>,
     );
@@ -425,7 +425,7 @@ describe("Build step", () => {
   it("Done is held until every row is built, then leaves for the Set Builder", () => {
     renderStep();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.getByLabelText("where").textContent).toContain("/admin/set-builder/set-up");
+    expect(screen.getByLabelText("where").textContent).toContain("/catalog/set-builder/set-up");
     expect(screen.getByText("Still building.")).toBeTruthy();
   });
 
@@ -438,21 +438,21 @@ describe("Build step", () => {
 
   it("Done returns to Sets to Build when the wizard was opened from it, with the same sport (NEO-872)", () => {
     hoisted.jobs = [ROOKIES];
-    renderStep("/admin/set-builder/set-up?set=set1&step=build&from=sets-to-build&sport=sp1");
+    renderStep("/catalog/set-builder/set-up?set=set1&step=build&from=sets-to-build&sport=sp1");
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.getByLabelText("where").textContent).toBe("/admin/sets-to-build?sport=sp1");
+    expect(screen.getByLabelText("where").textContent).toBe("/catalog/sets-to-build?sport=sp1");
   });
 
   it("Done returns to Sets to Build with no sport when none was selected (NEO-872)", () => {
     hoisted.jobs = [ROOKIES];
-    renderStep("/admin/set-builder/set-up?set=set1&step=build&from=sets-to-build");
+    renderStep("/catalog/set-builder/set-up?set=set1&step=build&from=sets-to-build");
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.getByLabelText("where").textContent).toBe("/admin/sets-to-build");
+    expect(screen.getByLabelText("where").textContent).toBe("/catalog/sets-to-build");
   });
 
   it("Done never follows a path named in the URL (NEO-872)", () => {
     hoisted.jobs = [ROOKIES];
-    renderStep("/admin/set-builder/set-up?set=set1&step=build&from=%2Fadmin%2Fusers");
+    renderStep("/catalog/set-builder/set-up?set=set1&step=build&from=%2Fadmin%2Fusers");
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.getByLabelText("where").textContent).toBe(BUILDER_PATH);
   });
@@ -559,7 +559,7 @@ describe("Build step", () => {
     hoisted.jobs = [];
     let finish: () => void = () => {};
     hoisted.start.mockImplementationOnce(() => new Promise<undefined>((resolve) => (finish = () => resolve(undefined))));
-    renderStep({ pathname: "/admin/set-builder/set-up", search: "?set=set1&step=build", state: { from: "attributes" } });
+    renderStep({ pathname: "/catalog/set-builder/set-up", search: "?set=set1&step=build", state: { from: "attributes" } });
     await waitFor(() => expect(hoisted.start).toHaveBeenCalledTimes(1));
     const list = screen.getByRole("list", { name: "Build results" });
     expect(Array.from(list.querySelectorAll("li")).map((li) => li.textContent)).toEqual([
@@ -586,7 +586,7 @@ describe("Build step", () => {
   it("opened by Attributes, a refused start falls back to Build it with the server's sentence", async () => {
     hoisted.jobs = [];
     hoisted.start.mockRejectedValueOnce(new ConvexError("Set Up is for a set with no cards yet."));
-    renderStep({ pathname: "/admin/set-builder/set-up", search: "?set=set1&step=build", state: { from: "attributes" } });
+    renderStep({ pathname: "/catalog/set-builder/set-up", search: "?set=set1&step=build", state: { from: "attributes" } });
     expect((await screen.findByRole("alert")).textContent).toBe("Set Up is for a set with no cards yet.");
     expect(screen.getByText("Nothing is building yet. Press Build it to start.")).toBeTruthy();
   });
@@ -598,7 +598,7 @@ describe("Build step", () => {
     button.focus();
     hoisted.jobs = [ROOKIES];
     view.rerender(
-      <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
+      <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1&step=build"]}>
         <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
         <Where />
       </MemoryRouter>,
@@ -621,7 +621,7 @@ describe("Tidy Up All (NEO-681, Jason 2026-11-28)", () => {
   const B = job({ name: "Stars", leafId: "i2" });
   const C = job({ name: "Legends", leafId: "i3" });
   const pink = (attention = 2) => ({ total: 10, attention, blocking: false });
-  const BUILD_URL = "/admin/set-builder/set-up?set=set1&step=build";
+  const BUILD_URL = "/catalog/set-builder/set-up?set=set1&step=build";
   const where = () => screen.getByLabelText("where").textContent ?? "";
   const dialog = (leafId: string) => screen.getByRole("dialog", { name: `Tidy up walk for ${leafId}` });
   const frames = (n = 3) =>
@@ -871,7 +871,7 @@ describe("a set with no Base (NEO-791)", () => {
     insertType: undefined,
     parallelType: { _id: "par1" },
   } as never;
-  const FROM_ATTRIBUTES = { pathname: "/admin/set-builder/set-up", search: "?set=set1&step=build", state: { from: "attributes" } };
+  const FROM_ATTRIBUTES = { pathname: "/catalog/set-builder/set-up", search: "?set=set1&step=build", state: { from: "attributes" } };
   const entry = (id: string, value: string) => ({ _id: id, value });
   const PICKABLE = { parallels: [entry("pa", "Silver Wave"), entry("pb", "Bronze Wave")], truncated: false, sourcePickable: true };
   const PICKED = {
@@ -881,7 +881,7 @@ describe("a set with no Base (NEO-791)", () => {
     sourcePickable: true,
   };
 
-  function renderNoBase(url: string | typeof FROM_ATTRIBUTES = "/admin/set-builder/set-up?set=set1&step=build", facts: unknown = NO_BASE_FACTS) {
+  function renderNoBase(url: string | typeof FROM_ATTRIBUTES = "/catalog/set-builder/set-up?set=set1&step=build", facts: unknown = NO_BASE_FACTS) {
     return render(
       <MemoryRouter initialEntries={[url]}>
         <BuildStep {...props} facts={facts as never} fetchSettled={hoisted.fetchSettled} />

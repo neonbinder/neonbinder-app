@@ -94,3 +94,65 @@ describe("the demo's Add cards tab and the common price (NEO-844)", () => {
     expect(screen.queryByText(/Price tag first/)).toBeNull();
   });
 });
+
+describe("the demo's lanes (NEO-943)", () => {
+  it("draws pairing and matching as one column", async () => {
+    renderTab("collection");
+    await ready();
+    expect(screen.getByRole("heading", { name: "Pairing & matching" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Pairing" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Matching" })).toBeNull();
+  });
+
+  // The demo script runs on an interval; the tenth front lands without its back at 9s.
+  const at10s = async (check: () => void) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderTab("collection");
+      await ready();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_500);
+      });
+      check();
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it("counts a loose scan in the lane and the counter strip", async () => {
+    await at10s(() => {
+      const lane = screen.getByRole("region", { name: /^Pairing & matching, / });
+      expect(within(lane).getByRole("heading", { name: /^Waiting for a partner/ }).textContent).toBe("Waiting for a partner (1)");
+      // The loose scan's tile and the pairs still in pairing or matching.
+      const tiles = within(lane).getAllByRole("listitem").length;
+      expect(tiles).toBeGreaterThan(1);
+      expect(lane.getAttribute("aria-label")).toBe(`Pairing & matching, ${tiles}`);
+      expect(screen.getByText("Pairing & matching", { selector: "dt" }).parentElement?.querySelector("dd")?.textContent).toBe(
+        String(tiles),
+      );
+    });
+  });
+
+  it("says a scan's file name to a screen reader only, except on a card that needs you", async () => {
+    await at10s(() => {
+      // Each element holding a file name of its own, and whether it is drawn.
+      const fileNames = (within_: HTMLElement) =>
+        Array.from(within_.querySelectorAll<HTMLElement>("*"))
+          .filter((el) => Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && /scan_\d{4}[ab]\.jpg/.test(n.textContent!)))
+          .map((el) => ({ drawn: el.closest(".sr-only") === null }));
+
+      const lane = screen.getByRole("region", { name: /^Pairing & matching, / });
+      expect(within(lane).getByRole("heading", { name: /^Waiting for a partner/ })).toBeTruthy();
+      const tiles = within(lane).getAllByRole("listitem");
+      expect(tiles.length).toBeGreaterThan(1);
+      for (const tile of tiles) {
+        const names = fileNames(tile);
+        expect(names.length).toBeGreaterThan(0);
+        expect(names.filter((n) => n.drawn)).toEqual([]);
+      }
+
+      const needsYou = within(screen.getByRole("region", { name: /^Needs you, / })).getAllByRole("listitem");
+      expect(fileNames(needsYou[0]).some((n) => n.drawn)).toBe(true);
+    });
+  });
+});
