@@ -35,8 +35,14 @@
  *            (./redact.mjs), to a red result as `console`.
  *   wireLog — automatic (NEO-398, ./wire-log.ts). A red result carries
  *            `client-wire.log`: the context's page errors, console errors and
- *            warnings, navigations and Convex frames (type, request id and
- *            function path only), scrubbed by ./redact.mjs.
+ *            warnings, navigations, Convex frames (type, request id and
+ *            function path only), responses of 500 or over and failed, slow or
+ *            unanswered Clerk requests (NEO-584), scrubbed by ./redact.mjs.
+ *   context — also installs the Clerk stall wait (NEO-584, ./clerk-stall.ts) on
+ *            every page of the context: `goto` and `reload` (so `signIn` too)
+ *            wait, for up to 60 s, only while the page is on its sign-in gate and
+ *            Clerk is demonstrably not answering. Each wait is a `clerk-stall`
+ *            annotation.
  *
  * Plus `expectAccessible(page, { within?, label? })`, the axe check (below),
  * and Playwright's own `isMobile` fixture for the rare genuine layout branch.
@@ -49,6 +55,7 @@
 import { test as base, expect, type Browser, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
 import { checkAccessibility, type AccessibleOptions } from "./a11y";
 import { BscFake } from "./bscFake";
+import { recoverFromClerkStalls } from "./clerk-stall";
 import { EbayFake } from "./ebayFake";
 import { MyslabsFake } from "./myslabsFake";
 import { makeEnv, type FlowEnv } from "./env";
@@ -131,6 +138,7 @@ export const test = base.extend<{
       file: testInfo.file.split("/playwright/").pop() ?? "",
       retry: testInfo.retry,
     });
+    recoverFromClerkStalls(context, testInfo);
     await use(context);
   },
   signIn: async ({ page, env }, use) => {
@@ -259,6 +267,8 @@ async function resetWorkerAccount(
         throw new Error("gave up before the reset's page opened");
       }
       context = opened;
+      // NEO-584: a Clerk stall broke this very hop. WORKER_RESET_CAP_MS still bounds the whole chain.
+      recoverFromClerkStalls(opened, testInfo);
       const page = await opened.newPage();
       // The step budgets inside expectWorkerReset bound every wait but the first
       // navigation, which gets the launch gate.

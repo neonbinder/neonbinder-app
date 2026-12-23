@@ -96,6 +96,16 @@ Reference specs that show the patterns below:
      would void it recorded in the spec's own comment (`SELLER_ACCOUNT_CAP_MS`,
      60 s, is one: see "The seller account" under Worker-state seeding).
    Never invent a number, never raise one because a run was slow.
+   **A Clerk stall is waited out by the harness, not by a spec** (Jason,
+   2026-12-23, NEO-584). Clerk's development instance now and then stops
+   answering for 20-30 s, and the page sits on "Loading..." or
+   "[testing] ...". `page.goto`, `page.reload` and `signIn` then wait up to
+   60 s (`support/clerk-stall.ts`), only while Clerk is demonstrably not
+   answering: one of that load's own Clerk requests unanswered for over 3 s,
+   or failed or 5xx (then with one reload, if the page stays stuck). A stuck
+   page with Clerk answering fails at its normal budget, and a landing on the
+   sign-in form is never waited on. The 60 s is not a budget a spec may use or
+   copy. Each wait is a `clerk-stall` annotation on the test.
 4. **No sleeps, no settle waits (R10).** No `waitForTimeout`, no
    `waitForLoadState("networkidle")`, no polling loops around `isVisible`.
    Use web-first assertions (`toBeVisible`, `toBeHidden`, `toHaveText`,
@@ -299,6 +309,10 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   `support/redact.mjs`; never attach raw console or network text yourself).
   A third, `wireLog`, is automatic: every red result carries `client-wire.log`
   (`support/wire-log.ts`, see "Reading a red run").
+- `support/clerk-stall.ts` (NEO-584): the wait for a Clerk stall, installed by
+  the `context` fixture and on the failure reset's own page; no spec calls it.
+  It covers `goto` and `reload` on the test's own context, not a page a link
+  opened or a context a spec made with `browser.newContext`. See hard rule 3.
 - `support/worker-reset.ts`: the worker account's reset chain
   (`WORKER_RESET_REDIRECT`, `expectWorkerReset`), shared by the bootstrap and the
   failure reset.
@@ -1669,7 +1683,11 @@ are gone.
    arguments, values, tokens or the deployment host; every line goes through
    `support/redact.mjs`, with the run's bare deployment name masked first). It
    says whether the server's reply reached the page
-   and whether the page sent its next call. The opt-in `console` attachment
+   and whether the page sent its next call. `HTTP <host> <method> <path> ...`
+   lines (NEO-584) are every response of 500 or over, and every Clerk request
+   that failed, took over 3 s or was still unanswered; the host is a label
+   (app, clerk, convex, other) and ids are masked. A page stuck on "Loading..."
+   with no `HTTP clerk` line is not a Clerk stall. The opt-in `console` attachment
    (`captureConsole`) is the page's whole console; `client-wire.log` keeps only
    its errors and warnings, in order among the socket frames.
    `node playwright/red-run.mjs <run-id>` downloads the run's reports and the

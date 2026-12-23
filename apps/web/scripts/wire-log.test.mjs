@@ -12,7 +12,12 @@ import {
   convexSlug,
   describeFrame,
   describeFrameByParse,
+  failureText,
+  hostLabel,
+  httpLine,
+  isClerkApi,
   isConvexSyncSocket,
+  maskedPath,
   pageTag,
   recordWire,
   runLiterals,
@@ -350,6 +355,178 @@ describe("recordWire", () => {
     expect(body(read())).toEqual(["CONSOLE.error lost deployment brisk-lynx-8"]);
     page.socket("wss://brisk-lynx-8.convex.cloud/api/1.39.1/sync");
     expect(body(read())).toEqual(["CONSOLE.error lost deployment <redacted>", "WS open #1"]);
+  });
+});
+
+// NEO-584: the HTTP lines. The ids and hosts below are made up.
+const APP_URL = "https://app.example";
+const FAPI = "https://example-clerk-1.clerk.accounts.dev";
+const SESSION = "sess_2aBcDeFgHiJkLmNoPqRsTuVwXyZ";
+
+describe("hostLabel / isClerkApi", () => {
+  it("names whose host it is", () => {
+    expect(hostLabel(`${APP_URL}/api/x`, APP_URL)).toBe("app");
+    expect(hostLabel(`${FAPI}/v1/client`, APP_URL)).toBe("clerk");
+    expect(hostLabel("https://clerk.example.com/v1/client", APP_URL)).toBe("clerk");
+    expect(hostLabel("https://img.clerk.com/x", APP_URL)).toBe("clerk");
+    expect(hostLabel("https://quiet-elk-3.convex.cloud/api/action", APP_URL)).toBe("convex");
+    expect(hostLabel("https://fonts.example/x", APP_URL)).toBe("other");
+    expect(hostLabel("https://notclerk.com/x", APP_URL)).toBe("other");
+    expect(hostLabel("not a url", "not a url")).toBe("other");
+  });
+
+  it("counts only the sign-in API as what a page waits on", () => {
+    expect(isClerkApi(`${FAPI}/v1/client`)).toBe(true);
+    expect(isClerkApi("https://img.clerk.com/x")).toBe(false);
+    expect(isClerkApi("https://clerk-telemetry.com/v1/event")).toBe(false);
+  });
+});
+
+describe("maskedPath / failureText / httpLine", () => {
+  it("masks ids and tokens and keeps the words", () => {
+    const path = (p) => maskedPath(`${FAPI}${p}`);
+    expect(path(`/v1/client/sessions/${SESSION}/tokens/convex`)).toBe("/v1/client/sessions/<id>/tokens/convex");
+    for (const id of ["user_abc", "client_abc", "sia_abc", "sua_1", "org_x", "zzz_1aB2"]) expect(path(`/v1/x/${id}`)).toBe("/v1/x/<id>");
+    for (const p of ["/v1/client/sign_ins", "/v1/dev_browser", "/v1/environment", "/npm/@clerk/clerk-js@5/dist/clerk.browser.js"]) {
+      expect(path(p)).toBe(p);
+    }
+    expect(path(`/x/${JWT}`)).toBe("/x/<id>");
+    expect(path("/x/3f2a1b4c-1111-2222-3333-444455556666")).toBe("/x/<id>");
+    expect(path("/x/worker%40example.com")).toBe("/x/<id>");
+    expect(maskedPath(`${FAPI}/v1/client?__clerk_testing_token=${JWT}#x`)).toBe("/v1/client");
+  });
+
+  it("prints a network error by name and nothing else", () => {
+    expect(failureText("net::ERR_CONNECTION_RESET")).toBe("net::ERR_CONNECTION_RESET");
+    expect(failureText(`oops ${SECRET}`)).toBe("failed");
+    expect(failureText(undefined)).toBe("failed");
+  });
+
+  it("never carries the host or the query", () => {
+    const line = httpLine({ url: `${FAPI}/v1/client?t=${JWT}`, method: "GET", what: "500", ms: 19_999.6 }, APP_URL);
+    expect(line).toBe("HTTP clerk GET /v1/client 500 after 20000 ms");
+    expect(wireLine(line)).toBe(line);
+    expect(httpLine({ url: `${FAPI}/v1/client`, method: SECRET, what: "500", ms: 1 }, APP_URL)).toContain("HTTP clerk ? ");
+  });
+});
+
+describe("recordWire's HTTP lines", () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** A context at a fake clock, and `ask`, which sends one request from a page. */
+  const rig = () => {
+    vi.useFakeTimers();
+    const ctx = new FakeContext();
+    const read = recordWire(ctx, APP_URL);
+    const page = ctx.newPage();
+    const ask = (method, url, { from = page, navigation = false } = {}) => {
+      const frame = navigation ? from.mainFrame() : { url: () => "" };
+      frame.page = () => from;
+      let failure = null;
+      const request = {
+        url: () => url,
+        method: () => method,
+        frame: () => frame,
+        isNavigationRequest: () => navigation,
+        failure: () => failure,
+      };
+      ctx.emit("request", request);
+      return {
+        answer(status) {
+          ctx.emit("response", { status: () => status, request: () => request });
+          ctx.emit("requestfinished", request);
+        },
+        fail(errorText) {
+          failure = { errorText };
+          ctx.emit("requestfailed", request);
+        },
+      };
+    };
+    return { ctx, read, page, ask };
+  };
+
+  it("records a 5xx from anyone, once, with how long it took", () => {
+    const { read, ask } = rig();
+    const calls = [`${FAPI}/v1/client?x=${JWT}`, `${APP_URL}/api/auth/testing`, "https://quiet-elk-3.convex.cloud/api/action"].map((u) =>
+      ask("POST", u),
+    );
+    vi.advanceTimersByTime(20_000);
+    for (const c of calls) c.answer(500);
+    expect(body(read())).toEqual([
+      "HTTP clerk POST /v1/client 500 after 20000 ms",
+      "HTTP app POST /api/auth/testing 500 after 20000 ms",
+      "HTTP convex POST /api/action 500 after 20000 ms",
+    ]);
+  });
+
+  it("records Clerk's failed and slow requests, masked, and no one else's", () => {
+    const { read, ask } = rig();
+    const slow = ask("POST", `${FAPI}/v1/client/sessions/${SESSION}/tokens`);
+    const other = ask("GET", "https://fonts.example/x");
+    ask("GET", `${FAPI}/v1/client`).answer(200);
+    ask("GET", `${FAPI}/v1/client`).answer(404);
+    ask("GET", `${FAPI}/v1/environment`).fail("net::ERR_CONNECTION_RESET");
+    ask("GET", "https://fonts.example/y").fail("net::ERR_FAILED");
+    vi.advanceTimersByTime(4_000);
+    slow.answer(200);
+    other.answer(200);
+    expect(body(read())).toEqual([
+      "HTTP clerk GET /v1/environment net::ERR_CONNECTION_RESET after 0 ms",
+      "HTTP clerk POST /v1/client/sessions/<id>/tokens 200 slow after 4000 ms",
+    ]);
+  });
+
+  it("an aborted request is not a failure; one dropped after 3 s says it was unanswered", () => {
+    const { read, ask } = rig();
+    ask("GET", `${FAPI}/v1/client`).fail("net::ERR_ABORTED");
+    const stalled = ask("GET", `${FAPI}/v1/client`);
+    vi.advanceTimersByTime(7_000);
+    stalled.fail("net::ERR_ABORTED");
+    expect(body(read())).toEqual(["HTTP clerk GET /v1/client unanswered, dropped by the page after 7000 ms"]);
+  });
+
+  it("lists what is still unanswered when read, and again if read later", () => {
+    const { read, ask } = rig();
+    ask("GET", `${FAPI}/v1/client`);
+    vi.advanceTimersByTime(1_000);
+    expect(body(read())).toEqual(["HTTP clerk GET /v1/client unanswered after 1000 ms"]);
+    vi.advanceTimersByTime(1_000);
+    expect(body(read())).toEqual(["HTTP clerk GET /v1/client unanswered after 2000 ms"]);
+  });
+
+  it("a page that closes or loads another document settles its open requests", () => {
+    const { ctx, read, page, ask } = rig();
+    const second = ctx.newPage();
+    ask("GET", `${FAPI}/v1/client`);
+    ask("GET", `${FAPI}/v1/environment`, { from: second });
+    vi.advanceTimersByTime(5_000);
+    ask("GET", `${FAPI}/v1/environment`); // too young to say anything
+    ask("GET", `${APP_URL}/dashboard`, { navigation: true });
+    second.emit("close");
+    page.emit("close");
+    expect(body(read())).toEqual([
+      "HTTP clerk GET /v1/client unanswered, dropped by the page after 5000 ms",
+      "[page 2] HTTP clerk GET /v1/environment unanswered, dropped by the page after 5000 ms",
+    ]);
+  });
+
+  it("a request with no page yet is recorded untagged", () => {
+    const { ctx, read } = rig();
+    const request = {
+      url: () => `${FAPI}/v1/client`,
+      method: () => "GET",
+      frame: () => {
+        throw new Error("Frame for this navigation request is not available");
+      },
+      isNavigationRequest: () => true,
+      failure: () => null,
+    };
+    ctx.emit("request", request);
+    ctx.emit("response", { status: () => 503, request: () => request });
+    expect(body(read())).toEqual([
+      "HTTP clerk GET /v1/client 503 after 0 ms",
+      "HTTP clerk GET /v1/client unanswered after 0 ms",
+    ]);
   });
 });
 
