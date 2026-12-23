@@ -2,7 +2,9 @@
 // R1, NEO-944: an admin finds the card-data tools under the Catalog tab and the operations tools
 // under Admin.
 //   1. The binder tabs (a phone: the Menu's rows) read Dashboard to Profile in order, Catalog
-//      straight above Admin, the current one marked.
+//      straight above Admin, the current one marked. The open Menu passes axe on the lime Catalog
+//      row (nav/mobile-menu-is-a-modal-dialog checks it on Dashboard's). On desktop the nine tabs
+//      stay below the header and on screen down to a 580px-tall window.
 //   2. Catalog lists its eight tools in order; its hub's cards and its sub-tabs both open them,
 //      and Back steps out again.
 //   3. Admin keeps its three, in order.
@@ -13,7 +15,7 @@
 // Read-only (R7). The other old URLs, sub-paths and hashes are proved by
 // src/routes/catalog-redirects.test.tsx; who may NOT see Catalog by
 // admin-catalog-hidden-from-non-admins.spec.ts.
-import type { Locator } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { expectPlayersLoaded } from "../../support/players";
 
@@ -39,6 +41,8 @@ const CATALOG_TOOLS = [
   "Caption Words",
 ];
 const ADMIN_TOOLS = ["Collector Requests", "Sync Status", "Pipeline Runs"];
+/** Window heights either side of the tabs' own steps: a small laptop, the suite's own, the shortest. */
+const SHORT_WINDOWS = [700, 629, 580];
 
 /** `scope` holds exactly these links, in this order. */
 async function expectLinksInOrder(scope: Locator, names: string[]): Promise<void> {
@@ -58,6 +62,24 @@ async function expectOneLine(strip: Locator, names: string[]): Promise<void> {
     tops.push(Math.round(box!.y));
   }
   expect(new Set(tops).size, `the sub-tabs sit on one line (tops: ${tops.join(", ")})`).toBe(1);
+}
+
+/** On each short window the first binder tab starts below the header and the last ends on screen. */
+async function expectTabsClearOnShortWindows(page: Page, nav: Locator): Promise<void> {
+  const viewport = page.viewportSize()!;
+  const links = nav.getByRole("link");
+  for (const height of SHORT_WINDOWS) {
+    await page.setViewportSize({ width: 1280, height });
+    const [header, first, last] = await Promise.all([
+      page.getByRole("banner").boundingBox(),
+      links.first().boundingBox(),
+      links.last().boundingBox(),
+    ]);
+    expect(header && first && last, `header, first and last tab have boxes at ${height}px`).toBeTruthy();
+    expect(first!.y, `the first tab clears the header at ${height}px`).toBeGreaterThanOrEqual(header!.y + header!.height);
+    expect(last!.y + last!.height, `the last tab ends on screen at ${height}px`).toBeLessThanOrEqual(height);
+  }
+  await page.setViewportSize(viewport);
 }
 
 test(
@@ -87,8 +109,13 @@ test(
     await expect(nav.getByRole("link", { name: "Catalog", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(nav.getByRole("link", { name: "Admin", exact: true })).not.toHaveAttribute("aria-current", "page");
     if (isMobile) {
+      // axe, once the slide-in has finished (fully inside the viewport).
+      await expect(menu).toBeInViewport({ ratio: 1 });
+      await expectAccessible(page, { within: menu, label: "Menu open on Catalog" });
       await page.keyboard.press("Escape");
       await expect(menu).toBeHidden();
+    } else {
+      await expectTabsClearOnShortWindows(page, nav);
     }
 
     // ── 2. CATALOG ──
