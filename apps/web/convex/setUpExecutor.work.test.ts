@@ -2,8 +2,9 @@
  * NEO-940 — `setUpExecutor.work`, the BUILD path: what the action reports for a leaf run, a thrown run,
  * and how it keeps the claim's lease alive (`RENEW_MS`) and stops writing when the lease is lost.
  *
- * The browser engine's versions of these cases are in `components/SetUp/useSetUpRunner.test.tsx`
- * ("the lease heartbeat", "a run that throws"); this file pins the same intent on the shipping code.
+ * The browser engine these cases were ported from is gone. Two of its cases have no server equivalent
+ * and were dropped with it: `stop()` (a tab no longer runs the queue) and "stop() lets go of every source
+ * subscription" (the server holds no subscription).
  *
  * Seams: the leaf build (`buildChecklistLeaf`) is the web's own module, covered in
  * `lib/setUp/leafBuild.test.ts`, so it is a controllable stub here; Clerk is a stubbed `fetch` (never the

@@ -1016,22 +1016,29 @@ describe("the Set Up tools (NEO-940)", () => {
     ]);
   });
 
-  test("set_build with a parallel to copy from picks it first, as the Build step does, then fills totals, then goes", async () => {
+  /** A set_setup answer whose picker offers `options` under `parallelTypeId`. */
+  const offering = (options: string[], parallelTypeId = PARALLEL_TYPE) => ({
+    parallelSource: { parallelTypeId, pickOwed: true, source: null, options: options.map((id) => ({ id, name: "P" })) },
+  });
+
+  test("set_build with a parallel to copy from reads the jobs, checks the pick against the set's own picker, picks it, fills totals, then goes", async () => {
     stubClerk();
     const deps = fakeDeps(async (name) => {
       if (name === "selectorOptions:getSelectorOptionById") return { _id: SOURCE, parentId: PARALLEL_TYPE };
+      if (name === "setUpStatus:forSet") return offering([SOURCE]);
       if (name === "setUp:go") return { runId: "r1", created: 2, hasMore: false };
       return null;
     });
     const { json } = await callTool("set_build", { setId: SET, parallelSourceId: SOURCE }, deps);
     expect(deps.ran).toEqual([
-      ["selectorOptions:getSelectorOptionById", { id: SOURCE }],
-      ["parallelTypeSource:setParallelTypeSource", { parallelTypeId: PARALLEL_TYPE, sourceId: SOURCE }],
       ["setUp:jobs", { setId: SET }],
+      ["selectorOptions:getSelectorOptionById", { id: SOURCE }],
+      ["setUpStatus:forSet", { setId: SET }],
+      ["parallelTypeSource:setParallelTypeSource", { parallelTypeId: PARALLEL_TYPE, sourceId: SOURCE }],
       ["setUpTotals:fillOfferedTotals", { setId: SET }],
       ["setUp:go", { setId: SET }],
     ]);
-    expect(json?.result.structuredContent).toEqual({ runId: "r1", created: 2, hasMore: false });
+    expect(json?.result.structuredContent).toEqual({ built: true, runId: "r1", created: 2, hasMore: false });
   });
 
   test("set_build with a parallel that is gone writes nothing and answers the constant tool error", async () => {
@@ -1039,7 +1046,29 @@ describe("the Set Up tools (NEO-940)", () => {
     const deps = fakeDeps(async () => null);
     const { json } = await callTool("set_build", { setId: SET, parallelSourceId: SOURCE }, deps);
     expect(json?.result.isError).toBe(true);
-    expect(deps.ran.map(([name]) => name)).toEqual(["selectorOptions:getSelectorOptionById"]);
+    expect(deps.ran.map(([name]) => name)).toEqual(["setUp:jobs", "selectorOptions:getSelectorOptionById"]);
+  });
+
+  test.each([
+    ["a parallel of another set (not among this set's options)", offering(["k1other0000000000000000000000"]), { _id: SOURCE, parentId: PARALLEL_TYPE }],
+    ["an option of a different Parallel type than the picked row sits under", offering([SOURCE], "k1ptype20000000000000000000000"), { _id: SOURCE, parentId: PARALLEL_TYPE }],
+    ["a set with no picker (it has a Base)", { parallelSource: null }, { _id: SOURCE, parentId: PARALLEL_TYPE }],
+    ["a set that is not there", null, { _id: SOURCE, parentId: PARALLEL_TYPE }],
+  ])("set_build refuses a parallelSourceId the set does not offer before any write: %s", async (_label, setup, picked) => {
+    stubClerk();
+    const deps = fakeDeps(async (name) => {
+      if (name === "selectorOptions:getSelectorOptionById") return picked;
+      if (name === "setUpStatus:forSet") return setup;
+      return null;
+    });
+    const { json } = await callTool("set_build", { setId: SET, parallelSourceId: SOURCE }, deps);
+    expect(json?.result.isError).toBe(true);
+    expect(deps.mutation).not.toHaveBeenCalled();
+    expect(deps.ran.map(([name]) => name)).toEqual([
+      "setUp:jobs",
+      "selectorOptions:getSelectorOptionById",
+      "setUpStatus:forSet",
+    ]);
   });
 
   test("set_build presses on when the totals fill does not save, as the Attributes step's Next does", async () => {
@@ -1054,11 +1083,10 @@ describe("the Set Up tools (NEO-940)", () => {
   });
 
   test.each([
-    ["every row built or skipped", [{ status: "built" }, { status: "skipped" }], false],
-    ["a row still queued", [{ status: "built" }, { status: "queued" }], true],
-    ["a failed row", [{ status: "built" }, { status: "failed" }], true],
-    ["no rows yet", [], true],
-  ])("set_build fills the totals only while the build is not finished, as the Attributes step does: %s", async (_label, rows, fills) => {
+    ["a row still queued", [{ status: "built" }, { status: "queued" }]],
+    ["a failed row", [{ status: "built" }, { status: "failed" }]],
+    ["no rows yet", []],
+  ])("set_build fills the totals and goes while the build is not finished: %s", async (_label, rows) => {
     stubClerk();
     const deps = fakeDeps(async (name) => {
       if (name === "setUp:jobs") return rows;
@@ -1066,9 +1094,24 @@ describe("the Set Up tools (NEO-940)", () => {
     });
     const { json } = await callTool("set_build", { setId: SET }, deps);
     expect(json?.result.isError).toBeUndefined();
-    expect(deps.ran.map(([name]) => name)).toEqual(
-      fills ? ["setUp:jobs", "setUpTotals:fillOfferedTotals", "setUp:go"] : ["setUp:jobs", "setUp:go"],
-    );
+    expect(json?.result.structuredContent).toMatchObject({ built: true });
+    expect(deps.ran.map(([name]) => name)).toEqual(["setUp:jobs", "setUpTotals:fillOfferedTotals", "setUp:go"]);
+  });
+
+  test("set_build on a finished build calls neither the totals fill nor go and hands the fixed sentence back as data, even with a pick", async () => {
+    stubClerk();
+    const deps = fakeDeps(async (name) => {
+      if (name === "setUp:jobs") return [{ status: "built" }, { status: "skipped" }];
+      return null;
+    });
+    const { json } = await callTool("set_build", { setId: SET, parallelSourceId: SOURCE }, deps);
+    expect(json?.result.isError).toBeUndefined();
+    expect(json?.result.structuredContent).toEqual({
+      built: false,
+      reason: "This set is already built. Linking the remaining cards is done in the Build step by the admin.",
+    });
+    expect(deps.ran.map(([name]) => name)).toEqual(["setUp:jobs"]);
+    expect(deps.mutation).not.toHaveBeenCalled();
   });
 
   test("set_build fills the totals when the job rows cannot be read, as a step still loading would", async () => {

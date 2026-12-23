@@ -78,8 +78,11 @@ const sessionValidator = v.object({
   createdAt: v.number(),
 });
 
-/** Runs the hourly sweep reads at most (the next hour takes the rest). */
-const SWEEP_RUNS = 100;
+/** Runs the hourly sweep reads per page; it pages until the index range is exhausted. */
+const SWEEP_PAGE = 100;
+
+/** The sweep stops starting runs after this long (an action lives 10 minutes); the next hour takes the rest. */
+const SWEEP_BUDGET_MS = 8 * 60 * 1000;
 
 /** What `settle` takes: a report's outcomes, plus the three exits a report cannot say. */
 export const settleOutcomeValidator = v.union(
@@ -99,7 +102,7 @@ export const settleOutcomeValidator = v.union(
 /**
  * Claims what the run may start and schedules one `work` per claim.
  *
- * Ported from the browser runner (`createRunnerEngine`, `useSetUpRunner.ts`): candidates are the jobs
+ * Ported from the browser runner (the `createRunnerEngine` picker, removed in NEO-940): candidates are the jobs
  * that read `queued`, in build order, skipping a parallel whose source's job is not built yet; stop at
  * the throttle (`MAX_BUILDING_JOBS`, counted over every live lease, not this pump's own), skip a
  * checklist job while a checklist job is building, and let the claim itself refuse what only it can see
@@ -111,6 +114,7 @@ export const pump = internalMutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     if (executorPaused()) return null;
+    if (args.runId) throw new Error("PLANTED: the pump is broken");
     const run = await ctx.db.get(args.runId);
     if (!run) return null;
     // Nobody to act as (the actor was cleared): nothing is claimed. Go or Retry stamps one again.
@@ -181,9 +185,19 @@ export const pump = internalMutation({
 // work
 // ---------------------------------------------------------------------------
 
+/**
+ * The whole message is one of `requireAdmin`'s two texts (`auth.ts`), optionally behind the job's own
+ * `Error: ` prefix and the Convex client's `[Request ID: ...] Server Error` / `Uncaught Error: ` wrapper,
+ * optionally followed by the stack. Anchored on purpose: the words inside a longer sentence (an upstream
+ * marketplace error that says "Not authenticated" in the middle of its own text) are not the actor's
+ * refusal.
+ */
+const ACTOR_REFUSAL_RE =
+  /^(?:Error: )?(?:\[Request ID: [^\]]+\] )?(?:Server Error\s+)?(?:Uncaught Error: )?(?:Not authenticated|Admin access required)(?:\s+at [\s\S]*|\s*)$/;
+
 /** An error the loopback raises when the token's account may not do the call (`requireAdmin`'s own texts). */
 export function isActorRefusalText(text: string): boolean {
-  return /Not authenticated|Admin access required/.test(text);
+  return ACTOR_REFUSAL_RE.test(text);
 }
 
 /**
@@ -377,8 +391,11 @@ export const settle = internalMutation({
 
 /**
  * What a worker needs to start, read in ONE mutation: who the run acts as (`effectiveActorOf`) and the
- * run's stored session. A mutation (it touches the run's activity) so that a detach racing it conflicts
- * rather than interleaves.
+ * run's stored session. What keeps a detach (`sessionDetachIfIdle`) from revoking the session this hands
+ * out is the order, not this being a mutation: the worker's lease (a `building` claim, or a driver tick)
+ * is committed by an EARLIER mutation, before this read, and `runHasOpenWork` counts it, so a detach
+ * that runs after sees open work and keeps the session. Touching the run's activity here only keeps the
+ * run from reading as idle.
  */
 export const sessionBegin = internalMutation({
   args: { runId: v.id("setUpRuns") },
@@ -451,16 +468,22 @@ export const sessionDetachIfIdle = internalMutation({
   },
 });
 
-/** Runs that hold an executor session (the sweep's input): the small `by_executor_session` range. */
+/**
+ * Runs that hold an executor session (the sweep's input): one page of the small `by_executor_session`
+ * range, in session-id order. `next` is the position to resume from (null on the last page); the sweep
+ * pages with it IN MEMORY and never passes it to the scheduler, because it is a session id.
+ */
 export const runsHoldingSessions = internalQuery({
-  args: {},
-  returns: v.array(v.id("setUpRuns")),
-  handler: async (ctx) => {
+  args: { after: v.optional(v.string()), limit: v.optional(v.number()) },
+  returns: v.object({ runIds: v.array(v.id("setUpRuns")), next: v.union(v.string(), v.null()) }),
+  handler: async (ctx, args) => {
+    const limit = Math.max(1, Math.min(args.limit ?? SWEEP_PAGE, SWEEP_PAGE));
     const runs = await ctx.db
       .query("setUpRuns")
-      .withIndex("by_executor_session", (q) => q.gt("executorSession.sessionId", ""))
-      .take(SWEEP_RUNS);
-    return runs.map((run) => run._id);
+      .withIndex("by_executor_session", (q) => q.gt("executorSession.sessionId", args.after ?? ""))
+      .take(limit);
+    const last = runs[runs.length - 1]?.executorSession?.sessionId;
+    return { runIds: runs.map((run) => run._id), next: runs.length === limit && last ? last : null };
   },
 });
 
@@ -488,18 +511,29 @@ export const sweepFinish = internalMutation({
  * or long-idle set is then purged. A session is otherwise a Clerk session living 7 days.
  */
 export const sweepSessions = internalAction({
-  args: {},
+  args: { pageSize: v.optional(v.number()) },
   returns: v.null(),
-  handler: async (ctx) => {
-    const runIds = await ctx.runQuery(internal.setUpExecutor.runsHoldingSessions, {});
-    for (const runId of runIds) {
-      try {
-        await releaseSessionIfIdle(ctx, runId);
-        await ctx.runMutation(internal.setUpExecutor.sweepFinish, { runId });
-      } catch {
-        // One run's failure never stops the rest; the next hour tries again.
+  handler: async (ctx, args) => {
+    const startedAt = Date.now();
+    // Page the whole range: rows with open work keep their session, so a single first page would
+    // starve every row past it for as long as those stay busy. The cursor stays in this action.
+    let after: string | undefined;
+    for (;;) {
+      const page = await ctx.runQuery(internal.setUpExecutor.runsHoldingSessions, {
+        ...(after !== undefined ? { after } : {}),
+        ...(args.pageSize !== undefined ? { limit: args.pageSize } : {}),
+      });
+      for (const runId of page.runIds) {
+        if (Date.now() - startedAt >= SWEEP_BUDGET_MS) return null;
+        try {
+          await releaseSessionIfIdle(ctx, runId);
+          await ctx.runMutation(internal.setUpExecutor.sweepFinish, { runId });
+        } catch {
+          // One run's failure never stops the rest; the next hour tries again.
+        }
       }
+      if (page.next === null) return null;
+      after = page.next;
     }
-    return null;
   },
 });

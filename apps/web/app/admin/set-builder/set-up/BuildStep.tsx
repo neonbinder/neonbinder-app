@@ -231,7 +231,7 @@ export default function BuildStep({
   useEffect(() => {
     if (hasJobs) kick();
   }, [hasJobs, kick]);
-  // Production's `watchHold` (`useSetUpRunner.ts`): a held parallel starts the moment its source stops
+  // Production's `watchHold` (the browser runner's, removed in NEO-940): a held parallel starts the moment its source stops
   // holding it back (a pink card tidied, a team lookup done). The server cannot see a card edit
   // as a job event, so a row that was held and now reads Waiting is the ask.
   const heldBefore = useRef<ReadonlySet<string>>(new Set());

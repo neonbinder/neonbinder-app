@@ -38,7 +38,8 @@ Fetch and Build It
 - set_fetch starts the Fetch (retryFailed asks only the failed lines again).
   set_build presses Build it, once the admin has done the earlier stages in the
   screens. Neither says why it refused when it does: read set_setup and, if the
-  set is not ready, leave it for the admin.
+  set is not ready, leave it for the admin. A set_build answer with built false
+  means the set is already built: leave the rest for the admin.
 - A set with no Base builds its Parallel type from one of that type's own
   parallels. When set_setup's parallelSource.pickOwed is true, Build it needs
   that pick: pass the id of one of parallelSource.options as set_build's

@@ -138,6 +138,21 @@ describe("buildChecklistLeaf (the server's copy)", () => {
     expect(dispose).toHaveBeenCalledOnce();
   });
 
+  test("a discard that throws still builds, and the log carries a message tag and the error's name only", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const { deps } = makeDeps({ cards: [single("1", "Elly De La Cruz")] });
+      deps.discard.mockRejectedValue(new TypeError("SENTINEL_BODY 41 Elly De La Cruz"));
+      expect(await buildChecklistLeaf(deps, LEAF, FAST)).toEqual({ kind: "built" });
+      expect(warn).toHaveBeenCalledOnce();
+      expect(warn.mock.calls[0]).toHaveLength(1);
+      expect(JSON.parse(String(warn.mock.calls[0][0]))).toEqual({ msg: "set_up_discard_failed", error: "TypeError" });
+      expect(String(warn.mock.calls[0][0])).not.toContain("SENTINEL_BODY");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   test("a card that needs Match Cards parks the job on its batch and writes nothing", async () => {
     const { deps, log } = makeDeps({ cards: [pair("1", "Elly De La Cruz")], fetch: { sources: ["bsc"] } });
     expect(await buildChecklistLeaf(deps, LEAF, FAST)).toEqual({ kind: "parked", batchId: "b1", sources: ["bsc"] });

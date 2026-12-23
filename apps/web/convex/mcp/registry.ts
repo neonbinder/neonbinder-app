@@ -381,11 +381,15 @@ const setFetch = defineTool({
   },
 });
 
+/** The fixed sentence set_build hands back for a finished build (data, never a thrown refusal). */
+const BUILD_FINISHED_REASON =
+  "This set is already built. Linking the remaining cards is done in the Build step by the admin.";
+
 const setBuild = defineTool({
   name: "set_build",
   title: "Build a set (Build it)",
   description:
-    "Press Build it: fill each row's empty Total Cards with the offered count, then queue the set's rows to build. It returns at once and the build goes on with no one watching; poll set_setup. A set with no Base builds its Parallel type from one parallel of that type: when set_setup's `parallelSource.pickOwed` is true, pass the id of one of its `options` as `parallelSourceId` (only when you were told which to pick; otherwise leave the set for the admin). A finished build is not refilled.",
+    "Press Build it: fill each row's empty Total Cards with the offered count, then queue the set's rows to build. It returns at once and the build goes on with no one watching; poll set_setup. A set with no Base builds its Parallel type from one parallel of that type: when set_setup's `parallelSource.pickOwed` is true, pass the id of one of its `options` as `parallelSourceId` (only when you were told which to pick; otherwise leave the set for the admin). A finished build is not pressed again: `built` is false and `reason` says so.",
   role: "admin",
   scope: "sets:build",
   writes: true,
@@ -398,31 +402,51 @@ const setBuild = defineTool({
       "The parallel the Parallel type's other parallels copy from, for a set with no Base.",
     ).optional(),
   },
-  outputSchema: { runId: z.string(), created: z.number(), hasMore: z.boolean() },
+  outputSchema: {
+    built: z.boolean(),
+    reason: z.string().optional(),
+    runId: z.string().optional(),
+    created: z.number().optional(),
+    hasMore: z.boolean().optional(),
+  },
   run: async (args, ctx) => {
     const convex = await ctx.convex();
     const setId = args.setId as SetId;
+    // The rows `setUp.jobs` shows, which the Build step reads. A build that is finished is not pressed
+    // again from here: production's Build step on a finished set links the remaining cards, which is
+    // the admin's to do (the fixed sentence is data, not a thrown refusal, which the MCP flattens).
+    const jobs = await convex.query(api.setUp.jobs, { setId }).catch(() => undefined);
+    if (buildIsFinished(Array.isArray(jobs) ? jobs.map((job) => job.status) : undefined)) {
+      return output({ built: false, reason: BUILD_FINISHED_REASON });
+    }
     if (args.parallelSourceId) {
-      // The Build step's own pick (`setParallelTypeSource`): the picked parallel sits directly
-      // under the Parallel type, which the function itself checks.
+      // The pick must be one the Build step's own picker offers for THIS set: one of
+      // `setUpStatus.forSet(setId).parallelSource.options`, sitting directly under the Parallel type.
+      // Refused before any write. (`setParallelTypeSource` checks admin and that the source sits under
+      // the type, not that the type belongs to this set.)
       const picked = await convex.query(api.selectorOptions.getSelectorOptionById, {
         id: args.parallelSourceId as SetId,
       });
       if (!picked?.parentId) throw new Error("no parallel type");
+      const setup = await convex.query(api.setUpStatus.forSet, { setId });
+      const offered = setup?.parallelSource;
+      if (
+        !offered ||
+        offered.parallelTypeId !== picked.parentId ||
+        !offered.options.some((option) => option.id === picked._id)
+      ) {
+        throw new Error("parallel source is not one this set offers");
+      }
       await convex.mutation(api.parallelTypeSource.setParallelTypeSource, {
         parallelTypeId: picked.parentId,
         sourceId: picked._id,
       });
     }
-    // The Attributes step's Next does this before the Build step starts the run, and only while the
-    // build is not finished (the rows `setUp.jobs` shows, which the step reads): fire and forget, a
+    // The Attributes step's Next does this before the Build step starts the run: fire and forget, a
     // row that did not save stays empty.
-    const jobs = await convex.query(api.setUp.jobs, { setId }).catch(() => undefined);
-    if (!buildIsFinished(Array.isArray(jobs) ? jobs.map((job) => job.status) : undefined)) {
-      await convex.mutation(api.setUpTotals.fillOfferedTotals, { setId }).catch(() => undefined);
-    }
+    await convex.mutation(api.setUpTotals.fillOfferedTotals, { setId }).catch(() => undefined);
     const started = await convex.mutation(api.setUp.go, { setId });
-    return output(started);
+    return output({ built: true, ...started });
   },
 });
 

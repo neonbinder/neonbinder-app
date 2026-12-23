@@ -568,27 +568,21 @@ export async function readClerkUserRole(
 }
 
 /**
- * End `sessionId`, which must be an ACTIVE session owned by `subject`.
+ * The strict owner read both `revokeSession` and the Set Up executor's reuse check go through.
+ * Unlike `lookupOwnedSession` (which folds every non-200 into "none" so a mint caller just creates a
+ * session), a Clerk that did not give a plain answer is `"upstream"` here: a 429, 408, 401, 403, a
+ * 5xx, an unreachable host or an unparseable body all read as "try again", never as "gone, forget it".
  *
- * Owner-checked first (`lookupOwnedSession`), then that one id is revoked: never
- * "revoke all of the user's sessions", which would sign the admin out of their
- * browser. Revoking stops NEW tokens; a token already minted stays valid to its
- * own expiry (the spike), so this is cleanup, not the safety, which is the role
- * read above.
- *
- *  - `"revoked"` — the session was ours and is now ended.
- *  - `"gone"`    — Clerk has no such active session for `subject` (404, already ended,
- *                  someone else's): nothing to revoke, and the caller may forget it.
- *  - `"upstream"` — Clerk did not answer: the caller may try again later.
+ *  - `"owned"` — an ACTIVE session owned by `subject`.
+ *  - `"gone"`  — malformed id, 404, someone else's, or not active: nothing of the subject's there.
+ *  - `"upstream"` — Clerk did not answer plainly.
  */
-export async function revokeSession(
+export async function readOwnedSession(
   secretKey: string,
   sessionId: string,
   subject: string,
-): Promise<{ kind: "revoked" } | { kind: "gone" } | { kind: "upstream"; stage: string; status?: number }> {
+): Promise<{ kind: "owned" } | { kind: "gone" } | { kind: "upstream"; stage: string; status?: number }> {
   if (!SESSION_ID_RE.test(sessionId)) return { kind: "gone" };
-  // The owner check is its own read (not `lookupOwnedSession`), because that one folds a 429 or a
-  // 408 into "none"; here a busy Clerk must read as "try again", never as "gone, forget it".
   let lookup: Response;
   try {
     lookup = await clerkFetch(secretKey, `/sessions/${sessionId}`, { method: "GET" });
@@ -604,6 +598,30 @@ export async function revokeSession(
   if (stringField(found, "user_id") !== subject || stringField(found, "status") !== "active") {
     return { kind: "gone" };
   }
+  return { kind: "owned" };
+}
+
+/**
+ * End `sessionId`, which must be an ACTIVE session owned by `subject`.
+ *
+ * Owner-checked first (`readOwnedSession`), then that one id is revoked: never
+ * "revoke all of the user's sessions", which would sign the admin out of their
+ * browser. Revoking stops NEW tokens; a token already minted stays valid to its
+ * own expiry (the spike), so this is cleanup, not the safety, which is the role
+ * read above.
+ *
+ *  - `"revoked"` — the session was ours and is now ended.
+ *  - `"gone"`    — Clerk has no such active session for `subject` (404, already ended,
+ *                  someone else's): nothing to revoke, and the caller may forget it.
+ *  - `"upstream"` — Clerk did not answer: the caller may try again later.
+ */
+export async function revokeSession(
+  secretKey: string,
+  sessionId: string,
+  subject: string,
+): Promise<{ kind: "revoked" } | { kind: "gone" } | { kind: "upstream"; stage: string; status?: number }> {
+  const owned = await readOwnedSession(secretKey, sessionId, subject);
+  if (owned.kind !== "owned") return owned;
   let response: Response;
   try {
     response = await clerkFetch(secretKey, `/sessions/${sessionId}/revoke`, {

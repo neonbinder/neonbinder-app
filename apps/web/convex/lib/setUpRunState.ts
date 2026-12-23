@@ -45,14 +45,14 @@ export const MAX_STRANDED_LAPS = 3;
 export const HELD_WINDOW_MS = 10 * 60 * 1000;
 
 /**
- * A held parallel's re-check delay: production's number (`HELD_RETRY_MS`, useSetUpRunner.ts), kept in
- * step by hand because a Convex module cannot import a component.
+ * A held parallel's re-check delay: production's number (the browser picker's `HELD_RETRY_MS`, removed in
+ * NEO-940), 10 seconds.
  */
 export const HELD_RETRY_MS = 10_000;
 
 /**
- * How often a running worker renews its job's lease: production's number (`RENEW_MS`, useSetUpRunner.ts,
- * 3 minutes against the 10-minute lease), kept in step by hand.
+ * How often a running worker renews its job's lease: production's number (the browser picker's
+ * `RENEW_MS`, removed in NEO-940): 3 minutes against the 10-minute lease.
  */
 export const RENEW_MS = 3 * 60 * 1000;
 
@@ -137,12 +137,3 @@ export function fetchDriverStateOf(
     retrying: run.fetchRetrying ?? false,
   };
 }
-
-/** The patch that returns the fetch driver's state to its defaults (a re-armed run starts a fresh fetch). */
-export const FETCH_DRIVER_STATE_RESET = {
-  fetchAsks: undefined,
-  fetchSettledAsk: undefined,
-  fetchListsState: undefined,
-  fetchAskAgain: undefined,
-  fetchRetrying: undefined,
-} as const;

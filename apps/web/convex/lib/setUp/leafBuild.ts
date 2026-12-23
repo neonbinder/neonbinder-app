@@ -233,7 +233,14 @@ async function resolveAndCommit(
     await deps.discard(leafId);
   } catch (error) {
     // The cards ARE saved; the next fetch's clear-stale step sweeps the rows.
-    console.warn("Failed to discard checklist candidates:", error);
+    // A message tag and the error's name only: the error object can carry a request, a name or a
+    // marketplace body, and a server log is not where those belong.
+    console.warn(
+      JSON.stringify({
+        msg: "set_up_discard_failed",
+        error: error instanceof Error ? error.name : typeof error,
+      }),
+    );
   }
   return { kind: "built" };
 }

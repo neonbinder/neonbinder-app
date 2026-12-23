@@ -25,7 +25,7 @@
  * ## One session per run (S1)
  *
  * The run keeps one Clerk session (`setUpRuns.executorSession`, with its owner and birth time). It is
- * reused only after `lookupOwnedSession` (owner = actor, active); replaced, the old one revoked by its
+ * reused only after `readOwnedSession` (strict read; owner = actor, active); replaced, the old one revoked by its
  * own owner, when the actor changed; and created through a store-if-absent mutation, so two racing
  * workers end with one stored and the loser revoking its own. Creating costs a token of the global
  * `executorSessions` bucket and is never done while the kill switch (`SET_UP_EXECUTOR_PAUSED`) is on.
@@ -46,8 +46,8 @@ import { takeExecutorSession, type Take } from "../mcp/limits";
 import {
   createSessionViaSignInToken,
   frontendApiOrigin,
-  lookupOwnedSession,
   mintConvexJwt,
+  readOwnedSession,
   readClerkUserRole,
   revokeSession,
 } from "./clerkMachine";
@@ -140,12 +140,14 @@ export async function withActorSession<T>(
     const stored: StoredSession | null = begin.session;
     if (stored) {
       if (stored.userId === actor) {
-        const owned = await lookupOwnedSession(secretKey, stored.sessionId, actor);
+        // The STRICT read: a busy or refusing Clerk (429, 408, 401, 403, unreachable) is "try again" and
+        // keeps the stored session; only a plain "not there / not the actor's / ended" forgets it.
+        const owned = await readOwnedSession(secretKey, stored.sessionId, actor);
         if (owned.kind === "upstream") {
           logExecutorStage(owned.stage, owned.status);
           return { kind: "transient", reason: "clerk", stage: owned.stage };
         }
-        if (owned.kind === "reuse") sessionId = stored.sessionId;
+        if (owned.kind === "owned") sessionId = stored.sessionId;
         // Ended or not the actor's: forget it. Never revoked (it is not ours to revoke).
         else await ctx.runMutation(internal.setUpExecutor.sessionClear, { runId, sessionId: stored.sessionId });
       } else {

@@ -188,6 +188,46 @@ describe("withActorSession", () => {
     expect(take).not.toHaveBeenCalled();
   });
 
+  test("a Clerk that will not answer the owner read plainly keeps the stored session and makes nothing (429, 408, 401, 403, 500, unreachable)", async () => {
+    for (const answer of [429, 408, 401, 403, 500, "throw"] as const) {
+      const t = convexTest(schema, modules);
+      const clerk = stubClerk();
+      const runId = await seedRun(t);
+      await withActorSession(ctxOf(t), runId, async () => 1, deps());
+      const stored = (await runOf(t, runId))!.executorSession!;
+      clerk.calls.length = 0;
+      clerk.hooks.override = (call) => {
+        if (call.method === "GET" && call.url.endsWith(`/v1/sessions/${stored.sessionId}`)) {
+          if (answer === "throw") throw new Error("network down");
+          return new Response("{}", { status: answer });
+        }
+        return undefined;
+      };
+      const take = vi.fn(async () => ({ ok: true as const }));
+      const out = await withActorSession(ctxOf(t), runId, async () => 2, deps({ takeSession: take }));
+      expect(out).toMatchObject({ kind: "transient", reason: "clerk" });
+      // The stored session is still the run's, nothing was created, minted or revoked.
+      expect((await runOf(t, runId))!.executorSession).toEqual(stored);
+      expect(take).not.toHaveBeenCalled();
+      expect(clerk.urls()).toEqual([`GET /v1/users/${ACTOR}`, `GET /v1/sessions/${stored.sessionId}`]);
+      expect(clerk.sessions.get(stored.sessionId)!.status).toBe("active");
+    }
+  });
+
+  test("a stored session Clerk plainly says is gone or ended is forgotten and replaced", async () => {
+    const t = convexTest(schema, modules);
+    const clerk = stubClerk();
+    const runId = await seedRun(t);
+    await withActorSession(ctxOf(t), runId, async () => 1, deps());
+    const stored = (await runOf(t, runId))!.executorSession!;
+    clerk.sessions.get(stored.sessionId)!.status = "revoked";
+    const out = await withActorSession(ctxOf(t), runId, async () => 2, deps());
+    expect(out).toMatchObject({ kind: "ok" });
+    expect((await runOf(t, runId))!.executorSession!.sessionId).not.toBe(stored.sessionId);
+    // Not ours to revoke once it is ended.
+    expect(clerk.urls(/revoke/)).toEqual([]);
+  });
+
   test("an account Clerk refuses (banned, locked, demoted, missing) makes and mints nothing", async () => {
     for (const user of [
       { id: ACTOR, banned: true, public_metadata: { role: "admin" } },

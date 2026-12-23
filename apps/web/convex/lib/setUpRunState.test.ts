@@ -10,7 +10,6 @@ import { join, relative } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import {
   EXECUTOR_SESSION_MAX_AGE_MS,
-  FETCH_DRIVER_STATE_RESET,
   HELD_RETRY_MS,
   HELD_WINDOW_MS,
   effectiveActorOf,
@@ -56,7 +55,7 @@ describe("effectiveActorOf: the three states of a run", () => {
 });
 
 describe("small pure pieces", () => {
-  test("the fetch driver's absent fields mean the defaults, and the reset patch names every one", () => {
+  test("the fetch driver's absent fields mean the defaults", () => {
     expect(fetchDriverStateOf({})).toEqual({
       listsState: "running",
       asks: 0,
@@ -64,10 +63,6 @@ describe("small pure pieces", () => {
       askAgain: false,
       retrying: false,
     });
-    expect(Object.keys(FETCH_DRIVER_STATE_RESET).sort()).toEqual(
-      ["fetchAskAgain", "fetchAsks", "fetchListsState", "fetchRetrying", "fetchSettledAsk"],
-    );
-    expect(Object.values(FETCH_DRIVER_STATE_RESET).every((v) => v === undefined)).toBe(true);
   });
 
   test("a run holds a session iff executorSession is set", () => {
@@ -155,10 +150,10 @@ describe("B1: no argument names an actor, a session or a token", () => {
     expect([...new Set(offenders)]).toEqual([]);
   });
 
-  test("inside setUpExecutor.ts exactly sessionStore and sessionClear carry sessionId, both internal", () => {
+  test("inside setUpExecutor.ts exactly sessionStore and sessionClear carry a session, actor or token name in args, both internal", () => {
     const src = SOURCES.find((s) => s.file === "setUpExecutor.ts")!.text;
     const carrying = [...src.matchAll(/export const (\w+) = (\w+)\(\{\s*args:\s*\{([^}]*)\}/g)]
-      .filter((m) => /\bsessionId\b/.test(m[3]))
+      .filter((m) => /\b(?:sessionId|actorUserId|actorId|jwt|executorSession)\b/.test(m[3]))
       .map((m) => `${m[1]}:${m[2]}`)
       .sort();
     expect(carrying).toEqual(["sessionClear:internalMutation", "sessionStore:internalMutation"]);

@@ -6,7 +6,7 @@
  * Bronze Wave). Scheduled functions stay pending (fake setTimeout), so a test reads what a mutation
  * scheduled instead of running it.
  *
- * The pump's cases mirror `createRunnerEngine`'s (`useSetUpRunner.test.tsx`): same picks, same throttle,
+ * The pump's cases are the browser picker's, ported with it (the picker is gone): same picks, same throttle,
  * the held parallel, the lost claim. The Clerk end of the session lives in `lib/serverActor.test.ts`.
  */
 
@@ -17,6 +17,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { teamRowFields } from "./lib/teamRow";
 import { LEASE_MS, runHasOpenWork } from "./setUp";
+import { isActorRefusalText } from "./setUpExecutor";
 import {
   ACTOR_REFUSED_FAILURE,
   EXECUTOR_SESSION_MAX_AGE_MS,
@@ -711,6 +712,32 @@ describe("the two delete doors keep a run that holds a session", () => {
   });
 });
 
+describe("isActorRefusalText: requireAdmin's own texts, anchored (N-2)", () => {
+  test.each([
+    "Not authenticated",
+    "Admin access required",
+    "Error: Not authenticated",
+    "Error: Admin access required",
+    "Uncaught Error: Admin access required",
+    "[Request ID: 9f8e7d6c] Server Error\nUncaught Error: Not authenticated\n    at requireAdmin (../convex/auth.ts:49:12)",
+    "Not authenticated\n    at requireAdmin (../convex/auth.ts:49:12)",
+  ])("is the actor's refusal: %j", (text) => {
+    expect(isActorRefusalText(text)).toBe(true);
+  });
+
+  test.each([
+    "BuySportsCards says Not authenticated with the marketplace",
+    "Error: seller page said Admin access required to continue",
+    "Not authenticated, retry later",
+    "Error: fetch failed: Not authenticated (401)",
+    "Admin access required for that page",
+    "Something else",
+    "",
+  ])("is not the actor's refusal: %j", (text) => {
+    expect(isActorRefusalText(text)).toBe(false);
+  });
+});
+
 describe("sweepSessions: every end state", () => {
   type Call = { method: string; url: string };
   function clerk(handler: (c: Call) => Response) {
@@ -832,9 +859,40 @@ describe("sweepSessions: every end state", () => {
     const t = convexTest(schema, modules);
     const a = await idleHolding(t);
     const b = await started(t); // a second set's run, no session: another world
-    const ids = await t.query(internal.setUpExecutor.runsHoldingSessions, {});
-    expect(ids).toEqual([a.run._id]);
-    expect(ids).not.toContain(b.run._id);
+    const page = await t.query(internal.setUpExecutor.runsHoldingSessions, {});
+    expect(page).toEqual({ runIds: [a.run._id], next: null });
+    expect(page.runIds).not.toContain(b.run._id);
+  });
+
+  test("the sweep pages across every run holding a session, not the first page only (N-1)", async () => {
+    const t = convexTest(schema, modules);
+    // Three runs, each its own set and its own session id; a page of one never reaches the 2nd and 3rd.
+    const runs = [];
+    for (let i = 0; i < 3; i++) {
+      const { run } = await started(t);
+      await t.mutation(internal.setUpExecutor.sessionStore, {
+        runId: run._id,
+        sessionId: `sess_page${i}`,
+        userId: ADMIN.subject,
+        createdAt: Date.now(),
+      });
+      await patchRun(t, run._id, { lastMovedAt: Date.now() - HELD_WINDOW_MS - 1 });
+      runs.push(run);
+    }
+    // The query walks the index in session order, one page at a time.
+    const seen: string[] = [];
+    let after: string | undefined;
+    for (let guard = 0; guard < 5; guard++) {
+      const page = await t.query(internal.setUpExecutor.runsHoldingSessions, { limit: 1, ...(after ? { after } : {}) });
+      seen.push(...page.runIds);
+      if (page.next === null) break;
+      after = page.next;
+    }
+    expect(seen.sort()).toEqual(runs.map((r) => r._id).sort());
+    // And the action releases all three with a page size of one.
+    clerk((c) => (c.method === "GET" ? json(200, { id: "x", user_id: ADMIN.subject, status: "active" }) : json(200, {})));
+    await t.action(internal.setUpExecutor.sweepSessions, { pageSize: 1 });
+    for (const run of runs) expect(await stored(t, run._id)).toBeNull();
   });
 
   test("one run's failure does not stop the rest", async () => {

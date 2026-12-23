@@ -102,7 +102,6 @@ import { armIdleCheck, touchRunActivity } from "./marketplaceFetchCache";
 import { fillSetTeamFromNameOnce } from "./setUpTeamFill";
 import { recordUsageEvent } from "./usageEvents";
 import {
-  FETCH_DRIVER_STATE_RESET,
   HELD_RETRY_MS,
   HELD_WINDOW_MS,
   effectiveActorOf,
@@ -686,8 +685,7 @@ export async function ensureRunState(
     if (!(await runIsFinished(ctx, existing))) return { run: existing, rearm: false };
     const state = await setUpStateOf(ctx, set);
     if (!state.linking) return { run: existing, rearm: false };
-    // `go` alone resets the fetch driver's state for a re-arm (below): this door is also the fetch
-    // start's and the driver's, which call it on a finished run mid-fetch and must not lose their counters.
+    // This door is also the fetch start's and the driver's: nothing here touches the fetch counters.
     if (existing.linking !== true) await ctx.db.patch(existing._id, { linking: true as const });
     return { run: (await ctx.db.get(existing._id))!, rearm: true };
   }
@@ -803,12 +801,7 @@ export const go = mutation({
     if (!set || set.level !== "setName") throw new ConvexError(NOT_A_NEW_SET);
     const now = Date.now();
 
-    const { run: ensured, rearm } = await ensureRunState(ctx, set, userId, now);
-    // NEO-940: a re-armed run starts a fresh fetch, as a fresh open of the wizard did in the browser.
-    // Only Build it does this; the fetch start and driver reach the same finished run through `ensureRun`
-    // and keep the driver's counters.
-    if (rearm) await ctx.db.patch(ensured._id, FETCH_DRIVER_STATE_RESET);
-    const run = rearm ? (await ctx.db.get(ensured._id))! : ensured;
+    const { run, rearm } = await ensureRunState(ctx, set, userId, now);
     // NEO-940 (B1): Go makes the caller the run's actor, from `requireAdmin`'s own userId. The run
     // moved now: a held parallel is re-checked for the next 10 minutes.
     await stampActor(ctx, run, userId);

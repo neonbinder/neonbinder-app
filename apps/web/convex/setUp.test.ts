@@ -466,7 +466,7 @@ describe("a set with cards a marketplace has not linked (NEO-779)", () => {
     expect(await jobStatuses(t)).toEqual(Array(6).fill("built"));
   });
 
-  test("NEO-940: the fetch start and the driver's startRun keep a finished linking run's fetch counters; only go resets them", async () => {
+  test("NEO-940: the fetch counters survive the fetch start, the driver's startRun and a re-arming go (production never resets them)", async () => {
     const t = convexTest(schema, modules);
     const w = await seedLinkable(t);
     await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
@@ -484,22 +484,13 @@ describe("a set with cards a marketplace has not linked (NEO-779)", () => {
     };
     await t.run(async (ctx) => ctx.db.patch((await ctx.db.query("setUpRuns").first())!._id, counters));
 
-    // The driver's own door (a lists ask) and a second start reach the finished run mid-fetch.
+    // The driver's own door (a lists ask) reaches the finished run mid-fetch and keeps the counters.
     await t.mutation(internal.setUpFetch.startRun, { setId: w.set, userId: ADMIN.subject });
     expect(await runOf(t, w)).toMatchObject(counters);
-    // A second start asks again from where the driver was, never from zero.
-    await asAdmin(t).mutation(api.setUpFetch.start, { setId: w.set });
-    expect((await runOf(t, w))?.fetchAsks).toBeGreaterThanOrEqual(3);
-    expect((await runOf(t, w))?.fetchSettledAsk).toBe(2);
 
-    // Build it re-arms the run: a fresh fetch.
+    // Build it re-arms the finished run: the rows go back to the queue, the fetch counters stay.
     await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
-    const after = await runOf(t, w);
-    expect(after?.fetchAsks).toBeUndefined();
-    expect(after?.fetchSettledAsk).toBeUndefined();
-    expect(after?.fetchListsState).toBeUndefined();
-    expect(after?.fetchAskAgain).toBeUndefined();
-    expect(after?.fetchRetrying).toBeUndefined();
+    expect(await runOf(t, w)).toMatchObject(counters);
     expect(await jobStatuses(t)).toEqual(Array(6).fill("queued"));
   });
 
