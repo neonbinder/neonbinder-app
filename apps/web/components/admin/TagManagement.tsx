@@ -19,7 +19,7 @@ import {
 } from "@/components/SetSelector/TagChipField";
 
 /**
- * NEO-743 — Admin → Tags: the card-tag vocabulary.
+ * NEO-743 — Catalog → Tags: the card-tag vocabulary.
  *
  * Jason, 2026-12-07: "We should keep the mapping in a table so that we can
  * update it on the fly." A tag the code table does not know is asked about in

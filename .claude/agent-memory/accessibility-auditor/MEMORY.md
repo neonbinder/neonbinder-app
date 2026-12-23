@@ -66,3 +66,4 @@
 - [Settings section moves with state NEO-749](settings-section-moves-with-state-neo749.md) — RESOLVED: stable slots beat lifted drafts; Switch is a native checkbox
 - [Tidy walk waiting focus and deferred auto-open NEO-626](tidy-walk-waiting-state-and-deferred-autoopen-neo626.md) — no initial focus while waiting; pill + auto-open double push
 - [Suggestion chip label-in-name NEO-925](suggestion-chip-label-in-name-neo925.md) — "Fits: X" button named "File card in X" fails 2.5.3; reference shape for held/described chips
+- [Hand-set light theme fakes low contrast](light-screenshot-by-attribute-false-contrast.md) — uncoloured h1 near-white in scripted light shots is an artifact (NEO-944)

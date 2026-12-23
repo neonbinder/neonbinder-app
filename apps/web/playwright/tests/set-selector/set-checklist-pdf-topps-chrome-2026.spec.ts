@@ -526,7 +526,7 @@ test(
 
       // Leave for the set's own row: the run has begun, so the door reads "Continue set up".
       await page.getByRole("link", { name: "Back to the Set Builder", exact: true }).click();
-      await expect(page).toHaveURL(/\/admin\/set-builder\?.*set=/);
+      await expect(page).toHaveURL(/\/catalog\/set-builder\?.*set=/);
       await expect(columnOption(page, "Variant Types", "Insert")).toBeVisible();
       await expect(page.getByRole("link", { name: "Continue set up", exact: true })).toBeVisible();
       await expect(setUpDoor).toHaveCount(0);

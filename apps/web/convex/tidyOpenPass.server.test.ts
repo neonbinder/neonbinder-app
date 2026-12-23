@@ -379,6 +379,17 @@ describe("runSet: the set's card-bearing leaves, a budget and a cursor", () => {
     expect(snap.cards.find((c) => c.number === "I1")!.players).toEqual(["Tony Gwynn=>Tony Gwynn"]);
   });
 
+  test("a public caller's budgetMs is clamped up to 5 s: asking for none still walks every leaf (NEO-928)", async () => {
+    const t = newT();
+    const world = await seed(t);
+    const out = await t
+      .withIdentity(ADMIN)
+      .action(api.tidyOpenPass.runSet, { setId: world.w.set, budgetMs: 0 });
+    // The internal runSetAs honours budgetMs: 0 (one leaf a call); the public action clamps it.
+    expect(out.complete).toBe(true);
+    expect(out.leaves).toHaveLength(3);
+  });
+
   test("a spent budget stops after one leaf and the cursor carries on from the next", async () => {
     const t = newT();
     const world = await seed(t);

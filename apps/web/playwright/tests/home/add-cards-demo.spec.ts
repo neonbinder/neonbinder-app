@@ -29,6 +29,11 @@ test(
       .getByRole("button", { name: "Yes", exact: true })
       .first();
     await expect(yes).toBeEnabled();
+    // --- NEO-943: pairing and matching are one column, here as on the signed-in tab ---
+    const pairing = page.getByRole("region", { name: /^Pairing & matching, \d+$/ });
+    await expect(pairing).toBeVisible();
+    await expect(pairing.getByRole("heading", { level: 2, name: "Pairing & matching", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: /^(Pairing|Matching), \d+$/ })).toHaveCount(0);
     await expectAccessible(page, { label: "Add cards, collection" });
 
     // --- NEO-481: a card's front opens the photo viewer; a turn saves as the tile's preview ---

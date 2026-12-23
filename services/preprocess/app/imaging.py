@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import logging
 import warnings
+from collections.abc import Sequence
 from io import BytesIO
 
 from PIL import Image
@@ -76,7 +77,9 @@ class RasterTooLargeError(ValueError):
     """The image decodes to more pixels than `MAX_IMAGE_PIXELS` allows."""
 
 
-def read_raster_size(image_bytes: bytes) -> tuple[int, int] | None:
+def read_raster_size(
+    image_bytes: bytes, formats: Sequence[str] | None = None
+) -> tuple[int, int] | None:
     """Dimensions from the image header, without decoding any pixels.
 
     `Image.open` is lazy — it parses the header and stops — so this costs
@@ -88,13 +91,16 @@ def read_raster_size(image_bytes: bytes) -> tuple[int, int] | None:
     undecodable bytes (the cascade's per-strategy failure path, the job's
     per-image failure record), and turning "this is not an image" into "this is
     too big" would be a worse diagnosis than the one they already produce.
+
+    `formats` limits the decoders Pillow tries. A caller that decodes with a
+    limited list passes the same one, so both read the same header.
     """
     try:
         with warnings.catch_warnings():
             # We are about to check the size ourselves and report it precisely;
             # Pillow's warning on the way past is noise.
             warnings.simplefilter("ignore", Image.DecompressionBombWarning)
-            with Image.open(BytesIO(image_bytes)) as img:
+            with Image.open(BytesIO(image_bytes), formats=formats) as img:
                 return img.size
     except Image.DecompressionBombError:
         # Above 2x the ceiling Pillow refuses to even report a size. That is
@@ -106,13 +112,15 @@ def read_raster_size(image_bytes: bytes) -> tuple[int, int] | None:
         return None
 
 
-def check_raster_size(image_bytes: bytes) -> tuple[int, int] | None:
+def check_raster_size(
+    image_bytes: bytes, formats: Sequence[str] | None = None
+) -> tuple[int, int] | None:
     """Raise `RasterTooLargeError` if this image would decode past the ceiling.
 
     Returns the dimensions when they are known and acceptable, or None when the
     header was unreadable — see `read_raster_size` for why that is not an error.
     """
-    size = read_raster_size(image_bytes)
+    size = read_raster_size(image_bytes, formats)
     if size is None:
         return None
 

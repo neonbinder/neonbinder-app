@@ -56,3 +56,6 @@ Radix, Tailwind, theming, sticky/scroll layout, wrapping, Clerk appearance and d
 - [Portalled dialogs escape a page data-theme](reference_portalled_dialogs_escape_a_pages_data_theme.md) — dark-only public page: wrap in ForceDark; DialogFrame bottom sheet recipe
 - [Grid row columns shared with header](reference_grid_row_columns_shared_with_header.md) — per-row grids: fixed-width columns + one shared constant for the header; no duplicate items-/w- classes
 - [Measure fit with an off-flow probe](measure-fit-with-an-off-flow-probe.md) — Show only widgets that fit a neighbour's height: inert probe, ResizeObserver + layout effect, pure fit fn, no text duplicates
+- [Focused input draws no ellipsis](reference_focused_input_draws_no_ellipsis.md) — a combobox that keeps focus after a pick still cuts mid-letter
+- [Pinned Modal footer needs measured scroll padding](reference_pinned_footer_in_a_modal_needs_measured_scroll_padding.md) — static scroll-pb is too small at 320px; ResizeObserver; toBeInViewport misses coverage
+- [Measure signed-in layout through the demo](reference_measure_signed_in_layout_through_the_public_demo.md) — no session needed: inject real tile classes into the demo lanes; https Vite, decode images first

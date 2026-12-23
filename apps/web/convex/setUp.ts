@@ -3,12 +3,14 @@
  *
  * Go turns a brand-new set into a run (`setUpRuns`, one per set) and a queue of
  * jobs (`setUpJobs`, one per Base, insert and parallel leaf). The queue, the
- * leases, the order and the throttle live HERE, on the server. The executor is
- * the admin's open wizard: every checklist and token read is bound to the
- * caller's identity (`siteTokenForCurrentUser`), and a scheduled function has
- * none, so the browser claims a job, runs the same public actions the Set
- * Builder calls (as the admin), and reports back. The executor sits behind this
- * interface, so a later server-run executor swaps in without changing it.
+ * leases, the order and the throttle live HERE, on the server. Every checklist
+ * and token read is bound to the caller's identity (`siteTokenForCurrentUser`),
+ * and a scheduled function has none, so a job runs the same public actions the
+ * Set Builder calls AS the admin: first the admin's open wizard (the browser
+ * claims, runs and reports), and since NEO-940 the server too (`setUpExecutor`:
+ * a pump claims through the helpers below and a worker action runs the job over
+ * a loopback client carrying a Clerk session minted for the run's actor). The
+ * executor sits behind this interface, so neither swap changed the calls.
  *
  * ## The calls
  *
@@ -99,6 +101,13 @@ import { MAX_JOB_FAILURE_CHARS } from "./lib/fetchCacheKey";
 import { armIdleCheck, touchRunActivity } from "./marketplaceFetchCache";
 import { fillSetTeamFromNameOnce } from "./setUpTeamFill";
 import { recordUsageEvent } from "./usageEvents";
+import {
+  HELD_RETRY_MS,
+  HELD_WINDOW_MS,
+  effectiveActorOf,
+  executorPaused,
+  stampActor,
+} from "./lib/setUpRunState";
 
 /** How long a claim holds a job before it reads as queued again (10 minutes). */
 export const LEASE_MS = 10 * 60 * 1000;
@@ -227,7 +236,39 @@ export function displayStatus(
   return job.status;
 }
 
-async function runOfSet(ctx: QueryCtx, setId: Id<"selectorOptions">) {
+/** Is the run inside its held-parallel re-check window (it moved less than `HELD_WINDOW_MS` ago)? */
+export function heldWindowLive(run: Pick<Doc<"setUpRuns">, "lastMovedAt">, now: number): boolean {
+  return run.lastMovedAt !== undefined && now - run.lastMovedAt < HELD_WINDOW_MS;
+}
+
+/**
+ * Asks for the run's pump (`setUpExecutor.pump`) `delayMs` from now, once. The pending pump's id is
+ * kept on the run (`pumpId`, patterned on `purgeCheckId` / `armIdleCheck`): a pending pump due no
+ * later than wanted is kept, a later one is cancelled and replaced by the earlier, and anything else
+ * (ran, failed, gone) is replaced, so a burst of reports makes one pump, not one each. The kill switch
+ * (`executorPaused`) schedules nothing: the jobs stay queued.
+ */
+export async function schedulePump(
+  ctx: Pick<MutationCtx, "db" | "scheduler">,
+  runId: Id<"setUpRuns">,
+  delayMs: number = 0,
+): Promise<void> {
+  if (executorPaused()) return;
+  const run = await ctx.db.get(runId);
+  if (!run) return;
+  const at = Date.now() + Math.max(0, delayMs);
+  if (run.pumpId) {
+    const pending = await ctx.db.system.get(run.pumpId);
+    if (pending && pending.state.kind === "pending") {
+      if (pending.scheduledTime <= at) return;
+      await ctx.scheduler.cancel(run.pumpId);
+    }
+  }
+  const pumpId = await ctx.scheduler.runAt(at, internal.setUpExecutor.pump, { runId });
+  await ctx.db.patch(runId, { pumpId });
+}
+
+export async function runOfSet(ctx: QueryCtx, setId: Id<"selectorOptions">) {
   return ctx.db
     .query("setUpRuns")
     .withIndex("by_set", (q) => q.eq("setId", setId))
@@ -413,6 +454,25 @@ async function purgeIfRunFinished(
 // eligibility
 // ---------------------------------------------------------------------------
 
+/**
+ * `eligibility`'s answer without its admin gate: `setUpStatus.forSet` (NEO-940) reports the same
+ * three facts beside the rest of a set's Set Up state.
+ */
+export async function eligibilityOf(
+  ctx: QueryCtx,
+  setId: Id<"selectorOptions">,
+): Promise<{ eligible: boolean; hasRun: boolean; linking: boolean }> {
+  const set = await ctx.db.get(setId);
+  if (!set || set.level !== "setName") return { eligible: false, hasRun: false, linking: false };
+  const run = await runOfSet(ctx, setId);
+  const state = await setUpStateOf(ctx, set);
+  const linking =
+    run === null
+      ? state.linking
+      : run.linking === true || (state.linking && (await runIsFinished(ctx, run)));
+  return { eligible: state.eligible, hasRun: run !== null, linking };
+}
+
 export const eligibility = query({
   args: { setId: v.id("selectorOptions") },
   returns: v.object({
@@ -427,15 +487,7 @@ export const eligibility = query({
   }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const set = await ctx.db.get(args.setId);
-    if (!set || set.level !== "setName") return { eligible: false, hasRun: false, linking: false };
-    const run = await runOfSet(ctx, args.setId);
-    const state = await setUpStateOf(ctx, set);
-    const linking =
-      run === null
-        ? state.linking
-        : run.linking === true || (state.linking && (await runIsFinished(ctx, run)));
-    return { eligible: state.eligible, hasRun: run !== null, linking };
+    return await eligibilityOf(ctx, args.setId);
   },
 });
 
@@ -600,7 +652,8 @@ export async function ensureRunState(
     if (!(await runIsFinished(ctx, existing))) return { run: existing, rearm: false };
     const state = await setUpStateOf(ctx, set);
     if (!state.linking) return { run: existing, rearm: false };
-    if (existing.linking !== true) await ctx.db.patch(existing._id, { linking: true });
+    // This door is also the fetch start's and the driver's: nothing here touches the fetch counters.
+    if (existing.linking !== true) await ctx.db.patch(existing._id, { linking: true as const });
     return { run: (await ctx.db.get(existing._id))!, rearm: true };
   }
   const state = await setUpStateOf(ctx, set);
@@ -610,6 +663,9 @@ export async function ensureRunState(
     startedByUserId: userId,
     startedAt: now,
     lastActivityAt: now,
+    // NEO-940 (F1): inserted with the tombstone, so a run with neither field is a row written before
+    // this deployed. Go / Retry / the fetch start stamp the actor and unset it.
+    actorCleared: true as const,
     ...(state.linking ? { linking: true as const } : {}),
   });
   const run = (await ctx.db.get(runId))!;
@@ -664,6 +720,8 @@ async function requeueFinishedJobs(
         candidateBatchId: undefined,
         sources: undefined,
         failure: undefined,
+        strandedLaps: undefined,
+        clerkWait: undefined,
         updatedAt: now,
       });
       requeued++;
@@ -712,6 +770,10 @@ export const go = mutation({
     const now = Date.now();
 
     const { run, rearm } = await ensureRunState(ctx, set, userId, now);
+    // NEO-940 (B1): Go makes the caller the run's actor, from `requireAdmin`'s own userId. The run
+    // moved now: a held parallel is re-checked for the next 10 minutes.
+    await stampActor(ctx, run, userId);
+    await ctx.db.patch(run._id, { lastMovedAt: now });
 
     // NEO-791: a set with no Base needs its Parallel type's source picked first
     // (the throw rolls back the run just made).
@@ -736,6 +798,7 @@ export const go = mutation({
         ...(requeue.hasMore ? { rearmedAt: now } : {}),
       });
     }
+    await schedulePump(ctx, run._id);
     return { runId: run._id, created, hasMore: hasMore || requeue.hasMore };
   },
 });
@@ -806,13 +869,15 @@ export const continueGo = internalMutation({
       args.rearmedAt !== undefined
         ? await requeueFinishedJobs(ctx, run, now, args.rearmedAt)
         : { hasMore: false };
-    const { hasMore } = await enqueueLeaves(ctx, run, now);
+    const { created, hasMore } = await enqueueLeaves(ctx, run, now);
     if (hasMore || requeue.hasMore) {
       await ctx.scheduler.runAfter(0, internal.setUp.continueGo, {
         runId: run._id,
         ...(requeue.hasMore ? { rearmedAt: args.rearmedAt } : {}),
       });
     }
+    // The jobs this page made (or put back in the queue) are the pump's to claim.
+    if (created > 0 || args.rearmedAt !== undefined) await schedulePump(ctx, run._id);
     return null;
   },
 });
@@ -820,6 +885,62 @@ export const continueGo = internalMutation({
 // ---------------------------------------------------------------------------
 // claim
 // ---------------------------------------------------------------------------
+
+/** What `claim` answers: the job is yours (with the attempt to report with), or why not. */
+export type ClaimOutcome =
+  | { claimed: true; attempt: number; kind: Doc<"setUpJobs">["kind"]; leafId: Id<"selectorOptions"> }
+  | { claimed: false; reason: "gone" | "notQueued" | "throttled" | ParallelClaimHold };
+
+/**
+ * `claim`'s body (NEO-940: factored out so the server pump claims through the very same code; the
+ * public mutation keeps `requireAdmin` and calls this, unchanged in behaviour). A claim is a status
+ * move to `building`, not a "move" of the run: it does not stamp `lastMovedAt`, or a held parallel's
+ * claim-then-held cycle would keep its own re-check window open forever.
+ */
+export async function claimJob(
+  ctx: MutationCtx,
+  job: Doc<"setUpJobs"> | null,
+): Promise<ClaimOutcome> {
+  if (!job) return { claimed: false as const, reason: "gone" as const };
+  const leaf = await ctx.db.get(job.leafId);
+  if (!leaf) return { claimed: false as const, reason: "gone" as const };
+  const now = Date.now();
+  if (displayStatus(job, now) !== "queued") {
+    return { claimed: false as const, reason: "notQueued" as const };
+  }
+
+  // The throttle: jobs of this run whose lease is live, this one excluded.
+  // Expired-but-unreclaimed rows sit in the same index range, so the whole
+  // range is read (one run's building rows are bounded by its leaves), never a
+  // prefix that dead claims could fill.
+  const building = await ctx.db
+    .query("setUpJobs")
+    .withIndex("by_run_and_status", (q) => q.eq("runId", job.runId).eq("status", "building"))
+    .take(MAX_JOBS_PER_RUN);
+  const live = building.filter((b) => b._id !== job._id && displayStatus(b, now) === "building");
+  if (
+    live.length >= MAX_BUILDING_JOBS ||
+    (job.kind === "checklist" &&
+      live.filter((b) => b.kind === "checklist").length >= MAX_BUILDING_CHECKLIST_JOBS)
+  ) {
+    return { claimed: false as const, reason: "throttled" as const };
+  }
+
+  const held = await parallelClaimHold(ctx, job, leaf, now);
+  if (held) return { claimed: false as const, reason: held };
+
+  const attempt = job.attempts + 1;
+  await ctx.db.patch(job._id, {
+    status: "building",
+    leaseExpiresAt: now + LEASE_MS,
+    attempts: attempt,
+    failure: undefined,
+    updatedAt: now,
+  });
+  const run = await ctx.db.get(job.runId);
+  if (run) await touchRunActivity(ctx, run, now);
+  return { claimed: true as const, attempt, kind: job.kind, leafId: job.leafId };
+}
 
 export const claim = mutation({
   args: { jobId: v.id("setUpJobs") },
@@ -835,46 +956,7 @@ export const claim = mutation({
   ),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const job = await ctx.db.get(args.jobId);
-    if (!job) return { claimed: false as const, reason: "gone" as const };
-    const leaf = await ctx.db.get(job.leafId);
-    if (!leaf) return { claimed: false as const, reason: "gone" as const };
-    const now = Date.now();
-    if (displayStatus(job, now) !== "queued") {
-      return { claimed: false as const, reason: "notQueued" as const };
-    }
-
-    // The throttle: jobs of this run whose lease is live, this one excluded.
-    // Expired-but-unreclaimed rows sit in the same index range, so the whole
-    // range is read (one run's building rows are bounded by its leaves), never a
-    // prefix that dead claims could fill.
-    const building = await ctx.db
-      .query("setUpJobs")
-      .withIndex("by_run_and_status", (q) => q.eq("runId", job.runId).eq("status", "building"))
-      .take(MAX_JOBS_PER_RUN);
-    const live = building.filter((b) => b._id !== job._id && displayStatus(b, now) === "building");
-    if (
-      live.length >= MAX_BUILDING_JOBS ||
-      (job.kind === "checklist" &&
-        live.filter((b) => b.kind === "checklist").length >= MAX_BUILDING_CHECKLIST_JOBS)
-    ) {
-      return { claimed: false as const, reason: "throttled" as const };
-    }
-
-    const held = await parallelClaimHold(ctx, job, leaf, now);
-    if (held) return { claimed: false as const, reason: held };
-
-    const attempt = job.attempts + 1;
-    await ctx.db.patch(job._id, {
-      status: "building",
-      leaseExpiresAt: now + LEASE_MS,
-      attempts: attempt,
-      failure: undefined,
-      updatedAt: now,
-    });
-    const run = await ctx.db.get(job.runId);
-    if (run) await touchRunActivity(ctx, run, now);
-    return { claimed: true as const, attempt, kind: job.kind, leafId: job.leafId };
+    return await claimJob(ctx, await ctx.db.get(args.jobId));
   },
 });
 
@@ -894,6 +976,20 @@ export const claim = mutation({
  * job's writes. A lease that has run out but was never re-claimed still renews
  * (nobody else holds the job).
  */
+/** `renew`'s body, shared with the server worker's heartbeat (a renew never stamps `lastMovedAt`). */
+export async function renewJob(
+  ctx: MutationCtx,
+  job: Doc<"setUpJobs"> | null,
+  attempt: number,
+): Promise<{ ok: true } | { ok: false; reason: "gone" | "stale" | "notBuilding" }> {
+  if (!job) return { ok: false as const, reason: "gone" as const };
+  if (job.status !== "building") return { ok: false as const, reason: "notBuilding" as const };
+  if (attempt !== job.attempts) return { ok: false as const, reason: "stale" as const };
+  const now = Date.now();
+  await ctx.db.patch(job._id, { leaseExpiresAt: now + LEASE_MS, updatedAt: now });
+  return { ok: true as const };
+}
+
 export const renew = mutation({
   args: { jobId: v.id("setUpJobs"), attempt: v.number() },
   returns: v.union(
@@ -902,19 +998,117 @@ export const renew = mutation({
   ),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const job = await ctx.db.get(args.jobId);
-    if (!job) return { ok: false as const, reason: "gone" as const };
-    if (job.status !== "building") return { ok: false as const, reason: "notBuilding" as const };
-    if (args.attempt !== job.attempts) return { ok: false as const, reason: "stale" as const };
-    const now = Date.now();
-    await ctx.db.patch(job._id, { leaseExpiresAt: now + LEASE_MS, updatedAt: now });
-    return { ok: true as const };
+    return await renewJob(ctx, await ctx.db.get(args.jobId), args.attempt);
   },
 });
 
 // ---------------------------------------------------------------------------
 // report
 // ---------------------------------------------------------------------------
+
+/**
+ * `report`'s body (NEO-940: shared with the server executor's internal `settle`, which reports a
+ * worker's outcome without going over loopback, so an actor who lost admin can still settle). The
+ * public mutation keeps `requireAdmin`. Beyond what the browser's report always did, a report:
+ * resets the job's `strandedLaps`, stamps the run's `lastMovedAt` (a `held` outcome does not: it is
+ * the job going back, not the run moving, and stamping it would keep the re-check window open for
+ * ever) and asks for the pump, which claims whatever this report unblocked; a `held` outcome asks
+ * for it `HELD_RETRY_MS` out (production's re-check), and only inside the window.
+ */
+export async function reportJob(
+  ctx: MutationCtx,
+  job: Doc<"setUpJobs"> | null,
+  attempt: number | undefined,
+  outcome: typeof reportOutcomeValidator.type,
+  options: { pump?: boolean } = {},
+): Promise<{ ok: true } | { ok: false; reason: "gone" | "stale" | "notBuilding" }> {
+  // A validator cannot cap a string or an array, so the cap is here, before
+  // anything is read or stored.
+  if (
+    outcome.kind === "parked" &&
+    (outcome.batchId.length > MAX_BATCH_ID_CHARS || outcome.sources.length > MAX_PARKED_SOURCES)
+  ) {
+    throw new ConvexError(BAD_PARKED_REPORT);
+  }
+  if (!job) return { ok: false as const, reason: "gone" as const };
+
+  // A building job reports once, from the claim that holds it. A parked job
+  // reports again when Match Cards is confirmed (built or failed) or re-run
+  // (parked on a fresh batch); it is never "held".
+  if (job.status === "building") {
+    if (attempt !== undefined && attempt !== job.attempts) {
+      return { ok: false as const, reason: "stale" as const };
+    }
+  } else if (job.status === "parked") {
+    // A dead runner's late report must not overwrite the claim that replaced it.
+    if (attempt !== undefined && attempt !== job.attempts) {
+      return { ok: false as const, reason: "stale" as const };
+    }
+    if (outcome.kind === "held") return { ok: false as const, reason: "notBuilding" as const };
+  } else {
+    return { ok: false as const, reason: "notBuilding" as const };
+  }
+
+  // A parked job names a staged fetch (Match Cards opens from it, and the stale
+  // sweep jumps it). The batch must be a real one for this job's own leaf: an
+  // invented id would shield nothing's rows from the sweep and open nothing.
+  if (outcome.kind === "parked") {
+    const batchId = outcome.batchId;
+    const staged = await ctx.db
+      .query("checklistCandidates")
+      .withIndex("by_batch", (q) => q.eq("batchId", batchId))
+      .first();
+    if (!staged || staged.selectorOptionId !== job.leafId) {
+      throw new ConvexError(BAD_PARKED_REPORT);
+    }
+  }
+
+  const now = Date.now();
+  const cleared = {
+    leaseExpiresAt: undefined,
+    candidateBatchId: undefined,
+    sources: undefined,
+    failure: undefined,
+    strandedLaps: undefined,
+    clerkWait: undefined,
+    updatedAt: now,
+  };
+  switch (outcome.kind) {
+    case "built":
+      await ctx.db.patch(job._id, { ...cleared, status: "built" });
+      break;
+    case "parked":
+      await ctx.db.patch(job._id, {
+        ...cleared,
+        status: "parked",
+        candidateBatchId: outcome.batchId,
+        sources: outcome.sources,
+      });
+      break;
+    case "held":
+      await ctx.db.patch(job._id, { ...cleared, status: "queued" });
+      break;
+    case "failed":
+      await ctx.db.patch(job._id, {
+        ...cleared,
+        status: "failed",
+        failure: outcome.failure.slice(0, MAX_JOB_FAILURE_CHARS),
+      });
+      break;
+  }
+
+  const run = await ctx.db.get(job.runId);
+  if (run) {
+    await touchRunActivity(ctx, run, now);
+    if (outcome.kind !== "held") await ctx.db.patch(run._id, { lastMovedAt: now });
+    if (outcome.kind === "built" && (await purgeIfRunFinished(ctx, run))) await recordSetBuilt(ctx, run);
+    if (options.pump !== false) {
+      if (outcome.kind !== "held") await schedulePump(ctx, run._id);
+      else if (heldWindowLive(run, now)) await schedulePump(ctx, run._id, HELD_RETRY_MS);
+    }
+  }
+  return { ok: true as const };
+}
 
 export const report = mutation({
   args: {
@@ -929,87 +1123,7 @@ export const report = mutation({
   ),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const { outcome } = args;
-    // A validator cannot cap a string or an array, so the cap is here, before
-    // anything is read or stored.
-    if (
-      outcome.kind === "parked" &&
-      (outcome.batchId.length > MAX_BATCH_ID_CHARS || outcome.sources.length > MAX_PARKED_SOURCES)
-    ) {
-      throw new ConvexError(BAD_PARKED_REPORT);
-    }
-    const job = await ctx.db.get(args.jobId);
-    if (!job) return { ok: false as const, reason: "gone" as const };
-
-    // A building job reports once, from the claim that holds it. A parked job
-    // reports again when Match Cards is confirmed (built or failed) or re-run
-    // (parked on a fresh batch); it is never "held".
-    if (job.status === "building") {
-      if (args.attempt !== undefined && args.attempt !== job.attempts) {
-        return { ok: false as const, reason: "stale" as const };
-      }
-    } else if (job.status === "parked") {
-      // A dead runner's late report must not overwrite the claim that replaced it.
-      if (args.attempt !== undefined && args.attempt !== job.attempts) {
-        return { ok: false as const, reason: "stale" as const };
-      }
-      if (outcome.kind === "held") return { ok: false as const, reason: "notBuilding" as const };
-    } else {
-      return { ok: false as const, reason: "notBuilding" as const };
-    }
-
-    // A parked job names a staged fetch (Match Cards opens from it, and the stale
-    // sweep jumps it). The batch must be a real one for this job's own leaf: an
-    // invented id would shield nothing's rows from the sweep and open nothing.
-    if (outcome.kind === "parked") {
-      const batchId = outcome.batchId;
-      const staged = await ctx.db
-        .query("checklistCandidates")
-        .withIndex("by_batch", (q) => q.eq("batchId", batchId))
-        .first();
-      if (!staged || staged.selectorOptionId !== job.leafId) {
-        throw new ConvexError(BAD_PARKED_REPORT);
-      }
-    }
-
-    const now = Date.now();
-    const cleared = {
-      leaseExpiresAt: undefined,
-      candidateBatchId: undefined,
-      sources: undefined,
-      failure: undefined,
-      updatedAt: now,
-    };
-    switch (outcome.kind) {
-      case "built":
-        await ctx.db.patch(job._id, { ...cleared, status: "built" });
-        break;
-      case "parked":
-        await ctx.db.patch(job._id, {
-          ...cleared,
-          status: "parked",
-          candidateBatchId: outcome.batchId,
-          sources: outcome.sources,
-        });
-        break;
-      case "held":
-        await ctx.db.patch(job._id, { ...cleared, status: "queued" });
-        break;
-      case "failed":
-        await ctx.db.patch(job._id, {
-          ...cleared,
-          status: "failed",
-          failure: outcome.failure.slice(0, MAX_JOB_FAILURE_CHARS),
-        });
-        break;
-    }
-
-    const run = await ctx.db.get(job.runId);
-    if (run) {
-      await touchRunActivity(ctx, run, now);
-      if (outcome.kind === "built" && (await purgeIfRunFinished(ctx, run))) await recordSetBuilt(ctx, run);
-    }
-    return { ok: true as const };
+    return await reportJob(ctx, await ctx.db.get(args.jobId), args.attempt, args.outcome);
   },
 });
 
@@ -1024,14 +1138,26 @@ export const retry = mutation({
     v.object({ ok: v.literal(false), reason: reportRefusalValidator }),
   ),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await requireAdmin(ctx);
     const job = await ctx.db.get(args.jobId);
     if (!job) return { ok: false as const, reason: "gone" as const };
     if (job.status !== "failed") return { ok: false as const, reason: "notFailed" as const };
     const now = Date.now();
-    await ctx.db.patch(job._id, { status: "queued", failure: undefined, updatedAt: now });
+    await ctx.db.patch(job._id, {
+      status: "queued",
+      failure: undefined,
+      strandedLaps: undefined,
+      clerkWait: undefined,
+      updatedAt: now,
+    });
     const run = await ctx.db.get(job.runId);
-    if (run) await touchRunActivity(ctx, run, now);
+    if (run) {
+      await touchRunActivity(ctx, run, now);
+      // NEO-940 (B1): Retry makes the caller the run's actor (from `requireAdmin`), and the run moved.
+      await stampActor(ctx, run, userId);
+      await ctx.db.patch(run._id, { lastMovedAt: now });
+      await schedulePump(ctx, run._id);
+    }
     return { ok: true as const };
   },
 });
@@ -1065,7 +1191,14 @@ export const skip = mutation({
     if (!job) return { ok: false as const, reason: "gone" as const };
     if (job.status !== "failed") return { ok: false as const, reason: "notFailed" as const };
     const now = Date.now();
-    const settle = { status: "skipped" as const, failure: undefined, leaseExpiresAt: undefined, updatedAt: now };
+    const settle = {
+      status: "skipped" as const,
+      failure: undefined,
+      leaseExpiresAt: undefined,
+      strandedLaps: undefined,
+      clerkWait: undefined,
+      updatedAt: now,
+    };
     await ctx.db.patch(job._id, settle);
 
     // The parallels that cannot build without a skipped leaf, transitively.
@@ -1101,7 +1234,9 @@ export const skip = mutation({
     const run = await ctx.db.get(job.runId);
     if (run) {
       await touchRunActivity(ctx, run, now);
+      await ctx.db.patch(run._id, { lastMovedAt: now });
       if (await purgeIfRunFinished(ctx, run)) await recordSetBuilt(ctx, run);
+      await schedulePump(ctx, run._id);
     }
     return { ok: true as const };
   },
@@ -1110,11 +1245,110 @@ export const skip = mutation({
 // jobs
 // ---------------------------------------------------------------------------
 
+/** One of the run's jobs as the ledger and the pump read it: the stored job, its live row, in build order. */
+export type OrderedJob = { job: Doc<"setUpJobs">; row: typeof jobRowValidator.type };
+
 /**
- * The run's rows in build order: the Base, then inserts in their column order,
- * then parallels (a variant type's base parallels, then each insert's, in
- * column order). Names, levels and sources are live; a row whose leaf is gone
- * is left out. At most `MAX_JOB_ROWS` rows: open work first, built rows after.
+ * The run's jobs in build order: the Base, then inserts in their column order, then parallels (a
+ * variant type's base parallels, then each insert's, in column order). Names, levels and sources are
+ * live; a row whose leaf is gone is left out. At most `MAX_JOB_ROWS` rows: open work first, built rows
+ * after. `jobs` returns the rows; the server pump (`setUpExecutor.pump`) walks the same order.
+ */
+export async function orderedJobsOf(
+  ctx: QueryCtx,
+  run: Doc<"setUpRuns">,
+  setId: Id<"selectorOptions">,
+  now: number,
+): Promise<OrderedJob[]> {
+  const stored: Doc<"setUpJobs">[] = [];
+  for (const status of ["building", "parked", "failed", "queued", "built", "skipped"] as const) {
+    const room = MAX_JOB_ROWS - stored.length;
+    if (room <= 0) break;
+    stored.push(
+      ...(await ctx.db
+        .query("setUpJobs")
+        .withIndex("by_run_and_status", (q) => q.eq("runId", run._id).eq("status", status))
+        .take(room)),
+    );
+  }
+  if (stored.length >= MAX_JOB_ROWS) {
+    console.warn(`[setUp.jobs] run holds ${MAX_JOB_ROWS}+ jobs; the ledger shows the first ${MAX_JOB_ROWS}`);
+  }
+  const set = await ctx.db.get(setId);
+
+  const docs = new Map<Id<"selectorOptions">, Doc<"selectorOptions"> | null>();
+  const read = async (id: Id<"selectorOptions">) => {
+    if (!docs.has(id)) docs.set(id, await ctx.db.get(id));
+    return docs.get(id) ?? null;
+  };
+  const indexIn = (parent: Doc<"selectorOptions"> | null, id: Id<"selectorOptions">) => {
+    const at = (parent?.children ?? []).indexOf(id);
+    return at === -1 ? Number.MAX_SAFE_INTEGER : at;
+  };
+
+  const rows: Array<{ job: Doc<"setUpJobs">; row: typeof jobRowValidator.type; rank: number[]; created: number }> = [];
+  for (const job of stored) {
+    const leaf = await read(job.leafId);
+    if (!leaf) continue;
+    if (leaf.level !== "variantType" && leaf.level !== "insert" && leaf.level !== "parallel") continue;
+
+    let sourceLeafId: Id<"selectorOptions"> | undefined;
+    if (job.kind === "parallel") {
+      const resolved = await resolveBuildSource(ctx, leaf);
+      if (resolved.status === "ok") sourceLeafId = resolved.source._id;
+    }
+
+    // Rank: group (Base, checklist rows, parallels), the variant type's place
+    // in the set, the insert's place in its type, the parallel's in its insert.
+    let typeRow: Doc<"selectorOptions"> | null = null;
+    let insertIndex = 0;
+    let parallelIndex = 0;
+    if (leaf.level === "variantType") {
+      typeRow = leaf;
+    } else if (leaf.level === "insert") {
+      typeRow = leaf.parentId ? await read(leaf.parentId) : null;
+      insertIndex = indexIn(typeRow, leaf._id);
+    } else {
+      const insert = leaf.parentId ? await read(leaf.parentId) : null;
+      typeRow = insert?.parentId ? await read(insert.parentId) : null;
+      insertIndex = insert ? indexIn(typeRow, insert._id) : Number.MAX_SAFE_INTEGER;
+      parallelIndex = 1 + indexIn(insert, leaf._id);
+    }
+    const group = leaf.level === "variantType" ? 0 : job.kind === "checklist" ? 1 : 2;
+    const typeIndex = typeRow ? indexIn(set, typeRow._id) : Number.MAX_SAFE_INTEGER;
+
+    rows.push({
+      job,
+      rank: [group, typeIndex, insertIndex, parallelIndex],
+      created: job._creationTime,
+      row: {
+        jobId: job._id,
+        leafId: leaf._id,
+        name: leaf.value,
+        level: leaf.level,
+        ...(leaf.parentId ? { parentId: leaf.parentId } : {}),
+        kind: job.kind,
+        ...(sourceLeafId ? { sourceLeafId } : {}),
+        status: displayStatus(job, now),
+        ...(job.failure !== undefined ? { failure: job.failure } : {}),
+        ...(job.candidateBatchId !== undefined ? { candidateBatchId: job.candidateBatchId } : {}),
+        ...(job.sources !== undefined ? { sources: job.sources } : {}),
+        attempts: job.attempts,
+      },
+    });
+  }
+  rows.sort((a, b) => {
+    for (let i = 0; i < a.rank.length; i++) {
+      if (a.rank[i] !== b.rank[i]) return a.rank[i] - b.rank[i];
+    }
+    return a.created - b.created;
+  });
+  return rows.map(({ job, row }) => ({ job, row }));
+}
+
+/**
+ * The run's rows in build order (`orderedJobsOf`): names, levels and sources live, a row whose leaf
+ * is gone left out.
  */
 export const jobs = query({
   args: { setId: v.id("selectorOptions") },
@@ -1123,90 +1357,33 @@ export const jobs = query({
     await requireAdmin(ctx);
     const run = await runOfSet(ctx, args.setId);
     if (!run) return [];
-    const stored: Doc<"setUpJobs">[] = [];
-    for (const status of ["building", "parked", "failed", "queued", "built", "skipped"] as const) {
-      const room = MAX_JOB_ROWS - stored.length;
-      if (room <= 0) break;
-      stored.push(
-        ...(await ctx.db
-          .query("setUpJobs")
-          .withIndex("by_run_and_status", (q) => q.eq("runId", run._id).eq("status", status))
-          .take(room)),
-      );
-    }
-    if (stored.length >= MAX_JOB_ROWS) {
-      console.warn(`[setUp.jobs] run holds ${MAX_JOB_ROWS}+ jobs; the ledger shows the first ${MAX_JOB_ROWS}`);
-    }
-    const set = await ctx.db.get(args.setId);
-    const now = Date.now();
+    return (await orderedJobsOf(ctx, run, args.setId, Date.now())).map((entry) => entry.row);
+  },
+});
 
-    const docs = new Map<Id<"selectorOptions">, Doc<"selectorOptions"> | null>();
-    const read = async (id: Id<"selectorOptions">) => {
-      if (!docs.has(id)) docs.set(id, await ctx.db.get(id));
-      return docs.get(id) ?? null;
-    };
-    const indexIn = (parent: Doc<"selectorOptions"> | null, id: Id<"selectorOptions">) => {
-      const at = (parent?.children ?? []).indexOf(id);
-      return at === -1 ? Number.MAX_SAFE_INTEGER : at;
-    };
-
-    const rows: Array<{ row: typeof jobRowValidator.type; rank: number[]; created: number }> = [];
-    for (const job of stored) {
-      const leaf = await read(job.leafId);
-      if (!leaf) continue;
-      if (leaf.level !== "variantType" && leaf.level !== "insert" && leaf.level !== "parallel") continue;
-
-      let sourceLeafId: Id<"selectorOptions"> | undefined;
-      if (job.kind === "parallel") {
-        const resolved = await resolveBuildSource(ctx, leaf);
-        if (resolved.status === "ok") sourceLeafId = resolved.source._id;
-      }
-
-      // Rank: group (Base, checklist rows, parallels), the variant type's place
-      // in the set, the insert's place in its type, the parallel's in its insert.
-      let typeRow: Doc<"selectorOptions"> | null = null;
-      let insertIndex = 0;
-      let parallelIndex = 0;
-      if (leaf.level === "variantType") {
-        typeRow = leaf;
-      } else if (leaf.level === "insert") {
-        typeRow = leaf.parentId ? await read(leaf.parentId) : null;
-        insertIndex = indexIn(typeRow, leaf._id);
-      } else {
-        const insert = leaf.parentId ? await read(leaf.parentId) : null;
-        typeRow = insert?.parentId ? await read(insert.parentId) : null;
-        insertIndex = insert ? indexIn(typeRow, insert._id) : Number.MAX_SAFE_INTEGER;
-        parallelIndex = 1 + indexIn(insert, leaf._id);
-      }
-      const group = leaf.level === "variantType" ? 0 : job.kind === "checklist" ? 1 : 2;
-      const typeIndex = typeRow ? indexIn(set, typeRow._id) : Number.MAX_SAFE_INTEGER;
-
-      rows.push({
-        rank: [group, typeIndex, insertIndex, parallelIndex],
-        created: job._creationTime,
-        row: {
-          jobId: job._id,
-          leafId: leaf._id,
-          name: leaf.value,
-          level: leaf.level,
-          ...(leaf.parentId ? { parentId: leaf.parentId } : {}),
-          kind: job.kind,
-          ...(sourceLeafId ? { sourceLeafId } : {}),
-          status: displayStatus(job, now),
-          ...(job.failure !== undefined ? { failure: job.failure } : {}),
-          ...(job.candidateBatchId !== undefined ? { candidateBatchId: job.candidateBatchId } : {}),
-          ...(job.sources !== undefined ? { sources: job.sources } : {}),
-          attempts: job.attempts,
-        },
-      });
-    }
-    rows.sort((a, b) => {
-      for (let i = 0; i < a.rank.length; i++) {
-        if (a.rank[i] !== b.rank[i]) return a.rank[i] - b.rank[i];
-      }
-      return a.created - b.created;
-    });
-    return rows.map((r) => r.row);
+/**
+ * NEO-940 — the Build step opened (or a source stopped holding a parallel back, or an agent answered
+ * a Match Cards question): ask the pump to look again. Idempotent. It never stamps the actor, so
+ * opening a page can never switch whose identity the builds run as, and it does nothing for a run
+ * with no jobs or whose actor was cleared (nobody to act as). It restarts the held-parallel re-check
+ * window: the run counts as moved.
+ */
+export const kick = mutation({
+  args: { setId: v.id("selectorOptions") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const run = await runOfSet(ctx, args.setId);
+    if (!run) return null;
+    if (effectiveActorOf(run) === null) return null;
+    const anyJob = await ctx.db
+      .query("setUpJobs")
+      .withIndex("by_run_and_status", (q) => q.eq("runId", run._id))
+      .first();
+    if (!anyJob) return null;
+    await ctx.db.patch(run._id, { lastMovedAt: Date.now() });
+    await schedulePump(ctx, run._id);
+    return null;
   },
 });
 

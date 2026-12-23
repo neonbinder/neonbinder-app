@@ -76,7 +76,7 @@ import type { ThemeMode } from "@/src/theme/theme-mode";
 import { COACH_STINT_LABEL, roleField, type StintRole } from "@/lib/players/stint-role";
 
 /**
- * NEO-212 — Player Management, the `/admin/teams` twin.
+ * NEO-212 — Player Management, the `/catalog/teams` twin.
  *
  * Players are globally-shared rows keyed on (normalized name, sport), and until
  * now the only ways one could be created were the checklist reconciler and the
@@ -2973,10 +2973,10 @@ export default function PlayerManagement() {
 
   // NEO-235 — arriving here from somewhere else, on one player.
   //
-  // `/admin/players?player=<id>` opens the screen with that player already
+  // `/catalog/players?player=<id>` opens the screen with that player already
   // selected, and every selection writes the id back. The second half is what
   // the first half is for: a link into another screen (the detail panel used
-  // to link each career stint to `/admin/teams?team=<id>`, NEO-735 removed
+  // to link each career stint to `/catalog/teams?team=<id>`, NEO-735 removed
   // that) is only worth following if this screen's own history entry names the
   // player, so Back returns to them and not to an empty list.
   //
@@ -2984,7 +2984,7 @@ export default function PlayerManagement() {
   // sets state on a commit that has already happened, which cascades a second
   // render and the lint rule rejects it; this is React's documented "adjust
   // state when a prop changes" pattern, the same one PlayerDetail above uses to
-  // re-seed its draft. `/admin/teams` follows its `?team` param the same way.
+  // re-seed its draft. `/catalog/teams` follows its `?team` param the same way.
   //
   // `followedParams` is what keeps it to once per distinct id: this runs on
   // every reactive update to the players table, and re-selecting on each one

@@ -22,7 +22,23 @@ export const PROJECT_IGNORE = {
   // phone by `collection/inventory-sync-status-errors-report-and-panel` too,
   // from a seeded 25007 refusal (`syncHeld=rejectedShipping`). The phone run
   // adds no UI coverage.
-  "e2e-mobile": ["profile/ebay-refusals-and-sign-out.spec.ts"],
+  //
+  // NEO-928: desktop only. The remote MCP endpoint has no screen of its own;
+  // the spec drives it through Playwright's request API, and the screens it
+  // reads (the Tidy Up walk, the card drawer, Profile -> API Keys) are checked
+  // on the phone by their own specs. The phone run adds no UI coverage.
+  //
+  // NEO-940: desktop only, for the same reason. The Set Up tools (set_setup,
+  // set_fetch, set_build, set_build_job) are driven through the request API
+  // with no wizard tab open, and the screens the spec reads (the wizard's
+  // earlier steps, the Build step's ledger, Profile -> API Keys) are checked on
+  // the phone by the Set Up wizard specs and profile/api-keys. The phone run
+  // adds no UI coverage.
+  "e2e-mobile": [
+    "profile/ebay-refusals-and-sign-out.spec.ts",
+    "admin/mcp-set-building-clears-a-pending-name-over-the-remote-endpoint.spec.ts",
+    "admin/mcp-set-up-fetches-and-builds-a-set-over-the-remote-endpoint.spec.ts",
+  ],
 };
 
 /**

@@ -3,9 +3,9 @@
 // photo that was fine is read into the lanes, and one warning line beside them
 // says how many made it, which one did not (its file name, set apart as its own
 // piece of text) and why, with "Start a new run" for the rest. The photo that
-// made it in is a lone card side, so it can be set aside from the Pairing pile
+// made it in is a lone card side, so it can be set aside from the loose pile
 // (by keyboard), which leaves the run clear and finished, listed under Set aside
-// in the Saved lane, and brought back from there into Pairing.
+// in the Saved lane, and brought back from there into Pairing & matching.
 //
 // The `d` shortcut sets a matched CARD aside (a tile in Needs you); a loose photo
 // has no key, so the keyboard proof is the button itself: focused, then Enter.
@@ -28,7 +28,7 @@
 // NEO-452: a drop waits in the browser until the run has a set, so the run is set
 // up first (Main, then the seed's 2024 Topps Chrome Base through `pickIntakeSet`)
 // and the zip then goes up at once. The one photo that gets in is a lone side and
-// never reaches Matching, so the set is only the run's home, never read against.
+// never pairs, so the set is only the run's home, never read against.
 //
 // R7/R7a: reads the seed's 2024 Topps Chrome Base only to pick it as the run's set
 // (SET-REGISTRY.md, read-only consumers) and writes only the account's own run
@@ -38,7 +38,7 @@
 // R3: the set pick and the drop zone through `support/collection.ts`.
 //
 // R5 (hard rule 3): every wait is the normal 7 s except TWO, the partly-accepted line
-// after the extract (`COLD_EXTRACT`) and the read into Pairing (`COLD_READ`), which
+// after the extract (`COLD_EXTRACT`) and the read into the pile (`COLD_READ`), which
 // carry signed-off ceilings (below). NEO-446 measured on a warm dev service: upload 0.8-1.3 s,
 // extract 0.3-0.8 s, read 2.8 s. The preprocess legs are wrapped in `test.step`, so the
 // report carries each leg's own duration.
@@ -61,7 +61,7 @@ const COLD_EXTRACT = 45_000;
 
 /**
  * Signed-off ceiling 2 of 2 (GUIDE hard rule 3): 45 s, Jason, 2026-11-09, NEO-475.
- * It covers ONLY the wait for the accepted photo's read to land in Pairing.
+ * It covers ONLY the wait for the accepted photo's read to land in Pairing & matching.
  * Measured: the extract answered warm in 0.45 s, then the read took 33.9 s on FAST
  * while another shard's photo batch was loading it, i.e. Cloud Run cold-started a
  * second FAST instance under concurrent load (PR 448 run 42619379295 attempt 3).
@@ -116,10 +116,10 @@ test(
     await expect(page.getByRole("button", { name: "Start a new run", exact: true })).toBeVisible();
 
     // --- The lanes are still there: the photo that made it in is read and waiting ---
-    // A lone card side never pairs, so it ends in Pairing, read and waiting.
-    const pairing = (n: number) => page.getByRole("region", { name: `Pairing, ${n}`, exact: true });
+    // A lone card side never pairs, so it ends in Pairing & matching, read and waiting.
+    const pairing = (n: number) => page.getByRole("region", { name: `Pairing & matching, ${n}`, exact: true });
 
-    await test.step("read: the one photo read and waiting in Pairing", async () => {
+    await test.step("read: the one photo read and waiting in Pairing & matching", async () => {
       await expect(pairing(1)).toBeVisible({ timeout: COLD_READ });
     });
 
@@ -140,7 +140,7 @@ test(
     await expect(page.getByRole("status").filter({ hasText: `Set aside ${PHOTO}.` })).toBeVisible();
     await expect(pairing(0)).toBeVisible();
     // Every column but Saved is clear: nothing reading, pairing, matching or waiting.
-    for (const column of ["Cropping & reading", "Pairing", "Matching", "Needs you"]) {
+    for (const column of ["Cropping & reading", "Pairing & matching", "Needs you"]) {
       await expect(page.getByRole("region", { name: `${column}, 0`, exact: true })).toBeVisible();
     }
     // The photo is listed at the bottom of the Saved lane, with a way back; the
@@ -152,12 +152,12 @@ test(
     await expect(pairing(0).getByRole("button", { name: `Set aside ${PHOTO}`, exact: true })).toHaveCount(0);
     await expectAccessible(page, { label: "Add cards, a photo set aside from a partly accepted zip" });
 
-    // --- Brought back: it returns to Pairing ---------------------------------------------
+    // --- Brought back: it returns to Pairing & matching ----------------------------------
     await bringBack.click();
     await expect(page.getByRole("status").filter({ hasText: `Brought back ${PHOTO}.` })).toBeVisible();
     await expect(pairing(1)).toBeVisible();
     await expect(pairing(1).getByRole("button", { name: `Set aside ${PHOTO}`, exact: true })).toBeVisible();
     await expect(saved.getByRole("heading", { name: "Set aside", exact: true })).toHaveCount(0);
-    await expectAccessible(page, { label: "Add cards, the photo brought back into Pairing" });
+    await expectAccessible(page, { label: "Add cards, the photo brought back into Pairing & matching" });
   },
 );

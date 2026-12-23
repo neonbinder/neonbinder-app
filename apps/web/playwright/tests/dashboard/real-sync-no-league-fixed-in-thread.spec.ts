@@ -521,9 +521,9 @@ test(
     // the review's second read (the set's ancestor chain, `SyncReportReview`) answers, and the bare set builder until
     // then: the spec proves it leads to the set before following it.
     const openBuilder = review.getByRole("link", { name: "Open the set builder", exact: true });
-    await expect(openBuilder).toHaveAttribute("href", /^\/admin\/set-builder\?/);
+    await expect(openBuilder).toHaveAttribute("href", /^\/catalog\/set-builder\?/);
     await openBuilder.click();
-    await expect(crew).toHaveURL(/\/admin\/set-builder\?/);
+    await expect(crew).toHaveURL(/\/catalog\/set-builder\?/);
     await expect(editCardButton(crew, NUM)).toBeVisible();
     await editCardButton(crew, NUM).click();
     const crewDrawer = crew.getByRole("dialog", { name: /^Card #/ });

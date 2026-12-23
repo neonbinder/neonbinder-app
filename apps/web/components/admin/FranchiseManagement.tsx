@@ -301,7 +301,7 @@ function FranchiseDetail({
           <p className="text-sm text-ink-3">
             No teams yet. Open a team on{" "}
             <Link
-              to="/admin/teams"
+              to="/catalog/teams"
               className="rounded-sm text-neon-purple-text underline underline-offset-2 hover:text-ink focus-outline"
             >
               Team Management
@@ -333,7 +333,7 @@ function FranchiseDetail({
                     />
                     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-1.5">
                       <Link
-                        to={`/admin/teams?team=${team._id}`}
+                        to={`/catalog/teams?team=${team._id}`}
                         className="rounded-sm text-sm text-ink underline decoration-rule-strong underline-offset-4 transition-colors hover:decoration-neon-purple focus-outline"
                       >
                         {label}
@@ -373,7 +373,7 @@ function FranchiseDetail({
                     className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-1.5"
                   >
                     <Link
-                      to={`/admin/teams?team=${team._id}`}
+                      to={`/catalog/teams?team=${team._id}`}
                       className="rounded-sm text-sm text-ink underline decoration-rule-strong underline-offset-4 transition-colors hover:decoration-neon-purple focus-outline"
                     >
                       {label}

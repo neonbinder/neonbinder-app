@@ -1,5 +1,10 @@
 import { httpRouter } from "convex/server";
 import { exchangeMachineToken } from "./machineAuth";
+import {
+  mcpMethodNotAllowed,
+  mcpPost,
+  mcpResourceMetadata,
+} from "./mcp/server";
 import { servicePausedPlatforms } from "./marketplacePause";
 import { serveCopyPhoto } from "./copyPhotos";
 import { serveCatalogPhoto } from "./catalogPhotos";
@@ -23,6 +28,28 @@ http.route({
   path: "/machine/token",
   method: "POST",
   handler: exchangeMachineToken,
+});
+
+// ─── MCP server (NEO-928) ────────────────────────────────────────────────────
+// A remote Model Context Protocol server for LLM clients. `POST /mcp` is
+// stateless Streamable HTTP (JSON only); GET and DELETE answer 405. The caller
+// presents a Clerk API key or a Clerk OAuth access token whose `aud` is this
+// endpoint's URL, and every tool runs a public Convex function as that user, so
+// `requireAdmin` still decides. The two well-known routes are the RFC 9728
+// resource metadata clients read after a 401 to find Clerk as the sign-in
+// server. All of it lives in `convex/mcp/`; this file stays a route table.
+http.route({ path: "/mcp", method: "POST", handler: mcpPost });
+http.route({ path: "/mcp", method: "GET", handler: mcpMethodNotAllowed });
+http.route({ path: "/mcp", method: "DELETE", handler: mcpMethodNotAllowed });
+http.route({
+  path: "/.well-known/oauth-protected-resource",
+  method: "GET",
+  handler: mcpResourceMetadata,
+});
+http.route({
+  path: "/.well-known/oauth-protected-resource/mcp",
+  method: "GET",
+  handler: mcpResourceMetadata,
 });
 
 // ─── EasyPost tracker webhooks (NEO-121) ─────────────────────────────────────

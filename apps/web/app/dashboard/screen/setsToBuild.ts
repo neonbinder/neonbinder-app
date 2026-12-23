@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 
 /**
- * NEO-780 — how many sets an admin still has to build (`/admin/sets-to-build`), as the dashboard draws it. Only the signed-in page supplies it
+ * NEO-780 — how many sets an admin still has to build (`/catalog/sets-to-build`), as the dashboard draws it. Only the signed-in page supplies it
  * (`../real/useSetsToBuildCount`, through `SetsToBuildProvider`); the
  * logged-out demo has none, so it never loads Convex and draws nothing here.
  */
@@ -27,4 +27,4 @@ export function useSetsToBuildCount(): SetsToBuildCount | SetsToBuildLoading | n
 }
 
 /** Where the tile goes: the Sets to Build tab, which lists the sets. */
-export const SETS_TO_BUILD_HREF = "/admin/sets-to-build";
+export const SETS_TO_BUILD_HREF = "/catalog/sets-to-build";

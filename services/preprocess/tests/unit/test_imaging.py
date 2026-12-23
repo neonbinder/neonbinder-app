@@ -109,8 +109,19 @@ class TestReadRasterSize:
         with pytest.raises(RasterTooLargeError):
             read_raster_size(bomb_png)
 
+    def test_formats_limits_the_decoders(self):
+        jpeg = jpeg_of((640, 480))
+        assert read_raster_size(jpeg, ("JPEG",)) == (640, 480)
+        assert read_raster_size(jpeg, ("PNG",)) is None
+
 
 class TestCheckRasterSize:
+    def test_formats_limits_the_decoders(self):
+        edge = (JUST_OVER_EDGE_PX, JUST_OVER_EDGE_PX)
+        assert check_raster_size(png_of(edge), ("JPEG",)) is None
+        with pytest.raises(RasterTooLargeError):
+            check_raster_size(png_of(edge), ("PNG",))
+
     def test_passes_an_ordinary_card_photo(self):
         assert check_raster_size(jpeg_of((1200, 1680))) == (1200, 1680)
 

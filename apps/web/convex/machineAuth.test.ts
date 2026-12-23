@@ -679,6 +679,12 @@ describe("credential rejections are indistinguishable", () => {
       { verify: { status: 200, body: validApiKey({ subject: "mch_2xhFjEI5X2qWRvt" }) } },
       { key: MACHINE_KEY },
     );
+    // NEO-928: a key that carries scopes is a narrowed MCP credential and must
+    // not widen into a full-user session JWT here.
+    const scoped = await reject(
+      { verify: { status: 200, body: validApiKey({ scopes: ["sets:read"] }) } },
+      { key: MACHINE_KEY },
+    );
     const missing = await reject({}, {});
     // An over-length key is refused before it is ever sent upstream, and it must
     // be just another indistinguishable rejection rather than a new class.
@@ -687,11 +693,36 @@ describe("credential rejections are indistinguishable", () => {
     // Compared against EACH OTHER, not against a literal: a future "helpful"
     // message fails this comparison instead of quietly becoming a way to
     // classify keys.
-    for (const outcome of [unknown, expired, orgScoped, machineScoped, missing, overLong]) {
+    for (const outcome of [unknown, expired, orgScoped, machineScoped, scoped, missing, overLong]) {
       expect(outcome).toEqual(revoked);
     }
     expect(revoked.status).toBe(401);
     expect(revoked.text).toBe('{"error":"invalid machine key"}');
+  });
+
+  test("a scoped key is refused before any session is created or minted (NEO-928)", async () => {
+    const t = convexTest(schema, modules);
+    const calls = stubClerk({
+      verify: { status: 200, body: validApiKey({ scopes: ["sets:read", "sets:build"] }) },
+    });
+    const res = await exchange(t, { body: { key: MACHINE_KEY } });
+    expect(res.status).toBe(401);
+    // Only the verify call went upstream: no ticket, no session, no JWT.
+    expect(calls.map((c) => c.url)).toEqual(["https://api.clerk.com/v1/api_keys/verify"]);
+  });
+
+  test("an unscoped key (empty or absent scopes) still exchanges (NEO-928)", async () => {
+    for (const scopes of [[], undefined]) {
+      const t = convexTest(schema, modules);
+      stubClerk({
+        verify: {
+          status: 200,
+          body: validApiKey(scopes === undefined ? {} : { scopes }),
+        },
+      });
+      const res = await exchange(t, { body: { key: MACHINE_KEY } });
+      expect(res.status).toBe(200);
+    }
   });
 
   test("a rate-limited verify is grouped with the upstream failures, NOT the rejections", async () => {

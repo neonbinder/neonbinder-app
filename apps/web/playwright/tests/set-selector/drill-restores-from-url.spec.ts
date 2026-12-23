@@ -47,8 +47,8 @@ test(
     await page.keyboard.type("Ins");
     await expect(columnSearch(page, "Variant Types")).toHaveValue("Ins");
 
-    // Leave for another admin page and type there.
-    await page.getByRole("navigation", { name: "Admin sections" }).getByRole("link", { name: "Teams" }).click();
+    // Leave for another Catalog page and type there.
+    await page.getByRole("navigation", { name: "Catalog sections" }).getByRole("link", { name: "Teams" }).click();
     await expect(page.getByRole("heading", { name: "Team Management" })).toBeVisible();
     // No axe here (NEO-628, GUIDE "Accessibility checks", one check per state): the Team Management
     // page is owned by admin/team-management-filter and its section tabs by

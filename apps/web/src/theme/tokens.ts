@@ -38,6 +38,7 @@ export type TokenRole =
   | "neon-purple"
   | "neon-electric"
   | "neon-magenta"
+  | "neon-lime"
   | "neon-green-text"
   | "neon-pink-text"
   | "neon-blue-text"
@@ -47,6 +48,7 @@ export type TokenRole =
   | "neon-purple-text"
   | "neon-electric-text"
   | "neon-magenta-text"
+  | "neon-lime-text"
   | "notice-info-ink"
   | "notice-warn-ink"
   | "notice-danger-ink"
@@ -176,6 +178,7 @@ export type TextRole =
   | "neon-purple-text"
   | "neon-electric-text"
   | "neon-magenta-text"
+  | "neon-lime-text"
   | "notice-info-ink"
   | "notice-warn-ink"
   | "notice-danger-ink"
@@ -230,6 +233,7 @@ const NEON_FILLS = {
   "neon-purple": "#a44aff",
   "neon-electric": "#5b7cff",
   "neon-magenta": "#ee3aee",
+  "neon-lime": "#b2f000",
 } as const;
 
 /** The CSS value of every role, per mode, exactly as app/theme.css writes it. */
@@ -261,6 +265,7 @@ export const TOKENS: Record<ThemeMode, Record<TokenRole, string>> = {
     "neon-purple-text": "#bf80ff",
     "neon-electric-text": "#7b96ff",
     "neon-magenta-text": "#ff4dff",
+    "neon-lime-text": "#b2f000",
     "notice-info-ink": "oklch(88.2% 0.059 254.128)",
     "notice-warn-ink": "oklch(87.9% 0.169 91.605)",
     "notice-danger-ink": "var(--neon-pink-text)",
@@ -368,6 +373,7 @@ export const TOKENS: Record<ThemeMode, Record<TokenRole, string>> = {
     "neon-purple-text": "#7a2bd9",
     "neon-electric-text": "#3a4fe0",
     "neon-magenta-text": "#a21caf",
+    "neon-lime-text": "#516900",
     "notice-info-ink": "#005f8f",
     "notice-warn-ink": "#6b4e00",
     "notice-danger-ink": "var(--neon-pink-text)",

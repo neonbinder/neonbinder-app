@@ -25,7 +25,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // run it — it calls createRoot(...).render() on module load.
 import mainSource from "@/src/main.tsx?raw";
 import { NAV_ITEMS } from "@/components/modules/binder-tabs";
-import { SECTIONS } from "@/src/layouts/admin-section-layout";
+import { ADMIN_SECTIONS } from "@/src/layouts/admin-section-layout";
 
 type Run = {
   jobId: string;
@@ -446,7 +446,11 @@ describe("PipelineRunsPage", () => {
     const adminBlock = mainSource.slice(
       mainSource.indexOf("<Route element={<AdminLayout />}>"),
     );
-    expect(adminBlock.slice(0, adminBlock.indexOf("</Route>"))).toContain(
+    // NEO-944 — the Catalog section's block comes first inside the gate.
+    const adminSection = adminBlock.slice(
+      adminBlock.indexOf('<Route path="/admin" element={<AdminSectionLayout />}>'),
+    );
+    expect(adminSection.slice(0, adminSection.indexOf("</Route>"))).toContain(
       'path="pipeline-runs"',
     );
   });
@@ -460,7 +464,7 @@ describe("PipelineRunsPage", () => {
     expect(NAV_ITEMS.find((navItem) => navItem.path === "/admin")?.requiresAdmin).toBe(
       true,
     );
-    const section = SECTIONS.find(
+    const section = ADMIN_SECTIONS.find(
       (s) => s.path === "/admin/pipeline-runs",
     );
     expect(section?.label).toBe("Pipeline Runs");

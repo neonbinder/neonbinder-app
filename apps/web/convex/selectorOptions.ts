@@ -997,8 +997,8 @@ type Level =
  * nightly new-set check reads the same rows through
  * `getSelectorOptionsInternal`, with no signed-in caller.
  */
-async function readSelectorOptionRows(
-  ctx: QueryCtx,
+export async function readSelectorOptionRows(
+  ctx: Pick<QueryCtx, "db">,
   args: { level: (typeof levelValidator)["type"]; parentId?: Id<"selectorOptions"> },
 ): Promise<Doc<"selectorOptions">[]> {
   const { level, parentId } = args;
@@ -9513,6 +9513,73 @@ async function followFeatureEditDown(
   return { visited, followed };
 }
 
+/**
+ * `setSelectorOptionFeature`'s body, with the admin gate left to the caller: the public mutation
+ * below calls `requireAdmin` first, and so does `setUpTotals.fillOfferedTotals` (NEO-940), which
+ * writes the Set Up wizard's offered Total Cards through exactly this path.
+ */
+export async function setSelectorOptionFeatureOf(
+  ctx: MutationCtx,
+  args: {
+    selectorOptionId: Id<"selectorOptions">;
+    key: string;
+    value: string;
+    onlyIfEmpty?: boolean;
+  },
+): Promise<null> {
+  // NEO-345 — before any read: a clear ("") is refused too.
+  refuseKeyWithItsOwnDoor(args.key);
+  const row = await ctx.db.get(args.selectorOptionId);
+  if (!row) {
+    throw new Error(`selectorOption ${args.selectorOptionId} not found`);
+  }
+  // NEO-710 — a default Print run is for the rows cards hang from.
+  if (
+    args.key === "defaultPrintRun" &&
+    !(CARD_BEARING_LEVELS as readonly string[]).includes(row.level)
+  ) {
+    throw new ConvexError(DEFAULT_PRINT_RUN_ROW_REFUSAL);
+  }
+  if (args.onlyIfEmpty && (row.features?.[args.key] ?? "") !== "") return null;
+  // NEO-217: `""` removes the key rather than storing an empty value.
+  const features = applyFeatureEdit(row.features, args.key, args.value);
+  await ctx.db.patch(args.selectorOptionId, {
+    features,
+    lastUpdated: Date.now(),
+  });
+  // NEO-773 — rows beneath that still follow this one take the new value.
+  // Never a clear, and only the keys Update Cards re-evaluates on a card.
+  const oldValue = row.features?.[args.key];
+  const newValue = features[args.key];
+  if (
+    args.value !== "" &&
+    newValue !== undefined &&
+    newValue !== oldValue &&
+    FEATURE_FOLLOW_LEVELS.has(row.level) &&
+    (resolvedCardKeys({ level: row.level }).includes(args.key) ||
+      resolvedTraitKeys({ level: row.level }).includes(args.key))
+  ) {
+    const { visited, followed } = await followFeatureEditDown(
+      ctx,
+      row,
+      args.key,
+      oldValue,
+      newValue,
+    );
+    // Ids and counts only.
+    console.log(
+      JSON.stringify({
+        msg: "selector_feature_follow",
+        selectorOptionId: args.selectorOptionId,
+        key: args.key,
+        visited,
+        followed,
+      }),
+    );
+  }
+  return null;
+}
+
 export const setSelectorOptionFeature = mutation({
   args: {
     selectorOptionId: v.id("selectorOptions"),
@@ -9526,57 +9593,7 @@ export const setSelectorOptionFeature = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    // NEO-345 — before any read: a clear ("") is refused too.
-    refuseKeyWithItsOwnDoor(args.key);
-    const row = await ctx.db.get(args.selectorOptionId);
-    if (!row) {
-      throw new Error(`selectorOption ${args.selectorOptionId} not found`);
-    }
-    // NEO-710 — a default Print run is for the rows cards hang from.
-    if (
-      args.key === "defaultPrintRun" &&
-      !(CARD_BEARING_LEVELS as readonly string[]).includes(row.level)
-    ) {
-      throw new ConvexError(DEFAULT_PRINT_RUN_ROW_REFUSAL);
-    }
-    if (args.onlyIfEmpty && (row.features?.[args.key] ?? "") !== "") return null;
-    // NEO-217: `""` removes the key rather than storing an empty value.
-    const features = applyFeatureEdit(row.features, args.key, args.value);
-    await ctx.db.patch(args.selectorOptionId, {
-      features,
-      lastUpdated: Date.now(),
-    });
-    // NEO-773 — rows beneath that still follow this one take the new value.
-    // Never a clear, and only the keys Update Cards re-evaluates on a card.
-    const oldValue = row.features?.[args.key];
-    const newValue = features[args.key];
-    if (
-      args.value !== "" &&
-      newValue !== undefined &&
-      newValue !== oldValue &&
-      FEATURE_FOLLOW_LEVELS.has(row.level) &&
-      (resolvedCardKeys({ level: row.level }).includes(args.key) ||
-        resolvedTraitKeys({ level: row.level }).includes(args.key))
-    ) {
-      const { visited, followed } = await followFeatureEditDown(
-        ctx,
-        row,
-        args.key,
-        oldValue,
-        newValue,
-      );
-      // Ids and counts only.
-      console.log(
-        JSON.stringify({
-          msg: "selector_feature_follow",
-          selectorOptionId: args.selectorOptionId,
-          key: args.key,
-          visited,
-          followed,
-        }),
-      );
-    }
-    return null;
+    return await setSelectorOptionFeatureOf(ctx, args);
   },
 });
 
@@ -10487,6 +10504,38 @@ export async function setCardFeatureImpl(
   return null;
 }
 
+/**
+ * `getInsertTreeByVariantType`'s read: a variant type's inserts, each with its parallels inlined, in
+ * the inserts' stored order. The public query gates on `requireAdmin`; `setUpTotals` (NEO-940) reads
+ * the same tree to list the grid's rows.
+ */
+export async function insertTreeOf(
+  ctx: Pick<QueryCtx, "db">,
+  variantTypeId: Id<"selectorOptions">,
+): Promise<Array<{ insert: Doc<"selectorOptions">; parallels: Doc<"selectorOptions">[] }>> {
+  const inserts = await ctx.db
+    .query("selectorOptions")
+    .withIndex("by_level_and_parent", (q) =>
+      q.eq("level", "insert").eq("parentId", variantTypeId),
+    )
+    .collect();
+
+  // NEO-418 — every insert's parallels in one concurrent wave, not one
+  // awaited read per insert: Convex batches reads issued together.
+  // `Promise.all` keeps the inserts' order.
+  return Promise.all(
+    inserts.map(async (ins) => ({
+      insert: ins,
+      parallels: await ctx.db
+        .query("selectorOptions")
+        .withIndex("by_level_and_parent", (q) =>
+          q.eq("level", "parallel").eq("parentId", ins._id),
+        )
+        .collect(),
+    })),
+  );
+}
+
 // Returns all `level=insert` rows under a variantType, each with its own
 // `level=parallel` children inlined. Powers ParallelGroupingModal — one
 // round trip pulls the full tree for the modal to render and diff against.
@@ -10500,27 +10549,7 @@ export const getInsertTreeByVariantType = query({
   ),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const inserts = await ctx.db
-      .query("selectorOptions")
-      .withIndex("by_level_and_parent", (q) =>
-        q.eq("level", "insert").eq("parentId", args.variantTypeId),
-      )
-      .collect();
-
-    // NEO-418 — every insert's parallels in one concurrent wave, not one
-    // awaited read per insert: Convex batches reads issued together.
-    // `Promise.all` keeps the inserts' order.
-    return Promise.all(
-      inserts.map(async (ins) => ({
-        insert: ins,
-        parallels: await ctx.db
-          .query("selectorOptions")
-          .withIndex("by_level_and_parent", (q) =>
-            q.eq("level", "parallel").eq("parentId", ins._id),
-          )
-          .collect(),
-      })),
-    );
+    return await insertTreeOf(ctx, args.variantTypeId);
   },
 });
 

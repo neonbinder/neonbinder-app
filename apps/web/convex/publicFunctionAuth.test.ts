@@ -2931,6 +2931,60 @@ describe("NEO-361: card requests are the caller's own, and their review is admin
   });
 });
 
+describe("NEO-946: Change version is signed-in, on the caller's own copies", () => {
+  /**
+   * Every one is scoped to the caller's own copy (`copyVersion.test.ts` covers
+   * another collector's). The reads answer a bad id as null.
+   */
+  const NOT_AN_ID = "not-an-id";
+  const READS: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
+    ["copyVersion.versions", (t) => t.query(api.copyVersion.versions, { copyId: NOT_AN_ID })],
+    ["copyVersion.targetCard", (t) => t.query(api.copyVersion.targetCard, { copyId: NOT_AN_ID, variantId: NOT_AN_ID })],
+    ["copyVersion.searchCards", (t) => t.query(api.copyVersion.searchCards, { copyId: NOT_AN_ID, variantId: NOT_AN_ID, q: "" })],
+  ];
+
+  test.each(READS)("%s rejects an anonymous caller", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    await expect(call(t)).rejects.toThrow(/Not authenticated/);
+  });
+
+  test.each(READS)("%s answers a signed-in non-admin", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    await expect(call(t.withIdentity(SIGNED_IN))).resolves.toBeNull();
+  });
+
+  test("copyVersion.changeVersion rejects an anonymous caller and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const ids = await t.run(async (ctx) => {
+      const cardId = await insertTestCard(ctx, {
+        selectorOptionId: sportId,
+        cardNumber: "1",
+        cardName: "X",
+        sortOrder: 0,
+        platformData: {},
+        lastUpdated: 0,
+      });
+      const homeId = await ctx.db.insert("collectionContainers", {
+        ownerId: "user",
+        kind: "binder",
+        name: "Main",
+        lastUpdated: 0,
+      });
+      const copyId = await ctx.db.insert("collectionCopies", {
+        ownerId: "user",
+        cardId,
+        homeId,
+        quantity: 1,
+        lastUpdated: 0,
+      });
+      return { cardId, copyId };
+    });
+    await expect(t.mutation(api.copyVersion.changeVersion, ids)).rejects.toThrow(/Not authenticated/);
+    expect(await t.run((ctx) => ctx.db.get(ids.copyId))).toMatchObject({ lastUpdated: 0 });
+  });
+});
+
 describe("NEO-360: the public share-link reads are public by intent; the switches are signed-in", () => {
   // Anonymous ON PURPOSE: the caller is someone opening a link a collector
   // posted, who will never sign in. Each answers a stranger with the same
@@ -5469,6 +5523,8 @@ describe("NEO-681: the Set Up wizard's public functions are admin-gated", () => 
   const calls: Array<[string, (t: Caller, s: SetUpWorld) => Promise<unknown>]> = [
     ["marketplaceFetchCache.statusForSet", (t, s) => t.query(api.marketplaceFetchCache.statusForSet, { setId: s.setId })],
     ["setUpFetch.fetchOptions", (t, s) => t.action(api.setUpFetch.fetchOptions, { setId: s.setId })],
+    ["setUpFetch.start", (t, s) => t.mutation(api.setUpFetch.start, { setId: s.setId })],
+    ["setUpFetch.driverState", (t, s) => t.query(api.setUpFetch.driverState, { setId: s.setId })],
     [
       "setUpFetch.fetchLine",
       (t, s) => t.action(api.setUpFetch.fetchLine, { setId: s.setId, cacheId: s.cacheId }),
@@ -5487,7 +5543,10 @@ describe("NEO-681: the Set Up wizard's public functions are admin-gated", () => 
     ],
     ["setUp.retry", (t, s) => t.mutation(api.setUp.retry, { jobId: s.jobId })],
     ["setUp.skip", (t, s) => t.mutation(api.setUp.skip, { jobId: s.jobId })],
+    ["setUp.kick", (t, s) => t.mutation(api.setUp.kick, { setId: s.setId })],
     ["setUp.jobs", (t, s) => t.query(api.setUp.jobs, { setId: s.setId })],
+    ["setUpStatus.forSet", (t, s) => t.query(api.setUpStatus.forSet, { setId: s.setId })],
+    ["setUpTotals.fillOfferedTotals", (t, s) => t.mutation(api.setUpTotals.fillOfferedTotals, { setId: s.setId })],
     ["setReconciliation.reconcilePending", (t, s) => t.query(api.setReconciliation.reconcilePending, { setId: s.setId })],
   ];
 
@@ -5760,10 +5819,25 @@ describe("NEO-773: setSelectorOptionFeature follow-down is admin-gated", () => {
     const handler = src.indexOf("handler: async (ctx", at);
     const body = src.slice(handler, handler + 3000);
     const gateAt = body.indexOf("await requireAdmin(ctx)");
-    const followAt = body.indexOf("followFeatureEditDown(");
+    // NEO-940: the handler gates, then calls the helper that does the write and the follow-down.
+    const helperAt = body.indexOf("setSelectorOptionFeatureOf(ctx");
     expect(gateAt).toBeGreaterThan(-1);
-    expect(followAt).toBeGreaterThan(gateAt);
+    expect(helperAt).toBeGreaterThan(gateAt);
     expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+    // The helper is exported for exactly one other caller (setUpTotals.fillOfferedTotals, which gates
+    // on admin itself), and the follow-down lives only in it.
+    const helper = src.indexOf("export async function setSelectorOptionFeatureOf(");
+    const helperBody = src.slice(helper, src.indexOf("export const setSelectorOptionFeature = "));
+    expect(helperBody).toContain("followFeatureEditDown(");
+    expect(helperBody).not.toContain("requireAdmin(");
+    const callers = ["setUpTotals.ts"].filter((f) =>
+      readFileSync(join(__dirname, f), "utf8").includes("setSelectorOptionFeatureOf("),
+    );
+    expect(callers).toEqual(["setUpTotals.ts"]);
+    const totals = readFileSync(join(__dirname, "setUpTotals.ts"), "utf8");
+    const fillAt = totals.indexOf("export const fillOfferedTotals = ");
+    const totalsHandler = totals.indexOf("handler: async (ctx", fillAt);
+    expect(totals.slice(totalsHandler, totalsHandler + 200)).toMatch(/await requireAdmin\(ctx\)/);
   });
 });
 
@@ -6387,5 +6461,69 @@ describe("NEO-924: tidyAnswers.answer is admin-gated", () => {
     await expect(t.withIdentity(SIGNED_IN).action(api.tidyAnswers.answer, { setId: id, answers: [] })).rejects.toThrow(
       /admin access required/i,
     );
+  });
+});
+
+/**
+ * NEO-928 — `mcpAccess.whoami`, the one public query the MCP server calls on
+ * `tools/list` to hide its tools from a signed-in non-admin. It decides nothing:
+ * it reads no table, answers only the caller's own role, and every tool still
+ * calls `requireAdmin` in the function it runs. Open to anyone, so a signed-out
+ * or non-admin call answers `false` rather than throwing.
+ */
+describe("NEO-928: mcpAccess.whoami answers only the caller's own role", () => {
+  test("it reads no table and calls no other function", () => {
+    const src = readFileSync(join(__dirname, "mcpAccess.ts"), "utf8");
+    expect(src).toContain("export const whoami = query({");
+    const body = src.slice(src.indexOf("export const whoami = query("));
+    expect(body).not.toContain("ctx.db");
+    expect(body).not.toContain("ctx.run");
+  });
+
+  test("signed out and signed in without a role are not admins; an admin is", async () => {
+    const t = convexTest(schema, modules);
+    expect(await t.query(api.mcpAccess.whoami, {})).toEqual({ isAdmin: false });
+    expect(await t.withIdentity(SIGNED_IN).query(api.mcpAccess.whoami, {})).toEqual({ isAdmin: false });
+    expect(await t.withIdentity(ADMIN).query(api.mcpAccess.whoami, {})).toEqual({ isAdmin: true });
+    expect(
+      await t.withIdentity({ subject: "root", role: "superadmin" }).query(api.mcpAccess.whoami, {}),
+    ).toEqual({ isAdmin: true });
+  });
+});
+
+/**
+ * NEO-928 — the MCP's six set-building tools call these public functions as the
+ * signed-in admin; the gate is theirs, not the MCP layer's. `search`, `list` and
+ * `leagues.list` are signed-in reads (empty when signed out); the three actions
+ * are `requireAdmin` (pinned in the NEO-906 and NEO-924 blocks above). Nothing in
+ * `convex/mcp/` may call a `*As` internal function.
+ */
+describe("NEO-928: the MCP layer calls only public functions", () => {
+  test("no file under convex/mcp/ reaches an internal or *As function", () => {
+    for (const file of [
+      "registry.ts",
+      "server.ts",
+      "session.ts",
+      "auth.ts",
+      "limits.ts",
+      "reporting.ts",
+    ]) {
+      const src = readFileSync(join(__dirname, "mcp", file), "utf8");
+      // The two internal hand-offs the MCP schedules: usage (PostHog) and the
+      // activity reports to Clerk (no caller data, no secret in their arguments).
+      expect(src, file).not.toMatch(/internal\.(?!(?:posthog\.captureEvent|mcpReport\.send)\b)/);
+      expect(src, file).not.toMatch(/\b\w+As\b\s*[,)]/);
+    }
+  });
+
+  test("the tools' own public functions keep their gates", () => {
+    const gate = (file: string, decl: string, check: string) => {
+      const src = readFileSync(join(__dirname, file), "utf8");
+      const body = src.slice(src.indexOf(decl));
+      expect(body.indexOf(check), `${file} ${decl}`).toBeGreaterThan(-1);
+    };
+    gate("players.ts", "export const search = query(", "getCurrentUserId(ctx)");
+    gate("teams.ts", "export const search = query(", "getCurrentUserId(ctx)");
+    gate("leagues.ts", "export const list = query(", "getCurrentUserId(ctx)");
   });
 });

@@ -1,5 +1,5 @@
 /**
- * NEO-287 — /admin/set-builder's credential GATE, and where the pause switch
+ * NEO-287 — /catalog/set-builder's credential GATE, and where the pause switch
  * sits relative to it.
  *
  * `MissingCredentialsBanner` used to block the whole builder behind BOTH
@@ -60,7 +60,7 @@ vi.mock("@/components/SetSelector/SetDeepLinkResolver", async (importOriginal) =
 
 import AdminSetBuilderPage from "./page";
 
-function renderPage(url = "/admin/set-builder") {
+function renderPage(url = "/catalog/set-builder") {
   return render(
     <MemoryRouter initialEntries={[url]}>
       <AdminSetBuilderPage />
@@ -145,7 +145,7 @@ describe("AdminSetBuilderPage — credential gate", () => {
       { site: SL, hasCredentials: true },
     ]);
 
-    renderPage("/admin/set-builder?set=abc");
+    renderPage("/catalog/set-builder?set=abc");
 
     expect(screen.getByTestId("deep-link-stub").textContent).toContain("abc");
     expect(screen.queryByTestId("set-selector-stub")).toBeNull();
@@ -178,20 +178,20 @@ describe("AdminSetBuilderPage — credential gate", () => {
 
     it("is mounted, empty, around the resolver for a bare ?set=", () => {
       setProfile(both);
-      renderPage("/admin/set-builder?set=abc");
+      renderPage("/catalog/set-builder?set=abc");
       const status = screen.getByRole("status");
       expect(status.contains(screen.getByTestId("deep-link-stub"))).toBe(true);
     });
 
     it("has no live region for an ordinary visit", () => {
       setProfile(both);
-      renderPage("/admin/set-builder");
+      renderPage("/catalog/set-builder");
       expect(screen.queryByRole("status")).toBeNull();
     });
 
     it("stays mounted through to the Set Builder, with no line, once the set is found", () => {
       setProfile(both);
-      const { container } = renderWithDrop("/admin/set-builder?set=abc");
+      const { container } = renderWithDrop("/catalog/set-builder?set=abc");
       const status = screen.getByRole("status");
       fireEvent.click(screen.getByRole("button", { name: "stub: set found" }));
       fireEvent.click(screen.getByRole("button", { name: "drop set" }));
@@ -202,7 +202,7 @@ describe("AdminSetBuilderPage — credential gate", () => {
 
     it("says the set is gone, in the same live region, after a failed deep link", () => {
       setProfile(both);
-      renderWithDrop("/admin/set-builder?set=abc");
+      renderWithDrop("/catalog/set-builder?set=abc");
       const status = screen.getByRole("status");
       fireEvent.click(screen.getByRole("button", { name: "stub: set not found" }));
       fireEvent.click(screen.getByRole("button", { name: "drop set" }));
@@ -218,7 +218,7 @@ describe("AdminSetBuilderPage — credential gate", () => {
       { site: SL, hasCredentials: true },
     ]);
 
-    renderPage("/admin/set-builder?sport=sp&year=yr&brand=br&set=abc");
+    renderPage("/catalog/set-builder?sport=sp&year=yr&brand=br&set=abc");
 
     expect(screen.getByTestId("set-selector-stub")).not.toBeNull();
     expect(screen.queryByTestId("deep-link-stub")).toBeNull();

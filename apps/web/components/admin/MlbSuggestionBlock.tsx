@@ -380,7 +380,7 @@ function ProblemLine({ problem }: { problem: Problem }) {
         <>
           {" "}
           <Link
-            to={`/admin/players?player=${problem.takenBy}`}
+            to={`/catalog/players?player=${problem.takenBy}`}
             className="underline underline-offset-2 focus-outline rounded-sm"
           >
             Open that player
@@ -822,7 +822,7 @@ export function MlbSuggestionBlock({
             <>
               {" "}
               <Link
-                to={`/admin/teams?team=${opened.teamId}${
+                to={`/catalog/teams?team=${opened.teamId}${
                   searchParams.get(REVIEW_PARAM) === "1" ? `&${REVIEW_PARAM}=1` : ""
                 }`}
                 className="underline underline-offset-2 focus-outline rounded-sm"

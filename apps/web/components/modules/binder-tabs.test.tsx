@@ -89,12 +89,61 @@ describe("BinderTabs", () => {
   });
 
   it("tightens the staircase on a short window, keeping every tab 44px tall (NEO-931)", () => {
+    role = undefined;
     const tabs = Array.from(renderTabs());
     expect(screen.getByRole("navigation", { name: "Main" }).className).toContain("[@media(max-height:680px)]:gap-1");
     for (const tab of tabs) {
       // 10px above and below the 24px icon and line: 44px.
       expect(tab.className).toContain("[@media(max-height:680px)]:py-2.5");
     }
+  });
+
+  it("tightens an admin's longer staircase from a taller window, clear of the header (NEO-944)", () => {
+    const tabs = Array.from(renderTabs());
+    expect(tabs.length).toBeGreaterThan(8);
+    expect(screen.getByRole("navigation", { name: "Main" }).className).toContain("[@media(max-height:740px)]:gap-1");
+    for (const tab of tabs) {
+      expect(tab.className).toContain("[@media(max-height:740px)]:py-2.5");
+    }
+  });
+
+  it("tightens an admin's nine tabs again on a very short window, keeping each 40px tall (NEO-944)", () => {
+    const tabs = Array.from(renderTabs());
+    expect(screen.getByRole("navigation", { name: "Main" }).className).toContain("[@media(max-height:590px)]:gap-0.5!");
+    for (const tab of tabs) {
+      // 8px above and below the 24px icon and line: 40px.
+      expect(tab.className).toContain("[@media(max-height:590px)]:py-2!");
+    }
+  });
+
+  it("gives a collector's shorter list no 590px step (NEO-944)", () => {
+    role = undefined;
+    const tabs = Array.from(renderTabs());
+    expect(tabs.length).toBeLessThanOrEqual(8);
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    for (const el of [nav, ...tabs]) {
+      expect(el.className).not.toContain("max-height:590px");
+      expect(el.className).not.toContain("max-height:740px");
+    }
+  });
+
+  it("puts Catalog directly above Admin, in its own lime hue, with no count (NEO-944)", () => {
+    const labels = NAV_ITEMS.map((item) => item.label);
+    expect(labels.indexOf("Catalog")).toBe(labels.indexOf("Admin") - 1);
+    const catalog = NAV_ITEMS.find((item) => item.label === "Catalog");
+    expect(catalog).toMatchObject({ path: "/catalog", hueClass: "tab-hue-lime", requiresAdmin: true });
+    expect(catalog?.badge).toBeUndefined();
+    renderTabs({ crew: { unread: 3, more: false }, requests: { unread: 0, more: false } });
+    const link = screen.getByRole("link", { name: "Catalog" });
+    expect(link.getAttribute("href")).toBe("/catalog");
+    expect(link.querySelector(".tab-count")).toBeNull();
+    expect(screen.getByRole("link", { name: "Admin" }).querySelector(".tab-count")).not.toBeNull();
+  });
+
+  it("hides Catalog from a non-admin (NEO-944)", () => {
+    role = undefined;
+    const hrefs = Array.from(renderTabs()).map((tab) => tab.getAttribute("href"));
+    expect(hrefs).not.toContain("/catalog");
   });
 
   it("offers Admin to an admin", () => {
@@ -127,12 +176,13 @@ describe("BinderTabs", () => {
     expect(hrefs).not.toContain("/qr-code");
   });
 
-  it("puts Requests between Inventory and Admin, in its own magenta hue (NEO-720, NEO-931)", () => {
+  it("puts Requests between Inventory and the admin tabs, in its own magenta hue (NEO-720, NEO-931)", () => {
     const labels = NAV_ITEMS.map((item) => item.label);
     expect(labels.slice(labels.indexOf("Inventory"), labels.indexOf("Admin") + 1)).toEqual([
       "Inventory",
       "Add Cards",
       "Requests",
+      "Catalog",
       "Admin",
     ]);
     const requests = NAV_ITEMS.find((item) => item.label === "Requests");

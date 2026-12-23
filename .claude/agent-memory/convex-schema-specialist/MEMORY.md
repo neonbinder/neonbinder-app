@@ -57,3 +57,7 @@
 - [Index-size verdict counts the writer](index-size-verdict-counts-the-writer.md) — size a table for the 100k index check from its insert sites; token index on optional field
 - [Index key from the merged value](index-projection-from-merged-value.md) — derived index key: compute from fresh ?? stored on every upsert or the catch-up never fills it
 - [Incremental insert beside a generation sweep](incremental-insert-beside-a-generation-sweep.md) — stamp max(gen, nextGen); plan in query; trigger on new lines; deferred candidates keep walk order
+- [External session handle on a temp row](external-session-handle-on-a-temp-row.md) — id+owner as one object, CAS store/clear, delete paths orphan it, sweep index on nested optional
+- [Absent can't mean legacy and cleared](absent-cannot-mean-legacy-and-cleared.md) — clear-on-refusal + legacy fallback = identity switch; add a tombstone literal
+- [Dedupe a scheduled pump by its id](dedupe-a-scheduled-pump-by-its-id.md) — store the _scheduled_functions id (state + scheduledTime), not a time; action driver lease needs a gen
+- [Superset union for a table-local state](superset-union-for-a-table-local-state.md) — driver-only state: spread .members into a new union; never widen the shared adapter contract

@@ -7,6 +7,7 @@
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
+import { getFunctionName } from "convex/server";
 import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -27,7 +28,6 @@ const job = (over: Omit<Partial<SetUpJobView>, "leafId"> & { name: string; leafI
 
 const hoisted = vi.hoisted(() => ({
   jobs: undefined as unknown,
-  running: false,
   attention: {} as Record<string, { total: number; attention: number; blocking: boolean }>,
   walkCounts: {} as Record<string, number>,
   retry: vi.fn(async () => undefined),
@@ -37,7 +37,6 @@ const hoisted = vi.hoisted(() => ({
   /** The wizard's signal: Fetch has run and settled since the run finished (nothing to fetch counts). */
   fetchSettled: false,
   onRelink: vi.fn(),
-  runnerArgs: [] as unknown[],
   walkInstances: 0,
   /** NEO-791: what `getParallelsForBuild` answers for a set with no Base (undefined: still loading). */
   plan: undefined as unknown,
@@ -47,8 +46,10 @@ const hoisted = vi.hoisted(() => ({
 // The rows the ledger shows Waiting while the run starts: read from the set's own tree.
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
+  // One client for the life of the test, as the real hook returns.
+  const client = { mutation: (...args: unknown[]) => hoisted.mutation(...args) };
   return {
-    useConvex: () => ({ mutation: hoisted.mutation }),
+    useConvex: () => client,
     useQuery: (ref: never, args: unknown) => {
       if (args === "skip") return undefined;
       switch (getFunctionName(ref)) {
@@ -71,13 +72,6 @@ vi.mock("@/components/SetUp/setUpApi", () => ({
   useRetryJob: () => hoisted.retry,
   useSkipJob: () => hoisted.skip,
   useStartBuild: () => hoisted.start,
-}));
-
-vi.mock("@/components/SetUp/useSetUpRunner", () => ({
-  useSetUpRunner: (setId: string, options: unknown) => {
-    hoisted.runnerArgs.push([setId, options]);
-    return { running: hoisted.running, inFlight: new Set() };
-  },
 }));
 
 vi.mock("@/components/SetUp/BuildDialogs", async () => {
@@ -184,7 +178,7 @@ vi.mock("@/components/SetUp/footer-host", () => ({
   ),
 }));
 
-const BUILDER_PATH = "/admin/set-builder?sport=s1&year=y1&brand=b1&set=set1";
+const BUILDER_PATH = "/catalog/set-builder?sport=s1&year=y1&brand=b1&set=set1";
 const props = {
   setId: "set1" as Id<"selectorOptions">,
   facts: {
@@ -202,7 +196,7 @@ function Where() {
   return <output aria-label="where">{location.pathname + location.search}</output>;
 }
 
-function renderStep(url: string | { pathname: string; search: string; state?: unknown } = "/admin/set-builder/set-up?set=set1&step=build") {
+function renderStep(url: string | { pathname: string; search: string; state?: unknown } = "/catalog/set-builder/set-up?set=set1&step=build") {
   return render(
     <MemoryRouter initialEntries={[url]}>
       <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
@@ -216,7 +210,6 @@ const PARALLEL = job({ name: "Refractor", leafId: "p1", kind: "parallel", level:
 
 beforeEach(() => {
   hoisted.jobs = [ROOKIES, PARALLEL];
-  hoisted.running = false;
   hoisted.attention = { i1: { total: 20, attention: 0, blocking: false } };
   hoisted.walkCounts = {};
   hoisted.retry.mockClear();
@@ -225,27 +218,68 @@ beforeEach(() => {
   hoisted.onRelink.mockClear();
   hoisted.fetchSettled = false;
   hoisted.eligibility = { eligible: false, hasRun: true, linking: false };
-  hoisted.runnerArgs = [];
   hoisted.plan = undefined;
   hoisted.mutation.mockReset();
   hoisted.mutation.mockResolvedValue(undefined);
 });
 
 describe("Build step", () => {
-  it("runs the queue while there are jobs, and says so only while this tab is building", () => {
-    const { unmount } = renderStep();
-    expect(hoisted.runnerArgs.at(-1)).toEqual(["set1", { enabled: true }]);
-    expect(screen.queryByText("Keep this tab open while it builds.")).toBeNull();
-    unmount();
-    hoisted.running = true;
+  // NEO-940: the server runs the queue (setUpExecutor); the step only asks it to look again.
+  const kicks = () =>
+    hoisted.mutation.mock.calls.filter(([ref]) => getFunctionName(ref as never) === "setUp:kick");
+
+  it("asks the server to look at the queue when it opens, and never runs a job itself", () => {
     renderStep();
-    expect(screen.getByText("Keep this tab open while it builds.")).toBeTruthy();
+    expect(kicks()).toEqual([[expect.anything(), { setId: "set1" }]]);
+    // The tab-closing prompt and the "keep this tab open" line went with the browser runner.
+    expect(screen.queryByText(/keep this tab open/i)).toBeNull();
+    const claimed = hoisted.mutation.mock.calls.filter(([ref]) => /^setUp:(claim|renew|report)$/.test(getFunctionName(ref as never)));
+    expect(claimed).toEqual([]);
   });
 
-  it("does not run the queue before there is one", () => {
+  it("adds no beforeunload listener: closing the tab loses nothing, the server keeps building", () => {
+    const added = vi.spyOn(window, "addEventListener");
+    try {
+      const view = renderStep();
+      expect(added.mock.calls.map(([type]) => type)).not.toContain("beforeunload");
+      view.unmount();
+    } finally {
+      added.mockRestore();
+    }
+  });
+
+  it("does not ask before there is a queue", () => {
     hoisted.jobs = [];
     renderStep();
-    expect(hoisted.runnerArgs.at(-1)).toEqual(["set1", { enabled: false }]);
+    expect(kicks()).toEqual([]);
+  });
+
+  it("a kick the server refuses changes nothing on screen", async () => {
+    hoisted.mutation.mockRejectedValue(new Error("nope"));
+    renderStep();
+    await waitFor(() => expect(kicks()).toHaveLength(1));
+    expect(screen.getByRole("list", { name: "Build results" }).textContent).toContain("Rookies: Built 20 cards");
+  });
+
+  it("asks again the moment a held parallel's source stops holding it back (production's watchHold)", () => {
+    hoisted.attention = { i1: { total: 20, attention: 4, blocking: true } };
+    const stepElement = () => (
+      <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1&step=build"]}>
+        <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
+        <Where />
+      </MemoryRouter>
+    );
+    const view = render(stepElement());
+    expect(screen.getByRole("list", { name: "Build results" }).textContent).toContain("Refractor: Waiting on Rookies");
+    expect(kicks()).toHaveLength(1); // the open
+    // The pink cards are tidied: the source no longer holds the parallel back.
+    hoisted.attention = { i1: { total: 20, attention: 0, blocking: false } };
+    view.rerender(stepElement());
+    expect(screen.getByRole("list", { name: "Build results" }).textContent).toContain("Refractor: Waiting");
+    expect(kicks()).toHaveLength(2);
+    // Nothing else changes: no third ask on a plain re-render.
+    view.rerender(stepElement());
+    expect(kicks()).toHaveLength(2);
   });
 
   it("draws a row per job with its state, and the headline", () => {
@@ -285,7 +319,7 @@ describe("Build step", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
     hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "built" })];
     view.rerender(
-      <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
+      <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1&step=build"]}>
         <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
       </MemoryRouter>,
     );
@@ -318,7 +352,7 @@ describe("Build step", () => {
   });
 
   it("ignores a pasted row that is not one of this run's built rows", () => {
-    renderStep("/admin/set-builder/set-up?set=set1&step=build&tidy=first&row=nonsense");
+    renderStep("/catalog/set-builder/set-up?set=set1&step=build&tidy=first&row=nonsense");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -370,7 +404,7 @@ describe("Build step", () => {
     fireEvent.click(screen.getByRole("button", { name: "Skip Rookies" }));
     hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "skipped" }), failed("Stars", "i2")];
     view.rerender(
-      <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
+      <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1&step=build"]}>
         <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
       </MemoryRouter>,
     );
@@ -379,7 +413,7 @@ describe("Build step", () => {
     fireEvent.click(screen.getByRole("button", { name: "Skip Stars" }));
     hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "skipped" }), job({ name: "Stars", leafId: "i2", status: "skipped" })];
     view.rerender(
-      <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
+      <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1&step=build"]}>
         <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
       </MemoryRouter>,
     );
@@ -391,7 +425,7 @@ describe("Build step", () => {
   it("Done is held until every row is built, then leaves for the Set Builder", () => {
     renderStep();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.getByLabelText("where").textContent).toContain("/admin/set-builder/set-up");
+    expect(screen.getByLabelText("where").textContent).toContain("/catalog/set-builder/set-up");
     expect(screen.getByText("Still building.")).toBeTruthy();
   });
 
@@ -404,21 +438,21 @@ describe("Build step", () => {
 
   it("Done returns to Sets to Build when the wizard was opened from it, with the same sport (NEO-872)", () => {
     hoisted.jobs = [ROOKIES];
-    renderStep("/admin/set-builder/set-up?set=set1&step=build&from=sets-to-build&sport=sp1");
+    renderStep("/catalog/set-builder/set-up?set=set1&step=build&from=sets-to-build&sport=sp1");
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.getByLabelText("where").textContent).toBe("/admin/sets-to-build?sport=sp1");
+    expect(screen.getByLabelText("where").textContent).toBe("/catalog/sets-to-build?sport=sp1");
   });
 
   it("Done returns to Sets to Build with no sport when none was selected (NEO-872)", () => {
     hoisted.jobs = [ROOKIES];
-    renderStep("/admin/set-builder/set-up?set=set1&step=build&from=sets-to-build");
+    renderStep("/catalog/set-builder/set-up?set=set1&step=build&from=sets-to-build");
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.getByLabelText("where").textContent).toBe("/admin/sets-to-build");
+    expect(screen.getByLabelText("where").textContent).toBe("/catalog/sets-to-build");
   });
 
   it("Done never follows a path named in the URL (NEO-872)", () => {
     hoisted.jobs = [ROOKIES];
-    renderStep("/admin/set-builder/set-up?set=set1&step=build&from=%2Fadmin%2Fusers");
+    renderStep("/catalog/set-builder/set-up?set=set1&step=build&from=%2Fadmin%2Fusers");
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.getByLabelText("where").textContent).toBe(BUILDER_PATH);
   });
@@ -525,7 +559,7 @@ describe("Build step", () => {
     hoisted.jobs = [];
     let finish: () => void = () => {};
     hoisted.start.mockImplementationOnce(() => new Promise<undefined>((resolve) => (finish = () => resolve(undefined))));
-    renderStep({ pathname: "/admin/set-builder/set-up", search: "?set=set1&step=build", state: { from: "attributes" } });
+    renderStep({ pathname: "/catalog/set-builder/set-up", search: "?set=set1&step=build", state: { from: "attributes" } });
     await waitFor(() => expect(hoisted.start).toHaveBeenCalledTimes(1));
     const list = screen.getByRole("list", { name: "Build results" });
     expect(Array.from(list.querySelectorAll("li")).map((li) => li.textContent)).toEqual([
@@ -552,7 +586,7 @@ describe("Build step", () => {
   it("opened by Attributes, a refused start falls back to Build it with the server's sentence", async () => {
     hoisted.jobs = [];
     hoisted.start.mockRejectedValueOnce(new ConvexError("Set Up is for a set with no cards yet."));
-    renderStep({ pathname: "/admin/set-builder/set-up", search: "?set=set1&step=build", state: { from: "attributes" } });
+    renderStep({ pathname: "/catalog/set-builder/set-up", search: "?set=set1&step=build", state: { from: "attributes" } });
     expect((await screen.findByRole("alert")).textContent).toBe("Set Up is for a set with no cards yet.");
     expect(screen.getByText("Nothing is building yet. Press Build it to start.")).toBeTruthy();
   });
@@ -564,7 +598,7 @@ describe("Build step", () => {
     button.focus();
     hoisted.jobs = [ROOKIES];
     view.rerender(
-      <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
+      <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1&step=build"]}>
         <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
         <Where />
       </MemoryRouter>,
@@ -587,7 +621,7 @@ describe("Tidy Up All (NEO-681, Jason 2026-11-28)", () => {
   const B = job({ name: "Stars", leafId: "i2" });
   const C = job({ name: "Legends", leafId: "i3" });
   const pink = (attention = 2) => ({ total: 10, attention, blocking: false });
-  const BUILD_URL = "/admin/set-builder/set-up?set=set1&step=build";
+  const BUILD_URL = "/catalog/set-builder/set-up?set=set1&step=build";
   const where = () => screen.getByLabelText("where").textContent ?? "";
   const dialog = (leafId: string) => screen.getByRole("dialog", { name: `Tidy up walk for ${leafId}` });
   const frames = (n = 3) =>
@@ -837,7 +871,7 @@ describe("a set with no Base (NEO-791)", () => {
     insertType: undefined,
     parallelType: { _id: "par1" },
   } as never;
-  const FROM_ATTRIBUTES = { pathname: "/admin/set-builder/set-up", search: "?set=set1&step=build", state: { from: "attributes" } };
+  const FROM_ATTRIBUTES = { pathname: "/catalog/set-builder/set-up", search: "?set=set1&step=build", state: { from: "attributes" } };
   const entry = (id: string, value: string) => ({ _id: id, value });
   const PICKABLE = { parallels: [entry("pa", "Silver Wave"), entry("pb", "Bronze Wave")], truncated: false, sourcePickable: true };
   const PICKED = {
@@ -847,7 +881,7 @@ describe("a set with no Base (NEO-791)", () => {
     sourcePickable: true,
   };
 
-  function renderNoBase(url: string | typeof FROM_ATTRIBUTES = "/admin/set-builder/set-up?set=set1&step=build", facts: unknown = NO_BASE_FACTS) {
+  function renderNoBase(url: string | typeof FROM_ATTRIBUTES = "/catalog/set-builder/set-up?set=set1&step=build", facts: unknown = NO_BASE_FACTS) {
     return render(
       <MemoryRouter initialEntries={[url]}>
         <BuildStep {...props} facts={facts as never} fetchSettled={hoisted.fetchSettled} />

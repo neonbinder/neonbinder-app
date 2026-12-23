@@ -636,7 +636,8 @@ describe("fetchLine", () => {
   test("Retry: a failed line is asked again, only that one, and then kept", async () => {
     const { t, set, anime, lines } = await declared();
     const chrome = lines.find((l) => l.label === "Chrome" && l.variantTypeId === anime.variantTypeId)!;
-    wire.checklistStatus = [500];
+    // NEO-936: both the send and its one server-error retry.
+    wire.checklistStatus = [500, 500];
 
     const failed = await fetchLine(t, set, anime.cacheId);
     expect(failed).toEqual({ status: "failed" });
@@ -651,7 +652,7 @@ describe("fetchLine", () => {
     const retried = await fetchLine(t, set, anime.cacheId);
 
     expect(retried).toEqual({ status: "ok" });
-    expect(wire.checklist.map((f) => f.variantName)).toEqual([["anime"], ["anime"]]);
+    expect(wire.checklist.map((f) => f.variantName)).toEqual([["anime"], ["anime"], ["anime"]]);
     expect(
       (await status(t, set)).lines.find((l) => l.cacheId === chrome.cacheId)?.status,
     ).toBe("waiting");
@@ -792,9 +793,11 @@ describe("baseSignatureFromCache", () => {
   test("a Base BSC cannot answer is noCards, never a signature of nothing", async () => {
     const { t, set, parallelType } = await mappedBase();
     await fetchOptions(t, set);
-    wire.checklistStatus = [500];
+    // NEO-936: both the send and its one server-error retry.
+    wire.checklistStatus = [500, 500];
 
     expect(await sig(t, parallelType)).toEqual({ status: "noCards" });
+    expect(wire.checklist).toHaveLength(2);
   });
 
   test("answers the structural statuses like the stored signature does", async () => {
@@ -1048,9 +1051,9 @@ describe("a checklist that arrives after the variant-type sync (NEO-718)", () =>
 describe("the public surface", () => {
   const src = readFileSync(join(__dirname, "setUpFetch.ts"), "utf8");
 
-  test("exactly fetchOptions and fetchLine are public, and each calls requireAdmin first", () => {
+  test("exactly fetchOptions, fetchLine, start and driverState are public, and each calls requireAdmin first", () => {
     const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
-    expect(publicFns.sort()).toEqual(["fetchLine", "fetchOptions"]);
+    expect(publicFns.sort()).toEqual(["driverState", "fetchLine", "fetchOptions", "start"]);
     for (const name of publicFns) {
       const at = src.indexOf(`export const ${name} = `);
       const handler = src.indexOf("handler: async (ctx", at);

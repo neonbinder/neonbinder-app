@@ -82,3 +82,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Binder setting touches four places](reference_binder_setting_touches_four_places.md) — settings key lists in convexStore (x2), store.ts demoOps, MyBindersTab words; ShelfBinder lives in shelf-model.ts
 - [Side view outside the side pages](pattern_reuse_a_side_screen_outside_the_side_pages.md) — providers + PageHost; ParamLink ?tab= redirect; side follows an in-view pick (NEO-931)
 - [Moving client logic to convex/lib needs its import closure](reference_moving_client_logic_to_convex_lib_needs_its_import_closure.md) — convex never imports components; move pure deps, export-star stubs, explicit-path commits
+- [Hand-built convex mock needs a stable useConvex client](reference_hand_built_convex_mock_needs_a_stable_useconvex_client.md) — return one client object, or effects keyed on it refire every render
