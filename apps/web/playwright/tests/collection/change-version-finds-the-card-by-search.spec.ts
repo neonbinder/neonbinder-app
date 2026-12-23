@@ -100,9 +100,13 @@ test(
     await expect(change.dialog.getByText(warning, { exact: true })).toBeVisible();
     const confirm = change.confirm("Future Stars", STAR.number);
     await expect(confirm).toBeEnabled();
-    // Neither is below the fold, however far the dialog has scrolled.
+    // Neither is below the fold: on a short screen, with the dialog scrolled back to its title.
+    const screen = page.viewportSize()!;
+    await page.setViewportSize({ width: screen.width, height: 560 });
+    await change.dialog.getByRole("heading", { level: 2, name: "Change version" }).scrollIntoViewIfNeeded();
     await expect(change.warning).toBeInViewport({ ratio: 1 });
     await expect(confirm).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize(screen);
     await expect(confirm).toHaveAccessibleDescription(warning);
     await expectAccessible(page, { within: change.dialog, label: "Change version, a different name" });
 

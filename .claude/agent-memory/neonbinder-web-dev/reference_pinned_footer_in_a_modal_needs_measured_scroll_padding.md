@@ -12,5 +12,13 @@ can make it 250-330px at 320px wide, more than a static `scroll-pb-48`, and a
 focused control then hides under it.
 
 **How to apply:** `ResizeObserver` on the block, writing
-`dialog.style.scrollPaddingBottom` (see `ChangeVersionDialog`). Related:
+`dialog.style.scrollPaddingBottom` (see `ChangeVersionDialog`). Pin only on a
+tall enough screen (`[@media(min-height:30rem)]:sticky`), and when the block
+grows, `scrollIntoView({block:"nearest"})` the focused control. Related:
 [[sticky-subbar-must-bump-scroll-padding]].
+
+**Proving it in E2E:** `toBeInViewport` does not notice a control covered by a
+sticky block (only one clipped away); compare `boundingBox()` of the row and
+the block. A "footer is in view" check stays green with `sticky` removed when
+the phone screen is tall enough to hold the content: assert on a short
+viewport, scrolled back to the title. Plant with `page.route` on the module.

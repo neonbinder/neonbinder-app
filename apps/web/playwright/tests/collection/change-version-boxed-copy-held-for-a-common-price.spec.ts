@@ -79,6 +79,15 @@ test(
     await expect(change.willBe).toContainText(short);
     const hold = change.dialog.getByText(holdText, { exact: true });
     await expect(hold).toBeVisible();
+    // The hold is brought on screen as it appears: its first price clear of the pinned buttons.
+    const first = quickPrice(change.dialog, waveTitle, "18¢");
+    await expect(first).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(async () => {
+        const [price, cancel] = await Promise.all([first.boundingBox(), change.cancel.boundingBox()]);
+        return price!.y + price!.height <= cancel!.y;
+      })
+      .toBe(true);
     const confirm = change.confirm(wave, number);
     await expect(confirm).toBeDisabled();
     await expect(confirm).toHaveAccessibleDescription(holdText);
@@ -96,8 +105,11 @@ test(
     await expect(hold).toHaveCount(0);
     // Base is at 25¢, so the dialog says what the copy will sell at once it moves.
     const sellsAt = "It'll sell at your common price there, $0.99.";
-    await expect(change.dialog.getByText(sellsAt, { exact: true })).toBeVisible();
-    await expect(change.dialog.getByRole("status").filter({ hasText: `Price set. ${sellsAt}` })).toBeAttached();
+    // Said twice over: the line on screen, then a status of its own for a price that lands late.
+    await expect(change.dialog.getByText(sellsAt, { exact: true }).first()).toBeVisible();
+    await expect(change.dialog.getByRole("status").filter({ hasText: /Price set\.$/ })).toBeAttached();
+    await expect(change.dialog.getByRole("status").filter({ hasText: sellsAt })).toBeAttached();
+    await expect(confirm).toHaveAccessibleDescription(sellsAt);
     await expect(confirm).toBeEnabled();
     await expect(confirm).toBeFocused();
     await expect(confirm).toBeInViewport({ ratio: 1 });

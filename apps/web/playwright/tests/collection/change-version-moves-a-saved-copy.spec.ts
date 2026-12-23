@@ -92,6 +92,7 @@ test(
       change.picker.getByText("Already in Base. Pick a different card if yours is a variation.", { exact: true }),
     ).toBeVisible();
     await expect(change.willBe).toHaveCount(0);
+    await expectAccessible(page, { within: change.dialog, label: "Change version, already in the version picked" });
 
     // --- The parallel: the same number, the same name, ready to confirm ------------
     await change.pick("wave", wave);

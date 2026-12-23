@@ -42,6 +42,27 @@ test("Demo: Change version files a copy under another version of its card", { ta
   await expect(confirm).toBeEnabled();
   await expectAccessible(page, { within: change.dialog, label: "Demo Change version, ready to change" });
 
+  // --- Arrowed onto another player's card on a short screen: its row stays clear of the warning -----
+  const screen = page.viewportSize()!;
+  await page.setViewportSize({ width: screen.width, height: 560 });
+  await change.willBe.getByRole("button", { name: "Pick a different card" }).click();
+  const cards = change.picker.getByRole("radio");
+  await cards.first().focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(change.warning).toBeVisible();
+  await expect(cards.nth(1)).toBeFocused();
+  await expect(cards.nth(1)).toBeInViewport({ ratio: 1 });
+  const row = change.picker.getByRole("listitem").nth(1);
+  await expect
+    .poll(async () => {
+      const [card, warning] = await Promise.all([row.boundingBox(), change.warning.boundingBox()]);
+      return card!.y + card!.height <= warning!.y;
+    })
+    .toBe(true);
+  await page.keyboard.press("ArrowUp");
+  await expect(change.warning).toHaveCount(0);
+  await page.setViewportSize(screen);
+
   // --- Moved: the drawer is the Lava card's, with the copy on it -----------------------------------
   await confirm.click();
   const lava = page.getByRole("dialog", { name: /^2024 Score #1 Patrick Mahomes, Chiefs, Lava\b/ });

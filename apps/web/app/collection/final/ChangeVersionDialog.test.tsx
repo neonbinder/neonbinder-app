@@ -392,7 +392,7 @@ describe("ChangeVersionDialog", () => {
     pickVersion(/^Gold/);
     const note = screen.getByRole("group", { name: "Price tag first" });
     expect(note.textContent).toContain(
-      "Price tag first! 2024 Topps Chrome Gold has no common price yet. Set one to keep it in the box.",
+      "Price tag first! 2024 Topps Chrome Gold has no common price yet. Set one to keep them in the box.",
     );
     expect(confirm().getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(confirm());
@@ -650,12 +650,14 @@ describe("ChangeVersionDialog", () => {
       },
     });
     pickVersion(/^Gold/);
-    expect(footer().className).toContain("sticky bottom-0");
+    // Pinned only where the screen is tall enough, and the room under it likewise.
+    expect([...footer().classList]).toContain("[@media(min-height:30rem)]:sticky");
+    expect([...footer().classList]).not.toContain("sticky");
     expect(within(footer()).getByText(/^Different name!/)).toBeTruthy();
     expect(within(result()!).queryByText(/^Different name!/)).toBeNull();
     fireEvent.click(confirm());
     await waitFor(() => expect(within(footer()).getByRole("alert").textContent).toBe("Pick a card from that set."));
-    expect(screen.getByRole("dialog").className).toContain("scroll-pb-48");
+    expect([...screen.getByRole("dialog").classList]).toContain("[@media(min-height:30rem)]:scroll-pb-48");
   });
 
   it("keeps the last results up while the next search loads, and lets none of them be picked", () => {
@@ -786,19 +788,42 @@ describe("ChangeVersionDialog", () => {
       return made;
     };
 
-    it("says the new price once, on screen and to the status, when it differs", () => {
-      const { dialog } = pickGold({ priceThere: 0.25, prices: { base: 0.18 } });
-      expect(within(dialog).getByText("It'll sell at your common price there, $0.25.")).toBeTruthy();
-      expect(statuses()).toContain(
-        "Will be filed as #13 Elly De La Cruz, 2024 Topps Chrome Gold. It'll sell at your common price there, $0.25.",
+    it("says the new price on screen, to the confirm and in a status of its own, when it differs", () => {
+      pickGold({ priceThere: 0.25, prices: { base: 0.18 } });
+      const words = "It'll sell at your common price there, $0.25.";
+      expect(describedBy(confirm())).toEqual([words]);
+      expect(statuses()).toContain("Will be filed as #13 Elly De La Cruz, 2024 Topps Chrome Gold.");
+      expect(statuses().filter((said) => said === words)).toHaveLength(1);
+    });
+
+    it("says only the price when it arrives after the card was said", () => {
+      const late: Stub = { target: matched(), priceThere: 0.25, prices: undefined };
+      setup(late, boxed);
+      pickVersion(/^Gold/);
+      const before = statuses();
+      late.prices = { base: 0.18 };
+      fireEvent.change(field(), { target: { value: "g" } });
+      expect(statuses().filter((said, i) => said !== before[i])).toEqual([
+        "It'll sell at your common price there, $0.25.",
+      ]);
+    });
+
+    it("says nothing about price until a card is chosen", () => {
+      setup(
+        { priceThere: 0.25, prices: { base: 0.18 }, search: () => ({ cards: [card("g1", "1", "A B")], truncated: false }) },
+        boxed,
       );
+      pickVersion(/^Gold/);
+      expect(screen.getByRole("dialog").textContent).not.toMatch(sells);
+      fireEvent.click(radios()[0]);
+      expect(describedBy(confirm()).join(" ")).toMatch(sells);
     });
 
     it("speaks of a stack as they, and counts a checklist with no price as a change", () => {
-      const { dialog } = pickGold({ priceThere: 0.99, prices: {} }, { ...boxed, quantity: 2 });
-      expect(dialog.textContent).toContain(
+      pickGold({ priceThere: 0.99, prices: {} }, { ...boxed, quantity: 2 });
+      expect(describedBy(confirm())).toEqual([
         "Both copies on this line move together. They'll sell at your common price there, $0.99.",
-      );
+      ]);
     });
 
     it.each<[string, Stub, Partial<Copy>]>([
@@ -829,6 +854,123 @@ describe("ChangeVersionDialog", () => {
     fireEvent.click(radios()[0]);
     expect(screen.getByRole("group", { name: "Price tag first" })).toBeTruthy();
     expect(change).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [1, "Set one to keep it in the box."],
+    [2, "Set one to keep them in the box."],
+  ])("asks for the price of a line of %i in its own words", (quantity, words) => {
+    setup({ target: matched(), needsPrice: true }, { homeKind: "box", homeId: "box1", quantity });
+    pickVersion(/^Gold/);
+    expect(screen.getByRole("group", { name: "Price tag first" }).textContent).toContain(words);
+  });
+
+  describe("keeping things on screen", () => {
+    /** Every `ResizeObserver` made, so the dialog's can be fired by hand. */
+    function observers() {
+      const made: { fire: () => void; observed: Element[]; disconnect: ReturnType<typeof vi.fn> }[] = [];
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observed: Element[] = [];
+          disconnect = vi.fn();
+          constructor(callback: () => void) {
+            const observed = this.observed;
+            made.push({ fire: () => callback(), observed, disconnect: this.disconnect });
+          }
+          observe(el: Element) {
+            this.observed.push(el);
+          }
+          unobserve() {}
+        },
+      );
+      return () => made.filter((o) => o.observed.includes(screen.getByRole("dialog")));
+    }
+    /** What was scrolled into view, in order. */
+    function scrolls() {
+      const seen: { el: Element; how: unknown; padding: string }[] = [];
+      vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(function (this: HTMLElement, how) {
+        // The Version list keeps its own active row in view; that isn't the dialog's doing.
+        if (this.getAttribute("role") === "option") return;
+        seen.push({ el: this, how, padding: screen.getByRole("dialog").style.scrollPaddingBottom });
+      });
+      return seen;
+    }
+    /** The block as a tall screen has it: pinned, `height` pixels. */
+    const block = (height: number, position = "sticky") => {
+      footer().style.position = position;
+      Object.defineProperty(footer(), "offsetHeight", { configurable: true, value: height });
+    };
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    it("pads the scroll area by the pinned block's height, only while it is pinned, and stops on close", () => {
+      const measuring = observers();
+      const { view } = setup();
+      const dialog = screen.getByRole("dialog");
+      expect(measuring()).toHaveLength(1);
+      const [observer] = measuring();
+      expect(observer.observed).toContain(footer());
+      block(120);
+      observer.fire();
+      expect(dialog.style.scrollPaddingBottom).toBe("128px");
+      block(120, "static");
+      observer.fire();
+      expect(dialog.style.scrollPaddingBottom).toBe("");
+      view.unmount();
+      expect(observer.disconnect).toHaveBeenCalled();
+    });
+
+    it("brings the focused radio's row back when the block grows over it", () => {
+      const measuring = observers();
+      const seen = scrolls();
+      setup({ search: () => ({ cards: [card("g1", "1", "Shohei Ohtani")], truncated: false }) });
+      pickVersion(/^Gold/);
+      const [observer] = measuring();
+      act(() => radios()[0].focus());
+      block(60);
+      observer.fire();
+      const row = radios()[0].closest("label")!;
+      expect(seen.map((s) => s.el)).toEqual([row]);
+      expect(seen[0]).toMatchObject({ how: { block: "nearest" }, padding: "68px" });
+      // Not grown: left alone. Focus in the block itself, or nothing pinned: the same.
+      observer.fire();
+      act(() => screen.getByRole("button", { name: "Cancel" }).focus());
+      block(160);
+      observer.fire();
+      act(() => radios()[0].focus());
+      block(200, "static");
+      observer.fire();
+      expect(seen).toHaveLength(1);
+    });
+
+    it("brings an appearing price hold into view once, above the block, then keeps the control in hand", () => {
+      const seen = scrolls();
+      setup({ target: matched(), needsPrice: true }, { homeKind: "box", homeId: "box1" });
+      block(100);
+      act(() => field().focus());
+      pickVersion(/^Gold/);
+      const hold = screen.getByRole("group", { name: "Price tag first" }).parentElement!;
+      expect(seen.map((s) => s.el)).toEqual([hold, field()]);
+      expect(seen[0]).toMatchObject({ how: { block: "nearest" }, padding: "108px" });
+      expect(document.activeElement).toBe(field());
+      // Later renders leave the collector's scroll alone.
+      fireEvent.change(field(), { target: { value: "g" } });
+      expect(seen).toHaveLength(2);
+    });
+
+    it("waits for the price choices before bringing the hold into view", () => {
+      const seen = scrolls();
+      const stub: Stub = { target: matched(), needsPrice: true, prices: undefined };
+      setup(stub, { homeKind: "box", homeId: "box1" });
+      pickVersion(/^Gold/);
+      expect(seen).toHaveLength(0);
+      stub.prices = {};
+      fireEvent.change(field(), { target: { value: "g" } });
+      expect(seen.map((s) => s.el)).toContain(screen.getByRole("group", { name: "Price tag first" }).parentElement);
+    });
   });
 
   it("ends a long picked version in an ellipsis in the field", () => {

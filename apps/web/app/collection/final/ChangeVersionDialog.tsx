@@ -31,8 +31,8 @@ import { startWrite, usePageApi } from "./pageApi";
  * different player in an insert, so the card it will become is shown with its
  * name before the one confirm button, and a different name (the server's
  * `nameMismatch`) says so. That warning, a refusal and the two buttons are one
- * block pinned to the bottom of the dialog, so they are on screen whatever the
- * collector has scrolled to.
+ * block, pinned to the bottom of the dialog where the screen is tall enough, so
+ * they are on screen whatever the collector has scrolled to.
  *
  * Every rule is the server's (`convex/copyVersion`, through the store). While
  * the move saves, the dialog keeps what it was showing: the live reads change
@@ -65,6 +65,7 @@ export default function ChangeVersionDialog({
   const holdId = useId();
   const warnId = useId();
   const refusedId = useId();
+  const moveId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const holdRef = useRef<HTMLDivElement>(null);
   const footRef = useRef<HTMLDivElement>(null);
@@ -98,17 +99,38 @@ export default function ChangeVersionDialog({
   const priceSet = !!chosen && !!version && heldFor === version.id && needsPrice === false;
 
   // The pinned block grows with the warning, a refusal and a long version name, so the
-  // room kept below a focused control is its own height, not only the class's.
+  // room kept below a focused control is its own height, and only while it is pinned.
   useLayoutEffect(() => {
     const foot = footRef.current;
     const dialog = foot?.closest<HTMLElement>('[role="dialog"]');
     if (!foot || !dialog) return;
+    let height = 0;
     const observer = new ResizeObserver(() => {
-      dialog.style.scrollPaddingBottom = `${foot.offsetHeight + 8}px`;
+      const pinned = padForPinned(foot, dialog);
+      const grew = foot.offsetHeight > height;
+      height = foot.offsetHeight;
+      // A block that grew may now lie over the control in hand.
+      if (pinned && grew) showFocused(foot, dialog);
     });
     observer.observe(foot);
+    observer.observe(dialog);
     return () => observer.disconnect();
   }, []);
+
+  // A price hold that appears is brought on screen, once, when its choices are in (the read
+  // `CommonPrice` makes). If it and the focused control can't both fit, the control wins.
+  const holdPrices = useCommonPrices(held ? [version.id] : null);
+  const holdShown = held && holdPrices !== undefined ? version.id : null;
+  useLayoutEffect(() => {
+    const hold = holdRef.current;
+    const foot = footRef.current;
+    const dialog = foot?.closest<HTMLElement>('[role="dialog"]');
+    if (holdShown === null || !hold || !foot || !dialog) return;
+    padForPinned(foot, dialog);
+    // No `behavior`: the dialog has no smooth scrolling, so this is a jump.
+    hold.scrollIntoView?.({ block: "nearest" });
+    showFocused(foot, dialog);
+  }, [holdShown]);
 
   const lines = useMemo(() => [copy], [copy]);
   const photos = usePhotosOf(lines)?.get(copy.id);
@@ -187,7 +209,7 @@ export default function ChangeVersionDialog({
     version && usable?.versions.some((v) => v.current && v.variant.id === version.id) ? variantLabel(version) : null;
   // Said only when the move changes the price: both ends have to be known.
   const priceNow = commonPrices ? (commonPrices[card.variant.id] ?? null) : undefined;
-  const priceThere = atCommonPrice && found ? (gate?.price ?? null) : null;
+  const priceThere = atCommonPrice && chosen ? (gate?.price ?? null) : null;
   const sellsAt =
     priceThere !== null && priceNow !== undefined && priceNow !== priceThere
       ? `${copy.quantity > 1 ? "They'll" : "It'll"} sell at your common price there, $${priceThere.toFixed(2)}.`
@@ -202,8 +224,9 @@ export default function ChangeVersionDialog({
           ? pickerIntro(found, card.cardNumber, usable.currentCardId, already)
           : "";
   const aboutPrice = held ? "Set a common price first." : priceSet ? "Price set." : "";
-  const said = saving ? "Changing the version…" : [aboutCard, aboutPrice, sellsAt].filter(Boolean).join(" ");
-  const describedBy = [mismatch ? warnId : null, held ? holdId : null].filter(Boolean).join(" ") || undefined;
+  const said = saving ? "Changing the version…" : [aboutCard, aboutPrice].filter(Boolean).join(" ");
+  const describedBy =
+    [mismatch ? warnId : null, held ? holdId : null, sellsAt ? moveId : null].filter(Boolean).join(" ") || undefined;
   const confirmLabel =
     version && chosen ? `Change to ${variantLabel(version)} #${chosen.cardNumber}` : "Change version";
   const together = copy.quantity === 2 ? "Both" : `All ${copy.quantity}`;
@@ -216,7 +239,7 @@ export default function ChangeVersionDialog({
 
   return (
     // scroll-pb: a control the keyboard lands on is never scrolled under the pinned block (measured above).
-    <Modal labelledBy={titleId} onClose={close} className="max-w-lg scroll-pb-48" fallbackFocus={fallbackFocus}>
+    <Modal labelledBy={titleId} onClose={close} className="max-w-lg [@media(min-height:30rem)]:scroll-pb-48" fallbackFocus={fallbackFocus}>
       <form ref={formRef} onSubmit={submit} noValidate className="space-y-4 p-5">
         <h2
           id={titleId}
@@ -342,7 +365,11 @@ export default function ChangeVersionDialog({
           </div>
         )}
 
-        {usable && aboutMove && <p className="text-sm text-ink-2">{aboutMove}</p>}
+        {usable && aboutMove && (
+          <p id={moveId} className="text-sm text-ink-2">
+            {aboutMove}
+          </p>
+        )}
 
         {usable && version && held && (
           <CommonPriceHold
@@ -350,7 +377,7 @@ export default function ChangeVersionDialog({
             title={`${setLabel(card.set)} ${variantLabel(version)}`}
             holdRef={holdRef}
             noteId={holdId}
-            ask="Set one to keep it in the box."
+            ask={`Set one to keep ${copy.quantity > 1 ? "them" : "it"} in the box.`}
             className=""
           />
         )}
@@ -358,7 +385,11 @@ export default function ChangeVersionDialog({
         <p role="status" className="sr-only">
           {said}
         </p>
-        <div ref={footRef} className="sticky bottom-0 z-10 -mx-5 -mb-5 space-y-3 border-t border-rule bg-sheet px-5 py-3">
+        {/* Its own status: the price can arrive after the card is said, which would be said again. */}
+        <p role="status" className="sr-only">
+          {sellsAt}
+        </p>
+        <div ref={footRef} className="bottom-0 z-10 [@media(min-height:30rem)]:sticky -mx-5 -mb-5 space-y-3 border-t border-rule bg-sheet px-5 py-3">
           {mismatch && (
             <p
               id={warnId}
@@ -411,6 +442,20 @@ export default function ChangeVersionDialog({
       </form>
     </Modal>
   );
+}
+
+/** Room under the dialog's scroll area for the pinned block, only while it is pinned. Says whether it is. */
+function padForPinned(foot: HTMLElement, dialog: HTMLElement): boolean {
+  const pinned = getComputedStyle(foot).position === "sticky";
+  dialog.style.scrollPaddingBottom = pinned ? `${foot.offsetHeight + 8}px` : "";
+  return pinned;
+}
+
+/** Brings the focused control (a radio's whole row) back into the dialog's view, if it has left it. */
+function showFocused(foot: HTMLElement, dialog: HTMLElement) {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || active === dialog || !dialog.contains(active) || foot.contains(active)) return;
+  (active.closest("label") ?? active).scrollIntoView?.({ block: "nearest" });
 }
 
 /**
