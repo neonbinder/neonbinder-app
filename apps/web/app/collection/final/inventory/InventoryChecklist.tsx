@@ -430,8 +430,9 @@ export default InventoryChecklist;
 /**
  * NEO-844 — the "Show" chips: All / In stock / Not in stock. NEO-939: `locked`
  * is for a list that only ever holds stocked cards (a wide-pick Add cards
- * run): "In stock" stays on, the group reads as unavailable, and neither a
- * click nor an arrow key moves it. The one Tab stop stays, so it can be read.
+ * run): "In stock" stays on in the unavailable fill, the group and its radios
+ * say they are disabled, and neither a click nor an arrow key moves it. The
+ * one Tab stop stays, so it can be read.
  */
 export function StockFilter({
   value,
@@ -442,30 +443,47 @@ export function StockFilter({
   onChange: (next: StockShow) => void;
   locked?: boolean;
 }) {
-  const chips = (
-    <ChipGroup
-      label="Show"
-      value={value}
-      options={STOCK_OPTIONS}
-      onChange={locked ? () => {} : onChange}
-      className="flex flex-wrap gap-1.5"
-      chipClass={(on) => {
-        if (!locked) return `${CHIP} max-sm:min-h-11 ${on ? CHIP_ON : CHIP_OFF}`;
-        return `${CHIP} max-sm:min-h-11 cursor-not-allowed ${on ? CHIP_ON : "border-field-rule text-ink-2 opacity-60"}`;
-      }}
-    />
-  );
-  if (!locked) return chips;
+  if (!locked) {
+    return (
+      <ChipGroup
+        label="Show"
+        value={value}
+        options={STOCK_OPTIONS}
+        onChange={onChange}
+        className="flex flex-wrap gap-1.5"
+        chipClass={(on) => `${CHIP} max-sm:min-h-11 ${on ? CHIP_ON : CHIP_OFF}`}
+      />
+    );
+  }
   return (
     <div
+      role="radiogroup"
+      aria-label="Show"
       aria-disabled="true"
-      onKeyDownCapture={(e) => {
-        if (!CHIP_KEYS.has(e.key)) return;
-        e.preventDefault();
-        e.stopPropagation();
+      className="flex flex-wrap gap-1.5"
+      onKeyDown={(e) => {
+        // Nothing moves, and the page doesn't scroll under a chip that looks pressable to the arrows.
+        if (CHIP_KEYS.has(e.key)) e.preventDefault();
       }}
     >
-      {chips}
+      {STOCK_OPTIONS.map((option) => {
+        const on = option.value === value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            aria-disabled="true"
+            tabIndex={on ? 0 : -1}
+            className={`${CHIP} max-sm:min-h-11 cursor-not-allowed ${
+              on ? "border-control bg-button-neutral text-ink-2" : "border-field-rule text-ink-2 opacity-50"
+            }`}
+          >
+            {option.label}
+          </button>
+        );
+      })}
     </div>
   );
 }

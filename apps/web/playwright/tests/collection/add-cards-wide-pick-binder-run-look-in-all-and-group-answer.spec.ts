@@ -244,10 +244,10 @@ test(
         panel(title)
           .getByRole("list", { name: `Saved cards, ${checklist}`, exact: true })
           .getByRole("button", { name: /^Details for / });
-      await expect(panel(titleA).getByRole("status")).toHaveText("3 cards saved in this run");
-      await expect(savedCards(titleA, titleA)).toHaveAccessibleName(new RegExp(`^Details for ${titleA} #2\\b`));
+      await expect(panel(titleA).getByText("3 cards saved in this run", { exact: true })).toBeVisible();
+      await expect(savedCards(titleA, `${titleA} Base`)).toHaveAccessibleName(new RegExp(`^Details for ${titleA} #2\\b`));
       await expect(savedCards(titleA, `${titleA} ${GOLD}`)).toHaveAccessibleName(new RegExp(`^Details for ${titleA} #1\\b`));
-      await expect(savedCards(titleA, titleB)).toHaveAccessibleName(new RegExp(`^Details for ${titleB} #3\\b`));
+      await expect(savedCards(titleA, `${titleB} Base`)).toHaveAccessibleName(new RegExp(`^Details for ${titleB} #3\\b`));
       await expect(panel(titleA).getByRole("button", { name: /#9\b/ })).toHaveCount(0);
       await expectAccessible(page, { within: panel(titleA), label: "Add cards, binder run: the cards saved in this run" });
 
@@ -284,8 +284,8 @@ test(
       await waiting.getByRole("button", { name: "Save 1 matched", exact: true }).click();
       copiesLeft.set("4", baseB);
       await expect(saved).toHaveAccessibleName("Saved, 4");
-      await expect(panel(ANY_SPORT).getByRole("status")).toHaveText("4 cards saved in this run");
-      await expect(savedCards(ANY_SPORT, titleB)).toHaveCount(2);
+      await expect(panel(ANY_SPORT).getByText("4 cards saved in this run", { exact: true })).toBeVisible();
+      await expect(savedCards(ANY_SPORT, `${titleB} Base`)).toHaveCount(2);
       await expect(panel(ANY_SPORT).getByRole("button", { name: /#9\b/ })).toHaveCount(0);
 
       await doneButton.click();

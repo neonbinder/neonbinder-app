@@ -624,6 +624,22 @@ describe("Autocomplete — the list's layer", () => {
     expect(list.style.maxHeight).toBe("240px");
   });
 
+  it("opening above, stays off the question it answers (data-keep-clear)", () => {
+    render(
+      <div data-keep-clear="">
+        <p>Which version?</p>
+        <Harness />
+      </div>,
+    );
+    setViewport(629);
+    stubField({ top: 520, bottom: 553, left: 270, width: 470 });
+    vi.spyOn(input().closest("[data-keep-clear]")!, "getBoundingClientRect").mockReturnValue({ top: 470 } as DOMRect);
+    openList();
+    const list = screen.getByRole("listbox");
+    expect(list.dataset.placement).toBe("top");
+    expect(list.style.bottom).toBe(`${629 - 470 + 4}px`);
+  });
+
   it("shrinks to the room it has rather than running off the viewport", () => {
     render(<Harness />);
     setViewport(300);

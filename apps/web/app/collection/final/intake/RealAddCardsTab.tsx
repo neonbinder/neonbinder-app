@@ -16,7 +16,7 @@ import {
 import { flushSync } from "react-dom";
 import { useSearchParams } from "react-router";
 import { useAuth } from "@clerk/clerk-react";
-import { useAction, useMutation, useQuery } from "convex/react";
+import { useAction, useMutation, useQueries, useQuery } from "convex/react";
 import NeonButton from "@/components/modules/NeonButton";
 import { LiveLine, RunGlyph, type RunLineKind } from "@/components/modules/RunLedger";
 import { Input } from "@/components/primitives/Input";
@@ -113,6 +113,11 @@ import {
   tileLabel,
   wideNames,
   whyNotSave,
+  joinWideRows,
+  seenCardIds,
+  type CardEntry,
+  type DescribedCard,
+  type WideMatchRow,
   zipOverLimitLine,
   type CardSummary,
   type Lanes,
@@ -589,6 +594,9 @@ function AddCardsScreen({
     collecting || job === undefined || (noticeNeedsPhotos && noticePhotos === undefined)
       ? null
       : runNotice(job, noticePhotos);
+
+  const matches = useRunMatches(run && (!notice?.hideWorkspace || (!!run.scope && !run.variantId)) ? run : null);
+  const savedRows = useSavedRows(matches);
 
   // NEO-370, NEO-452 — the gate, on what the run (or the setup) will give its cards.
   const shownDefaults: RunDefaults = run?.defaults ?? defaults;
@@ -1283,6 +1291,7 @@ function AddCardsScreen({
         current={targetTitle}
         buttonRef={setButton}
         currentKey={targetKey}
+        runOpen={!!run}
         wide={widePicks}
         restore={
           widePicks && run?.pickTitle !== undefined
@@ -1533,6 +1542,7 @@ function AddCardsScreen({
               <RunWorkspace
                 key={run._id}
                 run={run}
+                matches={matches}
                 jobOpen={job?.status === "collecting"}
                 sendingPhotos={held.sending}
                 closedByUser={closedByUser}
@@ -1560,14 +1570,18 @@ function AddCardsScreen({
         {run && targetWide && (
           <>
             {run.homeKind === "box" && <PricesNeeded key={`prices-${run._id}`} runId={run._id} />}
-            <WidePickChecklist
-              key={run._id}
-              runId={run._id}
-              homeKind={run.homeKind}
-              homeId={run.homeId}
-              title={targetTitle}
-              selectedCardId={selectedCardId}
-            />
+            {/* Not before the rows are read: every saved one would look newly saved. */}
+            {matches !== undefined && (
+              <WidePickChecklist
+                key={`${run._id}:${targetKey}`}
+                runId={run._id}
+                homeKind={run.homeKind}
+                homeId={run.homeId}
+                title={targetTitle}
+                selectedCardId={selectedCardId}
+                savedRows={savedRows}
+              />
+            )}
           </>
         )}
       </div>
@@ -1905,8 +1919,112 @@ function keepFocusOnScan(node: HTMLElement | null, frontIndex: number) {
   };
 }
 
+/** NEO-939 — the cards one `intakeMatchCards` call describes (the server's own cap). */
+const CARD_CHUNK = 100;
+
+type CardAnswers = Record<string, DescribedCard[] | Error | undefined>;
+
+interface HeldMatches {
+  runId: string | null;
+  wide: boolean;
+  homeId: string | undefined;
+  single: IntakeMatchRow[] | undefined;
+  rows: WideMatchRow[] | undefined;
+  answers: CardAnswers;
+  cards: ReadonlyMap<string, CardEntry>;
+  /** What the screen draws; undefined while the first read is on its way. */
+  list: IntakeMatchRow[] | undefined;
+}
+
+const NO_CARD_IDS: readonly Id<"cardChecklist">[] = [];
+const NO_MATCHES: HeldMatches = {
+  runId: null,
+  wide: false,
+  homeId: undefined,
+  single: undefined,
+  rows: undefined,
+  answers: {},
+  cards: new Map(),
+  list: undefined,
+};
+
+const sameAnswers = (a: CardAnswers, b: CardAnswers) =>
+  Object.keys(a).length === Object.keys(b).length && Object.keys(b).every((key) => a[key] === b[key]);
+
+/**
+ * The open run's matches. A single checklist's come whole (`listIntakeMatches`).
+ * NEO-939: a wide run's rows name their cards by id (`listIntakeMatchRows`), and
+ * the cards are read apart (`intakeMatchCards`), a hundred at a time from a list
+ * of ids that only grows, so a verdict never shifts the earlier reads.
+ */
+function useRunMatches(run: RunSummary | null): IntakeMatchRow[] | undefined {
+  const runId = run?._id ?? null;
+  const wide = !!run?.scope && !run.variantId;
+  const homeId = run?.homeId;
+  const single = useQuery(api.intakeRuns.listIntakeMatches, runId && !wide ? { runId } : "skip");
+  const rows = useQuery(api.intakeRuns.listIntakeMatchRows, runId && wide ? { runId } : "skip");
+
+  const [seen, setSeen] = useState<{ runId: string | null; ids: readonly Id<"cardChecklist">[] }>({ runId: null, ids: NO_CARD_IDS });
+  const ids = seen.runId === runId ? seen.ids : NO_CARD_IDS;
+  const grown = rows ? seenCardIds(ids, rows) : ids;
+  if (seen.runId !== runId || grown !== ids) setSeen({ runId, ids: grown });
+  const requests = useMemo(() => {
+    const out: Record<string, { query: typeof api.intakeRuns.intakeMatchCards; args: { homeId: Id<"collectionContainers">; cardIds: Id<"cardChecklist">[] } }> = {};
+    if (!homeId || !wide) return out;
+    for (let at = 0; at < ids.length; at += CARD_CHUNK) {
+      out[`cards${at / CARD_CHUNK}`] = { query: api.intakeRuns.intakeMatchCards, args: { homeId, cardIds: ids.slice(at, at + CARD_CHUNK) } };
+    }
+    return out;
+  }, [ids, homeId, wide]);
+  const answers = useQueries(requests) as CardAnswers;
+
+  const [held, setHeld] = useState<HeldMatches>(NO_MATCHES);
+  if (
+    held.runId === runId &&
+    held.wide === wide &&
+    held.homeId === homeId &&
+    held.single === single &&
+    held.rows === rows &&
+    sameAnswers(held.answers, answers)
+  ) {
+    return held.list;
+  }
+  const before = held.runId === runId ? held : NO_MATCHES;
+  // A chunk that just grew has no answer yet: its cards stay as last described.
+  const cards = new Map(before.cards);
+  for (const [key, answer] of Object.entries(answers)) {
+    if (answer instanceof Error) throw answer;
+    const asked = requests[key]?.args;
+    if (!answer || !asked) continue;
+    const found = new Map(answer.map((card) => [card._id, card]));
+    for (const id of asked.cardIds) cards.set(id, { card: found.get(id) ?? null, homeId: asked.homeId });
+  }
+  // While the other read starts (the run's pick changed width), the last list stands, unsaveable.
+  const waiting = () => before.list?.map((row) => ({ ...row, cardPending: true }));
+  let list: IntakeMatchRow[] | undefined;
+  if (!wide) list = single ?? waiting();
+  else if (!rows || !homeId) list = waiting();
+  else {
+    const joined = joinWideRows(rows, cards, homeId, before.list);
+    list = before.list === undefined && !joined.complete ? undefined : joined.rows;
+  }
+  setHeld({ runId, wide, homeId, single, rows, answers, cards, list });
+  return list;
+}
+
+/** NEO-939 — the run's saved rows for the wide checklist panel: the same array until one of them changes. */
+function useSavedRows(matches: IntakeMatchRow[] | undefined) {
+  const saved = (matches ?? []).flatMap((r) =>
+    r.savedAt !== undefined && r.cardId && r.checklistId ? [{ pairId: r.pairId, cardId: r.cardId, checklistId: r.checklistId }] : [],
+  );
+  const key = saved.map((r) => `${r.pairId}:${r.cardId}:${r.checklistId}`).join();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` is `saved`, spelled stably
+  return useMemo(() => saved, [key]);
+}
+
 function RunWorkspace({
   run,
+  matches,
   jobOpen,
   sendingPhotos,
   closedByUser,
@@ -1914,6 +2032,8 @@ function RunWorkspace({
   focusParked,
 }: {
   run: RunSummary;
+  /** The run's match rows (`useRunMatches`), read above so the panel below shares them. */
+  matches: IntakeMatchRow[] | undefined;
   jobOpen: boolean;
   /** Photos are on their way up; closing the job now would refuse the rest. */
   sendingPhotos: boolean;
@@ -1929,7 +2049,6 @@ function RunWorkspace({
   const wide = !!run.scope && !run.variantId;
   const images = useQuery(api.placeholderPipeline.listPlaceholderImages, { jobId: run.jobId });
   const pairs = useQuery(api.placeholderPipeline.listPlaceholderPairs, { jobId: run.jobId });
-  const matches = useQuery(api.intakeRuns.listIntakeMatches, { runId: run._id });
   const lanes = useMemo(
     () => (images && pairs && matches ? laneOf(images, pairs, matches, wide) : EMPTY_LANES),
     [images, pairs, matches, wide],
@@ -2077,7 +2196,7 @@ function RunWorkspace({
   const saving = useRef(new Set<string>());
 
   const fail = (e: unknown) => notify(writeErrorMessage(e));
-  const serials = useSerials(run._id, fail);
+  const serials = useSerials(run._id, notify);
   const setPhotoAside = (image: IntakeImage, setAside: boolean) => {
     const label = labels.get(image.entryIndex) ?? image.originalName;
     // Before the write: the lanes can repaint ahead of the promise resolving.
@@ -2093,7 +2212,7 @@ function RunWorkspace({
       });
   };
   const photoLiveLine = usePhotoNews(matches);
-  const canSave = (row: IntakeMatchRow) => !!row.cardId && !(row.repeatOfPairId && !row.repeatIsSecondCopy);
+  const canSave = (row: IntakeMatchRow) => !!row.cardId && !row.cardPending && !(row.repeatOfPairId && !row.repeatIsSecondCopy);
 
   /**
    * NEO-925 — the smart binders each open card fits ("Fits: <binder>"), read
@@ -2312,6 +2431,11 @@ function RunWorkspace({
   const firstLeft = (id: Id<"placeholderPairs">) => review.find((r) => r.pairId !== id)?.pairId ?? null;
   /** A card off the lane: focus the first card left on its Count, else the lane's heading. */
   const landOnFirst = (leaving: Id<"placeholderPairs">) => focusTile(firstLeft(leaving), true);
+  /** NEO-939: a focused Try again or Look in all went: focus stays on its card, or moves on if the card left too. */
+  const stayOnTile = (pairId: Id<"placeholderPairs">) => {
+    if (document.querySelector(`[${TILE_ATTR}="${pairId}"]`)) focusTile(pairId, true);
+    else landOnFirst(pairId);
+  };
 
   const priceAskNode = priceAsk ? (
     <CardPriceAsk
@@ -2651,6 +2775,7 @@ function RunWorkspace({
                 onOpen={() => setOpenId(row.pairId)}
                 onSaved={() => landOnFirst(row.pairId)}
                 onAnswered={(movesOn) => (movesOn ? landOnFirst(row.pairId) : focusTile(row.pairId, false))}
+                onCheckGone={() => stayOnTile(row.pairId)}
                 runId={run._id}
                 wide={wide}
                 name={names?.get(row.pairId)}
@@ -2893,6 +3018,13 @@ const TILE_WORDS = "min-w-0 flex-1 basis-[5.5rem]";
  * under the pointer. A pending edit's drawing keeps the fixed height.
  */
 const PAIRING_TILE = "@container";
+/**
+ * NEO-939 — the drawer's two photos, side by side at any width: each at most
+ * half the drawer's content, keeping its proportion.
+ */
+const DRAWER_BOX = "h-64 w-auto max-w-[calc(50cqw-0.375rem)] rounded object-contain";
+const DRAWER_THUMB_LOADING = `${DRAWER_BOX} aspect-[5/7]`;
+const DRAWER_THUMB = `${DRAWER_BOX} [&:is(img)]:h-auto [&:is(img)]:max-h-64`;
 const PAIRING_BOX = "h-24 w-auto max-w-[100cqw] rounded object-contain md:h-[7.5rem]";
 const PAIRING_THUMB_LOADING = `${PAIRING_BOX} aspect-[5/7]`;
 const PAIRING_THUMB = `${PAIRING_BOX} [&:is(img)]:h-auto [&:is(img)]:max-h-24 md:[&:is(img)]:max-h-[7.5rem]`;
@@ -3691,10 +3823,13 @@ function LoosePile({
   );
 }
 
-/** The band, as a pill. A single checklist's says how sure it is; a wide pick's (NEO-939) doesn't. */
+/**
+ * The band, as a pill. A single checklist's says how sure it is; a wide pick's
+ * (NEO-939) doesn't, and neither does a wide verdict kept into one checklist.
+ */
 function RowBand({ row, wide }: { row: IntakeMatchRow; wide: boolean }) {
   return (
-    <BandBadge band={bandOfRow(row)} percent={wide ? undefined : row.confidence} byUser={row.byUser} className="inline-block max-w-full" />
+    <BandBadge band={bandOfRow(row)} percent={wide || row.versionBand ? undefined : row.confidence} byUser={row.byUser} className="inline-block max-w-full" />
   );
 }
 
@@ -3728,6 +3863,7 @@ function ReviewTile({
   onOpen,
   onSaved,
   onAnswered,
+  onCheckGone,
   runId,
   wide,
   name,
@@ -3748,6 +3884,8 @@ function ReviewTile({
   onOpen: () => void;
   onSaved: () => void;
   onAnswered: (movesOn: boolean) => void;
+  /** NEO-939: a focused Try again or Look in all went. */
+  onCheckGone: () => void;
   runId: Id<"intakeRuns">;
   /** NEO-939: the run's pick reaches wider than one checklist. */
   wide: boolean;
@@ -3810,7 +3948,7 @@ function ReviewTile({
       <Prompts row={row} wide={wide} actions={actions} onAnswered={onAnswered} />
       {wide && !row.byUser && band === "check" && (
         <div className="mt-2 empty:hidden">
-          <CheckActions runId={runId} row={row} label={label} onQueued={() => onAnswered(true)} />
+          <CheckActions runId={runId} row={row} label={label} onQueued={() => onAnswered(true)} onGone={onCheckGone} />
         </div>
       )}
       <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -4110,7 +4248,7 @@ function CountField({
           if (Number.isFinite(n)) actions.setCount(row, n);
           setDraft(null);
         }}
-        className={`w-14 rounded-md border border-field-rule bg-field px-2 py-1 text-right tabular-nums text-ink max-sm:min-h-11 sm:min-h-8 ${RING}`}
+        className={`w-14 rounded-md border border-field-rule bg-field px-2 py-1 text-right tabular-nums max-sm:min-h-11 sm:min-h-8 ${held ? "border-dashed text-ink-2" : "text-ink"} ${RING}`}
         aria-describedby={[describedBy, `${id}-hint`, held ? `${id}-one` : null].filter(Boolean).join(" ")}
         aria-keyshortcuts="Enter"
       />
@@ -4257,14 +4395,15 @@ function Drawer({
       <RowBand row={row} wide={wide} />
       <p className="m-0 text-sm text-ink-2">{readLine(read)}</p>
       {why && <p className="m-0 text-sm text-ink-3">{why}</p>}
-      <div className="flex gap-3">
+      <div className="@container flex gap-3">
         <ScanThumb
           jobId={run.jobId}
           entryIndex={row.frontIndex}
           image={images[0]}
           name={`Open front of ${cardLabel(row.card)}`}
           alt={`Front of ${cardLabel(row.card)}`}
-          className="h-64 w-auto rounded"
+          className={DRAWER_THUMB}
+          loadingClassName={DRAWER_THUMB_LOADING}
           onOpen={(opener) => onOpenPhoto("front", opener)}
         />
         <ScanThumb
@@ -4273,7 +4412,8 @@ function Drawer({
           image={images[1]}
           name={`Open back of ${cardLabel(row.card)}`}
           alt={`Back of ${cardLabel(row.card)}`}
-          className="h-64 w-auto rounded"
+          className={DRAWER_THUMB}
+          loadingClassName={DRAWER_THUMB_LOADING}
           onOpen={(opener) => onOpenPhoto("back", opener)}
         />
       </div>
@@ -4284,7 +4424,7 @@ function Drawer({
       <Prompts row={row} wide={wide} actions={actions} onAnswered={(movesOn) => (movesOn ? onMoveOn(() => {}) : toTitle())} />
       {checking && (
         <>
-          <CheckActions runId={run._id} row={row} label={label} onQueued={() => onMoveOn(() => {})} />
+          <CheckActions runId={run._id} row={row} label={label} onQueued={() => onMoveOn(() => {})} onGone={toTitle} />
           {/* A card nothing was found for has no versions to offer. */}
           {row.versionReason !== "notFound" && row.versionReason !== "lookupFailed" && (
             <DrawerVersions

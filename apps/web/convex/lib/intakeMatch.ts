@@ -97,19 +97,43 @@ export function intakeBandFor(cardId: string | null, confidence: number): Intake
  * matched to the same card points at it. Returns the rows whose flag is not
  * that, with the flag each should carry. `rows` are a whole run's, or (NEO-939)
  * every row of the cards being re-flagged, in the order the run's index gives.
+ *
+ * NEO-939, `wide`: a SAVED pair owns its card before any unsaved one, whatever
+ * the scan order, so a re-scan of a saved card is always asked about. A saved
+ * pair taking the card over from another pair of that same card leaves an
+ * answered "second copy" answered (`keepAnswer`).
  */
 export function intakeRepeatChanges<
-  Row extends { pairId: string; cardId?: string; frontIndex: number; repeatOfPairId?: string },
->(rows: ReadonlyArray<Row>): Array<{ row: Row; repeatOfPairId: Row["pairId"] | undefined }> {
+  Row extends {
+    pairId: string;
+    cardId?: string;
+    frontIndex: number;
+    repeatOfPairId?: string;
+    repeatIsSecondCopy?: boolean;
+    savedAt?: number;
+  },
+>(
+  rows: ReadonlyArray<Row>,
+  wide = false,
+): Array<{ row: Row; repeatOfPairId: Row["pairId"] | undefined; keepAnswer?: true }> {
+  const savedFirst = (row: Row) => (wide && row.savedAt !== undefined ? 0 : 1);
+  const byPair = new Map<string, Row>(rows.map((row) => [row.pairId, row]));
   const firstFor = new Map<string, Row["pairId"]>();
-  const changes: Array<{ row: Row; repeatOfPairId: Row["pairId"] | undefined }> = [];
-  for (const row of [...rows].sort((a, b) => a.frontIndex - b.frontIndex)) {
+  const changes: Array<{ row: Row; repeatOfPairId: Row["pairId"] | undefined; keepAnswer?: true }> = [];
+  for (const row of [...rows].sort((a, b) => savedFirst(a) - savedFirst(b) || a.frontIndex - b.frontIndex)) {
     let repeatOfPairId: Row["pairId"] | undefined;
     if (row.cardId) {
       repeatOfPairId = firstFor.get(row.cardId);
       if (!repeatOfPairId) firstFor.set(row.cardId, row.pairId);
     }
-    if (row.repeatOfPairId !== repeatOfPairId) changes.push({ row, repeatOfPairId });
+    if (row.repeatOfPairId === repeatOfPairId) continue;
+    const keepAnswer =
+      wide &&
+      !!row.repeatIsSecondCopy &&
+      repeatOfPairId !== undefined &&
+      byPair.get(repeatOfPairId)?.savedAt !== undefined &&
+      byPair.get(row.repeatOfPairId ?? "")?.cardId === row.cardId;
+    changes.push({ row, repeatOfPairId, ...(keepAnswer ? { keepAnswer: true as const } : {}) });
   }
   return changes;
 }
@@ -146,7 +170,9 @@ export type IntakeBulkGroup = "matched" | "likelyBase";
  * name a card, a repeat must have been answered "second copy", and it goes by
  * its band. A wide run's Likely Base is its own group, never Matched. A pair
  * still being read, or waiting to be (`intakeShownCheckState`), waits, or its
- * serial number would not be on the copy.
+ * serial number would not be on the copy. On a single checklist
+ * (`oneChecklist`), a pair still carrying a wide pick's verdict (a kept Likely
+ * Base or Check this) is in neither.
  */
 export function intakeBulkGroup(row: {
   cardId?: string;
@@ -157,8 +183,9 @@ export function intakeBulkGroup(row: {
   setAside?: boolean;
   savedAt?: number;
   checkState?: "pending" | "done" | "failed" | "capped";
-}): IntakeBulkGroup | null {
+}, oneChecklist = false): IntakeBulkGroup | null {
   if (row.checkState === "pending") return null;
+  if (oneChecklist && row.versionBand !== undefined) return null;
   if (!row.cardId || row.savedAt !== undefined || row.setAside) return null;
   if (row.repeatOfPairId && !row.repeatIsSecondCopy) return null;
   if (row.versionBand === "likelyBase") return "likelyBase";

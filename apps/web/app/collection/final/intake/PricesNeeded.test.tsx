@@ -22,7 +22,6 @@ vi.mock("convex/react", () => ({
     return { results: feed.results, status: feed.status, loadMore: feed.loadMore };
   },
 }));
-vi.mock("convex-helpers/react", () => ({ usePaginatedQuery: () => ({ results: [], status: "Exhausted" }) }));
 vi.mock("../data/store", async (original) => ({
   ...(await original<typeof import("../data/store")>()),
   useCollectionActions: () => ({ setCommonPrice: (v: string, p: number) => write.set(v, p) }),
@@ -117,42 +116,42 @@ describe("PricesNeeded", () => {
     render(ui());
     expect(screen.getByRole("region", { name: "Prices needed" })).toBeTruthy();
     expect(screen.getAllByRole("heading", { level: 4 }).map((h) => h.textContent)).toEqual([
-      "2031 Alpha",
-      "2031 Beta",
-      "2031 Cargo",
+      "2031 Alpha Base",
+      "2031 Beta Base",
+      "2031 Cargo Base",
     ]);
-    type("2031 Alpha", "0.25");
-    fireEvent.blur(field("2031 Alpha"));
-    fireEvent.keyDown(field("2031 Alpha"), { key: "Escape" });
-    expect(field("2031 Alpha").value).toBe("");
+    type("2031 Alpha Base", "0.25");
+    fireEvent.blur(field("2031 Alpha Base"));
+    fireEvent.keyDown(field("2031 Alpha Base"), { key: "Escape" });
+    expect(field("2031 Alpha Base").value).toBe("");
     expect(set).not.toHaveBeenCalled();
   });
 
   it("says when it isn't a price, and writes nothing", () => {
     render(ui());
-    type("2031 Alpha", "a quarter");
-    fireEvent.click(button("Save price for 2031 Alpha"));
+    type("2031 Alpha Base", "a quarter");
+    fireEvent.click(button("Save price for 2031 Alpha Base"));
     expect(screen.getByRole("alert").textContent).toBe("That isn't a price. Try 0.25 or 1.50.");
-    expect(field("2031 Alpha").getAttribute("aria-invalid")).toBe("true");
+    expect(field("2031 Alpha Base").getAttribute("aria-invalid")).toBe("true");
     expect(set).not.toHaveBeenCalled();
-    type("2031 Alpha", "0.2");
+    type("2031 Alpha Base", "0.2");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("Enter saves one, shows it priced, and moves to the next field", async () => {
     render(ui());
-    type("2031 Alpha", "0.25");
-    field("2031 Alpha").focus();
-    fireEvent.keyDown(field("2031 Alpha"), { key: "Enter" });
+    type("2031 Alpha Base", "0.25");
+    field("2031 Alpha Base").focus();
+    fireEvent.keyDown(field("2031 Alpha Base"), { key: "Enter" });
     await waitFor(() => expect(screen.getByText("Priced at $0.25")).toBeTruthy());
     expect(set.mock.calls).toEqual([["v-a", 0.25]]);
-    expect(notify).toHaveBeenCalledWith("Common price for 2031 Alpha is $0.25", expect.any(Function));
-    expect(document.activeElement).toBe(field("2031 Beta"));
+    expect(notify).toHaveBeenCalledWith("Common price for 2031 Alpha Base is $0.25", expect.any(Function));
+    expect(document.activeElement).toBe(field("2031 Beta Base"));
   });
 
   it("a quick price is a save of that row", async () => {
     render(ui());
-    fireEvent.click(button("Set the common price for 2031 Beta to 18¢"));
+    fireEvent.click(button("Set the common price for 2031 Beta Base to 18¢"));
     await waitFor(() => expect(screen.getByText("Priced at $0.18")).toBeTruthy());
     expect(set.mock.calls).toEqual([["v-b", 0.18]]);
   });
@@ -160,9 +159,9 @@ describe("PricesNeeded", () => {
   it("the last one saved leaves what was done on screen and the keyboard on the heading", async () => {
     feed.results = [needed("v-a", "Alpha", 1)];
     render(ui());
-    type("2031 Alpha", "1.5");
-    button("Save price for 2031 Alpha").focus();
-    fireEvent.click(button("Save price for 2031 Alpha"));
+    type("2031 Alpha Base", "1.5");
+    button("Save price for 2031 Alpha Base").focus();
+    fireEvent.click(button("Save price for 2031 Alpha Base"));
     await waitFor(() => expect(screen.getByText("Priced at $1.50")).toBeTruthy());
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 3, name: "Prices needed" }));
@@ -175,9 +174,9 @@ describe("PricesNeeded", () => {
       return { undo };
     });
     render(ui());
-    type("2031 Alpha", "0.25");
-    button("Use this price for all of these, from 2031 Alpha").focus();
-    fireEvent.click(button("Use this price for all of these, from 2031 Alpha"));
+    type("2031 Alpha Base", "0.25");
+    button("Use this price for all of these, from 2031 Alpha Base").focus();
+    fireEvent.click(button("Use this price for all of these, from 2031 Alpha Base"));
     await waitFor(() => expect(screen.getAllByText("Priced at $0.25")).toHaveLength(2));
     expect(vi.mocked(write.set).mock.calls).toEqual([
       ["v-a", 0.25],
@@ -185,10 +184,42 @@ describe("PricesNeeded", () => {
       ["v-c", 0.25],
     ]);
     expect(screen.getByRole("alert").textContent).toBe("Didn't save: That variant isn't in the catalog any more.");
-    expect(field("2031 Beta").value).toBe("0.25");
+    expect(field("2031 Beta Base").value).toBe("0.25");
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith("Common price is $0.25 on 2 checklists. 1 didn't save.", expect.any(Function));
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 3, name: "Prices needed" }));
+  });
+
+  it("says a reason several share once, with every one of their fields pointing at it", async () => {
+    write.set = vi.fn(async (variantId: string) => {
+      if (variantId !== "v-a") {
+        throw Object.assign(new Error("x"), { data: { message: "That variant isn't in the catalog any more." } });
+      }
+      drop(variantId);
+      return { undo };
+    });
+    render(ui());
+    type("2031 Alpha Base", "0.25");
+    fireEvent.click(button("Use this price for all of these, from 2031 Alpha Base"));
+    await waitFor(() => expect(notify).toHaveBeenCalled());
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts.map((a) => a.textContent)).toEqual(["Didn't save 2 prices: That variant isn't in the catalog any more."]);
+    for (const name of ["2031 Beta Base", "2031 Cargo Base"]) {
+      expect(field(name).getAttribute("aria-invalid")).toBe("true");
+      expect(field(name).getAttribute("aria-describedby")).toBe(alerts[0].id);
+    }
+    // Said while either still stands; gone once both are being retyped.
+    type("2031 Beta Base", "0.3");
+    expect(screen.getByRole("alert")).toBeTruthy();
+    type("2031 Cargo Base", "0.3");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("the long button can wrap", () => {
+    render(ui());
+    const all = button("Use this price for all of these, from 2031 Alpha Base");
+    expect(all.className).toContain("whitespace-normal");
+    expect(all.className).toContain("h-auto");
   });
 
   it("while it saves, a second press writes nothing more and each row says where it is", async () => {
@@ -199,12 +230,12 @@ describe("PricesNeeded", () => {
       return { undo };
     });
     render(ui());
-    type("2031 Alpha", "0.25");
-    fireEvent.click(button("Use this price for all of these, from 2031 Alpha"));
+    type("2031 Alpha Base", "0.25");
+    fireEvent.click(button("Use this price for all of these, from 2031 Alpha Base"));
     expect(screen.getByText("Saving…")).toBeTruthy();
     expect(screen.getAllByText("Waiting to save")).toHaveLength(2);
-    expect(button("Save price for 2031 Beta").getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(button("Save price for 2031 Beta"));
+    expect(button("Save price for 2031 Beta Base").getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button("Save price for 2031 Beta Base"));
     expect(write.set).toHaveBeenCalledTimes(1);
     for (let i = 0; i < 3; i += 1) await act(async () => finish());
     await waitFor(() => expect(screen.getAllByText("Priced at $0.25")).toHaveLength(3));
@@ -212,8 +243,8 @@ describe("PricesNeeded", () => {
 
   it("Undo takes each one back off", async () => {
     render(ui());
-    type("2031 Alpha", "0.25");
-    fireEvent.click(button("Use this price for all of these, from 2031 Alpha"));
+    type("2031 Alpha Base", "0.25");
+    fireEvent.click(button("Use this price for all of these, from 2031 Alpha Base"));
     await waitFor(() => expect(notify).toHaveBeenCalled());
     await act(async () => {
       await (notify.mock.calls[0][1] as () => Promise<void>)();

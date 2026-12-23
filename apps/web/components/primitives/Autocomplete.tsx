@@ -34,6 +34,10 @@ import { Input } from "./Input";
  * above when there is not room below), and PORTALLED into the nearest
  * `role="dialog"` around the field — `<body>` when there is none.
  *
+ * NEO-939 — a list never covers the question its field answers: with an
+ * ancestor marked `data-keep-clear`, a list that opens above goes above that
+ * ancestor, not just above the field.
+ *
  * It used to be `absolute` under the field, which a scrolling ancestor clips.
  * CI caught it at 1024x629: in NewTeamDialog the League field sits near the
  * bottom of an `overflow-y-auto` body, the list ran on under the pinned footer,
@@ -416,18 +420,21 @@ export function Autocomplete<T>({
       const gap = 4;
       const margin = 8;
       const MIN_USEFUL = 96;
+      // NEO-939: a list opening above stays off the question it answers.
+      const keep = field.closest("[data-keep-clear]")?.getBoundingClientRect();
+      const aboveEdge = keep ? Math.min(keep.top, rect.top) : rect.top;
       let below = boundBottom - rect.bottom - gap - margin;
-      let above = rect.top - boundTop - gap - margin;
+      let above = aboveEdge - boundTop - gap - margin;
       if (Math.max(below, above) < Math.min(wanted, MIN_USEFUL)) {
         below = viewport - rect.bottom - gap - margin;
-        above = rect.top - gap - margin;
+        above = aboveEdge - gap - margin;
       }
       const flip = below < wanted && above > below;
       list.style.left = `${rect.left}px`;
       list.style.width = `${rect.width}px`;
       if (flip) {
         list.style.top = "";
-        list.style.bottom = `${viewport - rect.top + gap}px`;
+        list.style.bottom = `${viewport - aboveEdge + gap}px`;
       } else {
         list.style.bottom = "";
         list.style.top = `${rect.bottom + gap}px`;

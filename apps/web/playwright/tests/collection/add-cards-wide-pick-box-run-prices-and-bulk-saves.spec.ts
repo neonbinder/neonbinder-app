@@ -64,8 +64,8 @@ test(
     const where = { sport, year: "2026", manufacturer: "Topps", set };
     const base: CollectorSet = where;
     const gold: CollectorSet = { ...where, checklist: { type: "Parallel", name: GOLD } };
-    // The checklists as the panel and Prices needed name them: a Base reads as its set.
-    const baseName = setTitle;
+    // The checklists as the tiles, the panel and Prices needed name them.
+    const baseName = `${setTitle} Base`;
     const goldName = `${setTitle} ${GOLD}`;
     const name = (first: string) => `${first}${T}`;
     const abe = { cardNumber: "1", playerName: name("Abe") };
@@ -287,11 +287,13 @@ test(
       await expect(waiting).toHaveAccessibleName("Needs you, 0");
 
       // --- The panel: the two checklists, only what is in stock, its filter locked -----------------------------
-      await expect(panel.getByRole("status")).toHaveText("2 checklists in stock");
+      // Said aloud only for the first answer; a later count is plain text.
+      await expect(panel.getByText("2 checklists in stock", { exact: true })).toBeVisible();
       const show = panel.getByRole("radiogroup", { name: "Show", exact: true });
       const inStock = show.getByRole("radio", { name: "In stock", exact: true });
       await expect(inStock).toBeChecked();
       // Locked: the whole filter reads as unavailable, and an arrow key moves nothing.
+      await expect(show).toHaveAttribute("aria-disabled", "true");
       for (const choice of ["All", "In stock", "Not in stock"]) {
         await expect(show.getByRole("radio", { name: choice, exact: true })).toBeDisabled();
       }

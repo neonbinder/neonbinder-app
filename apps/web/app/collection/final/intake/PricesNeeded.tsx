@@ -26,7 +26,17 @@ interface Needed {
 }
 
 /** Where one checklist's write has got to. Absent: nothing under way and nothing to say. */
-type RowState = { kind: "waiting" | "saving" } | { kind: "failed"; message: string };
+type RowState =
+  | { kind: "waiting" | "saving" }
+  /** `message` is `null` where the reason is said once for several rows (`Shared`). */
+  | { kind: "failed"; message: string | null };
+
+/** One reason several checklists didn't save, said once. */
+interface Shared {
+  reason: string;
+  variantIds: string[];
+  message: string;
+}
 
 /** A checklist a price was sent for from here; `price` once it landed. */
 interface Sent {
@@ -40,7 +50,8 @@ interface Sent {
  * each, the quick prices, and "Use this price for all of these", which writes
  * `commonPrices.set` once per checklist. Nothing is written until the
  * collector saves; one that fails stays with its price in the field and the
- * reason under it, and the rest still save.
+ * reason under it, and the rest still save. A reason several share is said
+ * once, under the list.
  *
  * Renders nothing while it reads, and when no price is needed. A checklist
  * priced from here stays listed as priced, so the screen says what happened.
@@ -76,6 +87,7 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [states, setStates] = useState<Record<string, RowState>>({});
   const [sent, setSent] = useState<Record<string, Sent>>({});
+  const [shared, setShared] = useState<Shared[]>([]);
   const [saving, setSaving] = useState(false);
   /** The keyboard has been in here: the panel doesn't vanish under it. */
   const [touched, setTouched] = useState(false);
@@ -83,6 +95,7 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
   /** A price is going to several checklists: a row that leaves hands the keyboard to the heading. */
   const applyingAll = useRef(false);
   const headingId = useId();
+  const sharedId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
@@ -129,6 +142,7 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
     busy.current = true;
     applyingAll.current = all;
     setSaving(true);
+    setShared([]);
     const ticket = startWrite(page);
     setDrafts((now) => ({ ...now, ...Object.fromEntries(targets.map((t) => [t.variantId, price.toFixed(2)])) }));
     setSent((now) => ({ ...now, ...Object.fromEntries(targets.map((entry) => [entry.variantId, { entry }])) }));
@@ -139,6 +153,8 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
 
     const undos: { variantId: string; undo: Undo }[] = [];
     let landed = "";
+    /** The server's reasons, each with the checklists it refused. */
+    const reasons = new Map<string, string[]>();
     for (const entry of targets) {
       const { variantId } = entry;
       setRow(variantId, { kind: "saving" });
@@ -149,9 +165,19 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
         setSent((now) => ({ ...now, [variantId]: { entry, price } }));
         setRow(variantId, null);
       } catch (error) {
-        setRow(variantId, { kind: "failed", message: `Didn't save: ${writeErrorMessage(error)}` });
+        const reason = writeErrorMessage(error);
+        reasons.set(reason, [...(reasons.get(reason) ?? []), variantId]);
+        setRow(variantId, { kind: "failed", message: null });
       }
     }
+
+    // A reason of its own goes on its row; one that several share is said once.
+    const together: Shared[] = [];
+    for (const [reason, variantIds] of reasons) {
+      if (variantIds.length === 1) setRow(variantIds[0], { kind: "failed", message: `Didn't save: ${reason}` });
+      else together.push({ reason, variantIds, message: `Didn't save ${variantIds.length} prices: ${reason}` });
+    }
+    setShared(together);
 
     const saved = undos.length;
     const failed = targets.length - saved;
@@ -192,6 +218,18 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
     void save(all ? rows.filter((row) => row.open).map((row) => row.entry) : [entry], price, all);
   };
 
+  /** The shared reasons still standing: each until none of its rows says it failed. */
+  const standing = shared.filter(({ variantIds }) =>
+    variantIds.some((variantId) => {
+      const state = states[variantId];
+      return state?.kind === "failed" && state.message === null && needed.has(variantId as Id<"selectorOptions">);
+    }),
+  );
+  const sharedIdFor = (variantId: string) => {
+    const i = standing.findIndex((one) => one.variantIds.includes(variantId));
+    return i < 0 ? undefined : `${sharedId}-${i}`;
+  };
+
   return (
     <section
       aria-labelledby={headingId}
@@ -213,6 +251,7 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
               open={open}
               price={price}
               state={states[entry.variantId]}
+              sharedErrorId={sharedIdFor(entry.variantId)}
               draft={drafts[entry.variantId] ?? ""}
               busy={saving}
               offerAll={needed.size > 1}
@@ -228,6 +267,11 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
           ))}
         </ul>
       )}
+      {standing.map((one, i) => (
+        <p key={one.reason} id={`${sharedId}-${i}`} role="alert" className="text-sm text-neon-yellow-text wrap-anywhere">
+          {one.message}
+        </p>
+      ))}
     </section>
   );
 }
@@ -245,6 +289,7 @@ function PriceRow({
   open,
   price,
   state,
+  sharedErrorId,
   draft,
   busy,
   offerAll,
@@ -260,6 +305,8 @@ function PriceRow({
   open: boolean;
   price: number | undefined;
   state: RowState | undefined;
+  /** The shared reason's line, when this row's failure is said there. */
+  sharedErrorId: string | undefined;
   draft: string;
   busy: boolean;
   offerAll: boolean;
@@ -270,7 +317,8 @@ function PriceRow({
   onPick: (dollars: number) => void;
 }) {
   const errorId = useId();
-  const failed = open && state?.kind === "failed" ? state.message : null;
+  const failed = open && state?.kind === "failed";
+  const own = failed ? state.message : null;
   const kind = state?.kind ?? (!open && price !== undefined ? "saved" : null);
   const progress =
     state?.kind === "waiting" ? "Waiting to save" : state?.kind === "saving" ? "Saving…" : null;
@@ -315,8 +363,8 @@ function PriceRow({
                 }
               }}
               autoComplete="off"
-              aria-invalid={failed !== null || undefined}
-              aria-describedby={failed !== null ? errorId : undefined}
+              aria-invalid={failed || undefined}
+              aria-describedby={own !== null ? errorId : failed ? sharedErrorId : undefined}
             />
           </div>
           <CommonPriceChoices title={name} price={null} onPick={onPick} disabled={busy} />
@@ -338,16 +386,17 @@ function PriceRow({
               aria-label={`Use this price for all of these, from ${name}`}
               aria-disabled={busy || undefined}
               onClick={onSaveAll}
-              className={`${FOCUS} max-sm:min-h-11`}
+              // Radix holds a button at one height and one line: this one is long enough to need two at 320px.
+              className={`${FOCUS} h-auto min-h-8 max-w-full whitespace-normal py-1 text-center max-sm:min-h-11`}
             >
               Use this price for all of these
             </NeonButton>
           )}
         </div>
       )}
-      {failed !== null && (
+      {own !== null && (
         <p id={errorId} role="alert" className="text-sm text-neon-yellow-text">
-          {failed}
+          {own}
         </p>
       )}
     </li>

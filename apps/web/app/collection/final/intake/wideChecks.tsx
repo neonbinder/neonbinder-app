@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import NeonButton from "@/components/modules/NeonButton";
@@ -20,10 +20,24 @@ type Versions = NonNullable<FunctionReturnType<typeof api.intakeRuns.intakeVersi
 type Version = Versions["versions"][number];
 type CheckResult = FunctionReturnType<typeof api.intakeRuns.retryIntakeMatchCheck>;
 
-export function Prompt({ text, children }: { text: string; children?: ReactNode }) {
+export function Prompt({
+  text,
+  textId,
+  keepClear = false,
+  children,
+}: {
+  text: string;
+  /** For a control that should be heard with the question. */
+  textId?: string;
+  /** A combobox inside must not open its list over this box. */
+  keepClear?: boolean;
+  children?: ReactNode;
+}) {
   return (
-    <div className="rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2">
-      <p className="m-0 text-sm text-notice-warn-ink">{text}</p>
+    <div data-keep-clear={keepClear ? "" : undefined} className="rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2">
+      <p id={textId} className="m-0 text-sm text-notice-warn-ink">
+        {text}
+      </p>
       {children && <div className="mt-2 flex flex-wrap gap-2">{children}</div>}
     </div>
   );
@@ -52,17 +66,30 @@ export function CheckActions({
   row,
   label,
   onQueued,
+  onGone,
 }: {
   runId: Id<"intakeRuns">;
   row: IntakeMatchRow;
   label: string;
   /** The card went back to be checked; it leaves the lane. */
   onQueued: () => void;
+  /** A button left the screen while it had focus, and focus fell to the page. */
+  onGone: () => void;
 }) {
   const retry = useMutation(api.intakeRuns.retryIntakeMatchCheck);
   const lookInAll = useMutation(api.intakeRuns.lookInAllForIntakeMatch);
   const { inform, notify } = usePageApi();
   const busy = useRef(false);
+  // Runs as the button leaves, while focus is still on it.
+  const watch = (node: HTMLButtonElement | null) => {
+    if (!node) return;
+    return () => {
+      if (document.activeElement !== node) return;
+      requestAnimationFrame(() => {
+        if (!document.activeElement || document.activeElement === document.body) onGone();
+      });
+    };
+  };
   const canRetry = row.checkState === "failed" || row.checkState === "capped" || row.versionReason === "lookupFailed";
   if (!canRetry && !row.lookWider) return null;
   const ask = (check: typeof retry) => {
@@ -83,12 +110,13 @@ export function CheckActions({
   return (
     <div className="flex flex-wrap gap-2">
       {canRetry && (
-        <NeonButton size="1" variant="secondary" className={BUTTON} aria-label={`Try again on ${label}`} onClick={() => ask(retry)}>
+        <NeonButton ref={watch} size="1" variant="secondary" className={BUTTON} aria-label={`Try again on ${label}`} onClick={() => ask(retry)}>
           Try again
         </NeonButton>
       )}
       {row.lookWider && (
         <NeonButton
+          ref={watch}
           size="1"
           variant="secondary"
           outline
@@ -103,67 +131,130 @@ export function CheckActions({
   );
 }
 
-/** A pair's versions, read once when first wanted (never subscribed). null: couldn't be read. */
+/**
+ * A pair's versions, read once when first wanted (never subscribed). `versions`
+ * undefined: being read, or the read `failed`; null: the pair isn't the
+ * caller's to see.
+ */
 function useVersionChoices(runId: Id<"intakeRuns">, pairId: Id<"placeholderPairs">, wanted: boolean) {
   const { query, ready } = useOneOffQuery();
-  const { notify } = usePageApi();
-  const [read, setRead] = useState<{ pairId: string; versions: Versions | null } | null>(null);
-  const notifyRef = useRef(notify);
-  useEffect(() => {
-    notifyRef.current = notify;
-  });
+  const [read, setRead] = useState<{ pairId: string; versions?: Versions | null; failed: boolean } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!wanted || !ready) return;
     let live = true;
     query(api.intakeRuns.intakeVersionChoices, { runId, pairId }).then(
       (versions) => {
-        if (live) setRead({ pairId, versions });
+        if (live) setRead({ pairId, versions, failed: false });
       },
-      (e: unknown) => {
-        if (!live) return;
-        setRead({ pairId, versions: null });
-        notifyRef.current(writeErrorMessage(e));
+      () => {
+        if (live) setRead({ pairId, failed: true });
       },
     );
     return () => {
       live = false;
     };
-  }, [wanted, ready, query, runId, pairId]);
-  return read?.pairId === pairId ? read.versions : undefined;
+  }, [wanted, ready, query, runId, pairId, attempt]);
+  const mine = read?.pairId === pairId ? read : null;
+  return {
+    choices: mine?.versions,
+    failed: !!mine?.failed,
+    retry: () => {
+      setRead(null);
+      setAttempt((n) => n + 1);
+    },
+  };
 }
+
+const FAILED_LINE = "Couldn't load the versions.";
+
+const MOVE_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
 
 function VersionPicker({
   label,
+  retryName,
   versions,
+  failed,
+  onRetry,
+  guardEnter = false,
   onPick,
 }: {
   label: string;
+  /** The retry button's name, when the read failed. */
+  retryName: string;
   /** undefined while being read. */
   versions: Version[] | undefined;
+  failed: boolean;
+  onRetry: () => void;
+  /**
+   * Enter takes the highlighted version only once the collector has moved or
+   * typed, never the one the list opened on: it answers more than one card.
+   */
+  guardEnter?: boolean;
   onPick: (version: Version) => void;
 }) {
   const [typed, setTyped] = useState("");
+  const [moved, setMoved] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
   const needle = typed.trim().toLowerCase();
   const items = (versions ?? []).filter((v) => v.label.toLowerCase().includes(needle));
+  const engaged = moved || needle !== "";
   return (
-    <Autocomplete<Version>
-      label={label}
-      placeholder="Type to narrow the list"
-      query={typed}
-      onQueryChange={setTyped}
-      items={items}
-      getKey={(v) => v.versionId}
-      getLabel={(v) => v.label}
-      onSelect={(v) => {
-        setTyped("");
-        onPick(v);
-      }}
-      loading={versions === undefined}
-      openOnEmpty
+    <div
+      ref={box}
       className="w-full"
-      inputClassName="text-ellipsis"
-      emptyMessage="No version by that name"
-    />
+      onKeyDownCapture={(e) => {
+        if (MOVE_KEYS.has(e.key)) setMoved(true);
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setMoved(false);
+      }}
+    >
+      <Autocomplete<Version>
+        label={label}
+        placeholder="Type to narrow the list"
+        query={typed}
+        onQueryChange={(next) => {
+          setTyped(next);
+          setMoved(false);
+        }}
+        items={items}
+        getKey={(v) => v.versionId}
+        getLabel={(v) => v.label}
+        onSelect={(v) => {
+          setTyped("");
+          onPick(v);
+        }}
+        holdEnter={guardEnter ? () => !engaged : undefined}
+        loading={versions === undefined && !failed}
+        openOnEmpty
+        hideWhenEmpty={failed}
+        className="w-full"
+        inputClassName="text-ellipsis"
+        emptyMessage="No version by that name"
+      />
+      {failed && (
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <p role="alert" className="m-0 text-xs text-ink">
+            {FAILED_LINE}
+          </p>
+          <NeonButton
+            size="1"
+            variant="secondary"
+            outline
+            className={BUTTON}
+            aria-label={retryName}
+            onClick={() => {
+              // Focus first: this button goes as the read starts again.
+              box.current?.querySelector("input")?.focus();
+              onRetry();
+            }}
+          >
+            Try again
+          </NeonButton>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -179,8 +270,14 @@ export function DrawerVersions({
   row: IntakeMatchRow;
   onPickCard: (cardId: Id<"cardChecklist">) => void;
 }) {
-  const choices = useVersionChoices(runId, row.pairId, true);
-  const [chosen, setChosen] = useState<Version | null>(null);
+  const { choices, failed, retry } = useVersionChoices(runId, row.pairId, true);
+  // A new object each pick, so picking the same version again moves focus again.
+  const [chosen, setChosen] = useState<{ version: Version } | null>(null);
+  const firstCard = useRef<HTMLButtonElement>(null);
+  const questionId = useId();
+  useEffect(() => {
+    if (chosen) firstCard.current?.focus();
+  }, [chosen]);
   if (choices === null) return null;
   if (choices && choices.versions.length === 0 && choices.tiedSets.length === 0) return null;
   return (
@@ -195,19 +292,31 @@ export function DrawerVersions({
           </p>
           <VersionPicker
             label="Version"
+            retryName="Try again: versions"
             versions={choices?.versions}
+            failed={failed}
+            onRetry={retry}
             onPick={(version) => {
               // One card of that version: that's the answer. Two or more: ask which.
               if (version.cards.length === 1) onPickCard(version.cards[0]._id);
-              else setChosen(version);
+              else setChosen({ version });
             }}
           />
         </div>
       )}
-      {chosen && chosen.cards.length > 1 && (
-        <Prompt text={`Which card in ${chosen.label}?`}>
-          {chosen.cards.map((card) => (
-            <NeonButton key={card._id} size="1" variant="secondary" outline className={BUTTON} onClick={() => onPickCard(card._id)}>
+      {chosen && chosen.version.cards.length > 1 && (
+        <Prompt text={`Which card in ${chosen.version.label}?`} textId={questionId}>
+          {chosen.version.cards.map((card, at) => (
+            <NeonButton
+              key={card._id}
+              ref={at === 0 ? firstCard : undefined}
+              aria-describedby={at === 0 ? questionId : undefined}
+              size="1"
+              variant="secondary"
+              outline
+              className={BUTTON}
+              onClick={() => onPickCard(card._id)}
+            >
               {cardLabel(card)}
             </NeonButton>
           ))}
@@ -250,12 +359,13 @@ export function GroupQuestion({
   onEnd: () => void;
 }) {
   const [wanted, setWanted] = useState(false);
-  const choices = useVersionChoices(runId, row.pairId, wanted);
+  const { choices, failed, retry } = useVersionChoices(runId, row.pairId, wanted);
   const answer = useMutation(api.intakeRuns.answerIntakeVersionGroup);
   const { inform, notify } = usePageApi();
 
   const answerAll = async (version: Version) => {
     onStart();
+    inform(`Setting ${cards(more + 1)}…`);
     let answered = 0;
     let left = 0;
     let after: number | undefined;
@@ -282,8 +392,16 @@ export function GroupQuestion({
 
   return (
     <div onFocus={() => setWanted(true)}>
-      <Prompt text={`Which version are ${label} and ${more} more?`}>
-        <VersionPicker label={`Version for ${label} and ${more} more`} versions={choices === null ? [] : choices?.versions} onPick={(v) => void answerAll(v)} />
+      <Prompt text={`Which version are ${label} and ${more} more?`} keepClear>
+        <VersionPicker
+          label={`Version for ${label} and ${more} more`}
+          retryName={`Try again: versions for ${label} and ${more} more`}
+          versions={choices === null ? [] : choices?.versions}
+          failed={failed}
+          onRetry={retry}
+          guardEnter
+          onPick={(v) => void answerAll(v)}
+        />
         {choices?.truncated && <p className="m-0 text-xs text-ink-3">{TRUNCATED_LINE}</p>}
       </Prompt>
     </div>

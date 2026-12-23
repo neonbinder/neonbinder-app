@@ -9,6 +9,7 @@ import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_DRILL, type Drill } from "../catalog/drill";
 import type { DrillState } from "../catalog/useDrillState";
+import { pickKeyOf } from "./heldIntake";
 import RealSetButton, { type SetDrill } from "./RealSetButton";
 
 const item = (id: string, level: string, name: string, extra: object = {}) => ({
@@ -137,6 +138,30 @@ describe("RealSetButton (NEO-939)", () => {
     expect(uses()).toEqual(["Use Any sport"]);
     press("Use Any sport");
     expect(onPick).toHaveBeenCalledWith({ scope: { kind: "any" }, title: "Any sport" });
+  });
+
+  it("says a wide pick made with Use once the open run has it, from outside the panel", () => {
+    const props = {
+      open: true,
+      onOpenChange: vi.fn(),
+      current: "2001 Acme Gold",
+      currentKey: "insert1",
+      runOpen: true,
+      wide: true,
+      restore: null,
+      onPick: vi.fn(() => Promise.resolve(true)),
+      onFold: vi.fn(),
+      onReturn: () => false,
+      buttonRef: createRef<HTMLButtonElement>(),
+    };
+    const view = render(<RealSetButton {...props} />);
+    press("Baseball");
+    press("Use Baseball");
+    const said = () => screen.queryAllByRole("status").map((n) => n.textContent).join("");
+    expect(said()).not.toContain("Cards are matched in Baseball.");
+    const [pick] = props.onPick.mock.calls[0] as unknown as [Parameters<typeof pickKeyOf>[0]];
+    view.rerender(<RealSetButton {...props} open={false} current="Baseball" currentKey={pickKeyOf(pick)} />);
+    expect(said()).toContain("Cards are matched in Baseball.");
   });
 
   it("reopens on the run's own pick, and using it again changes nothing", () => {

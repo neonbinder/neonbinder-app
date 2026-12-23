@@ -2889,8 +2889,39 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     await flagged(w, [null, null, 1, 1]);
     await pick(3, w.fx.gold1);
     await flagged(w, [null, null, 1, null]);
+    // Pair 1 is saved, so it owns its card over the earlier scan.
     await pick(0, w.fx.strawberry2);
+    await flagged(w, [1, null, 1, null]);
+  });
+
+  test("a save makes an earlier unsaved scan of the card the repeat, and keeps an answered second copy", async () => {
+    const w = await world(fourScans);
+    const runId = await startWide(w);
+    const strawberry = {
+      band: "matched" as const,
+      versionId: w.fx.baseId,
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
+    };
+    const save = (i: number) =>
+      w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[i], quantity: 1 });
+    const second = (i: number) =>
+      w.me.mutation(api.intakeRuns.answerIntakeRepeat, { runId, pairId: w.pairIds[i], secondCopy: true });
+    await verdict(w, 0, strawberry);
+    await verdict(w, 1, strawberry);
+    await verdict(w, 2, strawberry);
+    await second(1);
+    await second(2);
     await flagged(w, [null, 0, 0, null]);
+    // A later scan is saved first: it owns the card, so the earlier one is asked about.
+    await save(2);
+    await flagged(w, [2, 2, null, null]);
+    expect((await rowOf(w, 0)).repeatIsSecondCopy).toBeUndefined();
+    // The answer pair 1 already gave stands.
+    expect((await rowOf(w, 1)).repeatIsSecondCopy).toBe(true);
+    expect((await byPair(w, runId)).get(w.pairIds[0])!.bulkGroup).toBeUndefined();
+    expect((await byPair(w, runId)).get(w.pairIds[1])!.bulkGroup).toBe("matched");
+    await verdict(w, 3, strawberry);
+    await flagged(w, [2, 2, null, 2]);
   });
 
   test("a group answer flags the repeats it makes, reading only its own group", async () => {
@@ -3068,7 +3099,7 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     }
   });
 
-  test("keeping matches in one checklist drops the wide verdict, so bulk saves go by band", async () => {
+  test("keeping matches in one checklist drops a Matched verdict; a kept Likely Base or Check this keeps its band", async () => {
     const w = await world(fourScans);
     const runId = await startWide(w);
     await verdict(w, 0, {
@@ -3093,19 +3124,36 @@ describe("NEO-939 — a pick wider than one checklist", () => {
       matched: "keep",
     });
     await drainScheduled(w.t);
-    for (const i of [0, 1, 2]) {
-      const row = await rowOf(w, i);
-      expect(row.versionBand).toBeUndefined();
-      expect(row.versionReason).toBeUndefined();
-      expect(row.decidedBy).toBeUndefined();
-      expect(row.groupKey).toBeUndefined();
-    }
+    const matched = await rowOf(w, 0);
+    expect(matched.versionBand).toBeUndefined();
+    expect(matched.versionReason).toBeUndefined();
+    expect(matched.decidedBy).toBeUndefined();
+    expect(matched.groupKey).toBeUndefined();
+    expect((await rowOf(w, 1)).versionBand).toBe("likelyBase");
+    expect((await rowOf(w, 2)).versionBand).toBe("checkThis");
+    expect((await rowOf(w, 2)).setAside).toBe(true);
+    await w.me.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId: w.pairIds[2], setAside: false });
+    await drainScheduled(w.t);
+
     const listed = await byPair(w, runId);
     expect(listed.get(w.pairIds[0])).toMatchObject({ band: "matched", bulkGroup: "matched" });
-    // A kept Likely Base is a "check": it is in neither bulk save.
-    expect(listed.get(w.pairIds[1])).toMatchObject({ band: "check", cardId: w.fx.gooden1 });
+    // Neither kept one is in a bulk save on a single checklist.
+    expect(listed.get(w.pairIds[1])).toMatchObject({ cardId: w.fx.gooden1 });
     expect(listed.get(w.pairIds[1])!.bulkGroup).toBeUndefined();
-    expect((await rowOf(w, 2)).setAside).toBe(true);
+    expect(listed.get(w.pairIds[2])!.bulkGroup).toBeUndefined();
+    // Nor has a kept one a wide lookup to run again: retrying would throw its card away.
+    await w.t.run(async (ctx) => {
+      await ctx.db.patch((await matchRow(ctx, w.pairIds[1]))._id, { checkState: "done", versionReason: "lookupFailed" });
+    });
+    expect(await w.me.mutation(api.intakeRuns.retryIntakeMatchCheck, { runId, pairId: w.pairIds[1] })).toBe("notNeeded");
+    expect((await rowOf(w, 1)).cardId).toBe(w.fx.gooden1);
+
+    // Saving a kept one is the collector's own pick; saving a Matched one is not.
+    for (const i of [0, 1]) {
+      await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[i], quantity: 1 });
+    }
+    expect((await rowOf(w, 0)).byUser).toBeUndefined();
+    expect((await rowOf(w, 1)).byUser).toBe(true);
   });
 
   test("Try again queues a failed check", async () => {

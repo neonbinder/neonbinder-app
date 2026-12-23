@@ -150,10 +150,13 @@ async function clearCheckWork(
 // transaction, and queues no sync of the whole run.
 // ───────────────────────────────────────────────────────────────────────────
 
-/** Write the flags `rows` should carry. A "second copy" answer was about the old repeat. */
-export async function writeRepeatFlags(ctx: MutationCtx, rows: ReadonlyArray<Row>): Promise<void> {
-  for (const { row, repeatOfPairId } of intakeRepeatChanges(rows)) {
-    await ctx.db.patch(row._id, { repeatOfPairId, repeatIsSecondCopy: undefined });
+/**
+ * Write the flags `rows` should carry. A "second copy" answer was about the old
+ * repeat. `wide`: the run's pick is wider than one checklist.
+ */
+export async function writeRepeatFlags(ctx: MutationCtx, rows: ReadonlyArray<Row>, wide: boolean): Promise<void> {
+  for (const { row, repeatOfPairId, keepAnswer } of intakeRepeatChanges(rows, wide)) {
+    await ctx.db.patch(row._id, { repeatOfPairId, ...(keepAnswer ? {} : { repeatIsSecondCopy: undefined }) });
   }
 }
 
@@ -166,6 +169,8 @@ export async function reflagCardRepeats(
   runId: Id<"intakeRuns">,
   cardIds: Iterable<Id<"cardChecklist"> | undefined>,
 ): Promise<void> {
+  const run = await ctx.db.get(runId);
+  const wide = !!run && run.variantId === undefined && run.scope !== undefined;
   for (const cardId of new Set(cardIds)) {
     if (!cardId) continue;
     const rows = await ctx.db
@@ -174,7 +179,7 @@ export async function reflagCardRepeats(
       .collect();
     const paired: Row[] = [];
     for (const row of rows) if (await ctx.db.get(row.pairId)) paired.push(row);
-    await writeRepeatFlags(ctx, paired);
+    await writeRepeatFlags(ctx, paired, wide);
   }
 }
 
@@ -347,7 +352,8 @@ export async function retryIntakeCheck(
   const stopped =
     row.checkState === "failed" ||
     row.checkState === "capped" ||
-    (row.checkState === "done" && row.versionReason === "lookupFailed");
+    // A kept wide verdict on a single checklist has no lookup to run again.
+    (row.checkState === "done" && row.versionReason === "lookupFailed" && isWideCheck(run, row));
   if (!stopped || (isWideCheck(run, row) && row.byUser)) return "notNeeded";
   if ((row.checkAttempt ?? 0) >= MAX_INTAKE_CHECK_ATTEMPTS) return "limit";
   return await requeue(ctx, run, row);

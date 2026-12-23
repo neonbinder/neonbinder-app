@@ -105,6 +105,7 @@ export default function RealSetButton({
   onOpenChange,
   current,
   currentKey,
+  runOpen = false,
   wide,
   restore,
   onPick,
@@ -117,6 +118,8 @@ export default function RealSetButton({
   current: string | null;
   /** The pick the run (or the setup) is pinned to now (`pickKeyOf`). */
   currentKey: string | null;
+  /** NEO-939: a run is open, so a wide pick made with "Use" is said aloud once it lands. */
+  runOpen?: boolean;
   wide: boolean;
   /** NEO-939: an open wide run's pick, where the drill stands until the collector moves it. */
   restore: SetDrill | null;
@@ -135,6 +138,19 @@ export default function RealSetButton({
   const at = picked ?? restore ?? NOTHING_PICKED;
   const anySport = wide && at.anySport;
   const { message: announce, say: setAnnounce, clear: clearAnnounce } = useTransientMessage(open);
+  // NEO-939: outside the panel, which folds on "Use" before the run has the pick.
+  const { message: used, say: sayUsed } = useTransientMessage(true);
+  /** The wide pick pressed with "Use" that the run has yet to take. */
+  const awaited = useRef<{ key: string; title: string } | null>(null);
+  const tookPick = useEffectEvent((key: string) => {
+    const pressed = awaited.current;
+    if (!pressed || pressed.key !== key) return;
+    awaited.current = null;
+    sayUsed(`Cards are matched in ${pressed.title}.`);
+  });
+  useEffect(() => {
+    if (currentKey) tookPick(currentKey);
+  }, [currentKey]);
   // NEO-781: subscribed while the tab is mounted, not just while the panel is open. Closing
   // would skip the queries, and a reopen inside one round trip would paint the cached
   // columns, focus the deepest box, then see the server's answer drop them and rebuild
@@ -210,6 +226,7 @@ export default function RealSetButton({
   const use = (choice: Choice) => {
     if (choice.key === currentKey) returned(choice.key);
     else {
+      awaited.current = runOpen && choice.pick.scope ? { key: choice.key, title: choice.pick.title } : null;
       cancel();
       folding.current = true;
       commit(choice.pick);
@@ -246,6 +263,9 @@ export default function RealSetButton({
       >
         Set: {current ?? "pick one"}
       </NeonButton>
+      <p role="status" aria-live="polite" className="sr-only">
+        {used}
+      </p>
       {open && (
         <div id="intake-set-panel" className="order-last w-full space-y-3 border-t border-rule pt-3">
           {!wide && <p className="m-0 text-sm text-ink-2">Pick the set down to the variant. Cards are matched in it.</p>}
@@ -253,6 +273,7 @@ export default function RealSetButton({
             state={shown}
             onDrill={(next) => {
               clearAnnounce();
+              awaited.current = null;
               const any = wide && next.sport === ANY_SPORT.id;
               setPicked({ drill: any ? EMPTY_DRILL : next, anySport: any });
             }}

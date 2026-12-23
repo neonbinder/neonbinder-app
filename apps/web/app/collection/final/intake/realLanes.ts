@@ -30,8 +30,94 @@ import type { Band } from "./sim";
 
 export type IntakeImage = FunctionReturnType<typeof api.placeholderPipeline.listPlaceholderImages>[number];
 export type IntakePair = FunctionReturnType<typeof api.placeholderPipeline.listPlaceholderPairs>[number];
-export type IntakeMatchRow = FunctionReturnType<typeof api.intakeRuns.listIntakeMatches>[number];
-export type CardSummary = IntakeMatchRow["candidates"][number];
+type ListedRow = FunctionReturnType<typeof api.intakeRuns.listIntakeMatches>[number];
+/**
+ * A match row as the screen draws it. `cardPending` (NEO-939, a wide pick): the
+ * card it names, or the count of it in this run's home, is still being read, so
+ * it can't be saved yet.
+ */
+export type IntakeMatchRow = ListedRow & { cardPending?: boolean };
+export type CardSummary = ListedRow["candidates"][number];
+/** NEO-939 — a wide run's row, naming its cards by id (`listIntakeMatchRows`). */
+export type WideMatchRow = FunctionReturnType<typeof api.intakeRuns.listIntakeMatchRows>[number];
+/** NEO-939 — one card as `intakeMatchCards` describes it. */
+export type DescribedCard = FunctionReturnType<typeof api.intakeRuns.intakeMatchCards>[number];
+type CardId = DescribedCard["_id"];
+
+/** A card as it was last described, and the home its `haveHere` counts. null: the card is gone. */
+export interface CardEntry {
+  card: DescribedCard | null;
+  homeId: string;
+}
+
+const rowCardIds = (row: WideMatchRow): CardId[] => [
+  ...(row.cardId ? [row.cardId] : []),
+  ...row.candidateIds,
+  ...row.variationIds,
+];
+
+/** `seen` plus the ids `rows` name that it lacks, in first-seen order; `seen` itself when none. */
+export function seenCardIds(seen: readonly CardId[], rows: readonly WideMatchRow[]): readonly CardId[] {
+  const known = new Set(seen);
+  const fresh: CardId[] = [];
+  for (const row of rows) {
+    for (const id of rowCardIds(row)) {
+      if (known.has(id)) continue;
+      known.add(id);
+      fresh.push(id);
+    }
+  }
+  return fresh.length > 0 ? [...seen, ...fresh] : seen;
+}
+
+/**
+ * A wide run's rows with their cards, in the shape `listIntakeMatches` gives. A
+ * row naming a card not described yet stays as it was last drawn (`previous`),
+ * unsaveable; one never drawn is left out, so its pair still reads "Matching…"
+ * and no tile ever shows without its card. `complete`: nothing was left out.
+ */
+export function joinWideRows(
+  rows: readonly WideMatchRow[],
+  cards: ReadonlyMap<string, CardEntry>,
+  homeId: string,
+  previous: readonly IntakeMatchRow[] | undefined,
+): { rows: IntakeMatchRow[]; complete: boolean } {
+  const before = new Map((previous ?? []).map((row) => [row.pairId, row]));
+  const summary = (card: DescribedCard): CardSummary => ({
+    _id: card._id,
+    cardNumber: card.cardNumber,
+    cardName: card.cardName,
+    variation: card.variation,
+  });
+  const many = (ids: readonly CardId[]) =>
+    ids.flatMap((id) => {
+      const card = cards.get(id)?.card;
+      return card ? [summary(card)] : [];
+    });
+  const out: IntakeMatchRow[] = [];
+  let complete = true;
+  for (const listed of rows) {
+    if (rowCardIds(listed).some((id) => !cards.has(id))) {
+      const was = before.get(listed.pairId);
+      if (was) out.push({ ...was, cardPending: true });
+      else complete = false;
+      continue;
+    }
+    const { candidateIds, variationIds, ...row } = listed;
+    const entry = row.cardId ? cards.get(row.cardId) : undefined;
+    const card = entry?.card;
+    out.push({
+      ...row,
+      candidates: many(candidateIds),
+      variations: many(variationIds),
+      card: card ? summary(card) : null,
+      haveHere: card?.haveHere ?? 0,
+      ...(card ? { checklistId: card.checklistId, cardTitle: card.title } : {}),
+      ...(entry && entry.homeId !== homeId ? { cardPending: true } : {}),
+    });
+  }
+  return { rows: out, complete };
+}
 
 /** What was read off a pair: the number and the names, either side. */
 export interface PairRead {
@@ -138,8 +224,11 @@ export function tileLabel(row: Pick<IntakeMatchRow, "card" | "frontIndex">, read
 }
 
 /** Why a card can't be saved yet; empty when it can. */
-export function whyNotSave(row: Pick<IntakeMatchRow, "cardId" | "repeatOfPairId" | "repeatIsSecondCopy">): string {
+export function whyNotSave(
+  row: Pick<IntakeMatchRow, "cardId" | "cardPending" | "repeatOfPairId" | "repeatIsSecondCopy">,
+): string {
   if (!row.cardId) return "Pick which card this is first.";
+  if (row.cardPending) return "Still loading this card.";
   if (row.repeatOfPairId && !row.repeatIsSecondCopy) return "Say whether this is a second copy first.";
   return "";
 }

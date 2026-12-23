@@ -684,8 +684,9 @@ export function isOpenMatchedRow(
  * leaves those matches as they are (the new set applies to new scans), "again"
  * matches them in the new set too. Saved, set-aside and hand-picked pairs are
  * never re-matched either way. NEO-939: going from a wide pick to one
- * checklist, the pairs not matched again drop the wide check's verdict, so each
- * is saved in bulk by its `band`.
+ * checklist, the Matched pairs not matched again drop the wide check's verdict,
+ * so each is saved in bulk by its `band`. A kept Likely Base or Check this
+ * keeps its `versionBand` and is in no bulk save.
  */
 export const setIntakeRunVariant = mutation({
   args: {
@@ -736,8 +737,11 @@ export const setIntakeRunVariant = mutation({
       if (!redo) {
         if (!wide) continue;
         // A set-aside pair is not matched again, so if brought back it is a kept one.
+        // A kept Likely Base or Check this keeps its verdict: NB was not sure of it.
         const verdict =
           narrowed &&
+          row.versionBand !== "likelyBase" &&
+          row.versionBand !== "checkThis" &&
           [row.versionBand, row.versionReason, row.decidedBy, row.groupKey].some((x) => x !== undefined);
         // A pair's own "Look in all" goes with the old pick, and a match kept
         // into a wide run is not checked again for it.
@@ -938,6 +942,7 @@ function matchStateReader(ctx: QueryCtx, run: Doc<"intakeRuns">) {
     if (!homeNames.has(id)) homeNames.set(id, (await ctx.db.get(id))?.name ?? null);
     return homeNames.get(id) ?? undefined;
   };
+  const oneChecklist = run.variantId !== undefined;
   return async (row: Doc<"intakeMatches">) => {
     const checkState = intakeShownCheckState(row, wideRun);
     return {
@@ -967,7 +972,7 @@ function matchStateReader(ctx: QueryCtx, run: Doc<"intakeRuns">) {
       versionReason: row.versionReason,
       decidedBy: row.decidedBy,
       groupKey: row.groupKey,
-      bulkGroup: intakeBulkGroup({ ...row, checkState }) ?? undefined,
+      bulkGroup: intakeBulkGroup({ ...row, checkState }, oneChecklist) ?? undefined,
       ...(await lookWiderOf(row)),
     };
   };
@@ -1322,8 +1327,10 @@ async function requireRunRow(
  *
  * NEO-939 — a serial number (blank = none) goes on the copy. It is one of a
  * kind, so with one the quantity must be 1 (`collection.cleanDetails` refuses).
- * Saving a wide run's "Check this" pair is the collector confirming its best
- * guess, so the row is written as their pick.
+ * Saving a wide run's "Check this" pair, or a Likely Base or Check this kept
+ * into a single checklist, is the collector confirming NB's guess, so the row
+ * is written as their pick. On a wide run the save then flags the other pairs
+ * of its card as repeats.
  */
 export const saveIntakeMatch = mutation({
   args: {
@@ -1407,6 +1414,9 @@ export const saveIntakeMatch = mutation({
     await cardAddedEvents(ctx, run.userId, [change], "intake");
 
     const now = Date.now();
+    const unsure =
+      !row.byUser &&
+      (row.versionBand === "checkThis" || (run.variantId !== undefined && row.versionBand !== undefined));
     await ctx.db.patch(row._id, {
       savedCopyId: result.copyId,
       savedQuantity: args.quantity,
@@ -1416,12 +1426,16 @@ export const saveIntakeMatch = mutation({
       photoAttempt: 1,
       // NEO-939: the verdict is settled in this write, before the photos make
       // a reference of it. A saved pair's check is no longer wanted.
-      ...(row.versionBand === "checkThis" && !row.byUser ? COLLECTOR_PICK : {}),
+      ...(unsure ? COLLECTOR_PICK : {}),
       ...(row.checkState === "pending" ? { checkState: undefined } : {}),
       ...(args.serialNumber !== undefined ? { serialNumber: cleanSerial(args.serialNumber) } : {}),
     });
     if (row.versionBand !== undefined && !row.byUser) {
       await intakeVersionActedEvent(ctx, run.userId, { action: "kept", band: row.versionBand, cards: 1 });
+    }
+    // NEO-939: a saved pair owns its card, so a re-scan scanned before it is asked about now.
+    if (run.variantId === undefined && run.scope !== undefined) {
+      await reflagCardRepeats(ctx, run._id, [row.cardId]);
     }
     await touchRun(ctx, run);
     // The run can't settle on this save: its photos are pending. Their report
@@ -2434,7 +2448,7 @@ export const syncIntakeMatches = internalMutation({
       matched += 1;
     }
 
-    await writeRepeatFlags(ctx, [...byPair.values()]);
+    await writeRepeatFlags(ctx, [...byPair.values()], wide);
 
     if (matched > 0 || removed > 0) {
       await ctx.db.patch(run._id, { lastActivityAt: Date.now() });

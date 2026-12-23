@@ -179,6 +179,13 @@ describe("intakeBulkGroup (NEO-939)", () => {
     expect(intakeBulkGroup({ ...open, savedAt: 1 })).toBeNull();
   });
 
+  test("on one checklist a kept wide verdict is in neither", () => {
+    expect(intakeBulkGroup(open, true)).toBe("matched");
+    for (const versionBand of ["likelyBase", "checkThis"] as const) {
+      expect(intakeBulkGroup({ ...open, versionBand }, true)).toBeNull();
+    }
+  });
+
   test("a pair still being read waits for its serial number; a check that stopped does not hold it", () => {
     expect(intakeBulkGroup({ ...open, checkState: "pending" })).toBeNull();
     for (const checkState of ["done", "failed", "capped"] as const) {
