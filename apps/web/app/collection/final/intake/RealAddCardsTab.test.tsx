@@ -2804,6 +2804,37 @@ describe("NEO-943: pairing and matching share one column", () => {
       ["scan-4.jpg", "Matching…"],
     ]);
   });
+
+  it("scrolls past six tiles counting loose and paired together, without remounting one", async () => {
+    const runId = freshRunId();
+    // Photos 4 to 9 are three pairs the matcher hasn't answered; the rest are loose.
+    const pairs = [4, 6, 8].map((frontIndex) => ({ frontIndex, backIndex: frontIndex + 1 }));
+    const show = (loose: number[]) => {
+      setRun(runId, { images: [...loose, 4, 5, 6, 7, 8, 9].map(photo) });
+      mocks.data.pairs = pairs;
+    };
+    const list = () => screen.queryByRole("group", { name: "Pairing & matching list" });
+
+    show([1, 2, 3]);
+    const view = render(<Tab runId={runId} />);
+    await screen.findByRole("heading", { name: "Pairing & matching" });
+    expect(shared().getAttribute("aria-label")).toBe("Pairing & matching, 6");
+    expect(list()).toBeNull();
+    const tile = within(shared()).getByText("scan-1.jpg");
+
+    show([0, 1, 2, 3]);
+    view.rerender(<Tab runId={runId} />);
+    expect(screen.getByRole("region", { name: "Pairing & matching, 7" })).toBeTruthy();
+    expect(list()!.getAttribute("tabindex")).toBe("0");
+    expect(within(list()!).getByRole("button", { name: "Select 2 to Pair" })).toBeTruthy();
+    expect(within(list()!).getAllByText("Matching…")).toHaveLength(3);
+    expect(within(shared()).getByText("scan-1.jpg")).toBe(tile);
+
+    await expectAccessibleInBothModes(view.container, {
+      label: "Intake, a scrolling Pairing & matching lane",
+      rerender: () => view.rerender(<Tab runId={runId} />),
+    });
+  });
 });
 
 describe("a lane that scrolls takes the keyboard (NEO-452)", () => {
