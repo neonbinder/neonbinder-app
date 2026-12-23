@@ -58,6 +58,10 @@ const mocks = vi.hoisted(() => {
       matches: [] as unknown[],
       /** NEO-939 — card ids `intakeMatchCards` has not answered yet (a wide run). */
       unread: new Set<string>(),
+      /** NEO-939 — the card ids of each `intakeMatchCards` chunk last asked for, in order. */
+      asked: [] as string[][],
+      /** NEO-939 — whether wide picks are on (`widePicksAvailable`). */
+      widePicks: false,
       /** The listing gate the store answers (NEO-370); undefined = loading. */
       gate: undefined as ListingGateView | undefined,
       /** NEO-831 — what `useListing` answers: a store that lists (truthy) or the demo (undefined). */
@@ -195,19 +199,23 @@ vi.mock("convex/react", () => ({
         return mocks.data.matches;
       case "intakeRuns.listIntakeMatchRows":
         return wide.rows(mocks.data.matches);
+      case "intakeIdentify.widePicksAvailable":
+        return mocks.data.widePicks;
       case "copyPhotos.photosOf":
         return mocks.data.linePhotos;
       default:
         return undefined;
     }
   },
-  useQueries: (requests: Record<string, { args: { cardIds: string[] } }>) =>
-    Object.fromEntries(
+  useQueries: (requests: Record<string, { args: { cardIds: string[] } }>) => {
+    mocks.data.asked = Object.values(requests).map(({ args }) => args.cardIds);
+    return Object.fromEntries(
       Object.entries(requests).map(([key, { args }]) => [
         key,
         args.cardIds.some((id) => mocks.data.unread.has(id)) ? undefined : wide.cards(mocks.data.matches, args.cardIds),
       ]),
-    ),
+    );
+  },
   useMutation: (ref: string) => mocks.mutation(ref),
   useAction: (ref: string) => mocks.mutation(ref),
 }));
@@ -356,6 +364,11 @@ vi.mock("../catalog/Cascade", () => ({
       <button type="button" onClick={() => onReachedChecklist()}>
         Pick it
       </button>
+      {mocks.data.widePicks && (
+        <button type="button" onClick={() => onDrill({ sport: "any-sport" })}>
+          Pick any sport
+        </button>
+      )}
       <button type="button" onClick={() => onStop()}>
         Enter on empty
       </button>
@@ -387,6 +400,9 @@ vi.mock("../catalog/useDrillState", () => ({
     return {
     checklist: mocks.data.checklistOn ? { variantId: mocks.data.pick.variantId, name: mocks.data.pick.name } : null,
     checklistTitle: mocks.data.checklistOn ? mocks.data.pick.title : null,
+    // NEO-939: what a wide-pick drill also reads.
+    drill: { sport: null, year: null, brand: null, set: null, variant: null, sub: null },
+    columns: [],
     };
   },
 }));
@@ -503,6 +519,8 @@ beforeEach(() => {
   mocks.data.userId = "u1";
   mocks.data.usualCondition = "Near Mint";
   mocks.data.common = {};
+  mocks.data.asked = [];
+  mocks.data.widePicks = false;
   mocks.data.cards = {};
   mocks.data.linePhotos = [];
   mocks.data.copyPhotos = undefined;
@@ -1565,6 +1583,41 @@ describe("RealAddCardsTab holds dropped photos until the run is ready (NEO-452)"
     expect(sent()).toEqual([]);
     expect(readHeld(heldKey).files).toHaveLength(2);
     expect(beforeUnload()).toBe(true);
+  });
+
+  const pickAnySport = async () => {
+    fireEvent.click(screen.getByRole("button", { name: /^Set: / }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Pick any sport" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Use Any sport" }));
+    });
+    await frames();
+  };
+
+  it("NEO-939: photos held before a wide pick start the run with its scope and no variant", async () => {
+    mocks.data.widePicks = true;
+    newRunIntoBox(PRICED);
+    await dropOnZone([photoOf("a.jpg")]);
+    expect(createRun()).not.toHaveBeenCalled();
+    await pickAnySport();
+    await act(async () => {});
+    expect(createRun()).toHaveBeenCalledTimes(1);
+    expect(createRun().mock.calls[0][0]).toMatchObject({ jobId: "j1", homeId: "box1", scope: { kind: "any" } });
+    expect(createRun().mock.calls[0][0]).not.toHaveProperty("variantId");
+  });
+
+  it("NEO-939: the scanner starts a wide pick's run with its scope and no variant", async () => {
+    mocks.data.widePicks = true;
+    newRunIntoBox(PRICED);
+    await pickAnySport();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Use a scanner" }));
+    });
+    expect(createRun()).toHaveBeenCalledTimes(1);
+    expect(createRun().mock.calls[0][0]).toMatchObject({ jobId: "j1", homeId: "box1", scope: { kind: "any" } });
+    expect(createRun().mock.calls[0][0]).not.toHaveProperty("variantId");
   });
 
   it("picking a set with the price known sends the pile on its own: stream, then run, then upload into that job", async () => {
@@ -7400,6 +7453,32 @@ describe("NEO-939: a run whose pick is wider than one checklist", () => {
     expect(document.getElementById(reason)!.textContent).toBe("That card is already saved.");
     fireEvent.change(serial, { target: { value: "1/99" } });
     expect(serial.getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("reads a run's cards a hundred at a time, and a later card never shifts an earlier chunk", () => {
+    const rows = Array.from({ length: 101 }, (_, i) => rowOf(i + 1));
+    const view = show(rows);
+    expect(mocks.data.asked.map((ids) => ids.length)).toEqual([100, 1]);
+    expect(button("Save #101 Player 101")).toBeDefined();
+    const [first] = mocks.data.asked;
+    // A verdict gives the first pair another candidate: it joins at the end of the list.
+    mocks.data.matches = [{ ...rows[0], candidates: [card(500)] }, ...rows.slice(1)];
+    view.again();
+    expect(mocks.data.asked).toEqual([first, ["card101", "card500"]]);
+  }, 20_000);
+
+  it.each(["a card's drawer", "a group's question"])("says a version list is cut short, in %s", async (where) => {
+    const value = { ...versions([{ versionId: "list2", label: "Acme Gold", cards: [card(1)] }]), truncated: true };
+    answerVersions(value);
+    if (where === "a card's drawer") {
+      show([checkThis(1)]);
+      fireEvent.click(button("Review #1 Player 1"));
+      fireEvent.focus(await screen.findByRole("combobox", { name: "Version" }));
+    } else {
+      show([checkThis(1, { groupKey: "g1" }), checkThis(2, { groupKey: "g1" })]);
+      fireEvent.focus(groupPicker());
+    }
+    expect(await screen.findByText("This set has more versions than fit here.")).toBeDefined();
   });
 
   it("shows the wide checklist, and on a box run the sets that still need a price", () => {

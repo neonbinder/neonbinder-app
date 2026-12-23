@@ -6685,3 +6685,42 @@ describe("NEO-939: the wide run's panels are signed-in, and answer a stranger wi
     });
   });
 });
+
+describe("NEO-939: the card find index and the test recordings", () => {
+  // The index's upkeep, backfill and verify take ids and cursors: never a client's.
+  test.each([
+    ["cardMatchKeys.ts", "resyncCardMatchKeys", "internalMutation"],
+    ["cardMatchKeys.ts", "backfillCardMatchKeysPage", "internalMutation"],
+    ["cardMatchKeys.ts", "backfillCardMatchKeys", "internalAction"],
+    ["cardMatchKeys.ts", "verifyCardMatchKeyCardsPage", "internalQuery"],
+    ["cardMatchKeys.ts", "verifyCardMatchKeyRowsPage", "internalQuery"],
+    ["cardMatchKeys.ts", "verifyCardMatchKeys", "internalAction"],
+    ["testing.ts", "intakeRecordingIdFor", "internalQuery"],
+  ])("%s :: %s is declared %s", (file, fn, kind) => {
+    const src = readFileSync(join(__dirname, file), "utf8");
+    expect(src).toContain(`export const ${fn} = ${kind}({`);
+  });
+
+  describe("testing.storeMyTestIntakeRecording is locked like the other testing seeds", () => {
+    const recording = { read: { names: [], border: [] } };
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    test("refuses an anonymous caller", async () => {
+      vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+      const t = convexTest(schema, modules);
+      await expect(t.action(api.testing.storeMyTestIntakeRecording, { recording })).rejects.toThrow(
+        /Not authenticated/,
+      );
+    });
+
+    test("throws when TESTING_RESET_SECRET is unset", async () => {
+      vi.stubEnv("TESTING_RESET_SECRET", "");
+      const t = convexTest(schema, modules);
+      await expect(
+        t.withIdentity(SIGNED_IN).action(api.testing.storeMyTestIntakeRecording, { recording }),
+      ).rejects.toThrow(/not enabled on this deployment/);
+    });
+  });
+});

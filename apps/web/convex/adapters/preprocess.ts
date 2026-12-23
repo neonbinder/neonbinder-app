@@ -439,6 +439,9 @@ async function preprocessHeaders(service: PreprocessService): Promise<Record<str
   return headers;
 }
 
+/** A 200 whose body isn't JSON. Retryable, as any plain Error is to the pool. */
+class NotJsonResponseError extends Error {}
+
 /**
  * POST a JSON body to a preprocess route and parse the response, recording an
  * `adapter_sync_call` telemetry event for EVERY request (success or failure).
@@ -546,12 +549,13 @@ async function preprocessPost<T>(
   } catch (err) {
     // A 200 whose body isn't JSON is a bug on the service side, but it is not
     // obviously permanent (a truncated response mid-deploy looks like this),
-    // so treat it as retryable.
+    // so treat it as retryable. A model route reads it as BAD_RESPONSE and
+    // does not (`identifyPost`).
     const text = `preprocess returned a non-JSON 200 from ${path}: ${
       err instanceof Error ? err.message : String(err)
     }`;
     await record(false, text);
-    throw new Error(text);
+    throw new NotJsonResponseError(text);
   }
 
   await record(true);
@@ -744,6 +748,9 @@ async function identifyPost<T>(
   try {
     raw = await preprocessPost<unknown>(ctx, FAST_SERVICE(), path, body, operation, timeoutMs, correlation);
   } catch (err) {
+    // On a model route a body that isn't JSON is an unreadable answer like the
+    // others: the model was paid for, so it is not asked again.
+    if (err instanceof NotJsonResponseError && !retryBadResponse) return preprocessFailure("BAD_RESPONSE", false);
     const message = err instanceof Error ? err.message : String(err);
     const status = /\bpreprocess (?:[A-Z][A-Z0-9_]+ \()?HTTP (\d{3})/.exec(message)?.[1];
     const code =

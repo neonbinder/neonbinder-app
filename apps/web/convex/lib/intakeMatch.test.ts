@@ -12,6 +12,9 @@ import {
   intakeBandFor,
   intakeBulkGroup,
   intakeNamesFor,
+  intakeRepeatChanges,
+  intakeSavedPairOwns,
+  intakeShownCheckState,
   matchIntakePair,
   normalizeIntakeCardNumber,
   type IntakeCandidate,
@@ -191,5 +194,45 @@ describe("intakeBulkGroup (NEO-939)", () => {
     for (const checkState of ["done", "failed", "capped"] as const) {
       expect(intakeBulkGroup({ ...open, checkState })).toBe("matched");
     }
+  });
+});
+
+describe("repeats on a run that is or was wide (NEO-939)", () => {
+  const row = (pairId: string, frontIndex: number, savedAt?: number) => ({
+    pairId,
+    frontIndex,
+    cardId: "c1",
+    ...(savedAt ? { savedAt } : {}),
+    repeatOfPairId: undefined as string | undefined,
+  });
+  const flags = (changes: ReturnType<typeof intakeRepeatChanges>) =>
+    Object.fromEntries(changes.map((c) => [c.row.pairId, c.repeatOfPairId]));
+  const rows = [row("early", 4), row("late", 10, 1)];
+
+  test("a wide run and a narrowed one let a saved pair own its card; a never-wide one does not", () => {
+    expect(intakeSavedPairOwns({ scope: { kind: "any" } })).toBe(true);
+    expect(intakeSavedPairOwns({ variantId: "v", wasWide: true })).toBe(true);
+    expect(intakeSavedPairOwns({ variantId: "v" })).toBe(false);
+    expect(intakeSavedPairOwns({})).toBe(false);
+  });
+
+  test("saved first asks about the earlier scan; otherwise scan order stands", () => {
+    expect(flags(intakeRepeatChanges(rows, true))).toEqual({ early: "late" });
+    expect(flags(intakeRepeatChanges(rows))).toEqual({ late: "early" });
+  });
+});
+
+describe("intakeShownCheckState on one checklist (NEO-939)", () => {
+  test("a row with a try and no answer waits, whatever the try", () => {
+    expect(intakeShownCheckState({ checkAttempt: 0 }, false)).toBe("pending");
+    expect(intakeShownCheckState({ checkAttempt: 3 }, false)).toBe("pending");
+    expect(intakeShownCheckState({ checkAttempt: 3, byUser: true }, false)).toBe("pending");
+  });
+
+  test("a row from before checks, an answered one, a saved or a set-aside one does not", () => {
+    expect(intakeShownCheckState({}, false)).toBeUndefined();
+    expect(intakeShownCheckState({ checkAttempt: 2, checkState: "done" }, false)).toBe("done");
+    expect(intakeShownCheckState({ checkAttempt: 2, savedAt: 1 }, false)).toBeUndefined();
+    expect(intakeShownCheckState({ checkAttempt: 2, setAside: true }, false)).toBeUndefined();
   });
 });

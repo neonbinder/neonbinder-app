@@ -239,6 +239,7 @@ describe("the tier a stored pair earns", () => {
     ["another card than the pair's", { ...one, cardId: other, versionBand: "likelyBase" as const }, ownScan, T.collector],
     ["picked by the collector", { ...wide("likelyBase"), byUser: true }, ownScan, T.collector],
     ["a run on one checklist", one, ownScan, T.singleChecklist],
+    ["a wide answer kept into one checklist", one, ownScan, T.keptMatched, true],
     ["Likely Base, kept", wide("likelyBase", "haiku"), ownScan, null],
     ["Check this, not picked", wide("checkThis", "sonnet"), ownScan, null],
     ["Matched by the serial", wide("matched", "serial"), ownScan, T.printed],
@@ -246,8 +247,8 @@ describe("the tier a stored pair earns", () => {
     ["Matched, one version", wide("matched", "single"), ownScan, T.keptMatched],
     ["Matched by Haiku", wide("matched", "haiku"), ownScan, T.keptMatched],
     ["Matched by Sonnet", wide("matched", "sonnet"), ownScan, T.keptMatched],
-  ])("%s", (_name, pair, front, tier) => {
-    expect(referenceTier(pair, card, front as never)).toBe(tier);
+  ])("%s", (_name, pair, front, tier, wideDecided?: boolean) => {
+    expect(referenceTier(pair, card, front as never, wideDecided)).toBe(tier);
   });
 });
 
@@ -774,7 +775,7 @@ describe("what a reader refuses", () => {
     expect((await refOf(s, copyId))?.border).toBeUndefined();
   });
 
-  test("resuming leaves one log line naming the action and the checklist, and no one", async () => {
+  test("resuming leaves one log line naming the action, the checklist and the admin", async () => {
     const s = await setup();
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const resume = () =>
@@ -784,7 +785,14 @@ describe("what a reader refuses", () => {
     await s.admin.mutation(api.matchReferences.stopChecklistReferences, { checklistId: s.fx.baseId });
     await resume();
     expect(log.mock.calls).toEqual([
-      [JSON.stringify({ msg: "match_references", action: "resume", checklistId: s.fx.baseId })],
+      [
+        JSON.stringify({
+          msg: "match_references",
+          action: "resume",
+          checklistId: s.fx.baseId,
+          resumedBy: ADMIN.subject,
+        }),
+      ],
     ]);
   });
 

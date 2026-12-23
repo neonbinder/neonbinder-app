@@ -35,6 +35,7 @@
  * |---|---|
  * | the copy's card is not the pair's card (the version was changed since) | collector |
  * | the pair was picked by the collector (`byUser`) | collector |
+ * | no `versionBand`, its check weighed versions (a wide answer kept into one checklist) | keptMatched |
  * | no `versionBand` (a run on one checklist) | singleChecklist |
  * | `versionBand` likelyBase or checkThis | none: never a reference |
  * | matched, `decidedBy` serial or printedName | printed |
@@ -215,14 +216,29 @@ export function referenceTier(
   pair: Pick<MatchRow, "cardId" | "byUser" | "versionBand" | "decidedBy" | "frontIndex"> | null,
   cardId: Id<"cardChecklist">,
   front: Pick<PhotoRow, "scan">,
+  /** The pair's check weighed versions (`wideCheckDecided`). */
+  wideDecided = false,
 ): MatchReferenceTier | null {
   if (!pair || !isPairScan(pair, front)) return NOT_OWN_SCAN_TIER;
   if (pair.cardId !== cardId || pair.byUser) return MATCH_REFERENCE_TIER.collector;
-  if (pair.versionBand === undefined) return MATCH_REFERENCE_TIER.singleChecklist;
+  if (pair.versionBand === undefined) {
+    // Narrowing to one checklist clears a Matched pair's band, not its check.
+    return wideDecided ? MATCH_REFERENCE_TIER.keptMatched : MATCH_REFERENCE_TIER.singleChecklist;
+  }
   if (pair.versionBand !== "matched") return null;
   return pair.decidedBy === "serial" || pair.decidedBy === "printedName"
     ? MATCH_REFERENCE_TIER.printed
     : MATCH_REFERENCE_TIER.keptMatched;
+}
+
+/** Whether a wide check decided the pair's card: only one weighs versions. */
+async function wideCheckDecided(ctx: Pick<QueryCtx, "db">, pair: MatchRow | null): Promise<boolean> {
+  if (!pair || pair.versionBand !== undefined || pair.byUser) return false;
+  const check = await ctx.db
+    .query("intakePairChecks")
+    .withIndex("by_match", (q) => q.eq("matchId", pair._id))
+    .first();
+  return check?.versions !== undefined;
 }
 
 /**
@@ -301,7 +317,8 @@ async function planReference(
   } else if (sameCard && existing.photoId === front._id) {
     tier = existing.tier;
   } else {
-    tier = referenceTier(await pairOnce(), cardId, front);
+    const saved = await pairOnce();
+    tier = referenceTier(saved, cardId, front, await wideCheckDecided(ctx, saved));
   }
   if (tier === null) return none;
 
@@ -691,7 +708,7 @@ export const resumeChecklistReferences = mutation({
   args: { checklistId: v.id("selectorOptions") },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const adminId = await requireAdmin(ctx);
     const stops = await ctx.db
       .query("matchReferenceStops")
       .withIndex("by_checklist", (q) => q.eq("checklistId", args.checklistId))
@@ -699,7 +716,14 @@ export const resumeChecklistReferences = mutation({
     for (const stop of stops) await ctx.db.delete(stop._id);
     // A stop is a row; a resume deletes it, so this line is what remains.
     if (stops.length > 0) {
-      console.log(JSON.stringify({ msg: "match_references", action: "resume", checklistId: args.checklistId }));
+      console.log(
+        JSON.stringify({
+          msg: "match_references",
+          action: "resume",
+          checklistId: args.checklistId,
+          resumedBy: adminId,
+        }),
+      );
     }
     return null;
   },

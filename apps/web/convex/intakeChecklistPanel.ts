@@ -40,6 +40,7 @@ import {
   MAX_SYSTEM_CONTAINERS,
   sideOfContainer,
 } from "./collection";
+import { rowTitle } from "./intakeRuns";
 import {
   CatalogReader,
   catalogCardWithPathValidator,
@@ -140,6 +141,8 @@ async function insidePick(
 const stockChecklistValidator = v.object({
   set: setRefValidator,
   variant: variantRefValidator,
+  /** The checklist as a match tile names it ("2024 Topps Chrome Base"). */
+  title: v.optional(v.string()),
   /** Distinct cards of the checklist in the caller's boxes. */
   cards: v.number(),
   /** Physical copies of them. */
@@ -192,6 +195,7 @@ async function stockEntry(
     entry: {
       set,
       variant,
+      title: await rowTitle(reader, variantId),
       cards: new Set(counted.map((line) => line.cardId)).size,
       copies: counted.reduce((sum, line) => sum + line.quantity, 0),
       countCapped: lines.length > PANEL_COUNT_LINES,
@@ -338,6 +342,9 @@ const panelCardValidator = v.object({
   copies: v.array(copyValidator),
 });
 
+/** A saved card also carries its checklist's title, as a match tile names it. */
+const savedCardValidator = v.object({ ...panelCardValidator.fields, title: v.optional(v.string()) });
+
 /** Every line the caller holds of a card. */
 async function linesOfCard(ctx: QueryCtx, ownerId: string, cardId: Id<"cardChecklist">) {
   return await ctx.db
@@ -457,11 +464,15 @@ async function savedCardRow(
   sides: HomeSides,
   ownerId: string,
   cardId: Id<"cardChecklist">,
-): Promise<typeof panelCardValidator.type | null> {
+): Promise<typeof savedCardValidator.type | null> {
   const card = await ctx.db.get(cardId);
   if (!card) return null;
   const lines = await sides.keep(await linesOfCard(ctx, ownerId, cardId), "collection");
-  return { card: await reader.cardWithPath(card), copies: lines.map(copyOut) };
+  return {
+    card: await reader.cardWithPath(card),
+    copies: lines.map(copyOut),
+    title: await rowTitle(reader, card.selectorOptionId),
+  };
 }
 
 /**
@@ -474,7 +485,7 @@ async function savedCardRow(
  */
 export const savedRunCards = query({
   args: { runId: v.id("intakeRuns"), paginationOpts: paginationOptsValidator },
-  returns: panelPage(panelCardValidator),
+  returns: panelPage(savedCardValidator),
   handler: async (ctx, args) => {
     const access = await panelRun(ctx, args.runId, "binder");
     if (access.state !== "ok") return nothing(access.state);
@@ -491,7 +502,7 @@ export const savedRunCards = query({
     const reader = new CatalogReader(ctx);
     const sides = new HomeSides(ctx, ownerId);
     const seen = new Set<Id<"cardChecklist">>();
-    const page: (typeof panelCardValidator.type)[] = [];
+    const page: (typeof savedCardValidator.type)[] = [];
     for (const row of walked.page) {
       const cardId = await savedCardOf(ctx, sides, ownerId, row);
       if (!cardId || seen.has(cardId)) continue;
@@ -509,7 +520,7 @@ export const savedRunCards = query({
  */
 export const savedRunCard = query({
   args: { runId: v.id("intakeRuns"), pairId: v.id("placeholderPairs") },
-  returns: v.object({ state: panelStateValidator, row: v.union(panelCardValidator, v.null()) }),
+  returns: v.object({ state: panelStateValidator, row: v.union(savedCardValidator, v.null()) }),
   handler: async (ctx, args) => {
     const access = await panelRun(ctx, args.runId, "binder");
     if (access.state !== "ok") return { state: access.state, row: null };
@@ -535,6 +546,8 @@ const priceNeededValidator = v.object({
   variantId: v.id("selectorOptions"),
   set: setRefValidator,
   variant: variantRefValidator,
+  /** As a match tile names it. */
+  title: v.optional(v.string()),
   /** Cards of this page's matches in the checklist; the client sums the pages. */
   cards: v.number(),
 });
@@ -577,7 +590,7 @@ export const pricesNeeded = query({
       if ((await gate.commonPrice(variantId)) !== null) continue;
       const set = await reader.setRef(variantId);
       const variant = await reader.variantRef(variantId);
-      if (set && variant) page.push({ variantId, set, variant, cards });
+      if (set && variant) page.push({ variantId, set, variant, title: await rowTitle(reader, variantId), cards });
     }
     return { ...walked, page, state: "ok" as const };
   },

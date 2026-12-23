@@ -33,7 +33,7 @@ import { getCurrentUserId } from "./auth";
 import { takeIntakeChecks } from "./intakeCheckLimits";
 import { intakeCheckPool } from "./intakeCheckPool";
 import { isWideCheck, loadIntakeCheck, pairCheckOf } from "./intakeIdentifyReads";
-import { INTAKE_MAX_CANDIDATES, intakeRepeatChanges } from "./lib/intakeMatch";
+import { INTAKE_MAX_CANDIDATES, intakeRepeatChanges, intakeSavedPairOwns } from "./lib/intakeMatch";
 import { resolveIntakeThresholds } from "./lib/intakeThresholds";
 import { parseSerial } from "./lib/intakeVerdict";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
@@ -151,11 +151,12 @@ async function clearCheckWork(
 // ───────────────────────────────────────────────────────────────────────────
 
 /**
- * Write the flags `rows` should carry. A "second copy" answer was about the old
- * repeat. `wide`: the run's pick is wider than one checklist.
+ * Write the flags `rows` of `run` should carry. A "second copy" answer was
+ * about the old repeat.
  */
-export async function writeRepeatFlags(ctx: MutationCtx, rows: ReadonlyArray<Row>, wide: boolean): Promise<void> {
-  for (const { row, repeatOfPairId, keepAnswer } of intakeRepeatChanges(rows, wide)) {
+export async function writeRepeatFlags(ctx: MutationCtx, rows: ReadonlyArray<Row>, run: Run | null): Promise<void> {
+  const savedOwns = !!run && intakeSavedPairOwns(run);
+  for (const { row, repeatOfPairId, keepAnswer } of intakeRepeatChanges(rows, savedOwns)) {
     await ctx.db.patch(row._id, { repeatOfPairId, ...(keepAnswer ? {} : { repeatIsSecondCopy: undefined }) });
   }
 }
@@ -170,7 +171,6 @@ export async function reflagCardRepeats(
   cardIds: Iterable<Id<"cardChecklist"> | undefined>,
 ): Promise<void> {
   const run = await ctx.db.get(runId);
-  const wide = !!run && run.variantId === undefined && run.scope !== undefined;
   for (const cardId of new Set(cardIds)) {
     if (!cardId) continue;
     const rows = await ctx.db
@@ -179,7 +179,7 @@ export async function reflagCardRepeats(
       .collect();
     const paired: Row[] = [];
     for (const row of rows) if (await ctx.db.get(row.pairId)) paired.push(row);
-    await writeRepeatFlags(ctx, paired, wide);
+    await writeRepeatFlags(ctx, paired, run);
   }
 }
 
@@ -339,6 +339,21 @@ async function requeue(ctx: MutationCtx, run: Run, row: Row): Promise<IntakeChec
 }
 
 /**
+ * Why Try again would do nothing for this row, or null when it would queue the
+ * check: the one rule `retryIntakeCheck` and a listed row's `canRetry` share.
+ */
+export function intakeRetryRefusal(run: Run, row: Row): "notNeeded" | "limit" | null {
+  if (row.savedAt !== undefined || row.setAside) return "notNeeded";
+  const stopped =
+    row.checkState === "failed" ||
+    row.checkState === "capped" ||
+    // A kept wide verdict on a single checklist has no lookup to run again.
+    (row.checkState === "done" && row.versionReason === "lookupFailed" && isWideCheck(run, row));
+  if (!stopped || (isWideCheck(run, row) && row.byUser)) return "notNeeded";
+  return (row.checkAttempt ?? 0) >= MAX_INTAKE_CHECK_ATTEMPTS ? "limit" : null;
+}
+
+/**
  * Try again, for a pair whose check failed, was capped, or could not finish
  * its lookup. The stored read is used again.
  */
@@ -348,15 +363,8 @@ export async function retryIntakeCheck(
   pairId: Id<"placeholderPairs">,
 ): Promise<IntakeCheckRequest> {
   const row = await runRow(ctx, run, pairId);
-  if (!row || row.savedAt !== undefined || row.setAside) return "notNeeded";
-  const stopped =
-    row.checkState === "failed" ||
-    row.checkState === "capped" ||
-    // A kept wide verdict on a single checklist has no lookup to run again.
-    (row.checkState === "done" && row.versionReason === "lookupFailed" && isWideCheck(run, row));
-  if (!stopped || (isWideCheck(run, row) && row.byUser)) return "notNeeded";
-  if ((row.checkAttempt ?? 0) >= MAX_INTAKE_CHECK_ATTEMPTS) return "limit";
-  return await requeue(ctx, run, row);
+  if (!row) return "notNeeded";
+  return intakeRetryRefusal(run, row) ?? (await requeue(ctx, run, row));
 }
 
 /**
@@ -411,6 +419,16 @@ export async function invalidateIntakeChecks(
     invalidated += 1;
   }
   return invalidated;
+}
+
+/**
+ * For a single checklist matching a pair again: what a wide check weighed no
+ * longer stands behind the row's answer (`matchReferences` reads it). The read
+ * stays.
+ */
+export async function forgetWideCheckNotes(ctx: MutationCtx, matchId: Id<"intakeMatches">): Promise<void> {
+  const stored = await pairCheckOf(ctx, matchId);
+  if (stored?.versions !== undefined) await clearCheckWork(ctx, stored, true);
 }
 
 /** For whatever deletes a match row: its check notes go with it. */

@@ -627,6 +627,39 @@ describe("a binder run's saved cards", () => {
   });
 });
 
+describe("each list names its checklist as a match tile does", () => {
+  test("in stock, one checklist again, saved in the run and prices needed", async () => {
+    const w = await world();
+    await stockAll(w);
+    const boxRun = await w.run({ scope: { kind: "any" } });
+    const { items } = await checklists(w, boxRun);
+    const titles = Object.fromEntries(items.map((c) => [c.variant._id, c.title]));
+    expect(titles[w.fx.baseId]).toBe("2024 Topps Chrome Base");
+    expect(titles[w.fx.goldId]).toBe("2024 Topps Chrome Gold Refractor");
+    const again = await w.me.query(api.intakeChecklistPanel.stockChecklist, { runId: boxRun, variantId: w.fx.baseId });
+    expect(again.entry?.title).toBe("2024 Topps Chrome Base");
+
+    await w.match(boxRun, { cardId: w.fx.gooden1 });
+    const prices = await w.me.query(api.intakeChecklistPanel.pricesNeeded, {
+      runId: boxRun,
+      paginationOpts: first(),
+    });
+    expect(prices.page.map((p) => p.title)).toEqual(["2024 Topps Chrome Base"]);
+
+    const binderRun = await w.run({ scope: { kind: "any" }, homeId: w.binderId });
+    const line = await w.copy(w.fx.gooden1, w.binderId);
+    const matchId = await w.match(binderRun, { cardId: w.fx.gooden1, savedAt: 1, savedCopyId: line });
+    const saved = await w.me.query(api.intakeChecklistPanel.savedRunCards, {
+      runId: binderRun,
+      paginationOpts: first(),
+    });
+    expect(saved.page.map((r) => r.title)).toEqual(["2024 Topps Chrome Base"]);
+    const pairId = await w.t.run(async (ctx) => (await ctx.db.get(matchId))!.pairId);
+    const one = await w.me.query(api.intakeChecklistPanel.savedRunCard, { runId: binderRun, pairId });
+    expect(one.row?.title).toBe("2024 Topps Chrome Base");
+  });
+});
+
 describe("a box run's prices needed", () => {
   const needed = async (w: World, runId: Id<"intakeRuns">, numItems = 100) => {
     const { items } = await drain(

@@ -5172,6 +5172,9 @@ export default defineSchema({
     variantId: v.optional(v.id("selectorOptions")),
     variantPinned: v.optional(v.boolean()),
     scope: v.optional(intakeScopeValidator),
+    // NEO-939: the run's pick has been moved off a wide `scope`, so on one
+    // checklist a saved pair still owns its card (`intakeSavedPairOwns`).
+    wasWide: v.optional(v.boolean()),
     defaults: v.optional(intakeDefaultsValidator),
     // Debounce latch for `syncIntakeMatches`, the same shape as
     // `placeholderJobs.pairingScheduled`: set when a sync is queued, cleared

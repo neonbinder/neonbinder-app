@@ -101,6 +101,14 @@ describe("ScannerJoin", () => {
     await waitFor(() => expect(document.activeElement).toBe(panel));
   });
 
+  it("NEO-939: a wide pick starts the run with its scope and no variant", async () => {
+    const { onRunStarted } = renderJoin({ newRun: { homeId: HOME, scope: { kind: "any" } } });
+    fireEvent.click(screen.getByRole("button", { name: "Use a scanner" }));
+    await waitFor(() => expect(onRunStarted).toHaveBeenCalledWith(RUN));
+    expect(calls.create).toHaveBeenCalledWith({ homeId: HOME, scope: { kind: "any" }, jobId: "job-1" });
+    expect(calls.create.mock.calls[0][0]).not.toHaveProperty("variantId");
+  });
+
   it("with a run open, gets that run's code and starts nothing", async () => {
     const { onRunStarted } = renderJoin({ runId: RUN });
     fireEvent.click(screen.getByRole("button", { name: "Use a scanner" }));

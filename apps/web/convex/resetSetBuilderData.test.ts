@@ -1937,6 +1937,8 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
 
     let complete = false;
     let passes = 0;
+    // A zero budget drains one page a pass: this seed takes 31 with NEO-939's
+    // reference scan, stop and find-index rows, so the cap is 40, not 30.
     while (!complete && passes < 40) {
       passes += 1;
       complete = (await runScoped(t, "exceptReferenceSeed")).complete;

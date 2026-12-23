@@ -18,6 +18,7 @@ import {
   deleteIntakeCheck,
   INTAKE_CHECK_STEP_TRIES,
   INTAKE_CHECK_TIMEOUT_MS,
+  INTAKE_CHECK_QUEUE_MAX,
   intakeWidePicksOn,
   invalidateIntakeChecks,
   lookWiderIntakeCheck,
@@ -990,6 +991,19 @@ function stripped(run: Doc<"intakeRuns">) {
 }
 
 describe("failures and caps", () => {
+  test("queueing more pairs than one call takes is refused before anything is queued", async () => {
+    const w = await world();
+    const run = await w.run();
+    const p = await w.pair(run);
+    const many = (n: number) => Array.from({ length: n }, () => p);
+
+    await expect(w.queue(run, ...many(INTAKE_CHECK_QUEUE_MAX + 1))).rejects.toThrow(
+      `Queue at most ${INTAKE_CHECK_QUEUE_MAX} card checks at once`,
+    );
+    expect((await w.row(p)).checkState).toBeUndefined();
+    expect((await w.queue(run, ...many(INTAKE_CHECK_QUEUE_MAX))).queued).toBe(1);
+  });
+
   const busy = { ok: false, failure: { code: "HTTP_503", retryable: true } };
 
   test("a retryable failure backs off and gives up after its tries", async () => {

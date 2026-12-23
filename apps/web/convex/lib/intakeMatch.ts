@@ -93,15 +93,24 @@ export function intakeBandFor(cardId: string | null, confidence: number): Intake
 }
 
 /**
+ * NEO-939 — whether a run's saved pair owns its card over an earlier scan: a
+ * run whose pick is wide, or was (`wasWide`). The one test the repeat flags
+ * and the save that writes them share.
+ */
+export function intakeSavedPairOwns(run: { variantId?: string; scope?: unknown; wasWide?: boolean }): boolean {
+  return (run.variantId === undefined && run.scope !== undefined) || run.wasWide === true;
+}
+
+/**
  * Repeats: the earliest-scanned pair matched to a card owns it; any later pair
  * matched to the same card points at it. Returns the rows whose flag is not
  * that, with the flag each should carry. `rows` are a whole run's, or (NEO-939)
  * every row of the cards being re-flagged, in the order the run's index gives.
  *
- * NEO-939, `wide`: a SAVED pair owns its card before any unsaved one, whatever
- * the scan order, so a re-scan of a saved card is always asked about. A saved
- * pair taking the card over from another pair of that same card leaves an
- * answered "second copy" answered (`keepAnswer`).
+ * NEO-939, `savedOwns` (`intakeSavedPairOwns`): a SAVED pair owns its card
+ * before any unsaved one, whatever the scan order, so a re-scan of a saved card
+ * is always asked about. A saved pair taking the card over from another pair of
+ * that same card leaves an answered "second copy" answered (`keepAnswer`).
  */
 export function intakeRepeatChanges<
   Row extends {
@@ -114,9 +123,9 @@ export function intakeRepeatChanges<
   },
 >(
   rows: ReadonlyArray<Row>,
-  wide = false,
+  savedOwns = false,
 ): Array<{ row: Row; repeatOfPairId: Row["pairId"] | undefined; keepAnswer?: true }> {
-  const savedFirst = (row: Row) => (wide && row.savedAt !== undefined ? 0 : 1);
+  const savedFirst = (row: Row) => (savedOwns && row.savedAt !== undefined ? 0 : 1);
   const byPair = new Map<string, Row>(rows.map((row) => [row.pairId, row]));
   const firstFor = new Map<string, Row["pairId"]>();
   const changes: Array<{ row: Row; repeatOfPairId: Row["pairId"] | undefined; keepAnswer?: true }> = [];
@@ -128,7 +137,7 @@ export function intakeRepeatChanges<
     }
     if (row.repeatOfPairId === repeatOfPairId) continue;
     const keepAnswer =
-      wide &&
+      savedOwns &&
       !!row.repeatIsSecondCopy &&
       repeatOfPairId !== undefined &&
       byPair.get(repeatOfPairId)?.savedAt !== undefined &&
@@ -142,8 +151,9 @@ export function intakeRepeatChanges<
  * NEO-939 — a pair's check state as a screen and the bulk saves read it: a pair
  * still waiting for its check is "pending", never answered. On a wide run that
  * is any unanswered pair with no check yet (never one the collector picked: it
- * is not checked). On a single checklist it is a row the sync has just made
- * (`checkAttempt` 0) and not yet queued; a row from before that has no
+ * is not checked). On a single checklist it is any row that has a
+ * `checkAttempt` and no answer: one the sync has just made, or one whose check
+ * was withdrawn and is not yet queued again. A row from before this has no
  * `checkAttempt` and never waits.
  */
 export function intakeShownCheckState<State extends string>(
@@ -158,7 +168,7 @@ export function intakeShownCheckState<State extends string>(
   wide: boolean,
 ): State | "pending" | undefined {
   if (row.checkState !== undefined || row.savedAt !== undefined || row.setAside) return row.checkState;
-  const waiting = wide ? row.versionBand === undefined && !row.byUser : row.checkAttempt === 0;
+  const waiting = wide ? row.versionBand === undefined && !row.byUser : row.checkAttempt !== undefined;
   return waiting ? "pending" : undefined;
 }
 
