@@ -233,8 +233,32 @@ describe("B1: no argument names an actor, a session or a token", () => {
       ]),
     );
     for (const call of seen) {
-      expect(call).toMatch(/^(pump\(runId(: \w+(\._id)?)?\)|work\(jobId[^,]*, attempt[^,]*\)|\w+\(runId[^,]*(, lap[^,]*)?\))$/);
+      expect(call).toMatch(
+        /^(pump\(runId(: \w+(\._id)?)?\)|work\(jobId[^,]*, attempt[^,]*\)|confirmTail\(jobId: args\.jobId, attempt: args\.attempt, batchId: args\.batchId, actions: args\.actions\)|\w+\(runId[^,]*(, lap[^,]*)?\))$/,
+      );
       expect(call).not.toMatch(/actor|session|jwt|token|userId/i);
     }
+  });
+
+  test("NEO-942: the Match Cards commit tail is handed {jobId, attempt, batchId, actions} and nothing else, from one place", () => {
+    // Where it is scheduled: exactly `matchCards.ts` (`confirm`), after the caller's own gate.
+    const schedulers = SOURCES.filter(({ text }) => /runAfter\([^,]+,\s*internal\.setUpExecutor\.confirmTail/.test(text)).map(
+      ({ file }) => file,
+    );
+    expect(schedulers).toEqual(["matchCards.ts"]);
+    const tail = SOURCES.find((s) => s.file === "setUpExecutor.ts")!.text;
+    const at = tail.indexOf("export const confirmTail = internalAction(");
+    expect(at).toBeGreaterThan(-1);
+    const argsBlock = tail.slice(at, tail.indexOf("returns:", at));
+    // No actor, user, session or token in its args; the actor is read from the run row and acts through
+    // `withActorSession`, never from what the scheduler (or a caller) handed in.
+    expect(argsBlock).not.toMatch(FORBIDDEN);
+    expect(argsBlock).toMatch(/jobId: v\.id\("setUpJobs"\)/);
+    expect(tail.slice(at)).toMatch(/withActorSession\(ctx, job\.runId,/);
+    // The two public Match Cards functions never take a user or a session either.
+    const public_ = SOURCES.find((s) => s.file === "matchCards.ts")!.text;
+    for (const block of argsBlocks(public_)) expect(block).not.toMatch(FORBIDDEN);
+    expect(public_).not.toMatch(/api\.setUpExecutor\./);
+    expect(public_).not.toMatch(/runAfter\([^)]*setUpExecutor\.(settle|runActor|sessionBegin)/s);
   });
 });

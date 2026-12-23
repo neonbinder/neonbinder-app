@@ -1978,6 +1978,26 @@ describe("NEO-681: setUp's public surface is the nine admin-gated calls (NEO-940
 
 // NEO-940 — the Set Up status read and the Total Cards fill: each file's public surface is the one
 // admin-gated call, so a function added by copying a neighbour cannot ship without an entry here.
+// NEO-942 — Match Cards over the MCP: the module's public surface is exactly the two actions, each calls
+// requireAdmin first, and the commit tail is internal (never a public function).
+describe("NEO-942: matchCards exposes two admin-gated actions; the commit tail is internal", () => {
+  const src = readFileSync(join(__dirname, "matchCards.ts"), "utf8");
+  test("exactly questions and confirm are public", () => {
+    const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
+    expect(publicFns.sort()).toEqual(["confirm", "questions"]);
+  });
+  test.each(["questions", "confirm"])("%s calls requireAdmin first", (name) => {
+    const at = src.indexOf(`export const ${name} = action(`);
+    const handler = src.indexOf("handler: async (ctx", at);
+    expect(src.slice(handler, handler + 200)).toMatch(/await requireAdmin\(ctx\)/);
+  });
+  test("the parked-row read and the commit tail are internal", () => {
+    expect(src).toContain("export const parkedJob = internalQuery({");
+    const exec = readFileSync(join(__dirname, "setUpExecutor.ts"), "utf8");
+    expect(exec).toContain("export const confirmTail = internalAction({");
+  });
+});
+
 describe("NEO-940: setUpStatus and setUpTotals each expose one admin-gated call", () => {
   test.each([
     ["setUpStatus.ts", "forSet", "query"],

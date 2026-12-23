@@ -19,6 +19,8 @@
  *   settle    (internal mutation) the outcome, which never goes over loopback: an actor who lost admin
  *             still settles. aborted -> held (production's `useSetUpRunner`); actor refused -> the job
  *             fails with a fixed sentence and the actor is cleared, no reschedule; stranded -> a lap.
+ *   confirmTail (internal action, `{jobId, attempt, batchId, actions}`) Match Cards' Confirm on a parked
+ *             row, answered over the MCP (`matchCards.confirm`): replay the actions as the actor, commit.
  *   sweep     the hourly cron (`executorSessions.sweepSessions`) ends actor sessions past 24 h or whose
  *             user is no longer an admin.
  *
@@ -57,8 +59,11 @@ import { httpLeafBuildDeps } from "./lib/setUp/httpDeps";
 import {
   buildChecklistLeaf,
   buildParallelLeaf,
+  commitConfirmedCards,
   type JobOutcome,
 } from "./lib/setUp/leafBuild";
+import { checklistPairAnswers, checklistPairsArgs } from "./lib/matchCards/checklistPairs";
+import { replayToResult, serverActionValidator } from "./lib/matchCards/serverMatch";
 import {
   ACTOR_REFUSED_FAILURE,
   HELD_RETRY_MS,
@@ -472,5 +477,95 @@ export const runActor = internalQuery({
   handler: async (ctx, args) => {
     const run = await ctx.db.get(args.runId);
     return run ? { actor: effectiveActorOf(run) } : null;
+  },
+});
+
+// ---------------------------------------------------------------------------
+// confirmTail: Match Cards' Confirm on a parked row (NEO-942)
+// ---------------------------------------------------------------------------
+
+/**
+ * `matchCards.confirm`'s commit, as the run's actor (S8). Scheduled with `{jobId, attempt, batchId,
+ * actions}` and nothing that names a user, a session or a token: the actions are the dialog's own choices
+ * by handle (capped at 500 and 256 KB by the caller), and a scheduled function's args are not where an
+ * answer lives (J4, Jason NEO-940: "We should not be keeping answers to anything"): they are gone once the
+ * tail has run.
+ *
+ * The tail checks the row again (still parked, at this attempt and this batch), acts as the actor
+ * (`withActorSession`: the role is read from Clerk before the session is used, as for a build job), re-reads
+ * the actor's own batch, replays the actions through the dialog's reducer (`replayToResult`: the same
+ * function the preview ran), builds the result as the dialog's Confirm does and commits it with
+ * `commitConfirmedCards`, the web's own resume tail over the loopback. The outcome is settled internally
+ * (never over loopback), so an actor who lost admin still ends the row's wait with the fixed sentence.
+ *
+ * Anything that is not a clear outcome leaves the row parked, which is where Match Cards waits: the row
+ * moved on, the batch is gone, Clerk or the limiter said wait, or a choice no longer applies. The agent
+ * (or the admin) asks again. Nothing is stored.
+ */
+export const confirmTail = internalAction({
+  args: {
+    jobId: v.id("setUpJobs"),
+    attempt: v.number(),
+    batchId: v.string(),
+    actions: v.array(serverActionValidator),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const job = await ctx.runQuery(internal.matchCards.parkedJob, { jobId: args.jobId });
+    if (!job || job.status !== "parked") return null;
+    if (job.attempts !== args.attempt || job.candidateBatchId !== args.batchId) return null;
+
+    let outcome: WorkOutcome | null;
+    try {
+      const result = await withActorSession(ctx, job.runId, async (client) => {
+        const batch = await client.readyCandidates({ selectorOptionId: job.leafId });
+        // The actor's own batch must still be this one: a refetch since the call replaced it.
+        if (batch.batchId !== args.batchId || batch.total === 0) return null;
+        const replayed = await replayToResult({
+          leafId: job.leafId,
+          batchId: args.batchId,
+          batch,
+          sources: job.sources,
+          actions: args.actions,
+          resolveChecklistPairs: async (pairs) =>
+            checklistPairAnswers(pairs, await client.applyPairs(checklistPairsArgs(job.leafId, pairs))),
+        });
+        // A choice that no longer applies, or links that could not be checked: nothing is committed.
+        if (!replayed.ok) return null;
+        return await commitConfirmedCards(httpLeafBuildDeps(client), job.leafId, replayed.result);
+      });
+      switch (result.kind) {
+        case "gone":
+          return null;
+        case "actorRefused":
+          outcome = { kind: "actorRefused", observedActor: result.actor };
+          break;
+        case "transient":
+          // Clerk, the limiter or the kill switch said wait: the row stays parked, uncounted.
+          return null;
+        case "ok": {
+          const value: JobOutcome | null = result.value;
+          if (value === null) return null;
+          if (value.kind === "failed") {
+            const refused = await actorRefusedFailure(ctx, job.runId, value.failure);
+            outcome = refused ? { kind: "actorRefused", observedActor: refused.actor } : value;
+          } else {
+            outcome = value;
+          }
+          break;
+        }
+      }
+    } catch (error) {
+      const failure = `Error: ${error instanceof Error ? error.message : "Unknown error"}`;
+      const refused = await actorRefusedFailure(ctx, job.runId, failure);
+      outcome = refused ? { kind: "actorRefused", observedActor: refused.actor } : { kind: "failed", failure };
+    }
+    if (outcome.kind === "aborted" || outcome.kind === "held") return null;
+    try {
+      await ctx.runMutation(internal.setUpExecutor.settle, settleArgs(outcome, args));
+    } catch {
+      // A settle that never lands leaves the row parked: Match Cards can be answered again.
+    }
+    return null;
   },
 });

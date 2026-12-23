@@ -5545,6 +5545,13 @@ describe("NEO-681: the Set Up wizard's public functions are admin-gated", () => 
     ["setUp.skip", (t, s) => t.mutation(api.setUp.skip, { jobId: s.jobId })],
     ["setUp.kick", (t, s) => t.mutation(api.setUp.kick, { setId: s.setId })],
     ["setUp.jobs", (t, s) => t.query(api.setUp.jobs, { setId: s.setId })],
+    // NEO-942 — Match Cards over the MCP: both refuse before any row, batch or Clerk call.
+    ["matchCards.questions", (t, s) => t.action(api.matchCards.questions, { setId: s.setId, jobId: s.jobId })],
+    [
+      "matchCards.confirm",
+      (t, s) =>
+        t.action(api.matchCards.confirm, { setId: s.setId, jobId: s.jobId, attempt: 1, batchId: "b", actions: [] }),
+    ],
     ["setUpStatus.forSet", (t, s) => t.query(api.setUpStatus.forSet, { setId: s.setId })],
     ["setUpTotals.fillOfferedTotals", (t, s) => t.mutation(api.setUpTotals.fillOfferedTotals, { setId: s.setId })],
     ["setReconciliation.reconcilePending", (t, s) => t.query(api.setReconciliation.reconcilePending, { setId: s.setId })],

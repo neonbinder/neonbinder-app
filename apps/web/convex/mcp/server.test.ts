@@ -49,7 +49,14 @@ const INIT = {
   clientInfo: { name: "test", version: "1" },
 };
 
-const WRITE_TOOLS = ["set_fetch", "set_build", "set_build_job", "set_autolink", "set_answer"];
+const WRITE_TOOLS = [
+  "set_fetch",
+  "set_build",
+  "set_build_job",
+  "match_cards_confirm",
+  "set_autolink",
+  "set_answer",
+];
 const ALL_TOOLS = [
   "guide",
   "sets_to_build",
@@ -57,6 +64,9 @@ const ALL_TOOLS = [
   "set_fetch",
   "set_build",
   "set_build_job",
+  "match_cards_questions",
+  "match_cards_preview",
+  "match_cards_confirm",
   "set_autolink",
   "set_questions",
   "set_answer_preview",
@@ -880,6 +890,34 @@ const HAPPY: Array<{
     fn: "setUp:retry",
     expectArgs: { jobId: JOB },
     result: { ok: true },
+  },
+  {
+    tool: "match_cards_questions",
+    args: { setId: SET, jobId: JOB, limit: 50 },
+    fn: "matchCards:questions",
+    expectArgs: { setId: SET, jobId: JOB, limit: 50 },
+    result: { ok: false, reason: "This row is not waiting on Match Cards (anymore)." },
+  },
+  {
+    tool: "match_cards_preview",
+    args: { setId: SET, jobId: JOB, attempt: 1, batchId: "b1", actions: [{ type: "KEEP_ALL", side: "bsc" }] },
+    fn: "matchCards:confirm",
+    expectArgs: {
+      setId: SET,
+      jobId: JOB,
+      attempt: 1,
+      batchId: "b1",
+      actions: [{ type: "KEEP_ALL", side: "bsc" }],
+      dryRun: true,
+    },
+    result: { ok: false, reason: "This row is not waiting on Match Cards (anymore)." },
+  },
+  {
+    tool: "match_cards_confirm",
+    args: { setId: SET, jobId: JOB, attempt: 1, batchId: "b1", actions: [] },
+    fn: "matchCards:confirm",
+    expectArgs: { setId: SET, jobId: JOB, attempt: 1, batchId: "b1", actions: [] },
+    result: { ok: false, reason: "This row is not waiting on Match Cards (anymore)." },
   },
   {
     tool: "set_autolink",
