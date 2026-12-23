@@ -56,7 +56,7 @@ export function cardLeagueBlankCopy(reason: BlankReason): string {
     case "teamsInDifferentLeagues":
       return `Its teams play in different leagues. Pick the one this card counts for.${tail}`;
     case "teamWithoutLeague":
-      return `One of its teams has no league. Pick one, or give that team its league in Admin → Teams.${tail}`;
+      return `One of its teams has no league. Pick one, or give that team its league in Catalog → Teams.${tail}`;
     default:
       return `No league yet. Pick one.${tail}`;
   }

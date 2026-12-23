@@ -1,5 +1,5 @@
 /**
- * NEO-743, NEO-915: Admin -> Tags, what each card tag means. A tag on the list, in capitals at the
+ * NEO-743, NEO-915: Catalog -> Tags, what each card tag means. A tag on the list, in capitals at the
  * end of a name, comes off the name and is stored on the card ("Jacoby Dale HC / TA" is Jacoby Dale,
  * tagged HC and TA). A tag has an optional chip (a toggle in the card's drawer, and in its title)
  * and an optional name (a line in its description); with neither it is left out of listings.
@@ -103,10 +103,10 @@ export function tagNotice(page: Page, text: string): Locator {
   return page.getByRole("status").filter({ hasText: new RegExp(`^${escapeRe(text)}$`) });
 }
 
-/** From any admin screen: the "Tags" tab, with the list loaded. */
+/** From any Catalog screen: the "Tags" tab, with the list loaded. */
 export async function openTagsTab(page: Page): Promise<void> {
   await page
-    .getByRole("navigation", { name: "Admin sections" })
+    .getByRole("navigation", { name: "Catalog sections" })
     .getByRole("link", { name: "Tags", exact: true })
     .click();
   await expect(tagsList(page)).toBeVisible();
@@ -167,7 +167,7 @@ export function cardTagPill(drawer: Locator, tag: string): Locator {
 
 /** Forget each of `tags` (the attempt's own) that is listed. Loads the screen itself. */
 async function forgetOwnTags(page: Page, tags: readonly string[]): Promise<void> {
-  await page.goto("/admin/tags");
+  await page.goto("/catalog/tags");
   // The tags arrive in one read, so once the list shows, a tag that is on file is in it.
   await expect(tagsList(page)).toBeVisible({ timeout: LAUNCH_GATE });
   for (const tag of tags) {

@@ -75,7 +75,7 @@ export const PAUSE_NOTICE_COPY = {
       "Clearing tosses the session — you'd sign in fresh once the pause lifts.",
   },
 
-  /** /admin/set-builder — the amber strip above the heading. */
+  /** /catalog/set-builder — the amber strip above the heading. */
   strip: {
     /** Bold lead. `names` is the joined paused list, `count` how many. */
     lead: (names: string, count: number) =>

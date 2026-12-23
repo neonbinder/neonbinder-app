@@ -202,7 +202,7 @@ export interface WizardChromeProps {
   children?: ReactNode;
   /**
    * NEO-681 — the title's heading level. Default 2 (a dialog's title, and the Set Up
-   * wizard's title under the Admin section's h1); 1 only for a page that has no h1 of its own.
+   * wizard's title under the Catalog section's h1); 1 only for a page that has no h1 of its own.
    */
   headingLevel?: 1 | 2;
 }

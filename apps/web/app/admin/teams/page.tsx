@@ -1,7 +1,7 @@
 import TeamManagement from "@/components/admin/TeamManagement";
 
 /**
- * /admin/teams — Team Management (NEO-155 gave it a home, NEO-156 made it a
+ * /catalog/teams — Team Management (NEO-155 gave it a home, NEO-156 made it a
  * management screen rather than a colors worklist).
  *
  * The h1 lives in the section layout, so this heads its content with an h2.

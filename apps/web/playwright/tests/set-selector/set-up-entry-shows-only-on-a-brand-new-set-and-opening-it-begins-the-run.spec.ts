@@ -68,7 +68,7 @@ test(
     await expect(setUp).toBeVisible();
     await expect(continueSetUp).toHaveCount(0);
     // The door's own address (the set's id is in it): step 3 opens it on the set once it has a card.
-    await expect(setUp).toHaveAttribute("href", /\/admin\/set-builder\/set-up\?set=[^&]+/);
+    await expect(setUp).toHaveAttribute("href", /\/catalog\/set-builder\/set-up\?set=[^&]+/);
     const doorHref = (await setUp.getAttribute("href"))!;
 
     // ══ 3. A CARD NOTHING CAN LINK CLOSES THE DOOR, LIVE; IT REOPENS WHEN THE CARD GOES ══
@@ -128,9 +128,9 @@ test(
     await setUp.click();
     await expect(checklistHeading).toBeVisible();
     await expect(page.getByRole("heading", { name: `Set up 2024 ${SET}`, exact: true })).toBeVisible();
-    // It is a page of the Admin section, not a screen of its own: the section's tabs are there, Set Builder lit.
+    // It is a page of the Catalog section, not a screen of its own: the section's tabs are there, Set Builder lit.
     await expect(
-      page.getByRole("navigation", { name: "Admin sections" }).getByRole("link", { name: "Set Builder", exact: true }),
+      page.getByRole("navigation", { name: "Catalog sections" }).getByRole("link", { name: "Set Builder", exact: true }),
     ).toHaveAttribute("aria-current", "page");
     const footer = page.getByRole("group", { name: "Wizard actions" });
     await expect(footer.getByRole("button", { name: "Next", exact: true })).toHaveAttribute("aria-disabled", "true");
@@ -142,7 +142,7 @@ test(
     await backToBuilder.click();
     await expect(setBuilderReady(page)).toBeVisible();
     // It opens the set's own drill path, not the Set Builder's root: the set's row, its door now Continue.
-    await expect(page).toHaveURL(/\/admin\/set-builder\?.*set=/);
+    await expect(page).toHaveURL(/\/catalog\/set-builder\?.*set=/);
     await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
     await expect(continueSetUp).toBeVisible();
     await expect(setUp).toHaveCount(0);

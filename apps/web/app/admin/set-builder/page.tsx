@@ -10,7 +10,7 @@ import SetDeepLinkResolver, { bareSetParam } from "@/components/SetSelector/SetD
 import { usePausedPlatforms } from "@/src/hooks/usePausedPlatforms";
 
 /**
- * /admin/set-builder — was /set-selector until NEO-155 gave the admin tools a
+ * /catalog/set-builder — was /set-selector until NEO-155 gave the admin tools a
  * section of their own. The old URL still resolves here (see the redirect in
  * src/main.tsx): it is bookmarked, and ~48 Maestro flows reach this page by URL
  * rather than by tapping the nav tab.
@@ -92,7 +92,7 @@ export default function AdminSetBuilderPage() {
 
       {/* The subtitle is load-bearing beyond decoration: ~47 Maestro flows wait
           on "Build set parameters using marketplace APIs" as the signal that
-          THIS panel (not the nav, not the /admin hub card) has mounted. Do not
+          THIS panel (not the nav, not the /catalog hub card) has mounted. Do not
           reword it without updating them. The h2 is visually small because the
           cascade below needs the vertical room — see the layout's note. */}
       <div>

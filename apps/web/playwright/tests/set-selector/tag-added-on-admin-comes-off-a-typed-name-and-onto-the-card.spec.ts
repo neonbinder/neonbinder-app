@@ -1,4 +1,4 @@
-// R1, NEO-915: a tag added on Admin -> Tags comes off the end of a name typed after that and is
+// R1, NEO-915: a tag added on Catalog -> Tags comes off the end of a name typed after that and is
 // stored on the card, and its chip and name are what the card says; a card saved before it keeps the
 // tag in its name. Jason, 2026-12-19: "If a tag has a chip then we show it in the attributes under
 // that chip", "If a tag has a name then it is printed in the description", "All Chips get added to

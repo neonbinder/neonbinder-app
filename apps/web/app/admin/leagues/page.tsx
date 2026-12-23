@@ -1,7 +1,7 @@
 import LeagueManagement from "@/components/admin/LeagueManagement";
 
 /**
- * /admin/leagues — League Management (NEO-240).
+ * /catalog/leagues — League Management (NEO-240).
  *
  * The third entity editor, and it lands for the reason the other two did:
  * NEO-156 made leagues a real table but gave them no screen, so every row

@@ -1,8 +1,8 @@
-// R1, NEO-856: Admin -> Caption Words is where the words that shorten a sticker caption are kept:
+// R1, NEO-856: Catalog -> Caption Words is where the words that shorten a sticker caption are kept:
 // abbreviations and droppable words are each added, edited and removed there, and a word the rules
 // refuse says why and changes nothing.
-//   1. The admin hub's tile opens the screen, with the "Caption Words" tab current; Back returns to
-//      the hub. The tab opens it from another admin screen.
+//   1. The Catalog hub's tile opens the screen, with the "Caption Words" tab current; Back returns to
+//      the hub. The tab opens it from another Catalog screen.
 //   2. Abbreviations: a blank name, a 16-character short text and a name already in the list are
 //      refused, each in its own words under the fields, which keep what was typed. Two are added.
 //      One is edited: 16 characters refused in the row, Escape puts the old text back, then a good
@@ -54,13 +54,13 @@ test(
 
     const tile = page.getByRole("link", { name: /abbreviations and droppable words/ });
     const tab = page
-      .getByRole("navigation", { name: "Admin sections" })
+      .getByRole("navigation", { name: "Catalog sections" })
       .getByRole("link", { name: "Caption Words", exact: true });
     const said = (text: string) => page.getByRole("status").filter({ hasText: text });
 
     await withCaptionWordCleanup(page, T, async () => {
       // ── 1. THE HUB'S TILE, BACK, AND THE TAB ──
-      await signIn("/admin");
+      await signIn("/catalog");
       await expect(tile).toBeVisible({ timeout: LAUNCH_GATE });
       await tile.click();
       await expect(tab).toHaveAttribute("aria-current", "page");
@@ -74,8 +74,8 @@ test(
       // The regions, not the heading: the hub's tile is headed "Caption Words" too.
       await expect(abbreviations).toBeHidden();
 
-      // The tab, from another admin screen.
-      await page.goto("/admin/players");
+      // The tab, from another Catalog screen.
+      await page.goto("/catalog/players");
       await expectPlayersLoaded(page, LAUNCH_GATE);
       await openCaptionWordsTab(page);
 

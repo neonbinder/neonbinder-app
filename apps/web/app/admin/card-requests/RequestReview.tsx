@@ -146,12 +146,12 @@ export default function RequestReview({
         brand: set.manufacturer._id,
         set: set._id,
       });
-      return `/admin/set-builder?${q}`;
+      return `/catalog/set-builder?${q}`;
     }
     const sport = r.privateSet?.sport;
     return sport
-      ? `/admin/set-builder?${new URLSearchParams({ sport: sport._id })}`
-      : "/admin/set-builder";
+      ? `/catalog/set-builder?${new URLSearchParams({ sport: sport._id })}`
+      : "/catalog/set-builder";
   })();
 
   const panel = (

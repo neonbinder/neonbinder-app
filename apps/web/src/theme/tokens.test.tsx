@@ -87,6 +87,7 @@ describe("light palette contrast (NEO-356 spec)", () => {
     "neon-purple-text",
     "neon-electric-text",
     "neon-magenta-text",
+    "neon-lime-text",
   ];
 
   it("text roles reach 4.5:1 on the page, a sheet and a hovered row", () => {
@@ -120,7 +121,7 @@ describe("light palette contrast (NEO-356 spec)", () => {
   });
 
   it("black ink reads on every neon fill", () => {
-    for (const fill of ["neon-green", "neon-pink", "neon-blue", "neon-yellow", "neon-orange", "neon-teal", "neon-purple", "neon-electric", "neon-magenta"] as TokenRole[]) {
+    for (const fill of ["neon-green", "neon-pink", "neon-blue", "neon-yellow", "neon-orange", "neon-teal", "neon-purple", "neon-electric", "neon-magenta", "neon-lime"] as TokenRole[]) {
       expect({ fill, ok: contrastRatio("#000000", tokenHex(fill, "light")) >= 4.5 }).toEqual({ fill, ok: true });
     }
   });
@@ -597,11 +598,12 @@ describe("the pink and blue 'N need you' pills read on the checklist card", () =
 
 /**
  * NEO-931 — the Profile (electric blue) and Requests (magenta) tab hues
- * (Jason, 2026-12-22: "we have too many of the same colors in our tab"). The
- * tab's lit text, its light-mode edge and the count pill's black ink, held in
- * both modes; and each hue stays apart from the ones it sits nearest.
+ * (Jason, 2026-12-22: "we have too many of the same colors in our tab"), and
+ * NEO-944's Catalog (lime). The tab's lit text, its light-mode edge and the
+ * count pill's black ink, held in both modes; and each hue stays apart from
+ * the ones it sits nearest.
  */
-describe("the electric blue and magenta section hues (NEO-931)", () => {
+describe("the electric blue, magenta and lime section hues (NEO-931, NEO-944)", () => {
   /** Hue (degrees) of a `#rrggbb` colour in OKLCH. */
   const oklchHue = (hex: string) => {
     const [r, g, b] = [1, 3, 5].map((i) => {
@@ -624,7 +626,7 @@ describe("the electric blue and magenta section hues (NEO-931)", () => {
     ["dark", dark],
     ["light", light],
   ] as const) {
-    for (const hue of ["electric", "magenta"] as const) {
+    for (const hue of ["electric", "magenta", "lime"] as const) {
       const fill = tokenHex(`neon-${hue}`, mode);
 
       it(`${mode} ${hue}: black ink reads 4.5:1 on the fill (the count pill) and under the pointer`, () => {
@@ -662,6 +664,14 @@ describe("the electric blue and magenta section hues (NEO-931)", () => {
       expect(apart("neon-magenta-text", "neon-pink-text", mode)).toBeGreaterThanOrEqual(20);
       expect(apart("neon-electric-text", "neon-purple-text", mode)).toBeGreaterThanOrEqual(20);
       expect(apart("neon-electric-text", "neon-blue-text", mode)).toBeGreaterThanOrEqual(20);
+    });
+
+    // Lime sits in the gap between Inventory's yellow and Dashboard's green.
+    it(`${mode}: lime does not read as yellow, green or teal`, () => {
+      for (const other of ["yellow", "green", "teal"]) {
+        expect({ other, ok: apart("neon-lime", `neon-${other}`, mode) >= 20 }).toEqual({ other, ok: true });
+        expect({ other, ok: apart("neon-lime-text", `neon-${other}-text`, mode) >= 20 }).toEqual({ other, ok: true });
+      }
     });
   }
 

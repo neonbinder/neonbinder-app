@@ -185,7 +185,7 @@ describe("RequestReview", () => {
     show();
     expect(screen.queryByRole("button", { name: "Add and approve" })).toBeNull();
     expect(screen.getByRole("link", { name: "Open the set builder" }).getAttribute("href")).toBe(
-      "/admin/set-builder?sport=sp&year=yr&brand=br&set=st",
+      "/catalog/set-builder?sport=sp&year=yr&brand=br&set=st",
     );
     fireEvent.click(screen.getByRole("button", { name: "Decline" }));
     await waitFor(() => expect(calls).toEqual([{ name: "collectionRequests:decline", args: { requestId: "r1" } }]));

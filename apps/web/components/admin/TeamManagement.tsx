@@ -284,7 +284,7 @@ function ParentClubs({
               className="text-sm text-ink-2"
             >
               <Link
-                to={`/admin/teams?team=${label._id}`}
+                to={`/catalog/teams?team=${label._id}`}
                 title={`Open ${name} in Team Management`}
                 style={color ? { color } : undefined}
                 className="inline-flex min-h-6 items-center rounded-md border border-control bg-field px-2.5 py-1 text-sm text-ink-2 underline underline-offset-2 transition-shadow wrap-anywhere hover:ring-1 hover:ring-control focus-outline"
@@ -1185,7 +1185,7 @@ function TeamDetail({
               one. */}
           <Link
             to={
-              leagueId ? `/admin/leagues?league=${leagueId}` : "/admin/leagues"
+              leagueId ? `/catalog/leagues?league=${leagueId}` : "/catalog/leagues"
             }
             // `py-1` on an inline-block, not decoration: text-xs is a 16px
             // line box, which leaves this link's pointer target 8px short of
@@ -1278,8 +1278,8 @@ function TeamDetail({
           <Link
             to={
               franchiseId
-                ? `/admin/franchises?franchise=${franchiseId}`
-                : "/admin/franchises"
+                ? `/catalog/franchises?franchise=${franchiseId}`
+                : "/catalog/franchises"
             }
             className="mt-1 inline-block rounded-sm py-1 text-xs text-neon-purple-text underline underline-offset-2 transition-colors hover:text-ink focus-outline"
           >
@@ -1617,7 +1617,7 @@ export default function TeamManagement() {
 
   // NEO-235 — arriving here from somewhere else, on one team.
   //
-  // `/admin/teams?team=<id>` opens the screen with that team already selected.
+  // `/catalog/teams?team=<id>` opens the screen with that team already selected.
   // The player editor links every career stint here, and a link that lands on
   // an unselected list is a navigation the operator has to finish by hand:
   // typing the name of the team they just clicked.
@@ -1632,7 +1632,7 @@ export default function TeamManagement() {
   // a prop changes" pattern, the same one TeamDetail above uses to re-seed its
   // draft.
   //
-  // `/admin/players` follows its `?player` param through the same helper.
+  // `/catalog/players` follows its `?player` param through the same helper.
   const [searchParams, setSearchParams] = useSearchParams();
   const followedTeam = useFollowedParam();
   const followedLeague = useFollowedParam();
@@ -2271,7 +2271,7 @@ export default function TeamManagement() {
                                  nothing else, and without this the list shows
                                  the operator the same row twice. Monospaced
                                  digits rather than the body face, matching the
-                                 franchise thread on /admin/franchises — the
+                                 franchise thread on /catalog/franchises — the
                                  same fact should look the same wherever it
                                  decides which row you are looking at.
                                  

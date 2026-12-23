@@ -141,7 +141,7 @@ test(
     // At least this spec's own suggestions are pending (other workers' share the count), so only its words are matched.
     const teamsTile = mlbTiles.getByRole("link", { name: /^MLB teams [\d,]+\+? to review$/ });
     await expect(teamsTile).toBeVisible();
-    await expect(teamsTile).toHaveAttribute("href", "/admin/teams?review=1");
+    await expect(teamsTile).toHaveAttribute("href", "/catalog/teams?review=1");
     if (isMobile) {
       // On the phone the tile fits the screen: no part of it runs off the right edge.
       await expect.poll(() => insideViewport(page, teamsTile)).toBe(true);
@@ -157,7 +157,7 @@ test(
     await expectAccessible(page, { within: mlbTiles, label: "Dashboard, admin to-do tiles" });
     await teamsTile.click();
     await expect(page.getByRole("heading", { name: "Team Management" })).toBeVisible();
-    await expect(page).toHaveURL(/\/admin\/teams\?review=1/);
+    await expect(page).toHaveURL(/\/catalog\/teams\?review=1/);
 
     // ── Needs review: the list is the teams MLB disagrees with ──
     const toggle = reviewToggle(page);
@@ -336,7 +336,7 @@ test(
     await expect(parentLink).toBeVisible();
 
     // ── The player's suggestion settled too, so none of this spec's is left pending (R7) ──
-    await page.goto("/admin/players?review=1");
+    await page.goto("/catalog/players?review=1");
     await expect(reviewRow(page, player)).toBeVisible({ timeout: LAUNCH_GATE });
     await reviewRow(page, player).click();
     const playerBlock = page.getByRole("group", { name: "MLB suggestion: name" });
