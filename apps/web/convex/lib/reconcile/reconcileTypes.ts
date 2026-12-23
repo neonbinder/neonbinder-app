@@ -4,8 +4,8 @@
  * name them too (`ReconciliationModal` re-exports each). Types only.
  */
 import type { Id } from "../../_generated/dataModel";
-import type { PlatformItem, ItemMetadata } from "./reconciliation-sources";
-import type { TwinIds } from "./selector-sync-feedback";
+import type { PlatformItem, ItemMetadata } from "./reconciliationSources";
+import type { TwinIds } from "./selectorSyncFeedback";
 
 export type MatchedPair = {
   displayName: string;

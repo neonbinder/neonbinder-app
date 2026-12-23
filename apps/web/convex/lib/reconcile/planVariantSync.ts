@@ -18,25 +18,25 @@ import {
   skippedSidesOf,
   storeItemsHitTwins,
   type SyncSide,
-} from "./selector-sync-feedback";
+} from "./selectorSyncFeedback";
 import {
   heldIdSets,
   heldRowsReturnedBy,
   storeHoldsOf,
   type HeldRow,
   type StoreHolds,
-} from "./held-elsewhere";
+} from "./heldElsewhere";
 import {
   storeReconciledUntilDone,
   type ReconciledStoreDrain,
   type ReconciledStoreResult,
-} from "./store-reconciled-until-done";
-import type { PlatformItem } from "./reconciliation-sources";
+} from "./storeReconciledUntilDone";
+import type { PlatformItem } from "./reconciliationSources";
 import type {
   InsertPlacementOptions,
   RawOptionsResult,
   ReconciledResult,
-} from "./reconcile-types";
+} from "./reconcileTypes";
 
 // Stable, unique-to-this-error-mode string. Maestro flows assert on this
 // substring to verify the column surfaced (not silently swallowed) a

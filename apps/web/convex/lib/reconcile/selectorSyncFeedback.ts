@@ -36,7 +36,7 @@ import {
   ATTACH_MORE_LABEL,
   CUSTOM_BUTTON_LABEL,
   EDIT_ATTRIBUTES_LABEL,
-} from "./control-labels";
+} from "./controlLabels";
 
 export type SyncSide = "bsc" | "sportlots";
 

@@ -14,7 +14,7 @@ import ReconciliationModal, {
   type ReconciledResult,
   type InsertPlacementOptions,
 } from "./ReconciliationModal";
-import type { RawOptionsResult } from "../../convex/lib/reconcile/reconcile-types";
+import type { RawOptionsResult } from "../../convex/lib/reconcile/reconcileTypes";
 import {
   SYNC_FAILED_PREFIX,
   checklistOpened,
@@ -22,7 +22,7 @@ import {
   planReconcileConfirm,
   planVariantSync,
   runReconcileConfirm,
-} from "../../convex/lib/reconcile/plan-variant-sync";
+} from "../../convex/lib/reconcile/planVariantSync";
 import SyncDoneNotice from "./SyncDoneNotice";
 import { usePausedPlatforms } from "@/src/hooks/usePausedPlatforms";
 import {
@@ -56,7 +56,7 @@ import {
 } from "./held-elsewhere";
 
 // NEO-941: the sync decision and the confirm drain moved to
-// `convex/lib/reconcile/plan-variant-sync.ts`; this stays the importers' path.
+// `convex/lib/reconcile/planVariantSync.ts`; this stays the importers' path.
 export { fetchSourceCount };
 
 // NEO-300: the disclosure's accessible name. Distinct from ParallelForm's, which

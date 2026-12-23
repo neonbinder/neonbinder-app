@@ -17,9 +17,9 @@ import {
   type SourceDescriptor,
   type SourceKey,
   type SourcedItem,
-} from "./reconciliation-sources";
-import { heldIdSets, type HeldRow } from "./held-elsewhere";
-import type { ClashExistingRow } from "./ready-title-clashes";
+} from "./reconciliationSources";
+import { heldIdSets, type HeldRow } from "./heldElsewhere";
+import type { ClashExistingRow } from "./readyTitleClashes";
 import type {
   MatchedPair,
   Placement,
@@ -28,7 +28,7 @@ import type {
   ReconciledResult,
   SlCandidateGroup,
   InsertPlacementOptions,
-} from "./reconcile-types";
+} from "./reconcileTypes";
 
 /** What `seedReconciliation` reads of the dialog's props. */
 export type SeedReconciliationProps = {

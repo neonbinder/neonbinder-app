@@ -55,7 +55,7 @@ import {
   type WithheldElsewhereEntry,
   type WithheldSiblingEntry,
 } from "../../selectorSyncStore";
-import type { SyncSide, UnlinkedEntry } from "./selector-sync-feedback";
+import type { SyncSide, UnlinkedEntry } from "./selectorSyncFeedback";
 
 /**
  * How many times a form replays the same payload before it stops and says so.

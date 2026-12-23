@@ -19,8 +19,8 @@
  * `sharedTitleLabels` / `siblingTwinSuffixes`, so a wording change is one
  * edit here.
  */
-import { SIDE_LABEL } from "./selector-sync-feedback";
-import type { SourceKey } from "./reconciliation-sources";
+import { SIDE_LABEL } from "./selectorSyncFeedback";
+import type { SourceKey } from "./reconciliationSources";
 
 export type MarketplaceSide = "bsc" | "sl";
 

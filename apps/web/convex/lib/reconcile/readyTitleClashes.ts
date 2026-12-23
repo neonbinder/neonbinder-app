@@ -39,7 +39,7 @@
  *    ids); or not onto a row that holds other ids, which it withholds rather
  *    than save (a clash: the operator renames this one so it saves).
  */
-import { nameKey } from "./marketplace-item-label";
+import { nameKey } from "./marketplaceItemLabel";
 
 export type ClashReadySet = {
   key: string;

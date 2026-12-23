@@ -102,12 +102,12 @@ import {
 export type { PlatformItem, ItemMetadata, ReadySet };
 export { reconciliationReducer };
 
-// NEO-941: these types moved to `convex/lib/reconcile/reconcile-types.ts`; the
+// NEO-941: these types moved to `convex/lib/reconcile/reconcileTypes.ts`; the
 // re-export keeps every importer's path.
 import {
   seedReconciliation,
   reconciledItemsOf,
-} from "../../convex/lib/reconcile/seed-reconciliation";
+} from "../../convex/lib/reconcile/seedReconciliation";
 import type {
   MatchedPair,
   SlCandidateGroup,
@@ -116,7 +116,7 @@ import type {
   InsertPlacementOptions,
   ReconcileChecklist,
   ReconcileExistingRow,
-} from "../../convex/lib/reconcile/reconcile-types";
+} from "../../convex/lib/reconcile/reconcileTypes";
 export type {
   MatchedPair,
   SlCandidateGroup,
@@ -126,7 +126,7 @@ export type {
   ChecklistTarget,
   ReconcileChecklistSection,
   ReconcileChecklist,
-} from "../../convex/lib/reconcile/reconcile-types";
+} from "../../convex/lib/reconcile/reconcileTypes";
 
 // ===== PROPS =====
 

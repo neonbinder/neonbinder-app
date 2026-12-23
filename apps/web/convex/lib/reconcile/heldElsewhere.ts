@@ -6,7 +6,7 @@ import type {
   WithheldSiblingEntry,
 } from "../../selectorSyncStore";
 import type { SiblingWithholdReason } from "../../selectorSyncMatch";
-import { sharedTitleLabels } from "./marketplace-item-label";
+import { sharedTitleLabels } from "./marketplaceItemLabel";
 
 /**
  * NEO-300 — marketplace ids a sync must leave alone because another NB row in

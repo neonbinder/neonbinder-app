@@ -6,7 +6,7 @@
  * Convex functions (the MCP's Map Base tools) run the same code the dialog
  * does. The dialog imports and re-exports them.
  */
-import type { PlatformItem } from "./reconcile/reconciliation-sources";
+import type { PlatformItem } from "./reconcile/reconciliationSources";
 
 /** Same members, any order. */
 export function sameKeys(a: readonly string[], b: readonly string[]): boolean {

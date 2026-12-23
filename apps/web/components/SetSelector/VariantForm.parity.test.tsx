@@ -23,29 +23,29 @@ import {
   planVariantSync,
   runReconcileConfirm,
   type ReconcileConfirmStoreArgs,
-} from "../../convex/lib/reconcile/plan-variant-sync";
-import type { RawOptionsResult, ReconciledResult } from "../../convex/lib/reconcile/reconcile-types";
-import type { HeldRow } from "../../convex/lib/reconcile/held-elsewhere";
+} from "../../convex/lib/reconcile/planVariantSync";
+import type { RawOptionsResult, ReconciledResult } from "../../convex/lib/reconcile/reconcileTypes";
+import type { HeldRow } from "../../convex/lib/reconcile/heldElsewhere";
 import {
   blockedMessageFromErrors,
   partialFailureMessage,
   planSinglePlatformStore,
   returnedIdsFromFetch,
-} from "../../convex/lib/reconcile/selector-sync-feedback";
+} from "../../convex/lib/reconcile/selectorSyncFeedback";
 import * as variantForm from "./VariantForm";
 import * as sources from "./reconciliation-sources";
-import * as sourcesMoved from "../../convex/lib/reconcile/reconciliation-sources";
+import * as sourcesMoved from "../../convex/lib/reconcile/reconciliationSources";
 import * as heldElsewhere from "./held-elsewhere";
-import * as heldElsewhereMoved from "../../convex/lib/reconcile/held-elsewhere";
+import * as heldElsewhereMoved from "../../convex/lib/reconcile/heldElsewhere";
 import * as drain from "./store-reconciled-until-done";
-import * as drainMoved from "../../convex/lib/reconcile/store-reconciled-until-done";
+import * as drainMoved from "../../convex/lib/reconcile/storeReconciledUntilDone";
 import * as clashes from "./ready-title-clashes";
-import * as clashesMoved from "../../convex/lib/reconcile/ready-title-clashes";
+import * as clashesMoved from "../../convex/lib/reconcile/readyTitleClashes";
 
 const read = (rel: string) => readFileSync(join(__dirname, rel), "utf8");
 const VARIANT_FORM = read("./VariantForm.tsx");
 const MODAL = read("./ReconciliationModal.tsx");
-const PLANNER = read("../../convex/lib/reconcile/plan-variant-sync.ts");
+const PLANNER = read("../../convex/lib/reconcile/planVariantSync.ts");
 
 /** The source between two markers (the first occurrence of each). */
 function between(source: string, from: string, to: string): string {

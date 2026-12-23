@@ -1,5 +1,5 @@
 /**
- * NEO-941: moved to `convex/lib/reconcile/control-labels.ts` unchanged, so the server's
+ * NEO-941: moved to `convex/lib/reconcile/controlLabels.ts` unchanged, so the server's
  * Reconcile reads the same code. This stub keeps every importer's path.
  */
-export * from "../../convex/lib/reconcile/control-labels";
+export * from "../../convex/lib/reconcile/controlLabels";
