@@ -12,17 +12,17 @@
  *
  * ## The gate
  *
- * `requireAdmin`, then the row: it must be this set's, parked, at the `attempt` and `batchId` the caller read
- * (a row that moved on since is refused, never answered from a newer batch), and the caller must be the
- * batch's owner. A candidate batch is per user (`getReadyCandidates` reads the caller's own rows) and the
+ * `requireAdmin`, then the row: it must be this set's, parked, owned by the caller, and at the `attempt` and
+ * `batchId` the caller read (a row that moved on since is refused, never answered from a newer batch). A candidate batch is per user (`getReadyCandidates` reads the caller's own rows) and the
  * commit runs as the run's actor, so the caller must be that actor: another admin is told to fetch the row
  * again as themselves (production's "gone, fetch again" path). Nothing here ever stamps the actor.
  *
  * ## Nothing is stored (J4)
  *
  * Jason, NEO-940: "We should not be keeping answers to anything." The answers are replayed from the batch on
- * every call. `confirm` writes nothing itself: it schedules the tail with `{jobId, attempt, batchId,
- * actions}` (capped; no user, session or token) and the tail replays them again, as the actor.
+ * every call. `confirm` stores no answer: `claimConfirm` takes the row's confirm lease (a number: one tail per
+ * row, see `setUpExecutor.confirmTail`) and schedules the tail with `{jobId, attempt, batchId, lease,
+ * actions}` (capped; no user, session or token), and the tail replays the actions again, as the actor.
  *
  * Nothing in an input or an output is a marketplace id (B4): cards and checklist rows are named by opaque
  * handles that mean something only inside one batch.
@@ -31,11 +31,13 @@
 import { v, type Infer } from "convex/values";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { action, internalQuery, type ActionCtx } from "./_generated/server";
+import { action, internalMutation, internalQuery, type ActionCtx } from "./_generated/server";
 import { requireAdmin } from "./auth";
 import { checklistPairAnswers, checklistPairsArgs } from "./lib/matchCards/checklistPairs";
 import {
   BATCH_GONE,
+  BUILDS_PAUSED,
+  CONFIRMING,
   FETCHED_BY_ANOTHER_ADMIN,
   NOT_PARKED,
   QUESTIONS_PAGE_DEFAULT,
@@ -51,7 +53,7 @@ import {
   serverActionValidator,
   type StagedBatch,
 } from "./lib/matchCards/serverMatch";
-import { effectiveActorOf } from "./lib/setUpRunState";
+import { effectiveActorOf, executorPaused } from "./lib/setUpRunState";
 import type { FetchSource } from "./lib/setUp/matchCardsNeeded";
 
 // ---------------------------------------------------------------------------
@@ -136,6 +138,8 @@ export const parkedJob = internalQuery({
       status: v.string(),
       attempts: v.number(),
       candidateBatchId: v.optional(v.string()),
+      /** The confirm lease on the row (a number), when one was ever stamped: live while it is in the future. */
+      confirmingUntil: v.optional(v.number()),
       sources: v.array(v.union(v.literal("bsc"), v.literal("sportlots"), v.literal("checklist"))),
       actor: v.union(v.string(), v.null()),
     }),
@@ -151,6 +155,7 @@ export const parkedJob = internalQuery({
       status: job.status,
       attempts: job.attempts,
       ...(job.candidateBatchId !== undefined ? { candidateBatchId: job.candidateBatchId } : {}),
+      ...(job.confirmingUntil !== undefined ? { confirmingUntil: job.confirmingUntil } : {}),
       sources: job.sources ?? [],
       actor: run ? effectiveActorOf(run) : null,
     };
@@ -305,15 +310,81 @@ export const confirm = action({
     if (args.dryRun === true) {
       return { ok: true as const, dryRun: true, scheduled: false, summary: replayed.summary };
     }
-    // The commit runs as the run's actor (the caller, checked above), in the executor: the scheduler gets
-    // the row, its attempt, its batch and the actions, and nothing that names a user or a session.
-    await ctx.scheduler.runAfter(0, internal.setUpExecutor.confirmTail, {
+    // The kill switch holds a commit back (a preview is a read and still answers).
+    if (executorPaused()) return { ok: false as const, reason: BUILDS_PAUSED };
+    // One confirm per row: the claim takes the row's lease and schedules the tail in the same transaction,
+    // so two calls back to back give exactly one tail. The commit runs as the run's actor (the caller,
+    // checked above), in the executor: the scheduler gets the row, its attempt, its batch, the lease
+    // (a number) and the actions, and nothing that names a user or a session.
+    const claim = await ctx.runMutation(internal.matchCards.claimConfirm, {
       jobId: args.jobId,
       attempt: args.attempt,
       batchId: args.batchId,
       actions: args.actions,
     });
+    if (!claim.ok) return { ok: false as const, reason: claim.reason };
     return { ok: true as const, dryRun: false, scheduled: true, summary: replayed.summary };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// The confirm lease
+// ---------------------------------------------------------------------------
+
+/**
+ * How long a confirm owns the row: above an action's own limit (10 minutes), so a live tail never loses it
+ * and a dead one frees the row on its own.
+ */
+export const CONFIRM_LEASE_MS = 15 * 60 * 1000;
+
+/**
+ * Takes the row's confirm lease and schedules the commit tail, in one transaction (compare-and-set): the
+ * row must still be parked, at `attempt`, on `batchId`, with no live lease. A second confirm finds the lease
+ * and is refused, so one tail runs per row. The lease is a number; the tail is handed it and no one's
+ * identity. Internal: only `confirm`, after its own gate, calls it.
+ */
+export const claimConfirm = internalMutation({
+  args: {
+    jobId: v.id("setUpJobs"),
+    attempt: v.number(),
+    batchId: v.string(),
+    actions: v.array(serverActionValidator),
+  },
+  returns: v.union(v.object({ ok: v.literal(true) }), v.object({ ok: v.literal(false), reason: v.string() })),
+  handler: async (ctx, args) => {
+    const job = await ctx.db.get(args.jobId);
+    if (!job || job.status !== "parked" || job.candidateBatchId === undefined) {
+      return { ok: false as const, reason: NOT_PARKED };
+    }
+    if (job.attempts !== args.attempt) return { ok: false as const, reason: STALE_ATTEMPT };
+    if (job.candidateBatchId !== args.batchId) return { ok: false as const, reason: STALE_BATCH };
+    const now = Date.now();
+    if (job.confirmingUntil !== undefined && job.confirmingUntil > now) {
+      return { ok: false as const, reason: CONFIRMING };
+    }
+    const lease = now + CONFIRM_LEASE_MS;
+    await ctx.db.patch(job._id, { confirmingUntil: lease });
+    await ctx.scheduler.runAfter(0, internal.setUpExecutor.confirmTail, {
+      jobId: args.jobId,
+      attempt: args.attempt,
+      batchId: args.batchId,
+      lease,
+      actions: args.actions,
+    });
+    return { ok: true as const };
+  },
+});
+
+/** Lets go of a confirm lease, compare-and-clear: a newer lease (another confirm) is left alone. */
+export const releaseConfirm = internalMutation({
+  args: { jobId: v.id("setUpJobs"), lease: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const job = await ctx.db.get(args.jobId);
+    if (job && job.confirmingUntil === args.lease) {
+      await ctx.db.patch(job._id, { confirmingUntil: undefined });
+    }
+    return null;
   },
 });
 
@@ -331,12 +402,13 @@ async function gateFor(
   const job = await ctx.runQuery(internal.matchCards.parkedJob, { jobId });
   if (!job || job.setId !== setId) return { ok: false, reason: WRONG_SET };
   if (job.status !== "parked" || job.candidateBatchId === undefined) return { ok: false, reason: NOT_PARKED };
+  // B6: the batch is the caller's own and the commit runs as the run's actor, so they are one. Checked
+  // before the attempt and the batch, so another admin is never told anything about the row's progress.
+  if (job.actor !== userId) return { ok: false, reason: FETCHED_BY_ANOTHER_ADMIN };
   if (bound) {
     if (bound.attempt !== job.attempts) return { ok: false, reason: STALE_ATTEMPT };
     if (bound.batchId !== job.candidateBatchId) return { ok: false, reason: STALE_BATCH };
   }
-  // B6: the batch is the caller's own and the commit runs as the run's actor, so they are one.
-  if (job.actor !== userId) return { ok: false, reason: FETCHED_BY_ANOTHER_ADMIN };
   return {
     ok: true,
     leafId: job.leafId,

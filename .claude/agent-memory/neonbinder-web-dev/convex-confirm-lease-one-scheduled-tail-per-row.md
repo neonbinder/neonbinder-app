@@ -1,0 +1,28 @@
+---
+name: convex-confirm-lease-one-scheduled-tail-per-row
+description: A scheduled action that must run once per row (a row that stays in its state while it works) needs a numeric lease taken by a mutation that also schedules it, compare-and-cleared in a finally
+metadata:
+  type: feedback
+---
+
+When a public action schedules a tail and the row it works on stays in the same status until the tail
+settles, a second call schedules a second tail. Fix pattern (NEO-942 Match Cards confirm):
+
+- An internal mutation does the compare-and-set (status, attempt, batch, no live lease), patches
+  `confirmingUntil = now + N` and calls `ctx.scheduler.runAfter` in the same transaction, so back to back
+  calls give exactly one scheduled function and a crash between claim and schedule cannot strand a tail.
+- N sits above the action limit (10 min); a dead tail frees the row by expiry, no sweep.
+- The lease is a number passed in the tail's args (no identity), so the "no actor/session in args" pins hold.
+- The tail checks `job.lease === args.lease`, runs the body in `try`, and releases in `finally` with a
+  compare-and-clear mutation; a settle that landed already cleared it (the report's `cleared` patch).
+- A settle from a tail also takes the batch id and refuses a parked row on a different batch: a re-park on a
+  fresh batch keeps the attempt, so attempt alone cannot tell tails apart.
+
+**Why:** the leaf commit has no per-leaf lock, so two tails insert every card twice.
+**How to apply:** any "poll and ask again" tool contract; word the guide so it never says "ask again" while
+the row shows the in-flight flag.
+
+Test gotcha: convex-test's scheduler uses real `setTimeout(0)`, so a scheduled tail runs behind the test and
+can settle the row or hit Clerk after the stub is gone. Wrap the describe in
+`vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })` (restore in afterEach): scheduled
+functions stay listed and inert, and `vi.setSystemTime` moves a lease past expiry.

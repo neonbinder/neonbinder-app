@@ -16,8 +16,11 @@ import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { ACTOR_REFUSED_FAILURE } from "./lib/setUpRunState";
 import * as leafBuild from "./lib/setUp/leafBuild";
+import { CONFIRM_LEASE_MS } from "./matchCards";
 import {
   BATCH_GONE,
+  BUILDS_PAUSED,
+  CONFIRMING,
   FETCHED_BY_ANOTHER_ADMIN,
   NOT_PARKED,
   STALE_ATTEMPT,
@@ -195,6 +198,7 @@ afterEach(() => {
   delete process.env.CLERK_SECRET_KEY;
   delete process.env.CLERK_FRONTEND_API_URL;
   delete process.env.CONVEX_CLOUD_URL;
+  delete process.env.SET_UP_EXECUTOR_PAUSED;
 });
 
 describe("matchCards.questions", () => {
@@ -273,6 +277,15 @@ describe("matchCards.confirm: the gate", () => {
       ok: false,
       reason: FETCHED_BY_ANOTHER_ADMIN,
     });
+    // The owner is checked before the attempt and the batch: another admin learns nothing about the row.
+    expect(await t.withIdentity(OTHER_ADMIN).action(api.matchCards.confirm, { ...base, attempt: 1 })).toEqual({
+      ok: false,
+      reason: FETCHED_BY_ANOTHER_ADMIN,
+    });
+    expect(await t.withIdentity(OTHER_ADMIN).action(api.matchCards.confirm, { ...base, batchId: "older" })).toEqual({
+      ok: false,
+      reason: FETCHED_BY_ANOTHER_ADMIN,
+    });
     expect(await scheduledTails(t)).toHaveLength(0);
   });
 
@@ -345,6 +358,7 @@ describe("matchCards.confirm: the gate", () => {
 });
 
 describe("matchCards.confirm: a preview writes nothing, a confirm schedules the tail", () => {
+  holdScheduledFunctions();
   test("dryRun answers with the summary and touches nothing", async () => {
     const t = newT();
     const w = await parkedWorld(t);
@@ -378,7 +392,7 @@ describe("matchCards.confirm: a preview writes nothing, a confirm schedules the 
     expect(after).toEqual(before);
   });
 
-  test("a real confirm schedules the tail with exactly {jobId, attempt, batchId, actions}: no user, session or token", async () => {
+  test("a real confirm schedules the tail with exactly {jobId, attempt, batchId, lease, actions}: no user, session or token", async () => {
     const t = newT();
     const w = await parkedWorld(t);
     const q = await questions(t, w);
@@ -394,11 +408,142 @@ describe("matchCards.confirm: a preview writes nothing, a confirm schedules the 
     const scheduled = await scheduledTails(t);
     expect(scheduled).toHaveLength(1);
     expect(scheduled[0].name).toBe("setUpExecutor:confirmTail");
-    expect(scheduled[0].args).toEqual([{ jobId: w.job, attempt: 2, batchId: BATCH, actions }]);
-    expect(JSON.stringify(scheduled[0].args)).not.toMatch(/user_|sess_|jwt|token|LEAK-SENTINEL/i);
-    // Nothing was written by the call itself: the job is still parked and the batch intact.
     const job = await t.run(async (ctx) => ctx.db.get(w.job));
+    // The lease is a number on the row, and the tail is handed that same number.
+    expect(typeof job!.confirmingUntil).toBe("number");
+    expect(scheduled[0].args).toEqual([{ jobId: w.job, attempt: 2, batchId: BATCH, lease: job!.confirmingUntil, actions }]);
+    expect(JSON.stringify(scheduled[0].args)).not.toMatch(/user_|sess_|jwt|token|LEAK-SENTINEL/i);
+    // The row is still parked (the tail settles it) and the batch intact.
     expect(job).toMatchObject({ status: "parked", attempts: 2 });
+  });
+});
+
+/**
+ * A scheduled tail must not run behind a test that is reading the row (it would settle it, or reach Clerk
+ * after the stub is gone): the scheduler's timers are fake, so what a call schedules stays listed and inert.
+ */
+function holdScheduledFunctions() {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+}
+
+describe("matchCards.confirm: one tail per row (the lease)", () => {
+  holdScheduledFunctions();
+  const confirmArgs = (w: World, over: Record<string, unknown> = {}) => ({
+    setId: w.set,
+    jobId: w.job,
+    attempt: 2,
+    batchId: BATCH,
+    actions: [{ type: "KEEP_ALL", side: "bsc" }] as ServerAction[],
+    ...over,
+  });
+
+  test("two confirms back to back schedule exactly one tail; the second is told to poll", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    const first = await asActor(t).action(api.matchCards.confirm, confirmArgs(w));
+    const second = await asActor(t).action(api.matchCards.confirm, confirmArgs(w));
+    expect(first).toMatchObject({ ok: true, scheduled: true });
+    expect(second).toEqual({ ok: false, reason: CONFIRMING });
+    expect(CONFIRMING).toMatch(/set_setup/);
+    expect(await scheduledTails(t)).toHaveLength(1);
+  });
+
+  test("two concurrent confirms also give one tail", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    const both = await Promise.all([
+      asActor(t).action(api.matchCards.confirm, confirmArgs(w)),
+      asActor(t).action(api.matchCards.confirm, confirmArgs(w)),
+    ]);
+    expect(both.filter((r) => r.ok)).toHaveLength(1);
+    expect(await scheduledTails(t)).toHaveLength(1);
+  });
+
+  test("a preview is still answered while a confirm is running, and takes no lease", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    await asActor(t).action(api.matchCards.confirm, confirmArgs(w));
+    const preview = await asActor(t).action(api.matchCards.confirm, confirmArgs(w, { dryRun: true }));
+    expect(preview).toMatchObject({ ok: true, dryRun: true, scheduled: false });
+    expect(await scheduledTails(t)).toHaveLength(1);
+  });
+
+  test("a lease whose tail died expires: the row is confirmable again, with a new lease", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    await asActor(t).action(api.matchCards.confirm, confirmArgs(w));
+    const stamped = (await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil!;
+    // Still live just before it ends, gone at its end.
+    vi.setSystemTime(stamped - 1_000);
+    expect(await asActor(t).action(api.matchCards.confirm, confirmArgs(w))).toEqual({ ok: false, reason: CONFIRMING });
+    vi.setSystemTime(stamped + 1);
+    expect(await asActor(t).action(api.matchCards.confirm, confirmArgs(w))).toMatchObject({ ok: true, scheduled: true });
+    const renewed = (await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil!;
+    expect(renewed).toBe(stamped + 1 + CONFIRM_LEASE_MS);
+    expect(await scheduledTails(t)).toHaveLength(2);
+  });
+
+  test("the kill switch refuses a confirm with a sentence, schedules nothing and takes no lease; a preview still answers", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    process.env.SET_UP_EXECUTOR_PAUSED = "1";
+    expect(await asActor(t).action(api.matchCards.confirm, confirmArgs(w))).toEqual({ ok: false, reason: BUILDS_PAUSED });
+    expect(await asActor(t).action(api.matchCards.confirm, confirmArgs(w, { dryRun: true }))).toMatchObject({ ok: true, dryRun: true });
+    expect(await scheduledTails(t)).toHaveLength(0);
+    expect((await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil).toBeUndefined();
+  });
+
+  test("set_setup's status shows the parked row as confirming while the lease is live, and not once it has lapsed", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    const open = async () => {
+      const status = await asActor(t).query(api.setUpStatus.forSet, { setId: w.set });
+      return status!.jobs.open.find((j) => j.jobId === w.job)!;
+    };
+    expect(await open()).not.toHaveProperty("confirming");
+    await asActor(t).action(api.matchCards.confirm, confirmArgs(w));
+    expect(await open()).toMatchObject({ status: "parked", confirming: true });
+    await t.run(async (ctx) => ctx.db.patch(w.job, { confirmingUntil: 1 }));
+    expect(await open()).not.toHaveProperty("confirming");
+  });
+});
+
+describe("setUpExecutor.settle bound to a batch", () => {
+  holdScheduledFunctions();
+  const settle = (t: T, w: World, over: Record<string, unknown>) =>
+    t.mutation(internal.setUpExecutor.settle, { jobId: w.job, attempt: 2, outcome: { kind: "built" }, ...over } as never);
+
+  test("a stale tail cannot settle a parked row that was re-parked on a fresh batch (same attempt)", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    // A re-park on a fresh batch keeps the attempt.
+    await t.run(async (ctx) => ctx.db.patch(w.job, { candidateBatchId: "batch_fresh" }));
+    expect(await settle(t, w, { batchId: BATCH })).toEqual({ ok: false, reason: "stale" });
+    expect(await t.run(async (ctx) => ctx.db.get(w.job))).toMatchObject({ status: "parked", candidateBatchId: "batch_fresh" });
+    // A failure from the stale tail is refused the same way.
+    expect(await settle(t, w, { batchId: BATCH, outcome: { kind: "failed", failure: "x" } })).toEqual({ ok: false, reason: "stale" });
+    expect(await t.run(async (ctx) => ctx.db.get(w.job))).toMatchObject({ status: "parked" });
+  });
+
+  test("the batch the row sits on settles it, and clears the lease with the rest", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    await t.run(async (ctx) => ctx.db.patch(w.job, { confirmingUntil: Date.now() + 1_000 }));
+    expect(await settle(t, w, { batchId: BATCH })).toEqual({ ok: true });
+    const job = await t.run(async (ctx) => ctx.db.get(w.job));
+    expect(job).toMatchObject({ status: "built" });
+    expect(job!.confirmingUntil).toBeUndefined();
+  });
+
+  test("a settle with no batch (a build worker's) is unbound, as before", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    expect(await settle(t, w, {})).toEqual({ ok: true });
   });
 });
 
@@ -413,14 +558,20 @@ describe("setUpExecutor.confirmTail", () => {
       discardCandidates: vi.fn(),
     });
   }
-  const tail = (t: T, w: World, over: Record<string, unknown> = {}) =>
-    t.action(internal.setUpExecutor.confirmTail, {
+  const LEASE = Date.now() + CONFIRM_LEASE_MS;
+  /** Runs the tail holding the row's lease (stamped here, as `claimConfirm` does) unless `lease` says otherwise. */
+  const tail = async (t: T, w: World, over: Record<string, unknown> = {}) => {
+    if (!("lease" in over)) await t.run(async (ctx) => ctx.db.patch(w.job, { confirmingUntil: LEASE }));
+    return t.action(internal.setUpExecutor.confirmTail, {
       jobId: w.job,
       attempt: 2,
       batchId: BATCH,
+      lease: LEASE,
       actions: [{ type: "KEEP_ALL", side: "bsc" }],
       ...over,
     } as never);
+  };
+  const leaseOf = async (t: T, w: World) => (await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil;
 
   test("replays the actions as the actor, commits what the dialog's Confirm would, and settles the row built", async () => {
     const t = newT();
@@ -526,5 +677,61 @@ describe("setUpExecutor.confirmTail", () => {
     await tail(t, w);
     expect(commitMock).not.toHaveBeenCalled();
     expect(await t.run(async (ctx) => ctx.db.get(w.job))).toMatchObject({ status: "parked", attempts: 2 });
+  });
+
+  test("a tail that does not hold the row's lease commits nothing and leaves another's lease alone", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    actAsAdmin(t);
+    // No lease on the row at all, then a different one: neither is this tail's.
+    await tail(t, w, { lease: LEASE });
+    expect(commitMock).not.toHaveBeenCalled();
+    await t.run(async (ctx) => ctx.db.patch(w.job, { confirmingUntil: LEASE + 5 }));
+    await tail(t, w, { lease: LEASE });
+    expect(commitMock).not.toHaveBeenCalled();
+    expect(await leaseOf(t, w)).toBe(LEASE + 5);
+  });
+
+  test("a settled row has let go of the lease", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    actAsAdmin(t);
+    commitMock.mockResolvedValue({ kind: "built" });
+    await tail(t, w);
+    expect(await leaseOf(t, w)).toBeUndefined();
+  });
+
+  test.each([
+    ["Clerk saying wait", "transient"],
+    ["a vanished batch", "batch"],
+    ["an action that no longer applies", "action"],
+    ["a settle the row refuses (re-parked on a fresh batch)", "stale"],
+  ])("%s lets go of the lease and leaves the row parked", async (_name, kind) => {
+    const t = newT();
+    const w = await parkedWorld(t, { batch: kind !== "batch" });
+    actAsAdmin(t);
+    if (kind === "transient") vi.stubGlobal("fetch", async () => new Response("{}", { status: 503 }));
+    if (kind === "stale") {
+      // The row re-parks on a fresh batch while the tail commits: the settle is refused, the lease still goes.
+      commitMock.mockImplementation(async () => {
+        await t.run(async (ctx) => ctx.db.patch(w.job, { candidateBatchId: "batch_fresh" }));
+        return { kind: "built" };
+      });
+    }
+    await tail(t, w, kind === "action" ? { actions: [{ type: "KEEP", side: "bsc", card: "h_000000000000" }] } : {});
+    expect(await t.run(async (ctx) => ctx.db.get(w.job))).toMatchObject({ status: "parked" });
+    expect(await leaseOf(t, w)).toBeUndefined();
+  });
+
+  test("a stale tail's built outcome does not land over a re-park on a fresh batch", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    actAsAdmin(t);
+    commitMock.mockImplementation(async () => {
+      await t.run(async (ctx) => ctx.db.patch(w.job, { candidateBatchId: "batch_fresh" }));
+      return { kind: "built" };
+    });
+    await tail(t, w);
+    expect(await t.run(async (ctx) => ctx.db.get(w.job))).toMatchObject({ status: "parked", candidateBatchId: "batch_fresh" });
   });
 });

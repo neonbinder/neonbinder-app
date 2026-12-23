@@ -83,9 +83,11 @@ Match Cards
 - A choice that changes nothing is refused, and one refused choice refuses the
   whole list: read the reason and the action's place (at), fix that action and send the list again.
   Anything you cannot source stays for the admin; say which row it was.
-- Confirm returns at once. Poll set_setup: the row turns built, or failed with
-  its sentence (set_build_job retry it once). A row that stays parked was not
-  confirmed: ask again.
+- Confirm returns at once. Poll set_setup: the row shows confirming while the
+  commit runs, then turns built, or failed with its sentence (set_build_job
+  retry it once). Never confirm a row while it shows confirming: a second
+  confirm is refused. Confirm again only when the row is parked and not
+  confirming (a commit that could not finish lets the row go back to parked).
 
 Rules
 - Always answer a name. Answer a name question with the player or team it is,

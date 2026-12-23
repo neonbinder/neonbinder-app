@@ -62,7 +62,7 @@ import type { PairingCard, PairingResult } from "./pairingTypes";
 
 /** Most actions one call may carry. */
 export const MAX_ACTIONS = 500;
-/** Most serialized bytes the actions may take (a scheduled function's args outlive the call). */
+/** Most serialized bytes (UTF-8) the actions may take (a scheduled function's args outlive the call). */
 export const MAX_ACTIONS_BYTES = 256 * 1024;
 /** Longest handle or key text. A minted handle is `h_` + 12 hex. */
 export const MAX_HANDLE_CHARS = 64;
@@ -87,6 +87,11 @@ export const FETCHED_BY_ANOTHER_ADMIN =
 /** The batch the row parked on is gone (swept, replaced): production's refetch path. */
 export const BATCH_GONE =
   "This row's fetched cards are gone. Open it in the Build step to fetch it again as you.";
+/** A confirm for this row is already running (the lease): ask set_setup, do not confirm again. */
+export const CONFIRMING =
+  "This row is being confirmed already. Poll set_setup; it turns built, or failed with its sentence.";
+/** The executor's kill switch is on (`SET_UP_EXECUTOR_PAUSED`): builds do not run. */
+export const BUILDS_PAUSED = "Builds are paused right now. Nothing was confirmed: try again later.";
 export const NOT_PARKED = "This row is not waiting on Match Cards (anymore).";
 export const WRONG_SET = "That row is not part of this set.";
 export const STALE_ATTEMPT = "This row moved on since you read it. Ask match_cards_questions again.";
@@ -172,7 +177,8 @@ export const SERVER_ACTION_TYPES = [
  */
 export function checkActionCaps(actions: readonly ServerAction[]): string | null {
   if (actions.length > MAX_ACTIONS) return TOO_MANY_ACTIONS;
-  if (JSON.stringify(actions).length > MAX_ACTIONS_BYTES) return ACTIONS_TOO_BIG;
+  // Bytes, not UTF-16 units: a multi-byte name counts what it will weigh in the scheduler's args.
+  if (new TextEncoder().encode(JSON.stringify(actions)).length > MAX_ACTIONS_BYTES) return ACTIONS_TOO_BIG;
   for (const action of actions) {
     for (const value of Object.values(action)) {
       if (typeof value === "string" && value.length > MAX_TYPED_CHARS) return "A value is too long.";
@@ -202,6 +208,12 @@ async function sha12(text: string): Promise<string> {
  * The opaque handle of a card or a checklist row: `h_` + 12 hex of SHA-256 over the leaf, the batch, the
  * kind and the key. It names no marketplace id and means nothing outside this batch: a new batch has new
  * handles, so an old answer cannot land on new cards.
+ *
+ * Why unsalted (a security audit asked; deliberately no HMAC): a handle is batch-scoped and resolves only
+ * against this batch's own seeded book, so one means nothing anywhere else. The only thing that could be
+ * recovered from one is the key it hashes (a candidate id or a place in a list), and the same admin, the
+ * only caller the gate lets in, can already read those refs through the admin-gated candidate queries.
+ * A salt would add a secret to keep and nothing to protect.
  */
 export async function handleOf(
   leafId: string,

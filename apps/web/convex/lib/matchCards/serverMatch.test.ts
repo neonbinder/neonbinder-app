@@ -18,6 +18,7 @@ import type { PairingCard } from "./pairingTypes";
 import type { ChecklistPairAnswer, ChecklistPairRequest } from "../setUp/checklistMatchApply";
 import {
   MAX_ACTIONS,
+  MAX_ACTIONS_BYTES,
   SERVER_ACTION_TYPES,
   buildHandleBook,
   checkActionCaps,
@@ -519,6 +520,13 @@ describe("caps (S8)", () => {
   test("at most 256 KB serialized", () => {
     const big: ServerAction = { type: "EDIT_PLAYERS", pair: "h", players: Array.from({ length: 40 }, () => "x".repeat(299)) };
     expect(checkActionCaps(Array.from({ length: 30 }, () => big))).toMatch(/too large/);
+  });
+  test("the 256 KB cap counts UTF-8 bytes, not UTF-16 units", () => {
+    // ~240k UTF-16 units (under the cap by that count) that weigh ~720 KB as UTF-8.
+    const wide: ServerAction = { type: "EDIT_PLAYERS", pair: "h", players: Array.from({ length: 40 }, () => "あ".repeat(299)) };
+    const actions = Array.from({ length: 20 }, () => wide);
+    expect(JSON.stringify(actions).length).toBeLessThan(MAX_ACTIONS_BYTES);
+    expect(checkActionCaps(actions)).toMatch(/too large/);
   });
   test("a typed value over 300 characters is refused", () => {
     expect(checkActionCaps([{ type: "RENAME", pair: "h", cardName: "x".repeat(301) }])).toMatch(/too long/);

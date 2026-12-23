@@ -1020,7 +1020,7 @@ export async function reportJob(
   job: Doc<"setUpJobs"> | null,
   attempt: number | undefined,
   outcome: typeof reportOutcomeValidator.type,
-  options: { pump?: boolean } = {},
+  options: { pump?: boolean; batchId?: string } = {},
 ): Promise<{ ok: true } | { ok: false; reason: "gone" | "stale" | "notBuilding" }> {
   // A validator cannot cap a string or an array, so the cap is here, before
   // anything is read or stored.
@@ -1045,6 +1045,11 @@ export async function reportJob(
       return { ok: false as const, reason: "stale" as const };
     }
     if (outcome.kind === "held") return { ok: false as const, reason: "notBuilding" as const };
+    // NEO-942: a report bound to a batch (the Match Cards tail's settle) lands only on the batch it was
+    // made for. A re-park on a fresh batch keeps the attempt, so the attempt alone cannot tell them apart.
+    if (options.batchId !== undefined && options.batchId !== job.candidateBatchId) {
+      return { ok: false as const, reason: "stale" as const };
+    }
   } else {
     return { ok: false as const, reason: "notBuilding" as const };
   }
@@ -1068,6 +1073,7 @@ export async function reportJob(
     leaseExpiresAt: undefined,
     candidateBatchId: undefined,
     sources: undefined,
+    confirmingUntil: undefined,
     failure: undefined,
     strandedLaps: undefined,
     clerkWait: undefined,

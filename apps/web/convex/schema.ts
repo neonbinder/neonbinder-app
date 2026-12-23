@@ -7279,6 +7279,10 @@ export default defineSchema({
     leaseExpiresAt: v.optional(v.number()), // building only; expired reads as queued
     candidateBatchId: v.optional(v.string()), // parked only
     sources: v.optional(v.array(setUpFetchSourceValidator)), // parked only
+    // NEO-942: a Match Cards confirm for this parked row is running until this time (a numeric lease, no
+    // identity). Set by `matchCards.claimConfirm`, cleared by the tail (compare-and-clear on the value),
+    // by every report, and by expiry (a dead tail). Absent or past = confirmable.
+    confirmingUntil: v.optional(v.number()),
     failure: v.optional(v.string()), // failed only, fixed operator sentence ≤300 chars
     attempts: v.number(), // bumped per claim; claim generation for report/retry
     // NEO-940: laps that ended with no settle (lease expired, Clerk 5xx, limiter refusal). The third

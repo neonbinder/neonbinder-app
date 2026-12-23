@@ -234,7 +234,7 @@ describe("B1: no argument names an actor, a session or a token", () => {
     );
     for (const call of seen) {
       expect(call).toMatch(
-        /^(pump\(runId(: \w+(\._id)?)?\)|work\(jobId[^,]*, attempt[^,]*\)|confirmTail\(jobId: args\.jobId, attempt: args\.attempt, batchId: args\.batchId, actions: args\.actions\)|\w+\(runId[^,]*(, lap[^,]*)?\))$/,
+        /^(pump\(runId(: \w+(\._id)?)?\)|work\(jobId[^,]*, attempt[^,]*\)|confirmTail\(jobId: args\.jobId, attempt: args\.attempt, batchId: args\.batchId, lease, actions: args\.actions\)|\w+\(runId[^,]*(, lap[^,]*)?\))$/,
       );
       expect(call).not.toMatch(/actor|session|jwt|token|userId/i);
     }
@@ -250,6 +250,8 @@ describe("B1: no argument names an actor, a session or a token", () => {
     const at = tail.indexOf("export const confirmTail = internalAction(");
     expect(at).toBeGreaterThan(-1);
     const argsBlock = tail.slice(at, tail.indexOf("returns:", at));
+    // The lease is a number and nothing else: no identity rides with it.
+    expect(argsBlock).toMatch(/lease: v\.number\(\)/);
     // No actor, user, session or token in its args; the actor is read from the run row and acts through
     // `withActorSession`, never from what the scheduler (or a caller) handed in.
     expect(argsBlock).not.toMatch(FORBIDDEN);
@@ -259,6 +261,19 @@ describe("B1: no argument names an actor, a session or a token", () => {
     const public_ = SOURCES.find((s) => s.file === "matchCards.ts")!.text;
     for (const block of argsBlocks(public_)) expect(block).not.toMatch(FORBIDDEN);
     expect(public_).not.toMatch(/api\.setUpExecutor\./);
+    // The lease's two mutations are internal and take a job and a number: no actor, session or token.
+    for (const name of ["claimConfirm", "releaseConfirm"]) {
+      expect(public_, name).toMatch(new RegExp(`export const ${name} = internalMutation\\(`));
+    }
+    const claim = public_.slice(public_.indexOf("export const claimConfirm"), public_.indexOf("export const releaseConfirm"));
+    expect(claim).toMatch(/lease = now \+ CONFIRM_LEASE_MS/);
+    const release = public_.slice(public_.indexOf("export const releaseConfirm"));
+    expect(release.slice(0, release.indexOf("returns:"))).toMatch(/lease: v\.number\(\)/);
+    for (const block of [claim, release]) {
+      for (const argsBlock_ of argsBlocks(block)) expect(argsBlock_).not.toMatch(FORBIDDEN);
+    }
+    // And the scheduled tail's lease is the one the claim stamped, handed over by the claim only.
+    expect(claim).toMatch(/confirmTail, \{[^}]*lease,/s);
     expect(public_).not.toMatch(/runAfter\([^)]*setUpExecutor\.(settle|runActor|sessionBegin)/s);
   });
 });
