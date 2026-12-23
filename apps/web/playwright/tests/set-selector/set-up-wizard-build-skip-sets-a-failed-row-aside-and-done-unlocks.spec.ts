@@ -176,7 +176,7 @@ test(
     // ══ DONE opens the Set Builder; Back returns to the Build step, still skipped ══
     // NEO-872: the wizard was opened from the Set Builder's own door (no `from=sets-to-build`), so Done
     // goes to the Set Builder on the set's drill path, never to Sets to Build.
-    await expect(page).toHaveURL(/\/admin\/set-builder\?(.*&)?set=[^&]+/);
+    await expect(page).toHaveURL(/\/catalog\/set-builder\?(.*&)?set=[^&]+/);
     await expect(setBuilderReady(page)).toBeVisible();
     await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
     await page.goBack();

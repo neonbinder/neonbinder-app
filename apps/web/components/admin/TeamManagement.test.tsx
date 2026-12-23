@@ -1,5 +1,5 @@
 /**
- * NEO-235 — the deep link into `/admin/teams`.
+ * NEO-235 — the deep link into `/catalog/teams`.
  *
  * The Players screen links every career stint at a team to that team's row
  * here, so this file covers the two halves of that contract and nothing else:
@@ -499,7 +499,7 @@ describe("TeamManagement — saving a team confirms in the panel", () => {
     screen.getByRole("button", { name: "Save" }).closest("div.rounded-lg")!;
 
   it("mirrors the E2E flow: edit the name, Save, read the confirmation", async () => {
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
     fireEvent.change(screen.getByLabelText("Name"), {
       target: { value: "Pilots" },
     });
@@ -515,7 +515,7 @@ describe("TeamManagement — saving a team confirms in the panel", () => {
     // scroll, so a line appended below the button would be under the fold for
     // exactly the reason the screen-level one was. Sharing the row the button
     // is in costs no height at all.
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     return waitFor(() => {
@@ -531,7 +531,7 @@ describe("TeamManagement — saving a team confirms in the panel", () => {
   });
 
   it("clears the confirmation when a different team is selected", async () => {
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Saved Seattle Mariners.");
 
@@ -543,7 +543,7 @@ describe("TeamManagement — saving a team confirms in the panel", () => {
     mockSaveTeamFields.mockRejectedValue(
       new ConvexError("Another team in this sport is already called X."),
     );
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     const error = await screen.findByText(
@@ -568,7 +568,7 @@ describe("TeamManagement — team aliases (NEO-284)", () => {
       { ...TEAMS[0], aliases: ["Bronx Bombers"] }, // t-yankees
       ...TEAMS.slice(1),
     ];
-    renderAt("/admin/teams?team=t-yankees");
+    renderAt("/catalog/teams?team=t-yankees");
 
     expect(box().value).toBe("Bronx Bombers");
     expect(chips()).toEqual(["Bronx Bombers"]);
@@ -592,7 +592,7 @@ describe("TeamManagement — team aliases (NEO-284)", () => {
       { ...TEAMS[0], aliases: ["Bronx Bombers", "Yanks", "NYY"] },
       ...TEAMS.slice(1),
     ];
-    renderAt("/admin/teams?team=t-yankees");
+    renderAt("/catalog/teams?team=t-yankees");
 
     expect(chips()).toEqual(["Bronx Bombers", "Yanks", "NYY"]);
   });
@@ -606,7 +606,7 @@ describe("TeamManagement — team aliases (NEO-284)", () => {
       { ...TEAMS[0], aliases: ["Bronx Bombers"] },
       ...TEAMS.slice(1),
     ];
-    renderAt("/admin/teams?team=t-yankees");
+    renderAt("/catalog/teams?team=t-yankees");
 
     fireEvent.change(screen.getByLabelText("Name"), {
       target: { value: "Yankees" }, // same value, but exercises the field
@@ -619,7 +619,7 @@ describe("TeamManagement — team aliases (NEO-284)", () => {
 
   it("DOES send `aliases` once the draft differs from the stored list", async () => {
     currentTeams = [{ ...TEAMS[0], aliases: [] }, ...TEAMS.slice(1)];
-    renderAt("/admin/teams?team=t-yankees");
+    renderAt("/catalog/teams?team=t-yankees");
 
     fireEvent.change(box(), { target: { value: "Bronx Bombers" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -652,7 +652,7 @@ describe("TeamManagement — team aliases (NEO-284)", () => {
         { ...TEAMS[0], ...(list ? { titleShortNames: list } : {}) },
         ...TEAMS.slice(1),
       ];
-      renderAt("/admin/teams?team=t-yankees");
+      renderAt("/catalog/teams?team=t-yankees");
     };
 
     it("renders the stored order, in the box and as an ordered list", () => {
@@ -889,7 +889,7 @@ describe("TeamManagement — team aliases (NEO-284)", () => {
     });
 
     it("the live region is mounted from the first render, empty, and the visible note is not itself a live region", () => {
-      renderAt("/admin/teams?team=t-yankees");
+      renderAt("/catalog/teams?team=t-yankees");
       // Exactly one status region in the panel, present before any note.
       const regions = within(panel()).getAllByRole("status");
       expect(regions).toHaveLength(1);
@@ -907,7 +907,7 @@ describe("TeamManagement — team aliases (NEO-284)", () => {
     });
 
     it("announces ONCE, after the note holds still — not once per keystroke", () => {
-      renderAt("/admin/teams?team=t-yankees");
+      renderAt("/catalog/teams?team=t-yankees");
 
       // Three keystrokes, each landing a different query answer, inside one
       // debounce window.
@@ -971,7 +971,7 @@ describe("TeamManagement — the Franchise field", () => {
       .find((o) => o.querySelector('[aria-hidden="true"]')?.textContent === "✓");
 
   it("is a combobox named 'Franchise' — no radiogroup, no select, no start box", () => {
-    renderAt("/admin/teams?team=t-sf-giants");
+    renderAt("/catalog/teams?team=t-sf-giants");
     expect(field().tagName).toBe("INPUT");
     const wrapper = document.getElementById("team-franchise")!;
     expect(wrapper.contains(field())).toBe(true);
@@ -989,7 +989,7 @@ describe("TeamManagement — the Franchise field", () => {
   });
 
   it("shows 'No franchise' at rest for a team on no thread, and opens on every franchise plus none", () => {
-    renderAt("/admin/teams?team=t-sf-giants");
+    renderAt("/catalog/teams?team=t-sf-giants");
     expect(field().value).toBe("No franchise");
     expect(screen.queryByRole("listbox")).toBeNull();
 
@@ -1008,12 +1008,12 @@ describe("TeamManagement — the Franchise field", () => {
     currentTeams = TEAMS.map((t) =>
       t._id === "t-sf-giants" ? { ...t, franchiseId: "f-giants" } : t,
     );
-    renderAt("/admin/teams?team=t-sf-giants");
+    renderAt("/catalog/teams?team=t-sf-giants");
     expect(field().value).toBe("Giants");
   });
 
   it("sends the picked franchise on save", async () => {
-    renderAt("/admin/teams?team=t-sf-giants");
+    renderAt("/catalog/teams?team=t-sf-giants");
     pick("Giants");
     expect(field().value).toBe("Giants");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -1028,7 +1028,7 @@ describe("TeamManagement — the Franchise field", () => {
   it("sends null when the team is taken off its thread", async () => {
     // `null` is the clear, and it is the same value the franchise view's
     // "Remove" sends. Omitting the field would leave the link in place.
-    renderAt("/admin/teams?team=t-sf-giants");
+    renderAt("/catalog/teams?team=t-sf-giants");
     pick("Giants");
     pick("No franchise");
     expect(field().value).toBe("No franchise");
@@ -1053,7 +1053,7 @@ describe("TeamManagement — the Franchise field", () => {
         teamCount: 0,
       },
     ];
-    renderAt("/admin/teams?team=t-sf-giants");
+    renderAt("/catalog/teams?team=t-sf-giants");
     type("GIA");
     expect(optionLabels()).toEqual(["Giants", "No franchise"]);
     type("titans oilers");
@@ -1084,7 +1084,7 @@ describe("TeamManagement — the Franchise field", () => {
         teamCount: 0,
       },
     ];
-    renderAt("/admin/teams?team=t-sf-giants");
+    renderAt("/catalog/teams?team=t-sf-giants");
     type("N. C.");
     expect(optionLabels()).toEqual(["NC State", "No franchise"]);
     type("N. C. S");
@@ -1094,7 +1094,7 @@ describe("TeamManagement — the Franchise field", () => {
   });
 
   it("puts the answer back on Escape", () => {
-    renderAt("/admin/teams?team=t-sf-giants");
+    renderAt("/catalog/teams?team=t-sf-giants");
     pick("Giants");
     type("zz");
     fireEvent.keyDown(field(), { key: "Escape" });
@@ -1103,7 +1103,7 @@ describe("TeamManagement — the Franchise field", () => {
   });
 
   it("walks and picks with the keyboard", () => {
-    renderAt("/admin/teams?team=t-sf-giants");
+    renderAt("/catalog/teams?team=t-sf-giants");
     open();
     // Opens on the current answer ("No franchise", last); Up reaches Giants.
     fireEvent.keyDown(field(), { key: "ArrowUp" });
@@ -1112,7 +1112,7 @@ describe("TeamManagement — the Franchise field", () => {
   });
 
   it("offers Start “<typed>” only when the text matches no franchise", () => {
-    renderAt("/admin/teams?team=t-sf-giants");
+    renderAt("/catalog/teams?team=t-sf-giants");
     // A partial match: the thread is probably already here.
     type("gi");
     expect(optionLabels()).toEqual(["Giants", "No franchise"]);
@@ -1128,7 +1128,7 @@ describe("TeamManagement — the Franchise field", () => {
   });
 
   it("starts a franchise from the field and selects it without saving the team", async () => {
-    renderAt("/admin/teams?team=t-sf-giants");
+    renderAt("/catalog/teams?team=t-sf-giants");
     type("Titans");
     fireEvent.mouseDown(screen.getByRole("option", { name: "Start “Titans”" }));
 
@@ -1151,7 +1151,7 @@ describe("TeamManagement — the Franchise field", () => {
   });
 
   it("starts one with Enter when the text matches nothing", async () => {
-    renderAt("/admin/teams?team=t-sf-giants");
+    renderAt("/catalog/teams?team=t-sf-giants");
     type("Titans");
     fireEvent.keyDown(field(), { key: "Enter" });
     await waitFor(() =>
@@ -1167,7 +1167,7 @@ describe("TeamManagement — the Franchise field", () => {
    * the page: it is an instruction to press Save.
    */
   it("says a new franchise was started in the Save button's own row", async () => {
-    renderAt("/admin/teams?team=t-sf-giants");
+    renderAt("/catalog/teams?team=t-sf-giants");
     type("Titans");
     fireEvent.mouseDown(screen.getByRole("option", { name: "Start “Titans”" }));
 
@@ -1182,7 +1182,7 @@ describe("TeamManagement — the Franchise field", () => {
 
   it("says so when the typed thread already existed under another spelling", async () => {
     mockFindOrCreateFranchise.mockResolvedValue({ id: "f-giants", created: false });
-    renderAt("/admin/teams?team=t-sf-giants");
+    renderAt("/catalog/teams?team=t-sf-giants");
     type("SF Giants");
     fireEvent.mouseDown(screen.getByRole("option", { name: "Start “SF Giants”" }));
     expect(
@@ -1194,7 +1194,7 @@ describe("TeamManagement — the Franchise field", () => {
   });
 
   it("re-seeds the field when a different team is selected", () => {
-    renderAt("/admin/teams?team=t-sf-giants");
+    renderAt("/catalog/teams?team=t-sf-giants");
     pick("Giants");
     expect(field().value).toBe("Giants");
 
@@ -1223,7 +1223,7 @@ describe("TeamManagement — the Franchise field with many threads", () => {
 
   it("offers all of them in one capped, scrolling list", () => {
     franchiseRows = many;
-    renderAt("/admin/teams?team=t-sf-giants");
+    renderAt("/catalog/teams?team=t-sf-giants");
     fireEvent.focus(field());
     const list = screen.getByRole("listbox", { name: "Franchise suggestions" });
     expect(within(list).getAllByRole("option")).toHaveLength(31);
@@ -1233,7 +1233,7 @@ describe("TeamManagement — the Franchise field with many threads", () => {
 
   it("narrows to what was typed", () => {
     franchiseRows = many;
-    renderAt("/admin/teams?team=t-sf-giants");
+    renderAt("/catalog/teams?team=t-sf-giants");
     fireEvent.focus(field());
     fireEvent.change(field(), { target: { value: "Franchise 07" } });
     const list = screen.getByRole("listbox", { name: "Franchise suggestions" });
@@ -1255,7 +1255,7 @@ describe("TeamManagement — the ?team deep link", () => {
       .spyOn(Element.prototype, "scrollIntoView")
       .mockImplementation(() => {});
 
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
 
     expect(row("Seattle Mariners").getAttribute("aria-current")).toBe("true");
     expect(row("New York Yankees").getAttribute("aria-current")).toBeNull();
@@ -1274,13 +1274,13 @@ describe("TeamManagement — the ?team deep link", () => {
   it("leaves the screen alone for an id this deployment does not have", () => {
     // A stale link is not an error state — there is nothing an operator could
     // do about it here, so the screen opens as it always does.
-    renderAt("/admin/teams?team=t-gone");
+    renderAt("/catalog/teams?team=t-gone");
     expect(row("Seattle Mariners").getAttribute("aria-current")).toBeNull();
     expect(row("New York Yankees").getAttribute("aria-current")).toBeNull();
   });
 
   it("writes the param back when another team is picked", () => {
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
     fireEvent.click(row("New York Yankees"));
 
     expect(row("New York Yankees").getAttribute("aria-current")).toBe("true");
@@ -1302,7 +1302,7 @@ describe("TeamManagement — the ?team deep link", () => {
     // The three assertions above all pass with that bug — the URL and the
     // final selection both catch up once the transition lands. The filter is
     // what does not come back, so it is what this test watches.
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
 
     fireEvent.change(screen.getByLabelText("Filter teams"), {
       target: { value: "New" },
@@ -1318,7 +1318,7 @@ describe("TeamManagement — the ?team deep link", () => {
 
 describe("TeamManagement — the ?league deep link", () => {
   it("opens filtered to the league named in the URL", () => {
-    renderAt("/admin/teams?league=l-mlb");
+    renderAt("/catalog/teams?league=l-mlb");
 
     expect(select("league-filter")).toHaveProperty("value", "l-mlb");
     expect(row("New York Yankees")).toBeTruthy();
@@ -1333,7 +1333,7 @@ describe("TeamManagement — the ?league deep link", () => {
     // A filter matching nothing reads as "there are no teams" with no visible
     // cause, and a stale link is not something the operator can fix here. So a
     // dead id opens the screen exactly as an empty URL would.
-    renderAt("/admin/teams?league=l-gone");
+    renderAt("/catalog/teams?league=l-gone");
 
     expect(select("league-filter")).toHaveProperty("value", "all");
     expect(row("New York Yankees")).toBeTruthy();
@@ -1341,7 +1341,7 @@ describe("TeamManagement — the ?league deep link", () => {
   });
 
   it("writes the filter back to the URL, keeping the team param", () => {
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
 
     fireEvent.change(select("league-filter")!, { target: { value: "l-mlb" } });
 
@@ -1357,7 +1357,7 @@ describe("TeamManagement — the ?league deep link", () => {
   it("drops the param again when the filter goes back to all leagues", () => {
     // "?league=all" would be a link that says something the screen does not
     // mean: `all` is the absence of a filter, not a league.
-    renderAt("/admin/teams?league=l-mlb");
+    renderAt("/catalog/teams?league=l-mlb");
 
     fireEvent.change(select("league-filter")!, { target: { value: "all" } });
 
@@ -1368,7 +1368,7 @@ describe("TeamManagement — the ?league deep link", () => {
     // The two params are one screen. A click that dropped the filter would
     // hand the operator a link that opens a different list than the one they
     // are looking at.
-    renderAt("/admin/teams?league=l-mlb");
+    renderAt("/catalog/teams?league=l-mlb");
 
     fireEvent.click(row("New York Yankees"));
 
@@ -1412,7 +1412,7 @@ describe("TeamManagement — the league filter is answered by the server (NEO-49
 
   it("subscribes with the picked league and lists a club the window does not hold", () => {
     leagueOnlyTeams = [PIRATES];
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     expect(screen.queryByRole("button", { name: /Pittsburgh Pirates/ })).toBeNull();
 
     fireEvent.change(select("league-filter")!, { target: { value: "l-mlb" } });
@@ -1426,7 +1426,7 @@ describe("TeamManagement — the league filter is answered by the server (NEO-49
 
   it("asks for 'none' under No league, and lists only teams without one", () => {
     leagueOnlyTeams = [CUBANS];
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
 
     fireEvent.change(select("league-filter")!, { target: { value: "none" } });
 
@@ -1437,7 +1437,7 @@ describe("TeamManagement — the league filter is answered by the server (NEO-49
   });
 
   it("asks for the whole window again, with no league argument, under All leagues", () => {
-    renderAt("/admin/teams?league=l-mlb");
+    renderAt("/catalog/teams?league=l-mlb");
     expect(listCalls.at(-1)).toEqual({ leagueId: "l-mlb" });
 
     fireEvent.change(select("league-filter")!, { target: { value: "all" } });
@@ -1462,7 +1462,7 @@ describe("TeamManagement — the league filter is answered by the server (NEO-49
     };
     searchAnswer = { teams: [EXPOS], truncated: false };
     pendingLeagues.add("l-mlb");
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     fireEvent.change(screen.getByLabelText("Filter teams"), {
       target: { value: "Expos" },
     });
@@ -1480,7 +1480,7 @@ describe("TeamManagement — the league filter is answered by the server (NEO-49
 
   it("names the league in the announced count, and only there", () => {
     leagueOnlyTeams = [PIRATES];
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     expect(screen.getByRole("status").textContent).toBe("5 teams");
 
     fireEvent.change(select("league-filter")!, { target: { value: "l-mlb" } });
@@ -1496,7 +1496,7 @@ describe("TeamManagement — the league filter is answered by the server (NEO-49
   });
 
   it("says a league is empty, not that a filter missed, with nothing typed", () => {
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
 
     fireEvent.change(select("league-filter")!, { target: { value: "l-npb" } });
     expect(screen.getByText("No teams in this league yet.")).toBeTruthy();
@@ -1513,7 +1513,7 @@ describe("TeamManagement — the league filter is answered by the server (NEO-49
 
   it("says every team has a league when No league is empty", () => {
     currentTeams = [TEAMS[0]];
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
 
     fireEvent.change(select("league-filter")!, { target: { value: "none" } });
 
@@ -1525,7 +1525,7 @@ describe("TeamManagement — the league filter is answered by the server (NEO-49
 
   it("keeps the controls, and their focus, while the league's list is in flight", () => {
     pendingLeagues.add("l-mlb");
-    const view = renderAt("/admin/teams");
+    const view = renderAt("/catalog/teams");
     const league = select("league-filter")!;
     league.focus();
 
@@ -1550,7 +1550,7 @@ describe("TeamManagement — the league filter is answered by the server (NEO-49
 
     pendingLeagues.delete("l-mlb");
     view.rerender(
-      <MemoryRouter initialEntries={["/admin/teams"]}>
+      <MemoryRouter initialEntries={["/catalog/teams"]}>
         <TeamManagement />
         <LocationProbe />
       </MemoryRouter>,
@@ -1565,26 +1565,26 @@ describe("TeamManagement — the league filter is answered by the server (NEO-49
 
 describe("TeamManagement — the way through to League Management", () => {
   it("links to the league in hand when the team has one", () => {
-    renderAt("/admin/teams?team=t-yankees");
+    renderAt("/catalog/teams?team=t-yankees");
 
     expect(
       screen.getByRole("link", { name: "Manage leagues" }).getAttribute("href"),
-    ).toBe("/admin/leagues?league=l-mlb");
+    ).toBe("/catalog/leagues?league=l-mlb");
   });
 
   it("links to the whole screen when the team has no league", () => {
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
 
     expect(
       screen.getByRole("link", { name: "Manage leagues" }).getAttribute("href"),
-    ).toBe("/admin/leagues");
+    ).toBe("/catalog/leagues");
   });
 
   it("gives the link a 24px pointer target without touching its text", () => {
     // text-xs is a 16px line box, 8px short of WCAG 2.2 SC 2.5.8's 24px floor.
     // `py-1` on an inline-block adds 4px above and below — 16 + 2x4 = 24 — and
     // grows the hit area without moving the words.
-    renderAt("/admin/teams?team=t-yankees");
+    renderAt("/catalog/teams?team=t-yankees");
 
     const link = screen.getByRole("link", { name: "Manage leagues" });
     expect(link.className).toContain("inline-block");
@@ -1596,12 +1596,12 @@ describe("TeamManagement — the way through to League Management", () => {
     // The sentinel never reaches `leagueId` any more, so there is no longer an
     // impossible id for this link to guard against — and the league the team
     // actually has is still the right destination while a dialog is up.
-    renderAt("/admin/teams?team=t-yankees");
+    renderAt("/catalog/teams?team=t-yankees");
     fireEvent.change(select("team-league")!, { target: { value: "__add__" } });
 
     expect(
       screen.getByRole("link", { name: "Manage leagues" }).getAttribute("href"),
-    ).toBe("/admin/leagues?league=l-mlb");
+    ).toBe("/catalog/leagues?league=l-mlb");
   });
 });
 
@@ -1611,7 +1611,7 @@ describe("TeamManagement — leagues in level order", () => {
   // Atlantic (no level) — so neither list below can be satisfied by the
   // server's name sort arriving unchanged.
   it("orders the detail panel's dropdown by level, then name", () => {
-    renderAt("/admin/teams?team=t-yankees");
+    renderAt("/catalog/teams?team=t-yankees");
 
     expect(optionLabels("team-league")).toEqual([
       "— none —",
@@ -1624,7 +1624,7 @@ describe("TeamManagement — leagues in level order", () => {
   });
 
   it("orders the filter's dropdown the same way", () => {
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
 
     expect(optionLabels("league-filter")).toEqual([
       "All leagues",
@@ -1640,7 +1640,7 @@ describe("TeamManagement — leagues in level order", () => {
 describe("TeamManagement — adding a league from the League select", () => {
   /** Choose `+ Add a new league…`, which is a command rather than a value. */
   const openDialog = () => {
-    renderAt("/admin/teams?team=t-yankees");
+    renderAt("/catalog/teams?team=t-yankees");
     fireEvent.change(select("team-league")!, { target: { value: "__add__" } });
   };
 
@@ -1774,7 +1774,7 @@ describe("TeamManagement — adding a league from the League select", () => {
   it("picks the existing league a near match offers, creating nothing", async () => {
     // The guard the inline fields never had. `leagues.create` was a bare
     // find-or-create, so "Nippon Pro Baseball" typed here became a second row
-    // that `/admin/leagues` then has to fold back together by hand.
+    // that `/catalog/leagues` then has to fold back together by hand.
     nearMatches = [
       {
         _id: "l-npb",
@@ -1799,7 +1799,7 @@ describe("TeamManagement — adding a league from the League select", () => {
   it("saves a team with no league at all without going near the dialog", async () => {
     // The path the sentinel used to sit in the way of: `canSave` no longer has
     // an "unless a league is half-typed" clause, so `— none —` is just a value.
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(mockSaveTeamFields).toHaveBeenCalled());
@@ -1815,7 +1815,7 @@ describe("TeamManagement — adding a league from the League select", () => {
 
 describe("TeamManagement — the master row", () => {
   it("prints the nickname, with the location and league beneath it", () => {
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
 
     const yankees = row("New York Yankees");
     // The nickname is the row's first line and starts at the left edge, so an
@@ -1839,7 +1839,7 @@ describe("TeamManagement — the master row", () => {
     // state, it is half of which row this is. Two "Winnipeg Jets" with one
     // accessible name are two identical handles for two different franchises.
     // An undated row is unchanged, which is what makes the change safe.
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
 
     expect(row("New York Yankees").getAttribute("aria-label")).toBe(
       "New York Yankees",
@@ -1855,7 +1855,7 @@ describe("TeamManagement — the master row", () => {
     // row. Both are real state on a list whose whole job is surfacing rows that
     // need a human, so they are described instead — the label itself has to
     // stay exactly the full name.
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
 
     const described = (name: string) => {
       const id = row(name).getAttribute("aria-describedby");
@@ -1881,7 +1881,7 @@ describe("TeamManagement — the master row", () => {
     // Colleges, national sides and corporate-named clubs carry no location and
     // are not a broken state: full == short, and there is nothing to print
     // underneath.
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
 
     const aztecs = row("San Diego State Aztecs");
     expect(aztecs.getAttribute("aria-label")).toBe("San Diego State Aztecs");
@@ -1892,7 +1892,7 @@ describe("TeamManagement — the master row", () => {
     // Typing what is in the operator's head. `name` holds only "Yankees" now,
     // so a filter over the stored field would answer "no teams match" to the
     // most obvious thing anyone could type.
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
 
     fireEvent.change(screen.getByLabelText("Filter teams"), {
       target: { value: "new york" },
@@ -1916,7 +1916,7 @@ describe("TeamManagement — the order of the master list", () => {
     // showing the SHORT name on its first line, and a column of first lines
     // running Yankees, Mets, Knicks with nothing saying they are all filed
     // under "New" reads as no order at all.
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
 
     expect(rowNames()).toEqual([
       // Two Giants, adjacent and in a stable order — which is the disambiguation
@@ -1934,7 +1934,7 @@ describe("TeamManagement — the order of the master list", () => {
 
 describe("TeamManagement — the detail panel's composed name", () => {
   it("heads the panel with the full name", () => {
-    renderAt("/admin/teams?team=t-yankees");
+    renderAt("/catalog/teams?team=t-yankees");
 
     expect(
       screen.getByRole("heading", { level: 4, name: "New York Yankees" }),
@@ -1946,7 +1946,7 @@ describe("TeamManagement — the detail panel's composed name", () => {
     // left to right (Jason, 2026-10-04). Typed into as well as loaded: the
     // preview used to appear only once Name had text, so a test that never
     // typed could pass with the line still wired to the edit.
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
     expect(screen.queryByText(/Shows as/)).toBeNull();
 
     fireEvent.change(screen.getByLabelText("Location"), {
@@ -1964,7 +1964,7 @@ describe("TeamManagement — the detail panel's composed name", () => {
   });
 
   it("NEO-326: neither field has a description while there is no refusal", () => {
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
 
     expect(screen.queryByText(/where they.re from/)).toBeNull();
     expect(screen.queryByText(/city, state, region or\s+school/)).toBeNull();
@@ -1979,7 +1979,7 @@ describe("TeamManagement — the detail panel's composed name", () => {
   });
 
   it("sends both halves, and clears the location with null", async () => {
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
 
     fireEvent.change(screen.getByLabelText("Location"), {
       target: { value: "  San Diego  " },
@@ -2001,7 +2001,7 @@ describe("TeamManagement — the detail panel's composed name", () => {
     // `undefined` would mean "leave it alone" to an optional arg, and "" would
     // store a location that is not one. `null` is the only value that says
     // remove it.
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
 
     fireEvent.change(screen.getByLabelText("Location"), {
       target: { value: "   " },
@@ -2013,7 +2013,7 @@ describe("TeamManagement — the detail panel's composed name", () => {
   });
 
   it("confirms the save by the composed name, not the nickname", async () => {
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Saved Seattle Mariners.")).toBeTruthy();
@@ -2041,7 +2041,7 @@ describe("TeamManagement — a name that is already taken", () => {
     // message to "Server Error", so what the backend sent only crosses on
     // `data` (see `userFacingMessage`).
     mockSaveTeamFields.mockRejectedValue(new ConvexError(TAKEN));
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
 
     fireEvent.change(screen.getByLabelText("Location"), {
       target: { value: "New York" },
@@ -2066,7 +2066,7 @@ describe("TeamManagement — a name that is already taken", () => {
 
   it("offers the team it collided with, and opens it", async () => {
     mockSaveTeamFields.mockRejectedValue(new ConvexError(TAKEN));
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     const open = await screen.findByRole("button", {
@@ -2088,7 +2088,7 @@ describe("TeamManagement — a name that is already taken", () => {
     mockSaveTeamFields.mockRejectedValue(
       new ConvexError("A team name is 130 characters; the limit is 120."),
     );
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await screen.findByRole("alert");
@@ -2103,7 +2103,7 @@ describe("TeamManagement — a name that is already taken", () => {
     const ALIAS_REFUSAL =
       "Athletics · 2025–present already answers to this name as an alias, and the two teams' years overlap. Remove it there, or give this team years that don't overlap.";
     mockSaveTeamFields.mockRejectedValue(new ConvexError(ALIAS_REFUSAL));
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     const alert = await screen.findByRole("alert");
@@ -2116,7 +2116,7 @@ describe("TeamManagement — a name that is already taken", () => {
 
   it("marks both fields invalid and points them at the message", async () => {
     mockSaveTeamFields.mockRejectedValue(new ConvexError(TAKEN));
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     const alertId = (await screen.findByRole("alert")).id;
@@ -2132,7 +2132,7 @@ describe("TeamManagement — a name that is already taken", () => {
 
   it("takes the message away as soon as either field is edited", async () => {
     mockSaveTeamFields.mockRejectedValue(new ConvexError(TAKEN));
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByRole("alert");
 
@@ -2160,7 +2160,7 @@ describe("TeamManagement — a name that is already taken", () => {
     // A plain Error reaches production as "[CONVEX M(teams:saveTeamFields)]
     // [Request ID: …] Server Error", which is not a sentence to show anyone.
     mockSaveTeamFields.mockRejectedValue(new Error("kaboom"));
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     const alert = await screen.findByRole("alert");
@@ -2185,7 +2185,7 @@ describe("TeamManagement — a name that is already taken", () => {
  */
 describe("TeamManagement — a row's era", () => {
   it("appends the era to a dated row's accessible name", () => {
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     expect(
       screen.getByRole("button", { name: "Seattle Mariners · 1977–present" }),
     ).toBeTruthy();
@@ -2194,14 +2194,14 @@ describe("TeamManagement — a row's era", () => {
   it("leaves an UNDATED row's accessible name byte-identical", () => {
     // The reason the change is safe to make at all — every `.maestro` flow taps
     // undated rows, and none of them moves.
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     expect(
       screen.getByRole("button", { name: "New York Yankees" }),
     ).toBeTruthy();
   });
 
   it("shows the era on the row, in tabular figures", () => {
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     const era = screen.getByText("1977–present");
     expect(era.className).toContain("tabular-nums");
   });
@@ -2231,7 +2231,7 @@ describe("TeamManagement — a row's era", () => {
         yearsActive: { from: 1972, to: 1996 },
       },
     ];
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     const labels = screen
       .getAllByRole("button")
       .map((b) => b.getAttribute("aria-label"))
@@ -2269,7 +2269,7 @@ describe("TeamManagement — teams outside the list's window (NEO-330)", () => {
   it("asks the server once two characters are typed, and lists its answer", async () => {
     offWindowTeams = [EXPOS];
     searchAnswer = { teams: [EXPOS], truncated: false };
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
 
     fireEvent.change(screen.getByLabelText("Filter teams"), {
       target: { value: "Expos" },
@@ -2284,7 +2284,7 @@ describe("TeamManagement — teams outside the list's window (NEO-330)", () => {
   it("keeps filtering the loaded list until the server has answered the text in the box", () => {
     // `searchAnswer` stays undefined: the debounce has not fired, or the round
     // trip is in flight. The list must not blank to "No teams match".
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     fireEvent.change(screen.getByLabelText("Filter teams"), {
       target: { value: "seattle" },
     });
@@ -2297,7 +2297,7 @@ describe("TeamManagement — teams outside the list's window (NEO-330)", () => {
   });
 
   it("does not ask the server for a single character", async () => {
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     fireEvent.change(screen.getByLabelText("Filter teams"), {
       target: { value: "s" },
     });
@@ -2308,7 +2308,7 @@ describe("TeamManagement — teams outside the list's window (NEO-330)", () => {
 
   it("sends the league filter with the search, so the limit is not spent on other leagues", async () => {
     searchAnswer = { teams: [], truncated: false };
-    renderAt("/admin/teams?league=l-mlb");
+    renderAt("/catalog/teams?league=l-mlb");
     fireEvent.change(screen.getByLabelText("Filter teams"), {
       target: { value: "new" },
     });
@@ -2320,7 +2320,7 @@ describe("TeamManagement — teams outside the list's window (NEO-330)", () => {
   it("opens a search result that is outside the window", async () => {
     offWindowTeams = [EXPOS];
     searchAnswer = { teams: [EXPOS], truncated: false };
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     fireEvent.change(screen.getByLabelText("Filter teams"), {
       target: { value: "Expos" },
     });
@@ -2333,7 +2333,7 @@ describe("TeamManagement — teams outside the list's window (NEO-330)", () => {
 
   it("follows a ?team link to a team outside the window and opens its panel", () => {
     offWindowTeams = [EXPOS];
-    renderAt("/admin/teams?team=t-expos");
+    renderAt("/catalog/teams?team=t-expos");
 
     // No row to highlight — the window does not hold it — but the panel opens.
     expect(screen.getByLabelText("Name")).toHaveProperty("value", "Expos");
@@ -2342,7 +2342,7 @@ describe("TeamManagement — teams outside the list's window (NEO-330)", () => {
 
   it("gives a bare count on a truncated window — no 'of N', no truncation note", () => {
     listTruncated = true;
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     // Three fixtures have no colours.
     expect(counter().textContent).toBe("5 teams · 3 need attention");
     // The "type to search" hint lives in the filter's placeholder.
@@ -2352,7 +2352,7 @@ describe("TeamManagement — teams outside the list's window (NEO-330)", () => {
   });
 
   it("counts attention over the rows the number names, not the whole window", () => {
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     fireEvent.change(screen.getByLabelText("Filter teams"), {
       target: { value: "new york" },
     });
@@ -2363,7 +2363,7 @@ describe("TeamManagement — teams outside the list's window (NEO-330)", () => {
 
   it("says when the server's matches ran past its limit", async () => {
     searchAnswer = { teams: [EXPOS], truncated: true };
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     fireEvent.change(screen.getByLabelText("Filter teams"), {
       target: { value: "ex" },
     });
@@ -2375,7 +2375,7 @@ describe("TeamManagement — teams outside the list's window (NEO-330)", () => {
   it("counts attention over the matches, not the window, once the server answers", async () => {
     const UNCOLOURED = { ...EXPOS, _id: "t-expos-2", colors: undefined, yearsActive: { from: 1969 } };
     searchAnswer = { teams: [EXPOS, UNCOLOURED], truncated: false };
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     fireEvent.change(screen.getByLabelText("Filter teams"), {
       target: { value: "expos" },
     });
@@ -2410,7 +2410,7 @@ describe("TeamManagement — the counter, announced and held still (NEO-330)", (
   };
 
   it("is a status region from the first render, and the visible counter is not live", () => {
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     // Mounted with the screen, holding a settled sentence — no need-attention.
     expect(status().textContent).toBe("5 teams");
     expect(counter().getAttribute("role")).toBeNull();
@@ -2419,7 +2419,7 @@ describe("TeamManagement — the counter, announced and held still (NEO-330)", (
 
   it("holds the last settled sentence while the server works, then says its answer", async () => {
     searchAnswer = { teams: [EXPOS], truncated: false };
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     fireEvent.change(screen.getByLabelText("Filter teams"), {
       target: { value: "expos" },
     });
@@ -2430,7 +2430,7 @@ describe("TeamManagement — the counter, announced and held still (NEO-330)", (
 
   it("announces a truncated answer as 'N+ matches'", async () => {
     searchAnswer = { teams: [EXPOS], truncated: true };
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     fireEvent.change(screen.getByLabelText("Filter teams"), {
       target: { value: "ex" },
     });
@@ -2441,7 +2441,7 @@ describe("TeamManagement — the counter, announced and held still (NEO-330)", (
 
   it("says Searching… — not 'No teams match' — until the server answers an empty window", async () => {
     searchAnswer = { teams: [], truncated: false };
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     fireEvent.change(screen.getByLabelText("Filter teams"), {
       target: { value: "zzzznotateam" },
     });
@@ -2457,7 +2457,7 @@ describe("TeamManagement — the counter, announced and held still (NEO-330)", (
   });
 
   it("does not say Searching… below two characters", () => {
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     fireEvent.change(screen.getByLabelText("Filter teams"), {
       target: { value: "z" },
     });
@@ -2468,7 +2468,7 @@ describe("TeamManagement — the counter, announced and held still (NEO-330)", (
   it("gives the counter a line of its own, so its length cannot re-wrap the fields", () => {
     // `basis-full` in the wrapping filter row is the whole fix; pinned because
     // happy-dom has no layout to measure the shift with.
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     expect(counter().classList.contains("basis-full")).toBe(true);
     expect(counter().className).not.toMatch(/min-w-/);
   });
@@ -2696,7 +2696,7 @@ describe("NEO-677: Parent club by year", () => {
   });
 
   it("lists each affiliation in year order, linked to the parent team", () => {
-    renderAt("/admin/teams?team=t-mudhens");
+    renderAt("/catalog/teams?team=t-mudhens");
 
     const list = screen.getByRole("list", { name: "Parent club" });
     // One level under the panel's own h4 title.
@@ -2711,7 +2711,7 @@ describe("NEO-677: Parent club by year", () => {
     const link = within(list).getByRole("link", {
       name: "2019–2026 · New York Yankees",
     });
-    expect(link.getAttribute("href")).toBe("/admin/teams?team=t-yankees");
+    expect(link.getAttribute("href")).toBe("/catalog/teams?team=t-yankees");
     // The chip is outlined, so it reads as a link on the panel behind it.
     expect(link.className).toContain("border-control");
     // Livery: the navy fails on the dark chip, so the white secondary is used.
@@ -2722,14 +2722,14 @@ describe("NEO-677: Parent club by year", () => {
   });
 
   it("shows nothing for a team with no affiliations, and never asks", () => {
-    renderAt("/admin/teams?team=t-yankees");
+    renderAt("/catalog/teams?team=t-yankees");
     expect(screen.queryByText("Parent club")).toBeNull();
     expect(parentLabelCalls.every((a) => a === "skip")).toBe(true);
   });
 
   it("waits for the labels rather than showing years with no team", () => {
     parentLabels = undefined;
-    renderAt("/admin/teams?team=t-mudhens");
+    renderAt("/catalog/teams?team=t-mudhens");
     expect(screen.queryByText("Parent club")).toBeNull();
   });
 });
@@ -2751,7 +2751,7 @@ describe("NEO-677: MLB suggestions", () => {
   };
 
   it("keeps the toggle's slot beside the league select, with no button at zero", () => {
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     expect(screen.queryByRole("button", { name: /^Needs review/ })).toBeNull();
     expect(row("Yankees")).toBeTruthy();
     expect(select("league-filter")).toBeTruthy();
@@ -2760,7 +2760,7 @@ describe("NEO-677: MLB suggestions", () => {
   it("swaps the list for the pending teams and back", () => {
     mlbTargets = pendingTargetsOf(1);
     mlbList = { rows: [RENAME], capped: false };
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     const toggle = screen.getByRole("button", { name: "Needs review (1)" });
     // Beside the league filter: the same row, the slot the toggle owns.
     expect(toggle.closest(".w-40")?.parentElement).toBe(
@@ -2788,12 +2788,12 @@ describe("NEO-677: MLB suggestions", () => {
   it("announces the way back when the count reaching zero ends review", () => {
     mlbTargets = pendingTargetsOf(1);
     mlbList = { rows: [RENAME], capped: false };
-    const view = renderAt("/admin/teams");
+    const view = renderAt("/catalog/teams");
     fireEvent.click(screen.getByRole("button", { name: "Needs review (1)" }));
     expect(srStatus().textContent).toBe("1 to review");
     mlbTargets = pendingTargetsOf(0);
     view.rerender(
-      <MemoryRouter initialEntries={["/admin/teams"]}>
+      <MemoryRouter initialEntries={["/catalog/teams"]}>
         <TeamManagement />
         <LocationProbe />
       </MemoryRouter>,
@@ -2805,13 +2805,13 @@ describe("NEO-677: MLB suggestions", () => {
   it("parks focus on the League select when the toggle goes away under focus", () => {
     mlbTargets = pendingTargetsOf(1);
     mlbList = { rows: [RENAME], capped: false };
-    const view = renderAt("/admin/teams");
+    const view = renderAt("/catalog/teams");
     const toggle = screen.getByRole("button", { name: "Needs review (1)" });
     fireEvent.click(toggle);
     act(() => toggle.focus());
     mlbTargets = pendingTargetsOf(0);
     view.rerender(
-      <MemoryRouter initialEntries={["/admin/teams"]}>
+      <MemoryRouter initialEntries={["/catalog/teams"]}>
         <TeamManagement />
         <LocationProbe />
       </MemoryRouter>,
@@ -2824,7 +2824,7 @@ describe("NEO-677: MLB suggestions", () => {
     mlbTargets = pendingTargetsOf(1);
     mlbList = { rows: [RENAME], capped: false };
     mlbForTarget = { "t-yankees": [RENAME] };
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     fireEvent.click(screen.getByRole("button", { name: "Needs review (1)" }));
     fireEvent.click(screen.getByRole("button", { name: "New York Yankees" }));
     expect(screen.getByTestId("search").textContent).toBe("?team=t-yankees&review=1");
@@ -2855,7 +2855,7 @@ describe("NEO-677: MLB suggestions", () => {
         },
       ],
     };
-    renderAt("/admin/teams?team=t-mariners");
+    renderAt("/catalog/teams?team=t-mariners");
     const group = await screen.findByRole("group", { name: "MLB suggestion: new name" });
     // The Mariners began in 1977 and have no end.
     expect(group.textContent).toContain(
@@ -2866,7 +2866,7 @@ describe("NEO-677: MLB suggestions", () => {
   it("keeps review mode in the URL beside ?team= and ?league=", () => {
     mlbTargets = pendingTargetsOf(1);
     mlbList = { rows: [RENAME], capped: false };
-    const view = renderAt("/admin/teams?league=l-mlb");
+    const view = renderAt("/catalog/teams?league=l-mlb");
     fireEvent.click(screen.getByRole("button", { name: "Needs review (1)" }));
     expect(screen.getByTestId("search").textContent).toBe("?league=l-mlb&review=1");
     // Changing the league keeps it.
@@ -2874,7 +2874,7 @@ describe("NEO-677: MLB suggestions", () => {
     expect(screen.getByTestId("search").textContent).toBe("?league=none&review=1");
     view.unmount();
     // A refresh on a pasted link opens in review mode.
-    renderAt("/admin/teams?review=1");
+    renderAt("/catalog/teams?review=1");
     expect(
       screen.getByRole("button", { name: "Needs review (1)" }).getAttribute("aria-pressed"),
     ).toBe("true");
@@ -2883,7 +2883,7 @@ describe("NEO-677: MLB suggestions", () => {
   it("approving writes through the mutation and says so", async () => {
     mlbForTarget = { "t-yankees": [RENAME] };
     mockMlbApprove.mockResolvedValue({ status: "approved" });
-    renderAt("/admin/teams?team=t-yankees");
+    renderAt("/catalog/teams?team=t-yankees");
     fireEvent.click(await screen.findByRole("button", { name: "Add the new name from 2027" }));
     await waitFor(() =>
       expect(screen.getByText("Added Brooklyn Yankees from 2027.")).toBeTruthy(),
@@ -2892,11 +2892,11 @@ describe("NEO-677: MLB suggestions", () => {
   });
 
   it("badges a row with a suggestion; its name and attention note stay", () => {
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     const plain = row("Yankees").getAttribute("aria-label");
     cleanup();
     mlbTargets = { targetIds: ["t-yankees"], capped: false };
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     const badged = row("Yankees");
     expect(badged.getAttribute("aria-label")).toBe(plain);
     expect(badged.textContent).toContain("●");
@@ -2917,7 +2917,7 @@ describe("NEO-677: MLB suggestions", () => {
         { targetId: "t-yankees" },
       ],
     } as typeof mlbTargets;
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     const glyph = [...row("Yankees").querySelectorAll("span")].find((el) => el.textContent === "●");
     expect(glyph?.getAttribute("title")).toBe("MLB and nflverse have a suggestion");
   });
@@ -2940,7 +2940,7 @@ describe("NEO-677: the panel follows a server-side settlement", () => {
   ) {
     currentTeams = [{ ...TEAMS[0], ...patch }, ...TEAMS.slice(1)];
     view.rerender(
-      <MemoryRouter initialEntries={["/admin/teams?team=t-yankees"]}>
+      <MemoryRouter initialEntries={["/catalog/teams?team=t-yankees"]}>
         <TeamManagement />
         <LocationProbe />
       </MemoryRouter>,
@@ -2948,7 +2948,7 @@ describe("NEO-677: the panel follows a server-side settlement", () => {
   }
 
   it("shows an alias added server-side, and a following Save keeps it", async () => {
-    const view = renderAt("/admin/teams?team=t-yankees");
+    const view = renderAt("/catalog/teams?team=t-yankees");
     expect(alias().value).toBe("");
     serverChange(view, { aliases: ["Bronx Bombers"] });
     expect(alias().value).toBe("Bronx Bombers");
@@ -2966,7 +2966,7 @@ describe("NEO-677: the panel follows a server-side settlement", () => {
       { ...TEAMS[0], yearsActive: { from: 1990 } },
       ...TEAMS.slice(1),
     ];
-    const view = renderAt("/admin/teams?team=t-yankees");
+    const view = renderAt("/catalog/teams?team=t-yankees");
     expect(toBox().value).toBe("");
     serverChange(view, { yearsActive: { from: 1990, to: 2026 } });
     expect(toBox().value).toBe("2026");
@@ -2984,7 +2984,7 @@ describe("NEO-677: the panel follows a server-side settlement", () => {
       { ...TEAMS[0], yearsActive: { from: 1990 } },
       ...TEAMS.slice(1),
     ];
-    const view = renderAt("/admin/teams?team=t-yankees");
+    const view = renderAt("/catalog/teams?team=t-yankees");
     const fromBox = () => screen.getByLabelText("Active from") as HTMLInputElement;
     expect(fromBox().value).toBe("1990");
     serverChange(view, { yearsActive: { from: 2000, to: 2026 } });
@@ -2994,7 +2994,7 @@ describe("NEO-677: the panel follows a server-side settlement", () => {
   });
 
   it("does not clobber a field the operator has edited", () => {
-    const view = renderAt("/admin/teams?team=t-yankees");
+    const view = renderAt("/catalog/teams?team=t-yankees");
     fireEvent.change(alias(), { target: { value: "Yanks" } });
     serverChange(view, { aliases: ["Bronx Bombers"] });
     expect(alias().value).toBe("Yanks");
@@ -3005,7 +3005,7 @@ describe("NEO-677: the panel follows a server-side settlement", () => {
       { ...TEAMS[0], yearsActive: { from: 1990 } },
       ...TEAMS.slice(1),
     ];
-    const view = renderAt("/admin/teams?team=t-yankees");
+    const view = renderAt("/catalog/teams?team=t-yankees");
     fireEvent.change(toBox(), { target: { value: "2030" } });
     serverChange(view, {
       aliases: ["Bronx Bombers"],
@@ -3049,7 +3049,7 @@ describe("NEO-677: Back after a Parent club link", () => {
 
   function renderWithBack() {
     return render(
-      <MemoryRouter initialEntries={["/admin/teams", "/admin/teams?team=t-mudhens"]} initialIndex={1}>
+      <MemoryRouter initialEntries={["/catalog/teams", "/catalog/teams?team=t-mudhens"]} initialIndex={1}>
         <TeamManagement />
         <LocationProbe />
         <BackProbe />
@@ -3112,18 +3112,18 @@ describe("TeamManagement — Add team (NEO-709)", () => {
   const addTeam = () => screen.queryByRole("button", { name: "Add team" });
 
   it("is absent under All leagues", () => {
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     expect(addTeam()).toBeNull();
   });
 
   it("is absent under No league", () => {
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
     fireEvent.change(select("league-filter")!, { target: { value: "none" } });
     expect(addTeam()).toBeNull();
   });
 
   it("is present once a league is picked, and gone again on All leagues", () => {
-    renderAt("/admin/teams");
+    renderAt("/catalog/teams");
 
     fireEvent.change(select("league-filter")!, { target: { value: "l-mlb" } });
     expect(addTeam()).not.toBeNull();
@@ -3133,12 +3133,12 @@ describe("TeamManagement — Add team (NEO-709)", () => {
   });
 
   it("is present when the league arrives in the ?league link", () => {
-    renderAt("/admin/teams?league=l-npb");
+    renderAt("/catalog/teams?league=l-npb");
     expect(addTeam()).not.toBeNull();
   });
 
   it("opens the New team dialog blank, on that league and that league's sport", async () => {
-    renderAt("/admin/teams?league=l-npb");
+    renderAt("/catalog/teams?league=l-npb");
 
     fireEvent.click(addTeam()!);
 
@@ -3163,7 +3163,7 @@ describe("TeamManagement — Add team (NEO-709)", () => {
   });
 
   it("closes without creating anything on Cancel", () => {
-    renderAt("/admin/teams?league=l-npb");
+    renderAt("/catalog/teams?league=l-npb");
     fireEvent.click(addTeam()!);
 
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
@@ -3182,7 +3182,7 @@ describe("TeamManagement — Add team (NEO-709)", () => {
       return null;
     }
     render(
-      <MemoryRouter initialEntries={["/admin/teams?league=l-mlb"]}>
+      <MemoryRouter initialEntries={["/catalog/teams?league=l-mlb"]}>
         <TeamManagement />
         <NavProbe />
         <LocationProbe />
@@ -3213,7 +3213,7 @@ describe("TeamManagement — Add team (NEO-709)", () => {
 
   it("moves focus to the new team's Name field after a create", async () => {
     mockFindOrCreateTeam.mockResolvedValue("t-mariners");
-    renderAt("/admin/teams?league=l-mlb");
+    renderAt("/catalog/teams?league=l-mlb");
 
     fireEvent.click(addTeam()!);
     fireEvent.change(screen.getByLabelText("New team name"), {

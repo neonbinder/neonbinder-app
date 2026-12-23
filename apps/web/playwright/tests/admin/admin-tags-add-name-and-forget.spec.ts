@@ -1,4 +1,4 @@
-// R1, NEO-915: on Admin -> Tags a tag is given a chip and a name (Jason, 2026-12-19): the starting
+// R1, NEO-915: on Catalog -> Tags a tag is given a chip and a name (Jason, 2026-12-19): the starting
 // tags are listed with theirs, one is added, given both, cleared and forgotten there, and an answer
 // that can't be taken says why.
 //   1. The "Tags" tab lists the starting tags: the 17 staff codes "Dropped from listings", the 13 card
@@ -96,8 +96,8 @@ test(
 
     await withTagCleanup(page, [TAG, OTHER], async () => {
       // ── 1. THE TAB AND THE STARTING TAGS ──
-      await signIn("/admin");
-      await expect(page.getByRole("navigation", { name: "Admin sections" })).toBeVisible({ timeout: LAUNCH_GATE });
+      await signIn("/catalog");
+      await expect(page.getByRole("navigation", { name: "Catalog sections" })).toBeVisible({ timeout: LAUNCH_GATE });
       await openTagsTab(page);
       for (const tag of STAFF_CODES) {
         await expect(tagSays(page, tag, LEFT_OUT), `${tag} is a starting tag, left out of listings`).toBeVisible();
@@ -130,7 +130,7 @@ test(
         tagRow(page, TAG).getByRole("button", { name: `Edit tag ${TAG}`, exact: true }),
         "a save hands focus back to Edit",
       ).toBeFocused();
-      await page.goto("/admin/tags");
+      await page.goto("/catalog/tags");
       await expect(tagsList(page)).toBeVisible({ timeout: LAUNCH_GATE });
       await expect(tagSays(page, TAG, `${CHIP} · ${NAME}`), "stored").toBeVisible();
 

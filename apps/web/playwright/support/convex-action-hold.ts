@@ -62,6 +62,16 @@ export interface ConvexActionHold {
   holding(): boolean;
   /** Hand the held answer to the page. Throws when nothing is held. */
   release(): void;
+  /**
+   * End the hold whether or not the answer has come: a held one is handed over now, one still
+   * on its way passes when it arrives. For a call too long to wait out with `holding()`.
+   *
+   * Returns whether the hold was in force until now: the page made the armed call, and has not
+   * heard its end. False means nothing was held (no such call since `arm()`, or its socket
+   * closed), so what the spec did meanwhile was not under the hold: assert it is true. It never
+   * depends on whether the server has answered yet, so a slow call reads the same as a quick one.
+   */
+  letGo(): boolean;
 }
 
 /**
@@ -110,16 +120,23 @@ export async function holdConvexAction(page: Page, udfPath: string): Promise<Con
     ws.onClose((code, reason) => {
       if (closed) return;
       closed = true;
+      if (call?.ws === ws) call = null;
       if (held?.ws === ws) held = null;
       void server.close(reusable(code) ? { code, reason } : {}).catch(() => {});
     });
     server.onClose((code, reason) => {
       if (closed) return;
       closed = true;
+      if (call?.ws === ws) call = null;
       if (held?.ws === ws) held = null;
       void ws.close(reusable(code) ? { code, reason } : {}).catch(() => {});
     });
   });
+
+  const handOver = ({ ws, frame }: { ws: WebSocketRoute; frame: string }): void => {
+    held = null;
+    ws.send(frame);
+  };
 
   return {
     arm() {
@@ -135,9 +152,14 @@ export async function holdConvexAction(page: Page, udfPath: string): Promise<Con
             "If it was, Convex's sync protocol may have changed (written against convex 1.49.0).",
         );
       }
-      const { ws, frame } = held;
-      held = null;
-      ws.send(frame);
+      handOver(held);
+    },
+    letGo() {
+      const inForce = call !== null || held !== null;
+      armed = false;
+      call = null;
+      if (held) handOver(held);
+      return inForce;
     },
   };
 }

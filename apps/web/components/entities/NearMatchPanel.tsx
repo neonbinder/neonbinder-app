@@ -3,7 +3,7 @@
  *
  * Two screens ask the same question about the same globally-shared rows: the
  * entity review wizard, deciding whether an unresolved checklist name is a
- * player/team we already know, and `/admin/players`' add form, where an
+ * player/team we already know, and `/catalog/players`' add form, where an
  * operator is about to hand-type a name that may already exist under a
  * different spelling. Both are guarding the SAME failure — a second Mike Trout
  * row that no lookup can ever tell from the first — so the affordance is one
@@ -98,7 +98,7 @@ export interface NearMatchPanelProps {
   /** Which entity table the matches came from. Names the list for a screen
    *  reader, so a screen showing both lists stays unambiguous.
    *
-   *  NEO-240 added `league`: `/admin/leagues` guards the same failure the other
+   *  NEO-240 added `league`: `/catalog/leagues` guards the same failure the other
    *  two do — a second "Amer. League" row nothing can tell from the first. */
   kind: "player" | "team" | "league";
   /**
@@ -243,7 +243,7 @@ export function NearMatchPanel({
                   {sameName && (
                     /* An outline, not a fill: the blue/20 fill under
                        neon-blue-text measured 4.34:1 on the row hover and
-                       4.40:1 on the /admin/players surface in the light
+                       4.40:1 on the /catalog/players surface in the light
                        theme, under SC 1.4.3. Without it the text sits on the
                        panel ground (5.09:1 at rest, 4.73:1 on hover). py-px
                        plus the 1px border keeps the old height. */

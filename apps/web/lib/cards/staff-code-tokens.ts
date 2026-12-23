@@ -7,7 +7,7 @@
  * whole run off before the name is split into people and matched." NEO-915
  * (Jason, 2026-12-19: "I'm still unclear why we don't want them to work the
  * same?", "we should store them all"): the codes ARE tags (`attributeTags`,
- * Admin -> Tags), and a code taken off the end of a name is stored in the card's
+ * Catalog -> Tags), and a code taken off the end of a name is stored in the card's
  * `attributes`, as a trailing "LL" is. The tags in force are an argument, never
  * a default: a caller that forgot to read them would otherwise parse with a list
  * nobody chose.

@@ -36,8 +36,9 @@
 //      sticker caption would be over 20, so it is the number and name, blue (NEO-855). No club is in
 //      its player's career, so each card is blue (a live career gap) and is Skipped, writing
 //      nothing to the catalogue players; the end screen counts four still to check. With no name
-//      left waiting, its four parallels build; the ledger says what each added and opens onto
-//      those cards, and Card titles opens on the 13 cards whose title left something out.
+//      left waiting, its four parallels build, "N cards so far" counting up beside the heading
+//      on the two 185-card ones (NEO-933); the ledger says what each added and opens onto those
+//      cards, and Card titles opens on the 13 cards whose title left something out.
 //   5. The built cards carry their runs: Prismatic Blue's copies /5, every Silver Circles
 //      RWB RWB card /3. The Minis' cards keep their own 89M-n numbers.
 //   6. The collection Checklists drill reads the parallel's run beside its name: "/3"
@@ -54,16 +55,19 @@
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { expectAfterMarketplace } from "../../support/marketplace-wait";
 import {
+  CARDS_SO_FAR,
   columnOption,
   columnSearch,
   columnSelection,
   drillToColdManufacturer,
   expectAfterBscSync,
   followParallelBuild,
+  parallelBuildRunning,
   setBuilderReady,
   syncChecklistButton,
 } from "../../support/set-builder";
 import { editCardButton, escapeRe } from "../../support/cards";
+import { holdConvexAction } from "../../support/convex-action-hold";
 import { matchCardsDialog, savedLine, setChecklistPanel } from "../../support/published-checklist";
 import { collectorCascade } from "../../support/collection";
 import {
@@ -178,6 +182,9 @@ test(
   "Set checklist — a Pro Set foil × colour CSV on the set builds its parallels with their print runs, Minis under their subset, and the collection drill shows a uniform run",
   { tag: ["@set-selector", "@parallel-grouping"] },
   async ({ page, signIn, env }) => {
+    // Installed before sign-in: it sits on the Convex sync socket from the first frame. Armed below
+    // for the first parallel's build, so the run waits for the spec there.
+    const firstBuild = await holdConvexAction(page, "parallelChecklistBuild:buildParallelChecklist");
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
 
@@ -346,6 +353,8 @@ test(
     // is blue, so the bar holds at one card of four. "Apply to all" gives #89B-3 the Dodgers too; that
     // card is then blue (the Dodgers are not in its player's career either), so it holds again.
     await expectWalkProgress(page, 1, 4);
+    // That leaves nothing pink, so the parallels start building here, behind the walk (NEO-661).
+    firstBuild.arm();
     expect(await applyNameToAll(page, "Team", "Los Angeles N")).toBe("Linked 1 more card.");
     await expectWalkProgress(page, 1, 4);
     // NEO-855: with its subset #89B-2's sticker caption would be "1989 Pro Set Base Serwinowski"
@@ -374,11 +383,40 @@ test(
     // Skipped, each card is still blue (the gap is read from the data), and nothing is pink.
     await expect(needsYouPill(page)).toHaveAccessibleName(`${CARDS.length} need you`);
 
-    // The save builds the subset's four parallels from its cards. The two BSC lists are each
-    // a BSC card read, under the screen's "Waiting on BuySportsCards" line. NEO-577 (Jason,
-    // 2026-12-08): the run is followed tick by tick, each its own 7 s plus BSC's seconds (GUIDE R5).
-    await followParallelBuild(page, BASE, { what: "the 1989 Pro Set Base parallels build" });
+    // The save builds the subset's four parallels from its cards. NEO-933: while one is built, the
+    // panel counts the cards it has saved. The run began in the walk, with the last pink card
+    // answered, and the first parallel's build has been held since: the page does not hear that it
+    // ended, so its count stays on screen (it can only go up) for as long as axe reads the panel.
+    const what = "the 1989 Pro Set Base parallels build";
+    const building = parallelBuildRunning(page, BASE);
+    await expectAfterMarketplace(page, building.getByText(CARDS_SO_FAR), { platform: "BuySportsCards", what: `${what}: its first count` });
+    await expect(building).toHaveAccessibleName(`Building parallels of ${BASE} — 1 of 4`);
+    await expectAccessible(page, { within: building, label: "The parallel build panel counting its cards" });
+    // R2: axe read the panel it was meant to. The first parallel is still the one on screen with its
+    // count showing, and the hold is why: it caught that build's call. The page sends the call before
+    // the server can save a card, so with a count on screen the hold has seen it however slow the
+    // machine is. (`holding()` would be a race: the build itself may still be running here.)
+    await expect(building).toHaveAccessibleName(`Building parallels of ${BASE} — 1 of 4`);
+    await expect(building.getByText(CARDS_SO_FAR)).toBeVisible();
+    expect(firstBuild.letGo(), "the hold caught the first parallel's build and kept its end from the page").toBe(true);
+
+    // The two BSC lists are each a BSC card read, under the screen's "Waiting on BuySportsCards"
+    // line. NEO-577 (Jason, 2026-12-08) and NEO-933: the run is followed one visible change at a
+    // time (a rise in the count, the next parallel), each its own 7 s plus BSC's seconds (GUIDE R5).
+    const counts = new Map<number, number[]>();
+    await followParallelBuild(page, BASE, {
+      what,
+      onCount: (parallel, count) => counts.set(parallel, [...(counts.get(parallel) ?? []), count]),
+    });
     await expect(page.getByRole("heading", { name: `${BASE} parallels — 4 built` })).toBeVisible();
+    // R2: following the run needs no count, so this does. BSC lists the first two parallels, and the
+    // second is followed from its first moment (the first was held until then): the operator saw its
+    // count go up, more than once and past the four copies, while its 185 cards were added.
+    const rises = (counts.get(2) ?? []).filter((count) => count > CARDS.length);
+    expect(
+      rises.length,
+      `the count rose while the ${ADDED}-card parallel was built (seen, by parallel: ${JSON.stringify([...counts])})`,
+    ).toBeGreaterThan(1);
     // The two Minis build from the subset like any parallel of it (Jason, 2026-11-19). Mini
     // Prismatic Gold is BSC's, and BSC numbers a Mini apart from the subset's 89B-n: its cards
     // are the same players and the numbers differ only in the prefix (89M-1 against 89B-1), so

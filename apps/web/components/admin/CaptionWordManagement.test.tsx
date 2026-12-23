@@ -1,11 +1,11 @@
 /**
- * NEO-856 — `/admin/caption-words`, the words sticker captions are shortened with.
+ * NEO-856 — `/catalog/caption-words`, the words sticker captions are shortened with.
  *
  * What is asserted is what is invisible when it breaks:
  *
  *  1. **Two sections, each with its rows and an Add form**, and an empty list
  *     says so while its Add form stays. (A player's short name is on the player
- *     record, Admin → Players.)
+ *     record, Catalog → Players.)
  *  2. **Add, edit and remove send the right call**: no `id` on an add, the row's
  *     `id` on an edit, nothing sent for an edit that changed nothing.
  *  3. **A server refusal shows as it arrived**, announced, with its fields

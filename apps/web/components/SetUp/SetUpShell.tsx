@@ -26,7 +26,7 @@ import {
  * when a step opens, and the one footer slot every step draws into.
  *
  * It is page content, nothing more: the real wizard sits inside the app's
- * shell (header, nav, the Admin section's tabs), and the demo wraps it in its
+ * shell (header, nav, the Catalog section's tabs), and the demo wraps it in its
  * own page. The card is always at least as tall as the screen leaves room for
  * (NEO-724), so a short step and a long one put the footer, and its Next, in
  * the same place; a long step grows the card and the page scrolls. The footer
@@ -225,7 +225,7 @@ export interface SetUpShellProps {
   nextBusy?: boolean;
   /** The line above the card: a note on the left, links on the right. Left out, there is none. */
   topBar?: ReactNode;
-  /** The title's heading level: 2 inside the app (the Admin section owns the h1), 1 on a page of its own. */
+  /** The title's heading level: 2 inside the app (the Catalog section owns the h1), 1 on a page of its own. */
   headingLevel?: 1 | 2;
   /** The current step. */
   children: ReactNode;

@@ -5,7 +5,7 @@ import { useLayoutEffect } from "react";
  * screen (`min-height: calc(100dvh - top)`), so a card that holds a sticky footer ends at the bottom
  * of the screen whether its content is short or long. A taller card grows past it as usual.
  *
- * The top is measured, not guessed: the app's header, the Admin tabs, a line above the card and the
+ * The top is measured, not guessed: the app's header, the Catalog or Admin sub-tabs, a line above the card and the
  * page's own padding all differ by page and by width, and a line above the card can wrap. It is the
  * offset from the top of the document, so scrolling never changes it; it is measured again when the
  * window or the page's height changes (anything above the card growing or shrinking moves the page's

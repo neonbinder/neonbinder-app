@@ -78,6 +78,8 @@
   /* NEO-931: the Add Cards and Requests section hues. */
   --neon-electric: #5b7cff;
   --neon-magenta: #ee3aee;
+  /* NEO-944: the Catalog section hue. */
+  --neon-lime: #b2f000;
 
   --neon-green-text: #00d558;
   /* Pink as text is a touch lighter than the fill so it reaches 4.5:1 on a
@@ -90,6 +92,7 @@
   --neon-purple-text: #bf80ff;
   --neon-electric-text: #7b96ff;
   --neon-magenta-text: #ff4dff;
+  --neon-lime-text: #b2f000;
 
   --on-neon-green: #000000;
   --on-neon-pink: #000000;
@@ -100,6 +103,7 @@
   --on-neon-purple: #000000;
   --on-neon-electric: #000000;
   --on-neon-magenta: #000000;
+  --on-neon-lime: #000000;
 
   /* A neon fill under the pointer: 85% of the fill over what is behind it. */
   --neon-green-hover: color-mix(in oklab, #00d558 85%, transparent);
@@ -115,6 +119,7 @@
   /* Electric blue fades under 4.5:1 the same way (4.45:1), so it lightens too. */
   --neon-electric-hover: #7b96ff;
   --neon-magenta-hover: color-mix(in oklab, #ee3aee 85%, transparent);
+  --neon-lime-hover: color-mix(in oklab, #b2f000 85%, transparent);
 
   /* Notices: a tinted ground, readable ink, a rule. Dark is the family the
    * app's notices already used most (blue/amber/red/green 900 ground, 200-300
@@ -334,6 +339,7 @@
   --neon-purple-text: #7a2bd9;
   --neon-electric-text: #3a4fe0;
   --neon-magenta-text: #a21caf;
+  --neon-lime-text: #516900;
 
   --neon-green-hover: #33e07c;
   --neon-pink-hover: #ff5cb0;
@@ -344,6 +350,7 @@
   --neon-purple-hover: #b66eff;
   --neon-electric-hover: #7b96ff;
   --neon-magenta-hover: #f566f5;
+  --neon-lime-hover: #c1f333;
 
   --notice-info-bg: #eaf5fc;
   --notice-info-ink: #005f8f;
@@ -567,6 +574,7 @@
   .tab-hue-teal { --tab-hue: var(--neon-teal); --tab-ink: var(--neon-teal-text); --tab-glow: 0 0 12px 2px rgba(0, 229, 192, 0.4), inset 0 0 8px rgba(0, 229, 192, 0.1); }
   .tab-hue-electric { --tab-hue: var(--neon-electric); --tab-ink: var(--neon-electric-text); --tab-glow: 0 0 12px 2px rgba(91, 124, 255, 0.4), inset 0 0 8px rgba(91, 124, 255, 0.1); }
   .tab-hue-magenta { --tab-hue: var(--neon-magenta); --tab-ink: var(--neon-magenta-text); --tab-glow: 0 0 12px 2px rgba(238, 58, 238, 0.4), inset 0 0 8px rgba(238, 58, 238, 0.1); }
+  .tab-hue-lime { --tab-hue: var(--neon-lime); --tab-ink: var(--neon-lime-text); --tab-glow: 0 0 12px 2px rgba(178, 240, 0, 0.4), inset 0 0 8px rgba(178, 240, 0, 0.1); }
 
   /* The right-edge tab. The lit tab is the one NavLink marks aria-current.
    * Dark: the lit tab glows in its hue. Light: every tab wears a 4px edge in
@@ -674,6 +682,7 @@
   --color-neon-purple: var(--neon-purple);
   --color-neon-electric: var(--neon-electric);
   --color-neon-magenta: var(--neon-magenta);
+  --color-neon-lime: var(--neon-lime);
 
   --color-neon-green-text: var(--neon-green-text);
   --color-neon-pink-text: var(--neon-pink-text);
@@ -684,6 +693,7 @@
   --color-neon-purple-text: var(--neon-purple-text);
   --color-neon-electric-text: var(--neon-electric-text);
   --color-neon-magenta-text: var(--neon-magenta-text);
+  --color-neon-lime-text: var(--neon-lime-text);
 
   --color-on-neon-green: var(--on-neon-green);
   --color-on-neon-pink: var(--on-neon-pink);
@@ -694,6 +704,7 @@
   --color-on-neon-purple: var(--on-neon-purple);
   --color-on-neon-electric: var(--on-neon-electric);
   --color-on-neon-magenta: var(--on-neon-magenta);
+  --color-on-neon-lime: var(--on-neon-lime);
 
   --color-neon-green-hover: var(--neon-green-hover);
   --color-neon-pink-hover: var(--neon-pink-hover);
@@ -704,6 +715,7 @@
   --color-neon-purple-hover: var(--neon-purple-hover);
   --color-neon-electric-hover: var(--neon-electric-hover);
   --color-neon-magenta-hover: var(--neon-magenta-hover);
+  --color-neon-lime-hover: var(--neon-lime-hover);
 
   --color-notice-info-bg: var(--notice-info-bg);
   --color-notice-info-ink: var(--notice-info-ink);

@@ -22,7 +22,7 @@ import * as Sentry from "@sentry/react";
 import ProtectedLayout from "@/src/layouts/ProtectedLayout";
 import BinderLayout from "@/src/layouts/binder-layout";
 import AdminLayout from "@/src/layouts/AdminLayout";
-import AdminSectionLayout from "@/src/layouts/admin-section-layout";
+import AdminSectionLayout, { CatalogSectionLayout } from "@/src/layouts/admin-section-layout";
 import ProfileLayout from "@/src/layouts/profile-layout";
 import EbayReturnLanding from "@/app/profile/ebay/page";
 import PrintLayout from "@/src/layouts/print-layout";
@@ -32,6 +32,7 @@ import {
   Deferred,
   PrefetchBinderTabs,
   loadAdminHub,
+  loadCatalogHub,
   loadCollection,
   loadDashboard,
   loadInventory,
@@ -40,6 +41,7 @@ import {
   loadProfilePublic,
 } from "@/src/routes/lazy-routes";
 import { APP_BOUNDARY_OPTIONS } from "@/src/routes/chunk-reload";
+import { catalogRedirectRoutes } from "@/src/routes/catalog-redirects";
 
 // Pages. Only Home (the landing page, and the first paint for most visitors)
 // ships in the entry bundle; every other page is its own chunk, fetched when
@@ -100,6 +102,7 @@ const ProfilePrizes = lazy(() => import("@/app/profile/prizes/page"));
 const ProfileApiKeys = lazy(() => import("@/app/profile/api-keys/page"));
 const ProfileSettings = lazy(() => import("@/app/profile/settings/page"));
 const AdminHub = lazy(loadAdminHub);
+const CatalogHub = lazy(loadCatalogHub);
 const AdminSetBuilder = lazy(() => import("@/app/admin/set-builder/page"));
 const AdminSetsToBuild = lazy(() => import("@/app/admin/sets-to-build/page"));
 const AdminPlayers = lazy(() => import("@/app/admin/players/page"));
@@ -139,7 +142,7 @@ const DashboardDemoPage = lazy(() => import("@/app/dashboard/demo/DashboardDemoP
 const DashboardDemoCollection = lazy(() => import("@/app/dashboard/demo/CollectionDemoRoute"));
 // NEO-681 — the Set Up wizard prototype: hard-coded, logged out, no Convex.
 const SetUpDemo = lazy(() => import("@/app/admin/set-builder/set-up-demo/page"));
-// NEO-681 — the real Set Up wizard: a sub-page of the Set Builder, inside the Admin section.
+// NEO-681 — the real Set Up wizard: a sub-page of the Set Builder, inside the Catalog section.
 const SetUp = lazy(() => import("@/app/admin/set-builder/set-up/page"));
 
 const clerkPubKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
@@ -166,7 +169,7 @@ function LegacyPlaceholders() {
  */
 function LegacySetSelector() {
   const { search } = useLocation();
-  return <Navigate to={`/admin/set-builder${search}`} replace />;
+  return <Navigate to={`/catalog/set-builder${search}`} replace />;
 }
 
 /**
@@ -380,14 +383,16 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
               />
               <Route path="/design/primitives" element={<Deferred><DesignPrimitives /></Deferred>} />
               {/* Admin-only routes — redirected to /dashboard for non-admins.
-                  AdminLayout is the AUTHORIZATION gate; AdminSectionLayout
-                  inside it is the visual shell with the sub-tabs (NEO-155). */}
+                  AdminLayout is the AUTHORIZATION gate; the section layouts
+                  inside it are the visual shells with the sub-tabs (NEO-155):
+                  Catalog builds the card catalogue (NEO-944), Admin runs the
+                  operations tools. */}
               <Route element={<AdminLayout />}>
-                <Route path="/admin" element={<AdminSectionLayout />}>
-                  <Route index element={<Deferred><AdminHub /></Deferred>} />
+                <Route path="/catalog" element={<CatalogSectionLayout />}>
+                  <Route index element={<Deferred><CatalogHub /></Deferred>} />
                   <Route path="set-builder" element={<Deferred><AdminSetBuilder /></Deferred>} />
                   {/* NEO-681 — the Set Up wizard, a sub-page of the Set Builder: it
-                      renders in the app's header and nav, under the Admin tabs with
+                      renders in the app's header and nav, under the Catalog tabs with
                       Set Builder lit (the tab matches by prefix). */}
                   <Route path="set-builder/set-up" element={<Deferred><SetUp /></Deferred>} />
                   {/* NEO-780 — this year's sets that still need building. */}
@@ -406,18 +411,21 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
                       name; this is where an operator says which of those rows
                       are one continuous club. */}
                   <Route path="franchises" element={<Deferred><AdminFranchises /></Deferred>} />
-                  {/* NEO-170 — operator view of every user's placeholder
-                      pipeline runs, with the abort lever. The queries behind
-                      it are requireAdmin server-side. Landed top-level while
-                      this section didn't exist yet; its own header comment
-                      planned this exact move. */}
-                  <Route path="pipeline-runs" element={<Deferred><PipelineRuns /></Deferred>} />
+                </Route>
+                <Route path="/admin" element={<AdminSectionLayout />}>
+                  <Route index element={<Deferred><AdminHub /></Deferred>} />
                   {/* NEO-361 — collectors' card and set requests. The
                       functions behind it are requireAdmin server-side. */}
                   <Route path="card-requests" element={<Deferred><AdminCardRequests /></Deferred>} />
                   {/* NEO-370 — every collector's marketplace sync, read-only.
                       The functions behind it are requireAdmin server-side. */}
                   <Route path="sync-status" element={<Deferred><AdminSyncStatus /></Deferred>} />
+                  {/* NEO-170 — operator view of every user's placeholder
+                      pipeline runs, with the abort lever. The queries behind
+                      it are requireAdmin server-side. Landed top-level while
+                      this section didn't exist yet; its own header comment
+                      planned this exact move. */}
+                  <Route path="pipeline-runs" element={<Deferred><PipelineRuns /></Deferred>} />
                 </Route>
                 {/* The old top-level routes. Kept forever rather than 404ing:
                     /set-selector is bookmarked, and most E2E specs navigate
@@ -427,6 +435,8 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
                     green across the rename. /pipeline-runs gets the
                     same treatment for the NEO-170 era. */}
                 <Route path="/set-selector" element={<LegacySetSelector />} />
+                {/* NEO-944 — the catalogue tools' old /admin URLs. */}
+                {catalogRedirectRoutes}
                 <Route
                   path="/pipeline-runs"
                   element={<Navigate to="/admin/pipeline-runs" replace />}

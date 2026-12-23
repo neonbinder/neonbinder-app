@@ -11,6 +11,7 @@ colors:
   neon-purple: "#A44AFF"
   neon-electric: "#5B7CFF"
   neon-magenta: "#EE3AEE"
+  neon-lime: "#B2F000"
   ink-on-neon: "#000000"
   dark-surface: "#0A0A0A"
   dark-raised: "#1E2939"
@@ -55,6 +56,7 @@ colors:
   light-neon-purple-text: "#7A2BD9"
   light-neon-electric-text: "#3A4FE0"
   light-neon-magenta-text: "#A21CAF"
+  light-neon-lime-text: "#516900"
   paper: "#FFFFFF"
 typography:
   display:
@@ -171,12 +173,13 @@ The ESLint rule `theme/no-raw-palette` bans, in `app/`, `components/`, `src/` an
 - **Marquee Cyan** (`neon-blue`): secondary buttons, the Collection tab, the light mode's offset shadow.
 - **Hazard Yellow** (`neon-yellow`): Inventory; also warnings.
 - **Admin Orange** (`neon-orange`): Admin and other gated features.
+- **Catalog Lime** (`neon-lime`, NEO-944): the admin's Catalog tab, `tab-hue-lime`, its sub-tabs and the Sets to Build count. It sits between Inventory's yellow and Dashboard's green. Like both, its fill is faint on white (1.4:1), so in light it is never the only signal.
 - **Label Teal** (`neon-teal`): Print Shop, shipping and labels.
 - **Add Cards Violet** (`neon-purple`): the Add Cards tab, `tab-hue-purple`, and the tertiary button.
 - **Electric Blue** (`neon-electric`, NEO-931): Profile, `tab-hue-electric`.
 - **Requests Magenta** (`neon-magenta`, NEO-931): the Requests tab, `tab-hue-magenta`, its count pill, the "New reply" / "New message" tag and the rule on the other side's words in a thread. Not the negative pink: it never marks a cancel, a delete or an error.
 
-Each hue plays three roles: the fill (`bg-neon-X`, borders, rings), the hue as text on the page (`text-neon-X-text`), and the ink on the fill (`text-on-neon-X`, black in both modes). In dark the text is the fill itself, except four hues lifted a touch so they reach 4.5:1 on a graphite card: violet #B56BFF (the fill is under 4.5:1), pink #FF40A3 (the fill is 4.27:1), electric blue #7B96FF (the fill is 4.03:1) and magenta #FF4DFF (the fill is 4.52:1). In light every hue is deepened to 4.5:1 on white (green #007A3B, pink #C40068, cyan #006DA6, yellow #7A6400, orange #9A4D00, teal #007060, violet #7A2BD9, electric blue #3A4FE0, magenta #A21CAF). A neon fill under the pointer is `bg-neon-X-hover`.
+Each hue plays three roles: the fill (`bg-neon-X`, borders, rings), the hue as text on the page (`text-neon-X-text`), and the ink on the fill (`text-on-neon-X`, black in both modes). In dark the text is the fill itself, except four hues lifted a touch so they reach 4.5:1 on a graphite card: violet #B56BFF (the fill is under 4.5:1), pink #FF40A3 (the fill is 4.27:1), electric blue #7B96FF (the fill is 4.03:1) and magenta #FF4DFF (the fill is 4.52:1). In light every hue is deepened to 4.5:1 on white (green #007A3B, pink #C40068, cyan #006DA6, yellow #7A6400, orange #9A4D00, teal #007060, violet #7A2BD9, electric blue #3A4FE0, magenta #A21CAF, lime #516900). A neon fill under the pointer is `bg-neon-X-hover`.
 
 ### Surfaces, lines and ink
 
@@ -258,7 +261,7 @@ A notice ink also stands alone as text on a dialog's `raised-deep` ground, with 
 
 **The Text Is Not The Fill Rule.** Neon used as text is `text-neon-X-text`, never `text-neon-X`. In dark they match (violet, pink, electric blue and magenta aside); in light the fill is not legible enough as text.
 
-**The One Hue Per Section Rule.** A section's colour is fixed by its tab (Dashboard green, Collection cyan, Inventory yellow, Add Cards violet, Requests magenta, Admin orange, Print Shop teal, Profile electric blue). It governs the section's identity: its tab, its headings, its emphasis. Don't borrow another section's hue for that.
+**The One Hue Per Section Rule.** A section's colour is fixed by its tab (Dashboard green, Collection cyan, Inventory yellow, Add Cards violet, Requests magenta, Catalog lime, Admin orange, Print Shop teal, Profile electric blue). It governs the section's identity: its tab, its headings, its emphasis. Don't borrow another section's hue for that.
 
 **The Own Hue Per Tool Rule.** Inside a section, a set of sibling tools shown side by side (the Print Shop index, the landing page's feature cards) gives each tool's icon, and its hover edge, its own neon hue, no two alike where the set allows. That is the one place a section shows hues other than its own, because there the colour tells the tools apart rather than saying where you are. Pink (negative: cancel and destructive) is never an icon hue. Where a tool appears in two such sets it takes the same hue in both where it can: Spine Labels are orange on the Print Shop index and on the landing page.
 
@@ -376,7 +379,7 @@ A row's button is named "Row N, X cards" and a divider's by its own text, `aria-
 Every card in a box is drawn whole, in a row, on the table strip and on a visitor's share page alike (Jason, 2026-12-14: "show whole cards in unsorted boxes too"): the face is a divider card's size, 72px by 72*7/5 (100.8px), not a 66px card top, and it lifts 6px as a whole (art, ring and quantity badge together) when pointed at or focused. Every row's list and the not-sorted strip leave 14px of headroom above the cards for that lift and its ring, an owner's row picker stays under its card, and a pile's seam texture (`--face-h`) is a whole card tall. A tile off screen holds 101px of height (133px with an owner's picker, 149px on a phone) until it is drawn. The Up for Trade pile keeps its 66px card tops until NEO-826 redraws it. Dig deeper is gone from every box desk.
 
 ### Navigation: Binder Index Tabs (signature)
-The right-edge vertical tab stack is the binder metaphor made literal. Each tab is an icon plus a `text-base` label in `ink-3` at rest. Every tab is 170px wide; a resting tab sits 10px past the right edge and the active one slides fully out (hover pulls a resting tab out 6px), so the movement is a transform, never a width change. The active tab takes its section hue for text; in dark it sits on `raised-deep` and glows, in light every tab carries a 4px edge in its hue and the lit one 6px with a soft drop. A tab can carry an unread count (`tab-count`, NEO-720): text beside the label in a small pill, the tab's hue as the fill with black ink. The link's name stays its label, and the count is its `aria-describedby` ("3 unread", "99+ unread"); only Requests (the collector's count) and Admin (the crew's, admins only) carry one. The Admin section's own nav adds one more (NEO-916): Collector Requests carries the number of open requests in `tab-count tab-count-pink` (neon pink with `on-neon-pink` ink, the one count that asks an admin to act), described as "3 open". On a phone the same count sits on the menu row, and the menu toggle gets a dot while either count is above zero. Below 1024px the same destinations live in a slide-in panel from the right (0.24s, expo ease-out; a 0.15s fade under reduced motion).
+The right-edge vertical tab stack is the binder metaphor made literal. Each tab is an icon plus a `text-base` label in `ink-3` at rest. Every tab is 170px wide; a resting tab sits 10px past the right edge and the active one slides fully out (hover pulls a resting tab out 6px), so the movement is a transform, never a width change. The active tab takes its section hue for text; in dark it sits on `raised-deep` and glows, in light every tab carries a 4px edge in its hue and the lit one 6px with a soft drop. A tab can carry an unread count (`tab-count`, NEO-720): text beside the label in a small pill, the tab's hue as the fill with black ink. The link's name stays its label, and the count is its `aria-describedby` ("3 unread", "99+ unread"); only Requests (the collector's count) and Admin (the crew's, admins only) carry one. An admin has two tool sections, each with its own row of sub-tabs that fits one line on a desktop: Catalog (NEO-944: Sets to Build, Set Builder, Players, Teams, Franchises, Leagues, Tags, Caption Words), which carries no count, and Admin (Collector Requests, Sync Status, Pipeline Runs). A list of more than eight tabs (an admin's nine) tightens from 740px of window height and under, and again from 590px (tabs 40px tall, 2px apart); a shorter one tightens from 680px only, so the stack stays clear of the header (nine tabs from about 534px of height up). The Admin section's own nav adds one more count (NEO-916): Collector Requests carries the number of open requests in `tab-count tab-count-pink` (neon pink with `on-neon-pink` ink, the one count that asks an admin to act), described as "3 open". On a phone the same count sits on the menu row, and the menu toggle gets a dot while either count is above zero. Below 1024px the same destinations live in a slide-in panel from the right (0.24s, expo ease-out; a 0.15s fade under reduced motion).
 
 ### Header and Wordmark
 The sticky header carries the brand mark and Neon wordmark at left and account actions at right, with sign-out as a Show-Sign Pink button (leaving, not destroying). The pulling logo appears on the public hero only, where it switches on once like a neon sign (dark, two flickers, lit, then it holds). It never loops, and under reduced motion it is simply lit.

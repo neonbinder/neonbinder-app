@@ -74,11 +74,14 @@ Reference specs that show the patterns below:
      site; (3) a step that ALSO drives SportLots keeps its old ceiling while
      SportLots is live and follows (1) and (2) while it is paused, through
      `expectStepWithSportLots` (`support/marketplace-wait.ts`), the one place a
-     budget branches on `env.SL_PAUSED`. A parallel build is followed one parallel at
-     a time (Jason, 2026-12-08, NEO-722): each "Building parallels of X — k of N"
-     heading change is a change the operator sees, so each tick gets its own 7 s
-     plus BSC credit through `followParallelBuild` (`support/set-builder.ts`), never
-     one wait across the whole run. Never invent a number: a measurement from
+     budget branches on `env.SL_PAUSED`. A parallel build is followed one
+     visible change at a time (Jason, 2026-12-08, NEO-722; 2026-12-22, NEO-933:
+     "7 seconds for each change in the count instead of for the whole parallel"):
+     each "Building parallels of X — k of N" heading change, and each rise in the
+     "60 cards so far" beside it, is a change the operator sees, so each gets its
+     own 7 s plus BSC credit through `followParallelBuild`
+     (`support/set-builder.ts`), never one wait across the whole run. A count that
+     stands still or falls gets nothing. Never invent a number: a measurement from
      a green run, plus 7 s. The measurements in the site comments ("measured on
      the #487 merge-group run (GUIDE)") come from the #487 merge-group run,
      GitHub Actions run 43725066956. If a tightened step goes red in CI, restore that one
@@ -374,10 +377,16 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   `syncChecklistButton`, and the drills `drillToSet` (2024 Topps Chrome),
   `drillToBaseVariant`, `drillToColdManufacturer`, `drillToCustom`,
   `drillToCustomSet`, `customSport`, `readAttachedTwinId`,
-  `followParallelBuild(page, source, { what })` (NEO-722: follows a parallel build's
-  "Building parallels of <source> — k of N" heading tick by tick, each tick its own
-  `expectAfterMarketplace` labelled `<what>: parallel k of N`, fails when k does not
-  advance, returns the end heading's text, e.g. "Base parallels — stopped after 1 of N").
+  `followParallelBuild(page, source, { what, onCount? })` (NEO-722, NEO-933: follows a
+  parallel build one visible change at a time: a later "Building parallels of <source> —
+  k of N" heading, a rise in the "60 cards so far" beside it, or the end heading. Each is
+  its own `expectAfterMarketplace` labelled `<what>: parallel k of N`; fails when nothing
+  changes in a budget (naming the last count seen) or k does not advance; returns the end
+  heading's text, e.g. "Base parallels — stopped after 1 of N". It never requires a count, because a
+  small parallel may show none: a spec that must see one collects `onCount(k, count)` and
+  asserts it, as `set-checklist-foil-colour-pro-set-metal` does; that only a rise counts is
+  unit tested in `lib/playwright-support/follow-parallel-build.test.ts`), and
+  `parallelBuildRunning(page, source)` (the running panel's region, for the count and axe).
   Overrides are an
   options object: `drillToSet(page, env, { set: "Topps Stars of MLB Network" })`.
   `openAttributesPanel(page)` opens the selected row's attributes panel when it
@@ -398,7 +407,9 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   to the next call of that one action until `release()`, so a client race
   ("arrived while the call was still out") is staged on cue, not by timing.
   The server has run the action already; only the page's answer waits.
-  `holding()` says the answer arrived and is held.
+  `holding()` says the answer arrived and is held; `letGo()` ends the hold whether
+  or not it has (a build too big to wait out) and returns whether it was in force
+  until then: assert that it is true, or a hold that caught nothing passes unseen.
 - `support/dashboard.ts` (NEO-845): the signed-in `/dashboard` greets at once and
   its sections fill in one by one, so the greeting proves only that the page is
   mounted. `expectDashboardLoaded(page, { gate? })` waits for the greeting (within
@@ -407,14 +418,14 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   `isVisible()` branch, a `boundingBox()`, or leaving a page whose visit must have
   been stamped. `holdOneOffReads(page)` holds the page's one-off reads
   (`POST /api/query`) until `release()`, to stand in the loading state on cue.
-- `support/caption-words.ts` (NEO-856): Admin -> Caption Words (`openCaptionWordsTab`,
+- `support/caption-words.ts` (NEO-856): Catalog -> Caption Words (`openCaptionWordsTab`,
   `addAbbreviation`, `addDroppableWord`, the section, row and refusal locators), and
   a player's "Short caption name" on his own record (`openPlayerRecord`,
   `shortCaptionNameField`, `saveShortCaptionName`). The table is global: name only your
   own rows, and wrap the body in
   `withCaptionWordCleanup(page, env.ATTEMPT_TOKEN, body, { player? })`, `player` being
   one your spec made and gave a short name (SET-REGISTRY.md, "Caption words").
-- `support/tags.ts` (NEO-915): Admin -> Tags (`openTagsTab`, `addTag`, `setTag` for a tag's
+- `support/tags.ts` (NEO-915): Catalog -> Tags (`openTagsTab`, `addTag`, `setTag` for a tag's
   chip and name in one Save, `forgetTag`, `tagSays` for what a row reads, the list, row,
   field and notice locators) and a card drawer's two readings of a stored tag: `subsetChip`,
   the toggle of a tag with a chip, and `cardTagPill`, the pill of a tag without one. The list
@@ -459,7 +470,7 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   "saved" state, so a spec that reloads or navigates after a pull first reads
   the list in a second tab (`inventory-pick-list`'s `fromServer`).
 - `support/placeholder-intake.ts`: the placeholder tool's real intake at `/print/placeholders` (NEO-529); the `placeholders/pipeline-*`, `flip-edge` and join-and-refusal specs drop the committed scans (`public/placeholder-fixtures{,-corner,-fullbleed}/`, order from each `manifest.json`) on the drop zone: `placeholderScans(set, { backFirst })` (absolute paths; back-first swaps each adjacent pair in one `setInputFiles` call), `startPlaceholderBatch(page, files)` (drop, then the run view or the active-batch cap alert; on the cap it discards the running batches through "Recent runs" and drops again; any other refusal, the 12-starts-an-hour limit included, fails by name), `discardRunningBatches`, `finishPlaceholderBatch(page, pairs)` (axe on the dialog, "N pairs ready to print."), and `discardIfStillOpen(page, testInfo, { all })` for each spec's `afterEach` (works on a second page so the red run's screenshot stays whole; `all` discards every running batch, for a spec that starts runs on more than one page). Three Jason-approved ceilings, recorded with their measurements in the file (2026-11-13, and the fast read 2026-11-15): `UPLOAD_CEILING` 18 s (drop to "Uploaded 6 of 6 images.", measured 4.1-10.6 s), `HEAVY_CEILING` 150 s (escalating state to "Finish the batch" on the heavy path, measured 84-128 s on a photo service PR, which has no result cache and 3 heavy instances, and 6.4-73.2 s on other PRs), and `FAST_READ_CEILING` 15 s ("Uploaded 6 of 6 images." to "All 6 photos read." on the fast path: about 3.2 s alone, 7.9 s observed with 2 of the preview's 3 fast slots held by another shard, about 10.5 s worst case; void if the preview's fast pool width changes). Everything else a placeholder spec waits for is 7 s. No placeholder spec proves fast versus heavy; that split is covered by the preprocess service's pytest. The batch-level cold-start notice is proven by unit tests, not E2E (the escalating state outlasts the upload by only 3-4 s on a warm pool).
-- `support/players.ts`: `/admin/players` (`expectPlayersLoaded`,
+- `support/players.ts`: `/catalog/players` (`expectPlayersLoaded`,
   `emptyListAndPickSport`, `addPlayerByHand`, `addPlayerWithStint`).
 - `support/profile.ts`: `fillPublicProfile`.
 - `support/recorded-names.ts`: `recordedNoMatchPlayer(env, pool)`, a real
@@ -1268,7 +1279,7 @@ assert, by name.
 **What the pause changes on screen** (so you recognise it in a failure
 screenshot). Paused-specific UI exists at exactly three places: the Profile
 SportLots tab shows the amber "SportLots is on pause" card instead of the
-connected/re-auth card; `/admin/set-builder` opens for a BSC-only admin (a
+connected/re-auth card; `/catalog/set-builder` opens for a BSC-only admin (a
 paused platform is not a required credential) with an amber "SportLots is on
 pause." strip above its heading; and a per-column "done" notice carrying
 "SportLots is on pause: nothing from SportLots was asked for or changed."
@@ -1377,7 +1388,7 @@ answer. What that changes:
   into a slow drain.
 - **The live lane is proved by ONE spec:**
   `tests/admin/player-live-wikidata-enrichment.spec.ts`. It adds a real Hall
-  of Famer by hand on `/admin/players` (a name absent from the recording and
+  of Famer by hand on `/catalog/players` (a name absent from the recording and
   from every checklist the suite commits) and waits for "Remove Sync Links"
   in the detail header, which shows only once a link is held (for a hand-added
   Hockey player, the Wikidata id the enrichment stored; the panel shows no

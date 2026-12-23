@@ -137,7 +137,7 @@ function LocationProbe() {
   return <span data-testid="search">{useLocation().search}</span>;
 }
 
-const render = (ui: ReactElement, entry = "/admin/franchises") =>
+const render = (ui: ReactElement, entry = "/catalog/franchises") =>
   renderBare(
     <MemoryRouter initialEntries={[entry]}>
       {ui}
@@ -160,7 +160,7 @@ beforeEach(() => {
 
 describe("the thread", () => {
   it("renders dated teams as an ordered rail and undated ones outside it", () => {
-    renderAt("/admin/franchises?franchise=f-titans");
+    renderAt("/catalog/franchises?franchise=f-titans");
 
     // The dated rail is an <ol> — the markup itself says "sequence", which is
     // what a screen reader gets instead of the decorative rail.
@@ -182,7 +182,7 @@ describe("the thread", () => {
   });
 
   it("takes a team off the thread with null, and sends nothing else", async () => {
-    renderAt("/admin/franchises?franchise=f-titans");
+    renderAt("/catalog/franchises?franchise=f-titans");
 
     fireEvent.click(screen.getByRole("button", { name: "Remove Houston Oilers" }));
 
@@ -203,14 +203,14 @@ describe("the thread", () => {
     // franchise deleted under the operator shows as a selectable row whose
     // panel has nothing behind it. The panel says so and points at the list
     // rather than rendering an empty shell.
-    renderAt("/admin/franchises?franchise=f-nats");
+    renderAt("/catalog/franchises?franchise=f-nats");
     expect(screen.getByText(/That franchise is gone/)).toBeTruthy();
   });
 });
 
 describe("renaming", () => {
   it("saves the new name and leaves every team alone", async () => {
-    renderAt("/admin/franchises?franchise=f-titans");
+    renderAt("/catalog/franchises?franchise=f-titans");
 
     fireEvent.change(screen.getByLabelText("Franchise name"), {
       target: { value: "Tennessee Titans" },
@@ -228,7 +228,7 @@ describe("renaming", () => {
   });
 
   it("cannot save a name that has not changed", () => {
-    renderAt("/admin/franchises?franchise=f-titans");
+    renderAt("/catalog/franchises?franchise=f-titans");
     expect(
       screen.getByRole("button", { name: "Save name" }),
     ).toHaveProperty("disabled", true);
@@ -238,7 +238,7 @@ describe("renaming", () => {
     mockSave.mockRejectedValue(
       new ConvexError("Another franchise in this sport is already called Ravens."),
     );
-    renderAt("/admin/franchises?franchise=f-titans");
+    renderAt("/catalog/franchises?franchise=f-titans");
 
     fireEvent.change(screen.getByLabelText("Franchise name"), {
       target: { value: "Ravens" },
@@ -256,7 +256,7 @@ describe("renaming", () => {
     // A plain Error reaches the client as "Server Error" in production, so the
     // fallback is what the operator actually reads.
     mockSave.mockRejectedValue(new Error("boom"));
-    renderAt("/admin/franchises?franchise=f-titans");
+    renderAt("/catalog/franchises?franchise=f-titans");
 
     fireEvent.change(screen.getByLabelText("Franchise name"), {
       target: { value: "Ravens" },
@@ -275,7 +275,7 @@ describe("the ?franchise deep link", () => {
       .spyOn(Element.prototype, "scrollIntoView")
       .mockImplementation(() => {});
 
-    renderAt("/admin/franchises?franchise=f-titans");
+    renderAt("/catalog/franchises?franchise=f-titans");
 
     expect(row("Titans / Oilers").getAttribute("aria-current")).toBe("true");
     expect(scrollIntoView).toHaveBeenCalled();
@@ -283,7 +283,7 @@ describe("the ?franchise deep link", () => {
   });
 
   it("writes the selection to the URL when a row is clicked", async () => {
-    renderAt("/admin/franchises");
+    renderAt("/catalog/franchises");
     fireEvent.click(row("Nationals / Expos"));
     await waitFor(() =>
       expect(screen.getByTestId("search").textContent).toBe("?franchise=f-nats"),
@@ -291,14 +291,14 @@ describe("the ?franchise deep link", () => {
   });
 
   it("leaves the screen alone for an id this deployment does not have", () => {
-    renderAt("/admin/franchises?franchise=f-gone");
+    renderAt("/catalog/franchises?franchise=f-gone");
     expect(row("Titans / Oilers").getAttribute("aria-current")).toBeNull();
   });
 });
 
 describe("starting a franchise", () => {
   it("creates one and opens it", async () => {
-    renderAt("/admin/franchises");
+    renderAt("/catalog/franchises");
     fireEvent.click(screen.getByRole("button", { name: "Start a franchise" }));
     fireEvent.change(screen.getByLabelText("Franchise name"), {
       target: { value: "Ravens" },
@@ -326,7 +326,7 @@ describe("starting a franchise", () => {
    * the accessibility tree does not model occlusion. A human saw nothing.
    */
   it("renders the confirmation in the detail column, pinned under the header", async () => {
-    renderAt("/admin/franchises");
+    renderAt("/catalog/franchises");
     fireEvent.click(screen.getByRole("button", { name: "Start a franchise" }));
     fireEvent.change(screen.getByLabelText("Franchise name"), {
       target: { value: "Ravens" },
@@ -347,7 +347,7 @@ describe("starting a franchise", () => {
 
   it("opens the existing one instead of failing on a duplicate", async () => {
     mockFindOrCreate.mockResolvedValue({ id: "f-titans", created: false });
-    renderAt("/admin/franchises");
+    renderAt("/catalog/franchises");
     fireEvent.click(screen.getByRole("button", { name: "Start a franchise" }));
     fireEvent.change(screen.getByLabelText("Franchise name"), {
       target: { value: "Oilers Titans" },
@@ -371,7 +371,7 @@ describe("starting a franchise", () => {
  */
 describe("keyboard and focus", () => {
   it("puts focus back on the trigger when the add form is dismissed", () => {
-    renderAt("/admin/franchises");
+    renderAt("/catalog/franchises");
     const trigger = screen.getByRole("button", { name: "Start a franchise" });
     fireEvent.click(trigger);
 
@@ -385,7 +385,7 @@ describe("keyboard and focus", () => {
   });
 
   it("puts focus back on the trigger when Cancel is pressed", () => {
-    renderAt("/admin/franchises");
+    renderAt("/catalog/franchises");
     const trigger = screen.getByRole("button", { name: "Start a franchise" });
     fireEvent.click(trigger);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -400,7 +400,7 @@ describe("keyboard and focus", () => {
     mockSaveTeamFields.mockImplementation(
       () => new Promise<null>((r) => (resolve = () => r(null))),
     );
-    renderAt("/admin/franchises?franchise=f-titans");
+    renderAt("/catalog/franchises?franchise=f-titans");
 
     const first = screen.getByRole("button", { name: "Remove Houston Oilers" });
     const second = screen.getByRole("button", {
@@ -423,7 +423,7 @@ describe("keyboard and focus", () => {
 
 describe("the list", () => {
   it("filters by sport and counts the teams on each thread", () => {
-    renderAt("/admin/franchises");
+    renderAt("/catalog/franchises");
     expect(screen.getByText("2 of 2 franchises")).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("Sport"), {
@@ -434,7 +434,7 @@ describe("the list", () => {
   });
 
   it("invites the operator to act when there is nothing to show", () => {
-    renderAt("/admin/franchises");
+    renderAt("/catalog/franchises");
     fireEvent.change(screen.getByLabelText("Filter franchises"), {
       target: { value: "zzz" },
     });
@@ -455,7 +455,7 @@ describe("FranchiseManagement — a franchise outside the list window", () => {
     // `franchises.get` answers for it, which is the whole point: the list is a
     // way to FIND a franchise, not the definition of which ones exist.
     mockFindOrCreate.mockResolvedValue({ id: "f-titans", created: true });
-    renderAt("/admin/franchises");
+    renderAt("/catalog/franchises");
 
     fireEvent.click(screen.getByRole("button", { name: "Start a franchise" }));
     fireEvent.change(screen.getByLabelText("Franchise name"), {
@@ -475,7 +475,7 @@ describe("FranchiseManagement — a franchise outside the list window", () => {
   it("still renders the panel when the row is missing from the list", () => {
     // The window case itself: a deep link to a franchise the capped list never
     // returned. Before the fix this fell through to the empty state.
-    renderAt("/admin/franchises?franchise=f-titans");
+    renderAt("/catalog/franchises?franchise=f-titans");
     expect(screen.getByText("The thread")).toBeTruthy();
     // No row is highlighted, because the list genuinely does not hold it — and
     // that is honest rather than broken.

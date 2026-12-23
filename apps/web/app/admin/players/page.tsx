@@ -1,9 +1,9 @@
 import PlayerManagement from "@/components/admin/PlayerManagement";
 
 /**
- * /admin/players — Player Management (NEO-212).
+ * /catalog/players — Player Management (NEO-212).
  *
- * The mirror of /admin/teams, and it lands for the same reason that one did:
+ * The mirror of /catalog/teams, and it lands for the same reason that one did:
  * players are globally-shared rows created mid-import by the checklist
  * reconciler and the entity-review wizard, and until now there was no screen on
  * which to search them, add one by hand, or correct one that came in wrong.

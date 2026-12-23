@@ -122,7 +122,7 @@ describe("SyncReportReview", () => {
       "/admin/sync-status?owner=user_9",
     );
     expect(screen.getByRole("link", { name: "Open the set builder" }).getAttribute("href")).toBe(
-      "/admin/set-builder?sport=sp&year=yr&brand=br&set=st&type=base",
+      "/catalog/set-builder?sport=sp&year=yr&brand=br&set=st&type=base",
     );
   });
 

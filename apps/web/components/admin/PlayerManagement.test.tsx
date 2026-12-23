@@ -1,5 +1,5 @@
 /**
- * NEO-212 — `/admin/players`, the screen for finding, adding and correcting
+ * NEO-212 — `/catalog/players`, the screen for finding, adding and correcting
  * globally-shared player rows.
  *
  * What is asserted here is the set of behaviours that are invisible when they
@@ -1736,7 +1736,7 @@ describe("PlayerManagement — the detail panel", () => {
     // Jason, 2026-12-05: "edit stint is more valuable as the default click
     // option rather than linking to team". The row text is one button, so the
     // row still reads as a single piece of text, and nothing in the list links
-    // to /admin/teams any more.
+    // to /catalog/teams any more.
     render(<PlayerManagement />);
     selectGriffey();
 
@@ -3130,7 +3130,7 @@ describe("PlayerManagement — accessibility", () => {
 /**
  * NEO-235 — `?player=<id>`, a link into this screen that opens one player.
  *
- * (The detail panel used to link every stint to `/admin/teams?team=<id>`;
+ * (The detail panel used to link every stint to `/catalog/teams?team=<id>`;
  * NEO-735 removed that.) A way back is only useful if this screen's own history
  * entry names the player who was open, which is why selecting writes the param
  * with `replace` rather than
@@ -3178,7 +3178,7 @@ describe("PlayerManagement — the ?player deep link", () => {
     // "no such player" for everyone past the cap — on the screen whose whole
     // job is to be reachable by id.
     management = { players: [RICE], totalCount: 500, truncated: true };
-    renderAt("/admin/players?player=p-griffey");
+    renderAt("/catalog/players?player=p-griffey");
 
     expect(screen.getByLabelText("Player name")).toHaveProperty(
       "value",
@@ -3214,7 +3214,7 @@ describe("PlayerManagement — the ?player deep link", () => {
       },
     );
 
-    renderAt("/admin/players?player=p-trout");
+    renderAt("/catalog/players?player=p-trout");
 
     expect(listRow(/Mike Trout/).getAttribute("aria-current")).toBe("true");
     expect(listRow(/Ken Griffey Jr\./).getAttribute("aria-current")).toBeNull();
@@ -3235,7 +3235,7 @@ describe("PlayerManagement — the ?player deep link", () => {
     // A stale link, or one copied from another deployment. Not an error state:
     // there is nothing an operator could do about it here, so the screen opens
     // exactly as it always does.
-    renderAt("/admin/players?player=p-gone");
+    renderAt("/catalog/players?player=p-gone");
 
     expect(document.querySelector('[aria-current="true"]')).toBeNull();
     expect(
@@ -3258,7 +3258,7 @@ describe("PlayerManagement — the ?player deep link", () => {
     // an unparseable id is answered `null` and lands in the SAME placeholder
     // branch as a deleted one. Asserted as "the page is still here", because
     // the defect's signature was the page not being here.
-    renderAt("/admin/players?player=not-an-id");
+    renderAt("/catalog/players?player=not-an-id");
 
     expect(lastArgs("players.getByIdParam")).toEqual({ id: "not-an-id" });
     expect(document.querySelector('[aria-current="true"]')).toBeNull();
@@ -3272,7 +3272,7 @@ describe("PlayerManagement — the ?player deep link", () => {
   });
 
   it("writes the param when a row is picked", () => {
-    renderAt("/admin/players");
+    renderAt("/catalog/players");
     expect(url()).toBe("");
 
     fireEvent.click(listRow(/Ken Griffey Jr\./));
@@ -3285,7 +3285,7 @@ describe("PlayerManagement — the ?player deep link", () => {
     // The new row is selected by `onCreated`, so the URL has to follow it
     // there too — an operator who adds a player and then clicks into their
     // first team must be able to come back to them.
-    const { container } = renderAt("/admin/players");
+    const { container } = renderAt("/catalog/players");
     openAddForm(container);
     fireEvent.change(screen.getByLabelText("New player name"), {
       target: { value: "Mike Trout" },
@@ -3333,7 +3333,7 @@ describe("PlayerManagement — the ?player deep link", () => {
     // clears the filters as any link does, and the operator watches the word
     // they just typed vanish under their own click.
     management = undefined;
-    const { rerenderTree } = renderAt("/admin/players?player=p-griffey");
+    const { rerenderTree } = renderAt("/catalog/players?player=p-griffey");
 
     fireEvent.change(screen.getByLabelText("Filter players"), {
       target: { value: "Dodgy" },
@@ -3850,7 +3850,7 @@ describe("NEO-677: MLB suggestions", () => {
     mlbName: "Anthony Gwynn",
   };
 
-  function renderScreen(entry = "/admin/players") {
+  function renderScreen(entry = "/catalog/players") {
     const tree = () => (
       <MemoryRouter initialEntries={[entry]}>
         <PlayerManagement />
@@ -3873,7 +3873,7 @@ describe("NEO-677: MLB suggestions", () => {
     unmount();
 
     // A refresh (a fresh mount on the same URL) lands in review mode on that player.
-    renderScreen("/admin/players?player=p-gwynn&review=1");
+    renderScreen("/catalog/players?player=p-gwynn&review=1");
     expect(screen.getByRole("button", { name: "Needs review (1)" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("heading", { name: "Tony Gwynn" })).toBeTruthy();
     // Leaving review keeps the player.
@@ -4105,7 +4105,7 @@ describe("NEO-677: MLB suggestions", () => {
       ],
     };
     mockMlbApprove.mockResolvedValue({ status: "approved", playerId: "p-griffey" });
-    renderAt("/admin/players?player=p-gwynn");
+    renderAt("/catalog/players?player=p-gwynn");
     fireEvent.click(await screen.findByRole("radio", { name: "Ken Griffey Jr." }));
     fireEvent.click(screen.getByRole("button", { name: "Link Tony Gwynn Jr." }));
     await waitFor(() =>

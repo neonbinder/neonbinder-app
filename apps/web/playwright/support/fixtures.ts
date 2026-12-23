@@ -68,7 +68,7 @@ export type SignIn = (
  * The sign-in URL exactly as the Maestro flows spell it. `redirect` is
  * passed through unencoded, nested `?` and `%26` included, because that is
  * what the flows send and what /testing/sign-in parses
- * (e.g. "/testing/reset?redirect=/testing/seed-credentials?redirect=/admin").
+ * (e.g. "/testing/reset?redirect=/testing/seed-credentials?redirect=/catalog").
  */
 export function signInUrl(redirect: string, worker: string, account?: string): string {
   const acct = account ? `&account=${account}` : "";

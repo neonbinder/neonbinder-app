@@ -4,7 +4,7 @@ import { Input } from "@/components/primitives";
 import { ATTRIBUTE_TAG_NAME_MAX } from "@/convex/lib/attributeTags";
 
 /**
- * NEO-915 — a tag's chip and name, the two fields Admin → Tags and the Tidy Up
+ * NEO-915 — a tag's chip and name, the two fields Catalog → Tags and the Tidy Up
  * unknown-tag tile both edit, and the one chip field inside them.
  *
  * Jason, 2026-12-19: "Chip here should be a free text field maxing at say 4

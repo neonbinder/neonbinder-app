@@ -370,25 +370,67 @@ export function parallelBuildEndHeading(page: Page, source: string): Locator {
   return page.getByRole("heading", { name: parallelBuildEndRe(source) });
 }
 
+/** The panel's running count, "60 cards so far" (NEO-933): plain text beside the heading, in the same region. */
+export const CARDS_SO_FAR = /^[0-9]+ cards? so far$/;
+
 /**
- * NEO-722 / NEO-577 (Jason, 2026-12-08): follow a parallel build ONE PARALLEL AT A TIME.
+ * The panel of a parallel run that is still going, "Building parallels of <source> — k of N",
+ * whichever parallel it is on. Contract: a locator, nothing waited for.
+ */
+export function parallelBuildRunning(page: Page, source: string): Locator {
+  return page.getByRole("region", { name: new RegExp(`^Building parallels of ${escapeRe(source)} — `) });
+}
+
+/**
+ * "<n> cards so far" for every whole number above `floor`. This is what makes only a RISE
+ * progress; it and `followParallelBuild` are unit tested in lib/playwright-support/follow-parallel-build.test.ts.
+ */
+export function cardsSoFarAbove(floor: number): RegExp {
+  const digits = String(floor);
+  // More digits, or the same digits up to one that is larger.
+  const above = [`[1-9][0-9]{${digits.length},}`];
+  for (let i = 0; i < digits.length; i++) {
+    const d = Number(digits[i]);
+    if (d < 9) above.push(`${digits.slice(0, i)}[${d + 1}-9][0-9]{${digits.length - i - 1}}`);
+  }
+  return new RegExp(`^(?:${above.join("|")}) cards? so far$`);
+}
+
+/**
+ * NEO-722 / NEO-577 / NEO-933: follow a parallel build ONE VISIBLE CHANGE AT A TIME.
  * The run's panel heading (ParallelBuildPanel `panelHeading`) reads
  * "Building parallels of <source> — k of N" while parallel k is built and
- * "<source> parallels — …" ("3 built", "stopped after 1 of 5", …) once the run ends. The
- * panel moves to the next index only after the previous parallel's server build returned,
- * so each tick is a change the operator sees and gets its own budget: 7 s of our own time
- * plus the seconds BuySportsCards is visibly held (`expectAfterMarketplace`, GUIDE R5's BSC
- * rule 1), never one wait across the whole run.
+ * "<source> parallels — …" ("3 built", "stopped after 1 of 5", …) once the run ends. While
+ * parallel k's cards land, "60 cards so far" beside the heading counts them. Each of these is
+ * a change the operator sees, so each gets its own budget (Jason, 2026-12-22, NEO-933: "the
+ * test would allow 7 seconds for each change in the count instead of for the whole parallel"):
+ *   - the count RISES above the highest one seen on this parallel,
+ *   - the heading moves to a later parallel,
+ *   - the end heading appears.
+ * A budget is 7 s of our own time plus the seconds BuySportsCards is visibly held
+ * (`expectAfterMarketplace`, GUIDE R5's BSC rule 1), never one wait across the whole run.
+ *
+ * Nothing else is progress. A count that stands still, falls, or bounces back up to a number
+ * already seen starts no new budget, so such a build fails 7 s after its last real change, and
+ * the count followed only ever goes up, so the loop ends. The count is never required here: a
+ * small parallel may show none, values may be skipped and the final total may never show. A
+ * spec that must see it reads `onCount`.
  *
  * Contract: ENTRY the run has started (or ended), and no EARLIER run's end heading is on
  * screen: the entry wait takes any end heading, so a caller following a second build on the
  * same page first proves the old one gone with `parallelBuildEndHeading` (`toBeHidden`, after
  * the click that starts the run: the panel keeps the old heading until the new run's plan
- * returns). Waits 7 s for the first tick or the end heading, then for each tick waits for a later tick ("(k+1..N) of N") or the end, labelled
- * `${what}: parallel k of N`. Fails when a tick does not advance. EXIT the end heading is on
- * screen; returns its text, e.g. "Base parallels — stopped after 1 of 41".
+ * returns). Waits 7 s for the first tick or the end heading, then for each change in turn,
+ * labelled `${what}: parallel k of N`. Fails when nothing changes in a budget (the message ends
+ * with the last count seen), or a heading changes without advancing. `onCount(k, count)` is told each rise it
+ * read, in order; it must not wait on anything, or the build moves on unwatched. EXIT the end
+ * heading is on screen; returns its text, e.g. "Base parallels — stopped after 1 of 41".
  */
-export async function followParallelBuild(page: Page, source: string, { what }: { what: string }): Promise<string> {
+export async function followParallelBuild(
+  page: Page,
+  source: string,
+  { what, onCount }: { what: string; onCount?: (parallel: number, count: number) => void },
+): Promise<string> {
   const src = escapeRe(source);
   const tickRe = new RegExp(`^Building parallels of ${src} — ([0-9]+) of ([0-9]+)$`);
   const endRe = parallelBuildEndRe(source);
@@ -412,11 +454,33 @@ export async function followParallelBuild(page: Page, source: string, { what }: 
     const next = page.getByRole("heading", {
       name: new RegExp(`^Building parallels of ${src} — (${later || "(?!)"}) of ${total}$`),
     });
-    await expectAfterMarketplace(page, next.or(end), {
-      platform: "BuySportsCards",
-      what: `${what}: parallel ${k} of ${total}`,
-    });
-    text = await read();
+    // Parallel k's own count: in the region named for k, so it can never be on screen beside `next` or `end`.
+    const panel = page.getByRole("region", { name: text, exact: true });
+    let highest = 0;
+    let lastSeen = "no count seen";
+    // Each pass raises `highest` or leaves parallel k.
+    do {
+      try {
+        await expectAfterMarketplace(page, next.or(end).or(panel.getByText(cardsSoFarAbove(highest))), {
+          platform: "BuySportsCards",
+          what: `${what}: parallel ${k} of ${total}`,
+        });
+      } catch (error) {
+        throw new Error(`${error instanceof Error ? error.message : String(error)}; ${lastSeen}`, { cause: error });
+      }
+      const [shown] = await panel.getByText(CARDS_SO_FAR).allTextContents();
+      const count = Number.parseInt(shown ?? "", 10);
+      if (count > highest) {
+        highest = count;
+        lastSeen = `last count "${shown}"`;
+        onCount?.(k, count);
+      } else {
+        // The change was the heading's, or the count was gone again before it could be read:
+        // the number itself is unknown, only that it was above `highest`.
+        highest += 1;
+      }
+      text = await read();
+    } while (tickRe.exec(text)?.[1] === String(k));
   }
 }
 

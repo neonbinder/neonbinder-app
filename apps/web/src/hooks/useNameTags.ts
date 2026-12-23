@@ -7,7 +7,7 @@ import { nameTagSetOf, type NameTagSet } from "@/lib/cards/staff-code-tokens";
 export const READING_THE_CHECKLIST = "Reading the checklist…";
 
 /**
- * NEO-915 — the tags a name's end may hold (Admin -> Tags, `nameTagSetOf` over
+ * NEO-915 — the tags a name's end may hold (Catalog -> Tags, `nameTagSetOf` over
  * `api.attributeTags.list`: every tag in force, plus MGR), as the set the
  * published-checklist parser takes, or `undefined` while the list is loading. A
  * caller that reads a file waits for it: a file is never parsed with a list

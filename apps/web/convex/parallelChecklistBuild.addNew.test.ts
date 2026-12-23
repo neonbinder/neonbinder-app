@@ -402,6 +402,32 @@ async function collectedParallel(t: T) {
 // ---------------------------------------------------------------------------
 
 describe("buildParallelChecklist — a collected parallel adds only its new cards", () => {
+  test("the running count is the cards it added, and nothing when it adds none (NEO-933)", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
+    slState.bySlId["SL-PARALLEL-1"] = [slGriffey];
+    const { getParallelCountStart, countParallelCardsSince } = api.parallelChecklistBuild;
+    const countOver = async () => {
+      const asAdmin = t.withIdentity(ADMIN);
+      const { after } = await asAdmin.query(getParallelCountStart, { parallelId });
+      const result = await build(t, parallelId);
+      expect(result.mode).toBe("addNew");
+      const { count } = await asAdmin.query(countParallelCardsSince, { parallelId, after });
+      return { count, added: result.added?.count };
+    };
+
+    bscState.cards = [bscGriffey];
+    expect(await countOver()).toEqual({ count: 0, added: 0 });
+
+    bscState.cards = [
+      bscGriffey,
+      { cardNumber: "3", cardName: "Bo Bichette", players: ["Bo Bichette"], platformRef: "bsc-3" },
+      { cardNumber: "142", cardName: "Zed Nobody", players: ["Zed Nobody"], platformRef: "bsc-142" },
+    ];
+    // The card it already held is not in the count.
+    expect(await countOver()).toEqual({ count: 2, added: 2 });
+  });
+
   test("nothing is deleted, the held rows stay identical, and the missing cards arrive", async () => {
     const t = convexTest(schema, modules);
     const { sport, parallelId, held, bichette, bscGriffey, slGriffey } = await collectedParallel(t);

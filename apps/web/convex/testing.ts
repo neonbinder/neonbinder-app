@@ -2243,7 +2243,7 @@ export const failMyTestPlaceholderEntry = mutation({
 
 /**
  * NEO-441 — a run holding four read photos that no pair claims, for the spec
- * that drives the Pairing column's pair-by-hand button. Real photos pair
+ * that drives the Pairing & matching column's pair-by-hand button. Real photos pair
  * themselves, so a spec cannot keep two of them loose; this writes the state
  * after reading directly: an open scanner run, four photos `done` with nothing
  * read off them (no side, no number, no player) and no pair row. Nothing here
@@ -2252,13 +2252,22 @@ export const failMyTestPlaceholderEntry = mutation({
  * Same safety as the seeds above: fails closed in production, writes only rows
  * owned by the CALLER, spends no model budget, and leaves an open run the idle
  * sweep closes. Callers cancel their active runs first (the page does).
+ *
+ * NEO-943 — `matchingPair` adds one more card the matcher has not answered yet:
+ * two more read photos (matching-front.jpg, matching-back.jpg) in one manual
+ * pair, and no match row, so the Pairing & matching column holds both kinds of
+ * tile at once. A real pair is matched within moments, so a spec cannot look at
+ * one. The run is left as pairing leaves it (`matchScheduled`, the latch
+ * `queueSync` reads), with nothing actually scheduled: later writes to the run
+ * queue no match either, so the pair stays there until the run is discarded.
  */
 const LOOSE_PHOTO_NAMES = ["loose-1.jpg", "loose-2.jpg", "loose-3.jpg", "loose-4.jpg"] as const;
+const MATCHING_PAIR_NAMES = ["matching-front.jpg", "matching-back.jpg"] as const;
 
 export const seedMyTestLoosePhotosRun = mutation({
-  args: {},
+  args: { matchingPair: v.optional(v.boolean()) },
   returns: v.object({ runId: v.id("intakeRuns") }),
-  handler: async (ctx) => {
+  handler: async (ctx, args) => {
     if (!process.env.TESTING_RESET_SECRET) {
       throw new Error("Test placeholder seeding is not enabled on this deployment");
     }
@@ -2266,6 +2275,7 @@ export const seedMyTestLoosePhotosRun = mutation({
     if (!userId) throw new Error("Not authenticated");
     if (!CLERK_USER_ID_RE.test(userId)) throw new Error("Unexpected user id shape");
 
+    const names: string[] = [...LOOSE_PHOTO_NAMES, ...(args.matchingPair ? MATCHING_PAIR_NAMES : [])];
     const jobId = crypto.randomUUID();
     const now = Date.now();
     await ctx.db.insert("placeholderJobs", {
@@ -2276,14 +2286,14 @@ export const seedMyTestLoosePhotosRun = mutation({
       mode: "stream",
       status: "collecting",
       startedAt: now,
-      totalImages: LOOSE_PHOTO_NAMES.length,
-      processedImages: LOOSE_PHOTO_NAMES.length,
+      totalImages: names.length,
+      processedImages: names.length,
       failedImages: 0,
       rejectedEntries: 0,
-      nextEntryIndex: LOOSE_PHOTO_NAMES.length,
+      nextEntryIndex: names.length,
       lastActivityAt: now,
     });
-    for (const [entryIndex, originalName] of LOOSE_PHOTO_NAMES.entries()) {
+    for (const [entryIndex, originalName] of names.entries()) {
       await ctx.db.insert("placeholderImages", {
         jobId,
         userId,
@@ -2294,6 +2304,17 @@ export const seedMyTestLoosePhotosRun = mutation({
         settledAt: now,
       });
     }
+    if (args.matchingPair) {
+      await ctx.db.insert("placeholderPairs", {
+        jobId,
+        userId,
+        frontIndex: LOOSE_PHOTO_NAMES.length,
+        backIndex: LOOSE_PHOTO_NAMES.length + 1,
+        confidence: "side-only",
+        mechanism: "manual",
+        score: 0,
+      });
+    }
     const homeId = await getOrCreateMain(ctx, userId);
     const runId = await ctx.db.insert("intakeRuns", {
       userId,
@@ -2301,6 +2322,7 @@ export const seedMyTestLoosePhotosRun = mutation({
       homeId,
       createdAt: now,
       lastActivityAt: now,
+      ...(args.matchingPair ? { matchScheduled: true } : {}),
     });
     return { runId };
   },

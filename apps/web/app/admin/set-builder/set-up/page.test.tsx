@@ -32,7 +32,7 @@ function renderAt(url: string) {
 describe("Set Up page", () => {
   it("asks for the marketplace sign-ins the Set Builder asks for", () => {
     state.profile = { siteCredentials: [] };
-    renderAt("/admin/set-builder/set-up?set=abc");
+    renderAt("/catalog/set-builder/set-up?set=abc");
     expect(screen.getByRole("alert").textContent).toContain("BuySportsCards and SportLots");
   });
 
@@ -43,9 +43,9 @@ describe("Set Up page", () => {
         { site: "sportlots", hasCredentials: true },
       ],
     };
-    renderAt("/admin/set-builder/set-up");
+    renderAt("/catalog/set-builder/set-up");
     expect(screen.getByText("Pick a set in the Set Builder, then press Set up this set.")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Back to the Set Builder" }).getAttribute("href")).toBe("/admin/set-builder");
+    expect(screen.getByRole("link", { name: "Back to the Set Builder" }).getAttribute("href")).toBe("/catalog/set-builder");
   });
 });
 

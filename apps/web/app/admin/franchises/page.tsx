@@ -1,7 +1,7 @@
 import FranchiseManagement from "@/components/admin/FranchiseManagement";
 
 /**
- * /admin/franchises — Franchise Management (NEO-254).
+ * /catalog/franchises — Franchise Management (NEO-254).
  *
  * The fourth entity editor. Teams are one row per historical NAME, which is
  * what a card says and what a stint has to read as; a franchise is the

@@ -27,6 +27,7 @@ import {
 import { heavyPreprocessPool } from "./placeholderHeavyPool";
 import { PLACEHOLDER_MAX_IMAGE_RETRIES } from "./placeholderStream";
 import { networkCauseOf } from "./adapters/preprocess";
+import { noteIntakePairsChanged } from "./intakeRuns";
 
 const { enqueueCalls } = vi.hoisted(() => ({
   enqueueCalls: [] as Array<{ args: unknown; opts: unknown }>,
@@ -527,16 +528,52 @@ describe("seedMyTestLoosePhotosRun (the NEO-441 E2E fixture)", () => {
     }
     expect(pairs).toHaveLength(0);
     expect(scheduled).toHaveLength(0);
+    expect(run.matchScheduled).toBeUndefined();
   });
 
-  test("fails closed without the testing flag, and refuses a signed-out caller", async () => {
+  test("NEO-943: matchingPair adds one pair with no match row, which later writes to the run leave unmatched", async () => {
+    process.env.TESTING_RESET_SECRET = "test-only";
+    const t = convexTest(schema, modules);
+
+    const { runId } = await t.withIdentity(USER).mutation(api.testing.seedMyTestLoosePhotosRun, { matchingPair: true });
+    // A write that queues matching in a real run.
+    await t.run(async (ctx) => {
+      const run = (await ctx.db.get(runId))!;
+      await noteIntakePairsChanged(ctx, run.jobId);
+    });
+
+    const { run, job, images, pairs, matches, scheduled } = await t.run(async (ctx) => {
+      const run = (await ctx.db.get(runId))!;
+      return {
+        run,
+        job: (await ctx.db.query("placeholderJobs").collect()).find((j) => j.jobId === run.jobId)!,
+        images: (await ctx.db.query("placeholderImages").collect()).filter((i) => i.jobId === run.jobId),
+        pairs: await ctx.db.query("placeholderPairs").collect(),
+        matches: await ctx.db.query("intakeMatches").collect(),
+        scheduled: await ctx.db.system.query("_scheduled_functions").collect(),
+      };
+    });
+    expect(run.userId).toBe(USER.subject);
+    expect(job).toMatchObject({ userId: USER.subject, status: "collecting", totalImages: 6, processedImages: 6, nextEntryIndex: 6 });
+    expect(images).toHaveLength(6);
+    for (const image of images) expect(image).toMatchObject({ status: "done", userId: USER.subject });
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0]).toMatchObject({ jobId: run.jobId, userId: USER.subject, mechanism: "manual" });
+    const nameAt = (n: number) => images.find((i) => i.entryIndex === n)?.originalName;
+    expect([nameAt(pairs[0].frontIndex), nameAt(pairs[0].backIndex)]).toEqual(["matching-front.jpg", "matching-back.jpg"]);
+    expect(matches).toHaveLength(0);
+    expect(scheduled).toHaveLength(0);
+  });
+
+  test.each([{}, { matchingPair: true }])("fails closed without the testing flag, and refuses a signed-out caller (%o)", async (args) => {
     delete process.env.TESTING_RESET_SECRET;
     const t = convexTest(schema, modules);
-    await expect(t.withIdentity(USER).mutation(api.testing.seedMyTestLoosePhotosRun, {})).rejects.toThrow(
+    await expect(t.withIdentity(USER).mutation(api.testing.seedMyTestLoosePhotosRun, args)).rejects.toThrow(
       /not enabled on this deployment/i,
     );
     process.env.TESTING_RESET_SECRET = "test-only";
-    await expect(t.mutation(api.testing.seedMyTestLoosePhotosRun, {})).rejects.toThrow(/not authenticated/i);
+    await expect(t.mutation(api.testing.seedMyTestLoosePhotosRun, args)).rejects.toThrow(/not authenticated/i);
     expect(await t.run(async (ctx) => ctx.db.query("placeholderJobs").collect())).toHaveLength(0);
+    expect(await t.run(async (ctx) => ctx.db.query("placeholderPairs").collect())).toHaveLength(0);
   });
 });

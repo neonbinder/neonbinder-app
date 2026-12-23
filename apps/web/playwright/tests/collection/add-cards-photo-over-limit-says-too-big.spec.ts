@@ -1,12 +1,12 @@
 // NEO-446 (R1): a loose photo over the 64 megapixel limit says so. Dropped on
 // its own, a flat 8200x8200 JPEG (67.24 MP, 395 KB) goes up like any photo, is
-// turned away by the preprocess service, and lands in the Pairing pile with the
+// turned away by the preprocess service, and lands in Pairing & matching with the
 // line "Too big (over 64 megapixels). Shrink it and send it again." and no Try
 // again button (the same bytes can only fail the same way), but a Set aside
 // button. Once the run is closed ("Done adding photos") leaving it asks, because
 // the pile is not clear; set aside, the pile is clear, the run reads as finished,
 // the photo is listed under Set aside in the Saved lane, and leaving no longer
-// asks. Back returns to the run, and Bring back puts the photo in Pairing again.
+// asks. Back returns to the run, and Bring back puts the photo in the pile again.
 //
 // Fixture: `fixtures/intake/over-limit/flat-67mp.jpg` (README beside it has the
 // generation command). 67 MP is over the limit on the old 50 MP service and the
@@ -82,7 +82,7 @@ test(
       const runUrl = page.url();
 
       // --- The pile says why, in words ------------------------------------------------
-      const pairing = (n: number) => page.getByRole("region", { name: `Pairing, ${n}`, exact: true });
+      const pairing = (n: number) => page.getByRole("region", { name: `Pairing & matching, ${n}`, exact: true });
 
       await test.step("refusal: Sent line to the Too big line on the photo's tile", async () => {
         await expect(pairing(1).getByText(TOO_BIG, { exact: true })).toBeVisible({ timeout: COLD_REFUSAL });
@@ -115,7 +115,7 @@ test(
       await pairing(1).getByRole("button", { name: `Set aside ${NAME}`, exact: true }).click();
       await expect(page.getByRole("status").filter({ hasText: `Set aside ${NAME}.` })).toBeVisible();
       await expect(pairing(0)).toBeVisible();
-      for (const column of ["Cropping & reading", "Matching", "Needs you"]) {
+      for (const column of ["Cropping & reading", "Needs you"]) {
         await expect(page.getByRole("region", { name: `${column}, 0`, exact: true })).toBeVisible();
       }
       const saved = page.getByRole("region", { name: /^Saved, \d+$/ });
@@ -130,7 +130,7 @@ test(
       await expect(page).not.toHaveURL(/[?&]run=/);
       expect(asked).toHaveLength(1);
 
-      // --- Back is a step in the URL; Bring back returns the photo to Pairing -----------------
+      // --- Back is a step in the URL; Bring back returns the photo to the pile ----------------
       await page.goBack();
       await expect(page).toHaveURL(runUrl);
       await page.getByRole("region", { name: /^Saved, \d+$/ }).getByRole("button", { name: `Bring back ${NAME}`, exact: true }).click();

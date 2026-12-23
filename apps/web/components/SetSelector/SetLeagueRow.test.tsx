@@ -233,7 +233,7 @@ describe("SetLeagueRow — reading", () => {
   it("a sport with no leagues says where to add them, and the row is described by it", () => {
     currentData = data({ own: null, effective: [], sportLeagues: [] });
     renderRow();
-    const hint = screen.getByText("This sport has no leagues yet. Add them in Admin → Leagues first.");
+    const hint = screen.getByText("This sport has no leagues yet. Add them in Catalog → Leagues first.");
     expect(group().getAttribute("aria-describedby")).toBe(hint.id);
     expect(addField().getAttribute("aria-describedby")).toBe(hint.id);
   });
