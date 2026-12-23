@@ -31,7 +31,9 @@
  * active) and created through a get-or-create mutation that lets ONE worker create while the rest wait,
  * then a store-if-absent, so racing workers end with one stored and the loser revoking its own. Creating
  * takes a token of the deployment-wide `clerkSignIn` bucket and is never done while the kill switch
- * (`SET_UP_EXECUTOR_PAUSED`) is on. Sign-in goes through the ticket path on every instance (never
+ * (`SET_UP_EXECUTOR_PAUSED`) is on. A session this worker ends and Clerk cannot revoke (a rotated-away
+ * one, a race loser's own, a refused mint's, one created under a row detached meanwhile) is parked in
+ * the actor's `retiring` list for the hourly sweep, never dropped. Sign-in goes through the ticket path on every instance (never
  * `POST /sessions`); a development instance asks for its dev-browser token first so a create is one
  * Create SignIn call.
  *
@@ -151,7 +153,8 @@ function clerkTransient<T>(
 
 /**
  * Removes the actor's session row and revokes the removed session by its exact id, owner-checked. A
- * revoke Clerk could not answer puts the row back (so the next sweep tries again). Never throws. `only`
+ * revoke Clerk could not answer puts the session back (a row of its own, or the `retiring` list of one
+ * that appeared meanwhile), so the next sweep tries again. Never throws. `only`
  * names one session (compare-and-delete); without it whatever is stored goes.
  */
 export async function endActorSession(
@@ -167,9 +170,15 @@ export async function endActorSession(
     });
     const session = removed.session;
     if (!session) return "none";
-    const outcome = await revokeSession(config.secretKey, session.sessionId, userId);
+    let outcome: Awaited<ReturnType<typeof revokeSession>>;
+    try {
+      outcome = await revokeSession(config.secretKey, session.sessionId, userId);
+    } catch {
+      outcome = { kind: "upstream", stage: "revoke_unreachable" };
+    }
     if (outcome.kind !== "upstream") return outcome.kind === "revoked" ? "revoked" : "gone";
     logExecutorStage(outcome.stage, outcome.status);
+    // Put it back (or, when a row appeared meanwhile, into its `retiring` list): never dropped.
     await ctx.runMutation(internal.executorSessions.restore, {
       userId,
       sessionId: session.sessionId,
@@ -181,11 +190,29 @@ export async function endActorSession(
   }
 }
 
-/** Revokes a session this worker made and could not keep (a racing worker stored its own). Never throws. */
-async function revokeOwn(config: ClerkConfig, sessionId: string, userId: string): Promise<void> {
+/**
+ * Revokes a session this worker made and ended (a race loser's own, a rotated-away one, a refused
+ * mint's, one made under a row that was detached meanwhile). Clerk that cannot answer (5xx, 429,
+ * unreachable) is not the end of it: the session is parked in the actor's `retiring` list, where the
+ * hourly sweep finds it and revokes it by its exact owner-checked id. Never throws.
+ */
+async function revokeOwn(
+  ctx: Pick<ActionCtx, "runMutation">,
+  config: ClerkConfig,
+  sessionId: string,
+  userId: string,
+): Promise<void> {
+  let answered = false;
   try {
     const outcome = await revokeSession(config.secretKey, sessionId, userId);
     if (outcome.kind === "upstream") logExecutorStage(outcome.stage, outcome.status);
+    else answered = true;
+  } catch {
+    // Treated as no answer, below.
+  }
+  if (answered) return;
+  try {
+    await ctx.runMutation(internal.executorSessions.retire, { userId, sessionId });
   } catch {
     // Clerk's own 7-day expiry ends it.
   }
@@ -304,18 +331,21 @@ export async function withActorSession<T>(
         replacing: claim.replacing,
       });
       if (!kept.stored) {
-        // Someone else's session is stored (a racing worker), or the run or the actor moved on: ours is
-        // unused, so end it, then look again.
-        await revokeOwn(config, created.sessionId, actor);
+        // Someone else's session is stored (a racing worker), or the run, the actor or the claim row moved
+        // on: ours is unused, so end it, then look again.
+        await revokeOwn(ctx, config, created.sessionId, actor);
         if (kept.reason === "gone") return { kind: "gone" };
         if (kept.reason === "actor") {
           await ctx.runMutation(internal.executorSessions.release, { userId: actor, replacing: claim.replacing });
           break;
         }
+        // The claim row was detached under us (a refusal or the sweep): nothing was stored, so look at the
+        // account again from the top rather than look for a session.
+        if (kept.reason === "detached") break;
         continue;
       }
       // A rotation: the 24-hour-old session it replaced is ended by its own owner.
-      if (kept.replaced) await revokeOwn(config, kept.replaced, actor);
+      if (kept.replaced) await revokeOwn(ctx, config, kept.replaced, actor);
       sessionId = created.sessionId;
       break;
     }
@@ -329,7 +359,7 @@ export async function withActorSession<T>(
       // session that was replaced under us is a stranded lap on a fresh one.
       const removed = await ctx.runMutation(internal.executorSessions.detach, { userId: actor, sessionId });
       if (removed.session) {
-        await revokeOwn(config, sessionId, actor);
+        await revokeOwn(ctx, config, sessionId, actor);
         return { kind: "actorRefused", stage: minted.stage, actor };
       }
       return { kind: "transient", reason: "raced", stage: "mint_stale_session" };

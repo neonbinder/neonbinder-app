@@ -7250,6 +7250,12 @@ export default defineSchema({
    *
    * `sessionId` is absent only while a creator holds the row's claim (`creatingUntil`): the
    * single-flight that makes N workers starting at once make ONE session. Rotated after 24 h.
+   *
+   * `retiring` holds sessions this actor's workers made and could not revoke (Clerk 5xx or unreachable):
+   * a rotated-away session, a race loser's own, a refused mint's. The hourly sweep revokes them (owner
+   * checked) and clears them; at most RETIRING_CAP, newest kept. A row may hold only these (no
+   * `sessionId`, no claim). `sweptAt` is when the sweep last looked at the row, so a sweep that runs out
+   * of time starts with the rows it has not seen.
    */
   executorActorSessions: defineTable({
     userId: v.string(),
@@ -7257,6 +7263,8 @@ export default defineSchema({
     createdAt: v.number(),
     lastUsedAt: v.number(),
     creatingUntil: v.optional(v.number()),
+    retiring: v.optional(v.array(v.object({ sessionId: v.string(), since: v.number() }))),
+    sweptAt: v.optional(v.number()),
   })
     .index("by_user", ["userId"])
     .index("by_createdAt", ["createdAt"]),

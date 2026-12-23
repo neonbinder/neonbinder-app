@@ -163,6 +163,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   delete process.env.SET_UP_EXECUTOR_PAUSED;
+  delete process.env.CLERK_SECRET_KEY;
+  delete process.env.CLERK_FRONTEND_API_URL;
 });
 
 
@@ -543,6 +545,240 @@ describe("withActorSession", () => {
     expect(made).toHaveLength(1);
     expect(clerk.sessions.get(made[0])!.status).toBe("revoked");
     expect(await storedFor(t)).toBe("sess_winner2");
+  });
+
+  test("a claim row detached while the session was being created stores nothing: the new session is revoked by its exact id, and the next pass reads the account again", async () => {
+    const t = convexTest(schema, modules);
+    const clerk = stubClerk();
+    const runId = await seedRun(t);
+    // A refusal or the sweep removes the row between Create SignIn and the store, every time.
+    clerk.hooks.override = async (c) => {
+      if (/\/v1\/client\/sign_ins/.test(c.url)) {
+        await t.run(async (ctx) => {
+          for (const row of await ctx.db.query("executorActorSessions").collect()) await ctx.db.delete(row._id);
+        });
+      }
+      return undefined;
+    };
+    const out = await withActorSession(ctxOf(t), runId, async () => 1, deps());
+    // Nothing stored, however many times it tried; each pass read the account first.
+    expect(out).toEqual({ kind: "transient", reason: "raced", stage: "session_raced" });
+    expect(await sessionRows(t)).toEqual([]);
+    const made = [...clerk.sessions.keys()].filter((id) => id.startsWith("sess_made"));
+    expect(made).toHaveLength(3);
+    for (const id of made) {
+      expect(clerk.sessions.get(id)!.status).toBe("revoked");
+      expect(clerk.urls(/revoke/)).toContain(`POST /v1/sessions/${id}/revoke`);
+    }
+    expect(clerk.urls(/\/v1\/users\//)).toHaveLength(3);
+    // Nothing was minted for a session that was never stored.
+    expect(clerk.urls(/tokens\/convex/)).toEqual([]);
+  });
+
+  test("a store with no row to store into answers `detached`, inserts nothing, and a retiring-only row (no claim) is no row either", async () => {
+    const t = convexTest(schema, modules);
+    const runId = await seedRun(t);
+    const store = () =>
+      t.mutation(internal.executorSessions.store, {
+        runId,
+        userId: ACTOR,
+        sessionId: "sess_orphan1",
+        createdAt: Date.now(),
+        replacing: null,
+      });
+    expect(await store()).toEqual({ stored: false, reason: "detached" });
+    expect(await sessionRows(t)).toEqual([]);
+    await t.run(async (ctx) =>
+      ctx.db.insert("executorActorSessions", {
+        userId: ACTOR,
+        createdAt: Date.now(),
+        lastUsedAt: Date.now(),
+        retiring: [{ sessionId: "sess_old1", since: 1 }],
+      }),
+    );
+    expect(await store()).toEqual({ stored: false, reason: "detached" });
+    expect((await sessionRows(t))[0].sessionId).toBeUndefined();
+  });
+
+  test("a revoke Clerk cannot answer keeps the session where the sweep finds it: a rotated-away session, a race loser's own, a refused mint's", async () => {
+    process.env.CLERK_SECRET_KEY = SECRET_KEY;
+    process.env.CLERK_FRONTEND_API_URL = FAPI;
+    const sweep = (t: T) => t.action(internal.executorSessions.sweepSessions, {});
+    const retiringOf = async (t: T) => (await sessionRows(t)).flatMap((r) => (r.retiring ?? []).map((e) => e.sessionId));
+    const noRevoke = (clerk: ReturnType<typeof stubClerk>, how: 500 | "throw") => {
+      const inner = clerk.hooks.override;
+      clerk.hooks.override = async (c) => {
+        if (c.method === "POST" && /\/revoke$/.test(c.url)) {
+          if (how === "throw") throw new Error("network down");
+          return new Response("{}", { status: how });
+        }
+        return inner?.(c);
+      };
+    };
+    const lift = (clerk: ReturnType<typeof stubClerk>) => {
+      clerk.hooks.override = undefined;
+    };
+    for (const how of [500, "throw"] as const) {
+      // 1. Rotation: the new session is stored and the old id is parked, then the sweep revokes it.
+      {
+        const t = convexTest(schema, modules);
+        const clerk = stubClerk();
+        const runId = await seedRun(t);
+        await withActorSession(ctxOf(t), runId, async () => 1, deps());
+        const old = (await storedFor(t))!;
+        await t.run(async (ctx) => {
+          const row = (await ctx.db.query("executorActorSessions").first())!;
+          await ctx.db.patch(row._id, { createdAt: Date.now() - EXECUTOR_SESSION_MAX_AGE_MS - 1 });
+        });
+        noRevoke(clerk, how);
+        const out = await withActorSession(ctxOf(t), runId, async (c) => (c as unknown as { jwt: string }).jwt, deps());
+        const fresh = (await storedFor(t))!;
+        expect(out).toEqual({ kind: "ok", value: `jwt.minted.for.${fresh}` });
+        expect(fresh).not.toBe(old);
+        expect(await retiringOf(t)).toEqual([old]);
+        expect(clerk.sessions.get(old)!.status).toBe("active");
+        lift(clerk);
+        await sweep(t);
+        expect(clerk.sessions.get(old)!.status).toBe("revoked");
+        expect(clerk.sessions.get(fresh)!.status).toBe("active");
+        expect(await retiringOf(t)).toEqual([]);
+        expect(await storedFor(t)).toBe(fresh);
+        expect((await sessionRows(t))[0].retiring ?? []).toEqual([]);
+      }
+      // 2. A race loser's own session.
+      {
+        const t = convexTest(schema, modules);
+        const clerk = stubClerk();
+        const runId = await seedRun(t);
+        clerk.sessions.set("sess_winner3", { user_id: ACTOR, status: "active" });
+        let raced = false;
+        clerk.hooks.override = async (c) => {
+          if (!raced && /\/v1\/client\/sign_ins/.test(c.url)) {
+            raced = true;
+            await t.mutation(internal.executorSessions.store, {
+              runId,
+              userId: ACTOR,
+              sessionId: "sess_winner3",
+              createdAt: Date.now(),
+              replacing: null,
+            });
+          }
+          return undefined;
+        };
+        noRevoke(clerk, how);
+        expect(await withActorSession(ctxOf(t), runId, async () => 1, deps())).toMatchObject({ kind: "ok" });
+        const loser = [...clerk.sessions.keys()].find((id) => id.startsWith("sess_made"))!;
+        expect(await retiringOf(t)).toEqual([loser]);
+        expect(await storedFor(t)).toBe("sess_winner3");
+        lift(clerk);
+        await sweep(t);
+        expect(clerk.sessions.get(loser)!.status).toBe("revoked");
+        expect(await retiringOf(t)).toEqual([]);
+      }
+      // 3. A refused mint's session: the row is gone (detached), so a row of retiring alone is made.
+      {
+        const t = convexTest(schema, modules);
+        const clerk = stubClerk();
+        clerk.hooks.mintStatus = 403;
+        noRevoke(clerk, how);
+        const runId = await seedRun(t);
+        expect(await withActorSession(ctxOf(t), runId, async () => 1, deps())).toMatchObject({ kind: "actorRefused" });
+        const [row] = await sessionRows(t);
+        expect(row.sessionId).toBeUndefined();
+        const mine = [...clerk.sessions.keys()][0];
+        expect(await retiringOf(t)).toEqual([mine]);
+        lift(clerk);
+        await sweep(t);
+        expect(clerk.sessions.get(mine)!.status).toBe("revoked");
+        // Revoked: the row held nothing else, so it goes.
+        expect(await sessionRows(t)).toEqual([]);
+      }
+    }
+    delete process.env.CLERK_SECRET_KEY;
+    delete process.env.CLERK_FRONTEND_API_URL;
+  });
+
+  test("a refusal with Clerk unreachable for the revoke (a 500, then a throw): actorRefused, the session is still held with its id and age, and the next sweep revokes it", async () => {
+    process.env.CLERK_SECRET_KEY = SECRET_KEY;
+    process.env.CLERK_FRONTEND_API_URL = FAPI;
+    for (const how of [500, "throw"] as const) {
+      const t = convexTest(schema, modules);
+      const clerk = stubClerk();
+      const runId = await seedRun(t);
+      await withActorSession(ctxOf(t), runId, async () => 1, deps());
+      const [before] = await sessionRows(t);
+      // Demoted since; Clerk cannot answer the revoke.
+      clerk.calls.length = 0;
+      clerk.users[ACTOR] = { id: ACTOR, public_metadata: { role: "user" } };
+      clerk.hooks.override = (c) => {
+        if (c.method === "POST" && /\/revoke$/.test(c.url)) {
+          if (how === "throw") throw new Error("network down");
+          return new Response("{}", { status: how });
+        }
+        return undefined;
+      };
+      const out = await withActorSession(ctxOf(t), runId, async () => 1, deps());
+      expect(out).toMatchObject({ kind: "actorRefused", actor: ACTOR });
+      const rows = await sessionRows(t);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ sessionId: before.sessionId, createdAt: before.createdAt });
+      expect(clerk.sessions.get(before.sessionId!)!.status).toBe("active");
+      // Nothing was created or minted for the demoted account meanwhile.
+      expect(clerk.urls(/sign_in|tokens/)).toEqual([]);
+      clerk.hooks.override = undefined;
+      await t.action(internal.executorSessions.sweepSessions, {});
+      expect(clerk.sessions.get(before.sessionId!)!.status).toBe("revoked");
+      expect(await sessionRows(t)).toEqual([]);
+    }
+    delete process.env.CLERK_SECRET_KEY;
+    delete process.env.CLERK_FRONTEND_API_URL;
+  });
+
+  test("a refusal whose revoke Clerk could not answer, with a new row made meanwhile, parks the session in that row's retiring list (never dropped)", async () => {
+    const t = convexTest(schema, modules);
+    const clerk = stubClerk();
+    const runId = await seedRun(t);
+    await withActorSession(ctxOf(t), runId, async () => 1, deps());
+    const old = (await storedFor(t))!;
+    clerk.users[ACTOR] = { id: ACTOR, public_metadata: { role: "user" } };
+    clerk.hooks.override = async (c) => {
+      if (c.method === "POST" && /\/revoke$/.test(c.url)) {
+        // A worker made a row of its own while the revoke was out.
+        await t.run(async (ctx) =>
+          ctx.db.insert("executorActorSessions", {
+            userId: ACTOR,
+            sessionId: "sess_newer1",
+            createdAt: Date.now(),
+            lastUsedAt: Date.now(),
+          }),
+        );
+        return new Response("{}", { status: 500 });
+      }
+      return undefined;
+    };
+    expect(await withActorSession(ctxOf(t), runId, async () => 1, deps())).toMatchObject({ kind: "actorRefused" });
+    const rows = await sessionRows(t);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].sessionId).toBe("sess_newer1");
+    expect(rows[0].retiring?.map((e) => e.sessionId)).toEqual([old]);
+  });
+
+  test("retiring: newest five kept, a repeat is one entry, detach and release never delete a row that holds some", async () => {
+    const t = convexTest(schema, modules);
+    for (let i = 1; i <= 7; i++) await t.mutation(internal.executorSessions.retire, { userId: ACTOR, sessionId: `sess_r${i}` });
+    await t.mutation(internal.executorSessions.retire, { userId: ACTOR, sessionId: "sess_r7" });
+    expect((await sessionRows(t))[0].retiring!.map((e) => e.sessionId)).toEqual(["sess_r3", "sess_r4", "sess_r5", "sess_r6", "sess_r7"]);
+    // A claim on the row, then the creator gives up: the row stays for what it holds.
+    const runId = await seedRun(t);
+    expect(await t.mutation(internal.executorSessions.claim, { runId, userId: ACTOR })).toMatchObject({ kind: "create", replacing: null });
+    await t.mutation(internal.executorSessions.release, { userId: ACTOR, replacing: null });
+    expect(await sessionRows(t)).toHaveLength(1);
+    // Ending the actor (no session of its own) keeps them too.
+    expect(await t.mutation(internal.executorSessions.detach, { userId: ACTOR })).toEqual({ session: null });
+    expect((await sessionRows(t))[0].retiring).toHaveLength(5);
+    // `retired` clears one, and the row goes with the last of them.
+    for (let i = 3; i <= 7; i++) await t.mutation(internal.executorSessions.retired, { userId: ACTOR, sessionId: `sess_r${i}` });
+    expect(await sessionRows(t)).toEqual([]);
   });
 
   test("a creator that never finishes: waiters wait a while, then hand back a wait of their own (never a failure)", async () => {

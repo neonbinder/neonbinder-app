@@ -17,6 +17,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { teamRowFields } from "./lib/teamRow";
 import { LEASE_MS } from "./setUp";
+import { SWEEP_BUDGET_MS } from "./executorSessions";
 import { isActorRefusalText } from "./setUpExecutor";
 import {
   ACTOR_REFUSED_FAILURE,
@@ -917,6 +918,104 @@ describe("sweepSessions: aged sessions and sessions of users who are no longer a
     expect(await rows(t)).toHaveLength(1);
   });
 
+  test("a session the executor could not revoke (retiring) is revoked by its exact id and forgotten; a Clerk that cannot answer keeps it for the next hour", async () => {
+    const t = convexTest(schema, modules);
+    await insertRow(t, {
+      sessionId: "sess_live01",
+      retiring: [
+        { sessionId: "sess_old01", since: 1 },
+        { sessionId: "sess_old02", since: 2 },
+      ],
+    });
+    // The admin's own session is fine; Clerk will not answer the revoke yet.
+    let down = true;
+    const calls = clerk((c) => {
+      if (/\/users\//.test(c.url)) return adminUser();
+      if (c.method === "GET") return active();
+      return down ? json(503, {}) : json(200, {});
+    });
+    await sweep(t);
+    expect((await rows(t))[0].retiring?.map((e) => e.sessionId)).toEqual(["sess_old01", "sess_old02"]);
+    down = false;
+    calls.length = 0;
+    await sweep(t);
+    expect(revokes(calls)).toEqual(["/v1/sessions/sess_old01/revoke", "/v1/sessions/sess_old02/revoke"]);
+    const [left] = await rows(t);
+    expect(left.sessionId).toBe("sess_live01");
+    expect(left.retiring).toBeUndefined();
+  });
+
+  test("a row holding only retiring sessions is dropped once they are revoked, and kept while any is not; a retiring session Clerk no longer has is forgotten, never revoked", async () => {
+    const t = convexTest(schema, modules);
+    await insertRow(t, { sessionId: undefined, retiring: [{ sessionId: "sess_old01", since: 1 }] });
+    clerk((c) => (c.method === "GET" ? json(404, {}) : json(500, {})));
+    await sweep(t);
+    expect(await rows(t)).toEqual([]);
+    await insertRow(t, { sessionId: undefined, retiring: [{ sessionId: "sess_old03", since: 1 }] });
+    clerk(() => json(503, {}));
+    await sweep(t);
+    expect(await rows(t)).toHaveLength(1);
+  });
+
+  test("dropIfEmpty removes only a row that still holds nothing: not one with a session, a live claim, or retiring sessions", async () => {
+    const drop = (t: T) => t.mutation(internal.executorSessions.dropIfEmpty, { userId: USER });
+    for (const [over, kept] of [
+      [{ sessionId: "sess_kept01" }, true],
+      [{ sessionId: undefined, creatingUntil: Date.now() + 30_000 }, true],
+      [{ sessionId: undefined, retiring: [{ sessionId: "sess_old01", since: 1 }] }, true],
+      [{ sessionId: undefined, creatingUntil: Date.now() - 1 }, false],
+      [{ sessionId: undefined }, false],
+    ] as const) {
+      const t = convexTest(schema, modules);
+      await insertRow(t, over);
+      await drop(t);
+      expect(await rows(t), JSON.stringify(over)).toHaveLength(kept ? 1 : 0);
+    }
+  });
+
+  test("the sweep stops starting rows after its time budget, and the next run begins with the rows it never looked at", async () => {
+    const t = convexTest(schema, modules);
+    const users = ["user_2sweepone1", "user_2sweeptwo2", "user_2sweepthree"];
+    // Fresh sessions of admins, so each row costs one account read; oldest created first.
+    for (const [i, userId] of users.entries()) {
+      await insertRow(t, { userId, sessionId: `sess_budget${i}`, createdAt: Date.now() - 1000 + i });
+    }
+    const realNow = Date.now.bind(Date);
+    let skew = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + skew);
+    const readers: string[] = [];
+    const roleOf = (c: Call) => c.url.match(/\/users\/(user_\w+)/)![1];
+    clerk((c) => {
+      if (/\/users\//.test(c.url)) {
+        readers.push(roleOf(c));
+        // The first read takes the whole budget.
+        skew += SWEEP_BUDGET_MS;
+        return json(200, { id: roleOf(c), public_metadata: { role: "admin" } });
+      }
+      return json(200, {});
+    });
+    try {
+      await sweep(t);
+      skew = 0;
+      await sweep(t);
+      skew = 0;
+      await sweep(t);
+      skew = 0;
+      // Each hour reads one more row; none is read twice before every one has been read once.
+      expect(readers).toEqual(users);
+      // With time to spare, a sweep reads them all.
+      readers.length = 0;
+      clerk((c) => {
+        if (/\/users\//.test(c.url)) readers.push(roleOf(c));
+        return json(200, { id: roleOf(c), public_metadata: { role: "admin" } });
+      });
+      await sweep(t);
+      expect([...readers].sort()).toEqual([...users].sort());
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   test("one row's failure does not stop the rest", async () => {
     const t = convexTest(schema, modules);
     const old = Date.now() - EXECUTOR_SESSION_MAX_AGE_MS - 1;
@@ -969,6 +1068,62 @@ describe("work: the action's exits that need no build", () => {
     const { jobId } = await claimedBase(t);
     await work(t, jobId, 1);
     expect(await jobDoc(t, jobId)).toMatchObject({ status: "queued", strandedLaps: 1 });
+  });
+
+  test("the sweep revokes the actor's session mid-lap: the lap is stranded (counted, requeued), never a refusal or a failure, and the actor stays", async () => {
+    const t = convexTest(schema, modules);
+    const { w, run, jobId } = await claimedBase(t);
+    const ACTOR_ID = "user_2neo940midlap";
+    await patchRun(t, run._id, { actorUserId: ACTOR_ID });
+    process.env.CLERK_SECRET_KEY = "sk_test_work_not_a_secret";
+    process.env.CLERK_FRONTEND_API_URL = "https://clerk.neonbinder.test";
+    // The actor already has a session, so the lap reuses it (no sign-in, no limiter).
+    await t.run(async (ctx) =>
+      ctx.db.insert("executorActorSessions", {
+        userId: ACTOR_ID,
+        sessionId: "sess_midlap1",
+        createdAt: Date.now(),
+        lastUsedAt: Date.now(),
+      }),
+    );
+    let revoked = false;
+    let swept = false;
+    const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (/\/v1\/users\//.test(url)) return json(200, { id: ACTOR_ID, public_metadata: { role: "admin" } });
+      if (/\/revoke$/.test(url)) {
+        revoked = true;
+        return json(200, {});
+      }
+      if (/\/tokens\/convex$/.test(url)) {
+        if (!swept) {
+          // The session turns 24 hours old between the lap's reuse check and its mint; the hourly sweep
+          // takes it (row first, then the revoke), so the mint finds it ended.
+          swept = true;
+          await t.run(async (ctx) => {
+            const row = (await ctx.db.query("executorActorSessions").first())!;
+            await ctx.db.patch(row._id, { createdAt: Date.now() - EXECUTOR_SESSION_MAX_AGE_MS - 1 });
+          });
+          await t.action(internal.executorSessions.sweepSessions, {});
+        }
+        return json(404, {});
+      }
+      if (/\/v1\/sessions\/sess_midlap1$/.test(url) && method === "GET") {
+        return json(200, { id: "sess_midlap1", user_id: ACTOR_ID, status: revoked ? "revoked" : "active" });
+      }
+      throw new Error(`unexpected Clerk call ${method} ${url}`);
+    });
+    await work(t, jobId, 1);
+    expect(revoked).toBe(true);
+    // A stranded lap: back in the queue with the lap counted. Not failed, and the actor was not cleared.
+    expect(await jobDoc(t, jobId)).toMatchObject({ status: "queued", strandedLaps: 1 });
+    expect((await jobDoc(t, jobId))!.failure).toBeUndefined();
+    const after = await runOf(t, w);
+    expect(after.actorUserId).toBe(ACTOR_ID);
+    expect(after.actorCleared).toBeUndefined();
+    expect(await t.run(async (ctx) => ctx.db.query("executorActorSessions").collect())).toEqual([]);
   });
 
   test("an actor Clerk no longer lets build fails the row with the fixed sentence and clears the actor", async () => {

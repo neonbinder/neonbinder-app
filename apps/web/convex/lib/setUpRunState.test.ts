@@ -130,8 +130,8 @@ describe("B1: no argument names an actor, a session or a token", () => {
   /** file:export -> why it may carry one. Anything else carrying one fails. */
   const ALLOWED: Record<string, string> = {
     // The actor's session table's own internal mutations (never public, never scheduled): claim, store,
-    // release, detach and restore, each against the run's effective actor or the stored id.
-    "executorSessions.ts": "claim, store, release, detach, restore and the sweep's read",
+    // release, detach, restore, retire and retired, each against the run's effective actor or the stored id.
+    "executorSessions.ts": "claim, store, release, detach, restore, retire, retired and the sweep's read",
     // The settle outcome shape (`observedActor`).
     "setUpExecutor.ts": "the settle outcome shape",
   };
@@ -151,7 +151,7 @@ describe("B1: no argument names an actor, a session or a token", () => {
     expect([...new Set(offenders)]).toEqual([]);
   });
 
-  test("inside executorSessions.ts exactly store, detach and restore carry a session name in args, all internal; no setUpExecutor function does", () => {
+  test("inside executorSessions.ts exactly store, detach, restore, retire and retired carry a session name in args, all internal; no setUpExecutor function does", () => {
     const named = (file: string) => {
       const src = SOURCES.find((s) => s.file === file)!.text;
       return [...src.matchAll(/export const (\w+) = (\w+)\(\{\s*args:\s*\{([^}]*)\}/g)]
@@ -159,7 +159,13 @@ describe("B1: no argument names an actor, a session or a token", () => {
         .map((m) => `${m[1]}:${m[2]}`)
         .sort();
     };
-    expect(named("executorSessions.ts")).toEqual(["detach:internalMutation", "restore:internalMutation", "store:internalMutation"]);
+    expect(named("executorSessions.ts")).toEqual([
+      "detach:internalMutation",
+      "restore:internalMutation",
+      "retire:internalMutation",
+      "retired:internalMutation",
+      "store:internalMutation",
+    ]);
     expect(named("setUpExecutor.ts")).toEqual([]);
   });
 
@@ -172,6 +178,24 @@ describe("B1: no argument names an actor, a session or a token", () => {
     const src = SOURCES.find((s) => s.file === "executorSessions.ts")!.text;
     // Every exported function is internal: nothing public in the module at all.
     expect(src).not.toMatch(/=\s*(query|mutation|action)\(/);
+  });
+
+  test("`retiring` (sessions awaiting a revoke) lives in the session table and its module only: never an arg, a return, a scheduler or workpool target, or a public function", () => {
+    // As a field or property (`retiring:`, `.retiring`) only the table and its owning module use it; the
+    // executor's module comment names it in prose.
+    const homes = SOURCES.filter(({ text }) => /\bretiring\s*:|\.retiring\b|\bretiring\?/.test(text))
+      .map(({ file }) => file)
+      .sort();
+    expect(homes).toEqual(["executorSessions.ts", "schema.ts"]);
+    for (const { file, text } of SOURCES) {
+      for (const block of argsBlocks(text)) expect(block, file).not.toMatch(/\bretiring\b/);
+      expect(text, file).not.toMatch(/(runAfter|runAt|enqueue\w*)\([^)]*executorSessions\.(retire|retired|restore)/s);
+    }
+    // The only readers hand session ids to the sweep (an internal query) and nothing public returns them.
+    const owner = SOURCES.find((s) => s.file === "executorSessions.ts")!.text;
+    expect(owner).not.toMatch(/=\s*(query|mutation|action)\(/);
+    expect(owner).toMatch(/export const retire = internalMutation\(/);
+    expect(owner).toMatch(/export const retired = internalMutation\(/);
   });
 
   test("a wait's state travels in numbers only: a fetch driver's drive/strand args carry no actor, session or token", () => {

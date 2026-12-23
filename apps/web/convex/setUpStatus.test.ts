@@ -21,6 +21,7 @@ const NOW = 1_700_000_000_000;
 // Values that must never appear in a public answer.
 const ACTOR_SENTINEL = "user_SENTINEL_actor_7d1f";
 const SESSION_SENTINEL = "sess_SENTINEL_session_9a2c";
+const RETIRING_SENTINEL = "sess_SENTINEL_retiring_4e71";
 const STARTER_SENTINEL = "user_SENTINEL_starter_3b8e";
 const PLATFORM_SENTINEL = "PLATFORM_SENTINEL_5e4d";
 const BATCH_SENTINEL = "batch_SENTINEL_6c0a";
@@ -67,6 +68,7 @@ async function seed(t: T, opts: { jobs?: boolean } = {}) {
     await ctx.db.insert("executorActorSessions", {
       userId: ACTOR_SENTINEL,
       sessionId: SESSION_SENTINEL,
+      retiring: [{ sessionId: RETIRING_SENTINEL, since: 1 }],
       createdAt: NOW,
       lastUsedAt: NOW,
     });
@@ -166,10 +168,10 @@ describe("setUpStatus.forSet", () => {
     const t = convexTest(schema, modules);
     const w = await seed(t, { jobs: true });
     const text = JSON.stringify(await forSet(t, w.set));
-    for (const sentinel of [ACTOR_SENTINEL, SESSION_SENTINEL, STARTER_SENTINEL, PLATFORM_SENTINEL, BATCH_SENTINEL]) {
+    for (const sentinel of [ACTOR_SENTINEL, SESSION_SENTINEL, RETIRING_SENTINEL, STARTER_SENTINEL, PLATFORM_SENTINEL, BATCH_SENTINEL]) {
       expect(text).not.toContain(sentinel);
     }
-    for (const key of ["actorUserId", "executorActorSessions", "executorSession", "startedByUserId", "platformValue", "candidateBatchId", "platformData"]) {
+    for (const key of ["actorUserId", "executorActorSessions", "retiring", "executorSession", "startedByUserId", "platformValue", "candidateBatchId", "platformData"]) {
       expect(text).not.toContain(key);
     }
   });
@@ -178,7 +180,7 @@ describe("setUpStatus.forSet", () => {
     const t = convexTest(schema, modules);
     const w = await seed(t, { jobs: true });
     const text = JSON.stringify(await t.withIdentity(ADMIN).mutation(api.setUpTotals.fillOfferedTotals, { setId: w.set }));
-    for (const sentinel of [ACTOR_SENTINEL, SESSION_SENTINEL, STARTER_SENTINEL, PLATFORM_SENTINEL, BATCH_SENTINEL]) {
+    for (const sentinel of [ACTOR_SENTINEL, SESSION_SENTINEL, RETIRING_SENTINEL, STARTER_SENTINEL, PLATFORM_SENTINEL, BATCH_SENTINEL]) {
       expect(text).not.toContain(sentinel);
     }
   });

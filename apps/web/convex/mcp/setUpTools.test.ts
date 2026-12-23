@@ -22,10 +22,11 @@ const NOW = 1_700_000_000_000;
 // Values that must never appear in what a tool returns.
 const ACTOR_SENTINEL = "user_SENTINEL_actor_7d1f";
 const SESSION_SENTINEL = "sess_SENTINEL_session_9a2c";
+const RETIRING_SENTINEL = "sess_SENTINEL_retiring_4e71";
 const STARTER_SENTINEL = "user_SENTINEL_starter_3b8e";
 const PLATFORM_SENTINEL = "PLATFORM_SENTINEL_5e4d";
 const BATCH_SENTINEL = "batch_SENTINEL_6c0a";
-const SENTINELS = [ACTOR_SENTINEL, SESSION_SENTINEL, STARTER_SENTINEL, PLATFORM_SENTINEL, BATCH_SENTINEL];
+const SENTINELS = [ACTOR_SENTINEL, SESSION_SENTINEL, RETIRING_SENTINEL, STARTER_SENTINEL, PLATFORM_SENTINEL, BATCH_SENTINEL];
 
 type T = ReturnType<typeof convexTest>;
 type SO = Id<"selectorOptions">;
@@ -68,6 +69,7 @@ async function seed(t: T) {
     await ctx.db.insert("executorActorSessions", {
       userId: ACTOR_SENTINEL,
       sessionId: SESSION_SENTINEL,
+      retiring: [{ sessionId: RETIRING_SENTINEL, since: 1 }],
       createdAt: NOW,
       lastUsedAt: NOW,
     });
@@ -182,6 +184,7 @@ describe("what the Set Up tools hand an agent", () => {
       await ctx.db.insert("executorActorSessions", {
         userId: ACTOR_SENTINEL,
         sessionId: SESSION_SENTINEL,
+        retiring: [{ sessionId: RETIRING_SENTINEL, since: 1 }],
         createdAt: NOW,
         lastUsedAt: NOW,
       });

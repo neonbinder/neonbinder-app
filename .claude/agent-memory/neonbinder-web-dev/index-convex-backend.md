@@ -116,3 +116,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Worker poll idle](reference_worker_poll_idle_is_a_fixed_delay_plus_read_latency.md) — kick the watch from the write that readies data; tick from read START; measure with a loopback-client Proxy + convex logs
 - [Live count over a growing range](reference_live_count_over_a_growing_range.md) — count in windows by _creationTime from a start mark; ~3 reads per row; reserved box so the line never jumps
 - [Single-flight create through a claim on the row](pattern_single_flight_create_through_a_claim_on_the_row.md) — one Clerk session per actor: claim field on the row, get-or-create in one mutation, waiters poll, 429 = typed wait
+- [Cleanup list on a delete-when-empty row](reference_a_cleanup_list_on_a_row_that_deletes_when_empty.md) — retiring list: audit release/detach/sweep deletes; store with no row = detached; sweep re-checks inside the drop; sweptAt order
