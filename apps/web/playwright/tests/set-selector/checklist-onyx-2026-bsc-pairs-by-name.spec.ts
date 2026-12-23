@@ -9,7 +9,9 @@
 //   1. Open the set's Base (BSC only: the picker is cancelled, nothing mapped),
 //      add the official checklist from Onyx's own PDF and tick its "Base Cards"
 //      section (the PDF also holds Player and Dual Autographs): 56 rows.
-//   2. Sync. BSC plus the checklist are two sources, so Match Cards opens. 55 of
+//   2. Sync. BSC answers the first checklist request with a server error, and NB
+//      sends it once more (NEO-936), so the operator never sees it. BSC plus the
+//      checklist are two sources, so Match Cards opens. 55 of
 //      the 56 cards line up by name ("Matched (55)", one of them a near name with a
 //      name conflict). BSC calls Max Kilby "Dax Kilby" (#OV-MAKI): a different first
 //      letter is no near name, so that card waits in "BSC only (1)" and its row in
@@ -42,6 +44,7 @@
 // The PDF is the committed one set-checklist-pdf-onyx-2026 reads on its hand-made set
 // (its 56 Base rows are pinned by lib/checklists/checklist-onyx-pdf.test.ts).
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { BSC_PATH, bscFault } from "../../support/bscFake";
 import { expectAfterMarketplace } from "../../support/marketplace-wait";
 import {
   matchCardsDialog,
@@ -72,7 +75,7 @@ const CHECKLIST_ALL_LINED_UP = "Every card lines up across your sources. Review 
 test(
   "Checklist — Onyx's NNO checklist pairs every BSC card by name, shows the lowered confidence once, and lets the operator pick the number (NEO-591)",
   { tag: ["@set-selector"] },
-  async ({ page, signIn, env }) => {
+  async ({ page, signIn, env, bscFake }) => {
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
 
@@ -95,6 +98,10 @@ test(
     await expect(chip).toBeVisible();
 
     // ── 2. Sync: the cards line up by name, but for one ──
+    // NEO-936: BSC answers the fetch's one catalogue read 503, once. The product sends it again, so
+    // everything below is read off the second answer; without that retry BSC's side fails and no pair
+    // exists. The fixture clears the rule and the worker's call gate at teardown.
+    await bscFake.setFaults([bscFault.answersUnavailable(BSC_PATH.results, { times: 1, ttlS: 600 })]);
     await syncChecklistButton(page).click();
     const matchCards = matchCardsDialog(page);
     // One BSC round trip: our 7 s plus the seconds the screen says it is waiting on BSC.
