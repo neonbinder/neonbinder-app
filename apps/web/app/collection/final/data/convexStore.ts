@@ -109,6 +109,7 @@ import {
   type ChangeVersionExtension,
   type CopyVersions,
   type VersionSearch,
+  type VersionCard,
   type VersionTarget,
 } from "./store";
 import {
@@ -3626,6 +3627,15 @@ function useVersionsQuery(copyId: CopyId): CopyVersions | null | Error | undefin
   }, [raw]);
 }
 
+/** A card offered to move to, keeping the server's `nameMismatch`. */
+function toVersionCard(
+  raw: CatalogCard & Pick<VersionCard, "nameMismatch">,
+  set: SetRef,
+  variant: VariantRef,
+): VersionCard {
+  return { ...toCard(raw, set, variant), nameMismatch: raw.nameMismatch };
+}
+
 function useTargetCardQuery(
   copyId: CopyId,
   set: SetRef,
@@ -3643,10 +3653,9 @@ function useTargetCardQuery(
   return useMemo(() => {
     if (raw === undefined || raw === null || raw instanceof Error) return raw;
     if (!variant) return undefined;
-    const card = (c: CatalogCard) => toCard(c, set, variant);
     return {
-      match: raw.match ? card(raw.match) : null,
-      sameNumber: raw.sameNumber.map(card),
+      match: raw.match ? toVersionCard(raw.match, set, variant) : null,
+      sameNumber: raw.sameNumber.map((c) => toVersionCard(c, set, variant)),
       moreSameNumber: raw.moreSameNumber,
     };
   }, [raw, set, variant]);
@@ -3670,7 +3679,7 @@ function useSearchCardsQuery(
   return useMemo(() => {
     if (raw === undefined || raw === null || raw instanceof Error) return raw;
     if (!variant) return undefined;
-    return { cards: raw.cards.map((c) => toCard(c, set, variant)), truncated: raw.truncated };
+    return { cards: raw.cards.map((c) => toVersionCard(c, set, variant)), truncated: raw.truncated };
   }, [raw, set, variant]);
 }
 

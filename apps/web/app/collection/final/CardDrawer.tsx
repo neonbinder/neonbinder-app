@@ -1,4 +1,4 @@
-import { useCallback, useId, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import NoticeLine, { type Notice } from "../prototypes/p1/notice";
 import Overlay from "../prototypes/p1/Overlay";
 import { FOCUS } from "../prototypes/p1/ui";
@@ -72,6 +72,7 @@ export default function CardDrawer({
   held?: HeldBack;
 }) {
   const headingId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const live = useCard(cardId);
   const card = live === null ? null : (live ?? (seed?.id === cardId ? seed : undefined));
   const api = usePageApi();
@@ -93,6 +94,7 @@ export default function CardDrawer({
       <div className="flex items-center gap-2 border-b border-rule-strong px-4 py-3">
         <div className="min-w-0 flex-1">
           <h2
+            ref={headingRef}
             id={headingId}
             tabIndex={-1}
             aria-label={card ? cardLabel(card) : undefined}
@@ -173,6 +175,7 @@ export default function CardDrawer({
           copy={changing.copy}
           line={changing.line}
           card={card}
+          fallbackFocus={() => headingRef.current}
           onClose={() => setChanging(null)}
           onChanged={(result, next) => {
             setChanging(null);

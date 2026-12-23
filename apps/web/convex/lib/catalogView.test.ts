@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from "vitest";
 import { RULE_FEATURES } from "../../lib/collection/binder-rule";
-import { cardFeatureValidator, cardFeatures } from "./catalogView";
+import { cardFeatureValidator, cardFeatures, nameMismatch } from "./catalogView";
 import type { Doc } from "../_generated/dataModel";
 
 const card = (fields: Partial<Doc<"cardChecklist">>) => fields as Doc<"cardChecklist">;
@@ -137,5 +137,26 @@ describe("cardFeatures reads a tag mapped to RC as RC (NEO-743, Jason 2026-12-08
     expect(cardFeatures(card({ attributes: ["ROO"] }), tags)).toEqual(["RC"]);
     expect(cardFeatures(card({ attributes: ["ROO"] }), tags)).toEqual(cardFeatures(card({ attributes: ["RC"] })));
     expect(cardFeatures(card({ attributes: ["ROO"] }))).toEqual([]);
+  });
+});
+
+describe("nameMismatch", () => {
+  const card = (...players: string[]) => ({ players: players.map((name) => ({ name })) });
+
+  test("accents, hyphens, case and link order agree", () => {
+    expect(nameMismatch(card("José Ramírez"), card("Jose Ramirez"))).toBeNull();
+    expect(nameMismatch(card("Shin-Soo Choo"), card("shin soo choo"))).toBeNull();
+    expect(nameMismatch(card("Dan Marino", "Mark Duper"), card("Mark Duper", "Dan Marino"))).toBeNull();
+    const cameos = (...names: string[]) => ({ players: [], secondaryPlayers: card(...names).players });
+    expect(nameMismatch(cameos("A One", "B Two"), cameos("B Two", "A One"))).toBeNull();
+    expect(nameMismatch(card("Dolphins Leaders"), { players: [], cardName: "Dolphins Leaders " })).toBeNull();
+  });
+
+  test("different subjects are given as each card reads", () => {
+    expect(nameMismatch(card("Dan Marino", "Mark Duper"), card("Dan Marino"))).toEqual({
+      yours: "Dan Marino / Mark Duper",
+      theirs: "Dan Marino",
+    });
+    expect(nameMismatch(card("Dan Marino"), card())).toEqual({ yours: "Dan Marino", theirs: "" });
   });
 });

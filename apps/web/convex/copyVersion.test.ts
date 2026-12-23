@@ -592,4 +592,21 @@ describe("the picker", () => {
     // A typed search still reads past the first page.
     expect((await blank("past the page")).ids).toHaveLength(3);
   });
+
+  test("says when an offered card names someone else, and only then", async () => {
+    const s = await setup();
+    const { copyId } = await add(s, s.fx.gooden1);
+    const mine = (await s.t.run((ctx) => ctx.db.get(s.fx.gooden1)))!;
+    const stranger = await goldCard(s, mine.cardNumber, "Somebody Else");
+    const args = { copyId, variantId: s.fx.goldId };
+    const got = await s.me.query(api.copyVersion.targetCard, args);
+    const found = await s.me.query(api.copyVersion.searchCards, { ...args, q: "" });
+    for (const cards of [got!.sameNumber, found!.cards]) {
+      expect(cards.find((c) => c._id === s.fx.gold1)!.nameMismatch).toBeNull();
+      expect(cards.find((c) => c._id === stranger)!.nameMismatch).toEqual({
+        yours: "Dwight Gooden",
+        theirs: "Somebody Else",
+      });
+    }
+  });
 });

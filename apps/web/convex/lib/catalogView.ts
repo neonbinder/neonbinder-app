@@ -27,6 +27,7 @@ import type { QueryCtx } from "../_generated/server";
 import { variantTypeKind, type VariantTypeKind } from "../variantRole";
 import { typedDisplayName } from "../variantDisplayName";
 import { RULE_FEATURES } from "../../lib/collection/binder-rule";
+import { foldNameForCompare } from "../../lib/entities/normalize-name";
 import { cardTraits, hasAttribute } from "./cardAttributes";
 import {
   newAttributeTagReadCache,
@@ -101,6 +102,64 @@ export const setRefValidator = v.object({
  */
 export function setLabel(set: { season: string; name: string }): string {
   return `${set.season} ${set.name}`.trim();
+}
+
+/** What `cardSubject` reads of a card: the hydrated reply and the web's view model both fit. */
+export type SubjectCard = {
+  players: readonly { name: string }[];
+  cardName?: string;
+  secondaryPlayers?: readonly { name: string }[];
+};
+
+/** "Reggie White", or "A / B" on a multi-player card; "" when none is known. */
+export function playerNames(card: { players: readonly { name: string }[] }): string {
+  return card.players.map((p) => p.name).join(" / ");
+}
+
+/** "Dan Marino", "Dan Marino and Mark Duper", "A, B and C". */
+function listedNames(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+function picturedNames(card: SubjectCard): string[] {
+  return (card.secondaryPlayers ?? []).map((p) => p.name).filter(Boolean);
+}
+
+/**
+ * NEO-528 — what a card's line leads with: its players ("Reggie White");
+ * on a card with none, its own name ("Dolphins Leaders"); with neither, on a
+ * card that pictures someone only as a cameo, "With Dan Marino". "" when
+ * nothing is known. For visible lines only: accessible names stay on
+ * `cardLabel` / `shortCardName`.
+ */
+export function cardSubject(card: SubjectCard): string {
+  const players = playerNames(card);
+  if (players) return players;
+  const own = card.cardName?.trim();
+  if (own) return own;
+  const pictured = picturedNames(card);
+  return pictured.length > 0 ? `With ${listedNames(pictured)}` : "";
+}
+
+/** `cardSubject` as two cards are compared: folded, and the order names are linked in set aside. */
+function subjectKey(card: SubjectCard): string {
+  const fold = (name: string) => foldNameForCompare(name).trim();
+  const inAnyOrder = (names: readonly string[]) => names.map(fold).sort().join(" / ");
+  if (playerNames(card)) return inAnyOrder(card.players.map((p) => p.name));
+  const own = card.cardName?.trim();
+  if (own) return fold(own);
+  const pictured = picturedNames(card);
+  return pictured.length > 0 ? `with ${inAnyOrder(pictured)}` : "";
+}
+
+/**
+ * NEO-946 — the two cards' subjects when they name different ones, else null.
+ * Accents, hyphens, case and the order players are linked in don't count.
+ */
+export function nameMismatch(yours: SubjectCard, theirs: SubjectCard): { yours: string; theirs: string } | null {
+  if (subjectKey(yours) === subjectKey(theirs)) return null;
+  return { yours: cardSubject(yours), theirs: cardSubject(theirs) };
 }
 
 /**

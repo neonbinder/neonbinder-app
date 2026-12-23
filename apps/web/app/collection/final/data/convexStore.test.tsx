@@ -3306,7 +3306,8 @@ describe("Change version (NEO-946)", () => {
   });
 
   it("hydrates the matching card on the picked checklist and passes a refused read on", () => {
-    loaded.set("copyVersion:targetCard", { match: rawCard, sameNumber: [rawCard], moreSameNumber: false });
+    const offered = { ...rawCard, nameMismatch: { yours: "A", theirs: "B" } };
+    loaded.set("copyVersion:targetCard", { match: offered, sameNumber: [offered], moreSameNumber: false });
     loaded.set("copyVersion:searchCards", new Error("nope"));
     const change = ext();
     const { result } = renderHook(
@@ -3317,7 +3318,9 @@ describe("Change version (NEO-946)", () => {
       }),
       { wrapper },
     );
-    expect(result.current.target).toMatchObject({ match: { id: "card9", cardNumber: "12", set: { id: "set1" } } });
+    expect(result.current.target).toMatchObject({
+      match: { id: "card9", cardNumber: "12", set: { id: "set1" }, nameMismatch: { yours: "A", theirs: "B" } },
+    });
     expect(result.current.search).toBeInstanceOf(Error);
     expect(result.current.idle).toBeUndefined();
   });

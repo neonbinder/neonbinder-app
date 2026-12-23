@@ -5,7 +5,7 @@
  * `prototypes/_shared/data`, which keeps its own copies for the prototypes.
  */
 
-import { setLabel as sharedSetLabel } from "@/convex/lib/catalogView";
+import { cardSubject, playerNames, setLabel as sharedSetLabel } from "@/convex/lib/catalogView";
 import { variantShownParts } from "@/lib/collection/variant-words";
 import { contrastRatio } from "@/lib/print/contrast";
 import { tokenHex } from "@/src/theme/tokens";
@@ -80,32 +80,9 @@ export function teamNames(card: Pick<Card, "teams">): string {
   return card.teams.map((t) => t.name).join(" / ");
 }
 
-/** "Reggie White", or "A / B" on a multi-player card; "" when none is known. */
-export function playerNames(card: { players: readonly { name: string }[] }): string {
-  return card.players.map((p) => p.name).join(" / ");
-}
-
-/** "Dan Marino", "Dan Marino and Mark Duper", "A, B and C". */
-function listedNames(names: readonly string[]): string {
-  if (names.length <= 1) return names[0] ?? "";
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-}
-
-/**
- * NEO-528 — what a card's line leads with: its players ("Reggie White");
- * on a card with none, its own name ("Dolphins Leaders"); with neither, on a
- * card that pictures someone only as a cameo, "With Dan Marino". "" when
- * nothing is known. For visible lines only: accessible names stay on
- * `cardLabel` / `shortCardName`.
- */
-export function cardSubject(card: Pick<Card, "players" | "cardName" | "secondaryPlayers">): string {
-  const players = playerNames(card);
-  if (players) return players;
-  const own = card.cardName?.trim();
-  if (own) return own;
-  const pictured = (card.secondaryPlayers ?? []).map((p) => p.name).filter(Boolean);
-  return pictured.length > 0 ? `With ${listedNames(pictured)}` : "";
-}
+// NEO-946 — how a card's subject is read is shared with the server, which
+// compares two of them (`nameMismatch`).
+export { cardSubject, playerNames };
 
 /**
  * `cardLabel` with the card's subject (`cardSubject`) where the players go:

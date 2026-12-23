@@ -730,18 +730,21 @@ export interface CopyVersions {
   truncated: boolean;
 }
 
+/** A card to move a copy to, with the server's word on whether it names someone else. */
+export type VersionCard = Card & { nameMismatch: { yours: string; theirs: string } | null };
+
 /** The card on a picked checklist with the copy's card number. */
 export interface VersionTarget {
   /** Exactly one card has the number and it isn't the current one. The only card a screen may preselect. */
-  match: Card | null;
+  match: VersionCard | null;
   /** Every card with the number, for the collector to pick from. */
-  sameNumber: Card[];
+  sameNumber: VersionCard[];
   moreSameNumber: boolean;
 }
 
 /** A search of one checklist: number first, then name. Blank lists it from the start. */
 export interface VersionSearch {
-  cards: Card[];
+  cards: VersionCard[];
   truncated: boolean;
 }
 

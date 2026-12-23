@@ -9,7 +9,8 @@
  * signed-in and owner-scoped; a copy that isn't the caller's reads like one
  * that does not exist. NB fields only (`lib/catalogView.ts`); a checklist is
  * told apart by its ids and its place in the set's tree (`variantRole`, read
- * by `variantRefOf`), never by comparing names.
+ * by `variantRefOf`), never by comparing names. Each card the picker offers
+ * says whether it names someone other than the copy's card (`nameMismatch`).
  *
  * The move's rules are the ones every other copy move follows:
  *  - `repointCopyLine` (`collectionRequests`): move in place, or fold into an
@@ -51,10 +52,13 @@ import { queueIfHomeLists } from "./copyPhotos";
 import { MAX_SEARCH_SCAN, searchChecklistCards } from "./intakeRuns";
 import {
   CatalogReader,
+  catalogCardFields,
   catalogCardValidator,
+  nameMismatch,
   setRefValidator,
   variantRefOf,
   variantRefValidator,
+  type CatalogCard,
 } from "./lib/catalogView";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
 
@@ -161,6 +165,17 @@ export const versions = query({
   },
 });
 
+/** A card the copy could move to, and how its name differs from the copy's (null: it doesn't). */
+const versionCardValidator = v.object({
+  ...catalogCardFields,
+  nameMismatch: v.union(v.object({ yours: v.string(), theirs: v.string() }), v.null()),
+});
+
+async function versionCard(reader: CatalogReader, mine: CatalogCard, row: Doc<"cardChecklist">) {
+  const card = await reader.card(row);
+  return { ...card, nameMismatch: nameMismatch(mine, card) };
+}
+
 /**
  * The card on a chosen checklist carrying the copy's card number. `match` is
  * set only when EXACTLY ONE card there has that number and it isn't the card
@@ -173,8 +188,8 @@ export const targetCard = query({
   args: { copyId: v.string(), variantId: v.string() },
   returns: v.union(
     v.object({
-      match: v.union(catalogCardValidator, v.null()),
-      sameNumber: v.array(catalogCardValidator),
+      match: v.union(versionCardValidator, v.null()),
+      sameNumber: v.array(versionCardValidator),
       /** More cards share the number than `sameNumber` lists. */
       moreSameNumber: v.boolean(),
     }),
@@ -193,8 +208,9 @@ export const targetCard = query({
       )
       .take(MAX_SAME_NUMBER + 1);
     const reader = new CatalogReader(ctx);
+    const mine = await reader.card(found.card);
     const sameNumber = [];
-    for (const hit of hits.slice(0, MAX_SAME_NUMBER)) sameNumber.push(await reader.card(hit));
+    for (const hit of hits.slice(0, MAX_SAME_NUMBER)) sameNumber.push(await versionCard(reader, mine, hit));
     const only = hits.length === 1 && hits[0]._id !== found.card._id;
     return {
       match: only ? sameNumber[0] : null,
@@ -214,7 +230,7 @@ export const targetCard = query({
 export const searchCards = query({
   args: { copyId: v.string(), variantId: v.string(), q: v.string() },
   returns: v.union(
-    v.object({ cards: v.array(catalogCardValidator), truncated: v.boolean() }),
+    v.object({ cards: v.array(versionCardValidator), truncated: v.boolean() }),
     v.null(),
   ),
   handler: async (ctx, args) => {
@@ -231,8 +247,9 @@ export const searchCards = query({
       .take((args.q.trim() ? MAX_SEARCH_SCAN : MAX_VERSION_SEARCH_HITS) + 1);
     const hits = searchChecklistCards(rows.slice(0, MAX_SEARCH_SCAN), args.q);
     const reader = new CatalogReader(ctx);
+    const mine = await reader.card(found.card);
     const cards = [];
-    for (const hit of hits.slice(0, MAX_VERSION_SEARCH_HITS)) cards.push(await reader.card(hit));
+    for (const hit of hits.slice(0, MAX_VERSION_SEARCH_HITS)) cards.push(await versionCard(reader, mine, hit));
     return { cards, truncated: hits.length > MAX_VERSION_SEARCH_HITS || rows.length > MAX_SEARCH_SCAN };
   },
 });

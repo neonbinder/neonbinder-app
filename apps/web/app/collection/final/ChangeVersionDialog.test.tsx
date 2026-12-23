@@ -7,6 +7,7 @@ import {
   type ChangeVersionExtension,
   type CollectionData,
   type CollectionStoreValue,
+  type VersionCard,
   type VersionSearch,
   type VersionTarget,
 } from "./data/store";
@@ -36,7 +37,7 @@ const variant = (id: string, name: string | null, printRun: number | null = null
 const BASE = variant("base", null);
 const GOLD = variant("gold", "Gold", 50);
 
-const card = (id: string, number: string, player: string, v: VariantRef = GOLD): Card => ({
+const card = (id: string, number: string, player: string, v: VariantRef = GOLD): VersionCard => ({
   id,
   set: {
     id: "set1",
@@ -57,6 +58,7 @@ const card = (id: string, number: string, player: string, v: VariantRef = GOLD):
   isVariation: false,
   sortOrder: 1,
   finish: { kind: "standard" },
+  nameMismatch: null,
 });
 
 const CURRENT = card("cur", "13", "Elly De La Cruz", BASE);
@@ -75,7 +77,7 @@ const copy = (over: Partial<Copy> = {}): Copy => ({
 });
 
 interface Stub {
-  target?: Record<string, VersionTarget>;
+  target?: Record<string, VersionTarget | null | Error>;
   search?: (variantId: string, q: string) => VersionSearch;
   needsPrice?: boolean;
   change?: ChangeVersionExtension["change"];
@@ -83,7 +85,12 @@ interface Stub {
 
 const NOTHING: VersionTarget = { match: null, sameNumber: [], moreSameNumber: false };
 
-function setup(stub: Stub = {}, over: Partial<Copy> = {}, kind: "demo" | "convex" = "demo") {
+function setup(
+  stub: Stub = {},
+  over: Partial<Copy> = {},
+  kind: "demo" | "convex" = "demo",
+  fallbackFocus?: () => HTMLElement | null,
+) {
   const searched = vi.fn();
   const change = vi.fn(stub.change ?? (async () => ({ copyId: "copy1", merged: false })));
   const ext: ChangeVersionExtension = {
@@ -95,7 +102,8 @@ function setup(stub: Stub = {}, over: Partial<Copy> = {}, kind: "demo" | "convex
       ],
       truncated: false,
     }),
-    useTargetCard: (_copy, _set, v) => (v ? (stub.target?.[v.id] ?? NOTHING) : undefined),
+    useTargetCard: (_copy, _set, v) =>
+      !v ? undefined : stub.target && v.id in stub.target ? stub.target[v.id] : NOTHING,
     useSearchCards: (_copy, _set, v, q) => {
       if (!v) return undefined;
       searched(v.id, q);
@@ -117,7 +125,7 @@ function setup(stub: Stub = {}, over: Partial<Copy> = {}, kind: "demo" | "convex
   } as unknown as CollectionStoreValue;
   const onClose = vi.fn();
   const onChanged = vi.fn();
-  render(
+  const view = render(
     <Theme>
       <CollectionStoreContext.Provider value={store}>
         <PageApiContext.Provider value={pageApi}>
@@ -128,13 +136,14 @@ function setup(stub: Stub = {}, over: Partial<Copy> = {}, kind: "demo" | "convex
             card={CURRENT}
             onClose={onClose}
             onChanged={onChanged}
+            fallbackFocus={fallbackFocus}
           />
         </PageApiContext.Provider>
       </CollectionStoreContext.Provider>
     </Theme>,
   );
   const dialog = screen.getByRole("dialog", { name: "Change version" });
-  return { dialog, change, ticket, onClose, onChanged, searched };
+  return { dialog, change, ticket, onClose, onChanged, searched, view };
 }
 
 const field = () => screen.getByRole("combobox", { name: "Version" });
@@ -144,6 +153,12 @@ function pickVersion(name: RegExp) {
 }
 const result = () => screen.queryByRole("group", { name: "Will be filed as" });
 const confirm = () => screen.getByRole("button", { name: /^(Change version|Change to .+|Changing…)$/ });
+const statuses = () => screen.getAllByRole("status").map((s) => s.textContent);
+const describedBy = (el: Element) =>
+  (el.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .filter(Boolean)
+    .map((id) => document.getElementById(id)?.textContent ?? "");
 
 afterEach(cleanup);
 
@@ -192,8 +207,63 @@ describe("ChangeVersionDialog", () => {
     expect(ticket.done).toHaveBeenCalledWith("Changed to 2024 Topps Chrome Gold #13.");
   });
 
+  it("moves nothing when Enter submits a version field still being typed in", () => {
+    const match = card("g13", "13", "Elly De La Cruz");
+    const { change } = setup({ target: { gold: { match, sameNumber: [match], moreSameNumber: false } } });
+    pickVersion(/^Gold/);
+    fireEvent.change(field(), { target: { value: "zzz" } });
+    // With nothing to highlight the key is left to the form, which submits on it.
+    expect(fireEvent.keyDown(field(), { key: "Enter" })).toBe(true);
+    fireEvent.submit(field().closest("form")!);
+    expect(change).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field());
+  });
+
+  it("Escape clears the card search first, and closes the dialog the second time", () => {
+    const { onClose, searched } = setup();
+    pickVersion(/^Gold/);
+    const search = screen.getByRole("searchbox", { name: "Search for your card" }) as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "judge" } });
+    expect(fireEvent.keyDown(search, { key: "Escape" })).toBe(false);
+    expect(search.value).toBe("");
+    expect(searched).toHaveBeenLastCalledWith("gold", "");
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("a press on the visible Version label goes to the field", () => {
+    const { dialog } = setup();
+    fireEvent.click(within(dialog).getByText("Version"));
+    expect(document.activeElement).toBe(field());
+  });
+
+  it.each([
+    ["no answer for this copy", null],
+    ["a refused read", new Error("nope")],
+  ])("sends the keyboard to the version field on %s", (_why, answer) => {
+    const { change } = setup({ target: { gold: answer } });
+    pickVersion(/^Gold/);
+    act(() => screen.getByRole("button", { name: "Cancel" }).focus());
+    fireEvent.click(confirm());
+    expect(change).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field());
+  });
+
+  it("gives the keyboard the fallback home when nothing opened it", () => {
+    const home = document.body.appendChild(document.createElement("h2"));
+    home.tabIndex = -1;
+    const { view } = setup({}, {}, "demo", () => home);
+    view.unmount();
+    expect(document.activeElement).toBe(home);
+    home.remove();
+  });
+
   it("says so when the match is a different player, and offers another card", () => {
-    const match = card("g13", "13", "Jackson Holliday");
+    const match = {
+      ...card("g13", "13", "Jackson Holliday"),
+      nameMismatch: { yours: "Elly De La Cruz", theirs: "Jackson Holliday" },
+    };
     const other = card("g77", "77", "Elly De La Cruz");
     setup({
       target: { gold: { match, sameNumber: [match], moreSameNumber: false } },
@@ -203,12 +273,16 @@ describe("ChangeVersionDialog", () => {
     expect(result()!.textContent).toContain("Different name! Yours is Elly De La Cruz, this card is Jackson Holliday.");
     const said = screen.getAllByRole("status").map((s) => s.textContent);
     expect(said).toContain("Will be filed as #13 Jackson Holliday, 2024 Topps Chrome Gold. Different name from yours.");
+    expect(describedBy(confirm())).toEqual([
+      "Different name! Yours is Elly De La Cruz, this card is Jackson Holliday.",
+    ]);
     fireEvent.click(screen.getByRole("button", { name: "Pick a different card" }));
     const picker = screen.getByRole("group", { name: "Which card is yours?" });
     expect(document.activeElement).toBe(within(picker).getByRole("searchbox", { name: "Search for your card" }));
     fireEvent.click(within(picker).getByRole("radio", { name: /^#77 Elly De La Cruz/ }));
     expect(result()!.textContent).toContain("#77 Elly De La Cruz");
     expect(result()!.textContent).not.toContain("Different name");
+    expect(describedBy(confirm())).toEqual([]);
     expect(confirm().textContent).toBe("Change to Gold #77");
   });
 
@@ -222,6 +296,12 @@ describe("ChangeVersionDialog", () => {
     expect(picker.textContent).toContain("More than one card is #13 there. Pick yours.");
     const radios = within(picker).getAllByRole("radio") as HTMLInputElement[];
     expect(radios.map((r) => r.checked)).toEqual([false, false]);
+    // The dialog says the picker's opening line, and the search is described by it.
+    expect(statuses()).toContain("More than one card is #13 there. Pick yours.");
+    expect(statuses()).toContain("2 cards listed. ");
+    expect(describedBy(within(picker).getByRole("searchbox", { name: "Search for your card" }))).toEqual([
+      "More than one card is #13 there. Pick yours.",
+    ]);
     expect(radios[0].disabled).toBe(true);
     expect(radios[1].disabled).toBe(false);
     // The number list is the server's answer: the checklist isn't read for it.
@@ -280,10 +360,8 @@ describe("ChangeVersionDialog", () => {
 
   it("holds a boxed copy until the checklist has a common price, and shows the copy's own price", () => {
     const match = card("g13", "13", "Elly De La Cruz");
-    const { change, dialog } = setup(
-      { target: { gold: { match, sameNumber: [match], moreSameNumber: false } }, needsPrice: true },
-      { homeKind: "box", homeId: "box1", minPrice: 0.5, quantity: 3 },
-    );
+    const stub: Stub = { target: { gold: { match, sameNumber: [match], moreSameNumber: false } }, needsPrice: true };
+    const { change, dialog } = setup(stub, { homeKind: "box", homeId: "box1", minPrice: 0.5, quantity: 3 });
     expect(dialog.textContent).toContain("All 3 copies on this line move together.");
     expect(dialog.textContent).toContain("Your price of $0.50 stays on these copies.");
     pickVersion(/^Gold/);
@@ -293,6 +371,12 @@ describe("ChangeVersionDialog", () => {
     fireEvent.click(confirm());
     expect(change).not.toHaveBeenCalled();
     expect(note.contains(document.activeElement)).toBe(true);
+    const filedAs = "Will be filed as #13 Elly De La Cruz, 2024 Topps Chrome Gold.";
+    expect(statuses()).toContain(`${filedAs} Set a common price first.`);
+    // The price lands: the next render says so.
+    stub.needsPrice = false;
+    fireEvent.change(field(), { target: { value: "g" } });
+    expect(statuses()).toContain(`${filedAs} Price set.`);
   });
 
   it("asks nothing about price for a binder copy", () => {
@@ -349,6 +433,13 @@ describe("ChangeVersionDialog", () => {
     fireEvent.click(confirm());
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     fireEvent.keyDown(dialog, { key: "Escape" });
+    // Nor does the pick move under the save.
+    fireEvent.click(field());
+    fireEvent.mouseDown(screen.getByRole("option", { name: /^Base/ }));
+    expect(field()).toHaveProperty("value", "Gold");
+    fireEvent.change(field(), { target: { value: "ba" } });
+    expect(field()).toHaveProperty("value", "Gold");
+    expect(result()!.textContent).toContain("#13 Elly De La Cruz");
     expect(change).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
     await act(async () => land({ copyId: "copy1", merged: false }));

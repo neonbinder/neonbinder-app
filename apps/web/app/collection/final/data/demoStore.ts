@@ -84,8 +84,9 @@ import {
   type DemoContainer,
   type DemoCopy,
 } from "../store";
+import { nameMismatch } from "@/convex/lib/catalogView";
 import { normalizeIntakeCardNumber } from "@/convex/lib/intakeMatch";
-import { cardSubject, compareCards, printRunLabel, printRunSpoken, setLabel } from "./labels";
+import { compareCards, playerNames, printRunLabel, printRunSpoken, setLabel } from "./labels";
 import {
   bySlot,
   COMMON_PRICE_IN_USE_CODE,
@@ -109,6 +110,7 @@ import {
   type CopyPhotosExtension,
   type DemoExtension,
   type OwnedSearchResult,
+  type VersionCard,
 } from "./store";
 import {
   ALL_CAPABILITIES,
@@ -1264,6 +1266,11 @@ function useVersionCopy(copyId: CopyId): { card: Card } | null {
   }, [copies, copyId]);
 }
 
+/** A card offered to move to, as the server sends it. */
+function toVersionCard(mine: Card, card: Card): VersionCard {
+  return { ...card, nameMismatch: nameMismatch(mine, card) };
+}
+
 const DEMO_CHANGE_VERSION_READS: Omit<ChangeVersionExtension, "change"> = {
   useVersions(copyId) {
     const found = useVersionCopy(copyId);
@@ -1284,9 +1291,9 @@ const DEMO_CHANGE_VERSION_READS: Omit<ChangeVersionExtension, "change"> = {
     return useMemo(() => {
       if (!variant) return undefined;
       if (!found || !variant.id.startsWith(`${found.card.set.id}|`)) return null;
-      const sameNumber = (demoIndex().variantCards.get(variant.id) ?? []).filter(
-        (c) => c.cardNumber === found.card.cardNumber,
-      );
+      const sameNumber = (demoIndex().variantCards.get(variant.id) ?? [])
+        .filter((c) => c.cardNumber === found.card.cardNumber)
+        .map((c) => toVersionCard(found.card, c));
       const match = sameNumber.length === 1 && sameNumber[0].id !== found.card.id ? sameNumber[0] : null;
       return { match, sameNumber, moreSameNumber: false };
     }, [found, variant]);
@@ -1303,10 +1310,14 @@ const DEMO_CHANGE_VERSION_READS: Omit<ChangeVersionExtension, "change"> = {
       const all = demoIndex().variantCards.get(variant.id) ?? [];
       const byNumber = all.filter((c) => !needle || normalizeIntakeCardNumber(c.cardNumber) === number);
       const byName = needle
-        ? all.filter((c) => !byNumber.includes(c) && cardSubject(c).toLowerCase().includes(words))
+        ? // The server reads the card's name; a fixture card with none is named for its players.
+          all.filter((c) => !byNumber.includes(c) && (c.cardName ?? playerNames(c)).toLowerCase().includes(words))
         : [];
       const hits = [...byNumber, ...byName];
-      return { cards: hits.slice(0, MAX_VERSION_SEARCH_HITS), truncated: hits.length > MAX_VERSION_SEARCH_HITS };
+      return {
+        cards: hits.slice(0, MAX_VERSION_SEARCH_HITS).map((c) => toVersionCard(found.card, c)),
+        truncated: hits.length > MAX_VERSION_SEARCH_HITS,
+      };
     }, [found, variant, q]);
   },
 
