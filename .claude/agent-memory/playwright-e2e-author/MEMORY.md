@@ -114,6 +114,7 @@
 - [Injected orders](patterns_injected_orders_ship_up_front.md) — SHIPPED keeps Pick List clean
 - [aria-hidden glyph](patterns_aria_hidden_glyph_breaks_exact_text.md) — "⚠ " warnings; anchored negatives vacuous
 - [Template literal \b](patterns_template_literal_backslash_b.md) — write \\b; grep before a run
+- [Plant with page.route](patterns_plant_a_client_break_with_page_route.md) — client break in the test browser only, no file edit; never collect a Topps Chrome parallel
 - [Worker swap vs reseed](patterns_both_projects_locally_worker_index_vs_reseed.md) — recorded players vs sole-writer sets
 - [Insert vs parallel](patterns_insert_vs_parallel_views_and_unchanged_regenerate.md) — Back to unpick; no-op Regenerate
 - [Note under toggle](patterns_note_under_a_toggle_and_ebay_aspects.md) — accessible description; eBay aspects

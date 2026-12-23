@@ -2931,6 +2931,60 @@ describe("NEO-361: card requests are the caller's own, and their review is admin
   });
 });
 
+describe("NEO-946: Change version is signed-in, on the caller's own copies", () => {
+  /**
+   * Every one is scoped to the caller's own copy (`copyVersion.test.ts` covers
+   * another collector's). The reads answer a bad id as null.
+   */
+  const NOT_AN_ID = "not-an-id";
+  const READS: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
+    ["copyVersion.versions", (t) => t.query(api.copyVersion.versions, { copyId: NOT_AN_ID })],
+    ["copyVersion.targetCard", (t) => t.query(api.copyVersion.targetCard, { copyId: NOT_AN_ID, variantId: NOT_AN_ID })],
+    ["copyVersion.searchCards", (t) => t.query(api.copyVersion.searchCards, { copyId: NOT_AN_ID, variantId: NOT_AN_ID, q: "" })],
+  ];
+
+  test.each(READS)("%s rejects an anonymous caller", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    await expect(call(t)).rejects.toThrow(/Not authenticated/);
+  });
+
+  test.each(READS)("%s answers a signed-in non-admin", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    await expect(call(t.withIdentity(SIGNED_IN))).resolves.toBeNull();
+  });
+
+  test("copyVersion.changeVersion rejects an anonymous caller and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const ids = await t.run(async (ctx) => {
+      const cardId = await insertTestCard(ctx, {
+        selectorOptionId: sportId,
+        cardNumber: "1",
+        cardName: "X",
+        sortOrder: 0,
+        platformData: {},
+        lastUpdated: 0,
+      });
+      const homeId = await ctx.db.insert("collectionContainers", {
+        ownerId: "user",
+        kind: "binder",
+        name: "Main",
+        lastUpdated: 0,
+      });
+      const copyId = await ctx.db.insert("collectionCopies", {
+        ownerId: "user",
+        cardId,
+        homeId,
+        quantity: 1,
+        lastUpdated: 0,
+      });
+      return { cardId, copyId };
+    });
+    await expect(t.mutation(api.copyVersion.changeVersion, ids)).rejects.toThrow(/Not authenticated/);
+    expect(await t.run((ctx) => ctx.db.get(ids.copyId))).toMatchObject({ lastUpdated: 0 });
+  });
+});
+
 describe("NEO-360: the public share-link reads are public by intent; the switches are signed-in", () => {
   // Anonymous ON PURPOSE: the caller is someone opening a link a collector
   // posted, who will never sign in. Each answers a stranger with the same

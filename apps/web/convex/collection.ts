@@ -1255,7 +1255,7 @@ export async function placeOfCopyCard(
 }
 
 /** The caller's copy, or a not-found refusal. */
-async function ownCopy(
+export async function ownCopy(
   ctx: MutationCtx,
   ownerId: string,
   copyId: Id<"collectionCopies">,

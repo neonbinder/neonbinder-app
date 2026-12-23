@@ -886,6 +886,40 @@ export const demoOps = {
   },
 
   /**
+   * NEO-946 — Change version (as the server's `changeVersion`): the whole line
+   * moves to another card of its set, in place: same id, home, pocket, trade
+   * flag, photos and details. A plain line folds into an identical line of
+   * that card (`merged`); in a binder the twin's pocket takes it, as on a move.
+   */
+  changeVersion(state: CollectionState, id: CopyId, cardId: CardId): OpResult<{ copyId: CopyId; merged: boolean }> {
+    const i = indexOfCopy(state, id);
+    const source = state.copies[i];
+    const from = catalogCards.find((c) => c.id === source.cardId);
+    if (!from) throw new DemoRefusal("That card isn't in the catalog yet. You can change its version once it is.");
+    if (cardId === source.cardId) throw new DemoRefusal("It's already filed there. Pick another version.");
+    const to = catalogCards.find((c) => c.id === cardId);
+    if (!to || to.setId !== from.setId) throw new DemoRefusal("Pick a card from that set.");
+    const variantId = demoVariantId(to.setId, to.variantPath);
+    if (containerIn(state, source.homeId)?.kind === "box" && state.commonPrices?.[variantId] === undefined) {
+      throw new DemoRefusal("Set a common price for this checklist first.", "COMMON_PRICE_NEEDED");
+    }
+    const twin = state.copies.find(
+      (c) =>
+        c.id !== id &&
+        c.cardId === cardId &&
+        c.quantity + source.quantity <= MAX_LINE_QUANTITY &&
+        // Both in pockets of one binder: read the line as if it sat in the twin's.
+        sameLineItem(c, c.homeId === source.homeId && c.slot !== undefined && source.slot !== undefined ? { ...source, slot: c.slot } : source),
+    );
+    const copies = twin
+      ? state.copies
+          .map((c) => (c.id === twin.id ? { ...c, quantity: c.quantity + source.quantity } : c))
+          .filter((c) => c.id !== id)
+      : state.copies.map((c) => (c.id === id ? { ...c, cardId } : c));
+    return { state: { ...state, copies }, result: { copyId: twin?.id ?? id, merged: !!twin } };
+  },
+
+  /**
    * A pocket or row in the copy's own home (null: out of it): a move that
    * stays home, so it folds into an identical line in that row the same way.
    */

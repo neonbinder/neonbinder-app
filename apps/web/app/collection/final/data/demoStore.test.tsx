@@ -9,6 +9,7 @@ import {
   useCard,
   emptyCopyDetails,
   useCapabilities,
+  useChangeVersion,
   useCollectionActions,
   useContainerCopies,
   useContainers,
@@ -1161,3 +1162,25 @@ describe("the demo's stock photos stand in for a card with no photo of the colle
 function seedCard(): string {
   return initialCollectionState().copies[0].cardId;
 }
+
+describe("useCommonPriceGate (NEO-946)", () => {
+  // The seed prices every fixture checklist, so an unpriced one is a checklist of its own.
+  const UNPRICED = demoVariantId(CHROME, { type: "Parallels", name: "Never Priced" });
+  const gateIn = (homeId: string | null, variantId = GOLD) =>
+    renderHook(() => useChangeVersion()!.useCommonPriceGate(homeId, variantId), { wrapper }).result.current;
+
+  it("gives a priced checklist's price in a box, needing nothing", () => {
+    expect(gateIn(UNSORTED_BOX_ID)).toEqual({ needed: false, price: initialCollectionState().commonPrices![GOLD] });
+  });
+
+  it("needs a price for an unpriced checklist in a box", () => {
+    expect(gateIn(SHOW_BOX_ID, UNPRICED)).toEqual({ needed: true, price: null });
+  });
+
+  it.each([
+    ["a binder", MAIN_BINDER_ID],
+    ["no home", null],
+  ])("needs none for %s", (_why, homeId) => {
+    expect(gateIn(homeId, UNPRICED)).toEqual({ needed: false, price: null });
+  });
+});

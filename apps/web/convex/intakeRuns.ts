@@ -759,7 +759,28 @@ export const pickIntakeCard = mutation({
 /** Cards the "Wrong card? Find it" search returns at most. */
 const MAX_SEARCH_HITS = 8;
 /** A ceiling on the cards one search reads; a variant's checklist is far smaller. */
-const MAX_SEARCH_SCAN = 5000;
+export const MAX_SEARCH_SCAN = 5000;
+
+/**
+ * The cards of one checklist that `q` names: its number first, then the name
+ * containing it, each in the order given. Blank `q` is every card. The one
+ * in-checklist card search (the intake screen's, and NEO-946's Change version).
+ */
+export function searchChecklistCards<C extends Pick<Doc<"cardChecklist">, "cardNumber" | "cardName">>(
+  cards: ReadonlyArray<C>,
+  q: string,
+): C[] {
+  const needle = q.trim().slice(0, 100);
+  const number = needle ? normalizeIntakeCardNumber(needle) : "";
+  const words = needle.toLowerCase();
+  const byNumber = [];
+  const byName = [];
+  for (const c of cards) {
+    if (!needle || normalizeIntakeCardNumber(c.cardNumber) === number) byNumber.push(c);
+    else if (c.cardName.toLowerCase().includes(words)) byName.push(c);
+  }
+  return [...byNumber, ...byName];
+}
 
 async function requireRunRow(
   ctx: QueryCtx,
@@ -1074,21 +1095,13 @@ export const searchIntakeCards = query({
     const run = await ownedRun(ctx, args.runId, userId);
     if (!run?.variantId) return [];
     const variantId = run.variantId;
-    const needle = args.q.trim().slice(0, 100);
-    const number = needle ? normalizeIntakeCardNumber(needle) : "";
-    const words = needle.toLowerCase();
     const cards = await ctx.db
       .query("cardChecklist")
       .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", variantId))
       .take(MAX_SEARCH_SCAN);
-    const byNumber = [];
-    const byName = [];
-    for (const c of cards) {
-      const summary = { _id: c._id, cardNumber: c.cardNumber, cardName: c.cardName, variation: c.cardVariation };
-      if (!needle || normalizeIntakeCardNumber(c.cardNumber) === number) byNumber.push(summary);
-      else if (c.cardName.toLowerCase().includes(words)) byName.push(summary);
-    }
-    return [...byNumber, ...byName].slice(0, MAX_SEARCH_HITS);
+    return searchChecklistCards(cards, args.q)
+      .slice(0, MAX_SEARCH_HITS)
+      .map((c) => ({ _id: c._id, cardNumber: c.cardNumber, cardName: c.cardName, variation: c.cardVariation }));
   },
 });
 
