@@ -381,8 +381,11 @@ export function parallelBuildRunning(page: Page, source: string): Locator {
   return page.getByRole("region", { name: new RegExp(`^Building parallels of ${escapeRe(source)} — `) });
 }
 
-/** "<n> cards so far" for every whole number above `floor`. */
-function cardsSoFarAbove(floor: number): RegExp {
+/**
+ * "<n> cards so far" for every whole number above `floor`. This is what makes only a RISE
+ * progress; it and `followParallelBuild` are unit tested in lib/playwright-support/follow-parallel-build.test.ts.
+ */
+export function cardsSoFarAbove(floor: number): RegExp {
   const digits = String(floor);
   // More digits, or the same digits up to one that is larger.
   const above = [`[1-9][0-9]{${digits.length},}`];

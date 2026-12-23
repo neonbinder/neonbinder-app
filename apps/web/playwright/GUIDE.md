@@ -384,7 +384,8 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   changes in a budget (naming the last count seen) or k does not advance; returns the end
   heading's text, e.g. "Base parallels — stopped after 1 of N". It never requires a count, because a
   small parallel may show none: a spec that must see one collects `onCount(k, count)` and
-  asserts it, as `set-checklist-foil-colour-pro-set-metal` does), and
+  asserts it, as `set-checklist-foil-colour-pro-set-metal` does; that only a rise counts is
+  unit tested in `lib/playwright-support/follow-parallel-build.test.ts`), and
   `parallelBuildRunning(page, source)` (the running panel's region, for the count and axe).
   Overrides are an
   options object: `drillToSet(page, env, { set: "Topps Stars of MLB Network" })`.
@@ -407,7 +408,8 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   ("arrived while the call was still out") is staged on cue, not by timing.
   The server has run the action already; only the page's answer waits.
   `holding()` says the answer arrived and is held; `letGo()` ends the hold whether
-  or not it has (a build too big to wait out).
+  or not it has (a build too big to wait out) and returns whether it was in force
+  until then: assert that it is true, or a hold that caught nothing passes unseen.
 - `support/dashboard.ts` (NEO-845): the signed-in `/dashboard` greets at once and
   its sections fill in one by one, so the greeting proves only that the page is
   mounted. `expectDashboardLoaded(page, { gate? })` waits for the greeting (within

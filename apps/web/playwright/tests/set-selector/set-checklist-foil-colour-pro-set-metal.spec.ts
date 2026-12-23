@@ -392,7 +392,13 @@ test(
     await expectAfterMarketplace(page, building.getByText(CARDS_SO_FAR), { platform: "BuySportsCards", what: `${what}: its first count` });
     await expect(building).toHaveAccessibleName(`Building parallels of ${BASE} — 1 of 4`);
     await expectAccessible(page, { within: building, label: "The parallel build panel counting its cards" });
-    firstBuild.letGo();
+    // R2: axe read the panel it was meant to. The first parallel is still the one on screen with its
+    // count showing, and the hold is why: it caught that build's call. The page sends the call before
+    // the server can save a card, so with a count on screen the hold has seen it however slow the
+    // machine is. (`holding()` would be a race: the build itself may still be running here.)
+    await expect(building).toHaveAccessibleName(`Building parallels of ${BASE} — 1 of 4`);
+    await expect(building.getByText(CARDS_SO_FAR)).toBeVisible();
+    expect(firstBuild.letGo(), "the hold caught the first parallel's build and kept its end from the page").toBe(true);
 
     // The two BSC lists are each a BSC card read, under the screen's "Waiting on BuySportsCards"
     // line. NEO-577 (Jason, 2026-12-08) and NEO-933: the run is followed one visible change at a

@@ -65,8 +65,13 @@ export interface ConvexActionHold {
   /**
    * End the hold whether or not the answer has come: a held one is handed over now, one still
    * on its way passes when it arrives. For a call too long to wait out with `holding()`.
+   *
+   * Returns whether the hold was in force until now: the page made the armed call, and has not
+   * heard its end. False means nothing was held (no such call since `arm()`, or its socket
+   * closed), so what the spec did meanwhile was not under the hold: assert it is true. It never
+   * depends on whether the server has answered yet, so a slow call reads the same as a quick one.
    */
-  letGo(): void;
+  letGo(): boolean;
 }
 
 /**
@@ -115,12 +120,14 @@ export async function holdConvexAction(page: Page, udfPath: string): Promise<Con
     ws.onClose((code, reason) => {
       if (closed) return;
       closed = true;
+      if (call?.ws === ws) call = null;
       if (held?.ws === ws) held = null;
       void server.close(reusable(code) ? { code, reason } : {}).catch(() => {});
     });
     server.onClose((code, reason) => {
       if (closed) return;
       closed = true;
+      if (call?.ws === ws) call = null;
       if (held?.ws === ws) held = null;
       void ws.close(reusable(code) ? { code, reason } : {}).catch(() => {});
     });
@@ -148,9 +155,11 @@ export async function holdConvexAction(page: Page, udfPath: string): Promise<Con
       handOver(held);
     },
     letGo() {
+      const inForce = call !== null || held !== null;
       armed = false;
       call = null;
       if (held) handOver(held);
+      return inForce;
     },
   };
 }
