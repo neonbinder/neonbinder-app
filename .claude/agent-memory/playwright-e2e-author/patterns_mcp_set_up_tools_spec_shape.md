@@ -1,6 +1,6 @@
 ---
 name: patterns-mcp-set-up-tools-spec-shape
-description: NEO-940 remote-MCP Set Up spec — support/mcp-client.ts, lazy session echo on refused calls, set_setup poll cadence, per-row build steps, a plant that passes tsc, and the action-idle signature
+description: NEO-940/941 remote-MCP Set Up specs — mcp-client.ts, lazy session echo, set_setup poll cadence, per-row build steps, tsc-safe plant, never open the wizard before set_fetch, stage screens' vocabulary
 metadata:
   type: feedback
 ---
@@ -36,5 +36,24 @@ the last, and `resolveEntities` started about 2 s after the fence was met, with 
 child call at 25–360 ms. Report it as measured (see
 [[action-stall-between-child-calls]]); never widen the budget.
 
-**Why:** NEO-940, 2026-12-23. **How to apply:** any spec driving `/mcp` tools that
+**NEO-941 (stages before Build over the MCP, `mcp-set-setup-from-checklist-text-to-build`):**
+- **Do not open the wizard before the MCP calls.** Opening it on the Checklist step and leaving races
+  the wizard's enter(): some runs it begins the run and ask 0, some it never lands, so a fetch
+  precondition flips between runs. Leave it closed and read the steps afterwards by their address,
+  `/catalog/set-builder/set-up?set=<id>&step=<key>` (keys: checklist, fetch, base, inserts,
+  parallels, group, attributes, build). With no run, set_setup reads `hasRun: false`, driver
+  `{ listsState: "running", asks: 0, settledAsk: -1 }`; the first set_fetch is ask 0 (settles at 0/0).
+  set_base_map answers `fetchStarted: true` and that ask settles at asks + 1.
+- A Base linked only to checklist sections stays `mapped: false` (rail "Map Base, not done"); the
+  Map Base screen still shows `option "Checklist base section: BASE CARDS"` aria-selected.
+- Reconcile over checklist only: options `kind: "open"`, `dialog.pending.checklist` carries the
+  sections with handles; `PROMOTE_SOLO_MANY { source: "checklist", handles }` saves them. Names:
+  STARS -> "Stars", BASE CARDS RED (base-child) -> "Base Cards Red" (not "Red").
+- Group Parallels screen: group "Group Parallels" > region "Inserts" > group "Top-level inserts" >
+  group "<insert>"; region "Parallels by insert" > group 'Parallels of "<insert>"' > group "<child>"
+  (checkbox "Select <child>", "2 cards"). A grouped insert leaves Reconcile Inserts' Ready list.
+- Rail marks for Group Parallels and Attributes read "not done" unless the admin passed them in the
+  page; only checklist, inserts, parallels, build (and a marketplace-mapped base) are data marks.
+
+**Why:** NEO-940, NEO-941, 2026-12-23. **How to apply:** any spec driving `/mcp` tools that
 poll server work. Related: [[patterns-e2e-run-tool-in-practice]], [[reference-planted-break-on-convex-code]].

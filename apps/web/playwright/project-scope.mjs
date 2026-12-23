@@ -34,10 +34,18 @@ export const PROJECT_IGNORE = {
   // earlier steps, the Build step's ledger, Profile -> API Keys) are checked on
   // the phone by the Set Up wizard specs and profile/api-keys. The phone run
   // adds no UI coverage.
+  //
+  // NEO-941: desktop only, for the same reason. The stages before Build
+  // (set_checklist_*, set_base_*, set_reconcile_*, set_group_*,
+  // set_attributes*) are driven through the request API, and the screens the
+  // spec reads afterwards (each wizard step, the Set Builder, Profile -> API
+  // Keys) are checked on the phone by the Set Up wizard specs and
+  // profile/api-keys. The phone run adds no UI coverage.
   "e2e-mobile": [
     "profile/ebay-refusals-and-sign-out.spec.ts",
     "admin/mcp-set-building-clears-a-pending-name-over-the-remote-endpoint.spec.ts",
     "admin/mcp-set-up-fetches-and-builds-a-set-over-the-remote-endpoint.spec.ts",
+    "admin/mcp-set-setup-from-checklist-text-to-build.spec.ts",
   ],
 };
 
