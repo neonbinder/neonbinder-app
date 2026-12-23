@@ -39,7 +39,8 @@
 //   - Binder half (a run into Main): it sits under the lanes; there is no
 //     Binder picker; the count line reads "In Main: ..." and a row's Have files
 //     into Main (Have 1), then Undo takes it back. The same row's Want is for
-//     Main ("... is on your Want List for Main"), then it comes off again.
+//     Main ("... is on your Want List for Main"), then it comes off again. It
+//     scrolls with the page here too (NEO-965).
 //
 // The keyboard landing on the note's 18¢ after a set pick, and the price on each
 // saved copy, are `add-cards-box-run-per-card-price`'s (its set is its own, so it
@@ -265,8 +266,7 @@ test(
         rows,
       );
       await expectAccessible(page, { label: "Add cards, the set's whole checklist scrolled with the page" });
-      // From the end of the page the keyboard still reaches the top of the list: Tab from
-      // the range field lands on the first row's field, scrolled back into view.
+      // Tab from the range field lands on the first row's field, in view.
       await checklist.getByRole("textbox", { name: `Add a range to ${boxName}`, exact: true }).focus();
       await page.keyboard.press("Tab");
       const firstRowField = rows.first().getByRole("textbox");
@@ -382,6 +382,12 @@ test(
       const total = Number(/ of (\d+)/.exec((await progress.textContent()) ?? "")?.[1]);
       expect(total, "the Base checklist has cards").toBeGreaterThan(1);
       await expect(progress).toHaveText(`In Main: Have 0 of ${total} · Need ${total}`);
+      // NEO-965: the collection's rows scroll with the page too.
+      await expectScrolledWithThePage(
+        page.getByRole("region", { name: /^Saved, \d+$/ }),
+        binderChecklist.getByRole("heading", { level: 3, name: `Checklist, ${title}`, exact: true }),
+        binderChecklist.getByRole("button", { name: /^Details for / }),
+      );
       // The binder is the run's: no Binder picker, and the row actions are live (never All's lock).
       await expect(binderChecklist.getByRole("combobox", { name: "Binder" })).toHaveCount(0);
       await expect(binderChecklist.getByRole("textbox", { name: "Mark a range as Have" })).toBeEnabled();
