@@ -68,6 +68,7 @@ import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
 import { teamDefaultOf } from "./lib/selectorTeams";
 import { buildTeamLine, teamPrefillInputs, type PlayerEvidence, type TeamHold } from "./lib/teamPrefill";
 import { nameKeyOf, defaultSportFrom, takeFactsInto, withHoldFactsFrom } from "./lib/tidyOpenPass";
+import { clampBudgetMs } from "./lib/budgetMs";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import {
   WORKLIST_QUESTIONS_MAX,
@@ -1323,11 +1324,16 @@ export const setWorklist = action({
     setId: v.id("selectorOptions"),
     leafIds: v.optional(v.array(v.id("selectorOptions"))),
     cursor: v.optional(v.string()),
+    /** NEO-928: a shorter budget for a client with a short window; clamped to [5 s, `WORKLIST_BUDGET_MS`]. */
+    budgetMs: v.optional(v.number()),
   },
   returns: worklistResultValidator,
   handler: async (ctx, args): Promise<WorklistResult> => {
     await requireAdmin(ctx);
-    return await setWorklistPass(ctx, args);
+    return await setWorklistPass(ctx, {
+      ...args,
+      budgetMs: clampBudgetMs(args.budgetMs, WORKLIST_BUDGET_MS),
+    });
   },
 });
 

@@ -71,7 +71,7 @@ async function snapshotCounts(t: T) {
   }));
 }
 
-const worklist = (t: T, setId: Sel, extra: { leafIds?: Sel[]; cursor?: string } = {}) =>
+const worklist = (t: T, setId: Sel, extra: { leafIds?: Sel[]; cursor?: string; budgetMs?: number } = {}) =>
   t.withIdentity(ADMIN).action(api.tidyWorklist.setWorklist, { setId, ...extra });
 
 const byKind = <Q extends { kind: string }>(questions: Q[], kind: string) =>
@@ -749,6 +749,16 @@ describe("setWorklist: cursor, budget and caps", () => {
     expect(seen).toHaveLength(11);
     expect(new Set(seen).size).toBe(11);
     expect(names).toEqual(["Late Name"]);
+  });
+
+  test("a public caller's budgetMs is clamped up to 5 s: asking for none still covers every leaf (NEO-928)", async () => {
+    const t = newT();
+    const w = await world(t);
+    await manyLeaves(t, w, 8);
+    const out = await worklist(t, w.set, { budgetMs: 0 });
+    // setWorklistAs honours budgetMs: 0 (two calls above); the public action clamps it.
+    expect(out.complete).toBe(true);
+    expect(out.leaves).toHaveLength(11);
   });
 
   test("a cursor that names no leaf starts over", async () => {

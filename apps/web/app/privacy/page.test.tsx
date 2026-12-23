@@ -40,7 +40,7 @@ describe("PrivacyPage", () => {
 
   it("shows the last-updated date", () => {
     renderPrivacy();
-    expect(screen.getByText("December 15, 2026").getAttribute("datetime")).toBe("2026-12-15");
+    expect(screen.getByText("December 21, 2026").getAttribute("datetime")).toBe("2026-12-21");
   });
 
   it("says what a buyer with the link and an order number sees, and that a linked order joins the label's address (NEO-800)", () => {
@@ -126,5 +126,15 @@ describe("PrivacyPage", () => {
     screen.getByText(/We never ask for or keep a buyer.s name or contact details\./);
     screen.getByText(/never in NeonBinder\./);
     screen.getByText(/One you don.t\s+confirm is deleted after 24 hours\./);
+  });
+
+  it("says the admin AI assistant sets up card sets only and reads no collection, boxes or sales (NEO-928)", () => {
+    renderPrivacy();
+    screen.getByText(/NeonBinder admins can connect an AI assistant to NeonBinder with their own sign-in/);
+    screen.getByText(/none of them read your collection,\s+your boxes or your sales/);
+    // Clerk is told that a tool ran, never its inputs or results; feedback is free text.
+    screen.getByText(
+      /Clerk, our sign-in provider, receives the name, outcome and\s+timing of each tool an assistant runs, which assistant it is, and any feedback the\s+assistant writes, which may describe what it was doing/,
+    );
   });
 });
