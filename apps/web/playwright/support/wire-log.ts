@@ -13,13 +13,15 @@
  * every response of 500 or over, and every request to Clerk, the sign-in service,
  * that failed, took over 3 s, or had no answer when the log was read. Such a line
  * is `HTTP <host label> <method> <path> <what happened> after <n> ms`: the label is
- * app, clerk, convex or other, never the host itself, and ids in the path are
- * masked. A request the page dropped within 3 s (net::ERR_ABORTED, a navigation)
- * is not a failure and has no line.
+ * app, clerk, convex, storage or other, never the host itself. Ids in the path are
+ * masked, and storage (its path names a bucket and a file) and other get no path. A
+ * request the page dropped within 3 s (net::ERR_ABORTED, a navigation) is not a
+ * failure and has no line.
  *
  * NEVER recorded: arguments, results, query values, the Authenticate token, a
  * request's or response's headers or body, a URL's query, a Clerk session or
- * user id, or the Convex or Clerk host. Blob reports are
+ * user id, or the Convex or Clerk host (a console line that names one has it
+ * masked: redact.mjs for Convex, wireLine for Clerk). Blob reports are
  * public artifacts (playwright.config.ts), so every line is scrubbed before it
  * leaves the process: the run's private literals (runLiterals: the preview's
  * bare deployment name) are masked, then the suite's one scrubber
@@ -31,7 +33,7 @@
  * traffic so their order against the calls is visible.
  */
 import type { BrowserContext, Page, Request, TestInfo } from "@playwright/test";
-import { redact, redactLiterals } from "./redact.mjs";
+import { isStorageHost, redact, redactLiterals } from "./redact.mjs";
 
 /** The last lines kept: a hang is at the end of the test, not its start. */
 const MAX_LINES = 4000;
@@ -213,9 +215,17 @@ export function runLiterals(env: NodeJS.ProcessEnv = process.env): string[] {
   return [...out];
 }
 
-/** Private literals masked, scrubbed, then cut: a cut first could split a token past recognition. */
+/** A Clerk development instance's host, which names the instance. A plain word replaces it, so redact still reads the URL. */
+const CLERK_DEV_HOST = /(?:[a-z0-9-]{1,63}\.){1,8}accounts\.dev\b/gi;
+const HOST_CHARS = 300;
+
+/**
+ * Clerk's host and the private literals masked, scrubbed, then cut: a cut first
+ * could split a host or a token past recognition.
+ */
 export function wireLine(text: string, literals: readonly string[] = []): string {
-  return redact(redactLiterals(text.slice(0, RAW_CHARS), literals)).slice(0, LINE_CHARS);
+  const raw = text.slice(0, RAW_CHARS + HOST_CHARS).replace(CLERK_DEV_HOST, "clerk-host").slice(0, RAW_CHARS);
+  return redact(redactLiterals(raw, literals)).slice(0, LINE_CHARS);
 }
 
 function pathOf(url: string): string {
@@ -226,7 +236,7 @@ function pathOf(url: string): string {
   }
 }
 
-export type HostLabel = "app" | "clerk" | "convex" | "other";
+export type HostLabel = "app" | "clerk" | "convex" | "storage" | "other";
 
 /** The app's own address, as playwright.config.ts reads it. */
 const appAddress = (): string => process.env.APP_URL ?? "http://localhost:3000";
@@ -251,6 +261,7 @@ export function hostLabel(url: string, appUrl: string = appAddress()): HostLabel
   if (host && host === hostOf(appUrl)) return "app";
   if (isClerkApi(url) || /(^|\.)clerk(-telemetry)?\.com$/.test(host)) return "clerk";
   if (/\.convex\.(cloud|site)$/.test(host)) return "convex";
+  if (host && isStorageHost(host)) return "storage";
   return "other";
 }
 
@@ -258,18 +269,38 @@ export function hostLabel(url: string, appUrl: string = appAddress()): HostLabel
 // path words (sign_ins, dev_browser, email_addresses) are lowercase letters only.
 const CLERK_ID = /^(?:sess|user|client|sia|sua|org|orgmem|orginv|inv|idn|eac|ins|tkn|img|act|ver|rtok|dvb)_./;
 const KIND_ID = /^[a-z]{2,10}_(?=.*[0-9A-Z])[A-Za-z0-9_-]+$/;
-const CODE_FILE = /^[\w.-]{1,120}\.(?:js|mjs|ts|tsx|css|json|png|jpe?g|svg|webp|woff2?)$/;
+const FILE = /^([\w.@-]{1,120})\.(?:js|mjs|ts|tsx|css|json|png|jpe?g|svg|webp|woff2?)$/;
+/** A package folder and its version: `clerk-js@5.128.0`. */
+const PACKAGE = /^[a-z][a-z-]*@\d{1,3}(?:\.\d{1,3}){0,2}$/;
+/** The app's links whose next segment is the secret itself. */
+const LINK_ROUTES = new Set(["track", "s"]);
+
+/** Whether a file's name reads as words: random letters and digits change kind every one or two characters. */
+function isWords(name: string): boolean {
+  const letters = name.match(/[A-Za-z]/g)?.length ?? 0;
+  const runs = name.match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+/g)?.length ?? 0;
+  return runs > 0 && letters / runs >= 3 && !/\d{5}/.test(name);
+}
+
+/** Whether a path segment could be an id or a token. */
+function isOpaque(part: string): boolean {
+  if (CLERK_ID.test(part) || part.includes("%")) return true;
+  if (PACKAGE.test(part)) return false;
+  const file = FILE.exec(part)?.[1];
+  if (file === undefined) {
+    return KIND_ID.test(part) || (part.length >= 16 && (/\d/.test(part) || (/[a-z]/.test(part) && /[A-Z]/.test(part))));
+  }
+  // An asset is words, with the build's 8-character hash after them.
+  if (isWords(file) || isWords(/^(.+)-[\w-]{8}$/.exec(file)?.[1] ?? "")) return false;
+  return KIND_ID.test(file) || (file.length >= 16 && /[\dA-Z]/.test(file));
+}
 
 /** A URL's path with every segment that could be an id or a token masked. Never the host or query. */
 export function maskedPath(url: string): string {
-  return pathOf(url)
-    .split("/")
-    .map((part) => {
-      if (CLERK_ID.test(part) || KIND_ID.test(part) || part.includes("%")) return "<id>";
-      if (part.length >= 16 && /\d/.test(part) && !CODE_FILE.test(part)) return "<id>";
-      return part;
-    })
-    .join("/");
+  const parts = pathOf(url).split("/");
+  const link = parts.findIndex((part, i) => LINK_ROUTES.has(part) && parts.slice(i + 1).some(Boolean));
+  const shown = link < 0 ? parts : [...parts.slice(0, link + 1), "<id>"];
+  return shown.map((part) => (isOpaque(part) ? "<id>" : part)).join("/");
 }
 
 /** A request to Clerk this slow gets a line, and is what clerk-stall.ts counts as not answering. */
@@ -280,10 +311,13 @@ export function failureText(errorText: string | undefined): string {
   return errorText && /^(?:net::ERR|NS)_[A-Z0-9_]+$/.test(errorText) ? errorText : "failed";
 }
 
-/** One request's line: whose host, method, masked path, what happened, and how long it took. */
+/** One request's line: whose host, method, masked path (ours, Clerk's and Convex's only), what happened, how long it took. */
 export function httpLine(req: { url: string; method: string; what: string; ms: number }, appUrl?: string): string {
   const method = /^[A-Z]{1,10}$/.test(req.method) ? req.method : "?";
-  return `HTTP ${hostLabel(req.url, appUrl)} ${method} ${maskedPath(req.url)} ${req.what} after ${Math.round(req.ms)} ms`;
+  const label = hostLabel(req.url, appUrl);
+  // The label stands in for the host, so redact could no longer tell a bucket from a route.
+  const path = label === "storage" || label === "other" ? "" : ` ${maskedPath(req.url)}`;
+  return `HTTP ${label} ${method}${path} ${req.what} after ${Math.round(req.ms)} ms`;
 }
 
 /** The page a request belongs to, or null (a service worker's, or a page not there yet). */

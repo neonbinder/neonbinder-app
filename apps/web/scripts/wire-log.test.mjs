@@ -146,6 +146,25 @@ describe("wireLine", () => {
   });
 });
 
+describe("wireLine and Clerk's host (NEO-584)", () => {
+  const HOST = "quiet-elk-3.clerk.accounts.dev";
+
+  it("masks it in a console line, and still drops the URL's query and fragment", () => {
+    expect(wireLine(`[error] Failed to load https://${HOST}/v1/client?opaque#frag: 500`)).toBe(
+      "[error] Failed to load https://clerk-host/v1/client?[query removed] 500",
+    );
+    expect(wireLine("see https://quiet-elk-3.accounts.dev/sign-in")).toBe("see https://clerk-host/sign-in");
+    expect(wireLine("accounts.dev and example.dev")).toBe("accounts.dev and example.dev");
+  });
+
+  it("masks one that either cut would have split", () => {
+    expect(wireLine(`${"x ".repeat(245)}${HOST}`)).not.toContain("quiet-elk");
+    // A long token before it shrinks to a marker, which brings the first cut's end into the kept part.
+    const long = `${"a1".repeat(980)} `;
+    expect(wireLine(`${long}${"y ".repeat(10)}${HOST} tail`)).toBe(`[long token removed] ${"y ".repeat(10)}clerk-host tail`);
+  });
+});
+
 describe("wireLine literals", () => {
   it("masks the run's bare deployment name, which redact alone cannot recognise", () => {
     expect(wireLine("CONSOLE.error deployment happy-otter-42 is busy")).toContain("happy-otter-42");
@@ -362,6 +381,19 @@ describe("recordWire", () => {
 const APP_URL = "https://app.example";
 const FAPI = "https://example-clerk-1.clerk.accounts.dev";
 const SESSION = "sess_2aBcDeFgHiJkLmNoPqRsTuVwXyZ";
+const ACCOUNT = "0123456789abcdef0123456789abcdef";
+// Path style first (the bucket is in the path), then a bucket of its own host.
+const STORAGE_HOSTS = [
+  `${ACCOUNT}.r2.cloudflarestorage.com`,
+  "storage.googleapis.com",
+  "s3.amazonaws.com",
+  "s3.us-east-1.amazonaws.com",
+  `acme-photos.${ACCOUNT}.r2.cloudflarestorage.com`,
+  "acme-photos.s3.us-east-1.amazonaws.com",
+  "acme-photos.storage.googleapis.com",
+  "pub-1.r2.dev",
+  "abc.public.blob.vercel-storage.com",
+];
 
 describe("hostLabel / isClerkApi", () => {
   it("names whose host it is", () => {
@@ -372,6 +404,8 @@ describe("hostLabel / isClerkApi", () => {
     expect(hostLabel("https://quiet-elk-3.convex.cloud/api/action", APP_URL)).toBe("convex");
     expect(hostLabel("https://fonts.example/x", APP_URL)).toBe("other");
     expect(hostLabel("https://notclerk.com/x", APP_URL)).toBe("other");
+    for (const host of STORAGE_HOSTS) expect(hostLabel(`https://${host}/x`, APP_URL), host).toBe("storage");
+    expect(hostLabel("https://googleapis.com/x", APP_URL)).toBe("other");
     expect(hostLabel("not a url", "not a url")).toBe("other");
   });
 
@@ -394,6 +428,46 @@ describe("maskedPath / failureText / httpLine", () => {
     expect(path("/x/3f2a1b4c-1111-2222-3333-444455556666")).toBe("/x/<id>");
     expect(path("/x/worker%40example.com")).toBe("/x/<id>");
     expect(maskedPath(`${FAPI}/v1/client?__clerk_testing_token=${JWT}#x`)).toBe("/v1/client");
+  });
+
+  it("masks an id with no digit, an id with a file extension, and what follows a link route", () => {
+    const path = (p) => maskedPath(`${APP_URL}${p}`);
+    expect(path("/x/kQxTrBnWpLmZoAeR")).toBe("/x/<id>");
+    expect(path("/x/kQxTrBnWpLmZoAe")).toBe("/x/kQxTrBnWpLmZoAe"); // 15: under the length
+    for (const id of ["kQxTrBnWpLmZoAeR", "a1b2c3d4e5f60718", "3f2a1b4c-1111-2222-3333-444455556666", "zzz_1aB2", "20241223101112131"]) {
+      for (const ext of ["jpg", "png", "webp", "json", "js"]) expect(path(`/x/${id}.${ext}`)).toBe("/x/<id>");
+    }
+    expect(path("/track/abc")).toBe("/track/<id>");
+    expect(path("/s/abc/more")).toBe("/s/<id>");
+    expect(path("/api/track/abc")).toBe("/api/track/<id>");
+    expect(path("/track")).toBe("/track");
+    expect(path("/s/")).toBe("/s/");
+  });
+
+  it("keeps routes and asset names readable", () => {
+    for (const p of [
+      "/collection-tracking",
+      "/testing/seed-credentials",
+      "/profile/marketplace-credentials",
+      "/api/auth/testing",
+      "/assets/SetSelectorPage-DkJ3kd9_.js",
+      "/assets/CardDetailDrawer-a1B2c3D4.css",
+      "/app/collection/final/ChecklistCounts.tsx",
+      "/node_modules/.vite/deps/react_jsx-dev-runtime.js",
+      "/fonts/inter-latin-400-normal.woff2",
+      "/npm/@clerk/clerk-js@5.128.0/dist/clerk.browser.js",
+    ]) {
+      expect(path(p)).toBe(p);
+    }
+    function path(p) {
+      return maskedPath(`${APP_URL}${p}`);
+    }
+  });
+
+  it("gives storage and unknown hosts no path at all", () => {
+    const line = (url) => httpLine({ url, method: "PUT", what: "503", ms: 5 }, APP_URL);
+    expect(line("https://storage.googleapis.com/acme-photos/x")).toBe("HTTP storage PUT 503 after 5 ms");
+    expect(line("https://fonts.example/acme-photos/x")).toBe("HTTP other PUT 503 after 5 ms");
   });
 
   it("prints a network error by name and nothing else", () => {
@@ -457,6 +531,20 @@ describe("recordWire's HTTP lines", () => {
       "HTTP app POST /api/auth/testing 500 after 20000 ms",
       "HTTP convex POST /api/action 500 after 20000 ms",
     ]);
+  });
+
+  it("a storage 503 names no bucket, account, file or signature, whatever the address style", () => {
+    const { read, ask } = rig();
+    for (const host of STORAGE_HOSTS) ask("PUT", `https://${host}/acme-photos/front.jpg?X-Amz-Signature=${ACCOUNT}`).answer(503);
+    ask("GET", "https://images.example/acme-photos/front.jpg").answer(503);
+    expect(body(read())).toEqual([...STORAGE_HOSTS.map(() => "HTTP storage PUT 503 after 0 ms"), "HTTP other GET 503 after 0 ms"]);
+  });
+
+  it("a console error keeps no Clerk host", () => {
+    const { ctx, read } = rig();
+    ctx.emit("console", { type: () => "error", text: () => `Failed to fetch ${FAPI}/v1/environment?x=1`, page: () => null });
+    expect(read().join()).toContain("https://clerk-host/v1/environment?[query removed]");
+    expect(read().join()).not.toContain("example-clerk");
   });
 
   it("records Clerk's failed and slow requests, masked, and no one else's", () => {

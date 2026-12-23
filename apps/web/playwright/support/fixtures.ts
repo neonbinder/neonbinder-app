@@ -39,10 +39,14 @@
  *            function path only), responses of 500 or over and failed, slow or
  *            unanswered Clerk requests (NEO-584), scrubbed by ./redact.mjs.
  *   context — also installs the Clerk stall wait (NEO-584, ./clerk-stall.ts) on
- *            every page of the context: `goto` and `reload` (so `signIn` too)
- *            wait, for up to 60 s, only while the page is on its sign-in gate and
- *            Clerk is demonstrably not answering. Each wait is a `clerk-stall`
- *            annotation.
+ *            every page of the context. While the page is on its sign-in gate,
+ *            `goto` and `reload` (so `signIn` too) wait up to 60 s for Clerk when a
+ *            call it needs to load or sign in is unanswered for over 3 s or failed
+ *            (a failed one, or one that let the app send the page to the sign-in form,
+ *            may load the page once more), so a recovered one may outlast
+ *            its own `timeout`. With no such evidence they hold only while Clerk is
+ *            still loading, 7 s at the very most, then return. Each wait on evidence
+ *            is a `clerk-stall` annotation.
  *
  * Plus `expectAccessible(page, { within?, label? })`, the axe check (below),
  * and Playwright's own `isMobile` fixture for the rare genuine layout branch.
@@ -267,11 +271,11 @@ async function resetWorkerAccount(
         throw new Error("gave up before the reset's page opened");
       }
       context = opened;
-      // NEO-584: a Clerk stall broke this very hop. WORKER_RESET_CAP_MS still bounds the whole chain.
+      // NEO-584: a Clerk stall broke this very hop. WORKER_RESET_CAP_MS counts that wait in.
       recoverFromClerkStalls(opened, testInfo);
       const page = await opened.newPage();
       // The step budgets inside expectWorkerReset bound every wait but the first
-      // navigation, which gets the launch gate.
+      // navigation, which gets the launch gate (and, while Clerk stalls, its wait).
       await page.goto(signInUrl(WORKER_RESET_REDIRECT, env.WORKER_INDEX), {
         waitUntil: "domcontentloaded",
         timeout: WORKER_RESET_LAUNCH_MS,
