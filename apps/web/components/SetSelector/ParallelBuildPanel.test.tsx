@@ -1285,6 +1285,37 @@ describe("ParallelBuildPanel — the running count beside the heading (NEO-933)"
     }
   });
 
+  test("a count query that throws takes only the count: heading and ledger stay", () => {
+    const answers = mockUseQuery.getMockImplementation()!;
+    mockUseQuery.mockImplementation((ref: unknown, args: unknown) => {
+      if (ref === "countParallelCardsSince") throw new Error("count query failed");
+      return answers(ref, args);
+    });
+    // React reports the caught throw; kept out of the run's output.
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      render(panel(buildingRun()));
+      expect(mockUseQuery).toHaveBeenCalledWith("countParallelCardsSince", {
+        parallelId: B_BLOCKED,
+        after: 0,
+      });
+      expect(
+        screen.getByRole("region", { name: "Building parallels of Anime — 2 of 4" }),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole("heading", { name: "Building parallels of Anime — 2 of 4" }),
+      ).toBe(heading());
+      const ledger = screen.getByRole("list").textContent;
+      expect(ledger).toContain("Anime Silver");
+      expect(ledger).toContain("Anime Platinum");
+      expect(screen.getByRole("button", { name: /stop/i })).toBeTruthy();
+      expect(screen.queryByText(COUNT)).toBeNull();
+    } finally {
+      mockUseQuery.mockImplementation(answers);
+      quiet.mockRestore();
+    }
+  });
+
   test("nothing shows until the start of the count is known", () => {
     savedCards = { [B_BLOCKED]: at(1, 10) };
     const run = buildingRun();

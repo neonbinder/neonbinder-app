@@ -9,6 +9,7 @@ import {
   type RefObject,
 } from "react";
 import { useAction, useConvex, useQuery, type ConvexReactClient } from "convex/react";
+import * as Sentry from "@sentry/react";
 import { ChevronRightIcon } from "@heroicons/react/24/outline";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -1533,14 +1534,14 @@ export default function ParallelBuildPanel({
       aria-labelledby={PARALLEL_BUILD_HEADING_ID}
       className="p-3 mb-3 bg-notice-info-bg border border-notice-info-rule shadow-offset rounded-md text-notice-info-ink text-sm focus-outline"
     >
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         {/* NEO-933 — the running count sits beside the heading, outside it, so
             the heading's text and the section's name never tick. Its box is
             there, empty, for the whole run and as wide as the biggest count, so
             the line wraps (or not) once, when the run starts, and the panel
             never moves as the count comes and goes. When it does wrap, the dot
             falls outside the row's left edge and is clipped with it. */}
-        <div className="flex min-w-0 flex-wrap items-start gap-x-5 overflow-x-clip">
+        <div className="flex min-w-0 flex-1 basis-40 flex-wrap items-start gap-x-5 overflow-x-clip">
           <Heading
             id={PARALLEL_BUILD_HEADING_ID}
             className="min-w-0 break-words font-semibold tabular-nums"
@@ -1548,14 +1549,20 @@ export default function ParallelBuildPanel({
             {panelHeading(run)}
           </Heading>
           {live && (
-            <span className="relative -ml-3 block min-h-5 min-w-40 pl-3 tabular-nums">
+            <span className="relative -ml-3 block min-h-5 min-w-[min(10rem,calc(100%+0.75rem))] pl-3 tabular-nums">
               {beingBuilt?.line.kind === "building" &&
                 beingBuilt.line.countAfter !== undefined && (
-                  <CardsSoFar
+                  // A count query that throws takes only the count with it.
+                  // Keyed here, so the next parallel tries again.
+                  <Sentry.ErrorBoundary
                     key={`${beingBuilt.id}:${beingBuilt.line.countAfter}`}
-                    parallelId={beingBuilt.id}
-                    after={beingBuilt.line.countAfter}
-                  />
+                    fallback={<></>}
+                  >
+                    <CardsSoFar
+                      parallelId={beingBuilt.id}
+                      after={beingBuilt.line.countAfter}
+                    />
+                  </Sentry.ErrorBoundary>
                 )}
             </span>
           )}

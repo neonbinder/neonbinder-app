@@ -1540,10 +1540,11 @@ export const getParallelBuildMode = query({
 
 /**
  * NEO-933 — the most cards one read of `countParallelCardsSince` looks at. The
- * query re-runs on every page the build saves, so the client counts a parallel
- * in windows this size and only ever subscribes to the last one: a card is
- * read ~3 times when the build saves 10 at a time (`BORN_CARDS_PER_PAGE`) and
- * once when it saves 150, whatever the parallel's size.
+ * query re-runs on every page the build saves (and when a background team
+ * lookup writes to a card it read), so the client counts a parallel in windows
+ * this size and only ever subscribes to the last one: the build's own saves
+ * read a card ~3 times at 10 a page (`BORN_CARDS_PER_PAGE`) and once at 150,
+ * whatever the parallel's size.
  */
 export const PARALLEL_COUNT_WINDOW = 50;
 
