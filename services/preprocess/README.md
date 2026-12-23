@@ -91,6 +91,9 @@ clients that can't send the raw photo and let the service crop.
   writing nothing. Both make the sizes with `app/copy_photos.py` and carry the
   source's colour profile and pixel density. `/process-entry` reports the auto
   crop's box as `crop_box` in the same geometry, so the editor can open on it.
+- `POST /read-card-pair`, `POST /check-version`, `POST /border-values`: read a
+  scanned card and work out which version of it was scanned (NEO-945); see
+  [Card identification](#card-identification-neo-945).
 
 Auth: all non-health endpoints require the `x-internal-key` header matching
 the `INTERNAL_API_KEY` env var (sourced from Secret Manager in Cloud Run).
@@ -391,6 +394,39 @@ whose printed border is shallow on every side could carry more than a few px.
 resolution metadata stripped and prints every check's numbers; the constants
 were calibrated together with it against a private set of real tight scans
 and synthetic negatives. Re-run it rather than adjusting one alone.
+
+### Card identification (NEO-945)
+
+Code: `app/identify.py`. Nothing here decides anything: the service returns what
+it measured, and thresholds, version order and label wording are the caller's.
+
+| Route | Request | Returns |
+|---|---|---|
+| `/read-card-pair` | JSON: `user_id`, `job_id`, `front_index`, `back_index` | `card_number`, `names`, `copyright_year`, `set_text`, `insert_title`, `serial`, `border`, `usage` |
+| `/check-version` | multipart: `request` (the same four fields plus `tier`, `versions`, `reference_keys`, as JSON) and up to 8 `references` files | `version` (a supplied key or `"unsure"`), `sure` (0-100), `runner_up`, `card_number`, `names`, `copyright_year`, `set_text`, `serial`, `printed_parallel_word`, `look`, `usage` |
+| `/border-values` | multipart: `image` | `border` |
+
+- **Photos.** The pair is read from storage at the listing size `/process-entry`
+  stores, or made from the entry's output when it has none. References are other
+  cards' fronts, sent as bytes; `reference_keys[i]` names the version the i-th
+  file is a confirmed example of. No route takes a path or a URL.
+- **Versions.** 2 to 150 of `{key, label}`, listed to the model in the order
+  given, so the caller shuffles them. The model sees `V1`, `V2`, ... and never
+  the caller's keys. A label is one line of at most 300 characters.
+- **Tiers.** `haiku` (Haiku 5.5, high effort) or `sonnet` (Sonnet 5.6, medium).
+- **Border.** The front at 400x560 in LAB, and the median L, A, B of a strip
+  along the left, right, top and bottom edges: 12 unrounded numbers. They are
+  only comparable with values from the same calculation, so don't recompute them
+  with another library.
+- **Failures.** 4xx is terminal; 502 and 503 are worth a retry. A rate limit,
+  overload or timeout is `502 MODEL_UNAVAILABLE`, a request the API refuses is
+  `422 MODEL_REJECTED`, and two replies without JSON are `502
+  MODEL_UNPARSEABLE`. Those three bodies also carry `usage`.
+- **Logs.** One `identify_timing` JSON line per authenticated request that
+  passed validation: times, token counts and labels only.
+
+The prompts, block order, image sizes and effort levels were evaluated together.
+Re-run `scripts/eval_identify.py` over a labelled folder before changing one.
 
 ### Client telemetry (for adopters of crop-only mode)
 

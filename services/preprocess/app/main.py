@@ -21,6 +21,9 @@ NEO-484:  `/process-entry` answers a terminal 422 `ENTRY_UNDECODABLE` for bytes
           that are not an image, binds the dev cache policy for its request
           (`app.devcache`), and the heavy startup hook loads the BiRefNet ORT
           session directly (`app.cropper.birefnet`) with no warm-up inference.
+NEO-945:  `/read-card-pair`, `/check-version` and `/border-values` read a scanned
+          front and back and work out which version of the card it is
+          (`app.identify`).
 """
 
 # The import time of this module is part of the `cold_start` line, so the clock
@@ -41,8 +44,10 @@ import os
 import platform
 import re
 import sys
-from collections.abc import Mapping
+import unicodedata
+from collections.abc import Iterator, Mapping
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Annotated, Any, Literal
@@ -50,11 +55,12 @@ from typing import Annotated, Any, Literal
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile, status
 from fastapi.responses import JSONResponse
 from PIL import Image, UnidentifiedImageError
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile as FormFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import cropper, prewarm
+from app import cropper, identify, prewarm
 from app import edit as photo_edit
 from app.classify import ClassifyError
 from app.copy_photos import (
@@ -88,7 +94,7 @@ from app.jobs import layout, zipsafe
 from app.jobs.gcs import ObjectAlreadyExistsError, ObjectRef, ObjectStore
 from app.jobs.layout import InvalidJobIdentifierError
 from app.orient import OrientationResult
-from app.timing import Timings, timing_logger
+from app.timing import IdentifyTimings, Timings, timing_logger
 
 # ── Logging (NEO-191) ───────────────────────────────────────────────────────
 # Nothing in this service used to configure logging, and uvicorn only ever
@@ -2402,27 +2408,526 @@ def _reread(response: RenderEditResponse, original: bytes, crop: bytes) -> Rende
     )
 
 
+# ── Card identification (NEO-945) ───────────────────────────────────────────
+# Three additive routes over `app.identify`. The scanned pair arrives as a
+# storage reference (the same `{user_id, job_id, index}` as every batch route,
+# once for the front and once for the back) and both photos are read at the
+# listing size /process-entry stores: cropped, upright, at most 1600 px.
+# Photos of other cards arrive as bytes. No route takes a path or a URL.
+
+MAX_VERSIONS = 150
+MAX_VERSION_KEY_CHARS = 128
+MAX_VERSION_LABEL_CHARS = 300
+
+# The form a version check's JSON travels in, beside its reference photos.
+_CHECK_VERSION_REQUEST_BODY = {
+    "required": True,
+    "content": {
+        "multipart/form-data": {
+            "schema": {
+                "type": "object",
+                "required": ["request"],
+                "properties": {
+                    "request": {
+                        "type": "string",
+                        "contentMediaType": "application/json",
+                        "contentSchema": {"$ref": "#/components/schemas/CheckVersionRequest"},
+                    },
+                    "references": {
+                        "type": "array",
+                        "maxItems": identify.MAX_REFERENCES,
+                        "items": {"type": "string", "format": "binary"},
+                        "description": "Reference fronts, in the order of `reference_keys`.",
+                    },
+                },
+            },
+        },
+    },
+}
+
+
+class CardPairRequest(BaseModel):
+    """A scanned front and back. Same no-path rule as `ExtractRequest`."""
+
+    job_id: str = Field(description="The jobId minted by createPlaceholderUploadUrl (a UUID).")
+    user_id: str = Field(description="The Clerk subject id that owns the job.")
+    front_index: int = Field(
+        ge=0, le=zipsafe.MAX_ZIP_ENTRIES, description="The front's zip ordinal, from /extract."
+    )
+    back_index: int = Field(
+        ge=0, le=zipsafe.MAX_ZIP_ENTRIES, description="The back's zip ordinal, from /extract."
+    )
+
+
+class VersionOption(BaseModel):
+    """One version the card could be.
+
+    `key` is opaque and never reaches the model. `label` does, as one line of a
+    list, so it may not hold a line break or any other control character.
+    """
+
+    key: str = Field(min_length=1, max_length=MAX_VERSION_KEY_CHARS)
+    label: str = Field(min_length=1, max_length=MAX_VERSION_LABEL_CHARS)
+
+    @field_validator("key")
+    @classmethod
+    def _key_is_not_reserved(cls, value: str) -> str:
+        if value == identify.UNSURE:
+            raise ValueError("reserved")
+        return value
+
+    @field_validator("label")
+    @classmethod
+    def _label_is_one_line(cls, value: str) -> str:
+        if not value.strip() or any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in value):
+            raise ValueError("must be one line of text")
+        return value
+
+
+class CheckVersionRequest(CardPairRequest):
+    """The `request` field of POST /check-version, as JSON.
+
+    Versions are listed to the model in the order given, so the caller shuffles
+    them. `reference_keys[i]` is the version the i-th `references` file is a
+    confirmed example of.
+    """
+
+    tier: Literal["haiku", "sonnet"]
+    versions: list[VersionOption] = Field(min_length=2, max_length=MAX_VERSIONS)
+    reference_keys: list[str] = Field(default_factory=list, max_length=identify.MAX_REFERENCES)
+
+    @field_validator("versions")
+    @classmethod
+    def _keys_are_unique(cls, value: list[VersionOption]) -> list[VersionOption]:
+        if len({version.key for version in value}) != len(value):
+            raise ValueError("keys must be unique")
+        return value
+
+    @field_validator("reference_keys")
+    @classmethod
+    def _references_are_listed(cls, value: list[str], info: ValidationInfo) -> list[str]:
+        # `versions` is absent when it failed its own checks, which are reported.
+        versions = info.data.get("versions")
+        if versions is not None and not set(value) <= {version.key for version in versions}:
+            raise ValueError("every reference key must be a version key")
+        return value
+
+
+class ModelUsage(BaseModel):
+    """Tokens billed for the request, and the model they were billed on."""
+
+    model: str
+    input_tokens: int
+    output_tokens: int
+
+
+class ReadCardPairResponse(BaseModel):
+    """What is printed on the card, and the front's 12 border numbers.
+
+    `border` is the median L, A, B of the left, right, top and bottom edge
+    strips, in that order, as in `BorderValuesResponse`.
+    """
+
+    card_number: str | None
+    names: list[str]
+    copyright_year: str | None
+    set_text: str | None
+    insert_title: str | None
+    serial: str | None
+    border: list[float]
+    usage: ModelUsage
+
+
+class CheckVersionResponse(BaseModel):
+    """The version chosen and what the model saw.
+
+    `version` is a supplied key or `"unsure"`; `runner_up` is a supplied key or
+    null. `sure` is the model's own 0-100, not a calibrated probability.
+    """
+
+    version: str
+    sure: float
+    runner_up: str | None
+    card_number: str | None
+    names: list[str]
+    copyright_year: str | None
+    set_text: str | None
+    serial: str | None
+    printed_parallel_word: str | None
+    look: str | None
+    usage: ModelUsage
+
+
+class BorderValuesResponse(BaseModel):
+    """Median L, A, B of the left, right, top and bottom edge strips, in order."""
+
+    border: list[float]
+
+
+class _IdentifyFailedError(Exception):
+    """An identify request that ends in an error response."""
+
+    def __init__(self, status_code: int, error_code: str, detail: str) -> None:
+        super().__init__(error_code)
+        self.status_code = status_code
+        self.error_code = error_code
+        self.detail = detail
+
+
+@contextmanager
+def _identify_line(route: str) -> Iterator[IdentifyTimings]:
+    """Emit one timing line for the request, labelled when it raised."""
+    timings = IdentifyTimings(route=route)
+    try:
+        yield timings
+    except _IdentifyFailedError as failure:
+        timings.error_code = failure.error_code
+        raise
+    except Exception:
+        timings.error_code = timings.error_code or "INTERNAL_ERROR"
+        raise
+    finally:
+        timings.emit()
+
+
+def _identify_undecodable(what: str) -> _IdentifyFailedError:
+    return _IdentifyFailedError(
+        status.HTTP_422_UNPROCESSABLE_CONTENT, "IMAGE_UNDECODABLE", f"{what} could not be decoded"
+    )
+
+
+def _border_or_fail(image_bytes: bytes, what: str) -> list[float]:
+    try:
+        return identify.border_values(image_bytes)
+    except _DECODE_ERRORS:
+        raise _identify_undecodable(what) from None
+
+
+def _read_listing_photo(bucket: str, request: CardPairRequest, index: int, side: str) -> bytes:
+    """One processed entry at its listing size.
+
+    An entry whose sizes were never stored gets them made here from its output,
+    the way /derive-copy-photos does. Nothing is written.
+    """
+
+    def read(name: str) -> bytes | None:
+        ref = ObjectRef(bucket=bucket, name=name)
+        stat = _object_store.stat(ref)
+        if stat is None:
+            return None
+        return _object_store.download(
+            ref, max_bytes=zipsafe.MAX_ENTRY_UNCOMPRESSED_BYTES, stat=stat
+        )
+
+    owner = (request.user_id, request.job_id, index)
+    output: bytes | None = None
+    try:
+        photo = read(layout.copy_photo_image_object(*owner))
+        if photo is None:
+            for extension in _EXTRACTED_EXTENSIONS:
+                output = read(layout.output_image_object(*owner, extension))
+                if output is not None:
+                    break
+    except Exception:
+        logger.exception("identify: processed image read failed")
+        raise _IdentifyFailedError(
+            status.HTTP_502_BAD_GATEWAY, "STORAGE_UNAVAILABLE", "placeholder storage unavailable"
+        ) from None
+
+    stored = output if photo is None else photo
+    if stored is None:
+        raise _IdentifyFailedError(
+            status.HTTP_404_NOT_FOUND, "OUTPUT_NOT_FOUND", f"no processed image for the {side}"
+        )
+    try:
+        size = check_raster_size(stored)
+    except RasterTooLargeError:
+        raise _IdentifyFailedError(
+            status.HTTP_413_CONTENT_TOO_LARGE,
+            "OUTPUT_TOO_MANY_PIXELS",
+            f"the {side} exceeds the pixel limit",
+        ) from None
+    if size is None:
+        raise _identify_undecodable(f"the {side}")
+    if photo is not None:
+        return photo
+    try:
+        return derive_copy_photos(stored).image
+    except CopyPhotoTooLargeError as exc:
+        raise _IdentifyFailedError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "PHOTO_TOO_LARGE", str(exc)
+        ) from None
+    except _DECODE_ERRORS:
+        raise _identify_undecodable(f"the {side}") from None
+
+
+def _read_card_photos(request: CardPairRequest, timings: IdentifyTimings) -> tuple[bytes, bytes]:
+    """The front and back. The caller has validated the identifiers and bucket."""
+    bucket = os.environ[layout.BUCKET_ENV]
+    with timings.measure("gcs_ms"):
+        return (
+            _read_listing_photo(bucket, request, request.front_index, "front"),
+            _read_listing_photo(bucket, request, request.back_index, "back"),
+        )
+
+
+def _identify_precheck(request: CardPairRequest, timings: IdentifyTimings) -> JSONResponse | None:
+    try:
+        layout.validate_identifiers(request.user_id, request.job_id)
+    except InvalidJobIdentifierError as exc:
+        timings.error_code = "INVALID_IDENTIFIER"
+        return _invalid_identifier_response(exc)
+    if not os.environ.get(layout.BUCKET_ENV):
+        timings.error_code = "EXTRACT_NOT_CONFIGURED"
+        return _not_configured_response()
+    return None
+
+
+def _model_usage(usage: identify.Usage, timings: IdentifyTimings) -> ModelUsage:
+    timings.model = usage.model
+    timings.input_tokens = usage.input_tokens
+    timings.output_tokens = usage.output_tokens
+    return ModelUsage(
+        model=usage.model, input_tokens=usage.input_tokens, output_tokens=usage.output_tokens
+    )
+
+
+def _model_failure(exc: identify.IdentifyError, timings: IdentifyTimings) -> JSONResponse:
+    """502 for a failure worth retrying, 422 for one that will repeat.
+
+    The body carries `usage` beside the usual two fields: an unreadable reply
+    is billed like any other.
+    """
+    if isinstance(exc, identify.ModelRejectedError):
+        code, error_code = status.HTTP_422_UNPROCESSABLE_CONTENT, "MODEL_REJECTED"
+        detail = "the model refused the request"
+    elif isinstance(exc, identify.ModelUnparseableError):
+        code, error_code = status.HTTP_502_BAD_GATEWAY, "MODEL_UNPARSEABLE"
+        detail = "model response unparseable"
+    else:
+        code, error_code = status.HTTP_502_BAD_GATEWAY, "MODEL_UNAVAILABLE"
+        detail = "model unavailable"
+    timings.error_code = error_code
+    return JSONResponse(
+        status_code=code,
+        content={
+            "error_code": error_code,
+            "detail": detail,
+            "usage": _model_usage(exc.usage, timings).model_dump(),
+        },
+    )
+
+
+@app.post("/read-card-pair", response_model=ReadCardPairResponse)
+def read_card_pair(
+    request: CardPairRequest,
+    x_internal_key: Annotated[str | None, Header()] = None,
+) -> ReadCardPairResponse | JSONResponse:
+    """Read what is printed on a scanned front and back, and the front's border.
+
+    One Anthropic call on both photos, repeated once if the reply is not JSON.
+    Writes nothing. Runs on either role.
+
+    Failure codes: `INVALID_IDENTIFIER` (400), `OUTPUT_NOT_FOUND` (404,
+    terminal), `OUTPUT_TOO_MANY_PIXELS` (413, terminal), `IMAGE_UNDECODABLE`,
+    `PHOTO_TOO_LARGE` and `MODEL_REJECTED` (422, terminal), and the retryable
+    `EXTRACT_NOT_CONFIGURED` (503), `STORAGE_UNAVAILABLE`, `MODEL_UNAVAILABLE`
+    and `MODEL_UNPARSEABLE` (502). Every `MODEL_*` body also carries `usage`.
+    """
+    _verify_internal_key(x_internal_key)
+    try:
+        with _identify_line("read_card_pair") as timings:
+            refused = _identify_precheck(request, timings)
+            if refused is not None:
+                return refused
+            front, back = _read_card_photos(request, timings)
+            with timings.measure("image_ms"):
+                border = _border_or_fail(front, "the front")
+            try:
+                with timings.measure("model_ms"):
+                    read, usage = identify.read_pair(front, back)
+            except identify.IdentifyError as exc:
+                return _model_failure(exc, timings)
+            return ReadCardPairResponse(
+                card_number=read.card_number,
+                names=read.names,
+                copyright_year=read.copyright_year,
+                set_text=read.set_text,
+                insert_title=read.insert_title,
+                serial=read.serial,
+                border=border,
+                usage=_model_usage(usage, timings),
+            )
+    except _IdentifyFailedError as failure:
+        return _error(failure.status_code, failure.error_code, failure.detail)
+
+
+@app.post(
+    "/check-version",
+    response_model=CheckVersionResponse,
+    openapi_extra={"requestBody": _CHECK_VERSION_REQUEST_BODY},
+)
+async def check_version(
+    request: Request,
+    x_internal_key: Annotated[str | None, Header()] = None,
+) -> CheckVersionResponse | JSONResponse:
+    """Work out which of the listed versions a scanned card is.
+
+    Multipart: `request` (a `CheckVersionRequest` as JSON) and up to 8
+    `references` files, one per `reference_keys` entry and in that order.
+    `tier` picks the model. A reply naming anything but a listed version comes
+    back as `"unsure"`. Writes nothing. Runs on either role.
+
+    Failure codes: `/read-card-pair`'s, plus `INVALID_REQUEST` (422, terminal),
+    and for a reference photo `INVALID_IMAGE` (400), `IMAGE_TOO_LARGE` (413)
+    and `UNSUPPORTED_MEDIA_TYPE` (415), all terminal.
+    """
+    _verify_internal_key(x_internal_key)
+    content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+    if content_type != "multipart/form-data":
+        return _error(
+            status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            "UNSUPPORTED_MEDIA_TYPE",
+            "send multipart/form-data",
+        )
+    try:
+        form = await request.form(max_files=identify.MAX_REFERENCES, max_fields=1)
+    except StarletteHTTPException:  # the form parser's own, not FastAPI's subclass
+        return _invalid_check_request("malformed form, or too many parts")
+    try:
+        raw_request = form.get("request")
+        if not isinstance(raw_request, str):
+            return _invalid_check_request("request is required")
+        try:
+            body = CheckVersionRequest.model_validate(json.loads(raw_request))
+        except ValidationError as exc:
+            return _invalid_check_request(_validation_summary(exc))
+        except ValueError:
+            return _invalid_check_request("request is not JSON")
+        uploads = form.getlist("references")
+        if len(uploads) != len(body.reference_keys):
+            return _invalid_check_request("references and reference_keys differ in length")
+        references: list[identify.Reference] = []
+        for key, upload in zip(body.reference_keys, uploads, strict=True):
+            if not isinstance(upload, FormFile):
+                return _invalid_check_request("references must be files")
+            try:
+                image = await _read_upload(upload, field="references")
+            except HTTPException as exc:
+                return _upload_error(exc)
+            references.append(identify.Reference(key=key, image=image))
+    finally:
+        await form.close()
+    return await run_in_threadpool(_check_version, body, references)
+
+
+def _invalid_check_request(detail: str) -> JSONResponse:
+    return _error(status.HTTP_422_UNPROCESSABLE_CONTENT, "INVALID_REQUEST", detail)
+
+
+def _upload_error(exc: HTTPException) -> JSONResponse:
+    """`_read_upload`'s refusals in the `_error` shape."""
+    code = {
+        status.HTTP_413_CONTENT_TOO_LARGE: "IMAGE_TOO_LARGE",
+        status.HTTP_415_UNSUPPORTED_MEDIA_TYPE: "UNSUPPORTED_MEDIA_TYPE",
+    }.get(exc.status_code, "INVALID_IMAGE")
+    return _error(exc.status_code, code, str(exc.detail))
+
+
+def _check_version(
+    request: CheckVersionRequest, references: list[identify.Reference]
+) -> CheckVersionResponse | JSONResponse:
+    """The body of `check_version`, run off the event loop."""
+    try:
+        with _identify_line("check_version") as timings:
+            timings.versions = len(request.versions)
+            timings.references = len(references)
+            refused = _identify_precheck(request, timings)
+            if refused is not None:
+                return refused
+            front, back = _read_card_photos(request, timings)
+            versions = [identify.Version(key=v.key, label=v.label) for v in request.versions]
+            try:
+                with timings.measure("image_ms"):
+                    content, keys = identify.build_version_content(
+                        front, back, versions, references
+                    )
+            except _DECODE_ERRORS:
+                raise _identify_undecodable("a photo") from None
+            try:
+                with timings.measure("model_ms"):
+                    check, usage = identify.check_version(content, keys, tier=request.tier)
+            except identify.IdentifyError as exc:
+                return _model_failure(exc, timings)
+            return CheckVersionResponse(
+                version=check.version,
+                sure=check.sure,
+                runner_up=check.runner_up,
+                card_number=check.card_number,
+                names=check.names,
+                copyright_year=check.copyright_year,
+                set_text=check.set_text,
+                serial=check.serial,
+                printed_parallel_word=check.printed_parallel_word,
+                look=check.look,
+                usage=_model_usage(usage, timings),
+            )
+    except _IdentifyFailedError as failure:
+        return _error(failure.status_code, failure.error_code, failure.detail)
+
+
+@app.post("/border-values", response_model=BorderValuesResponse)
+async def border_values(
+    image: Annotated[UploadFile | None, File()] = None,
+    x_internal_key: Annotated[str | None, Header()] = None,
+) -> BorderValuesResponse | JSONResponse:
+    """The 12 border numbers of one front, sent as bytes. No model, no storage.
+
+    For photos saved before `/read-card-pair` existed. The same photo gives the
+    same numbers on both routes when it is sent at its listing size.
+
+    Failure codes, all terminal: `MISSING_IMAGE` and `INVALID_IMAGE` (400),
+    `IMAGE_TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415),
+    `IMAGE_UNDECODABLE` (422).
+    """
+    _verify_internal_key(x_internal_key)
+    if image is None:
+        return _error(status.HTTP_400_BAD_REQUEST, "MISSING_IMAGE", "image is required")
+    try:
+        image_bytes = await _read_upload(image, field="image")
+    except HTTPException as exc:
+        return _upload_error(exc)
+    return await run_in_threadpool(_border_values, image_bytes)
+
+
+def _border_values(image_bytes: bytes) -> BorderValuesResponse | JSONResponse:
+    try:
+        with _identify_line("border_values") as timings, timings.measure("image_ms"):
+            return BorderValuesResponse(border=_border_or_fail(image_bytes, "the image"))
+    except _IdentifyFailedError as failure:
+        return _error(failure.status_code, failure.error_code, failure.detail)
+
+
 # The scan form's body is read by hand (the route takes two content types), so
 # FastAPI never sees `RenderEditScanRequest` and would leave the request body's
 # `$ref` to it dangling. Register it, and the models it nests, as components.
+# `CheckVersionRequest` travels inside a form field and needs the same.
 _default_openapi = app.openapi
 
 
-def _openapi_with_render_edit_scan_form() -> dict[str, object]:
+def _openapi_with_hand_read_bodies() -> dict[str, object]:
     if app.openapi_schema is None:
         schema = _default_openapi()
-        scan_form = RenderEditScanRequest.model_json_schema(
-            ref_template="#/components/schemas/{model}"
-        )
-        nested = scan_form.pop("$defs", {})
         components = schema.setdefault("components", {}).setdefault("schemas", {})
-        for name, nested_schema in nested.items():
-            components.setdefault(name, nested_schema)
-        components["RenderEditScanRequest"] = scan_form
+        for model in (RenderEditScanRequest, CheckVersionRequest):
+            body = model.model_json_schema(ref_template="#/components/schemas/{model}")
+            for name, nested_schema in body.pop("$defs", {}).items():
+                components.setdefault(name, nested_schema)
+            components[model.__name__] = body
     return app.openapi_schema
 
 
-app.openapi = _openapi_with_render_edit_scan_form  # type: ignore[method-assign]
+app.openapi = _openapi_with_hand_read_bodies  # type: ignore[method-assign]
 
 
 # Last statement of the module: the `cold_start` line's import share.

@@ -35,6 +35,24 @@
         "title": "BaselineOrientation",
         "type": "object"
       },
+      "Body_border_values_border_values_post": {
+        "properties": {
+          "image": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          }
+        },
+        "title": "Body_border_values_border_values_post",
+        "type": "object"
+      },
       "Body_crop_alternatives_crop_post": {
         "properties": {
           "image": {
@@ -93,6 +111,239 @@
           }
         },
         "title": "Body_process_process_post",
+        "type": "object"
+      },
+      "BorderValuesResponse": {
+        "description": "Median L, A, B of the left, right, top and bottom edge strips, in order.",
+        "properties": {
+          "border": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Border",
+            "type": "array"
+          }
+        },
+        "required": [
+          "border"
+        ],
+        "title": "BorderValuesResponse",
+        "type": "object"
+      },
+      "CardPairRequest": {
+        "description": "A scanned front and back. Same no-path rule as `ExtractRequest`.",
+        "properties": {
+          "back_index": {
+            "description": "The back's zip ordinal, from /extract.",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Back Index",
+            "type": "integer"
+          },
+          "front_index": {
+            "description": "The front's zip ordinal, from /extract.",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Front Index",
+            "type": "integer"
+          },
+          "job_id": {
+            "description": "The jobId minted by createPlaceholderUploadUrl (a UUID).",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "user_id": {
+            "description": "The Clerk subject id that owns the job.",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "user_id",
+          "front_index",
+          "back_index"
+        ],
+        "title": "CardPairRequest",
+        "type": "object"
+      },
+      "CheckVersionRequest": {
+        "description": "The `request` field of POST /check-version, as JSON.\n\nVersions are listed to the model in the order given, so the caller shuffles\nthem. `reference_keys[i]` is the version the i-th `references` file is a\nconfirmed example of.",
+        "properties": {
+          "back_index": {
+            "description": "The back's zip ordinal, from /extract.",
+            "maximum": 1000,
+            "minimum": 0,
+            "title": "Back Index",
+            "type": "integer"
+          },
+          "front_index": {
+            "description": "The front's zip ordinal, from /extract.",
+            "maximum": 1000,
+            "minimum": 0,
+            "title": "Front Index",
+            "type": "integer"
+          },
+          "job_id": {
+            "description": "The jobId minted by createPlaceholderUploadUrl (a UUID).",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "reference_keys": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Reference Keys",
+            "type": "array"
+          },
+          "tier": {
+            "enum": [
+              "haiku",
+              "sonnet"
+            ],
+            "title": "Tier",
+            "type": "string"
+          },
+          "user_id": {
+            "description": "The Clerk subject id that owns the job.",
+            "title": "User Id",
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/VersionOption"
+            },
+            "maxItems": 150,
+            "minItems": 2,
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "job_id",
+          "user_id",
+          "front_index",
+          "back_index",
+          "tier",
+          "versions"
+        ],
+        "title": "CheckVersionRequest",
+        "type": "object"
+      },
+      "CheckVersionResponse": {
+        "description": "The version chosen and what the model saw.\n\n`version` is a supplied key or `\"unsure\"`; `runner_up` is a supplied key or\nnull. `sure` is the model's own 0-100, not a calibrated probability.",
+        "properties": {
+          "card_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Number"
+          },
+          "copyright_year": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copyright Year"
+          },
+          "look": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Look"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "printed_parallel_word": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printed Parallel Word"
+          },
+          "runner_up": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runner Up"
+          },
+          "serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serial"
+          },
+          "set_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Text"
+          },
+          "sure": {
+            "title": "Sure",
+            "type": "number"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/ModelUsage"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "sure",
+          "runner_up",
+          "card_number",
+          "names",
+          "copyright_year",
+          "set_text",
+          "serial",
+          "printed_parallel_word",
+          "look",
+          "usage"
+        ],
+        "title": "CheckVersionResponse",
         "type": "object"
       },
       "CropResponse": {
@@ -385,6 +636,30 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "ModelUsage": {
+        "description": "Tokens billed for the request, and the model they were billed on.",
+        "properties": {
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model",
+          "input_tokens",
+          "output_tokens"
+        ],
+        "title": "ModelUsage",
         "type": "object"
       },
       "PhotoEditModel": {
@@ -721,6 +996,95 @@
         "title": "ProcessResponse",
         "type": "object"
       },
+      "ReadCardPairResponse": {
+        "description": "What is printed on the card, and the front's 12 border numbers.\n\n`border` is the median L, A, B of the left, right, top and bottom edge\nstrips, in that order, as in `BorderValuesResponse`.",
+        "properties": {
+          "border": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Border",
+            "type": "array"
+          },
+          "card_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Number"
+          },
+          "copyright_year": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copyright Year"
+          },
+          "insert_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Insert Title"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serial"
+          },
+          "set_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Text"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/ModelUsage"
+          }
+        },
+        "required": [
+          "card_number",
+          "names",
+          "copyright_year",
+          "set_text",
+          "insert_title",
+          "serial",
+          "border",
+          "usage"
+        ],
+        "title": "ReadCardPairResponse",
+        "type": "object"
+      },
       "RenderEditResponse": {
         "description": "Response body for POST /render-edit.\n\nBoth forms: `image` (long edge at most 1600) and `thumb` (at most 360),\nalways JPEG (`content_type`). In the bytes form each carries `data_b64`;\nin the scan form they are stored at their keys and carry none.\n\nScan form only: `version`, and `crop`, the full-resolution crop (the\noutput before fitting) stored beside them. The read fields are filled only\nwhen `classify` was asked: `dhash` is the hash of the uprighted ORIGINAL\n(the same rule as `/process-entry`), and `classified` is true when the read\nof the new crop succeeded. A failed read never fails the render, since the\nobjects are already written: it comes back `classified: false` with the\nread fields null.",
         "properties": {
@@ -973,6 +1337,29 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VersionOption": {
+        "description": "One version the card could be.\n\n`key` is opaque and never reaches the model. `label` does, as one line of a\nlist, so it may not hold a line break or any other control character.",
+        "properties": {
+          "key": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "VersionOption",
+        "type": "object"
+      },
       "WarmupResponse": {
         "description": "Response body for POST /warmup.\n\n`status` is always \"warm\" on success \u2014 the model is resident when the\nresponse is sent. `was_cold` distinguishes the two ways that came to be:\nTrue when THIS call triggered the model load (the instance was genuinely\ncold), False when the session was already resident and the call was the\nidempotent fast path. Callers show a \"warming up\u2026\" message only on\nwas_cold=True; a pre-warmed instance stays silent.",
         "properties": {
@@ -1000,6 +1387,140 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/border-values": {
+      "post": {
+        "description": "The 12 border numbers of one front, sent as bytes. No model, no storage.\n\nFor photos saved before `/read-card-pair` existed. The same photo gives the\nsame numbers on both routes when it is sent at its listing size.\n\nFailure codes, all terminal: `MISSING_IMAGE` and `INVALID_IMAGE` (400),\n`IMAGE_TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415),\n`IMAGE_UNDECODABLE` (422).",
+        "operationId": "border_values_border_values_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-internal-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Internal-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_border_values_border_values_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BorderValuesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Border Values"
+      }
+    },
+    "/check-version": {
+      "post": {
+        "description": "Work out which of the listed versions a scanned card is.\n\nMultipart: `request` (a `CheckVersionRequest` as JSON) and up to 8\n`references` files, one per `reference_keys` entry and in that order.\n`tier` picks the model. A reply naming anything but a listed version comes\nback as `\"unsure\"`. Writes nothing. Runs on either role.\n\nFailure codes: `/read-card-pair`'s, plus `INVALID_REQUEST` (422, terminal),\nand for a reference photo `INVALID_IMAGE` (400), `IMAGE_TOO_LARGE` (413)\nand `UNSUPPORTED_MEDIA_TYPE` (415), all terminal.",
+        "operationId": "check_version_check_version_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-internal-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Internal-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "references": {
+                    "description": "Reference fronts, in the order of `reference_keys`.",
+                    "items": {
+                      "format": "binary",
+                      "type": "string"
+                    },
+                    "maxItems": 8,
+                    "type": "array"
+                  },
+                  "request": {
+                    "contentMediaType": "application/json",
+                    "contentSchema": {
+                      "$ref": "#/components/schemas/CheckVersionRequest"
+                    },
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "request"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckVersionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Version"
+      }
+    },
     "/crop": {
       "post": {
         "description": "Run one or all crop strategies on an uploaded image and return raw crops.\n\nCompanion to `/process`: when the cascade's \"best\" pick looks wrong to\na human, this endpoint surfaces the alternatives. No orient, no\nclassify, no gates \u2014 just raw cropped bytes per strategy so a human\ncan pick a different one. If they pick one, they re-POST it to\n`/process` as `precropped` to get the full pipeline.\n\nStrategy identifier (form field):\n  - omitted \u2192 run every strategy in cascade order\n  - name (e.g. `sam`) \u2192 run just that one\n  - 0-based index as a numeric string (e.g. `2`) \u2192 run just that one",
@@ -1305,6 +1826,63 @@
           }
         },
         "summary": "Process Entry"
+      }
+    },
+    "/read-card-pair": {
+      "post": {
+        "description": "Read what is printed on a scanned front and back, and the front's border.\n\nOne Anthropic call on both photos, repeated once if the reply is not JSON.\nWrites nothing. Runs on either role.\n\nFailure codes: `INVALID_IDENTIFIER` (400), `OUTPUT_NOT_FOUND` (404,\nterminal), `OUTPUT_TOO_MANY_PIXELS` (413, terminal), `IMAGE_UNDECODABLE`,\n`PHOTO_TOO_LARGE` and `MODEL_REJECTED` (422, terminal), and the retryable\n`EXTRACT_NOT_CONFIGURED` (503), `STORAGE_UNAVAILABLE`, `MODEL_UNAVAILABLE`\nand `MODEL_UNPARSEABLE` (502). Every `MODEL_*` body also carries `usage`.",
+        "operationId": "read_card_pair_read_card_pair_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-internal-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Internal-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CardPairRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadCardPairResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Card Pair"
       }
     },
     "/render-edit": {
