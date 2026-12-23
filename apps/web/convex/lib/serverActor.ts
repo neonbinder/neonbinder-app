@@ -142,7 +142,7 @@ export async function withActorSession<T>(
       if (stored.userId === actor) {
         // The STRICT read: a busy or refusing Clerk (429, 408, 401, 403, unreachable) is "try again" and
         // keeps the stored session; only a plain "not there / not the actor's / ended" forgets it.
-        const owned = await readOwnedSession(secretKey, stored.sessionId, actor);
+        const owned = await readOwnedSession(secretKey, stored.sessionId, actor, "session_lookup");
         if (owned.kind === "upstream") {
           logExecutorStage(owned.stage, owned.status);
           return { kind: "transient", reason: "clerk", stage: owned.stage };
@@ -207,6 +207,36 @@ export async function withActorSession<T>(
     return { kind: "ok", value: await fn(makeClient(minted.jwt)) };
   }
   return { kind: "transient", reason: "raced", stage: "session_raced" };
+}
+
+/**
+ * After a job failed: does Clerk now refuse the run's actor? The same account check `withActorSession`
+ * makes before each job (`readClerkUserRole`), asked again because a failure's text cannot be trusted
+ * to say so (a production deployment redacts a thrown `Error`'s message to `[Request ID: ...] Server
+ * Error`). True only on a plain refusal (the actor is cleared, missing, banned, locked or not an admin);
+ * a Clerk that is unconfigured, busy or unreachable, or a run that is gone, is false: the failure stays
+ * an ordinary one. Never throws.
+ */
+export async function actorRefusedByClerk(
+  ctx: ActionCtx,
+  runId: Id<"setUpRuns">,
+  deps: Pick<ActorSessionDeps, "config"> = {},
+): Promise<boolean> {
+  try {
+    const config = deps.config !== undefined ? deps.config : readClerkConfig();
+    if (!config) return false;
+    const begin = await ctx.runMutation(internal.setUpExecutor.sessionBegin, { runId });
+    if (!begin) return false;
+    if (begin.actor === null) return true;
+    const role = await readClerkUserRole(config.secretKey, begin.actor);
+    if (role.kind === "refused") {
+      logExecutorStage(role.stage, role.status);
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 /**

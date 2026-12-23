@@ -496,6 +496,69 @@ describe("drive: one lap, as the run's actor", () => {
     expect(await scheduledNamed(t, "setUpFetchDriver:drive")).toHaveLength(1);
   });
 
+  describe("a redacted loopback failure is settled by asking Clerk again", () => {
+    const REDACTED = "[Request ID: 9f8e7d6c] Server Error";
+    const ACTOR_ID = "user_2neo940fetch";
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      delete process.env.CLERK_SECRET_KEY;
+      delete process.env.CLERK_FRONTEND_API_URL;
+    });
+
+    /** A driver whose lists call throws the redacted text, with Clerk answering the account read as `standing`. */
+    async function redacted(standing: () => Response, throws: () => unknown = () => new Error(REDACTED)) {
+      const t = convexTest(schema, modules);
+      const { set, run } = await opened(t);
+      await patchRun(t, run._id, { actorUserId: ACTOR_ID });
+      process.env.CLERK_SECRET_KEY = "sk_test_fetch_not_a_secret";
+      process.env.CLERK_FRONTEND_API_URL = "https://clerk.neonbinder.test";
+      const asked: string[] = [];
+      vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+        asked.push(String(input));
+        return standing();
+      });
+      const fake = client(t, set, ["a"]);
+      fake.api.fetchOptions = async () => {
+        throw throws();
+      };
+      session.client = fake.api;
+      await drive(t, { runId: run._id, gen: 1, lap: 0 });
+      return { t, set, asked };
+    }
+    const account = (role: string) => () => new Response(JSON.stringify({ id: ACTOR_ID, public_metadata: { role } }), { status: 200 });
+
+    test("Clerk says the actor is no longer an admin: the driver ends and the actor is cleared", async () => {
+      const { t, set, asked } = await redacted(account("user"));
+      const after = await runOf(t, set);
+      expect(after.actorUserId).toBeUndefined();
+      expect(after.actorCleared).toBe(true);
+      expect(after.fetchDriverLeaseUntil).toBeUndefined();
+      // One account read for the lap, however many calls failed.
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toContain(`/v1/users/${ACTOR_ID}`);
+    });
+
+    test("Clerk says the actor is still an admin: an ordinary failure, the actor kept", async () => {
+      const { t, set } = await redacted(account("admin"));
+      const after = await runOf(t, set);
+      expect(after.actorUserId).toBe(ACTOR_ID);
+      expect(after.actorCleared).toBeFalsy();
+    });
+
+    test.each([503, 429])("Clerk answering %s is an ordinary failure, never an escalation", async (status) => {
+      const { t, set } = await redacted(() => new Response("{}", { status }));
+      const after = await runOf(t, set);
+      expect(after.actorUserId).toBe(ACTOR_ID);
+      expect(after.actorCleared).toBeFalsy();
+    });
+
+    test("the text fast path (a requireAdmin refusal) needs no Clerk read", async () => {
+      const { t, set, asked } = await redacted(account("admin"), () => new Error("Failed — Admin access required"));
+      expect(asked).toHaveLength(0);
+      expect((await runOf(t, set)).actorCleared).toBe(true);
+    });
+  });
+
   test("Clerk saying wait is a stranded lap, retried in 30 s; the kill switch mid-flight lets the run go uncounted", async () => {
     const t = convexTest(schema, modules);
     const { set, run } = await opened(t);

@@ -205,7 +205,12 @@ describe("withActorSession", () => {
       };
       const take = vi.fn(async () => ({ ok: true as const }));
       const out = await withActorSession(ctxOf(t), runId, async () => 2, deps({ takeSession: take }));
-      expect(out).toMatchObject({ kind: "transient", reason: "clerk" });
+      // The reuse path names its own stage, not the revoke path's.
+      expect(out).toMatchObject({
+        kind: "transient",
+        reason: "clerk",
+        stage: answer === "throw" ? "session_lookup_unreachable" : "session_lookup",
+      });
       // The stored session is still the run's, nothing was created, minted or revoked.
       expect((await runOf(t, runId))!.executorSession).toEqual(stored);
       expect(take).not.toHaveBeenCalled();

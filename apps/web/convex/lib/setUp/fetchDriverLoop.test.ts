@@ -7,6 +7,7 @@
 
 import { describe, expect, test, vi } from "vitest";
 import type { Id } from "../../_generated/dataModel";
+import { isActorRefusalText } from "../../setUpExecutor";
 import { runFetchLap, type DriverBookkeeping, type DriverTick } from "./fetchDriverLoop";
 import {
   FETCH_DRAIN_MS,
@@ -133,7 +134,8 @@ function world(initial: Partial<{ listsState: "running" | "done" | "failed"; ask
         // Let real promises settle first, then move the clock to this sleep's end.
         setTimeout(() => advance(ms), 0);
       }),
-    isRefusal: (error: unknown) => error instanceof Error && /Admin access required/.test(error.message),
+    // The driver's own predicate, not a stand-in for it.
+    isRefusal: (error: unknown) => isActorRefusalText(error instanceof Error ? error.message : String(error)),
   };
 
   const add = (...specs: Array<[string, "bsc" | "sportlots"?, string?, ("checklist" | "options")?]>) => {
@@ -431,10 +433,32 @@ describe("runFetchLap: how a lap ends", () => {
     w.add(["a"], ["b"]);
     w.client.fetchLine.mockImplementation(async ({ cacheId }: { cacheId: CacheId }) => {
       w.calls.push(`line:${cacheId}`);
-      throw new Error("Server Error Uncaught ConvexError: Admin access required");
+      throw new Error("[Request ID: x] Server Error\nUncaught Error: Admin access required\n    at requireAdmin (../convex/auth.ts:50:12)");
     });
     expect(await runFetchLap(w.deps)).toBe("refused");
     expect(w.lines.every((l) => l.status === "failed")).toBe(true);
+  });
+
+  test("an error whose text only mentions the words is not a refusal", async () => {
+    const w = world({ listsState: "done" });
+    w.add(["a"]);
+    w.client.fetchLine.mockImplementation(async ({ cacheId }: { cacheId: CacheId }) => {
+      w.calls.push(`line:${cacheId}`);
+      throw new Error("seller said Not authenticated");
+    });
+    expect(await runFetchLap(w.deps)).toBe("done");
+  });
+
+  test("a refusal the predicate settles by asking (async) ends the lap as refused, whatever the text says", async () => {
+    const w = world({ listsState: "done" });
+    w.add(["a"]);
+    w.client.fetchLine.mockImplementation(async ({ cacheId }: { cacheId: CacheId }) => {
+      w.calls.push(`line:${cacheId}`);
+      throw new Error("[Request ID: x] Server Error");
+    });
+    const asked = vi.fn(async () => true);
+    expect(await runFetchLap({ ...w.deps, isRefusal: asked })).toBe("refused");
+    expect(asked).toHaveBeenCalledTimes(1);
   });
 
   test("a run with no actor stops the lap", async () => {

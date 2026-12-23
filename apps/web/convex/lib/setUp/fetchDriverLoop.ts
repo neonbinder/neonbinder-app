@@ -66,8 +66,8 @@ export type DriverDeps = {
   bk: DriverBookkeeping;
   now: () => number;
   sleep: (ms: number) => Promise<void>;
-  /** Did this error come from `requireAdmin` refusing the actor? */
-  isRefusal: (error: unknown) => boolean;
+  /** Did this error come from `requireAdmin` refusing the actor? (It may ask Clerk, so it may be async.) */
+  isRefusal: (error: unknown) => boolean | Promise<boolean>;
 };
 
 /**
@@ -108,7 +108,7 @@ export async function runFetchLap(deps: DriverDeps): Promise<LapEnd> {
       try {
         await client.fetchLine({ setId, cacheId });
       } catch (error) {
-        if (isRefusal(error)) refused = true;
+        if (await isRefusal(error)) refused = true;
         try {
           await bk.markUnanswered(cacheId);
         } catch {
@@ -127,7 +127,7 @@ export async function runFetchLap(deps: DriverDeps): Promise<LapEnd> {
         await client.fetchOptions({ setId });
       } catch (error) {
         ok = false;
-        if (isRefusal(error)) refused = true;
+        if (await isRefusal(error)) refused = true;
       }
       try {
         await bk.listsSettled(ask, ok);
@@ -148,7 +148,7 @@ export async function runFetchLap(deps: DriverDeps): Promise<LapEnd> {
           .map((line) => line.cacheId);
         for (const cacheId of failed) await runLine(setId, cacheId);
       } catch (error) {
-        if (isRefusal(error)) refused = true;
+        if (await isRefusal(error)) refused = true;
       }
       try {
         await bk.retryDone();

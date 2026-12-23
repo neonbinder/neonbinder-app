@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
-import { RENEW_MS } from "./lib/setUpRunState";
+import { ACTOR_REFUSED_FAILURE, RENEW_MS } from "./lib/setUpRunState";
 import * as leafBuild from "./lib/setUp/leafBuild";
 import * as executor from "./setUpExecutor";
 
@@ -49,15 +49,22 @@ function newT(): T {
 type JobOutcome = leafBuild.JobOutcome;
 const buildMock = vi.mocked(leafBuild.buildChecklistLeaf);
 
-/** A Clerk that says yes: an admin actor, a session, a token. */
-function stubClerk() {
+const ADMIN_STANDING = () =>
+  new Response(JSON.stringify({ id: ACTOR, banned: false, locked: false, public_metadata: { role: "admin" } }), { status: 200 });
+
+/**
+ * A Clerk that says yes: an admin actor, a session, a token. `standing(n)` answers the nth read of the
+ * actor's account (the first is the pre-job check; later ones are the re-check after a failure).
+ */
+function stubClerk(standing: (n: number) => Response = ADMIN_STANDING) {
   let seq = 0;
+  let userReads = 0;
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
     if (/\/v1\/users\/user_\w+$/.test(url) && method === "GET") {
-      return json(200, { id: ACTOR, banned: false, locked: false, public_metadata: { role: "admin" } });
+      return standing(++userReads);
     }
     if (url.endsWith("/v1/sign_in_tokens")) return json(200, { token: `ticket_${++seq}_secret` });
     if (url.includes("/v1/client/sign_ins")) return json(200, { response: { created_session_id: "sess_work1" } });
@@ -182,6 +189,100 @@ describe("work: the outcome of a leaf run", () => {
     await work(t, jobId);
     expect(settleArgs).toEqual([{ jobId, attempt: 1, outcome: { kind: "failed", failure: "Error: kaput" } }]);
     expect(await jobDoc(t, jobId)).toMatchObject({ status: "failed", failure: "Error: kaput" });
+  });
+});
+
+describe("work: a failure the actor's refusal may have caused (the text can be redacted)", () => {
+  /** What a production deployment's thrown plain `Error` reads like by the time it reaches the worker. */
+  const REDACTED = "[Request ID: 9f8e7d6c] Server Error";
+  const demoted = () =>
+    new Response(JSON.stringify({ id: ACTOR, banned: false, locked: false, public_metadata: { role: "user" } }), { status: 200 });
+  const refusedThen = (after: () => Response) => (n: number) => (n === 1 ? ADMIN_STANDING() : after());
+  const actorOf = (t: T, runId: Id<"setUpRuns">) => t.run(async (ctx) => ctx.db.get(runId));
+
+  test.each([
+    ["a thrown redacted error", () => buildMock.mockRejectedValue(new Error(REDACTED))],
+    ["a returned redacted failure", () => buildMock.mockResolvedValue({ kind: "failed", failure: `Failed — ${REDACTED}` })],
+  ])("%s, with Clerk now saying the actor is not an admin: the actor's refusal, the actor cleared", async (_name, arrange) => {
+    stubClerk(refusedThen(demoted));
+    const t = newT();
+    const { jobId, runId } = await claimedBase(t);
+    arrange();
+    await work(t, jobId);
+    expect(settleArgs).toEqual([{ jobId, attempt: 1, outcome: { kind: "actorRefused" } }]);
+    expect(await jobDoc(t, jobId)).toMatchObject({ status: "failed", failure: ACTOR_REFUSED_FAILURE });
+    const run = (await actorOf(t, runId))!;
+    expect(run.actorUserId).toBeUndefined();
+    expect(run.actorCleared).toBe(true);
+  });
+
+  test("a missing account is a refusal too", async () => {
+    stubClerk(refusedThen(() => new Response("{}", { status: 404 })));
+    const t = newT();
+    const { jobId } = await claimedBase(t);
+    buildMock.mockRejectedValue(new Error(REDACTED));
+    await work(t, jobId);
+    expect(await jobDoc(t, jobId)).toMatchObject({ status: "failed", failure: ACTOR_REFUSED_FAILURE });
+  });
+
+  test("Clerk saying the actor is still an admin: an ordinary failure, the actor kept", async () => {
+    stubClerk();
+    const t = newT();
+    const { jobId, runId } = await claimedBase(t);
+    buildMock.mockRejectedValue(new Error(REDACTED));
+    await work(t, jobId);
+    expect(settleArgs).toEqual([{ jobId, attempt: 1, outcome: { kind: "failed", failure: `Error: ${REDACTED}` } }]);
+    expect(await jobDoc(t, jobId)).toMatchObject({ status: "failed", failure: `Error: ${REDACTED}` });
+    expect((await actorOf(t, runId))!.actorUserId).toBe(ACTOR);
+  });
+
+  test.each([
+    ["a 5xx", 503],
+    ["a 429", 429],
+    ["a 408", 408],
+  ])("Clerk answering %s after the failure is an ordinary failure, never an escalation", async (_name, status) => {
+    stubClerk(refusedThen(() => new Response("{}", { status })));
+    const t = newT();
+    const { jobId, runId } = await claimedBase(t);
+    buildMock.mockRejectedValue(new Error(REDACTED));
+    await work(t, jobId);
+    expect(await jobDoc(t, jobId)).toMatchObject({ status: "failed", failure: `Error: ${REDACTED}` });
+    expect((await actorOf(t, runId))!.actorUserId).toBe(ACTOR);
+  });
+
+  test("Clerk unreachable after the failure is an ordinary failure", async () => {
+    stubClerk(
+      refusedThen(() => {
+        throw new Error("network down");
+      }),
+    );
+    const t = newT();
+    const { jobId } = await claimedBase(t);
+    buildMock.mockRejectedValue(new Error(REDACTED));
+    await work(t, jobId);
+    expect(await jobDoc(t, jobId)).toMatchObject({ status: "failed", failure: `Error: ${REDACTED}` });
+  });
+
+  test("the text fast path needs no Clerk read: a requireAdmin refusal behind NB's prefix settles at once", async () => {
+    stubClerk();
+    const t = newT();
+    const { jobId } = await claimedBase(t);
+    buildMock.mockResolvedValue({ kind: "failed", failure: "Commit failed: Admin access required" });
+    await work(t, jobId);
+    expect(await jobDoc(t, jobId)).toMatchObject({ status: "failed", failure: ACTOR_REFUSED_FAILURE });
+  });
+
+  test("a build that is not a failure asks Clerk nothing more", async () => {
+    let reads = 0;
+    stubClerk((n) => {
+      reads = n;
+      return ADMIN_STANDING();
+    });
+    const t = newT();
+    const { jobId } = await claimedBase(t);
+    buildMock.mockResolvedValue({ kind: "built" });
+    await work(t, jobId);
+    expect(reads).toBe(1);
   });
 });
 

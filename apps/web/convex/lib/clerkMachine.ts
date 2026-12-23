@@ -581,20 +581,22 @@ export async function readOwnedSession(
   secretKey: string,
   sessionId: string,
   subject: string,
+  /** The log stage's prefix: the caller's own (`session_lookup` for a reuse), `revoke_lookup` by default. */
+  stagePrefix = "revoke_lookup",
 ): Promise<{ kind: "owned" } | { kind: "gone" } | { kind: "upstream"; stage: string; status?: number }> {
   if (!SESSION_ID_RE.test(sessionId)) return { kind: "gone" };
   let lookup: Response;
   try {
     lookup = await clerkFetch(secretKey, `/sessions/${sessionId}`, { method: "GET" });
   } catch {
-    return { kind: "upstream", stage: "revoke_lookup_unreachable" };
+    return { kind: "upstream", stage: `${stagePrefix}_unreachable` };
   }
   if (lookup.status === 404) return { kind: "gone" };
   if (lookup.status !== 200) {
-    return { kind: "upstream", stage: "revoke_lookup", status: lookup.status };
+    return { kind: "upstream", stage: stagePrefix, status: lookup.status };
   }
   const found = await readJson(lookup);
-  if (!found) return { kind: "upstream", stage: "revoke_lookup_unparseable" };
+  if (!found) return { kind: "upstream", stage: `${stagePrefix}_unparseable` };
   if (stringField(found, "user_id") !== subject || stringField(found, "status") !== "active") {
     return { kind: "gone" };
   }

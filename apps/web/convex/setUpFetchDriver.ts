@@ -35,7 +35,7 @@ import type { Doc } from "./_generated/dataModel";
 import { internalAction, internalMutation } from "./_generated/server";
 import { MAX_STATUS_LINES } from "./marketplaceFetchCache";
 import { isActorRefusalText } from "./setUpExecutor";
-import { releaseSessionIfIdle, withActorSession } from "./lib/serverActor";
+import { actorRefusedByClerk, releaseSessionIfIdle, withActorSession } from "./lib/serverActor";
 import { runFetchLap, type DriverBookkeeping, type LapEnd } from "./lib/setUp/fetchDriverLoop";
 import {
   FETCH_LEASE_MS,
@@ -245,6 +245,13 @@ export const drive = internalAction({
       }
     };
 
+    // Did the actor's account stop being allowed to build? The error's text, or (a production deployment
+    // redacts it) Clerk, asked the way it is before each job; once per lap, however many calls failed.
+    let clerkSaysRefused: Promise<boolean> | null = null;
+    const isRefusal = async (error: unknown): Promise<boolean> =>
+      isActorRefusalText(error instanceof Error ? error.message : String(error)) ||
+      (await (clerkSaysRefused ??= actorRefusedByClerk(ctx, runId)));
+
     // The lease is renewed (and the generation checked) before the session is read.
     const begin = await bk.tick();
     if (!begin.ok) {
@@ -263,7 +270,7 @@ export const drive = internalAction({
           bk,
           now: Date.now,
           sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
-          isRefusal: (error) => isActorRefusalText(error instanceof Error ? error.message : String(error)),
+          isRefusal,
         }),
       );
       switch (result.kind) {
@@ -287,9 +294,7 @@ export const drive = internalAction({
     } catch (error) {
       // The loop itself failed: the actor's refusal ends it as the build worker's does; any other
       // failure (a bookkeeping call) is a lap that did not reach the fetch.
-      lap = isActorRefusalText(error instanceof Error ? error.message : String(error))
-        ? "refused-session"
-        : "stranded";
+      lap = (await isRefusal(error)) ? "refused-session" : "stranded";
     }
 
     switch (lap) {

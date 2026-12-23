@@ -52,7 +52,7 @@ import {
 } from "./setUp";
 import { touchRunActivity } from "./marketplaceFetchCache";
 import { IDLE_PURGE_MS } from "./lib/fetchCacheKey";
-import { releaseSessionIfIdle, withActorSession } from "./lib/serverActor";
+import { actorRefusedByClerk, releaseSessionIfIdle, withActorSession } from "./lib/serverActor";
 import { httpLeafBuildDeps } from "./lib/setUp/httpDeps";
 import {
   buildChecklistLeaf,
@@ -186,13 +186,17 @@ export const pump = internalMutation({
 
 /**
  * The whole message is one of `requireAdmin`'s two texts (`auth.ts`), optionally behind the job's own
- * `Error: ` prefix and the Convex client's `[Request ID: ...] Server Error` / `Uncaught Error: ` wrapper,
- * optionally followed by the stack. Anchored on purpose: the words inside a longer sentence (an upstream
- * marketplace error that says "Not authenticated" in the middle of its own text) are not the actor's
- * refusal.
+ * `Error: ` prefix, one of the build's own line prefixes (`Commit failed: `, `Failed — `) and the Convex
+ * client's `[Request ID: ...] Server Error` / `Uncaught Error: ` wrapper, optionally followed by the stack.
+ * Anchored on purpose: the words inside a longer sentence (an upstream marketplace error that says "Not
+ * authenticated" in the middle of its own text) are not the actor's refusal.
+ *
+ * This is the fast path only. A production deployment redacts a plain `Error`'s message to
+ * `[Request ID: ...] Server Error`, so the text can say nothing; a failed job is also checked against
+ * Clerk (`actorRefusedByClerk`, the same read made before each job).
  */
 const ACTOR_REFUSAL_RE =
-  /^(?:Error: )?(?:\[Request ID: [^\]]+\] )?(?:Server Error\s+)?(?:Uncaught Error: )?(?:Not authenticated|Admin access required)(?:\s+at [\s\S]*|\s*)$/;
+  /^(?:Error: )?(?:Commit failed: |Failed — )?(?:\[Request ID: [^\]]+\] )?(?:Server Error\s+)?(?:Uncaught Error: )?(?:Not authenticated|Admin access required)(?:\s+at [\s\S]*|\s*)$/;
 
 /** An error the loopback raises when the token's account may not do the call (`requireAdmin`'s own texts). */
 export function isActorRefusalText(text: string): boolean {
@@ -316,14 +320,29 @@ async function runAsActor(
         return result.reason === "paused" ? { kind: "aborted" } : { kind: "stranded" };
       case "ok": {
         const value: JobOutcome = result.value;
-        if (value.kind === "failed" && isActorRefusalText(value.failure)) return { kind: "actorRefused" };
+        if (value.kind === "failed" && (await actorRefusedFailure(ctx, begin.runId, value.failure))) {
+          return { kind: "actorRefused" };
+        }
         return value;
       }
     }
   } catch (error) {
     const failure = `Error: ${error instanceof Error ? error.message : "Unknown error"}`;
-    return isActorRefusalText(failure) ? { kind: "actorRefused" } : { kind: "failed", failure };
+    return (await actorRefusedFailure(ctx, begin.runId, failure)) ? { kind: "actorRefused" } : { kind: "failed", failure };
   }
+}
+
+/**
+ * Did this failed job fail because its actor can no longer build? The text says so (fast path), or the
+ * text says nothing (a production deployment redacts it) and Clerk, asked the way it is before each
+ * job, refuses the account. A Clerk that cannot answer leaves the failure an ordinary one.
+ */
+async function actorRefusedFailure(
+  ctx: Parameters<typeof withActorSession>[0],
+  runId: Id<"setUpRuns">,
+  failure: string,
+): Promise<boolean> {
+  return isActorRefusalText(failure) || (await actorRefusedByClerk(ctx, runId));
 }
 
 // ---------------------------------------------------------------------------
@@ -476,7 +495,8 @@ export const runsHoldingSessions = internalQuery({
   args: { after: v.optional(v.string()), limit: v.optional(v.number()) },
   returns: v.object({ runIds: v.array(v.id("setUpRuns")), next: v.union(v.string(), v.null()) }),
   handler: async (ctx, args) => {
-    const limit = Math.max(1, Math.min(args.limit ?? SWEEP_PAGE, SWEEP_PAGE));
+    const asked = args.limit;
+    const limit = Math.max(1, Math.min(asked !== undefined && Number.isFinite(asked) ? asked : SWEEP_PAGE, SWEEP_PAGE));
     const runs = await ctx.db
       .query("setUpRuns")
       .withIndex("by_executor_session", (q) => q.gt("executorSession.sessionId", args.after ?? ""))

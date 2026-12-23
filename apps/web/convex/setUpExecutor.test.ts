@@ -721,6 +721,11 @@ describe("isActorRefusalText: requireAdmin's own texts, anchored (N-2)", () => {
     "Uncaught Error: Admin access required",
     "[Request ID: 9f8e7d6c] Server Error\nUncaught Error: Not authenticated\n    at requireAdmin (../convex/auth.ts:49:12)",
     "Not authenticated\n    at requireAdmin (../convex/auth.ts:49:12)",
+    // The build's own line prefixes (leafBuild's `commitFailedLine`, sentences.ts's `failedText`).
+    "Commit failed: Admin access required",
+    "Error: Commit failed: Not authenticated",
+    "Failed — Admin access required",
+    "Failed — [Request ID: x] Server Error\nUncaught Error: Not authenticated\n    at requireAdmin (../convex/auth.ts:49:12)",
   ])("is the actor's refusal: %j", (text) => {
     expect(isActorRefusalText(text)).toBe(true);
   });
@@ -731,6 +736,9 @@ describe("isActorRefusalText: requireAdmin's own texts, anchored (N-2)", () => {
     "Not authenticated, retry later",
     "Error: fetch failed: Not authenticated (401)",
     "Admin access required for that page",
+    "Commit failed: seller said Not authenticated",
+    "Failed — Admin access required for that page",
+    "[Request ID: x] Server Error",
     "Something else",
     "",
   ])("is not the actor's refusal: %j", (text) => {
