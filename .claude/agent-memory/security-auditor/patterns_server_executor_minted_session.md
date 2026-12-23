@@ -113,3 +113,58 @@ See also [[patterns-neo928-remote-mcp-endpoint]], [[patterns-neo906-llm-facing-s
 - An MCP write tool that takes a child id (a parallel to pick as a source) and
   derives its parent from the row must check the parent sits under the set the
   call names; the underlying public mutation checks only parent/child shape.
+
+# Per-actor session (one per admin, reused across runs) traps
+
+- Store-if-absent must NOT insert when the row is missing: the claim always
+  leaves a row, so "no row" means a refusal/sweep detached it mid-create. An
+  insert there stores a fresh session for a just-refused user (the run's actor
+  is cleared only later, by settle). Refuse; the creator revokes its own.
+- A detach with no compare (sweep dropping a "no session yet" row) can delete
+  a session stored since the snapshot and never revoke it: compare on
+  "still no session", or revoke what detach returns.
+- Best-effort revokes after the row is gone (rotation's old session, a race
+  loser, a refused mint) orphan a live session for Clerk's 7 days on a 5xx.
+  Not a bearer without the secret key, and the JWT role claim refuses a demoted
+  user, so note-level; the consistent fix keeps it somewhere the sweep reads.
+- A deployment-wide sign-in bucket shared with an MCP that non-admins reach
+  (tools/list opens a session to ask whoami) lets N signed-in non-admins at
+  the per-user cap drain it. Give the MCP a sub-cap below the shared bucket.
+- Comments claiming "every sign-in caller takes this bucket" go stale when a
+  public httpAction (machine token exchange) creates sessions outside it.
+
+# Delta traps: retiring list, detached store, sub-cap (fix-round review)
+
+- "Store refuses when the row is gone" closes the insert, not the ABA: the row
+  can be deleted and RE-CLAIMED by another worker; the stale creator's
+  store-if-absent then writes into the new claim. Bind store to the claim it
+  was granted (claim returns a numeric token, e.g. its `creatingUntil`; store
+  requires equality). Numbers only, so the no-identity-in-args pins still hold.
+- A capped "sessions awaiting revoke" list that keeps the newest
+  (`slice(-N)`) drops the oldest LIVE session with no log and no revoke. Ask
+  what bounds production of entries: if creates still succeed while revokes
+  fail (separate endpoints, or a 429 from an unbucketed caller), nothing does.
+  Minimum: log the eviction (stage only); stronger: claim refuses `create`
+  while the list is full.
+- A sweep time budget checked only between rows is short by the worst row:
+  count per-call timeout x calls per row (list revokes are lookup + revoke
+  each, plus role read, plus detach-revoke). A kill between detach and
+  revoke/restore orphans the detached session. Check inside inner loops too.
+- A global MCP sub-bucket taken after the per-user budget protects the shared
+  bucket's other takers, but signed-in non-admins can now starve ADMIN MCP
+  session opening at a lower threshold. State it as the tradeoff.
+
+# Delta traps, round 3 (claim token held)
+
+- A claim token equal to the claim's own expiry (`now + CLAIM_MS`) is held:
+  a collision needs a detach AND a re-claim whose frozen mutation `Date.now`
+  equals the original claim's, and the re-claimer passed its own role check
+  anyway. Negligible; a counter would only matter if claims were frequent.
+- A token arg named `claim` (not `token`) slips the B1 "no actor/session/token
+  in args" regex by name, which is fine for a number; check the TYPE is
+  `v.number()`, not that the regex stays green.
+- A wait for a condition only the hourly sweep clears (full retiring list),
+  handed back with a 5 s retry, re-runs the per-job role read every lap and
+  spends the 10-minute wait budget, then takes counted laps to a "Retry"
+  failure. Fail-closed availability only; a retry near the sweep cadence is
+  cheaper upstream.

@@ -855,7 +855,7 @@ describe("withActorSession", () => {
       },
     });
     const out = await withActorSession(ctxOf(t), runId, async () => 1, waiting);
-    expect(out).toEqual({ kind: "transient", reason: "raced", stage: "session_retiring_full", retryAfterMs: 5000 });
+    expect(out).toEqual({ kind: "transient", reason: "raced", stage: "session_retiring_full", retryAfterMs: 60000 });
     expect(signIns(clerk)).toHaveLength(0);
     expect(taken).toBe(0);
     expect(slept).toEqual([]);

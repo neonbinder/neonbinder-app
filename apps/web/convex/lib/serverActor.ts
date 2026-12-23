@@ -133,6 +133,8 @@ const CLAIM_WAIT_MS = 15_000;
 
 /** The wait handed back when that creator is still going after `CLAIM_WAIT_MS`. */
 const CREATING_RETRY_MS = 5_000;
+/** A full retiring list drains only at the sweep, so wait longer between tries (fewer Clerk role reads). */
+const RETIRING_FULL_RETRY_MS = 60_000;
 
 /** The wait of a Clerk 429 that carried no `Retry-After`: none of its own, so the back-off alone decides. */
 const NO_RETRY_AFTER_MS = 0;
@@ -273,7 +275,7 @@ export async function withActorSession<T>(
         // Sessions Clerk could not revoke fill the list: none is made until the hourly sweep drains it, so
         // there is nothing to look at again in a second. An uncounted wait, like the claim wait below.
         logExecutorStage("retiring_full");
-        return { kind: "transient", reason: "raced", stage: "session_retiring_full", retryAfterMs: CREATING_RETRY_MS };
+        return { kind: "transient", reason: "raced", stage: "session_retiring_full", retryAfterMs: RETIRING_FULL_RETRY_MS };
       }
       if (claim.kind === "wait") {
         // Another worker is making the session: look again shortly, not for ever.
