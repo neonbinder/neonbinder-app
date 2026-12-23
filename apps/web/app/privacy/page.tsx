@@ -7,7 +7,7 @@ import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 export const PRIVACY_CONTACT_EMAIL = "support@neonbinder.io";
 
 /** The date this policy last changed, shown at the top. Update it with the text. */
-const LAST_UPDATED = { iso: "2026-12-21", label: "December 21, 2026" };
+const LAST_UPDATED = { iso: "2026-12-23", label: "December 23, 2026" };
 
 /**
  * NEO-421 — the public privacy policy at /privacy. eBay asks for its URL
@@ -219,6 +219,14 @@ export default function PrivacyPage() {
                 stay until you replace or remove them. They go on the listing when that
                 copy lists on a marketplace you&apos;ve connected, and they show on your public profile
                 if you show that copy there.
+              </P>
+              <P>
+                The front photo of a card you save, whether it came from a scan or you added it yourself,
+                may be compared privately with other collectors&apos; scans to work out which version a
+                card is. Comparing it never shows it to another collector. NeonBinder admins can view
+                these scans and photos and stop them being used this way. Removing the card or selling it
+                ends that use. Our image service reads the card and checks its version with
+                Anthropic&apos;s Claude.
               </P>
               <P>
                 When a copy sells, its photos stay with the sale, so your Pick List can show you the exact

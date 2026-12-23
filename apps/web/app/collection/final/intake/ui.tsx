@@ -21,6 +21,7 @@ import {
   cardTitle,
   cardsForPicking,
   money,
+  type Band,
   type Details,
   type IntakeSim,
   type Item,
@@ -151,28 +152,49 @@ export function ScanImage({
 /* Badges and counters                                                 */
 /* ------------------------------------------------------------------ */
 
-export function BandBadge({ item }: { item: Item }) {
+const BAND_PILL: Record<Band, { label: string; tone: string }> = {
+  matched: { label: "Matched", tone: "bg-wash-green text-neon-green-text" },
+  likelyBase: { label: "Likely Base", tone: "bg-notice-info-bg text-notice-info-ink" },
+  check: { label: "Check this", tone: "bg-notice-warn-bg text-notice-warn-ink" },
+  // Ink on a pink rim: pink text on the pink wash misses 4.5:1 on the drawer's
+  // raised surface in dark mode.
+  none: { label: "No match", tone: "border border-neon-pink-text bg-wash-pink text-ink" },
+};
+
+/**
+ * A match's band as a pill, for the demo and the signed-in tab. `percent` is
+ * given for a single-checklist pick; a wide pick (NEO-939) leaves it out and
+ * shows the label alone. `className` is layout only.
+ */
+export function BandBadge({
+  band,
+  percent,
+  byUser = false,
+  className,
+}: {
+  band: Band;
+  percent?: number;
+  byUser?: boolean;
+  className?: string;
+}) {
+  const pill = BAND_PILL[byUser ? "matched" : band];
+  const text = byUser ? "You picked" : percent === undefined || band === "none" ? pill.label : `${pill.label} ${percent}%`;
+  return (
+    <span className={`rounded-xl px-2 py-0.5 text-xs font-semibold ${pill.tone}${className ? ` ${className}` : ""}`}>{text}</span>
+  );
+}
+
+/** A demo card's badge: the stage it is at, "Saved", or its band. */
+export function ItemBadge({ item, wide }: { item: Item; wide: boolean }) {
   if (item.stage !== "review" && item.stage !== "saved") {
     return <StageBadge stage={item.stage} />;
   }
   if (item.stage === "saved") {
     return <span className="rounded-full bg-wash-green px-2 py-0.5 text-xs font-semibold text-neon-green-text">Saved</span>;
   }
-  const band = bandOf(item);
-  const pct = `${item.match.confidence}%`;
-  if (band === "matched") {
-    return (
-      <span className="rounded-full bg-wash-green px-2 py-0.5 text-xs font-semibold text-neon-green-text">
-        {item.match.byUser ? "You picked" : `Matched ${pct}`}
-      </span>
-    );
-  }
-  if (band === "check") {
-    return <span className="rounded-full bg-notice-warn-bg px-2 py-0.5 text-xs font-semibold text-notice-warn-ink">Check this {pct}</span>;
-  }
-  // Ink on a pink rim: pink text on the pink wash misses 4.5:1 on the drawer's
-  // raised surface in dark mode.
-  return <span className="rounded-full border border-neon-pink-text bg-wash-pink px-2 py-0.5 text-xs font-semibold text-ink">No match</span>;
+  return (
+    <BandBadge band={bandOf(item, wide)} percent={wide ? undefined : item.match.confidence} byUser={item.match.byUser} />
+  );
 }
 
 export function StageBadge({ stage }: { stage: Stage }) {

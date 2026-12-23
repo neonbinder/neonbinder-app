@@ -37,13 +37,13 @@ import {
 } from "./sim";
 import {
   AddSources,
-  BandBadge,
   CardPicker,
   CommonPrice,
   DetailsFields,
   FIX_TOOLS,
   FixTools,
   HomeSelect,
+  ItemBadge,
   NeedsYou,
   demoScanUrl,
   PRICE_ATTR,
@@ -170,7 +170,9 @@ export default function AddCardsTab() {
     });
   };
 
-  const sim = useIntakeSim({ setChosen: setPick !== null, homeId, hadOf });
+  // NEO-939: above a single checklist, results read Matched, Likely Base or Check this.
+  const wide = setPick?.wide ?? false;
+  const sim = useIntakeSim({ setChosen: setPick !== null, wide, homeId, hadOf });
 
   // NEO-844 — the demo has no server, so the rule is held here: a box takes a card
   // only with a common price for its set (a price of the card's own is no stand-in).
@@ -196,6 +198,14 @@ export default function AddCardsTab() {
     }
   };
   const find = (id: string) => sim.items.find((i) => i.id === id);
+  /** A bulk save: every waiting card of one band, and only that band. */
+  const saveBand = (band: "matched" | "likelyBase") => {
+    if (heldVariant) return holdPress();
+    const ready = sim.items.filter((i) => i.stage === "review" && bandOf(i, wide) === band);
+    if (band === "matched") sim.actions.saveAllConfident();
+    else sim.actions.saveLikelyBase();
+    write(ready);
+  };
   const intake: IntakeSim = {
     ...sim,
     actions: {
@@ -212,12 +222,8 @@ export default function AddCardsTab() {
         sim.actions.setQty(id, qty);
         if (item?.stage === "review" && item.match.cardId) write([{ ...item, qty: Math.max(0, qty) }]);
       },
-      saveAllConfident: () => {
-        if (heldVariant) return holdPress();
-        const ready = sim.items.filter((i) => i.stage === "review" && bandOf(i) === "matched");
-        sim.actions.saveAllConfident();
-        write(ready);
-      },
+      saveAllConfident: () => saveBand("matched"),
+      saveLikelyBase: () => saveBand("likelyBase"),
     },
   };
 
@@ -516,6 +522,19 @@ export default function AddCardsTab() {
                   Save {sim.counts.matched} matched
                 </NeonButton>
               )}
+              {isReview && wide && (
+                // Always there on a wide run, for the same reason.
+                <NeonButton
+                  size="1"
+                  variant="secondary"
+                  outline
+                  className="mb-2"
+                  disabled={sim.counts.likelyBase === 0}
+                  onClick={intake.actions.saveLikelyBase}
+                >
+                  Save {sim.counts.likelyBase} Likely Base
+                </NeonButton>
+              )}
               {pile && (
                 <div className="mb-2 empty:hidden">
                   <LoosePile sim={intake} dense />
@@ -681,11 +700,12 @@ function PhotoButton({
   );
 }
 
-/** The border every tile shares: green when selected, else pink (no match) or orange (check it). */
-function edge(item: Item, selected: boolean): string {
+/** The border every tile shares: green when selected, else pink (no match), orange (check it) or blue (likely Base). */
+function edge(item: Item, selected: boolean, wide = false): string {
   if (selected) return "border-neon-green-text";
   if (item.stage !== "review") return "border-rule";
-  const band = bandOf(item);
+  const band = bandOf(item, wide);
+  if (band === "likelyBase") return "border-notice-info-rule";
   return band === "none" ? "border-neon-pink-text" : band === "check" ? "border-notice-warn-rule" : "border-rule";
 }
 
@@ -763,7 +783,7 @@ function ReviewTile({
   onOpenPhoto: (side: "front" | "back", opener: HTMLElement) => void;
 }) {
   return (
-    <div className={`rounded-md border-2 bg-surface p-2 ${edge(item, selected)}`}>
+    <div className={`rounded-md border-2 bg-surface p-2 ${edge(item, selected, sim.wide)}`}>
       <div className="flex flex-wrap gap-2">
         <div className="flex max-w-full shrink-0 flex-wrap gap-1">
           <PhotoButton item={item} side="front" size="sm" edit={editOf(item.id, "front")} onOpen={(o) => onOpenPhoto("front", o)} />
@@ -772,7 +792,7 @@ function ReviewTile({
         {/* Under the scans when the lane is too narrow for both, as on the signed-in screen. */}
         <div className="min-w-0 flex-1 basis-[7rem] space-y-1">
           <p className="m-0 truncate text-sm font-semibold text-ink">{cardTitle(item.match.cardId)}</p>
-          <BandBadge item={item} />
+          <ItemBadge item={item} wide={sim.wide} />
           {item.match.reason && <p className="m-0 line-clamp-3 text-xs text-ink-3">{item.match.reason}</p>}
         </div>
       </div>
@@ -831,7 +851,7 @@ function Drawer({
           Close
         </NeonButton>
       </div>
-      <BandBadge item={item} />
+      <ItemBadge item={item} wide={sim.wide} />
       <div className="flex gap-3">
         <PhotoButton item={item} side="front" size="lg" edit={editOf(item.id, "front")} onOpen={(o) => onOpenPhoto("front", o)} />
         <PhotoButton item={item} side="back" size="lg" edit={editOf(item.id, "back")} onOpen={(o) => onOpenPhoto("back", o)} />
