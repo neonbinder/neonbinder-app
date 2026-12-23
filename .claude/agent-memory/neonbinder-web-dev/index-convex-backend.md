@@ -108,3 +108,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [One-off lane latency is the Clerk token wait](reference_one_off_lane_latency_is_clerk_token_wait.md) — on load getToken waits on Clerk's skip_cache refresh (0.4-1.6 s); measure with logs --success --jsonl + headless probe
 - [Convex push exits silently on an unbundleable module](reference_convex_push_exits_silently_on_unbundleable_module.md) — no error text; ?url and modern pdfjs-dist stop it; pdf.js in an action = legacy build + fake worker + structuredClone shim
 - [Clerk revoked session tokens stay valid](reference_clerk_revoked_session_tokens_stay_valid.md) — 3600 s convex JWT, Convex checks signature+exp only; revoke stops new mints only
+- [Convex module names have no hyphens](reference_convex_module_names_have_no_hyphens.md) — port kebab-case helper into convex/lib: rename camelCase, leave `export *` stub; esbuild bundle-check
