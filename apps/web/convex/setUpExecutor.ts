@@ -588,7 +588,18 @@ async function runConfirmTail(
       });
       // A choice that no longer applies, or links that could not be checked: nothing is committed.
       if (!replayed.ok) return null;
-      return await commitConfirmedCards(httpLeafBuildDeps(client), job.leafId, replayed.result);
+      // The commit's own writes compare the lease this tail holds in their transactions (the row refuses a commit
+      // that carries none while a lease is live): a lease that lapsed after the check above writes nothing.
+      const deps = httpLeafBuildDeps(client);
+      return await commitConfirmedCards(
+        {
+          ...deps,
+          commit: (commitArgs) =>
+            deps.commit({ ...commitArgs, confirmLease: { jobId: args.jobId, lease: args.lease } }),
+        },
+        job.leafId,
+        replayed.result,
+      );
     });
     switch (result.kind) {
       case "gone":

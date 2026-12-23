@@ -12,8 +12,8 @@ import {
 import type { FunctionReference } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
 import {
-  browserConfirmLeaseValidator,
-  requireBrowserConfirmLease,
+  confirmLeaseValidator,
+  requireConfirmLease,
 } from "./lib/setUp/confirmLease";
 import { api, internal } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
@@ -21887,12 +21887,12 @@ const autographFormatArg = v.union(v.literal("On Card"), v.literal("Sticker/Labe
 export const commitCardChecklistPrelude = internalMutation({
   args: {
     /**
-     * NEO-942 — the confirm lease the browser's Match Cards Confirm holds on the parked row. Present: this
-     * write lands only while the row is parked, held by a browser with exactly this lease, still live
-     * (`requireBrowserConfirmLease`, in the write's own transaction). Absent (every other caller, the server's
-     * tail included): nothing is checked.
+     * NEO-942 — the confirm lease the caller holds on the parked row (the browser's Match Cards Confirm, or the
+     * server's tail). Present: this write lands only while the row is parked, held with exactly this lease, still
+     * live, and the job is this leaf's. Absent: this write is refused while the leaf's job is parked with a live
+     * lease (`requireConfirmLease`, in the write's own transaction); with none live, nothing is checked.
      */
-    confirmLease: v.optional(browserConfirmLeaseValidator),
+    confirmLease: v.optional(confirmLeaseValidator),
     selectorOptionId: v.id("selectorOptions"),
     sportId: v.id("selectorOptions"),
     // Just the NAMES off the incoming cards — the prelude never needs the
@@ -22219,7 +22219,7 @@ export const commitCardChecklistPrelude = internalMutation({
     ),
   }),
   handler: async (ctx, args): Promise<CommitPrelude> => {
-    await requireBrowserConfirmLease(ctx, args.confirmLease);
+    await requireConfirmLease(ctx, args.selectorOptionId, args.confirmLease);
     await requireAdmin(ctx);
     const userId = await getCurrentUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
@@ -24977,12 +24977,12 @@ export function createCareerTeamFill(
 export const commitCardChecklistChunk = internalMutation({
   args: {
     /**
-     * NEO-942 — the confirm lease the browser's Match Cards Confirm holds on the parked row. Present: this
-     * write lands only while the row is parked, held by a browser with exactly this lease, still live
-     * (`requireBrowserConfirmLease`, in the write's own transaction). Absent (every other caller, the server's
-     * tail included): nothing is checked.
+     * NEO-942 — the confirm lease the caller holds on the parked row (the browser's Match Cards Confirm, or the
+     * server's tail). Present: this write lands only while the row is parked, held with exactly this lease, still
+     * live, and the job is this leaf's. Absent: this write is refused while the leaf's job is parked with a live
+     * lease (`requireConfirmLease`, in the write's own transaction); with none live, nothing is checked.
      */
-    confirmLease: v.optional(browserConfirmLeaseValidator),
+    confirmLease: v.optional(confirmLeaseValidator),
     selectorOptionId: v.id("selectorOptions"),
     cards: v.array(commitChunkCardValidator),
     sportSkuCode: v.optional(v.string()),
@@ -25079,7 +25079,7 @@ export const commitCardChecklistChunk = internalMutation({
     insertedCardCount?: number;
     insertedBaseCardCount?: number;
   }> => {
-    await requireBrowserConfirmLease(ctx, args.confirmLease);
+    await requireConfirmLease(ctx, args.selectorOptionId, args.confirmLease);
     // NEO-219 security condition 2 — fail closed on a row deleted mid-commit.
     //
     // `commitCardChecklist` is an ACTION: prelude, chunks and finalize are
@@ -26089,12 +26089,12 @@ export function chunksMayRunTogether(
 export const commitCardChecklistLandCounts = internalMutation({
   args: {
     /**
-     * NEO-942 — the confirm lease the browser's Match Cards Confirm holds on the parked row. Present: this
-     * write lands only while the row is parked, held by a browser with exactly this lease, still live
-     * (`requireBrowserConfirmLease`, in the write's own transaction). Absent (every other caller, the server's
-     * tail included): nothing is checked.
+     * NEO-942 — the confirm lease the caller holds on the parked row (the browser's Match Cards Confirm, or the
+     * server's tail). Present: this write lands only while the row is parked, held with exactly this lease, still
+     * live, and the job is this leaf's. Absent: this write is refused while the leaf's job is parked with a live
+     * lease (`requireConfirmLease`, in the write's own transaction); with none live, nothing is checked.
      */
-    confirmLease: v.optional(browserConfirmLeaseValidator),
+    confirmLease: v.optional(confirmLeaseValidator),
     selectorOptionId: v.id("selectorOptions"),
     // Only the fallback for a leaf too big to recount; the recount decides otherwise.
     insertedCardCount: v.number(),
@@ -26102,7 +26102,7 @@ export const commitCardChecklistLandCounts = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireBrowserConfirmLease(ctx, args.confirmLease);
+    await requireConfirmLease(ctx, args.selectorOptionId, args.confirmLease);
     const leaf = await ctx.db.get(args.selectorOptionId);
     if (!leaf) return null;
     const ledger = createCardCountLedger();
@@ -26328,12 +26328,12 @@ export type FinalizePageResult = {
 export const commitCardChecklistFinalize = internalMutation({
   args: {
     /**
-     * NEO-942 — the confirm lease the browser's Match Cards Confirm holds on the parked row. Present: this
-     * write lands only while the row is parked, held by a browser with exactly this lease, still live
-     * (`requireBrowserConfirmLease`, in the write's own transaction). Absent (every other caller, the server's
-     * tail included): nothing is checked.
+     * NEO-942 — the confirm lease the caller holds on the parked row (the browser's Match Cards Confirm, or the
+     * server's tail). Present: this write lands only while the row is parked, held with exactly this lease, still
+     * live, and the job is this leaf's. Absent: this write is refused while the leaf's job is parked with a live
+     * lease (`requireConfirmLease`, in the write's own transaction); with none live, nothing is checked.
      */
-    confirmLease: v.optional(browserConfirmLeaseValidator),
+    confirmLease: v.optional(confirmLeaseValidator),
     selectorOptionId: v.id("selectorOptions"),
     // Union of every chunk's stored ids, and every committed card number.
     // Nothing is deleted on the strength of these anymore (see
@@ -26417,7 +26417,7 @@ export const commitCardChecklistFinalize = internalMutation({
     ),
   }),
   handler: async (ctx, args): Promise<FinalizePageResult> => {
-    await requireBrowserConfirmLease(ctx, args.confirmLease);
+    await requireConfirmLease(ctx, args.selectorOptionId, args.confirmLease);
     // Checked on every page rather than only the first: an internal mutation
     // must not depend on its caller having done it, and the list arrives whole
     // on each call.
@@ -28675,12 +28675,12 @@ export const validateCareerNewPlayers = internalQuery({
 export const commitCardChecklist = action({
   args: {
     /**
-     * NEO-942 — the confirm lease the browser's Match Cards Confirm holds on the parked row. Present: this
-     * write lands only while the row is parked, held by a browser with exactly this lease, still live
-     * (`requireBrowserConfirmLease`, in the write's own transaction). Absent (every other caller, the server's
-     * tail included): nothing is checked.
+     * NEO-942 — the confirm lease the caller holds on the parked row (the browser's Match Cards Confirm, or the
+     * server's tail). Present: this write lands only while the row is parked, held with exactly this lease, still
+     * live, and the job is this leaf's. Absent: this write is refused while the leaf's job is parked with a live
+     * lease (`requireConfirmLease`, in the write's own transaction); with none live, nothing is checked.
      */
-    confirmLease: v.optional(browserConfirmLeaseValidator),
+    confirmLease: v.optional(confirmLeaseValidator),
     selectorOptionId: v.id("selectorOptions"),
     sportId: v.id("selectorOptions"),
     // NEO-203: each card may carry the operator's per-field accept decision

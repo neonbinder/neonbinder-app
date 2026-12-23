@@ -2014,11 +2014,23 @@ describe("NEO-942: matchCards exposes admin-gated calls only; the commit tail is
     },
   );
   test("the actor check reads the run through effectiveActorOf, as the MCP's gate does", () => {
-    const at = src.indexOf("async function isRunActor(");
-    const body = src.slice(at, src.indexOf("\n}", at));
+    // The check lives in lib/setUp/confirmLease.ts so `setUp.report` shares it.
+    const lib = readFileSync(join(__dirname, "lib/setUp/confirmLease.ts"), "utf8");
+    const at = lib.indexOf("export async function isRunActor(");
+    const body = lib.slice(at, lib.indexOf("\n}", at));
     expect(body).toMatch(/effectiveActorOf\(run\)/);
     // A run with no actor answers any admin; one with an actor answers only that admin.
     expect(body).toMatch(/actor === null \|\| actor === userId/);
+    expect(src).toContain('import { isRunActor } from "./lib/setUp/confirmLease"');
+  });
+  test("setUp.report answers a parked row with a live lease only to the row's actor, before the lease compare", () => {
+    const setUp = readFileSync(join(__dirname, "setUp.ts"), "utf8");
+    const at = setUp.indexOf("export const report = mutation(");
+    const handler = setUp.slice(setUp.indexOf("handler: async (ctx, args)", at), setUp.indexOf("\n});", at));
+    expect(handler).toMatch(/const userId = await requireAdmin\(ctx\)/);
+    const gate = handler.indexOf("isRunActor(ctx, job._id, userId)");
+    expect(gate).toBeGreaterThan(-1);
+    expect(gate).toBeLessThan(handler.indexOf("reportJob("));
   });
   test("the browser's claim, renew and release carry no identity in their args", () => {
     for (const name of ["claimBrowserConfirm", "renewBrowserConfirm", "releaseBrowserConfirm"]) {

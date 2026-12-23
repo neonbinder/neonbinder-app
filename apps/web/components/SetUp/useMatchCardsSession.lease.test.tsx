@@ -144,7 +144,8 @@ describe("Match Cards' Confirm and the row's confirm lease", () => {
   });
 
   test.each([
-    ["confirmingBrowser", CONFIRM_REFUSED_TEXT.confirmingBrowser],
+    // Another tab of the run's own admin (the ledger's `heldByYou`) is "another tab"; any other viewer is not told so.
+    ["confirmingBrowser", CONFIRM_REFUSED_TEXT.confirmingBrowserOther],
     ["anotherAdmin", CONFIRM_REFUSED_TEXT.anotherAdmin],
     ["notParked", CONFIRM_REFUSED_TEXT.notParked],
     ["staleAttempt", CONFIRM_REFUSED_TEXT.stale],
@@ -154,6 +155,31 @@ describe("Match Cards' Confirm and the row's confirm lease", () => {
     expect(await confirmOnce(parked)).toEqual({ kind: "refused", reason: text });
     expect(commits).toBe(0);
     expect(leaseCalls().map((c) => c.kind)).toEqual(["claim"]);
+  });
+
+  test("the run's own admin, whose other tab holds the row, is told it is another tab", async () => {
+    claimAnswer = { ok: false, reason: "confirmingBrowser" };
+    expect(await confirmOnce({ ...parked, confirming: "browser", heldByYou: true })).toEqual({
+      kind: "refused",
+      reason: CONFIRM_REFUSED_TEXT.confirmingBrowser,
+    });
+    expect(CONFIRM_REFUSED_TEXT.confirmingBrowserOther).not.toMatch(/another tab/i);
+  });
+
+  test("a refetch does nothing while a confirm holds the row: no build, no report", async () => {
+    const { useMatchCardsSession } = await import("./useSetUpRunner");
+    for (const confirming of ["agent", "browser"] as const) {
+      convexStub.action.mockClear();
+      calls = [];
+      const hook = renderHook(() => useMatchCardsSession({ ...parked, confirming }));
+      let outcome: unknown;
+      await act(async () => {
+        outcome = await hook.result.current.refetch();
+      });
+      expect(outcome).toEqual({ kind: "aborted" });
+      expect(convexStub.action).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+    }
   });
 
   test("a commit that fails still reports, and lets the lease go", async () => {

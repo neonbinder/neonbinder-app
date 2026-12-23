@@ -65,6 +65,8 @@ export type ConfirmOutcome = JobOutcome | { kind: "refused"; reason: string };
 export const CONFIRM_REFUSED_TEXT = {
   confirming: "An agent is confirming this row. It updates here when that finishes.",
   confirmingBrowser: "Match Cards is saving this row in another tab. It updates here when that finishes.",
+  /** The browser's hold as another admin (or a row with no run admin) is told it: "another tab" is only the run's admin's. */
+  confirmingBrowserOther: "Match Cards is saving this row. It updates here when that finishes.",
   anotherAdmin: "Only the admin who fetched this row can save its Match Cards.",
   notParked: "This row isn't waiting on Match Cards anymore.",
   stale: "This row changed since Match Cards opened. Open it again.",
@@ -169,7 +171,9 @@ export function useMatchCardsSession(job: SetUpJobView | null): MatchCardsSessio
               claim.reason === "confirming"
                 ? CONFIRM_REFUSED_TEXT.confirming
                 : claim.reason === "confirmingBrowser"
-                  ? CONFIRM_REFUSED_TEXT.confirmingBrowser
+                  ? job.heldByYou
+                    ? CONFIRM_REFUSED_TEXT.confirmingBrowser
+                    : CONFIRM_REFUSED_TEXT.confirmingBrowserOther
                   : claim.reason === "anotherAdmin"
                     ? CONFIRM_REFUSED_TEXT.anotherAdmin
                     : claim.reason === "notParked"
@@ -239,7 +243,9 @@ export function useMatchCardsSession(job: SetUpJobView | null): MatchCardsSessio
   );
 
   const refetch = useCallback(async () => {
-    if (!job) return { kind: "aborted" } as const;
+    // A row a confirm holds is committing: a refetch's own commit would be refused, and its report would
+    // clear nothing, so it waits for the lease to let go.
+    if (!job || job.confirming) return { kind: "aborted" } as const;
     setBusy(true);
     try {
       const outcome = await buildChecklistLeaf(deps, job.leafId);

@@ -1,9 +1,12 @@
 /**
- * NEO-942 — the browser's Match Cards Confirm hands the lease it holds to the commit, and the commit's own
- * writes compare it in their transactions (`requireBrowserConfirmLease`): a renew answers before the write starts,
- * so a lease that lapsed after it (an agent's confirm has claimed the row since) must write nothing.
+ * NEO-942 — a parked row's confirm lease is compared by the commit's own writes, in their transactions
+ * (`requireConfirmLease`): a renew answers before the write starts, so a lease that lapsed after it (another
+ * confirm has claimed the row since) must write nothing.
  *
- * The server's tail commits with no lease and is unchecked.
+ *  - A caller that presents a lease (the browser's Confirm, the server's tail) writes only while that exact lease
+ *    is the row's, live, and the job is this leaf's.
+ *  - A caller that presents none (the browser's refetch, the Set Builder screen) is refused while the leaf's job is
+ *    parked with a live lease, whoever holds it; with none live it is unchecked, as it always was.
  */
 
 import { convexTest } from "convex-test";
@@ -144,7 +147,6 @@ describe("commitCardChecklist compares the browser's confirm lease in its own tr
   test.each([
     ["a lease that has lapsed, still on the row", () => ({ by: "browser" as const, until: Date.now() - 1, send: Date.now() - 1 })],
     ["another browser's newer lease", () => ({ by: "browser" as const, until: Date.now() + 90_000, send: Date.now() + 60_000 })],
-    ["a tail's lease with the same value", () => ({ by: "tail" as const, until: Date.now() + 60_000, send: Date.now() + 60_000 })],
   ])("%s writes nothing", async (_label, make) => {
     const t = convexTest(schema, modules);
     const w = await parkedLeaf(t);
@@ -166,12 +168,111 @@ describe("commitCardChecklist compares the browser's confirm lease in its own tr
     await settle(t);
   });
 
-  test("a commit with no lease (the server's tail) is unchecked, whoever holds the row", async () => {
+  test("the tail presents its own lease and its commit writes the cards", async () => {
     const t = convexTest(schema, modules);
     const w = await parkedLeaf(t);
-    await holdRow(t, w, "tail", Date.now() + 60_000);
+    const lease = Date.now() + 60_000;
+    await holdRow(t, w, "tail", lease);
+    expect((await commit(t, w, { jobId: w.jobId, lease })).count).toBe(2);
+    expect(await cardRows(t, w)).toHaveLength(2);
+    await settle(t);
+  });
+
+  const refetchArgs = (w: World) => ({ batchId: "batch_refetch", operatorDeleteIds: [], selectorOptionId: w.leafId });
+  const setBuilderArgs = (w: World) => ({ selectorOptionId: w.leafId });
+  test.each([
+    { shape: "the browser refetch", holder: "browser" as const, extra: refetchArgs },
+    { shape: "the browser refetch", holder: "tail" as const, extra: refetchArgs },
+    { shape: "the Set Builder screen", holder: "browser" as const, extra: setBuilderArgs },
+    { shape: "the Set Builder screen", holder: "tail" as const, extra: setBuilderArgs },
+  ])("$shape, with no lease, writes nothing while the $holder's lease is live", async ({ holder, extra }) => {
+    const t = convexTest(schema, modules);
+    const w = await parkedLeaf(t);
+    await holdRow(t, w, holder, Date.now() + 60_000);
+    await expect(
+      t.withIdentity(ADMIN).action(api.selectorOptions.commitCardChecklist, {
+        sportId: w.sportId,
+        cards: [card("1"), card("2")],
+        ...extra(w),
+      }),
+    ).rejects.toThrow(CONFIRM_LEASE_LOST_REFUSAL);
+    expect(await cardRows(t, w)).toHaveLength(0);
+    // The holder's lease is untouched.
+    expect(await t.run(async (ctx) => ctx.db.get(w.jobId))).toMatchObject({ confirmingBy: holder });
+    await settle(t);
+  });
+
+  test.each([
+    ["no lease was ever taken", async (_t: T, _w: World) => undefined],
+    [
+      "the lease has lapsed",
+      async (t: T, w: World) => holdRow(t, w, "browser", Date.now() - 1),
+    ],
+    [
+      "the row is no longer parked",
+      async (t: T, w: World) => {
+        await holdRow(t, w, "browser", Date.now() + 60_000);
+        await t.run(async (ctx) => ctx.db.patch(w.jobId, { status: "failed" }));
+      },
+    ],
+  ])("a commit with no lease is unchanged when %s", async (_label, arrange) => {
+    const t = convexTest(schema, modules);
+    const w = await parkedLeaf(t);
+    await arrange(t, w);
     expect((await commit(t, w)).count).toBe(2);
     expect(await cardRows(t, w)).toHaveLength(2);
+    await settle(t);
+  });
+
+  test("a leaf with no job at all commits with no lease, as before", async () => {
+    const t = convexTest(schema, modules);
+    const w = await parkedLeaf(t);
+    await t.run(async (ctx) => ctx.db.delete(w.jobId));
+    expect((await commit(t, w)).count).toBe(2);
+    await settle(t);
+  });
+
+  test("a live lease held on another leaf's job writes nothing here (the check is bound to the leaf)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await parkedLeaf(t);
+    // A second leaf with its own parked job holding a live lease.
+    const other = await t.run(async (ctx) => {
+      const job = (await ctx.db.get(w.jobId))!;
+      const leafId = await ctx.db.insert("selectorOptions", {
+        level: "insert",
+        value: "Other Insert",
+        platformData: {},
+        children: [],
+        lastUpdated: 1_000_000,
+        parentId: (await ctx.db.get(w.leafId))!.parentId,
+      });
+      const jobId = await ctx.db.insert("setUpJobs", {
+        runId: job.runId,
+        setId: job.setId,
+        leafId,
+        kind: "checklist",
+        status: "parked",
+        attempts: 1,
+        candidateBatchId: "batch_other",
+        confirmingBy: "browser",
+        confirmingUntil: Date.now() + 60_000,
+        updatedAt: Date.now(),
+      });
+      return { jobId };
+    });
+    const lease = (await t.run(async (ctx) => ctx.db.get(other.jobId)))!.confirmingUntil!;
+    // The other leaf's exact, live lease does not open this leaf.
+    await expect(commit(t, w, { jobId: other.jobId, lease })).rejects.toThrow(CONFIRM_LEASE_LOST_REFUSAL);
+    expect(await cardRows(t, w)).toHaveLength(0);
+    // And each phase refuses it directly.
+    await expect(
+      t.mutation(internal.selectorOptions.commitCardChecklistLandCounts, {
+        selectorOptionId: w.leafId,
+        insertedCardCount: 0,
+        insertedBaseCardCount: 0,
+        confirmLease: { jobId: other.jobId, lease },
+      }),
+    ).rejects.toThrow(CONFIRM_LEASE_LOST_REFUSAL);
     await settle(t);
   });
 
@@ -188,4 +289,83 @@ describe("commitCardChecklist compares the browser's confirm lease in its own tr
       }),
     ).rejects.toThrow(CONFIRM_LEASE_LOST_REFUSAL);
   });
+});
+
+describe("each phase refuses on its own (prelude, chunk, card counts, finalize)", () => {
+  const phases = {
+    prelude: (t: T, w: World, confirmLease?: { jobId: Id<"setUpJobs">; lease: number }) =>
+      t.withIdentity(ADMIN).mutation(internal.selectorOptions.commitCardChecklistPrelude, {
+        selectorOptionId: w.leafId,
+        sportId: w.sportId,
+        playerNames: [],
+        teamNames: [],
+        ...(confirmLease ? { confirmLease } : {}),
+      }),
+    landCounts: (t: T, w: World, confirmLease?: { jobId: Id<"setUpJobs">; lease: number }) =>
+      t.mutation(internal.selectorOptions.commitCardChecklistLandCounts, {
+        selectorOptionId: w.leafId,
+        insertedCardCount: 0,
+        insertedBaseCardCount: 0,
+        ...(confirmLease ? { confirmLease } : {}),
+      }),
+    finalize: (t: T, w: World, confirmLease?: { jobId: Id<"setUpJobs">; lease: number }) =>
+      t.withIdentity(ADMIN).mutation(internal.selectorOptions.commitCardChecklistFinalize, {
+        selectorOptionId: w.leafId,
+        committedIds: [],
+        committedNumbers: [],
+        operatorDeleteIds: [],
+        variationLinks: [],
+        variationClearIds: [],
+        customSortOrders: [],
+        resolvedPlayerNames: [],
+        resolvedTeamNames: [],
+        skippedPlayerNames: [],
+        skippedTeamNames: [],
+        bscTeamEnrichmentIds: [],
+        cardCount: 0,
+        ...(confirmLease ? { confirmLease } : {}),
+      }),
+  };
+
+  test.each(["prelude", "landCounts", "finalize"] as const)(
+    "%s with no lease is refused while another holder's lease is live",
+    async (phase) => {
+      const t = convexTest(schema, modules);
+      const w = await parkedLeaf(t);
+      await holdRow(t, w, "browser", Date.now() + 60_000);
+      await expect(phases[phase](t, w)).rejects.toThrow(CONFIRM_LEASE_LOST_REFUSAL);
+    },
+  );
+
+  test.each(["prelude", "landCounts", "finalize"] as const)(
+    "%s with a lapsed lease is refused",
+    async (phase) => {
+      const t = convexTest(schema, modules);
+      const w = await parkedLeaf(t);
+      await holdRow(t, w, "tail", Date.now() + 60_000);
+      await expect(phases[phase](t, w, { jobId: w.jobId, lease: Date.now() - 1 })).rejects.toThrow(
+        CONFIRM_LEASE_LOST_REFUSAL,
+      );
+    },
+  );
+
+  test.each(["prelude", "landCounts", "finalize"] as const)(
+    "%s with the live lease the row holds passes the check",
+    async (phase) => {
+      const t = convexTest(schema, modules);
+      const w = await parkedLeaf(t);
+      const lease = Date.now() + 60_000;
+      await holdRow(t, w, "browser", lease);
+      await expect(phases[phase](t, w, { jobId: w.jobId, lease })).resolves.toBeDefined();
+    },
+  );
+
+  test.each(["prelude", "landCounts", "finalize"] as const)(
+    "%s with no lease and none live is unchecked",
+    async (phase) => {
+      const t = convexTest(schema, modules);
+      const w = await parkedLeaf(t);
+      await expect(phases[phase](t, w)).resolves.toBeDefined();
+    },
+  );
 });

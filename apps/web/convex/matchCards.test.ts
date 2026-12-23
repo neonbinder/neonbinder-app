@@ -841,6 +841,55 @@ describe("the browser's Match Cards Confirm takes the same lease", () => {
       expect(await t.run(async (ctx) => ctx.db.get(w.job))).toMatchObject({ status: "built" });
     });
 
+    test("another admin's report is refused while a lease is live, even handed the row's own lease, and changes nothing", async () => {
+      const t = newT();
+      const w = await parkedWorld(t);
+      const taken = await claim(t, w);
+      if (!taken.ok) throw new Error("claim refused");
+      const held = (await t.run(async (ctx) => ctx.db.get(w.job)))!;
+      const asOther = (over: Record<string, unknown>) =>
+        t.withIdentity(OTHER_ADMIN).mutation(api.setUp.report, {
+          jobId: w.job,
+          attempt: 2,
+          outcome: { kind: "built" },
+          ...over,
+        } as never);
+      expect(await asOther({ lease: taken.lease })).toEqual({ ok: false, reason: "stale" });
+      expect(await asOther({ lease: taken.lease, outcome: { kind: "failed", failure: "x" } })).toEqual({
+        ok: false,
+        reason: "stale",
+      });
+      expect(await asOther({})).toEqual({ ok: false, reason: "stale" });
+      expect(await t.run(async (ctx) => ctx.db.get(w.job))).toEqual(held);
+      // The row's own admin, with the same lease, still settles it.
+      expect(await report(t, w, { lease: taken.lease })).toEqual({ ok: true });
+    });
+
+    test("another admin's report is unchanged once the lease has lapsed, and a run with no actor lets any admin in", async () => {
+      const t = newT();
+      const w = await parkedWorld(t);
+      const taken = await claim(t, w);
+      if (!taken.ok) throw new Error("claim refused");
+      // Lapsed: the holder gate has nothing to protect, so the report lands as it always did.
+      vi.setSystemTime(taken.lease + 1);
+      expect(
+        await t.withIdentity(OTHER_ADMIN).mutation(api.setUp.report, { jobId: w.job, attempt: 2, outcome: { kind: "built" } }),
+      ).toEqual({ ok: true });
+
+      // A run with no actor: any admin may hold and settle the row.
+      const free = await parkedWorld(t);
+      await t.run(async (ctx) => ctx.db.patch(free.run, { actorUserId: undefined, actorCleared: true }));
+      const mine = await t
+        .withIdentity(OTHER_ADMIN)
+        .mutation(api.matchCards.claimBrowserConfirm, { jobId: free.job, attempt: 2, batchId: BATCH });
+      if (!mine.ok) throw new Error("claim refused");
+      expect(
+        await t
+          .withIdentity(OTHER_ADMIN)
+          .mutation(api.setUp.report, { jobId: free.job, attempt: 2, outcome: { kind: "built" }, lease: mine.lease }),
+      ).toEqual({ ok: true });
+    });
+
     test("the tail's report (bound to its batch) and the browser's (bound to its lease) are not affected", async () => {
       const t = newT();
       const w = await parkedWorld(t);
@@ -952,6 +1001,22 @@ describe("setUpExecutor.confirmTail", () => {
     const numbers = (result.cards as Array<{ cardNumber: string }>).map((c) => c.cardNumber).sort();
     expect(numbers).toEqual(["1", "12"]);
     expect(await t.run(async (ctx) => ctx.db.get(w.job))).toMatchObject({ status: "built" });
+  });
+
+  test("the tail's commit presents the lease it holds, so the commit's own writes compare it", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    actAsAdmin(t);
+    const commitCards = vi.fn(async () => ({}));
+    const base = holder.make!;
+    holder.make = (jwt) => ({ ...(base(jwt) as object), commitCards });
+    commitMock.mockImplementation(async (deps, leafId) => {
+      await deps.commit({ selectorOptionId: leafId, sportId: leafId, cards: [] } as never);
+      return { kind: "built" };
+    });
+    await tail(t, w);
+    expect(commitCards).toHaveBeenCalledTimes(1);
+    expect(commitCards).toHaveBeenCalledWith(expect.objectContaining({ confirmLease: { jobId: w.job, lease: LEASE } }));
   });
 
   test("the tail's payload equals the preview's summary of the same actions", async () => {

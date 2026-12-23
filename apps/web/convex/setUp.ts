@@ -98,6 +98,7 @@ import {
   setUpJobStatusValidator,
 } from "./schema";
 import { MAX_JOB_FAILURE_CHARS } from "./lib/fetchCacheKey";
+import { isRunActor } from "./lib/setUp/confirmLease";
 import { armIdleCheck, touchRunActivity } from "./marketplaceFetchCache";
 import { fillSetTeamFromNameOnce } from "./setUpTeamFill";
 import { recordUsageEvent } from "./usageEvents";
@@ -1162,10 +1163,22 @@ export const report = mutation({
     v.object({ ok: v.literal(false), reason: reportRefusalValidator }),
   ),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await requireAdmin(ctx);
+    const job = await ctx.db.get(args.jobId);
+    // NEO-942: a parked row whose confirm lease is live answers a report only to the admin whose run it is, as the
+    // lease mutations do (a run with no actor lets any admin in). Another admin's report is refused before the lease
+    // is compared, so a lease number in hand settles nothing and says nothing about the row.
+    if (
+      job?.status === "parked" &&
+      job.confirmingUntil !== undefined &&
+      job.confirmingUntil > Date.now() &&
+      !(await isRunActor(ctx, job._id, userId))
+    ) {
+      return { ok: false as const, reason: "stale" as const };
+    }
     return await reportJob(
       ctx,
-      await ctx.db.get(args.jobId),
+      job,
       args.attempt,
       args.outcome,
       args.lease !== undefined ? { lease: args.lease } : {},

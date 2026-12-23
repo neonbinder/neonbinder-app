@@ -121,3 +121,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Single-flight claim needs a token](reference_single_flight_claim_needs_a_token_not_a_flag.md) — claim returns its own expiry as a token; store/release compare it (ABA); gate create on a full bounded list
 - [Lib type cycle and handle replay](convex-lib-type-cycle-and-handle-replay.md) — no type api import in lib; fold agent actions through the dialog reducer; loopback-client mock
 - [Confirm lease: one scheduled tail per row](convex-confirm-lease-one-scheduled-tail-per-row.md) — claim+schedule in one mutation, numeric lease, finally-release, fake timers in tests
+- [Commit lease check is mandatory when live](reference_commit_lease_check_is_mandatory_when_live.md) — an opt-in token check lets non-opting callers write through a live lease; refuse an absent token, bind it to the leaf
