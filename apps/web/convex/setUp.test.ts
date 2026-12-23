@@ -466,6 +466,43 @@ describe("a set with cards a marketplace has not linked (NEO-779)", () => {
     expect(await jobStatuses(t)).toEqual(Array(6).fill("built"));
   });
 
+  test("NEO-940: the fetch start and the driver's startRun keep a finished linking run's fetch counters; only go resets them", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedLinkable(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    await t.run(async (ctx) => {
+      for (const job of await ctx.db.query("setUpJobs").collect()) await ctx.db.patch(job._id, { status: "built" });
+    });
+    // The run is finished and linked; the admin starts the fetch, which makes the driver's counters.
+    await asAdmin(t).mutation(api.setUpFetch.start, { setId: w.set });
+    const counters = {
+      fetchAsks: 3,
+      fetchSettledAsk: 2,
+      fetchListsState: "done" as const,
+      fetchAskAgain: true,
+      fetchRetrying: true,
+    };
+    await t.run(async (ctx) => ctx.db.patch((await ctx.db.query("setUpRuns").first())!._id, counters));
+
+    // The driver's own door (a lists ask) and a second start reach the finished run mid-fetch.
+    await t.mutation(internal.setUpFetch.startRun, { setId: w.set, userId: ADMIN.subject });
+    expect(await runOf(t, w)).toMatchObject(counters);
+    // A second start asks again from where the driver was, never from zero.
+    await asAdmin(t).mutation(api.setUpFetch.start, { setId: w.set });
+    expect((await runOf(t, w))?.fetchAsks).toBeGreaterThanOrEqual(3);
+    expect((await runOf(t, w))?.fetchSettledAsk).toBe(2);
+
+    // Build it re-arms the run: a fresh fetch.
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    const after = await runOf(t, w);
+    expect(after?.fetchAsks).toBeUndefined();
+    expect(after?.fetchSettledAsk).toBeUndefined();
+    expect(after?.fetchListsState).toBeUndefined();
+    expect(after?.fetchAskAgain).toBeUndefined();
+    expect(after?.fetchRetrying).toBeUndefined();
+    expect(await jobStatuses(t)).toEqual(Array(6).fill("queued"));
+  });
+
   test("a big re-arm is paged: the first page requeues GO_JOBS_PER_PAGE jobs and schedules the rest", async () => {
     const t = convexTest(schema, modules);
     const w = await seedLinkable(t);

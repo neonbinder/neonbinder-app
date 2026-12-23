@@ -55,7 +55,7 @@ import { fetchCacheKey, type FetchCacheSide } from "./lib/fetchCacheKey";
 import { baseRequestsOf } from "./lib/setUpBaseRequests";
 import { SL_CACHE_DOMAIN, slChecklistCacheKey } from "./lib/slChecklistRequests";
 import { fetchLineFailureKindValidator, type FetchFailureKind } from "./lib/marketplaceFetchFailure";
-import { ensureRunState } from "./setUp";
+import { ensureRun } from "./setUp";
 import { applyFetchRequest } from "./lib/setUpFetchRun";
 import { executorPaused, fetchDriverStateOf, stampActor } from "./lib/setUpRunState";
 import type { MutationCtx } from "./_generated/server";
@@ -118,34 +118,6 @@ export function bscRequestOfKey(requestKey: string): Record<string, string[]> | 
 // ---------------------------------------------------------------------------
 
 /**
- * `ensureRun`, without its re-arm's reset of the fetch driver's state. `ensureRunState` resets that
- * state every time it is called on a finished run that may still be linked (`go` needs that: its re-arm
- * is a fresh start), but this door is called on every lists ask and on every `start`, so the reset would
- * wipe the driver's own ask numbers mid-fetch. The fields the run had are put back.
- */
-async function ensureRunKeepingFetchState(
-  ctx: MutationCtx,
-  set: Doc<"selectorOptions">,
-  userId: string,
-  now: number,
-): Promise<Doc<"setUpRuns">> {
-  const before = await ctx.db
-    .query("setUpRuns")
-    .withIndex("by_set", (q) => q.eq("setId", set._id))
-    .first();
-  const { run, rearm } = await ensureRunState(ctx, set, userId, now);
-  if (!rearm || !before) return run;
-  await ctx.db.patch(run._id, {
-    fetchAsks: before.fetchAsks,
-    fetchSettledAsk: before.fetchSettledAsk,
-    fetchListsState: before.fetchListsState,
-    fetchAskAgain: before.fetchAskAgain,
-    fetchRetrying: before.fetchRetrying,
-  });
-  return (await ctx.db.get(run._id))!;
-}
-
-/**
  * Start the set's run (or keep it alive): the cache is written only under one.
  * On a set with cards a marketplace could still link, the run it starts is latched
  * `linking` (and a finished run on such a set is latched too), so the wizard reads
@@ -157,7 +129,7 @@ export const startRun = internalMutation({
   handler: async (ctx, args) => {
     const set = await ctx.db.get(args.setId);
     if (!set || set.level !== "setName") throw new ConvexError("Set Up is for a set.");
-    const run = await ensureRunKeepingFetchState(ctx, set, args.userId, Date.now());
+    const run = await ensureRun(ctx, set, args.userId, Date.now());
     return { linking: run.linking === true };
   },
 });
@@ -261,7 +233,7 @@ export const start = mutation({
     const set = await ctx.db.get(args.setId);
     if (!set || set.level !== "setName") throw new ConvexError("Set Up is for a set.");
     const now = Date.now();
-    const run = await ensureRunKeepingFetchState(ctx, set, userId, now);
+    const run = await ensureRun(ctx, set, userId, now);
     await stampActor(ctx, run, userId);
     // The kill switch: nothing is scheduled, and the run's fetch state is left as it was.
     if (executorPaused()) return null;
