@@ -4182,6 +4182,55 @@ describe("NEO-496: the set's publisher checklist surface is admin-gated", () => 
   });
 });
 
+describe("NEO-941: the server's checklist import is admin-gated", () => {
+  /**
+   * `publishedChecklistImport.preview` and `.import` are public actions the
+   * MCP calls: they fetch a link and write a set's checklist, so
+   * `requireAdmin` runs before anything else (before the read limiter, the
+   * set read and the fetch). Neither writes a row for a refused caller.
+   */
+  async function seedSet(t: ReturnType<typeof convexTest>) {
+    return t.run(async (ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "setName",
+        value: "Set",
+        platformData: {},
+        children: [],
+        lastUpdated: 0,
+      }),
+    );
+  }
+
+  test("an anonymous caller and a member are refused by both, and nothing is written", async () => {
+    const t = convexTest(schema, modules);
+    const setId = await seedSet(t);
+    const text = "BASE\n1\tA B\tC D";
+    const calls = (who: typeof t) => [
+      () => who.action(api.publishedChecklistImport.preview, { setId, text }),
+      () => who.action(api.publishedChecklistImport.import, { setId, text }),
+      () => who.action(api.publishedChecklistImport.import, { setId, url: "https://x.test/a.csv" }),
+    ];
+    for (const call of calls(t)) await expect(call()).rejects.toThrow(/not authenticated/i);
+    for (const call of calls(t.withIdentity({ subject: "member", role: "member" }))) {
+      await expect(call()).rejects.toThrow(/admin access required/i);
+    }
+    expect(await t.run(async (ctx) => (await ctx.db.query("publishedChecklists").collect()).length)).toBe(0);
+  });
+
+  test("both are public actions whose handler calls requireAdmin first", () => {
+    const src = readFileSync(join(__dirname, "publishedChecklistImport.ts"), "utf8");
+    expect(src).toContain("export const preview = action({");
+    expect(src).toContain("const importAction = action({");
+    expect(src).toContain("export { importAction as import };");
+    for (const head of ["export const preview = action({", "const importAction = action({"]) {
+      const body = src.slice(src.indexOf("handler: async", src.indexOf(head)));
+      expect(body.indexOf("await requireAdmin(ctx)"), head).toBeGreaterThan(-1);
+      expect(body.indexOf("await requireAdmin(ctx)"), head).toBeLessThan(body.indexOf("takeChecklistRead"));
+      expect(body.indexOf("await requireAdmin(ctx)"), head).toBeLessThan(body.indexOf("ctx.run"));
+    }
+  });
+});
+
 /**
  * NEO-500 — the Pick List (`pickList.ts`). Every function is the signed-in
  * caller's own; the owner is never an argument. `open`, `soldPhotos` and

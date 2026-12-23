@@ -1296,3 +1296,104 @@ describe("account deletion: forgetUploader", () => {
     expect(after.includes(DELETED_UPLOADER)).toBe(false);
   });
 });
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-941 (D7): the agent never replaces a checklist, refused inside the write
+// ───────────────────────────────────────────────────────────────────────────
+
+describe("refuseIfReady and sourceKind (NEO-941)", () => {
+  const ALREADY = /already has a checklist/;
+
+  test("start stamps sourceKind; a browser upload sends none and the header carries none", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seedTree(t);
+    const who = t.withIdentity(ADMIN);
+    const browser = await upload(t, f.set, [{ name: "Base", rows: rows(2) }]);
+    expect((await headers(t)).find((h) => h._id === browser)).not.toHaveProperty("sourceKind");
+
+    for (const sourceKind of ["link", "agentText", "upload"] as const) {
+      const { checklistId } = await who.mutation(api.publishedChecklists.start, {
+        setId: f.otherSet,
+        fileName: "x.csv",
+        format: "paste",
+        sourceKind,
+      });
+      expect((await headers(t)).find((h) => h._id === checklistId)?.sourceKind).toBe(sourceKind);
+    }
+    await settle(t);
+  });
+
+  test("start with refuseIfReady refuses when the set has a ready checklist, and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seedTree(t);
+    await upload(t, f.set, [{ name: "Base", rows: rows(2) }]);
+    const before = await tableSizes(t);
+
+    await expect(
+      t.withIdentity(ADMIN).mutation(api.publishedChecklists.start, {
+        setId: f.set,
+        fileName: "x.csv",
+        format: "paste",
+        sourceKind: "agentText",
+        refuseIfReady: true,
+      }),
+    ).rejects.toThrow(ALREADY);
+    expect(await tableSizes(t)).toEqual(before);
+
+    // The same call for a set with none is fine, and without the flag a replace still works as before.
+    await t.withIdentity(ADMIN).mutation(api.publishedChecklists.start, {
+      setId: f.otherSet,
+      fileName: "x.csv",
+      format: "paste",
+      refuseIfReady: true,
+    });
+    await upload(t, f.set, [{ name: "Base", rows: rows(3) }]);
+    await settle(t);
+  });
+
+  test("finish with refuseIfReady refuses when another checklist became ready after start, and leaves it ready", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seedTree(t);
+    const agent = t.withIdentity(ADMIN);
+    // The agent's import starts while the set has no checklist...
+    const { checklistId } = await agent.mutation(api.publishedChecklists.start, {
+      setId: f.set,
+      fileName: "x.csv",
+      format: "paste",
+      sourceKind: "agentText",
+      refuseIfReady: true,
+    });
+    await agent.mutation(api.publishedChecklists.addSections, {
+      checklistId,
+      firstOrdinal: 0,
+      sections: [{ name: "Base", rows: rows(2) }],
+    });
+    // ...an operator's upload lands first...
+    const theirs = await upload(t, f.set, [{ name: "Operator", rows: rows(5) }], ADMIN_B, "theirs.xlsx");
+    // ...so the agent's finish is refused in its own transaction, and theirs stays.
+    await expect(
+      agent.mutation(api.publishedChecklists.finish, {
+        checklistId,
+        sectionCount: 1,
+        rowCount: 2,
+        refuseIfReady: true,
+      }),
+    ).rejects.toThrow(ALREADY);
+    const all = await headers(t);
+    expect(all.find((h) => h._id === theirs)?.status).toBe("ready");
+    expect(all.find((h) => h._id === checklistId)?.status).toBe("uploading");
+    expect(all.filter((h) => h.status === "ready")).toHaveLength(1);
+    await settle(t);
+  });
+
+  test("finish without the flag still replaces, as the browser's upload does", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seedTree(t);
+    const first = await upload(t, f.set, [{ name: "Base", rows: rows(2) }]);
+    const second = await upload(t, f.set, [{ name: "Base", rows: rows(3) }]);
+    const all = await headers(t);
+    expect(all.find((h) => h._id === second)?.status).toBe("ready");
+    expect(all.find((h) => h._id === first)?.status).not.toBe("ready");
+    await settle(t);
+  });
+});

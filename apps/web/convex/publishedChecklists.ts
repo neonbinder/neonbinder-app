@@ -40,6 +40,7 @@ import { getCurrentUserIdentity, requireAdmin } from "./auth";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import {
   publishedChecklistFormatValidator,
+  publishedChecklistSourceKindValidator,
   publishedChecklistStoredRowValidator,
 } from "./schema";
 import {
@@ -205,16 +206,30 @@ const tooBig = (sum: { rowCount: number; byteSize: number }) =>
 // ───────────────────────────────────────────────────────────────────────────
 
 /**
+ * NEO-941 (D7, Jason 2026-12-22: the agent never replaces a checklist): said
+ * when an import that must not replace finds the set already has one.
+ */
+export const CHECKLIST_ALREADY_THERE =
+  "This set already has a checklist. Replacing or removing one is the operator's call: do it in the Checklist step.";
+
+/**
  * Begin an upload for a set. Retires the caller's own unfinished upload for
  * this set (a second tab, or a retry after a failed batch); another admin's
  * upload is left alone, and the last `finish` wins. The upload is abandoned
  * (retired and purged) after `ABANDON_MS` without a batch.
+ *
+ * NEO-941: `sourceKind` is stamped on the header (absent = an operator's
+ * browser upload). `refuseIfReady` (D7: "The agent never replaces or removes
+ * a checklist") refuses, in this same transaction, when the set already has a
+ * ready checklist; `finish` asks again, so two racing imports cannot both land.
  */
 export const start = mutation({
   args: {
     setId: v.id("selectorOptions"),
     fileName: v.string(),
     format: publishedChecklistFormatValidator,
+    sourceKind: v.optional(publishedChecklistSourceKindValidator),
+    refuseIfReady: v.optional(v.boolean()),
   },
   returns: v.object({ checklistId: v.id("publishedChecklists") }),
   handler: async (ctx, args) => {
@@ -224,6 +239,9 @@ export const start = mutation({
       throw new ConvexError("A checklist can only be added to a set.");
     }
     const fileName = checkFileName(args.fileName);
+    if (args.refuseIfReady === true && (await readyChecklistForSet(ctx.db, args.setId))) {
+      throw new ConvexError(CHECKLIST_ALREADY_THERE);
+    }
 
     const unfinished = await ctx.db
       .query("publishedChecklists")
@@ -241,6 +259,7 @@ export const start = mutation({
       status: "uploading",
       fileName,
       format: args.format,
+      ...(args.sourceKind !== undefined ? { sourceKind: args.sourceKind } : {}),
       createdByUserId: userId,
       startedAt: now,
       lastActivityAt: now,
@@ -425,11 +444,16 @@ export const finish = mutation({
     checklistId: v.id("publishedChecklists"),
     sectionCount: v.number(),
     rowCount: v.number(),
+    // NEO-941 (D7): refuse, here in the writing transaction, when the set has a ready checklist.
+    refuseIfReady: v.optional(v.boolean()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     const userId = await requireAdmin(ctx);
     const header = await ownUploadingHeader(ctx, args.checklistId, userId);
+    if (args.refuseIfReady === true && (await readyChecklistForSet(ctx.db, header.setId))) {
+      throw new ConvexError(CHECKLIST_ALREADY_THERE);
+    }
     if (header.sectionCount === 0) {
       throw new ConvexError("This checklist has no sections yet.");
     }

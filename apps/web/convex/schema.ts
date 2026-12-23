@@ -1891,6 +1891,21 @@ export const publishedChecklistFormatValidator = v.union(
   v.literal("txt"),
   v.literal("paste"),
 );
+/**
+ * NEO-941 — where a stored set checklist came from, so an agent can weigh it
+ * (Jason, 2026-12-22: "so long as the agent feels it is reliable it is
+ * acceptable but the agent must then be aware of the status if there are
+ * conflicts then BSC/SL should be more trusted than an uploaded checklist").
+ * `upload` is a file an operator chose in the browser (a row with no field is
+ * one), `link` a file the server fetched from an allowlisted address, and
+ * `agentText` text an MCP agent pasted. Display and weighing only; no rule
+ * keys on it.
+ */
+export const publishedChecklistSourceKindValidator = v.union(
+  v.literal("upload"),
+  v.literal("link"),
+  v.literal("agentText"),
+);
 
 /**
  * NEO-681 — the Set Up wizard's fetch cache and build queue. Shared by the
@@ -7090,6 +7105,8 @@ export default defineSchema({
     status: publishedChecklistStatusValidator,
     fileName: v.string(),
     format: publishedChecklistFormatValidator,
+    // NEO-941: absent = `upload`. Stamped by `start`.
+    sourceKind: v.optional(publishedChecklistSourceKindValidator),
     // Only the uploader may send batches to, or finish, an upload.
     createdByUserId: v.string(),
     startedAt: v.number(),

@@ -45,6 +45,18 @@ import {
   type UploadCheckpoint,
   type UploadFailure,
 } from "./published-checklist-upload";
+import {
+  NO_SECTIONS_FOUND,
+  PASTED_FILE_NAME,
+  SKIPPED_PER_REASON,
+  cardCountText,
+  checklistSizeText,
+  groupSkippedByReason,
+  n,
+  sectionCountText,
+  sectionNumbersText,
+  storedFormatOf,
+} from "../../convex/lib/checklists/checklistPreview";
 
 /**
  * NEO-496 — the set's official checklist: one file on the SET, stored, that
@@ -83,75 +95,25 @@ import {
  * goes back to where it was opened from, or to Replace once a save lands.
  */
 
-/** Rows drawn per skip reason; the count beside the reason is always the whole. */
-const SKIPPED_PER_REASON = 50;
-
-const n = (value: number) => value.toLocaleString("en-US");
-
-/** "1 card", "1,643 cards". */
-export function cardCountText(count: number): string {
-  return `${n(count)} ${count === 1 ? "card" : "cards"}`;
-}
-
-/** "1 section", "56 sections". */
-export function sectionCountText(count: number): string {
-  return `${n(count)} ${count === 1 ? "section" : "sections"}`;
-}
-
-/** "56 sections, 1,643 cards". */
-export function checklistSizeText(sections: number, cards: number): string {
-  return `${sectionCountText(sections)}, ${cardCountText(cards)}`;
-}
-
-/** "Saving 100 of 273 sections" — the save's progress, in sections. */
-export function savingText(saved: number, total: number): string {
-  return `Saving ${n(saved)} of ${sectionCountText(total)}`;
-}
-
-/**
- * A section's card numbers as the preview shows them: "1 to 200",
- * "FS-1 to FS-10", "NNO only", "1 to 30, plus 2 NNO". The first and last
- * numbered rows in file order, as printed: a range, never a claim that every
- * number between is there.
- */
-export function sectionNumbersText(section: Pick<ChecklistSection, "rows">): string {
-  const numbered = section.rows.filter((r) => !r.noNumber);
-  const nno = section.rows.length - numbered.length;
-  if (numbered.length === 0) return nno > 0 ? "NNO only" : "";
-  const first = numbered[0].number;
-  const last = numbered[numbered.length - 1].number;
-  const range = first === last ? first : `${first} to ${last}`;
-  return nno > 0 ? `${range}, plus ${n(nno)} NNO` : range;
-}
-
-/** The stored format for a file the reader read. */
-export function storedFormatOf(fileName: string, input: ChecklistInput): StoredChecklistFormat {
-  if (input.kind === "cells") return input.cells.format;
-  const ext = /\.(csv|tsv|txt)$/i.exec(fileName)?.[1]?.toLowerCase();
-  return ext === "csv" || ext === "tsv" ? ext : "txt";
-}
-
-/** The name a pasted checklist is saved under. */
-export const PASTED_FILE_NAME = "Pasted checklist";
-
-/** Said when the parse found cards but no section to put them in. */
-export const NO_SECTIONS_FOUND =
-  "No sections found. A set checklist needs a section heading (like FUTURE STARS) above its cards, or a set column.";
+// NEO-941: these moved to `convex/lib/checklists/checklistPreview.ts` (the server's
+// preview says the same words); re-exported so every importer keeps its path.
+export {
+  NO_SECTIONS_FOUND,
+  PASTED_FILE_NAME,
+  cardCountText,
+  checklistSizeText,
+  groupSkippedByReason,
+  sectionCountText,
+  sectionNumbersText,
+  storedFormatOf,
+};
 
 /** Said when "Save checklist" is pressed with nothing to save. */
 export const NOTHING_TO_SAVE = "Nothing to save yet. Choose a file or paste a checklist first.";
 
-/** Skipped lines, grouped by reason, in the order each reason first appears. */
-export function groupSkippedByReason(
-  skipped: readonly SkippedLine[],
-): Array<{ reason: string; lines: SkippedLine[] }> {
-  const byReason = new Map<string, SkippedLine[]>();
-  for (const line of skipped) {
-    const list = byReason.get(line.reason);
-    if (list) list.push(line);
-    else byReason.set(line.reason, [line]);
-  }
-  return [...byReason].map(([reason, lines]) => ({ reason, lines }));
+/** "Saving 100 of 273 sections" — the save's progress, in sections. */
+export function savingText(saved: number, total: number): string {
+  return `Saving ${n(saved)} of ${sectionCountText(total)}`;
 }
 
 /** What the preview reads from: a file already read, or the paste box. */
