@@ -16,7 +16,7 @@ import {
 } from "@/components/SetSelector/BaseParallelsBuildSection";
 import { liveSearchParams, noteSearchWrite } from "@/components/SetSelector/live-search-params";
 import { resetSitting } from "@/components/SetSelector/tidy/walk-order";
-import BuildLedger, { summarizeBuild, type BuildLedgerRow } from "@/components/SetUp/BuildLedger";
+import BuildLedger, { CONFIRMING_ROW_TEXT, summarizeBuild, type BuildLedgerRow } from "@/components/SetUp/BuildLedger";
 import { MatchCardsDialog } from "@/components/SetUp/BuildDialogs";
 import { StepFooter } from "@/components/SetUp/footer-host";
 import { BuildTidyHosts, useBuildTidyAll } from "@/components/SetUp/useBuildTidyAll";
@@ -210,6 +210,8 @@ export default function BuildStep({
 
   const [matchingJobId, setMatchingJobId] = useState<Id<"setUpJobs"> | null>(null);
   const closeMatch = useCallback(() => setMatchingJobId(null), []);
+  // Why a Match Cards Confirm was refused (an agent holds the row): said under the ledger until the next try.
+  const [matchRefusal, setMatchRefusal] = useState<string | null>(null);
   const matchingJob = matchingJobId ? jobs?.find((job) => job.jobId === matchingJobId && job.status === "parked") : undefined;
   // The row moved on (built, failed): a later park must not reopen a dialog nobody asked for.
   if (matchingJobId && jobs && !matchingJob) setMatchingJobId(null);
@@ -314,8 +316,11 @@ export default function BuildStep({
                 ariaLabel: `Match Cards for ${job.name}`,
                 onPress: () => {
                   openedFor.current = job.jobId;
+                  setMatchRefusal(null);
                   setMatchingJobId(job.jobId);
                 },
+                // An agent's confirm holds the row: Match Cards waits for it to let go.
+                ...(job.confirming ? { disabledReason: CONFIRMING_ROW_TEXT } : {}),
               },
             };
           case "tidy":
@@ -434,7 +439,15 @@ export default function BuildStep({
         />
       )}
 
-      {matchingJob && <MatchCardsDialog job={matchingJob} onClose={closeMatch} restoreFocusRef={restoreRef} />}
+      {matchRefusal && (
+        <p role="alert" className="text-sm text-neon-pink-text">
+          {matchRefusal}
+        </p>
+      )}
+
+      {matchingJob && (
+        <MatchCardsDialog job={matchingJob} onClose={closeMatch} onRefused={setMatchRefusal} restoreFocusRef={restoreRef} />
+      )}
 
       <BuildTidyHosts
         jobs={jobs}

@@ -5552,6 +5552,12 @@ describe("NEO-681: the Set Up wizard's public functions are admin-gated", () => 
       (t, s) =>
         t.action(api.matchCards.confirm, { setId: s.setId, jobId: s.jobId, attempt: 1, batchId: "b", actions: [] }),
     ],
+    // The browser's Confirm takes (and lets go of) the same lease: a lease and a row id, no identity.
+    [
+      "matchCards.claimBrowserConfirm",
+      (t, s) => t.mutation(api.matchCards.claimBrowserConfirm, { jobId: s.jobId, attempt: 1, batchId: "b" }),
+    ],
+    ["matchCards.releaseBrowserConfirm", (t, s) => t.mutation(api.matchCards.releaseBrowserConfirm, { jobId: s.jobId, lease: 1 })],
     ["setUpStatus.forSet", (t, s) => t.query(api.setUpStatus.forSet, { setId: s.setId })],
     ["setUpTotals.fillOfferedTotals", (t, s) => t.mutation(api.setUpTotals.fillOfferedTotals, { setId: s.setId })],
     ["setReconciliation.reconcilePending", (t, s) => t.query(api.setReconciliation.reconcilePending, { setId: s.setId })],

@@ -105,10 +105,27 @@ vi.mock("@/components/SetUp/BuildDialogs", async () => {
       }, [leafId, count, onChange]);
       return null;
     },
-    MatchCardsDialog: ({ job: j, onClose }: { job: { name: string }; onClose: () => void }) => (
+    MatchCardsDialog: ({
+      job: j,
+      onClose,
+      onRefused,
+    }: {
+      job: { name: string };
+      onClose: () => void;
+      onRefused?: (reason: string) => void;
+    }) => (
       <div role="dialog" aria-label={`Match Cards dialog for ${j.name}`}>
         <button type="button" onClick={onClose}>
           Close dialog
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onRefused?.("An agent is confirming this row. It updates here when that finishes.");
+            onClose();
+          }}
+        >
+          Confirm refused
         </button>
       </div>
     ),
@@ -310,6 +327,42 @@ describe("Build step", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("button", { name: "Match Cards for Rookies" })).toBeTruthy();
     expect(hoisted.retry).not.toHaveBeenCalled();
+  });
+
+  it("disables Match Cards on a parked row an agent is confirming, and says why under the row", () => {
+    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "parked", candidateBatchId: "b1", confirming: true })];
+    renderStep();
+    const button = screen.getByRole("button", { name: "Match Cards for Rookies" });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    const list = screen.getByRole("list", { name: "Build results" });
+    expect(list.textContent).toContain("Rookies: Needs matching");
+    expect(within(list).getByText("An agent is confirming this row.")).toBeTruthy();
+    fireEvent.click(button);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("offers Match Cards again once the confirm lets go of the row", () => {
+    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "parked", candidateBatchId: "b1", confirming: true })];
+    const view = renderStep();
+    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "parked", candidateBatchId: "b1" })];
+    view.rerender(
+      <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1&step=build"]}>
+        <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
+      </MemoryRouter>,
+    );
+    expect((screen.getByRole("button", { name: "Match Cards for Rookies" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText("An agent is confirming this row.")).toBeNull();
+  });
+
+  it("says why a refused Match Cards Confirm committed nothing, until the next try", () => {
+    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "parked", candidateBatchId: "b1" })];
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Match Cards for Rookies" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm refused" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe("An agent is confirming this row. It updates here when that finishes.");
+    fireEvent.click(screen.getByRole("button", { name: "Match Cards for Rookies" }));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("closes Match Cards by itself when the row moves on", () => {

@@ -111,10 +111,13 @@ export const OPENING_MATCH_CARDS_TEXT = "Opening Match Cards…";
 export function MatchCardsDialog({
   job,
   onClose,
+  onRefused,
   restoreFocusRef,
 }: {
   job: SetUpJobView;
   onClose: () => void;
+  /** Confirm was refused (an agent holds the row, or it moved on): nothing was committed; this is why. */
+  onRefused?: (reason: string) => void;
   restoreFocusRef?: RefObject<HTMLElement | null>;
 }) {
   const session = useMatchCardsSession(job);
@@ -145,7 +148,8 @@ export function MatchCardsDialog({
       isOpen
       onClose={onClose}
       onConfirm={async (result) => {
-        await session.confirm(result);
+        const outcome = await session.confirm(result);
+        if (outcome.kind === "refused") onRefused?.(outcome.reason);
         onClose();
       }}
       setLabel={job.name}

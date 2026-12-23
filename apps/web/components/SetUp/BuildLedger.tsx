@@ -11,7 +11,8 @@ import { TIDY_ALL_KEY } from "./useTidyAll";
  * ledger. One line per insert or parallel, at most one action at the line's
  * end:
  *
- *   Match Cards   opens the real Match Cards dialog for that row.
+ *   Match Cards   opens the real Match Cards dialog for that row. Disabled, with its reason under the
+ *                 row, while an agent is confirming that row (it holds the row's confirm lease).
  *   Tidy Up       opens the real Tidy Up walk for that row's cards.
  *   Try again     builds the row once more.
  *   Skip          sets a failed row aside (beside Try again): it is not built,
@@ -25,6 +26,9 @@ import { TIDY_ALL_KEY } from "./useTidyAll";
  * demo feeds it its own clock-driven rows.
  */
 
+/** The reason line under a parked row's disabled Match Cards button: its confirm lease is live (`SetUpJobView.confirming`). */
+export const CONFIRMING_ROW_TEXT = "An agent is confirming this row.";
+
 export type BuildRowState = "queued" | "building" | "done" | "held" | "matching" | "tidy" | "failed" | "skipped";
 
 export interface BuildLedgerAction {
@@ -33,6 +37,11 @@ export interface BuildLedgerAction {
   /** Its accessible name: names the row it acts on. */
   ariaLabel: string;
   onPress: () => void;
+  /**
+   * The button is disabled and this says why, on its own line under the row (a parked row an agent is
+   * confirming: Match Cards waits until the confirm lets go).
+   */
+  disabledReason?: string;
 }
 
 export interface BuildLedgerRow {
@@ -248,6 +257,7 @@ export default function BuildLedger({
                   outline
                   size="1"
                   aria-label={row.action.ariaLabel}
+                  disabled={row.action.disabledReason !== undefined}
                   onClick={row.action.onPress}
                 >
                   {row.action.label}
@@ -268,6 +278,9 @@ export default function BuildLedger({
                 </NeonButton>
               )}
             </div>
+            {row.action?.disabledReason !== undefined && (
+              <p className={`pb-0.5 text-ink-2 ${row.indented ? "pl-8" : "pl-5"}`}>{row.action.disabledReason}</p>
+            )}
           </li>
         ))}
       </ul>

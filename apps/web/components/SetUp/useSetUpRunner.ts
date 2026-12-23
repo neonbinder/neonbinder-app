@@ -51,6 +51,16 @@ type SetId = Id<"selectorOptions">;
 // Match Cards on a parked row (D8)
 // ---------------------------------------------------------------------------
 
+/** What Confirm answered: the job's outcome, or a refusal to take the row (nothing was committed). */
+export type ConfirmOutcome = JobOutcome | { kind: "refused"; reason: string };
+
+/** What the Build step says when the row's confirm lease is not free (`matchCards.claimBrowserConfirm`). */
+export const CONFIRM_REFUSED_TEXT = {
+  confirming: "An agent is confirming this row. It updates here when that finishes.",
+  notParked: "This row isn't waiting on Match Cards anymore.",
+  stale: "This row changed since Match Cards opened. Open it again.",
+} as const;
+
 export interface MatchCardsSession {
   /**
    * `loading`: the stored batch has not arrived. `ready`: it is the batch the job
@@ -62,8 +72,12 @@ export interface MatchCardsSession {
   /** The sources the parked fetch drew from. */
   sources: FetchSource[] | undefined;
   resolveChecklistPairs: ReturnType<typeof resolveChecklistPairs>;
-  /** Match Cards' Confirm: the resume tail, then the job's report (built or failed). */
-  confirm: (result: PairingResult) => Promise<JobOutcome>;
+  /**
+   * Match Cards' Confirm: takes the row's confirm lease (the one an agent's confirm takes), commits, then
+   * the job's report (built or failed), then lets the lease go. A lease that is not free (an agent is
+   * confirming, the row moved on) commits nothing and answers `refused` with the sentence to show.
+   */
+  confirm: (result: PairingResult) => Promise<ConfirmOutcome>;
   /** The batch is gone: runs the fetch again (served from the cache) and parks, commits or fails like a first run. */
   refetch: () => Promise<JobOutcome>;
   busy: boolean;
@@ -116,18 +130,48 @@ export function useMatchCardsSession(job: SetUpJobView | null): MatchCardsSessio
   );
 
   const confirm = useCallback(
-    async (result: PairingResult) => {
+    async (result: PairingResult): Promise<ConfirmOutcome> => {
       if (!job) return { kind: "aborted" } as const;
       setBusy(true);
+      let held: { lease: number } | null = null;
       try {
+        // The same claim an agent's confirm takes: while either holds the row, the other is refused and
+        // nothing is committed twice.
+        if (job.candidateBatchId === undefined) return { kind: "refused", reason: CONFIRM_REFUSED_TEXT.notParked };
+        const claim = await convex.mutation(api.matchCards.claimBrowserConfirm, {
+          jobId: job.jobId,
+          attempt: job.attempts,
+          batchId: job.candidateBatchId,
+        });
+        if (!claim.ok) {
+          return {
+            kind: "refused",
+            reason:
+              claim.reason === "confirming"
+                ? CONFIRM_REFUSED_TEXT.confirming
+                : claim.reason === "notParked"
+                  ? CONFIRM_REFUSED_TEXT.notParked
+                  : CONFIRM_REFUSED_TEXT.stale,
+          };
+        }
+        held = claim;
         const outcome = await commitConfirmedCards(deps, job.leafId, result);
         await settle(outcome);
         return outcome;
       } finally {
+        if (held) {
+          // After the report (which clears the lease with the row's other fields): a no-op then. On any
+          // other way out it frees the row for the next confirm.
+          try {
+            await convex.mutation(api.matchCards.releaseBrowserConfirm, { jobId: job.jobId, lease: held.lease });
+          } catch {
+            // A release that never lands leaves the lease to expire on its own.
+          }
+        }
         setBusy(false);
       }
     },
-    [deps, job, settle],
+    [convex, deps, job, settle],
   );
 
   const refetch = useCallback(async () => {

@@ -234,7 +234,7 @@ describe("B1: no argument names an actor, a session or a token", () => {
     );
     for (const call of seen) {
       expect(call).toMatch(
-        /^(pump\(runId(: \w+(\._id)?)?\)|work\(jobId[^,]*, attempt[^,]*\)|confirmTail\(jobId: args\.jobId, attempt: args\.attempt, batchId: args\.batchId, lease, actions: args\.actions\)|\w+\(runId[^,]*(, lap[^,]*)?\))$/,
+        /^(pump\(runId(: \w+(\._id)?)?\)|work\(jobId[^,]*, attempt[^,]*\)|confirmTail\(jobId: args\.jobId, attempt: args\.attempt, batchId: args\.batchId, lease(: taken\.lease)?, actions: args\.actions\)|\w+\(runId[^,]*(, lap[^,]*)?\))$/,
       );
       expect(call).not.toMatch(/actor|session|jwt|token|userId/i);
     }
@@ -265,15 +265,18 @@ describe("B1: no argument names an actor, a session or a token", () => {
     for (const name of ["claimConfirm", "releaseConfirm"]) {
       expect(public_, name).toMatch(new RegExp(`export const ${name} = internalMutation\\(`));
     }
+    // The one compare-and-set that stamps the lease is shared with the browser's own claim.
+    expect(public_).toMatch(/lease = now \+ CONFIRM_LEASE_MS/);
     const claim = public_.slice(public_.indexOf("export const claimConfirm"), public_.indexOf("export const releaseConfirm"));
-    expect(claim).toMatch(/lease = now \+ CONFIRM_LEASE_MS/);
-    const release = public_.slice(public_.indexOf("export const releaseConfirm"));
+    expect(claim).toMatch(/takeConfirmLease\(ctx, args\)/);
+    const releaseAt = public_.indexOf("export const releaseConfirm");
+    const release = public_.slice(releaseAt, public_.indexOf("export const", releaseAt + 10));
     expect(release.slice(0, release.indexOf("returns:"))).toMatch(/lease: v\.number\(\)/);
     for (const block of [claim, release]) {
       for (const argsBlock_ of argsBlocks(block)) expect(argsBlock_).not.toMatch(FORBIDDEN);
     }
     // And the scheduled tail's lease is the one the claim stamped, handed over by the claim only.
-    expect(claim).toMatch(/confirmTail, \{[^}]*lease,/s);
+    expect(claim).toMatch(/confirmTail, \{[^}]*lease: taken\.lease,/s);
     expect(public_).not.toMatch(/runAfter\([^)]*setUpExecutor\.(settle|runActor|sessionBegin)/s);
   });
 });

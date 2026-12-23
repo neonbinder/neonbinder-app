@@ -90,6 +90,11 @@ export const BATCH_GONE =
 /** A confirm for this row is already running (the lease): ask set_setup, do not confirm again. */
 export const CONFIRMING =
   "This row is being confirmed already. Poll set_setup; it turns built, or failed with its sentence.";
+/**
+ * How long a confirm's tail may run: a Convex action's own limit (10 minutes). A tail the scheduler starts
+ * with less than this left on its lease could outlive the lease, so it commits nothing.
+ */
+export const CONFIRM_ACTION_LIMIT_MS = 10 * 60 * 1000;
 /** The executor's kill switch is on (`SET_UP_EXECUTOR_PAUSED`): builds do not run. */
 export const BUILDS_PAUSED = "Builds are paused right now. Nothing was confirmed: try again later.";
 export const NOT_PARKED = "This row is not waiting on Match Cards (anymore).";

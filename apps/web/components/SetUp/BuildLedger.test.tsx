@@ -7,6 +7,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import BuildLedger, {
+  CONFIRMING_ROW_TEXT,
   deriveBuildRows,
   skipKey,
   summarizeBuild,
@@ -161,6 +162,27 @@ describe("BuildLedger", () => {
     { key: "3", name: "Refractor", indented: true, state: "held", text: "Waiting on Rookies" },
     { key: "4", name: "Stars", indented: false, state: "failed", text: "Didn't finish", action: { label: "Try again", ariaLabel: "Try again for Stars", onPress: press } },
   ];
+
+  it("disables an action that carries a reason and says the reason under its row", () => {
+    const held: BuildLedgerRow[] = [
+      {
+        key: "2",
+        name: "Rookies",
+        indented: false,
+        state: "matching",
+        text: "Needs matching",
+        action: { label: "Match Cards", ariaLabel: "Match Cards for Rookies", onPress: press, disabledReason: CONFIRMING_ROW_TEXT },
+      },
+    ];
+    press.mockClear();
+    render(<BuildLedger rows={held} />);
+    const button = screen.getByRole("button", { name: "Match Cards for Rookies" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(press).not.toHaveBeenCalled();
+    expect(screen.getByText("An agent is confirming this row.")).toBeTruthy();
+    expect(CONFIRMING_ROW_TEXT).toBe("An agent is confirming this row.");
+  });
 
   it("draws one line per row with its text, and an action only where the row has one", () => {
     render(<BuildLedger rows={rows} />);

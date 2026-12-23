@@ -220,6 +220,8 @@ const jobRowValidator = v.object({
   failure: v.optional(v.string()),
   candidateBatchId: v.optional(v.string()),
   sources: v.optional(v.array(setUpFetchSourceValidator)),
+  /** A parked row whose confirm lease is live (an agent's or another tab's confirm is committing it): Match Cards waits. */
+  confirming: v.optional(v.literal(true)),
   attempts: v.number(),
 });
 
@@ -1339,6 +1341,9 @@ export async function orderedJobsOf(
         ...(job.failure !== undefined ? { failure: job.failure } : {}),
         ...(job.candidateBatchId !== undefined ? { candidateBatchId: job.candidateBatchId } : {}),
         ...(job.sources !== undefined ? { sources: job.sources } : {}),
+        ...(job.status === "parked" && job.confirmingUntil !== undefined && job.confirmingUntil > now
+          ? { confirming: true as const }
+          : {}),
         attempts: job.attempts,
       },
     });

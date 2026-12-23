@@ -26,3 +26,17 @@ Test gotcha: convex-test's scheduler uses real `setTimeout(0)`, so a scheduled t
 can settle the row or hit Clerk after the stub is gone. Wrap the describe in
 `vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })` (restore in afterEach): scheduled
 functions stay listed and inert, and `vi.setSystemTime` moves a lease past expiry.
+
+Follow-ups (NEO-942 audit round):
+
+- The lease is stamped at CLAIM time, a tail the scheduler starts late can outlive it while a re-confirm
+  takes a new one. The tail returns (and releases) when `lease - Date.now() < actionLimit`; pin both sides
+  of the boundary with `vi.useFakeTimers({ toFake: ["Date"] })` + `vi.setSystemTime`, and mutation-test it
+  (remove the guard, the late-tail test must go red).
+- A second committer (the browser's own commit) takes the SAME lease: extract the compare-and-set as a plain
+  helper (`takeConfirmLease(ctx, args)` returning a refusal code), call it from the internal claim (which
+  then schedules) and from a public admin-gated claim mutation (which does not). Public refusals are codes
+  the client words; the internal one keeps the agent-flavoured sentences.
+- Expose the live lease on the client row as a derived boolean (`confirming`), never the number.
+- Source-slice tests (`setUpRunState.test.ts`) pin where `lease = now + ...` and the scheduler args live;
+  moving them into a helper needs those regexes updated in the same change.

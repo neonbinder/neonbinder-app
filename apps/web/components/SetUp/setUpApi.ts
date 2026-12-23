@@ -76,6 +76,8 @@ export interface SetUpJobView {
   failure?: string;
   candidateBatchId?: string;
   sources?: Array<"bsc" | "sportlots" | "checklist">;
+  /** A parked row whose confirm lease is live: Match Cards waits until it lets go. */
+  confirming?: true;
   attempts: number;
 }
 

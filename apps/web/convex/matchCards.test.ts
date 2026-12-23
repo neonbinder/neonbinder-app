@@ -20,6 +20,7 @@ import { CONFIRM_LEASE_MS } from "./matchCards";
 import {
   BATCH_GONE,
   BUILDS_PAUSED,
+  CONFIRM_ACTION_LIMIT_MS,
   CONFIRMING,
   FETCHED_BY_ANOTHER_ADMIN,
   NOT_PARKED,
@@ -488,6 +489,19 @@ describe("matchCards.confirm: one tail per row (the lease)", () => {
     expect(await scheduledTails(t)).toHaveLength(2);
   });
 
+  test("the lease's last millisecond: a lease ending exactly now is over (the refusal is `confirmingUntil > now`, strictly)", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    await asActor(t).action(api.matchCards.confirm, confirmArgs(w));
+    const stamped = (await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil!;
+    // One millisecond before the end it is still live; at `now === confirmingUntil` it is not.
+    vi.setSystemTime(stamped - 1);
+    expect(await asActor(t).action(api.matchCards.confirm, confirmArgs(w))).toEqual({ ok: false, reason: CONFIRMING });
+    vi.setSystemTime(stamped);
+    expect(await asActor(t).action(api.matchCards.confirm, confirmArgs(w))).toMatchObject({ ok: true, scheduled: true });
+    expect((await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil).toBe(stamped + CONFIRM_LEASE_MS);
+  });
+
   test("the kill switch refuses a confirm with a sentence, schedules nothing and takes no lease; a preview still answers", async () => {
     const t = newT();
     const w = await parkedWorld(t);
@@ -510,6 +524,95 @@ describe("matchCards.confirm: one tail per row (the lease)", () => {
     expect(await open()).toMatchObject({ status: "parked", confirming: true });
     await t.run(async (ctx) => ctx.db.patch(w.job, { confirmingUntil: 1 }));
     expect(await open()).not.toHaveProperty("confirming");
+  });
+});
+
+describe("the browser's Match Cards Confirm takes the same lease", () => {
+  holdScheduledFunctions();
+  const confirmArgs = (w: World, over: Record<string, unknown> = {}) => ({
+    setId: w.set,
+    jobId: w.job,
+    attempt: 2,
+    batchId: BATCH,
+    actions: [{ type: "KEEP_ALL", side: "bsc" }] as ServerAction[],
+    ...over,
+  });
+  const claim = (t: T, w: World, over: Record<string, unknown> = {}) =>
+    asActor(t).mutation(api.matchCards.claimBrowserConfirm, { jobId: w.job, attempt: 2, batchId: BATCH, ...over });
+
+  test("the browser's claim is refused while an agent's confirm holds the row, and takes nothing", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    await asActor(t).action(api.matchCards.confirm, confirmArgs(w));
+    const held = (await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil;
+    expect(await claim(t, w)).toEqual({ ok: false, reason: "confirming" });
+    expect((await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil).toBe(held);
+    expect(await scheduledTails(t)).toHaveLength(1);
+  });
+
+  test("an agent's confirm is refused while the browser holds the row; the browser's claim schedules no tail", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    const taken = await claim(t, w);
+    if (!taken.ok) throw new Error("claim refused");
+    expect((await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil).toBe(taken.lease);
+    expect(await scheduledTails(t)).toHaveLength(0);
+    expect(await asActor(t).action(api.matchCards.confirm, confirmArgs(w))).toEqual({ ok: false, reason: CONFIRMING });
+    expect(await scheduledTails(t)).toHaveLength(0);
+    // A second browser claim finds the lease too.
+    expect(await claim(t, w)).toEqual({ ok: false, reason: "confirming" });
+  });
+
+  test("after the browser lets go, an agent's confirm goes through; a newer lease is never released by an older one", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    const taken = await claim(t, w);
+    if (!taken.ok) throw new Error("claim refused");
+    // A release for some other lease value leaves the row's lease alone.
+    await asActor(t).mutation(api.matchCards.releaseBrowserConfirm, { jobId: w.job, lease: taken.lease + 1 });
+    expect((await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil).toBe(taken.lease);
+    await asActor(t).mutation(api.matchCards.releaseBrowserConfirm, { jobId: w.job, lease: taken.lease });
+    expect((await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil).toBeUndefined();
+    expect(await asActor(t).action(api.matchCards.confirm, confirmArgs(w))).toMatchObject({ ok: true, scheduled: true });
+  });
+
+  test.each([
+    ["a stale attempt", { attempt: 1 }, "staleAttempt"],
+    ["a stale batch", { batchId: "older" }, "staleBatch"],
+  ])("%s is refused and takes no lease", async (_name, over, reason) => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    expect(await claim(t, w, over)).toEqual({ ok: false, reason });
+    expect((await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil).toBeUndefined();
+  });
+
+  test("a row that is not parked is refused", async () => {
+    const t = newT();
+    const w = await parkedWorld(t, { status: "queued" });
+    expect(await claim(t, w)).toEqual({ ok: false, reason: "notParked" });
+  });
+
+  test("a lease whose holder died expires: the browser can claim again", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    const taken = await claim(t, w);
+    if (!taken.ok) throw new Error("claim refused");
+    vi.setSystemTime(taken.lease);
+    expect(await claim(t, w)).toMatchObject({ ok: true });
+  });
+
+  test("the web row (setUp.jobs) says a parked row is confirming while a lease is live, and not once it has lapsed", async () => {
+    const t = newT();
+    const w = await parkedWorld(t);
+    const row = async () => (await asActor(t).query(api.setUp.jobs, { setId: w.set })).find((j) => j.jobId === w.job)!;
+    expect(await row()).not.toHaveProperty("confirming");
+    await claim(t, w);
+    expect(await row()).toMatchObject({ status: "parked", confirming: true });
+    await t.run(async (ctx) => ctx.db.patch(w.job, { confirmingUntil: 1 }));
+    expect(await row()).not.toHaveProperty("confirming");
+    // A lease on a row that is not parked is not shown.
+    await t.run(async (ctx) => ctx.db.patch(w.job, { status: "failed", confirmingUntil: Date.now() + 60_000 }));
+    expect(await row()).not.toHaveProperty("confirming");
   });
 });
 
@@ -690,6 +793,32 @@ describe("setUpExecutor.confirmTail", () => {
     await tail(t, w, { lease: LEASE });
     expect(commitMock).not.toHaveBeenCalled();
     expect(await leaseOf(t, w)).toBe(LEASE + 5);
+  });
+
+  test("a tail the scheduler starts late (less than an action's limit of lease left) commits nothing and lets go; one on time commits", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const t = newT();
+      const late = await parkedWorld(t);
+      actAsAdmin(t);
+      commitMock.mockResolvedValue({ kind: "built" });
+      // One millisecond short of an action's limit left: it could outlive its lease while a re-confirm
+      // takes a new one, so it commits nothing, the row stays parked and the lease is let go.
+      vi.setSystemTime(LEASE - CONFIRM_ACTION_LIMIT_MS + 1);
+      await tail(t, late);
+      expect(commitMock).not.toHaveBeenCalled();
+      expect(await t.run(async (ctx) => ctx.db.get(late.job))).toMatchObject({ status: "parked" });
+      expect(await leaseOf(t, late)).toBeUndefined();
+
+      // Exactly an action's limit left is enough: the tail commits and settles the row.
+      const onTime = await parkedWorld(t);
+      vi.setSystemTime(LEASE - CONFIRM_ACTION_LIMIT_MS);
+      await tail(t, onTime);
+      expect(commitMock).toHaveBeenCalledTimes(1);
+      expect(await t.run(async (ctx) => ctx.db.get(onTime.job))).toMatchObject({ status: "built" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("a settled row has let go of the lease", async () => {
