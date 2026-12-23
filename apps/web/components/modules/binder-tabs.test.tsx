@@ -107,6 +107,26 @@ describe("BinderTabs", () => {
     }
   });
 
+  it("tightens an admin's nine tabs again on a very short window, keeping each 40px tall (NEO-944)", () => {
+    const tabs = Array.from(renderTabs());
+    expect(screen.getByRole("navigation", { name: "Main" }).className).toContain("[@media(max-height:590px)]:gap-0.5!");
+    for (const tab of tabs) {
+      // 8px above and below the 24px icon and line: 40px.
+      expect(tab.className).toContain("[@media(max-height:590px)]:py-2!");
+    }
+  });
+
+  it("gives a collector's shorter list no 590px step (NEO-944)", () => {
+    role = undefined;
+    const tabs = Array.from(renderTabs());
+    expect(tabs.length).toBeLessThanOrEqual(8);
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    for (const el of [nav, ...tabs]) {
+      expect(el.className).not.toContain("max-height:590px");
+      expect(el.className).not.toContain("max-height:740px");
+    }
+  });
+
   it("puts Catalog directly above Admin, in its own lime hue, with no count (NEO-944)", () => {
     const labels = NAV_ITEMS.map((item) => item.label);
     expect(labels.indexOf("Catalog")).toBe(labels.indexOf("Admin") - 1);

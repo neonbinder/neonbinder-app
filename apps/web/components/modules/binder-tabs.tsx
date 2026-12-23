@@ -193,7 +193,13 @@ const STAGGER_STEP_PX = 6;
 
 // The short-window classes, spelled out so Tailwind sees them.
 const TIGHT = { gap: "[@media(max-height:680px)]:gap-1", padding: "[@media(max-height:680px)]:py-2.5" };
-const TIGHT_LONG = { gap: "[@media(max-height:740px)]:gap-1", padding: "[@media(max-height:740px)]:py-2.5" };
+// Nine tabs take a second step at 590px: still 40px tall, 2px apart. Those two
+// are `!` because Tailwind emits the 590px rules BEFORE the 740px ones, which
+// would otherwise win on every window short enough for both.
+const TIGHT_LONG = {
+  gap: "[@media(max-height:740px)]:gap-1 [@media(max-height:590px)]:gap-0.5!",
+  padding: "[@media(max-height:740px)]:py-2.5 [@media(max-height:590px)]:py-2!",
+};
 
 // Every tab is 170px wide; a resting tab is pushed 10px past the right edge
 // and the active one slides fully out, so it reads as 160 -> 170 without
@@ -203,7 +209,8 @@ const TIGHT_LONG = { gap: "[@media(max-height:740px)]:gap-1", padding: "[@media(
 // NEO-931: on a short window (680px and under) the tabs tighten, so the whole
 // staircase stays on screen and off the header; each is still 44px tall.
 // NEO-944: a list of more than eight (an admin's nine) is taller, so it
-// tightens from 740px; a collector's seven keep the 680px line.
+// tightens from 740px, and again from 590px (each tab 40px tall there) to stay
+// off the header; a collector's seven keep the 680px line.
 //
 // Colours come from `.binder-tab` in app/theme.css, keyed on the hue class and
 // on the `aria-current` NavLink sets: dark lights the current tab with its

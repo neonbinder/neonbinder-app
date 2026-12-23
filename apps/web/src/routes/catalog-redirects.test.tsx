@@ -68,6 +68,44 @@ describe("the old /admin URLs of the catalogue tools (NEO-944)", () => {
     expect(landing(from)).toBe(`at ${to} by REPLACE`);
   });
 
+  // The router matches the DECODED path, so these reach the redirect with a raw
+  // pathname that does not spell "/admin/".
+  it.each([
+    ["/%61dmin/players", "/catalog/players"],
+    ["/%61dmin/%70layers", "/catalog/players"],
+    ["/%41DMIN/Set-Builder/set-up?set=t#base", "/catalog/set-builder/set-up?set=t#base"],
+  ])("forwards an encoded prefix or slug: %s", (from, to) => {
+    expect(landing(from)).toBe(`at ${to} by REPLACE`);
+  });
+
+  it.each([
+    ["/admin/set-builder/set%20up", "/catalog/set-builder/set%20up"],
+    ["/admin/players/a%3Fb%23c?q=1#h", "/catalog/players/a%3Fb%23c?q=1#h"],
+    ["/admin/players/100%25", "/catalog/players/100%25"],
+    ["/%61dmin/teams/Jos%C3%A9?review=%31#top%20row", "/catalog/teams/Jos%C3%A9?review=%31#top%20row"],
+  ])("keeps a subpath with encoded characters encoded, with the query and hash: %s", (from, to) => {
+    expect(landing(from)).toBe(`at ${to} by REPLACE`);
+  });
+
+  it.each([
+    ["/admin/players/", "/catalog/players"],
+    ["/admin/players/?player=p1#career", "/catalog/players?player=p1#career"],
+    ["/admin/set-builder/set-up/", "/catalog/set-builder/set-up"],
+  ])("drops a trailing slash: %s", (from, to) => {
+    expect(landing(from)).toBe(`at ${to} by REPLACE`);
+  });
+
+  it.each([
+    ["/admin/players//", "/catalog/players"],
+    ["/admin/set-builder//set-up///?step=base", "/catalog/set-builder/set-up?step=base"],
+    ["/admin/players//evil.example.com", "/catalog/players/evil.example.com"],
+    ["/admin/players/%2F%2Fevil.example.com", "/catalog/players/evil.example.com"],
+    ["/admin/players/%5C%5Cevil.example.com", "/catalog/players/%5C%5Cevil.example.com"],
+    ["/admin/players/%2E%2E/%2E%2E/evil", "/catalog/players/evil"],
+  ])("never leaves /catalog/<slug>, whatever the slashes and dots: %s", (from, to) => {
+    expect(landing(from)).toBe(`at ${to} by REPLACE`);
+  });
+
   it.each([["/admin/card-requests"], ["/admin/sync-status"], ["/admin/pipeline-runs"]])(
     "leaves %s where it is",
     (url) => {
