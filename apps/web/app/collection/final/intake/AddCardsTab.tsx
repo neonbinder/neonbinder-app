@@ -89,7 +89,7 @@ import "./intake.css";
 
 const LANES: { stages: Stage[]; label: string }[] = [
   { stages: ["uploading", "reading"], label: STAGE_LABEL.reading },
-  { stages: ["pairing", "matching"], label: STAGE_LABEL.pairing },
+  { stages: ["pairing", "matching"], label: "Pairing & matching" },
   { stages: ["review"], label: STAGE_LABEL.review },
   { stages: ["saved"], label: STAGE_LABEL.saved },
 ];
@@ -728,9 +728,10 @@ function MiniTile({
 
 /**
  * A card waiting for you. Clicking it (anywhere but a control) puts the
- * caret in its quantity. Its first line is the scans beside the title, a
- * fixed height; its second line starts with Yes. So the top card's Yes is
- * always in the same spot, and the next card slides up under the pointer.
+ * caret in its quantity. Its first line is the scans beside the title (the
+ * words go under the scans where the lane is too narrow for both, so that
+ * line's height then follows its words); its second line starts with Yes.
+ * The next card slides up into the top card's spot.
  */
 function ReviewTile({
   item,

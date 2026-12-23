@@ -2618,12 +2618,12 @@ function RunWorkspace({
                     image={byIndex.get(p.frontIndex)}
                     name={`Open front of ${name}`}
                     alt={`Front of ${name}`}
-                    className="h-[4.5rem] w-auto rounded"
+                    className="h-[4.5rem] w-auto max-w-[5.5rem] rounded object-contain"
                     onOpen={(opener) => openPhoto(pairTarget(p, name, "front"), opener, p.frontIndex)}
                   />
                   <span className={TILE_WORDS}>
-                    <span className="block truncate font-medium text-ink-2">{p.player ?? "Matching…"}</span>
-                    <span className="block text-ink-3">{p.cardNumber ? `#${p.cardNumber}` : "Matching…"}</span>
+                    <span className="block truncate font-medium text-ink-2">{p.player ?? name}</span>
+                    <span className="block text-ink-3">{p.cardNumber ? `#${p.cardNumber} · Matching…` : "Matching…"}</span>
                     <EditLine jobId={run.jobId} image={byIndex.get(p.frontIndex)} label={name} />
                     <EditLine jobId={run.jobId} image={byIndex.get(p.backIndex)} label={labels.get(p.backIndex) ?? "scan"} />
                   </span>
@@ -3559,7 +3559,7 @@ function LoosePile({
                 image={i}
                 name={`Open photo ${labels.get(i.entryIndex) ?? i.originalName}`}
                 alt={labels.get(i.entryIndex) ?? i.originalName}
-                className="h-[4.5rem] w-auto rounded"
+                className="h-[4.5rem] w-auto max-w-[5.5rem] rounded object-contain"
                 onOpen={(opener) => onOpen(i, opener)}
               />
             )}
@@ -3728,7 +3728,7 @@ function ReviewTile({
             image={images[0]}
             name={`Open front of ${label}`}
             alt={`Front of ${label}`}
-            className="h-[7.5rem] w-auto rounded"
+            className="h-24 w-auto rounded md:h-[7.5rem]"
             onOpen={(opener) => onOpenPhoto("front", opener)}
           />
           <ScanThumb
@@ -3737,7 +3737,7 @@ function ReviewTile({
             image={images[1]}
             name={`Open back of ${label}`}
             alt={`Back of ${label}`}
-            className="h-[7.5rem] w-auto rounded"
+            className="h-24 w-auto rounded md:h-[7.5rem]"
             onOpen={(opener) => onOpenPhoto("back", opener)}
           />
         </div>

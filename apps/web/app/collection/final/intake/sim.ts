@@ -32,8 +32,8 @@ export const STAGES: Stage[] = ["uploading", "reading", "pairing", "matching", "
 export const STAGE_LABEL: Record<Stage, string> = {
   uploading: "Uploading",
   reading: "Cropping & reading",
-  pairing: "Pairing & matching",
-  matching: "Pairing & matching",
+  pairing: "Pairing",
+  matching: "Matching",
   review: "Needs you",
   saved: "Saved",
 };

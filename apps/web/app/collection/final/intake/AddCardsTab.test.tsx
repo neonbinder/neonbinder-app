@@ -94,3 +94,13 @@ describe("the demo's Add cards tab and the common price (NEO-844)", () => {
     expect(screen.queryByText(/Price tag first/)).toBeNull();
   });
 });
+
+describe("the demo's lanes (NEO-943)", () => {
+  it("draws pairing and matching as one column", async () => {
+    renderTab("collection");
+    await ready();
+    expect(screen.getByRole("heading", { name: "Pairing & matching" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Pairing" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Matching" })).toBeNull();
+  });
+});

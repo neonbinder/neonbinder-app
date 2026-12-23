@@ -2782,6 +2782,28 @@ describe("NEO-943: pairing and matching share one column", () => {
     expect(screen.queryByText("Pairing", { selector: "dt" })).toBeNull();
     expect(screen.queryByText("Matching", { selector: "dt" })).toBeNull();
   });
+
+  it("says each pair is being matched, with the player and number when read, else the photo's name", async () => {
+    const runId = freshRunId();
+    setRun(runId, { images: [photo(0), photo(1), photo(2), photo(3), photo(4), photo(5)] });
+    mocks.data.pairs = [
+      { frontIndex: 0, backIndex: 1, player: "Le'Veon Bell", cardNumber: "47" },
+      { frontIndex: 2, backIndex: 3, player: "Ryan Shazier" },
+      { frontIndex: 4, backIndex: 5 },
+    ];
+    render(<Tab runId={runId} />);
+    await screen.findByRole("heading", { name: "Pairing & matching" });
+
+    const words = within(shared())
+      .getAllByRole("listitem")
+      .map((tile) => Array.from(tile.querySelectorAll("span.block"), (line) => line.textContent))
+      .filter((lines) => lines.length >= 2);
+    expect(words).toEqual([
+      ["Le'Veon Bell", "#47 · Matching…"],
+      ["Ryan Shazier", "Matching…"],
+      ["scan-4.jpg", "Matching…"],
+    ]);
+  });
 });
 
 describe("a lane that scrolls takes the keyboard (NEO-452)", () => {
