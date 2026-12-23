@@ -15,7 +15,7 @@
  * the auto-keep path cannot silently build a thinner card than the dialog does.
  */
 
-import type { PairingCard } from "./CardPairingModal";
+import type { PairingCard } from "../../convex/lib/matchCards/pairingTypes";
 import { committable, type SourceNumbers } from "./checklist-match-apply";
 import type { ChecklistConflict } from "./checklist-conflict";
 

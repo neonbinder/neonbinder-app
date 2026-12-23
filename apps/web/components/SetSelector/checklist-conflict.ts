@@ -12,7 +12,7 @@
  * side, and the commit refuses any card still carrying a conflict.
  */
 
-import { playersAgree } from "@/lib/checklists/match-published-checklist";
+import { playersAgree } from "../../lib/checklists/match-published-checklist";
 
 /**
  * How a card's team was settled at fetch time:

@@ -33,8 +33,8 @@ import { cardNumbersAgree, preferCardNumber } from "../../lib/cards/card-number"
 import { hasCardName } from "../../lib/cards/unnamed-card";
 import { hasAttribute, type ChipAliasEntries } from "../../convex/lib/cardAttributes";
 import type { ChecklistConflict, TeamLookupOutcome } from "./checklist-conflict";
-import type { PairingCard } from "./CardPairingModal";
-import type { Id } from "@/convex/_generated/dataModel";
+import type { PairingCard } from "../../convex/lib/matchCards/pairingTypes";
+import type { Id } from "../../convex/_generated/dataModel";
 
 /**
  * NEO-496 — a card as Match Cards hands it on: the wire-only fields the dialog
