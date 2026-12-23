@@ -35,15 +35,13 @@ export const PROJECT_IGNORE = {
   // the phone by the Set Up wizard specs and profile/api-keys. The phone run
   // adds no UI coverage.
   //
-  // NEO-942: desktop only, for the same reason. Match Cards on a parked row is
-  // answered through the request API (match_cards_questions, _preview,
-  // _confirm); the Build step and the Set Builder's card list it reads are
-  // checked on the phone by the Set Up wizard and Match Cards specs.
+  // NEO-942's mcp-match-cards-confirms-a-parked-row is NOT listed: besides the
+  // request API it reads screens of its own (the Build step's held "Match
+  // Cards for <row>" and its refusal alert), so it runs on the phone too.
   "e2e-mobile": [
     "profile/ebay-refusals-and-sign-out.spec.ts",
     "admin/mcp-set-building-clears-a-pending-name-over-the-remote-endpoint.spec.ts",
     "admin/mcp-set-up-fetches-and-builds-a-set-over-the-remote-endpoint.spec.ts",
-    "admin/mcp-match-cards-confirms-a-parked-row.spec.ts",
   ],
 };
 

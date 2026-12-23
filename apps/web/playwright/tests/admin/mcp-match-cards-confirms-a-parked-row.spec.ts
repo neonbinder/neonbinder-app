@@ -19,22 +19,31 @@
 //      and CHOOSE_NUMBER `NNO` for the pair it would save all 19 and drop none. A preview writes
 //      nothing: the Build step, opened by its URL, still reads the row "Needs matching" with its
 //      "Match Cards for Base" door.
-//   5. `match_cards_confirm` with the same actions answers `scheduled: true`; the server's tail
-//      commits the cards as the admin and the row turns built (polled through `set_setup`). A second
-//      confirm with the same attempt and batch is refused as data (the row is no longer parked).
+//   5. The admin has the row's Match Cards dialog open on the Build step, ready to Confirm, when
+//      `match_cards_confirm` with the same actions answers `scheduled: true`: the server took the
+//      row's confirm lease and its tail is committing the cards as the admin. The admin presses the
+//      dialog's Confirm right then: nothing commits, the dialog closes, focus is back on the row's
+//      "Match Cards for Base", and an alert names the row and says an agent is confirming it. The
+//      button is held (`aria-disabled`, still focusable), described by its reason under the row,
+//      "An agent is confirming this row." The tail ends the row built (polled through `set_setup`).
+//      A second MCP confirm with the same attempt and batch is refused as data (no longer parked).
 //   6. The page proves it: the Build step's ledger reads the Base built, and the Set Builder's Base
-//      lists 19 cards, Scott Brower as #NNO (the number the client chose, not the preselect) with no
-//      #1 card, and the kept checklist-only card #19.
+//      lists 19 cards once (the browser's refused Confirm committed nothing), Scott Brower as #NNO
+//      (the number the client chose, not the preselect) with no #1 card, and the kept card #19.
 //
 // R2: the park poll starts from zero parked rows read right after `set_build`; the preview's two
 // calls differ only by the actions, so a preview that ignored them goes red; the page is read
 // parked after the preview and built after the confirm; the chosen number is read on the page, and
 // the preselect it overrides is read in the questions, so a confirm that dropped CHOOSE_NUMBER
-// shows #1 and goes red.
+// shows #1 and goes red. The held button and the refusal are read while the MCP's lease is live
+// (the claim lands before `match_cards_confirm` answers, so both are read after it and before the
+// tail builds the row), and the row is read built after: a Build step that ignored `confirming`
+// goes red at the held button, and a browser Confirm that took a row an agent holds shows no alert
+// and leaves the page on a second commit.
 //
-// DESKTOP ONLY (project-scope.mjs): the endpoint has no screen of its own; it is driven through
-// Playwright's request API, and the screens read here (the wizard's earlier steps, the Build step,
-// API Keys, the Set Builder's card list) are checked on the phone by their own specs.
+// DESKTOP AND MOBILE: the Build step's held button and its refusal alert are screens of their own,
+// so the phone runs the whole flow too (the wizard rail sits behind its toggle there). Each project
+// gets its own seed (GUIDE, "Desktop and mobile"), so the one fresh-only set serves both.
 //
 // SECRET (GUIDE hard rule 7): the key is revealed once inside `createApiKey`, which blanks the page
 // on any failure there; screenshots and traces are off for this file (a local trace records the
@@ -54,11 +63,11 @@
 // row is left to tidy, which this spec does not walk. Nothing removes what it writes: the next seed
 // is its cleanup.
 import type { APIRequestContext } from "@playwright/test";
-import { test, expect, LAUNCH_GATE } from "../../support/fixtures";
+import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { createApiKey, revokeApiKey } from "../../support/api-keys";
 import { expectAfterMarketplace } from "../../support/marketplace-wait";
 import { type Json, MCP_BUDGET, mcpClient, mcpSiteUrl } from "../../support/mcp-client";
-import { setChecklistPanel } from "../../support/published-checklist";
+import { matchCardsDialog, setChecklistPanel } from "../../support/published-checklist";
 import { columnOption, columnSearch, drillToColdManufacturer, setBuilderReady } from "../../support/set-builder";
 import { buildResults, setUpFooter, setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
 
@@ -96,7 +105,7 @@ const NONE: Counts = { queued: 0, building: 0, parked: 0, failed: 0, built: 0, s
 test(
   "MCP — an admin's API key answers Match Cards on a parked Set Up row over the remote endpoint: questions, a preview that saves nothing, a confirm that builds the row with the chosen number and the kept checklist card (NEO-942)",
   { tag: ["@admin"] },
-  async ({ page, signIn, env, playwright }) => {
+  async ({ page, signIn, env, playwright, isMobile }) => {
     const ONLY = `mcc${env.ATTEMPT_TOKEN}`;
     const keyName = `mcc${env.ATTEMPT_TOKEN}`;
     let keyLive = false;
@@ -149,6 +158,12 @@ test(
       // to the Base yet, so the admin opens Map Base from the rail, where BASE CARDS is preselected beside
       // BSC's base, and presses Next: without it the checklist is no source of the Base's fetch and nothing parks.
       await expect(setUpStepHeading(page, "Attributes")).toBeVisible();
+      if (isMobile) {
+        // The phone folds the rail behind its "<step> · N of M" toggle.
+        const railToggle = page.getByRole("button", { name: /· \d+ of \d+$/ });
+        await railToggle.click();
+        await expect(railToggle).toHaveAttribute("aria-expanded", "true");
+      }
       await page
         .getByRole("navigation", { name: "Set up steps" })
         .getByRole("link", { name: /^Map Base\s*, done$/ })
@@ -275,11 +290,64 @@ test(
       await expect(baseRow).toHaveText(/^Base: Needs matching/);
       await expect(baseRow.getByRole("button", { name: "Match Cards for Base", exact: true })).toBeVisible();
 
-      // ══ 6. MATCH_CARDS_CONFIRM: scheduled; the server's tail commits and the row is built ══
+      // ══ 6. MATCH_CARDS_CONFIRM while the admin's own Match Cards is open: the browser is refused ══
+      const matchBase = baseRow.getByRole("button", { name: "Match Cards for Base", exact: true });
+      await matchBase.click();
+      const dialog = matchCardsDialog(page);
+      await expect(dialog).toBeVisible();
+      // The stored batch streams in and Confirm unlocks: our own read, no marketplace call (7 s).
+      const dialogConfirm = dialog.getByRole("button", { name: "Confirm card matches", disabled: false });
+      await expect(dialogConfirm).toBeVisible();
+
+      // The confirm's lease is taken inside the call (matchCards.confirm's compare-and-set) before it
+      // answers `scheduled`, so from here the row is held until the tail lets go. The click goes
+      // after the answer, never beside it: fired together, the browser's claim lands first (one MCP
+      // call is about 0.5 s) and it would be the MCP confirm that is refused.
       const confirmed = await client.call("match_cards_confirm", { ...bound, actions });
+      const leaseAt = Date.now();
       expect(confirmed).toMatchObject({ ok: true, dryRun: false, scheduled: true, summary: { saved: CARDS, dropped: 0 } });
+      // R5: what follows reads a window, not a wait: the tail holds the lease about 2.6 s from the
+      // confirm's start (measured, our own commit, no marketplace call), and every read below is our
+      // own UI on a live query (7 s each). If the click landed after the tail built the row, the
+      // dialog would be gone and the click would fail: that is a finding, never a sleep or a budget.
+      await dialogConfirm.click();
+      await expect(dialog).toBeHidden();
+      // The refusal: nothing was committed, and the alert names the row and why.
+      const refusal = page
+        .getByRole("alert")
+        .filter({ hasText: "Match Cards for Base wasn't saved." });
+      await expect(refusal).toHaveText(
+        "Match Cards for Base wasn't saved. An agent is confirming this row. It updates here when that finishes.",
+      );
+      const alertAt = Date.now();
+      // Focus is back on the row's own door, which is held while the agent's confirm runs: aria-disabled
+      // (not native disabled, so it keeps focus), described by its reason under the row.
+      await expect(matchBase).toBeFocused();
+      await expect(matchBase).toHaveAttribute("aria-disabled", "true");
+      await expect(baseRow.getByText("An agent is confirming this row.", { exact: true })).toBeVisible();
+      await expect(matchBase).toHaveAccessibleDescription("An agent is confirming this row.");
+      const heldAt = Date.now();
+      // Held means it opens nothing: Enter on the focused door (a click waits on aria-disabled). A door
+      // that opened would clear the refusal (opening Match Cards starts a fresh try) and put its dialog
+      // up; the axe pass below gives it the time to, so the two reads after it are the proof, not a
+      // read straight after the key (the dialog mounts a frame later, so that one passes either way).
+      await page.keyboard.press("Enter");
+      // The wizard's step region holds the ledger, the held row with its reason, and the alert under it.
+      await expectAccessible(page, {
+        within: page.getByRole("region", { name: `Set up ${ANCESTORS.year} ${SET}`, exact: true }),
+        label: "Build step, Match Cards refused",
+      });
+      // Still up after both themes: axe read the refusal, and the held door opened nothing.
+      await expect(refusal).toBeVisible();
+      await expect(dialog).toHaveCount(0);
+      const axeAt = Date.now();
+
       // R5: the tail is our own commit (no marketplace call): 7 s. Measured 2.6 s from the confirm.
       await expect.poll(async () => (await setupNow()).jobs.counts, poll).toEqual({ ...NONE, built: 1 });
+      test.info().annotations.push({
+        type: "lease window (ms after the confirm answered)",
+        description: `alert ${alertAt - leaseAt}, held read ${heldAt - leaseAt}, axe done ${axeAt - leaseAt}, built seen ${Date.now() - leaseAt}`,
+      });
       // Once confirmed, the same attempt is refused as data: the row is no longer parked.
       expect(await client.call("match_cards_confirm", { ...bound, actions })).toEqual({
         ok: false,
@@ -290,6 +358,7 @@ test(
       // ══ 7. THE PAGE: the ledger reads the row built, and the Set Builder lists the chosen cards ══
       await expect(baseRow).toHaveText(/^Base: Built\b/);
       await expect(page.getByRole("button", { name: "Match Cards for Base", exact: true })).toHaveCount(0);
+      await expect(page.getByText("An agent is confirming this row.", { exact: true })).toHaveCount(0);
       // Navigation lives in the URL: Back returns to API Keys, where the key is revoked.
       await page.goBack();
       await expect(page.getByRole("button", { name: "Add new key" })).toBeVisible();
