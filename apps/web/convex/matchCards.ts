@@ -389,14 +389,19 @@ async function dropConfirmLease(
 /**
  * Whether `userId` is the row's run actor: the admin whose session the commit runs as. The browser's lease
  * mutations answer only to that admin, as `gateFor` does for the MCP, so another admin cannot take, extend
- * or free a lease on a row fetched as someone else. A row that is gone answers `true`, so the caller's own
+ * or free a lease on a row fetched as someone else (a run whose actor was cleared answers `true` to any admin).
+ * A row that is gone answers `true`, so the caller's own
  * compare-and-set says why it cannot proceed; an admin is never told anything about a row that is not theirs.
  */
 async function isRunActor(ctx: MutationCtx, jobId: Id<"setUpJobs">, userId: string): Promise<boolean> {
   const job = await ctx.db.get(jobId);
   if (!job) return true;
   const run = await ctx.db.get(job.runId);
-  return run !== null && effectiveActorOf(run) === userId;
+  if (run === null) return false;
+  // A run with no actor (tombstoned after a refused actor) belongs to no one in particular: any admin may take, extend
+  // or free its browser lease, as the browser's Confirm could before this check. The MCP's `gateFor` is unchanged.
+  const actor = effectiveActorOf(run);
+  return actor === null || actor === userId;
 }
 
 const MCP_REFUSALS: Record<LeaseRefusal, string> = {

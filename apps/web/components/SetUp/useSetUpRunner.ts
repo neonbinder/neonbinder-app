@@ -202,7 +202,9 @@ export function useMatchCardsSession(job: SetUpJobView | null): MatchCardsSessio
             },
             commit: async (args) => {
               await renew();
-              return await deps.commit(args);
+              // The commit's own writes compare this lease in their transactions: a lease that lapsed after the
+              // renew (an agent has claimed the row since) writes nothing.
+              return await deps.commit({ ...args, confirmLease: { jobId: job.jobId, lease: mine.lease } });
             },
             // Nothing is written on a lease that is gone, the clean-up included.
             discard: async (leafId) => {

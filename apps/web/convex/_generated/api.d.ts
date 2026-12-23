@@ -352,6 +352,7 @@ import type * as lib_setLevelTeamWrite from "../lib/setLevelTeamWrite.js";
 import type * as lib_setTeamFromName from "../lib/setTeamFromName.js";
 import type * as lib_setUp_checklistConflict from "../lib/setUp/checklistConflict.js";
 import type * as lib_setUp_checklistMatchApply from "../lib/setUp/checklistMatchApply.js";
+import type * as lib_setUp_confirmLease from "../lib/setUp/confirmLease.js";
 import type * as lib_setUp_fetchDriverLoop from "../lib/setUp/fetchDriverLoop.js";
 import type * as lib_setUp_httpDeps from "../lib/setUp/httpDeps.js";
 import type * as lib_setUp_leafBuild from "../lib/setUp/leafBuild.js";
@@ -879,6 +880,7 @@ declare const fullApi: ApiFromModules<{
   "lib/setTeamFromName": typeof lib_setTeamFromName;
   "lib/setUp/checklistConflict": typeof lib_setUp_checklistConflict;
   "lib/setUp/checklistMatchApply": typeof lib_setUp_checklistMatchApply;
+  "lib/setUp/confirmLease": typeof lib_setUp_confirmLease;
   "lib/setUp/fetchDriverLoop": typeof lib_setUp_fetchDriverLoop;
   "lib/setUp/httpDeps": typeof lib_setUp_httpDeps;
   "lib/setUp/leafBuild": typeof lib_setUp_leafBuild;

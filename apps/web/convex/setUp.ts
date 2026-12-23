@@ -225,6 +225,12 @@ const jobRowValidator = v.object({
    * `browser`: the admin's own Match Cards (another tab) is.
    */
   confirming: v.optional(v.union(v.literal("agent"), v.literal("browser"))),
+  /**
+   * `confirming: "browser"` and the caller is the admin whose Match Cards holds the row (the run's actor): the
+   * ledger may say "another tab". Computed against the caller on the server; never an identity. Absent for any
+   * other viewer.
+   */
+  heldByYou: v.optional(v.literal(true)),
   attempts: v.number(),
 });
 
@@ -1061,6 +1067,17 @@ export async function reportJob(
     if (options.lease !== undefined && options.lease !== job.confirmingUntil) {
       return { ok: false as const, reason: "stale" as const };
     }
+    // NEO-942: a report bound to neither (a re-run's park, a plain report) must not clear a lease somebody holds
+    // right now: the tail's report carries its batch and the browser's confirm its lease, so neither lands here.
+    // Refused before any patch; once the lease has lapsed the report lands as it always did.
+    if (
+      options.lease === undefined &&
+      options.batchId === undefined &&
+      job.confirmingUntil !== undefined &&
+      job.confirmingUntil > Date.now()
+    ) {
+      return { ok: false as const, reason: "stale" as const };
+    }
   } else {
     return { ok: false as const, reason: "notBuilding" as const };
   }
@@ -1386,10 +1403,13 @@ export const jobs = query({
   args: { setId: v.id("selectorOptions") },
   returns: v.array(jobRowValidator),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await requireAdmin(ctx);
     const run = await runOfSet(ctx, args.setId);
     if (!run) return [];
-    return (await orderedJobsOf(ctx, run, args.setId, Date.now())).map((entry) => entry.row);
+    const isActor = effectiveActorOf(run) === userId;
+    return (await orderedJobsOf(ctx, run, args.setId, Date.now())).map(({ row }) =>
+      isActor && row.confirming === "browser" ? { ...row, heldByYou: true as const } : row,
+    );
   },
 });
 

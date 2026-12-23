@@ -81,6 +81,8 @@ export interface SetUpJobView {
    * confirm is committing it; `browser`: the admin's own Match Cards (another tab) is.
    */
   confirming?: "agent" | "browser";
+  /** `confirming: "browser"` and the viewer is the admin whose Match Cards holds it (the run's actor). */
+  heldByYou?: true;
   attempts: number;
 }
 

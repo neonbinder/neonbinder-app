@@ -2015,7 +2015,10 @@ describe("NEO-942: matchCards exposes admin-gated calls only; the commit tail is
   );
   test("the actor check reads the run through effectiveActorOf, as the MCP's gate does", () => {
     const at = src.indexOf("async function isRunActor(");
-    expect(src.slice(at, src.indexOf("\n}", at))).toMatch(/effectiveActorOf\(run\) === userId/);
+    const body = src.slice(at, src.indexOf("\n}", at));
+    expect(body).toMatch(/effectiveActorOf\(run\)/);
+    // A run with no actor answers any admin; one with an actor answers only that admin.
+    expect(body).toMatch(/actor === null \|\| actor === userId/);
   });
   test("the browser's claim, renew and release carry no identity in their args", () => {
     for (const name of ["claimBrowserConfirm", "renewBrowserConfirm", "releaseBrowserConfirm"]) {

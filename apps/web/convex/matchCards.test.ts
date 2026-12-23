@@ -643,6 +643,69 @@ describe("the browser's Match Cards Confirm takes the same lease", () => {
     });
   });
 
+  describe("a run with no actor (tombstoned after a refused actor)", () => {
+    const asOther = (t: T) => t.withIdentity(OTHER_ADMIN);
+    const tombstone = (t: T, w: World) =>
+      t.run(async (ctx) => ctx.db.patch(w.run, { actorUserId: undefined, actorCleared: true }));
+
+    test("any admin's claim, renew and release go through, as the browser's Confirm did before the actor check", async () => {
+      const t = newT();
+      const w = await parkedWorld(t);
+      await tombstone(t, w);
+      const taken = await asOther(t).mutation(api.matchCards.claimBrowserConfirm, { jobId: w.job, attempt: 2, batchId: BATCH });
+      if (!taken.ok) throw new Error(`claim refused: ${taken.reason}`);
+      expect(await t.run(async (ctx) => ctx.db.get(w.job))).toMatchObject({ confirmingUntil: taken.lease, confirmingBy: "browser" });
+      vi.setSystemTime(Date.now() + 1_000);
+      const renewed = await asOther(t).mutation(api.matchCards.renewBrowserConfirm, { jobId: w.job, lease: taken.lease });
+      expect(renewed).toMatchObject({ ok: true });
+      if (!renewed.ok) throw new Error("renew refused");
+      await asOther(t).mutation(api.matchCards.releaseBrowserConfirm, { jobId: w.job, lease: renewed.lease });
+      expect((await t.run(async (ctx) => ctx.db.get(w.job)))!.confirmingUntil).toBeUndefined();
+    });
+
+    test("the MCP's gate is unchanged: a run with no actor still refuses every admin's questions", async () => {
+      const t = newT();
+      const w = await parkedWorld(t);
+      await tombstone(t, w);
+      for (const identity of [ADMIN, OTHER_ADMIN]) {
+        expect(await t.withIdentity(identity).action(api.matchCards.questions, { setId: w.set, jobId: w.job })).toEqual({
+          ok: false,
+          reason: FETCHED_BY_ANOTHER_ADMIN,
+        });
+      }
+    });
+  });
+
+  describe("the web row says whose hold it is without saying who", () => {
+    const rowFor = async (t: T, w: World, as: typeof ADMIN) =>
+      (await t.withIdentity(as).query(api.setUp.jobs, { setId: w.set })).find((j) => j.jobId === w.job)!;
+
+    test("heldByYou is on a browser hold for the run's admin only; an agent's hold and a lapsed lease never carry it", async () => {
+      const t = newT();
+      const w = await parkedWorld(t);
+      await claim(t, w);
+      expect(await rowFor(t, w, ADMIN)).toMatchObject({ confirming: "browser", heldByYou: true });
+      const other = await rowFor(t, w, OTHER_ADMIN);
+      expect(other).toMatchObject({ confirming: "browser" });
+      expect(other).not.toHaveProperty("heldByYou");
+      // No identity travels with it.
+      expect(JSON.stringify(other)).not.toContain(ACTOR);
+      await t.run(async (ctx) => ctx.db.patch(w.job, { confirmingBy: "tail" }));
+      expect(await rowFor(t, w, ADMIN)).not.toHaveProperty("heldByYou");
+      await t.run(async (ctx) => ctx.db.patch(w.job, { confirmingBy: "browser", confirmingUntil: 1 }));
+      expect(await rowFor(t, w, ADMIN)).not.toHaveProperty("heldByYou");
+    });
+
+    test("a run with no actor has no admin whose hold it is", async () => {
+      const t = newT();
+      const w = await parkedWorld(t);
+      await t.run(async (ctx) => ctx.db.patch(w.run, { actorUserId: undefined, actorCleared: true }));
+      await t.withIdentity(OTHER_ADMIN).mutation(api.matchCards.claimBrowserConfirm, { jobId: w.job, attempt: 2, batchId: BATCH });
+      expect(await rowFor(t, w, OTHER_ADMIN)).toMatchObject({ confirming: "browser" });
+      expect(await rowFor(t, w, OTHER_ADMIN)).not.toHaveProperty("heldByYou");
+    });
+  });
+
   describe("renew", () => {
     const renew = (t: T, w: World, lease: number) => asActor(t).mutation(api.matchCards.renewBrowserConfirm, { jobId: w.job, lease });
 
@@ -753,6 +816,47 @@ describe("the browser's Match Cards Confirm takes the same lease", () => {
       const t = newT();
       const w = await parkedWorld(t);
       expect(await report(t, w, { attempt: 1 })).toEqual({ ok: false, reason: "stale" });
+    });
+
+    test("a report bound to neither a lease nor a batch is refused while a lease is live, and lands once it has lapsed", async () => {
+      const t = newT();
+      const w = await parkedWorld(t);
+      // An agent's confirm holds the row (its tail's report carries a batch; this one carries nothing).
+      await asActor(t).action(api.matchCards.confirm, confirmArgs(w));
+      const held = (await t.run(async (ctx) => ctx.db.get(w.job)))!;
+      expect(held.confirmingBy).toBe("tail");
+      expect(await report(t, w, {})).toEqual({ ok: false, reason: "stale" });
+      expect(await report(t, w, { outcome: { kind: "failed", failure: "x" } })).toEqual({ ok: false, reason: "stale" });
+      // Refused before any patch: the row and the tail's lease are exactly as they were.
+      expect(await t.run(async (ctx) => ctx.db.get(w.job))).toEqual(held);
+      // The browser's own lease holds against it too.
+      const mine = await parkedWorld(t);
+      const taken = await claim(t, mine);
+      if (!taken.ok) throw new Error("claim refused");
+      expect(await report(t, mine, {})).toEqual({ ok: false, reason: "stale" });
+      expect(await t.run(async (ctx) => ctx.db.get(mine.job))).toMatchObject({ confirmingUntil: taken.lease, confirmingBy: "browser" });
+      // Once the lease has lapsed the report lands as it always did.
+      vi.setSystemTime(held.confirmingUntil! + 1);
+      expect(await report(t, w, {})).toEqual({ ok: true });
+      expect(await t.run(async (ctx) => ctx.db.get(w.job))).toMatchObject({ status: "built" });
+    });
+
+    test("the tail's report (bound to its batch) and the browser's (bound to its lease) are not affected", async () => {
+      const t = newT();
+      const w = await parkedWorld(t);
+      const taken = await claim(t, w);
+      if (!taken.ok) throw new Error("claim refused");
+      expect(await report(t, w, { lease: taken.lease })).toEqual({ ok: true });
+      const tail = await parkedWorld(t);
+      await asActor(t).action(api.matchCards.confirm, confirmArgs(tail));
+      expect(
+        await t.mutation(internal.setUpExecutor.settle, {
+          jobId: tail.job,
+          attempt: 2,
+          batchId: BATCH,
+          outcome: { kind: "built" },
+        }),
+      ).toEqual({ ok: true });
     });
   });
 

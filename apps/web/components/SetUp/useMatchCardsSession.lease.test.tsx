@@ -35,6 +35,8 @@ let claimAnswer: unknown;
 let renewAnswers: unknown[];
 let renewCount: number;
 let commits: number;
+/** The args of each commit write (not the pairs read, not the gate). */
+let commitArgs: Array<Record<string, unknown>>;
 
 const KIND_OF: Record<string, Kind> = {
   "matchCards:claimBrowserConfirm": "claim",
@@ -59,6 +61,7 @@ const convexStub = {
     if ("pairs" in args) return [];
     commits += 1;
     order.push("write");
+    commitArgs.push(args);
     return { batchId: "gate", gateLinks: [], unknownTeams: [] };
   }),
 };
@@ -70,6 +73,7 @@ beforeEach(() => {
   calls = [];
   order = [];
   commits = 0;
+  commitArgs = [];
   renewCount = 0;
   claimAnswer = { ok: true, lease: 12345 };
   renewAnswers = [
@@ -105,6 +109,14 @@ describe("Match Cards' Confirm and the row's confirm lease", () => {
     // The report is bound to the claim it read (attempt) and the lease it holds now.
     expect(calls[3].args).toEqual({ jobId: "job1", attempt: 3, outcome: { kind: "built" }, lease: 33333 });
     expect(calls[4].args).toEqual({ jobId: "job1", lease: 33333 });
+  });
+
+  test("the commit carries the lease it holds, so its own writes compare it in their transaction", async () => {
+    await confirmOnce(parked);
+    // The gate (resolve) is a read and carries none; the commit carries the lease its renew just answered.
+    expect(commitArgs).toHaveLength(2);
+    expect(commitArgs[0]).not.toHaveProperty("confirmLease");
+    expect(commitArgs[1]).toMatchObject({ confirmLease: { jobId: "job1", lease: 33333 } });
   });
 
   test("a lease lost before a write aborts: nothing more is written, nothing is reported, no release is sent", async () => {

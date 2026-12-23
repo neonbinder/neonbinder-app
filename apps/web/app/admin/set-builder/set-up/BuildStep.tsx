@@ -17,6 +17,7 @@ import {
 import { liveSearchParams, noteSearchWrite } from "@/components/SetSelector/live-search-params";
 import { resetSitting } from "@/components/SetSelector/tidy/walk-order";
 import BuildLedger, {
+  CONFIRMING_ROW_BROWSER_OTHER_TEXT,
   CONFIRMING_ROW_BROWSER_TEXT,
   CONFIRMING_ROW_TEXT,
   summarizeBuild,
@@ -216,27 +217,18 @@ export default function BuildStep({
   const [matchingJobId, setMatchingJobId] = useState<Id<"setUpJobs"> | null>(null);
   const closeMatch = useCallback(() => setMatchingJobId(null), []);
   // Why a Match Cards Confirm was refused (a confirm holds the row), and for which row: said under the ledger
-  // until that row's confirm lets go, the row leaves Match Cards, or the next try. `count` keys the alert so an
-  // identical repeat is announced again; `held` is set once the row's live `confirming` has been seen.
+  // until the next Match Cards press on any row (`onPress` clears it). It stays when the row's hold lets go or the
+  // row moves on, so the alert a screen reader was told about is never taken away under it. `count` keys the alert
+  // so an identical repeat is announced again.
   const [matchRefusal, setMatchRefusal] = useState<{
-    jobId: Id<"setUpJobs">;
     name: string;
     reason: string;
     count: number;
-    held: boolean;
   } | null>(null);
   const refusalCount = useRef(0);
   const matchingJob = matchingJobId ? jobs?.find((job) => job.jobId === matchingJobId && job.status === "parked") : undefined;
   // The row moved on (built, failed): a later park must not reopen a dialog nobody asked for.
   if (matchingJobId && jobs && !matchingJob) setMatchingJobId(null);
-  // The refusal ends with its row's hold: it goes when that row's `confirming` lets go (after being seen), or
-  // when the row is no longer parked.
-  const refusedRow = matchRefusal ? jobs?.find((job) => job.jobId === matchRefusal.jobId) : undefined;
-  if (matchRefusal && jobs) {
-    if (!refusedRow || refusedRow.status !== "parked") setMatchRefusal(null);
-    else if (refusedRow.confirming && !matchRefusal.held) setMatchRefusal({ ...matchRefusal, held: true });
-    else if (!refusedRow.confirming && matchRefusal.held) setMatchRefusal(null);
-  }
 
   const { derived, params, walk, walkJob, tidyAll, startTidyAll, reportAttention, reportRunCount, countLeafIds } = useBuildTidyAll(jobs);
 
@@ -344,7 +336,14 @@ export default function BuildStep({
                 // A confirm holds the row (an agent's, or this admin's own Match Cards in another tab):
                 // Match Cards waits for it to let go.
                 ...(job.confirming
-                  ? { disabledReason: job.confirming === "browser" ? CONFIRMING_ROW_BROWSER_TEXT : CONFIRMING_ROW_TEXT }
+                  ? {
+                      disabledReason:
+                        job.confirming !== "browser"
+                          ? CONFIRMING_ROW_TEXT
+                          : job.heldByYou
+                            ? CONFIRMING_ROW_BROWSER_TEXT
+                            : CONFIRMING_ROW_BROWSER_OTHER_TEXT,
+                    }
                   : {}),
               },
             };
@@ -477,11 +476,9 @@ export default function BuildStep({
           onClose={closeMatch}
           onRefused={(reason) =>
             setMatchRefusal({
-              jobId: matchingJob.jobId,
               name: matchingJob.name,
               reason,
               count: ++refusalCount.current,
-              held: false,
             })
           }
           restoreFocusRef={restoreRef}
