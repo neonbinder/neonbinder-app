@@ -9,6 +9,7 @@
 # Usage:
 #   wait-for-jobs.sh [--repo OWNER/REPO] [--run-id ID] [--attempt N]
 #       [--interval SECONDS] [--timeout-min MINUTES]
+#       [--jobs-out FILE]
 #       --pattern REGEX --count N [--pattern REGEX --count N ...]
 #
 # Defaults come from GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT;
@@ -41,12 +42,17 @@
 # unknown is red, fail closed). seed-mobile uses it to skip the reset and the
 # mobile pass after a red desktop pass.
 #
+# NEO-935: with --jobs-out FILE, the matched (and de-duplicated) jobs are written
+# to FILE as one JSON array, each with the `steps` the API listed, once all are
+# done. FILE is removed first, so a failed wait never leaves an older list behind.
+#
 # Exit: 0 all done, 1 error or timeout, 2 usage error.
 
 set -euo pipefail
 
 repo="${GITHUB_REPOSITORY:-}" run_id="${GITHUB_RUN_ID:-}" attempt="${GITHUB_RUN_ATTEMPT:-}"
 interval=10 timeout_min=55
+jobs_out=""
 patterns=() counts=()
 pending_pattern=""
 num='^[0-9]+(\.[0-9]+)?$'
@@ -58,6 +64,9 @@ while [[ $# -gt 0 ]]; do
     --attempt)     attempt="${2:-}"; shift 2 ;;
     --interval)    interval="${2:-}"; shift 2 ;;
     --timeout-min) timeout_min="${2:-}"; shift 2 ;;
+    --jobs-out)
+      jobs_out="${2:-}"; [[ -n "$jobs_out" ]] || { echo "usage error: empty --jobs-out" >&2; exit 2; }
+      shift 2 ;;
     --pattern)
       [[ -z "$pending_pattern" ]] || { echo "usage error: --pattern needs a --count before the next --pattern" >&2; exit 2; }
       pending_pattern="${2:-}"; [[ -n "$pending_pattern" ]] || { echo "usage error: empty --pattern" >&2; exit 2; }
@@ -76,6 +85,8 @@ done
   || { echo "usage error: --repo, --run-id and --attempt (or GITHUB_REPOSITORY/GITHUB_RUN_ID/GITHUB_RUN_ATTEMPT) are required" >&2; exit 2; }
 [[ "$run_id" =~ ^[0-9]+$ && "$attempt" =~ ^[0-9]+$ ]] || { echo "usage error: --run-id and --attempt must be integers" >&2; exit 2; }
 [[ "$interval" =~ $num && "$timeout_min" =~ $num ]] || { echo "usage error: --interval and --timeout-min must be numbers" >&2; exit 2; }
+
+[[ -z "$jobs_out" ]] || rm -f "$jobs_out"
 
 endpoint="repos/${repo}/actions/runs/${run_id}/attempts/${attempt}/jobs?per_page=100"
 timeout_s=$(awk -v m="$timeout_min" 'BEGIN { printf "%.3f", m * 60 }')
@@ -139,6 +150,12 @@ while true; do
         bad=$(jq --arg p "${patterns[$i]}" '[.[] | select((.name | sub("^E2E / "; "")) | test($p)) | select(.conclusion != "success")] | length' <<<"$jobs_json")
         [[ "$bad" == "0" ]] || all_success=false
       done
+      if [[ -n "$jobs_out" ]]; then
+        all_patterns=$(printf '%s\n' "${patterns[@]}" | jq -R . | jq -s -c .)
+        jq -c --argjson ps "$all_patterns" \
+          '[.[] | select((.name | sub("^E2E / "; "")) as $n | any($ps[]; . as $p | $n | test($p)))]' \
+          <<<"$jobs_json" > "$jobs_out"
+      fi
       echo "all_success=${all_success}"
       if [[ -n "${GITHUB_OUTPUT:-}" ]]; then echo "all_success=${all_success}" >> "$GITHUB_OUTPUT"; fi
       rm -f "${TMPDIR:-/tmp}/wait-for-jobs.$$.err"

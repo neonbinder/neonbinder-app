@@ -228,7 +228,8 @@ describe("fetchBscChecklist with a Set Up run", () => {
     const t = convexTest(schema, modules);
     const set = await seedSetWithRun(t);
     const filters = { ...SCOPE, variantName: ["anime"] };
-    wire.checklistStatus = [500];
+    // NEO-936: both the send and its one server-error retry.
+    wire.checklistStatus = [500, 500];
 
     const failed = await fetchChecklist(t, filters, set);
     expect(failed.success).toBe(false);
@@ -237,11 +238,11 @@ describe("fetchBscChecklist with a Set Up run", () => {
 
     const retried = await fetchChecklist(t, filters, set);
     expect(retried.success).toBe(true);
-    expect(wire.checklist).toHaveLength(2);
+    expect(wire.checklist).toHaveLength(3);
     expect(await cacheHeaders(t)).toMatchObject([{ status: "ok", generation: 2 }]);
 
     await fetchChecklist(t, filters, set);
-    expect(wire.checklist).toHaveLength(2);
+    expect(wire.checklist).toHaveLength(3);
   });
 
   test("a request another attempt is fetching is waited for, then fetched live when the wait runs out, and the header is left to its owner", async () => {

@@ -55,6 +55,7 @@ import { hasAttribute } from "./lib/cardAttributes";
 import { normalizeStickerCaption } from "./lib/stickerCaption";
 import { nameKeyOf, takeFactsInto } from "./lib/tidyOpenPass";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
+import { stripInvisible } from "./lib/stripInvisible";
 import { hasCardName } from "../lib/cards/unnamed-card";
 import { cardPlayerNamesText } from "../lib/cards/card-player-names";
 import { teamFullName } from "../lib/teams/team-name";
@@ -432,14 +433,74 @@ type NameSpec = {
   proofLeafId?: Id<"selectorOptions">;
 };
 
-const keyMatches = (key: string) => (name: string) => normalizeEntityName(name) === key;
+/**
+ * The key is the production one: `nameAndKey(printed).key`, with the characters
+ * the name key reads as separators left in (so "Ana\u2028Test" is two words, as
+ * on the tile). A stored name matches when it carries that key as it is. Only on
+ * the fallback (`loose`, chosen by `answerKey` when no card carries the key as
+ * it is) does a stored name also match once its invisible characters are
+ * stripped (`stripInvisible`): the MCP's results show names stripped, so an echo
+ * may lack characters the stored spelling has. The web sends the stored string
+ * itself: identical behaviour.
+ */
+type AnswerKey = { key: string; loose: boolean };
+
+const keyMatches = ({ key, loose }: AnswerKey) => (name: string) =>
+  normalizeEntityName(name) === key || (loose && normalizeEntityName(stripInvisible(name)) === key);
+
+/** Whether a card holds a name of this kind under the key. */
+function cardHasName(card: Card, kind: "player" | "team", key: AnswerKey): boolean {
+  const matches = keyMatches(key);
+  if (kind === "team") return (card.pendingTeamNames ?? []).some(matches);
+  return (card.pendingPlayerNames ?? []).some(matches) || (card.playerLinks ?? []).some((l) => matches(l.nameOnCard));
+}
+
+/**
+ * The key of an answer's printed name. The key as printed is used, exactly, when
+ * a card carries it as it is. Only when none does is the looser reading tried
+ * (`loose`): stored names with their invisible characters stripped, and the key
+ * of the printed name with its own invisible characters stripped (an agent may
+ * echo a name that carries them where the stored one does not).
+ */
+function answerKey(printed: string, cards: Card[], kind: "player" | "team"): AnswerKey {
+  const key = nameAndKey(printed).key;
+  const exact: AnswerKey = { key, loose: false };
+  if (cards.some((c) => cardHasName(c, kind, exact))) return exact;
+  const loose: AnswerKey = { key, loose: true };
+  if (cards.some((c) => cardHasName(c, kind, loose))) return loose;
+  const stripped = stripInvisible(printed);
+  if (stripped === printed) return loose;
+  let strippedKey: string;
+  try {
+    strippedKey = nameAndKey(stripped).key;
+  } catch {
+    return loose;
+  }
+  const strippedAnswer: AnswerKey = { key: strippedKey, loose: true };
+  return cards.some((c) => cardHasName(c, kind, strippedAnswer)) ? strippedAnswer : loose;
+}
+
+/**
+ * The name handed to the writer: the answer's own spelling when it has the
+ * stored name's key (as the tile does), else the card's stored spelling, which
+ * the writer matches by key.
+ */
+function nameForWriter(printed: string, stored: string | undefined): string {
+  return stored === undefined || nameAndKey(printed).key === nameAndKey(stored).key ? printed : stored;
+}
+
+/** The spelling a card holds for the answered name while it waits, for the writers that match by stored key. */
+function waitingNameOn(card: Card, kind: "player" | "team", key: AnswerKey): string | undefined {
+  const names = kind === "team" ? card.pendingTeamNames : card.pendingPlayerNames;
+  return (names ?? []).find(keyMatches(key));
+}
 
 /** One card against a name answer: already so, refused, waiting to be written, or not for this card. */
 async function classifyName(
   ctx: MutationCtx,
   card: Card,
   spec: NameSpec,
-  key: string,
+  key: AnswerKey,
 ): Promise<CardOutcome | "waiting"> {
   const id = card._id as string;
   if (spec.kind === "team") {
@@ -468,7 +529,7 @@ async function classifyName(
 }
 
 /** Whether a card now reads as the answer's end state. */
-function nameEndState(card: Card, spec: NameSpec, key: string): boolean {
+function nameEndState(card: Card, spec: NameSpec, key: AnswerKey): boolean {
   if (spec.kind === "team") {
     const teamId = spec.apply.kind === "linkTeam" ? spec.apply.teamId : undefined;
     return (
@@ -495,9 +556,9 @@ function nameEndState(card: Card, spec: NameSpec, key: string): boolean {
  */
 async function nameFlow(st: PageState, spec: NameSpec): Promise<void> {
   const { ctx } = st;
-  let key: string;
+  let key: AnswerKey;
   try {
-    key = nameAndKey(spec.printed).key;
+    key = answerKey(spec.printed, st.live, spec.kind);
   } catch (error) {
     const reason = reasonOf(error);
     if (reason === null) throw error;
@@ -512,12 +573,14 @@ async function nameFlow(st: PageState, spec: NameSpec): Promise<void> {
   }
   if (waiting.length === 0) return;
   const head = waiting[0];
+  const storedName = nameForWriter(spec.printed, waitingNameOn(head, spec.kind, key));
   // A refusal here propagates, as the tile's own answer would throw: the page rolls back (an alias or a sport
   // written before the throw included) and the action reports the reason for the page's cards.
   await applyAnswer(ctx, st.userId, {
     cardId: head._id,
     kind: spec.kind,
-    name: spec.printed,
+    // The writer matches the card's own stored name by key, so it is handed that spelling.
+    name: storedName,
     sportId: spec.sportId,
     input: spec.head,
     offered: spec.offered === true,
@@ -525,16 +588,23 @@ async function nameFlow(st: PageState, spec: NameSpec): Promise<void> {
     ...(spec.proven !== undefined && spec.proofLeafId === head.selectorOptionId ? { proven: spec.proven } : {}),
   });
   st.outcomes.set(head._id, applied(head._id));
-  await rest(st, spec, key, waiting.slice(1));
+  await rest(st, spec, key, waiting.slice(1), nameAndKey(storedName).key);
 }
 
 /** Apply to all, for the waiting cards after the first; each is read again to say what happened. */
-async function rest(st: PageState, spec: NameSpec, key: string, cards: Card[]): Promise<void> {
+async function rest(
+  st: PageState,
+  spec: NameSpec,
+  key: AnswerKey,
+  cards: Card[],
+  /** The key the cards store the name under, when it differs from the answer's (invisible characters). */
+  writeKey: string = key.key,
+): Promise<void> {
   if (cards.length === 0) return;
   await applyNameToCardsImpl(st.ctx, {
     cardIds: cards.map((c) => c._id),
     kind: spec.kind,
-    key,
+    key: writeKey,
     answer: spec.apply,
     userId: st.userId,
   });
@@ -589,9 +659,9 @@ async function createPlayerFlow(
     });
     return;
   }
-  let key: string;
+  let key: AnswerKey;
   try {
-    key = nameAndKey(answer.printed).key;
+    key = answerKey(answer.printed, st.live, "player");
   } catch (error) {
     const reason = reasonOf(error);
     if (reason === null) throw error;
@@ -614,10 +684,12 @@ async function createPlayerFlow(
   }
   if (waiting.length === 0) return;
   const head = waiting[0];
+  // The writer matches the card's own stored name by key, so it is handed that spelling (as nameFlow does).
+  const storedName = nameForWriter(answer.printed, waitingNameOn(head, "player", key));
   // A refusal here propagates: the new player would otherwise stay behind a card that did not take it.
   const { playerId } = await createPlayerImpl(ctx, st.userId, {
     cardId: head._id,
-    name: answer.printed,
+    name: storedName,
     sportId: answer.sportId,
     ...(answer.oneNamePlayer ? { oneNamePlayer: true as const } : {}),
     ...((answer.excludedCareerTeamNames?.length ?? 0) > 0
@@ -650,6 +722,7 @@ async function createPlayerFlow(
     },
     key,
     waiting.slice(1),
+    nameAndKey(storedName).key,
   );
   const summary = await playerSummary(ctx, playerId);
   if (summary) st.player = summary;

@@ -59,7 +59,11 @@ gate run if an earlier one failed.
   pushes, so it merges through the merge queue (3q), or in this flow with the
   `run-e2e` label so a real `E2E / e2e` result exists.
 - Any check not green → stop. Tell the user to fix it or wait for CI to finish first;
-  do not merge a red PR.
+  do not merge a red PR. One exception (NEO-935): a rescued run leaves its
+  `E2E / shard-*` jobs red while `E2E / e2e` and `CI Gate` are `success`. That
+  is green only if the run has a `pw-rescue-*` artifact whose `verdict.json`
+  says `"rescued": true`; log it on the `ci-fail` ticket (`pr-queue`, "Rescued
+  tests").
 - `mergeable != MERGEABLE` → stop, report the conflict.
 
 ### 3. Merge authorization

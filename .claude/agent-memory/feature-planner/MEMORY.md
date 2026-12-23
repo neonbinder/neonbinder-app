@@ -127,6 +127,7 @@
 - [Team in free text = span lookups, off the store txn](team-in-free-text-is-span-lookups-keep-it-out-of-store-transactions.md) — spans x name+alias index ~2 ops/span; search index saturates; schedule, don't charge sync stores
 - [Same-name identity needs ground-truth pairs](same-name-identity-needs-ground-truth-pairs.md) — score fields on known pairs; birth city strong, position and jersey weak; resolve careers before writing (NEO-835)
 - [College basketball stints span two years](college-basketball-stints-span-two-years.md) — season L is {L-1, L}; classify, approve and undo all assume {S,S} (NEO-835)
+- [Machine callers: public functions under a minted JWT](machine-callers-run-public-functions-under-a-minted-jwt.md) — *As variants skip requireAdmin; MCP/key/OAuth callers loop back with a Clerk-minted JWT
 - [Smart binder suggestion rules](smart-binder-suggestion-rules.md) — parallels hidden only for display; copies setting default off on every surface; boxed copies could fit
 - [Chip rules: birth vs saved cards](chip-rules-birth-vs-saved-cards.md) — birth-only chip rules need a re-check hook + backfill; isTeamCardShape also keys matching
 - [Set Up stage rules live in components](set-up-stage-rules-live-in-components.md) — Base/Reconcile/Group/Match Cards seeds+reducers, fetch/build drivers in tsx; port to convex/lib first

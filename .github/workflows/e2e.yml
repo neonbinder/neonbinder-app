@@ -29,6 +29,18 @@ on:
         required: false
         type: string
         default: ""
+    # NEO-935: a red shard makes this whole called workflow `failure` for the
+    # caller even when the `e2e` gate job passed on a rescued test, so the gate
+    # job's own result and whether a rescue happened are exported. CI Gate
+    # accepts a `failure` only with gate_result=success AND rescued=true
+    # (ci-gate-verdict.sh).
+    outputs:
+      gate_result:
+        description: "Result of the `e2e` gate job"
+        value: ${{ jobs.e2e.result }}
+      rescued:
+        description: "'true' when the gate passed because a red pass was rescued"
+        value: ${{ jobs.e2e.outputs.rescued }}
   workflow_dispatch:
     inputs:
       preview_url:
@@ -77,6 +89,12 @@ permissions:
 #   seed         → mirror the Convex env switches, scripted reset
 #                  (e2e-baseline.sh), then the `setup` project (the global
 #                  baseline) as worker 0.
+#   rescue-desktop, rescue-mobile (NEO-935, e2e-rescue.yml): only when that
+#                  pass has a shard that did not succeed. If the pass is
+#                  otherwise complete and has 1 or 2 red tests, resets and
+#                  seeds the preview again and runs their spec files once with
+#                  --retries=0. The job is green ONLY when they all passed.
+#                  A green run never starts it.
 #   shard-desktop→ 8 x ubuntu-latest, `--project=e2e`. Each shard runs the spec
 #                  files that `shard-plan.mjs 8 <i> --project e2e` assigns it
 #                  (longest-first over the per-spec desktop timings from
@@ -92,8 +110,11 @@ permissions:
 #                  COMPLETED, whatever their result: the reset wipes the shared
 #                  preview, so it may only run after every desktop job is over.
 #                  The same wait step reads the shards' conclusions from that
-#                  API response (`desktop_green`, true only if all 8 are
-#                  `success`; anything unknown counts as red).
+#                  API response (all_success, true only if all 8 are
+#                  `success`; anything unknown counts as red). When it is not,
+#                  it also waits for rescue-desktop to complete (NEO-935);
+#                  `desktop_green` is true when the shards were green or the
+#                  rescue was (e2e-desktop-green.sh).
 #                  FAIL FAST (NEO-627): if desktop is not green, every step
 #                  that touches the preview (log capture, coverage read, reset,
 #                  `setup` project) is skipped, the job ends successfully with
@@ -109,7 +130,7 @@ permissions:
 #                  Convex env switches `seed` already set (nothing changes them
 #                  mid-run); it does the scripted reset and the `setup`
 #                  project as `seed` does. Needs `actions: read` (the caller
-#                  grants it); the wait step has a 55 min ceiling.
+#                  grants it); the wait steps have 55 and 47 min ceilings.
 #   shard-mobile → 8 x ubuntu-latest, `--project=e2e-mobile`, planned on the
 #                  mobile timings. `bootstrap` is a dependency of e2e-mobile
 #                  too, so each mobile shard re-seeds its account after the
@@ -119,7 +140,10 @@ permissions:
 #                  it). Merges every pass's report and is green iff every
 #                  upstream job succeeded AND every spec planned for a
 #                  project produced a passing result on it, and both seeds
-#                  passed. When desktop was red and the mobile pass was
+#                  passed. NEO-935: a red pass whose rescue succeeded also
+#                  passes, but only after the gate has re-run the rescue's
+#                  plan and judgement on its own downloads (`confirm`); the
+#                  red test stays red in the merged report. When desktop was red and the mobile pass was
 #                  skipped (fail fast), it fails with one plain message saying
 #                  so and checks only the desktop results.
 #   report       → merged JUnit as ONE "Playwright E2E" check, per-test timing
@@ -155,6 +179,8 @@ permissions:
 # reach the browser. Artifact names:
 # pw-report-seed-a<attempt>, pw-report-desktop-<i>-a<attempt>,
 # pw-report-seed-mobile-a<attempt>, pw-report-mobile-<i>-a<attempt>,
+# pw-rescue-desktop-a<attempt>, pw-rescue-mobile-a<attempt> (NEO-935: only
+# when a rescue ran; plan.json, verdict.json and the rescue's own reports),
 # pw-merged (unsuffixed; the report job keeps each name's latest attempt)
 # (+ convex-logs-*-a<attempt> on the first shard of each pass and each seed).
 
@@ -1403,6 +1429,28 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # NEO-935: one more try for 1 or 2 red desktop tests (e2e-rescue.yml). It
+  # resets the preview, so it `needs:` every desktop shard; seed-mobile waits
+  # for it before its own reset.
+  rescue-desktop:
+    needs: [setup, seed, shard-desktop]
+    if: ${{ !cancelled() && needs.setup.result == 'success' && needs.seed.result == 'success' && needs.shard-desktop.result != 'success' }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/e2e-rescue.yml
+    with:
+      pass: desktop
+      project: e2e
+      preview_url: ${{ needs.setup.outputs.url }}
+      convex_name: ${{ needs.setup.outputs.convex_name }}
+      seed_since_ms: ${{ needs.seed.outputs.seed_since_ms }}
+    secrets:
+      CONVEX_PREVIEW_DEPLOY_KEY: ${{ secrets.CONVEX_PREVIEW_DEPLOY_KEY }}
+      VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+      GCP_WIF_PROVIDER_DEV: ${{ secrets.GCP_WIF_PROVIDER_DEV }}
+      GCP_SERVICE_ACCOUNT_DEPLOYER_DEV: ${{ secrets.GCP_SERVICE_ACCOUNT_DEPLOYER_DEV }}
 
   seed-mobile:
     # The second pass's seed: the same Convex env switches, scripted reset and
@@ -1433,16 +1481,17 @@ jobs:
     needs: [setup, seed]
     if: ${{ !cancelled() && needs.setup.result == 'success' && needs.seed.result == 'success' }}
     runs-on: ubuntu-latest
-    # 45 for the job's own work + 55 for the wait step.
-    timeout-minutes: 100
+    # 45 for the job's own work + 55 for the shard wait + 47 for the rescue
+    # wait (NEO-935).
+    timeout-minutes: 150
     outputs:
       # NEO-330: wall-clock ms when this pass's seed began; the report job uses
       # it as the `since` boundary for the mobile shards' coverage call.
       seed_since_ms: ${{ steps.seed_start.outputs.since_ms }}
-      # NEO-627 fail fast: 'true' only when the wait step saw all 8 desktop
-      # shards conclude `success`. Empty or anything else means no reset ran;
-      # shard-mobile, the gate and report all read it.
-      desktop_green: ${{ steps.wait.outputs.all_success }}
+      # NEO-627 fail fast: 'true' only when all 8 desktop shards concluded
+      # `success`, or the desktop rescue passed (NEO-935). Empty or anything
+      # else means no reset ran; shard-mobile, the gate and report all read it.
+      desktop_green: ${{ steps.desktop.outputs.green }}
     # NEO-330: id-token:write for the WIF read of the reference-seed bundle
     # (see the `seed` job). Job-level replaces the workflow-level block.
     permissions:
@@ -1550,9 +1599,12 @@ jobs:
       # NEO-627: the same poll reads the shards' conclusions. wait-for-jobs.sh
       # writes all_success=true to $GITHUB_OUTPUT only when EVERY awaited job
       # concluded `success` (anything else, including a missing conclusion,
-      # is false). Every step below this one touches the preview, so each is
-      # conditioned on it: a red desktop pass ends this job successfully here
-      # with no reset, and shard-mobile is skipped (fail fast).
+      # is false). When it is false, the desktop rescue gets its turn first
+      # (NEO-935: it resets this same preview, so this job must not touch it
+      # until the rescue is over). Every step after "desktop" touches the
+      # preview, so each is conditioned on it: a red desktop pass ends this job
+      # successfully there with no reset, and shard-mobile is skipped (fail
+      # fast).
       - name: Wait for the desktop pass to finish (desktop shards)
         id: wait
         timeout-minutes: 55
@@ -1563,8 +1615,28 @@ jobs:
             --interval 10 --timeout-min 53 \
             --pattern '^shard-desktop \(' --count 8
 
+      # The nested job is listed as `rescue-desktop / rescue` (bare
+      # `rescue-desktop` when skipped). 45 min: the rescue's own ceiling is 40.
+      - name: Wait for the desktop rescue
+        id: rescue_wait
+        if: steps.wait.outputs.all_success != 'true'
+        timeout-minutes: 47
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          "$GITHUB_WORKSPACE/.github/scripts/wait-for-jobs.sh" \
+            --interval 10 --timeout-min 45 \
+            --pattern '^rescue-desktop( / rescue)?$' --count 1
+
+      - name: Desktop pass result
+        id: desktop
+        env:
+          R_SHARDS_GREEN: ${{ steps.wait.outputs.all_success }}
+          R_RESCUE_GREEN: ${{ steps.rescue_wait.outputs.all_success }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/e2e-desktop-green.sh" >> "$GITHUB_OUTPUT"
+
       - name: Start Convex log capture (seed-mobile)
-        if: steps.wait.outputs.all_success == 'true'
+        if: steps.desktop.outputs.green == 'true'
         working-directory: apps/web
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_PREVIEW_DEPLOY_KEY }}
@@ -1589,7 +1661,7 @@ jobs:
       # The desktop pass's lookups, read BEFORE the reset below wipes them.
       # `since` is the desktop seed's start (seed job output). Non-failing.
       - name: Enrichment fixture coverage (desktop shards drained)
-        if: steps.wait.outputs.all_success == 'true'
+        if: steps.desktop.outputs.green == 'true'
         working-directory: apps/web
         continue-on-error: true
         env:
@@ -1614,7 +1686,7 @@ jobs:
       # explicitly beats the backend's first-year-row inference.
       - name: Record seed start time
         id: seed_start
-        if: steps.wait.outputs.all_success == 'true'
+        if: steps.desktop.outputs.green == 'true'
         run: |
           since_ms=$(date +%s%3N)
           echo "NB_SEED_SINCE_MS=${since_ms}" >> "$GITHUB_ENV"
@@ -1630,7 +1702,7 @@ jobs:
       # stall while reads stay fast points at the commit path; everything
       # slowing together points at the deployment. Best-effort: never fails.
       - name: Start Convex latency probe (mobile seed)
-        if: steps.wait.outputs.all_success == 'true'
+        if: steps.desktop.outputs.green == 'true'
         working-directory: apps/web
         env:
           CONVEX_NAME: ${{ needs.setup.outputs.convex_name }}
@@ -1650,7 +1722,7 @@ jobs:
 
       - name: Scripted reset + reference catalogue for the mobile pass (e2e-seed-reset.sh)
         id: seed_reset
-        if: steps.wait.outputs.all_success == 'true'
+        if: steps.desktop.outputs.green == 'true'
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_PREVIEW_DEPLOY_KEY }}
           CONVEX_NAME: ${{ needs.setup.outputs.convex_name }}
@@ -1745,7 +1817,7 @@ jobs:
           retention-days: 14
 
       - name: Seed global baseline for the mobile pass (setup project, worker 0)
-        if: steps.wait.outputs.all_success == 'true'
+        if: steps.desktop.outputs.green == 'true'
         env:
           CI: "true"
           APP_URL: http://localhost:3000
@@ -1763,7 +1835,7 @@ jobs:
           echo "- Setup project wall-clock: $(( $(date +%s) - setup_start ))s" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Enrichment fixture coverage
-        if: steps.wait.outputs.all_success == 'true'
+        if: steps.desktop.outputs.green == 'true'
         working-directory: apps/web
         continue-on-error: true
         env:
@@ -2142,23 +2214,51 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # NEO-935: as rescue-desktop, for the mobile pass. It runs only when the
+  # mobile pass did (desktop green), and the gate and report wait for it.
+  rescue-mobile:
+    needs: [setup, seed-mobile, shard-mobile]
+    if: ${{ !cancelled() && needs.setup.result == 'success' && needs.seed-mobile.result == 'success' && needs.seed-mobile.outputs.desktop_green == 'true' && needs.shard-mobile.result != 'success' }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/e2e-rescue.yml
+    with:
+      pass: mobile
+      project: e2e-mobile
+      preview_url: ${{ needs.setup.outputs.url }}
+      convex_name: ${{ needs.setup.outputs.convex_name }}
+      seed_since_ms: ${{ needs.seed-mobile.outputs.seed_since_ms }}
+    secrets:
+      CONVEX_PREVIEW_DEPLOY_KEY: ${{ secrets.CONVEX_PREVIEW_DEPLOY_KEY }}
+      VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+      GCP_WIF_PROVIDER_DEV: ${{ secrets.GCP_WIF_PROVIDER_DEV }}
+      GCP_SERVICE_ACCOUNT_DEPLOYER_DEV: ${{ secrets.GCP_SERVICE_ACCOUNT_DEPLOYER_DEV }}
+
   # Single stable gate required by the `production` ruleset (through pr-pipeline's
   # `e2e` job and `ci-gate`). The shard matrices emit "shard-desktop (N)" / "shard-mobile (N)" checks whose
   # names change with the matrix length, so they can't be the required check.
   # This ONE `e2e` job is the verdict. It is green iff
   #   * setup and seed succeeded,
-  #   * every shard job succeeded,
-  #   * the merged report has no failed / timed-out / interrupted / skipped test,
+  #   * every shard job succeeded, or a pass's shards concluded `failure` and
+  #     its rescue succeeded (NEO-935) and the gate's own re-check agrees,
+  #   * the merged report has no failed / timed-out / interrupted / skipped test
+  #     other than the ones that re-check confirmed as rescued,
   #   * and EVERY spec the planner knows about produced a result on EVERY spec
   #     project (desktop and mobile) — so a shard, or one project's half of
   #     it, that died before reporting cannot pass by omission.
   e2e:
-    needs: [setup, seed, shard-desktop, seed-mobile, shard-mobile]
+    needs: [setup, seed, shard-desktop, rescue-desktop, seed-mobile, shard-mobile, rescue-mobile]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      rescued: ${{ steps.publish.outputs.rescued }}
     permissions:
       contents: read
+      # NEO-935: the gate lists the shard jobs itself to re-check a rescue.
+      actions: read
     defaults:
       run:
         working-directory: apps/web
@@ -2205,8 +2305,10 @@ jobs:
           R_SEED_MOBILE: ${{ needs.seed-mobile.result }}
           R_DESKTOP_GREEN: ${{ needs.seed-mobile.outputs.desktop_green }}
           R_SHARD_MOBILE: ${{ needs.shard-mobile.result }}
+          R_RESCUE_DESKTOP: ${{ needs.rescue-desktop.result }}
+          R_RESCUE_MOBILE: ${{ needs.rescue-mobile.result }}
         run: |
-          echo "jobs: setup=$R_SETUP seed=$R_SEED shard-desktop=$R_SHARD_DESKTOP seed-mobile=$R_SEED_MOBILE desktop-green=$R_DESKTOP_GREEN shard-mobile=$R_SHARD_MOBILE"
+          echo "jobs: setup=$R_SETUP seed=$R_SEED shard-desktop=$R_SHARD_DESKTOP rescue-desktop=$R_RESCUE_DESKTOP seed-mobile=$R_SEED_MOBILE desktop-green=$R_DESKTOP_GREEN shard-mobile=$R_SHARD_MOBILE rescue-mobile=$R_RESCUE_MOBILE"
           # The three-way decision (upstream failed / fail fast / ok) lives in a
           # tested script (NEO-627). It prints env lines (UPSTREAM_FAILED=1 or
           # FAIL_FAST=1); its messages go to stderr and the step summary. Record,
@@ -2227,7 +2329,7 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: pw-report-*
+          pattern: pw-re*
           path: apps/web/pw-all
       - name: Pause before report download attempt 2
         if: steps.reports_dl_1.outcome == 'failure'
@@ -2238,7 +2340,7 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: pw-report-*
+          pattern: pw-re*
           path: apps/web/pw-all
       - name: Pause before report download attempt 3
         if: steps.reports_dl_2.outcome == 'failure'
@@ -2247,7 +2349,7 @@ jobs:
         if: steps.reports_dl_2.outcome == 'failure'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: pw-report-*
+          pattern: pw-re*
           path: apps/web/pw-all
 
       - name: Merge reports
@@ -2258,7 +2360,12 @@ jobs:
           # After "Re-run failed jobs" pw-all holds several attempts of a
           # report; keep the newest <= this attempt per name (NEO-466).
           node scripts/pick-report-attempts.mjs pw-all "$RUN_ATTEMPT"
-          mkdir -p pw-blobs pw-merged
+          rm -rf pw-rescue pw-merged/rescued.json
+          mkdir -p pw-blobs pw-merged pw-rescue
+          # NEO-935: the rescue's reports are kept out of the merge, so a
+          # rescued test stays red in the merged report. Only "Confirm the
+          # rescue" reads them.
+          for d in pw-all/pw-rescue-*; do [ ! -e "$d" ] || mv "$d" pw-rescue/; done
           # Prefix each blob with its artifact (pass) name so two passes can
           # never overwrite one another's report-*.zip.
           while IFS= read -r z; do
@@ -2284,6 +2391,41 @@ jobs:
         if: always()
         run: |
           "$GITHUB_WORKSPACE/.github/scripts/retry-summary.sh" combined pw-merged/results.json >> "$GITHUB_STEP_SUMMARY" || true
+
+      # NEO-935: the gate never takes the rescue's word. For each pass with a
+      # successful rescue it lists the shard jobs itself, repeats `plan` on its
+      # own downloads, repeats `judge` on the rescue's raw reports, requires
+      # the same red list, and only then writes pw-merged/rescued.json. No
+      # status function in the `if:`, so it runs only while the job is green.
+      - name: Confirm the rescue
+        if: needs.rescue-desktop.result == 'success' || needs.rescue-mobile.result == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          REDACT_LITERALS: ${{ needs.setup.outputs.convex_name }}
+          R_RESCUE_DESKTOP: ${{ needs.rescue-desktop.result }}
+          R_RESCUE_MOBILE: ${{ needs.rescue-mobile.result }}
+        run: |
+          set -euo pipefail
+          for pass in desktop mobile; do
+            if [ "$pass" = desktop ]; then
+              rescue="$R_RESCUE_DESKTOP" project=e2e
+            else
+              rescue="$R_RESCUE_MOBILE" project=e2e-mobile
+            fi
+            [ "$rescue" = "success" ] || continue
+            "$GITHUB_WORKSPACE/.github/scripts/wait-for-jobs.sh" \
+              --interval 10 --timeout-min 3 \
+              --pattern "^shard-${pass} \\(" --count 8 \
+              --jobs-out "$RUNNER_TEMP/shard-jobs-${pass}.json"
+            node playwright/shard-plan.mjs 1 1 --project "$project" \
+              | sed 's#^playwright/tests/##' | sort -u > "$RUNNER_TEMP/planned-${project}.txt"
+            node "$GITHUB_WORKSPACE/.github/scripts/e2e-rescue.mjs" confirm \
+              --pass "$pass" --project "$project" --shards 8 --attempt "$RUN_ATTEMPT" \
+              --jobs "$RUNNER_TEMP/shard-jobs-${pass}.json" --reports pw-all \
+              --planned "$RUNNER_TEMP/planned-${project}.txt" \
+              --rescue pw-rescue --out pw-merged/rescued.json
+          done
 
       # Screenshots and reports only (see the header). The merged HTML report
       # embeds attachments, which in CI are failure screenshots.
@@ -2312,76 +2454,8 @@ jobs:
               exit 1
             fi
           done < projects.txt
-          python3 - pw-merged/results.json projects.txt <<'PY'
-          import json, os, sys
-
-          data = json.load(open(sys.argv[1]))
-          projects = [l.strip() for l in open(sys.argv[2]) if l.strip()]
-          planned_by = {p: {l.strip() for l in open(f"planned-{p}.txt") if l.strip()} for p in projects}
-          if "e2e" not in projects or "e2e-mobile" not in projects:
-              print(f"::error::shard-plan.mjs --projects must name e2e and e2e-mobile, got {projects}")
-              sys.exit(1)
-          # NEO-627 fail fast: the "Upstream jobs" step sets FAIL_FAST when the
-          # mobile pass was skipped because desktop was red. The run is red
-          # either way; judge only the desktop pass, so the log lists the real
-          # desktop failures instead of every mobile spec as "produced no result".
-          fail_fast = os.environ.get("FAIL_FAST") == "1"
-          if fail_fast:
-              print("Mobile pass skipped (fail fast): checking the desktop pass only.")
-          checked = [p for p in projects if not (fail_fast and p == "e2e-mobile")]
-
-          rows = []  # (project, file, title, verdict)
-          def walk(suite, file=""):
-              file = suite.get("file", file)
-              for spec in suite.get("specs", []):
-                  for t in spec.get("tests", []):
-                      res = t.get("results", [])
-                      last = res[-1].get("status") if res else None
-                      bad = (
-                          t.get("status") in ("unexpected", "skipped")
-                          or last in (None, "failed", "timedOut", "interrupted", "skipped")
-                      )
-                      rows.append((t.get("projectName"), file, spec.get("title"), "bad" if bad else "ok", last or "not run"))
-              for s in suite.get("suites", []):
-                  walk(s, file)
-          for s in data.get("suites", []):
-              walk(s)
-
-          errors = []
-          for e in data.get("errors", []) or []:
-              errors.append("report error: " + str(e.get("message", e))[:300])
-
-          for proj, file, title, verdict, last in rows:
-              if verdict == "bad":
-                  errors.append(f"[{proj}] {file} :: {title} -> {last}")
-
-          # One seed per pass: the desktop pass and the mobile pass each ran
-          # the `setup` project once, so two passing results are required.
-          seed_ok = [r for r in rows if r[0] == "setup" and r[3] == "ok"]
-          seeds_needed = 1 if fail_fast else 2
-          if len(seed_ok) < seeds_needed:
-              errors.append(f"expected a passing `setup` (seed) result for EACH pass that ran ({seeds_needed}), found {len(seed_ok)}")
-
-          # Bad results are errors above, so "a result on every project" plus
-          # "no bad result" is "a passing result on every project".
-          missing = []
-          for proj in checked:
-              seen = {r[1] for r in rows if r[0] == proj}
-              for m in sorted(planned_by[proj] - seen):
-                  missing.append((proj, m))
-                  errors.append(f"planned spec produced no result on [{proj}]: {m}")
-
-          counts = " · ".join(f"{p} tests reported={sum(1 for r in rows if r[0] == p)}" for p in checked)
-          planned_n = " · ".join(f"{p} planned={len(planned_by[p])}" for p in checked)
-          print(f"{planned_n} · {counts} · missing={len(missing)}")
-          if errors:
-              for line in errors[:200]:
-                  print("::error::" + line.replace("\n", " "))
-              if len(errors) > 200:
-                  print(f"::error::... and {len(errors) - 200} more")
-              sys.exit(1)
-          print(f"All planned specs ran and passed on {', '.join(checked)}.")
-          PY
+          python3 "$GITHUB_WORKSPACE/.github/scripts/e2e-verify-results.py" \
+            pw-merged/results.json projects.txt pw-merged/rescued.json
 
       # Last on purpose: a red verdict above already fails the job, and this
       # catches the rarer case of a shard that failed outside any test (install,
@@ -2394,20 +2468,23 @@ jobs:
         env:
           R_SHARD_DESKTOP: ${{ needs.shard-desktop.result }}
           R_SHARD_MOBILE: ${{ needs.shard-mobile.result }}
-        run: |
-          if [ "${UPSTREAM_FAILED:-0}" = "1" ]; then
-            echo "::error::Upstream verdict: setup or a seed did not succeed (see the Upstream jobs step)"
-            exit 1
-          fi
-          if [ "${FAIL_FAST:-0}" = "1" ]; then
-            # NEO-627: the mobile jobs were skipped on purpose; only desktop counts.
-            echo "::error::Fail fast: the desktop pass was red (shard-desktop=$R_SHARD_DESKTOP), so the mobile pass was skipped."
-            exit 1
-          fi
-          if [ "$R_SHARD_DESKTOP" != "success" ] || [ "$R_SHARD_MOBILE" != "success" ]; then
-            echo "::error::a shard job did not succeed (desktop=$R_SHARD_DESKTOP mobile=$R_SHARD_MOBILE)"
-            exit 1
-          fi
+          R_RESCUE_DESKTOP: ${{ needs.rescue-desktop.result }}
+          R_RESCUE_MOBILE: ${{ needs.rescue-mobile.result }}
+        run: bash .github/scripts/e2e-shard-jobs-verdict.sh
+
+      # NEO-935: no `if:`, so it runs only when every step above passed. Its
+      # output is the workflow's `rescued`, which CI Gate needs to accept the
+      # `failure` a red shard leaves on the called workflow.
+      - name: Publish the verdict
+        id: publish
+        working-directory: ${{ github.workspace }}
+        env:
+          R_SHARD_DESKTOP: ${{ needs.shard-desktop.result }}
+          R_SHARD_MOBILE: ${{ needs.shard-mobile.result }}
+          R_RESCUE_DESKTOP: ${{ needs.rescue-desktop.result }}
+          R_RESCUE_MOBILE: ${{ needs.rescue-mobile.result }}
+          RESCUED_LIST: apps/web/pw-merged/rescued.json
+        run: bash .github/scripts/e2e-shard-jobs-verdict.sh publish >> "$GITHUB_OUTPUT"
 
       # NEO-552/NEO-555: every test user's fake BSC and fake eBay session is a
       # Secret Manager secret keyed by this preview
@@ -2604,7 +2681,7 @@ jobs:
         if: always()
         run: |
           python3 - <<'PY'
-          import json, os
+          import collections, json, os
 
           out = "combined-summary.md"
           try:
@@ -2630,15 +2707,30 @@ jobs:
               walk(s)
 
           failing = ("failed", "timedOut", "interrupted")
+          # NEO-935: written by the `e2e` gate only after it confirmed a rescue.
+          # The merged report still shows these tests red; here they are named
+          # for what happened, counted on their own, and get no green tick.
+          rescued = collections.Counter()
+          try:
+              for e in json.load(open("merged/rescued.json"))["tests"]:
+                  rescued[(e["project"], e["file"], e["specTitle"])] += 1
+          except Exception:
+              rescued.clear()
+          RESCUED = "rescued on a fresh seed"
+          for i, (dur, file, title, status, proj) in enumerate(tests):
+              if status in failing and rescued[(proj, file, title)] > 0:
+                  rescued[(proj, file, title)] -= 1
+                  tests[i] = (dur, file, title, RESCUED, proj)
+          saved = sum(1 for t in tests if t[3] == RESCUED)
           passed = sum(1 for t in tests if t[3] == "passed")
           failed = sum(1 for t in tests if t[3] in failing)
           skipped = sum(1 for t in tests if t[3] == "skipped")
           total = sum(t[0] for t in tests)
-          icon = "✅" if failed == 0 and skipped == 0 and tests else "❌"
+          icon = "❌" if failed or skipped or not tests else (":warning:" if saved else "✅")
           lines = [
               "## Playwright E2E results",
               "",
-              f"{icon} **{passed} passed" + (f" · {failed} failed" if failed else "") + (f" · {skipped} skipped" if skipped else "") + f"** · {total:.0f}s total test time",
+              f"{icon} **{passed} passed" + (f" · {saved} {RESCUED}" if saved else "") + (f" · {failed} failed" if failed else "") + (f" · {skipped} skipped" if skipped else "") + f"** · {total:.0f}s total test time",
               "",
               "| Test | Project | Status | Duration |",
               "|---|---|---|---|",

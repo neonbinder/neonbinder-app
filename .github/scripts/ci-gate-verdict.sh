@@ -14,6 +14,11 @@
 # applies on merge_group too, because the skip is a property of the diff, not
 # of the event). A merge_group run that claims FULL=false is a fault.
 #
+# NEO-935: a red shard makes the whole called e2e.yml, and so R_E2E, `failure`
+# even when its `e2e` gate job passed on a rescued test. That is accepted only
+# with R_E2E=failure AND the gate job's own result R_E2E_GATE=success AND
+# R_E2E_RESCUED=true (both outputs of e2e.yml). Anything else is a fault.
+#
 # The heavy jobs a cheap run skips on purpose: web-preview, wire-browser-url,
 # wire-preprocess-url, wire-preprocess-capacity, e2e, preprocess-crop-matrix,
 # preprocess-mask-parity. Everything else (lint, typecheck, unit, area tests,
@@ -24,7 +29,7 @@
 # R_WEB_UNIT, R_BROWSER_TEST, R_PREPROCESS_TEST, R_FAKE_BSC_TEST, R_SCRIPTS_TEST,
 # R_SCANNER_TEST, R_SCANNER_BUILD, R_CROP_MATRIX, R_MASK_PARITY,
 # R_PREPROCESS_CHANGED, R_WIRE, R_WIRE_PREPROCESS, R_WIRE_CAPACITY,
-# R_WEB_PREVIEW, R_E2E, R_DEPS_ONLY, R_E2E_INERT, R_CHANGED_WEB, R_CHANGED_BROWSER,
+# R_WEB_PREVIEW, R_E2E, R_E2E_GATE, R_E2E_RESCUED, R_DEPS_ONLY, R_E2E_INERT, R_CHANGED_WEB, R_CHANGED_BROWSER,
 # R_CHANGED_BROWSER_PREVIEW, R_CHANGED_SCANNER, R_CHANGED_SCRIPTS, R_HYGIENE, R_CAPACITY_PARITY.
 set -uo pipefail
 
@@ -48,6 +53,8 @@ R_WIRE_PREPROCESS="${R_WIRE_PREPROCESS:-}"
 R_WIRE_CAPACITY="${R_WIRE_CAPACITY:-}"
 R_WEB_PREVIEW="${R_WEB_PREVIEW:-}"
 R_E2E="${R_E2E:-}"
+R_E2E_GATE="${R_E2E_GATE:-}"
+R_E2E_RESCUED="${R_E2E_RESCUED:-}"
 R_DEPS_ONLY="${R_DEPS_ONLY:-}"
 R_E2E_INERT="${R_E2E_INERT:-}"
 R_CHANGED_WEB="${R_CHANGED_WEB:-}"
@@ -64,7 +71,7 @@ if [ "$EVENT_NAME" = "pull_request" ] && [ "$FULL" = "false" ]; then
 fi
 
 echo "mode=$([ "$cheap" = true ] && echo cheap || echo full) event=$EVENT_NAME full=$FULL"
-echo "hygiene=$R_HYGIENE capacity-parity=$R_CAPACITY_PARITY changes=$R_CHANGES web-lint=$R_WEB_LINT web-typecheck=$R_WEB_TYPECHECK web-unit=$R_WEB_UNIT browser-test=$R_BROWSER_TEST preprocess-test=$R_PREPROCESS_TEST fake-bsc-test=$R_FAKE_BSC_TEST scripts-test=$R_SCRIPTS_TEST scanner-test=$R_SCANNER_TEST scanner-build=$R_SCANNER_BUILD crop-matrix=$R_CROP_MATRIX mask-parity=$R_MASK_PARITY wire-browser-url=$R_WIRE wire-preprocess-url=$R_WIRE_PREPROCESS wire-preprocess-capacity=$R_WIRE_CAPACITY e2e=$R_E2E deps_only=$R_DEPS_ONLY e2e_inert=$R_E2E_INERT"
+echo "hygiene=$R_HYGIENE capacity-parity=$R_CAPACITY_PARITY changes=$R_CHANGES web-lint=$R_WEB_LINT web-typecheck=$R_WEB_TYPECHECK web-unit=$R_WEB_UNIT browser-test=$R_BROWSER_TEST preprocess-test=$R_PREPROCESS_TEST fake-bsc-test=$R_FAKE_BSC_TEST scripts-test=$R_SCRIPTS_TEST scanner-test=$R_SCANNER_TEST scanner-build=$R_SCANNER_BUILD crop-matrix=$R_CROP_MATRIX mask-parity=$R_MASK_PARITY wire-browser-url=$R_WIRE wire-preprocess-url=$R_WIRE_PREPROCESS wire-preprocess-capacity=$R_WIRE_CAPACITY e2e=$R_E2E e2e-gate=$R_E2E_GATE e2e-rescued=$R_E2E_RESCUED deps_only=$R_DEPS_ONLY e2e_inert=$R_E2E_INERT"
 
 fail=0
 
@@ -108,7 +115,9 @@ else
     done
   }
   if [ "$R_E2E" != "success" ]; then
-    if [ "$R_DEPS_ONLY" = "true" ] && [ "$R_E2E" = "skipped" ]; then
+    if [ "$R_E2E" = "failure" ] && [ "$R_E2E_GATE" = "success" ] && [ "$R_E2E_RESCUED" = "true" ]; then
+      echo "e2e=failure but its gate job passed: the red test(s) passed once on a fresh seed (NEO-935). See the pw-rescue artifacts and log them on the ci-fail ticket."
+    elif [ "$R_DEPS_ONLY" = "true" ] && [ "$R_E2E" = "skipped" ]; then
       echo "e2e=skipped — dependency-manifest-only PR, matrix intentionally not run (NEO-87)."
     elif [ "$R_E2E_INERT" = "true" ] && [ "$R_E2E" = "skipped" ] && inert_agrees; then
       echo "e2e=skipped — every changed path is inert (.claude, docs, root *.md, fake-bsc recorder, README and tests), E2E intentionally not run (NEO-627)."

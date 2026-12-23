@@ -15,6 +15,7 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const readLines = (rel) => readFileSync(join(REPO_ROOT, rel), "utf8").split("\n");
 const pipeline = readLines(".github/workflows/pr-pipeline.yml");
 const e2e = readLines(".github/workflows/e2e.yml");
+const rescue = readLines(".github/workflows/e2e-rescue.yml");
 
 const indentOf = (l) => l.length - l.trimStart().length;
 const blank = (l) => l.trim() === "" || l.trim().startsWith("#");
@@ -64,6 +65,7 @@ const CHAINS = [
   { label: "e2e gate checkout", lines: e2e, job: "e2e", action: CHECKOUT, id: "verdict_checkout" },
   { label: "e2e gate report download", lines: e2e, job: "e2e", action: DOWNLOAD, id: "reports_dl" },
   { label: "web-unit blob download", lines: pipeline, job: "web-unit", action: DOWNLOAD, id: "blobs_dl" },
+  { label: "rescue shard report download", lines: rescue, job: "rescue", action: DOWNLOAD, id: "shards_dl" },
   { label: "CI Gate checkout", lines: pipeline, job: "ci-gate", action: CHECKOUT, id: "gate_checkout" },
 ];
 
@@ -122,6 +124,7 @@ test("the steps that consume each download or checkout run only while the job is
     [e2e, "shard-mobile", "Use this run's shard timings", TIMINGS_FRESH],
     [e2e, "e2e", "Upstream jobs", undefined],
     [e2e, "e2e", "Merge reports", undefined],
+    [rescue, "rescue", "Decide whether the pass can be rescued", undefined],
     [e2e, "e2e", "Verify results", undefined],
     [pipeline, "web-unit", "Count the blob reports", undefined],
     [pipeline, "web-unit", "Merge the shard reports", undefined],

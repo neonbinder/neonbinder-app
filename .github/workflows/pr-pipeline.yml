@@ -475,6 +475,10 @@ jobs:
       # from getting quietly worse.
       #
       # No `--prod`, so this is a preview deployment and picks up preview env.
+      #
+      # NEO-728: the script runs `vercel deploy` with these arguments, and once
+      # more only if the build log shows Convex's API answering 500. Its stdout
+      # is the URL alone.
       - name: Deploy preview (hosted build; creates the Convex preview)
         id: deploy
         env:
@@ -482,7 +486,7 @@ jobs:
           HEAD_SHA: ${{ needs.changes.outputs.head_sha }}
         run: |
           set -euo pipefail
-          URL="$(vercel deploy --token="$VERCEL_TOKEN" \
+          URL="$(bash .github/scripts/vercel-preview-deploy.sh --token="$VERCEL_TOKEN" \
             --meta githubCommitRef="$HEAD_REF" \
             --meta githubCommitSha="$HEAD_SHA" \
             --meta githubOrg="${GITHUB_REPOSITORY%%/*}" \
@@ -2087,6 +2091,8 @@ jobs:
           R_WIRE_CAPACITY: ${{ needs.wire-preprocess-capacity.result }}
           R_WEB_PREVIEW: ${{ needs.web-preview.result }}
           R_E2E: ${{ needs.e2e.result }}
+          R_E2E_GATE: ${{ needs.e2e.outputs.gate_result }}
+          R_E2E_RESCUED: ${{ needs.e2e.outputs.rescued }}
           R_DEPS_ONLY: ${{ needs.changes.outputs.deps_only }}
           R_E2E_INERT: ${{ needs.changes.outputs.e2e_inert }}
           R_CHANGED_WEB: ${{ needs.changes.outputs.web }}

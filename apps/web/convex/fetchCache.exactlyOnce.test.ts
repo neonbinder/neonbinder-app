@@ -291,17 +291,18 @@ describe("a fan-out that fails part way", () => {
     const t = convexTest(schema, modules);
     const set = await seedSetWithRun(t);
     const filters = { ...SCOPE, setName: ["series-1", "series-2"] };
-    wire.checklistStatus = [200, 500];
+    // NEO-936: the second combo answers 500 to its send and to its retry.
+    wire.checklistStatus = [200, 500, 500];
 
     const failed = await asUser(t, ADMIN, filters, set);
     expect(failed.success).toBe(false);
-    expect(wire.checklist).toHaveLength(2);
+    expect(wire.checklist).toHaveLength(3);
     expect((await cacheHeaders(t)).map((h) => h.status).sort()).toEqual(["failed", "ok"]);
 
     const retried = await asUser(t, ADMIN, filters, set);
     expect(retried.success).toBe(true);
-    expect(wire.checklist).toHaveLength(3);
-    expect(wire.checklist[2].setName).toEqual(["series-2"]);
+    expect(wire.checklist).toHaveLength(4);
+    expect(wire.checklist[3].setName).toEqual(["series-2"]);
     expect((await cacheHeaders(t)).map((h) => h.status)).toEqual(["ok", "ok"]);
   });
 });

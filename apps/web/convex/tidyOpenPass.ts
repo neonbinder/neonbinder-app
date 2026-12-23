@@ -45,6 +45,7 @@ import { settleTeamNamesImpl } from "./tidySettleTeamNames";
 import { collectDescendantIds } from "./lib/selectorAncestry";
 import { cardWaitsOnSettle } from "./lib/settleWaiting";
 import { ServerPassMemory, runOpenPass, type PassRow } from "./lib/tidyOpenPass";
+import { clampBudgetMs } from "./lib/budgetMs";
 
 /** A `runSet` call stops starting leaves after this long and hands back a cursor. */
 export const RUN_SET_BUDGET_MS = 4 * 60 * 1000;
@@ -317,11 +318,19 @@ export const runLeafAs = internalAction({
  * say to call again with it.
  */
 export const runSet = action({
-  args: { setId: v.id("selectorOptions"), cursor: v.optional(v.string()) },
+  args: {
+    setId: v.id("selectorOptions"),
+    cursor: v.optional(v.string()),
+    /** NEO-928: a shorter budget for a client with a short window; clamped to [5 s, `RUN_SET_BUDGET_MS`]. */
+    budgetMs: v.optional(v.number()),
+  },
   returns: runSetResultValidator,
   handler: async (ctx, args) => {
     const userId = await requireAdmin(ctx);
-    return await runSetPass(ctx, userId, args);
+    return await runSetPass(ctx, userId, {
+      ...args,
+      budgetMs: clampBudgetMs(args.budgetMs, RUN_SET_BUDGET_MS),
+    });
   },
 });
 
