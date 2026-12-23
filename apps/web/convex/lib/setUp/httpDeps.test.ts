@@ -12,7 +12,7 @@ import { CANDIDATE_POLL_MS, httpLeafBuildDeps } from "./httpDeps";
 const LEAF = "leaf1" as Id<"selectorOptions">;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -108,6 +108,114 @@ describe("the candidate watch", () => {
     await settle();
     await vi.advanceTimersByTimeAsync(10);
     expect(readyCandidates).toHaveBeenCalledTimes(2);
+    watch.dispose();
+  });
+});
+
+describe("the candidate watch's timing (NEO-940 build timing)", () => {
+  test("the next read is one interval after the last read STARTED, so a slow read does not stretch it", async () => {
+    const starts: number[] = [];
+    const t0 = Date.now();
+    const readyCandidates = vi.fn(async () => {
+      starts.push(Date.now() - t0);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return { batchId: "b" };
+    });
+    const watch = httpLeafBuildDeps({ readyCandidates } as unknown as ExecutorClient).watchCandidates(LEAF);
+    await vi.advanceTimersByTimeAsync(CANDIDATE_POLL_MS * 3 + 1);
+    expect(starts.slice(0, 3)).toEqual([0, CANDIDATE_POLL_MS, CANDIDATE_POLL_MS * 2]);
+    watch.dispose();
+  });
+
+  test("a read slower than the interval is followed at once, never two at a time", async () => {
+    let live = 0;
+    let most = 0;
+    const readyCandidates = vi.fn(async () => {
+      live++;
+      most = Math.max(most, live);
+      await new Promise((resolve) => setTimeout(resolve, CANDIDATE_POLL_MS * 2));
+      live--;
+      return { batchId: "b" };
+    });
+    const watch = httpLeafBuildDeps({ readyCandidates } as unknown as ExecutorClient).watchCandidates(LEAF);
+    await vi.advanceTimersByTimeAsync(CANDIDATE_POLL_MS * 2 + 1);
+    expect(readyCandidates).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(CANDIDATE_POLL_MS * 6);
+    expect(most).toBe(1);
+    watch.dispose();
+  });
+
+  test("the fetch's answer makes its leaf's watch read at once, not at the next tick", async () => {
+    const { client, readyCandidates } = clientWith([{ batchId: "old" }, { batchId: "new", ready: 2 }]);
+    const fetchCardChecklist = vi.fn(async () => ({ success: true }));
+    const deps = httpLeafBuildDeps({ ...client, fetchCardChecklist } as unknown as ExecutorClient);
+    const watch = deps.watchCandidates(LEAF);
+    await settle();
+    expect(readyCandidates).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(300); // part-way to the next tick
+
+    await deps.fetchChecklist({ selectorOptionId: LEAF, waitKey: "w1" });
+    await settle();
+    expect(readyCandidates).toHaveBeenCalledTimes(2);
+    expect(watch.latest()).toEqual({ batchId: "new", ready: 2 });
+
+    // The tick that was pending is gone: the cadence restarts from the read just made.
+    await vi.advanceTimersByTimeAsync(CANDIDATE_POLL_MS - 1);
+    expect(readyCandidates).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(readyCandidates).toHaveBeenCalledTimes(3);
+    watch.dispose();
+  });
+
+  test("a fetch that answers while a read is in flight is followed by exactly one more read, right after it lands", async () => {
+    const landings: Array<(batch: unknown) => void> = [];
+    const readyCandidates = vi.fn(() => new Promise((resolve) => landings.push(resolve)));
+    const fetchCardChecklist = vi.fn(async () => ({ success: true }));
+    const deps = httpLeafBuildDeps({ readyCandidates, fetchCardChecklist } as unknown as ExecutorClient);
+    const watch = deps.watchCandidates(LEAF);
+    await settle();
+    await deps.fetchChecklist({ selectorOptionId: LEAF, waitKey: "w1" });
+    await deps.fetchChecklist({ selectorOptionId: LEAF, waitKey: "w2" }); // asking twice is still one more read
+    expect(readyCandidates).toHaveBeenCalledTimes(1);
+
+    landings[0]({ batchId: "before the rows" }); // the read that began before the fetch answered
+    await settle();
+    expect(readyCandidates).toHaveBeenCalledTimes(2);
+    expect(watch.latest()).toEqual({ batchId: "before the rows" });
+    landings[1]({ batchId: "after" });
+    await settle();
+    expect(watch.latest()).toEqual({ batchId: "after" });
+    expect(readyCandidates).toHaveBeenCalledTimes(2);
+    watch.dispose();
+  });
+
+  test("a fetch for another leaf, one with no watch, or one after dispose reads nothing more", async () => {
+    const { client, readyCandidates } = clientWith([{ batchId: "b1" }]);
+    const fetchCardChecklist = vi.fn(async () => ({ success: true }));
+    const deps = httpLeafBuildDeps({ ...client, fetchCardChecklist } as unknown as ExecutorClient);
+    await deps.fetchChecklist({ selectorOptionId: LEAF, waitKey: "w0" }); // no watch yet
+    const watch = deps.watchCandidates(LEAF);
+    await settle();
+    expect(readyCandidates).toHaveBeenCalledTimes(1);
+    await deps.fetchChecklist({ selectorOptionId: "other" as Id<"selectorOptions">, waitKey: "w1" });
+    await settle();
+    expect(readyCandidates).toHaveBeenCalledTimes(1);
+    watch.dispose();
+    await deps.fetchChecklist({ selectorOptionId: LEAF, waitKey: "w2" });
+    await vi.advanceTimersByTimeAsync(CANDIDATE_POLL_MS * 3);
+    expect(readyCandidates).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test("the fetch's own answer, and its failure, pass through untouched", async () => {
+    const answer = { success: true, candidateCount: 2 };
+    const fetchCardChecklist = vi.fn().mockResolvedValueOnce(answer).mockRejectedValueOnce(new Error("boom"));
+    const { client } = clientWith([{ batchId: "b1" }]);
+    const deps = httpLeafBuildDeps({ ...client, fetchCardChecklist } as unknown as ExecutorClient);
+    const watch = deps.watchCandidates(LEAF);
+    await settle();
+    await expect(deps.fetchChecklist({ selectorOptionId: LEAF, waitKey: "w1" })).resolves.toBe(answer);
+    await expect(deps.fetchChecklist({ selectorOptionId: LEAF, waitKey: "w2" })).rejects.toThrow("boom");
     watch.dispose();
   });
 });
