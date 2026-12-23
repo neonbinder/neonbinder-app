@@ -379,6 +379,37 @@ describe("ChangeVersionDialog", () => {
     expect(statuses()).toContain(`${filedAs} Price set.`);
   });
 
+  it("stops saying the price was set once another card is picked", () => {
+    const one = card("g1", "1", "Shohei Ohtani");
+    const two = card("g2", "2", "Aaron Judge");
+    const stub: Stub = { search: () => ({ cards: [one, two], truncated: false }), needsPrice: true };
+    setup(stub, { homeKind: "box", homeId: "box1" });
+    pickVersion(/^Gold/);
+    fireEvent.click(screen.getByRole("radio", { name: /^#1 Shohei Ohtani/ }));
+    stub.needsPrice = false;
+    fireEvent.change(field(), { target: { value: "g" } });
+    expect(statuses()).toContain("Will be filed as #1 Shohei Ohtani, 2024 Topps Chrome Gold. Price set.");
+    fireEvent.click(screen.getByRole("radio", { name: /^#2 Aaron Judge/ }));
+    expect(statuses()).toContain("Will be filed as #2 Aaron Judge, 2024 Topps Chrome Gold.");
+    expect(statuses().join(" ")).not.toContain("Price set.");
+  });
+
+  it.each([
+    ["a version that won't do", null, "That version won't work for this copy. Pick another."],
+    ["a target read that fails", new Error("x"), ""],
+  ])("describes the Version field by the alert for %s", (_why, answer, words) => {
+    setup({ target: { gold: answer } });
+    expect(describedBy(field())).toEqual([]);
+    pickVersion(/^Gold/);
+    const said = screen.getAllByRole("alert").map((a) => a.textContent).filter(Boolean);
+    if (words) expect(said).toEqual([words]);
+    expect(describedBy(field())).toEqual(said);
+    // Another version that does work takes the description away with the alert.
+    act(() => field().blur());
+    pickVersion(/^Base/);
+    expect(describedBy(field())).toEqual([]);
+  });
+
   it("asks nothing about price for a binder copy", () => {
     const match = card("g13", "13", "Elly De La Cruz");
     const { dialog } = setup({

@@ -142,9 +142,9 @@ export function cardSubject(card: SubjectCard): string {
   return pictured.length > 0 ? `With ${listedNames(pictured)}` : "";
 }
 
-/** `cardSubject` as two cards are compared: folded, and the order names are linked in set aside. */
+/** `cardSubject` as two cards are compared: folded, spacing collapsed, and the order names are linked in set aside. */
 function subjectKey(card: SubjectCard): string {
-  const fold = (name: string) => foldNameForCompare(name).trim();
+  const fold = (name: string) => foldNameForCompare(name).replace(/\s+/g, " ").trim();
   const inAnyOrder = (names: readonly string[]) => names.map(fold).sort().join(" / ");
   if (playerNames(card)) return inAnyOrder(card.players.map((p) => p.name));
   const own = card.cardName?.trim();

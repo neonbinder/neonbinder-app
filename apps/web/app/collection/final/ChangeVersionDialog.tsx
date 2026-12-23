@@ -61,6 +61,7 @@ export default function ChangeVersionDialog({
   const titleId = useId();
   const holdId = useId();
   const warnId = useId();
+  const refusedId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const holdRef = useRef<HTMLDivElement>(null);
 
@@ -230,6 +231,7 @@ export default function ChangeVersionDialog({
             versions={versions}
             version={version}
             typed={typed}
+            describedBy={version && (target === null || target instanceof Error) ? refusedId : undefined}
             onType={(next) => {
               if (!saving) setTyped(next);
             }}
@@ -244,11 +246,11 @@ export default function ChangeVersionDialog({
                 <SkeletonBars rows={2} />
               </div>
             ) : target instanceof Error ? (
-              <p role="alert" className="text-sm text-notice-danger-ink wrap-anywhere">
+              <p id={refusedId} role="alert" className="text-sm text-notice-danger-ink wrap-anywhere">
                 {writeErrorMessage(target)}
               </p>
             ) : target === null ? (
-              <p role="alert" className="text-sm text-ink-2">
+              <p id={refusedId} role="alert" className="text-sm text-ink-2">
                 That version won't work for this copy. Pick another.
               </p>
             ) : (
@@ -268,6 +270,7 @@ export default function ChangeVersionDialog({
                     if (saving) return;
                     setProblem(null);
                     setPicked(next);
+                    setHeldFor(null);
                   }}
                 />
               )
@@ -390,12 +393,15 @@ function VersionField({
   versions,
   version,
   typed,
+  describedBy,
   onType,
   onPick,
 }: {
   versions: CopyVersions;
   version: VariantRef | null;
   typed: string | null;
+  /** The line saying why the picked version won't do. */
+  describedBy: string | undefined;
   onType: (typed: string | null) => void;
   onPick: (variant: VariantRef) => void;
 }) {
@@ -429,6 +435,7 @@ function VersionField({
         }
         onSelect={(v) => onPick(v.variant)}
         selectedKey={version?.id ?? ""}
+        describedBy={describedBy}
         onDismiss={() => onType(null)}
         openOnEmpty
         selectOnFocus

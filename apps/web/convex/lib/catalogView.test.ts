@@ -152,6 +152,13 @@ describe("nameMismatch", () => {
     expect(nameMismatch(card("Dolphins Leaders"), { players: [], cardName: "Dolphins Leaders " })).toBeNull();
   });
 
+  test("a doubled space inside a name agrees", () => {
+    expect(nameMismatch(card("Ken  Griffey   Jr."), card("Ken Griffey Jr."))).toBeNull();
+    expect(nameMismatch(card("Smith - Jones"), card("Smith-Jones"))).toBeNull();
+    expect(nameMismatch(card("Ken  Griffey", "Barry Bonds"), card("Barry  Bonds", "Ken Griffey"))).toBeNull();
+    expect(nameMismatch({ players: [], cardName: "Dolphins  Leaders" }, { players: [], cardName: "Dolphins Leaders" })).toBeNull();
+  });
+
   test("different subjects are given as each card reads", () => {
     expect(nameMismatch(card("Dan Marino", "Mark Duper"), card("Dan Marino"))).toEqual({
       yours: "Dan Marino / Mark Duper",
